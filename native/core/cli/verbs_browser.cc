@@ -21,6 +21,10 @@
 #include "native/core/control/page_verbs.h"
 #include "native/core/control/script_log.h"
 #include "native/core/fs/fs.h"
+#include "native/core/fs/publish.h"
+
+#include <cerrno>
+#include <cstdlib>
 
 #include <unistd.h>
 
@@ -603,6 +607,11 @@ void PrintPage(const CallResult& call, Context& context) {
 void PrintKey(const CallResult& call, Context& context) {
   const std::string line = ExportLine(Member(call.data, "sessionKey"));
   if (line.empty()) return;
+  if (Set(call.data, "isolated")) {
+    context.err << "A throwaway session was started, in a window of its own. Nothing of it is kept, and `crescent close` ends it.\n";
+    context.out << line << "\n";
+    return;
+  }
   context.err << "A session was started. Run this line, so that a site you allow for the session stays allowed for your next commands:\n";
   context.out << line << "\n";
 }
@@ -635,6 +644,7 @@ int RunOpen(const Invocation& invocation, Context& context) {
   request.args = Json::MakeObject();
   request.args.Set("url", WholeAddress(invocation.positionals.front()));
   if (invocation.Flag("focus")) request.args.Set("focus", true);
+  if (invocation.Flag("isolated")) request.args.Set("isolated", true);
   return RunLoad("open", request, invocation, context);
 }
 int RunBack(const Invocation& invocation, Context& context) { return RunMove("back", invocation, context); }
@@ -714,6 +724,7 @@ int RunTabNew(const Invocation& invocation, Context& context) {
   if (!invocation.positionals.empty()) request.args.Set("url", WholeAddress(invocation.positionals.front()));
   TakeOptions({"label"}, invocation, request);
   if (invocation.Flag("focus")) request.args.Set("focus", true);
+  if (invocation.Flag("isolated")) request.args.Set("isolated", true);
   CallResult call;
   if (const std::optional<int> failed = Page("tab new", request, invocation, context, call)) return *failed;
   if (invocation.Flag("json")) return Succeed(std::move(call.data), context);
@@ -906,6 +917,181 @@ int RunWait(const Invocation& invocation, Context& context) {
   });
   context.control_timeouts.reply_ms = saved;
   return code;
+}
+
+// ---- A script of the caller's, in a throwaway session ----
+
+int RunEval(const Invocation& invocation, Context& context) {
+  control::Request request;
+  request.verb = "eval";
+  request.args = Json::MakeObject();
+  request.args.Set("script", invocation.positionals.front());
+  const int saved = context.control_timeouts.reply_ms;
+  context.control_timeouts.reply_ms = saved + static_cast<int>(control::kEvalLimitMs) + 2000;
+  CallResult call;
+  const std::optional<int> failed = Page("eval", request, invocation, context, call);
+  context.control_timeouts.reply_ms = saved;
+  if (failed) return *failed;
+  // The browser sends the value as the text of its JSON, on one line: the tool's own JSON has no fractions, and would round one.
+  const std::string result = Member(call.data, "resultJson");
+  if (result.empty() || result.find_first_of("\r\n") != std::string::npos) {
+    return Fail("eval", control::MakeError(ErrorCode::kInternal, "The browser's reply holds no result."), nullptr, invocation, context);
+  }
+  if (!invocation.Flag("json")) {
+    context.out << ForTerminal(result) << "\n";
+    if (Set(call.data, "navigated")) context.err << "The tab shows another page now.\n";
+    if (Set(call.data, "tabClosed")) context.err << "The tab closed.\n";
+    return kExitOk;
+  }
+  std::string rest;
+  for (const char* key : {"navigated", "tabClosed"}) {
+    if (Set(call.data, key)) rest += std::string(",\"") + key + "\":true";
+  }
+  context.out << fs::EscapeJsonFormatChars("{\"success\":true,\"data\":{\"result\":" + result + rest + "}}") << "\n";
+  return kExitOk;
+}
+
+// ---- A picture of the page ----
+
+namespace {
+
+// The bytes that `text` writes in base64, with its padding; nothing for anything else.
+std::optional<std::string> DecodeBase64(std::string_view text) {
+  if (text.empty() || text.size() % 4 != 0) return std::nullopt;
+  const size_t padding = text.ends_with("==") ? 2 : text.ends_with('=') ? 1 : 0;
+  std::string out;
+  out.reserve(text.size() / 4 * 3);
+  unsigned held = 0;
+  int bits = 0;
+  for (const char c : text.substr(0, text.size() - padding)) {
+    unsigned value = 0;
+    if (c >= 'A' && c <= 'Z') value = static_cast<unsigned>(c - 'A');
+    else if (c >= 'a' && c <= 'z') value = static_cast<unsigned>(c - 'a') + 26;
+    else if (c >= '0' && c <= '9') value = static_cast<unsigned>(c - '0') + 52;
+    else if (c == '+') value = 62;
+    else if (c == '/') value = 63;
+    else return std::nullopt;
+    held = held << 6 | value;
+    bits += 6;
+    if (bits < 8) continue;
+    bits -= 8;
+    out += static_cast<char>(held >> bits & 0xFF);
+    held &= (1u << bits) - 1;
+  }
+  return held == 0 ? std::optional<std::string>(std::move(out)) : std::nullopt;
+}
+
+struct PictureSize {
+  int64_t width = 0;
+  int64_t height = 0;
+};
+// The size a PNG says it has, or nothing when these bytes do not start as one.
+std::optional<PictureSize> PngSize(std::string_view bytes) {
+  using std::string_view_literals::operator""sv;
+  constexpr std::string_view kStart = "\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR"sv;
+  if (!bytes.starts_with(kStart) || bytes.size() < kStart.size() + 8) return std::nullopt;
+  const auto number = [&bytes](size_t at) {
+    int64_t value = 0;
+    for (const char c : bytes.substr(at, 4)) value = value << 8 | static_cast<unsigned char>(c);
+    return value;
+  };
+  return PictureSize{number(kStart.size()), number(kStart.size() + 4)};
+}
+
+// The folder and the name a picture goes to.
+struct PicturePlace {
+  fs::Folder folder;
+  std::string path;  // the folder's, in full
+  std::string name;
+};
+
+// The place a person named: an entry that is not there, of a folder that is. Says what is wrong otherwise.
+std::optional<std::string> PlaceFor(const std::string& word, PicturePlace* place) {
+  if (word.empty() || word.find('\0') != std::string::npos || !fs::ValidUtf8(word)) return "That is no path for a picture.";
+  const size_t slash = word.rfind('/');
+  const std::string folder = slash == std::string::npos ? "." : slash == 0 ? "/" : word.substr(0, slash);
+  place->name = slash == std::string::npos ? word : word.substr(slash + 1);
+  if (place->name.empty() || place->name == "." || place->name == "..") return "Name a file for the picture, not a folder.";
+  fs::OpenResult opened = fs::OpenResult::kFailed;
+  int error = 0;
+  // The folder is the person's choice: a link to it is followed once, and what is written then goes in the folder that was opened.
+  place->folder = fs::Folder::Open(folder, &opened, &error, /*follow_link=*/true);
+  if (!place->folder.ok()) return "The folder " + fs::ShownName(folder) + " cannot be used: " + (opened == fs::OpenResult::kMissing ? "it is not there" : fs::ErrnoText(error)) + ".";
+  place->path = fs::Canonical(folder, &error);
+  if (place->path.empty()) place->path = folder;
+  const fs::PathKind there = place->folder.Kind(place->name, &error);
+  if (there == fs::PathKind::kInaccessible) return fs::ShownName(word) + " cannot be looked at: " + fs::ErrnoText(error) + ".";
+  if (there != fs::PathKind::kAbsent) return "There is something at " + fs::ShownName(word) + " already. A picture is written to a new file only.";
+  return std::nullopt;
+}
+
+// A new folder of this picture's own in the user's temporary folder, which only the user may look in.
+std::optional<std::string> TemporaryPlace(const Context& context, PicturePlace* place) {
+  const std::string temp = !context.env.darwin_temp_dir.empty() ? context.env.darwin_temp_dir : context.env.Var("TMPDIR").value_or("/tmp");
+  std::string made = fs::Join(temp.empty() || temp[0] != '/' ? "/tmp" : temp, "crescent-screenshot-XXXXXX");
+  if (!mkdtemp(made.data())) return "A folder for the picture could not be made: " + fs::ErrnoText(errno) + ".";
+  fs::OpenResult opened = fs::OpenResult::kFailed;
+  int error = 0;
+  place->folder = fs::Folder::Open(made, &opened, &error);
+  place->path = made;
+  place->name = "screenshot.png";
+  if (!place->folder.ok()) return "The folder made for the picture could not be opened: " + fs::ErrnoText(error) + ".";
+  return std::nullopt;
+}
+
+}  // namespace
+
+int RunScreenshot(const Invocation& invocation, Context& context) {
+  const auto fail = [&](ErrorCode code, const std::string& message) { return Fail("screenshot", control::MakeError(code, message), nullptr, invocation, context); };
+  // Looked at before the browser is asked, so that nobody is asked about a site for a picture that has nowhere to go. The path is not sent.
+  const bool named = !invocation.positionals.empty();
+  PicturePlace place;
+  if (named) {
+    if (const std::optional<std::string> wrong = PlaceFor(invocation.positionals.front(), &place)) return fail(ErrorCode::kBadArgs, *wrong);
+  }
+  control::Request request;
+  request.verb = "screenshot";
+  request.args = Json::MakeObject();
+  if (invocation.Flag("full")) request.args.Set("full", true);
+  CallResult call;
+  if (const std::optional<int> failed = Page("screenshot", request, invocation, context, call)) return *failed;
+  const Json* png = call.data.is_object() ? call.data.Get("png") : nullptr;
+  fs::PublishRequest file;
+  std::optional<PictureSize> size;
+  if (png && png->is_string()) {
+    if (std::optional<std::string> bytes = DecodeBase64(png->as_string())) {
+      size = PngSize(*bytes);
+      file.text = std::move(*bytes);
+    }
+  }
+  if (!size) return fail(ErrorCode::kInternal, "The browser's reply holds no picture.");
+  if (!named) {
+    if (const std::optional<std::string> wrong = TemporaryPlace(context, &place)) return fail(ErrorCode::kInternal, *wrong);
+  }
+  const std::string path = fs::Join(place.path, place.name);
+  if (context.before_change) context.before_change(path);
+  file.name = place.name;
+  file.new_mode = 0600;
+  file.expect_absent = true;
+  const fs::PublishResult written = fs::PublishFile(place.folder, file);
+  if (written.verdict != fs::PublishVerdict::kWritten) {
+    if (!named) rmdir(place.path.c_str());
+    // Refused and changed are both a thing that came to the name since it was looked at.
+    return fail(ErrorCode::kInternal, written.verdict == fs::PublishVerdict::kFailed ? "The picture could not be written to " + fs::ShownName(path) + ": " + fs::ErrnoText(written.error) + "."
+                                                                                    : "Something came to " + fs::ShownName(path) + " meanwhile. It was left as it is, and the picture was not written.");
+  }
+  const bool cut = Set(call.data, "cut");
+  if (invocation.Flag("json")) {
+    Json data = Json::MakeObject();
+    data.Set("path", fs::DisplayName(path));
+    data.Set("width", size->width);
+    data.Set("height", size->height);
+    if (cut) data.Set("cut", true);
+    return Succeed(std::move(data), context);
+  }
+  context.out << fs::ShownName(path) << "\n";
+  if (cut) context.err << "The page is larger than a picture may be: it was cut.\n";
+  return kExitOk;
 }
 
 // ---- Acting on a page ----

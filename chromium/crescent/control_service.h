@@ -112,6 +112,8 @@ class ControlService {
   void StopAllScripts();
   // A tab's page has another document: the refs of its last snapshot end (section 4.2).
   void NewDocument(const std::string& live);
+  // The tabs or the windows of a throwaway session changed (ControlDispatcher::ThrowawayChanged).
+  void ThrowawayChanged(const std::string& place, bool open);
   // A private or Guest browser was added: a question on screen about handing over a tab goes away (`private_window`).
   void PrivateWindowAdded();
 

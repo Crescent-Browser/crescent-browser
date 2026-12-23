@@ -1,9 +1,13 @@
 // Copyright 2026 Crescent Authors. MIT License.
 #include "crescent/script_marks.h"
 
+#include <memory>
+#include <string>
 #include <utility>
 
 #include "base/no_destructor.h"
+#include "base/supports_user_data.h"
+#include "content/public/browser/browser_context.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/browser/web_contents_user_data.h"
 
@@ -24,6 +28,17 @@ class ScriptPageMark : public content::WebContentsUserData<ScriptPageMark> {
 
 WEB_CONTENTS_USER_DATA_KEY_IMPL(ScriptPageMark);
 
+// On the contexts of throwaway sessions: it goes with the context.
+struct ScriptContextMark : public base::SupportsUserData::Data {
+  std::string place;
+  bool downloads = false;
+};
+constexpr int kScriptContextKey = 0;
+
+ScriptContextMark* MarkOf(content::BrowserContext* context) {
+  return context ? static_cast<ScriptContextMark*>(context->GetUserData(&kScriptContextKey)) : nullptr;
+}
+
 struct Marks {
   size_t sessions = 0;
   base::RepeatingClosureList changed;
@@ -43,6 +58,13 @@ ScriptStops& ScriptStops::operator=(const ScriptStops&) = default;
 ScriptStops::~ScriptStops() = default;
 
 bool IsScriptPage(content::WebContents* page) { return page && ScriptPageMark::FromWebContents(page); }
+
+bool IsAutofillOff(content::WebContents* page) { return page && (IsScriptPage(page) || IsScriptContext(page->GetBrowserContext())); }
+
+bool AreDownloadsOff(content::BrowserContext* context) {
+  const ScriptContextMark* const mark = MarkOf(context);
+  return mark && !mark->downloads;
+}
 
 size_t ScriptSessionCount() { return TheMarks().sessions; }
 
@@ -73,6 +95,23 @@ void SetScriptSessionCount(size_t sessions) {
   if (TheMarks().sessions == sessions) return;
   TheMarks().sessions = sessions;
   TheMarks().changed.Notify();
+}
+
+bool IsScriptContext(content::BrowserContext* context) { return MarkOf(context) != nullptr; }
+
+void SetScriptContext(content::BrowserContext* context, std::string place) {
+  if (!MarkOf(context)) context->SetUserData(&kScriptContextKey, std::make_unique<ScriptContextMark>());
+  MarkOf(context)->place = std::move(place);
+  MarkOf(context)->downloads = false;
+}
+
+void AllowScriptDownloads(content::BrowserContext* context) {
+  if (ScriptContextMark* const mark = MarkOf(context)) mark->downloads = true;
+}
+
+std::string ScriptContextPlace(content::BrowserContext* context) {
+  const ScriptContextMark* const mark = MarkOf(context);
+  return mark ? mark->place : std::string();
 }
 
 void SetScriptStops(ScriptStops stops) { TheMarks().stops = std::move(stops); }

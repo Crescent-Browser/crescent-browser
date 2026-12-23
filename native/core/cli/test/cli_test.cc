@@ -57,6 +57,7 @@
 #include "native/core/config/settings_map.h"
 #include "native/core/config/theme_files.h"
 #include "native/core/control/command_classes.h"
+#include "native/core/control/page_read.h"
 #include "native/core/control/protocol.h"
 #include "native/core/control/run_dir.h"
 
@@ -5881,7 +5882,134 @@ void ControlPages() {
   CheckCode(wrong({"close", "t1"}).code, 2, "close takes no word");
   CheckCode(wrong({"reload"}).code, 3, "used rightly, with no browser");
 
-  CheckHas(RunControl(root.path, {"open", "--help"}).out, "Usage: crescent open <url> [--focus] [--session <name>]", "the usage of open");
+  CheckHas(RunControl(root.path, {"open", "--help"}).out, "Usage: crescent open <url> [--focus] [--isolated] [--session <name>]", "the usage of open");
+}
+
+// `screenshot`: where the picture goes. The browser is given no path, and nothing that is there is ever written over.
+void ControlScreenshot() {
+  g_section = "screenshot";
+  ShortFolder root;
+  Check(!root.path.empty(), "a temporary folder");
+  const std::string data = root.path + "/data";
+  const Launch launch = Launched(root.path, data);
+  const std::string shots = fs::canonical(root.path).string() + "/shots";
+  PrivateFolder(shots);
+  // The start of a PNG of 1280 by 800, and a few bytes more.
+  const std::string base64 = "iVBORw0KGgoAAAANSUhEUgAABQAAAAMgCAYAAAByZXN0IQ==";
+  const std::string bytes("\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR\0\0\x05\0\0\0\x03\x20\x08\x06\0\0\0rest!", 34);
+  const auto reply = [](const std::string& members) { return "{\"v\":1,\"id\":\"1\",\"ok\":true,\"data\":{" + members + "}}"; };
+  const std::string picture = reply("\"png\":\"" + base64 + "\"");
+  struct Ran {
+    Result result;
+    std::vector<std::string> seen;
+  };
+  const auto run = [&](std::vector<std::string> args, const std::string& answer, std::function<void(const std::string&)> before = {}, const std::string& temp = {}) {
+    FakeBrowser browser(launch.socket, Answering({answer}));
+    args.insert(args.end(), {"--user-data-dir", data});
+    cli::Environment env;
+    env.os = config::Os::kMac;
+    env.vars.emplace("HOME", root.path + "/home");
+    // The picture's folder when no place is named, and the run folder of the channel.
+    env.darwin_temp_dir = temp.empty() ? root.path : temp;
+    std::ostringstream out, err;
+    cli::Context context{env, out, err};
+    context.control_timeouts = {10000, 30000};
+    context.before_change = std::move(before);
+    Ran ran;
+    ran.result.code = cli::Run(args, cli::DefaultCommands(), context);
+    ran.result.out = out.str();
+    ran.result.err = err.str();
+    ran.seen = browser.Stop();
+    return ran;
+  };
+  const auto held = [](const std::string& path) {
+    std::ifstream in(path, std::ios::binary);
+    return in ? std::string(std::istreambuf_iterator<char>(in), {}) : std::string("<none>");
+  };
+  const auto mode = [](const std::string& path) {
+    struct stat info = {};
+    return lstat(path.c_str(), &info) == 0 ? static_cast<int>(info.st_mode & 07777) : -1;
+  };
+  const auto temporaries = [&] {
+    size_t count = 0;
+    for (const std::string& name : NamesIn(root.path)) count += name.rfind("crescent-screenshot-", 0) == 0 ? 1 : 0;
+    return count;
+  };
+
+  Ran ran = run({"screenshot", shots + "/a.png"}, picture);
+  CheckCode(ran.result.code, 0, "a picture: " + ran.result.err);
+  CheckEq(ran.result.out, shots + "/a.png\n", "its path is printed");
+  Check(held(shots + "/a.png") == bytes, "the bytes the browser gave are in it");
+  CheckEq(std::to_string(mode(shots + "/a.png")), std::to_string(0600), "for the user alone");
+  Check(ran.seen.size() == 2 && ran.seen[1].find("a.png") == std::string::npos && ran.seen[1].find("shots") == std::string::npos, "and the browser was told no path");
+  Check(NamesIn(shots) == std::vector<std::string>{"a.png"}, "nothing else is left in the folder");
+
+  ran = run({"screenshot", shots + "/b.png", "--full", "--json"}, reply("\"png\":\"" + base64 + "\",\"cut\":true"));
+  CheckEq(ran.result.out, "{\"success\":true,\"data\":{\"path\":\"" + shots + "/b.png\",\"width\":1280,\"height\":800,\"cut\":true}}\n", "--json, with no picture in it");
+  Check(ran.seen.size() == 2 && ran.seen[1].find("\"full\":true") != std::string::npos, "--full is sent");
+  CheckHas(run({"screenshot", shots + "/c.png"}, reply("\"png\":\"" + base64 + "\",\"cut\":true")).result.err, "it was cut", "a cut one says so");
+
+  // With no path: a folder of its own, that only the user may look in.
+  ran = run({"screenshot"}, picture);
+  CheckCode(ran.result.code, 0, "no path: " + ran.result.err);
+  std::string made = ran.result.out.substr(0, ran.result.out.empty() ? 0 : ran.result.out.size() - 1);
+  Check(held(made) == bytes && made.starts_with(root.path) && made.ends_with("/screenshot.png"), "a new file in the temporary folder: " + made);
+  CheckEq(std::to_string(mode(fs::path(made).parent_path().string())), std::to_string(0700), "which is private");
+  CheckEq(std::to_string(temporaries()), "1", "one folder a picture");
+
+  // What is there stays: a file, a link that leads nowhere, a link to a file, a folder. The browser is not asked.
+  { std::ofstream(shots + "/mine.png") << "mine"; }
+  fs::create_symlink("nowhere", shots + "/dangling.png");
+  fs::create_symlink("mine.png", shots + "/link.png");
+  PrivateFolder(shots + "/folder.png");
+  for (const char* name : {"mine.png", "dangling.png", "link.png", "folder.png"}) {
+    ran = run({"screenshot", shots + "/" + name}, picture);
+    CheckCode(ran.result.code, 2, std::string("something is at ") + name);
+    Check(ran.seen.empty(), "and no browser is asked");
+  }
+  CheckEq(held(shots + "/mine.png"), "mine", "the file is as it was");
+  Check(!fs::exists(shots + "/nowhere"), "nothing was made through the link");
+  for (const std::string& bad : {shots + "/", shots + "/..", shots + "/none/a.png", shots + "/mine.png/a.png", std::string(".."), std::string("")}) {
+    ran = run({"screenshot", bad}, picture);
+    CheckCode(ran.result.code, 2, "no place for a picture: " + bad);
+    Check(ran.seen.empty(), "and no browser is asked");
+  }
+  Check(!fs::exists(shots + "/none"), "no folder is made");
+
+  // A file, or a link, that comes while the picture is taken is not written over or through.
+  ran = run({"screenshot", shots + "/late.png"}, picture, [](const std::string& path) { std::ofstream(path) << "late"; });
+  CheckCode(ran.result.code, 1, "a file that came meanwhile");
+  CheckEq(held(shots + "/late.png"), "late", "is as it was");
+  ran = run({"screenshot", shots + "/later.png"}, picture, [](const std::string& path) { fs::create_symlink("target.png", path); });
+  CheckCode(ran.result.code, 1, "a link that came meanwhile");
+  Check(!fs::exists(shots + "/target.png") && fs::is_symlink(shots + "/later.png"), "is not followed");
+  // The folder is the one that was looked at, wherever its name leads by then.
+  ran = run({"screenshot", shots + "/moved/a.png"}, picture);
+  CheckCode(ran.result.code, 2, "a folder that is not there");
+  PrivateFolder(shots + "/moved");
+  ran = run({"screenshot", shots + "/moved/a.png"}, picture, [&](const std::string&) {
+    fs::rename(shots + "/moved", shots + "/was");
+    fs::create_symlink(root.path, shots + "/moved");
+  });
+  Check(held(shots + "/was/a.png") == bytes && !fs::exists(root.path + "/a.png"), "a folder swapped for a link meanwhile leads nowhere");
+  // A link to a folder that the person names is followed.
+  fs::create_symlink("was", shots + "/by-link");
+  CheckEq(run({"screenshot", shots + "/by-link/b.png"}, picture).result.out, shots + "/was/b.png\n", "a folder named by a link, printed as what it is");
+
+  // A reply that is no picture writes nothing, and leaves no folder.
+  const size_t before = NamesIn(shots).size();
+  for (const std::string& answer : {reply("\"other\":1"), reply("\"png\":\"\""), reply("\"png\":\"bm90IGEgcGljdHVyZQ==\""), reply("\"png\":\"" + base64.substr(0, base64.size() - 1) + "\""),
+                                    reply("\"png\":\"iVBORw0KGgo*AAAANSUhEUgAABQAAAAMgCAYAAAByZXN0IQ==\""), reply("\"png\":7")}) {
+    CheckCode(run({"screenshot", shots + "/none.png"}, answer).result.code, 1, "no picture: " + answer);
+    CheckCode(run({"screenshot"}, answer).result.code, 1, "nor without a path");
+  }
+  Check(NamesIn(shots).size() == before && temporaries() == 1, "and nothing was written");
+  const auto refused = [](const std::string& code) { return "{\"v\":1,\"id\":\"1\",\"ok\":false,\"error\":{\"code\":\"" + code + "\",\"message\":\"No.\"}}"; };
+  CheckCode(run({"screenshot"}, refused("not_for_scripts")).result.code, 4, "a page a rule covers");
+  CheckCode(run({"screenshot"}, refused("too_large")).result.code, control::ExitCodeForName("too_large"), "one too large");
+  Check(temporaries() == 1, "and no folder is made for it");
+  // The temporary folder is not there.
+  CheckCode(run({"screenshot"}, picture, [&](const std::string& path) { fs::remove_all(fs::path(path).parent_path()); }).result.code, 1, "a folder that went");
 }
 
 // The verbs that read a page: what each sends, what it prints, and its exit codes.
@@ -5988,6 +6116,41 @@ void ControlReads() {
   CheckEq(run({"wait", "--load", "load"}, reply(R"("waited":"load","ms":9)")).sent, R"(wait {"load":"load"} @default)", "a load state");
   CheckEq(run({"wait", "--load", "domcontentloaded"}, reply(R"("waited":"domcontentloaded","ms":9)")).sent, R"(wait {"load":"domcontentloaded"} @default)", "another");
   CheckEq(run({"wait", "9999999999999999999999"}, reply(R"("waited":"time","ms":9)")).sent, "nothing", "a number too large is refused before any browser is asked");
+
+  // eval
+  ran = run({"open", "example.com", "--isolated", "--session", "check"}, reply(R"("tab":"t1","sessionKey":"k-1_x","isolated":true,"loaded":true)"));
+  CheckEq(ran.sent, R"(open {"url":"https://example.com","isolated":true} @check)", "open --isolated");
+  CheckHas(ran.result.err, "throwaway session", "says what was started");
+  CheckHas(ran.result.out, "export CRESCENT_SESSION_KEY=k-1_x\n", "with its key");
+  CheckEq(run({"tab", "new", "--isolated"}, reply(R"("tab":"t1")")).sent, R"(tab.new {"isolated":true} @default)", "tab new --isolated");
+  ran = run({"eval", "1.5 + 1"}, reply(R"("resultJson":"2.5")"));
+  CheckEq(ran.sent, R"(eval {"script":"1.5 + 1"} @default)", "eval sends the script");
+  CheckEq(ran.result.out, "2.5\n", "and prints the JSON, a fraction whole");
+  ran = run({"eval", "x", "--json"}, reply(R"("resultJson":"{\"a\":[1.25,\"b\"]}")"));
+  CheckEq(ran.result.out, "{\"success\":true,\"data\":{\"result\":{\"a\":[1.25,\"b\"]}}}\n", "--json has the value itself, on one line");
+  ran = run({"eval", "x", "--json"}, reply(R"("resultJson":"null","navigated":true,"refsValid":false)"));
+  CheckEq(ran.result.out, "{\"success\":true,\"data\":{\"result\":null,\"navigated\":true}}\n", "and that the tab moved on");
+  ran = run({"eval", "x"}, reply(R"("resultJson":"\"a\u001b[31m\u202eb\"")"));
+  CheckNo(ran.result.out, "\x1b", "what a page gives does not write to the terminal");
+  CheckNo(ran.result.out, "\xE2\x80\xAE", "nor turn a line around");
+  CheckCode(run({"eval", "x"}, reply(R"("other":1)")).result.code, 1, "a reply with no result");
+  CheckCode(run({"eval", "x", "--json"}, reply(R"("resultJson":"1\n{\"success\":false}")")).result.code, 1, "or one of two lines");
+  {
+    // The helper appends its own option, which after "--" would be a word, so this one names the folder first.
+    FakeBrowser browser(launch.socket, Answering({reply(R"("resultJson":"-1")")}));
+    const Result after = RunControl(root.path, {"eval", "--user-data-dir", data, "--", "-1"});
+    CheckCode(after.code, 0, "a script that starts with a dash goes after --");
+    CheckEq(after.out, "-1\n", "and runs");
+    CheckEq(std::to_string(browser.Stop().size()), "2", "and is sent");
+  }
+  CheckCode(run({"eval", "document.cookie"}, refused(R"({"code":"eval_not_allowed","message":"Not in your Profile."})")).result.code, 4, "eval_not_allowed is a refusal");
+  CheckCode(run({"eval", "x("}, refused(R"({"code":"eval_failed","message":"The script failed: SyntaxError"})")).result.code, 1, "eval_failed");
+  CheckEq(run({"eval", std::string(control::kMaxEvalScript + 1, 'a')}, reply(R"("resultJson":"1")")).sent, "nothing", "too long a script is not sent");
+  {
+    const Result words = RunControl(root.path, {"eval", "1", "--hunter2"});
+    CheckCode(words.code, 2, "an option it does not take");
+    CheckNo(words.out + words.err, "hunter2", "which is not said back, as it may be a part of the script");
+  }
 
   // Errors: their exit codes, and nothing of the page in them.
   CheckCode(run({"get", "text", "h1"}, refused(R"({"code":"not_found","message":"No element matches that selector."})")).result.code, 1, "not_found");
@@ -6437,6 +6600,7 @@ int main(int argc, char** argv) {
   ControlActions();
   ControlPages();
   ControlReads();
+  ControlScreenshot();
   ControlInstances();
   ControlBundle();
   std::error_code ec;

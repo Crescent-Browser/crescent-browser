@@ -45,7 +45,7 @@ int main(int argc, char** argv) {
   // fixing the folder, so it always reads it. `crescent config check` says what is wrong, safe mode or not.
   // A variable that is set to nothing is still set: a request for an empty folder is refused, not skipped (config/loader.h).
   for (const char* name : {"HOME", "USERPROFILE", "XDG_CONFIG_HOME", "XDG_STATE_HOME", "XDG_RUNTIME_DIR", "CRESCENT_CONFIG_DIR", "APPDATA", "CRESCENT_USER_DATA_DIR",
-                           "CRESCENT_CONTROL_ENDPOINT", "CRESCENT_CAUSE", "CRESCENT_SESSION_KEY"}) {
+                           "CRESCENT_CONTROL_ENDPOINT", "CRESCENT_CAUSE", "CRESCENT_SESSION_KEY", "TMPDIR"}) {
     if (const char* value = std::getenv(name)) env.vars[name] = value;
   }
 #if defined(__APPLE__)

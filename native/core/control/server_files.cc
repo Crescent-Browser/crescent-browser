@@ -6,8 +6,11 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <exception>
 #include <optional>
+#include <string_view>
+#include <utility>
 
 #include "native/core/fs/fs.h"
 
@@ -177,6 +180,122 @@ void RemoveStaleControlFiles(const ControlPaths& paths, unsigned long uid) {
     run.Unlink(name + ".json");
   }
   control.Unlink(kEndpointFileName);
+}
+
+namespace {
+
+// More ids than a launch could leave, and their lines.
+constexpr size_t kMaxSessionsRecord = size_t{64} << 10;
+// Deeper than a page that is saved whole can go.
+constexpr int kMaxSessionDepth = 16;
+
+// The ids of the record, or nothing when it cannot be read: then nothing is made or removed by it. An absent one has none.
+std::optional<std::vector<std::string>> RecordedSessions(const std::string& control_folder, unsigned long uid) {
+  std::string text;
+  std::vector<std::string> ids;
+  switch (ReadPrivateFile(control_folder, kSessionsRecordName, uid, kMaxSessionsRecord, &text)) {
+    case PrivateRead::kAbsent:
+      return ids;
+    case PrivateRead::kRefused:
+      return std::nullopt;
+    case PrivateRead::kOk:
+      break;
+  }
+  for (size_t start = 0; start < text.size();) {
+    const size_t end = std::min(text.find('\n', start), text.size());
+    std::string id = text.substr(start, end - start);
+    if (IsSessionFolderId(id)) ids.push_back(std::move(id));
+    start = end + 1;
+  }
+  return ids;
+}
+
+bool RecordSessions(const std::string& control_folder, const std::vector<std::string>& ids, std::string* why) {
+  std::string text;
+  for (const std::string& id : ids) text += id + "\n";
+  return WritePrivateFile(fs::Join(control_folder, kSessionsRecordName), text, why);
+}
+
+// Every step names an entry of an open folder, so a link in the way is unlinked and never followed.
+bool RemoveTree(const fs::Folder& parent, const std::string& name, int depth) {
+  switch (parent.Kind(name)) {
+    case fs::PathKind::kAbsent:
+      return true;
+    case fs::PathKind::kInaccessible:
+      return false;
+    case fs::PathKind::kFolder:
+      break;
+    case fs::PathKind::kFile:
+    case fs::PathKind::kLink:
+    case fs::PathKind::kOther:
+      return parent.Unlink(name) == 0;
+  }
+  if (depth >= kMaxSessionDepth) return false;
+  fs::OpenResult opened = fs::OpenResult::kFailed;
+  const fs::Folder folder = parent.OpenChild(name, &opened);
+  int error = 0;
+  if (opened != fs::OpenResult::kOk) return false;
+  const std::vector<std::string> names = folder.Names(&error);
+  if (error != 0) return false;
+  bool all = true;
+  for (const std::string& entry : names) all = RemoveTree(folder, entry, depth + 1) && all;
+  return all && parent.RemoveFolder(name) == 0;
+}
+
+// Whether nothing is left of this id.
+bool RemoveOne(const std::string& control_folder, unsigned long uid, const std::string& id) {
+  fs::Folder control;
+  std::string why;
+  if (OpenPrivateFolder(control_folder, uid, &control, &why) != Safety::kSafe) return false;
+  if (control.Kind(kSessionsFolderName) == fs::PathKind::kAbsent) return true;
+  fs::OpenResult opened = fs::OpenResult::kFailed;
+  const fs::Folder sessions = control.OpenChild(kSessionsFolderName, &opened);
+  return opened == fs::OpenResult::kOk && RemoveTree(sessions, id, 0);
+}
+
+}  // namespace
+
+bool IsSessionFolderId(std::string_view id) {
+  return id.size() == 32 && std::ranges::all_of(id, [](char c) { return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'); });
+}
+
+bool MakeSessionDownloads(const std::string& control_folder, unsigned long uid, const std::string& id, std::string* downloads, std::string* why) {
+  if (!IsSessionFolderId(id)) {
+    *why = "that is no session's id";
+    return false;
+  }
+  std::optional<std::vector<std::string>> ids = RecordedSessions(control_folder, uid);
+  if (!ids) {
+    *why = "the record of the throwaway sessions cannot be read";
+    return false;
+  }
+  ids->push_back(id);
+  if (!RecordSessions(control_folder, *ids, why)) return false;
+  const std::string sessions = fs::Join(control_folder, kSessionsFolderName);
+  if (!MakePrivateFolder(sessions, uid, why)) return false;
+  const std::string own = fs::Join(sessions, id);
+  *downloads = fs::Join(own, "downloads");
+  return MakePrivateFolder(own, uid, why) && MakePrivateFolder(*downloads, uid, why);
+}
+
+bool RemoveSessionFolder(const std::string& control_folder, unsigned long uid, const std::string& id) {
+  if (!IsSessionFolderId(id) || !RemoveOne(control_folder, uid, id)) return false;
+  std::optional<std::vector<std::string>> ids = RecordedSessions(control_folder, uid);
+  std::string why;
+  if (!ids) return false;
+  if (std::erase(*ids, id) == 0) return true;
+  return RecordSessions(control_folder, *ids, &why);
+}
+
+void RemoveLeftSessionFolders(const std::string& control_folder, unsigned long uid) {
+  const std::optional<std::vector<std::string>> ids = RecordedSessions(control_folder, uid);
+  if (!ids || ids->empty()) return;
+  std::vector<std::string> left;
+  for (const std::string& id : *ids) {
+    if (!RemoveOne(control_folder, uid, id)) left.push_back(id);
+  }
+  std::string why;
+  if (left.size() != ids->size()) RecordSessions(control_folder, left, &why);
 }
 
 ScriptLogFile::ScriptLogFile(std::string folder, unsigned long uid, size_t max_bytes) : folder_(std::move(folder)), uid_(uid), max_bytes_(max_bytes) {}

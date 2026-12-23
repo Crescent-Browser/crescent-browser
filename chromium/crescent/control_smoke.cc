@@ -214,6 +214,7 @@ struct HostState {
   std::vector<std::string> shown_tabs;  // live ids
   std::vector<std::string> held;        // the live tabs the page sessions hold, as last told
   size_t sessions = 0;
+  std::vector<std::string> places;      // the places of the throwaway sessions, as last told
   // What the browser says of every close, when the test wants one that the tabs' facts would not give.
   std::optional<control::CloseOutcome> close_outcome;
   bool split_picker = false;  // a window shows the picker of a new split pane
@@ -324,6 +325,17 @@ class FakeHost : public crescent::ControlHost {
       tab.live = "live-" + tab.id;
       tab.url = url;
       tab.title = "Title of " + tab.id;
+      if (window.empty()) {
+        // The window of a throwaway session that starts.
+        const std::string number = base::NumberToString(100 + state_->pages_made);
+        control::WindowTabs made;
+        made.id = number;
+        made.profile_dir = profile_dir;
+        made.normal = true;
+        made.tabs = {tab};
+        state_->browsing[profile_dir].windows.push_back(std::move(made));
+        return control::OpenedTab{control::OpenResult::kOpened, tab.id, number, url, tab.live};
+      }
       for (control::WindowTabs& listed : state_->browsing[profile_dir].windows) {
         if (listed.id == window) listed.tabs.push_back(tab);
       }
@@ -485,10 +497,13 @@ class FakeHost : public crescent::ControlHost {
     status.checked = check;
     std::move(done).Run(std::move(status));
   }
-  void ShowSessions(const std::vector<control::HeldTab>& tabs, size_t sessions) override {
+  void ShowSessions(const std::vector<control::HeldTab>& tabs, size_t sessions, const std::vector<std::string>& places) override {
     state_->held.clear();
     for (const control::HeldTab& tab : tabs) state_->held.push_back(tab.live);
     state_->sessions = sessions;
+    state_->places = places;
+    // A throwaway context that no session is in goes with its windows, as in the browser.
+    std::erase_if(state_->browsing, [&places](const auto& one) { return control::IsIsolatedPlace(one.first) && std::ranges::count(places, one.first) == 0; });
   }
 
  private:
@@ -1184,7 +1199,7 @@ void Refusals() {
   World world;
   Check(world.Listen(), "listening");
 
-  const cli::CallResult moves = Call(world, "screenshot");
+  const cli::CallResult moves = Call(world, "instances");
   Check(Code(moves) == "unsupported" && world.host.shown == 0, "nobody is asked to allow what has no handler: " + Code(moves));
   const cli::CallResult later = Call(world, "get.html");
   Check(Code(later) == "unsupported" && later.error->message.find("not in this version") != std::string::npos, "a verb that is not in this version: " + Code(later));
@@ -4498,7 +4513,21 @@ void CallsThatWaitForGrants() {
   Check(Has(line, "The session this was asked for has ended."), "a waiting call is answered when its session ends: " + line);
   Settle(base::Seconds(3));
   Check(!went("r.example/4") && world.host.sessions == 0, "and makes no session anew");
+  // A throwaway session needs nothing of what is stored.
+  Json isolated = Args("url", Json("https://t.example/"));
+  isolated.Set("isolated", true);
+  const std::shared_ptr<Asking> at_once = AskFor(world, PageRequest("open", isolated, std::string(), "check"));
+  Check(at_once->Outcome().empty() && !at_once->held->load() && !world.service->grants().loaded(), "a throwaway session does not wait: " + at_once->Outcome());
+  Check(AskFor(world, PageRequest("get.title", Json::MakeObject(), std::string(), "check"))->Outcome().empty(), "nor does what it shows");
+  // A call for a session of the person's Profile waits, and a throwaway one takes the name meanwhile: the call is not done in it.
+  std::string named;
+  control::Serialize(PageRequest("open", Args("url", Json("https://r.example/5")), std::string(), "named"), &named);
+  Check(caller.Write(named + "\n"), "open");
+  Settle(base::Milliseconds(300));
+  Check(AskFor(world, PageRequest("open", isolated, std::string(), "named"))->Outcome().empty(), "a throwaway session of the same name");
   world.keys->Answer();
+  line = caller.Line().value_or(std::string());
+  Check(Has(line, "another one now") && !went("r.example/5"), "what waited for the other is not done in it: " + line);
 }
 
 // A call the person allowed, whose grant ends before it runs, is refused. Two calls of one script session wait on one question; the first of them takes long.
@@ -4576,6 +4605,168 @@ void ACallWhoseTabMovedBeforeItRan() {
         "what they allow is for that site and that tab: " + moved->Outcome());
 }
 
+// ---- Throwaway sessions ----
+
+// What a page of the throwaway sessions says to a script of the caller's.
+control::CdpReply AnswerEval(const std::string& method, const Json& params) {
+  if (method == "Page.captureScreenshot") return Answered(R"({"data":"cGljdHVyZQ=="})");
+  if (method != "Runtime.evaluate") return AnswerRead(ReadPage(), method, params);
+  const Json* const expression = params.Get("expression");
+  if (expression && expression->is_string() && expression->as_string() == "throw") {
+    return Answered(R"({"result":{"type":"object"},"exceptionDetails":{"text":"Uncaught","exception":{"type":"object","description":"Error: no"}}})");
+  }
+  return Answered(R"({"result":{"type":"number"},"resultJson":"42"})");
+}
+
+void ThrowawaySessions() {
+  World world;
+  world.host.real_tabs = true;
+  world.host.browsing = {{"Default", PageBrowsing()}};
+  world.host.windows = {{"Default", true, false, "7"}};
+  world.host.cdp_answer =
+      base::BindLambdaForTesting([](const std::string& live, const std::string& method, const Json& params) { return AnswerEval(method, params); });
+  Check(world.Listen(), "listening");
+  Check(Until([&] { return world.service->grants().loaded(); }), "the grants are read");
+  auto caller = std::make_unique<Raw>(world.SocketFile());
+  Check(!caller->Greet(world.Token()).empty(), "hello");
+  const auto reply = [&caller](const control::Request& request) { return ReplyBytes(*caller, request); };
+  const auto evaluated = [&world] {
+    return std::ranges::count_if(world.host.cdp_sent, [](const std::string& what) { return what.ends_with(" Runtime.evaluate"); });
+  };
+  const auto isolated = [](const std::string& url) {
+    Json args = Args("url", Json(url));
+    args.Set("isolated", true);
+    return args;
+  };
+  const Json script = Args("script", Json("document.cookie /*what-a-script-says*/"));
+  using Places = std::vector<std::string>;
+
+  // In the person's Profile, eval is refused whatever is granted, and nobody is asked for it.
+  std::string line = reply(PageRequest("eval", script));
+  Check(Has(line, "\"code\":\"eval_not_allowed\"") && !world.host.prompt, "with no session: " + line);
+  line = reply(PageRequest("open", Args("url", Json("https://a.example/"))));
+  Check(Has(line, "\"sessionKey\":\"secret-1\""), "a session in the Profile: " + line);
+  std::shared_ptr<Asking> asking = AskFor(world, PageRequest("click", Args("selector", Json("#go")), "secret-1"));
+  Check(Until([&] { return world.host.prompt.has_value(); }), "the person is asked for the site");
+  if (world.host.prompt) world.host.Press(control::PromptChoice::kUntilQuit, control::SiteAccess::kAct);
+  asking->Outcome();
+  line = reply(PageRequest("eval", script, "secret-1"));
+  Check(Has(line, "\"code\":\"eval_not_allowed\"") && !world.host.prompt && evaluated() == 0, "with the site allowed until the browser quits: " + line);
+  // A picture of a page needs the site as a read does.
+  line = reply(PageRequest("screenshot", Json::MakeObject(), "secret-1"));
+  Check(Has(line, "\"png\":\"cGljdHVyZQ==\"") && !world.host.prompt && world.host.cdp_sent.back().ends_with(" Page.captureScreenshot"), "a picture of a site that was allowed: " + line);
+  line = reply(PageRequest("open", isolated("https://t.example/"), "secret-1"));
+  Check(Has(line, "\"code\":\"bad_args\"") && world.host.places.empty(), "a session of the Profile does not become a throwaway one: " + line);
+
+  // A throwaway session: a place, a window and a tab of its own. No site is asked about.
+  const int shown = world.host.shown;
+  line = reply(PageRequest("open", isolated("https://t.example/one?q=word"), std::string(), "check"));
+  Check(Has(line, "\"tab\":\"t1\"") && Has(line, "\"isolated\":true") && world.host.places == Places{"Default/isolated-1"} && world.host.sessions == 2,
+        "--isolated starts one: " + line);
+  Check(world.host.acted.back() == "open Default/isolated-1 new [] https://t.example/one?q=word background", "in a window of its own: " + world.host.acted.back());
+  const std::string first = "live-page-" + base::NumberToString(world.host.pages_made);
+  line = reply(PageRequest("eval", script, std::string(), "check"));
+  Check(Has(line, "\"resultJson\":\"42\"") && evaluated() == 1 && world.host.cdp_sent.back() == first + " Runtime.evaluate", "eval runs there: " + line);
+  line = reply(PageRequest("eval", Args("script", Json("throw")), std::string(), "check"));
+  Check(Has(line, "\"code\":\"eval_failed\"") && Has(line, "Error: no"), "what it throws is said: " + line);
+  line = reply(PageRequest("reload", Json::MakeObject(), std::string(), "check"));
+  Check(Has(line, "\"loaded\":true"), "a page verb goes to it by its name alone: " + line);
+  line = reply(PageRequest("get.url", Json::MakeObject(), std::string(), "check"));
+  Check(Has(line, "https://t.example/one?q=word"), "and shows it whole: " + line);
+  line = reply(PageRequest("screenshot", Json::MakeObject(), std::string(), "check"));
+  Check(Has(line, "\"png\":\"cGljdHVyZQ==\""), "and a picture of it is given: " + line);
+  Check(world.host.shown == shown && !world.host.prompt, "nobody is asked for any of it");
+  line = reply(PageRequest("tab.adopt", Args("tab", Json(kToday)), std::string(), "check"));
+  Check(Has(line, "\"code\":\"bad_args\"") && !world.host.prompt, "it takes no tab of the person's: " + line);
+  line = reply(PageRequest("eval", script, "secret-1"));
+  Check(Has(line, "\"code\":\"eval_not_allowed\""), "and lets no other session run a script: " + line);
+
+  // The log says what it was, and neither where nor what ran.
+  std::string log = Read(world.LogFile());
+  Check(Has(log, "\"throwaway\":true") && Has(log, "\"verb\":\"eval\""), "the log says a throwaway session ran one: " + log);
+  Check(!Has(log, "t.example") && !Has(log, "what-a-script-says") && !Has(log, "cGljdHVyZQ"), "with no address of it and nothing of the script or of a picture: " + log);
+
+  // Nothing of it is in what a script is told of the person's windows.
+  const Json lists = DataOfLine(reply(PageRequest("tab.list")));
+  Check(!Has(Written(lists), "t.example"), "another session's list does not show it");
+
+  // A page of it opens another tab: it is the session's. The last tab closed ends the session.
+  const std::string place = "Default/isolated-1";
+  control::TabFacts popup;
+  popup.id = "popup";
+  popup.live = "live-popup";
+  popup.url = "https://t.example/popup";
+  world.host.browsing[place].windows.front().tabs.push_back(popup);
+  world.service->ThrowawayChanged(place, /*open=*/true);
+  Check(std::ranges::count(world.host.held, std::string("live-popup")) == 1, "a tab its page opened is held");
+  line = reply(PageRequest("tab.list", Json::MakeObject(), std::string(), "check"));
+  Check(Has(line, "\"t2\""), "and has a number: " + line);
+  // Refused before its place is looked for: by the picker of a split view, and by a wrong word, which comes before the Profile is known.
+  world.host.split_picker = true;
+  line = reply(PageRequest("open", Args("url", Json("https://t.example/picker")), std::string(), "check"));
+  world.host.split_picker = false;
+  Check(Has(line, "\"code\":\"busy\""), "refused while a picker shows: " + line);
+  Json wrong = Args("url", Json("https://t.example/wrong"));
+  wrong.Set("nothing", true);
+  line = reply(PageRequest("open", wrong, std::string(), "check"));
+  Check(Has(line, "\"code\":\"bad_args\""), "refused for what it says: " + line);
+  world.host.browsing[place].windows.front().tabs.clear();
+  world.service->ThrowawayChanged(place, /*open=*/true);
+  Check(world.host.places.empty() && world.host.sessions == 1, "with its last tab the session ends, and its context with it");
+  line = reply(PageRequest("eval", script, std::string(), "check"));
+  Check(Has(line, "\"code\":\"tab_gone\"") && Has(line, "has ended"), "its script is told: " + line);
+  const size_t acted = world.host.acted.size();
+  line = reply(PageRequest("open", Args("url", Json("https://t.example/two")), std::string(), "check"));
+  Check(Has(line, "\"code\":\"tab_gone\"") && world.host.acted.size() == acted, "and does not go on in the person's Profile: " + line);
+  Check(Has(reply(PageRequest("close", Json::MakeObject(), std::string(), "check")), "\"ok\":true"), "close takes note");
+  line = reply(PageRequest("open", Args("url", Json("https://a.example/two")), std::string(), "check"));
+  Check(Has(line, "\"tab\":\"t1\"") && world.host.places.empty(), "then the name is free: " + line);
+  // No call that names it has said where it wanted to go, not even one that did not say --isolated and was refused. One in the Profile does.
+  log = Read(world.LogFile());
+  Check(!Has(log, "t.example"), "no address of any call that named it: " + log);
+  const std::string in_profile = log.substr(log.rfind('\n', log.size() - 2) + 1);
+  Check(Has(in_profile, "\"session\":\"check\"") && Has(in_profile, "https://a.example") && !Has(in_profile, "throwaway"), "and with the name free the log says the site: " + in_profile);
+  reply(PageRequest("close", Json::MakeObject(), std::string(), "check"));
+
+  // A place is never used twice, and its window's end is the session's.
+  line = reply(PageRequest("tab.new", isolated("https://t.example/three"), std::string(), "again"));
+  Check(world.host.places == Places{"Default/isolated-2"}, "the next is another place: " + line);
+  world.service->ThrowawayChanged(place, /*open=*/false);
+  Check(world.host.places == Places{"Default/isolated-2"}, "what is said of a place that has ended ends no other");
+  world.service->ThrowawayChanged("Default/isolated-2", /*open=*/false);
+  Check(world.host.places.empty(), "its window closed: it ends");
+
+  // Stop on one tab ends all of it, with a script that is running in it.
+  reply(PageRequest("tab.new", isolated("https://t.example/four"), std::string(), "stopped"));
+  reply(PageRequest("tab.new", Args("url", Json("https://t.example/five")), std::string(), "stopped"));
+  const std::string last = "live-page-" + base::NumberToString(world.host.pages_made);
+  Check(world.host.places.size() == 1 && std::ranges::count(world.host.held, last) == 1, "two tabs of one throwaway session");
+  world.host.hold_cdp = true;
+  asking = AskFor(world, PageRequest("eval", script, std::string(), "stopped"));
+  Check(Until([&] { return !world.host.held_cdp.empty(); }), "a script is running");
+  world.service->StopTab(last, "https://t.example");
+  Check(world.host.places.empty() && !std::ranges::count(world.host.held, last), "Stop ends the whole session");
+  Check(!asking->Outcome().empty() && world.host.reads.empty(), "and the script's call: " + asking->Outcome());
+  world.host.hold_cdp = false;
+  world.host.held_cdp.clear();
+
+  // Stop all, and the channel turned off.
+  reply(PageRequest("tab.new", isolated("https://t.example/six"), std::string(), "all"));
+  Check(world.host.places.size() == 1, "one more");
+  world.service->StopAllScripts();
+  Check(world.host.places.empty() && world.host.sessions == 0, "Stop all ends it");
+  Check(world.Listen(), "listening");
+  caller = std::make_unique<Raw>(world.SocketFile());
+  Check(!caller->Greet(world.Token()).empty(), "hello again");
+  reply(PageRequest("tab.new", isolated("https://t.example/seven"), std::string(), "off"));
+  Check(world.host.places.size() == 1, "and one more");
+  world.Switch(false);
+  Check(Until([&] { return world.host.places.empty() && world.host.sessions == 0; }), "the channel turned off ends it");
+
+  Check(std::ranges::none_of(world.host.cdp_sent, [&](const std::string& what) { return Has(what, "live-page-1 Runtime.evaluate"); }),
+        "no script of a caller's was sent to the page in the Profile");
+}
+
 int main(int argc, char** argv) {
   std::thread([] {
     std::this_thread::sleep_for(std::chrono::seconds(240));
@@ -4624,6 +4815,7 @@ int main(int argc, char** argv) {
   PageSessionVerbs();
   PageReadVerbs();
   PageActVerbs();
+  ThrowawaySessions();
   CallsThatWaitForGrants();
   AnAllowThatEndsBeforeTheCallRuns();
   ACallWhoseTabMovedBeforeItRan();

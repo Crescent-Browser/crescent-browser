@@ -69,6 +69,7 @@ struct PageBarRole {
   int views = 1;
   bool stacked = false;
   bool active = true;          // The active page: page-action icons and Copy Quote.
+  bool throwaway = false;      // The private label is that of a script's throwaway session (crescent/script_marks.h).
   friend bool operator==(const PageBarRole&, const PageBarRole&) = default;
 };
 

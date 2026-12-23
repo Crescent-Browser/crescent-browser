@@ -2451,6 +2451,9 @@ void Peek() {
     f.source_is_peek = true;  // Never nested: a Peek loads it in itself.
     CHECK(crescent::DecideShiftClickPeek(f) == PeekTrigger::kNone);
     f = click;
+    f.script_session = true;  // A throwaway session's pages open in tabs and windows, which its script can reach.
+    CHECK(crescent::DecideShiftClickPeek(f) == PeekTrigger::kNone);
+    f = click;
     f.setting = false;
     CHECK(crescent::DecideShiftClickPeek(f) == PeekTrigger::kNone);
   }
@@ -2501,6 +2504,9 @@ void Peek() {
     CHECK(crescent::DecideNewTabPeek(page) == PeekTrigger::kNewTab);
     auto f = page;
     f.command_held = true;  // ⌘⇧-click: the person asked for a tab.
+    CHECK(crescent::DecideNewTabPeek(f) == PeekTrigger::kNone);
+    f = page;
+    f.script_session = true;
     CHECK(crescent::DecideNewTabPeek(f) == PeekTrigger::kNone);
     for (bool crescent::PeekNewTabFacts::*need :
          {&crescent::PeekNewTabFacts::foreground_tab, &crescent::PeekNewTabFacts::user_gesture,

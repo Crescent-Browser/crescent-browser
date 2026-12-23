@@ -53,7 +53,10 @@ ControlFiles::ControlFiles(control::ControlPaths paths, std::string bundle_id, b
 
 ControlFiles::~ControlFiles() = default;
 
-void ControlFiles::RemoveStale() { control::RemoveStaleControlFiles(paths_, geteuid()); }
+void ControlFiles::RemoveStale() {
+  control::RemoveStaleControlFiles(paths_, geteuid());
+  control::RemoveLeftSessionFolders(paths_.ControlFolder(), geteuid());
+}
 
 ControlPrepared ControlFiles::Prepare() {
   ControlPrepared prepared;
@@ -221,6 +224,11 @@ void ControlService::StopTab(const std::string& live, const std::string& site) {
 void ControlService::NewDocument(const std::string& live) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   dispatcher_->NewDocument(live);
+}
+
+void ControlService::ThrowawayChanged(const std::string& place, bool open) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  dispatcher_->ThrowawayChanged(place, open);
 }
 
 void ControlService::PrivateWindowAdded() {

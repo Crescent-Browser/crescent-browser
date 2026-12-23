@@ -8,10 +8,13 @@
 
 #include <stddef.h>
 
+#include <string>
+
 #include "base/callback_list.h"
 #include "base/functional/callback.h"
 
 namespace content {
+class BrowserContext;
 class WebContents;
 }
 
@@ -25,7 +28,16 @@ inline constexpr int kScriptBorderThickness = 2;
 // Whether a script holds this page. False for null.
 bool IsScriptPage(content::WebContents* page);
 size_t ScriptSessionCount();
-// Runs after either of those has changed.
+// Whether this is the context of a throwaway session (section 4.3), which a script made with `--isolated`: never a Profile of the person's, nor a private
+// window's. From before its first window until the context is destroyed, its session going on or not. False for null.
+bool IsScriptContext(content::BrowserContext* context);
+// Whether nothing the person saved may be offered to this page or filled in it, and nothing sent from it saved: a script holds it, or it is of a throwaway session.
+// Asked by Chromium's password manager and autofill (patch 0024) each time they are about to, so it is on again as soon as the script lets go. False for null.
+bool IsAutofillOff(content::WebContents* page);
+// Whether nothing may be downloaded in this context: that of a throwaway session which has no folder of its own for it, not yet or not any more. Asked by
+// Chromium's download manager before it writes anything (patch 0024), so it holds whatever a policy says of downloads. False for any other context, and for null.
+bool AreDownloadsOff(content::BrowserContext* context);
+// Runs after the pages or the sessions have changed.
 base::CallbackListSubscription AddScriptMarksChanged(base::RepeatingClosure changed);
 // The person's Stop on a page, and Stop all scripts. Nothing without a control channel.
 void StopScriptPage(content::WebContents* page);
@@ -35,6 +47,13 @@ void StopAllScripts();
 
 void SetScriptPage(content::WebContents* page, bool held);
 void SetScriptSessionCount(size_t sessions);
+// Marks a context made for a throwaway session. `place` is the session's (native/core/control/page_session.h), and empty once it has ended: the context stays
+// marked, and nothing finds it by a place again. Nothing can be downloaded in it from here on.
+void SetScriptContext(content::BrowserContext* context, std::string place);
+// The marked context has its folder, and downloads go there.
+void AllowScriptDownloads(content::BrowserContext* context);
+// Empty for any other context, and for one whose session has ended.
+std::string ScriptContextPlace(content::BrowserContext* context);
 
 struct ScriptStops {
   ScriptStops();

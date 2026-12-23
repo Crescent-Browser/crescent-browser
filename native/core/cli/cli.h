@@ -81,8 +81,8 @@ struct Environment {
   // The path of the running program as the system gives it (unresolved). When `defaults_folder` is empty, Run resolves this through the file system layer to find
   // the app (FindDefaults), so that a failure to do so is an error of the command, not a silent "no app".
   std::string executable;
-  // The user's own temporary folder as macOS gives it (confstr, _CS_DARWIN_USER_TEMP_DIR): the run folder of the control channel is inside it. Tests put a
-  // folder of their own here.
+  // The user's own temporary folder as macOS gives it (confstr, _CS_DARWIN_USER_TEMP_DIR): the run folder of the control channel is inside it, and `screenshot`
+  // puts a picture there that was given no place. Tests put a folder of their own here.
   std::string darwin_temp_dir;
   std::optional<std::string> Var(const std::string& name) const {
     const auto found = vars.find(name);

@@ -1,0 +1,476 @@
+diff --git a/chrome/browser/chrome_content_browser_client.cc b/chrome/browser/chrome_content_browser_client.cc
+index a4c3c24..abc7d7a 100644
+--- a/chrome/browser/chrome_content_browser_client.cc
++++ b/chrome/browser/chrome_content_browser_client.cc
+@@ -4245,6 +4245,14 @@ base::OnceClosure ChromeContentBrowserClient::SelectClientCertificate(
+     net::SSLCertRequestInfo* cert_request_info,
+     net::ClientCertIdentityList client_certs,
+     std::unique_ptr<content::ClientCertificateDelegate> delegate) {
++  // Crescent: a context made for a program (crescent/script_contexts.h) signs in
++  // to no site as the person. A policy may pick a certificate without asking,
++  // so this comes before any choice, with a page or without one.
++  if (Profile::FromBrowserContext(browser_context)->IsDevToolsOTRProfile()) {
++    delegate->ContinueWithCertificate(nullptr, nullptr);
++    return base::OnceClosure();
++  }
++
+   prerender::NoStatePrefetchContents* no_state_prefetch_contents =
+       web_contents
+           ? prerender::ChromeNoStatePrefetchContentsDelegate::FromWebContents(
+diff --git a/chrome/browser/download/BUILD.gn b/chrome/browser/download/BUILD.gn
+index dba1c51..12fdb37 100644
+--- a/chrome/browser/download/BUILD.gn
++++ b/chrome/browser/download/BUILD.gn
+@@ -236,6 +236,7 @@ source_set("impl") {
+     "//components/supervised_user/core/common",
+     "//crescent:download_names",
+     "//crescent:download_rules_hook",
++    "//crescent:script_marks",
+     "//google_apis",
+     "//third_party/re2",
+     "//ui/base/unowned_user_data",
+diff --git a/chrome/browser/download/chrome_download_manager_delegate.cc b/chrome/browser/download/chrome_download_manager_delegate.cc
+index 20a8b0c..92f7837 100644
+--- a/chrome/browser/download/chrome_download_manager_delegate.cc
++++ b/chrome/browser/download/chrome_download_manager_delegate.cc
+@@ -94,6 +94,7 @@
+ #include "content/public/browser/service_process_host.h"
+ #include "content/public/common/buildflags.h"
+ #include "content/public/common/origin_util.h"
++#include "crescent/script_marks.h"
+ #include "extensions/buildflags/buildflags.h"
+ #include "mojo/public/cpp/bindings/pending_receiver.h"
+ #include "mojo/public/cpp/bindings/self_owned_receiver.h"
+@@ -875,6 +876,18 @@ void ChromeDownloadManagerDelegate::ReturnNextId(
+ bool ChromeDownloadManagerDelegate::DetermineDownloadTarget(
+     DownloadItem* download,
+     download::DownloadTargetCallback* callback) {
++  // Crescent: InterceptDownloadIfApplicable() is not asked about a download
++  // whose first answer was an error, and some of those start again by
++  // themselves (HTTP 416). While downloads are off, such a one is cancelled
++  // here, which comes before that.
++  if (crescent::AreDownloadsOff(profile_)) {
++    download::DownloadTargetInfo target_info;
++    target_info.interrupt_reason =
++        download::DOWNLOAD_INTERRUPT_REASON_USER_CANCELED;
++    std::move(*callback).Run(std::move(target_info));
++    return true;
++  }
++
+   if (download->GetTargetFilePath().empty() &&
+       download->GetMimeType() == pdf::kPDFMimeType &&
+       !download->HasUserGesture()) {
+@@ -1288,6 +1301,12 @@ bool ChromeDownloadManagerDelegate::InterceptDownloadIfApplicable(
+     bool is_transient,
+     bool is_content_initiated,
+     content::WebContents* web_contents) {
++  // Crescent: a throwaway session of scripts without a folder of its own gets
++  // no file (crescent/script_marks.h). Nothing has been written yet.
++  if (crescent::AreDownloadsOff(profile_)) {
++    return true;
++  }
++
+   PolicyBlocklistService* service =
+       ChromePolicyBlocklistServiceFactory::GetForProfile(profile_);
+   policy::URLBlocklist::URLBlocklistState blocklist_state =
+@@ -1379,6 +1398,12 @@ void ChromeDownloadManagerDelegate::ChooseSavePath(
+     const base::FilePath::StringType& default_extension,
+     bool can_save_as_complete,
+     content::SavePackagePathPickedCallback callback) {
++  // Crescent: as above, for a page that is saved. Dropping the callback is what
++  // a cancelled dialog does.
++  if (crescent::AreDownloadsOff(profile_)) {
++    return;
++  }
++
+ #if BUILDFLAG(IS_ANDROID)
+   if (!web_contents) {
+     return;
+diff --git a/chrome/browser/extensions/api/tabs/tabs_api.cc b/chrome/browser/extensions/api/tabs/tabs_api.cc
+index 38bde00..cef21e8 100644
+--- a/chrome/browser/extensions/api/tabs/tabs_api.cc
++++ b/chrome/browser/extensions/api/tabs/tabs_api.cc
+@@ -688,7 +688,9 @@ bool TabsQueryFunction::MatchesWindow(WindowController* candidate_window,
+   if (!profile->IsSameOrParent(candidate_profile)) {
+     return false;
+   }
+-  if (!include_incognito_information() && profile != candidate_profile) {
++  if (profile != candidate_profile &&
++      (!include_incognito_information() ||
++       candidate_profile->IsDevToolsOTRProfile())) {
+     return false;
+   }
+ 
+diff --git a/chrome/browser/extensions/browser_window_util.cc b/chrome/browser/extensions/browser_window_util.cc
+index c6f2c6e..19abcba 100644
+--- a/chrome/browser/extensions/browser_window_util.cc
++++ b/chrome/browser/extensions/browser_window_util.cc
+@@ -27,7 +27,8 @@ bool BrowserMatchesHelper(BrowserWindowInterface& browser,
+                           bool restrict_to_current_workspace) {
+   if (browser.GetProfile() != &profile) {
+     if (!include_incognito_or_parent ||
+-        !profile.IsSameOrParent(browser.GetProfile())) {
++        !profile.IsSameOrParent(browser.GetProfile()) ||
++        browser.GetProfile()->IsDevToolsOTRProfile()) {
+       return false;
+     }
+   }
+diff --git a/chrome/browser/extensions/chrome_extensions_browser_client.cc b/chrome/browser/extensions/chrome_extensions_browser_client.cc
+index 4981244..f3eaa23 100644
+--- a/chrome/browser/extensions/chrome_extensions_browser_client.cc
++++ b/chrome/browser/extensions/chrome_extensions_browser_client.cc
+@@ -445,6 +445,14 @@ bool ChromeExtensionsBrowserClient::CanExtensionCrossIncognito(
+   return IsGuestSession(context) || util::CanCrossIncognito(extension, context);
+ }
+ 
++bool ChromeExtensionsBrowserClient::IsContextClosedToExtensions(
++    content::BrowserContext* context) const {
++  // Crescent: a script's throwaway session (crescent/script_contexts.h) and a
++  // context that DevTools made. The kind of context is known from its first
++  // moment, before anything could mark it.
++  return Profile::FromBrowserContext(context)->IsDevToolsOTRProfile();
++}
++
+ BrowserContextLifetimeTracker*
+ ChromeExtensionsBrowserClient::GetBrowserContextLifetimeTracker() {
+   return ChromeBrowserContextLifetimeTracker::GetInstance();
+diff --git a/chrome/browser/extensions/chrome_extensions_browser_client.h b/chrome/browser/extensions/chrome_extensions_browser_client.h
+index 3338678..71053a0 100644
+--- a/chrome/browser/extensions/chrome_extensions_browser_client.h
++++ b/chrome/browser/extensions/chrome_extensions_browser_client.h
+@@ -128,6 +128,8 @@ class ChromeExtensionsBrowserClient : public ExtensionsBrowserClient {
+   bool CanExtensionCrossIncognito(
+       const Extension* extension,
+       content::BrowserContext* context) const override;
++  bool IsContextClosedToExtensions(
++      content::BrowserContext* context) const override;
+   BrowserContextLifetimeTracker* GetBrowserContextLifetimeTracker() override;
+   base::FilePath GetBundleResourcePath(
+       const network::ResourceRequest& request,
+diff --git a/chrome/browser/net/profile_network_context_service.cc b/chrome/browser/net/profile_network_context_service.cc
+index 99f0d3b..818ce3b 100644
+--- a/chrome/browser/net/profile_network_context_service.cc
++++ b/chrome/browser/net/profile_network_context_service.cc
+@@ -220,6 +220,12 @@ bool IsAmbientAuthAllowedForProfile(Profile* profile) {
+     return true;
+   }
+ 
++  // Crescent: a context made for a program shows pages of its choice in a
++  // window, so it gets no sign-in of the person's computer.
++  if (profile->IsDevToolsOTRProfile()) {
++    return false;
++  }
++
+   // Non-primary OTR profiles are not used to create browser windows and are
+   // only technical means for a task that does not need to leave state after
+   // it's completed.
+diff --git a/chrome/browser/password_manager/BUILD.gn b/chrome/browser/password_manager/BUILD.gn
+index 7518552..8b16bac 100644
+--- a/chrome/browser/password_manager/BUILD.gn
++++ b/chrome/browser/password_manager/BUILD.gn
+@@ -200,6 +200,7 @@ source_set("impl") {
+     "//components/tabs:public",
+     "//components/variations/service",
+     "//components/version_info",
++    "//crescent:script_marks",
+     "//extensions/buildflags",
+   ]
+ 
+diff --git a/chrome/browser/password_manager/chrome_password_manager_client.cc b/chrome/browser/password_manager/chrome_password_manager_client.cc
+index cb25076..65fd99e 100644
+--- a/chrome/browser/password_manager/chrome_password_manager_client.cc
++++ b/chrome/browser/password_manager/chrome_password_manager_client.cc
+@@ -148,6 +148,7 @@
+ #include "content/public/browser/web_contents.h"
+ #include "content/public/common/content_switches.h"
+ #include "content/public/common/url_constants.h"
++#include "crescent/script_marks.h"
+ #include "extensions/buildflags/buildflags.h"
+ #include "net/base/url_util.h"
+ #include "net/cert/cert_status_flags.h"
+@@ -305,6 +306,13 @@ bool ChromePasswordManagerClient::IsSavingAndFillingEnabled(
+ bool ChromePasswordManagerClient::IsFillingEnabled(
+     const url::Origin& origin,
+     base::optional_ref<const GURL> url) const {
++  // Crescent: no saved password goes into a page a script controls, nor into a
++  // throwaway session of scripts (crescent/script_marks.h). Nothing is saved
++  // from one either.
++  if (crescent::IsAutofillOff(web_contents())) {
++    return false;
++  }
++
+   if (origin.opaque() &&
+       base::FeatureList::IsEnabled(
+           password_manager::features::kPasswordBlockOpaqueOrigins)) {
+diff --git a/chrome/browser/ui/autofill/BUILD.gn b/chrome/browser/ui/autofill/BUILD.gn
+index 4ec40be..04190f2 100644
+--- a/chrome/browser/ui/autofill/BUILD.gn
++++ b/chrome/browser/ui/autofill/BUILD.gn
+@@ -214,6 +214,7 @@ source_set("impl") {
+     "//components/unified_consent",
+     "//components/variations/service",
+     "//components/vector_icons",
++    "//crescent:script_marks",
+   ]
+ 
+   if (safe_browsing_mode != 0) {
+diff --git a/chrome/browser/ui/autofill/chrome_autofill_client.cc b/chrome/browser/ui/autofill/chrome_autofill_client.cc
+index 046f7e1..bafdae9 100644
+--- a/chrome/browser/ui/autofill/chrome_autofill_client.cc
++++ b/chrome/browser/ui/autofill/chrome_autofill_client.cc
+@@ -201,6 +201,7 @@
+ #include "content/public/browser/storage_partition.h"
+ #include "content/public/common/content_features.h"
+ #include "content/public/common/page_type.h"
++#include "crescent/script_marks.h"
+ #include "services/network/public/cpp/shared_url_loader_factory.h"
+ #include "third_party/blink/public/common/input/web_keyboard_event.h"
+ #include "third_party/blink/public/mojom/content_extraction/ai_page_content.mojom.h"
+@@ -1575,6 +1576,13 @@ void ChromeAutofillClient::ShowAutofillSuggestionsImpl(
+     const PopupOpenArgs& open_args,
+     base::WeakPtr<AutofillSuggestionDelegate> delegate,
+     FieldGlobalId expected_field_id) {
++  // Crescent: a script's keys could take a suggestion (a password, a card, an
++  // address, what was typed before), so none is shown in a page a script
++  // controls, nor in a throwaway session of scripts (crescent/script_marks.h).
++  if (crescent::IsAutofillOff(web_contents())) {
++    return;
++  }
++
+   if (expected_field_id &&
+       (!delegate || delegate->GetQueriedFieldId() != expected_field_id) &&
+       base::FeatureList::IsEnabled(
+diff --git a/chrome/browser/ui/autofill/payments/BUILD.gn b/chrome/browser/ui/autofill/payments/BUILD.gn
+index b97f2bf..000a98c 100644
+--- a/chrome/browser/ui/autofill/payments/BUILD.gn
++++ b/chrome/browser/ui/autofill/payments/BUILD.gn
+@@ -129,6 +129,7 @@ source_set("impl") {
+     "//components/strings:components_strings_grit",
+     "//components/user_prefs",
+     "//components/webauthn/content/browser",
++    "//crescent:script_marks",
+   ]
+ 
+   if (is_android) {
+diff --git a/chrome/browser/ui/autofill/payments/chrome_payments_autofill_client.cc b/chrome/browser/ui/autofill/payments/chrome_payments_autofill_client.cc
+index afbcd6f..1c74a54 100644
+--- a/chrome/browser/ui/autofill/payments/chrome_payments_autofill_client.cc
++++ b/chrome/browser/ui/autofill/payments/chrome_payments_autofill_client.cc
+@@ -77,6 +77,7 @@
+ #include "content/public/browser/render_frame_host.h"
+ #include "content/public/browser/web_contents.h"
+ #include "content/public/browser/web_contents_observer.h"
++#include "crescent/script_marks.h"
+ #include "services/network/public/cpp/shared_url_loader_factory.h"
+ #include "url/gurl.h"
+ 
+@@ -864,6 +865,11 @@ void ChromePaymentsAutofillClient::ShowMandatoryReauthOptInConfirmation() {
+ }
+ 
+ bool ChromePaymentsAutofillClient::IsAutofillPaymentMethodsEnabled() const {
++  // Crescent: not in a page a script controls, nor in a throwaway session of
++  // scripts (crescent/script_marks.h).
++  if (crescent::IsAutofillOff(web_contents())) {
++    return false;
++  }
+   if (!autofill_payment_methods_supported_ ||
+       !prefs::IsAutofillPaymentMethodsEnabled(
+           Profile::FromBrowserContext(web_contents()->GetBrowserContext())
+diff --git a/chrome/browser/ui/views/frame/BUILD.gn b/chrome/browser/ui/views/frame/BUILD.gn
+index 1c102d7..12e6b28 100644
+--- a/chrome/browser/ui/views/frame/BUILD.gn
++++ b/chrome/browser/ui/views/frame/BUILD.gn
+@@ -778,6 +778,7 @@ source_set("browser_view") {
+   # Crescent: the control channel in the browser (crescent/control_browser.h). macOS and Linux, like its portable half.
+   if (!is_win) {
+     sources += [ "//crescent/code_trust_prompt.cc", "//crescent/control_browser.cc", "//crescent/control_prompt.cc", "//crescent/page_devtools_client.cc" ]
++    sources += [ "//crescent/script_contexts.cc" ]  # the browser contexts of scripts' throwaway sessions
+   }
+   # Crescent: the sidebar footer's row while a script has a page session (crescent/script_row.h); it is never there where the channel isn't built.
+   sources += [ "//crescent/script_row.cc" ]
+diff --git a/components/autofill/content/browser/BUILD.gn b/components/autofill/content/browser/BUILD.gn
+index 4a0f802..e2a5b0d 100644
+--- a/components/autofill/content/browser/BUILD.gn
++++ b/components/autofill/content/browser/BUILD.gn
+@@ -61,6 +61,7 @@ static_library("browser") {
+     "//components/webauthn/core/browser",
+     "//content/public/browser",
+     "//content/public/common:buildflags",
++    "//crescent:script_marks",
+     "//gpu/config",
+     "//mojo/public/cpp/system",
+     "//net",
+diff --git a/components/autofill/content/browser/content_autofill_driver.cc b/components/autofill/content/browser/content_autofill_driver.cc
+index 72c82b3..98b76fd 100644
+--- a/components/autofill/content/browser/content_autofill_driver.cc
++++ b/components/autofill/content/browser/content_autofill_driver.cc
+@@ -33,6 +33,7 @@
+ #include "content/public/browser/render_frame_host.h"
+ #include "content/public/browser/render_process_host.h"
+ #include "content/public/browser/web_contents.h"
++#include "crescent/script_marks.h"
+ #include "mojo/public/cpp/bindings/message.h"
+ #include "services/network/public/mojom/permissions_policy/permissions_policy_feature.mojom-shared.h"
+ #include "third_party/abseil-cpp/absl/container/flat_hash_map.h"
+@@ -676,6 +677,12 @@ void ContentAutofillDriver::FormsSeen(
+ void ContentAutofillDriver::FormSubmitted(
+     const FormData& form,
+     mojom::SubmissionSource submission_source) {
++  // Crescent: what a script typed is not the person's to keep: no address, card
++  // or earlier entry is taken from a form it sends (crescent/script_marks.h).
++  if (crescent::IsAutofillOff(
++          content::WebContents::FromRenderFrameHost(render_frame_host()))) {
++    return;
++  }
+   RouteToManager(*this, router(), &AutofillDriverRouter::FormSubmitted,
+                  &AutofillManager::OnFormSubmitted, form, submission_source);
+ }
+diff --git a/components/password_manager/content/browser/BUILD.gn b/components/password_manager/content/browser/BUILD.gn
+index 296fdda..230e681 100644
+--- a/components/password_manager/content/browser/BUILD.gn
++++ b/components/password_manager/content/browser/BUILD.gn
+@@ -44,6 +44,7 @@ static_library("browser") {
+     "//components/user_prefs",
+     "//content/public/browser",
+     "//content/public/common",
++    "//crescent:script_marks",
+     "//mojo/public/cpp/system",
+     "//net",
+   ]
+diff --git a/components/password_manager/content/browser/content_password_manager_driver.cc b/components/password_manager/content/browser/content_password_manager_driver.cc
+index 36f3b50..961adba 100644
+--- a/components/password_manager/content/browser/content_password_manager_driver.cc
++++ b/components/password_manager/content/browser/content_password_manager_driver.cc
+@@ -41,6 +41,7 @@
+ #include "content/public/browser/site_instance.h"
+ #include "content/public/browser/web_contents.h"
+ #include "content/public/common/url_constants.h"
++#include "crescent/script_marks.h"
+ #include "mojo/public/cpp/bindings/message.h"
+ #include "third_party/blink/public/common/associated_interfaces/associated_interface_provider.h"
+ 
+@@ -203,6 +204,12 @@ int ContentPasswordManagerDriver::GetFrameId() const {
+ 
+ void ContentPasswordManagerDriver::PropagateFillDataOnParsingCompletion(
+     const autofill::PasswordFormFillData& form_data) {
++  // Crescent: a page a script controls is not filled, also when its forms were
++  // found before the script held it (crescent/script_marks.h).
++  if (crescent::IsAutofillOff(
++          content::WebContents::FromRenderFrameHost(render_frame_host_))) {
++    return;
++  }
+   if (base::FeatureList::IsEnabled(
+           features::kCallOnAddPasswordFillDataAsynchronously)) {
+     // This asynchronous call is to avoid reentrant AutofillManager::Observer
+diff --git a/extensions/browser/api/web_request/extension_web_request_event_router.cc b/extensions/browser/api/web_request/extension_web_request_event_router.cc
+index 60c31dc..89c190b 100644
+--- a/extensions/browser/api/web_request/extension_web_request_event_router.cc
++++ b/extensions/browser/api/web_request/extension_web_request_event_router.cc
+@@ -338,10 +338,17 @@ void NotifyIgnoredActionsOnUI(
+   }
+ }
+ 
++// Crescent: no extension sees or changes a request of such a context.
++bool IsClosedToExtensions(content::BrowserContext* browser_context) {
++  const ExtensionsBrowserClient* const client = ExtensionsBrowserClient::Get();
++  return client && client->IsContextClosedToExtensions(browser_context);
++}
++
+ // We hide events from the system context as well as sensitive requests.
+ bool ShouldHideEvent(content::BrowserContext* browser_context,
+                      const WebRequestInfo& request) {
+   return !browser_context ||
++         IsClosedToExtensions(browser_context) ||
+          WebRequestPermissions::HideRequest(
+              PermissionHelper::Get(browser_context), request);
+ }
+@@ -3029,6 +3036,11 @@ WebRequestEventRouter::RawListeners WebRequestEventRouter::GetMatchingListeners(
+     int* extra_info_spec) {
+   *extra_info_spec = 0;
+ 
++  // ShouldHideEvent() is not asked before every event.
++  if (IsClosedToExtensions(browser_context)) {
++    return {};
++  }
++
+   bool is_request_from_extension =
+       IsRequestFromExtension(*request, browser_context);
+ 
+diff --git a/extensions/browser/events/event_dispatch_helper.cc b/extensions/browser/events/event_dispatch_helper.cc
+index 657f24b..2645a54 100644
+--- a/extensions/browser/events/event_dispatch_helper.cc
++++ b/extensions/browser/events/event_dispatch_helper.cc
+@@ -52,6 +52,13 @@ bool CanDispatchEventToBrowserContext(BrowserContext& context,
+   if (!crosses_incognito) {
+     return true;
+   }
++  // The event only holds its context to compare it, so the context may be gone.
++  ExtensionsBrowserClient* const client = ExtensionsBrowserClient::Get();
++  BrowserContext* const from = event.restrict_to_browser_context.get();
++  if (client->IsValidContext(from) &&
++      client->IsContextClosedToExtensions(from)) {
++    return false;
++  }
+   return ExtensionsBrowserClient::Get()->CanExtensionCrossIncognito(extension,
+                                                                     &context);
+ }
+diff --git a/extensions/browser/extension_util.cc b/extensions/browser/extension_util.cc
+index dcaa231..972017d 100644
+--- a/extensions/browser/extension_util.cc
++++ b/extensions/browser/extension_util.cc
+@@ -103,6 +103,10 @@ bool IsIncognitoEnabledForIdAndContext(const ExtensionId& extension_id,
+   }
+ #endif
+ 
++  if (ExtensionsBrowserClient::Get()->IsContextClosedToExtensions(context)) {
++    return false;
++  }
++
+   // The ultimate fallback database check.
+   ExtensionPrefs* extension_prefs = ExtensionPrefs::Get(context);
+   if (isolated_mode) {
+@@ -219,6 +223,11 @@ bool IsWebContentsInContext(content::WebContents& web_contents,
+     return false;
+   }
+ 
++  if (ExtensionsBrowserClient::Get()->IsContextClosedToExtensions(
++          web_contents_browser_context)) {
++    return false;
++  }
++
+   return ExtensionsBrowserClient::Get()->IsSameContext(
+       web_contents_browser_context, &browser_context);
+ }
+diff --git a/extensions/browser/extensions_browser_client.cc b/extensions/browser/extensions_browser_client.cc
+index 0e20797..ccc506d 100644
+--- a/extensions/browser/extensions_browser_client.cc
++++ b/extensions/browser/extensions_browser_client.cc
+@@ -68,6 +68,11 @@ bool ExtensionsBrowserClient::IsolatedModeReplacesIncognito(
+   return false;
+ }
+ 
++bool ExtensionsBrowserClient::IsContextClosedToExtensions(
++    content::BrowserContext* context) const {
++  return false;
++}
++
+ scoped_refptr<update_client::UpdateClient>
+ ExtensionsBrowserClient::CreateUpdateClient(
+     scoped_refptr<update_client::Configurator> configurator) {
+diff --git a/extensions/browser/extensions_browser_client.h b/extensions/browser/extensions_browser_client.h
+index 38bea28..bcea5a5 100644
+--- a/extensions/browser/extensions_browser_client.h
++++ b/extensions/browser/extensions_browser_client.h
+@@ -278,6 +278,12 @@ class ExtensionsBrowserClient {
+       const extensions::Extension* extension,
+       content::BrowserContext* context) const = 0;
+ 
++  // Crescent: returns true if no extension of the person's may see or change
++  // anything of `context`, whatever it is allowed in incognito windows. Such a
++  // context is an off-the-record one made for a program (chromium/patches/0024).
++  virtual bool IsContextClosedToExtensions(
++      content::BrowserContext* context) const;
++
+   // Returns a tracker for watching a BrowserContext's off-the-record
+   // sibling's lifecycle, or null if this embedder does not support it.
+   virtual BrowserContextLifetimeTracker* GetBrowserContextLifetimeTracker() = 0;

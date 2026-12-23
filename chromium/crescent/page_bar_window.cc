@@ -40,6 +40,7 @@
 #include "chrome/common/chrome_switches.h"
 #include "content/public/browser/web_contents.h"
 #include "crescent/link_copy.h"
+#include "crescent/script_marks.h"
 #include "crescent/url_display.h"
 #include "crescent/prism_views.h"
 #include "crescent/sidebar_commands.h"
@@ -365,7 +366,8 @@ void LayoutPageBars(BrowserView* view) {
     if (std::pair(container->y(), container->x()) < std::pair(leading->y(), leading->x())) leading = container;
   }
   Profile* profile = view->GetProfile();
-  const bool private_window = profile->IsIncognitoProfile() || profile->IsGuestSession();
+  const bool throwaway = IsScriptContext(profile);
+  const bool private_window = profile->IsIncognitoProfile() || profile->IsGuestSession() || throwaway;
   ContentsContainerView* active = view->GetActiveContentsContainerView();
   for (size_t i = 0; i < shown.size(); ++i) {
     ContentsContainerView* container = shown[i];
@@ -376,6 +378,7 @@ void LayoutPageBars(BrowserView* view) {
     role.active = container == active;
     role.toggle = container == leading && IsSidebarHidden(view);
     role.private_label = container == leading && private_window;
+    role.throwaway = throwaway;
     role.buttons_room = PageBarWindowButtonsRoom(buttons, BarRect(view, container), buttons_on_right);
     bar->SetRole(role);
   }
@@ -503,7 +506,7 @@ int PageBarLeadingPaneNeed(const BrowserView* view) {
   PageBarWindow* window = WindowState(const_cast<BrowserView*>(view));
   Profile* profile = const_cast<BrowserView*>(view)->GetProfile();
   return PageBarFirstPaneNeed(window ? window->LeadingPaneRoom() : 0, IsSidebarHidden(view),
-                              profile->IsIncognitoProfile() || profile->IsGuestSession());
+                              profile->IsIncognitoProfile() || profile->IsGuestSession() || IsScriptContext(profile));
 }
 
 int PageBarPaneEssential(const BrowserView* view) {

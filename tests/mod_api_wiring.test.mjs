@@ -402,7 +402,7 @@ test('the control channel keeps its order: pin request before the Spaces are ref
   assert.ok(shared.indexOf('stays();') > shared.indexOf('CloseWebContents') && shared.indexOf('stays();') < shared.indexOf('ActivateTabAt'));
   assert.ok(shared.indexOf('stays();') < shared.indexOf('RefreshSpaces('));
   const control = crescent('control_browser.cc');
-  assert.match(control, /\[&\] \{ if \(made\) RequestWindowPinsFor\(browser\); \}, &navigation\);/);
+  assert.match(control, /\[&\] \{ if \(made && !throwaway\) RequestWindowPinsFor\(browser\); \}, &navigation\);/);
   assert.ok(control.indexOf('opened_navigation_ = navigation ? navigation->GetNavigationId() : 0;') > control.indexOf('browser->GetWindow()->ShowInactive();'));
 });
 

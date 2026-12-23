@@ -31,11 +31,12 @@ struct PeekClickFacts {
   bool trusted_event = false;
   bool http = false;  // The target is http(s).
   bool source_is_peek = false;
+  bool script_session = false;  // A throwaway session's window (IsScriptContext).
   bool setting = true;  // crescent.peek.shift_click
 };
 
 inline PeekTrigger DecideShiftClickPeek(const PeekClickFacts& f) {
-  if (!f.setting || f.source_is_peek || !f.http) return PeekTrigger::kNone;
+  if (!f.setting || f.source_is_peek || f.script_session || !f.http) return PeekTrigger::kNone;
   return f.new_window && f.user_gesture && f.trusted_event ? PeekTrigger::kShiftClick : PeekTrigger::kNone;
 }
 
@@ -75,17 +76,18 @@ inline PeekTrigger DecideLeavingPinPeek(const PeekNavigationFacts& f) {
 // Today only once the person keeps it (Expand or Split), as in Arc (owner request 2026-12-21). Comes from BrowserWebContentsDelegate::AddNewContents,
 // which has no event: ⌘-click makes a background tab and keeps doing so, and ⌘⇧-click, which Chromium gives the same disposition as a plain click,
 // keeps making a tab too, so ⌘ held when the page arrives is a fact. A popup (window.open with a size, a sign-in) and a new window stay as Chromium
-// makes them.
+// makes them. In the window of a script's throwaway session nothing opens in a Peek: a Peek is no tab, so the script could neither list nor read the page.
 struct PeekNewTabFacts {
   bool foreground_tab = false;  // WindowOpenDisposition::kNewForegroundTab
   bool user_gesture = false;
   bool command_held = false;
   bool http = false;  // The page's URL is http(s).
+  bool script_session = false;  // A throwaway session's window (IsScriptContext).
   bool setting = true;  // crescent.peek.new_tabs
 };
 
 inline PeekTrigger DecideNewTabPeek(const PeekNewTabFacts& f) {
-  if (!f.setting || !f.http || !f.foreground_tab || !f.user_gesture || f.command_held) return PeekTrigger::kNone;
+  if (!f.setting || f.script_session || !f.http || !f.foreground_tab || !f.user_gesture || f.command_held) return PeekTrigger::kNone;
   return PeekTrigger::kNewTab;
 }
 

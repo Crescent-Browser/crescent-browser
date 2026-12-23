@@ -60,6 +60,7 @@
 #include "crescent/tab_switcher.h"
 #include "crescent/quick_window.h"
 #include "crescent/rules_browser.h"
+#include "crescent/script_marks.h"
 #include "crescent/settings_features.h"
 #include "crescent/workspace_commands.h"
 #include "net/base/registry_controlled_domains/registry_controlled_domain.h"
@@ -1030,6 +1031,7 @@ bool MaybeOpenPeek(BrowserWindowInterface* browser, content::WebContents* source
       .user_gesture = params.user_gesture,
       .trusted_event = params.triggering_event_info == blink::mojom::TriggeringEventInfo::kFromTrustedEvent,
       .http = params.url.SchemeIsHTTPOrHTTPS(),
+      .script_session = IsScriptContext(browser->GetProfile()),
       .setting = PeekOnForPage(source, PrefOn(browser, kPeekShiftClickPref))};
   if (DecideShiftClickPeek(facts) != PeekTrigger::kShiftClick) return false;
   PeekController* controller = PeekController::For(browser, true);
@@ -1049,6 +1051,7 @@ bool MaybePeekNewContents(BrowserWindowInterface* browser, content::WebContents*
       .user_gesture = user_gesture,
       .command_held = IsCommandKeyHeld(),
       .http = target_url.SchemeIsHTTPOrHTTPS(),
+      .script_session = IsScriptContext(browser->GetProfile()),
       .setting = PeekOnForPage(source, PrefOn(browser, kPeekNewTabsPref))};
   if (DecideNewTabPeek(facts) != PeekTrigger::kNewTab) return false;
   PeekController* controller = PeekController::For(browser, true);

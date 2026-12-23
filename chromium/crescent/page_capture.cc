@@ -680,7 +680,7 @@ void FullPageCapture::Finish(PortraitCard capture) {
 
 }  // namespace
 
-static bool CanCaptureContents(content::WebContents* contents) {
+bool CanCaptureContents(content::WebContents* contents) {
   if (!contents || contents->IsCrashed() || !contents->GetRenderWidgetHostView() || CaptureBlocked(contents))
     return false;
   // Not while a full-page capture has the page resized.

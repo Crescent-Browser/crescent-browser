@@ -88,9 +88,10 @@ class ControlHost : public control::ActionHost, public control::PageHost, public
   virtual control::BrowsingFacts Browsing(const std::string& profile_dir, bool settle_pins) = 0;
   // Loads, or waits for the load of, the tab a page verb names. `done` runs once, later, and never during this call.
   virtual void Navigate(control::PageNavigation navigation, base::OnceCallback<void(control::NavigationResult)> done) = 0;
-  // Told whenever the page sessions may have changed: the tabs they hold, and how many sessions there are. The browser lets go of what is no longer held,
-  // and marks what is.
-  virtual void ShowSessions(const std::vector<control::HeldTab>& tabs, size_t sessions) = 0;
+  // Told whenever the page sessions may have changed: the tabs they hold, how many sessions there are, and the places of the throwaway ones among them. The
+  // browser lets go of what is no longer held, marks what is, and ends every throwaway context whose place is not one of `places`. It may be told from inside a
+  // window of one, so nothing of it is destroyed during the call.
+  virtual void ShowSessions(const std::vector<control::HeldTab>& tabs, size_t sessions, const std::vector<std::string>& places) = 0;
   // `theme check` (`check`) or `theme render`: the theme templates' pass, for every template or for `only` (a template by file name or output name; empty: all). `done`
   // runs once, later, with what the pass did, or with none when this browser has no theme templates running yet. Nothing else is asked of the pass: a Replace or a Leave
   // is the person's, from Settings (crescent/themed_service.h, Answer), and no verb carries one.
@@ -147,6 +148,9 @@ class ControlDispatcher {
   // The tab's page has another document now (a navigation that committed in its main frame, a page restored from the cache, a page that took the place of
   // another): the refs of its last snapshot end (section 4.2). `live` is the tab's TabFacts::live. Nothing for a tab no session holds.
   void NewDocument(const std::string& live);
+  // The tabs or the windows of the throwaway session in this place changed. A tab that came is the session's. With no window of it left (`open` false) the
+  // session ends, as it does with its last tab. Nothing for a place no session is in.
+  void ThrowawayChanged(const std::string& place, bool open);
   // A private or Guest browser was added, in any Profile: a question about handing over a tab, on screen or waiting, is taken away and answered
   // `private_window`. Nothing for a window that is restored from the Dock later.
   void PrivateWindowAdded();
@@ -168,7 +172,8 @@ class ControlDispatcher {
     Pending& operator=(Pending&&);
     ~Pending();
     ControlCall call;
-    std::string profile_dir;
+    std::string profile_dir;  // the Profile's, also for a throwaway session of it: what grants, limits and the log go by
+    std::string place;        // of a page verb: where it acts (control::ChoosePlace), the same directory or a throwaway session's place
     std::string capability;
     std::string window;  // the one the request acts in, chosen before any grant (control::ChooseRequestWindow)
     std::string session;  // of a page verb: control::PageSession::holder(), when the caller showed the session's secret
@@ -233,6 +238,8 @@ class ControlDispatcher {
   // ---- Page sessions ----
   // The Profile as it is now, after the sessions that ran out ended and the tabs that were closed left theirs.
   control::BrowsingFacts Look(const std::string& profile_dir);
+  // Where a page call acts now, with what is there: Look, once the place is known. Why it can act nowhere, or nothing.
+  std::optional<control::Error> Place(const control::Request& request, const std::string& profile_dir, std::string* place, control::BrowsingFacts* facts);
   control::PagePlan PlanPage(Pending& pending, const control::BrowsingFacts& facts);
   void RunPage(Pending pending);
   void Navigated(uint64_t ticket, control::NavigationResult result);
@@ -246,6 +253,8 @@ class ControlDispatcher {
   void CancelReads(const std::function<bool(const Reading&)>& which, const control::Error& error);
   // Stop: what of this session waits for the person, or for its page, is over.
   void CancelSession(const std::string& profile_dir, const std::string& name);
+  // Ends the throwaway session in this place, with all that waits for it.
+  void EndThrowaway(const std::string& place);
   // A session's "t2" in the words of an action, and `pin` without a tab (control::UseSessionTabs).
   std::optional<control::Error> UseSessions(Pending& pending);
   // What these sessions were allowed ends, and what of theirs waited for the person is refused.

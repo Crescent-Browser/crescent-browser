@@ -60,6 +60,7 @@ constexpr auto kCodeNames = std::to_array<CodeName>({
     {ErrorCode::kNavigationFailed, "navigation_failed"},
     {ErrorCode::kSecretField, "secret_field"},
     {ErrorCode::kEvalNotAllowed, "eval_not_allowed"},
+    {ErrorCode::kEvalFailed, "eval_failed"},
     {ErrorCode::kUnsupported, "unsupported"},
     {ErrorCode::kBadSelector, "bad_selector"},
     {ErrorCode::kInternal, "internal"},

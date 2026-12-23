@@ -56,7 +56,7 @@ CRESCENT_VERB("folders.new", "folders new", kWrite, "pins.add", "", "node.create
 CRESCENT_VERB("folders.move", "folders move", kWrite, "organize", "", "node.move", "Move a folder into another", Args(Need("folder", kString), Need("parent", kString)))
 
 // ---- Pages, in agent-browser's words ----
-CRESCENT_VERB("open", "open", kWrite, "open", "", "node.create", "Show an address in the session's tab", Args(Need("url", kString), May("focus", kBool)))
+CRESCENT_VERB("open", "open", kWrite, "open", "", "node.create", "Show an address in the session's tab", Args(Need("url", kString), May("focus", kBool), May("isolated", kBool)))
 CRESCENT_VERB("back", "back", kWrite, "page.act", "page.back", "", "Go back", Args())
 CRESCENT_VERB("forward", "forward", kWrite, "page.act", "page.forward", "", "Go forward", Args())
 CRESCENT_VERB("reload", "reload", kWrite, "page.act", "page.reload", "", "Reload the page", Args())
@@ -96,7 +96,7 @@ CRESCENT_VERB("find.placeholder", "find placeholder", kWrite, "page.act", "", ""
 CRESCENT_VERB("find.testid", "find testid", kWrite, "page.act", "", "", "Find by test id and act", Args(Need("query", kString), Need("action", kString), May("value", kString)))
 CRESCENT_VERB("screenshot", "screenshot", kRead, "page.read", "", "", "Take a picture of the page", Args(May("full", kBool)))
 CRESCENT_VERB("tab.list", "tab", kRead, "open", "", "", "List the session's tabs", Args())
-CRESCENT_VERB("tab.new", "tab new", kWrite, "open", "", "node.create", "Open a tab of the session", Args(May("url", kString), May("label", kString), May("focus", kBool)))
+CRESCENT_VERB("tab.new", "tab new", kWrite, "open", "", "node.create", "Open a tab of the session", Args(May("url", kString), May("label", kString), May("focus", kBool), May("isolated", kBool)))
 CRESCENT_VERB("tab.select", "tab", kWrite, "open", "", "", "Make a session tab the active one", Args(Need("tab", kString)))
 // The strict value, so that a dispatcher that checks the row's capability asks before closing anything the person had open. The session code lowers it to open
 // only for a tab the session itself opened (CapabilityToCloseSessionTab, verbs.h).

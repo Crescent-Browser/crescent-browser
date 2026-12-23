@@ -493,9 +493,7 @@ void PageReader::Report() {
 }
 
 void PageReader::StartAct() {
-  const std::string tab = job_.profile_dir + "\n" + job_.live;
-  if (!cdp_.TakeTab(tab)) return Fail(MakeError(ErrorCode::kBusy, "Another command is acting on that tab. Run this one when it has answered."));
-  taken_ = tab;
+  if (!HoldTab()) return;
   cdp_.BeginAct(read_);
   // What is open before the act is the person's: a script does not type behind it, or answer it.
   if (cdp_.Effects(read_).dialog) return Fail(MakeError(ErrorCode::kBusy, "A dialog is open in that window. It is yours to answer; then run the command again."));

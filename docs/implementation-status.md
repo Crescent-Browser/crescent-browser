@@ -1,5 +1,50 @@
 # Implementation status — 2026-11-13
 
+## Throwaway sessions for scripts (2026-12-23, v0.2 step 4, row 4.10, branch `v0.2/page-isolated`)
+
+Row 4.10 of [the plan](plans/v0.2/cli-and-agents.md), sections 4.3 to 4.7. The first version was built. Its `control_smoke` failed one check of 2001, and the live test found the four faults listed under **Live checks**. What was changed after that has not been compiled or run.
+
+**What was built.**
+- `crescent open --isolated` and `tab new --isolated` make an off-the-record context for that session alone (`script_contexts.*`), with its own window. The later commands find it by the session's name. All page verbs work in it but `tab adopt`, under the one grant `page.isolated`, and nobody is asked anything. The log marks such lines `throwaway` and gives no site; a call that asked for a throwaway session, or named one that goes on or has ended, is logged without its site too, whatever refused it (`PageSessions::IsThrowaway`).
+- `crescent eval` runs there only. A script is at most 256 KiB, runs ten seconds and gives at most 1 MiB of JSON. The rule is kept at three places: the plan of the call, the reader, and `PageDevToolsClient`, which looks at the mark on the page's own browser context (`ScriptContextPlace`) before it sends `Runtime.evaluate`. A page never changes its context, so no tab, window or id that is moved, merged or used again can carry a script to a page of the person's.
+- A session is named by its place, `<Profile directory>/isolated-<n>`, wherever the page code has a directory. No Profile can be called that, and a place is never used twice.
+- It ends with its last tab, its last normal window, **Stop** on any of its pages, **Stop all scripts**, an idle hour, `close`, the channel turned off, and quit. The host ends every context whose place is not among those it was last told, so a session that is forgotten takes its window with it.
+- `crescent screenshot [path] [--full]` pictures the session's active tab, in the person's Profile under `page.read:<site>` and in a throwaway session under `page.isolated`. The browser sends the PNG in its reply and is told no path; the tool writes it with `fs::PublishFile`, as a new file with mode 0600, never over or through anything that is there. Without a path it makes a private folder in the user's temporary folder. A picture is held to the site and the document it was asked for, like every read, and to the screenshot rules of an organization, before and after it is taken (`CanCaptureContents`). `--full` has the bounds of Crescent's own capture. Taking all of a page makes its view larger for a moment: `PageDevToolsClient` allows one picture of a tab at a time and puts the view back when Chromium's answer is lost, as `page_capture.cc` does.
+- The downloads of a throwaway session go to `Crescent Control/sessions/<id>/downloads`. The id is in the record `throwaway-sessions` before the folder is made; the folder is removed when the context ends, again when it has gone, and at quit, and what is left then or after a crash is removed by the record at the next start. Whether anything may be downloaded is a mark of the context (`AreDownloadsOff`), which Chromium's download delegate asks before it writes anything, and again when a download gets its place, for one that failed at first and would start again by itself: off until the folder is there and from the end of the session, whatever a policy says of downloads. Nothing asks where to save.
+- A page that a link or a script opens in a new tab is a tab of the session. Nothing opens in a Peek there, since a Peek is no tab and the script could not reach it.
+- Autofill is off in a tab a script holds and in a throwaway context (`IsAutofillOff`, asked live by five hooks of patch `0024`): no saved password or card is filled, no list of suggestions is shown, and nothing typed there is offered to be saved. Nothing is taken from a form that is sent there either: no address, no card, no earlier entry, nothing for Autofill AI. It is on again when the script lets go.
+- Patch `0024` too: no extension of the person's in such a context, also one they allowed in private windows, no sign-in with the computer's account, and no client certificate, also none that a policy picks without asking.
+
+**Departures and cuts.**
+- The brief said `session start --isolated`; the plan has no such verb, so it is a flag of `open` and `tab new`.
+- A session that ended by anything but `close` keeps its name taken (`tab_gone`), so that its script does not go on in the person's Profile.
+- What is in the context is what a private window gets: network, proxy, content blocking and the person's settings for sites. What a site is blocked from stays blocked there.
+- An extension that was allowed in private windows can still hear the number of the window in focus (`windows.onFocusChanged`).
+- The rules of patch `0024` hold for the contexts that remote debugging makes too, since they are one kind.
+- An organization's download folder, its rule against downloads, or its rule that each download asks where to go means no downloads in a throwaway session. None starts before the folder is made. A refused one leaves no trace in the list of downloads.
+- A proxy or a site that needs a client certificate does not work in a throwaway session.
+- The border and the page bar are in normal windows only; a pop-up window of the session has the title alone. A pop-up alone does not keep a session.
+- With no normal window of the person's left, a call needs `--profile` to find the session. An open picker of a split view refuses starting one.
+- `tab close` refuses a page that asks before it is left, there too; `close` ends all of it with no page asked.
+- The names in an object that `eval` gives are sorted, and `undefined` is `null`.
+- A throwaway session cannot be started where private windows are turned off.
+- `screenshot` never writes over a file, which agent-browser does. There is no `--annotate`, no other format and no picture of one element.
+- A picture shows what the page shows, frames of other sites included.
+- With autofill off, a page's own `<datalist>` shows no list either, for the person too. A sign-in form that loaded while a script held the tab is filled after a reload only, and what a page was filled with before it was handed over stays in it.
+- The question about a form is asked when Chromium hears that it was sent. A form a script filled in and the person sends after the script let go is theirs, and is taken as any other.
+- Downloads and closing windows, by reading: a throwaway window counts as a window, as a private one does. Quit asks about a throwaway download that goes on. Closing the window by hand loses its own downloads unasked, and asks about the person's when it is the last window. When the session ends, nothing is asked about downloads on any system. On macOS the person's go on without a window.
+- **To be looked at before the first Linux build:** there, `close` or **Stop** on a throwaway window that is the last one quits the browser, and the person's downloads end with it, unasked.
+- A password form that a script typed into is not offered for saving after the script let go, until the page is loaded again.
+- A download policy that arrives during a session is not noticed: the session goes on as it began.
+- A page's "Leave site?" question can stay open, and its window with it, when the page has its developer tools in a window of their own: Chromium does not skip the question then.
+- In the person's Profile, a new tab that a script's click opens is shown in a Peek, as for the person's own click, and is no tab of the session.
+
+**Checks.** The core's tests (`crescent_control`, `crescent_read`, `crescent_cli`), also under AddressSanitizer. `control_smoke` has a new part, `ThrowawaySessions`. The patches apply in order with `git apply`.
+
+**Live checks.** `tools/chromium-page-isolated-live-smoke.mjs` was run headless on a build of the first version. `evalRefusedInTheProfile`, `nothingOfThePerson`, `evalBounds`, `screenshots`, `passwordNotFilled`, `endings` and `nothingKeptAfterQuit` pass there. It found four faults of the product, all changed since, so `pageVerbs`, `nothingSavedFromATab`, `nothingKept` and `afterACrash` have to pass on the next build: a new tab opened in a Peek, which the script could not reach; every download waited for a "where to save" question, which Chromium turns on for a context off the record as its download manager is made; the reply to a click named a download by its address and not by its file; an earlier entry was kept from a form sent in a script's tab. `noDownloadWithoutAFolder` passes there too, but proves nothing on that build, whose downloads were all cancelled by the question. The assisted run has not been made. Headless, with no person: `eval` refused in the Profile, a throwaway page with no cookie, storage or extension of the Profile's, the page verbs and the limits of `eval` there, pictures, a saved password (mock keychain) that fills the person's tab and not a script's, a word sent in a form that is kept from the person's tab and not from a script's, how a session ends, no download while a session has no folder, also of a file whose first answer is HTTP 416 and which Chromium asks for again, no file with a word of it after `close`, after quit and after a crash. `--assisted` needs three answers of a person: a picture in the Profile, a tab that is handed over, and **Stop**. It has the lists of suggestions too, for an address and a card, since they open in no headless window: nothing is taken from them with Down and Enter while a script holds the tab, and it is after the script let go. By hand: with a client certificate that `AutoSelectCertificateForUrls` picks for a test site, that site gets it in a normal tab and none in a throwaway session, also from a service worker; with `DownloadDirectory`, with `PromptForDownloadLocation` and with `DownloadRestrictions` set by a policy, a throwaway session leaves no file in that folder or in the person's; that **Stop** closes a throwaway window that is the last one while a download of the person's goes on; that Crescent asks for no save of a password a script typed; the title and the page bar of the window; `screenshot --full` of a page on show, and of one that goes to another page meanwhile (its size comes back); a page that an organization protects from screenshots; the throwaway window dragged, merged or moved to another Space.
+
+**For later rows.** Step 8's look tools can use a throwaway session as it is. A new place that asks "is this the person's?" should ask `IsScriptContext` beside `IsOffTheRecord`. A new protocol method is added to `page_rules.cc` and `control_test.cc` together.
+
 ## Key triggers after review (2026-12-23, branch `v0.2/key-triggers`)
 
 **What changed in the two sections below.** The first key of a sequence is looked up where the single keys are (`chrome_command_dispatcher_delegate.mm`, after Keyboard Lock and an extension's shortcut); the event monitor is there only while a wait is on or a key it took is still down. A key with Command or Control that is no next step ends the wait and is handled as usual, and so does Escape in full screen. A dead key, or a key that would start composing, is the input method's where the focus takes text (an input context, or secure input). The releases of taken keys are taken. Menus, sheets, a closing window, another key window and each read of the file end a wait; the monitor and subscriptions go at quit. A side button's release is taken only for its own press on the same document. Where a sequence's target is missing, the chord means what the file says of it alone (`KeybindingsResolved::beneath`). A swipe is three fingers on a touchpad.
@@ -64,7 +109,7 @@
 - A secret field for acting is judged by type, `autocomplete`, mask and name; it is narrower than what `get value` refuses.
 - Date, time, colour and range fields are not filled. A list takes one choice, so `not_multiple` is never answered. A closed shadow root is not reached (a ref inside one reads as covered).
 - A download is not marked "by a script" in the downloads list.
-- Autofill is not turned off for a controlled tab: that is row 4.10.
+- Autofill is off for a controlled tab since row 4.10 (above).
 - Refs stay after an act that does not change the document; a new document ends them.
 - A dialog on the person's tab of the same window makes an act `busy`.
 - A page can move an element between the last look and the press.
@@ -74,7 +119,7 @@
 
 **Live checks.** Only a person can allow a site, so the headless run of the smoke cannot act through the tool: it checks the refusal, the page functions in real Blink, and input to a tab that is behind. `--assisted` shows one window, needs one click, and runs every verb and error. By hand also: **Stop** on the sidebar row and on the page bar in the middle of a long `type`; a file chooser opened by a button (the reply says `dialog`); that a tab behind takes a press with no debugger attached; that the dots and the log show acts.
 
-**For later rows.** 4.10: turn autofill off for controlled tabs, since a press in a sign-in field can show suggestions. `eval` and `--isolated` are not built. Keep the list in `page_rules.cc` and `control_test.cc` together.
+**For later rows.** Keep the list in `page_rules.cc` and `control_test.cc` together.
 
 ## Modes: review fixes (2026-12-23, v0.2 step 5, PR 5.8 and 5.9, branch `v0.2/modes`)
 

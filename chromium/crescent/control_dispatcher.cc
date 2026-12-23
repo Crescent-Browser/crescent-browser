@@ -63,6 +63,11 @@ std::string LogTime() {
   return base::StringPrintf("%04d-%02d-%02dT%02d:%02d:%02d.%03dZ", now.year, now.month, now.day_of_month, now.hour, now.minute, now.second, now.millisecond);
 }
 
+// What was planned for a session of the person's Profile finds a throwaway one of its name now.
+control::Error NotTheSession() {
+  return control::MakeError(control::ErrorCode::kTabGone, "The session of that name is another one now. Nothing was done.");
+}
+
 }  // namespace
 
 ControlDispatcher::Pending::Pending() = default;
@@ -173,7 +178,11 @@ void ControlDispatcher::Dispatch(ControlCall call, base::OnceCallback<void(std::
   // What a page verb needs is what its tab shows now.
   if (control::IsPageVerb(request.verb)) {
     pending.of_session = request.session;
-    const control::BrowsingFacts facts = Look(pending.profile_dir);
+    control::BrowsingFacts facts;
+    if (std::optional<control::Error> nowhere = Place(request, pending.profile_dir, &pending.place, &facts)) {
+      answer.error = std::move(*nowhere);
+      return Finish(std::move(pending), std::move(answer));
+    }
     control::PagePlan plan = PlanPage(pending, facts);
     if (plan.error) {
       answer.error = std::move(*plan.error);
@@ -191,7 +200,8 @@ void ControlDispatcher::Dispatch(ControlCall call, base::OnceCallback<void(std::
   }
   const bool granted_to_all = GrantedToAll(pending.capability);
   // A list shows addresses, or a feed's name for a folder, to a caller who holds tabs.read, so what is stored is read first. Nothing is asked for that.
-  if (granted_to_all && (grants_->loaded() || !ShowsMoreWithGrant(request.verb))) return Run(std::move(pending));
+  // A throwaway session shows its caller all of itself, whatever is stored.
+  if (granted_to_all && (grants_->loaded() || !ShowsMoreWithGrant(request.verb) || control::IsIsolatedPlace(pending.place))) return Run(std::move(pending));
   Await(std::move(pending));
 }
 
@@ -436,9 +446,11 @@ std::optional<control::Error> ControlDispatcher::Stale(uint64_t ticket) {
   const control::PageTarget asked = found->second.asked_about;
   const std::vector<control::SessionWord> words = found->second.words;
   if (control::IsPageVerb(request.verb)) {
-    const control::BrowsingFacts facts = Look(profile_dir);
-    const control::PagePlan plan = control::PlanPageVerb(request, profile_dir, facts, pages_, *host_);
-    return control::CheckAsked(asked, plan);
+    std::string place;
+    control::BrowsingFacts facts;
+    if (std::optional<control::Error> nowhere = Place(request, profile_dir, &place, &facts)) return nowhere;
+    if (control::IsIsolatedPlace(place)) return NotTheSession();  // nobody is asked about one
+    return control::CheckAsked(asked, control::PlanPageVerb(request, place, facts, pages_, *host_));
   }
   if (words.empty()) return std::nullopt;
   Look(profile_dir);
@@ -726,6 +738,10 @@ void ControlDispatcher::Finish(Pending pending, control::Reply answer) {
   context.from_pid = pending.call.starter_pid;
   context.chat = pending.call.chat;
   context.profile = pending.profile_dir;
+  // By its name too: a call may have been refused before its place was looked for, or because the session had ended.
+  const std::optional<control::Request>& asked = pending.call.line.request;
+  const std::string name = asked && control::IsPageVerb(asked->verb) ? asked->session : pending.of_session;
+  context.throwaway = control::IsIsolatedPlace(pending.place) || (!name.empty() && pages_.IsThrowaway(pending.profile_dir, name));
   context.tab = pending.acted.tab;
   context.session = pending.of_session;
   context.ids = pending.acted.ids;
@@ -754,6 +770,12 @@ control::Ask ControlDispatcher::AskFor(const Pending& pending) const {
 control::PageReads ControlDispatcher::ReadsFor(const Pending& pending) const {
   control::Ask ask = AskFor(pending);
   control::PageReads reads;
+  if (control::IsIsolatedPlace(pending.place)) {
+    // Its pages are the script's own.
+    reads.tabs = true;
+    reads.site = [](const std::string&) { return true; };
+    return reads;
+  }
   ask.capability = "tabs.read";
   reads.tabs = grants_->gate().Use(ask, NowMs());
   // A site's grant that shows something is in use: its idle time starts again.
@@ -773,8 +795,23 @@ control::BrowsingFacts ControlDispatcher::Look(const std::string& profile_dir) {
   return facts;
 }
 
+std::optional<control::Error> ControlDispatcher::Place(const control::Request& request,
+                                                       const std::string& profile_dir,
+                                                       std::string* place,
+                                                       control::BrowsingFacts* facts) {
+  control::PagePlace now = control::ChoosePlace(request, profile_dir, pages_);
+  if (now.error) return std::move(now.error);
+  *facts = Look(now.dir);
+  // The look ends the sessions that ran out or have no tab left, and this may have been one.
+  control::PagePlace after = control::ChoosePlace(request, profile_dir, pages_);
+  if (after.error) return std::move(after.error);
+  if (after.dir != now.dir) *facts = Look(after.dir);
+  *place = std::move(after.dir);
+  return std::nullopt;
+}
+
 control::PagePlan ControlDispatcher::PlanPage(Pending& pending, const control::BrowsingFacts& facts) {
-  control::PagePlan plan = control::PlanPageVerb(*pending.call.line.request, pending.profile_dir, facts, pages_, *host_);
+  control::PagePlan plan = control::PlanPageVerb(*pending.call.line.request, pending.place, facts, pages_, *host_);
   pending.capability = plan.capability;
   pending.session = plan.holder;
   pending.about = plan.about;
@@ -787,13 +824,21 @@ control::PagePlan ControlDispatcher::PlanPage(Pending& pending, const control::B
 
 void ControlDispatcher::RunPage(Pending pending) {
   const control::Request& request = *pending.call.line.request;
-  const control::BrowsingFacts facts = Look(pending.profile_dir);
   // What the person was asked for, when they were.
   const control::Ask allowed = AskFor(pending);
   const bool adopt = request.verb == "tab.adopt";
-  control::PagePlan plan = PlanPage(pending, facts);
   control::Reply answer;
   answer.id = pending.call.line.id;
+  control::BrowsingFacts facts;
+  std::optional<control::Error> nowhere = Place(request, pending.profile_dir, &pending.place, &facts);
+  // A call that waited was for the person's own Profile: a throwaway session never waits.
+  if (!nowhere && (pending.prompted || pending.waited) && control::IsIsolatedPlace(pending.place)) nowhere = NotTheSession();
+  if (nowhere) {
+    if (adopt) grants_->gate().Spend(allowed);
+    answer.error = std::move(*nowhere);
+    return Finish(std::move(pending), std::move(answer));
+  }
+  control::PagePlan plan = PlanPage(pending, facts);
   // The person answered about one tab of one session: nothing is done to another.
   if (pending.prompted) plan.error = control::CheckAsked(pending.asked_about, plan);
   // And one that only waited for the stored grants acts on the session and tab it was sent for.
@@ -814,7 +859,7 @@ void ControlDispatcher::RunPage(Pending pending) {
   std::optional<ScopedChangeOrigin> origin;
   if (control::FindVerb(request.verb)->kind == control::VerbKind::kWrite) origin.emplace(ChangeActor::kScript, "cli");
   control::PageResult result =
-      control::RunPageVerb(request, plan, pending.profile_dir, facts, pages_, *host_, *host_, ReadsFor(pending), NowMs(), &pending.acted);
+      control::RunPageVerb(request, plan, pending.place, facts, pages_, *host_, *host_, ReadsFor(pending), NowMs(), &pending.acted);
   // A tab is handed over once for each time the person allows it.
   if (adopt) grants_->gate().Spend(allowed);
   EndSessions(result.ended);
@@ -840,10 +885,10 @@ void ControlDispatcher::Navigated(uint64_t ticket, control::NavigationResult res
   navigating_.erase(found);
   // The page was asked to go somewhere: what a snapshot held of the one it was on ends here, whatever the browser says of its documents.
   pages_.DropRefs(loaded.live);
-  const std::optional<control::PageTabFacts> now = host_->PageTab(loaded.pending.profile_dir, loaded.live);
+  const std::optional<control::PageTabFacts> now = host_->PageTab(loaded.pending.place, loaded.live);
   // What the page did is the session's to hear only while the tab is there and still its own.
   const control::PageSession* const holder = pages_.HolderOf(loaded.live);
-  if (!now && !host_->TabAway(loaded.pending.profile_dir, loaded.live)) {
+  if (!now && !host_->TabAway(loaded.pending.place, loaded.live)) {
     result.outcome = control::NavigationOutcome::kGone;
   } else if (!holder || holder->serial != loaded.serial) {
     result.outcome = control::NavigationOutcome::kReleased;
@@ -892,7 +937,7 @@ void ControlDispatcher::Read(uint64_t ticket, control::ReadOutcome outcome) {
   if (found == reading_.end()) return;  // stopped, or its connection closed
   Reading done = std::move(found->second);
   reading_.erase(found);
-  const std::optional<control::PageTabFacts> now = done.job.live.empty() ? std::nullopt : host_->PageTab(done.pending.profile_dir, done.job.live);
+  const std::optional<control::PageTabFacts> now = done.job.live.empty() ? std::nullopt : host_->PageTab(done.pending.place, done.job.live);
   // The log keeps the site that was allowed (set when the read began), whatever address the tab has now.
   control::Reply answer = control::FinishRead(std::move(done.reply), std::move(outcome), done.job, pages_, now ? &now->site : nullptr);
   Finish(std::move(done.pending), std::move(answer));
@@ -990,7 +1035,7 @@ void ControlDispatcher::EndSessions(const std::vector<std::string>& holders) {
 }
 
 void ControlDispatcher::ShowSessions() {
-  host_->ShowSessions(pages_.Controlled(), pages_.size());
+  host_->ShowSessions(pages_.Controlled(), pages_.size(), pages_.IsolatedPlaces());
   if (!pages_.size()) {
     sweep_.Stop();
   } else if (!sweep_.IsRunning()) {
@@ -1012,6 +1057,8 @@ void ControlDispatcher::StopTab(const std::string& live, const std::string& site
   if (!session) return;
   const std::string profile_dir = session->profile_dir;
   const std::string name = session->name;
+  // Its tabs have no other session to go to, and nothing in them is the person's to keep: Stop on one ends it all.
+  if (session->isolated()) return EndThrowaway(profile_dir);
   if (!site.empty()) {
     grants_->gate().EndSessionSite(session->holder(), site);
     grants_->NotifyChanged();
@@ -1019,6 +1066,25 @@ void ControlDispatcher::StopTab(const std::string& live, const std::string& site
   pages_.Remove(live, control::LetGo::kTakenBack);
   CancelSession(profile_dir, name);
   ShowSessions();
+  ShowNext();
+}
+
+void ControlDispatcher::EndThrowaway(const std::string& place) {
+  const control::PageSession* const session = pages_.InPlace(place);
+  if (!session) return;
+  const std::string name = session->name;
+  const std::string ended = pages_.End(place, name);
+  CancelSession(control::OwnerOf(place), name);
+  EndSessions({ended});
+  ShowSessions();
+  ShowNext();
+}
+
+void ControlDispatcher::ThrowawayChanged(const std::string& place, bool open) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  if (!pages_.InPlace(place)) return;
+  if (!open) return EndThrowaway(place);
+  Look(place);
   ShowNext();
 }
 

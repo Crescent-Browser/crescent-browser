@@ -123,10 +123,11 @@ struct WindowFacts {
   std::string id;                  // the window's number in this launch, as a reply names it
   bool minimized = false;
   bool busy = false;  // it has a dialog or a sheet of its own open
+  bool throwaway = false;  // of a throwaway session: private_or_guest too, but a script's own, so nobody's to be kept from
 };
 // The Profile of the first window of `by_activation` (the most recently used first) that a script may act in; empty when there is none.
 std::string FrontProfile(std::span<const WindowFacts> by_activation);
-// Whether any private or Guest window of any Profile is open and not minimized, whichever is in front: a Guest window can be raised without being activated.
+// Whether any private or Guest window of any Profile, but for a throwaway session's, is open and not minimized, whichever is in front: a Guest window can be raised without being activated.
 bool PrivateWindowOpen(std::span<const WindowFacts> windows);
 
 struct WindowChoice {

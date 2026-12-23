@@ -3,8 +3,11 @@
 // data: the job a verb becomes, the selectors it takes, the checks of its arguments, the functions that run inside the page, and what is made of the answer
 // (FinishRead). The reader that asks the page is page_reader.h.
 //
-// Nothing here acts on a page. Everything read goes through the fixed protocol methods of page_rules.h and the fixed functions below, which run in an isolated
-// world, so what a page does to its own objects cannot change what a script is told. `Runtime.enable` is never sent, and `eval` is not here.
+// The reads act on no page. Everything read goes through the fixed protocol methods of page_rules.h and the fixed functions below, which run in an isolated
+// world, so what a page does to its own objects cannot change what a script is told. `Runtime.enable` is never sent.
+//
+// `eval` is the one verb whose text a caller writes. It is a job like a read, runs in the page's own world, and only in a throwaway session: the plan refuses it
+// anywhere else (PlanPageVerb), the reader does (PageReader), and so does the browser's client, by the page's own context.
 //
 // C++20, standard library and the other cores only. Nothing here throws.
 #pragma once
@@ -34,6 +37,17 @@ inline constexpr int64_t kWaitPollMs = 100;
 inline constexpr size_t kMaxReadText = size_t{1} << 20;
 // The largest message from a page that is read: a bigger one is refused before it is parsed, and the read ends saying the page is too large.
 inline constexpr size_t kMaxCdpMessage = size_t{8} << 20;
+// `eval`: the longest script, how long it may take, and the most JSON it gives back.
+inline constexpr size_t kMaxEvalScript = size_t{256} << 10;
+inline constexpr int64_t kEvalLimitMs = 10000;
+inline constexpr size_t kMaxEvalResult = size_t{1} << 20;
+// The most of what a script threw that is said.
+inline constexpr size_t kMaxEvalError = 1000;
+// `screenshot`: the largest message that holds a picture (its bytes as base64), which leaves room in a reply's line; and the most a picture of the whole page has, a
+// side and in all, in device pixels, as Crescent's own captures of a page (chromium/crescent/page_capture_policy.h): a longer page is cut and the reply says so.
+inline constexpr size_t kMaxCdpPicture = size_t{24} << 20;
+inline constexpr double kMaxPictureSide = 16000;
+inline constexpr double kMaxPicturePixels = 32'000'000;
 inline constexpr size_t kMaxSelector = 1024;
 // The most a selector a script may use has.
 inline constexpr size_t kMaxCssSelector = 512;
@@ -41,7 +55,7 @@ inline constexpr size_t kMaxWaitText = 1024;
 inline constexpr size_t kMaxUrlGlob = 2048;
 inline constexpr size_t kMaxAttributeName = 128;
 
-// The verbs of this file: `snapshot`, `get.*`, `is.*` and `wait`.
+// The verbs of this file: `snapshot`, `get.*`, `is.*`, `wait`, `eval` and `screenshot`.
 bool IsReadVerb(std::string_view verb);
 
 // What a verb names an element by: a ref of the tab's last snapshot ("@e3"), or a CSS selector.
@@ -80,12 +94,15 @@ Error UnknownRefError(uint64_t number);
 // The error for a read that found the tab on another site than the one the person allowed: site_not_allowed, naming the new site and the grant it would need.
 Error SiteChangedError(const std::string& site, bool acting = false);
 
+// eval_not_allowed: `eval` anywhere but in a throwaway session.
+Error EvalNotAllowed();
+
 // A read, ready to ask the page. Built by RunPageVerb from a request the person allowed.
 struct ReadJob {
   std::string verb;  // "snapshot", "get.text", "is.visible", "wait", …
   std::string profile_dir;
   std::string live;       // the tab
-  std::string site;       // the site the person allowed it for, when the call was planned: the read is of that site and no other
+  std::string site;       // the site the person allowed it for, when the call was planned: the read is of that site and no other. Empty in a throwaway session, where no site is asked about
   uint64_t session = 0;   // PageSession::serial of the session that holds it
   uint64_t document = 0;  // SessionTab::document when the call was planned
   // Whether the session still holds the tab with the document the call was planned for. Asked before every step. Empty: always (the tests).
@@ -109,7 +126,18 @@ struct ReadJob {
   std::string query;      // `find`: what is looked for
   std::string action;     // `find`: what is done with it
   bool exact = false;     // `find --exact`
+  std::string script;     // `eval`
+  bool full = false;      // `screenshot --full`
 };
+
+// The part of a page of this size, in device pixels, that a picture of the whole of it takes: from the top left, in the units the protocol's clip has (device pixels
+// over `scale`). Nothing for a page with no size.
+struct PictureArea {
+  int64_t width = 0;
+  int64_t height = 0;
+  bool cut = false;  // the page is larger
+};
+std::optional<PictureArea> PictureAreaFor(int64_t width, int64_t height, double scale);
 
 // What a snapshot was made from. The text is made when the call ends (FinishRead), so that its refs are numbered by what the tab holds then.
 struct SnapshotRead {

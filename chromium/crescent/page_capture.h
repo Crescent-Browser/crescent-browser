@@ -4,7 +4,10 @@
 #pragma once
 
 class BrowserWindowInterface;
-namespace content { class RenderFrameHost; }
+namespace content {
+class RenderFrameHost;
+class WebContents;
+}
 
 namespace crescent {
 
@@ -12,6 +15,10 @@ namespace crescent {
 // DisableScreenshots or enterprise screenshot protection covers, and not
 // while a full-page capture runs on it).
 bool CanCapturePage(BrowserWindowInterface* browser);
+
+// The same question of one tab's page, on show or not: a script's
+// `crescent screenshot` asks it (crescent/control_browser.cc).
+bool CanCaptureContents(content::WebContents* contents);
 
 // Save the decoded pixels of the image selected in this frame as a PNG.
 bool CanCaptureContextImage(BrowserWindowInterface* browser, content::RenderFrameHost* frame);

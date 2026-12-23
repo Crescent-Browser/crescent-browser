@@ -89,6 +89,8 @@ With it on, a program of your own user can ask the browser these things:
 | `open`, `back`, `forward`, `reload`, `close`, `tab list`, `tab new`, `tab select`, `tab close`, `tab adopt` | Opens and moves tabs of a script's own. See [Page sessions](#page-sessions). |
 | `snapshot`, `get text`, `get html`, `get value`, `get attr`, `get title`, `get url`, `get count`, `get box`, `is visible`, `is enabled`, `is checked`, `wait` | Reads a page in a tab of a script's own. See [Reading a page](#reading-a-page). |
 | `click`, `dblclick`, `fill`, `type`, `press`, `hover`, `focus`, `select`, `check`, `uncheck`, `scroll`, `scrollintoview`, `find` | Acts on a page in a tab of a script's own. See [Acting on a page](#acting-on-a-page). |
+| `screenshot` | Takes a picture of a page in a tab of a script's own. See [Taking a picture of a page](#taking-a-picture-of-a-page). |
+| `eval` | Runs JavaScript in a page of a throwaway session. See [Throwaway sessions](#throwaway-sessions). |
 | `log` | Gives the recent lines of the script log. |
 
 The tool has a command for each of these but `config reload` and `commands list`, which are requests on the channel only; the tool gets commands for them in a later step. `crescent commands` on its own is something else: it lists what the tool itself can do.
@@ -218,14 +220,14 @@ A pin has a copy in each window of the Profile, all with one id. The move is mad
 
 ### Page sessions
 
-A **page session** is a set of tabs that a script works in. It is how a script opens pages and moves through them without touching the tabs you use. A session opens pages, moves through them and reads them (see [Reading a page](#reading-a-page)). It also acts on them (see [Acting on a page](#acting-on-a-page)). There is no `eval`, and there will not be one.
+A **page session** is a set of tabs that a script works in. It is how a script opens pages and moves through them without touching the tabs you use. A session opens pages, moves through them and reads them (see [Reading a page](#reading-a-page)). It also acts on them (see [Acting on a page](#acting-on-a-page)). A script never runs its own JavaScript in your pages: `eval` works only in a [throwaway session](#throwaway-sessions), which has nothing of yours.
 
 | Command | What it does | Permission |
 | --- | --- | --- |
-| **`crescent open <url>`** (also `goto`, `navigate`) `[--focus]` | Loads the address in the session's active tab. With no tab, opens the first one. | None for a new tab or a tab the session opened. A tab you handed over needs **Read and control** of the site it shows. |
+| **`crescent open <url>`** (also `goto`, `navigate`) `[--focus] [--isolated]` | Loads the address in the session's active tab. With no tab, opens the first one. | None for a new tab or a tab the session opened. A tab you handed over needs **Read and control** of the site it shows. |
 | **`crescent back`**, **`forward`**, **`reload`** | Moves the session's active tab. | **Read and control** of the site it shows. |
 | **`crescent tab`** | Lists the session's tabs. | None. |
-| **`crescent tab new [url]`** `[--label L] [--focus]` | Opens another tab and makes it the active one. | None. |
+| **`crescent tab new [url]`** `[--label L] [--focus] [--isolated]` | Opens another tab and makes it the active one. | None. |
 | **`crescent tab <tN\|label>`** | Makes that tab the active one. | None. |
 | **`crescent tab close [tN\|label]`** | Closes a tab, the active one by default. | None for a tab the session opened. A tab you handed over needs `tabs.close`. |
 | **`crescent tab adopt <id\|active>`** | Hands the session a tab you have open. | Crescent asks you every time. |
@@ -293,7 +295,37 @@ While a session holds a tab:
 * the bar above the page says **A script is using this tab · Stop**;
 * the foot of the sidebar says how many scripts are connected, such as **1 script connected**, with **Stop all scripts** in its menu.
 
+**Nothing you saved is filled in while a script holds the tab.** Crescent fills in no password and no card there, shows no suggestions under a field (passwords, cards, addresses, what you typed before, or the page's own list), and does not offer to save what is typed. It works again when the script lets go of the tab, but a sign-in form that loaded meanwhile gets your password after a reload only. In a tab you hand over, what was filled in before stays in the page, and a script that presses **Sign in** there signs in with it.
+
 **Stop** takes the tab away from its session and ends what you allowed that session on the tab's site. A command of that session that is waiting for your answer or for its page ends, and the question goes away. A page's own **Leave site?** question stays on screen, and your answer to it still closes or keeps the tab. **Stop all scripts** ends every session and closes every connection; a request already on its way does nothing, and no reply that had not gone is sent. It also ends what you allowed for one run or for a session. What you allowed **until you quit** stays: a new command can use it without asking again. Quit Crescent to end it.
+
+### Throwaway sessions
+
+`crescent open --isolated <url>` (or `tab new --isolated`) starts a session in a window of its own that has nothing of yours: no cookie, no sign-in, no saved password or card, no extension, no mod and no SuperBoost, and it does not sign in to a site with your computer's account or with a certificate of yours. It is for a script that checks a page you are building, or a site that needs no sign-in. Nothing in it is yours, so Crescent does not ask about any site in it, and `eval` works there.
+
+```sh
+crescent open --isolated localhost:3000 --session check
+crescent snapshot -i --session check
+crescent eval "document.querySelectorAll('li').length" --session check
+crescent close --session check
+```
+
+**The name finds it.** Give `--isolated` once. The commands after it find the session by `--session`, and every command of [Page sessions](#page-sessions), [Reading a page](#reading-a-page) and [Acting on a page](#acting-on-a-page) works there but `tab adopt`: a throwaway session takes no tab of yours. A name is one session, of either kind: `--isolated` with the name of a session in your Profile is `bad_args`. A Profile has at most four sessions, throwaway ones included.
+
+**`crescent eval <script>`** runs JavaScript in the page, as the page's own scripts do, and prints what the last expression gives, as JSON. A promise is waited for.
+
+* In your own Profile it is always refused (`eval_not_allowed`, exit code 4), whatever you have allowed, and Crescent does not ask. A private window is not a throwaway session: no script reaches one.
+* A script is at most 256 KiB. It may take ten seconds (`timeout`) and give back 1 MiB (`too_large`). What it did until then stays done.
+* A script that throws gives `eval_failed` with what it threw. So does one that gives back what JSON does not have, such as `NaN`, a `BigInt` or an object that holds itself. `undefined` is printed as `null`. The names in an object are printed in alphabetical order.
+* If the page goes to another page before the script ends, the command gives `navigation_failed`.
+
+**What you see.** The window says **Script session** in its title and in the bar above the page, and its pages have the same border and **Stop** as any page a script holds. It opens behind the window you are using, unless the script gives `--focus`. Every tab in it is the session's: a pop-up, a new tab its page opens, and one that you open there yourself.
+
+**Downloads** in it go to a folder of the session's own, which is deleted with it, and no download asks where to save. Copy what you want to keep before the session ends. When your organization decides where downloads go, or that each one asks, there are none in a throwaway session.
+
+**When it ends.** On `crescent close` (all of it goes, with no page asked), when its last tab or its window is closed, when you press **Stop** on any of its pages or **Stop all scripts**, after an hour with no call, when you turn the channel off, and when you quit. Its window closes, and its cookies, storage and downloads are gone. If Crescent crashes, it deletes a download folder that was left the next time it starts. When it ended any other way than by `close`, the next command with its name gives `tab_gone` instead of going on in your own Profile; `crescent close` frees the name.
+
+**What it still has of yours.** A throwaway session goes through your network, your proxy and your content blocking, and it keeps what you have set for sites (a site you block from using the camera is blocked there too), as a private window does. It cannot be started where private windows are turned off, and it needs one of your normal windows open.
 
 ### Reading a page
 
@@ -338,9 +370,26 @@ A script reads a page with `snapshot`, `get`, `is` and `wait`, in the active tab
 
 **What is replied.** `snapshot` replies `snapshot` (the text), `refs` (each reference and its role) and `refsValid`. `get` replies the one thing it read (`text`, `value`, `title`, `url`, `count`, or `x`, `y`, `width` and `height`), and `is` replies `visible`, `enabled` or `checked`. `is visible` of an element that is not there is `false`; the others, and `get`, say `not_found`. A CSS selector that is not one is `bad_args`, and one outside the grammar above is `bad_selector`. A tab that is not on the web (a Crescent page, `about:blank`, a file) is `unsupported`, and one that is not loaded yet, such as a tab waiting in the background, is `navigation_failed` except for `get url` and `get title`. A tab that goes away while it is read, or that you take back with **Stop**, ends the command with `tab_gone`.
 
+### Taking a picture of a page
+
+`crescent screenshot` takes a picture of the active tab of the session, also when that tab is behind yours, and prints the full path of the PNG file it wrote. `--full` takes the whole page, not only what its view shows.
+
+```sh
+crescent screenshot
+crescent screenshot page.png --full
+```
+
+* It needs **Read only** of the page's site, as the commands above do. In a throwaway session nobody is asked.
+* A picture shows all that the page shows: what you typed in it, and what other sites show in frames of it. A page that you would not let a script read is one it should not picture either.
+* The tool writes the file, not the browser, so it can only write where your terminal can. The browser is not told the path.
+* It writes a **new** file that only you can read. If something is at the path already, the command ends with exit code 2 before Crescent is asked, and what is there stays as it is. The folder has to be there. Without a path, the picture goes to a new folder in your temporary folder, which your system empties from time to time.
+* A picture of a whole page is at most 16 000 pixels a side and 32 million in all, counted as your screen counts them (twice as many each way on a Retina display). A longer page is cut at the bottom, and the command says so (`"cut": true` with `--json`). While it is taken, the page can jump for a moment if you are looking at it.
+* The tool cannot take a picture of a page that your organization protects from screenshots (`not_for_scripts`, exit code 4). A picture whose file would be over about 18 MB is `too_large`.
+* One picture of a tab is taken at a time. A second command, or one that acts on the tab meanwhile, gets `busy`.
+
 ### Acting on a page
 
-A script presses, writes and scrolls in the active tab of its session, with the same mouse and keyboard input a person gives, so it also works in a tab behind yours. It needs **Act** on the page's site (see [Allowing a site](#allowing-a-site)). Crescent never runs a script of the caller in the page.
+A script presses, writes and scrolls in the active tab of its session, with the same mouse and keyboard input a person gives, so it also works in a tab behind yours. It needs **Act** on the page's site (see [Allowing a site](#allowing-a-site)). Crescent never runs a script of the caller in one of your pages (see [`eval`](#throwaway-sessions)).
 
 | Command | What it does |
 | --- | --- |
@@ -433,7 +482,7 @@ One program may hold up to 8 connections at a time, together with every other. A
 
 ### The script log
 
-Each request is written to `Crescent Control/script-log.jsonl` in the browser's data folder, one JSON object a line, refused requests too: when, who asked (the name the program gives itself, its process id and file name, and the full path of what started it), which request, which command for `commands run`, the ids of the tabs or the Space it named or acted on, which Profile, and whether it was allowed. A request that waited for your answer has the verdict `asked`, and `code` says how it ended. One that was refused because the list of what is allowed was not read in time has the verdict `not_loaded`. It holds no token, no typed text, no page text and no full address. `crescent log` prints its recent lines. The file is yours alone (mode 0600). When it reaches 1 MiB it is renamed to `script-log.1.jsonl`, the one before that to `script-log.2.jsonl`, and the oldest is deleted. A request that fails before the hello, such as one with a wrong token, is not in the log.
+Each request is written to `Crescent Control/script-log.jsonl` in the browser's data folder, one JSON object a line, refused requests too: when, who asked (the name the program gives itself, its process id and file name, and the full path of what started it), which request, which command for `commands run`, the ids of the tabs or the Space it named or acted on, which Profile, and whether it was allowed. A request that waited for your answer has the verdict `asked`, and `code` says how it ended. One that was refused because the list of what is allowed was not read in time has the verdict `not_loaded`. It holds no token, no typed text, no page text and no full address. `crescent log` prints its recent lines. The file is yours alone (mode 0600). When it reaches 1 MiB it is renamed to `script-log.1.jsonl`, the one before that to `script-log.2.jsonl`, and the oldest is deleted. What a throwaway session does is marked `throwaway`, with no site, and a request for one that was refused names no site either; `eval` leaves the length and a SHA-256 of the script, never the script or what it gave. A request that fails before the hello, such as one with a wrong token, is not in the log.
 
 ### Which browser is asked
 
@@ -766,6 +815,18 @@ Every command ends with one of these codes. A command that does not exist ends w
 | `wait` | 3 | No browser got the request: none is running for that data folder, its files or its socket are not safe to use, or it closed the connection first. |
 | `wait` | 4 | The browser refused: a grant is missing or was denied, or no script may do this. |
 | `wait` | 5 | The tool and the running browser speak different versions of the protocol. |
+| `eval` | 0 | It ran, and what it gave was printed as JSON. |
+| `eval` | 1 | The browser answered with an error (the script threw, took more than ten seconds, or gave more than 1 MiB or something JSON does not have; the tab went elsewhere; no tab in the session), its reply could not be used, it did not answer in time, or it closed the connection. What the script did until then is not undone. |
+| `eval` | 2 | The command was used wrongly, or CRESCENT_USER_DATA_DIR, CRESCENT_CONTROL_ENDPOINT or CRESCENT_CAUSE holds something that cannot be used. |
+| `eval` | 3 | No browser got the request: none is running for that data folder, its files or its socket are not safe to use, or it closed the connection first. |
+| `eval` | 4 | The browser refused: a grant is missing or was denied, or no script may do this. |
+| `eval` | 5 | The tool and the running browser speak different versions of the protocol. |
+| `screenshot` | 0 | The picture was written, and its full path printed. |
+| `screenshot` | 1 | The browser answered with an error (no tab in the session, a page that went away, a picture too large to give), its reply could not be used, it did not answer in time, it closed the connection, or the file could not be written. No other file was changed. |
+| `screenshot` | 2 | The command was used wrongly, something is at that path already, its folder is not there or cannot be used, or CRESCENT_USER_DATA_DIR, CRESCENT_CONTROL_ENDPOINT or CRESCENT_CAUSE holds something that cannot be used. |
+| `screenshot` | 3 | No browser got the request: none is running for that data folder, its files or its socket are not safe to use, or it closed the connection first. |
+| `screenshot` | 4 | The browser refused: a grant is missing or was denied, or no script may do this. |
+| `screenshot` | 5 | The tool and the running browser speak different versions of the protocol. |
 | `click` | 0 | It was pressed. |
 | `click` | 1 | The browser answered with an error (no tab in the session, a ref that is gone, an element that is not there, is covered or takes no such act, a field that holds a secret, or a page that went away), its reply could not be used, it did not answer in time, or it closed the connection after it got the request, so it may have acted. An act is never sent twice: look at the page before you run it again. |
 | `click` | 2 | The command was used wrongly, or CRESCENT_USER_DATA_DIR, CRESCENT_CONTROL_ENDPOINT or CRESCENT_CAUSE holds something that cannot be used. |
