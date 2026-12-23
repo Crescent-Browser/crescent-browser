@@ -1013,7 +1013,16 @@ void LostPins() {
     const std::map<std::string, HubNode> hub = HubNodes(tabs.hub->Call("tree", Json::MakeObject()));
     const std::map<std::string, std::string> parents = HubParents(tabs.hub->Call("tree", Json::MakeObject()));
     const PublishPlan still = PlanPublish(stale, record, "br0wser1", &parents, &hub);
-    Check(still.opened.empty() && still.released.empty() && still.after.entries.count("pin1") && !still.after.entries.at("pin1").gone_at, "a tab of an older session leaves the pin alone");
+    Check(still.opened.empty() && Count(still, "node.trash") == 0 && still.released == std::set<std::string>{"pin1"}, "a tab of an older session leaves the pin alone, which the browser lost");
+    std::set<std::string> back;
+    for (const ApplyAction& action : PlanApply(stale, still.after, hub).actions) if (action.kind == ApplyAction::Kind::kCreate) back.insert(action.id);
+    Check(back == std::set<std::string>{"pin1"}, "and gets back beside the tab");
+    PublishSnapshot both = now;
+    both.open_tabs = true;
+    both.device = "device-1";
+    both.nodes.push_back(tab);
+    const PublishPlan beside = PlanPublish(both, record, "br0wser1", &parents, &hub);
+    Check(beside.opened.empty() && beside.released.empty() && Count(beside, "node.trash") == 0 && beside.after.entries.count("pin1"), "a tab with the id of a pin the browser has changes nothing");
     // The Space it is in on the Hub was lost here, and the tab is in another one: the Space is not trashed over the pin.
     PublishSnapshot elsewhere = without(now, in_space);
     std::string other;
@@ -1025,7 +1034,7 @@ void LostPins() {
     elsewhere.nodes.push_back(moved);
     for (const std::string& id : pins_in_space) if (id != "pin1") elsewhere.removed_pins["prof1"].insert(id);
     const PublishPlan spared = PlanPublish(elsewhere, record, "br0wser1", &parents, &hub);
-    Check(!other.empty() && spared.released.count(space) && spared.after.entries.count("pin1"), "a Space that holds the pin on the Hub stays");
+    Check(!other.empty() && spared.released.count(space) && spared.released.count("pin1"), "a Space that holds the pin on the Hub stays");
     stale.removed_pins = {{"prof1", {"pin1"}}};
     // Of a Profile left out of the send, not even a pin the person unpinned is changed.
     PublishSnapshot left_out = stale;
@@ -1038,6 +1047,52 @@ void LostPins() {
     const PublishPlan unpinned = PlanPublish(off, record, "br0wser1", &parents, &hub);
     Check(Count(unpinned, "node.trash") == 1 && unpinned.after.entries.at("pin1").gone_at, "with sharing off the unpinned page leaves the Hub");
     Check(PlanPublish(stale, record, "br0wser1", &parents, &hub).opened == std::set<std::string>{"pin1"}, "a pin the person unpinned is this computer's open tab");
+  }
+  // A Profile whose files could not be written: what is new, changed or moved into it is not sent, and what the record has stays.
+  {
+    Host files;
+    record = Published();
+    PlanAndApply(&files, now, &record, "base");
+    PublishSnapshot unwritten = now;
+    PublishNode added;
+    added.id = "folder-not-on-disk";
+    added.type = "folder";
+    added.parent = space;
+    added.name = "New";
+    unwritten.nodes.push_back(added);
+    for (PublishNode& n : unwritten.nodes) if (n.id == "pin1") n.title = "Another title";
+    unwritten = without(unwritten, {"pin3"});
+    unwritten.removed_pins = {{"prof1", {"pin3"}}};
+    unwritten.covered = {"someone-else"};
+    unwritten.left_out = {"prof1"};
+    const std::string kept = record.Serialize();
+    const PublishPlan waits = PlanPublish(unwritten, record, "br0wser1");
+    Check(waits.ops == 0 && waits.released.empty() && waits.after.Serialize() == kept, "nothing of it is sent");
+    Check(SnapshotOfProfiles(unwritten, {"someone-else"}).nodes.size() == unwritten.nodes.size(), "sent alone, another Profile still knows what is in it");
+    unwritten.covered.clear();
+    unwritten.left_out.clear();
+    Check(PlanPublish(unwritten, record, "br0wser1").ops == 3, "written, all of it is");
+  }
+  // A phone moved two pins into a Space of another Profile, one of them into a folder there. The browser lost the first and closed the second, and its Space and folder were deleted: the Space
+  // stays with the lost pin, and the folder with the one that is the other Profile's now.
+  {
+    Host phone;
+    record = Published();
+    PublishSnapshot two = now;
+    PublishNode prof, keep, gone, box;
+    prof.id = "prof-b"; prof.type = "profile"; prof.parent = "root"; prof.name = "B";
+    keep.id = "space-keep"; keep.type = "space"; keep.parent = "prof-b"; keep.name = "Keep";
+    gone.id = "space-gone"; gone.type = "space"; gone.parent = "prof-b"; gone.name = "Gone";
+    box.id = "folder-gone"; box.type = "folder"; box.parent = "space-gone"; box.name = "Box";
+    for (const PublishNode& n : {prof, keep, gone, box}) two.nodes.push_back(n);
+    PlanAndApply(&phone, two, &record, "two Profiles");
+    std::map<std::string, std::string> parents = HubParents(phone.hub->Call("tree", Json::MakeObject()));
+    std::map<std::string, HubNode> hub = HubNodes(phone.hub->Call("tree", Json::MakeObject()));
+    for (const auto& [id, to] : std::map<std::string, std::string>{{"pin1", "space-gone"}, {"pin2", "folder-gone"}}) parents[id] = hub[id].parent = to;
+    PublishSnapshot left = without(two, {"pin1", "pin2", "space-gone", "folder-gone"});
+    left.removed_pins = {{"prof1", {"pin2"}}};
+    const PublishPlan plan = PlanPublish(left, record, "br0wser1", &parents, &hub);
+    Check(Count(plan, "node.trash") == 0 && plan.released == std::set<std::string>{"pin1", "pin2", "space-gone", "folder-gone"}, "neither the Space nor the folder in it is trashed over them");
   }
   // A Profile with no window speaks for nothing.
   record = Published();

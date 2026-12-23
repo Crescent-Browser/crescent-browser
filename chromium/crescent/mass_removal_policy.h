@@ -205,6 +205,12 @@ inline bool LeaveOut(sync::PublishSnapshot* snapshot, const std::set<std::string
   return !snapshot->covered.empty();
 }
 
+// The same for `profiles` whose files could not be written: nothing of theirs is made or changed on the Hub either (publisher.h: PublishSnapshot::left_out).
+inline bool LeaveOutUnwritten(sync::PublishSnapshot* snapshot, const std::set<std::string>& profiles) {
+  snapshot->left_out = profiles;
+  return LeaveOut(snapshot, profiles);
+}
+
 // ---- The send side: what a send does about a mass removal ----
 struct SendFilter {
   std::vector<Held> held;   // the Profiles whose removal waits for the person (the send leaves them out entirely)

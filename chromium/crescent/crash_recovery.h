@@ -127,6 +127,9 @@ void AddRemovedPins(Profile* profile, PresentPins* present);
 // Says a pin was brought back by a session restore, which tells it from one made since (kept_pins.h). `pins_only_from`: after the start that restores the pins only,
 // the id the tab had in that session, which stays the one to recover until the crash question is answered; 0 otherwise. Defined with the window pins too.
 void NotePinRestored(content::WebContents* contents, int pins_only_from);
+// The same for a tab that is not pinned. One of a session older than the pin that has its identity gets one of its own at once: moved to another Space with the pin's, it would read as
+// the pin being unpinned.
+void NoteTabRestored(content::WebContents* contents);
 
 // What a tab the pins-only start put back was in the session it came from, which stays the one to recover until the crash question is answered.
 struct SessionOrigin {

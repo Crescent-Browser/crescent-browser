@@ -814,7 +814,10 @@ MacSync::SendResult SendTask(sync::PublishSnapshot snapshot, bool merge, mass_re
   // One Profile whose command is refused must not stop the others: each is then sent alone, and the refused one is named.
   std::vector<std::string> refused;
   const sync::PublishResult result = sync::PublishNowIsolated(snapshot, record_text, std::string(), call, merge ? &merge_actor : nullptr, &refused, base::Time::Now().InMillisecondsSinceUnixEpoch());
-  for (const std::string& profile : refused) out.refused.push_back({profile, mass_removal::NameIn(snapshot, profile)});
+  for (const std::string& profile : refused) {
+    out.refused.push_back({profile, mass_removal::NameIn(snapshot, profile)});
+    out.used.send_remove.erase(profile);  // what the person agreed to remove is still there: the answer waits for the send that is taken
+  }
   if (result.changed && !WriteWhole(file, result.record)) {
     out.error = "RECORD_NOT_SAVED";  // the Hub has it; the next round finds it already there and sets what stands
   } else {
@@ -3335,7 +3338,7 @@ void MacSync::SendStep(uint64_t id) {
       [](base::WeakPtr<MacSync> self, uint64_t id, sync::PublishSnapshot snapshot, bool merge, std::set<std::string> unwritten) {
         if (!self || !self->round_ || self->round_->id != id) return;
         if (!unwritten.empty()) LOG(WARNING) << "sync: " << unwritten.size() << " Profile(s) could not be written; nothing of theirs is sent";
-        if (!mass_removal::LeaveOut(&snapshot, unwritten)) {
+        if (!mass_removal::LeaveOutUnwritten(&snapshot, unwritten)) {
           self->EndRound(id, true);
           return;
         }

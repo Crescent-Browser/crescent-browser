@@ -2,6 +2,9 @@
 // The main window's keys, pressed for real, in Chromium's interactive_ui_tests (--gtest_filter=BrowserKeysTest.*). keybindings_reference and command_registry_defaults_test say which key a command has;
 // this is for whether pressing it does what it says while a page has the keyboard.
 #include "base/files/file_util.h"
+#include "base/json/json_reader.h"
+#include "base/json/json_writer.h"
+#include "base/path_service.h"
 #include "base/scoped_observation.h"
 #include "base/strings/strcat.h"
 #include "base/strings/utf_string_conversions.h"
@@ -21,6 +24,8 @@
 #include "chrome/browser/sessions/session_service.h"
 #include "chrome/browser/sessions/session_service_factory.h"
 #include "chrome/browser/ui/browser_commands.h"
+#include "chrome/common/chrome_constants.h"
+#include "chrome/common/chrome_paths.h"
 #include "chrome/browser/ui/browser_tabstrip.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface_iterator.h"
@@ -302,6 +307,123 @@ IN_PROC_BROWSER_TEST_F(PinTitleTest, ATitleNeverKnownIsNotTheHostAfterARestart) 
   ReadAgain();
   EXPECT_EQ(Sent(), "");
   EXPECT_EQ(Kept(), "");
+}
+
+// A start whose session and saved list of pins do not agree. The first run leaves a page in the session and its identity in a file; before the second starts, the saved list is changed.
+class KeptPinsTest : public BrowserKeysTest {
+ protected:
+  bool SetUpUserDataDirectory() override {
+    std::string identity, text;
+    if (base::ReadFileToString(IdentityFile(), &identity)) {
+      const base::FilePath file = Folder().AppendASCII("Default").Append(chrome::kPreferencesFilename);
+      if (!base::ReadFileToString(file, &text)) return false;
+      std::optional<base::Value> prefs = base::JSONReader::Read(text, base::JSON_PARSE_RFC);
+      if (!prefs || !prefs->is_dict()) return false;
+      base::ListValue* kept = prefs->GetDict().EnsureDict("crescent")->EnsureList("kept_pins");
+      Change(identity, *kept);
+      if (!base::WriteFile(file, base::WriteJson(*prefs).value_or(""))) return false;
+    }
+    return BrowserKeysTest::SetUpUserDataDirectory();
+  }
+  virtual void Change(const std::string& identity, base::ListValue& kept) = 0;
+  static base::DictValue Entry(const std::string& identity, const std::string& space) {
+    return base::DictValue().Set("id", identity).Set("url", kPage).Set("space", space).Set("title", "Kept");
+  }
+  // The first run: a page, pinned or not, that the session has.
+  void Leave(bool pinned) {
+    SessionStartupPref::SetStartupPref(browser()->GetProfile(), SessionStartupPref(SessionStartupPref::LAST));
+    ASSERT_TRUE(ui_test_utils::NavigateToURL(browser(), GURL(kPage)));
+    if (pinned) {
+      Press(ui::VKEY_D, kCtrl);
+      ASSERT_TRUE(Soon([&] { return model()->GetActiveTab()->IsPinned(); }));
+    }
+    Pause(base::Milliseconds(600));
+    FlushPinSync();
+    SessionServiceFactory::GetForProfile(browser()->GetProfile())->ResetFromCurrentBrowsers();
+    base::ScopedAllowBlockingForTesting allow;
+    ASSERT_TRUE(base::WriteFile(IdentityFile(), TabArchiveIdentity(page())));
+  }
+  std::string Left() {
+    base::ScopedAllowBlockingForTesting allow;
+    std::string identity;
+    EXPECT_TRUE(base::ReadFileToString(IdentityFile(), &identity));
+    return identity;
+  }
+  std::vector<std::string> Pinned() {
+    std::vector<std::string> out;
+    for (tabs::TabInterface* tab : *model())
+      if (tab->IsPinned()) out.push_back(TabArchiveIdentity(tab->GetContents()));
+    return out;
+  }
+  std::set<std::string> Kept() {
+    FlushPinSync();
+    std::set<std::string> out;
+    for (const RetainedPin& pin : RetainedProfilePins(browser()->GetProfile()).value_or(std::vector<RetainedPin>())) out.insert(pin.identity);
+    return out;
+  }
+  static constexpr char kPage[] = "data:text/html,<title>kept</title>";
+  static constexpr char kSaved[] = "5a0e5b56-6f0b-4b52-9d3a-0d5b7f7f1c01";
+  static constexpr char kLostSpace[] = "5a0e5b56-6f0b-4b52-9d3a-0d5b7f7f1c02";
+
+ private:
+  static base::FilePath Folder() { return base::PathService::CheckedGet(chrome::DIR_USER_DATA); }
+  static base::FilePath IdentityFile() { return Folder().AppendASCII("left-by-the-first-run"); }
+};
+
+// The session is older than the pin: it has the page as an ordinary tab, with the identity the pin has now. Another kept pin was in a Space that is gone.
+class OlderSessionTest : public KeptPinsTest {
+  void Change(const std::string& identity, base::ListValue& kept) override {
+    kept.clear();
+    kept.Append(Entry(identity, kLostSpace));
+    kept.Append(Entry(kSaved, kLostSpace));
+  }
+};
+IN_PROC_BROWSER_TEST_F(OlderSessionTest, PRE_ThePinComesBackBesideThePage) { Leave(/*pinned=*/false); }
+IN_PROC_BROWSER_TEST_F(OlderSessionTest, ThePinComesBackBesideThePage) {
+  const std::string pin = Left();
+  std::string there;
+  tabs::TabInterface* tab = nullptr;
+  for (tabs::TabInterface* each : *model()) {
+    base::StrAppend(&there, {each->IsPinned() ? "pin " : "tab ", each->GetContents()->GetVisibleURL().spec(), "; "});
+    if (!each->IsPinned() && each->GetContents()->GetVisibleURL() == GURL(kPage)) tab = each;
+  }
+  ASSERT_TRUE(tab) << there;
+  EXPECT_NE(TabArchiveIdentity(tab->GetContents()), pin);
+  // Moved before the kept pins are looked at: the page's move, not the pin's.
+  EXPECT_TRUE(MoveTabToSpace(tab, AddSpace(u"Second")));
+  EXPECT_TRUE(Soon([&] { return Pinned().size() == 2; })) << Pinned().size();
+  Pause(base::Seconds(4));
+  EXPECT_EQ(Kept(), (std::set<std::string>{pin, kSaved}));
+  EXPECT_FALSE(RemovedProfilePins(browser()->GetProfile()).contains(pin));
+  const base::ListValue& spaces = *browser()->GetProfile()->GetPrefs()->GetDict(kWorkspaceRegistryPref).FindList("spaces");
+  for (tabs::TabInterface* each : *model()) {
+    if (each->IsPinned()) EXPECT_EQ(SpaceForTab(browser(), each), *spaces.front().GetDict().FindString("id"));
+  }
+}
+
+// The session has the pin under another identity than the saved list. Unpinned before the two are matched, it does not come back under the saved one.
+class OtherIdentityTest : public KeptPinsTest {
+  void Change(const std::string& identity, base::ListValue& kept) override {
+    ASSERT_EQ(kept.size(), 1u);
+    kept.front().GetDict().Set("id", kSaved);
+  }
+};
+IN_PROC_BROWSER_TEST_F(OtherIdentityTest, PRE_UnpinnedAtOnceItStaysUnpinned) { Leave(/*pinned=*/true); }
+IN_PROC_BROWSER_TEST_F(OtherIdentityTest, UnpinnedAtOnceItStaysUnpinned) {
+  ASSERT_TRUE(Soon([&] { return Pinned().size() == 1; }));
+  ASSERT_EQ(Pinned().front(), Left());  // (else the two are matched already, and this test shows nothing)
+  model()->ActivateTabAt(0);
+  Press(ui::VKEY_D, kCtrl);
+  ASSERT_TRUE(Soon([&] { return Pinned().empty(); }));
+  Pause(base::Seconds(5));
+  EXPECT_TRUE(Pinned().empty());
+  EXPECT_TRUE(Kept().empty());
+  EXPECT_TRUE(RemovedProfilePins(browser()->GetProfile()).contains(kSaved));
+}
+IN_PROC_BROWSER_TEST_F(OtherIdentityTest, PRE_LeftAloneItTakesTheSavedIdentity) { Leave(/*pinned=*/true); }
+IN_PROC_BROWSER_TEST_F(OtherIdentityTest, LeftAloneItTakesTheSavedIdentity) {
+  EXPECT_TRUE(Soon([&] { return Pinned() == std::vector<std::string>{kSaved}; }));
+  EXPECT_EQ(Kept(), (std::set<std::string>{kSaved}));
 }
 
 IN_PROC_BROWSER_TEST_F(BrowserKeysTest, AClosedTabComesBack) {
