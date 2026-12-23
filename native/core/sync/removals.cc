@@ -2,10 +2,12 @@
 #include "native/core/sync/removals.h"
 
 #include <algorithm>
+#include <cstring>
 #include <functional>
 #include <string>
 #include <vector>
 
+#include "native/core/sync/apply.h"
 #include "native/core/sync/json.h"
 #include "native/core/sync/pos.h"
 #include "native/core/sync/publisher.h"
@@ -15,15 +17,58 @@ namespace {
 
 constexpr char kMarkPrefix[] = "rmark";
 constexpr size_t kMarkPrefixSize = sizeof(kMarkPrefix) - 1;
-constexpr size_t kMinIdBytes = 10, kMaxIdBytes = 29;  // 5 + 2n + 1 is longer than a made position's 24-character key from 10 bytes, and at most the 64 a position may have at 29
+constexpr size_t kMinIdBytes = 10, kTagDigits = 16;  // (a key longer than 24 characters from 10 bytes on; 5 + 2 * 20 + 16 + 1 is at most the 64 a position may have)
 
 bool IdChar(char c) { return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '-'; }
 int Nibble(char c) { return c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? 10 + (c - 'a') : -1; }
-
-std::string StrOf(const Json& o, const char* key) {
-  const Json* v = o.Get(key);
-  return v && v->is_string() ? v->as_string() : std::string();
+std::string Hex(const std::string& bytes) {
+  static const char kHex[] = "0123456789abcdef";
+  std::string out;
+  for (unsigned char c : bytes) {
+    out += kHex[c >> 4];
+    out += kHex[c & 15];
+  }
+  return out;
 }
+
+// SHA-256 (FIPS 180-4), only to name a Profile in a position: the same digits on every computer and in the phone's Swift.
+std::string Sha256(const std::string& text) {
+  static const uint32_t k[64] = {0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5, 0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74,
+                                 0x80deb1fe, 0x9bdc06a7, 0xc19bf174, 0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da, 0x983e5152, 0xa831c66d,
+                                 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967, 0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e,
+                                 0x92722c85, 0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070, 0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5,
+                                 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3, 0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2};
+  uint32_t h[8] = {0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19};
+  std::string data = text;
+  const uint64_t bits = static_cast<uint64_t>(text.size()) * 8;
+  data += static_cast<char>(0x80);
+  while (data.size() % 64 != 56) data += '\0';
+  for (int i = 7; i >= 0; --i) data += static_cast<char>((bits >> (8 * i)) & 0xff);
+  const auto rotr = [](uint32_t x, int n) { return (x >> n) | (x << (32 - n)); };
+  for (size_t block = 0; block < data.size(); block += 64) {
+    uint32_t w[64];
+    for (int i = 0; i < 16; ++i) {
+      const unsigned char* p = reinterpret_cast<const unsigned char*>(data.data()) + block + 4 * static_cast<size_t>(i);
+      w[i] = (uint32_t{p[0]} << 24) | (uint32_t{p[1]} << 16) | (uint32_t{p[2]} << 8) | uint32_t{p[3]};
+    }
+    for (int i = 16; i < 64; ++i) {
+      const uint32_t s0 = rotr(w[i - 15], 7) ^ rotr(w[i - 15], 18) ^ (w[i - 15] >> 3), s1 = rotr(w[i - 2], 17) ^ rotr(w[i - 2], 19) ^ (w[i - 2] >> 10);
+      w[i] = w[i - 16] + s0 + w[i - 7] + s1;
+    }
+    uint32_t v[8];
+    std::memcpy(v, h, sizeof(v));
+    for (int i = 0; i < 64; ++i) {
+      const uint32_t s1 = rotr(v[4], 6) ^ rotr(v[4], 11) ^ rotr(v[4], 25), ch = (v[4] & v[5]) ^ (~v[4] & v[6]), t1 = v[7] + s1 + ch + k[i] + w[i];
+      const uint32_t s0 = rotr(v[0], 2) ^ rotr(v[0], 13) ^ rotr(v[0], 22), maj = (v[0] & v[1]) ^ (v[0] & v[2]) ^ (v[1] & v[2]), t2 = s0 + maj;
+      v[7] = v[6]; v[6] = v[5]; v[5] = v[4]; v[4] = v[3] + t1; v[3] = v[2]; v[2] = v[1]; v[1] = v[0]; v[0] = t1 + t2;
+    }
+    for (int i = 0; i < 8; ++i) h[i] += v[i];
+  }
+  std::string out;
+  for (uint32_t x : h) for (int i = 3; i >= 0; --i) out += static_cast<char>((x >> (8 * i)) & 0xff);
+  return out;
+}
+
 std::set<std::string> IdsOf(const Json& o, const char* key) {
   std::set<std::string> out;
   const Json* list = o.Get(key);
@@ -36,83 +81,56 @@ std::set<std::string> IdsOf(const Json& o, const char* key) {
 
 }  // namespace
 
-std::string MakeRemovalPos(const std::string& deletion_id) {
-  if (deletion_id.empty() || deletion_id.size() > kMaxIdBytes) return std::string();
+std::string ProfileTag(const std::string& profile_hub_id) {
+  if (profile_hub_id.empty()) return std::string();
+  return Hex(Sha256(profile_hub_id)).substr(0, kTagDigits);
+}
+
+std::string MakeRemovalPos(const std::string& deletion_id, const std::string& profile_hub_id) {
+  if (deletion_id.empty() || deletion_id.size() > kMaxMarkerId || profile_hub_id.empty()) return std::string();
   for (char c : deletion_id) {
     if (!IdChar(c)) return std::string();
   }
   std::string bytes = deletion_id;
   bytes.resize(std::max(bytes.size(), kMinIdBytes), '\0');  // (padded with NULs, which no id has: ReadRemovalPos strips them)
-  static const char kHex[] = "0123456789abcdef";
-  std::string pos = kMarkPrefix;
-  for (unsigned char c : bytes) {
-    pos += kHex[c >> 4];
-    pos += kHex[c & 15];
-  }
-  pos += 'z';  // (a key never ends in 0, and the bytes may)
-  return pos;
+  return kMarkPrefix + Hex(bytes) + ProfileTag(profile_hub_id) + "z";  // ("z": a key never ends in 0, and the digits may)
 }
 
+namespace {
+// The parts of a mark: the id's digits and the Profile's tag.
+bool SplitMark(const std::string& pos, std::string* id_digits, std::string* tag) {
+  if (pos.size() < kMarkPrefixSize + 2 * kMinIdBytes + kTagDigits + 1 || pos.size() > kMarkPrefixSize + 2 * kMaxMarkerId + kTagDigits + 1 + 2 * (kMinIdBytes - 1)) return false;
+  if (pos.compare(0, kMarkPrefixSize, kMarkPrefix) != 0 || pos.back() != 'z') return false;
+  const size_t digits = pos.size() - kMarkPrefixSize - kTagDigits - 1;
+  if (digits % 2 != 0) return false;
+  *id_digits = pos.substr(kMarkPrefixSize, digits);
+  *tag = pos.substr(kMarkPrefixSize + digits, kTagDigits);
+  for (char c : *tag) if (Nibble(c) < 0) return false;
+  return true;
+}
+}  // namespace
+
 std::optional<std::string> ReadRemovalPos(const std::string& pos) {
-  if (pos.size() < kMarkPrefixSize + 2 * kMinIdBytes + 1 || pos.size() > kMarkPrefixSize + 2 * kMaxIdBytes + 1) return std::nullopt;
-  if (pos.compare(0, kMarkPrefixSize, kMarkPrefix) != 0 || pos.back() != 'z') return std::nullopt;
-  const size_t digits = pos.size() - kMarkPrefixSize - 1;
-  if (digits % 2 != 0) return std::nullopt;
+  std::string digits, tag;
+  if (!SplitMark(pos, &digits, &tag)) return std::nullopt;
   std::string id;
-  for (size_t i = 0; i < digits; i += 2) {
-    const int hi = Nibble(pos[kMarkPrefixSize + i]), lo = Nibble(pos[kMarkPrefixSize + i + 1]);
+  for (size_t i = 0; i < digits.size(); i += 2) {
+    const int hi = Nibble(digits[i]), lo = Nibble(digits[i + 1]);
     if (hi < 0 || lo < 0) return std::nullopt;
     id += static_cast<char>((hi << 4) | lo);
   }
   while (!id.empty() && id.back() == '\0') id.pop_back();
-  if (id.empty()) return std::nullopt;
+  if (id.empty() || id.size() > kMaxMarkerId) return std::nullopt;
   for (char c : id) {
     if (!IdChar(c)) return std::nullopt;
   }
   return id;
 }
 
-std::string WatchesToJson(const std::vector<RemovalWatch>& watches) {
-  Json list = Json::MakeArray();
-  for (const RemovalWatch& w : watches) {
-    Json one = Json::MakeObject();
-    one.Set("root", w.root);
-    one.Set("deletion", w.deletion);
-    one.Set("profile", w.profile);
-    Json chain = Json::MakeArray();
-    for (const std::string& id : w.chain) chain.Push(Json(id));
-    one.Set("chain", std::move(chain));
-    if (w.at) one.Set("at", w.at);
-    if (w.in_trash) one.Set("inTrash", 1);
-    Json went = Json::MakeArray();
-    for (const std::string& id : w.went) went.Push(Json(id));
-    one.Set("went", std::move(went));
-    list.Push(std::move(one));
-  }
-  return CanonicalJson(list, 64);
-}
-
-std::vector<RemovalWatch> WatchesFromJson(const std::string& text) {
-  std::vector<RemovalWatch> out;
-  try {
-    const Json list = ParseJson(text);
-    if (!list.is_array()) return out;
-    for (const Json& one : list.items()) {
-      if (!one.is_object()) continue;
-      RemovalWatch w;
-      w.root = StrOf(one, "root");
-      w.deletion = StrOf(one, "deletion");
-      w.profile = StrOf(one, "profile");
-      if (const Json* chain = one.Get("chain"); chain && chain->is_array()) for (const Json& id : chain->items()) if (id.is_string()) w.chain.push_back(id.as_string());
-      if (const Json* at = one.Get("at"); at && at->is_int()) w.at = at->as_int();
-      if (const Json* seen = one.Get("inTrash"); seen && seen->is_int() && seen->as_int() == 1) w.in_trash = true;
-      w.went = IdsOf(one, "went");
-      if (!w.root.empty() && !w.deletion.empty() && !w.profile.empty()) out.push_back(std::move(w));
-    }
-  } catch (...) {
-    out.clear();
-  }
-  return out;
+std::optional<std::string> RemovalPosProfileTag(const std::string& pos) {
+  std::string digits, tag;
+  if (!ReadRemovalPos(pos) || !SplitMark(pos, &digits, &tag)) return std::nullopt;
+  return tag;
 }
 
 RemovalEvidence RemovalEvidenceOf(const Json& tree) {
@@ -141,113 +159,61 @@ RemovalEvidence RemovalEvidenceOfAnswer(const std::string& tree_answer) {
   }
 }
 
-
-// ---- Strangers (publisher.h: RescueIndex) ----
+// ---- Orphans (publisher.h: RescueOrphans) ----
 
 namespace {
-bool IsPage(const HubNode& node) { return node.type == "pin" || node.type == "split"; }
-bool Held(const HubNode& node) { return node.type == "tab" || !node.held_device.empty(); }
-std::string Hex16(uint64_t v) {
-  static const char kHex[] = "0123456789abcdef";
-  std::string out(16, '0');
-  for (int i = 15; i >= 0; --i, v >>= 4) out[static_cast<size_t>(i)] = kHex[v & 15];
-  return out;
-}
-Json CommandOf(Json ops) {
-  Json actor = Json::MakeObject();
-  actor.Set("type", "user");
-  actor.Set("name", "browser");
-  Json command = Json::MakeObject();
-  command.Set("actor", std::move(actor));
-  command.Set("ops", std::move(ops));
-  return command;
-}
-}  // namespace
+bool HeldOrTab(const HubNode& node) { return node.type == "tab" || !node.held_device.empty(); }
+bool Page(const HubNode& node) { return node.type == "pin" || node.type == "split"; }
 
-RescueIndex::RescueIndex(const std::map<std::string, HubNode>& t) : tree(&t) {
-  for (const auto& [id, node] : t) kids[node.parent].push_back(id);
-  for (auto& [parent, list] : kids) {
-    std::sort(list.begin(), list.end(), [&t](const std::string& a, const std::string& b) {
-      const HubNode &x = t.at(a), &y = t.at(b);
-      return x.pos != y.pos ? x.pos < y.pos : a < b;
-    });
-  }
-}
-const std::vector<std::string>& RescueIndex::Kids(const std::string& key) const {
-  static const std::vector<std::string> kNone;
-  const auto found = kids.find(key);
-  return found != kids.end() ? found->second : kNone;
-}
-bool RescueIndex::Live(const std::string& id) const {
-  std::string at = id;
-  for (size_t step = 0; step <= tree->size(); ++step) {
-    const auto node = tree->find(at);
-    if (node == tree->end()) return false;
-    const std::string& up = node->second.parent;
-    if (up == "trash") return false;
-    if (up == "root") return true;
-    const size_t colon = up.find(':');
-    at = colon == std::string::npos ? up : up.substr(colon + 1);
-  }
-  return false;
-}
-
-std::string RescuedFolderId(const std::string& folder, const std::string& deletion) {
-  uint64_t h = 1469598103934665603ull;  // FNV-1a: a fixed function, the same on every computer
-  for (const char c : folder + "/" + deletion) h = (h ^ static_cast<unsigned char>(c)) * 1099511628211ull;
-  return "rf-" + Hex16(h);
-}
-
-std::vector<std::string> StrangersUnder(const RescueIndex& index, const std::string& root, const std::function<bool(const std::string&)>& known, std::set<std::string>* visited) {
-  std::vector<std::string> out;
-  std::vector<std::string> stack = {root};
-  while (!stack.empty()) {
-    const std::string at = stack.back();
-    stack.pop_back();
-    for (const std::string& kid : index.Kids(at)) {
-      const HubNode& node = index.tree->at(kid);
-      if (Held(node) || (node.type != "pin" && node.type != "folder" && node.type != "split")) continue;
-      bool mine = known(kid);
-      if (node.type == "split" && !mine) {  // a split the person had holds a page of theirs
-        for (const std::string& page : index.Kids(kid)) mine = mine || known(page);
-      }
-      if (mine) {
-        if (visited) visited->insert(kid);
-        stack.push_back(kid);
-      } else {
-        out.push_back(kid);
-      }
+// The tree as an index: children by parent in (pos, id) order, and whether a node is live (not in the Trash, nor under something that is).
+struct Tree {
+  const std::map<std::string, HubNode>& nodes;
+  std::map<std::string, std::vector<std::string>> kids;
+  explicit Tree(const std::map<std::string, HubNode>& t) : nodes(t) {
+    for (const auto& [id, node] : t) kids[node.parent].push_back(id);
+    for (auto& [parent, list] : kids) {
+      std::sort(list.begin(), list.end(), [&t](const std::string& a, const std::string& b) {
+        const HubNode &x = t.at(a), &y = t.at(b);
+        return x.pos != y.pos ? x.pos < y.pos : a < b;
+      });
     }
   }
-  return out;
-}
-
-std::string RescuePlace(const RescueIndex& index, bool root_is_space, const std::string& profile, const std::vector<std::string>& chain, const std::set<std::string>& excluded, const std::string& root) {
-  const auto usable = [&](const std::string& id) {
-    const auto node = index.tree->find(id);
-    return node != index.tree->end() && id != root && !excluded.count(id) && index.Live(id);
-  };
-  if (root_is_space) {
-    for (const std::string& id : index.Kids(profile)) {
-      if (index.tree->at(id).type == "space" && usable(id)) return id;
+  const std::vector<std::string>& Kids(const std::string& key) const {
+    static const std::vector<std::string> kNone;
+    const auto found = kids.find(key);
+    return found != kids.end() ? found->second : kNone;
+  }
+  bool Live(const std::string& id) const {
+    std::string at = id;
+    for (size_t step = 0; step <= nodes.size(); ++step) {
+      const auto node = nodes.find(at);
+      if (node == nodes.end()) return false;
+      const std::string& up = node->second.parent;
+      if (up == "trash") return false;
+      if (up == "root") return true;
+      const size_t colon = up.find(':');
+      at = colon == std::string::npos ? up : up.substr(colon + 1);
+    }
+    return false;
+  }
+  std::string SpaceOf(const std::string& id) const {  // the Space `id` is in or is
+    std::string at = id;
+    for (size_t step = 0; step <= nodes.size(); ++step) {
+      const auto node = nodes.find(at);
+      if (node == nodes.end() || node->second.type == "profile") return std::string();
+      if (node->second.type == "space") return at;
+      at = node->second.parent;
     }
     return std::string();
   }
-  for (const std::string& id : chain) {
-    const auto node = index.tree->find(id);
-    if (node != index.tree->end() && (node->second.type == "folder" || node->second.type == "space") && usable(id)) return id;
-  }
-  return std::string();
-}
+};
 
-namespace {
-// The position after what is already last under `parent`.
-std::string AppendPos(const RescueIndex& index, const std::string& parent, const std::string& suffix, std::map<std::string, std::string>* tails) {
+std::string AppendPos(const Tree& tree, const std::string& parent, const std::string& suffix, std::map<std::string, std::string>* tails) {
   std::string last;
   if (const auto t = tails->find(parent); t != tails->end()) {
     last = t->second;
   } else {
-    for (const std::string& id : index.Kids(parent)) last = index.tree->at(id).pos;  // (in order: the last one)
+    for (const std::string& id : tree.Kids(parent)) last = tree.nodes.at(id).pos;
   }
   std::string pos;
   try {
@@ -258,128 +224,169 @@ std::string AppendPos(const RescueIndex& index, const std::string& parent, const
   (*tails)[parent] = pos;
   return pos;
 }
-void Rescue(const RescueIndex& index, const std::string& node_id, const std::string& place, bool cross_space, const std::string& deletion, const std::string& suffix,
-            std::map<std::string, std::string>* tails, const std::function<bool(const std::string&)>& skip, std::vector<Json>* ops) {
-  const HubNode& node = index.tree->at(node_id);
-  if (node.type == "folder" && cross_space) {
-    std::string fresh = RescuedFolderId(node_id, deletion);
-    const bool made_and_gone = index.tree->count(fresh) > 0 && !index.Live(fresh);  // the person deleted the new folder since: what comes late goes to the place itself, not into it
-    if (made_and_gone) fresh = place;
-    if (!made_and_gone && !index.tree->count(fresh) && !skip(fresh)) {
-      Json op = Json::MakeObject();
-      op.Set("op", "node.create");
-      op.Set("id", fresh);
-      op.Set("type", "folder");
-      op.Set("parent", place);
-      op.Set("pos", AppendPos(index, place, suffix, tails));
-      try { op.Set("meta", ParseJson(node.meta.empty() ? std::string("{\"name\":\"Folder\"}") : node.meta)); } catch (const ProtocolError&) { op.Set("meta", ParseJson("{\"name\":\"Folder\"}")); }
-      ops->push_back(std::move(op));
-    }
-    for (const std::string& kid : index.Kids(node_id)) {
-      const HubNode& inner = index.tree->at(kid);
-      if (Held(inner)) continue;
-      if (inner.type == "folder") {
-        Rescue(index, kid, fresh, true, deletion, suffix, tails, skip, ops);
-      } else if ((IsPage(inner)) && !skip(kid)) {
-        Json op = Json::MakeObject();
-        op.Set("op", "node.move");
-        op.Set("id", kid);
-        op.Set("parent", fresh);
-        op.Set("pos", AppendPos(index, fresh, suffix, tails));
-        ops->push_back(std::move(op));
-      }
-    }
-    return;
-  }
-  if (skip(node_id)) return;
+Json MoveOp(const std::string& id, const std::string& parent, const std::string& pos) {
   Json op = Json::MakeObject();
   op.Set("op", "node.move");
-  op.Set("id", node_id);
-  op.Set("parent", place);
-  op.Set("pos", AppendPos(index, place, suffix, tails));
-  ops->push_back(std::move(op));
+  op.Set("id", id);
+  op.Set("parent", parent);
+  op.Set("pos", pos);
+  return op;
 }
 }  // namespace
 
-void RescueOps(const RescueIndex& index, const std::string& stranger, const std::string& place, bool cross_space, const std::string& deletion, const std::string& pos_suffix,
-               std::map<std::string, std::string>* tails, const std::function<bool(const std::string&)>& skip, std::vector<Json>* ops) {
-  Rescue(index, stranger, place, cross_space, deletion, pos_suffix, tails, skip, ops);
+std::string LivePlaceAbove(const std::map<std::string, HubNode>& nodes, const Published& record, const std::string& container, const std::string& profile) {
+  const Tree tree(nodes);
+  // The closest live folder or Space above the container as this computer's own record knows it, else the first eligible live Space of the Profile (never a made-up or untouched Home).
+  std::string at = container;
+  for (size_t step = 0; step <= record.entries.size(); ++step) {
+    const auto known = record.entries.find(at);
+    if (known == record.entries.end()) break;
+    at = known->second.parent;
+    const auto node = nodes.find(at);
+    if (node != nodes.end() && (node->second.type == "folder" || node->second.type == "space") && tree.Live(at)) return at;
+  }
+  for (const std::string& id : tree.Kids(profile)) {
+    if (IsHubSpaceOf(id, profile, nodes) && tree.Live(id)) return id;
+  }
+  return std::string();
 }
 
-RepairResult RepairRemovals(const std::vector<RemovalWatch>& watches, const std::map<std::string, HubNode>& confirmed, const std::map<std::string, HubNode>* optimistic, const std::string& pos_suffix) {
-  RepairResult result;
-  if (confirmed.empty()) {  // a tree that could not be read says nothing: every watch waits
-    result.watches = watches;
-    return result;
-  }
-  const RescueIndex index(confirmed);
-  std::set<std::string> roots;
-  for (const RemovalWatch& watch : watches) roots.insert(watch.root);
-  // What this computer has queued already: a node the view has elsewhere than the confirmed state does, or a node only the view has.
-  const auto queued = [&](const std::string& id) {
-    if (!optimistic) return false;
-    const auto there = optimistic->find(id), here = confirmed.find(id);
-    if (there == optimistic->end()) return false;
-    return here == confirmed.end() || there->second.parent != here->second.parent;
+RescueResult RescueOrphans(const std::map<std::string, HubNode>& confirmed, const std::map<std::string, HubNode>& optimistic, const Published& record, const std::set<std::string>& profiles,
+                           int64_t now_ms, RescueState* state, const std::string& pos_suffix) {
+  RescueResult result;
+  if (confirmed.empty() || !state) return result;  // a tree that could not be read says nothing
+  const Tree tree(confirmed);
+  std::map<std::string, std::string> by_tag;  // the Profiles this computer publishes, by the tag a mark carries
+  for (const std::string& profile : profiles) by_tag[ProfileTag(profile)] = profile;
+  const auto pending = [&](const std::string& id) {  // a command of this computer already moves it (the view has it elsewhere than the confirmed state)
+    const auto there = optimistic.find(id), here = confirmed.find(id);
+    return there != optimistic.end() && here != confirmed.end() && there->second.parent != here->second.parent;
   };
-  Json ops = Json::MakeArray();
+  std::set<std::string> seen_now;
+  std::vector<Json> ops;
   std::map<std::string, std::string> tails;
-  for (RemovalWatch watch : watches) {
-    const auto root = confirmed.find(watch.root);
-    if (root == confirmed.end()) {  // purged
-      result.ended.push_back(watch.root);
-      continue;
-    }
-    const auto mark = ReadRemovalPos(root->second.pos);
-    if (root->second.parent == "trash") {
-      if (!mark || *mark != watch.deletion) {  // another deletion's (or none): a later deletion by someone else stands
-        result.ended.push_back(watch.root);
-        continue;
-      }
-      watch.in_trash = true;
-    } else {
-      if (watch.in_trash) {  // live again
-        result.ended.push_back(watch.root);
-        continue;
-      }
-      // The trash is still on its way (a command waiting in an outbox), and the root may have been moved meanwhile: the places above it are brought up to date.
-      watch.chain.clear();
-      std::string at = root->second.parent;
-      for (size_t step = 0; step <= confirmed.size(); ++step) {
-        const size_t colon = at.find(':');
-        const std::string owner = colon == std::string::npos ? at : at.substr(colon + 1);
-        const auto up = confirmed.find(owner);
-        if (up == confirmed.end()) break;
-        watch.chain.push_back(owner);
-        if (up->second.type == "profile") { watch.profile = owner; break; }
-        at = up->second.parent;
-      }
-      result.watches.push_back(std::move(watch));
-      continue;
-    }
-    // In the Trash with this deletion's mark: whatever is under it that did not go with it is somebody else's, and is moved to the nearest live place.
-    std::set<std::string> visited;
-    const std::vector<std::string> strangers = StrangersUnder(index, watch.root, [&](const std::string& id) { return watch.went.count(id) > 0; }, &visited);
-    const bool space = root->second.type == "space";
-    const std::string place = strangers.empty() ? std::string() : RescuePlace(index, space, watch.profile, watch.chain, roots, watch.root);
-    if (!strangers.empty()) result.waiting.insert(watch.root);
-    if (!place.empty()) {
-      for (const std::string& stranger : strangers) {
-        if (queued(stranger)) continue;
-        std::vector<Json> moves;
-        RescueOps(index, stranger, place, space, watch.deletion, pos_suffix, &tails, [&](const std::string& id) { return queued(id) || (optimistic && optimistic->count(id) > 0 && !confirmed.count(id)); }, &moves);
-        for (Json& op : moves) {
-          if (ops.items().size() >= kMaxPublishOps) {
-            result.commands.push_back(CommandOf(std::move(ops)));
-            ops = Json::MakeArray();
-          }
-          ops.Push(std::move(op));
+  std::set<std::string> made_home;
+  for (const auto& [container, node] : confirmed) {
+    if (node.parent != "trash" || (node.type != "space" && node.type != "folder" && node.type != "split")) continue;
+    const auto tag = RemovalPosProfileTag(node.pos);
+    const auto owner = tag ? by_tag.find(*tag) : by_tag.end();
+    if (owner == by_tag.end()) continue;  // not marked, or a Profile this computer does not publish: nothing here is its business
+    const std::string& profile = owner->second;
+    std::string place;
+    bool place_known = false;
+    for (const std::string& orphan : tree.Kids(container)) {
+      const HubNode& o = confirmed.at(orphan);
+      if (HeldOrTab(o) || (o.type != "pin" && o.type != "folder" && o.type != "split")) continue;
+      seen_now.insert(orphan);
+      const int64_t first = state->first_seen.emplace(orphan, now_ms).first->second;
+      if (now_ms - first < kOrphanWaitMs || pending(orphan)) continue;  // an older version that is just applying the deletion must not take the move for its own page; the rest of the deletion may be on its way
+      // Asked before against the same tree: wait longer each time.
+      const std::string stamp = o.parent + "|" + std::to_string(tree.Kids(orphan).size());
+      RescueState::Asked& asked = state->asked[orphan];
+      if (asked.tree == stamp && now_ms - asked.at < kOrphanWaitMs * (int64_t{1} << std::min(asked.times, 10))) continue;
+      if (!place_known) {
+        place = LivePlaceAbove(confirmed, record, container, profile);
+        place_known = true;
+        if (place.empty() && !tree.Kids(profile).empty()) {
+          bool has_space = false;
+          for (const std::string& id : tree.Kids(profile)) has_space = has_space || confirmed.at(id).type == "space";
+          if (has_space) place = std::string();  // spaces exist but none is eligible now: wait
         }
       }
+      std::string target = place;
+      std::vector<Json> mine;
+      if (target.empty()) {
+        // The Profile has no Space at all: its Home, which is real now because something is in it.
+        bool has_space = false;
+        for (const std::string& id : tree.Kids(profile)) has_space = has_space || confirmed.at(id).type == "space";
+        if (has_space) continue;
+        target = "home-" + profile;
+        if (!confirmed.count(target) && !optimistic.count(target) && made_home.insert(target).second) {
+          Json op = Json::MakeObject();
+          op.Set("op", "node.create");
+          op.Set("id", target);
+          op.Set("type", "space");
+          op.Set("parent", profile);
+          op.Set("pos", AppendPos(tree, profile, pos_suffix, &tails));
+          op.Set("meta", ParseJson("{\"name\":\"Home\"}"));
+          mine.push_back(std::move(op));
+        }
+      }
+      // A folder moves whole when it stays in its Space; when it would have to change its Space, its pages and splits move to the place itself, side by side, and the folders that are empty by then
+      // (in the confirmed state) are trashed with a mark: a desktop cannot follow a folder that changes Space.
+      const bool whole = o.type != "folder" || (node.type != "space" && !tree.SpaceOf(target).empty() && [&] {
+        std::string at = container;
+        for (size_t step = 0; step <= record.entries.size(); ++step) {
+          const auto known = record.entries.find(at);
+          if (known == record.entries.end()) return false;
+          if (known->second.type == "space") return at == tree.SpaceOf(target);
+          at = known->second.parent;
+        }
+        return false;
+      }());
+      if (whole) {
+        mine.push_back(MoveOp(orphan, target, AppendPos(tree, target, pos_suffix, &tails)));
+      } else {
+        std::vector<std::string> stack = {orphan}, order;
+        while (!stack.empty()) {
+          const std::string at = stack.back();
+          stack.pop_back();
+          order.push_back(at);
+          for (const std::string& kid : tree.Kids(at)) {
+            const HubNode& k = confirmed.at(kid);
+            if (HeldOrTab(k)) continue;
+            if (Page(k)) {
+              if (!pending(kid)) mine.push_back(MoveOp(kid, target, AppendPos(tree, target, pos_suffix, &tails)));
+            } else if (k.type == "folder") {
+              stack.push_back(kid);
+            }
+          }
+        }
+        for (auto it = order.rbegin(); it != order.rend(); ++it) {  // the folders, deepest first, that have nothing in them now
+          const std::vector<std::string>& under = tree.Kids(*it);
+          const bool empty = std::all_of(under.begin(), under.end(), [&](const std::string& kid) { return HeldOrTab(confirmed.at(kid)); });
+          const std::string pos = MakeRemovalPos("rescue" + ProfileTag(*it).substr(0, 8), profile);
+          if (empty && !pending(*it) && !pos.empty()) {
+            Json op = Json::MakeObject();
+            op.Set("op", "node.trash");
+            op.Set("id", *it);
+            op.Set("pos", pos);
+            mine.push_back(std::move(op));
+          }
+        }
+      }
+      if (mine.empty()) continue;
+      asked.times = asked.tree == stamp ? asked.times + 1 : 0;
+      asked.tree = stamp;
+      asked.at = now_ms;
+      for (Json& op : mine) ops.push_back(std::move(op));
     }
-    result.watches.push_back(std::move(watch));
   }
-  if (!ops.items().empty()) result.commands.push_back(CommandOf(std::move(ops)));
+  for (auto it = state->first_seen.begin(); it != state->first_seen.end();) it = seen_now.count(it->first) ? std::next(it) : state->first_seen.erase(it);
+  for (auto it = state->asked.begin(); it != state->asked.end();) it = seen_now.count(it->first) ? std::next(it) : state->asked.erase(it);
+  // Commands go by the publisher's rules: at most 256 operations and a size well under what a command may be.
+  Json list = Json::MakeArray();
+  size_t bytes = 0;
+  const auto flush = [&]() {
+    if (list.items().empty()) return;
+    Json actor = Json::MakeObject();
+    actor.Set("type", "user");
+    actor.Set("name", "browser");
+    Json command = Json::MakeObject();
+    command.Set("actor", std::move(actor));
+    command.Set("ops", std::move(list));
+    result.commands.push_back(std::move(command));
+    list = Json::MakeArray();
+    bytes = 0;
+  };
+  for (Json& op : ops) {
+    const size_t size = CanonicalJson(op).size() + 1;
+    if (!list.items().empty() && (list.items().size() >= kMaxPublishOps || bytes + size > kRescueCommandBytes)) flush();
+    list.Push(std::move(op));
+    bytes += size;
+  }
+  flush();
+  result.waiting = seen_now.size();
   return result;
 }
 

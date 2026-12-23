@@ -135,7 +135,7 @@ bool Execute(PublishSnapshot* snap, const ApplyAction& a) {
       }
       return true;
     }
-    case ApplyAction::Kind::kRescue:  // only for a host that has opted in (ApplyOptions::evidence): none of these scenarios does
+    case ApplyAction::Kind::kRemoveEmpty:  // only for a host that has opted in (ApplyOptions::evidence): none of these scenarios does
       return false;
     case ApplyAction::Kind::kUnpin:  // only for a pin another computer holds as an open tab: no scenario here has one (apply_test.cc plays it)
       return false;
