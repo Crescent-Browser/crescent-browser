@@ -2993,21 +2993,9 @@ void MacSync::CommitProfilesVerified(std::vector<Profile*> profiles, base::OnceC
           PrefService* prefs = profile->GetPrefs();
           Expect check;
           check.file = profile->GetPath().Append(chrome::kPreferencesFilename);
-          // Every preference an apply round can change: a value it set must be on disk, and one it cleared must be gone from the file.
-          for (const char* key : {kWorkspaceRegistryPref, kSidebarFoldersPref, kImportedLibraryPref, kKeptPinsPref, kRemovedPinsPref}) {
-            const PrefService::Preference* pref = prefs->FindPreference(key);
-            if (!pref) continue;
-            if (pref->IsDefaultValue()) check.absent.push_back(key);
-            else check.present.Set(key, prefs->GetDict(key).Clone());
-          }
-          if (const PrefService::Preference* pref = prefs->FindPreference(::prefs::kProfileName)) {
-            if (pref->IsDefaultValue()) check.absent.push_back(::prefs::kProfileName);
-            else check.present.Set(::prefs::kProfileName, prefs->GetString(::prefs::kProfileName));
-          }
-          if (const PrefService::Preference* pref = prefs->FindPreference(::prefs::kProfileUsingDefaultName)) {
-            if (pref->IsDefaultValue()) check.absent.push_back(::prefs::kProfileUsingDefaultName);
-            else check.present.Set(::prefs::kProfileUsingDefaultName, prefs->GetBoolean(::prefs::kProfileUsingDefaultName));
-          }
+          // Every preference an apply round can change: a value it set must be on disk, and one it cleared must be gone from the file (prefs_on_disk.h; the pins are lists).
+          ExpectOnDisk(*prefs, {kWorkspaceRegistryPref, kSidebarFoldersPref, kImportedLibraryPref, kKeptPinsPref, kRemovedPinsPref, ::prefs::kProfileName, ::prefs::kProfileUsingDefaultName},
+                       &check.present, &check.absent);
           // The Profile Attributes' own copy of the name (Local State, `profile.info_cache.<folder>.name`). The round WRITES the name pref, so the same stored name is what is verified: never the entry's display
           // name (GetLocalProfileName), which is an enterprise label for a managed Profile and then differs from `name` for good. Nothing was written when the pref holds its default.
           if (manager) {

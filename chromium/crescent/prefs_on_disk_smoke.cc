@@ -19,6 +19,7 @@
 #include "components/prefs/pref_registry_simple.h"
 #include "components/prefs/pref_service.h"
 #include "components/prefs/pref_service_factory.h"
+#include "crescent/import_persistence.h"
 #include "crescent/prefs_on_disk.h"
 
 namespace {
@@ -35,6 +36,9 @@ void Check(bool condition, const char* name) {
 
 constexpr char kPins[] = "crescent.kept_pins";
 constexpr char kRemoved[] = "crescent.removed_pins";
+constexpr char kSpaces[] = "crescent.workspaces";
+constexpr char kName[] = "profile.name";
+constexpr char kUnset[] = "crescent.sidebar_folders";
 
 base::ListValue Pins(const std::vector<std::string>& ids) {
   base::ListValue list;
@@ -66,6 +70,9 @@ int main() {
   auto registry = base::MakeRefCounted<PrefRegistrySimple>();
   registry->RegisterListPref(kPins);
   registry->RegisterListPref(kRemoved);
+  registry->RegisterDictionaryPref(kSpaces);
+  registry->RegisterDictionaryPref(kUnset);
+  registry->RegisterStringPref(kName, "");
   PrefServiceFactory factory;
   factory.set_user_prefs(base::MakeRefCounted<JsonPrefStore>(file));
   std::unique_ptr<PrefService> prefs = factory.Create(registry);
@@ -94,6 +101,17 @@ int main() {
   prefs->SetList(kRemoved, Pins({"a"}));
   prefs->SetList(kPins, Pins({"b"}));
   Check(Commit(prefs.get(), file), "a removal and its marker are on disk");
+
+  // What an apply round asks of a joined computer's Profile before it counts (mac_sync.cc: CommitProfilesVerified): the pins are lists beside dictionaries and a string.
+  prefs->SetDict(kSpaces, base::DictValue().Set("version", 1));
+  prefs->SetString(kName, "Work");
+  base::DictValue present;
+  std::vector<std::string> absent;
+  crescent::ExpectOnDisk(*prefs, {kSpaces, kUnset, kPins, kRemoved, kName, "crescent.not_registered"}, &present, &absent);
+  Check(present.size() == 4 && present.Find(kPins) && present.Find(kPins)->is_list() && present.Find(kSpaces) && present.Find(kSpaces)->is_dict(), "the values that are set, each as it is registered");
+  Check(absent == std::vector<std::string>{kUnset}, "and the one that is not is to be absent");
+  Check(Commit(prefs.get(), file), "written");
+  Check(crescent::VerifyPreferencesAndAbsent(file, present, absent), "and the file holds them as expected, lists included");
 
   prefs.reset();
   base::ThreadPoolInstance::Get()->Shutdown();
