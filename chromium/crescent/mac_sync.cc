@@ -887,7 +887,7 @@ void MacSync::Start() {
 
 // Which account's library each Profile synced, from what is on this computer (synced_accounts.h): once a start. Until it is written down no round runs and no Profile is added
 // to a library, so that nothing is linked without knowing whose pages a Profile holds. The saved pairings' replicas are asked for their links first: a link may be in no file.
-// What a look could not read is written down as far as it can be (the owner of a pairing or a Hub), and looked at again a little later; after the last look what is held stays held.
+// What a look could not read is held (never written down: synced_accounts.h) and looked at again a little later; after the last look what is held stays held until the browser quits.
 void MacSync::LearnSyncedAccounts() {
   auto* local = g_browser_process ? g_browser_process->local_state() : nullptr;
   base::FilePath user_data;

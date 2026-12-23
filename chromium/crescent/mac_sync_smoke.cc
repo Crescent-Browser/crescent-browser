@@ -918,25 +918,26 @@ void SyncedAccountsUnreadable() {
   const base::FilePath record = root.AppendASCII(client).AppendASCII("published.json");
   Check(base::CreateDirectory(record), "a record that cannot be read");
   scan = ScanSyncedAccounts(root, pairings, SavedLinks{{client, std::vector<std::string>{"Default"}}});
-  Check(!scan.complete && owner(scan.found, "Default") == "user-a" && owner(scan.found, "Profile 1") == "user-a", "an unreadable record may name any Profile that has synced: its owner's");
-  Check(owner(scan.found, "Profile 2").empty(), "a Profile that never had a sync id is nobody's");
-  Check(!HoldsAnotherAccountsLibrary(owner(scan.found, "Profile 1"), "user-a") && HoldsAnotherAccountsLibrary(owner(scan.found, "Profile 1"), "user-b"),
+  Check(!scan.complete && owner(scan.found, "Default") == "user-a" && owner(scan.unsettled, "Profile 1") == "user-a", "an unreadable record may name any Profile that has synced: its owner's");
+  Check(!scan.found.count("Profile 1") && !scan.unsettled.count("Default"), "that is a guess: held, and not written down");
+  Check(owner(scan.found, "Profile 2").empty() && owner(scan.unsettled, "Profile 2").empty(), "a Profile that never had a sync id is nobody's");
+  Check(!HoldsAnotherAccountsLibrary(owner(scan.unsettled, "Profile 1"), "user-a") && HoldsAnotherAccountsLibrary(owner(scan.unsettled, "Profile 1"), "user-b"),
         "so its owner syncs it as before and no other account may");
   // Cut to nothing: a file that is there and holds no byte is not the empty record of a pairing that has sent nothing.
   Check(base::DeletePathRecursively(record) && put(client, "published.json", ""), "a record of no bytes");
   scan = ScanSyncedAccounts(root, pairings);
-  Check(!scan.complete && owner(scan.found, "Profile 1") == "user-a", "a record cut to nothing may have named any Profile that has synced");
+  Check(!scan.complete && owner(scan.unsettled, "Profile 1") == "user-a", "a record cut to nothing may have named any Profile that has synced");
   // Cut short, and a link list that is no list: the same.
   Check(base::DeleteFile(record) && base::CreateDirectory(record), "the record back as it was");
   Check(base::DeletePathRecursively(record) && put(client, "published.json", "{\"v\":1,\"nodes\":[{\"id\""), "a record cut short");
   Check(!ScanSyncedAccounts(root, pairings).complete, "a damaged record is not a missing one");
   Check(base::DeleteFile(record) && put(client, "pending-links.json", "not json"), "a damaged list");
   scan = ScanSyncedAccounts(root, pairings);
-  Check(!scan.complete && owner(scan.found, "Default") == "user-a", "a damaged list is not a missing one");
+  Check(!scan.complete && owner(scan.unsettled, "Default") == "user-a", "a damaged list is not a missing one");
   // The replica cannot be opened.
   Check(base::DeleteFile(root.AppendASCII(client).AppendASCII("pending-links.json")), "the list gone");
   scan = ScanSyncedAccounts(root, pairings, SavedLinks{{client, std::nullopt}});
-  Check(!scan.complete && owner(scan.found, "Default") == "user-a" && owner(scan.found, "Profile 1") == "user-a", "links that cannot be read are not no links");
+  Check(!scan.complete && owner(scan.unsettled, "Default") == "user-a" && owner(scan.unsettled, "Profile 1") == "user-a", "links that cannot be read are not no links");
   scan = ScanSyncedAccounts(root, pairings, SavedLinks{{client, std::vector<std::string>()}});
   Check(scan.complete && scan.found.empty(), "read again, nothing is held");
   // A set-aside copy names no owner: what it might name is held while it cannot be read, and not written down.
@@ -949,11 +950,19 @@ void SyncedAccountsUnreadable() {
   // This computer's Hub: its record is its owner's.
   Check(base::CreateDirectory(root.AppendASCII("Crescent Sync").AppendASCII("published.json")), "an unreadable Hub record");
   scan = ScanSyncedAccounts(root, PairingsIn({}, {}, "user-h"));
-  Check(!scan.complete && owner(scan.found, "Default") == "user-h" && owner(scan.found, "Profile 1") == "user-h", "what a Hub might have published is its owner's");
+  Check(!scan.complete && owner(scan.unsettled, "Default") == "user-h" && owner(scan.unsettled, "Profile 1") == "user-h" && scan.found.empty(), "what a Hub might have published is its owner's");
   // A Profile whose own file cannot be read may be any library's.
   Check(base::DeletePathRecursively(root.AppendASCII("Crescent Sync")) && base::CreateDirectory(root.AppendASCII("Profile 3").AppendASCII("Preferences")), "unreadable Preferences");
   scan = ScanSyncedAccounts(root, pairings, SavedLinks{{client, std::vector<std::string>()}});
-  Check(!scan.complete && owner(scan.found, "Profile 3") == "user-a" && owner(scan.found, "Profile 1").empty(), "a Profile that cannot be read is held for the pairing's account");
+  Check(!scan.complete && owner(scan.unsettled, "Profile 3") == "user-a" && owner(scan.unsettled, "Profile 1").empty() && scan.found.empty(), "a Profile that cannot be read is held for the pairing's account");
+  // A failure that passes leaves nothing behind: what was guessed is not written down, and the next look does not guess it again.
+  base::DictValue map;
+  crescent::mac_sync::FillSyncedAccounts(&map, scan.found);
+  Check(base::DeletePathRecursively(root.AppendASCII("Profile 3").AppendASCII("Preferences")) && put("Profile 3", "Preferences", preferences("unrelated")), "readable again");
+  scan = ScanSyncedAccounts(root, pairings, SavedLinks{{client, std::vector<std::string>()}});
+  crescent::mac_sync::FillSyncedAccounts(&map, scan.found);
+  Check(scan.complete && scan.unsettled.empty() && !map.FindString("Profile 3"), "nobody's Profile stays nobody's");
+  Check(base::DeletePathRecursively(root.AppendASCII("Profile 3")) && base::CreateDirectory(root.AppendASCII("Profile 3").AppendASCII("Preferences")), "unreadable again");
   Check(base::DeletePathRecursively(root.AppendASCII(client)), "the pairing's folder gone");
   Check(ScanSyncedAccounts(root, PairingsIn({}, {}, "")).complete, "with nothing that ever synced here there is nothing to hold");
 }

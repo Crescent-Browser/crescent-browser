@@ -6,8 +6,8 @@
 // saved pairings (and the folders made for one that is not saved), their records, their link lists and the links their replicas hold, before anything is linked or added to a library.
 //
 // A file that is not there says nothing. A file that is there and cannot be read might have named any Profile that nothing else names, so until it can be read such a Profile
-// is taken for the owner of that file's pairing or Hub: it syncs as before for them, and is kept apart from every other account. That ends without waiting: the owner of a
-// pairing or of the Hub is written down (the folder may be deleted later), and where no owner can be named (a set-aside copy) it is only held, and looked at again at the next start.
+// is taken for the owner of that file's pairing or Hub: it syncs as before for them, and is kept apart from every other account. That is a guess, and is never written down: a
+// file another program holds for a moment would name a Profile for ever. It is held for this look and made again by the next, until the file is read or is gone.
 //
 // Header only, and the reading blocks: off the UI thread.
 #ifndef CRESCENT_SYNCED_ACCOUNTS_H_
@@ -49,7 +49,7 @@ using SavedLinks = std::map<std::string, std::optional<std::vector<std::string>>
 // What one look found.
 struct SyncedScan {
   std::map<std::string, std::string> found;      // Profile folder -> the account whose library it has synced, or kUnknownAccount: written down (FillSyncedAccounts)
-  std::map<std::string, std::string> unsettled;  // held as if it were, while a set-aside copy cannot be read; never written down (the copy stays, and the next start looks again)
+  std::map<std::string, std::string> unsettled;  // held as if it were, while a file cannot be read; never written down (the next look makes it again, or not)
   bool complete = true;                          // every file that was there could be read
 };
 
@@ -203,21 +203,18 @@ inline SyncedScan ScanSyncedAccounts(const base::FilePath& user_data, const Save
   }
   // What nothing readable names may be named by what cannot be read.
   SyncedScan out;
-  std::map<std::string, internal::Claims> written, held;
+  std::map<std::string, internal::Claims> guessed;
   std::set<std::string> candidates = with_id;
   candidates.insert(unread.begin(), unread.end());
   for (const Source& source : sources) {
     if (!source.whole || !unread.empty()) out.complete = false;
     for (const std::string& profile : candidates) {
       if (claims.contains(profile) || (source.whole && !unread.contains(profile))) continue;
-      internal::Claim(source.set_aside ? &held : &written, profile, source.account);
+      internal::Claim(&guessed, profile, source.account);
     }
   }
-  claims.insert(written.begin(), written.end());
   out.found = internal::Owners(claims);
-  for (auto& [folder, account] : internal::Owners(held)) {
-    if (!out.found.contains(folder)) out.unsettled[folder] = std::move(account);
-  }
+  out.unsettled = internal::Owners(guessed);  // (only Profiles nothing names: none of them is in `found`)
   return out;
 }
 
