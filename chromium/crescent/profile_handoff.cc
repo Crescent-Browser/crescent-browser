@@ -1502,7 +1502,7 @@ class SwipeHandler : public ui::EventHandler, public gfx::AnimationDelegate {
   // the same transform, and may do so during a swipe (rows that go leave less to scroll). The swipe only moves them sideways.
   static gfx::Transform AsLowAsNow(gfx::Transform original, const ui::Layer* layer) {
     const gfx::Transform now = layer->transform();
-    if (now.Is2dTranslation() && original.Is2dTranslation())
+    if (now.IsIdentityOr2dTranslation() && original.IsIdentityOr2dTranslation())
       original.PostTranslate(0, now.To2dTranslation().y() - original.To2dTranslation().y());
     return original;
   }
