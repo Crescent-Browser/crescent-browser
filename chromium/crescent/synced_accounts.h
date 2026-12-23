@@ -3,7 +3,7 @@
 //
 // A build writes that map as it syncs (mac_sync.cc: NoteSynced). A released build did not, so a person who synced one account, signed out, upgraded and signed in with
 // another would be asked the ordinary merge question, and could put the first account's pages into the second's library. So at each start the map is filled from the
-// saved pairings, their records, their link lists and the links their replicas hold, before anything is linked or added to a library.
+// saved pairings (and the folders made for one that is not saved), their records, their link lists and the links their replicas hold, before anything is linked or added to a library.
 //
 // A file that is not there says nothing. A file that is there and cannot be read might have named any Profile that nothing else names, so until it can be read such a Profile
 // is taken for the owner of that file's pairing or Hub: it syncs as before for them, and is kept apart from every other account. That ends without waiting: the owner of a
@@ -13,6 +13,7 @@
 #ifndef CRESCENT_SYNCED_ACCOUNTS_H_
 #define CRESCENT_SYNCED_ACCOUNTS_H_
 
+#include <algorithm>
 #include <map>
 #include <optional>
 #include <set>
@@ -151,11 +152,18 @@ inline SyncedScan ScanSyncedAccounts(const base::FilePath& user_data, const Save
   std::map<std::string, std::vector<std::string>> folders_of_id;
   std::set<std::string> with_id, unread;  // Profiles that have synced under some id; Profiles whose id cannot be read
   std::vector<base::FilePath> retired;
+  // Folders made for an account's pairing that none is recorded for: a rejoin stages the old links there (desktop_sync_join.cc: SetAsideRevoked) before the new pairing is
+  // saved, and the browser may quit between the two. The folder's name says whose it is.
+  std::vector<std::pair<std::string, std::string>> unrecorded;  // (folder, account)
   base::FileEnumerator folders(user_data, /*recursive=*/false, base::FileEnumerator::DIRECTORIES);
   for (base::FilePath folder = folders.Next(); !folder.empty(); folder = folders.Next()) {
     const std::string name = folder.BaseName().AsUTF8Unsafe();
     if (name.starts_with("Crescent Retired Hub ") || name.starts_with("Crescent Retired Client ")) {
       retired.push_back(folder);
+      continue;
+    }
+    if (const std::string account = cloud::AccountOfSlotFolder(name); !account.empty()) {
+      if (std::ranges::none_of(pairings.clients, [&name](const auto& client) { return client.first == name; })) unrecorded.emplace_back(name, account);
       continue;
     }
     std::string text;
@@ -179,6 +187,7 @@ inline SyncedScan ScanSyncedAccounts(const base::FilePath& user_data, const Save
   };
   std::vector<Source> sources;
   for (const auto& [folder, account] : pairings.clients) sources.push_back({user_data.AppendASCII(folder), account});
+  for (const auto& [folder, account] : unrecorded) sources.push_back({user_data.AppendASCII(folder), account});
   if (base::PathExists(user_data.AppendASCII("Crescent Sync"))) sources.push_back({user_data.AppendASCII("Crescent Sync"), pairings.hub_owner});
   for (const base::FilePath& folder : retired) sources.push_back({folder, std::string(), /*set_aside=*/true});
   std::map<std::string, internal::Claims> claims;

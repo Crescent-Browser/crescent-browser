@@ -954,7 +954,37 @@ void SyncedAccountsUnreadable() {
   Check(base::DeletePathRecursively(root.AppendASCII("Crescent Sync")) && base::CreateDirectory(root.AppendASCII("Profile 3").AppendASCII("Preferences")), "unreadable Preferences");
   scan = ScanSyncedAccounts(root, pairings, SavedLinks{{client, std::vector<std::string>()}});
   Check(!scan.complete && owner(scan.found, "Profile 3") == "user-a" && owner(scan.found, "Profile 1").empty(), "a Profile that cannot be read is held for the pairing's account");
+  Check(base::DeletePathRecursively(root.AppendASCII(client)), "the pairing's folder gone");
   Check(ScanSyncedAccounts(root, PairingsIn({}, {}, "")).complete, "with nothing that ever synced here there is nothing to hold");
+}
+
+// A rejoin of a released build that quit after the removed pairing was dropped and before the new one was saved: the old links wait in the account's own folder, and the
+// set-aside copy beside it names no owner.
+void SyncedAccountsOfARejoinCutShort() {
+  using crescent::mac_sync::PairingsIn;
+  using crescent::mac_sync::ScanSyncedAccounts;
+  base::ScopedTempDir dir;
+  Check(dir.CreateUniqueTempDir(), "a user data folder");
+  const base::FilePath root = dir.GetPath();
+  const auto put = [&root](const std::string& folder, const char* file, const std::string& text) {
+    const base::FilePath to = root.AppendASCII(folder);
+    return base::CreateDirectory(to) && base::WriteFile(to.AppendASCII(file), text);
+  };
+  const std::string next = crescent::cloud::ReplicaSlotFolder(crescent::cloud::ReplicaSlotKey("user@a"));
+  crescent::sync::Published retired;
+  retired.entries["mine"].type = "profile";
+  retired.entries["mine"].parent = "root";
+  retired.entries["mine"].pos = "i";
+  Check(put("Default", "Preferences", "{\"crescent\":{\"profile_id\":\"mine\"}}") && put("Crescent Retired Client 20261201-101010", "published.json", retired.Serialize()) &&
+            put(next, "relink-profiles.json", "{\"links\":[{\"folder\":\"Default\",\"remote\":\"mine\"}]}") &&
+            put("Crescent Sync Client not a key", "relink-profiles.json", "{\"links\":[{\"folder\":\"Profile 1\",\"remote\":\"x\"}]}"),
+        "a rejoin cut short");
+  const auto scan = ScanSyncedAccounts(root, PairingsIn({}, {}, ""));
+  Check(scan.complete && scan.found.count("Default") && scan.found.at("Default") == "user@a", "the staged links name the account before its pairing is saved");
+  Check(!scan.found.count("Profile 1"), "a folder no slot could have made names nobody");
+  base::DictValue map;
+  map.Set("Default", "?");
+  Check(crescent::mac_sync::FillSyncedAccounts(&map, scan.found) && !HoldsAnotherAccountsLibrary(*map.FindString("Default"), "user@a"), "so the account that finishes the rejoin is not kept apart from its own library");
 }
 
 // 2026-12-06 (real two-Mac run, fixed): the Hub Mac's J16/J13 and the added Profile's words.
@@ -2478,6 +2508,7 @@ int main() {
   RemovedRejoinAndKeep();
   SyncedAccountsFromDisk();
   SyncedAccountsUnreadable();
+  SyncedAccountsOfARejoinCutShort();
   HubLeavesAnotherAccountsProfiles();
   AddedProfileRun();
   MassRemovals();

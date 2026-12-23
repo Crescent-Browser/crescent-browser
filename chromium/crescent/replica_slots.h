@@ -76,6 +76,12 @@ inline std::string ReplicaSlotFolder(std::string_view key) {
   return key.empty() ? std::string() : std::string(kLegacyClientFolder) + " " + std::string(key);
 }
 
+// The account a folder made for a slot belongs to (ReplicaSlotFolder), whether or not the slot is recorded: "" for every other folder, the legacy one included.
+inline std::string AccountOfSlotFolder(std::string_view folder) {
+  const std::string prefix = std::string(kLegacyClientFolder) + " ";
+  return folder.starts_with(prefix) ? AccountOfSlotKey(folder.substr(prefix.size())) : std::string();
+}
+
 // A folder name that may be one of this Mac's client folders (the legacy one, or one made for a slot).
 inline bool IsClientFolderName(std::string_view name) {
   return name == kLegacyClientFolder || (name.starts_with(std::string(kLegacyClientFolder) + " ") && name.size() > sizeof(kLegacyClientFolder));
