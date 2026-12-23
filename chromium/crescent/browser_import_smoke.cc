@@ -822,6 +822,18 @@ bool CheckLoginImport() {
   return pass;
 }
 #if BUILDFLAG(IS_WIN)
+// One byte of a file, leaving its size and last write time as they were.
+void ChangeByte(const base::FilePath& path,char to) {
+  base::File::Info info;
+  CHECK(base::GetFileInfo(path,&info));
+  {
+    base::File writer(path,base::File::FLAG_OPEN|base::File::FLAG_WRITE);
+    CHECK(writer.IsValid());
+    const std::string byte(1,to);
+    CHECK(writer.WriteAndCheck(150,base::as_byte_span(byte)));
+  }
+  CHECK(base::TouchFile(path,info.last_accessed,info.last_modified));
+}
 // Windows (import_sources.h `windows`): where each source is looked for, and
 // reading beside a browser that holds some of its files open. Made-up folders
 // in a temporary directory only.
@@ -891,11 +903,25 @@ bool CheckWindowsImport() {
   const auto session_file=profile.AppendASCII("Sessions").AppendASCII("Session_13400000000000000");
   // What a real one also holds, made up: none of it may reach the parser.
   write(chrome.AppendASCII("Local State"),R"({"os_crypt":{"encrypted_key":"secret-wrapped","app_bound_encrypted_key":"secret-bound"},
-      "profile":{"info_cache":{"DEFAULT":{"name":"Made up","gaia_id":"secret-account"},"Gone":{"name":"Left over"}}}})");
-  write(profile.AppendASCII("Preferences"),R"({"account_info":[{"token":"secret-token"}],"extensions":{"settings":{
+      "profile":{"info_cache":{"DEFAULT":{"name":"Made up","gaia_id":"secret-account"},"Gone":{"name":"Left over"},
+          "Leftover":{"name":"Left over too"}}}})");
+  // A folder a Profile left behind: no Preferences, so no Profile.
+  write(chrome.AppendASCII("Leftover").AppendASCII("Bookmarks"),bookmarks);
+  // Besides a plain record: one that is no object; one with objects where values
+  // belong; and one whose second file takes its manifest and its verdict away.
+  const std::string preferences=R"({"account_info":[{"token":"secret-token"}],"extensions":{"settings":{
       "abcdefghijklmnopabcdefghijklmnop":{"location":1,"state":1,"granted_permissions":{"api":["secret-grant"]},
           "manifest":{"name":"Made-up extension","manifest_version":3,"key":"secret-key"}},
-      "ponmlkjihgfedcbaponmlkjihgfedcba":"secret-record"}}})");
+      "ponmlkjihgfedcbaponmlkjihgfedcba":"secret-record",
+      "cccccccccccccccccccccccccccccccc":{"location":{"a":"secret-location"},"disable_reasons":{"a":"secret-reasons"},"state":1,
+          "manifest":{"name":{"a":"secret-name"},"manifest_version":3}},
+      "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee":{"location":1,"disable_reasons":["secret-reason"],"blacklist_state":"secret-verdict",
+          "manifest":{"name":"Made-up replaced","manifest_version":3}}}}})";
+  const std::string secure_preferences=R"({"protection":{"macs":"secret-mac"},"extensions":{"settings":{
+      "dddddddddddddddddddddddddddddddd":{"location":1,"state":1,"manifest":{"name":"Made-up secured","manifest_version":3}},
+      "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee":{"manifest":"secret-manifest"}}}})";
+  write(profile.AppendASCII("Preferences"),preferences);
+  write(profile.AppendASCII("Secure Preferences"),secure_preferences);
   write(profile.AppendASCII("Bookmarks"),bookmarks);
   write(session_file,session);
   write(profile.AppendASCII("Favicons"),"made-up favicons");
@@ -906,8 +932,18 @@ bool CheckWindowsImport() {
   const auto* made=whole.second.document.FindList("profiles");
   check(made && made->size()==1 && *made->front().GetDict().FindString("name")=="Made up",
         "a Profile's name by its folder in another casing, and none for a name without a folder");
-  check(values(whole.second,"extensions","name")==std::multiset<std::string>{"Made-up extension"} &&
+  // A name that is no text gives way to the id; the manifest taken away leaves none.
+  check(values(whole.second,"extensions","name")==
+            std::multiset<std::string>{"Made-up extension",std::string(32,'c'),"Made-up secured"} &&
         values(whole.second,"issues","reason").contains("invalid-extension-record"),"extension records cut wrongly");
+  // The cut files tell the parser what the whole ones do.
+  auto uncut=crescent::DecodeBrowserImportSnapshotBytes(whole.first.json);
+  CHECK(uncut && uncut->is_dict());
+  auto& entire=uncut->GetDict().FindList("profiles")->front().GetDict();
+  entire.Set("preferences",std::move(*base::JSONReader::Read(preferences,base::JSON_PARSE_RFC)));
+  entire.Set("secure_preferences",std::move(*base::JSONReader::Read(secure_preferences,base::JSON_PARSE_RFC)));
+  check(crescent::NormalizeBrowserImport(uncut->GetDict(),whole.first.instance).document==whole.second.document,
+        "cut settings read otherwise than the whole ones");
   std::wstring shouted=chrome.value();
   for(auto& c:shouted) c=base::ToUpperASCII(c);
   check(read(base::FilePath(shouted),"Chrome").first.instance==whole.first.instance,"another casing made another source");
@@ -916,6 +952,14 @@ bool CheckWindowsImport() {
         values(above.second,"nodes","url")==urls,"User Data picked one level up");
   check(read(base::FilePath(chrome.value()+L"\\"),"Chrome").first.instance==whole.first.instance,
         "a trailing separator made another source");
+  {
+    // Someone renaming or deleting the folder right then: said, and nothing read.
+    const base::win::ScopedHandle moving(::CreateFileW(chrome.value().c_str(),DELETE,
+        FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE,nullptr,OPEN_EXISTING,FILE_FLAG_BACKUP_SEMANTICS,nullptr));
+    CHECK(moving.is_valid());
+    const auto moved=crescent::ReadBrowserImportSnapshot(chrome,"Chrome",nullptr);
+    check(moved.json.empty() && moved.error.find("that folder open")!=std::string::npos,"a folder being moved not said");
+  }
   write(chrome.AppendASCII("lockfile"),"");
   {
     // As Chrome holds the session it is writing: nothing shared.
@@ -974,13 +1018,16 @@ bool CheckWindowsImport() {
   check(crescent::internal::SourceFileOpensForTesting(picked,picked.AppendASCII("own")),"a file of the folder refused");
   check(!crescent::internal::SourceFileOpensForTesting(picked,picked.AppendASCII("way out").AppendASCII("theirs")),
         "a file outside the folder, through a link, opened");
+  check(!crescent::internal::SourceFileOpensForTesting(picked.AppendASCII("way out"),
+            picked.AppendASCII("way out").AppendASCII("theirs")),"a link taken for the picked folder");
   // A database is copied while its browser shares it and isn't writing it.
   {
     base::File shared(profile.AppendASCII("Favicons"),base::File::FLAG_OPEN|base::File::FLAG_READ|base::File::FLAG_WRITE);
     CHECK(shared.IsValid());
     check(crescent::ReadSourceFavicons(chrome,"Chrome","Default")=="made-up favicons","Favicons beside a browser");
-    // Nothing else is in the way: only the check of the key refuses this.
-    check(crescent::ReadSourceFavicons(chrome,"Chrome","Default\\..\\Default").empty(),"a Profile key with a path in it");
+    // A folder below another, as readable as a Profile: only the check of the key refuses this.
+    write(chrome.AppendASCII("Group").AppendASCII("Nested").AppendASCII("Favicons"),"nested favicons");
+    check(crescent::ReadSourceFavicons(chrome,"Chrome","Group\\Nested").empty(),"a Profile key with a path in it");
     // What a write-ahead log holds is not in the database yet.
     write(profile.AppendASCII("Favicons-wal"),"log");
     check(crescent::ReadSourceFavicons(chrome,"Chrome","Default").empty(),"Favicons read beside a write-ahead log");
@@ -991,6 +1038,20 @@ bool CheckWindowsImport() {
     CHECK(journal.WriteAtCurrentPosAndCheck(base::as_byte_span(std::string_view("transaction"))));
     check(crescent::ReadSourceFavicons(chrome,"Chrome","Default").empty(),"Favicons read while being written");
   }
+
+  // A write between the two reads of a copy, which leaves size and time alone:
+  // only the reads tell. Once settled, the copy is taken.
+  const auto busy=chrome.AppendASCII("Profile 2").AppendASCII("Favicons");
+  write(busy,std::string(200,'a'));
+  crescent::internal::SetBetweenDatabaseReadsForTesting([](const base::FilePath& path) {
+    static char next='b';
+    ChangeByte(path,next++);
+  });
+  check(crescent::ReadSourceFavicons(chrome,"Chrome","Profile 2").empty(),"two different reads taken for a copy");
+  crescent::internal::SetBetweenDatabaseReadsForTesting([](const base::FilePath& path) { ChangeByte(path,'z'); });
+  const auto settled=crescent::ReadSourceFavicons(chrome,"Chrome","Profile 2");
+  check(settled.size()==200 && settled[150]=='z',"a database that settled not copied");
+  crescent::internal::SetBetweenDatabaseReadsForTesting(nullptr);
 
   // Opera: under %APPDATA%, with its only Profile in the data folder itself.
   const auto opera=usual("Opera");
