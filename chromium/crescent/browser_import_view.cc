@@ -16,6 +16,8 @@
 #include "crescent/import_sources.h"
 #include "crescent/import_keychain.h"
 #include "base/containers/span.h"
+#include "ui/display/display.h"
+#include "ui/display/screen.h"
 #include "ui/base/models/simple_combobox_model.h"
 #include <algorithm>
 #include <optional>
@@ -847,7 +849,9 @@ class ImportView : public views::View, public ui::SelectFileDialog::Listener,
     profile_observation_.Observe(&g_browser_process->profile_manager()->GetProfileAttributesStorage());
     // A first setup that was cut short in the middle of an import into Default is put back before anything else.
     RecoverInPlaceImportImpl(origin_.get());
-    SetPreferredSize(gfx::Size(620,680));
+    // As high as the screen has room for with the sheet's title and frame: at 150% on a laptop the button at the bottom would be below the screen. The list above it scrolls.
+    const int room=display::Screen::Get()->GetDisplayNearestWindow(contents->GetTopLevelNativeWindow()).work_area().height();
+    SetPreferredSize(gfx::Size(620,std::clamp(room-72,480,680)));
     auto* layout=SetLayoutManager(std::make_unique<views::BoxLayout>(views::BoxLayout::Orientation::kVertical,gfx::Insets(20),12));
 #if BUILDFLAG(IS_WIN)
     // Windows keeps some of a running browser's files, its open tabs first, to itself.
