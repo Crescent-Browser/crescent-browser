@@ -213,7 +213,7 @@ struct PhoneSync::RecordOutcome {
 };
 
 struct PhoneSync::ApplyRead {
-  uint64_t hub_generation = 0;  // the Hub service this was read from (PhoneSync::hub_generation_)
+  uint64_t hub_generation = 0;  // the Hub service this was read from (PhoneSync::claim_gate_)
   std::string record;        // the publisher's record, as text ("" before the first send)
   bool record_read = false;  // false: it is there and could not be read
   bool tree_read = false;    // the Hub answered with its tree
@@ -440,7 +440,7 @@ void PhoneSync::OnEncryptor(bool turned_on_by_person, uint64_t start, scoped_ref
     return;  // the browser started quitting while the key was being read, or this start was let go
   }
   holder_.reset(new Holder());
-  ++hub_generation_;  // an apply read still under way was asked of a Hub that is gone
+  claim_gate_.Renew();  // an apply read still under way was asked of a Hub that is gone
   SyncHubServiceOptions options;
   options.directory = Directory();
   options.encryptor = std::move(encryptor);
@@ -917,7 +917,7 @@ void PhoneSync::AskCompaction() {
 // when each file was found unnamed): the host only says when, with the pure schedule of phone_sync_collect.h (FileSweepClock). Nothing is sent to the Hub's tree, and what is traced is counts.
 void PhoneSync::CheckFileSweep() {
   const int64_t now = (base::TimeTicks::Now() - base::TimeTicks()).InSeconds();
-  if (!file_sweep_.Due(now, view_.kind == View::Kind::kOn && holder_, move_hold_)) {
+  if (!file_sweep_.Due(now, view_.kind == View::Kind::kOn && holder_, Resting())) {
     return;
   }
   const uint64_t generation = file_sweep_.Asked();
@@ -953,11 +953,11 @@ void PhoneSync::NoteRecordReadable(bool readable) {
 // What the browser has is looked at every few seconds, and what the gate (phone_sync_gate.h) says is the time to send is sent. Profiles with no window open are listed with their Spaces and
 // not covered (the collector), so closing every window does not drop anything.
 void PhoneSync::PublishTick() {
-  if (view_.kind == View::Kind::kOn && holder_ && (held_unreadable_ || link_unreadable_) && !move_hold_ && !profile_folders_loading_ && base::TimeTicks::Now() >= next_held_retry_) {
+  if (view_.kind == View::Kind::kOn && holder_ && (held_unreadable_ || link_unreadable_) && !Resting() && !profile_folders_loading_ && base::TimeTicks::Now() >= next_held_retry_) {
     next_held_retry_ = base::TimeTicks::Now() + base::Seconds(30);
     LoadProfileFolders(/*held_only=*/true);  // (a list of held folders that could not be read is read again: until it is, the folders this Hub does not know stay out)
   }
-  if (view_.kind != View::Kind::kOn || !holder_ || !profile_folders_loaded_ || move_hold_ || !OwnershipKnown()) {
+  if (view_.kind != View::Kind::kOn || !holder_ || !profile_folders_loaded_ || Resting() || !OwnershipKnown()) {
     return;
   }
   // A link step whose answer never came (a Profile load or a pref commit that was lost) is given up on: its job stays held, and is tried again in half a minute. Its late answer, if it comes, is dropped.
@@ -1216,7 +1216,7 @@ void PhoneSync::PostSend(crescent::sync::PublishSnapshot snapshot, base::OnceCal
   SetOpenTabFields(ShareStore::Get()->settings(), &snapshot);
   // What the record may say was sent is on disk first: a pin, Space or folder the record names and the next start lacks reads as removed (publisher.h: PublishSnapshot::pins_kept).
   FlushPinSync();
-  CommitProfilePrefs(base::BindOnce(&PhoneSync::SendCommitted, weak_factory_.GetWeakPtr(), hub_generation_, std::move(snapshot), std::move(done)));
+  CommitProfilePrefs(base::BindOnce(&PhoneSync::SendCommitted, weak_factory_.GetWeakPtr(), claim_gate_.generation(), std::move(snapshot), std::move(done)));
 }
 
 void PhoneSync::SendCommitted(uint64_t hub_generation, crescent::sync::PublishSnapshot snapshot, base::OnceCallback<void(PublishOutcome)> done, bool on_disk) {
@@ -1227,7 +1227,7 @@ void PhoneSync::SendCommitted(uint64_t hub_generation, crescent::sync::PublishSn
     std::move(done).Run(std::move(unwritten));
     return;
   }
-  if (!holder_ || hub_generation != hub_generation_) {  // the Hub this send was for has stopped meanwhile
+  if (!holder_ || !claim_gate_.MaySend(hub_generation)) {  // the Hub this send was for has stopped meanwhile, or was looked into for an account
     PublishOutcome stopped;
     stopped.error = "NOT_RUNNING";
     std::move(done).Run(std::move(stopped));
@@ -1374,7 +1374,7 @@ void PhoneSync::RegenerateProfileIds(const std::set<std::string>& profile_ids) {
 }
 
 void PhoneSync::ApplyRound() {
-  if (view_.kind != View::Kind::kOn || !holder_ || !node_ids_loaded_ || !ShareStore::Get()->loaded() || move_hold_) {
+  if (view_.kind != View::Kind::kOn || !holder_ || !node_ids_loaded_ || !ShareStore::Get()->loaded() || Resting()) {
     return;
   }
   if (!profile_folders_loaded_ || !OwnershipKnown()) {
@@ -1422,7 +1422,7 @@ void PhoneSync::ApplyRound() {
             }
             return read;
           },
-          holder_.get(), hub_generation_, Directory().AppendASCII(kPublishedFile)),
+          holder_.get(), claim_gate_.generation(), Directory().AppendASCII(kPublishedFile)),
       base::BindOnce(&PhoneSync::OnApplyRead, weak_factory_.GetWeakPtr()));
 }
 
@@ -1436,11 +1436,15 @@ void PhoneSync::OnApplyRead(ApplyRead read) {
   if (view_.kind != View::Kind::kOn || !holder_) {
     return;
   }
+  if (claim_gate_.resting()) {
+    apply_again_ = true;  // (nothing of it is written while the Hub is looked into)
+    return;
+  }
   // The sidebar's "On your other computers" shows what the Hub's tree says the other devices have open, whatever this round does to the browser (crescent/other_computers_policy.h). The
   // membership of EVERY completed read of this Hub is applied, whether or not the tree can be applied below (the tree could not be read, or a Space is being moved): a membership that could not
   // be read hides the rows. The rows are kept as read; they are projected through node_ids_ when this round ends, AFTER it has adopted the Hub's Spaces (a Space made now is mapped by then).
   const crescent::other_computers::FeedUpdate feed_update =
-      crescent::other_computers::FeedUpdateOf(read.hub_generation == hub_generation_, read.tree_read, space_moves_.empty());
+      crescent::other_computers::FeedUpdateOf(read.hub_generation == claim_gate_.generation(), read.tree_read, space_moves_.empty());
   base::ScopedClosureRunner project_other_computers;
   switch (feed_update) {
     case crescent::other_computers::FeedUpdate::kNothing:
@@ -1708,7 +1712,7 @@ void PhoneSync::DrainRecordOps() {
     return;
   }
   draining_ = true;
-  while (!record_ops_.empty() && !RecordBusy()) {
+  while (!claim_gate_.resting() && !record_ops_.empty() && !RecordBusy()) {
     base::OnceClosure op = std::move(record_ops_.front());
     record_ops_.pop_front();
     record_op_running_ = true;
@@ -2327,7 +2331,7 @@ void PhoneSync::RetryReconcile() {
 }
 
 void PhoneSync::ReconcileTick() {
-  if (shut_down_ || reconciled_ || move_hold_) {
+  if (shut_down_ || reconciled_ || Resting()) {
     return;
   }
   if (reconcile_countdown_ > 0) {
@@ -2566,8 +2570,8 @@ void PhoneSync::SendOp(int tries, int pass, SendDone done) {
     if (done) std::move(done).Run(what, error);
     FinishRecordOp();
   };
-  // No snapshot while a Space is being moved: this waits (it is not a try that failed).
-  if (!space_moves_.empty()) {
+  // No snapshot while a Space is being moved, or while the Hub is looked into for an account: this waits (it is not a try that failed).
+  if (!space_moves_.empty() || claim_gate_.resting()) {
     send_op_queued_ = send_op_queued_ || !done;
     base::SequencedTaskRunner::GetCurrentDefault()->PostDelayedTask(FROM_HERE, base::BindOnce(&PhoneSync::SendOp, weak_factory_.GetWeakPtr(), tries, pass, std::move(done)), base::Seconds(1));
     return;
@@ -3017,7 +3021,7 @@ void PhoneSync::OnEvent(const std::string& kind, const std::string& json) {
 }
 
 void PhoneSync::NewPairingCode() {
-  if (view_.kind != View::Kind::kOn) {
+  if (view_.kind != View::Kind::kOn || claim_gate_.resting()) {
     return;
   }
   // The Hub has one code at a time: the person's replaces a link code, and what is still on its way for that one changes nothing.
@@ -3081,7 +3085,7 @@ void PhoneSync::CheckPairingExpiry() {
 }
 
 void PhoneSync::MintLinkCode(const std::string& phone_name, base::OnceCallback<void(uint64_t, std::optional<std::string>)> done) {
-  if (view_.kind != View::Kind::kOn || !PersonCodeIdle() || link_state_ != LinkState::kNone || move_hold_) {
+  if (view_.kind != View::Kind::kOn || !PersonCodeIdle() || link_state_ != LinkState::kNone || Resting()) {
     std::move(done).Run(0, std::nullopt);
     return;
   }
@@ -3350,6 +3354,11 @@ void PhoneSync::LetTurnedAwayAsk() {
 }
 
 void PhoneSync::AutoApprove(Request request, uint64_t attempt, int tries) {
+  if (claim_gate_.resting()) {  // nobody is enrolled while the Hub is looked into: a moment later
+    base::SingleThreadTaskRunner::GetCurrentDefault()->PostDelayedTask(
+        FROM_HERE, base::BindOnce(&PhoneSync::AutoApprove, weak_factory_.GetWeakPtr(), std::move(request), attempt, tries), base::Seconds(2));
+    return;
+  }
   const std::string args = Json(base::DictValue().Set("pairingId", request.id));
   Call("approve", args, base::BindOnce(
                             [](base::WeakPtr<PhoneSync> self, Request request, uint64_t attempt, int tries, std::string answer) {
@@ -3398,7 +3407,7 @@ void PhoneSync::CancelPairing() {
 }
 
 void PhoneSync::Approve() {
-  if (!view_.request) {
+  if (!view_.request || claim_gate_.resting()) {  // (the request stays, to be allowed a moment later)
     return;
   }
   if (link_state_ == LinkState::kAsking) {
@@ -3661,7 +3670,7 @@ void PhoneSync::PublishVpnRoute(const std::string& provider, const std::string& 
 
 void PhoneSync::PublishHubMac() {
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
-  if (view_.kind != View::Kind::kOn || hub_mac_publishing_ || !holder_) return;
+  if (view_.kind != View::Kind::kOn || hub_mac_publishing_ || !holder_ || claim_gate_.resting()) return;
   Profile* profile = nullptr;
 #if BUILDFLAG(IS_WIN)
   profile = QaHubProfile();  // (a test run, where nobody is signed in)
@@ -3692,13 +3701,13 @@ void PhoneSync::PublishHubMac() {
       base::BindOnce([](Holder* holder, std::string id) {
         return holder->service && crescent::mac_sync::IsLiveHubProfile(crescent::sync::HubNodesOfAnswer(holder->service->Call("tree", "{}")), id);
       }, holder_.get(), value->profile),
-      base::BindOnce(&PhoneSync::WriteHubMac, weak_factory_.GetWeakPtr(), hub_generation_, value->profile, value->name));
+      base::BindOnce(&PhoneSync::WriteHubMac, weak_factory_.GetWeakPtr(), claim_gate_.generation(), value->profile, value->name));
 #endif
 }
 
 void PhoneSync::WriteHubMac(uint64_t hub_generation, std::string profile, std::string name, bool in_tree) {
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
-  if (!in_tree || view_.kind != View::Kind::kOn || !holder_ || hub_generation != hub_generation_) {
+  if (!in_tree || view_.kind != View::Kind::kOn || !holder_ || hub_generation != claim_gate_.generation()) {
     hub_mac_publishing_ = false;
     hub_mac_looks_ = 0;  // (asked again at the next look)
     return;
@@ -3809,7 +3818,7 @@ void PhoneSync::StopHost(base::FilePath archive, base::OnceCallback<void(bool)> 
     if (done) std::move(done).Run(false);
     return;
   }
-  struct StopResult { bool stopped; bool complete; bool had_hub = false; };
+  struct StopResult { bool stopped; bool complete; bool had_hub = false; bool resume = false; };
   stopping_ = true;
   Holder* holder = holder_.get();
   const bool active = view_.kind == View::Kind::kOn;
@@ -3824,11 +3833,13 @@ void PhoneSync::StopHost(base::FilePath archive, base::OnceCallback<void(bool)> 
               // The person gave this Hub up on purpose: a finished one too. It is only ever moved, whole; a name that exists or a folder that is a link is never touched.
               if (base::IsLink(dir) || base::PathExists(archive)) return {false, false};
               if (!base::PathExists(dir)) return {true, true};  // nothing there to move
+              const bool on = active || base::PathExists(dir.AppendASCII(kEnabledFile));
               if (holder && holder->service) {
                 holder->service->Stop();
                 holder->service.reset();  // close SQLite handles before the same-volume rename
               }
-              return {true, base::ReplaceFile(dir, archive, nullptr), true};
+              const bool moved = base::ReplaceFile(dir, archive, nullptr);
+              return {true, moved, true, !moved && on};
             }
             if (!archive.empty()) {
               if (base::IsLink(dir)) return {false, false};
@@ -3888,6 +3899,10 @@ void PhoneSync::StopHost(base::FilePath archive, base::OnceCallback<void(bool)> 
             else if (retire) self->view_.message = u"This " CRESCENT_COMPUTER "’s old Hub was retired. Its files are kept in the folder “Crescent Retired Hub …” in the browser’s data folder.";
             else self->view_.message = TurnedOffNote(result.had_hub);
             self->Notify();
+            if (result.resume) {
+              self->CarryNoteToNextStart();  // (what did not go is still said)
+              self->TurnOnQuietly();         // a file another program held kept the Hub where it was: it goes on as it was
+            }
             if (done) std::move(done).Run(result.complete);
           },
           weak_factory_.GetWeakPtr(), retire, std::move(done)));
@@ -3910,6 +3925,25 @@ void PhoneSync::SetMoveHold(bool hold) {
     apply_again_ = true;    // and what the devices did meanwhile comes in first
   }
   Notify();
+}
+
+base::ScopedClosureRunner PhoneSync::RestForClaim() {
+  claim_gate_.Rest();
+  ++link_generation_;  // a link step under way writes nothing more, and is made again afterwards
+  link_running_ = false;
+  link_due_ = true;
+  return base::ScopedClosureRunner(base::BindOnce(&PhoneSync::WakeAfterClaim, weak_factory_.GetWeakPtr()));
+}
+
+void PhoneSync::WakeAfterClaim() {
+  claim_gate_.Wake();
+  if (claim_gate_.resting()) return;
+  apply_again_ = true;  // what the devices did meanwhile comes in first
+  base::SequencedTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE, base::BindOnce(&PhoneSync::DrainRecordOps, weak_factory_.GetWeakPtr()));
+}
+
+void PhoneSync::JudgeOnHubSequence(base::OnceCallback<mac_sync::HubClaim()> look, base::OnceCallback<void(mac_sync::HubClaim)> done) {
+  runner_->PostTaskAndReplyWithResult(FROM_HERE, std::move(look), std::move(done));
 }
 
 bool PhoneSync::IdleForMove() const {

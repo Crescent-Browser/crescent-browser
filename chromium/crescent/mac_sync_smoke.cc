@@ -5,6 +5,7 @@
 #include <stdio.h>
 
 #include <algorithm>
+#include <deque>
 #include <map>
 #include <memory>
 #include <set>
@@ -15,9 +16,12 @@
 #include "base/files/file_path.h"
 #include "base/files/file_util.h"
 #include "base/files/scoped_temp_dir.h"
+#include "base/functional/bind.h"
+#include "base/json/json_writer.h"
 #include "crescent/change_origin.h"
 #include "crescent/first_pull_policy.h"
 #include "crescent/held_folders.h"
+#include "crescent/hub_claim.h"
 #include "crescent/mac_sync_policy.h"
 #include "crescent/mass_removal_policy.h"
 #include "crescent/phone_sync_collect.h"
@@ -1095,6 +1099,155 @@ void HubStartsFromAProfileItReads() {
   Check(!crescent::mac_sync::IsLiveHubProfile(hub, "mine"), "nor one in its Trash");
   hub["mine"].parent = "root";
   Check(crescent::mac_sync::IsLiveHubProfile(hub, "mine"), "a Profile the Hub has is");
+}
+
+// A computer's Hub and Local State, as far as a claim of the Hub touches them (hub_claim.h). The files are real, the Hub's sequence is a queue run by hand, and a publish round
+// whose Profile prefs are still being written is a Send() that has not been called yet.
+struct ClaimRig {
+  base::ScopedTempDir dir;
+  base::FilePath root, hub;
+  crescent::hub_claim::Gate gate;
+  std::deque<base::OnceClosure> sequence;           // the Hub's
+  std::map<std::string, std::string> vault;         // Hub id -> folder: the Profiles the vault holds (profiles.json)
+  std::string log, owner, end;
+  base::DictValue map;                              // crescent.synced_accounts
+  bool wanted = true, moves = true, answers = true;  // the account stays signed in; the vault can be moved; the move answers
+  crescent::mac_sync::HubClaim claim;
+
+  ClaimRig() {
+    Check(dir.CreateUniqueTempDir(), "a user data folder");
+    root = dir.GetPath();
+    hub = root.AppendASCII("Crescent Sync");
+    Check(Put("Default", "Preferences", "{\"crescent\":{\"profile_id\":\"mine\"}}") && Put("Profile 1", "Preferences", "{\"crescent\":{\"profile_id\":\"as\"}}") &&
+              Put("Crescent Sync", "hub.sqlite", "vault"),
+          "a computer with a Hub turned on with no account");
+    map.Set("Default", "?");
+    map.Set("Profile 1", "user-a");
+    Sent("mine", "Default");
+  }
+  bool Put(const std::string& folder, const char* file, const std::string& text) const {
+    const base::FilePath to = root.AppendASCII(folder);
+    return base::CreateDirectory(to) && base::WriteFile(to.AppendASCII(file), text);
+  }
+  void Sent(const std::string& id, const std::string& folder) {
+    vault[id] = folder;
+    base::DictValue profiles;
+    for (const auto& [one, where] : vault) profiles.Set(one, where);
+    Check(Put("Crescent Sync", "profiles.json", base::WriteJson(base::DictValue().Set("profiles", std::move(profiles))).value_or("")), "the Hub's list");
+  }
+  // PhoneSync::SendCommitted: what a round collected at `collected` goes to the Hub's sequence only if it still may.
+  void Send(uint64_t collected, std::string id, std::string folder) {
+    if (gate.MaySend(collected)) sequence.push_back(base::BindOnce(&ClaimRig::Sent, base::Unretained(this), std::move(id), std::move(folder)));
+  }
+  void Run() {
+    while (!sequence.empty()) {
+      base::OnceClosure task = std::move(sequence.front());
+      sequence.pop_front();
+      std::move(task).Run();
+    }
+  }
+
+  base::ScopedClosureRunner Rest() {
+    log += "rest ";
+    gate.Rest();
+    return base::ScopedClosureRunner(base::BindOnce(&ClaimRig::Wake, base::Unretained(this)));
+  }
+  void Wake() {
+    log += "wake ";
+    gate.Wake();
+  }
+  void Judge(base::OnceCallback<void(crescent::mac_sync::HubClaim)> done) {
+    sequence.push_back(base::BindOnce(&ClaimRig::Look, base::Unretained(this), std::move(done)));
+  }
+  void Look(base::OnceCallback<void(crescent::mac_sync::HubClaim)> done) {
+    log += "judge ";
+    std::move(done).Run(crescent::mac_sync::JudgeHubClaim(root, crescent::mac_sync::PairingsIn({}, {}, owner), map, "user-b", "Default"));
+  }
+  bool Wanted() { return wanted; }
+  void Retire(const crescent::mac_sync::HubClaim& judged, base::OnceCallback<void(bool)> moved) {
+    log += "retire ";
+    if (!answers) return;  // (dropped: the browser is going away)
+    const bool ok = moves && base::Move(hub, root.AppendASCII("Crescent Retired Hub 20261223-000000"));
+    if (ok) vault.clear();
+    std::move(moved).Run(ok);
+  }
+  void Retired(const crescent::mac_sync::HubClaim& judged) {
+    log += "retired ";
+    crescent::mac_sync::FillSyncedAccounts(&map, judged.own);
+  }
+  void Assign() {
+    log += "assign ";
+    owner = "user-b";
+  }
+  void Ended(crescent::hub_claim::End how, crescent::mac_sync::HubClaim judged) {
+    end = how == crescent::hub_claim::End::kGiven ? "given" : how == crescent::hub_claim::End::kNotMoved ? "not moved" : "changed";
+    claim = std::move(judged);
+  }
+  void Give() {
+    crescent::hub_claim::Steps steps;
+    steps.rest = base::BindOnce(&ClaimRig::Rest, base::Unretained(this));
+    steps.judge = base::BindOnce(&ClaimRig::Judge, base::Unretained(this));
+    steps.wanted = base::BindRepeating(&ClaimRig::Wanted, base::Unretained(this));
+    steps.retire = base::BindOnce(&ClaimRig::Retire, base::Unretained(this));
+    steps.retired = base::BindOnce(&ClaimRig::Retired, base::Unretained(this));
+    steps.assign = base::BindOnce(&ClaimRig::Assign, base::Unretained(this));
+    crescent::hub_claim::Give(std::move(steps), base::BindOnce(&ClaimRig::Ended, base::Unretained(this)));
+  }
+};
+
+// What the vault holds cannot change between the look and what is done with it: the Hub rests first, the look runs behind what was queued, and what a round collected before
+// is never sent, also not once the Hub is the account's.
+void HubRestsWhileItIsJudged() {
+  {  // a round collected another account's Profile and is still writing its prefs when the claim begins
+    ClaimRig rig;
+    const uint64_t collected = rig.gate.generation();
+    rig.Give();
+    Check(rig.gate.resting() && !rig.gate.MaySend(rig.gate.generation()), "the Hub rests from the first step: nothing collected now goes either");
+    rig.Send(collected, "as", "Profile 1");  // its prefs are written, ahead of the look
+    rig.Run();
+    rig.Send(collected, "as", "Profile 1");  // or only after the whole claim
+    rig.Run();
+    Check(rig.log == "rest judge assign wake " && rig.end == "given" && rig.owner == "user-b", "a Hub that holds nobody's library is kept, and given: " + rig.log);
+    Check(!rig.vault.contains("as") && !rig.claim.set_aside, "what was collected before never reaches the account's vault");
+    Check(!rig.gate.resting() && rig.gate.MaySend(rig.gate.generation()), "and the Hub wakes");
+  }
+  {  // the same round had already handed its send to the Hub's sequence: the look is behind it
+    ClaimRig rig;
+    rig.Send(rig.gate.generation(), "as", "Profile 1");
+    rig.Give();
+    rig.Run();
+    Check(rig.claim.set_aside && rig.log == "rest judge retire retired assign wake " && rig.end == "given", "a write already queued is part of what is judged: " + rig.log);
+    Check(rig.vault.empty() && base::PathExists(rig.root.AppendASCII("Crescent Retired Hub 20261223-000000").AppendASCII("hub.sqlite")), "that vault is set aside whole");
+    Check(rig.map.FindString("Default") && *rig.map.FindString("Default") == "user-b", "and what only it had synced is the account's");
+  }
+  {  // it could not be moved: nothing is given, and the Hub goes on
+    ClaimRig rig;
+    rig.Sent("as", "Profile 1");
+    rig.moves = false;
+    rig.Give();
+    rig.Run();
+    Check(rig.end == "not moved" && rig.owner.empty() && rig.log == "rest judge retire wake " && !rig.gate.resting(), "not moved: nothing given, awake: " + rig.log);
+  }
+  {  // signed out while it was looked into
+    ClaimRig rig;
+    rig.Sent("as", "Profile 1");
+    rig.Give();
+    rig.wanted = false;
+    rig.Run();
+    Check(rig.end == "changed" && rig.owner.empty() && rig.log == "rest judge wake " && !rig.gate.resting() && base::PathExists(rig.hub), "signed out: nothing moved or given, awake: " + rig.log);
+  }
+  {  // an answer that never comes takes the rest with it
+    ClaimRig rig;
+    rig.Give();
+    rig.sequence.clear();
+    Check(rig.log == "rest wake " && !rig.gate.resting(), "a look that is dropped: awake: " + rig.log);
+    ClaimRig moving;
+    moving.Sent("as", "Profile 1");
+    moving.answers = false;
+    moving.Give();
+    moving.Run();
+    Check(moving.log == "rest judge retire wake " && !moving.gate.resting() && moving.owner.empty(), "a move that is dropped: awake: " + moving.log);
+  }
 }
 
 // 2026-12-06 (real two-Mac run, fixed): the Hub Mac's J16/J13 and the added Profile's words.
@@ -2621,6 +2774,7 @@ int main() {
   SyncedAccountsOfARejoinCutShort();
   HubClaimLooksIntoTheVault();
   HubStartsFromAProfileItReads();
+  HubRestsWhileItIsJudged();
   HubLeavesAnotherAccountsProfiles();
   AddedProfileRun();
   MassRemovals();
