@@ -897,6 +897,10 @@ void ClosedProfilesAndFailedSignOut() {
   // A is the Hub computer's Profile: with B fine there are two (A and B) and A may sign out; with B failed only A counts and it is held.
   CHECK(crescent::mac_sync::MaySignOut(true, 1 + (b_fine ? 1 : 0)));
   CHECK(!crescent::mac_sync::MaySignOut(true, 1 + (b_failed ? 1 : 0)));
+  // "Try again" on the start page: the Hub computer's, and the computer whose Hub could not be given to the account yet because its old vault would not move.
+  using crescent::cloud::MayRetryStart;
+  CHECK(MayRetryStart(true, false) && !MayRetryStart(false, false));
+  CHECK(MayRetryStart(false, true));
 }
 
 // Linking a phone through the account (/api/link): what is accepted from the service, what is sent back, and how often.

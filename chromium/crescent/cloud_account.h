@@ -345,6 +345,7 @@ class CloudAccount : public base::SupportsUserData::Data {
   std::string releasable_relationship_;
   std::string registered_relationship_;  // the Hub the account service last said this account has, whatever Mac hosts it
   bool old_hub_on_disk_ = false;
+  bool vault_not_moved_ = false;  // GiveHubHere had to set the Hub here aside and could not: "Try again" asks the account again (MayRetryStart)
   bool reused_old_hub_ = false;
   bool leftover_client_data_ = false;    // the last claim was refused for sync data of an earlier join
   bool parking_host_ = false;

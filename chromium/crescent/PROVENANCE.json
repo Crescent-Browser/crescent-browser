@@ -724,6 +724,9 @@
     "hub_chip_smoke.cc": {
       "provenance": "crescent"
     },
+    "hub_claim.h": {
+      "provenance": "crescent"
+    },
     "hub_link_policy.h": {
       "provenance": "crescent"
     },

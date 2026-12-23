@@ -32,6 +32,7 @@
 #include "chrome/browser/profiles/nuke_profile_directory_utils.h"
 #include "net/base/network_change_notifier.h"
 #include "crescent/held_folders.h"
+#include "crescent/hub_claim.h"
 #include "crescent/hub_link_policy.h"
 #include "crescent/keychain_retry_policy.h"
 #include "crescent/mass_removal_policy.h"
@@ -158,7 +159,9 @@ class PhoneSync : private ProfileDeletionObserver, private net::NetworkChangeNot
   // as "Crescent Retired Hub <stamp>" next to it, vault, keys, paired phones and Recovery Kit state intact. Unlike ParkUnfinishedHost this also takes a FINISHED Hub, because
   // the person decided; nothing is deleted. `done(true)` once the folder is moved (or there was nothing to move). Refused (false) while a start, a stop or the kit
   // confirmation is under way, or when the archive name already exists.
-  void RetireHub(base::OnceCallback<void(bool)> done);
+  // `record` (synced_accounts.h: HubSetAsideRecord) is written into the folder before it is moved, and travels with it; a record that cannot be written leaves the Hub where it is.
+  // A Hub that was on and could not be moved is started again.
+  void RetireHub(base::OnceCallback<void(bool)> done, std::string record = std::string());
   // Settings opened or came back: reads what may have changed while it was closed (phones, the responder).
   void Refresh();
   void NewPairingCode();
@@ -236,6 +239,12 @@ class PhoneSync : private ProfileDeletionObserver, private net::NetworkChangeNot
   // is frozen (also at a start, from Local State, before the Hub says so itself) until the move ends either way. The Hub's store refuses writes on its own while frozen; this keeps the rounds quiet.
   void SetMoveHold(bool hold);
   bool move_hold() const { return move_hold_; }
+  // ---- Giving the Hub here to an account (hub_claim.h; cloud_account.cc: GiveHubHere) ----
+  // Until what is returned is let go the Hub rests: nothing of the browser's is sent to it, no device's changes are brought in, no code is made and nobody is enrolled from here, and
+  // what was collected before is never sent.
+  base::ScopedClosureRunner RestForClaim();
+  // `look` runs on the Hub's sequence, behind every write already queued there.
+  void JudgeOnHubSequence(base::OnceCallback<mac_sync::HubClaim()> look, base::OnceCallback<void(mac_sync::HubClaim)> done);
   // No send, apply round or operation on the record is running: the browser's state and the Hub's are level, and a checkpoint made now holds all of it.
   bool IdleForMove() const;
   // One of DesktopHub::Call's actions on the running Hub, for HubMove (the answer is the Hub's JSON text; NOT_RUNNING when it is off).
@@ -271,7 +280,8 @@ class PhoneSync : private ProfileDeletionObserver, private net::NetworkChangeNot
   ~PhoneSync() override;
 
   void StopHost(base::FilePath archive, base::OnceCallback<void(bool)> done,
-                scoped_refptr<os_crypt_async::Encryptor> encryptor = nullptr, bool retire = false);
+                scoped_refptr<os_crypt_async::Encryptor> encryptor = nullptr, bool retire = false,
+                std::string record = std::string());
   void TurnOnAs(keychain_retry::Ask ask);
   void Begin(bool turned_on_by_person, keychain_retry::Ask ask);
   void OnEncryptor(bool turned_on_by_person, uint64_t start, scoped_refptr<os_crypt_async::Encryptor> encryptor);
@@ -492,7 +502,10 @@ class PhoneSync : private ProfileDeletionObserver, private net::NetworkChangeNot
   // The other devices' open tabs the Hub's tree last showed, and what the sidebar shows of them ("On your other computers", crescent/other_computers.h): kept between rounds, projected through
   // node_ids_ after a round has adopted the Hub's Spaces, and aged by a timer.
   std::unique_ptr<crescent::OtherComputersFeed> other_feed_;
-  uint64_t hub_generation_ = 0;  // bumped each time a Hub service is opened (OnEncryptor): an apply read belongs to the one it was asked of
+  // Its generation is bumped each time a Hub service is opened (OnEncryptor: an apply read belongs to the one it was asked of) and by a rest (RestForClaim).
+  hub_claim::Gate claim_gate_;
+  bool Resting() const { return move_hold_ || claim_gate_.resting(); }  // the Hub's own rounds wait
+  void WakeAfterClaim();
   bool node_ids_loaded_ = false;
   bool node_ids_loading_ = false;
   bool record_unreadable_ = false;  // the person has been told that the record, or the ids, cannot be read
