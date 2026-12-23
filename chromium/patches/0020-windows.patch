@@ -1616,7 +1616,7 @@ index 2e0fd2be9d..107945677a 100644
    }
  
 diff --git a/chrome/browser/ui/views/tabs/common/BUILD.gn b/chrome/browser/ui/views/tabs/common/BUILD.gn
-index 432dd10978..49d4d81f13 100644
+index 432dd10978..8b84450337 100644
 --- a/chrome/browser/ui/views/tabs/common/BUILD.gn
 +++ b/chrome/browser/ui/views/tabs/common/BUILD.gn
 @@ -286,6 +286,10 @@ source_set("interactive_ui_tests") {
