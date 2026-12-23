@@ -608,17 +608,19 @@ class SpaceSwitcher : public views::View, public ui::EventObserver, public views
   // compositor frames: it alone, not the window (a layout of the whole window costs tens of milliseconds with many tabs).
   if(IsDrawn()) DeprecatedLayoutImmediately();
  }
- // Reveals until the icon shows whole, looking at most `times`, each time after twice the wait: a browser that is still starting
- // takes seconds to its first frames. The person's own scroll after that stays.
+ // Looks `times` whether the icon shows whole, each time after twice the wait, and reveals it when not. All of them, also once it
+ // shows: a browser that is still starting takes seconds to its first frames, and lays this row out before the sidebar has its
+ // width. The person's own scroll, or the keyboard in the row, ends it.
  void RevealSoon(int times) {
   reveal_timer_.Start(FROM_HERE,base::Milliseconds(32<<(8-std::clamp(times,1,8))),base::BindOnce([](SpaceSwitcher* self,int left) {
-   if(self->pressed_ || self->drag_ || self->queued_) return;
+   if(self->pressed_ || self->drag_) return;
+   const auto* focus=self->GetFocusManager();
+   if(focus && focus->GetFocusedView() && self->Contains(focus->GetFocusedView())) return;  // the keyboard is on another icon
    for(views::View* child:self->children()) if(auto* button=views::AsViewClass<SpaceIconButton>(child); button && button->is_selected()) {
-    if(!button->size().IsEmpty() && button->GetVisibleBounds()==button->GetLocalBounds()) return;
-    self->RevealSelected();
-    if(left>1) self->RevealSoon(left-1);
-    return;
+    if(!self->queued_ && (button->size().IsEmpty() || button->GetVisibleBounds()!=button->GetLocalBounds())) self->RevealSelected();
+    break;
    }
+   if(left>1) self->RevealSoon(left-1);
   },base::Unretained(this),times));
  }
  // Brings the shown Space's icon into view when the row overflows.

@@ -1574,6 +1574,26 @@ index 8a13dfcf20..9cc1cfc548 100644
  
    gfx::Rect bounds(GetContentsBounds());
    const SkColor border_color =
+diff --git a/chrome/browser/ui/views/location_bar/zoom_bubble_coordinator.cc b/chrome/browser/ui/views/location_bar/zoom_bubble_coordinator.cc
+index 2e0fd2be9d..107945677a 100644
+--- a/chrome/browser/ui/views/location_bar/zoom_bubble_coordinator.cc
++++ b/chrome/browser/ui/views/location_bar/zoom_bubble_coordinator.cc
+@@ -127,9 +127,12 @@ void ZoomBubbleCoordinator::Show(
+     return;
+   }
+ 
+-  // Crescent: with the toolbar hidden the bubble has no anchor and would not
+-  // appear; show the zoom level as a notice instead.
+-  if (crescent::ShowZoomNotice(base::to_address(browser_), contents)) {
++  // Crescent: with page bars a zoom change shows the level as a notice. No
++  // bubble is up then: the icon goes at 100 %, and a click on it opens the
++  // bubble (its anchor is the icon in the page bar) instead of closing one.
++  if (reason != LocationBarBubbleDelegateView::USER_GESTURE &&
++      crescent::ShowZoomNotice(base::to_address(browser_), contents)) {
++    UpdateBubbleVisibilityState(base::to_address(browser_), false);
+     return;
+   }
+ 
 diff --git a/chrome/browser/ui/views/tabs/common/BUILD.gn b/chrome/browser/ui/views/tabs/common/BUILD.gn
 index 432dd10978..49d4d81f13 100644
 --- a/chrome/browser/ui/views/tabs/common/BUILD.gn

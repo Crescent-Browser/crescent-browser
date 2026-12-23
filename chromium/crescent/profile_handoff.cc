@@ -366,16 +366,17 @@ std::set<std::string>& SpentRestores() {
   static base::NoDestructor<std::set<std::string>> spent;
   return *spent;
 }
+void EndFirstRestoreSoon(const std::string& profile) {
+  base::SingleThreadTaskRunner::GetCurrentDefault()->PostDelayedTask(
+      FROM_HERE, base::BindOnce([](std::string name) {
+                   OpenRestores().erase(name);
+                   SpentRestores().insert(name);
+                 }, profile),
+      base::Milliseconds(kFirstRestoreWindowMs));
+}
 bool ClaimFirstRestore(const std::string& profile) {
   if (SpentRestores().contains(profile)) return false;
-  if (OpenRestores().insert(profile).second) {
-    base::SingleThreadTaskRunner::GetCurrentDefault()->PostDelayedTask(
-        FROM_HERE, base::BindOnce([](std::string name) {
-                     OpenRestores().erase(name);
-                     SpentRestores().insert(name);
-                   }, profile),
-        base::Milliseconds(kFirstRestoreWindowMs));
-  }
+  if (OpenRestores().insert(profile).second) EndFirstRestoreSoon(profile);
   return true;
 }
 
@@ -2020,14 +2021,17 @@ void RestoreHandedOffWindow(BrowserWindowInterface* browser, const std::map<std:
 
 base::ScopedClosureRunner CrashedStart(Profile* profile) {
   if (ExitTypeService::GetLastSessionExitType(profile->GetOriginalProfile()) != ExitType::kCrashed) return {};
-  // Before its window shows: that activation is not the person's.
+  // Before its window shows: that activation is not the person's. The first restore lasts until the launch is over, however
+  // long that takes (reading a big session runs other tasks meanwhile).
   ObserveActivations();
-  ClaimFirstRestore(profile->GetPath().BaseName().AsUTF8Unsafe());
-  return base::ScopedClosureRunner(base::BindOnce([](base::FilePath path) {
+  const std::string name = profile->GetPath().BaseName().AsUTF8Unsafe();
+  if (SpentRestores().contains(name) || !OpenRestores().insert(name).second) return {};
+  return base::ScopedClosureRunner(base::BindOnce([](base::FilePath path, std::string name) {
     for (auto* browser : GetAllBrowserWindowInterfaces()) {
       if (browser->GetProfile()->GetPath() == path) RestoreHandedOffWindow(browser, {});
     }
-  }, profile->GetPath()));
+    EndFirstRestoreSoon(name);
+  }, profile->GetPath(), name));
 }
 
 void HandOffToWindow(BrowserWindowInterface* from, BrowserWindowInterface* target) {
