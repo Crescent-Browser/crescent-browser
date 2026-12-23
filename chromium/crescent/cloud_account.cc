@@ -24,6 +24,7 @@
 #include "base/task/sequenced_task_runner.h"
 #include "base/task/thread_pool.h"
 #include "chrome/browser/browser_process.h"
+#include "chrome/browser/net/system_network_context_manager.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/profiles/profile_attributes_entry.h"
 #include "chrome/browser/profiles/profile_attributes_storage.h"
@@ -1517,9 +1518,12 @@ bool CloudAccount::OpenHostedReplica() {
     return false;
   }
   const std::string relationship = HostedRelationship(AccountId());
+  // The browser's own network, not this Profile's: the pairing's worker keeps it for as long as the browser runs, and this Profile may close
+  // (its last window did) and open again meanwhile. A closed Profile's network drops every request before it is sent, so sync stopped until a restart.
+  auto* context = g_browser_process->system_network_context_manager();
+  if (!context) return false;
   auto network = base::MakeRefCounted<HostedNetwork>(
-      base::SequencedTaskRunner::GetCurrentDefault(),
-      profile_->GetDefaultStoragePartition()->GetURLLoaderFactoryForBrowserProcess(),
+      base::SequencedTaskRunner::GetCurrentDefault(), context->GetSharedURLLoaderFactory(),
       GURL(*service), std::string(HostedRealm(origin_)));
   if (!DesktopSyncJoin::Get()->UseAccountRelationship(relationship, AccountId(), std::move(network))) return false;
   hosted_sync_ = true;
