@@ -74,9 +74,10 @@ void Check(bool ok, const std::string& what) {
     fprintf(stderr, "FAIL %s\n", what.c_str());
   }
 }
-void CheckEq(const std::string& got, const std::string& want, const std::string& what) { Check(got == want, what + ": got \"" + got + "\", want \"" + want + "\""); }
 
 #if BUILDFLAG(IS_POSIX)
+
+void CheckEq(const std::string& got, const std::string& want, const std::string& what) { Check(got == want, what + ": got \"" + got + "\", want \"" + want + "\""); }
 
 void Settle(base::TimeDelta how_long) {
   base::RunLoop loop;

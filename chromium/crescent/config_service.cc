@@ -83,7 +83,9 @@
 
 #include <aclapi.h>
 
+#include "base/win/access_token.h"
 #include "base/win/scoped_handle.h"
+#include "base/win/sid.h"
 #endif
 
 #if BUILDFLAG(IS_MAC)
@@ -105,6 +107,10 @@ constexpr base::TimeDelta kWatchRetry = base::Seconds(5);
 // The platform's watch begins a moment after it is asked for (on macOS its stream is made on another thread): an edit made in that moment is never reported.
 // Once, this long after the start, the files are looked at again (a fingerprint each; nothing is read or published unless something changed).
 constexpr base::TimeDelta kStartupRecheck = base::Seconds(1);
+#if BUILDFLAG(IS_WIN)
+// How often the folders that theme links lead to are asked whether they are still the same ones (LookAtLinkedFolders).
+constexpr base::TimeDelta kLinkedFolderLook = base::Seconds(5);
+#endif
 // A theme swap that was seen half done (no colors.toml in Omarchy's current theme) is looked at again after this; a colors.toml still missing then is missing.
 constexpr base::TimeDelta kSwapWait = base::Seconds(1);
 // On macOS a new recursive watcher first reads back what happened since it was asked for, and holds every event until that is done; it then calls, even when
@@ -120,6 +126,7 @@ std::atomic<int> g_reloads{0};  // ConfigService::ReloadsForTesting
 std::atomic<bool> g_hold_back_watchers{false};  // ConfigService::HoldBackWatchersForTesting
 std::atomic<int> g_unheard_watchers{0};  // ConfigService::AllWatchersHeardForTesting
 std::atomic<int> g_unheard_reloads{0};   // ConfigService::UnheardReloadsForTesting
+std::atomic<int> g_theme_watch_events{0};  // ConfigService::ThemeWatchEventsForTesting
 
 // A platform watcher that knows whether it has been heard from (kUnheardLook).
 class HeardWatcher {
@@ -225,6 +232,27 @@ Presence AbsentOrProblem(const base::FilePath& folder) {
 // What a failed lookup says (GetLastError, right after it): only these two mean there is nothing of that name. Anything else, a denied lookup first, says
 // nothing about the file.
 bool NotFound(DWORD error) { return error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND; }
+
+// As on POSIX above: absent only when the nearest folder that is there is one that can be gone into. A link or a junction has a folder's attributes even when
+// it leads nowhere, so it is followed.
+Presence AbsentOrProblem(const base::FilePath& folder) {
+  for (base::FilePath p = folder; !p.empty(); p = p.DirName()) {
+    const DWORD attributes = ::GetFileAttributesW(p.value().c_str());
+    if (attributes == INVALID_FILE_ATTRIBUTES) {
+      if (!NotFound(::GetLastError())) return Presence::kUnreadable;
+      if (p.DirName() == p) break;
+      continue;  // not there; maybe an outer folder is the dangling one
+    }
+    if (!(attributes & FILE_ATTRIBUTE_DIRECTORY)) return Presence::kUnreadable;
+    if (attributes & FILE_ATTRIBUTE_REPARSE_POINT) {
+      base::win::ScopedHandle target(::CreateFileW(p.value().c_str(), FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+                                                   OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, nullptr));
+      if (!target.is_valid()) return Presence::kUnreadable;
+    }
+    return Presence::kAbsent;
+  }
+  return Presence::kAbsent;
+}
 #endif
 
 Fingerprint MakeFingerprint(const base::FilePath& folder, const base::FilePath& path) {
@@ -256,11 +284,7 @@ Fingerprint MakeFingerprint(const base::FilePath& folder, const base::FilePath& 
 #elif BUILDFLAG(IS_WIN)
   WIN32_FILE_ATTRIBUTE_DATA looked;
   if (!::GetFileAttributesExW(path.value().c_str(), GetFileExInfoStandard, &looked)) {
-    fingerprint.presence = Presence::kUnreadable;
-    if (!NotFound(::GetLastError())) return fingerprint;
-    // Absent only when the folder around it is a folder, or is not made yet.
-    const DWORD around = ::GetFileAttributesW(folder.value().c_str());
-    if (around == INVALID_FILE_ATTRIBUTES ? NotFound(::GetLastError()) : (around & FILE_ATTRIBUTE_DIRECTORY) != 0) fingerprint.presence = Presence::kAbsent;
+    fingerprint.presence = NotFound(::GetLastError()) ? AbsentOrProblem(folder) : Presence::kUnreadable;
     return fingerprint;
   }
   base::File::Info info;
@@ -276,7 +300,7 @@ Fingerprint MakeFingerprint(const base::FilePath& folder, const base::FilePath& 
   base::win::ScopedHandle handle(::CreateFileW(path.value().c_str(), FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
                                                OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS, nullptr));
   BY_HANDLE_FILE_INFORMATION by_handle;
-  if (!handle.IsValid() || !::GetFileInformationByHandle(handle.Get(), &by_handle)) {
+  if (!handle.is_valid() || !::GetFileInformationByHandle(handle.Get(), &by_handle)) {
     fingerprint.presence = Presence::kUnreadable;
     return fingerprint;
   }
@@ -288,31 +312,38 @@ Fingerprint MakeFingerprint(const base::FilePath& folder, const base::FilePath& 
   return fingerprint;
 }
 
+#if BUILDFLAG(IS_WIN)
+enum class Owner { kNobody, kThisUser, kSystem, kAnother };
+
+// Who owns what is there: kNobody when nothing is, kAnother also when the owner cannot be read.
+Owner OwnerOf(const base::FilePath& path) {
+  base::win::ScopedHandle file(::CreateFileW(path.value().c_str(), READ_CONTROL, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
+                                             FILE_FLAG_BACKUP_SEMANTICS, nullptr));
+  if (!file.is_valid()) return base::PathExists(path) ? Owner::kAnother : Owner::kNobody;
+  PSID owner = nullptr;
+  PSECURITY_DESCRIPTOR descriptor = nullptr;
+  if (::GetSecurityInfo(file.Get(), SE_FILE_OBJECT, OWNER_SECURITY_INFORMATION, &owner, nullptr, nullptr, nullptr, &descriptor) != ERROR_SUCCESS) return Owner::kAnother;
+  const std::optional<base::win::AccessToken> token = base::win::AccessToken::FromCurrentProcess();
+  // What an elevated prompt or an installer writes belongs to the Administrators group or the system: they can change anything here anyway, and it is no other person's.
+  Owner found = Owner::kAnother;
+  if (token && token->User().Equal(owner)) {
+    found = Owner::kThisUser;
+  } else if (token && (base::win::Sid::FromKnownSid(base::win::WellKnownSid::kBuiltinAdministrators).Equal(owner) ||
+                       base::win::Sid::FromKnownSid(base::win::WellKnownSid::kLocalSystem).Equal(owner))) {
+    found = Owner::kSystem;
+  }
+  ::LocalFree(descriptor);
+  return found;
+}
+#endif
+
 // Whether something is there that belongs to another user. On Windows also true for one whose owner cannot be read.
 bool OwnedByAnother(const base::FilePath& path) {
 #if BUILDFLAG(IS_POSIX)
   base::stat_wrapper_t info;
   return base::File::Stat(path, &info) == 0 && info.st_uid != geteuid();
 #elif BUILDFLAG(IS_WIN)
-  base::win::ScopedHandle file(::CreateFileW(path.value().c_str(), READ_CONTROL, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
-                                             FILE_FLAG_BACKUP_SEMANTICS, nullptr));
-  if (!file.IsValid()) return base::PathExists(path);
-  PSID owner = nullptr;
-  PSECURITY_DESCRIPTOR descriptor = nullptr;
-  if (::GetSecurityInfo(file.Get(), SE_FILE_OBJECT, OWNER_SECURITY_INFORMATION, &owner, nullptr, nullptr, nullptr, &descriptor) != ERROR_SUCCESS) return true;
-  bool another = true;
-  HANDLE token = nullptr;
-  if (::OpenProcessToken(::GetCurrentProcess(), TOKEN_QUERY, &token)) {
-    base::win::ScopedHandle closes(token);
-    DWORD size = 0;
-    ::GetTokenInformation(token, TokenUser, nullptr, 0, &size);
-    std::vector<uint8_t> user(size);
-    if (size && ::GetTokenInformation(token, TokenUser, user.data(), size, &size)) {
-      another = !::EqualSid(owner, reinterpret_cast<const TOKEN_USER*>(user.data())->User.Sid);
-    }
-  }
-  ::LocalFree(descriptor);
-  return another;
+  return OwnerOf(path) == Owner::kAnother;
 #else
   return false;
 #endif
@@ -432,19 +463,26 @@ bool KeepMetadata(const base::FilePath& from, const base::FilePath& to) {
   return fchmod(copy.get(), was.st_mode & 07777) == 0;  // last: a change of owner and an access list both move the mode
 }
 #elif BUILDFLAG(IS_WIN)
-// Gives `to` the security descriptor (owner, group and access list) and the attributes of `from`: the rename that follows keeps only what the new file has.
-// False when any of them is not kept, and for another user's file.
+// Gives `to` the access list and the attributes of `from`: the rename that follows keeps only what the new file has. False when any of them is not kept, and for
+// another user's file. The owner is not set where it is right already: that takes a right of its own, which a folder a person may only modify (the usual one on a
+// second drive) does not give. Only an elevated process may give a file to the Administrators group or the system: the copy of such a file stays this user's
+// (callers have asked first whether this user may write the original). The group means nothing to Windows itself.
 bool KeepMetadata(const base::FilePath& from, const base::FilePath& to) {
-  if (OwnedByAnother(from)) return false;
-  constexpr SECURITY_INFORMATION kParts = OWNER_SECURITY_INFORMATION | GROUP_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION;
+  const Owner owner = OwnerOf(from);
+  if (owner != Owner::kThisUser && owner != Owner::kSystem) return false;
+  // An elevated process's new files can be the Administrators group's.
+  const SECURITY_INFORMATION parts =
+      DACL_SECURITY_INFORMATION | (owner == Owner::kThisUser && OwnerOf(to) != Owner::kThisUser ? OWNER_SECURITY_INFORMATION : 0);
   DWORD size = 0;
-  ::GetFileSecurityW(from.value().c_str(), kParts, nullptr, 0, &size);
+  ::GetFileSecurityW(from.value().c_str(), parts, nullptr, 0, &size);
   if (!size) return false;
   std::vector<uint8_t> descriptor(size);
-  if (!::GetFileSecurityW(from.value().c_str(), kParts, descriptor.data(), size, &size) ||
-      !::SetFileSecurityW(to.value().c_str(), kParts, descriptor.data())) {
+  if (!::GetFileSecurityW(from.value().c_str(), parts, descriptor.data(), size, &size) ||
+      !::SetFileSecurityW(to.value().c_str(), parts, descriptor.data())) {
     return false;
   }
+  // An access list may say less for the owner than for others, and this user owns the copy now: it must not lock them out of the next save.
+  if (owner == Owner::kSystem && !base::PathIsWritable(to)) return false;
   const DWORD attributes = ::GetFileAttributesW(from.value().c_str());
   return attributes != INVALID_FILE_ATTRIBUTES && ::SetFileAttributesW(to.value().c_str(), attributes);
 }
@@ -547,8 +585,8 @@ bool IsProblem(const config::FileStatus& status) {
   return status.state == config::FileState::kError || status.state == config::FileState::kUnreadable || status.state == config::FileState::kTooLarge;
 }
 
-// Crescent's own version, for post-update: on macOS the app's CFBundleShortVersionString (a release sets its own there, over the engine's); on Linux the
-// release version that tools/release/ci_build.py writes next to the program. A Linux build without that file has none, and runs no post-update.
+// Crescent's own version, for post-update: on macOS the app's CFBundleShortVersionString (a release sets its own there, over the engine's); on Linux and
+// Windows the release version that the release tools write next to the program. A build without that file has none, and runs no post-update.
 std::string BrowserVersion() {
 #if BUILDFLAG(IS_MAC)
   CFTypeRef value = CFBundleGetValueForInfoDictionaryKey(CFBundleGetMainBundle(), CFSTR("CFBundleShortVersionString"));
@@ -556,7 +594,7 @@ std::string BrowserVersion() {
   return text ? base::SysCFStringRefToUTF8(text) : std::string();
 #else
   std::string text;
-#if BUILDFLAG(IS_LINUX)
+#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_WIN)
   base::FilePath folder;
   if (!base::PathService::Get(base::DIR_EXE, &folder) || !base::ReadFileToStringWithMaxSize(folder.AppendASCII("crescent-version"), &text, 64)) {
     return std::string();
@@ -773,6 +811,9 @@ class ConfigService::Worker {
     // Before anything is read: a second name a crash left on a file would read as a hard link, and Settings would not save.
     if (options_.may_save_themes) RemoveOwnLeftovers();
     folder_exists_ = FolderExists();
+#if BUILDFLAG(IS_WIN)
+    folder_absent_ = !base::PathExists(options_.config_folder);
+#endif
     folder_linked_ = FolderLinked();
     folder_read_only_ = !FolderWritable();
     // Watching comes first: a file edited while the first load runs is then seen as a change (each file's fingerprint is taken before it is read), not lost.
@@ -1693,6 +1734,9 @@ class ConfigService::Worker {
   void Reload(bool only_changed) {
     ++g_reloads;
     const bool exists = FolderExists();
+#if BUILDFLAG(IS_WIN)
+    folder_absent_ = !base::PathExists(options_.config_folder);
+#endif
     UpdateBatch batch;
     bool status_changed = exists != folder_exists_;
     std::set<std::string> changed;
@@ -1792,9 +1836,32 @@ class ConfigService::Worker {
         if (!target.empty() && base::DirectoryExists(target)) wanted.emplace_back(target, base::FilePathWatcher::Type::kRecursive);
       }
     }
+#if BUILDFLAG(IS_WIN)
+    // A watch here stays with the folder it was opened on. Another in its place is watched anew.
+    std::map<base::FilePath, FolderId> folders;
+    for (const auto& [path, type] : wanted) {
+      if (type == base::FilePathWatcher::Type::kRecursive) folders.emplace(path, FolderIdAt(path));
+    }
+    for (const auto& [path, id] : linked_folders_) {
+      if (const auto now = folders.find(path); now == folders.end() || now->second != id) theme_watchers_.erase(path);
+    }
+    linked_folders_ = std::move(folders);
+    if (linked_folders_.empty()) {
+      linked_folders_timer_.Stop();
+    } else if (!linked_folders_timer_.IsRunning()) {
+      linked_folders_timer_.Start(FROM_HERE, kLinkedFolderLook, base::BindRepeating(&Worker::LookAtLinkedFolders, base::Unretained(this)));
+    }
+#endif
     std::map<base::FilePath, std::unique_ptr<HeardWatcher>> watchers;
     bool made = false;
     for (const auto& [path, type] : wanted) {
+#if BUILDFLAG(IS_WIN)
+      if (base::PathExists(path)) {
+        absent_theme_watches_.erase(path);
+      } else {
+        absent_theme_watches_.insert(path);
+      }
+#endif
       if (watchers.contains(path)) continue;
       if (auto found = theme_watchers_.find(path); found != theme_watchers_.end() && found->second) {
         watchers.emplace(path, std::move(found->second));
@@ -1834,9 +1901,47 @@ class ConfigService::Worker {
   void OnThemeWatchEvent(const base::FilePath& path, bool error) {
     DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
     // An error: that watcher will not call again, so it is made anew by the reload.
-    if (error) theme_watchers_.erase(path);
+    if (error) {
+      if (auto failed = theme_watchers_.extract(path); !failed.empty()) DropFailed(std::move(failed.mapped()));
+      ScheduleReload();
+      return;
+    }
+    ++g_theme_watch_events;
+#if BUILDFLAG(IS_WIN)
+    // In place of a folder that is not there Windows watches the nearest one that is, and reports all that happens in it (Omarchy writes its other files beside
+    // current/). Nothing has changed while the folder is still not there.
+    if (absent_theme_watches_.contains(path) && !base::PathExists(path)) return;
+#endif
     ScheduleReload();
   }
+#if BUILDFLAG(IS_WIN)
+  // Which folder a path leads to now, links followed: the volume's serial number and the folder's own id on it. None when nothing is there. Not every
+  // file system has the long id: then it is the short one, which some use again for the next folder (FAT), with the time the folder was made.
+  using FolderId = std::pair<uint64_t, std::array<uint8_t, 16>>;
+  static FolderId FolderIdAt(const base::FilePath& path) {
+    FolderId id{};
+    base::win::ScopedHandle folder(::CreateFile(path.value().c_str(), FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
+                                                FILE_FLAG_BACKUP_SEMANTICS, nullptr));
+    if (!folder.is_valid()) return id;
+    FILE_ID_INFO info;
+    if (::GetFileInformationByHandleEx(folder.get(), FileIdInfo, &info, sizeof(info)) && std::ranges::any_of(info.FileId.Identifier, [](uint8_t part) { return part != 0; })) {
+      id.first = info.VolumeSerialNumber;
+      std::ranges::copy(info.FileId.Identifier, id.second.begin());
+      return id;
+    }
+    BY_HANDLE_FILE_INFORMATION old;
+    if (!::GetFileInformationByHandle(folder.get(), &old)) return id;
+    const std::array<DWORD, 4> parts = {old.nFileIndexLow, old.nFileIndexHigh, old.ftCreationTime.dwLowDateTime, old.ftCreationTime.dwHighDateTime};
+    id.first = old.dwVolumeSerialNumber;
+    std::ranges::copy(base::as_byte_span(parts), id.second.begin());
+    return id;
+  }
+  // Nothing says that a linked folder was moved away or that another took its place (its watch, on the folder that was there, is silent).
+  void LookAtLinkedFolders() {
+    DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+    if (std::ranges::any_of(linked_folders_, [](const auto& folder) { return FolderIdAt(folder.first) != folder.second; })) ScheduleReload();
+  }
+#endif
 
   // The hooks folder as it is now, with what is known of each hook's last run. True when that differs from before.
   bool LookAtHooks() {
@@ -2055,10 +2160,15 @@ class ConfigService::Worker {
     DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
     if (error) {
       // The platform says it will not call again: watch anew, and read what may have been missed.
-      folder_watcher_.reset();
+      DropFailed(std::move(folder_watcher_));
       retry_timer_.Start(FROM_HERE, base::Seconds(1), base::BindOnce(&Worker::RetryWatching, base::Unretained(this)));
       return;
     }
+#if BUILDFLAG(IS_WIN)
+    // As for Omarchy's folder below: a config folder that is not there yet is watched through a folder around it, %APPDATA% itself, where other programs write
+    // all the time.
+    if (folder_absent_ && !base::PathExists(options_.config_folder)) return;
+#endif
     ScheduleReload();
   }
 
@@ -2068,10 +2178,16 @@ class ConfigService::Worker {
     DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
     if (error) {
       Entry& entry = entries_[name];
-      entry.target_watcher.reset();
+      DropFailed(std::move(entry.target_watcher));
       entry.watched_target.clear();
     }
     ScheduleReload();
+  }
+
+  // For a watcher that reports an error: it is still running, and uses itself once more after the report (macOS), so it goes a moment later.
+  template <typename Watcher>
+  static void DropFailed(std::unique_ptr<Watcher> watcher) {
+    if (watcher) base::SequencedTaskRunner::GetCurrentDefault()->DeleteSoon(FROM_HERE, std::move(watcher));
   }
 
   void ScheduleReload() {
@@ -2099,7 +2215,9 @@ class ConfigService::Worker {
     }
     const base::FilePath path = UserPath(name);
     base::FilePath target = base::MakeAbsoluteFilePath(path);
+#if BUILDFLAG(IS_POSIX)
     if (target.empty()) target = base::ReadSymbolicLinkAbsolute(path).value_or(base::FilePath());
+#endif
     if (target.empty()) {
       entry->target_watcher.reset();
       entry->watched_target.clear();
@@ -2132,12 +2250,20 @@ class ConfigService::Worker {
   std::vector<config::ThemeStatus> shipped_statuses_;  // for config-status.json, as startup read them
   std::optional<ShippedThemes> shipped_;
   std::map<base::FilePath, std::unique_ptr<HeardWatcher>> theme_watchers_;
+#if BUILDFLAG(IS_WIN)
+  std::map<base::FilePath, FolderId> linked_folders_;  // the folders that themes/ and the themes in it link to, by the link, as they were at the last reload
+  base::RepeatingTimer linked_folders_timer_;
+  std::set<base::FilePath> absent_theme_watches_;  // watched paths that were not there at the last reload
+#endif
   bool omarchy_seen_ = false;
   base::OneShotTimer swap_timer_;
   LinkRetryWaits link_waits_;
   base::OneShotTimer link_timer_;
   std::map<std::string, Entry> entries_;
   bool folder_exists_ = false;
+#if BUILDFLAG(IS_WIN)
+  bool folder_absent_ = false;  // nothing of its name was there at the last look, not even a file in its place
+#endif
   bool folder_linked_ = false;
   bool folder_read_only_ = false;  // a new file could not be made in the folder (FolderWritable)
   bool status_written_ = false;
@@ -2333,6 +2459,9 @@ bool ConfigService::AllWatchersHeardForTesting() { return g_unheard_watchers.loa
 int ConfigService::UnheardReloadsForTesting() { return g_unheard_reloads.load(); }
 
 // static
+int ConfigService::ThemeWatchEventsForTesting() { return g_theme_watch_events.load(); }
+
+// static
 std::vector<config::MigrationResult> ConfigService::RunMigrations(const ConfigServiceOptions& options) {
   Worker worker(options, base::DoNothing());
   return worker.RunMigrations();
@@ -2389,6 +2518,10 @@ config::FolderResult ConfigService::ResolveFolderFromProcess() {
   if (command_line->HasSwitch(kConfigDirSwitch)) inputs.switch_dir = command_line->GetSwitchValuePath(kConfigDirSwitch).AsUTF8Unsafe();
   std::unique_ptr<base::Environment> environment = base::Environment::Create();
   inputs.env_dir = environment->GetVar(kConfigDirEnvironment);  // set but empty stays set (and is refused)
+#if BUILDFLAG(IS_WIN)
+  // On Windows base reads a set but empty variable as not set; asked for the size alone, Windows still says it is there.
+  if (!inputs.env_dir && ::GetEnvironmentVariableW(base::UTF8ToWide(kConfigDirEnvironment).c_str(), nullptr, 0) > 0) inputs.env_dir.emplace();
+#endif
   inputs.xdg_config_home = environment->GetVar("XDG_CONFIG_HOME");
   inputs.home = environment->GetVar("HOME");
   inputs.appdata = environment->GetVar("APPDATA");
@@ -2456,7 +2589,13 @@ void ConfigService::StartBrowserService(const base::FilePath& user_data_dir) {
     options.status_file = user_data_dir.AppendASCII(kConfigStatusFileName);
     options.shortcuts_move_file = user_data_dir.AppendASCII(kShortcutsMoveFileName);
   }
-  if (const auto home = base::Environment::Create()->GetVar("HOME")) options.home_folder = base::FilePath::FromUTF8Unsafe(*home);
+  // Where a linked config folder stops being looked for. Windows sets no HOME, and %APPDATA% is under the profile folder.
+#if BUILDFLAG(IS_WIN)
+  const auto home = base::Environment::Create()->GetVar("USERPROFILE");
+#else
+  const auto home = base::Environment::Create()->GetVar("HOME");
+#endif
+  if (home) options.home_folder = base::FilePath::FromUTF8Unsafe(*home);
   // Whether this run may change the person's files by itself (a new version's migrations, the settings.toml upgrade below): only the person's real browser, or
   // one given a config folder of its own. A test or a second data directory (--user-data-dir) with the default config folder never writes that folder.
   const bool folder_named = folder.ok && (folder.source == config::FolderSource::kSwitch || folder.source == config::FolderSource::kEnvironment);

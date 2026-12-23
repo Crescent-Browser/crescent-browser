@@ -119,7 +119,8 @@ void LabelsAndFallbacks() {
             RowTitle("", "https://user:pw@example.org:8443/x") == "example.org:8443" && RowTitle("", "https://") == "" && RowTitle("", "not a url") == "",
         "a row with no title shows its site, never a user name or password");
   Check(RowAccessibleName("A page", "Studio") == "A page, on Studio", "a row reads as <title>, on <computer name>");
-  Check(GroupAccessibleName("Studio", 1, false, "") == "Studio, 1 tab" && GroupAccessibleName("Studio", 3, true, "Nov 20") == "Studio, 3 tabs, last updated Nov 20", "a group's name");
+  Check(RowAccessibleName("A page", "Studio", "Nov 20") == "A page, on Studio, last updated Nov 20", "a row of a silent device says when it was heard of");
+  Check(DeviceTooltip("Studio") == "Open on Studio" && DeviceTooltip("Studio", "Nov 20") == "Open on Studio, last updated Nov 20", "the device icon's words");
   Check(SectionAccessibleName(false, 3) == "On your other computers, 3 tabs, collapsed" && SectionAccessibleName(true, 1) == "On your other computers, 1 tab, expanded", "the section's name");
   Check(HeaderText(false, 3) == "▸ On your other computers  3" && HeaderText(true, 0) == "▾ On your other computers  0", "the header: ▸ closed, ▾ open, then the count");
   Check(StaleNote("Nov 20") == "last updated Nov 20", "the note on a silent device");

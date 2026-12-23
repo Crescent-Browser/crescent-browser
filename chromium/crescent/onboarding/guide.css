@@ -425,6 +425,7 @@ kbd {
 }
 
 .sync-card p + p { margin-top: .55rem; }
+.sync-card #sync-how { margin-top: .55rem; }
 #hub-status { font-weight: 640; color: #f6fffa; }
 #hub-status:empty { display: none; }
 #hub-status:empty + p { margin-top: 0; }

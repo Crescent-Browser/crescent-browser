@@ -79,6 +79,9 @@
 #include "ui/views/widget/widget.h"
 #include "ui/views/window/dialog_delegate.h"
 #include "url/gurl.h"
+#if defined(USE_AURA)
+#include "ui/aura/window_tracker.h"
+#endif
 
 namespace crescent {
 namespace {
@@ -87,6 +90,33 @@ constexpr int kDialogWidth = 480;
 constexpr int kDialogInset = 20;
 constexpr base::TimeDelta kStatisticsWait = base::Seconds(4);
 constexpr base::TimeDelta kMoveWait = base::Seconds(45);  // the watchdog of a move (space_menu.cc) is shorter: it rolls the move back first
+
+// The window a deletion was started from, kept while the deletion runs and for minutes after it. On Aura a gfx::NativeWindow is a plain pointer that dangles when the window closes, so the window
+// is tracked there and this is null from then on.
+class StartedFrom {
+ public:
+  explicit StartedFrom(gfx::NativeWindow window) {
+#if defined(USE_AURA)
+    if (window) tracker_->Add(window);
+#else
+    window_ = window;
+#endif
+  }
+  gfx::NativeWindow get() const {
+#if defined(USE_AURA)
+    return tracker_->windows().empty() ? nullptr : tracker_->windows().front().get();
+#else
+    return window_;
+#endif
+  }
+
+ private:
+#if defined(USE_AURA)
+  std::shared_ptr<aura::WindowTracker> tracker_ = std::make_shared<aura::WindowTracker>();
+#else
+  gfx::NativeWindow window_;
+#endif
+};
 
 // The window a note is shown on. The one the dialog came from, while it is still there and showing: a hand-over may have hidden it (the Spaces moved to another Profile's window and the person
 // is looking at that one), and a window of a Profile that was unloaded or deleted since has no view to show a dialog in (asking one for its view is a fatal check). Then the window that is
@@ -264,7 +294,7 @@ class Deleting : public std::enable_shared_from_this<Deleting> {
                         const bool unchanged = !self->unchanged_ || (loaded && self->unchanged_(loaded));
                         const StartDelete may = MayStartDelete(listed, unchanged);
                         if (may != StartDelete::kYes) {
-                          ShowNote(self->parent_, u"The Profile was not deleted",
+                          ShowNote(self->parent_.get(), u"The Profile was not deleted",
                                    may == StartDelete::kListNotSaved ? u"The list of deleted Profiles could not be saved, so nothing was deleted and nothing was changed. Check that this computer's disk is not full and try again."
                                                                       : u"Something was added to the Profile after you confirmed (a Space, a folder, a pin, an open page, a saved page or an imported page), so nothing was deleted. Open the dialog again to see what it holds now.");
                           phone_sync::PhoneSync::Get()->AbandonDeletion(deletion);
@@ -280,7 +310,7 @@ class Deleting : public std::enable_shared_from_this<Deleting> {
 
   void Outcome(bool deleted) {
     if (!deleted) {
-      ShowNote(parent_, u"The Profile was not deleted", u"A page asked to stay open, so nothing was deleted. Any Spaces that were moved stay in the Profile they were moved to.");
+      ShowNote(parent_.get(), u"The Profile was not deleted", u"A page asked to stay open, so nothing was deleted. Any Spaces that were moved stay in the Profile they were moved to.");
     } else if (behind_) {
       // The window the delete was started from may be closing with the Profile. The person is told on the phone sync card in Settings, where it stays until they dismiss it, and in a window
       // they will see: the one the delete started from if it stays (the Profile picker, another Profile's window), else the first that opens.
@@ -302,9 +332,9 @@ class Deleting : public std::enable_shared_from_this<Deleting> {
   }
 
   // Tells the person in a window they will see, trying every two seconds for ten minutes: a delete from the picker alone has no browser window to show it on until one opens.
-  static void TellBehind(gfx::NativeWindow parent, base::FilePath deleted, int attempt) {
-    if (Survives(parent, deleted)) {
-      ShowNote(parent, BehindTitle(), BehindNote());
+  static void TellBehind(StartedFrom parent, base::FilePath deleted, int attempt) {
+    if (Survives(parent.get(), deleted)) {
+      ShowNote(parent.get(), BehindTitle(), BehindNote());
       return;
     }
     for (BrowserWindowInterface* window : GetAllBrowserWindowInterfaces()) {
@@ -324,7 +354,7 @@ class Deleting : public std::enable_shared_from_this<Deleting> {
     if (done_) std::move(done_).Run(deleted);
   }
 
-  gfx::NativeWindow parent_;
+  StartedFrom parent_;
   base::FilePath path_;
   std::shared_ptr<DeletionToken> token_;
   std::function<bool(Profile*)> unchanged_;
@@ -556,10 +586,10 @@ class Flow : public std::enable_shared_from_this<Flow> {
   void OnMoved(size_t index, bool ok);
   void Fail(const std::u16string& message) {
     token_.reset();  // called off: no longer a deletion in progress
-    ShowNote(parent_, u"The Profile was not deleted", message);
+    ShowNote(parent_.get(), u"The Profile was not deleted", message);
   }
 
-  gfx::NativeWindow parent_;
+  StartedFrom parent_;
   base::FilePath path_;
   std::u16string intro_;
   base::WeakPtr<Profile> profile_;
@@ -640,7 +670,12 @@ class DeleteView : public views::View, public views::TextfieldController {
 };
 
 void Flow::Show() {
-  if (shown_ || !profile_ || !parent_) return;
+  if (shown_) return;
+  const gfx::NativeWindow parent = parent_.get();
+  if (!profile_ || !parent) {
+    self_.reset();  // no window to ask in any more: the flow, and the Profile it keeps loaded, end here
+    return;
+  }
   shown_ = true;
   auto self = shared_from_this();
   auto dialog = std::make_unique<views::DialogDelegate>();
@@ -657,7 +692,7 @@ void Flow::Show() {
   dialog->SetInitiallyFocusedView(view->InitiallyFocused());
   dialog->SetAcceptCallback(base::BindOnce(&DeleteView::Accept, base::Unretained(view)));
   views::DialogDelegate* raw = dialog.get();
-  views::Widget* widget = constrained_window::CreateBrowserModalDialogViews(std::move(dialog), parent_);
+  views::Widget* widget = constrained_window::CreateBrowserModalDialogViews(std::move(dialog), parent);
   // A red button: it erases things that cannot be brought back.
   if (views::MdTextButton* ok = static_cast<views::MdTextButton*>(raw->GetOkButton())) {
     ok->SetBgColorOverride(SkColorSetRGB(0xC6, 0x28, 0x28));
@@ -687,7 +722,7 @@ void Flow::MoveNext() {
       }
       if (after.spaces.size() == 1) left_space = *after.spaces.begin();
     }
-    RunDeletion(parent_, path_, std::move(token_),
+    RunDeletion(parent_.get(), path_, std::move(token_),
                 [confirmed, moved, left_space](Profile* loaded) {
                   if (!loaded) return false;
                   const Content now = ReadState(loaded).content;

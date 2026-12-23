@@ -3,6 +3,7 @@
 #include <cmath>
 #include <tuple>
 #include <iostream>
+#include "crescent/smoke_files.h"
 #include "crescent/theme_test_support.h"
 #include "base/at_exit.h"
 #include "base/i18n/icu_util.h"
@@ -722,7 +723,7 @@ bool CheckLoginImport() {
   auto write=[&](const char* name,const std::vector<Row>& rows) {
     sql::EnsureSqliteInitialized(/*create_wrapper=*/false);
     sqlite3* db=nullptr;
-    CHECK_EQ(sqlite3_open_v2(profile.AppendASCII(name).value().c_str(),&db,SQLITE_OPEN_READWRITE|SQLITE_OPEN_CREATE,nullptr),SQLITE_OK);
+    CHECK_EQ(sqlite3_open_v2(profile.AppendASCII(name).AsUTF8Unsafe().c_str(),&db,SQLITE_OPEN_READWRITE|SQLITE_OPEN_CREATE,nullptr),SQLITE_OK);
     CHECK_EQ(sqlite3_exec(db,"CREATE TABLE logins (origin_url VARCHAR NOT NULL, action_url VARCHAR, "
         "username_element VARCHAR, username_value VARCHAR, password_element VARCHAR, password_value BLOB, "
         "submit_element VARCHAR, signon_realm VARCHAR NOT NULL, date_created INTEGER NOT NULL, "
@@ -823,7 +824,8 @@ bool CheckSourcePageIcons() {
   CHECK(base::WriteFile(cache.AppendASCII("900150983cd24fb0d6963f7d28e17f72"),"first picture"));
   CHECK(base::WriteFile(cache.AppendASCII("d41d8cd98f00b204e9800998ecf8427e"),"nobody's"));
   CHECK(base::WriteFile(root.AppendASCII("elsewhere"),"outside"));
-  CHECK(base::CreateSymbolicLink(root.AppendASCII("elsewhere"),cache.AppendASCII("f96b697d7cb7938d525a2f31aaf161d0")));  // md5("message digest")
+  if(crescent::SymbolicLinksAllowedForTesting("a linked page picture is not read"))
+    CHECK(crescent::MakeSymbolicLinkForTesting(root.AppendASCII("elsewhere"),cache.AppendASCII("f96b697d7cb7938d525a2f31aaf161d0")));  // md5("message digest")
   CHECK(base::WriteFile(cache.AppendASCII("c3fcd3d76192e4007dfb496cca67e13b"),std::string(300*1024,'x')));                 // md5("abcdefghijklmnopqrstuvwxyz")
   const auto icons=crescent::ReadSourcePageIcons(root,"Arc","Default",{{"abc","https://one.example/"},{"","https://two.example/"},
       {"message digest","https://three.example/"},{"abcdefghijklmnopqrstuvwxyz","https://four.example/"},{"missing","https://five.example/"},{"abc","https://six.example/"}});
@@ -2102,7 +2104,11 @@ int main(int argc,char** argv) {
   crescent::LoadShippedThemesForTesting();  // the names, shades and defaults the browser reads at startup
   base::FilePath exe;
   CHECK(base::PathService::Get(base::DIR_EXE,&exe));
+#if BUILDFLAG(IS_WIN)
+  const auto locale=exe.AppendASCII("locales").AppendASCII("en-US.pak");
+#else
   const auto locale=exe.Append("Crescent Browser Framework.framework/Resources/en.lproj/locale.pak");
+#endif
   if(base::PathExists(locale)) ui::ResourceBundle::InitSharedInstanceWithPakPath(locale);
   const auto args=base::CommandLine::ForCurrentProcess()->GetArgs();
   std::string text;
@@ -2117,7 +2123,7 @@ int main(int argc,char** argv) {
     if(!bytes.error.empty()) {std::cerr<<bytes.error<<'\n';return 3;}
     text=std::move(bytes.json);
   } else {
-    if(args.size()!=1 || !base::ReadFileToString(base::FilePath::FromUTF8Unsafe(args[0]),&text)) return 2;
+    if(args.size()!=1 || !base::ReadFileToString(base::FilePath(args[0]),&text)) return 2;
   }
   auto source=crescent::DecodeBrowserImportSnapshotBytes(text);
   if(!source || !source->is_dict()) return 2;

@@ -14,7 +14,7 @@ PORTABLE_EXCLUDED = ('CMakeLists.txt', 'dev_hub.cc', 'fake_phone.cc')
 
 def owned_files(root):
     root = Path(root)
-    files = {str(p.relative_to(root / 'chromium/crescent')): p
+    files = {p.relative_to(root / 'chromium/crescent').as_posix(): p
              for p in (root / 'chromium/crescent').rglob('*') if p.is_file()}
     for name in ('model.h', 'model.cc', 'arc_import_impl.h', 'arc_import_result.h'):
         files['native/core/' + name] = root / 'native/core' / name
@@ -22,7 +22,7 @@ def owned_files(root):
         base = root / 'native/core' / sub
         for p in sorted(base.rglob('*')):
             if p.is_file() and p.suffix in PORTABLE_SUFFIXES and p.name not in PORTABLE_EXCLUDED:
-                files[f'native/core/{sub}/{p.relative_to(base)}'] = p
+                files[f'native/core/{sub}/{p.relative_to(base).as_posix()}'] = p
     # The update core's smokes read their signed fixtures from the staged test folder (CRESCENT_UPDATE_TEST_DIR).
     for p in sorted((root / 'native/core/update/test').glob('*.json')):
         files[f'native/core/update/test/{p.name}'] = p

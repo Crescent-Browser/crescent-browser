@@ -16,9 +16,10 @@ def tree(files, patches=None):
     (root / 'chromium/crescent').mkdir(parents=True)
     (root / 'chromium/patches').mkdir(parents=True)
     for name, text in files.items():
-        (root / 'chromium/crescent' / name).write_text(text)
+        (root / 'chromium/crescent' / name).parent.mkdir(exist_ok=True)
+        (root / 'chromium/crescent' / name).write_text(text, encoding='utf-8')
     for name, text in (patches or {}).items():
-        (root / 'chromium/patches' / name).write_text(text)
+        (root / 'chromium/patches' / name).write_text(text, encoding='utf-8')
     return temp, root
 
 
@@ -50,6 +51,11 @@ class AuditTests(unittest.TestCase):
         report = audit.audit(root)
         self.assertEqual(report['totals']['files'], 1)
         self.assertEqual(report['classes']['mac_keys'], ['page.js'])
+
+    def test_files_are_named_and_ordered_the_same_on_every_system(self):
+        temp, root = tree({name: 'NSString* s;\n' for name in ('sub/inner.cc', 'a.cc', 'B.cc')})
+        self.addCleanup(temp.cleanup)
+        self.assertEqual(audit.audit(root)['classes']['mac_api'], ['B.cc', 'a.cc', 'sub/inner.cc'])
 
     def test_patches_are_counted_by_added_lines(self):
         temp, root = tree({}, {'0007-macos-shell-integration.patch': '+++ b/x\n+#import "x.h"\n+int y;\n unchanged\n-removed\n',

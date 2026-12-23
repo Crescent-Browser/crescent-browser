@@ -271,6 +271,13 @@ struct MoveDisk {
   bool old_has_space = false;          // the old Profile's Preferences have it under its old id
 };
 bool CommitHeld(MoveStep committed, const MoveDisk& disk);
+// One of the three files as it was read. A Profile made a moment ago has no Preferences file yet (Chromium writes the first one some seconds later): `missing` is that, and not a failure to read.
+struct MoveFile {
+  std::optional<std::string> text;  // nullopt: it was not read
+  bool missing = false;             // there is no such file
+};
+// What the files say. nullopt when one of them says nothing (it could not be read, or is not JSON). Only the receiving Profile's may be missing: it holds no Space then.
+std::optional<MoveDisk> MoveDiskFrom(const MoveJournalEntry& entry, const MoveFile& local_state, const MoveFile& receiving, const MoveFile& old_profile);
 // What a move does when a commit it waited for is not on disk: before the receiving Profile has anything (journal not written) the entry only is cleared; once the receiving Profile has the Space
 // in memory its copy is taken out again before the entry is cleared; a loss that cannot be undone (the old Profile's removal, or the undo itself, not on disk) leaves the entry in place so that the
 // next start settles it. These are the steps the move takes from the step before the failed commit.

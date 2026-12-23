@@ -27,6 +27,7 @@
 #include "base/task/sequenced_task_runner.h"
 #include "base/timer/timer.h"
 #include "base/values.h"
+#include "build/build_config.h"
 #include "chrome/browser/profiles/nuke_profile_directory_utils.h"
 #include "crescent/held_folders.h"
 #include "crescent/hub_link_policy.h"
@@ -110,6 +111,10 @@ struct View {
   std::vector<std::string> unplaced;     // lines for Profiles that are syncing but not getting everything a phone or another Mac made (unplaced_policy.h)
   std::vector<PurgeHold> purge_holds;    // what each deleted Profile's purge waits for, as of the last look that finished without an error (stored only: no UI reads it yet)
 };
+
+// Whether this computer can be the Hub. Not on Windows yet: nothing there announces it on the network, opens the firewall or keeps the browser running for it.
+// While it is false, Settings > Account and Getting Started say sync is not here instead of offering a sign-in, and Welcome leaves the account steps out.
+inline constexpr bool kPhoneSyncAvailable = !BUILDFLAG(IS_WIN);
 
 class PhoneSync : private ProfileDeletionObserver {
  public:

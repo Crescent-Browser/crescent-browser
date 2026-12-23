@@ -282,8 +282,11 @@ constexpr int kGuideAction = -2151;
 // An entry of the person's commands.jsonc (crescent/command_file_entries.h): opens a page; the row names the entry.
 constexpr int kUserCommandAction = -2152;
 
-const std::array<ActionSpec, 12>& Actions() {
-  static const std::array<ActionSpec, 12> actions{{
+// Windows has no File menu to hold the last five (sidebar_commands.h, kAppMenuNewCommands), so the bar lists them too.
+constexpr size_t kActionCount = BUILDFLAG(IS_WIN) ? 17 : 12;
+
+const std::array<ActionSpec, kActionCount>& Actions() {
+  static const std::array<ActionSpec, kActionCount> actions{{
       {kSplitRightCommandBarCommand, u"Add Right Split",
        {u"split right", u"new split", u"split view"}, &kSplitSceneRightIcon, false, true},
       {kSplitRightCommandBarCommand, u"Add Left Split",
@@ -310,6 +313,17 @@ const std::array<ActionSpec, 12>& Actions() {
        &vector_icons::kCelebrationIcon, false, false},
       {kGuideAction, u"Getting Started", {u"tutorial", u"learn crescent", u"guide"},
        &vector_icons::kLightbulbIcon, false, false},
+#if BUILDFLAG(IS_WIN)
+      {kBlankWindowCommand, u"Blank Window", {u"new blank window", u"empty window", u""},
+       &kOpenInNewIcon, false, false},
+      {kNewLittleCrescentWindowCommand, u"New Little Crescent Window",
+       {u"little crescent", u"little window", u"quick window"}, &kOpenInNewIcon, false, false},
+      {kNewDocumentCommand, u"New Document", {u"document", u"doc", u""}, &kAddIcon, false, false},
+      {kCopyFullPageCaptureCommand, u"Capture Full Page", {u"full page", u"full-page capture", u"screenshot"},
+       &kScreenshotRegionIcon, false, false},
+      {kCapturePortraitCommand, u"Capture in Portrait Mode", {u"portrait", u"screenshot", u""},
+       &kScreenshotRegionIcon, false, false},
+#endif
   }};
   return actions;
 }
@@ -1688,7 +1702,7 @@ void CommandBar::AppendZeroStateRows(std::vector<Row>* rows) {
   auto* service = TemplateURLServiceFactory::GetForProfile(browser_->GetProfile());
   for (const auto& match : autocomplete_->result()) {
     if (suggestions >= 2) break;
-    if (!IsPresentable(match, service)) continue;
+    if (!IsPresentable(match, service) || !CommandBarOffersAddress(user_text_, match.destination_url)) continue;
     if (mode_ == Mode::kCurrentURL && targets_.target &&
         SameURL(match.destination_url, PageURL(targets_.target.get())))
       continue;
@@ -1821,6 +1835,7 @@ void CommandBar::AppendTypedRows(std::vector<Row>* rows) {
   };
   for (const auto& match : autocomplete_->result()) {
     if (!IsPresentable(match, service)) continue;
+    if (!scoped && !CommandBarOffersAddress(user_text_, match.destination_url)) continue;
     // "gh crescent" is the entry whose alias is gh, not a search with an engine that has the keyword gh.
     if (!scoped && match.type == AutocompleteMatch::Type::kSearchOtherEngine && CommandEntriesHaveAlias(CommandFileEntries::Get().entries(), match.keyword)) continue;
     // In a scope, only its own results (providers mark them from_keyword),
@@ -2860,8 +2875,10 @@ void ShowInBlankWindow(base::WeakPtr<BrowserWindowInterface> window, int attempt
   if (tab && !tab->IsPinned() && IsNewTabLike(tab->GetContents()->GetLastCommittedURL()) &&
       tab->GetContents()->GetController().GetEntryCount() <= 1)
     targets.target = tab->GetWeakPtr();
+  // Read before the call, whose arguments are made in any order.
+  const Mode mode = targets.target ? Mode::kBlankWindow : Mode::kNewTab;
   if (auto* host = HostFor(window.get(), true))
-    host->Open(targets.target ? Mode::kBlankWindow : Mode::kNewTab, std::move(targets));
+    host->Open(mode, std::move(targets));
 }
 
 void OpenCommandBarForCommand(BrowserWindowInterface* browser, int command) {

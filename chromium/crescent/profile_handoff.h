@@ -5,6 +5,8 @@
 #include <string>
 
 #include "base/functional/callback.h"
+#include "build/build_config.h"
+#include "ui/gfx/native_ui_types.h"
 
 class BrowserWindowInterface;
 class Profile;
@@ -51,6 +53,17 @@ void ShowHandedOffWindow(BrowserWindowInterface* window);
 // Whether a hand-off hid `browser` (it is hidden now, and marked as one that was): it no longer shows what it showed.
 bool IsHiddenByHandOff(BrowserWindowInterface* browser);
 
+#if !BUILDFLAG(IS_MAC)
+// Whether, `closing` gone, only windows a Profile switch hid would be left, in a browser that is not on its way out.
+bool OnlyHiddenWindowsWouldBeLeft(BrowserWindowInterface* closing);
+// Closing `closing` would leave only windows a Profile switch hid: a browser that runs with nothing on screen (on a Mac the Dock brings a window back). True: the browser quits as with Exit, once
+// this call is over, and the window stays until then; every Profile's windows are in its session, and the next start shows the one in front.
+// False for a popup, which quits nothing (BringWindowBackFor); Little Crescent's window is not one of those.
+bool QuitsInsteadOfClosing(BrowserWindowInterface* closing);
+// `closing` is closing now, nothing asks any more. If it is a popup and the last window on screen, a hidden window takes its place: one of its Profile, or else the one used last.
+void BringWindowBackFor(BrowserWindowInterface* closing);
+#endif
+
 // The first pull of a Mac that joined a Hub (first_pull_policy.h): a regular browser window of `profile` that is created and never shown, so that the Profile can be read and filled while the
 // pull screen is the only thing on screen. It carries one new tab page and is marked as a handed-off window, so that a restart restores it hidden. Null when none could be made: the browser is asked first
 // (GetBrowserWindowCreationStatusForProfile), so shutdown, forced private browsing, a policy that forbids browser windows and a Profile being deleted give null, never a crash.
@@ -73,10 +86,27 @@ void KeepPreparedWindowHidden(BrowserWindowInterface* window);
 bool CanStepSpace(BrowserWindowInterface* from, int direction);
 void StepSpace(BrowserWindowInterface* from, int direction);
 
+// How the sidebar's pager of `window` stands: whether its lists slide, and how many wheel ticks have had to wait for that so far.
+struct SpaceSlideState {
+  bool sliding = false;
+  int queued = 0;
+};
+SpaceSlideState SpaceSlideStateForTesting(BrowserWindowInterface* window);
+
 // A layout-ignored, event-transparent child of the sidebar: the Space pager. A
 // horizontal two-finger swipe (or horizontal wheel scroll) over the sidebar
 // moves the Space's content with the fingers and settles on Arc's curve,
 // stepping one Space (space_pager_policy.h).
 std::unique_ptr<views::View> CreateSidebarSwipe(BrowserWindowInterface* browser);
+
+#if BUILDFLAG(IS_WIN)
+// What a switch needs and the views layer does not say (input_state_win.cc).
+// Whether `window` is minimized and would un-minimize to maximized.
+bool IsMinimizedFromMaximized(gfx::NativeWindow window);
+// Keeps `window` off the screen while its state changes, or gives it back.
+void SetWindowCloaked(gfx::NativeWindow window, bool cloaked);
+// Whether the window in front belongs to this process.
+bool IsForegroundApp();
+#endif
 
 }  // namespace crescent

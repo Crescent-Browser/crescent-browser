@@ -437,7 +437,7 @@ void SettingsWritesExactlyOneKey() {
             "[sidebar]\n"
             "edge_reveal = false\n",
         "exactly that one value changed; comments, order and every other byte kept: " + Read(w.Settings()));
-  Check(Read(w.Settings().AddExtension(".bak")) == original, "the old file is kept as settings.toml.bak");
+  Check(Read(w.Settings().AddExtension(FILE_PATH_LITERAL(".bak"))) == original, "the old file is kept as settings.toml.bak");
   Check(WaitUntil([&] { return a.Int(kScale) == 0 && b.Int(kScale) == 0; }), "the new value reaches both Profiles from the reload (not from the call)");
   Check(a.Saved(kScale) == "(none)" && b.Saved(kScale) == "(none)", "…and the Profiles' own stores were not written");
   // The same for a bool and for another key already in the file.
@@ -1432,7 +1432,7 @@ void UpgradeKeepsAnExistingFile() {
             "ads_and_trackers = false\n",
         "comments and every other byte kept, the person's own cookie_banners not overwritten: " + Read(w.Settings()));
   Check(Read(w.Config().AppendASCII(kBefore)) == mine, "the person's file is copied to settings.toml.before-upgrade before the first write");
-  Check(Read(w.Settings().AddExtension(".bak")) == mine, "…and the rolling settings.toml.bak has it too");
+  Check(Read(w.Settings().AddExtension(FILE_PATH_LITERAL(".bak"))) == mine, "…and the rolling settings.toml.bak has it too");
   Check(WaitUntil([&] { return !local.Bool(kBlockAds) && local.Bool(kBlockBanners); }), "the file's value for cookie_banners (true) wins over Local State's own (false)");
   Check(WaitUntil([&] { return local.Saved(kBlockAds) == "(none)"; }) && local.Saved(kBlockBanners) == "false", "the moved key is cleared; the one the file already set is left as it was");
 }
@@ -1517,7 +1517,7 @@ void UpgradeNeverWritesAFileThatCannotBeChanged() {
     const std::string label = scenario.name;
     Check(result.outcome == Outcome::kSkipped && result.written.empty() && !result.message.empty(), label + ": nothing written, and it says why: " + result.message);
     if (!untouched.empty()) Check(Read(untouched) == expected, label + ": the file is byte for byte as it was");
-    if (scenario.kind != 3 && scenario.kind != 4) Check(!base::PathExists(w.Settings().AddExtension(".bak")), label + ": no backup of it was made either");
+    if (scenario.kind != 3 && scenario.kind != 4) Check(!base::PathExists(w.Settings().AddExtension(FILE_PATH_LITERAL(".bak"))), label + ": no backup of it was made either");
     Check(!base::PathExists(w.UserData().AppendASCII(kMoved)) && !base::PathExists(w.Config().AppendASCII(kBefore)), label + ": nothing was moved, so nothing was saved");
     Check(base::PathExists(w.UserData().AppendASCII(kMarker)) == scenario.permanent && result.marker_written == scenario.permanent,
           label + (scenario.permanent ? ": the marker is set, so it is not tried again" : ": no marker, so the next launch tries again"));

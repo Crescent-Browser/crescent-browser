@@ -207,7 +207,7 @@ base::FilePath ApplicationSupport() {
 // The source's default data folder (empty when unknown on this platform).
 base::FilePath SourceFolder(const ImportSourceInfo& source) {
   const auto root = ApplicationSupport();
-  return root.empty() ? root : root.Append(source.folder);
+  return root.empty() ? root : root.AppendASCII(source.folder);
 }
 
 // Existence checks only: no source file is opened or read here.
@@ -217,7 +217,7 @@ base::ListValue DetectSources() {
     if (source.file) continue;  // A file the person picks, never found.
     const auto folder = SourceFolder(source);
     const bool found = !folder.empty() && base::DirectoryExists(folder) &&
-                       base::PathExists(folder.Append(source.marker));
+                       base::PathExists(folder.AppendASCII(source.marker));
     // The main sources always, any other only when it is on this Mac.
     if (!found && !source.primary) continue;
     base::ListValue tags;
@@ -1103,15 +1103,17 @@ class WelcomeHandler : public content::WebUIMessageHandler {
     return AppearanceState()
         .Set("layout", prefs()->GetBoolean(prefs::kVerticalTabsEnabled) ? "sidebar" : "top")
         .Set("standalone", standalone() != nullptr)
-        .Set("socialAuthAvailable", BUILDFLAG(IS_MAC) && profile()->IsRegularProfile())
+        .Set("socialAuthAvailable", profile()->IsRegularProfile() && BUILDFLAG(IS_MAC))
         // Crescent Cloud is offered only where this browser can sync through it.
         .Set("cloudCheckoutAvailable", CloudCheckoutAvailable())
         // The page's gates for the Local Network check and the 7-day default-browser trial (docs/plans/onboarding-cloud-checkout.md).
         .Set("localNetworkStatusAvailable", BUILDFLAG(IS_MAC))
-        .Set("defaultBrowserTrialAvailable", BUILDFLAG(IS_MAC) && profile()->IsRegularProfile())
+        .Set("defaultBrowserTrialAvailable", profile()->IsRegularProfile() && BUILDFLAG(IS_MAC))
         .Set("socialProviders", SocialProviderList())
         .Set("layoutAvailable", profile()->IsRegularProfile() && (tabs || standalone()) &&
                                 PrefWritable(prefs(), prefs::kVerticalTabsEnabled))
+        // Where this browser has no sync yet, Welcome leaves the account and Hub steps out.
+        .Set("syncAvailable", phone_sync::kPhoneSyncAvailable)
         .Set("importAvailable", ImportAvailable())
         .Set("favoritesAvailable", MaySeedLibrary())
         .Set("favoriteIds", FavoriteIds())
@@ -1677,7 +1679,7 @@ class WelcomeHandler : public content::WebUIMessageHandler {
   void SetDefaultBrowser(const base::ListValue& args) {
     AllowJavascript();
     DefaultBrowserMode mode = DefaultBrowserMode::kAlways;
-    int days = kDefaultTrialDays;
+    [[maybe_unused]] int days = kDefaultTrialDays;
     if (args.size() >= 2 && args[1].is_dict()) {
       const base::DictValue& request = args[1].GetDict();
       if (const std::string* word = request.FindString("mode")) mode = ParseDefaultBrowserMode(*word).value_or(DefaultBrowserMode::kAlways);
@@ -1777,6 +1779,7 @@ class WelcomeHandler : public content::WebUIMessageHandler {
     Resolve(args[0], base::Value(base::DictValue()
                                      .Set("keys", std::move(keys))
                                      .Set("hub", hub)
+                                     .Set("syncAvailable", phone_sync::kPhoneSyncAvailable)
                                      .Set("archiveHours", EffectiveAutoArchiveHours(prefs()).value_or(0))
                                      .Set("mode", AppearanceModeName(ReadAppearanceMode(prefs())))));
   }

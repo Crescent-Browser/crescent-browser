@@ -123,7 +123,7 @@ def android_tables(text):
 
 
 def render_android(rows, tables):
-    revision = json.loads((ROOT / 'tools/chromium-target.json').read_text())['revision']
+    revision = json.loads((ROOT / 'tools/chromium-target.json').read_text(encoding='utf-8'))['revision']
     lines = ['{', '  "about": "Android\'s accelerator table, Chromium\'s rows and Crescent\'s, in order (BSD-style license, Chromium\'s LICENSE). '
              'Written by tools/chromium_default_keys.py --android.",',
              f'  "revision": "{revision}",', f'  "tables": {json.dumps(tables)},', '  "rows": [']
@@ -200,7 +200,7 @@ def menu_items(text):
 
 def extract(source):
     """Every table of one checkout, as tests/fixtures/chromium_default_keys.json holds them."""
-    read = lambda name: (source / name).read_text()
+    read = lambda name: (source / name).read_text(encoding='utf-8')
     hidden, delayed = hidden_keys(read(HIDDEN))
     return {'macos_menu': menu_keys(read(COCOA)), 'macos_menu_literals': menu_literals(read(MENU)), 'macos_hidden': hidden, 'macos_delayed': delayed,
             'macos_shared': shared_table(read(SHARED), 'macos'), 'linux': shared_table(read(SHARED), 'linux'),
@@ -208,7 +208,7 @@ def extract(source):
 
 
 def render(tables):
-    revision = json.loads((ROOT / 'tools/chromium-target.json').read_text())['revision']
+    revision = json.loads((ROOT / 'tools/chromium-target.json').read_text(encoding='utf-8'))['revision']
     lines = ['{', '  "about": "Chromium\'s own default keys, and the main menu\'s items with Crescent\'s (BSD-style license, Chromium\'s LICENSE). '
              'Written by tools/chromium_default_keys.py.",',
              f'  "revision": "{revision}",']
@@ -229,24 +229,24 @@ def main() -> int:
         print(f'No Chromium sources in {source}; set CRESCENT_CHROMIUM_SRC.', file=sys.stderr)
         return 2
     if args.android:
-        table = (source / SHARED).read_text()
+        table = (source / SHARED).read_text(encoding='utf-8')
         text = render_android(android_table(table), android_tables(table))
         if args.check:
-            if not ANDROID.is_file() or ANDROID.read_text() != text:
+            if not ANDROID.is_file() or ANDROID.read_text(encoding='utf-8') != text:
                 print(f'{ANDROID.relative_to(ROOT)} differs from the sources: Android\'s table changed', file=sys.stderr)
                 return 1
             return 0
-        ANDROID.write_text(text)
+        ANDROID.write_bytes(text.encode())
         print(f'Wrote {ANDROID.relative_to(ROOT)}')
         return 0
     text = render(extract(source))
     if args.check:
-        if not OUTPUT.is_file() or OUTPUT.read_text() != text:
+        if not OUTPUT.is_file() or OUTPUT.read_text(encoding='utf-8') != text:
             print(f'{OUTPUT.relative_to(ROOT)} is out of date: run python3 tools/chromium_default_keys.py', file=sys.stderr)
             return 1
         return 0
     OUTPUT.parent.mkdir(parents=True, exist_ok=True)
-    OUTPUT.write_text(text)
+    OUTPUT.write_bytes(text.encode())
     print(f'Wrote {OUTPUT.relative_to(ROOT)}')
     return 0
 

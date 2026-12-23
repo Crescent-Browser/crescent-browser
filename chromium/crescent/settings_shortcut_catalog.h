@@ -8,6 +8,7 @@
 #include "crescent/command_registry.h"
 #include "crescent/sidebar_commands.h"
 #include "base/strings/string_util.h"
+#include "build/build_config.h"
 namespace ui { class Accelerator; }
 namespace crescent {
 // Cocoa menus take precedence over legacy hidden aliases on macOS.
@@ -57,6 +58,10 @@ inline constexpr SettingsShortcutCommand kSettingsShortcutCommands[] = {
     SettingsCommand("split.previous_pane"),
     SettingsCommand("split.focus_pane_1"),
     SettingsCommand("split.focus_pane_2"),
+#if BUILDFLAG(IS_WIN)
+    SettingsCommand("split.focus_pane_3"),
+    SettingsCommand("split.focus_pane_4"),
+#endif
     SettingsCommand("split.separate"),
     SettingsCommand("space.next"),
     SettingsCommand("space.previous"),
