@@ -1864,8 +1864,8 @@ void SweepDeadSpacesIn(Profile* profile) {
     std::vector<base::WeakPtr<content::WebContents>> closing;
     bool rehomed = false;
     for (const size_t i : TabsOfDeadSpaces(dead, registry_ids, spaces)) {
-      // A page or a pin the person made in a Space whose move a start took back, restored only now: it goes to Home.
-      if (!DeadTabStays(profile->GetPrefs()->GetDict(kDeadSpaceCopiesPref), spaces[i], TabArchiveIdentity(contents[i].get()))) {
+      // A page or a pin the person made in a Space whose move a start took back, restored only now: it goes to Home. So does a Favorite made in the Space: no move carries one.
+      if (!DeadTabStays(profile->GetPrefs()->GetDict(kDeadSpaceCopiesPref), spaces[i], TabArchiveIdentity(contents[i].get()), IsFavorite(contents[i].get()))) {
         closing.push_back(contents[i]);
       } else if (const std::string home = SpaceToRehomeInto(SpaceIdsInOrder(profile->GetPrefs()), spaces[i]); !home.empty()) {
         SetTabSpace(contents[i].get(), home);

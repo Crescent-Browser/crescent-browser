@@ -869,6 +869,7 @@ void OnlyWhatIsSafeLeavesTheOldProfile() {
   Check(living({}).count("p") > 0 && living({"p"}).empty(), "a re-homed pin is seen while a stale tab holds its identity only when the open tabs are not left out");
   const base::DictValue copies = base::DictValue().Set("S", base::ListValue().Append("t"));
   Check(!DeadTabStays(copies, "S", "t") && DeadTabStays(copies, "S", "u") && !DeadTabStays(copies, "gone", "u"), "a dead Space's tab stays only when the move taken back did not copy its page");
+  Check(DeadTabStays(copies, "gone", "f", /*favorite=*/true), "a Favorite made in a Space that was moved away stays: the move did not carry it");
 
   // The person opens a page and makes a pin in the receiving Profile while the move is still under way, and the browser stops before the mark: the start's take-back keeps both there.
   for (const Ids& ids : {Ids{"S", "S", ""}, Ids{"S", "S2", "S"}}) {

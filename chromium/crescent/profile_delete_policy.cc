@@ -697,7 +697,8 @@ std::vector<size_t> TabsOfDeadSpaces(const std::vector<std::string>& dead, const
   return out;
 }
 
-bool DeadTabStays(const base::DictValue& copies, const std::string& space, const std::string& identity) {
+bool DeadTabStays(const base::DictValue& copies, const std::string& space, const std::string& identity, bool favorite) {
+  if (favorite) return true;
   const base::ListValue* copied = copies.FindList(space);
   if (!copied) return false;
   for (const base::Value& id : *copied) {

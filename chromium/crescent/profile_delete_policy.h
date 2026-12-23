@@ -441,8 +441,8 @@ std::set<std::string> PinsKeptInLivingSpaces(const std::vector<std::pair<std::st
 // Profile restores or gains tabs, however long after the rollback that is.
 std::vector<size_t> TabsOfDeadSpaces(const std::vector<std::string>& dead, const std::set<std::string>& registry_ids, const std::vector<std::string>& tab_spaces);
 // Whether one of those is the person's and goes to Home, not closed: one that is not among what a move taken back had copied there (`copies`: dead id -> identities). A session can restore it long after
-// the take-back, a pin before its saved record was written. With no list for the id every tab of it closes.
-bool DeadTabStays(const base::DictValue& copies, const std::string& space, const std::string& identity);
+// the take-back, a pin before its saved record was written. With no list for the id every tab of it closes. A Favorite always stays: it belongs to every Space, and no move carries it.
+bool DeadTabStays(const base::DictValue& copies, const std::string& space, const std::string& identity, bool favorite = false);
 
 // What a forced session write means (the answer of SessionServiceBase::SaveNowAndReply): the backend answered and reported no write error, and nothing that was passed to it is waiting in memory
 // for the encryptor (an encrypted session's append is queued until the key is ready: the backend can then answer with no error while nothing is on disk). Only then are the pins on disk.
