@@ -1657,8 +1657,8 @@ void SavedPinsNoWindowHoldsArePutBack() {
   };
   const std::vector<RetainedPin> before = {pin("a", "home"), pin("b", "home", "read"), pin("c", "work", "read"), pin("d", "gone"), pin("e", "home"), pin("f", "home"), pin("g", "home")};
   crescent::PinsHeld held;
-  held.identities = {"a"};
-  held.places = {{"home", "https://example.com/f"}};  // f came back under another identity
+  held.identities = {"a", "other"};
+  held.pins = {{"a", {"home", "https://example.com/a"}}, {"other", {"home", "https://example.com/f"}}};  // f came back under another identity
   std::vector<RetainedPin> order = before;
   order.push_back(pin("new", "home"));  // made in this run: not a saved one, whatever holds it
   const std::vector<std::string> spaces = {"home", "work"};
@@ -1672,6 +1672,22 @@ void SavedPinsNoWindowHoldsArePutBack() {
   const auto kept = crescent::KeptPinsToPutBack({favorite}, {favorite}, {}, {}, spaces, {});
   Check(kept.size() == 1 && kept.front().space == "home", "a Favorite is in every Space: it takes the first");
   Check(crescent::KeptPinsToPutBack(order, {}, held, {}, spaces, {}).empty(), "with no saved list there is nothing to put back");
+  // Two pins of one page, in two folders: one that is there stands for itself only.
+  RetainedPin first = pin("p1", "home", "read"), second = pin("p2", "home");
+  first.url = second.url = "https://example.com/p";
+  const std::vector<RetainedPin> two = {first, second};
+  crescent::PinsHeld one_of_two;
+  one_of_two.identities = {"p1"};
+  one_of_two.pins = {{"p1", {"home", first.url}}};
+  const auto other = crescent::KeptPinsToPutBack(two, two, one_of_two, {}, spaces, {{"read", "home"}});
+  Check(other.size() == 1 && other.front().identity == "p2", "a pin of the same page under another identity is put back");
+  crescent::PinsHeld copy;
+  copy.identities = {"x"};
+  copy.pins = {{"x", {"home", first.url}}};
+  Check(crescent::KeptPinsToPutBack(two, two, copy, {}, spaces, {}).size() == 1, "a copy under an unknown identity stands for one of them, not both");
+  copy.identities.insert("y");
+  copy.pins["y"] = {"home", first.url};
+  Check(crescent::KeptPinsToPutBack(two, two, copy, {}, spaces, {}).empty(), "two such copies stand for both");
 }
 
 int main(int argc, char** argv) {

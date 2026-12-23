@@ -1283,7 +1283,7 @@ void PutBackKeptPins(base::WeakPtr<Profile> profile) {
       held.identities.insert(TabArchiveIdentity(contents));
       if (!normal || !tab->IsPinned()) continue;
       const GURL saved = SavedURL(contents);
-      held.places.insert({SpaceForTab(window, tab), (saved.is_empty() ? contents->GetURL() : saved).spec()});
+      held.pins[TabArchiveIdentity(contents)] = {SpaceForTab(window, tab), (saved.is_empty() ? contents->GetURL() : saved).spec()};
     }
     return true;
   });
