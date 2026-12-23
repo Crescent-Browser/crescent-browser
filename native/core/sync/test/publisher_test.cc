@@ -968,7 +968,29 @@ void LostPins() {
     const std::map<std::string, std::string> parents = HubParents(tabs.hub->Call("tree", Json::MakeObject()));
     const PublishPlan still = PlanPublish(stale, record, "br0wser1", &parents, &hub);
     Check(still.opened.empty() && still.released.empty() && still.after.entries.count("pin1") && !still.after.entries.at("pin1").gone_at, "a tab of an older session leaves the pin alone");
+    // The Space it is in on the Hub was lost here, and the tab is in another one: the Space is not trashed over the pin.
+    PublishSnapshot elsewhere = without(now, in_space);
+    std::string other;
+    for (const PublishNode& n : elsewhere.nodes) if (n.type == "space") other = n.id;
+    elsewhere.open_tabs = true;
+    elsewhere.device = "device-1";
+    PublishNode moved = tab;
+    moved.parent = "today:" + other;
+    elsewhere.nodes.push_back(moved);
+    for (const std::string& id : pins_in_space) if (id != "pin1") elsewhere.removed_pins["prof1"].insert(id);
+    const PublishPlan spared = PlanPublish(elsewhere, record, "br0wser1", &parents, &hub);
+    Check(!other.empty() && spared.released.count(space) && spared.after.entries.count("pin1"), "a Space that holds the pin on the Hub stays");
     stale.removed_pins = {{"prof1", {"pin1"}}};
+    // Of a Profile left out of the send, not even a pin the person unpinned is changed.
+    PublishSnapshot left_out = stale;
+    left_out.covered = {"someone-else"};
+    const PublishPlan waits = PlanPublish(left_out, record, "br0wser1", &parents, &hub);
+    Check(waits.opened.empty() && waits.after.entries.count("pin1"), "a Profile left out of the send unpins nothing");
+    // With sharing off the tab is still in the snapshot, and is no reason to keep the pin.
+    PublishSnapshot off = stale;
+    off.open_tabs = false;
+    const PublishPlan unpinned = PlanPublish(off, record, "br0wser1", &parents, &hub);
+    Check(Count(unpinned, "node.trash") == 1 && unpinned.after.entries.at("pin1").gone_at, "with sharing off the unpinned page leaves the Hub");
     Check(PlanPublish(stale, record, "br0wser1", &parents, &hub).opened == std::set<std::string>{"pin1"}, "a pin the person unpinned is this computer's open tab");
   }
   // A Profile with no window speaks for nothing.

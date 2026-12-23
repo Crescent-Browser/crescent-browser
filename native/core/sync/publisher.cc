@@ -1514,7 +1514,10 @@ PublishPlan PlanPublish(const PublishSnapshot& now, const Published& record, con
     if (now.open_tabs && given.type == "tab") {
       // An ordinary tab with a pin's id is the pin unpinned (SPEC 6.10) only when it was unpinned here; else it is a tab of an older session, and the pin stays as the Hub has it.
       const auto pin = before.entries.find(given.id);
-      if (now.pins_kept && pin != before.entries.end() && !pin->second.gone_at && pin->second.type == "pin" && !RemovedHere(now, given.id, pin->second)) {
+      // Nor does it unpin one of a Profile this snapshot does not speak for (one left out of the send).
+      const bool a_pin = pin != before.entries.end() && !pin->second.gone_at && pin->second.type == "pin";
+      const bool spoken_for = a_pin && (now.covered.empty() || now.covered.count(pin->second.owner));
+      if (a_pin && (!spoken_for || (now.pins_kept && !RemovedHere(now, given.id, pin->second)))) {
         plan.skipped.push_back({given.id, "STILL_PINNED"});
         still_pinned.insert(given.id);
         continue;
@@ -1536,7 +1539,7 @@ PublishPlan PlanPublish(const PublishSnapshot& now, const Published& record, con
     }
     if (!reason.empty()) {
       plan.skipped.push_back({given.id, reason});
-      refused.insert(given.id);
+      if (given.type != "tab") refused.insert(given.id);  // (with sharing off an open tab is always refused, and a pin that became one was unpinned)
       continue;
     }
     // A pin with no title is one whose title is not known (an unloaded pin has not got its page's yet): it keeps the one the Hub was last given for the same address, and is called by its
@@ -2042,7 +2045,8 @@ PublishPlan PlanPublish(const PublishSnapshot& now, const Published& record, con
     const auto known = before.entries.find(id);
     return known != before.entries.end() && !known->second.owner.empty() && now.covered.count(known->second.owner) > 0;
   };
-  std::vector<std::string> dropped_now, lost;
+  std::vector<std::string> dropped_now;
+  std::vector<std::string> in_place;  // what the browser does not have there and nobody removed: it stays where the Hub has it
   std::set<std::string> dropped_set;
   for (const auto& [id, e] : before.entries) {
     if (after.entries.count(id) || e.gone_at) continue;
@@ -2060,11 +2064,12 @@ PublishPlan PlanPublish(const PublishSnapshot& now, const Published& record, con
     // The browser has it (an address the Hub does not take, a folder that is not there): it was not removed, and the Hub keeps what it was last given.
     if (refused.count(id) || still_pinned.count(id)) {
       after.entries[id] = e;
+      in_place.push_back(id);
       continue;
     }
     if (listed_profiles.count(e.owner) && LostPin(now, id, e)) {  // (a Profile that is not listed any more was deleted: it takes its pins)
       plan.released.insert(id);
-      lost.push_back(id);
+      in_place.push_back(id);
       continue;
     }
     dropped_now.push_back(id);
@@ -2156,8 +2161,8 @@ PublishPlan PlanPublish(const PublishSnapshot& now, const Published& record, con
   // Space or a Profile the person deletes takes everything it has on the Hub (apply_test: a Profile's last Space deleted with a phone's pin).
   if (view.known()) {
     std::set<std::string> folders, staying;
-    // What holds a lost pin was lost with it, a Space as well as a folder: to trash it would take the pin along. (The person's own deletion of a Space or folder names its pins as removed.)
-    for (const std::string& id : lost) {
+    // What holds one of those on the Hub stays too, a Space as well as a folder: to trash it would take the pin along. (The person's own deletion of a Space or folder names its pins as removed.)
+    for (const std::string& id : in_place) {
       std::vector<std::string> above;
       std::string at = id;
       for (size_t step = 0; step <= hub_parents->size() + 1; ++step) {

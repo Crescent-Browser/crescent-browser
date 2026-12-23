@@ -978,18 +978,20 @@ void BringBackKeptPins(Profile* profile) {
   }
   std::vector<RetainedPin> missing = PinsToBringBack(CarriedPins(profile), pinned, spaces, folder_space);
   std::erase_if(missing, [&](const RetainedPin& pin) { return UnpinReported(profile, pin.identity) || !GURL(pin.url).is_valid(); });
+  // An ordinary tab of an older session may have a pin's identity (it was pinned after that session was written): a kept pin that comes back beside it now, or one another window shows. The tab
+  // goes on as a page of its own; with the pin's identity, moving it to another Space would read as unpinning the pin. One the person unpinned a moment ago is left to its pass.
+  std::set<std::string> pins = pinned;
+  for (const RetainedPin& pin : missing) pins.insert(pin.identity);
+  for (const auto& [identity, twins] : ordinary) {
+    if (!pins.contains(identity) || UnpinReported(profile, identity)) continue;
+    for (const tabs::TabHandle& twin : twins)
+      if (tabs::TabInterface* tab = twin.Get()) RenewIdentity(tab->GetContents());
+  }
   if (missing.empty()) {
     made = kGoes;
     return;
   }
   ++made;
-  // An ordinary tab of an older session may have a kept pin's identity (it was pinned after that session was written). The pin comes back beside it, and the tab goes on as a page of its own.
-  for (const RetainedPin& pin : missing) {
-    const auto twins = ordinary.find(pin.identity);
-    if (twins == ordinary.end()) continue;
-    for (const tabs::TabHandle& twin : twins->second)
-      if (tabs::TabInterface* tab = twin.Get()) RenewIdentity(tab->GetContents());
-  }
   VLOG(1) << "pins: " << missing.size() << " kept pin(s) no window brought back";
 
   auto plan = std::make_shared<FillPlan>();
