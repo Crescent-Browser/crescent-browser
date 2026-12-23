@@ -13,11 +13,13 @@
 #include <utility>
 #include <vector>
 
+#include "base/files/file.h"
 #include "base/files/file_path.h"
 #include "base/files/file_util.h"
 #include "base/files/scoped_temp_dir.h"
 #include "base/functional/bind.h"
 #include "base/json/json_writer.h"
+#include "build/build_config.h"
 #include "crescent/change_origin.h"
 #include "crescent/first_pull_policy.h"
 #include "crescent/held_folders.h"
@@ -1112,7 +1114,10 @@ struct ClaimRig {
   std::string log, owner, end;
   base::DictValue map;                              // crescent.synced_accounts
   bool wanted = true, moves = true, answers = true;  // the account stays signed in; the vault can be moved; the move answers
+  int stop_after = 0;  // the browser quits after this step (1 rest, 2 judge, 3 record, 4 move, 5 owners, 6 owner of the Hub); 0: it does not
   crescent::mac_sync::HubClaim claim;
+  bool Gone(int step) const { return stop_after && step > stop_after; }
+  base::FilePath Archive() const { return root.AppendASCII("Crescent Retired Hub 20261223-000000"); }
 
   ClaimRig() {
     Check(dir.CreateUniqueTempDir(), "a user data folder");
@@ -1160,22 +1165,31 @@ struct ClaimRig {
     sequence.push_back(base::BindOnce(&ClaimRig::Look, base::Unretained(this), std::move(done)));
   }
   void Look(base::OnceCallback<void(crescent::mac_sync::HubClaim)> done) {
+    if (Gone(2)) return;
     log += "judge ";
     std::move(done).Run(crescent::mac_sync::JudgeHubClaim(root, crescent::mac_sync::PairingsIn({}, {}, owner), map, "user-b", "Default"));
   }
   bool Wanted() { return wanted; }
   void Retire(const crescent::mac_sync::HubClaim& judged, base::OnceCallback<void(bool)> moved) {
     log += "retire ";
-    if (!answers) return;  // (dropped: the browser is going away)
-    const bool ok = moves && base::Move(hub, root.AppendASCII("Crescent Retired Hub 20261223-000000"));
+    if (!answers || Gone(3)) return;  // (dropped: the browser is going away)
+    const std::string record = crescent::mac_sync::HubSetAsideRecord(judged.own);
+    if (Gone(4)) {  // quit between the record and the move
+      Check(crescent::mac_sync::WriteSetAsideRecord(hub, record), "the record written");
+      return;
+    }
+    const bool ok = crescent::mac_sync::SetAsideFolder(hub, moves ? Archive() : root.AppendASCII("no such place").AppendASCII("x"), record);
     if (ok) vault.clear();
+    if (Gone(5)) return;
     std::move(moved).Run(ok);
   }
   void Retired(const crescent::mac_sync::HubClaim& judged) {
+    if (Gone(5)) return;
     log += "retired ";
     crescent::mac_sync::FillSyncedAccounts(&map, judged.own);
   }
   void Assign() {
+    if (Gone(6)) return;
     log += "assign ";
     owner = "user-b";
   }
@@ -1247,6 +1261,77 @@ void HubRestsWhileItIsJudged() {
     moving.Give();
     moving.Run();
     Check(moving.log == "rest judge retire wake " && !moving.gate.resting() && moving.owner.empty(), "a move that is dropped: awake: " + moving.log);
+  }
+}
+
+// The vault is moved before anything says whose its Profiles were: the record goes into it first, so that a browser that quits after any step and is started again gives the
+// account a Hub that takes its own Profile, and never one that holds another account's.
+void HubClaimCutShort() {
+  using crescent::mac_sync::FoldersKeptFromHub;
+  using crescent::mac_sync::PairingsIn;
+  using crescent::mac_sync::ScanSyncedAccounts;
+  for (int step = 1; step <= 6; ++step) {
+    const std::string at = "quit after step " + std::to_string(step) + ": ";
+    ClaimRig rig;
+    rig.Sent("as", "Profile 1");  // the vault holds another account's Profile too
+    const base::DictValue on_disk = rig.map.Clone();  // what LearnSyncedAccounts wrote before the claim: the Hub's own are "?"
+    rig.stop_after = step;
+    rig.Give();
+    rig.Run();
+    // Started again. What the claim wrote to Local State after the move may not have reached the disk.
+    rig.stop_after = 0;
+    rig.map = on_disk.Clone();
+    rig.owner.clear();
+    rig.log.clear();
+    if (!base::PathExists(rig.hub)) rig.vault.clear();
+    const auto learn = [&rig] {
+      const auto scan = ScanSyncedAccounts(rig.root, PairingsIn({}, {}, rig.owner));
+      crescent::mac_sync::FillSyncedAccounts(&rig.map, scan.found);
+      return scan;
+    };
+    learn();
+    // The account's lookup says "host": the Hub here is judged, or there is none and the account starts with an empty one.
+    if (base::PathExists(rig.hub)) {
+      rig.Give();
+      rig.Run();
+      Check(rig.end == "given", at + "the claim is made again");
+    } else {
+      rig.owner = "user-b";
+    }
+    const auto scan = learn();
+    std::set<std::string> published;
+    for (const auto& [id, folder] : rig.vault) published.insert(folder);
+    const auto kept = FoldersKeptFromHub(rig.map, scan.unsettled, rig.owner, published);
+    Check(rig.owner == "user-b" && !kept.contains("Default"), at + "the account's Hub takes its own Profile");
+    Check(kept.contains("Profile 1") && !rig.vault.contains("as"), at + "and never the other account's");
+    Check(base::PathExists(rig.Archive().AppendASCII("hub.sqlite")) && !base::PathExists(rig.hub), at + "the old vault is set aside whole");
+  }
+  {  // a record that cannot be written: the vault stays where it is
+    ClaimRig rig;
+    rig.Sent("as", "Profile 1");
+    Check(base::CreateDirectory(rig.hub.AppendASCII(crescent::mac_sync::kSetAsideFile).AppendASCII("in the way")), "a record that cannot be saved");
+    rig.Give();
+    rig.Run();
+    Check(rig.end == "not moved" && base::PathExists(rig.hub.AppendASCII("hub.sqlite")) && !base::PathExists(rig.Archive()) && rig.owner.empty(), "without its record the vault is not moved");
+  }
+  {  // a move that fails leaves no record behind in a Hub that goes on
+    ClaimRig rig;
+    rig.Sent("as", "Profile 1");
+    rig.moves = false;
+    rig.Give();
+    rig.Run();
+    Check(rig.end == "not moved" && base::PathExists(rig.hub.AppendASCII("hub.sqlite")) && !base::PathExists(rig.hub.AppendASCII(crescent::mac_sync::kSetAsideFile)), "no record of a move that did not happen");
+#if BUILDFLAG(IS_WIN)
+    // Windows: a file another program holds open keeps its folder where it is.
+    rig.moves = true;
+    base::File held(rig.hub.AppendASCII("hub.sqlite"), base::File::FLAG_OPEN | base::File::FLAG_READ);
+    Check(held.IsValid() && !crescent::mac_sync::SetAsideFolder(rig.hub, rig.Archive(), "{}") && base::PathExists(rig.hub.AppendASCII("hub.sqlite")), "a held file: not moved");
+#endif
+  }
+  {  // a record that cannot be read may name anybody
+    ClaimRig rig;
+    Check(base::CreateDirectory(rig.Archive().AppendASCII(crescent::mac_sync::kSetAsideFile)), "an unreadable record");
+    Check(!ScanSyncedAccounts(rig.root, PairingsIn({}, {}, "")).complete, "the look is not complete");
   }
 }
 
@@ -2775,6 +2860,7 @@ int main() {
   HubClaimLooksIntoTheVault();
   HubStartsFromAProfileItReads();
   HubRestsWhileItIsJudged();
+  HubClaimCutShort();
   HubLeavesAnotherAccountsProfiles();
   AddedProfileRun();
   MassRemovals();

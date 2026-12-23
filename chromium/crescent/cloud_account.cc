@@ -2680,7 +2680,10 @@ void CloudAccount::GiveHubHere(std::string session, std::string action, SetupRep
   steps.wanted = base::BindRepeating(
       [](base::WeakPtr<CloudAccount> self, std::string session) { return self && self->session_ && self->phase_ == Phase::kSignedIn && self->session_->token == session; },
       weak_.GetWeakPtr(), session);
-  steps.retire = base::BindOnce([](const mac_sync::HubClaim&, base::OnceCallback<void(bool)> moved) { phone_sync::PhoneSync::Get()->RetireHub(std::move(moved)); });
+  // (whose the Profiles are that only this vault synced goes into it before it is moved: a browser that quits right after still knows)
+  steps.retire = base::BindOnce([](const mac_sync::HubClaim& claim, base::OnceCallback<void(bool)> moved) {
+    phone_sync::PhoneSync::Get()->RetireHub(std::move(moved), mac_sync::HubSetAsideRecord(claim.own));
+  });
   steps.retired = base::BindOnce([](const mac_sync::HubClaim& claim) {
     auto* local = g_browser_process->local_state();
     base::DictValue all = local->GetDict(kSyncedAccountsPref).Clone();

@@ -159,7 +159,9 @@ class PhoneSync : private ProfileDeletionObserver, private net::NetworkChangeNot
   // as "Crescent Retired Hub <stamp>" next to it, vault, keys, paired phones and Recovery Kit state intact. Unlike ParkUnfinishedHost this also takes a FINISHED Hub, because
   // the person decided; nothing is deleted. `done(true)` once the folder is moved (or there was nothing to move). Refused (false) while a start, a stop or the kit
   // confirmation is under way, or when the archive name already exists.
-  void RetireHub(base::OnceCallback<void(bool)> done);
+  // `record` (synced_accounts.h: HubSetAsideRecord) is written into the folder before it is moved, and travels with it; a record that cannot be written leaves the Hub where it is.
+  // A Hub that was on and could not be moved is started again.
+  void RetireHub(base::OnceCallback<void(bool)> done, std::string record = std::string());
   // Settings opened or came back: reads what may have changed while it was closed (phones, the responder).
   void Refresh();
   void NewPairingCode();
@@ -278,7 +280,8 @@ class PhoneSync : private ProfileDeletionObserver, private net::NetworkChangeNot
   ~PhoneSync() override;
 
   void StopHost(base::FilePath archive, base::OnceCallback<void(bool)> done,
-                scoped_refptr<os_crypt_async::Encryptor> encryptor = nullptr, bool retire = false);
+                scoped_refptr<os_crypt_async::Encryptor> encryptor = nullptr, bool retire = false,
+                std::string record = std::string());
   void TurnOnAs(keychain_retry::Ask ask);
   void Begin(bool turned_on_by_person, keychain_retry::Ask ask);
   void OnEncryptor(bool turned_on_by_person, uint64_t start, scoped_refptr<os_crypt_async::Encryptor> encryptor);

@@ -25,7 +25,9 @@
 #include "base/files/file_enumerator.h"
 #include "base/files/file_path.h"
 #include "base/files/file_util.h"
+#include "base/files/important_file_writer.h"
 #include "base/json/json_reader.h"
+#include "base/json/json_writer.h"
 #include "base/values.h"
 #include "crescent/mac_sync_policy.h"
 #include "crescent/replica_slots.h"
@@ -36,6 +38,10 @@ namespace crescent::mac_sync {
 // The owner of a library this computer synced and cannot name. No account's id, so every account takes such a Profile for another's (mac_sync_policy.h:
 // HoldsAnotherAccountsLibrary): kept apart, never merged by default.
 inline constexpr char kUnknownAccount[] = "?";
+
+// Written into a folder before it is set aside, so that it goes with it in the one rename: whose what is in it is, which its files alone no longer say once it is set aside.
+// A Hub's says whose each Profile is that nothing but it had synced: {"owners":{folder:account}}. Read from set-aside folders only.
+inline constexpr char kSetAsideFile[] = "set-aside.json";
 
 // What Local State says of the pairings saved here.
 struct SavedPairings {
@@ -133,6 +139,30 @@ inline bool ReadSyncFolder(const base::FilePath& folder, const std::string& acco
   return whole;
 }
 
+// What kSetAsideFile says. `readable` false: it is there and cannot be read, and might name anybody.
+struct SetAsideRecord {
+  std::map<std::string, std::string> owners;  // Profile folder -> account
+  bool readable = true;
+};
+
+inline SetAsideRecord ReadSetAsideRecord(const base::FilePath& folder) {
+  SetAsideRecord out;
+  std::string text;
+  const FileState state = ReadWhole(folder.AppendASCII(kSetAsideFile), &text);
+  if (state == FileState::kMissing) return out;
+  const auto read = state == FileState::kRead ? base::JSONReader::ReadDict(text, base::JSON_PARSE_RFC) : std::nullopt;
+  if (!read) {
+    out.readable = false;
+    return out;
+  }
+  if (const base::DictValue* owners = read->FindDict("owners")) {
+    for (const auto [profile, account] : *owners) {
+      if (account.is_string() && !account.GetString().empty()) out.owners[profile] = account.GetString();
+    }
+  }
+  return out;
+}
+
 // Who a folder is taken for. An account that can be named stands, whatever else synced it without saying whose it was (a set-aside copy of its own, mostly).
 inline std::map<std::string, std::string> Owners(const std::map<std::string, Claims>& claims) {
   std::map<std::string, std::string> out;
@@ -184,16 +214,38 @@ inline ProfileFolders FindProfileFolders(const base::FilePath& user_data) {
 
 }  // namespace synced_accounts_internal
 
+// The record of a Hub that is set aside (kSetAsideFile), "" when there is nothing to say.
+inline std::string HubSetAsideRecord(const std::map<std::string, std::string>& owners) {
+  if (owners.empty()) return std::string();
+  base::DictValue all;
+  for (const auto& [folder, account] : owners) all.Set(folder, account);
+  return base::WriteJson(base::DictValue().Set("owners", std::move(all))).value_or(std::string());
+}
+
+// Writes `record` into `folder` ("" removes one an earlier try left). False when it could not be: the folder is then not to be set aside.
+inline bool WriteSetAsideRecord(const base::FilePath& folder, const std::string& record) {
+  const base::FilePath file = folder.AppendASCII(kSetAsideFile);
+  return record.empty() ? base::DeleteFile(file) : base::ImportantFileWriter::WriteFileAtomically(file, record, "CrescentSetAside");
+}
+
+// Sets `folder` aside as `to`, with its record inside it first. False: it is where it was.
+inline bool SetAsideFolder(const base::FilePath& folder, const base::FilePath& to, const std::string& record) {
+  if (!WriteSetAsideRecord(folder, record)) return false;
+  if (base::ReplaceFile(folder, to, nullptr)) return true;
+  base::DeleteFile(folder.AppendASCII(kSetAsideFile));  // (it stays in use: the record would be of another time when it is set aside)
+  return false;
+}
+
 // Profile folder -> the account whose library it has synced, or kUnknownAccount (also when more than one account claims it). Folders nothing claims are not listed. `links`:
 // what the saved pairings' replicas name (SavedLinks).
 inline SyncedScan ScanSyncedAccounts(const base::FilePath& user_data, const SavedPairings& pairings, const SavedLinks& links = {}) {
   namespace internal = synced_accounts_internal;
   const internal::ProfileFolders folders = internal::FindProfileFolders(user_data);
-  // The pairings and the Hub first, then the set-aside copies, which name no owner.
+  // The pairings and the Hub first, then the set-aside copies, which name no owner but for what their record says (kSetAsideFile).
   struct Source {
     base::FilePath folder;
     std::string account;
-    bool set_aside = false, whole = true;
+    bool set_aside = false, whole = true, record_lost = false;
   };
   std::vector<Source> sources;
   for (const auto& [folder, account] : pairings.clients) sources.push_back({user_data.AppendASCII(folder), account});
@@ -201,10 +253,14 @@ inline SyncedScan ScanSyncedAccounts(const base::FilePath& user_data, const Save
     if (std::ranges::none_of(pairings.clients, [&folder](const auto& client) { return client.first == folder; })) sources.push_back({user_data.AppendASCII(folder), account});
   }
   if (!pairings.without_hub && base::PathExists(user_data.AppendASCII("Crescent Sync"))) sources.push_back({user_data.AppendASCII("Crescent Sync"), pairings.hub_owner});
-  for (const base::FilePath& folder : folders.retired) sources.push_back({folder, std::string(), /*set_aside=*/true});
   std::map<std::string, internal::Claims> claims;
+  for (const base::FilePath& folder : folders.retired) {
+    const internal::SetAsideRecord record = internal::ReadSetAsideRecord(folder);
+    for (const auto& [profile, owner] : record.owners) internal::Claim(&claims, profile, owner);
+    sources.push_back({folder, std::string(), /*set_aside=*/true, /*whole=*/true, /*record_lost=*/!record.readable});
+  }
   for (Source& source : sources) {
-    source.whole = internal::ReadSyncFolder(source.folder, source.account, folders.of_id, &claims);
+    source.whole = internal::ReadSyncFolder(source.folder, source.account, folders.of_id, &claims) && !source.record_lost;
     const auto found = links.find(source.folder.BaseName().AsUTF8Unsafe());
     if (source.set_aside || found == links.end()) continue;
     if (!found->second) {

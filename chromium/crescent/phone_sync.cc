@@ -104,6 +104,7 @@
 #include "crescent/phone_sync_collector.h"
 #include "crescent/phone_sync_files.h"
 #include "crescent/sync_hub_service.h"
+#include "crescent/synced_accounts.h"
 #include "crescent/user_file_save.h"
 #include "crescent/window_pins.h"
 #include "crescent/profile_delete.h"
@@ -489,6 +490,7 @@ void PhoneSync::OnEncryptor(bool turned_on_by_person, uint64_t start, scoped_ref
             base::ReadFileToString(port_file, &remembered_text);  // none on a first run
             const std::optional<int> remembered = ParseRememberedPort(remembered_text);
             SyncHubServiceOptions any_port = options;
+            base::DeleteFile(options.directory.AppendASCII(mac_sync::kSetAsideFile));  // (a Hub that runs is not set aside: a record an earlier try left is of no use)
             if (remembered) {
               options.port = *remembered;
             }
@@ -3801,7 +3803,7 @@ void PhoneSync::ParkUnfinishedHost(std::string relationship, base::OnceCallback<
       }, weak_factory_.GetWeakPtr(), std::move(archive), std::move(done)));
 }
 
-void PhoneSync::RetireHub(base::OnceCallback<void(bool)> done) {
+void PhoneSync::RetireHub(base::OnceCallback<void(bool)> done, std::string record) {
   if (shut_down_ || stopping_ || confirming_kit_ || view_.kind == View::Kind::kStarting || cloud::CloudAccount::HostedMoveUnderWay()) {
     std::move(done).Run(false);
     return;
@@ -3809,11 +3811,11 @@ void PhoneSync::RetireHub(base::OnceCallback<void(bool)> done) {
   base::Time::Exploded now;
   base::Time::Now().UTCExplode(&now);
   const std::string stamp = base::StringPrintf("%04d%02d%02d-%02d%02d%02d", now.year, now.month, now.day_of_month, now.hour, now.minute, now.second);
-  StopHost(Directory().DirName().AppendASCII("Crescent Retired Hub " + stamp), std::move(done), nullptr, /*retire=*/true);
+  StopHost(Directory().DirName().AppendASCII("Crescent Retired Hub " + stamp), std::move(done), nullptr, /*retire=*/true, std::move(record));
 }
 
 void PhoneSync::StopHost(base::FilePath archive, base::OnceCallback<void(bool)> done,
-                         scoped_refptr<os_crypt_async::Encryptor> encryptor, bool retire) {
+                         scoped_refptr<os_crypt_async::Encryptor> encryptor, bool retire, std::string record) {
   if (stopping_ || shut_down_) {
     if (done) std::move(done).Run(false);
     return;
@@ -3825,7 +3827,7 @@ void PhoneSync::StopHost(base::FilePath archive, base::OnceCallback<void(bool)> 
   runner_->PostTaskAndReplyWithResult(
       FROM_HERE, base::BindOnce(
           [](Holder* holder, bool active, base::FilePath dir, base::FilePath archive,
-             scoped_refptr<os_crypt_async::Encryptor> encryptor, bool retire) -> StopResult {
+             scoped_refptr<os_crypt_async::Encryptor> encryptor, bool retire, std::string record) -> StopResult {
             // Only a Mac that hosted phone sync has a Hub, paired phones or a Recovery Kit to keep; a Mac that joined another Mac's Hub never did.
             const bool had_hub = archive.empty() && (base::PathExists(dir.AppendASCII("hub.sqlite")) ||
                                                      base::PathExists(dir.AppendASCII("device.sqlite")));
@@ -3838,7 +3840,7 @@ void PhoneSync::StopHost(base::FilePath archive, base::OnceCallback<void(bool)> 
                 holder->service->Stop();
                 holder->service.reset();  // close SQLite handles before the same-volume rename
               }
-              const bool moved = base::ReplaceFile(dir, archive, nullptr);
+              const bool moved = mac_sync::SetAsideFolder(dir, archive, record);
               return {true, moved, true, !moved && on};
             }
             if (!archive.empty()) {
@@ -3870,7 +3872,7 @@ void PhoneSync::StopHost(base::FilePath archive, base::OnceCallback<void(bool)> 
               holder->service.reset();  // close SQLite handles before the same-volume rename
             }
             return {true, archive.empty() || base::ReplaceFile(dir, archive, nullptr), had_hub};
-          }, holder, active, Directory(), std::move(archive), std::move(encryptor), retire),
+          }, holder, active, Directory(), std::move(archive), std::move(encryptor), retire, std::move(record)),
       base::BindOnce(
           [](base::WeakPtr<PhoneSync> self, bool retire, base::OnceCallback<void(bool)> done, StopResult result) {
             if (!self) return;
