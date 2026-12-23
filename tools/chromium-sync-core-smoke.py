@@ -23,7 +23,7 @@ if sys.platform in ('darwin', 'win32'):
     SUITES += ('sync_desktop_replica_smoke',)
 if sys.platform == 'win32':  # these use POSIX sockets, fork or files directly, and their GN targets are is_posix
     SUITES = tuple(name for name in SUITES if name not in ('sync_e2e_smoke', 'sync_store_smoke', 'sync_http_host_smoke', 'sync_host_e2e_smoke', 'sync_hub_service_smoke'))
-    SUITES += ('private_folder_smoke', 'sync_bonjour_win_smoke')
+    SUITES += ('private_folder_smoke', 'sync_bonjour_win_smoke', 'sync_qa_folder_smoke')
 
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('--no-build', action='store_true', help='Run the binaries already in out/Crescent')

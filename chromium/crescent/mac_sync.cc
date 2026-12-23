@@ -91,6 +91,7 @@
 #include "crescent/phone_sync_qa.h"
 #include "crescent/profile_handoff.h"
 #include "crescent/quick_window.h"
+#include "crescent/sync_qa_folder.h"
 #include "crescent/sync_qa_run.h"
 #include "crescent/sync_replica_service.h"
 #include "crescent/window_pins.h"
@@ -4409,15 +4410,11 @@ void MacSync::Qa(base::DictValue event) {
   const base::FilePath file = SyncQaFile(kQaSwitch, "client-trace.jsonl");
   if (file.empty()) return;
   event.Set("phase", static_cast<int>(view_.phase));
+  base::FilePath user_data;
+  if (!base::PathService::Get(chrome::DIR_USER_DATA, &user_data)) return;
+  // The one writer of the trace, so this is where a data folder that was not made for a test is refused (sync_qa_folder.h).
   base::ThreadPool::PostTask(FROM_HERE, {base::MayBlock(), base::TaskShutdownBehavior::BLOCK_SHUTDOWN},
-                             base::BindOnce(
-                                 [](base::FilePath path, std::string line) {
-                                   base::File out(path, base::File::FLAG_OPEN_ALWAYS | base::File::FLAG_APPEND);
-                                   if (!out.IsValid()) return;
-                                   const std::string text = line + "\n";
-                                   out.WriteAtCurrentPos(base::as_byte_span(text));
-                                 },
-                                 file, Json(std::move(event))));
+                             base::BindOnce(&AddSyncQaTrace, user_data, file, Json(std::move(event))));
 }
 
 // Changes made in the linked Profile as if by the person, from a file the test writes (read once, then deleted): [{"op":"create","type":"pin","id","parent","url","title"|"name"},
@@ -4433,15 +4430,14 @@ void MacSync::RunQaEdits() {
     qa_edits_pending_ = false;
     return;
   }
+  base::FilePath user_data;
+  if (!base::PathService::Get(chrome::DIR_USER_DATA, &user_data)) {
+    qa_edits_pending_ = false;
+    return;
+  }
+  // Read only in a data folder that was made for a test (sync_qa_folder.h): elsewhere no edit is made, whatever the switches say.
   const bool queued = DesktopSyncJoin::Get()->PostToReplica<std::string>(
-      base::BindOnce(
-          [](base::FilePath file, SyncReplicaService*, base::FilePath) {
-            std::string text;
-            if (!base::PathExists(file) || !base::ReadFileToString(file, &text)) return std::string();
-            base::DeleteFile(file);
-            return text;
-          },
-          file),
+      base::BindOnce([](base::FilePath user_data, base::FilePath file, SyncReplicaService*, base::FilePath) { return TakeSyncQaEdits(user_data, file); }, user_data, file),
       base::BindOnce(&MacSync::ProcessQaEdits, weak_.GetWeakPtr()));
   if (!queued) qa_edits_pending_ = false;
 }

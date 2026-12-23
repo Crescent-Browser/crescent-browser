@@ -646,7 +646,7 @@ if (is_win) {
     deps = [ ":sync_hub_service", "//base" ]
   }
 }
-# The data folder a test run of sync may work in, on Windows (sync_qa_folder.h).
+# The data folder a test run of sync may work in (sync_qa_folder.h).
 source_set("sync_qa_folder") {
   sources = [ "cloud_endpoints.h", "sync_qa_folder.cc", "sync_qa_folder.h" ]
   public_deps = [ "//base" ]
@@ -1318,8 +1318,8 @@ source_set("config_service") {
   }
   if (is_win) {
     deps += [ ":private_folder" ]  # (the start finishes what a replacement of a folder left)
-    public_deps += [ ":sync_qa_folder" ]  # (the start marks a test run's data folder; browser code asks which it is)
   }
+  public_deps += [ ":sync_qa_folder" ]  # (on Windows the start marks a test run's data folder; browser code asks which it is)
 }
 executable("config_reset_smoke") {
   testonly = true
@@ -1630,6 +1630,7 @@ if (is_mac || is_win) {
     public_deps = [ ":private_folder", "//base", "//url" ]  # public: desktop_sync_join.cc, built with the browser view, makes folders with it
     deps = [
       ":cloud_account_policy",
+      ":sync_qa_folder",
       ":sync_crypto",
       ":sync_sealed_store",
       ":sync_sqlite_store",
@@ -1980,6 +1981,7 @@ group("sync_core_smokes") {
     deps += [
       ":private_folder_smoke",
       ":sync_bonjour_win_smoke",  # stand-ins for windns.h: nothing is asked of the network
+      ":sync_qa_folder_smoke",
       ":windows_firewall_smoke",
     ]
   }

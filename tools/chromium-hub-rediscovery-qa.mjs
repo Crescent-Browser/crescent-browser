@@ -21,7 +21,7 @@ import {connect, createServer} from 'node:net';
 import {networkInterfaces, tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {setTimeout as pause} from 'node:timers/promises';
-import {findTestBrowser, launchTestBrowser} from './chromium-test-process.mjs';
+import {findTestBrowser, launchTestBrowser, markTestDataFolder} from './chromium-test-process.mjs';
 
 if (process.platform !== 'darwin' || !process.argv[2]) throw Error('Run on macOS with a browser binary.');
 const binary = await findTestBrowser(process.argv[2]);
@@ -77,6 +77,7 @@ const dns = (args, seconds) => new Promise(done => {
 
 try {
   await mkdir(join(profile, 'Default'), {recursive: true, mode: 0o700});
+  await markTestDataFolder(profile);
   await writeFile(join(profile, 'Default', 'Preferences'), JSON.stringify({crescent: {onboarding: {completed: true}, workspace_registry: {version: 1, spaces: [{id: randomUUID(), name: 'Home'}]}}}));
 
   // Ports: the liar's and the relay's are lower than Hub A's new one, so that they are tried first (candidates are ordered by address and port) and the refusals are seen before the adoption.

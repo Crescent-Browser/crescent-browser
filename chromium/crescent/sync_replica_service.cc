@@ -32,6 +32,7 @@
 #include "crescent/hub_move_policy.h"
 #include "crescent/private_folder.h"
 #include "crescent/sync_hub_keys.h"
+#include "crescent/sync_qa_folder.h"
 #include "crescent/sync_sealed_store.h"
 #include "crescent/sync_sqlite_store.h"
 #include <native/core/sync/desktop.h>
@@ -305,7 +306,8 @@ std::string SyncReplicaService::Open() {
           },
           .now = [] { return base::Time::Now().InMillisecondsSinceUnixEpoch(); },
           .allow_loopback = loopback_hub_,
-          .ask_test_hub = ask_test_hub_,
+          // (The Hub's own word that it is a test Hub is asked and kept only for a pairing made in a data folder marked for tests: sync_qa_folder.h.)
+          .ask_test_hub = ask_test_hub_ && HasSyncQaMark(directory_.DirName()),
         };
     if (publish_held_) config.publish_held = [held = publish_held_] { return held->load(); };
     if (hosted_) {
