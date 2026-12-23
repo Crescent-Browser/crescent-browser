@@ -1605,7 +1605,7 @@ void PhoneSync::CommitProfilePrefs(base::OnceCallback<void(std::set<std::string>
     std::move(then).Run({});
     return;
   }
-  CommitAndCheckOnDisk(stores, {kWorkspaceRegistryPref, kSidebarFoldersPref, kKeptPinsPref, kRemovedPinsPref}, base::BindOnce(
+  CommitAndCheckOnDisk(stores, {kWorkspaceRegistryPref, kSidebarFoldersPref, kImportedLibraryPref, kKeptPinsPref, kRemovedPinsPref}, base::BindOnce(
       [](std::map<base::FilePath, std::string> profile_of, base::OnceCallback<void(std::set<std::string>)> then, std::set<base::FilePath> missing) {
         std::set<std::string> profiles;
         for (const base::FilePath& file : missing) profiles.insert(profile_of[file]);

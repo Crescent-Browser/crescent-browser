@@ -1746,6 +1746,9 @@ void SavedPinsNoWindowHoldsArePutBack() {
   stands.clear();
   crescent::KeptPinsToPutBack({mixed[0]}, {mixed[0]}, favorite_copy, {}, spaces, {}, &stands);
   Check(stands == std::map<std::string, std::string>({{"C", "plain"}}), "one saved pin and one copy at a place are the same pin, though its folder differs");
+  stands.clear();
+  const auto guessed = crescent::KeptPinsToPutBack({mixed[0]}, {mixed[0]}, favorite_copy, {"C"}, spaces, {}, &stands);
+  Check(stands.empty() && guessed.size() == 1 && guessed.front().identity == "plain", "a copy that was unpinned takes no pin of another folder along: that one is put back");
 }
 
 // A send can come before the pass (before another Profile is deleted it does not wait): the Profile waits while the pass may still rename a restored pin.

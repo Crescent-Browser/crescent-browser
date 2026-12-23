@@ -132,7 +132,7 @@ inline bool PutBackMayRename(const std::vector<RetainedPin>& before, const std::
 // The saved pins to put back then (window_pins.cc: PutBackKeptPins): those of `before` (as the list was saved, less what was removed since) that no window holds. A pin that session
 // restore brought back under an identity the list never had is, by its address in the same Space, one of the missing ones: it stands for that one and no other, and `stands` says
 // which (its identity -> the saved pin's). That is the one in the same folder, a Favorite for a Favorite; failing that, only when one saved pin and one such copy are left at that
-// place, since taking another's would leave its folder without it. Every other held pin stands for itself only: two pins of one page, in two folders, are two pins, and so is one
+// place, since taking another's would leave its folder without it (and never for a copy removed here: the saved one would go on a guess). Every other held pin stands for itself only: two pins of one page, in two folders, are two pins, and so is one
 // the person made of the same page since the start. `order` is the Profile's pins in their order; the result keeps it. Never one noted as removed
 // (`removed`). A pin whose Space is not among `spaces` (the Profile's, the first first) takes the first: that Space was lost, since one that is deleted takes its pins off the list.
 // One whose folder is not one of its Space (`folders`: folder -> Space) goes to the top of it.
@@ -164,7 +164,7 @@ inline std::vector<RetainedPin> KeptPinsToPutBack(const std::vector<RetainedPin>
     if (!stood.contains(pin->identity)) ++left[{pin->space, pin->url}];
   for (const RetainedPin* pin : missing) {
     std::vector<std::string>& at = copies[{pin->space, pin->url}];
-    if (!stood.contains(pin->identity) && left[{pin->space, pin->url}] == 1 && at.size() == 1) take(*pin, at, at.begin());
+    if (!stood.contains(pin->identity) && left[{pin->space, pin->url}] == 1 && at.size() == 1 && !removed.contains(at.front())) take(*pin, at, at.begin());
   }
   std::vector<RetainedPin> out;
   for (const RetainedPin* pin : missing) {
