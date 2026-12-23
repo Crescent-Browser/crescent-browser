@@ -2304,7 +2304,238 @@ void WhoMayBeShown() {
   Check(OtherTabsOfAnswer("{\"ok\":false}", "a").empty() && OtherTabsOfAnswer("not json", "a").empty() && OtherTabsOfAnswer("", "a").empty(), "not a tree: none");
 }
 
+
+// ---- Removals without questions (docs/plans/removals-without-questions.md, section 7) ----
+
+Json MarkedTrashOp(const std::string& id, const std::string& deletion) {
+  Json op = TrashOp(id);
+  op.Set("pos", MakeRemovalPos(deletion));
+  return op;
+}
+// What the plan makes of the Hub's tree with the evidence of its confirmed state (a host that reads it); `evidence` replaces it when given.
+ApplyPlan PlanWithEvidence(Host* host, const PublishSnapshot& snap, const Published& record, ApplyOptions options, const std::optional<RemovalEvidence>& evidence = std::nullopt) {
+  options.evidence = evidence ? evidence : std::optional<RemovalEvidence>(RemovalEvidenceOf(host->Tree()));
+  return PlanApply(snap, record, host->Nodes(), options);
+}
+bool Forgets(const ApplyPlan& plan, const std::string& id) {
+  return std::any_of(plan.record.begin(), plan.record.end(), [&](const ApplyRecordChange& c) { return c.id == id && c.forget; });
+}
+
+// 7.7: something is removed here only on evidence in the confirmed state: in the Trash there, purged, or removed by tab.close. What is merely absent is kept, let go of by the record, and sent again.
+void AbsenceIsNotRemoval() {
+  g_scenario = "absence is not removal";
+  g_options = ApplyOptions();
+  g_options.spaces_follow_trash = true;
+  const PublishSnapshot full = Basic();
+  // A vault that lost a create (STATE_FULL), or was restored: the Hub's tree lacks what the record says it was given.
+  Host restored;
+  PublishSnapshot partial = full;
+  std::erase_if(partial.nodes, [](const PublishNode& n) { return n.id == "p1_a" || n.id == "p1_f1" || n.id == "p1_c" || n.id == "p1_s2" || n.id == "p1_w"; });
+  Published record;
+  Publish(&restored, partial, &record, "the vault has part of it");
+  {
+    Host again;
+    Published whole;
+    Publish(&again, full, &whole, "all of it");
+    record = whole;  // the record says the Hub was given everything
+  }
+  PublishSnapshot snap = full;
+  ApplyPlan plan = PlanWithEvidence(&restored, snap, record, g_options);
+  Check(Count(plan, ApplyAction::Kind::kRemove) == 0, "with the evidence nothing is removed for being absent");
+  for (const char* id : {"p1_a", "p1_f1", "p1_c", "p1_s2", "p1_w"}) Check(Skipped(plan, id, "ABSENT") && Forgets(plan, id), std::string(id) + ": kept, and the record lets go of it");
+  Check(plan.publish_owed, "the host sends at once");
+  std::vector<bool> done(plan.actions.size(), true);
+  record = RecordAfterApply(plan, record, done);
+  const size_t ops = Publish(&restored, snap, &record, "sent again");
+  Check(ops >= 5, "the publisher sends them again (" + std::to_string(ops) + " ops)");
+  CheckMirror(&restored, snap, "everything is back on the Hub");
+  // Without the evidence (a host that does not read it) an absent node is a removed one, as it was.
+  Host old_host;
+  Published old_record;
+  Publish(&old_host, partial, &old_record, "part");
+  {
+    Host again;
+    Published whole;
+    Publish(&again, full, &whole, "all");
+    old_record = whole;
+  }
+  plan = PlanApply(full, old_record, old_host.Nodes(), g_options);
+  Check(Count(plan, ApplyAction::Kind::kRemove) >= 1 && !Skipped(plan, "p1_a", "ABSENT"), "no evidence passed: an absent node is removed, as before");
+
+  // Evidence: in the Trash, purged, closed.
+  Host host;
+  PublishSnapshot snap2 = full;
+  Published rec2;
+  Publish(&host, snap2, &rec2, "first");
+  Check(host.Command(PhoneCommand({TrashOp("p1_b")})), "a phone trashes p1_b");
+  plan = PlanWithEvidence(&host, snap2, rec2, g_options);
+  Check(Count(plan, ApplyAction::Kind::kRemove) == 1 && plan.actions[0].id == "p1_b", "in the Trash in the confirmed state: removed");
+  RemovalEvidence unconfirmed = RemovalEvidenceOf(host.Tree());
+  unconfirmed.hidden.clear();  // the Trash is this computer's own command still waiting
+  plan = PlanWithEvidence(&host, snap2, rec2, g_options, unconfirmed);
+  Check(Count(plan, ApplyAction::Kind::kRemove) == 0 && Skipped(plan, "p1_b", "KEPT"), "in the Trash only in a command still waiting: kept, and the Hub gets it back");
+  Check(host.Command(PhoneCommand({PurgeOp("p1_b")})), "purged");
+  plan = PlanWithEvidence(&host, snap2, rec2, g_options);
+  Check(Count(plan, ApplyAction::Kind::kRemove) == 1 && plan.actions[0].id == "p1_b", "purged: removed");
+  RemovalEvidence nothing;
+  nothing.known = true;
+  plan = PlanWithEvidence(&host, snap2, rec2, g_options, nothing);
+  Check(Count(plan, ApplyAction::Kind::kRemove) == 0 && Skipped(plan, "p1_b", "ABSENT"), "a purge the evidence does not show: absent, kept");
+  RemovalEvidence closed = nothing;
+  closed.closed = {"p1_b"};
+  plan = PlanWithEvidence(&host, snap2, rec2, g_options, closed);
+  Check(Count(plan, ApplyAction::Kind::kRemove) == 1, "an id another device's tab.close removed: removed");
+  // A folder and what is in it, absent: all kept, all let go of.
+  Host folder;
+  Published rec3;
+  PublishSnapshot snap3 = full;
+  Publish(&folder, snap3, &rec3, "first");
+  Host empty;
+  PublishSnapshot only_profile;
+  only_profile.nodes = {Group("p1", "profile", "root", "Personal"), Group("p1_s1", "space", "p1", "Home")};
+  Published tiny;
+  Publish(&empty, only_profile, &tiny, "a small vault");
+  plan = PlanWithEvidence(&empty, snap3, rec3, g_options);
+  Check(Count(plan, ApplyAction::Kind::kRemove) == 0 && Forgets(plan, "p1_f1") && Forgets(plan, "p1_c") && Forgets(plan, "p1_s2"), "a folder, its pin and a Space the vault lacks: kept and let go of");
+  // ProfilesGoneFromHub.
+  std::map<std::string, HubNode> hub = host.Nodes();
+  const std::set<std::string> linked = {"p1", "p2"};
+  Check(ProfilesGoneFromHub(linked, hub) == std::set<std::string>{"p2"}, "no evidence passed: a Profile the tree lacks is gone, as before");
+  Check(ProfilesGoneFromHub(linked, hub, &nothing).empty(), "with evidence, one that is merely absent is not");
+  RemovalEvidence purged = nothing;
+  purged.purged = {"p2"};
+  Check(ProfilesGoneFromHub(linked, hub, &purged) == std::set<std::string>{"p2"}, "one that was purged is");
+  hub["p2"] = hub["p1"];
+  hub["p2"].parent = "trash";
+  Check(ProfilesGoneFromHub(linked, hub, &nothing).empty(), "one in the Trash that the confirmed state does not show there is not");
+  RemovalEvidence hidden = nothing;
+  hidden.hidden = {"p2"};
+  Check(ProfilesGoneFromHub(linked, hub, &hidden) == std::set<std::string>{"p2"} && ProfilesGoneFromHub(linked, hub) == std::set<std::string>{"p2"}, "one that is in the confirmed Trash is, and with no evidence passed too");
+}
+
+// 7.10: a removal with a mark is the person's: applied at once at any size, not counted for the mass-removal hold. An unmarked one is held as before.
+void MarkedRemovalsAreNotHeld() {
+  g_scenario = "marked removals are not held";
+  g_options = ApplyOptions();
+  g_options.spaces_follow_trash = true;
+  g_options.hold_mass_removals = true;
+  for (const bool marked : {false, true}) {
+    Host host;
+    PublishSnapshot snap = Many(60);
+    Published record;
+    Publish(&host, snap, &record, "first publish");
+    std::vector<Json> ops;
+    for (int i = 0; i < 40; ++i) ops.push_back(marked ? MarkedTrashOp("p1_n" + std::to_string(i), "deletion-" + std::to_string(i) + "-aaaaaa") : TrashOp("p1_n" + std::to_string(i)));
+    Check(host.Command(PhoneCommand(ops)), "40 of 60 pages thrown away");
+    const ApplyPlan plan = PlanApply(snap, record, host.Nodes(), g_options);
+    if (marked) Check(plan.held.empty() && Count(plan, ApplyAction::Kind::kRemove) == 40, "marked: all 40 are removed at once, nothing is asked");
+    else Check(plan.held.size() == 1 && Count(plan, ApplyAction::Kind::kRemove) == 0, "unmarked: held, as before");
+  }
+  // A Space with 30 pages thrown away with one mark: the pages go with it, unasked.
+  Host host;
+  PublishSnapshot snap = Many(60);
+  snap.nodes.push_back(Group("p1_s3", "space", "p1", "Later"));
+  Published record;
+  Publish(&host, snap, &record, "first");
+  Check(host.Command(PhoneCommand({MarkedTrashOp("p1_s2", "space-deleted-0001")})), "a Space with its pages deleted, marked");
+  const ApplyPlan plan = PlanApply(snap, record, host.Nodes(), g_options);
+  Check(plan.held.empty() && Count(plan, ApplyAction::Kind::kRemove) == 1 && plan.actions[0].id == "p1_s2", "removed at once");
+  // Mixed: 20 marked and 20 unmarked of 60 pages: only the unmarked count (not enough to hold).
+  Host mix;
+  PublishSnapshot snap2 = Many(60);
+  Published rec2;
+  Publish(&mix, snap2, &rec2, "first");
+  std::vector<Json> ops;
+  for (int i = 0; i < 20; ++i) ops.push_back(MarkedTrashOp("p1_n" + std::to_string(i), "deletion-" + std::to_string(i) + "-bbbbbb"));
+  for (int i = 20; i < 40; ++i) ops.push_back(TrashOp("p1_n" + std::to_string(i)));
+  Check(mix.Command(PhoneCommand(ops)), "20 marked, 20 not");
+  const ApplyPlan mixed = PlanApply(snap2, rec2, mix.Nodes(), g_options);
+  Check(mixed.held.empty() && Count(mixed, ApplyAction::Kind::kRemove) == 40, "20 unmarked are not a mass removal: all 40 go");
+}
+
+// 7.4, the receiving side: a deletion with a mark takes what this computer had and sent, and leaves what it has that was not sent yet, with the folders or Space it is in. Unmarked: kept whole, as before.
+void AMarkedDeletionKeepsWhatIsNotSent() {
+  g_scenario = "a marked deletion keeps what is not sent";
+  g_options = ApplyOptions();
+  g_options.spaces_follow_trash = true;
+  for (const bool marked : {true, false}) {
+    Host host;
+    PublishSnapshot snap = Basic();
+    snap.removals_noted = snap.pins_kept = true;  // (a host that honours marks notes its removals)
+    snap.nodes.push_back(Pin("p1_d", "p1_f1", "https://example.com/d", "D"));
+    Published record;
+    Publish(&host, snap, &record, "first");
+    // B's page, not sent yet, in the folder and in the Space.
+    snap.nodes.push_back(Pin("p1_q", "p1_f1", "https://example.com/q", "Q"));
+    Check(host.Command(PhoneCommand({marked ? MarkedTrashOp("p1_f1", "folder-deleted-0001") : TrashOp("p1_f1")})), "A deletes the folder");
+    ApplyPlan plan = Apply(&host, &snap, &record);
+    if (marked) {
+      Check(Count(plan, ApplyAction::Kind::kRemove) == 2 && !Find(&snap, "p1_c") && !Find(&snap, "p1_d"), "the pins it had are removed");
+      Check(Find(&snap, "p1_f1") && Find(&snap, "p1_q") && Skipped(plan, "p1_f1", "KEPT"), "the folder stays, with the page it has not sent");
+      // What the folder had is hidden again, one by one with the deletion's mark, BEFORE the folder is moved out of the Trash (a page is never live on the Hub for a moment).
+      {
+        const Json tree = host.Tree();
+        const std::map<std::string, std::string> parents = HubParents(tree);
+        const std::map<std::string, HubNode> nodes = HubNodes(tree);
+        const PublishPlan plan_out = PlanPublish(snap, record, "br0wser1", &parents, &nodes);
+        std::vector<std::string> order;
+        for (const Json& command : plan_out.commands)
+          for (const Json& op : command.Get("ops")->items()) order.push_back(S(op, "op") + " " + S(op, "id") + (S(op, "op") == "node.trash" ? " " + S(op, "pos") : std::string()));
+        const auto at_of = [&](const std::string& what) { return std::find_if(order.begin(), order.end(), [&](const std::string& line) { return line.rfind(what, 0) == 0; }) - order.begin(); };
+        Check(at_of("node.trash p1_c") < at_of("node.move p1_f1") && at_of("node.trash p1_d") < at_of("node.move p1_f1") && at_of("node.move p1_f1") < static_cast<long>(order.size()),
+              "the pins that went are trashed again before the folder is moved out of the Trash");
+        Check(order.size() >= 3 && order[0] == "node.trash p1_c " + MakeRemovalPos("folder-deleted-0001"), "and with the mark of the deletion they went with");
+      }
+      const size_t ops = Publish(&host, snap, &record, "the folder comes back");
+      Check(ops > 0, "the publisher brings the folder back");
+      const std::map<std::string, HubNode> hub = host.Nodes();
+      Check(hub.at("p1_f1").parent == "p1_s1" && hub.at("p1_q").parent == "p1_f1", "on the Hub: the folder is live with the new page");
+      Check(hub.at("p1_c").parent == "trash" && hub.at("p1_d").parent == "trash", "and the others stay in the Trash (they were cleaned away before the folder came back)");
+      CheckMirror(&host, snap, "after the repair");
+      Check(PlanApply(snap, record, host.Nodes(), g_options).actions.empty(), "planning again plans nothing");
+    } else {
+      Check(plan.actions.empty() && Skipped(plan, "p1_f1", "KEPT") && Find(&snap, "p1_c") && Find(&snap, "p1_d"), "unmarked: kept whole, as before");
+    }
+  }
+  // A Space deleted with a mark, with a folder and a page this computer has not sent: the Space, the folder and the page stay; every other page and folder of the Space goes.
+  Host host;
+  PublishSnapshot snap = Basic();
+  snap.removals_noted = snap.pins_kept = true;
+  snap.nodes.push_back(Group("p1_f2", "folder", "p1_s1", "Other folder"));
+  snap.nodes.push_back(Pin("p1_e", "p1_f2", "https://example.com/e", "E"));
+  Published record;
+  Publish(&host, snap, &record, "first");
+  snap.nodes.push_back(Pin("p1_q", "p1_f1", "https://example.com/q", "Q"));
+  Check(host.Command(PhoneCommand({MarkedTrashOp("p1_s1", "space-deleted-0002")})), "the Space is deleted elsewhere");
+  const ApplyPlan plan = Apply(&host, &snap, &record);
+  Check(Find(&snap, "p1_s1") && Find(&snap, "p1_f1") && Find(&snap, "p1_q") && !Find(&snap, "p1_f2") && !Find(&snap, "p1_e") && !Find(&snap, "p1_a") && !Find(&snap, "p1_b") && !Find(&snap, "p1_c"),
+        "the Space, the folder and the page stay; everything else of the Space goes");
+  Check(Skipped(plan, "p1_s1", "KEPT") && Skipped(plan, "p1_f1", "KEPT"), "kept");
+  Publish(&host, snap, &record, "the Space comes back");
+  const std::map<std::string, HubNode> hub = host.Nodes();
+  Check(hub.at("p1_s1").parent == "p1" && hub.at("p1_f1").parent == "p1_s1" && hub.at("p1_q").parent == "p1_f1" && hub.at("p1_a").parent == "trash" && hub.at("p1_f2").parent == "trash", "the Space is live on the Hub with only that in it");
+  CheckMirror(&host, snap, "the Space after the repair");
+  // The browser cannot remove one of the pages it had: it comes back with the folder (the safe side).
+  Host failing;
+  PublishSnapshot snap2 = Basic();
+  snap2.removals_noted = snap2.pins_kept = true;
+  Published rec2;
+  Publish(&failing, snap2, &rec2, "first");
+  snap2.nodes.push_back(Pin("p1_q", "p1_f1", "https://example.com/q", "Q"));
+  Check(failing.Command(PhoneCommand({MarkedTrashOp("p1_f1", "folder-deleted-0003")})), "A deletes the folder");
+  Apply(&failing, &snap2, &rec2, [](const ApplyAction& a) { return a.kind == ApplyAction::Kind::kRemove; });
+  Publish(&failing, snap2, &rec2, "the folder comes back");
+  Check(failing.Nodes().at("p1_c").parent == "p1_f1" && Find(&snap2, "p1_c"), "a page the browser could not remove stays with the folder, live");
+}
+
 int main() {
+  if (std::getenv("CRESCENT_ONLY_REMOVALS")) {  // the removals-without-questions scenarios alone
+    AbsenceIsNotRemoval();
+    MarkedRemovalsAreNotHeld();
+    AMarkedDeletionKeepsWhatIsNotSent();
+    std::printf("%d checks, %d failures\n", g_checks, g_failures);
+    return g_failures == 0 ? 0 : 1;
+  }
   WhoMayBeShown();
   NothingChanged();
   AsText();
@@ -2333,6 +2564,9 @@ int main() {
   AProfilesLastSpaceNeedsTheHubsTrash();
   AnotherComputerUnpinsAPin();
   OtherDevicesRowsAreNeverActedOn();
+  AbsenceIsNotRemoval();
+  MarkedRemovalsAreNotHeld();
+  AMarkedDeletionKeepsWhatIsNotSent();
   for (uint64_t seed : {0x2545f4914f6cdd1dull, 0x9e3779b97f4a7c15ull, 0xd1b54a32d192ed03ull}) Random(seed);
   for (uint64_t seed : {0x2545f4914f6cdd1dull, 0x9e3779b97f4a7c15ull, 0xd1b54a32d192ed03ull}) Random(seed, /*snoozes=*/true);
   for (uint64_t seed : {0x2545f4914f6cdd1dull, 0x9e3779b97f4a7c15ull, 0xd1b54a32d192ed03ull}) Random(seed, /*snoozes=*/false, /*spaces_go=*/true);

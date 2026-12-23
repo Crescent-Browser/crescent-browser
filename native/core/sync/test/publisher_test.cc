@@ -8851,11 +8851,14 @@ void RepairingADeletion() {
   Check(WatchesFromJson("not json").empty() && WatchesFromJson("[{\"root\":1}]").empty(), "and a text that is not one reads as none");
   result = RepairRemovals(watches, ConfirmedHubOf(&host));
   run(&host, result, "clean");
+  watches = WatchesFromJson(WatchesToJson(result.watches));  // (what the host keeps: it has seen the Space in the Trash)
+  Check(watches.size() == 1 && watches[0].in_trash, "the watch has seen the Space in the Trash");
   Check(HubOf(&host).at("space2").parent == "trash" && HubOf(&host).at("pinA").parent == "trash", "after cleaning the Space is still hidden");
   result = RepairRemovals(watches, ConfirmedHubOf(&host));
   Check(result.commands.size() == 1 && result.commands[0].Get("ops")->items().size() == 1 && S(result.commands[0].Get("ops")->items()[0], "op") == "node.move" &&
             S(result.commands[0].Get("ops")->items()[0], "id") == "space2" && S(result.commands[0].Get("ops")->items()[0], "parent") == "prof1", "second: the Space goes back where it was");
   run(&host, result, "restore");
+  watches = result.watches;
   const std::map<std::string, HubNode> hub = HubOf(&host);
   Check(hub.at("space2").parent == "prof1" && hub.at("fold3").parent == "space2" && hub.at("pinQ").parent == "fold3", "the Space is back with the folder and Q in it");
   Check(hub.at("pinA").parent == "trash" && hub.at("pinB").parent == "trash" && hub.at("pinC").parent == "trash", "and what went stays in the Trash");
