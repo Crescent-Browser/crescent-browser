@@ -719,6 +719,25 @@ void ResolveMovedHubs(MovedSpace* moved, const NodeIds& ids) {
   for (const std::string& pin : moved->pins) resolve(pin);
 }
 
+MovedSpace ReversedMove(const MovedSpace& moved) {
+  MovedSpace back;
+  back.from_profile = moved.to_profile;
+  back.to_profile = moved.from_profile;
+  back.space_from = moved.space_to;
+  back.space_to = moved.space_from;
+  back.pins = moved.pins;
+  const auto hub = [&](const std::string& was, const std::string& now) {
+    if (const auto found = moved.hubs.find(was); found != moved.hubs.end()) back.hubs[now] = found->second;
+  };
+  hub(moved.space_from, moved.space_to);
+  for (const auto& [was, now] : moved.folders) {
+    back.folders.emplace_back(now, was);
+    hub(was, now);
+  }
+  for (const std::string& pin : moved.pins) hub(pin, pin);
+  return back;
+}
+
 bool MovedSpaceHolds(const MovedSpace& moved, const NodeIds& ids) {
   NodeIds copy = ids;
   const uint64_t before = copy.revision();

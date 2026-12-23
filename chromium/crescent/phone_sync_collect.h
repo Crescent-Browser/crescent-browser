@@ -297,6 +297,8 @@ void ResolveMovedHubs(MovedSpace* moved, const NodeIds& ids);
 // journal's clearing changes nothing, also when the Space went A, B, A and the Hub id is the one A would make. Without `hubs` (a move whose ids were not read) a node that already has an id of its
 // own on the Hub is left as it is. True when something was bound.
 bool KeepMovedSpace(const MovedSpace& moved, NodeIds* ids);
+// The same move the other way, each node back under the Hub id it had: for a move taken back because the ids could not be saved (crescent/space_menu.cc). It needs `hubs`.
+MovedSpace ReversedMove(const MovedSpace& moved);
 // Whether `ids` already holds everything `moved` would bind: applying it again changes nothing (the ids file, read back, holds the move).
 bool MovedSpaceHolds(const MovedSpace& moved, const NodeIds& ids);
 // The same as text, for the journal of a move (Local State): the ids go with the Space only when the move is final, and a crash right after must not lose them.

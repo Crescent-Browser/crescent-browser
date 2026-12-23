@@ -810,7 +810,7 @@ void Flow::OnMoved(size_t index, bool ok) {
   if (!ok) {
     stopped_ = true;
     Fail(page_arrived_ ? PageArrivedBeforeMoveNote()
-         : SpaceMovesNow(SpaceRowProfileName(path_), move_ids_[index]) ? UnsettledMoveNote()
+         : SpaceMovesNow(SpaceRowProfileName(path_), move_ids_[index]) ? UnsettledMoveNote() + u" The Profile was not deleted."
                                                                        : std::u16string(u"A Space could not be moved, so nothing was deleted. Spaces moved so far stay moved."));
     return;
   }
