@@ -10,6 +10,7 @@
 #include "base/path_service.h"
 #include "ui/base/resource/resource_bundle.h"
 #include "base/command_line.h"
+#include "base/files/file.h"
 #include "base/files/file_util.h"
 #include "base/files/scoped_temp_dir.h"
 #include "base/timer/elapsed_timer.h"
@@ -72,6 +73,13 @@ bool CheckImportSources() {
     } else {
       check(!s.folder.empty() && !s.folder.starts_with("/") && s.folder.find("..")==std::string_view::npos,"Bad folder",s.name);
     }
+    // Windows: a folder under one of the AppData folders, or none for a source not found there.
+    const auto& windows=s.windows;
+    const bool unknown=s.file || s.id=="comet" || s.id=="dia";
+    check((windows.base==crescent::ImportWinBase::kNone)==unknown && windows.folder.empty()==unknown &&
+          !windows.folder.starts_with("/") && windows.folder.find("..")==std::string_view::npos &&
+          windows.folder.find('\\')==std::string_view::npos,"Bad Windows folder",s.name);
+    check(windows.package.empty() || (s.id=="arc" && windows.base==crescent::ImportWinBase::kLocal),"Packaged source",s.name);
     check(!s.tags.empty() && !s.brings.empty() && s.color.size()==7 && s.color.starts_with("#"),"Missing description",s.name);
     check(crescent::FindImportSource(s.name)==&s && crescent::FindImportSourceById(s.id)==&s,"Lookup",s.name);
     const std::string_view marker=s.family==crescent::ImportFamily::kArc ? "StorableSidebar.json" :
@@ -811,6 +819,200 @@ bool CheckLoginImport() {
   check(busy.busy && busy.databases.size()==1,"Read a Login Data file while it was being written");
   return pass;
 }
+#if BUILDFLAG(IS_WIN)
+// Windows (import_sources.h `windows`): where each source is looked for, and
+// reading beside a browser that holds some of its files open. Made-up folders
+// in a temporary directory only.
+bool CheckWindowsImport() {
+  bool pass=true;
+  auto check=[&](bool b,std::string_view what){ if(!b) std::cerr<<"IMPORT_WINDOWS_FAIL "<<what<<'\n'; pass&=b; };
+  // As on a PC, where no key can be had (the later checks add the mock one).
+  base::CommandLine::ForCurrentProcess()->RemoveSwitch("use-mock-keychain");
+  base::ScopedTempDir dir; CHECK(dir.CreateUniqueTempDir());
+  const auto temp=base::MakeAbsoluteFilePath(dir.GetPath());
+  crescent::ImportFolders folders;
+  folders.local=temp.AppendASCII("Local");
+  folders.roaming=temp.AppendASCII("Roaming");
+  check(!crescent::SystemImportFolders().local.empty() && !crescent::SystemImportFolders().roaming.empty(),
+        "no AppData folders");
+  for(const auto& s:crescent::kImportSources) {
+    const auto folder=crescent::UsualSourceFolder(s,folders);
+    const auto words=crescent::UsualSourceFolderWords(s);
+    if(s.file || s.windows.base==crescent::ImportWinBase::kNone) {
+      check(folder.empty() && words.empty() && crescent::SourcePickerStart(s,folders).empty(),s.name);
+      continue;
+    }
+    const bool local=s.windows.base==crescent::ImportWinBase::kLocal;
+    check(words.starts_with(local?"%LOCALAPPDATA%\\":"%APPDATA%\\") && words.find('/')==std::string::npos,s.name);
+    if(!s.windows.package.empty()) { check(folder.empty(),"a package that isn't installed"); continue; }
+    check((local?folders.local:folders.roaming).IsParent(folder) && folder.value().find(L'/')==std::wstring::npos &&
+          crescent::SourcePickerStart(s,folders)==folder,s.name);
+  }
+  auto write=[](const base::FilePath& path,std::string_view text) {
+    CHECK(base::CreateDirectory(path.DirName()));
+    CHECK(base::WriteFile(path,text));
+  };
+  auto usual=[&](const char* browser) { return crescent::UsualSourceFolder(*crescent::FindImportSource(browser),folders); };
+  auto read=[](const base::FilePath& folder,const char* browser) {
+    auto bytes=crescent::ReadBrowserImportSnapshot(folder,browser,nullptr);
+    crescent::BrowserImportResult result;
+    if(bytes.error.empty()) {
+      auto source=crescent::DecodeBrowserImportSnapshotBytes(bytes.json);
+      if(source && source->is_dict()) result=crescent::NormalizeBrowserImport(source->GetDict(),bytes.instance);
+    }
+    return std::make_pair(std::move(bytes),std::move(result));
+  };
+  // Every Profile's values of `key` in its `list`.
+  auto values=[](const crescent::BrowserImportResult& result,const char* list,const char* key) {
+    std::multiset<std::string> out;
+    if(const auto* profiles=result.document.FindList("profiles"))
+      for(const auto& p:*profiles)
+        if(const auto* entries=p.GetDict().FindList(list))
+          for(const auto& entry:*entries)
+            if(const auto* value=entry.GetDict().FindString(key)) out.insert(*value);
+    return out;
+  };
+  const std::string session("SNSS\3\0\0\0",8);
+  // Addresses of files here and on a share stay as they were written.
+  const std::string bookmarks=R"({"version":1,"roots":{"bookmark_bar":{"type":"folder","name":"Bar","children":[
+      {"type":"url","name":"Drive","url":"file:///C:/Users/made-up/notes%20a.pdf"},
+      {"type":"url","name":"Share","url":"file://server/share/b.txt"},
+      {"type":"url","name":"Web","url":"https://example.org/"}]}}})";
+  const std::multiset<std::string> urls={"file:///C:/Users/made-up/notes%20a.pdf","file://server/share/b.txt",
+                                         "https://example.org/"};
+
+  // The Chromium family.
+  const auto chrome=usual("Chrome"),profile=chrome.AppendASCII("Default");
+  const auto session_file=profile.AppendASCII("Sessions").AppendASCII("Session_13400000000000000");
+  write(chrome.AppendASCII("Local State"),R"({"profile":{"info_cache":{"Default":{"name":"Made up"}}}})");
+  write(profile.AppendASCII("Preferences"),"{}");
+  write(profile.AppendASCII("Bookmarks"),bookmarks);
+  write(session_file,session);
+  write(profile.AppendASCII("Favicons"),"made-up favicons");
+  const auto whole=read(chrome,"Chrome");
+  check(whole.first.error.empty() && !whole.first.source_running && values(whole.second,"nodes","url")==urls,
+        "Chrome's data folder");
+  const auto above=read(chrome.DirName(),"Chrome");
+  check(above.first.error.empty() && above.first.instance==whole.first.instance &&
+        values(above.second,"nodes","url")==urls,"User Data picked one level up");
+  check(read(base::FilePath(chrome.value()+L"\\"),"Chrome").first.instance==whole.first.instance,
+        "a trailing separator made another source");
+  write(chrome.AppendASCII("lockfile"),"");
+  {
+    // As Chrome holds the session it is writing: nothing shared.
+    base::File alone(session_file,base::File::FLAG_OPEN|base::File::FLAG_READ|base::File::FLAG_WRITE|
+                                  base::File::FLAG_WIN_EXCLUSIVE_READ|base::File::FLAG_WIN_EXCLUSIVE_WRITE);
+    CHECK(alone.IsValid());
+    // Held to write and to delete, but shared: read like any other.
+    base::File shared(profile.AppendASCII("Bookmarks"),base::File::FLAG_OPEN|base::File::FLAG_READ|
+                                                        base::File::FLAG_WRITE|base::File::FLAG_CAN_DELETE_ON_CLOSE);
+    CHECK(shared.IsValid());
+    const auto running=read(chrome,"Chrome");
+    const auto reasons=values(running.second,"issues","reason");
+    check(running.first.error.empty() && running.first.source_running,"a running browser not said");
+    check(reasons.contains("source-session-locked") && !reasons.contains("source-bookmarks-locked") &&
+          values(running.second,"nodes","url")==urls,"a held session took the rest, or a shared file wasn't read");
+    const auto* first=running.second.document.FindList("profiles");
+    check(first && !first->empty() && crescent::ImportSourceHeldFiles(*first->front().GetDict().FindList("issues")),
+          "held files not flagged");
+  }
+  {
+    base::File held_bookmarks(profile.AppendASCII("Bookmarks"),base::File::FLAG_OPEN|base::File::FLAG_READ|
+                                                                base::File::FLAG_WIN_EXCLUSIVE_READ);
+    base::File held_preferences(profile.AppendASCII("Preferences"),base::File::FLAG_OPEN|base::File::FLAG_READ|
+                                                                    base::File::FLAG_WIN_EXCLUSIVE_READ);
+    CHECK(held_bookmarks.IsValid() && held_preferences.IsValid());
+    const auto held=read(chrome,"Chrome");
+    const auto reasons=values(held.second,"issues","reason");
+    check(held.first.error.empty() && reasons.contains("source-bookmarks-locked") &&
+          reasons.contains("source-settings-locked") && values(held.second,"nodes","url").empty(),
+          "held bookmarks or settings not reported");
+  }
+  // A database is copied while its browser shares it and isn't writing it.
+  {
+    base::File shared(profile.AppendASCII("Favicons"),base::File::FLAG_OPEN|base::File::FLAG_READ|base::File::FLAG_WRITE);
+    CHECK(shared.IsValid());
+    check(crescent::ReadSourceFavicons(chrome,"Chrome","Default")=="made-up favicons","Favicons beside a browser");
+    base::File journal(profile.AppendASCII("Favicons-journal"),base::File::FLAG_CREATE_ALWAYS|base::File::FLAG_WRITE);
+    CHECK(journal.IsValid());
+    CHECK(journal.WriteAtCurrentPosAndCheck(base::as_byte_span(std::string_view("transaction"))));
+    check(crescent::ReadSourceFavicons(chrome,"Chrome","Default").empty(),"Favicons read while being written");
+    check(crescent::ReadSourceFavicons(chrome,"Chrome","..\\Default").empty(),"a Profile key with a path in it");
+  }
+
+  // Opera: under %APPDATA%, with its only Profile in the data folder itself.
+  const auto opera=usual("Opera");
+  write(opera.AppendASCII("Local State"),"{}");
+  write(opera.AppendASCII("Preferences"),"{}");
+  write(opera.AppendASCII("Bookmarks"),bookmarks);
+  const auto opera_read=read(opera,"Opera");
+  check(opera_read.first.error.empty() && values(opera_read.second,"nodes","url")==urls,"Opera's data folder");
+
+  // What a PC's browser keeps encrypted stays unread, and said; no password file is opened.
+  const auto edge=usual("Microsoft Edge");
+  write(edge.AppendASCII("Local State"),"{}");
+  write(edge.AppendASCII("Default").AppendASCII("Preferences"),"{}");
+  write(edge.AppendASCII("Default").AppendASCII("EncryptedBookmarks2"),"v20 made up");
+  write(edge.AppendASCII("Default").AppendASCII("Sessions_Encrypted").AppendASCII("Session_13400000000000000"),"made up");
+  write(edge.AppendASCII("Default").AppendASCII("Login Data"),"made up");
+  check(!crescent::SourceNeedsKey(edge,"Microsoft Edge"),"a key asked for on a PC");
+  const auto sealed=read(edge,"Microsoft Edge");
+  const auto sealed_reasons=values(sealed.second,"issues","reason");
+  check(sealed.first.error.empty() && sealed_reasons.contains("encrypted-bookmarks-locked") &&
+        sealed_reasons.contains("encrypted-session-locked"),"encrypted files not reported");
+  check(crescent::ReadSourceLoginData(edge,"Microsoft Edge","Default").databases.empty(),"Login Data read on a PC");
+
+  // Arc: a packaged app, found by the start of its package's name.
+  const auto* arc=crescent::FindImportSource("Arc");
+  const auto packages=folders.local.AppendASCII("Packages");
+  const auto arc_folder=packages.AppendASCII("TheBrowserCompany.Arc_madeup0000000").AppendASCII("LocalCache")
+      .AppendASCII("Local").AppendASCII("Arc");
+  write(arc_folder.AppendASCII("StorableSidebar.json"),"{}");
+  write(arc_folder.AppendASCII("User Data").AppendASCII("Default").AppendASCII("Preferences"),"{}");
+  // One whose name begins the same way but holds no sidebar is passed over.
+  CHECK(base::CreateDirectory(packages.AppendASCII("TheBrowserCompany.Arc_empty")));
+  check(crescent::UsualSourceFolder(*arc,folders)==arc_folder,"Arc's package folder");
+  check(crescent::SourcePickerStart(*arc,folders)==packages,"Arc's picker start");
+  const auto arc_read=read(arc_folder,"Arc");
+  check(arc_read.first.error.empty() && arc_read.first.json.find("\"arc\":{}")!=std::string::npos &&
+        arc_read.first.json.find("\"key\":\"Default\"")!=std::string::npos,"Arc's folder not read");
+  {
+    base::File held(arc_folder.AppendASCII("StorableSidebar.json"),base::File::FLAG_OPEN|base::File::FLAG_READ|
+                                                                    base::File::FLAG_WIN_EXCLUSIVE_READ);
+    CHECK(held.IsValid());
+    check(read(arc_folder,"Arc").first.error.find("is using a file")!=std::string::npos,"a held sidebar not said");
+  }
+
+  // Firefox and Zen: under %APPDATA%. profiles.ini only marks the folder; the Profiles are the folders under Profiles.
+  std::string compressed("mozLz40\0",8);
+  compressed.append("\2\0\0\0",4);
+  compressed.push_back(0x20);
+  compressed+="{}";
+  for(const char* name:{"Firefox","Zen"}) {
+    const auto data=usual(name),gecko=data.AppendASCII("Profiles").AppendASCII("made.default");
+    write(data.AppendASCII("profiles.ini"),
+          "[Profile0]\r\nName=default\r\nIsRelative=1\r\nPath=Profiles\\made.default\r\n");
+    write(gecko.AppendASCII("prefs.js"),"");
+    write(gecko.AppendASCII("sessionstore.jsonlz4"),compressed);
+    const auto closed=read(data,name);
+    check(closed.first.error.empty() && !closed.first.source_running &&
+          closed.first.json.find("\"key\":\"made.default\"")!=std::string::npos &&
+          closed.first.json.find("gecko_session_bytes")!=std::string::npos,name);
+    // Firefox holds parent.lock in the Profile while it runs.
+    write(gecko.AppendASCII("parent.lock"),"");
+    check(read(data,name).first.source_running,name);
+  }
+
+  // The wrong folder names the right one.
+  const auto wrong=crescent::ReadBrowserImportSnapshot(folders.roaming,"Brave",nullptr);
+  check(wrong.error.find("%LOCALAPPDATA%\\BraveSoftware\\Brave-Browser\\User Data")!=std::string::npos,"Brave's folder");
+  const auto unknown=crescent::ReadBrowserImportSnapshot(folders.roaming,"Comet",nullptr);
+  check(unknown.error.find("Local State")!=std::string::npos && unknown.error.find("Application Support")==std::string::npos,
+        "a macOS folder named on a PC");
+  if(pass) std::cout<<"IMPORT_WINDOWS_PASS\n";
+  return pass;
+}
+#endif
 // Page icons as the source keeps them (ReadSourcePageIcons): Arc's picture for each sidebar item, by the item's id; and the addresses icons are asked from and stored under.
 bool CheckSourcePageIcons() {
   bool pass=true;
@@ -2114,6 +2316,9 @@ int main(int argc,char** argv) {
   std::string text;
   auto* command=base::CommandLine::ForCurrentProcess();
   if(command->HasSwitch("sources")) return CheckImportSources() ? 0 : 1;
+#if BUILDFLAG(IS_WIN)
+  if(command->HasSwitch("windows")) return CheckWindowsImport() ? 0 : 1;
+#endif
   if(command->HasSwitch("import-default")) return import_default_smoke::CheckImportDefaultPlanning() && import_default_smoke::CheckImportDefaultFailureRetryUndo() && import_default_smoke::CheckUndoKeepsLaterWork() && import_default_smoke::CheckUndoKeepsLaterReplacements() && import_default_smoke::CheckWelcomeFolderTarget() && import_default_smoke::CheckBookmarkUndoRetryAfterFailedFlush() ? 0 : 1;
   if(command->HasSwitch("crescent-export")) return CheckCrescentExport() ? 0 : 1;
   if(command->HasSwitch("review")) return CheckImportReview() && CheckSplitScale() && CheckSplitRows() && CheckSplitFirstTwo() ? 0 : 1;
@@ -2123,7 +2328,10 @@ int main(int argc,char** argv) {
     if(!bytes.error.empty()) {std::cerr<<bytes.error<<'\n';return 3;}
     text=std::move(bytes.json);
   } else {
-    if(args.size()!=1 || !base::ReadFileToString(base::FilePath(args[0]),&text)) return 2;
+    // Without a path, the made-up Chrome snapshot this checkout carries.
+    if(args.size()>1 || !base::ReadFileToString(args.empty()
+          ? base::FilePath::FromUTF8Unsafe(CRESCENT_FIXTURES "/import/chrome-snapshot.json")
+          : base::FilePath(args[0]),&text)) return 2;
   }
   auto source=crescent::DecodeBrowserImportSnapshotBytes(text);
   if(!source || !source->is_dict()) return 2;
@@ -2490,6 +2698,9 @@ int main(int argc,char** argv) {
   }
   auto encrypted=snss;encrypted[4]=5;
   pass &= check(crescent::DecodeChromiumSession(encrypted).FindString("error")!=nullptr,"Decoded an encrypted session as plain");
+#if BUILDFLAG(IS_WIN)
+  pass &= CheckWindowsImport();
+#endif
   pass &= CheckSourceVariants();
   pass &= CheckSplitRows();
   pass &= CheckSplitFirstTwo();
