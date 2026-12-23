@@ -698,6 +698,9 @@ base::FilePath ShareFile() {
 void ShareStore::EnsureLoaded() {
   if (state_.loaded() || loading_) return;
   loading_ = true;
+#if BUILDFLAG(IS_MAC)
+  system_name_ = ComputerName();
+#endif
   runner_->PostTaskAndReplyWithResult(FROM_HERE, base::BindOnce(&ReadSyncFile, ShareFile()), base::BindOnce(&ShareStore::OnRead, weak_.GetWeakPtr()));
 }
 

@@ -191,6 +191,11 @@ the accounts service carries a one-time pairing code between them, so whoever
 controls the account, or the service, can add a device. The Phone sync card
 says which phone joined, with Remove.
 
+A computer that shares its open tabs tells the person's other devices its name: the
+one typed in Settings > Account, or the name its system has for it, which can hold a
+person's name. It travels sealed, as the tabs do, so the Hub or Crescent Cloud keeps
+ciphertext only.
+
 A signed-in phone also reads its account each time the app is opened, which says
 where a Crescent Cloud plan stands. After its library has moved, it reads the
 published records of the move, and, when the library went to a computer, may ask

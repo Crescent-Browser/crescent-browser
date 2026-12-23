@@ -162,9 +162,29 @@ inline std::string DeviceTooltip(std::string_view label, std::string_view date =
 }
 
 // The section's header: "▸ On your other computers  3" while it is closed, "▾ ..." while it is open; the count is of the tabs in it.
-inline std::string HeaderText(bool open, size_t count) { return std::string(open ? "▾ " : "▸ ") + "On your other computers  " + std::to_string(count); }
-inline std::string SectionAccessibleName(bool open, size_t count) {
-  return std::string("On your other computers, ") + std::to_string(count) + (count == 1 ? " tab, " : " tabs, ") + (open ? "expanded" : "collapsed");
+// A label that names no device: the platform's word, for one that wrote no name of its own or an older version's default.
+inline bool IsPlatformWord(std::string_view label) {
+  for (const std::string_view platform : {"ios", "android", "macos", ""}) {
+    if (label == PlatformWord(platform)) return true;
+  }
+  return false;
+}
+// What the header says: the device's name when the rows are all of one that has a name, else that they are of other computers.
+inline std::string WhereText(const std::vector<Group>& groups) {
+  if (groups.size() == 1 && !IsPlatformWord(groups.front().label)) return "On " + groups.front().label;
+  return "On your other computers";
+}
+// The devices' names, for the pointer resting on the header.
+inline std::string NamesText(const std::vector<Group>& groups) {
+  std::string out;
+  for (const Group& group : groups) out += (out.empty() ? "" : ", ") + group.label;
+  return out;
+}
+// "1 tab", "2 tabs": with the word, so that the number is not read as part of a computer's name.
+inline std::string CountText(size_t count) { return std::to_string(count) + (count == 1 ? " tab" : " tabs"); }
+inline std::string HeaderText(bool open, std::string_view where) { return std::string(open ? "▾ " : "▸ ") + std::string(where); }
+inline std::string SectionAccessibleName(bool open, std::string_view where, size_t count) {
+  return std::string(where) + ", " + CountText(count) + ", " + (open ? "expanded" : "collapsed");
 }
 
 // How a device that has been silent is shown. `newest_at` 0 (the Hub shows no time) is shown as it is, never hidden.

@@ -110,11 +110,12 @@ The normative text is SPEC 6.10. The vectors are named in section 7.
 
 ## 6. Labels, revoked and silent devices, privacy
 
-- **The label.** Each device writes its own `devices` record: `{name, platform}`, for example `{"name":"Computer","platform":"macos"}` or
+- **The label.** Each device writes its own `devices` record: `{name, platform}`, for example `{"name":"Study Mac mini","platform":"macos"}` or
   `{"name":"iPhone","platform":"ios"}`.
-  - The default name is the **kind** of device, never the computer's host name or the phone's personal name, which often contain a person's name. Decided
-    2026-12-09: a computer's default is **"Computer"** (the platform field says `macos`, `windows` or `linux`); a phone's is "iPhone", "iPad" or "Android
-    phone". The person can rename it in Settings.
+  - A computer's default name is **the name its system has for it** (macOS: System Settings > General > About > Name). Owner decision 2026-12-24, which
+    replaces "Computer" (2026-12-09): rows from two computers could not be told apart. It is read once, when the browser starts, so a new name is taken at the
+    next start. A name typed in Settings goes before it, and "Computer" is left for a system that gives none. A phone's default is its model, or "iPhone",
+    "iPad" or "Android phone" (iOS does not tell an app the phone's own name). Either can be a person's name; it goes only to that person's own devices, sealed.
   - The label travels only inside sealed commands and snapshots, never in plaintext.
   - Rows whose device has no label show the platform's word ("Computer" for `macos`, `windows` or `linux`), else "Another device" on a phone and "Another computer" on a computer.
   - (The pairing request's `name`, SPEC 9.3, is seen only by the Hub's own approval prompt. It is not stored in the journal and must not be used as the label.)
@@ -162,7 +163,7 @@ Core (`model.*`, `apply.*`, `publisher.*`, `core.cc`):
 
 Browser UI (decided 2026-12-09): show other computers' and phones' open tabs read-only in a collapsed **"On your other computers"** section under Today in each Space's
 sidebar, grey rows grouped by computer; clicking a row opens that page here as a new local tab. (**Written 2026-12-09, `feat/open-tabs-view`, not built in Chromium:** the read function
-`OtherDevicesTabs`, the policy and its smoke, and the section; see `docs/implementation-status.md`.) Add a Settings row for this computer's name (default "Computer")
+`OtherDevicesTabs`, the policy and its smoke, and the section; see `docs/implementation-status.md`.) Add a Settings row for this computer's name (default "Computer"; since 2026-12-24 the system's name)
 and a switch that turns sharing off (on by default).
 
 Tests to add (C++): the vector runner for `open-tabs.json`; publisher tests for debounce/batching, no private or non-http tabs, closing → `tab.close`,
