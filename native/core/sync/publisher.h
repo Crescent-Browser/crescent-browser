@@ -370,7 +370,7 @@ PublishResult PublishNowIsolated(const PublishSnapshot& snapshot, const std::str
 // in the confirmed state: nobody deleted it, or its own deletion has not arrived (a page another computer made in it, a move that was queued). Held tabs and Today or Archive rows are none; under something
 // trashed without a mark, things are deleted with it, as before. Any computer that follows this rule moves an orphan it has seen as one for a minute (kOrphanWaitMs: an older version that is just applying the
 // deletion must not take the move for its own page, and the deletion's other parts can arrive), in the Profile it publishes (named by the mark: ProfileTag; nothing else decides), to the place of LivePlaceAbove,
-// else the Profile's Home when it has no Space at all. A pin or a split moves as a whole by node.move; a folder moves whole when it stays in its Space, and when it would have to change its Space its pages and
+// else the Profile's Home: a live one nothing is in is taken as it is; otherwise a new Space named "Home" under an id from the Profile and the first number free in the tree and the purged ids. A pin or a split moves as a whole by node.move; a folder moves whole when it stays in its Space, and when it would have to change its Space its pages and
 // splits move to the place, side by side, and the folders that are empty by then in the confirmed state are trashed with a mark.
 constexpr int64_t kOrphanWaitMs = 60 * 1000;
 constexpr size_t kRescueCommandBytes = 100 * 1024;
@@ -390,8 +390,12 @@ struct RescueResult {
 };
 // The commands that move the orphans of the Profiles `profiles` (Hub ids: the ones this computer publishes). `confirmed` is HubNodes of the answer of "confirmedTree", `optimistic` of "tree" (what this computer has
 // queued is not queued twice). All arguments are required: a host that leaves one out does not compile. A tree that could not be read (empty `confirmed`) asks for nothing.
+// `purged` is RemovalEvidence::purged of the answer of "tree": the ids the Hub has purged, which may not be made again.
 RescueResult RescueOrphans(const std::map<std::string, HubNode>& confirmed, const std::map<std::string, HubNode>& optimistic, const Published& record, const std::set<std::string>& profiles, int64_t now_ms,
-                           RescueState* state, const std::string& pos_suffix);
+                           RescueState* state, const std::set<std::string>& purged, const std::string& pos_suffix);
+// Where the things of a Profile with no Space that can take them go: its Home. A live one that nothing is in is used as it is (`*create` false); otherwise a new Space named "Home" is to be made (`*create`
+// true) under an id from the Profile and the first number free in `tree` and among the `purged` ids, the same for every computer that reads the same tree.
+std::string RescueHome(const std::map<std::string, HubNode>& tree, const std::set<std::string>& purged, const std::string& profile, bool* create);
 // The closest live folder or Space above `container` as `record` knows it, else the first eligible live Space of `profile` (IsHubSpaceOf: never a made-up or untouched Home); "" when there is none.
 std::string LivePlaceAbove(const std::map<std::string, HubNode>& tree, const Published& record, const std::string& container, const std::string& profile);
 

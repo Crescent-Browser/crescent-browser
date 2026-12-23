@@ -196,6 +196,19 @@ struct Tree {
     }
     return false;
   }
+  std::string ProfileOf(const std::string& id) const {  // the Profile `id` is in (or is): by the tree itself, whatever any record says
+    std::string at = id;
+    for (size_t step = 0; step <= nodes.size(); ++step) {
+      const auto node = nodes.find(at);
+      if (node == nodes.end()) return std::string();
+      if (node->second.type == "profile") return at;
+      const std::string& up = node->second.parent;
+      if (up == "root" || up == "trash") return std::string();
+      const size_t colon = up.find(':');
+      at = colon == std::string::npos ? up : up.substr(colon + 1);
+    }
+    return std::string();
+  }
   std::string SpaceOf(const std::string& id) const {  // the Space `id` is in or is
     std::string at = id;
     for (size_t step = 0; step <= nodes.size(); ++step) {
@@ -236,14 +249,15 @@ Json MoveOp(const std::string& id, const std::string& parent, const std::string&
 
 std::string LivePlaceAbove(const std::map<std::string, HubNode>& nodes, const Published& record, const std::string& container, const std::string& profile) {
   const Tree tree(nodes);
-  // The closest live folder or Space above the container as this computer's own record knows it, else the first eligible live Space of the Profile (never a made-up or untouched Home).
+  // The closest folder or Space above the container as this computer's own record knows it, else the first eligible live Space of the Profile (never a made-up or untouched Home). The record only
+  // orders the candidates: a place counts when the tree itself has it live and under this Profile (a Space moved to another Profile since is no place for this one's things).
   std::string at = container;
   for (size_t step = 0; step <= record.entries.size(); ++step) {
     const auto known = record.entries.find(at);
     if (known == record.entries.end()) break;
     at = known->second.parent;
     const auto node = nodes.find(at);
-    if (node != nodes.end() && (node->second.type == "folder" || node->second.type == "space") && tree.Live(at)) return at;
+    if (node != nodes.end() && (node->second.type == "folder" || node->second.type == "space") && tree.Live(at) && tree.ProfileOf(at) == profile) return at;
   }
   for (const std::string& id : tree.Kids(profile)) {
     if (IsHubSpaceOf(id, profile, nodes) && tree.Live(id)) return id;
@@ -251,8 +265,24 @@ std::string LivePlaceAbove(const std::map<std::string, HubNode>& nodes, const Pu
   return std::string();
 }
 
+std::string RescueHome(const std::map<std::string, HubNode>& nodes, const std::set<std::string>& purged, const std::string& profile, bool* create) {
+  // A live Home that nothing is in is taken as it is (what is put in it makes it real). One in the Trash, or purged, or that is not the Profile's is not used: a new Space is made under an id taken
+  // from the Profile and the first number free in the tree and among the purged ids, so that two computers that read the same tree make the same one.
+  const Tree tree(nodes);
+  const std::string home = "home-" + profile;
+  const auto old = nodes.find(home);
+  if (old != nodes.end() && old->second.type == "space" && old->second.parent == profile && tree.Live(home) && tree.ProfileOf(home) == profile) {
+    if (create) *create = false;
+    return home;
+  }
+  std::string id = home;
+  for (int n = 1; nodes.count(id) || purged.count(id); ++n) id = "rescued-home-" + std::to_string(n) + "-" + profile;
+  if (create) *create = true;
+  return id;
+}
+
 RescueResult RescueOrphans(const std::map<std::string, HubNode>& confirmed, const std::map<std::string, HubNode>& optimistic, const Published& record, const std::set<std::string>& profiles,
-                           int64_t now_ms, RescueState* state, const std::string& pos_suffix) {
+                           int64_t now_ms, RescueState* state, const std::set<std::string>& purged, const std::string& pos_suffix) {
   RescueResult result;
   if (confirmed.empty() || !state) return result;  // a tree that could not be read says nothing
   const Tree tree(confirmed);
@@ -266,12 +296,23 @@ RescueResult RescueOrphans(const std::map<std::string, HubNode>& confirmed, cons
   std::vector<Json> ops;
   std::map<std::string, std::string> tails;
   std::set<std::string> made_home;
+  std::vector<Json> home_ops;  // (the Spaces to make, before anything is moved into them)
   for (const auto& [container, node] : confirmed) {
     if (node.parent != "trash" || (node.type != "space" && node.type != "folder" && node.type != "split")) continue;
     const auto tag = RemovalPosProfileTag(node.pos);
     const auto owner = tag ? by_tag.find(*tag) : by_tag.end();
-    if (owner == by_tag.end()) continue;  // not marked, or a Profile this computer does not publish: nothing here is its business
-    const std::string& profile = owner->second;
+    std::string profile;
+    if (owner != by_tag.end()) {
+      profile = owner->second;
+    } else if (!tag && node.type == "split" && tree.Kids(container).size() < 2) {
+      // A split with fewer than two members in the Trash and no mark: the reducer dissolved it when its pages were deleted (each with a mark), and what a late page put in it is left under it. Its Profile is
+      // the one the record knows it or its page in, else the only one this computer publishes.
+      const auto known = record.entries.find(container);
+      if (known != record.entries.end() && profiles.count(known->second.owner)) profile = known->second.owner;
+      else if (const auto page = tree.Kids(container).empty() ? record.entries.end() : record.entries.find(tree.Kids(container)[0]); page != record.entries.end() && profiles.count(page->second.owner)) profile = page->second.owner;
+      else if (profiles.size() == 1) profile = *profiles.begin();
+    }
+    if (profile.empty()) continue;  // not marked, or a Profile this computer does not publish: nothing here is its business
     std::string place;
     bool place_known = false;
     for (const std::string& orphan : tree.Kids(container)) {
@@ -287,31 +328,24 @@ RescueResult RescueOrphans(const std::map<std::string, HubNode>& confirmed, cons
       if (!place_known) {
         place = LivePlaceAbove(confirmed, record, container, profile);
         place_known = true;
-        if (place.empty() && !tree.Kids(profile).empty()) {
-          bool has_space = false;
-          for (const std::string& id : tree.Kids(profile)) has_space = has_space || confirmed.at(id).type == "space";
-          if (has_space) place = std::string();  // spaces exist but none is eligible now: wait
+        if (place.empty()) {
+          // No Space of the Profile can take it: its Home (RescueHome).
+          bool create = false;
+          place = RescueHome(confirmed, purged, profile, &create);
+          if (create && !optimistic.count(place) && made_home.insert(place).second) {
+            Json op = Json::MakeObject();
+            op.Set("op", "node.create");
+            op.Set("id", place);
+            op.Set("type", "space");
+            op.Set("parent", profile);
+            op.Set("pos", AppendPos(tree, profile, pos_suffix, &tails));
+            op.Set("meta", ParseJson("{\"name\":\"Home\"}"));
+            home_ops.push_back(std::move(op));
+          }
         }
       }
-      std::string target = place;
+      const std::string target = place;
       std::vector<Json> mine;
-      if (target.empty()) {
-        // The Profile has no Space at all: its Home, which is real now because something is in it.
-        bool has_space = false;
-        for (const std::string& id : tree.Kids(profile)) has_space = has_space || confirmed.at(id).type == "space";
-        if (has_space) continue;
-        target = "home-" + profile;
-        if (!confirmed.count(target) && !optimistic.count(target) && made_home.insert(target).second) {
-          Json op = Json::MakeObject();
-          op.Set("op", "node.create");
-          op.Set("id", target);
-          op.Set("type", "space");
-          op.Set("parent", profile);
-          op.Set("pos", AppendPos(tree, profile, pos_suffix, &tails));
-          op.Set("meta", ParseJson("{\"name\":\"Home\"}"));
-          mine.push_back(std::move(op));
-        }
-      }
       // A folder moves whole when it stays in its Space; when it would have to change its Space, its pages and splits move to the place itself, side by side, and the folders that are empty by then
       // (in the confirmed state) are trashed with a mark: a desktop cannot follow a folder that changes Space.
       const bool whole = o.type != "folder" || (node.type != "space" && !tree.SpaceOf(target).empty() && [&] {
@@ -379,6 +413,7 @@ RescueResult RescueOrphans(const std::map<std::string, HubNode>& confirmed, cons
     list = Json::MakeArray();
     bytes = 0;
   };
+  ops.insert(ops.begin(), std::make_move_iterator(home_ops.begin()), std::make_move_iterator(home_ops.end()));
   for (Json& op : ops) {
     const size_t size = CanonicalJson(op).size() + 1;
     if (!list.items().empty() && (list.items().size() >= kMaxPublishOps || bytes + size > kRescueCommandBytes)) flush();

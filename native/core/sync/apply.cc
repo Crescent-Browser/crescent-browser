@@ -594,12 +594,15 @@ ApplyPlan Pass(const PublishSnapshot& now, const Published& record, const std::m
   std::vector<std::string> deleted, absent;
   std::set<std::string> owned;
   for (const std::string& id : browser_order) {
-    if (!target.count(id) || !rec_live(id)) continue;
+    if (!target.count(id)) continue;
     const HubNode* h = hub_at(id);
-    if (own_marked(id) && options.evidence->hidden.count(id)) {
+    // A thing the Hub has directly in the Trash with a mark is removed here also when the record has no entry for it at all (a lost record): the mark is the person's deletion. (An entry that says it was
+    // dropped is another matter: the person brought it back here.)
+    if (own_marked(id) && options.evidence->hidden.count(id) && (rec_live(id) || !record.entries.count(id))) {
       owned.insert(id);
       continue;
     }
+    if (!rec_live(id)) continue;
     // (A Profile the Hub lacks, on the computer that makes Profiles: the record lets go of it too, so that the publisher makes it first. A joined computer never makes one.)
     if (!h && !confirmed_removal(id) && (type_at(id) == "pin" || type_at(id) == "folder" || type_at(id) == "space" || (type_at(id) == "profile" && !now.keep_profile_places))) {
       absent.push_back(id);
@@ -887,7 +890,11 @@ ApplyPlan Pass(const PublishSnapshot& now, const Published& record, const std::m
     }
     for (const std::string& id : ids) {
       const bool own = opted_in && (own_marked(id) || empty_unsent.count(id));
-      if (!own && removing.count(StripFav(target.at(id).first))) continue;  // what is in a folder or Space that goes, goes with it
+      // What is in a folder or Space that goes, goes with it: unless that one goes by kRemoveEmpty (its own mark), which takes nothing with it, so what is in it that the Hub has in the Trash (marked or not:
+      // the deletion of that thing itself) is removed on its own first.
+      const std::string above = StripFav(target.at(id).first);
+      const bool above_goes_empty = opted_in && (own_marked(above) || empty_unsent.count(above)) && type_at(above) != "pin";
+      if (!own && removing.count(above) && !above_goes_empty) continue;
       ApplyAction action;
       action.kind = own && std::string(type) != "pin" ? ApplyAction::Kind::kRemoveEmpty : ApplyAction::Kind::kRemove;
       action.id = id;

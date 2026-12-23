@@ -173,6 +173,8 @@ bool Execute(PublishSnapshot* snap, const ApplyAction& a) {
 }
 
 // ---- The Hub, the joined Mac, and a phone ----
+size_t g_refused_ops = 0;
+std::map<std::string, size_t> g_refused_codes;  // operations the Hub's reducer refused over the run (World::CheckRefusals)
 struct World {
   OpenSslCrypto provider;
   MemoryStore hub_device, hub_journal, join_device;
@@ -187,6 +189,45 @@ struct World {
   size_t refused = 0;      // commands the joined Mac's guard or the Hub refused
   bool block_posts = false;  // what the joined Mac sends does not reach the Hub (reading does): its commands wait in its outbox
   int lose_acks = 0;         // not 0: the Hub takes every this-many'th send of the joined Mac and its answer is lost on the way back
+  // No operation the Hub's reducer refuses is planned again against a tree that has not changed: a command that this tree must refuse is a plan that is wrong. Commands are noted as they are sent
+  // (their id and operations), and what the reducer refused is looked up by that id.
+  struct Refusal { std::string command; int64_t op; std::string code; };
+  std::vector<Refusal> refusals_seen;
+  std::map<std::string, std::vector<std::string>> command_ops;
+  std::set<std::string> refused_before;
+  std::string Watched(bool on_hub, const std::string& action, const std::string& args) {
+    const std::string answer = (on_hub ? hub->CallText(action, args) : join->CallText(action, args));
+    if (action == "command") {
+      try {
+        const Json given = ParseJson(args);
+        const Json* command = given.Get("command");
+        const Json* ops = command ? command->Get("ops") : nullptr;
+        const Json reply = ParseJson(answer);
+        if (ops && ops->is_array() && reply.Get("commandId") && reply.Get("commandId")->is_string()) {
+          std::vector<std::string> texts;
+          for (const Json& op : ops->items()) texts.push_back(CanonicalJson(op));
+          command_ops[reply.Get("commandId")->as_string()] = std::move(texts);
+        }
+      } catch (...) {}
+    }
+    CheckRefusals();
+    return answer;
+  }
+  void CheckRefusals() {
+    if (refusals_seen.empty()) return;
+    const std::string stamp = std::to_string(std::hash<std::string>()(hub->CallText("confirmedTree", "{}")));
+    std::vector<Refusal> later;
+    for (const Refusal& r : refusals_seen) {
+      const auto ops = command_ops.find(r.command);
+      if (ops == command_ops.end() || r.op < 0 || static_cast<size_t>(r.op) >= ops->second.size()) { later.push_back(r); continue; }
+      ++g_refused_ops;
+      ++g_refused_codes[r.code];
+      if (r.code == "STATE_FULL") continue;  // (a full vault may take it later)
+      const std::string key = ops->second[static_cast<size_t>(r.op)] + "|" + r.code + "|" + stamp;
+      Check(refused_before.insert(key).second, "a refused operation is planned again against a tree that has not changed: " + key.substr(0, 200));
+    }
+    refusals_seen = std::move(later);
+  }
 
   void StartHub() {
     DesktopHub::Config config;
@@ -194,7 +235,14 @@ struct World {
     config.device_store = hub_device.table();
     config.hub_store = hub_journal.table();
     config.now = Now;
-    config.events = DesktopHub::TextEvents([this](const std::string& kind, const std::string& json) { if (kind == "pairing") prompt = ParseJson(json); }, nullptr);
+    config.events = DesktopHub::TextEvents([this](const std::string& kind, const std::string& json) {
+      if (kind == "pairing") prompt = ParseJson(json);
+      if (kind == "changed") {  // the operations the Hub's reducer refused (CheckRefusals)
+        const Json body = ParseJson(json);
+        const Json* list = body.Get("conflicts");
+        if (list && list->is_array()) for (const Json& c : list->items()) if (c.Get("command") && c.Get("op") && c.Get("code")) refusals_seen.push_back({S(c, "command"), c.Get("op")->as_int(), S(c, "code")});
+      }
+    }, nullptr);
     hub = std::make_unique<DesktopHub>(std::move(config));
     Check(Ok(hub->Open(Bytes(32, 0x42))), "the Hub opens");
   }
@@ -505,7 +553,7 @@ size_t RescueRound(Mac* m, const std::function<std::string(const std::string&, c
   const std::map<std::string, HubNode> optimistic = HubNodesOfAnswer(call("tree", "{}"));
   if (confirmed.empty()) return 0;
   g_rescue_clock += 70 * 1000;
-  const RescueResult result = RescueOrphans(confirmed, optimistic, Published::Parse(m->record), {"pa"}, g_rescue_clock, &m->rescue, m->tag + "res001");
+  const RescueResult result = RescueOrphans(confirmed, optimistic, Published::Parse(m->record), {"pa"}, g_rescue_clock, &m->rescue, RemovalEvidenceOfAnswer(call("tree", "{}")).purged, m->tag + "res001");
   size_t ops = result.waiting;
   for (const Json& command : result.commands) {
     Json args = Json::MakeObject();
@@ -577,6 +625,10 @@ Counts HubRound(World* w, Mac* m, bool failing) {
     if (m->noted) options.evidence = RemovalEvidenceOfAnswer(tree);
     const ApplyPlan plan = PlanApply(snap, rec, nodes, options);
     Check(plan.error.empty(), m->tag + ": the plan is made");
+    if (std::getenv("CRESCENT_TWO_DESKTOP_PLAN")) {
+      for (const ApplyAction& a : plan.actions) std::fprintf(stderr, "PLAN %s kind %d %s %s -> %s\n", m->tag.c_str(), static_cast<int>(a.kind), a.type.c_str(), a.id.c_str(), a.parent.c_str());
+      for (const ApplySkip& k : plan.skipped) std::fprintf(stderr, "PLAN %s skip %s %s\n", m->tag.c_str(), k.id.c_str(), k.reason.c_str());
+    }
     std::vector<bool> done;
     for (size_t i = 0; i < plan.actions.size(); ++i) done.push_back(!(failing && Pick(3) == 0) && Make(m, plan.actions[i]));
     c.actions += plan.actions.size();
@@ -584,7 +636,7 @@ Counts HubRound(World* w, Mac* m, bool failing) {
     for (const ApplySkip& s : plan.skipped) if (s.reason == "KEPT" || s.reason == "KEPT_PURGED") ++m->kept;
     m->record = RecordTextAfterApply(plan, m->record, done, m->View(nullptr));
     if (!SendMayGo(m, m->View(nullptr))) break;
-    const PublishResult result = PublishNow(m->View(nullptr), m->record, std::string(), [w](const std::string& a, const std::string& b) { return w->hub->CallText(a, b); });
+    const PublishResult result = PublishNow(m->View(nullptr), m->record, std::string(), [w](const std::string& a, const std::string& b) { return w->Watched(true, a, b); });
     if (result.error.rfind("COMMAND_REFUSED", 0) == 0) ++w->refused;
     m->record = result.record;
     Report(m, result);
@@ -592,7 +644,7 @@ Counts HubRound(World* w, Mac* m, bool failing) {
     if (!result.apply_owed && std::all_of(done.begin(), done.end(), [](bool d) { return d; })) break;
     failing = false;
   }
-  c.ops += RescueRound(m, [w](const std::string& a, const std::string& b) { return w->hub->CallText(a, b); });
+  c.ops += RescueRound(m, [w](const std::string& a, const std::string& b) { return w->Watched(true, a, b); });
   return c;
 }
 
@@ -630,7 +682,7 @@ Counts JoinedRound(World* w, Mac* m, bool failing) {
     c.ops += static_cast<size_t>(std::max<int64_t>(0, waiting.Get("pending") && waiting.Get("pending")->is_int() ? waiting.Get("pending")->as_int() : 0));
     if (!SendMayGo(m, m->View(&nodes))) break;
     const PublishResult result = PublishNow(m->View(&nodes), m->record, std::string(), [w](const std::string& a, const std::string& b) {
-      const std::string answer = w->join->CallText(a, b);
+      const std::string answer = w->Watched(false, a, b);
       if (a == "command" && answer.find("\"ok\":false") != std::string::npos) std::fprintf(stderr, "refused command: %s -> %s\n", b.c_str(), answer.c_str());
       return answer;
     });
@@ -642,7 +694,7 @@ Counts JoinedRound(World* w, Mac* m, bool failing) {
     if (!result.apply_owed && std::all_of(done.begin(), done.end(), [](bool d) { return d; })) break;
     failing = false;
   }
-  c.ops += RescueRound(m, [w](const std::string& a, const std::string& b) { return w->join->CallText(a, b); });
+  c.ops += RescueRound(m, [w](const std::string& a, const std::string& b) { return w->Watched(false, a, b); });
   return c;
 }
 
@@ -2670,6 +2722,8 @@ int main() {
     if (const char* more = std::getenv("CRESCENT_TWO_DESKTOP_REMOVAL_SEEDS")) {
       const uint64_t from = std::getenv("CRESCENT_TWO_DESKTOP_REMOVAL_FROM") ? std::strtoull(std::getenv("CRESCENT_TWO_DESKTOP_REMOVAL_FROM"), nullptr, 10) : 0;
       for (uint64_t i = from + 1, n = from + std::strtoull(more, nullptr, 10); i <= n && g_failures < 6; ++i) RemovalsRandom(0x9e3779b97f4a7c15ull * i + 0x632be59bd9b4e019ull, 80, i % 5 == 0);
+      std::printf("operations the Hub refused (none of them planned twice against the same tree): %zu\n", g_refused_ops);
+      for (const auto& [code, count] : g_refused_codes) std::printf("  refused %s: %zu\n", code.c_str(), count);
     } else {
       RemovalsWithoutQuestions();
     }

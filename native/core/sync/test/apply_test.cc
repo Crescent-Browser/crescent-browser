@@ -2669,6 +2669,50 @@ void AStandInSpaceIsNotARealOne() {
   Check(Skipped(without, "p1_s2", "NOT_REPRESENTED") || without.actions.size() < with.actions.size(), "an older host that does not name its stand-in is refused as before");
 }
 
+// A thing the Hub has directly in the Trash was deleted itself, marked or not (an older version trashes with no mark): it goes on its own, and the container with its mark goes after it (kRemoveEmpty).
+// And with no entry in the record at all (a lost record), what the Hub has in the Trash with a mark is removed here all the same: the mark is the person's deletion, nobody is asked.
+void UnmarkedAndUnrecordedDeletions() {
+  g_scenario = "unmarked contents, lost record";
+  g_with_evidence = true;
+  g_options = ApplyOptions();
+  g_options.spaces_follow_trash = true;
+  g_options.hold_mass_removals = true;
+  Host host;
+  PublishSnapshot snap = Basic();
+  snap.removals_noted = snap.pins_kept = true;
+  snap.nodes.push_back(Pin("p1_d", "p1_f1", "https://example.com/d", "D"));
+  Published record;
+  Publish(&host, snap, &record, "first");
+  Check(host.Command(PhoneCommand({TrashOp("p1_c"), MarkedTrashOp("p1_d", "del-d"), MarkedTrashOp("p1_f1", "del-f")})), "a page trashed with no mark, then its folder with one");
+  const ApplyPlan plan = Apply(&host, &snap, &record);
+  std::vector<std::string> order;
+  for (const ApplyAction& a : plan.actions) if (a.kind == ApplyAction::Kind::kRemove || a.kind == ApplyAction::Kind::kRemoveEmpty) order.push_back(a.id + (a.kind == ApplyAction::Kind::kRemoveEmpty ? "!" : ""));
+  Check(order == (std::vector<std::string>{"p1_c", "p1_d", "p1_f1!"}), "the page with no mark goes on its own, then the marked one, then the folder");
+  Check(!Find(&snap, "p1_c") && !Find(&snap, "p1_d") && !Find(&snap, "p1_f1"), "all of it is gone here");
+  // A lost record: everything the browser has that the Hub has in the Trash with a mark goes, contents first, and nobody is asked.
+  Host other;
+  PublishSnapshot snap3 = Basic();
+  snap3.removals_noted = snap3.pins_kept = true;
+  snap3.nodes.push_back(Pin("p1_d", "p1_f1", "https://example.com/d", "D"));
+  Published record3;
+  Publish(&other, snap3, &record3, "first");
+  Check(other.Command(PhoneCommand({MarkedTrashOp("p1_c", "del-c"), MarkedTrashOp("p1_d", "del-d"), MarkedTrashOp("p1_f1", "del-f")})), "all three deleted with marks");
+  Published nothing;
+  ApplyOptions with_evidence = g_options;
+  with_evidence.evidence = RemovalEvidenceOf(other.Tree());
+  const ApplyPlan blind = PlanApply(snap3, nothing, other.Nodes(), with_evidence);
+  std::vector<std::string> order2;
+  for (const ApplyAction& a : blind.actions) if (a.kind == ApplyAction::Kind::kRemove || a.kind == ApplyAction::Kind::kRemoveEmpty) order2.push_back(a.id + (a.kind == ApplyAction::Kind::kRemoveEmpty ? "!" : ""));
+  Check(order2 == (std::vector<std::string>{"p1_c", "p1_d", "p1_f1!"}) && blind.held.empty(), "with no record entry: what is marked goes, contents first, without a question");
+  // The opposite: the person brought it back here (the record says it was dropped): not removed.
+  Published brought_back = record3;
+  brought_back.entries["p1_d"].gone_at = 7;
+  const ApplyPlan kept = PlanApply(snap3, brought_back, other.Nodes(), with_evidence);
+  bool removes_d = false;
+  for (const ApplyAction& a : kept.actions) removes_d = removes_d || (a.id == "p1_d" && a.kind == ApplyAction::Kind::kRemove);
+  Check(!removes_d, "a thing the record says was dropped and is here again is the person's undo: not removed");
+}
+
 // An outstanding marker: the thing is never made again by apply, whatever the record says, and the publisher sends the deletion again while the Hub still has it live.
 void APendingDeletionIsNotUndone() {
   g_scenario = "a pending deletion is not undone";
@@ -2718,6 +2762,7 @@ int main() {
     AMissingProfileIsMadeAgain();
     DisplacedThingsComeBack();
     AStandInSpaceIsNotARealOne();
+    UnmarkedAndUnrecordedDeletions();
     APendingDeletionIsNotUndone();
     std::printf("%d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
@@ -2757,6 +2802,7 @@ int main() {
   AMissingProfileIsMadeAgain();
   DisplacedThingsComeBack();
   AStandInSpaceIsNotARealOne();
+  UnmarkedAndUnrecordedDeletions();
   APendingDeletionIsNotUndone();
   for (uint64_t seed : {0x2545f4914f6cdd1dull, 0x9e3779b97f4a7c15ull, 0xd1b54a32d192ed03ull}) Random(seed);
   for (uint64_t seed : {0x2545f4914f6cdd1dull, 0x9e3779b97f4a7c15ull, 0xd1b54a32d192ed03ull}) Random(seed, /*snoozes=*/true);
