@@ -1103,10 +1103,10 @@ index c9a4a701a7..5094f4a692 100644
    const std::wstring html_prog_id(GetBrowserProgId(suffix));
    for (auto association : ShellUtil::kPotentialFileAssociations) {
 diff --git a/components/constrained_window/constrained_window_views.cc b/components/constrained_window/constrained_window_views.cc
-index cd235694d9..8df860d1a2 100644
+index cd235694d9..593dc98f80 100644
 --- a/components/constrained_window/constrained_window_views.cc
 +++ b/components/constrained_window/constrained_window_views.cc
-@@ -367,6 +367,21 @@ views::Widget* CreateBrowserModalDialogViews(views::DialogDelegate* dialog,
+@@ -367,6 +367,33 @@ views::Widget* CreateBrowserModalDialogViews(views::DialogDelegate* dialog,
          ->OnPositionRequiresUpdate();
      ConfigureDesiredBoundsDelegate(dialog, host);
    }
@@ -1118,11 +1118,23 @@ index cd235694d9..8df860d1a2 100644
 +      host || !parent ? nullptr
 +                      : views::Widget::GetWidgetForNativeWindow(parent);
 +  if (over) {
-+    const gfx::Size size = widget->GetRootView()->GetPreferredSize({});
-+    const gfx::Point middle = over->GetWindowBoundsInScreen().CenterPoint();
-+    widget->SetBoundsConstrained(
-+        gfx::Rect(middle.x() - size.width() / 2, middle.y() - size.height() / 2,
-+                  size.width(), size.height()));
++    // Also when it is laid out again: a dialog made from a ui::DialogModel
++    // would then go to the anchor it does not have.
++    const auto bounds = [](views::Widget* widget,
++                           base::WeakPtr<views::Widget> over) {
++      const gfx::Size size = widget->GetRootView()->GetPreferredSize({});
++      const gfx::Rect window = over ? over->GetWindowBoundsInScreen()
++                                    : widget->GetWindowBoundsInScreen();
++      gfx::Rect place(window.CenterPoint(), size);
++      place.Offset(-size.width() / 2, -size.height() / 2);
++      place.AdjustToFit(display::Screen::Get()
++                            ->GetDisplayMatching(window)
++                            .work_area());
++      return place;
++    };
++    dialog->set_desired_bounds_delegate(
++        base::BindRepeating(bounds, widget, over->GetWeakPtr()));
++    widget->SetBounds(bounds(widget, over->GetWeakPtr()));
 +  }
 +#endif
  

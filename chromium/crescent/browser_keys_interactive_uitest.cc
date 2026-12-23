@@ -626,6 +626,7 @@ IN_PROC_BROWSER_TEST_F(BrowserKeysTest, ADialogOpensOverTheWindowThatAsks) {
   window.Show();
   views::Widget* const dialog = constrained_window::ShowBrowserModal(
       ui::DialogModel::Builder().SetTitle(u"Reset all shortcuts?").AddOkButton(base::DoNothing()).AddCancelButton(base::DoNothing()).Build(), window.GetNativeWindow());
+  Pause(base::Milliseconds(500));  // it is laid out once more after it shows
   const gfx::Rect over = window.GetWindowBoundsInScreen();
   const gfx::Rect asks = dialog->GetWindowBoundsInScreen();
   EXPECT_TRUE(over.Contains(asks)) << over.ToString() << " " << asks.ToString();
