@@ -98,17 +98,48 @@ std::wstring FinalPath(const base::FilePath& path) {
 }
 #endif
 // The folder the person picked, through which every source file is opened.
-// Windows can't open a path one component from another, so there a file is
-// opened and then kept only if its handle says it is a disk file inside that
-// folder: a link swapped in after the checks gets nothing read.
+// Windows can't open a path one component from another, so there the folder is
+// held open and a file is kept only if its handle says it is a disk file inside
+// it: a link swapped in after the checks gets nothing read.
 class SourceFolder {
  public:
   explicit SourceFolder(const base::FilePath& folder) {
 #if BUILDFLAG(IS_WIN)
-    within_=FinalPath(folder);
-    if(!within_.empty() && !within_.ends_with(L'\\')) within_+=L'\\';
+    // Opened as itself, not as what it may link to. Listing it without sharing
+    // deletion makes Windows refuse to rename or replace it, or a folder above
+    // it, while this lives. (An open for attributes alone would not: Windows
+    // checks no sharing for one.)
+    const HANDLE handle=::CreateFileW(folder.value().c_str(),FILE_LIST_DIRECTORY|FILE_READ_ATTRIBUTES,
+        FILE_SHARE_READ|FILE_SHARE_WRITE,nullptr,OPEN_EXISTING,FILE_FLAG_OPEN_REPARSE_POINT|FILE_FLAG_BACKUP_SEMANTICS,nullptr);
+    const DWORD failure=::GetLastError();
+    held_.Set(handle);
+    static constexpr char kForbidden[]="Windows doesn't let Crescent read that folder. Check who may open it, then preview again. "
+        "Nothing has been imported.";
+    if(!held_.is_valid()) {
+      refused_=failure==ERROR_SHARING_VIOLATION
+          ? "Another program has that folder open to move, rename or delete it. Preview again when it has finished. "
+            "Nothing has been imported."
+          : kForbidden;
+      return;
+    }
+    // A link is what base::IsLink calls one; a synced folder's reparse point
+    // leads nowhere else.
+    FILE_ATTRIBUTE_TAG_INFO what={};
+    if(!::GetFileInformationByHandleEx(held_.Get(),FileAttributeTagInfo,&what,sizeof(what)) ||
+        !(what.FileAttributes&FILE_ATTRIBUTE_DIRECTORY) ||
+        ((what.FileAttributes&FILE_ATTRIBUTE_REPARSE_POINT) && IsReparseTagNameSurrogate(what.ReparseTag)) ||
+        Linked(folder)) {
+      refused_="Choose a real browser data folder; linked folders are not supported.";
+      return;
+    }
+    within_=FinalPath(held_.Get());
+    if(within_.empty()) refused_=kForbidden;
+    else if(!within_.ends_with(L'\\')) within_+=L'\\';
 #endif
   }
+  // Why nothing may be read from the folder, in words for the person; null when
+  // it may.
+  const char* refused() const {return refused_;}
   base::File Open(const base::FilePath& path) const {
     base::File file=OpenNoLinks(path);
 #if BUILDFLAG(IS_WIN)
@@ -121,7 +152,9 @@ class SourceFolder {
     return file;
   }
  private:
+  const char* refused_=nullptr;
 #if BUILDFLAG(IS_WIN)
+  base::win::ScopedHandle held_;
   std::wstring within_;
 #endif
 };
@@ -138,8 +171,8 @@ std::string CutJson(const std::string& text,std::string& error,Cut cut) {
   return base::WriteJson(cut(value->GetDict())).value_or("null");
 }
 // The Profile names (profile.info_cache), each under its folder's own name
-// whatever the entry's casing. An entry without a folder is left out, so it
-// makes no Profile.
+// whatever the entry's casing. An entry without a Profile here (a folder with
+// Preferences, not linked) is left out, so it makes none.
 base::DictValue ProfileNames(const base::DictValue& state,
                              const std::vector<std::pair<std::string,base::FilePath>>& folders) {
   base::DictValue cache;
@@ -148,7 +181,8 @@ base::DictValue ProfileNames(const base::DictValue& state,
     if(!entry) continue;
     const auto wide=base::UTF8ToWide(key);
     const auto folder=std::ranges::find_if(folders,[&](const auto& candidate) {
-      return !Linked(candidate.second) && base::FilePath::CompareEqualIgnoreCase(base::UTF8ToWide(candidate.first),wide);
+      return !Linked(candidate.second) && base::PathExists(candidate.second.AppendASCII("Preferences")) &&
+             base::FilePath::CompareEqualIgnoreCase(base::UTF8ToWide(candidate.first),wide);
     });
     // Of two entries for one folder, the one spelled like it.
     if(folder==folders.end() || (key!=folder->first && cache.FindDict(folder->first))) continue;
@@ -157,6 +191,13 @@ base::DictValue ProfileNames(const base::DictValue& state,
     cache.Set(folder->first,std::move(named));
   }
   return base::DictValue().Set("profile",base::DictValue().Set("info_cache",std::move(cache)));
+}
+// A field of an extension record: its value when it has the type the parser
+// reads, else null. There a null counts as any other wrong type does (present,
+// so a later file's still replaces an earlier one's) and holds nothing of the
+// source's.
+base::Value Typed(const base::Value& value,base::Value::Type type) {
+  return value.type()==type ? value.Clone() : base::Value();
 }
 // The extension records of a settings file, cut to the fields the parser
 // reads. A record that isn't an object stays one, to be reported.
@@ -171,14 +212,31 @@ base::DictValue ExtensionRecords(const base::DictValue& preferences) {
       const auto* fields=record.GetIfDict();
       if(!fields) {records.Set(id,base::Value());continue;}
       base::DictValue kept;
-      for(const char* key:{"location","was_installed_by_default","from_webstore","disable_reasons","state",
-                           "blacklist_state","omaha_blocklist_state","extension_telemetry_service_blocklist_state"})
-        if(const auto* field=fields->Find(key)) kept.Set(key,field->Clone());
-      if(const auto* manifest=fields->FindDict("manifest")) {
-        base::DictValue named;
-        for(const char* key:{"name","manifest_version"})
-          if(const auto* field=manifest->Find(key)) named.Set(key,field->Clone());
-        kept.Set("manifest",std::move(named));
+      using Type=base::Value::Type;
+      for(const char* key:{"location","state","blacklist_state","omaha_blocklist_state",
+                           "extension_telemetry_service_blocklist_state"})
+        if(const auto* field=fields->Find(key)) kept.Set(key,Typed(*field,Type::INTEGER));
+      for(const char* key:{"was_installed_by_default","from_webstore"})
+        if(const auto* field=fields->Find(key)) kept.Set(key,Typed(*field,Type::BOOLEAN));
+      // A number, or a list of which only whether it is empty is read.
+      if(const auto* reasons=fields->Find("disable_reasons")) {
+        if(const auto* list=reasons->GetIfList()) {
+          base::ListValue numbers;
+          for(const auto& reason:*list) numbers.Append(Typed(reason,Type::INTEGER));
+          kept.Set("disable_reasons",std::move(numbers));
+        } else {
+          kept.Set("disable_reasons",Typed(*reasons,Type::INTEGER));
+        }
+      }
+      if(const auto* manifest=fields->Find("manifest")) {
+        if(const auto* parts=manifest->GetIfDict()) {
+          base::DictValue named;
+          if(const auto* name=parts->Find("name")) named.Set("name",Typed(*name,Type::STRING));
+          if(const auto* version=parts->Find("manifest_version")) named.Set("manifest_version",Typed(*version,Type::INTEGER));
+          kept.Set("manifest",std::move(named));
+        } else {
+          kept.Set("manifest",base::Value());
+        }
       }
       records.Set(id,std::move(kept));
     }
@@ -463,6 +521,7 @@ ImportSnapshotBytes ReadBrowserImportSnapshot(const base::FilePath& selected,
   SourceSafeStorage& safe_storage=*shared_key;
   // Where the source's files must lie (an export: the file's own folder).
   const SourceFolder folder(source->file?selected.DirName():selected);
+  if(folder.refused()) {out.error=folder.refused();return out;}
   size_t bytes=0;
   // `held`, where given, is set instead of failing the import when the running
   // browser holds the file and Windows won't let us open it.
@@ -709,6 +768,9 @@ base::FilePath SourceProfileFolder(const base::FilePath& selected,const ImportSo
   // A folder's name is whatever its browser or the person made it.
   return root.Append(base::FilePath::FromUTF8Unsafe(profile_key));
 }
+#if BUILDFLAG(IS_WIN)
+void (*g_between_database_reads)(const base::FilePath&)=nullptr;  // A smoke's.
+#endif
 // A source's SQLite database file (Favicons, Login Data): regular, unlinked,
 // at most `limit` bytes, read whole without opening it as a database. A
 // browser that is running may be writing it: Chromium commits through a
@@ -716,8 +778,8 @@ base::FilePath SourceProfileFolder(const base::FilePath& selected,const ImportSo
 // is taken only while that is empty and the file didn't change during the
 // read. After a few tries the file is left out and `busy` set. Empty when
 // missing, linked, over-large or busy. On Windows, where the file is shared
-// with a browser at work, a write-ahead log beside it (not in the file yet) or
-// a commit during the copy (SQLite's change counter) leaves it out too.
+// with a browser at work, a write-ahead log beside it (not in the file yet)
+// leaves it out too.
 std::string ReadDatabaseFile(const SourceFolder& folder,const base::FilePath& path,size_t limit,bool* busy) {
   if(Linked(path) || !base::PathExists(path)) return std::string();
   const base::FilePath journal(path.value()+FILE_PATH_LITERAL("-journal"));
@@ -731,13 +793,6 @@ std::string ReadDatabaseFile(const SourceFolder& folder,const base::FilePath& pa
     return !file.IsValid() || file.GetLength()!=0;
   };
   auto writing=[&] {return pending(journal) || pending(base::FilePath(path.value()+L"-wal"));};
-  // Bytes 24 to 27 of the header; zeros in a file too short to have them.
-  auto change_counter=[](base::File& file) {
-    std::array<uint8_t,4> counter{};
-    if(!file.ReadAndCheck(24,counter)) counter={};
-    file.Seek(base::File::FROM_BEGIN,0);
-    return counter;
-  };
 #else
   auto writing=[&] {
     if(Linked(journal)) return true;
@@ -756,20 +811,28 @@ std::string ReadDatabaseFile(const SourceFolder& folder,const base::FilePath& pa
     struct stat status={};
     if(fstat(file.GetPlatformFile(),&status)!=0 || !S_ISREG(status.st_mode)) return std::string();
 #endif
-#if BUILDFLAG(IS_WIN)
-    const auto counter=change_counter(file);
-#endif
     std::string bytes(static_cast<size_t>(before.size),'\0');
-    if(!file.ReadAtCurrentPosAndCheck(base::as_writable_byte_span(bytes)) || !file.GetInfo(&after)) return std::string();
+    if(!file.ReadAtCurrentPosAndCheck(base::as_writable_byte_span(bytes))) return std::string();
 #if BUILDFLAG(IS_WIN)
-    if(change_counter(file)!=counter) continue;
+    // Read twice, and kept only if both are the same: every page then had that
+    // value at the moment between them. (SQLite's change counter can't say so:
+    // in exclusive locking mode only the first commit moves it.)
+    if(g_between_database_reads) g_between_database_reads(path);
+    std::string again(bytes.size(),'\0');
+    if(!file.ReadAndCheck(0,base::as_writable_byte_span(again)) || again!=bytes) continue;
 #endif
+    if(!file.GetInfo(&after)) return std::string();
     if(before.size==after.size && before.last_modified==after.last_modified && !writing()) return bytes;
   }
   if(busy) *busy=true;
   return std::string();
 }
 }  // namespace
+#if BUILDFLAG(IS_WIN)
+void internal::SetBetweenDatabaseReadsForTesting(void (*hook)(const base::FilePath& database)) {
+  g_between_database_reads=hook;
+}
+#endif
 LoginDataFiles::LoginDataFiles()=default;
 LoginDataFiles::LoginDataFiles(LoginDataFiles&&)=default;
 LoginDataFiles& LoginDataFiles::operator=(LoginDataFiles&&)=default;

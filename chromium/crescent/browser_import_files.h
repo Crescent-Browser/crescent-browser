@@ -58,6 +58,9 @@ namespace internal {
 // Windows not when it really lies outside that folder. Without the checks of
 // links that come before, so a smoke can see this one.
 bool SourceFileOpensForTesting(const base::FilePath& folder, const base::FilePath& file);
+// Windows only. `hook` runs between the two reads of a database being copied,
+// so a smoke can write to it there; null, as in the product, for none.
+void SetBetweenDatabaseReadsForTesting(void (*hook)(const base::FilePath& database));
 }  // namespace internal
 // The bytes of source Profile `profile_key`'s "Favicons" database (empty for a
 // browser without one, or a missing, linked, over-large or busy file). Read
