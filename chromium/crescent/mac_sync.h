@@ -152,6 +152,8 @@ class MacSync : private net::NetworkChangeNotifier::NetworkChangeObserver, priva
   // The active pairing was closed by any path (DesktopSyncJoin::CloseActive: sign-out, a pairing the account service called stale and forgot, a switch of account, a move of the Hub, a rejoin): the
   // other computers' tabs it had are cleared, a round under way ends, and a reply it was still waiting for (the generation it was asked under is no longer current) is refused. Idempotent.
   void PairingClosed();
+  // The service that settles the Profiles' ids is told what is linked (a Profile that lost its id and its file gets the id of its link).
+  void NoteLinksToIdService();
   // QA enrollment only (no account stands behind it): connects again after its Stop.
   void QaConnect();
   // Whether `profile` is one of the Profiles this Mac keeps in step with its Hub (a Profile that syncs through this Mac's Hub link, whichever account is signed in where), and the Profile the

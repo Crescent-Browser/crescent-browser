@@ -36,11 +36,9 @@ crescent::sync::PublishSnapshot CollectPublishSnapshot(std::map<std::string, std
 // dialog that deletes it; nullopt for a Profile with no window open that the browser keeps no pins for (never opened since it started): not known, not 0.
 std::optional<PinCounts> CountProfilePins(Profile* profile);
 
-// The Profile's id for the Hub (its crescent.profile_id pref), made now when it has none.
+// The Profile's id for the Hub (its crescent.profile_id pref) as it is: "" until the Profile's id is settled (profile_id_service.h: the one place that makes or restores it, after looking at the file in the
+// Profile's folder). A caller with "" waits or skips and asks again: it never goes on with an empty id.
 std::string ProfileSyncIdOf(PrefService* prefs);
-// The same id as it is: "" when the Profile has none. Nothing is made, so that a reading of a Profile that is not the browser's to give an id yet (one made for a Hub Profile and not linked) cannot make
-// up another one.
-std::string ProfileSyncIdIfAny(PrefService* prefs);
 
 // The Profile's name and emoji exactly as the collector reports them for its node (ReadProfile and AppendProfile): the same name source (the Profile's attributes first, else its name pref), "Profile"
 // for a blank name (phone_sync_collect.h: ProfileNodeName), and the same emoji pref. The Hub link's seed takes the form it keeps from this and from nothing else (hub_link_policy.h: SeedBrowserText),

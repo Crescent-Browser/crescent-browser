@@ -56,6 +56,7 @@
 #include "crescent/mac_sync.h"
 #include "crescent/sync_replica_service.h"
 #include "crescent/phone_sync_collector.h"
+#include "crescent/profile_id_service.h"
 #include "crescent/profile_restoring.h"
 #include "chrome/common/pref_names.h"
 #include "base/strings/string_number_conversions.h"
@@ -1833,6 +1834,17 @@ void CloudAccount::PullHosted() {
 }
 
 void CloudAccount::SetupHostedFounder(std::string action, SetupReply done) {
+  if (phone_sync::ProfileSyncIdOf(profile_->GetPrefs()).empty()) {
+    // The Profile's id is not settled yet (a Profile made a moment ago: profile_id_service.h): the setup goes on when it is.
+    phone_sync::WhenProfileHasId(profile_, base::BindOnce([](base::WeakPtr<CloudAccount> self, std::string action, SetupReply done, bool has_id) {
+      if (!self || !has_id) {
+        std::move(done).Run("changed");
+        return;
+      }
+      self->SetupHostedFounder(std::move(action), std::move(done));
+    }, weak_.GetWeakPtr(), std::move(action), std::move(done)));
+    return;
+  }
   base::DictValue args;
   args.Set("local", profile_->GetPath().BaseName().AsUTF8Unsafe());
   args.Set("profile", phone_sync::ProfileSyncIdOf(profile_->GetPrefs()));
@@ -2063,6 +2075,17 @@ void CloudAccount::AddHostedProfile(Profile* profile, SetupReply done) {
     return;
   }
   const std::string remote = phone_sync::ProfileSyncIdOf(profile->GetPrefs());
+  if (remote.empty()) {
+    // The Profile's id is not settled yet (profile_id_service.h): it is added when it is.
+    phone_sync::WhenProfileHasId(profile, base::BindOnce([](base::WeakPtr<CloudAccount> self, base::WeakPtr<Profile> profile, SetupReply done, bool has_id) {
+      if (!self || !profile || !has_id) {
+        std::move(done).Run("profileUnavailable");
+        return;
+      }
+      self->AddHostedProfile(profile.get(), std::move(done));
+    }, weak_.GetWeakPtr(), profile->GetWeakPtr(), std::move(done)));
+    return;
+  }
   profile->GetPrefs()->CommitPendingWrite(base::BindOnce(
       [](base::WeakPtr<CloudAccount> self, base::WeakPtr<Profile> profile,
          std::string remote, SetupReply done) {

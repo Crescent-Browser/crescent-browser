@@ -2874,13 +2874,15 @@ void AdoptMovedSpaceAfterCapture(Window from, std::shared_ptr<SpaceMove> move, b
     return;
   }
   const std::string from_id = old_profile->GetPrefs()->GetString(kProfileSyncIdPref);
-  if (!base::Uuid::ParseLowercase(from_id).is_valid()) {
+  const std::string to_id = phone_sync::ProfileSyncIdOf(prefs);
+  // (a Profile with no id yet, either side, is not known to the Hub: the Space is moved and the collector finds it where it is)
+  if (!base::Uuid::ParseLowercase(from_id).is_valid() || to_id.empty()) {
     WriteJournalAndAdopt(from, move, target_weak, std::move(registry), std::move(folders), std::move(registry_before), std::move(folders_before), *adopted, std::nullopt);
     return;
   }
   phone_sync::MovedSpace moved;
   moved.from_profile = from_id;
-  moved.to_profile = phone_sync::ProfileSyncIdOf(prefs);
+  moved.to_profile = to_id;
   moved.space_from = move->space_id;
   moved.space_to = adopted->space_id;
   for (const auto& [was, now] : adopted->folder_ids) moved.folders.emplace_back(was, now);

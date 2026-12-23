@@ -1631,7 +1631,9 @@ void PhoneSync::CommitProfilePrefs(base::OnceCallback<void(std::set<std::string>
   CommitAndCheckOnDisk(stores, {kWorkspaceRegistryPref, kSidebarFoldersPref, kImportedLibraryPref, kKeptPinsPref, kRemovedPinsPref, kRemovalMarkersPref, kProfileTrashedSpacePref, kProfileSpacesRemovedPref, kProfileSyncIdPref}, base::BindOnce(
       [](std::map<base::FilePath, std::string> profile_of, base::OnceCallback<void(std::set<std::string>)> then, std::set<base::FilePath> missing) {
         std::set<std::string> profiles;
-        for (const base::FilePath& file : missing) profiles.insert(profile_of[file]);
+        for (const base::FilePath& file : missing) {
+          if (const std::string& id = profile_of[file]; !id.empty()) profiles.insert(id);  // (a Profile whose id is not settled yet has nothing sync reads)
+        }
         std::move(then).Run(std::move(profiles));
       },
       std::move(profile_of), std::move(then)));
@@ -3973,7 +3975,7 @@ void PhoneSync::OnHubLinkLook(bool tree_ok, std::map<std::string, crescent::sync
         return facts;
       }
       facts.id_known = true;
-      facts.current_id = ProfileSyncIdIfAny(loaded->GetPrefs());
+      facts.current_id = ProfileSyncIdOf(loaded->GetPrefs());
       const base::DictValue& registry = loaded->GetPrefs()->GetDict(kWorkspaceRegistryPref);
       if (const base::ListValue* spaces = registry.FindList("spaces")) facts.spaces = static_cast<int>(spaces->size());
       const base::DictValue& sidebar = loaded->GetPrefs()->GetDict(kSidebarFoldersPref);
@@ -4134,7 +4136,7 @@ void PhoneSync::OnHubLinkLook(bool tree_ok, std::map<std::string, crescent::sync
     // Profile was written). At any phase: a crash after the id was committed and before the job said so leaves the folder holding the Hub Profile's id, and dropping the job alone would let it
     // publish that id with no library. Tried again no sooner than 30 seconds later: Begin judges the same facts, and a folder that rolled back must not be begun again at once.
     auto roll_back = [this, job, prefs, generation]() {
-      if (const std::optional<std::string> restore = crescent::hub_link::IdAfterRollback(job, ProfileSyncIdIfAny(prefs))) {
+      if (const std::optional<std::string> restore = crescent::hub_link::IdAfterRollback(job, ProfileSyncIdOf(prefs))) {
         if (restore->empty()) prefs->ClearPref(kProfileSyncIdPref);
         else prefs->SetString(kProfileSyncIdPref, *restore);
       }
@@ -4174,7 +4176,7 @@ void PhoneSync::OnHubLinkLook(bool tree_ok, std::map<std::string, crescent::sync
       return;
     }
     if (action == crescent::hub_link::Action::kSetPref) {
-      if (ProfileSyncIdIfAny(prefs) != job.remote) {
+      if (ProfileSyncIdOf(prefs) != job.remote) {
         bool taken = false;
         const ProfileClaims now = ProfileIdClaims();
         if (const auto claimants = now.ids.find(job.remote); claimants != now.ids.end()) {

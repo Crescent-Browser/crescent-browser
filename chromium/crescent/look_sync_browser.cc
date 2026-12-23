@@ -259,7 +259,7 @@ class LookSync {
       const auto* entry = manager->GetProfileAttributesStorage().GetProfileAttributesWithPath(profile->GetPath());
       if (!entry || !phone_sync::ProfileMayBePublished(profile->IsRegularProfile(), ProfileIsRestoring(profile), IsProfileDirectoryMarkedForDeletion(profile->GetPath()), entry->IsEphemeral())) continue;
       PrefService* prefs = profile->GetPrefs();
-      const std::string id = phone_sync::ProfileSyncIdIfAny(prefs);
+      const std::string id = phone_sync::ProfileSyncIdOf(prefs);
       if (id.empty()) continue;
       const auto add = [&](std::string key, std::string text, std::string space, bool once) {
         (*where)[key] = {profile->GetWeakPtr(), std::move(space)};

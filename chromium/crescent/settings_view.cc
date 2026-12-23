@@ -4160,7 +4160,8 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
 
   void BindJoinProfile(const std::string& remote) {
     if (EmptyProfileForJoin()) {
-      DesktopSyncJoin::Get()->BindQaProfile(phone_sync::ProfileSyncIdOf(ProfilePrefs()), remote);
+      // (a Profile whose id is not settled yet binds nothing: the person presses again a moment later)
+      if (const std::string local = phone_sync::ProfileSyncIdOf(ProfilePrefs()); !local.empty()) DesktopSyncJoin::Get()->BindQaProfile(local, remote);
     }
   }
 
@@ -4846,7 +4847,7 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
       }
       if (qa && (state.phase == "projectProfile" || state.phase == "ready")) {
         const auto local = phone_sync::ProfileSyncIdOf(ProfilePrefs());
-        if (local == state.local_profile) {
+        if (!local.empty() && local == state.local_profile) {
           Label(card, u"Hub Profile preview · revision " + base::NumberToString16(state.cursor));
           for (const auto& node : state.nodes) {
             Note(card, base::UTF8ToUTF16(node.type + " · " + node.label));
