@@ -121,7 +121,16 @@ const start = async (profile, {switches = true, extraArgs = []} = {}) => latest 
 
 const targets = async browser => (await browser.cdp.send('Target.getTargets')).targetInfos;
 async function floorRules(browser) {
-  const target = await waitFor(async () => (await targets(browser)).find(t => t.type === 'service_worker' && t.url.includes(FLOOR)), {what: 'the worker of the blocker in the app'}).catch(() => null);
+  const find = async () => (await targets(browser)).find(t => t.type === 'service_worker' && t.url.includes(FLOOR));
+  let target = await waitFor(find, {timeout: 3000, what: 'its worker'}).catch(() => null);
+  if (!target) {                                           // asleep, with nothing to do: only a page's session can start it
+    const wake = await H.openTab(browser);
+    await wake.navigate(`http://fixture.test:${PORT}/ok.html`);
+    await wake.send('ServiceWorker.enable').catch(() => {});
+    await wake.send('ServiceWorker.startWorker', {scopeURL: `chrome-extension://${FLOOR}/`}).catch(() => {});
+    target = await waitFor(find, {timeout: 10000, what: 'the worker of the blocker in the app'}).catch(() => null);
+    await wake.close();
+  }
   if (!target) return null;
   const {sessionId} = await browser.cdp.send('Target.attachToTarget', {targetId: target.targetId, flatten: true});
   const r = await browser.cdp.send('Runtime.evaluate', {expression: 'chrome.declarativeNetRequest.getDynamicRules().then(r => r.filter(x => x.id < 900001).length)', awaitPromise: true, returnByValue: true}, sessionId);
