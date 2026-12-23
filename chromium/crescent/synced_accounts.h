@@ -58,7 +58,7 @@ using SavedLinks = std::map<std::string, std::optional<std::vector<std::string>>
 // What one look found.
 struct SyncedScan {
   std::map<std::string, std::string> found;      // Profile folder -> the account whose library it has synced, or kUnknownAccount: written down (FillSyncedAccounts)
-  std::map<std::string, std::string> unsettled;  // held as if it were, while a file cannot be read; never written down (the next look makes it again, or not)
+  std::map<std::string, std::string> unsettled;  // held as if it were, while a file cannot be read; never written down (the next look makes it again, or not). Never a folder of `found`.
   bool complete = true;                          // every file that was there could be read
 };
 
@@ -335,6 +335,19 @@ inline SyncedScan ScanSyncedAccounts(const base::FilePath& user_data, const Save
   }
   out.found = internal::Owners(claims);
   out.unsettled = internal::Owners(guessed);  // (only Profiles nothing names: none of them is in `found`)
+  // A name is written down only when nothing unread could name another account for the same Profile: what is written stays (FillSyncedAccounts), so a later look that could
+  // read the other claim would change nothing. Until then the Profile is held as nobody can tell whose.
+  for (auto named = out.found.begin(); named != out.found.end();) {
+    const bool contested = named->second != kUnknownAccount && std::ranges::any_of(sources, [&](const Source& source) {
+      return source.record_lost || (!source.account.empty() && source.account != named->second && (!source.whole || folders.unread.contains(named->first)));
+    });
+    if (!contested) {
+      ++named;
+      continue;
+    }
+    out.unsettled[named->first] = kUnknownAccount;
+    named = out.found.erase(named);
+  }
   return out;
 }
 

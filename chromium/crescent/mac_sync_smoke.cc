@@ -976,6 +976,50 @@ void SyncedAccountsUnreadable() {
   Check(ScanSyncedAccounts(root, PairingsIn({}, {}, "")).complete, "with nothing that ever synced here there is nothing to hold");
 }
 
+// Two pairings name one Profile and one of them cannot be read for a moment: the other's name is not written down, because what is written stays.
+void SyncedAccountsContested() {
+  using crescent::mac_sync::PairingsIn;
+  using crescent::mac_sync::SavedLinks;
+  using crescent::mac_sync::ScanSyncedAccounts;
+  base::ScopedTempDir dir;
+  Check(dir.CreateUniqueTempDir(), "a user data folder");
+  const base::FilePath root = dir.GetPath();
+  const auto put = [&root](const std::string& folder, const char* file, const std::string& text) {
+    const base::FilePath to = root.AppendASCII(folder);
+    return base::CreateDirectory(to) && base::WriteFile(to.AppendASCII(file), text);
+  };
+  const auto owner = [](const std::map<std::string, std::string>& map, const std::string& folder) { return map.count(folder) ? map.at(folder) : std::string(); };
+  const std::string a = crescent::cloud::ReplicaSlotFolder(crescent::cloud::ReplicaSlotKey("user-a"));
+  const std::string b = crescent::cloud::ReplicaSlotFolder(crescent::cloud::ReplicaSlotKey("user-b"));
+  base::DictValue slots;
+  slots.Set(crescent::cloud::ReplicaSlotKey("user-a"), base::DictValue().Set("relationship", "rel-a").Set("folder", a));
+  slots.Set(crescent::cloud::ReplicaSlotKey("user-b"), base::DictValue().Set("relationship", "rel-b").Set("folder", b));
+  const auto pairings = PairingsIn(slots, {}, "");
+  const std::string named = "{\"links\":[{\"folder\":\"Default\",\"remote\":\"x\"}]}";
+  Check(put("Default", "Preferences", "{\"crescent\":{\"profile_id\":\"mine\"}}") && put(a, "pending-links.json", named) && put(b, "account", "rel-b"), "two saved pairings");
+  base::DictValue map;
+  auto scan = ScanSyncedAccounts(root, pairings, SavedLinks{{b, std::nullopt}});
+  crescent::mac_sync::FillSyncedAccounts(&map, scan.found);
+  Check(!scan.complete && !map.FindString("Default") && owner(scan.unsettled, "Default") == "?", "the other pairing's replica cannot be read: the name is not written down");
+  Check(crescent::mac_sync::FoldersKeptFromHub(map, scan.unsettled, "user-a", {}).contains("Default"), "and no account's Hub takes the Profile meanwhile");
+  scan = ScanSyncedAccounts(root, pairings, SavedLinks{{b, std::vector<std::string>{"Default"}}});
+  crescent::mac_sync::FillSyncedAccounts(&map, scan.found);
+  Check(scan.complete && owner(scan.found, "Default") == "?" && map.FindString("Default") && *map.FindString("Default") == "?", "read: two accounts, so nobody can tell");
+  scan = ScanSyncedAccounts(root, pairings, SavedLinks{{b, std::vector<std::string>()}});
+  Check(scan.complete && owner(scan.found, "Default") == "user-a" && scan.unsettled.empty(), "read and naming nothing: the one claim stands");
+  scan = ScanSyncedAccounts(root, pairings, SavedLinks{{a, std::nullopt}});
+  Check(owner(scan.found, "Default") == "user-a", "what cannot be read of the same account's changes nothing");
+  // The Profile's own file cannot be read: the other pairing's record may name it by an id that cannot be matched.
+  Check(base::DeleteFile(root.AppendASCII("Default").AppendASCII("Preferences")) && base::CreateDirectory(root.AppendASCII("Default").AppendASCII("Preferences")), "unreadable Preferences");
+  scan = ScanSyncedAccounts(root, pairings);
+  Check(!scan.found.count("Default") && owner(scan.unsettled, "Default") == "?", "held until the Profile can be read");
+  Check(base::DeletePathRecursively(root.AppendASCII("Default")) && put("Default", "Preferences", "{}") &&
+            base::CreateDirectory(root.AppendASCII("Crescent Retired Client 20261223-000000").AppendASCII(crescent::mac_sync::kSetAsideFile)),
+        "a set-aside record that cannot be read");
+  scan = ScanSyncedAccounts(root, pairings);
+  Check(!scan.found.count("Default") && owner(scan.unsettled, "Default") == "?", "which may name anybody");
+}
+
 // A rejoin of a released build that quit after the removed pairing was dropped and before the new one was saved: the old links wait in the account's own folder, and the
 // set-aside copy beside it names no owner.
 void SyncedAccountsOfARejoinCutShort() {
@@ -2911,6 +2955,7 @@ int main() {
   RemovedRejoinAndKeep();
   SyncedAccountsFromDisk();
   SyncedAccountsUnreadable();
+  SyncedAccountsContested();
   SyncedAccountsOfARejoinCutShort();
   SyncedAccountsOfASetAsideCutShort();
   HubClaimLooksIntoTheVault();
