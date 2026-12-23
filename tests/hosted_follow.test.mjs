@@ -152,3 +152,10 @@ test('the pairing with Crescent Cloud does not use the network of a Profile, whi
   assert.match(open, /context->GetSharedURLLoaderFactory\(\)/);
   assert.doesNotMatch(open, /GetDefaultStoragePartition/);
 });
+
+test('the signed-in Profile stays loaded with no window open while it syncs, as a client and as the Hub, and is let go of when it is deleted', () => {
+  assert.match(body(account, 'void CloudAccount::HoldProfileForSync()'), /KeepsProfileForSync\([\s\S]*ScopedProfileKeepAlive::TryAcquire\(profile_, ProfileKeepAliveOrigin::kBackgroundSync\)/);
+  assert.match(body(account, 'void CloudAccount::Notify()'), /HoldProfileForSync\(\)/);
+  assert.match(body(account, 'void CloudAccount::ContinueSetup()'), /HoldProfileForSync\(\)/);
+  assert.match(account, /void OnProfileMarkedForPermanentDeletion\(Profile\* profile\) override \{[\s\S]{0,200}sync_hold_\.reset\(\)/);
+});

@@ -33,6 +33,7 @@
 #include "url/gurl.h"
 
 class Profile;
+class ScopedProfileKeepAlive;
 
 namespace base {
 class SequencedTaskRunner;
@@ -235,6 +236,7 @@ class CloudAccount : public base::SupportsUserData::Data {
 
  private:
   class SocialAttempt;
+  class DeletedProfiles;
   enum class Phase { kNotLoaded, kLoading, kSignedOut, kSignedIn, kSigningOut };
   using ResponseCallback = base::OnceCallback<void(int status, std::string body)>;
 
@@ -402,6 +404,9 @@ class CloudAccount : public base::SupportsUserData::Data {
 
   bool link_enabled_ = false;  // StartLinking() was called
   bool linking_ = false;       // looking: signed in and phone sync on
+  // This Profile stays loaded with no window open while it syncs (cloud_account_policy.h: KeepsProfileForSync); called whenever that may have changed.
+  void HoldProfileForSync();
+  std::unique_ptr<ScopedProfileKeepAlive> sync_hold_;
   bool link_busy_ = false;     // a look (and its answer) is under way
   base::TimeTicks link_started_;
   base::OneShotTimer link_timer_;
