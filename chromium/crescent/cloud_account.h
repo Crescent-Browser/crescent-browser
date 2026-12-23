@@ -300,6 +300,8 @@ class CloudAccount : public base::SupportsUserData::Data {
   void OnSetupResponse(std::string session, std::string action, SetupReply done, int status, std::string body);
   // The rest of OnSetupResponse, once this Mac's disk has been looked at (a Hub of its own, on the file runner).
   void OnSetupAnswerChecked(std::string session, std::string action, SetupReply done, int status, std::string body, bool old_hub_on_disk);
+  // The account service names this computer as the account's Hub while a Hub that is not yet the account's is here: it is judged before it is given (synced_accounts.h).
+  void GiveHubHere(std::string session, std::string action, SetupReply done, int status, std::string body);
   void ContinueSetup();
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
   // One hosted step at a time; `done` of the step gets the setup state.

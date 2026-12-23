@@ -693,6 +693,13 @@ inline std::optional<HubMacValue> MakeHubMacValue(std::string_view profile_id, s
   return HubMacValue{std::string(profile_id), name};
 }
 
+// A Profile the Hub's tree has (`hub`: sync::HubNodes): what hub.mac may name (phone_sync.cc: PublishHubMac), and what a joined computer can link a Profile to.
+template <typename Nodes>
+bool IsLiveHubProfile(const Nodes& hub, const std::string& id) {
+  const auto found = hub.find(id);
+  return found != hub.end() && found->second.type == "profile" && found->second.parent == "root";
+}
+
 }  // namespace crescent::mac_sync
 
 #endif  // CRESCENT_MAC_SYNC_POLICY_H_

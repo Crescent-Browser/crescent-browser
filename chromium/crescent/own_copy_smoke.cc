@@ -1,5 +1,6 @@
 // Copyright 2026 Crescent Authors. MIT License.
-// A secret this browser copied is taken off the clipboard only while it is still there (crescent/own_copy.h). The clipboard is a stand-in: the PC's own is not touched.
+// A secret this browser copied is taken off the clipboard only while it is still there (crescent/own_copy.h). The clipboard is a stand-in, and on Windows, for the system's
+// own calls, the clipboard of a window station made for this test: the PC's own is not touched.
 #include <cstdio>
 #include <iostream>
 #include <string>
@@ -8,6 +9,19 @@
 #include "base/command_line.h"
 #include "build/build_config.h"
 #include "crescent/own_copy.h"
+
+#if BUILDFLAG(IS_WIN)
+#include <windows.h>
+
+#include <string_view>
+
+#include "base/compiler_specific.h"
+#include "base/message_loop/message_pump_type.h"
+#include "base/task/single_thread_task_executor.h"
+#include "base/task/thread_pool/thread_pool_instance.h"
+#include "ui/base/clipboard/clipboard.h"
+#include "ui/base/clipboard/scoped_clipboard_writer.h"
+#endif
 
 #if !BUILDFLAG(IS_WIN)
 #include <optional>
@@ -36,23 +50,29 @@ void Check(bool condition, const char* name) {
 
 struct Fake {
   std::u16string held;
-  uint32_t sequence = 1;
+  uint64_t mark = 0;  // the mark of this browser's copy that is there; no other program's copy has one
   int taken = 0;
   bool write_fails = false, held_by_another = false;
-  const char16_t* copied_as_taken = nullptr;  // what another program copies just before the clipboard is ours
+  const char16_t* copied_as_taken = nullptr;     // what another program copies just before the clipboard is ours
+  const char16_t* copied_after_write = nullptr;  // and right after the write, before anything else looks
 };
 Fake& g_fake = *new Fake();  // (never destroyed: a smoke has no use for an exit-time destructor)
 
 // Any program's copy.
 void Copy(const std::u16string& text) {
   g_fake.held = text;
-  ++g_fake.sequence;
+  g_fake.mark = 0;
 }
 std::u16string Held() { return g_fake.held; }
 
 const crescent::ClipboardCalls kStandIns = {
-    [](const std::u16string& text) {
-      if (!g_fake.write_fails) Copy(text);
+    [](const std::u16string& text, uint64_t mark) {
+      if (!g_fake.write_fails) {
+        Copy(text);
+        g_fake.mark = mark;
+      }
+      if (g_fake.copied_after_write) Copy(g_fake.copied_after_write);
+      g_fake.copied_after_write = nullptr;
     },
     [] {
       if (g_fake.copied_as_taken) {
@@ -64,8 +84,7 @@ const crescent::ClipboardCalls kStandIns = {
       return true;
     },
     [] { --g_fake.taken; },
-    [] { return g_fake.sequence; },
-    [](const std::u16string& text) { return g_fake.held == text; },
+    [](uint64_t mark) { return g_fake.mark == mark; },
     [] { Copy(std::u16string()); },
 };
 
@@ -99,12 +118,72 @@ void Contended() {
   copy.Remove();
   Check(Held() == u"copied at once", "also right after the code was written");
 
+  g_fake.copied_after_write = u"crescent://pair/between";
+  copy.Write(u"crescent://pair/between");
+  copy.Remove();
+  Check(Held() == u"crescent://pair/between", "the same text copied by another program right after the write is theirs");
+
   copy.Write(u"crescent://pair/nine");
   g_fake.held_by_another = true;
   Check(!copy.Remove() && Held() == u"crescent://pair/nine", "a clipboard another program has is asked for again later");
   g_fake.held_by_another = false;
   Check(copy.Remove() && Held().empty(), "and then the code is taken off");
   Check(g_fake.taken == 0, "every taking of the clipboard is given up again");
+}
+
+std::wstring SystemText() {
+  std::wstring text;
+  if (!::OpenClipboard(nullptr)) return L"(not opened)";
+  if (const HANDLE data = ::GetClipboardData(CF_UNICODETEXT)) {
+    if (const void* held = ::GlobalLock(data)) {
+      // SAFETY: CF_UNICODETEXT ends with a NUL.
+      text = UNSAFE_BUFFERS(std::wstring(static_cast<const wchar_t*>(held)));
+      ::GlobalUnlock(data);
+    }
+  }
+  ::CloseClipboard();
+  return text;
+}
+
+// Whether this process is on a window station that is not the person's (theirs is always "WinSta0").
+bool OffThePersonsStation() {
+  wchar_t name[256] = {};
+  DWORD needed = 0;
+  return ::GetUserObjectInformationW(::GetProcessWindowStation(), UOI_NAME, name, sizeof(name), &needed) && std::wstring_view(name) != L"WinSta0";
+}
+
+// The system's own calls. Every window station has a clipboard of its own, so on one made here the PC's clipboard is out of reach.
+void SystemClipboard() {
+  const HWINSTA persons = ::GetProcessWindowStation();
+  const HDESK persons_desktop = ::GetThreadDesktop(::GetCurrentThreadId());
+  const HWINSTA station = ::CreateWindowStationW(nullptr, 0, WINSTA_ALL_ACCESS, nullptr);
+  const bool moved = station && ::SetProcessWindowStation(station);
+  const HDESK desktop = moved ? ::CreateDesktopW(L"crescent_own_copy_smoke", nullptr, nullptr, 0, GENERIC_ALL, nullptr) : nullptr;
+  if (desktop && ::SetThreadDesktop(desktop) && OffThePersonsStation()) {
+    {
+      base::ThreadPoolInstance::CreateAndStartWithDefaultParams("own_copy_smoke");  // (the system's clipboard reads on it; started here, so its threads are on this station)
+      base::SingleThreadTaskExecutor executor(base::MessagePumpType::UI);
+      crescent::SetClipboardCallsForTest(nullptr);
+      crescent::OwnCopy copy;
+      copy.Write(u"crescent://pair/system");
+      Check(SystemText() == L"crescent://pair/system", "the system's clipboard has the code");
+      Check(copy.Remove() && SystemText().empty(), "and it is taken off by its mark");
+      copy.Write(u"crescent://pair/system");
+      {
+        ui::ScopedClipboardWriter other(ui::ClipboardBuffer::kCopyPaste);  // (as another program copies: the text alone)
+        other.WriteText(u"crescent://pair/system");
+      }
+      Check(copy.Remove() && SystemText() == L"crescent://pair/system", "the same text copied by another has no mark and stays");
+      ui::Clipboard::DestroyClipboardForCurrentThread();
+    }
+    std::puts("the system's clipboard calls: checked on a window station of this test's own");
+  } else {
+    std::puts("the system's clipboard calls: NOT checked, no window station of its own could be made here");
+  }
+  if (persons_desktop) ::SetThreadDesktop(persons_desktop);
+  if (persons) ::SetProcessWindowStation(persons);
+  if (desktop) ::CloseDesktop(desktop);
+  if (station) ::CloseWindowStation(station);
 }
 
 #else
@@ -158,6 +237,7 @@ int main(int argc, char** argv) {
   Check(Held() == u"crescent://pair/three", "also the same text copied again by the person: it is theirs now");
 #if BUILDFLAG(IS_WIN)
   Contended();
+  SystemClipboard();
 #else
   ui::Clipboard::DestroyClipboardForCurrentThread();
 #endif

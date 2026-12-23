@@ -370,6 +370,7 @@ void PhoneSync::TurnOnAs(keychain_retry::Ask ask) {
     return;  // (a start must not overtake a stop that is still being carried out; a second click while the first start waits for the Keychain adds no second prompt)
   }
   view_ = View();
+  view_.message = std::exchange(carried_note_, std::u16string());
   other_feed_->Clear();
   claims_scanned_ = false;  // each run reads the Profile folders afresh before it shows another computer's tabs
   claims_known_ = false;
@@ -3678,18 +3679,37 @@ void PhoneSync::PublishHubMac() {
       if (!profile || candidate->GetPath().BaseName().AsUTF8Unsafe() < profile->GetPath().BaseName().AsUTF8Unsafe()) profile = candidate;
     }
   }
-  if (!profile) return;
+  // A Profile the Hub leaves out (another account's library, a held pair) is never named: a joined computer could not link to it.
+  if (!profile || ExcludedFolders().contains(profile->GetPath().BaseName().AsUTF8Unsafe())) return;
   const auto value = crescent::mac_sync::MakeHubMacValue(ProfileSyncIdOf(profile->GetPrefs()), crescent::ComputerName());
   if (!value) return;
   const std::string wanted = value->profile + "\n" + value->name;
   if (wanted == hub_mac_written_) return;
   hub_mac_publishing_ = true;
+  // Named only once the Hub's tree has it: a Profile that has not been sent yet is one a joined computer cannot link to.
+  runner_->PostTaskAndReplyWithResult(
+      FROM_HERE,
+      base::BindOnce([](Holder* holder, std::string id) {
+        return holder->service && crescent::mac_sync::IsLiveHubProfile(crescent::sync::HubNodesOfAnswer(holder->service->Call("tree", "{}")), id);
+      }, holder_.get(), value->profile),
+      base::BindOnce(&PhoneSync::WriteHubMac, weak_factory_.GetWeakPtr(), hub_generation_, value->profile, value->name));
+#endif
+}
+
+void PhoneSync::WriteHubMac(uint64_t hub_generation, std::string profile, std::string name, bool in_tree) {
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
+  if (!in_tree || view_.kind != View::Kind::kOn || !holder_ || hub_generation != hub_generation_) {
+    hub_mac_publishing_ = false;
+    hub_mac_looks_ = 0;  // (asked again at the next look)
+    return;
+  }
+  std::string wanted = profile + "\n" + name;
   Call("command",
        SettingsCommand(base::DictValue()
                            .Set("op", "collection.put")
                            .Set("collection", "settings")
                            .Set("key", "hub.mac")
-                           .Set("value", base::DictValue().Set("v", 1).Set("profile", value->profile).Set("name", value->name))
+                           .Set("value", base::DictValue().Set("v", 1).Set("profile", profile).Set("name", name))
                            .Set("scope", "all"),
                        "hub-mac"),
        base::BindOnce(
@@ -3701,7 +3721,7 @@ void PhoneSync::PublishHubMac() {
                self->Qa(base::DictValue().Set("event", "hub-mac").Set("state", "written"));
              }
            },
-           weak_factory_.GetWeakPtr(), wanted));
+           weak_factory_.GetWeakPtr(), std::move(wanted)));
 #endif
 }
 

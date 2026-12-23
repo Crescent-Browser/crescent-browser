@@ -146,6 +146,8 @@ class PhoneSync : private ProfileDeletionObserver, private net::NetworkChangeNot
   // its prompt shows again (keychain_retry_policy.h). TurnOnQuietly is for a start nobody asked for (the next launch, a step of a move): it never asks the Keychain anything of its own.
   void TurnOn();
   void TurnOnQuietly();
+  // What the card says now (the old Hub was retired, and where its files are) is still said after the next start.
+  void CarryNoteToNextStart() { carried_note_ = view_.message; }
   void TurnOff();
   // A start that never finishes: lets it go and puts the Hub back to Off (its directory is left as it is), so a new start or ParkUnfinishedHost can follow. The start's late answers are
   // ignored, and a service it may still open is stopped on the Hub's sequence. False when no start is under way (or the Hub is being stopped or the browser is quitting).
@@ -187,6 +189,7 @@ class PhoneSync : private ProfileDeletionObserver, private net::NetworkChangeNot
   // The Hub says which Profile hosts it and what this Mac is called (the `settings` record "hub.mac", mac_sync_policy.h), so that a joined Mac links the Profile signed in to the account to that
   // Profile. Written again whenever it differs from what was last written; a no-op while no Profile can be named (none or several signed in) or while it has not changed.
   void PublishHubMac();
+  void WriteHubMac(uint64_t hub_generation, std::string profile, std::string name, bool in_tree);
   void RetractVpnRoute(base::OnceCallback<void(bool)> done);
   // ---- Deleting a Profile (crescent/profile_delete_view.cc; docs/plans/profile-delete-and-snooze-integration.md) ----
   struct Deletion {
@@ -342,6 +345,7 @@ class PhoneSync : private ProfileDeletionObserver, private net::NetworkChangeNot
   void AddGoneAndDeleted(crescent::sync::PublishSnapshot* snapshot, const std::map<std::string, std::string>& seen);
   void PostSend(crescent::sync::PublishSnapshot snapshot, base::OnceCallback<void(PublishOutcome)> done);
   void SendCommitted(uint64_t hub_generation, crescent::sync::PublishSnapshot snapshot, base::OnceCallback<void(PublishOutcome)> done, bool on_disk);  // PostSend, its Profiles written
+  std::u16string carried_note_;     // CarryNoteToNextStart
   std::string hub_mac_written_;     // "<profile id>\n<name>" as last written to the vault
   bool hub_mac_publishing_ = false;
   int hub_mac_looks_ = 0;

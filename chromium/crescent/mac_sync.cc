@@ -887,7 +887,7 @@ void MacSync::Start() {
 
 // Which account's library each Profile synced, from what is on this computer (synced_accounts.h): once a start. Until it is written down no round runs and no Profile is added
 // to a library, so that nothing is linked without knowing whose pages a Profile holds. The saved pairings' replicas are asked for their links first: a link may be in no file.
-// What a look could not read is written down as far as it can be (the owner of a pairing or a Hub), and looked at again a little later; after the last look what is held stays held.
+// What a look could not read is held (never written down: synced_accounts.h) and looked at again a little later; after the last look what is held stays held until the browser quits.
 void MacSync::LearnSyncedAccounts() {
   auto* local = g_browser_process ? g_browser_process->local_state() : nullptr;
   base::FilePath user_data;
@@ -2382,8 +2382,7 @@ void MacSync::DoLinkStep(uint64_t id) {
   view_.own_spaces = static_cast<int>(facts.spaces);
   view_.own_pins = static_cast<int>(facts.pins + facts.favorites);
   // The Hub Profile it would be linked to must be live on the Hub.
-  const auto hub_profile = r.hub.find(remote);
-  const bool hub_has_profile = hub_profile != r.hub.end() && hub_profile->second.type == "profile" && hub_profile->second.parent == "root";
+  const bool hub_has_profile = IsLiveHubProfile(r.hub, remote);
   const bool another = !starter && profile == SignedInProfile() && HoldsAnotherAccounts(FolderOf(profile));
   const Choice choice = via_pending && !another ? Choice::kMerge : choice_;
   const LinkStep step = NextLinkStep(/*already_linked=*/false, hub_mac_known_absent_ && !via_pending, !remote.empty() && (via_pending || !hub_mac_known_absent_), readable, starter || (via_pending && !another),
