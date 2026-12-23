@@ -1440,7 +1440,8 @@ class DownloadsView : public views::View, public views::TextfieldController,
       spacer->SetPreferredSize(gfx::Size(144,150));tile_layout->SetFlexForView(spacer,1);
     }
     if (rows_->children().empty()) {
-      auto* label = rows_->AddChildView(std::make_unique<views::Label>(u"No recent downloads"));
+      auto* label = rows_->AddChildView(std::make_unique<views::Label>(
+          filter_.count() || (search_ && !search_->GetText().empty()) ? u"No matching downloads." : u"No recent downloads"));
       label->SetSubpixelRenderingEnabled(false);
     }
     // An open warning gets room to show whole.
