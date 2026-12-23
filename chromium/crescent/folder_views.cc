@@ -236,6 +236,10 @@ class SidebarFolderGroup : public views::View {
     row_insets_ = insets;
     FitRows();
   }
+  // What a row in a folder `width` wide, in a list at `depth`, is inset by.
+  static gfx::Insets RowInsetsAt(int width, size_t depth) {
+    return width <= kOneIconWidth ? gfx::Insets() : FolderChildRowInsets(depth);
+  }
   void OnBoundsChanged(const gfx::Rect& previous_bounds) override {
     views::View::OnBoundsChanged(previous_bounds);
     const bool one_icon = width() > 0 && width() <= kOneIconWidth;
@@ -269,19 +273,7 @@ class SidebarFolderGroup : public views::View {
   // A little over the collapsed sidebar's rows (and what is left for a deep
   // folder in the narrowest open sidebar): room for an icon, not for an indent.
   static constexpr int kOneIconWidth = 48;
-  void FitRows() {
-    for (views::View* row : children()) {
-      if (row == children().front()) continue;  // the header
-      row->SetProperty(views::kMarginsKey, one_icon_ ? gfx::Insets() : row_insets_);
-      // A page's row holds its own space before the icon (a split's is in its
-      // layout). The collapsed row is 24 wide: the icon is in its middle.
-      if (auto* page = views::AsViewClass<views::LabelButton>(row)) {
-        gfx::Insets space = page->GetInsets();
-        space.set_left(one_icon_ ? 4 : 12);
-        page->SetBorder(views::CreateEmptyBorder(space));
-      }
-    }
-  }
+  void FitRows();  // after the rows' classes
   const bool show_backdrop_;
   gfx::Insets row_insets_;
   bool one_icon_ = false;
@@ -823,6 +815,15 @@ class FolderSplitRow : public views::View {
     MarkSidebarTabRow(this);
   }
   void OnPaint(gfx::Canvas* canvas) override;
+  // In the collapsed sidebar: the first page's icon stands for the split.
+  void SetOneIcon(bool one_icon) {
+    static_cast<views::BoxLayout*>(GetLayoutManager())->set_inside_border_insets(gfx::Insets::TLBR(0, one_icon ? 0 : 12, 0, 0));
+    for (views::View* page : children())
+      if (page != children().front() && page != button_) page->SetVisible(!one_icon);
+    one_icon_ = one_icon;
+    Update();
+    InvalidateLayout();
+  }
   // After the pages are added.
   views::View* AddRowButton(tabs::TabInterface* first) {
     // Rows in folders show no hover card.
@@ -837,7 +838,7 @@ class FolderSplitRow : public views::View {
     const views::FocusManager* focus = GetFocusManager();
     auto* strip = tabs::VerticalTabStripStateController::From(window_.get());
     UpdateSplitRowButton(button_, hovered_ || (focus && Contains(focus->GetFocusedView())),
-                         strip && strip->IsCollapsed());
+                         one_icon_ || (strip && strip->IsCollapsed()));
   }
   void OnMouseEntered(const ui::MouseEvent&) override { SetHovered(true); }
   // The row may be made again under a resting pointer: a move says so.
@@ -855,6 +856,7 @@ class FolderSplitRow : public views::View {
   base::WeakPtr<BrowserWindowInterface> window_;
   raw_ptr<views::View> button_ = nullptr;
   bool hovered_ = false;
+  bool one_icon_ = false;  // SetOneIcon
 };
 BEGIN_METADATA(FolderSplitRow)
 END_METADATA
@@ -1234,7 +1236,7 @@ class FolderPinButton : public views::LabelButton, public views::ContextMenuCont
       const int w = std::min(size.width(), end);
       const int h = std::min(size.height(), height());
       const gfx::Rect room(end - w, (height() - h) / 2, w, h);
-      layout.child_layouts.emplace_back(indicator_.get(), true, room);
+      layout.child_layouts.emplace_back(indicator_.get(), !one_icon_, room);
     }
     if (row_button_ && bounds.is_fully_bounded()) {
       const int end = std::max(0, width() - 6);
@@ -1246,6 +1248,13 @@ class FolderPinButton : public views::LabelButton, public views::ContextMenuCont
           if (child.child_view == label()) child.bounds.set_width(std::max(0, room.x() - 2 - child.bounds.x()));
     }
     return layout;
+  }
+  // In the collapsed sidebar: the icon alone, in the middle of a row 28 wide.
+  void SetOneIcon(bool one_icon) {
+    if (one_icon_ == one_icon) return;
+    one_icon_ = one_icon;
+    if (one_icon) open_insets_ = GetInsets();
+    SetBorder(views::CreateEmptyBorder(one_icon ? gfx::Insets::TLBR(0, 6, 0, 0) : open_insets_));
   }
   void RestoreSnoozedFocus(bool on_wake_button) {
     RequestFocus();
@@ -1345,6 +1354,8 @@ class FolderPinButton : public views::LabelButton, public views::ContextMenuCont
   RowDragGesture drag_;
   raw_ptr<SnoozeRowIndicator> indicator_ = nullptr;
   bool in_snoozed_ = false;
+  bool one_icon_ = false;     // SetOneIcon
+  gfx::Insets open_insets_;   // the row's own, while it is one icon
   std::u16string base_label_;
   // What the row showed last, so that a change is only a change.
   base::WeakPtr<PinRows> rows_;
@@ -1360,6 +1371,15 @@ class FolderPinButton : public views::LabelButton, public views::ContextMenuCont
 };
 BEGIN_METADATA(FolderPinButton)
 END_METADATA
+
+void SidebarFolderGroup::FitRows() {
+  for (views::View* row : children()) {
+    if (row == children().front()) continue;  // the header
+    row->SetProperty(views::kMarginsKey, one_icon_ ? gfx::Insets() : row_insets_);
+    if (auto* page = views::AsViewClass<FolderPinButton>(row)) page->SetOneIcon(one_icon_);
+    else if (auto* split = views::AsViewClass<FolderSplitRow>(row)) split->SetOneIcon(one_icon_);
+  }
+}
 
 void FolderSplitRow::OnPaint(gfx::Canvas* canvas) {
   views::View::OnPaint(canvas);
@@ -5516,7 +5536,7 @@ RowDragTarget ResolveRowDragTarget(BrowserWindowInterface* browser, views::View*
           break;
         case RowDropKind::kFirstIn: {
           gfx::Rect child_row = rows.rows[drop.row].rect;
-          const gfx::Insets insets = FolderChildRowInsets(rows.rows[drop.row].depth + 1);
+          const gfx::Insets insets = SidebarFolderGroup::RowInsetsAt(child_row.width(), rows.rows[drop.row].depth + 1);
           child_row.Inset(base::i18n::IsRTL()
                               ? gfx::Insets::TLBR(0, insets.right(), 0, insets.left())
                               : insets);
