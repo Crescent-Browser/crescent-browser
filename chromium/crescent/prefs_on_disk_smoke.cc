@@ -22,7 +22,11 @@
 #include "components/prefs/pref_service.h"
 #include "components/prefs/pref_service_factory.h"
 #include "crescent/import_persistence.h"
+#include "components/prefs/in_memory_pref_store.h"
 #include "crescent/prefs_on_disk.h"
+#include "crescent/removal_prefs.h"
+#include "crescent/workspace_registry.h"
+#include "crescent/folder_registry.h"
 
 namespace {
 
@@ -63,6 +67,78 @@ std::set<base::FilePath> Missing(const std::vector<crescent::StoredPrefs>& store
 bool Commit(PrefService* prefs, const base::FilePath& file) { return Missing({{prefs, file}}).empty(); }
 
 }  // namespace
+
+
+// Every delete writes a marker for every single thing it removes, not only for the container (docs/plans/removals-without-questions.md, 7.1), and any other reason writes none.
+base::DictValue Records(const char* list, const std::vector<std::pair<std::string, std::string>>& ids_and_spaces) {
+  base::ListValue records;
+  for (const auto& [id, space] : ids_and_spaces) {
+    base::DictValue record = base::DictValue().Set("id", id).Set("name", id);
+    if (!space.empty()) record.Set("space_id", space).Set("parent_id", "");
+    records.Append(std::move(record));
+  }
+  return base::DictValue().Set("version", 1).Set(list, std::move(records));
+}
+std::set<std::string> Things(PrefService* prefs, const char* type) {
+  std::set<std::string> out;
+  for (const crescent::removals::Marker& marker : crescent::ReadRemovalMarkers(prefs))
+    if (marker.type == type) out.insert(marker.thing);
+  return out;
+}
+void EveryThingGetsItsOwnMarker() {
+  using crescent::removals::Why;
+  auto registry = base::MakeRefCounted<PrefRegistrySimple>();
+  registry->RegisterDictionaryPref(crescent::kWorkspaceRegistryPref);
+  registry->RegisterDictionaryPref(crescent::kSidebarFoldersPref);
+  registry->RegisterListPref(crescent::kRemovalMarkersPref);
+  PrefServiceFactory factory;
+  factory.set_user_prefs(base::MakeRefCounted<InMemoryPrefStore>());
+  std::unique_ptr<PrefService> prefs = factory.Create(registry);
+  const auto spaces = [](const std::vector<std::string>& ids) {
+    base::ListValue list;
+    for (const std::string& id : ids) list.Append(base::DictValue().Set("id", id).Set("name", id));
+    return base::DictValue().Set("version", 1).Set("spaces", std::move(list));
+  };
+  prefs->SetDict(crescent::kWorkspaceRegistryPref, spaces({"s1", "s2", "s3"}));
+  prefs->SetDict(crescent::kSidebarFoldersPref, Records("folders", {{"f1", "s2"}, {"f2", "s2"}, {"f3", "s2"}, {"g1", "s1"}}));
+
+  // Delete Space: the Space and each of its folders (at every depth) have a marker; what stays has none.
+  crescent::SetSidebarFolders(prefs.get(), Records("folders", {{"g1", "s1"}}), Why::kPersonDeleted);
+  crescent::SetSpaceRegistry(prefs.get(), spaces({"s1", "s3"}), Why::kPersonDeleted);
+  Check(Things(prefs.get(), "space") == std::set<std::string>({"s2"}), "Delete Space: a marker for the Space");
+  Check(Things(prefs.get(), "folder") == std::set<std::string>({"f1", "f2", "f3"}), "Delete Space: a marker for each of its folders, none for the one that stays");
+
+  // Delete Folder: the folder and each folder inside it.
+  prefs->ClearPref(crescent::kRemovalMarkersPref);
+  prefs->SetDict(crescent::kSidebarFoldersPref, Records("folders", {{"f1", "s1"}, {"f2", "s1"}, {"f3", "s1"}}));
+  crescent::SetSidebarFolders(prefs.get(), Records("folders", {{"f1", "s1"}}), Why::kPersonDeleted);
+  Check(Things(prefs.get(), "folder") == std::set<std::string>({"f2", "f3"}) && Things(prefs.get(), "space").empty(), "Delete Folder: a marker for the folder and each one inside it");
+
+  // The same drops for any other reason write none (the apply round, a move taken back, linking, an import, a draft, the journaled Space move).
+  for (const Why why : {Why::kApplied, Why::kSameIdElsewhere, Why::kMoveTakenBack, Why::kLinking, Why::kImported, Why::kDraft, Why::kRepaired}) {
+    prefs->ClearPref(crescent::kRemovalMarkersPref);
+    prefs->SetDict(crescent::kSidebarFoldersPref, Records("folders", {{"f1", "s1"}, {"f2", "s1"}}));
+    prefs->SetDict(crescent::kWorkspaceRegistryPref, spaces({"s1", "s3"}));
+    crescent::SetSidebarFolders(prefs.get(), Records("folders", {}), why);
+    crescent::SetSpaceRegistry(prefs.get(), spaces({"s1"}), why);
+    Check(crescent::ReadRemovalMarkers(prefs.get()).empty(), std::string("no marker for ") + crescent::removals::WhyName(why));
+  }
+  // A draft Space that goes is never marked, even as the person's.
+  base::ListValue draft_list;
+  draft_list.Append(base::DictValue().Set("id", "d1").Set("name", "d").Set("draft", true));
+  prefs->SetDict(crescent::kWorkspaceRegistryPref, base::DictValue().Set("version", 1).Set("spaces", std::move(draft_list)));
+  crescent::SetSpaceRegistry(prefs.get(), spaces({"s1"}), Why::kPersonDeleted);
+  Check(crescent::ReadRemovalMarkers(prefs.get()).empty(), "a draft is no deletion");
+
+  // Imported pages never opened: a marker each.
+  crescent::MarkDeleted(prefs.get(), "pin", {"i1", "i2"});
+  Check(Things(prefs.get(), "pin") == std::set<std::string>({"i1", "i2"}), "imported pages not opened yet have a marker each");
+
+  // A marker has a random id of at most 29 characters of A-Za-z0-9_-, and the same thing never has two.
+  for (const crescent::removals::Marker& marker : crescent::ReadRemovalMarkers(prefs.get())) Check(crescent::removals::ValidMarkerId(marker.id), "a marker's id can be carried");
+  crescent::MarkDeleted(prefs.get(), "pin", {"i1"});
+  Check(crescent::ReadRemovalMarkers(prefs.get()).size() == 2, "one marker for a thing");
+}
 
 int main() {
   base::AtExitManager at_exit;
@@ -132,6 +208,7 @@ int main() {
 
   other.reset();
   prefs.reset();
+  EveryThingGetsItsOwnMarker();
   base::ThreadPoolInstance::Get()->Shutdown();
   std::printf("%d checks, %d failures\n", g_checks, g_failures);
   return g_failures ? 1 : 0;

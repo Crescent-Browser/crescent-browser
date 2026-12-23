@@ -741,6 +741,7 @@ void DeleteSpaceOf(Window window, std::string id, std::string keep_in, bool last
   if (!tabless.imported.empty()) {
     auto library = prefs->GetDict(kImportedLibraryPref).Clone();
     if (TombstoneImportedNodes(library, tabless.imported)) prefs->SetDict(kImportedLibraryPref, std::move(library));
+    if (removals::WritesMarker(why)) MarkDeleted(prefs, removals::kPin, tabless.imported);  // (each imported page not opened yet has its own marker, as each pin does)
   }
   for (auto& contents : MakeTablessPins(window.get(), tabless, id)) closing.push_back(std::move(contents));
   CloseTabs(CloseTabsIntoArchive(window.get(), closing, into), why);
@@ -1502,6 +1503,7 @@ bool DeleteFolderNow(Profile* profile, const std::string& id, removals::Why why)
   if (!forgotten.empty()) {
     auto library = prefs->GetDict(kImportedLibraryPref).Clone();
     if (TombstoneImportedNodes(library, forgotten)) prefs->SetDict(kImportedLibraryPref, std::move(library));
+    if (removals::WritesMarker(why)) MarkDeleted(prefs, removals::kPin, forgotten);
   }
   if (window)
     for (auto& made : MakeTablessPins(window, tabless, space)) contents->tabs.push_back(std::move(made));
@@ -3939,6 +3941,7 @@ void AfterRowSessionWritten(std::shared_ptr<RowMoveToProfile> move, bool written
     if (!move->forgotten.empty()) {
       auto library = source_prefs->GetDict(kImportedLibraryPref).Clone();
       if (TombstoneImportedNodes(library, move->forgotten)) source_prefs->SetDict(kImportedLibraryPref, std::move(library));
+      MarkDeleted(source_prefs, removals::kPin, move->forgotten);
     }
   } else if (!move->from_today) {
     ForgetRetainedPin(source, move->specs.front().identity, removals::Why::kPersonDeleted);

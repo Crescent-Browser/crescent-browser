@@ -159,6 +159,15 @@ void AddMarkers(PrefService* prefs, const std::vector<removals::Marker>& added) 
   if (changed) WriteRemovalMarkers(prefs, markers);
 }
 
+void MarkDeleted(PrefService* prefs, const char* type, const std::set<std::string>& things) {
+  std::vector<removals::Marker> added;
+  for (const std::string& thing : things)
+    if (!thing.empty()) added.push_back(NewMarker(type, thing));
+  if (added.empty()) return;
+  AddMarkers(prefs, added);
+  prefs->CommitPendingWrite();
+}
+
 void SetSpaceRegistry(PrefService* prefs, base::DictValue registry, removals::Why why) {
   WriteList(prefs, kWorkspaceRegistryPref, std::move(registry), why, /*spaces=*/true);
 }

@@ -28,6 +28,8 @@ void WriteRemovalMarkers(PrefService* prefs, const std::vector<removals::Marker>
 
 // A marker for a thing the person deleted (its id made now: a pin removed this moment gets its marker written with the next pass of the kept pins).
 removals::Marker NewMarker(const char* type, const std::string& thing);
+// The person deleted these things (`type`: removals::kPin, kFolder or kSpace) by a way that has no list of ours to compare (an imported page that was never opened): a marker each, committed at once.
+void MarkDeleted(PrefService* prefs, const char* type, const std::set<std::string>& things);
 // Adds the markers (a thing that has one already gets no second); no commit: the caller commits with the list the things left.
 void AddMarkers(PrefService* prefs, const std::vector<removals::Marker>& markers);
 
