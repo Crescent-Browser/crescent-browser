@@ -1,6 +1,7 @@
 // Copyright 2026 Crescent Authors. MIT License.
 #include "crescent/phone_sync.h"
 #include "crescent/look_sync_browser.h"
+#include "crescent/prefs_on_disk.h"
 #include "crescent/site_icon_sync.h"
 #include "crescent/recovery_kit_file.h"
 #include "crescent/recovery_kit_name.h"
@@ -46,6 +47,7 @@
 #include "base/values.h"
 #include "build/build_config.h"
 #include "chrome/browser/browser_process.h"
+#include "chrome/common/chrome_constants.h"
 #include "chrome/common/pref_names.h"
 #include "chrome/browser/lifetime/termination_notification.h"
 #include "chrome/browser/profiles/nuke_profile_directory_utils.h"
@@ -1129,12 +1131,19 @@ void PhoneSync::PostSend(crescent::sync::PublishSnapshot snapshot, base::OnceCal
     return;
   }
   SetOpenTabFields(ShareStore::Get()->settings(), &snapshot);
-  // The kept pins are on disk before the record may say that a pin was sent: one the record names and the next start's list lacks reads as removed (publisher.h: PublishSnapshot::pins_kept).
+  // What the record may say was sent is on disk first: a pin, Space or folder the record names and the next start lacks reads as removed (publisher.h: PublishSnapshot::pins_kept).
   FlushPinSync();
   CommitProfilePrefs(base::BindOnce(&PhoneSync::SendCommitted, weak_factory_.GetWeakPtr(), hub_generation_, std::move(snapshot), std::move(done)));
 }
 
-void PhoneSync::SendCommitted(uint64_t hub_generation, crescent::sync::PublishSnapshot snapshot, base::OnceCallback<void(PublishOutcome)> done) {
+void PhoneSync::SendCommitted(uint64_t hub_generation, crescent::sync::PublishSnapshot snapshot, base::OnceCallback<void(PublishOutcome)> done, bool on_disk) {
+  if (!on_disk) {  // a write failed: the send waits, and the gate asks again
+    LOG(WARNING) << "phone sync: a Profile's pins could not be written; nothing is sent";
+    PublishOutcome unwritten;
+    unwritten.error = "PINS_NOT_SAVED";
+    std::move(done).Run(std::move(unwritten));
+    return;
+  }
   if (!holder_ || hub_generation != hub_generation_) {  // the Hub this send was for has stopped meanwhile
     PublishOutcome stopped;
     stopped.error = "NOT_RUNNING";
@@ -1475,15 +1484,26 @@ void PhoneSync::OnApplyRead(ApplyRead read) {
   }
   const std::string record = crescent::sync::RecordTextAfterApply(plan, read.record, done, changed_browser ? CollectPublishSnapshot(nullptr, &node_ids_, nullptr, &excluded) : snapshot);
   if (record != read.record) {
+    const bool commit_first = changed_browser || prefs_unverified_;  // (an earlier round's write may have failed and this one find nothing to make)
     // The order of writes is ids, the Profiles' own files, and last the record. The record says "the browser has this", so it must never reach the disk ahead of what it describes: Chromium keeps
     // preferences in memory and writes them every ten seconds or so, and a crash in between would leave a record that names pages the Profile's files lack, which the next send reads as the
     // person having deleted them and trashes on every device. When the browser was changed here, the Profiles are committed first and the record is written when they are.
     const uint64_t generation = ++commit_generation_;
     auto write = base::BindOnce(
-        [](base::WeakPtr<PhoneSync> self, uint64_t generation, base::FilePath file, std::string text) {
+        [](base::WeakPtr<PhoneSync> self, uint64_t generation, base::FilePath file, std::string text, bool on_disk) {
           if (!self || self->commit_generation_ != generation) {
             return;  // (the watchdog let go of this commit: a record written now would go over what was written since)
           }
+          if (!on_disk) {
+            // The record must not name what the Profiles' files lack. The hold is let go of without it: the next round plans the same actions and finds them made.
+            LOG(WARNING) << "phone sync: what a phone changed could not be written; the record stays as it was";
+            self->prefs_unverified_ = true;
+            ++self->commit_generation_;
+            self->record_commit_pending_ = false;
+            self->DrainRecordOps();
+            return;
+          }
+          self->prefs_unverified_ = false;
           self->runner_->PostTask(FROM_HERE, base::BindOnce(
                                                  [](base::FilePath file, std::string text) {
                                                    if (!base::ImportantFileWriter::WriteFileAtomically(file, text, "CrescentSyncPublished")) {
@@ -1499,7 +1519,7 @@ void PhoneSync::OnApplyRead(ApplyRead read) {
           }
         },
         weak_factory_.GetWeakPtr(), generation, Directory().AppendASCII(kPublishedFile), record);
-    if (changed_browser) {
+    if (commit_first) {
       record_commit_pending_ = true;  // nothing reads or writes the record, or plans another round, until it is written
       // If a Profile's commit never answers (it went away meanwhile) the hold is let go of after 20 s, without the record: the next round plans the same actions and finds them made.
       base::SequencedTaskRunner::GetCurrentDefault()->PostDelayedTask(FROM_HERE, base::BindOnce([](base::WeakPtr<PhoneSync> self, uint64_t generation) {
@@ -1512,7 +1532,7 @@ void PhoneSync::OnApplyRead(ApplyRead read) {
       }, weak_factory_.GetWeakPtr(), generation), base::Seconds(20));
       CommitProfilePrefs(std::move(write));
     } else {
-      std::move(write).Run();
+      std::move(write).Run(/*on_disk=*/true);  // nothing of the browser's changed
     }
   }
   if (!plan.actions.empty() || !plan.error.empty() || record != read.record) {
@@ -1551,20 +1571,19 @@ void PhoneSync::OnApplyRead(ApplyRead read) {
   }
 }
 
-// Every loaded Profile's preferences are on disk when `then` runs (the browser keeps them in memory and writes them now and then).
-void PhoneSync::CommitProfilePrefs(base::OnceClosure then) {
-  std::vector<PrefService*> prefs;
+// Every loaded Profile's preferences are written (the browser keeps them in memory and writes them now and then); `then(false)` when what sync reads of them is not in the files.
+void PhoneSync::CommitProfilePrefs(base::OnceCallback<void(bool)> then) {
+  std::vector<StoredPrefs> stores;
   if (ProfileManager* manager = g_browser_process->profile_manager()) {
     for (Profile* profile : manager->GetLoadedProfiles()) {
-      if (profile->IsRegularProfile()) prefs.push_back(profile->GetPrefs());
+      if (profile->IsRegularProfile()) stores.push_back({profile->GetPrefs(), profile->GetPath().Append(chrome::kPreferencesFilename)});
     }
   }
-  if (prefs.empty()) {
-    std::move(then).Run();
+  if (stores.empty()) {
+    std::move(then).Run(true);
     return;
   }
-  auto barrier = base::BarrierClosure(prefs.size(), std::move(then));
-  for (PrefService* service : prefs) service->CommitPendingWrite(barrier);
+  CommitAndCheckOnDisk(stores, {kWorkspaceRegistryPref, kSidebarFoldersPref, kKeptPinsPref, kRemovedPinsPref}, std::move(then));
 }
 
 void PhoneSync::SaveNodeIds() {

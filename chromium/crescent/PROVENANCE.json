@@ -1392,6 +1392,15 @@
     "plan_end_text_smoke.cc": {
       "provenance": "crescent"
     },
+    "prefs_on_disk.cc": {
+      "provenance": "crescent"
+    },
+    "prefs_on_disk.h": {
+      "provenance": "crescent"
+    },
+    "prefs_on_disk_smoke.cc": {
+      "provenance": "crescent"
+    },
     "preview_look_policy.h": {
       "provenance": "crescent"
     },

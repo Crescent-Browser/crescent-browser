@@ -399,6 +399,8 @@ source_set("core") {
     "other_device_file_policy.h",
     "import_persistence.cc",
     "import_persistence.h",
+    "prefs_on_disk.cc",
+    "prefs_on_disk.h",
     "import_review.cc",
     "import_review.h",
     "browser_import_files.cc",
@@ -430,8 +432,15 @@ source_set("core") {
   if (is_mac) {
     sources += [ "source_safe_storage_mac.mm" ]
   }
-  public_deps = [ "//base", "//base:i18n", "//third_party/icu", "//url", "//components/sessions", "//crypto" ]
+  public_deps = [ "//base", "//base:i18n", "//third_party/icu", "//url", "//components/sessions", "//components/prefs", "//crypto" ]
   include_dirs = [ "." ]
+}
+
+# The commit of preferences that says whether they reached the file (prefs_on_disk.h): sync sends only then.
+executable("prefs_on_disk_smoke") {
+  testonly = true
+  sources = [ "prefs_on_disk_smoke.cc" ]
+  deps = [ ":core", "//base", "//components/prefs" ]
 }
 
 executable("pin_state_smoke") {
@@ -1767,6 +1776,7 @@ group("sync_core_smokes") {
     ":phone_sync_snooze_smoke",
     ":other_computers_smoke",
     ":phone_sync_delete_smoke",
+    ":prefs_on_disk_smoke",
     ":profile_delete_smoke",
     ":content_blocking_smoke",
     ":sync_header_smoke",
