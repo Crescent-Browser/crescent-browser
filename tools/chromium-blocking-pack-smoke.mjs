@@ -111,7 +111,8 @@ async function newProfile(name, {ads = true, prefs = {}} = {}) {
     crescent: {content_blocking: {ads_and_trackers: ads, cookie_banners: true}, shortcut_overrides: {version: 2, bindings: F9}}}));
   return profile;
 }
-const start = (profile, {switches = true, extraArgs = []} = {}) => H.launch(profile, {resolver, background: false,
+let latest = null;                                       // for the message of a failed run
+const start = async (profile, {switches = true, extraArgs = []} = {}) => latest = await H.launch(profile, {resolver, background: false,
   extraArgs: ['--enable-logging=stderr', '--vmodule=blocking_pack*=1', ...(switches ? [`--crescent-blocking-pack-id=${PACK_ID}`,
     `--crescent-blocking-pack-url=http://127.0.0.1:${PORT}/pack-manifest.json`, `--crescent-blocking-pack-key=${KEY}`] : []), ...extraArgs]});
 
@@ -233,7 +234,7 @@ try {
     await kept('a description signed by somebody else');
     serve(v2, 2, {body: Buffer.concat([v2.body.subarray(0, -1), Buffer.from([v2.body.at(-1) ^ 1])])});
     await kept('a file that is not the one described');
-    serve(v2, 2, {change: {minAppVersion: '99.0.0'}});
+    serve(v2, 2, {change: {minAppVersion: '9999.0.0'}});
     await kept('a pack for a newer browser');
     serve({...foreign, version: '1.0.4'}, 2);
     await kept('a pack signed with another key, honestly described');
@@ -292,6 +293,8 @@ try {
   await writeFile(reportPath, JSON.stringify({pass: true, date: new Date().toISOString(), pack: REAL ? 'real' : 'stand-in', checks, scenarios}, null, 2) + '\n');
   console.log(`BLOCKING_PACK_SMOKE_PASS ${checks.length}`);
 } catch (error) {
+  console.error((latest?.output() ?? '').split('\n').filter(line => /Crescent|blocking_pack|extension/i.test(line)).slice(-20).join('\n'));
+  console.error('asked for:', hits.filter(h => h.path.startsWith('/pack')).map(h => h.path).slice(-6));
   await mkdir(join(reportPath, '..'), {recursive: true});
   await writeFile(reportPath, JSON.stringify({pass: false, checks, error: String(error.stack || error), scenarios}, null, 2) + '\n').catch(() => {});
   throw error;

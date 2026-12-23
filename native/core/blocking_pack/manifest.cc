@@ -150,8 +150,8 @@ Verdict Verify(std::string_view envelope, const std::vector<update::PinnedKey>& 
   if (!manifest) return refuse(Result::kInvalidField);
   if (manifest->pack_id != device.pack_id) return refuse(Result::kWrongPack);
   if (manifest->sequence < device.last_sequence) return refuse(Result::kRollback);
-  const auto app = update::ParseVersion(device.app_version);
-  if (!app || *app < *update::ParseVersion(manifest->min_app_version)) return refuse(Result::kNeedsNewerApp);
+  // A release says 0.2.0; a development build still carries Chromium's own four numbers, and is newer than any release.
+  if (CompareVersions(device.app_version, manifest->min_app_version).value_or(-1) < 0) return refuse(Result::kNeedsNewerApp);
   return Verdict{Result::kAccept, std::move(manifest)};
 }
 

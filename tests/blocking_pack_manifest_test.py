@@ -48,6 +48,8 @@ def build_vectors(ed25519):
         case('valid-second-signature-unknown', 'accept', both, version='2026.1223.1', sequence=7),
         case('sequence-lower', 'rollback', envelope(), {'lastSequence': 8}),
         case('app-too-old', 'needs-newer-app', envelope(), {'appVersion': '0.1.9'}),
+        case('app-newer', 'accept', envelope(), {'appVersion': '0.10.0'}, version='2026.1223.1', sequence=7),
+        case('app-version-of-a-development-build', 'accept', envelope(), {'appVersion': '160.0.8171.0'}, version='2026.1223.1', sequence=7),
         case('app-version-unreadable', 'needs-newer-app', envelope(), {'appVersion': ''}),
         case('another-pack', 'wrong-pack', envelope(), {'packId': 'p' * 32}),
         case('changed-after-signing', 'bad-signature', changed),
