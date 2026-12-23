@@ -2116,6 +2116,42 @@ PublishPlan PlanPublish(const PublishSnapshot& now, const Published& record, con
     }
     std::erase_if(dropped_now, [&](const std::string& id) { return !dropped_set.count(id); });
   }
+  // A folder the browser dropped may hold, on the Hub, what the browser never had in it: a page a phone added while this computer was offline (apply.cc does not make it: its folder is
+  // gone here), or one moved in there. To trash the folder would take that with it, unseen, and no answer to a question about a removal covered it. So such a folder stays, with the
+  // dropped folders above it, and apply.h brings it back with what is left in it: what the person did remove still goes, each on its own. A folder with no page in it keeps nothing, and a
+  // Space or a Profile the person deletes takes everything it has on the Hub (apply_test: a Profile's last Space deleted with a phone's pin).
+  if (view.known()) {
+    std::set<std::string> folders, staying;
+    for (const std::string& id : dropped_now) {
+      if (before.entries.at(id).type == "folder") folders.insert(id);
+    }
+    if (!folders.empty()) {
+      for (const auto& [id, parent] : *hub_parents) {
+        if (dropped_set.count(id) || plan.opened.count(id)) continue;  // the person's own removal, or a pin that is this device's open tab now
+        if (hub) {
+          if (const auto node = hub->find(id); node != hub->end() && node->second.type == "folder") continue;
+        }
+        std::vector<std::string> above;  // the dropped folders it is in
+        std::string at = id;
+        for (size_t step = 0; step <= hub_parents->size() + 1; ++step) {
+          std::string up;
+          if (!view.Parent(at, &up) || up == "trash") break;
+          if (up == "root") {  // live
+            staying.insert(above.begin(), above.end());
+            break;
+          }
+          at = StripFav(up);
+          if (folders.count(at)) above.push_back(at);
+          else if (dropped_set.count(at)) break;  // in a Space or Profile that goes
+        }
+      }
+    }
+    for (const std::string& id : staying) {
+      dropped_set.erase(id);
+      plan.released.insert(id);
+    }
+    std::erase_if(dropped_now, [&](const std::string& id) { return !dropped_set.count(id); });
+  }
   const uint64_t generation = before.generation + (dropped_now.empty() ? 0 : 1);
   after.generation = generation;
   for (const auto& [id, e] : before.entries) {

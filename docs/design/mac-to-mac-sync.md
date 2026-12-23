@@ -159,6 +159,7 @@ Why not one shared list: a tab closed on one Mac would have to close on the othe
 | One moves a pin, the other deletes it | The pin stays where it was moved; the Hub gets it back (`apply.h:10-13`). |
 | One edits a pin's address, the other deletes it | The pin is deleted on both. |
 | One deletes a folder, the other adds a pin to it while offline | The folder and the pin stay on both: the pin was never sent, and a folder is removed only with everything in it (`apply.cc:473`). This is why a joined Mac does not queue while the Hub is off. |
+| The same, and the one that added the pin was first | The same: the one that deleted the folder sends the removal of what it had in it, each on its own, and keeps the folder, which comes back with what it never had there (`publisher.cc`, `PlanPublish`). A Space or a Profile that is deleted takes everything in it. |
 | Both reorder a list | The order the Hub ordered later. |
 | Both rename the same Profile (2026-12-07, section 17) | Each Mac's own rename stands and is sent; the rename the Hub got last is then on the Hub and both Macs. |
 

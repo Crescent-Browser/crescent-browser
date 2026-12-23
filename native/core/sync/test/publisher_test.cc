@@ -737,6 +737,64 @@ Json MoveOp(const char* id, const char* parent, const char* pos) {
   return op;
 }
 
+// A folder the browser deletes may hold on the Hub a page the browser never had there: it is not trashed with that page in it, and what the person did delete still goes.
+void UnseenInADeletedFolder() {
+  g_scenario = "unseen in a deleted folder";
+  auto create = [](const char* id, const char* type, const char* parent) {
+    Json op = Json::MakeObject();
+    op.Set("op", "node.create"); op.Set("id", id); op.Set("type", type); op.Set("parent", parent); op.Set("pos", "t");
+    Json group = Json::MakeObject();
+    if (std::string(type) == "pin") { group.Set("url", "https://example.com/phone"); group.Set("title", "From the phone"); op.Set("content", group); }
+    else { group.Set("name", "Folder"); op.Set("meta", group); }
+    return op;
+  };
+  auto erase = [](PublishSnapshot* snap, const std::set<std::string>& ids) { std::erase_if(snap->nodes, [&](const PublishNode& n) { return ids.count(n.id) > 0; }); };
+  auto places = [](Host* host) {
+    std::map<std::string, std::string> at;
+    for (const Json& n : host->Nodes()) at[S(n, "id")] = S(n, "parent");
+    return at;
+  };
+  // The phone's page in the folder itself; then in a folder inside it (both stay); then the whole Space, which takes all of it.
+  enum class Where { kFolder, kInnerFolder, kSpaceDeleted };
+  for (const Where where : {Where::kFolder, Where::kInnerFolder, Where::kSpaceDeleted}) {
+    const bool inner = where == Where::kInnerFolder, space = where == Where::kSpaceDeleted;
+    Host host;
+    Published record;
+    PublishSnapshot snap = Basic();
+    if (inner) snap.nodes.push_back(Group("fold2", "folder", "fold1", "Inner"));
+    PlanAndApply(&host, snap, &record, "base");
+    Json ops = Json::MakeArray(); ops.Push(create("phone-pin", "pin", inner ? "fold2" : "fold1"));
+    Check(Ok(host.Command(PhoneCommand(ops))), "the phone adds a pin to the folder");
+    erase(&snap, space ? std::set<std::string>{"space1", "fold1", "pin1", "pin2", "pin3"} : std::set<std::string>{"fold1", "fold2", "pin3"});
+    const PublishPlan plan = PlanAndApply(&host, snap, &record, "deleted");
+    std::map<std::string, std::string> at = places(&host);
+    if (space) {
+      Check(at["space1"] == "trash" && at["fold1"] == "space1" && at["phone-pin"] == "fold1" && Count(plan, "node.trash") == 1, "a deleted Space takes what is in its folders");
+      continue;
+    }
+    Check(at["fold1"] == "space1" && at["phone-pin"] == (inner ? "fold2" : "fold1") && (!inner || at["fold2"] == "fold1"), "the folder stays live with the phone's pin in it");
+    Check(at["pin3"] == "trash" && Count(plan, "node.trash") == 1, "what the person deleted is in the Trash");
+    Check(plan.released.count("fold1") && !record.entries.count("fold1") && plan.released.count("fold2") == (inner ? 1u : 0u), "the record lets go of what stays, so apply brings it back");
+    Check(PlanPublish(snap, record, "br0wser1").ops == 0, "and nothing more is sent about it before it is back");
+    std::set<std::string> made;
+    for (const ApplyAction& action : PlanApply(snap, record, HubNodes(host.hub->Call("tree", Json::MakeObject()))).actions)
+      if (action.kind == ApplyAction::Kind::kCreate) made.insert(action.id);
+    Check(made == (inner ? std::set<std::string>{"fold1", "fold2", "phone-pin"} : std::set<std::string>{"fold1", "phone-pin"}), "the browser makes the folder again, with only what it never had");
+  }
+  // A published page a phone moved into the folder, which the browser still has elsewhere, is the same case: it would be trashed with the folder.
+  Host host;
+  Published record;
+  PublishSnapshot snap = Basic();
+  PlanAndApply(&host, snap, &record, "base");
+  Json ops = Json::MakeArray(); ops.Push(MoveOp("pin1", "fold1", "t"));
+  Check(Ok(host.Command(PhoneCommand(ops))), "the phone moves a pin into the folder");
+  erase(&snap, {"fold1", "pin3"});
+  PlanAndApply(&host, snap, &record, "folder deleted around a moved pin");
+  std::map<std::string, std::string> at = places(&host);
+  Check(at["fold1"] == "space1" && at["pin1"] == "fold1" && at["pin3"] == "trash", "the folder stays for the pin moved into it");
+}
+
+
 void WhereThingsReallyAre() {
   g_scenario = "where things really are";
   auto nested = []() {
@@ -8345,6 +8403,7 @@ int main() {
   ComingBack();
   WhatAPhoneMoved();
   TheHubKnowsBest();
+  UnseenInADeletedFolder();
   WhereThingsReallyAre();
   ConfirmingWhatTheHubTook();
   ConfirmAgainstMadeUpNodes();
