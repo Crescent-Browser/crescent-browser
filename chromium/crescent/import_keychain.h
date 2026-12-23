@@ -54,12 +54,13 @@ inline EncryptedFiles FindEncryptedFiles(const base::ListValue* issues) {
 inline std::string EncryptedFilesNote(const ImportSourceInfo& source, SourceSafeStorage::State state,
                                       EncryptedFiles files, std::string_view retry) {
   if (!files.not_read && !files.older_copy) return std::string();
-  const std::string name(source.name), item = "“" + KeychainItem(source) + "”";
+  const std::string name(source.name);
   const std::string result = files.not_read ? "they aren’t listed" : "Crescent listed an older copy of them";
 #if BUILDFLAG(IS_WIN)
   return name + " keeps some bookmarks or tabs encrypted. Crescent doesn’t read encrypted files on a PC, so " +
          result + ".";
 #else
+  const std::string item = "“" + KeychainItem(source) + "”";
   switch (state) {
     case SourceSafeStorage::State::kMissing: {
       std::string note = "Crescent couldn’t find " + item + " in your Keychain, so " + name +
