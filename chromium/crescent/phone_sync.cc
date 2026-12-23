@@ -1737,8 +1737,7 @@ void PhoneSync::CopyPairingCode() {
 
 void PhoneSync::RemoveEndedCode() {
   if (copied_code_.empty() || view_.pairing_url == copied_code_) return;
-  copied_code_.clear();
-  code_copy_.Remove();
+  if (code_copy_.Remove()) copied_code_.clear();  // (a clipboard another program has just then is asked for again at the next look)
 }
 
 void PhoneSync::Tell(const std::u16string& message) {
