@@ -404,12 +404,19 @@ enum class LinkStep {
   kKeepApart,       // the person chose to keep this Profile on this Mac only: a new Profile gets the Hub's library
 };
 enum class Choice { kNone, kMerge, kKeep };
-inline LinkStep NextLinkStep(bool already_linked, bool hub_mac_known_absent, bool hub_mac_present, bool profile_readable, bool starter, bool has_own_library, Choice choice) {
+// `synced_for`: the account whose library this computer's Profile has synced (Local State, kSyncedAccountsPref), "" for none.
+inline bool HoldsAnotherAccountsLibrary(std::string_view synced_for, std::string_view account) {
+  return !synced_for.empty() && !account.empty() && synced_for != account;
+}
+// `another_accounts`: the Profile holds what another account's library put there. It is never merged into this one's, and the person is not asked: the Hub's library gets a new Profile.
+inline LinkStep NextLinkStep(bool already_linked, bool hub_mac_known_absent, bool hub_mac_present, bool profile_readable, bool starter, bool has_own_library, Choice choice,
+                             bool another_accounts = false) {
   if (already_linked) return LinkStep::kNothing;
   if (!hub_mac_present) return hub_mac_known_absent ? LinkStep::kUpdateHubMac : LinkStep::kWaitForHubMac;
   if (!profile_readable) return LinkStep::kWaitForProfile;
   if (starter) return LinkStep::kLinkNow;
   if (!has_own_library) return LinkStep::kWaitForProfile;
+  if (another_accounts) return LinkStep::kKeepApart;
   switch (choice) {
     case Choice::kMerge: return LinkStep::kLinkNow;
     case Choice::kKeep: return LinkStep::kKeepApart;

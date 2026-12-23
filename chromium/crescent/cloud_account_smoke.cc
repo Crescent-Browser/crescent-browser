@@ -307,6 +307,12 @@ void ReplicaSlotRules() {
   CHECK(OtherPairingHere({}, nobodys, "acct-a", hub_b));                    // nobody can say whose it is: hosting waits (never deleted on a guess)
   CHECK(!OtherPairingHere({}, nobodys, "acct-a", hub_c));                   // it is shown to be this account's own
 
+  // Another account's pairing does not keep this account from its own library on Crescent Cloud; it does keep it from making one out of what is here, until its own pairing has joined.
+  CHECK(!crescent::cloud::OtherPairingRefusesCloud(true, false, false));
+  CHECK(crescent::cloud::OtherPairingRefusesCloud(true, true, false));
+  CHECK(!crescent::cloud::OtherPairingRefusesCloud(true, true, true));
+  CHECK(!crescent::cloud::OtherPairingRefusesCloud(false, true, false));
+
   // A Hub of another account: only an owner that is recorded and differs counts; an old Hub with no recorded owner is treated as before.
   CHECK(HubOwnerIsAnotherAccount("acct-a", "acct-b"));
   CHECK(!HubOwnerIsAnotherAccount("acct-a", "acct-a"));

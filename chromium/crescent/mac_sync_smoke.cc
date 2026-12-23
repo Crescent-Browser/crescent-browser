@@ -151,6 +151,11 @@ void Linking() {
   Check(NextLinkStep(false, false, true, true, false, true, Choice::kKeep) == S::kKeepApart, "keep leaves it and makes a new Profile for the Hub's library");
   Check(NextLinkStep(false, false, true, true, false, false, Choice::kMerge) == S::kWaitForProfile, "neither starter nor own library (cannot tell yet): wait, whatever was chosen");
   Check(NextLinkStep(false, false, true, true, true, false, Choice::kKeep) == S::kLinkNow, "a starter Profile links whatever the choice");
+  Check(NextLinkStep(false, false, true, true, false, true, Choice::kNone, true) == S::kKeepApart && NextLinkStep(false, false, true, true, false, true, Choice::kMerge, true) == S::kKeepApart,
+        "what another account's library put in a Profile is never merged into this one's: nothing is asked, and a new Profile gets the Hub's library");
+  Check(NextLinkStep(false, false, true, true, true, false, Choice::kNone, true) == S::kLinkNow, "with nothing of its own left in it, it links");
+  Check(HoldsAnotherAccountsLibrary("user-a", "user-b") && !HoldsAnotherAccountsLibrary("user-a", "user-a") && !HoldsAnotherAccountsLibrary("", "user-b") && !HoldsAnotherAccountsLibrary("user-a", ""),
+        "another account's is one synced for a different account, when both are known");
 }
 
 void Rounds() {

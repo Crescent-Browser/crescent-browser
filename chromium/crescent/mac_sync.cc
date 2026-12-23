@@ -329,6 +329,24 @@ std::string FolderOf(Profile* profile) {
   return profile->GetPath().BaseName().AsUTF8Unsafe();
 }
 
+// The Profile in `folder` syncs the library of the account whose pairing is open: written down for the next account that signs in here (kSyncedAccountsPref).
+void NoteSynced(const std::string& folder) {
+  auto* local = g_browser_process ? g_browser_process->local_state() : nullptr;
+  const std::string& account = DesktopSyncJoin::Get()->account_owner();
+  if (!local || account.empty() || folder.empty()) return;
+  const std::string* known = local->GetDict(kSyncedAccountsPref).FindString(folder);
+  if (known && *known == account) return;
+  base::DictValue all = local->GetDict(kSyncedAccountsPref).Clone();
+  all.Set(folder, account);
+  local->SetDict(kSyncedAccountsPref, std::move(all));
+}
+
+bool HoldsAnotherAccounts(const std::string& folder) {
+  auto* local = g_browser_process ? g_browser_process->local_state() : nullptr;
+  const std::string* synced = local ? local->GetDict(kSyncedAccountsPref).FindString(folder) : nullptr;
+  return synced && HoldsAnotherAccountsLibrary(*synced, DesktopSyncJoin::Get()->account_owner());
+}
+
 // Whether a regular Profile of this browser other than the one in `folder` already holds `id` as its Hub id (as its pref says: nothing is made). Two Profiles here never hold one id.
 bool OtherProfileHoldsId(const std::string& id, const std::string& folder) {
   auto* manager = g_browser_process ? g_browser_process->profile_manager() : nullptr;
@@ -1461,6 +1479,7 @@ void MacSync::OnRead(uint64_t id, ReadResult read) {
   for (const sync::HubProfileInfo& info : sync::LiveHubProfiles(r.hub)) live_hub_profiles_.insert(info.id);
   links_ = read.links;
   view_.linked = !links_.empty();
+  for (const auto& [folder, remote] : links_) NoteSynced(folder);
   // The other computers' open tabs: kept as read, a read of another vault replaces them, and they are shown through the ids as they are now (the ones of the last round; a Space this round
   // adopts is mapped, and shown, when the round has installed its ids: SendStep).
   if (!read.vault.empty() && read.vault != other_vault_) {
@@ -1828,6 +1847,9 @@ MacSync::LibraryWork MacSync::LibraryWorkNow() {
     WriteLibraryMemory(memory);
   }
   held.merge(managed);
+  for (const std::string& folder : folders) {
+    if (HoldsAnotherAccounts(folder)) held.insert(folder);  // (never put into this account's library by itself)
+  }
   for (const std::string& folder : folders) {
     if (rests(folder)) held.insert(folder);
   }
@@ -2272,9 +2294,10 @@ void MacSync::DoLinkStep(uint64_t id) {
   // The Hub Profile it would be linked to must be live on the Hub.
   const auto hub_profile = r.hub.find(remote);
   const bool hub_has_profile = hub_profile != r.hub.end() && hub_profile->second.type == "profile" && hub_profile->second.parent == "root";
-  const Choice choice = via_pending ? Choice::kMerge : choice_;
-  const LinkStep step = NextLinkStep(/*already_linked=*/false, hub_mac_known_absent_ && !via_pending, !remote.empty() && (via_pending || !hub_mac_known_absent_), readable, starter || via_pending,
-                                     HasOwnLibrary(facts), choice);
+  const bool another = !starter && profile == SignedInProfile() && HoldsAnotherAccounts(FolderOf(profile));
+  const Choice choice = via_pending && !another ? Choice::kMerge : choice_;
+  const LinkStep step = NextLinkStep(/*already_linked=*/false, hub_mac_known_absent_ && !via_pending, !remote.empty() && (via_pending || !hub_mac_known_absent_), readable, starter || (via_pending && !another),
+                                     HasOwnLibrary(facts), choice, another);
   if (via_pending) {
     Qa(base::DictValue().Set("event", "link-decide").Set("step", static_cast<int>(step)).Set("starter", starter).Set("readable", readable).Set("spaces", static_cast<int>(facts.spaces))
            .Set("folders", static_cast<int>(facts.folders)).Set("pins", static_cast<int>(facts.pins)).Set("hubHasProfile", hub_has_profile));
@@ -2492,6 +2515,7 @@ void MacSync::FinishLink(uint64_t id, bool ok) {
     EndRound(id, true);
     return;
   }
+  NoteSynced(round_->link_folder);
   // (The Hub's other Profiles were planned when the pull began, before this link: ReconcilePull makes them once the Hub's own Profile is linked, one reserved folder each.)
   merge_actor_pending_ = true;  // the first send after a link is the link's merge
   coverage_.Reset();
