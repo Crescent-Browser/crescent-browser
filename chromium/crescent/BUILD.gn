@@ -1039,7 +1039,7 @@ source_set("phone_sync_collect") {
 executable("phone_sync_collect_smoke") {
   testonly = true
   sources = [ "phone_sync_collect_smoke.cc" ]
-  deps = [ ":phone_sync_collect", "//base" ]
+  deps = [ ":notices_public", ":phone_sync_collect", "//base" ]
 }
 # Deleting a Profile: the pure rules (the typed name, the counts, the choice for Spaces, the send before the delete, the host's list of deleted Profiles).
 source_set("profile_delete_policy") {
