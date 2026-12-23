@@ -57,6 +57,7 @@
 #include "chrome/browser/ui/profiles/profile_picker.h"
 #include "chrome/common/chrome_constants.h"
 #include "crescent/import_persistence.h"
+#include "crescent/prefs_on_disk.h"
 #include "chrome/browser/ui/chrome_pages.h"
 #include "chrome/browser/ui/startup/startup_tab.h"
 #include "chrome/browser/ui/startup/startup_tab_provider.h"
@@ -3062,7 +3063,7 @@ void MacSync::CommitProfilesVerified(std::vector<Profile*> profiles, base::OnceC
           Expect check;
           check.file = profile->GetPath().Append(chrome::kPreferencesFilename);
           // Every preference an apply round can change: a value it set must be on disk, and one it cleared must be gone from the file.
-          for (const char* key : {kWorkspaceRegistryPref, kSidebarFoldersPref, kImportedLibraryPref}) {
+          for (const char* key : {kWorkspaceRegistryPref, kSidebarFoldersPref, kImportedLibraryPref, kKeptPinsPref, kRemovedPinsPref}) {
             const PrefService::Preference* pref = prefs->FindPreference(key);
             if (!pref) continue;
             if (pref->IsDefaultValue()) check.absent.push_back(key);
@@ -3101,7 +3102,10 @@ void MacSync::CommitProfilesVerified(std::vector<Profile*> profiles, base::OnceC
       },
       std::move(weak), std::move(done));
   auto barrier = base::BarrierClosure(profiles.size() + 1, std::move(verify));
-  for (Profile* profile : profiles) profile->GetPrefs()->CommitPendingWrite(barrier);
+  for (Profile* profile : profiles) {
+    for (const char* key : {kWorkspaceRegistryPref, kSidebarFoldersPref, kImportedLibraryPref, kKeptPinsPref, kRemovedPinsPref}) MarkForWriting(profile->GetPrefs(), key);  // (a write that failed is made again)
+    profile->GetPrefs()->CommitPendingWrite(barrier);
+  }
   if (g_browser_process && g_browser_process->local_state()) g_browser_process->local_state()->CommitPendingWrite(barrier);
   else barrier.Run();
 }
@@ -3202,19 +3206,27 @@ void MacSync::SendStep(uint64_t id) {
           self->EndRound(id, true);
       },
       weak_.GetWeakPtr(), id, std::move(snapshot), merge);
-  // The kept pins of the linked Profiles are on disk before the record may say that a pin was sent: one the record names and the next start's list lacks reads as removed
-  // (native/core/sync/publisher.h: PublishSnapshot::pins_kept).
+  // What the record may say was sent is on disk first: a pin, Space or folder the record names and the next start lacks reads as removed
+  // (native/core/sync/publisher.h: PublishSnapshot::pins_kept). A write that failed holds the send (crescent/prefs_on_disk.h).
   FlushPinSync();
-  std::vector<PrefService*> prefs;
+  std::vector<StoredPrefs> stores;
   for (const auto& [folder, remote] : links_) {
-    if (Profile* profile = ProfileOfFolder(folder)) prefs.push_back(profile->GetPrefs());
+    if (Profile* profile = ProfileOfFolder(folder)) stores.push_back({profile->GetPrefs(), profile->GetPath().Append(chrome::kPreferencesFilename)});
   }
-  if (prefs.empty()) {
+  if (stores.empty()) {
     std::move(send).Run();
     return;
   }
-  auto barrier = base::BarrierClosure(prefs.size(), std::move(send));
-  for (PrefService* service : prefs) service->CommitPendingWrite(barrier);
+  CommitAndCheckOnDisk(stores, {kWorkspaceRegistryPref, kSidebarFoldersPref, kKeptPinsPref, kRemovedPinsPref}, base::BindOnce(
+      [](base::WeakPtr<MacSync> self, uint64_t id, base::OnceClosure send, bool on_disk) {
+        if (on_disk) {
+          std::move(send).Run();
+          return;
+        }
+        LOG(WARNING) << "sync: a Profile's pins could not be written; nothing is sent";
+        if (self) self->EndRound(id, true);
+      },
+      weak_.GetWeakPtr(), id, std::move(send)));
 }
 
 void MacSync::OnSent(uint64_t id, SendResult sent) {
