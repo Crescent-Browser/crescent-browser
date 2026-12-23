@@ -102,15 +102,19 @@ LibraryFilterChip::LibraryFilterChip(base::WeakPtr<const LibraryKeyboardWatch> w
   UseLibraryRing(this, std::nullopt, std::move(watch));
   SetHorizontalAlignment(gfx::ALIGN_CENTER);
   SetElideBehavior(gfx::ELIDE_TAIL);
-  SetTooltipText(name);
   GetViewAccessibility().SetRole(ax::mojom::Role::kToggleButton);
-  GetViewAccessibility().SetName(name);
+  SetTip(name);
   Update();
 }
 LibraryFilterChip::~LibraryFilterChip() = default;
 void LibraryFilterChip::SetLook(const std::u16string& text, const std::u16string& name) {
   SetText(text);
-  SetTooltipText(name);
+  SetTip(name);
+}
+void LibraryFilterChip::SetTip(const std::u16string& name) {
+  // Off macOS the view with the keyboard shows its tooltip, also when a click on Filter moves the keyboard here: none that only repeats the chip.
+  const bool same = name == GetText() && views::LabelButton::CalculatePreferredSize({}).width() <= kMaxWidth;
+  SetTooltipText(same ? std::u16string() : name);
   GetViewAccessibility().SetName(name);
 }
 bool LibraryFilterChip::OnKeyPressed(const ui::KeyEvent& event) {

@@ -13,6 +13,9 @@ says is what GN gets.
 With --chromium SRC it also says whether the PGO profile the pinned checkout
 names for Mac arm64 has been fetched (it is needed for chrome_pgo_phase = 2);
 --require-pgo-profile makes a missing one an error. Nothing is built or fetched.
+
+It also holds tools/chromium-args.windows.gn, the development settings for Windows,
+to tools/chromium-args.gn: the same, without the macOS keys and with the CPU.
 """
 import argparse
 import re
@@ -22,6 +25,10 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 DEVELOPMENT = ROOT / 'tools/chromium-args.gn'
 PRODUCTION = ROOT / 'tools/chromium-args.production.gn'
+WINDOWS = ROOT / 'tools/chromium-args.windows.gn'
+# The only ways the Windows development file differs from the macOS one.
+MAC_ONLY = ('use_system_xcode', 'mac_min_system_version')
+WINDOWS_ONLY = {'target_cpu': '"x64"'}
 # key: (development value or None when unset, production value)
 INTENDED = {
     'is_component_build': ('true', 'false'),
@@ -130,12 +137,23 @@ def check(development, production):
     return problems
 
 
+def check_windows(development, windows):
+    """Problems (strings); empty when the Windows file differs from the development one only as it must."""
+    problems = [f'Windows file: {key} is a macOS key' for key in MAC_ONLY if key in windows]
+    problems += [f'Windows file: {key} must be {value}, is {windows.get(key)}'
+                 for key, value in WINDOWS_ONLY.items() if windows.get(key) != value]
+    for key in sorted(set(development) | set(windows)):
+        if key not in MAC_ONLY and key not in WINDOWS_ONLY and development.get(key) != windows.get(key):
+            problems.append(f'Windows file: {key} is {windows.get(key)}, the development file has {development.get(key)}')
+    return problems
+
+
 def pgo_profile(source, target='mac-arm'):
     """(profile name, fetched?) for the pinned checkout, or (None, False)."""
     txt = Path(source) / f'chrome/build/{target}.pgo.txt'
     if not txt.is_file():
         return None, False
-    name = txt.read_text().strip()
+    name = txt.read_text(encoding='utf-8').strip()
     return name, (Path(source) / 'chrome/build/pgo_profiles' / name).is_file()
 
 
@@ -143,18 +161,20 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('--development', type=Path, default=DEVELOPMENT)
     parser.add_argument('--production', type=Path, default=PRODUCTION)
+    parser.add_argument('--windows', type=Path, default=WINDOWS)
     parser.add_argument('--chromium', type=Path, help='a Chromium src checkout to look for the PGO profile in')
     parser.add_argument('--require-pgo-profile', action='store_true')
     parser.add_argument('--arch', choices=sorted(PGO_FILES), default='arm64',
                         help='the macOS target, which decides the PGO profile looked for (default arm64)')
     args = parser.parse_args(argv)
     try:
-        development = parse(args.development.read_text(), args.development.name)
-        production = parse(args.production.read_text(), args.production.name)
+        development = parse(args.development.read_text(encoding='utf-8'), args.development.name)
+        production = parse(args.production.read_text(encoding='utf-8'), args.production.name)
+        windows = parse(args.windows.read_text(encoding='utf-8'), args.windows.name)
     except (OSError, ValueError) as error:
         print(error, file=sys.stderr)
         return 1
-    problems = check(development, production)
+    problems = check(development, production) + check_windows(development, windows)
     if args.chromium:
         for target in PGO_FILES[args.arch]:
             name, fetched = pgo_profile(args.chromium, target)

@@ -439,7 +439,9 @@ void FileSettings::WriteUpgradeKeys(std::vector<UpgradeKey> keys, size_t index, 
   }
   const config::SettingSpec* spec = keys[index].spec.get();
   // The same write as Settings makes (comments kept, a backup of the file first, an editor's save in the middle is tried once more).
-  Write(spec->pref, keys[index].value,
+  // The value is taken out first: a call's arguments are made in any order (last to first on Windows), and one of them takes the keys away.
+  config::PrefValue value = keys[index].value;
+  Write(spec->pref, std::move(value),
         base::BindOnce(
             [](base::WeakPtr<FileSettings> self, std::vector<UpgradeKey> keys, size_t index, UpgradeResult result, UpgradeCallback done, std::u16string error) {
               if (!self) return;

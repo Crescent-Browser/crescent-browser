@@ -7,6 +7,7 @@
 #pragma once
 #include <algorithm>
 #include <cstddef>
+#include <cstdlib>
 #include <map>
 #include <optional>
 #include <set>
@@ -224,6 +225,15 @@ inline int BoardListScrollStep(int top, int bottom, int y, int band = 36) {
   if (from_top < band) return -((band - from_top) / 4 + 1);
   if (from_bottom <= band) return (band - from_bottom) / 4 + 1;
   return 0;
+}
+
+// Windows' wheel over something that only scrolls sideways (the footer's Space icons, the board): how far the offset goes down
+// for one message. A wheel notch down, or a tilt to the right (positive `x`), shows what is further along.
+inline int SidewaysWheelDelta(int x, int y) { return std::abs(x) >= std::abs(y) ? -x : y; }
+// A card's own list keeps a vertical wheel while it can scroll that way (`y` positive: up).
+inline bool ListKeepsWheel(int x, int y, float offset, int content_height, int visible_height) {
+  if (std::abs(y) <= std::abs(x)) return false;
+  return y > 0 ? offset > 0 : offset < content_height - visible_height;
 }
 
 }  // namespace crescent

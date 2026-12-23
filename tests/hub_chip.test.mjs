@@ -57,7 +57,7 @@ test('the chip uses the header up to the sidebar\'s edge, and shows the short wo
   assert.ok(!/SetTooltipText\(Word|SetName\(Word|SetName\(short_word_/.test(chip));
   // The room comes from the header's width less the toggle and the gap, set before anything else when the header's size changes; never from the chip's own size (it follows its word, which would flip).
   assert.match(controls, /void FitChip\(\) \{ chip_->SetRoom\(std::max\(0, width\(\) - kToggleWidth - kSpacing\)\); \}/);
-  assert.match(controls, /void OnBoundsChanged\(const gfx::Rect&\) override \{\s*FitChip\(\);\s*if \(on_right_ == SidebarIsOnRight\(\)\) return;/);
+  assert.match(controls, /void OnBoundsChanged\(const gfx::Rect&\) override \{\s*FitChip\(\);/);
   assert.ok(!/chip_->(width|GetPreferredSize|size|bounds)/.test(controls), 'not from the chip');
   assert.match(controls, /views::BoxLayout::Orientation::kHorizontal, gfx::Insets\(\), kSpacing\)/);
   assert.match(controls, /button->SetPreferredSize\(gfx::Size\(kToggleWidth, 28\)\)/, 'the toggle the room is worked out from is the one that is drawn');

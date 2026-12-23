@@ -1149,8 +1149,9 @@ bool MacSync::OwnTabsOwed(uint64_t id, const std::set<std::string>& closed_profi
   }
   const phone_sync::OwnTabsAction action = phone_sync::OwnTabsWithoutCoverage(share->loaded(), share->settings().open_tabs, !closed.empty(), phone_sync::BrowserIsQuitting(), phone_sync::AnyProfileRestoring());
   if (action == phone_sync::OwnTabsAction::kNone || (action == phone_sync::OwnTabsAction::kForget && forget_done_)) return false;
+  auto task = base::BindOnce(&OwnTabsTask, action, closed);  // before the reply takes the set away: a call's arguments are made in any order
   const bool queued = DesktopSyncJoin::Get()->PostToReplica<ForgetOutcome>(
-      base::BindOnce(&OwnTabsTask, action, closed),
+      std::move(task),
       base::BindOnce([](base::WeakPtr<MacSync> self, uint64_t id, phone_sync::OwnTabsAction action, std::set<std::string> closed, ForgetOutcome out) {
         if (!self || !self->round_ || self->round_->id != id) return;
         const bool failed = !out.ran || !out.error.empty();

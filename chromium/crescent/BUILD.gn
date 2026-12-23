@@ -260,6 +260,9 @@ executable("download_choices_smoke") {
     "//testing/gtest",
   ]
   data_deps = [ "//chrome:packed_resources", "//ui/resources:ui_test_pak" ]
+  if (is_win) {
+    deps += [ "//chrome/install_static/test:test_support" ]
+  }
 }
 # The page bar above every page: the pure rules and the declarations other
 # targets call. Definitions are compiled into
@@ -488,10 +491,13 @@ executable("updater_smoke") {
   sources = [ "updater/updater_smoke.cc" ]
   deps = [ ":update_core", "//base", "//url" ]
 }
-executable("native_messaging_smoke") {
-  testonly = true
-  sources = [ "native_messaging_dirs.h", "native_messaging_smoke.cc" ]
-  deps = [ "//base" ]
+# Windows finds native messaging hosts in the registry: the folder lookup order is for macOS (and builds on Linux).
+if (!is_win) {
+  executable("native_messaging_smoke") {
+    testonly = true
+    sources = [ "native_messaging_dirs.h", "native_messaging_smoke.cc" ]
+    deps = [ "//base" ]
+  }
 }
 # Which keychain item holds a directory's Safe Storage key (port plan PR 3).
 source_set("keychain_namespace") {
@@ -499,10 +505,12 @@ source_set("keychain_namespace") {
   deps = [ "//base" ]
 }
 # Reading the directory for it (POSIX); the decision itself stays pure.
-source_set("keychain_files") {
-  sources = [ "keychain_files.cc", "keychain_files.h" ]
-  public_deps = [ ":keychain_namespace" ]
-  deps = [ "//base" ]
+if (!is_win) {
+  source_set("keychain_files") {
+    sources = [ "keychain_files.cc", "keychain_files.h" ]
+    public_deps = [ ":keychain_namespace" ]
+    deps = [ "//base" ]
+  }
 }
 if (is_mac) {
   source_set("keychain_startup") {
@@ -520,10 +528,13 @@ if (is_mac) {
     frameworks = [ "AppKit.framework" ]
   }
 }
-executable("keychain_namespace_smoke") {
-  testonly = true
-  sources = [ "keychain_namespace_smoke.cc" ]
-  deps = [ ":keychain_files", ":keychain_namespace", "//base" ]
+# Windows has no Keychain: its key is held by DPAPI, and there are no record files to read.
+if (!is_win) {
+  executable("keychain_namespace_smoke") {
+    testonly = true
+    sources = [ "keychain_namespace_smoke.cc" ]
+    deps = [ ":keychain_files", ":keychain_namespace", "//base" ]
+  }
 }
 # Asking the Keychain again when the person chooses Try again (keychain_retry_policy.h is the rule, pure; keychain_retry.cc gives it Chromium's OSCryptAsync). Chromium asks once at
 # launch and keeps the answer for the whole run; this hands out that answer for work nobody is waiting on and asks again, once, for work a person is waiting on. It is compiled into
@@ -743,6 +754,14 @@ source_set("appearance") {
   public = [ "appearance.h" ]
   public_deps = [ "//components/prefs" ]
 }
+# The sidebar's row sizes and its edge: the rules, and the one set of metrics the whole browser reads.
+component("tab_appearance") {
+  output_name = "crescent_tab_appearance"
+  public = [ "tab_appearance.h" ]
+  sources = [ "tab_appearance.cc" ]
+  defines = [ "IS_CRESCENT_TAB_APPEARANCE_IMPL" ]
+  public_deps = [ "//base" ]
+}
 # Whole-window themes: per-Profile settings, the theme catalog and resolved
 # tokens. Skia-free like :appearance, and reads no file (:theme_files does).
 source_set("themes") {
@@ -768,6 +787,12 @@ source_set("theme_mixer") {
   public_deps = [ ":themes" ]
   deps = [ "//base", "//chrome/browser/ui/color:color_headers", "//skia", "//ui/color" ]
 }
+# Symbolic links and locked folders, or their stand-ins on Windows, for the smokes that check what happens with one.
+source_set("smoke_files") {
+  testonly = true
+  sources = [ "smoke_files.h" ]
+  public_deps = [ "//base", "//base/test:test_support" ]
+}
 # Test-only: loads the shipped themes from the staged source tree, as the browser does from its app.
 source_set("theme_test_support") {
   testonly = true
@@ -776,8 +801,8 @@ source_set("theme_test_support") {
 }
 executable("theme_smoke") {
   testonly = true
-  sources = [ "look_history.h", "page_frame.h", "tab_appearance.h", "theme_slots.h", "theme_smoke.cc" ]
-  deps = [ ":theme_mixer", ":theme_test_support", ":workspace_registry", "//base", "//chrome/browser/ui/color:color_headers", "//components/prefs", "//components/prefs:test_support", "//ui/color", "//ui/gfx" ]
+  sources = [ "look_history.h", "page_frame.h", "theme_slots.h", "theme_smoke.cc" ]
+  deps = [ ":tab_appearance", ":theme_mixer", ":theme_test_support", ":workspace_registry", "//base", "//chrome/browser/ui/color:color_headers", "//components/prefs", "//components/prefs:test_support", "//ui/color", "//ui/gfx" ]
 }
 # The built-in themes read from files give exactly what the constexpr tables gave, and a damaged install still works.
 executable("theme_files_smoke") {
@@ -795,13 +820,13 @@ executable("user_themes_smoke") {
 executable("theme_save_smoke") {
   testonly = true
   sources = [ "look_history.h", "onboarding_spaces.h", "theme_save.h", "theme_save_smoke.cc" ]
-  deps = [ ":config_service", ":theme_files", ":theme_test_support", ":workspace_prefs", "//base", "//base/test:test_support", "//components/prefs", "//components/prefs:test_support" ]
+  deps = [ ":config_service", ":smoke_files", ":theme_files", ":theme_test_support", ":workspace_prefs", "//base", "//base/test:test_support", "//components/prefs", "//components/prefs:test_support" ]
 }
 # Live theme reload and Follow Omarchy: the browser's own start and watchers over temporary folders.
 executable("theme_live_smoke") {
   testonly = true
   sources = [ "look_history.h", "theme_choices.h", "theme_live_smoke.cc", "theme_save.h" ]
-  deps = [ ":config_service", ":theme_files", ":theme_mixer", ":theme_test_support", ":workspace_prefs", "//base", "//base/test:test_support", "//components/prefs", "//components/prefs:test_support", "//ui/gfx" ]
+  deps = [ ":config_service", ":smoke_files", ":theme_files", ":theme_mixer", ":theme_test_support", ":workspace_prefs", "//base", "//base/test:test_support", "//components/prefs", "//components/prefs:test_support", "//ui/gfx" ]
 }
 # Native Prism logo mesh and faceted surface painters.
 source_set("prism") {
@@ -813,7 +838,7 @@ source_set("prism") {
 source_set("workspace_prefs") {
   sources = [ "settings_pref_observations.cc", "settings_profile_counts.cc" ]
   public = [ "workspace_prefs.h", "space_move_row.h", "space_row_order_policy.h", "replica_slots_prefs.h", "snapshot_policy.h", "settings_policy.h", "app_icon_catalog.h", "settings_icon_policy.h", "settings_actions.h", "settings_pref_observations.h", "settings_features.h", "settings_profile_counts.h", "crescent_export.h", "archive_export.h", "boost_policy.h", "boost_store.h" ]
-  public_deps = [ ":appearance", ":command_bar_rank", ":cloud_account_policy", ":themes", ":workspace_registry", ":core", ":profile_delete_policy", "//components/prefs", "//url" ]
+  public_deps = [ ":appearance", ":tab_appearance", ":command_bar_rank", ":cloud_account_policy", ":themes", ":workspace_registry", ":core", ":profile_delete_policy", "//components/prefs", "//url" ]
 }
 
 # The registry's default keys in Chromium's accelerator tables (issue #282): linked by the three files that hold those tables.
@@ -850,6 +875,7 @@ executable("file_keybindings_smoke") {
     "//components/prefs:test_support",
     "//ui/base",
     "//ui/events",
+    "//ui/strings:ui_strings",
   ]
 }
 
@@ -894,7 +920,7 @@ executable("command_bar_smoke") {
 executable("browser_import_smoke") {
   testonly = true
   sources = [ "browser_import_smoke.cc", "import_default_policy.h", "import_icon_policy.h", "other_device_file_policy.h" ]
-  deps = [ ":theme_test_support", ":core", ":login_database", ":themes", "//components/tab_groups", "//sql", "//third_party/boringssl", "//third_party/sqlite", "//ui/base" ]
+  deps = [ ":smoke_files", ":theme_test_support", ":core", ":login_database", ":themes", "//components/tab_groups", "//sql", "//third_party/boringssl", "//third_party/sqlite", "//ui/base" ]
 }
 
 # Real Mojo quarantine reply lifetime regression, without the full test suite.
@@ -934,11 +960,12 @@ template("portable_cpp") {
 # native/core/** headers and did not rebuild an object when one changed. PR #347 added a field to struct Node in model.h; objects built earlier kept the old
 # layout, were linked with new ones, and every Hub or joined client aborted in ~Node ("pointer being freed was not allocated"). clang's -sys-header-deps puts
 # system headers in the -MMD depfile (a second -MD is refused by -Werror as an unused argument); every target that gets this config, through its configs or
-# through public_configs, is tracked. Windows builds record headers through /showIncludes:user and are not covered by this yet.
-# Check on the build machine: "ninja -t deps obj/crescent/sync_core/apply.o" must list native/core/sync/model.h.
+# through public_configs, is tracked. Windows builds record headers
+# through /showIncludes:user, which leaves them out in the same way and takes the same flag.
+# Check on the build machine: "ninja -t deps obj/crescent/sync_core/apply.o" (.obj on Windows) must list native/core/sync/publisher.h.
 config("sync_include") {
   if (is_win) {
-    cflags = [ "/imsvc" + rebase_path("//crescent", root_build_dir) ]  # clang-cl's spelling of -isystem
+    cflags = [ "/imsvc" + rebase_path("//crescent", root_build_dir), "-Xclang", "-sys-header-deps" ]  # /imsvc is clang-cl's spelling of -isystem
   } else {
     cflags = [ "-isystem", rebase_path("//crescent", root_build_dir), "-Xclang", "-sys-header-deps" ]
   }
@@ -1252,7 +1279,7 @@ source_set("config_service") {
 executable("config_reset_smoke") {
   testonly = true
   sources = [ "config_reset_smoke.cc" ]
-  deps = [ ":config_service", "//base", "//base/test:test_support" ]
+  deps = [ ":config_service", ":smoke_files", "//base", "//base/test:test_support" ]
 }
 executable("hooks_smoke") {
   testonly = true
@@ -1262,7 +1289,7 @@ executable("hooks_smoke") {
 executable("commands_file_smoke") {
   testonly = true
   sources = [ "commands_file_smoke.cc" ]
-  deps = [ ":config_service", "//base", "//base/test:test_support", "//components/prefs", "//components/prefs:test_support" ]
+  deps = [ ":config_service", ":smoke_files", "//base", "//base/test:test_support", "//components/prefs", "//components/prefs:test_support" ]
 }
 executable("links_file_smoke") {
   testonly = true
@@ -1277,10 +1304,10 @@ executable("file_settings_smoke") {
 executable("config_service_smoke") {
   testonly = true
   sources = [ "config_service_smoke.cc" ]
-  deps = [ ":config_service", "//base", "//base/test:test_support" ]
+  deps = [ ":config_service", ":smoke_files", "//base", "//base/test:test_support" ]
 }
 # The shipped defaults, inside the app as Contents/Resources/defaults (read-only; an update replaces them with the app).
-# Only macOS packages them so far. Linux and Windows packaging must ship defaults/** too (settings.toml, links.toml, commands.jsonc, keybindings.reference.toml, migrations, themes):
+# macOS and Windows package them. On Windows they are the folder "defaults" next to chrome.exe (ConfigService::DefaultsFolderForApp). Linux packaging must ship defaults/** too (settings.toml, links.toml, commands.jsonc, keybindings.reference.toml, migrations, themes):
 # without it there are no example files and every theme is drawn as one that could not be read.
 # The built-in theme folders (issue #281). List every folder of defaults/themes here.
 crescent_shipped_themes = [ "afterglow", "eclipse", "lumen", "meridian", "prism" ]
@@ -1313,22 +1340,66 @@ if (is_mac) {
     outputs = [ "{{bundle_resources_dir}}/defaults/migrations/{{source_file_part}}" ]
   }
 }
+if (is_win) {
+  copy("crescent_default_files") {
+    sources = [ "defaults/commands.jsonc", "defaults/keybindings.reference.toml", "defaults/links.toml", "defaults/settings.toml" ]
+    outputs = [ "$root_out_dir/defaults/{{source_file_part}}" ]
+  }
+  foreach(theme, crescent_shipped_themes) {
+    copy("crescent_default_theme_$theme") {
+      sources = [ "defaults/themes/$theme/crescent.toml" ]
+      outputs = [ "$root_out_dir/defaults/themes/$theme/{{source_file_part}}" ]
+    }
+  }
+  copy("crescent_default_hooks") {
+    sources = [ "defaults/hooks/README" ]
+    outputs = [ "$root_out_dir/defaults/hooks/{{source_file_part}}" ]
+  }
+  # The same list as crescent_default_migrations above: a new migration goes in both.
+  copy("crescent_default_migrations") {
+    sources = [ "defaults/migrations/README" ]
+    outputs = [ "$root_out_dir/defaults/migrations/{{source_file_part}}" ]
+  }
+  group("crescent_defaults") {
+    data_deps = [
+      ":crescent_default_files",
+      ":crescent_default_hooks",
+      ":crescent_default_migrations",
+    ]
+    foreach(theme, crescent_shipped_themes) {
+      data_deps += [ ":crescent_default_theme_$theme" ]
+    }
+  }
+}
 # The built-in extension's files, inside the app's resources folder as "crescent_blocking" (the browser loads it from there as a component extension).
+# chrome::DIR_RESOURCES is the framework's Resources folder on macOS and the folder "resources" next to chrome.exe on Windows.
+if (is_mac || is_win) {
+  crescent_blocking_extension_files = [
+    "content_blocking/extension/LICENSE.txt",
+    "content_blocking/extension/NOTICE.txt",
+    "content_blocking/extension/content_script.js",
+    "content_blocking/extension/hiding-cookie-banners.json",
+    "content_blocking/extension/lists-manifest.json",
+    "content_blocking/extension/manifest.json",
+    "content_blocking/extension/rules-ads.json",
+    "content_blocking/extension/rules-cookie-banners.json",
+    "content_blocking/extension/rules-trackers.json",
+    "content_blocking/extension/service_worker.js",
+  ]
+}
 if (is_mac) {
   bundle_data("crescent_blocking_extension") {
-    sources = [
-      "content_blocking/extension/LICENSE.txt",
-      "content_blocking/extension/NOTICE.txt",
-      "content_blocking/extension/content_script.js",
-      "content_blocking/extension/hiding-cookie-banners.json",
-      "content_blocking/extension/lists-manifest.json",
-      "content_blocking/extension/manifest.json",
-      "content_blocking/extension/rules-ads.json",
-      "content_blocking/extension/rules-cookie-banners.json",
-      "content_blocking/extension/rules-trackers.json",
-      "content_blocking/extension/service_worker.js",
-    ]
+    sources = crescent_blocking_extension_files
     outputs = [ "{{bundle_resources_dir}}/crescent_blocking/{{source_file_part}}" ]
+  }
+} else if (is_win) {
+  copy("crescent_blocking_extension_files") {
+    sources = crescent_blocking_extension_files
+    outputs = [ "$root_out_dir/resources/crescent_blocking/{{source_file_part}}" ]
+  }
+  # A data dependency, so that the files are in the list of what the browser needs at run time (gn desc ... runtime_deps).
+  group("crescent_blocking_extension") {
+    data_deps = [ ":crescent_blocking_extension_files" ]
   }
 }
 # The All Snoozed panel's list, row words and empty state (all_snoozed_policy.h).
@@ -1590,7 +1661,7 @@ executable("site_icon_store_smoke") {
 executable("theme_sync_smoke") {
   testonly = true
   sources = [ "theme_sync_smoke.cc" ]
-  deps = [ ":sync_crypto", ":theme_sync_host", ":theme_test_support", "//base", "//base/test:test_support" ]
+  deps = [ ":smoke_files", ":sync_crypto", ":theme_sync_host", ":theme_test_support", "//base", "//base/test:test_support" ]
 }
 portable_cpp("sync_link_smoke") {
   kind = "executable"

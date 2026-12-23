@@ -766,7 +766,7 @@ void PageBar::Layout(PassKey) {
     if (visible) view->SetBoundsRect(bounds);
   };
 
-  int x = kPageBarPadding + role_.buttons_room;
+  int x = kPageBarPadding + (role_.buttons_trailing ? 0 : role_.buttons_room);
   place(toggle_, plan.toggle, ButtonBounds(x, h));
   if (plan.toggle) x += kSlot;
   place(back_, plan.back, ButtonBounds(x, h));
@@ -785,7 +785,8 @@ void PageBar::Layout(PassKey) {
   const int leading_end = x;
 
   // At the end, from the edge inwards.
-  int right = width() - kPageBarPadding;
+  const int bar_end = width() - (role_.buttons_trailing ? role_.buttons_room : 0);
+  int right = bar_end - kPageBarPadding;
   auto place_end = [&](views::View* view, bool visible) {
     if (visible) right -= kPageBarButton;
     place(view, visible, ButtonBounds(right, h));
@@ -858,7 +859,7 @@ void PageBar::Layout(PassKey) {
   // warning goes to the bar's end, up to whatever button is there, so it stays
   // clear of the window buttons.
   if (plan.warning && slot.width < lead) {
-    const int end = right_start == width() - kPageBarPadding ? width() : right_start - kPageBarGap;
+    const int end = right_start == bar_end - kPageBarPadding ? bar_end : right_start - kPageBarGap;
     slot = {std::max(0, end - lead), lead};
   }
   warning_->SetVisible(plan.warning);
@@ -1222,8 +1223,22 @@ void PageBar::CloseSitePanel() {
   if (panel_ && !panel_->IsClosed()) panel_->Close();
 }
 
+void PageBar::CloseSitePanelThen(base::OnceClosure then) {
+#if BUILDFLAG(IS_WIN)
+  if (panel_) {
+    after_panel_ = std::move(then);
+    CloseSitePanel();
+    return;
+  }
+#else
+  CloseSitePanel();
+#endif
+  base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE, std::move(then));
+}
+
 void PageBar::OnWidgetDestroying(views::Widget* widget) {
   widget->RemoveObserver(this);
+  if (after_panel_) base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE, std::move(after_panel_));
   // Released on a later task: the widget is still being torn down here.
   base::SingleThreadTaskRunner::GetCurrentDefault()->DeleteSoon(FROM_HERE, std::move(panel_));
   base::SingleThreadTaskRunner::GetCurrentDefault()->DeleteSoon(FROM_HERE, std::move(panel_delegate_));

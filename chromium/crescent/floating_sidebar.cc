@@ -41,10 +41,10 @@
 
 namespace crescent {
 namespace internal {
-// Whether AppKit is tracking a native menu or a window resize
-// (floating_sidebar_mac.mm). The window gets no pointer events meanwhile.
+// Whether the system is tracking a native menu or a window resize
+// (floating_sidebar_mac.mm, input_state_win.cc). The window gets no pointer events meanwhile.
 bool IsTrackingEvents();
-#if !BUILDFLAG(IS_MAC)
+#if !BUILDFLAG(IS_MAC) && !BUILDFLAG(IS_WIN)
 bool IsTrackingEvents() { return false; }
 #endif
 }  // namespace internal

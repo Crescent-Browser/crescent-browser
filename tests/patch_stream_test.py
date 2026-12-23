@@ -1,11 +1,16 @@
 """Patch stack tests on a throwaway git repository; Chromium is not touched."""
 import importlib.util, os, subprocess, tempfile, unittest
 from pathlib import Path
+from unittest import mock
 
 spec = importlib.util.spec_from_file_location('patch_stream', Path(__file__).parents[1] / 'tools/patch_stream.py')
 patch_stream = importlib.util.module_from_spec(spec); spec.loader.exec_module(patch_stream)
 
 BASE = '\n'.join(f'line {i}' for i in range(1, 41)) + '\n'
+
+
+def write(path, text):
+    path.write_bytes(text.encode())  # LF on every system: Windows' text mode would write CRLF
 
 
 def git(cwd, *args, check=True):
@@ -21,8 +26,9 @@ class Stack(unittest.TestCase):
         git(self.src, 'init', '-q')
         git(self.src, 'config', 'user.email', 'test@example.invalid')
         git(self.src, 'config', 'user.name', 'Test')
+        git(self.src, 'config', 'core.autocrlf', 'false')  # Git for Windows' default would rewrite the fixture's line endings
         for name in ('a.txt', 'b.txt', 'c.txt'):
-            (self.src / name).write_text(BASE)
+            write(self.src / name, BASE)
         git(self.src, 'add', '.')
         git(self.src, 'commit', '-q', '-m', 'base')
         self.patches = self.root / 'patches'
@@ -36,8 +42,8 @@ class Stack(unittest.TestCase):
         for file, (number, text) in edits.items():
             lines = (self.src / file).read_text().split('\n')
             lines[number - 1] = text
-            (self.src / file).write_text('\n'.join(lines))
-        (self.patches / name).write_text(git(self.src, 'diff'))
+            write(self.src / file, '\n'.join(lines))
+        write(self.patches / name, git(self.src, 'diff'))
         git(self.src, 'checkout', '-q', '--', '.')  # back to the base for the next patch
 
     def stack(self):
@@ -82,8 +88,8 @@ class Stack(unittest.TestCase):
         git(self.src, 'apply', '--index', str(self.stack()[0]))
         lines = (self.src / 'a.txt').read_text().split('\n')
         lines[11] = 'later change'
-        (self.src / 'a.txt').write_text('\n'.join(lines))
-        (self.patches / '0002.patch').write_text(git(self.src, 'diff'))  # against 0001's result
+        write(self.src / 'a.txt', '\n'.join(lines))
+        write(self.patches / '0002.patch', git(self.src, 'diff'))  # against 0001's result
         git(self.src, 'reset', '-q', '--hard')
         # On its own against the base, 0002 does not apply; as a stack it does.
         self.assertTrue(subprocess.run(['git', 'apply', '--check', str(self.stack()[1])], cwd=self.src,
@@ -103,8 +109,8 @@ class Stack(unittest.TestCase):
         git(self.src, 'apply', '--index', str(self.stack()[0]))
         lines = (self.src / 'a.txt').read_text().split('\n')
         lines[11] = 'later change'
-        (self.src / 'a.txt').write_text('\n'.join(lines))
-        (self.patches / '0002.patch').write_text(git(self.src, 'diff'))
+        write(self.src / 'a.txt', '\n'.join(lines))
+        write(self.patches / '0002.patch', git(self.src, 'diff'))
         git(self.src, 'reset', '-q', '--hard')
         self.make('0003.patch', {'b.txt': (3, 'third')})
         self.assertEqual(patch_stream.apply(self.src, self.stack()), (True, ''))
@@ -125,9 +131,9 @@ class Stack(unittest.TestCase):
         self.assertEqual((self.src / 'a.txt').read_text(), before)  # the first was not undone either
 
     def test_unapply_removes_files_the_stack_added(self):
-        (self.src / 'new.txt').write_text('added\n')
+        write(self.src / 'new.txt', 'added\n')
         git(self.src, 'add', '-N', 'new.txt')
-        (self.patches / '0001.patch').write_text(git(self.src, 'diff'))
+        write(self.patches / '0001.patch', git(self.src, 'diff'))
         git(self.src, 'rm', '-q', '-f', '--cached', 'new.txt')
         (self.src / 'new.txt').unlink()
         self.assertEqual(patch_stream.apply(self.src, self.stack()), (True, ''))
@@ -137,18 +143,18 @@ class Stack(unittest.TestCase):
 
     def test_patched_files_reads_the_base_not_the_work_tree(self):
         self.make('0001.patch', {'a.txt': (5, 'one')})
-        (self.src / 'a.txt').write_text('the work tree is in some other state\n')
+        write(self.src / 'a.txt', 'the work tree is in some other state\n')
         base = {name: BASE.encode() for name in ('a.txt', 'b.txt', 'c.txt')}
         final = patch_stream.patched_files(self.stack(), base.get)
         self.assertEqual(final['a.txt'].decode().split('\n')[4], 'one')
         self.assertEqual(list(final), ['a.txt'])
 
     def test_patched_files_adds_and_deletes(self):
-        (self.src / 'new.txt').write_text('added\n')
+        write(self.src / 'new.txt', 'added\n')
         git(self.src, 'add', '-N', 'new.txt')
         git(self.src, 'rm', '-q', '--cached', 'c.txt')
         (self.src / 'c.txt').unlink()
-        (self.patches / '0001.patch').write_text(git(self.src, 'diff', 'HEAD'))
+        write(self.patches / '0001.patch', git(self.src, 'diff', 'HEAD'))
         git(self.src, 'reset', '-q', '--hard')
         base = {name: BASE.encode() for name in ('a.txt', 'b.txt', 'c.txt')}
         final = patch_stream.patched_files(self.stack(), base.get)
@@ -161,6 +167,17 @@ class Stack(unittest.TestCase):
         with self.assertRaises(ValueError):
             patch_stream.patched_files(self.stack(), base.get)
 
+
+    @unittest.skipUnless(os.name == 'nt', 'core.autocrlf is left alone elsewhere')
+    def test_a_global_autocrlf_setting_does_not_reach_patched_files(self):
+        self.make('0001.patch', {'a.txt': (5, 'one')})
+        git(self.src, 'config', '--unset', 'core.autocrlf')
+        base = {'a.txt': BASE.encode()}
+        settings = {'GIT_CONFIG_COUNT': '1', 'GIT_CONFIG_KEY_0': 'core.autocrlf', 'GIT_CONFIG_VALUE_0': 'true'}
+        with mock.patch.dict(os.environ, settings):
+            self.assertNotIn(b'\r', patch_stream.patched_files(self.stack(), base.get)['a.txt'])
+            self.assertEqual(patch_stream.apply(self.src, self.stack()), (True, ''))
+        self.assertNotIn(b'\r', (self.src / 'a.txt').read_bytes())
 
     def test_relative_patch_paths_work(self):
         self.make('0001.patch', {'a.txt': (5, 'one')})
@@ -178,9 +195,10 @@ class Stack(unittest.TestCase):
 
 
     def test_unsafe_paths_in_a_patch_are_refused_everywhere(self):
-        for name in ('../secret.txt', '/etc/passwd', 'a/../../x', 'a//b', './x'):
+        windows = ('..\\secret.txt', 'C:/secret.txt') if os.name == 'nt' else ()  # ordinary file names elsewhere
+        for name in ('../secret.txt', '/etc/passwd', 'a/../../x', 'a//b', './x', *windows):
             text = f'diff --git a/{name} b/{name}\n--- a/{name}\n+++ b/{name}\n@@ -1 +1 @@\n-x\n+y\n'
-            (self.patches / '0001.patch').write_text(text)
+            write(self.patches / '0001.patch', text)
             with self.subTest(name=name):
                 ok, message = patch_stream.check(self.src, self.stack())
                 self.assertFalse(ok)
@@ -217,7 +235,7 @@ class Stack(unittest.TestCase):
 
     def test_a_quoted_path_in_a_diff_header_is_refused_not_dropped(self):
         text = 'diff --git "a/caf\\303\\251.txt" "b/caf\\303\\251.txt"\n--- "a/caf\\303\\251.txt"\n+++ "b/caf\\303\\251.txt"\n@@ -1 +1 @@\n-x\n+y\n'
-        (self.patches / '0001.patch').write_text(text)
+        write(self.patches / '0001.patch', text)
         with self.assertRaises(ValueError):
             patch_stream.files_of(self.stack())
         ok, message = patch_stream.check(self.src, self.stack())

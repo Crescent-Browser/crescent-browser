@@ -3,7 +3,7 @@
 // Appearance row): how many Favorites sit in a row of the sidebar, and
 // whether tabs that aren't loaded are drawn dimmer. Both are per Profile.
 // Part 3: how tall the sidebar's rows are and how far apart, and which edge
-// of the window the sidebar sits on. Pure; tested in theme_smoke
+// of the window the sidebar sits on. Tested in theme_smoke
 // (TAB_APPEARANCE_PASS). Applied by the pinned tab container (Favorites grid),
 // TabView (dimming), the layout constants and the tab containers (row height
 // and gap) and the browser view's layout (the edge).
@@ -12,6 +12,8 @@
 #include <algorithm>
 #include <array>
 #include <cstdint>
+
+#include "base/component_export.h"
 
 namespace crescent {
 
@@ -100,11 +102,9 @@ struct SidebarMetrics {
   bool on_right = false;
   bool operator==(const SidebarMetrics&) const = default;
 };
-// Default visibility: the one object is shared by every library that includes this.
-[[gnu::visibility("default")]] inline SidebarMetrics& CurrentSidebarMetrics() {
-  static SidebarMetrics metrics;
-  return metrics;
-}
+// Defined in tab_appearance.cc, a library of its own in a development build: the layout constants are linked into more than one shared library (browser_ui_views and chrome), and on Windows each
+// would have its own copy of a static in this header.
+COMPONENT_EXPORT(CRESCENT_TAB_APPEARANCE) SidebarMetrics& CurrentSidebarMetrics();
 // Builds rows with a given set of metrics for a moment (a window of one Profile rebuilding while another
 // Profile's window is in front), then puts the shared ones back.
 class ScopedSidebarMetrics {

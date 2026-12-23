@@ -200,6 +200,9 @@
     "browser_import_view.cc": {
       "provenance": "crescent"
     },
+    "browser_keys_interactive_uitest.cc": {
+      "provenance": "crescent"
+    },
     "bulk_tabs.h": {
       "provenance": "crescent"
     },
@@ -809,6 +812,9 @@
       "provenance": "crescent"
     },
     "imported_state.h": {
+      "provenance": "crescent"
+    },
+    "input_state_win.cc": {
       "provenance": "crescent"
     },
     "join_prompt.h": {
@@ -1464,6 +1470,9 @@
     "quick_window_hotkey_mac.mm": {
       "provenance": "crescent"
     },
+    "quick_window_hotkey_win.cc": {
+      "provenance": "crescent"
+    },
     "quick_window_policy.h": {
       "provenance": "crescent"
     },
@@ -1625,6 +1634,9 @@
     "sidebar_commands.h": {
       "provenance": "crescent"
     },
+    "sidebar_drag_interactive_uitest.cc": {
+      "provenance": "crescent"
+    },
     "sidebar_drop_resolver.h": {
       "provenance": "crescent"
     },
@@ -1635,6 +1647,12 @@
       "provenance": "crescent"
     },
     "sidebar_hover_cards.h": {
+      "provenance": "crescent"
+    },
+    "sidebar_interactive_test.cc": {
+      "provenance": "crescent"
+    },
+    "sidebar_interactive_test.h": {
       "provenance": "crescent"
     },
     "sidebar_keys.h": {
@@ -1713,6 +1731,9 @@
       "provenance": "crescent"
     },
     "site_preview_smoke.cc": {
+      "provenance": "crescent"
+    },
+    "smoke_files.h": {
       "provenance": "crescent"
     },
     "snapshot_capture.cc": {
@@ -2011,6 +2032,9 @@
     "sync_store_smoke.cc": {
       "provenance": "crescent"
     },
+    "tab_appearance.cc": {
+      "provenance": "crescent"
+    },
     "tab_appearance.h": {
       "provenance": "crescent"
     },
@@ -2236,7 +2260,9 @@
       "0009-engine-media-and-network.patch",
       "0010-desktop-hub-client.patch",
       "0011-in-app-updater.patch",
-      "0012-onboarding-native.patch"
+      "0012-onboarding-native.patch",
+      "0020-windows.patch",
+      "0021-windows-brand-assets.patch"
     ]
   }
 }

@@ -9,6 +9,9 @@
 //   --install also writes the branding assets into .cache/chromium/src
 //   (chrome/app/theme/chromium/...); export them with
 //   python3 tools/export-chromium-patches.py (0005 brand-assets patch).
+//   --windows makes only the Windows icons (chrome/app/theme/chromium/win) and
+//   writes them into the checkout (patch 0021). It runs on any system, with any
+//   Chromium browser, and leaves every macOS and Linux asset alone.
 import {spawn, spawnSync} from 'node:child_process';
 import {mkdtemp, mkdir, readFile, rm, writeFile, readdir, copyFile} from 'node:fs/promises';
 import {existsSync} from 'node:fs';
@@ -20,11 +23,13 @@ import {connectCDP} from './chromium-cdp-client.mjs';
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const args = process.argv.slice(2);
 const install = args.includes('--install');
+const windows = args.includes('--windows');
 const browserArg = args.includes('--browser') ? args[args.indexOf('--browser') + 1] : null;
 const browser = browserArg || [
   'build/qa-parity-17/Crescent Browser.app/Contents/MacOS/Crescent Browser',
   '.cache/chromium/src/out/Crescent/Crescent Browser.app/Contents/MacOS/Crescent Browser',
-].map(p => join(root, p)).find(existsSync);
+  '.cache/chromium/src/out/Crescent/chrome.exe',
+].map(p => join(root, p)).concat('C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe').find(existsSync);
 if (!browser) throw new Error('No Crescent browser binary found; pass --browser');
 
 const preview = join(root, 'research/design/prism-apply/icons');
@@ -58,6 +63,41 @@ async function cdpPage() {
   throw new Error('Renderer page did not load');
 }
 
+// A Windows .ico: uncompressed 32-bit frames, and the 256 px one as PNG (as Chromium's own icons are).
+function icoFile(frames) {
+  const header = Buffer.alloc(6 + 16 * frames.length);
+  header.writeUInt16LE(1, 2);
+  header.writeUInt16LE(frames.length, 4);
+  let offset = header.length;
+  const bodies = frames.map(({size, rgba, png}, index) => {
+    let body = png;
+    if (!body) {
+      const maskRow = Math.ceil(size / 32) * 4;
+      body = Buffer.alloc(40 + size * size * 4 + maskRow * size);
+      body.writeUInt32LE(40, 0);
+      body.writeInt32LE(size, 4);
+      body.writeInt32LE(size * 2, 8);  // The colors and the mask below them.
+      body.writeUInt16LE(1, 12);
+      body.writeUInt16LE(32, 14);
+      body.writeUInt32LE(size * size * 4 + maskRow * size, 20);
+      for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
+        const from = (y * size + x) * 4, row = size - 1 - y, to = 40 + (row * size + x) * 4;
+        body[to] = rgba[from + 2]; body[to + 1] = rgba[from + 1]; body[to + 2] = rgba[from]; body[to + 3] = rgba[from + 3];
+        if (!rgba[from + 3]) body[40 + size * size * 4 + row * maskRow + (x >> 3)] |= 0x80 >> (x & 7);
+      }
+    }
+    const at = 6 + 16 * index;
+    header[at] = header[at + 1] = size === 256 ? 0 : size;
+    header.writeUInt16LE(1, at + 4);
+    header.writeUInt16LE(32, at + 6);
+    header.writeUInt32LE(body.length, at + 8);
+    header.writeUInt32LE(offset, at + 12);
+    offset += body.length;
+    return body;
+  });
+  return Buffer.concat([header, ...bodies]);
+}
+
 const written = [];
 try {
   const cdp = await cdpPage();
@@ -77,6 +117,21 @@ try {
     return data;
   };
 
+  if (windows) {
+    const win = join(theme, 'chromium/win');
+    const ico = async (kind, name) => {
+      const frames = [];
+      for (const size of [16, 20, 24, 32, 40, 48, 64]) frames.push({size, rgba: Buffer.from(await render({kind: 'pixels', of: kind, size}), 'base64')});
+      frames.push({size: 256, png: Buffer.from((await render({kind, size: 256})).split(',')[1], 'base64')});
+      await writeFile(join(win, name), icoFile(frames));
+      written.push(join(win, name));
+    };
+    await ico('tile', 'chromium.ico');
+    await ico('document', 'chromium_doc.ico');
+    await ico('pdf', 'chromium_pdf.ico');
+    await png({kind: 'starttile', size: 600}, join(win, 'tiles/Logo.png'));
+    await png({kind: 'starttile', size: 176}, join(win, 'tiles/SmallLogo.png'));
+  } else {
   // Previews (both modes).
   await mkdir(preview, {recursive: true});
   for (const mode of ['spectrum', 'mono']) {
@@ -151,9 +206,11 @@ try {
     await copyFile(iconsets.spectrum, join(mac, 'app.icns'));
     written.push(join(mac, 'Assets.car'));
   }
+  }
   cdp.close();
 } finally {
-  try { process.kill(-child.pid, 'SIGTERM'); } catch {}
+  // Windows has no process groups: the browser itself is stopped, and its helpers go with it.
+  try { process.platform === 'win32' ? child.kill() : process.kill(-child.pid, 'SIGTERM'); } catch {}
   await sleep(800);
   await rm(profile, {recursive: true, force: true}).catch(() => {});
 }

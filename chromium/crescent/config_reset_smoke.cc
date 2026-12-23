@@ -43,12 +43,15 @@
 #include "crescent/config_service.h"
 #include "crescent/file_settings.h"
 #include "crescent/link_file_routes.h"
+#include "crescent/smoke_files.h"
 #include <native/core/config/migrations.h>
 #include <native/core/config/reset.h>
 
 #if BUILDFLAG(IS_POSIX)
 #include <sys/stat.h>
 #include <unistd.h>
+#elif BUILDFLAG(IS_WIN)
+#include <windows.h>
 #endif
 
 namespace {
@@ -94,16 +97,43 @@ bool Write(const base::FilePath& path, const std::string& text) {
   base::CreateDirectory(path.DirName());
   return base::WriteFile(path, text);
 }
+#if BUILDFLAG(IS_POSIX)
 int Mode(const base::FilePath& path) {
   int mode = 0;
   base::GetPosixFilePermissions(path, &mode);
   return mode;
 }
+#endif
+
+// Read-only as the person makes a file: the mode, or on Windows the attribute in its Properties.
+void SetReadOnly(const base::FilePath& path, bool read_only) {
+#if BUILDFLAG(IS_WIN)
+  CHECK(::SetFileAttributesW(path.value().c_str(), read_only ? FILE_ATTRIBUTE_READONLY : FILE_ATTRIBUTE_NORMAL));
+#else
+  CHECK(base::SetPosixFilePermissions(path, read_only ? 0400 : 0600));
+#endif
+}
+
+// How many names the file has.
+int LinkCount(const base::FilePath& path) {
+#if BUILDFLAG(IS_WIN)
+  base::File file(path, base::File::FLAG_OPEN | base::File::FLAG_READ);
+  BY_HANDLE_FILE_INFORMATION info;
+  return file.IsValid() && ::GetFileInformationByHandle(file.GetPlatformFile(), &info) ? static_cast<int>(info.nNumberOfLinks) : 0;
+#else
+  struct stat info = {};
+  return stat(path.value().c_str(), &info) == 0 ? static_cast<int>(info.st_nlink) : 0;
+#endif
+}
 
 // The names in a folder, sorted.
 std::vector<std::string> Names(const base::FilePath& folder) {
   std::vector<std::string> names;
-  base::FileEnumerator all(folder, false, base::FileEnumerator::FILES | base::FileEnumerator::DIRECTORIES | base::FileEnumerator::SHOW_SYM_LINKS);
+  int kinds = base::FileEnumerator::FILES | base::FileEnumerator::DIRECTORIES;
+#if BUILDFLAG(IS_POSIX)
+  kinds |= base::FileEnumerator::SHOW_SYM_LINKS;
+#endif
+  base::FileEnumerator all(folder, false, kinds);
   for (base::FilePath p = all.Next(); !p.empty(); p = all.Next()) names.push_back(p.BaseName().AsUTF8Unsafe());
   std::sort(names.begin(), names.end());
   return names;
@@ -130,7 +160,15 @@ struct World {
   }
   base::FilePath Root() const { return dir.GetPath(); }
   base::FilePath Home() const { return Root().AppendASCII("home"); }
-  base::FilePath Config() const { return Home().AppendASCII(".config").AppendASCII("crescent"); }
+  // Where the browser keeps its config folder under a home folder: ~/.config/crescent, or %APPDATA%\Crescent\config.
+  static base::FilePath ConfigUnder(const base::FilePath& home) {
+#if BUILDFLAG(IS_WIN)
+    return home.AppendASCII("AppData").AppendASCII("Roaming").AppendASCII("Crescent").AppendASCII("config");
+#else
+    return home.AppendASCII(".config").AppendASCII("crescent");
+#endif
+  }
+  base::FilePath Config() const { return ConfigUnder(Home()); }
   base::FilePath File(const char* name) const { return Config().AppendASCII(name); }
   base::FilePath Defaults() const { return Root().AppendASCII("app").AppendASCII("defaults"); }
   base::FilePath Migrations() const { return Defaults().AppendASCII("migrations"); }
@@ -157,6 +195,18 @@ struct World {
 
   base::ScopedTempDir dir;
 };
+
+// The variables the browser finds the default config folder by, pointed at `home`.
+void PointEnvironmentAt(base::Environment& environment, const base::FilePath& home) {
+  environment.SetVar("HOME", home.AsUTF8Unsafe());  // the default folder is then World::ConfigUnder(home)
+#if BUILDFLAG(IS_WIN)
+  environment.SetVar("USERPROFILE", home.AsUTF8Unsafe());
+  environment.SetVar("APPDATA", World::ConfigUnder(home).DirName().DirName().AsUTF8Unsafe());
+#endif
+  environment.UnSetVar("XDG_CONFIG_HOME");
+  environment.UnSetVar("XDG_STATE_HOME");
+  environment.UnSetVar(crescent::kConfigDirEnvironment);
+}
 
 class Recorder : public crescent::ConfigObserver {
  public:
@@ -219,12 +269,12 @@ void CopyExample() {
     Check(Copy(service, file).status == Status::kRefused, std::string("no example: ") + file);
   }
   base::DeleteFile(w.File("links.toml"));
-#if BUILDFLAG(IS_POSIX)
-  Check(base::CreateSymbolicLink(w.Elsewhere().AppendASCII("gone.toml"), w.File("links.toml")), "a link to nowhere");
-  r = Copy(service, "links.toml");
-  Check(r.status == Status::kExists && base::IsLink(w.File("links.toml")) && !base::PathExists(w.Elsewhere()), "a link to nowhere is not written through");
-  base::DeleteFile(w.File("links.toml"));
-#endif
+  if (crescent::SymbolicLinksAllowedForTesting("Copy example does not write through a link to nowhere")) {
+    Check(crescent::MakeSymbolicLinkForTesting(w.Elsewhere().AppendASCII("gone.toml"), w.File("links.toml")), "a link to nowhere");
+    r = Copy(service, "links.toml");
+    Check(r.status == Status::kExists && base::IsLink(w.File("links.toml")) && !base::PathExists(w.Elsewhere()), "a link to nowhere is not written through");
+    base::DeleteFile(w.File("links.toml"));
+  }
   base::DeleteFile(w.Defaults().AppendASCII("links.toml"));
   r = Copy(service, "links.toml");
   Check(r.status == Status::kFailed && !base::PathExists(w.File("links.toml")), "no example in the build: " + r.message);
@@ -239,6 +289,8 @@ void ResetFile() {
   Write(w.File("settings.toml"), mine);
 #if BUILDFLAG(IS_POSIX)
   base::SetPosixFilePermissions(w.File("settings.toml"), 0644);
+#elif BUILDFLAG(IS_WIN)
+  CHECK(::SetFileAttributesW(w.File("settings.toml").value().c_str(), FILE_ATTRIBUTE_HIDDEN));
 #endif
   ConfigService service(w.Options());
   Recorder recorder;
@@ -261,6 +313,9 @@ void ResetFile() {
 #if BUILDFLAG(IS_POSIX)
   Check(Mode(w.File("settings.toml")) == 0644, "the file keeps its permissions");
   Check(Mode(w.Config().AppendASCII(r.backup)) == 0600, "the backup is 0600");
+#elif BUILDFLAG(IS_WIN)
+  Check((::GetFileAttributesW(w.File("settings.toml").value().c_str()) & FILE_ATTRIBUTE_HIDDEN) != 0, "the file keeps its attributes");
+  CHECK(::SetFileAttributesW(w.File("settings.toml").value().c_str(), FILE_ATTRIBUTE_NORMAL));  // or the test's own writes are refused
 #endif
   Check(Has(r.diff.text, "--- " + r.backup + "\n+++ settings.toml\n") && Has(r.diff.text, "-side = \"right\"  # because\n") &&
             Has(r.diff.text, "+# the shipped example\n") && r.diff.removed == 3 && r.diff.added == 3,
@@ -297,24 +352,22 @@ void ResetFile() {
   base::CreateDirectory(w.File("links.toml"));
   Check(Reset(service, "links.toml").status == Status::kRefused && base::DirectoryExists(w.File("links.toml")), "a folder with the file's name");
   base::DeletePathRecursively(w.File("links.toml"));
-#if BUILDFLAG(IS_POSIX)
   Write(w.File("links.toml"), "# read-only\n");
-  base::SetPosixFilePermissions(w.File("links.toml"), 0400);
+  SetReadOnly(w.File("links.toml"), true);
   r = Reset(service, "links.toml");
   Check(r.status == Status::kRefused && Read(w.File("links.toml")) == "# read-only\n" && Backups(w.Config(), "links.toml").empty(), "read-only: " + r.message);
   Check(Row(service, "links.toml") == config::ExampleRow::kReadOnly, "shown as read-only");
+  SetReadOnly(w.File("links.toml"), false);
   base::DeleteFile(w.File("links.toml"));
-#endif
   service.RemoveObserver(&recorder);
 }
 
 void ResetNeverTouchesLinks() {
-#if BUILDFLAG(IS_POSIX)
-  {  // a linked file
+  if (crescent::SymbolicLinksAllowedForTesting("Reset refuses a linked file")) {  // a linked file
     World w;
     Write(w.Elsewhere().AppendASCII("links.toml"), "# dotfiles\n");
     base::CreateDirectory(w.Config());
-    Check(base::CreateSymbolicLink(w.Elsewhere().AppendASCII("links.toml"), w.File("links.toml")), "link");
+    Check(crescent::MakeSymbolicLinkForTesting(w.Elsewhere().AppendASCII("links.toml"), w.File("links.toml")), "link");
     ConfigService service(w.Options());
     Start(&service);
     Check(Row(service, "links.toml") == config::ExampleRow::kLinked, "shown as linked");
@@ -327,11 +380,11 @@ void ResetNeverTouchesLinks() {
   for (const bool parent : {false, true}) {
     World w;
     const base::FilePath real = w.Elsewhere().AppendASCII(parent ? "dot-config" : "crescent");
-    const base::FilePath held = parent ? real.AppendASCII("crescent") : real;
+    const base::FilePath held = parent ? real.Append(w.Config().BaseName()) : real;
     Write(held.AppendASCII("settings.toml"), "# dotfiles\n");
     const base::FilePath link = parent ? w.Config().DirName() : w.Config();
     base::CreateDirectory(link.DirName());
-    Check(base::CreateSymbolicLink(real, link), "linked folder");
+    Check(crescent::MakeFolderLinkForTesting(real, link), "linked folder");
     ConfigService service(w.Options());
     Start(&service);
     const std::string which = parent ? "a linked ~/.config" : "a linked config folder";
@@ -343,13 +396,12 @@ void ResetNeverTouchesLinks() {
   {  // links above the home folder are the system's (macOS /var, a Linux /home), not a dotfile manager's
     World w;
     const base::FilePath real_home = w.Root().AppendASCII("real-home");
-    Write(real_home.AppendASCII(".config/crescent/settings.toml"), "# mine\n");
-    Check(base::CreateSymbolicLink(real_home, w.Home()), "a linked home");
+    Write(World::ConfigUnder(real_home).AppendASCII("settings.toml"), "# mine\n");
+    Check(crescent::MakeFolderLinkForTesting(real_home, w.Home()), "a linked home");
     ConfigService service(w.Options());
     Start(&service);
     Check(!service.folder_linked() && Reset(service, "settings.toml").status == Status::kDone, "a linked home folder is not a linked config folder");
   }
-#endif
 }
 
 void ResetMeetsAnEditor() {
@@ -407,12 +459,15 @@ void ThePersonsHeader() {
 }
 
 void HardLinks() {
-#if BUILDFLAG(IS_POSIX)
   World w;
   const base::FilePath other = w.Elsewhere().AppendASCII("settings.toml");
   Write(other, kMineForHardLink);
   base::CreateDirectory(w.Config());
+#if BUILDFLAG(IS_WIN)
+  Check(base::CreateWinHardLink(w.File("settings.toml"), other), "a hard link");
+#else
   Check(link(other.value().c_str(), w.File("settings.toml").value().c_str()) == 0, "a hard link");
+#endif
   ConfigService service(w.Options());
   Start(&service);
   Check(service.status("settings.toml")->hard_linked && Row(service, "settings.toml") == config::ExampleRow::kLinked, "a hard link is shown as linked");
@@ -421,8 +476,7 @@ void HardLinks() {
   w.Migration("20270102000000-settings.toml", "file = \"settings.toml\"\n[[remove]]\nkey = \"old\"\n");
   const auto results = ConfigService::RunMigrations(w.MigrationOptions());
   Check(results.size() == 1 && results[0].outcome == Outcome::kSkipped && w.Marked("20270102000000-settings"), "a migration skips it");
-  struct stat info = {};
-  Check(Read(w.File("settings.toml")) == kMineForHardLink && stat(other.value().c_str(), &info) == 0 && info.st_nlink == 2 &&
+  Check(Read(w.File("settings.toml")) == kMineForHardLink && LinkCount(other) == 2 &&
             Names(w.Config()) == std::vector<std::string>{"settings.toml"},
         "nothing written, still one file with two names");
   base::DeleteFile(other);
@@ -431,11 +485,9 @@ void HardLinks() {
           return Row(service, "settings.toml") == config::ExampleRow::kSetInFile;
         }),
         "with one name again it can be reset");
-#endif
 }
 
 void FolderBecomesALinkInTheMiddle() {
-#if BUILDFLAG(IS_POSIX)
   for (const bool migration : {false, true}) {
     World w;
     Write(w.File("settings.toml"), "old = 1\n");
@@ -447,7 +499,7 @@ void FolderBecomesALinkInTheMiddle() {
           // The file's own fingerprint does not change: only a look at the folder sees this.
           if (phase == 3 && !base::IsLink(folder)) {
             CHECK(base::Move(folder, moved));
-            CHECK(base::CreateSymbolicLink(moved, folder));
+            CHECK(crescent::MakeFolderLinkForTesting(moved, folder));
           }
         },
         w.Config(), moved);
@@ -464,7 +516,6 @@ void FolderBecomesALinkInTheMiddle() {
     Check(base::IsLink(w.Config()) && Read(moved.AppendASCII("settings.toml")) == "old = 1\n" && Names(moved) == std::vector<std::string>{"settings.toml"},
           std::string(migration ? "migration" : "reset") + ": nothing is written through the new link, and no backup is left");
   }
-#endif
 }
 
 void TheLineUnderTheRows() {
@@ -521,7 +572,7 @@ bool Is(const std::vector<config::MigrationResult>& results, const char* id, Out
 }
 
 void Migrations() {
-#if BUILDFLAG(IS_POSIX)
+  const bool may_link = crescent::SymbolicLinksAllowedForTesting("a migration skips a linked links.toml");
   World w;
   w.Migration("README", "not a migration\n");
   w.Migration("20270101000000-commands.toml", StockCommands());
@@ -530,9 +581,13 @@ void Migrations() {
   w.Migration("notes.toml", "file = \"settings.toml\"\n[[remove]]\nkey = \"sidebar.side\"\n");
   Write(w.File("commands.jsonc"), kOldStock);
   Write(w.File("settings.toml"), kMine);
+#if BUILDFLAG(IS_POSIX)
   base::SetPosixFilePermissions(w.File("settings.toml"), 0640);
+#elif BUILDFLAG(IS_WIN)
+  CHECK(::SetFileAttributesW(w.File("settings.toml").value().c_str(), FILE_ATTRIBUTE_HIDDEN));
+#endif
   Write(w.Elsewhere().AppendASCII("links.toml"), "old = 1\n");
-  Check(base::CreateSymbolicLink(w.Elsewhere().AppendASCII("links.toml"), w.File("links.toml")), "link");
+  if (may_link) Check(crescent::MakeSymbolicLinkForTesting(w.Elsewhere().AppendASCII("links.toml"), w.File("links.toml")), "link");
 
   std::vector<config::MigrationResult> results = ConfigService::RunMigrations(w.MigrationOptions());
   Check(results.size() == 3, "three migrations ran; a .toml with another name did not");
@@ -540,14 +595,20 @@ void Migrations() {
   Check(Read(w.File("commands.jsonc")) == kCommandsExample && Backups(w.Config(), "commands.jsonc").empty(), "the stock file is now the current example");
   Check(Is(results, "20270102000000-settings", Outcome::kDone), "edited: done");
   Check(Read(w.File("settings.toml")) == kMigrated, "the edits, comments kept: " + Read(w.File("settings.toml")));
+#if BUILDFLAG(IS_POSIX)
   Check(Mode(w.File("settings.toml")) == 0640, "permissions kept");
+#elif BUILDFLAG(IS_WIN)
+  Check((::GetFileAttributesW(w.File("settings.toml").value().c_str()) & FILE_ATTRIBUTE_HIDDEN) != 0, "attributes kept");
+#endif
   const std::vector<std::string> backups = Backups(w.Config(), "settings.toml");
   Check(backups.size() == 1 && Read(w.Config().AppendASCII(backups[0])) == kMine && Find(results, "20270102000000-settings")->backup == backups[0],
         "one backup of the old bytes, named in the result");
-  Check(Is(results, "20270103000000-links", Outcome::kSkipped) && Find(results, "20270103000000-links")->detail == "links.toml is a link (managed elsewhere)",
-        "linked: skipped");
-  Check(base::IsLink(w.File("links.toml")) && Read(w.Elsewhere().AppendASCII("links.toml")) == "old = 1\n" && Backups(w.Config(), "links.toml").empty(),
-        "and untouched");
+  if (may_link) {
+    Check(Is(results, "20270103000000-links", Outcome::kSkipped) && Find(results, "20270103000000-links")->detail == "links.toml is a link (managed elsewhere)",
+          "linked: skipped");
+    Check(base::IsLink(w.File("links.toml")) && Read(w.Elsewhere().AppendASCII("links.toml")) == "old = 1\n" && Backups(w.Config(), "links.toml").empty(),
+          "and untouched");
+  }
   for (const char* id : {"20270101000000-commands", "20270102000000-settings", "20270103000000-links"}) Check(w.Marked(id), std::string("recorded: ") + id);
   Check(Names(w.Markers()).size() == 3, "and nothing else is");
 
@@ -558,7 +619,6 @@ void Migrations() {
   Check(results.size() == 3 && Read(w.File("settings.toml")) == kMigrated && Read(w.File("commands.jsonc")) == kCommandsExample &&
             Backups(w.Config(), "settings.toml") == backups,
         "run twice: the same bytes and no second backup");
-#endif
 }
 
 void MigrationsStopAndRetry() {
@@ -634,27 +694,26 @@ void MigrationsOtherCases() {
     Check(Is(results, "20270102000000-settings", Outcome::kDone) && w.Marked("20270102000000-settings") && !base::PathExists(w.File("settings.toml")),
           "no file: done, and none is made");
   }
-#if BUILDFLAG(IS_POSIX)
   {  // read-only: never changed
     World w;
     w.Migration("20270102000000-settings.toml", kEditSettings);
     Write(w.File("settings.toml"), kMine);
-    base::SetPosixFilePermissions(w.File("settings.toml"), 0400);
+    SetReadOnly(w.File("settings.toml"), true);
     const auto results = ConfigService::RunMigrations(w.MigrationOptions());
     Check(Is(results, "20270102000000-settings", Outcome::kSkipped) && Read(w.File("settings.toml")) == kMine, "read-only: skipped");
+    SetReadOnly(w.File("settings.toml"), false);
   }
   {  // a linked config folder
     World w;
     w.Migration("20270102000000-settings.toml", kEditSettings);
     Write(w.Elsewhere().AppendASCII("crescent/settings.toml"), kMine);
     base::CreateDirectory(w.Config().DirName());
-    Check(base::CreateSymbolicLink(w.Elsewhere().AppendASCII("crescent"), w.Config()), "linked folder");
+    Check(crescent::MakeFolderLinkForTesting(w.Elsewhere().AppendASCII("crescent"), w.Config()), "linked folder");
     const auto results = ConfigService::RunMigrations(w.MigrationOptions());
     Check(Is(results, "20270102000000-settings", Outcome::kSkipped) && Read(w.File("settings.toml")) == kMine &&
               Names(w.Elsewhere().AppendASCII("crescent")) == std::vector<std::string>{"settings.toml"},
           "a linked folder: skipped, nothing written");
   }
-#endif
   {  // an editor saves while a migration is writing
     World w;
     w.Migration("20270102000000-settings.toml", kEditSettings);
@@ -676,20 +735,16 @@ void MigrationsOtherCases() {
 
 void StartAndStatus() {
   // 0: the person's real browser (no --user-data-dir). 1: a test data directory with the default folder. 2: a test data directory with a folder of its own.
+  const bool may_link = crescent::SymbolicLinksAllowedForTesting("the browser's start skips a linked links.toml and says why");
   for (int run = 0; run < 3; ++run) {
     World w;
     w.Migration("20270102000000-settings.toml", kEditSettings);
     w.Migration("20270103000000-links.toml", "file = \"links.toml\"\n[[remove]]\nkey = \"old\"\n");
     Write(w.File("settings.toml"), kMine);
-#if BUILDFLAG(IS_POSIX)
     Write(w.Elsewhere().AppendASCII("links.toml"), "old = 1\n");
-    Check(base::CreateSymbolicLink(w.Elsewhere().AppendASCII("links.toml"), w.File("links.toml")), "link");
-#endif
+    if (may_link) Check(crescent::MakeSymbolicLinkForTesting(w.Elsewhere().AppendASCII("links.toml"), w.File("links.toml")), "link");
     auto environment = base::Environment::Create();
-    environment->SetVar("HOME", w.Home().AsUTF8Unsafe());  // the default folder is then w.Config()
-    environment->UnSetVar("XDG_CONFIG_HOME");
-    environment->UnSetVar("XDG_STATE_HOME");
-    environment->UnSetVar(crescent::kConfigDirEnvironment);
+    PointEnvironmentAt(*environment, w.Home());
     base::CommandLine* command_line = base::CommandLine::ForCurrentProcess();
     command_line->RemoveSwitch("user-data-dir");
     command_line->RemoveSwitch(crescent::kConfigDirSwitch);
@@ -718,11 +773,11 @@ void StartAndStatus() {
       Check(base::JSONReader::Read(status, base::JSON_PARSE_RFC).has_value(), "it is JSON");
       Check(Has(status, "\"id\": \"20270102000000-settings\", \"file\": \"settings.toml\", \"result\": \"done\", \"backup\": \"settings.toml.bak."),
             which + ": the done one with its backup: " + status);
-#if BUILDFLAG(IS_POSIX)
-      Check(Has(status, "\"result\": \"skipped\", \"detail\": \"links.toml is a link (managed elsewhere)\""), which + ": the skipped one with why");
-      Check(config::MigrationStatusLine(service->migrations()) == "Update step skipped: links.toml is a link (managed elsewhere).",
-            which + ": the line Settings shows");
-#endif
+      if (may_link) {
+        Check(Has(status, "\"result\": \"skipped\", \"detail\": \"links.toml is a link (managed elsewhere)\""), which + ": the skipped one with why");
+        Check(config::MigrationStatusLine(service->migrations()) == "Update step skipped: links.toml is a link (managed elsewhere).",
+              which + ": the line Settings shows");
+      }
     }
     ConfigService::StopBrowserService();
     ConfigService::SetDefaultsFolderForTesting(base::FilePath());
@@ -730,6 +785,31 @@ void StartAndStatus() {
     command_line->RemoveSwitch(crescent::kConfigDirSwitch);
   }
 }
+
+#if BUILDFLAG(IS_WIN)
+// Windows sets no HOME: the browser's own start still sees a config folder reached through a link below the profile folder (%APPDATA%\Crescent kept elsewhere).
+void LinkedAppDataAsTheBrowserStarts() {
+  World w;
+  const base::FilePath real = w.Elsewhere().AppendASCII("Crescent");
+  Write(real.AppendASCII("config").AppendASCII("settings.toml"), "# dotfiles\n");
+  base::CreateDirectory(w.Config().DirName().DirName());
+  Check(crescent::MakeFolderLinkForTesting(real, w.Config().DirName()), "a linked %APPDATA%\\Crescent");
+  auto environment = base::Environment::Create();
+  PointEnvironmentAt(*environment, w.Home());
+  environment->UnSetVar("HOME");
+  ConfigService::SetDefaultsFolderForTesting(w.Defaults());
+  crescent::FileSettings::Get().ResetForTesting();
+  crescent::LinkFileRoutes::Get().ResetForTesting();
+  ConfigService::StartBrowserService(w.UserData());
+  ConfigService* service = ConfigService::Get();
+  Check(service && WaitUntil([&] { return service->loaded(); }), "the first load arrives");
+  Check(service->folder_linked() && Row(*service, "settings.toml") == config::ExampleRow::kLinked, "shown as linked");
+  Check(Reset(*service, "settings.toml").status == Status::kLinked && Read(real.AppendASCII("config").AppendASCII("settings.toml")) == "# dotfiles\n",
+        "never reset through the link");
+  ConfigService::StopBrowserService();
+  ConfigService::SetDefaultsFolderForTesting(base::FilePath());
+}
+#endif
 
 }  // namespace
 
@@ -748,10 +828,7 @@ int main(int argc, char** argv) {
   base::ScopedTempDir home;
   CHECK(home.CreateUniqueTempDir());
   auto environment = base::Environment::Create();
-  environment->SetVar("HOME", home.GetPath().AsUTF8Unsafe());
-  environment->UnSetVar("XDG_CONFIG_HOME");
-  environment->UnSetVar("XDG_STATE_HOME");
-  environment->UnSetVar(crescent::kConfigDirEnvironment);
+  PointEnvironmentAt(*environment, home.GetPath());
   base::CommandLine::ForCurrentProcess()->AppendSwitchPath(crescent::kOmarchyStateDirSwitch, home.GetPath().AppendASCII("omarchy"));
 
   CopyExample();
@@ -766,6 +843,9 @@ int main(int argc, char** argv) {
   MigrationsStopAndRetry();
   MigrationsOtherCases();
   StartAndStatus();
+#if BUILDFLAG(IS_WIN)
+  LinkedAppDataAsTheBrowserStarts();
+#endif
   printf("config reset: %d checks, %d failures\n", g_checks, g_failures);
   return g_failures == 0 ? 0 : 1;
 }
