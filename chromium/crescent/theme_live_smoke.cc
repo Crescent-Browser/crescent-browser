@@ -435,6 +435,7 @@ void LinkedFolders() {
     Write(next.AppendASCII("harbor").AppendASCII("crescent.toml"), Harbor("#5F7894"));
     Require(base::Move(elsewhere, browser.Outside().AppendASCII("before")) && base::Move(next, elsewhere), "another folder in the target's place");
     Require(WaitUntil([] { return Primary("harbor") == kFirst; }), "the folder that took the target's place is read");
+    WatchersHeard();
     Settle(base::Seconds(3));  // past the looks a new watch asks for: the edit is the watch's to report
     Write(elsewhere.AppendASCII("harbor").AppendASCII("crescent.toml"), Harbor("#A03050"));
     Require(WaitUntil([] { return Primary("harbor") == kSecond; }), "and watched");

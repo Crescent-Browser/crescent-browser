@@ -1299,24 +1299,31 @@ index 1c77664e69..f5a8af1a04 100644
      const bool is_hover_or_pressed =
          (state == STATE_HOVERED || state == STATE_PRESSED);
 diff --git a/ui/views/controls/scroll_view.cc b/ui/views/controls/scroll_view.cc
-index bfa697bdbc..b948df4fc4 100644
+index bfa697bdbc..049f5c4aad 100644
 --- a/ui/views/controls/scroll_view.cc
 +++ b/ui/views/controls/scroll_view.cc
-@@ -1005,8 +1005,14 @@ void ScrollView::Layout(PassKey) {
+@@ -1005,6 +1005,7 @@ void ScrollView::Layout(PassKey) {
  
    ConstrainScrollToBounds(header_viewport_, header_,
                            scroll_with_layers_enabled_);
 +  const gfx::PointF offset_before = CurrentOffset();
    ConstrainScrollToBounds(contents_viewport_, contents_,
                            scroll_with_layers_enabled_);
-+  // Whoever keeps other views in step with the scroll offset (Crescent: the
-+  // Favorites kept on top of the sidebar's list) hears of this change too.
+   SchedulePaint();
+@@ -1013,6 +1014,13 @@ void ScrollView::Layout(PassKey) {
+     UpdateOverflowIndicatorVisibility(CurrentOffset());
+   }
+ 
++  // Crescent: whoever keeps other views in step with the scroll offset (the
++  // Favorites kept on top of the sidebar's list) hears of an offset corrected
++  // by the layout too, once the scroll bars know it.
 +  if (scroll_synchronizer_count_ > 0 && CurrentOffset() != offset_before) {
 +    on_contents_scrolled_.Notify();
 +  }
-   SchedulePaint();
-   UpdateScrollBarPositions();
-   if (contents_) {
++
+   // If registered, run the post-layout callback.
+   if (post_layout_callback_) {
+     // TODO(tluk): Consider adding a CHECK on needs_layout() once layout
 diff --git a/ui/views/widget/desktop_aura/desktop_window_tree_host_win.cc b/ui/views/widget/desktop_aura/desktop_window_tree_host_win.cc
 index 3c02443398..b2c8e91450 100644
 --- a/ui/views/widget/desktop_aura/desktop_window_tree_host_win.cc

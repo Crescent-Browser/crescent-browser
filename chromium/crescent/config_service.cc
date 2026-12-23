@@ -1821,22 +1821,6 @@ class ConfigService::Worker {
       const auto type = base::DirectoryExists(target) ? base::FilePathWatcher::Type::kRecursive : base::FilePathWatcher::Type::kNonRecursive;
       wanted.emplace_back(std::move(target), type);
     }
-#if BUILDFLAG(IS_WIN)
-    // A watch here stays with the folder it was opened on. Another in its place is watched anew.
-    std::map<base::FilePath, FolderId> folders;
-    for (const auto& [path, type] : wanted) {
-      if (type == base::FilePathWatcher::Type::kRecursive) folders.emplace(path, FolderIdAt(path));
-    }
-    for (const auto& [path, id] : linked_folders_) {
-      if (const auto now = folders.find(path); now == folders.end() || now->second != id) theme_watchers_.erase(path);
-    }
-    linked_folders_ = std::move(folders);
-    if (linked_folders_.empty()) {
-      linked_folders_timer_.Stop();
-    } else if (!linked_folders_timer_.IsRunning()) {
-      linked_folders_timer_.Start(FROM_HERE, kLinkedFolderLook, base::BindRepeating(&Worker::LookAtLinkedFolders, base::Unretained(this)));
-    }
-#endif
     const base::FilePath& omarchy = options_.omarchy_folder;
     omarchy_seen_ = omarchy_seen_ || (!omarchy.empty() && base::DirectoryExists(omarchy));
 #if BUILDFLAG(IS_LINUX)
@@ -1856,6 +1840,22 @@ class ConfigService::Worker {
         if (!target.empty() && base::DirectoryExists(target)) wanted.emplace_back(target, base::FilePathWatcher::Type::kRecursive);
       }
     }
+#if BUILDFLAG(IS_WIN)
+    // A watch here stays with the folder it was opened on. Another in its place is watched anew.
+    std::map<base::FilePath, FolderId> folders;
+    for (const auto& [path, type] : wanted) {
+      if (type == base::FilePathWatcher::Type::kRecursive) folders.emplace(path, FolderIdAt(path));
+    }
+    for (const auto& [path, id] : linked_folders_) {
+      if (const auto now = folders.find(path); now == folders.end() || now->second != id) theme_watchers_.erase(path);
+    }
+    linked_folders_ = std::move(folders);
+    if (linked_folders_.empty()) {
+      linked_folders_timer_.Stop();
+    } else if (!linked_folders_timer_.IsRunning()) {
+      linked_folders_timer_.Start(FROM_HERE, kLinkedFolderLook, base::BindRepeating(&Worker::LookAtLinkedFolders, base::Unretained(this)));
+    }
+#endif
     std::map<base::FilePath, std::unique_ptr<HeardWatcher>> watchers;
     bool made = false;
     for (const auto& [path, type] : wanted) {
@@ -1906,7 +1906,7 @@ class ConfigService::Worker {
     DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
     // An error: that watcher will not call again, so it is made anew by the reload.
     if (error) {
-      theme_watchers_.erase(path);  // `path` may be that watcher's own: not read after this
+      if (auto failed = theme_watchers_.extract(path); !failed.empty()) DropFailed(std::move(failed.mapped()));
       ScheduleReload();
       return;
     }
@@ -1918,16 +1918,26 @@ class ConfigService::Worker {
     ScheduleReload();
   }
 #if BUILDFLAG(IS_WIN)
-  // Which folder a path leads to now, links followed: the volume's serial number and the folder's own id on it. None when nothing is there.
+  // Which folder a path leads to now, links followed: the volume's serial number and the folder's own id on it. None when nothing is there. Not every
+  // file system has the long id, and some have none: then it is the short one, or else the time the folder was made.
   using FolderId = std::pair<uint64_t, std::array<uint8_t, 16>>;
   static FolderId FolderIdAt(const base::FilePath& path) {
     FolderId id{};
     base::win::ScopedHandle folder(::CreateFile(path.value().c_str(), FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
                                                 FILE_FLAG_BACKUP_SEMANTICS, nullptr));
+    if (!folder.is_valid()) return id;
     FILE_ID_INFO info;
-    if (!folder.is_valid() || !::GetFileInformationByHandleEx(folder.get(), FileIdInfo, &info, sizeof(info))) return id;
-    id.first = info.VolumeSerialNumber;
-    std::ranges::copy(info.FileId.Identifier, id.second.begin());
+    if (::GetFileInformationByHandleEx(folder.get(), FileIdInfo, &info, sizeof(info)) && std::ranges::any_of(info.FileId.Identifier, [](uint8_t part) { return part != 0; })) {
+      id.first = info.VolumeSerialNumber;
+      std::ranges::copy(info.FileId.Identifier, id.second.begin());
+      return id;
+    }
+    BY_HANDLE_FILE_INFORMATION old;
+    if (!::GetFileInformationByHandle(folder.get(), &old)) return id;
+    const bool has_index = old.nFileIndexHigh || old.nFileIndexLow;
+    const std::array<DWORD, 4> parts = {has_index ? old.nFileIndexLow : old.ftCreationTime.dwLowDateTime, has_index ? old.nFileIndexHigh : old.ftCreationTime.dwHighDateTime, has_index, 1};
+    id.first = old.dwVolumeSerialNumber;
+    std::ranges::copy(base::as_byte_span(parts), id.second.begin());
     return id;
   }
   // Nothing says that a linked folder was moved away or that another took its place (its watch, on the folder that was there, is silent).
@@ -2154,7 +2164,7 @@ class ConfigService::Worker {
     DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
     if (error) {
       // The platform says it will not call again: watch anew, and read what may have been missed.
-      folder_watcher_.reset();
+      DropFailed(std::move(folder_watcher_));
       retry_timer_.Start(FROM_HERE, base::Seconds(1), base::BindOnce(&Worker::RetryWatching, base::Unretained(this)));
       return;
     }
@@ -2172,10 +2182,16 @@ class ConfigService::Worker {
     DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
     if (error) {
       Entry& entry = entries_[name];
-      entry.target_watcher.reset();
+      DropFailed(std::move(entry.target_watcher));
       entry.watched_target.clear();
     }
     ScheduleReload();
+  }
+
+  // For a watcher that reports an error: it is still running, and uses itself once more after the report (macOS), so it goes a moment later.
+  template <typename Watcher>
+  static void DropFailed(std::unique_ptr<Watcher> watcher) {
+    if (watcher) base::SequencedTaskRunner::GetCurrentDefault()->DeleteSoon(FROM_HERE, std::move(watcher));
   }
 
   void ScheduleReload() {
