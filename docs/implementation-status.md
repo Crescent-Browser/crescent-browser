@@ -1,5 +1,35 @@
 # Implementation status — 2026-11-13
 
+## Editing one entry of commands.jsonc (2026-12-23, v0.2 entry sync row 8, branch `v0.2/entry-editors`)
+
+**What was built.** `SetCommandEntry` and `RemoveCommandEntry` (`commands_edit.h`) change one entry of the person's `commands.jsonc`, found by its id. The parser can now say where the entries and commas are (`ParseJsoncWithLayout`, internal). Comments, blank lines, order and line ends stay; the rules are in the config core's README under "One entry of commands.jsonc". Nothing calls them yet, and `PrepareWrite` still refuses `.jsonc`.
+
+**Departures and cuts.**
+- An entry is written on one line. Comments inside a replaced entry are lost.
+- Only entries with a `user.` id are written. Setting an entry that changes one of Crescent's own is refused; removing such an entry works.
+- The reader's check has no web address parser: `ResolveCommands` gets the browser's site rule only in the browser. A site only the browser refuses passes here.
+- Comment lines directly under the list's `[` stay, also when they are above the entry that goes. So does a comment on a line that holds the comma.
+- A step that names its own entry, or one with steps or a provider, is refused. One that names an entry which is not there yet is not. Whether another entry's steps name the one that changes or goes is not looked at.
+
+**Checks.** `crescent_config_commands_edit`: byte-for-byte cases, each refusal, the reader on every kind of entry, 16,000 random edits with the exact text expected, 24,000 with entries, commas and comments anywhere, read back by a reader of the test's own that also holds which comments may go, 20,000 broken texts, and files of a megabyte. Also under AddressSanitizer and UBSan.
+
+**For later rows.** What is held back (programs, paths, `crescent.` ids) is the caller's rule: this editor writes a `run` entry. `ReplaceUserFile` refuses `.jsonc` until row 9 changes it.
+
+## Editing one entry of a TOML file (2026-12-23, v0.2 entry sync row 5, branch `v0.2/entry-editors`)
+
+**What was built.** `RemoveTable` and `SetTable` in the config core (`toml.h`, `editor.cc`): remove one whole `[table]`, or make it hold exactly the values given. Every other byte of the file stays, the result is parsed and compared, and a refusal has a reason (`EditReason`). The rules, also which comment goes with an entry, are in the config core's README under "One whole table". Nothing calls them yet.
+
+**Departures and cuts.**
+- Both take one argument more than planned, `TablesInside`: a rule may hold a table as a value (`pin_to = { ... }`), and a menu group's inner tables are entries of their own.
+- Comment lines at the very start of the file stay, also when they touch the header of the entry that goes.
+- An edit that would change the order of the tables that stay is refused, also for tables inside the entry that goes. This happens where a menu group's tables are not written together: removing `tab.archive` from `tab.archive`, `site.x`, `tab.close` is refused.
+- Blank lines around a removed entry stay. A list over several lines that changes is written on one line, without its inner comments.
+- A line that is added ends as the file's first line does.
+
+**Checks.** `crescent_config_table_edit`: byte-for-byte cases, each refusal, the readers of rules, menus, layout and modes, 24,000 random edits checked against the lines the test wrote itself, with the exact cases where the order would change, 20,000 broken texts, and files of a megabyte. Also under AddressSanitizer and UBSan.
+
+**For later rows.** A caller must run the file's own reader on the entry before it calls `SetTable`: the editor takes any value TOML can hold, and does not know the limit of 200 rules. A rule with a part under its own header (`[rule.x.pin_to]`) is refused.
+
 ## The manual page of the command line, the skill and examples (2026-12-23, v0.2 step 4, row 4.11, branch `v0.2/control-docs`)
 
 Row 4.11 of [the plan](plans/v0.2/cli-and-agents.md), and use case 21. No new command. Nothing on the Chromium side but the two new files of the skill in `BUILD.gn`, which has not been built.

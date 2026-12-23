@@ -26,8 +26,9 @@ bool IsAlpha(char c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z'); 
 
 class JsoncParser {
  public:
-  JsoncParser(std::string_view text, const ParseOptions& options)
+  JsoncParser(std::string_view text, const ParseOptions& options, internal::JsoncLayout* layout)
       : s_(text),
+        layout_(layout),
         max_depth_(std::min(std::max(options.max_depth, 1), kDepthCeiling)),
         max_bytes_(options.max_bytes),
         max_values_(options.max_values),
@@ -38,7 +39,7 @@ class JsoncParser {
     ParseResult result;
     Value root;
     if (s_.size() > max_bytes_) {
-      Fail(0, "input is larger than " + std::to_string(max_bytes_) + " bytes");
+      Fail(0, "input is larger than " + std::to_string(max_bytes_) + " bytes", ErrorKind::kTooLarge);
     } else {
       // Before anything can fail: the position of an error is counted from after the byte order mark, also when the error is in the bytes themselves.
       if (s_.substr(0, 3) == kBom) {
@@ -54,6 +55,7 @@ class JsoncParser {
     }
     if (failed_) {
       result.error = Locate(error_offset_, error_message_);
+      result.error.kind = error_kind_;
       return result;
     }
     result.ok = true;
@@ -63,9 +65,10 @@ class JsoncParser {
 
  private:
   // ---- errors ----
-  bool Fail(size_t offset, std::string message) {
+  bool Fail(size_t offset, std::string message, ErrorKind kind = ErrorKind::kSyntax) {
     if (!failed_) {
       failed_ = true;
+      error_kind_ = kind;
       error_offset_ = offset;
       error_message_ = std::move(message);
     }
@@ -153,7 +156,7 @@ class JsoncParser {
   bool ParseValue(Value* out, bool* is_null, int depth) {
     *is_null = false;
     if (!Has()) return Fail(pos_, "the file ends where a value was expected");
-    if (++values_ > max_values_) return Fail(pos_, "the file has more than " + std::to_string(max_values_) + " values; remove some");
+    if (++values_ > max_values_) return Fail(pos_, "the file has more than " + std::to_string(max_values_) + " values; remove some", ErrorKind::kTooMany);
     const char c = s_[pos_];
     switch (c) {
       case '{':
@@ -193,13 +196,16 @@ class JsoncParser {
   }
 
   bool ParseObject(Value* out, int depth) {
-    if (depth > max_depth_) return Fail(pos_, "nested more than " + std::to_string(max_depth_) + " levels deep");
+    if (depth > max_depth_) return Fail(pos_, "nested more than " + std::to_string(max_depth_) + " levels deep", ErrorKind::kTooDeep);
     const size_t start = pos_;
+    internal::JsoncContainer* const record = layout_ && depth == 1 ? &layout_->root : nullptr;
+    if (record) record->open = start;
     ++pos_;  // {
     Value table = Value::MakeTable();
     std::set<std::string> seen;
     if (!SkipBlank()) return false;
     if (Has() && s_[pos_] == '}') {
+      if (record) record->close = pos_;
       ++pos_;
       *out = std::move(table);
       return true;
@@ -216,23 +222,31 @@ class JsoncParser {
       if (s_[pos_] != ':') return Fail(pos_, "expected : after the key, found " + Describe(pos_));
       ++pos_;
       if (!SkipBlank()) return false;
+      if (record && key == layout_->list_key) {
+        layout_->has_list_key = true;
+        if (Has() && s_[pos_] == '[') next_list_ = &layout_->list;
+      }
       Value value;
       bool is_null = false;
       if (!ParseValue(&value, &is_null, depth)) return false;
+      if (record) record->parts.push_back({.begin = key_pos, .end = pos_});
       if (!is_null) table.Set(key, std::move(value));
       else if (strict_) table.Set(key, Value::MakeNull());
       if (!SkipBlank()) return false;
       if (!Has()) return Fail(start, "this { is never closed");
       if (s_[pos_] == ',') {
+        if (record) record->parts.back().comma = pos_;
         ++pos_;
         if (!SkipBlank()) return false;
         if (!strict_ && Has() && s_[pos_] == '}') {  // a comma after the last member
+          if (record) record->close = pos_;
           ++pos_;
           break;
         }
         continue;
       }
       if (s_[pos_] == '}') {
+        if (record) record->close = pos_;
         ++pos_;
         break;
       }
@@ -243,35 +257,43 @@ class JsoncParser {
   }
 
   bool ParseArray(Value* out, int depth) {
-    if (depth > max_depth_) return Fail(pos_, "nested more than " + std::to_string(max_depth_) + " levels deep");
+    if (depth > max_depth_) return Fail(pos_, "nested more than " + std::to_string(max_depth_) + " levels deep", ErrorKind::kTooDeep);
     const size_t start = pos_;
+    internal::JsoncContainer* const record = std::exchange(next_list_, nullptr);
+    if (record) record->open = start;
     ++pos_;  // [
     Value array = Value::MakeArray();
     if (!SkipBlank()) return false;
     if (Has() && s_[pos_] == ']') {
+      if (record) record->close = pos_;
       ++pos_;
       *out = std::move(array);
       return true;
     }
     for (;;) {
       if (!Has()) return Fail(start, "this [ is never closed");
+      const size_t item_pos = pos_;
       Value value;
       bool is_null = false;
       if (!ParseValue(&value, &is_null, depth)) return false;
+      if (record) record->parts.push_back({.begin = item_pos, .end = pos_});
       // A null item is kept, as a null (Value::IsNull): the code that reads the list refuses that one item, and the file's other items still count.
       array.Append(is_null ? Value::MakeNull() : std::move(value));
       if (!SkipBlank()) return false;
       if (!Has()) return Fail(start, "this [ is never closed");
       if (s_[pos_] == ',') {
+        if (record) record->parts.back().comma = pos_;
         ++pos_;
         if (!SkipBlank()) return false;
         if (!strict_ && Has() && s_[pos_] == ']') {  // a comma after the last item
+          if (record) record->close = pos_;
           ++pos_;
           break;
         }
         continue;
       }
       if (s_[pos_] == ']') {
+        if (record) record->close = pos_;
         ++pos_;
         break;
       }
@@ -468,6 +490,8 @@ class JsoncParser {
   }
 
   std::string_view s_;
+  internal::JsoncLayout* layout_;
+  internal::JsoncContainer* next_list_ = nullptr;  // where the list that is read next records its items
   int max_depth_;
   size_t max_bytes_;
   size_t max_values_;
@@ -479,10 +503,13 @@ class JsoncParser {
   bool failed_ = false;
   size_t error_offset_ = 0;
   std::string error_message_;
+  ErrorKind error_kind_ = ErrorKind::kSyntax;
 };
 
 }  // namespace
 
-ParseResult ParseJsonc(std::string_view text, const ParseOptions& options) { return JsoncParser(text, options).Run(); }
+ParseResult ParseJsonc(std::string_view text, const ParseOptions& options) { return JsoncParser(text, options, nullptr).Run(); }
+
+ParseResult internal::ParseJsoncWithLayout(std::string_view text, const ParseOptions& options, JsoncLayout* layout) { return JsoncParser(text, options, layout).Run(); }
 
 }  // namespace crescent::config

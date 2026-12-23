@@ -1389,6 +1389,8 @@ portable_cpp("config_core") {
     "native/core/config/command_registry.cc",
     "native/core/config/command_registry.h",
     "native/core/config/command_registry_table.h",
+    "native/core/config/commands_edit.cc",
+    "native/core/config/commands_edit.h",
     "native/core/config/commands_map.cc",
     "native/core/config/commands_map.h",
     "native/core/config/default_ignorable_table.h",
