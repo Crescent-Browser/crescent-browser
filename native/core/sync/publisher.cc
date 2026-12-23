@@ -2158,8 +2158,9 @@ PublishPlan PlanPublish(const PublishSnapshot& now, const Published& record, con
   }
   // A folder the browser dropped may hold, on the Hub, what the browser never had in it: a page a phone added while this computer was offline (apply.cc does not make it: its folder is
   // gone here), or one moved in there. To trash the folder would take that with it, unseen, and no answer to a question about a removal covered it. So such a folder stays, with the
-  // dropped folders above it, and apply.h brings it back with what is left in it: what the person did remove still goes, each on its own. A folder with no page in it keeps nothing, and a
-  // Space or a Profile the person deletes takes everything it has on the Hub (apply_test: a Profile's last Space deleted with a phone's pin).
+  // dropped folders above it, and apply.h brings it back with what is left in it: what the person did remove still goes, each on its own. A folder that holds neither a page nor a folder
+  // let go of above (another Profile's, or not this device's to remove) keeps nothing, and a Space or a Profile the person deletes takes everything it has on the Hub (apply_test: a
+  // Profile's last Space deleted with a phone's pin).
   if (view.known()) {
     std::set<std::string> folders, staying;
     for (const std::string& id : dropped_now) {
@@ -2169,7 +2170,7 @@ PublishPlan PlanPublish(const PublishSnapshot& now, const Published& record, con
       for (const auto& [id, parent] : *hub_parents) {
         if (dropped_set.count(id) || plan.opened.count(id)) continue;  // the person's own removal, or a pin that is this device's open tab now
         if (hub) {
-          if (const auto node = hub->find(id); node != hub->end() && node->second.type == "folder") continue;
+          if (const auto node = hub->find(id); node != hub->end() && node->second.type == "folder" && !plan.released.count(id)) continue;
         }
         std::vector<std::string> above;  // the dropped folders it is in
         std::string at = id;
