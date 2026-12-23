@@ -294,9 +294,16 @@ void HubMac() {
   const auto value = MakeHubMacValue("0f1e2d3c-aaaa-bbbb-cccc-1234567890ab", "Mac mini");
   Check(value && value->profile == "0f1e2d3c-aaaa-bbbb-cccc-1234567890ab" && value->name == "Mac mini", "the record says which Profile hosts the Hub and what the Mac is called");
   Check(!MakeHubMacValue("root", "Mac mini") && !MakeHubMacValue("0f1e2d3c-aaaa-bbbb-cccc-1234567890ab", "  "), "nothing is said without a Profile id or a name");
-  Check(HubMacFolder({"Default", "Profile 2"}, {}) == "Default" && HubMacFolder({"Profile 2"}, {"Default"}) == "Profile 2", "the record names the first host by folder name");
-  Check(HubMacFolder({"Default", "Profile 2"}, {"Default"}) == "Profile 2", "a host the Hub leaves out does not stand in the way of the next");
-  Check(HubMacFolder({"Default", "Profile 2"}, {"Default", "Profile 2"}).empty() && HubMacFolder({}, {}).empty(), "no host the Hub publishes: nothing is said");
+  struct Node { std::string type, parent; };
+  const std::map<std::string, std::string> hosts{{"Profile 2", "second"}, {"Default", "first"}};
+  const std::map<std::string, Node> both{{"first", {"profile", "root"}}, {"second", {"profile", "root"}}}, second_only{{"second", {"profile", "root"}}}, trashed{{"first", {"profile", "trash"}}, {"second", {"profile", "root"}}};
+  const auto named = [](const std::map<std::string, std::string>& of, const std::set<std::string>& excluded, const std::map<std::string, Node>& tree) {
+    return HubMacProfile(HubMacCandidates(of, excluded), tree);
+  };
+  Check(named(hosts, {}, both) == "first", "the record names the first host by folder name");
+  Check(named(hosts, {"Default"}, both) == "second", "a host the Hub leaves out does not stand in the way of the next");
+  Check(named(hosts, {}, second_only) == "second" && named(hosts, {}, trashed) == "second", "nor does one the tree does not have");
+  Check(named(hosts, {"Default", "Profile 2"}, both).empty() && named(hosts, {}, {}).empty() && named({}, {}, both).empty(), "no host the Hub publishes and has: nothing is said");
 }
 
 void Origin() {
@@ -1101,6 +1108,94 @@ void SyncedAccountsOfASetAsideCutShort() {
   }
 }
 
+// An archive's binding file is read once a look. Held by another program then, and let go before the scan, the archive has been matched to no pairing and its replica not
+// asked: it must not count as read.
+void SyncedAccountsOfABindingHeld() {
+  using crescent::mac_sync::PairingsIn;
+  using crescent::mac_sync::SavedLinks;
+  using crescent::mac_sync::ScanSyncedAccounts;
+  using crescent::mac_sync::WithSetAsidePairings;
+  base::ScopedTempDir dir;
+  Check(dir.CreateUniqueTempDir(), "a user data folder");
+  const base::FilePath root = dir.GetPath();
+  const auto put = [&root](const std::string& folder, const char* file, const std::string& text) {
+    const base::FilePath to = root.AppendASCII(folder);
+    return base::CreateDirectory(to) && base::WriteFile(to.AppendASCII(file), text);
+  };
+  const auto owner = [](const std::map<std::string, std::string>& map, const std::string& folder) { return map.count(folder) ? map.at(folder) : std::string(); };
+  const std::string a = crescent::cloud::ReplicaSlotFolder(crescent::cloud::ReplicaSlotKey("user-a"));
+  const std::string b = crescent::cloud::ReplicaSlotFolder(crescent::cloud::ReplicaSlotKey("user-b"));
+  const std::string retired = "Crescent Retired Client 20261223-000000";
+  const base::FilePath binding = root.AppendASCII(retired).AppendASCII("account");
+  base::DictValue slots;
+  slots.Set(crescent::cloud::ReplicaSlotKey("user-a"), base::DictValue().Set("relationship", "rel-a").Set("folder", a));
+  slots.Set(crescent::cloud::ReplicaSlotKey("user-b"), base::DictValue().Set("relationship", "rel-b").Set("folder", b));
+  Check(put("Default", "Preferences", "{\"crescent\":{\"profile_id\":\"mine\"}}") && put(b, "account", "rel-b") &&
+            put(b, "pending-links.json", "{\"links\":[{\"folder\":\"Default\",\"remote\":\"x\"}]}") && base::CreateDirectory(binding),
+        "one pairing names the Profile; an archive's binding file cannot be read");
+  auto pairings = WithSetAsidePairings(root, PairingsIn(slots, {}, ""));
+  Check(base::DeleteFile(binding) && put(retired, "account", "rel-a"), "let go before the scan");
+  base::DictValue map;
+  auto scan = ScanSyncedAccounts(root, pairings);
+  crescent::mac_sync::FillSyncedAccounts(&map, scan.found);
+  Check(!scan.complete && !map.FindString("Default") && owner(scan.unsettled, "Default") == "?", "the archive was not matched: the other pairing's name is not written down");
+  pairings = WithSetAsidePairings(root, PairingsIn(slots, {}, ""));
+  const SavedLinks stored{{retired, std::vector<std::string>{"Default"}}};
+  scan = ScanSyncedAccounts(root, pairings, stored);
+  Check(scan.complete && owner(scan.found, "Default") == "?", "the next look matches it and asks its replica: two accounts");
+  // The same of a matched archive whose own record cannot be read.
+  Check(base::CreateDirectory(root.AppendASCII(retired).AppendASCII(crescent::mac_sync::kSetAsideFile)), "its record cannot be read");
+  scan = ScanSyncedAccounts(root, pairings, SavedLinks{{retired, std::vector<std::string>()}});
+  Check(!scan.complete && !scan.found.count("Default") && owner(scan.unsettled, "Default") == "?", "nor is a matched archive with an unreadable record read");
+  // A guess is no better than a name while such a copy is not read.
+  Check(base::DeletePathRecursively(root.AppendASCII(retired)) && base::CreateDirectory(binding) && put("Profile 1", "Preferences", "{\"crescent\":{\"profile_id\":\"other\"}}") &&
+            put(b, "published.json", ""),
+        "a record cut short beside an archive whose binding cannot be read");
+  pairings = WithSetAsidePairings(root, PairingsIn(slots, {}, ""));
+  scan = ScanSyncedAccounts(root, pairings);
+  Check(owner(scan.unsettled, "Profile 1") == "?" && crescent::mac_sync::FoldersKeptFromHub({}, scan.unsettled, "user-b", {}).contains("Profile 1"),
+        "a Profile nothing names is not taken for the account of the file that is cut short");
+}
+
+// Every name written down goes through FillSyncedAccounts with what the run's looks hold: the open pairing's links, the Hub's reads and a claim's Profiles alike.
+void SyncedAccountsHeldAreNotWritten() {
+  using crescent::mac_sync::FillSyncedAccounts;
+  using crescent::mac_sync::JudgeHubClaim;
+  using crescent::mac_sync::PairingsIn;
+  base::DictValue map;
+  const auto written = [&map](const char* folder) {
+    const std::string* account = map.FindString(folder);
+    return account ? *account : std::string();
+  };
+  const std::map<std::string, std::string> held{{"Default", "?"}, {"Profile 1", "user-a"}};
+  Check(FillSyncedAccounts(&map, {{"Default", "user-a"}, {"Profile 1", "user-a"}, {"Profile 2", "user-a"}}, held, /*linked=*/true) && written("Default") == "?",
+        "a link to a Profile nobody can tell about is not written down as the pairing's");
+  Check(written("Profile 1") == "user-a" && written("Profile 2") == "user-a", "one held as that account, or not held, is");
+  Check(!FillSyncedAccounts(&map, {{"Default", "user-a"}}, held, /*linked=*/true) && written("Default") == "?", "nor on the next pull");
+  Check(FillSyncedAccounts(&map, {{"Profile 1", "user-b"}}, held, /*linked=*/true) && written("Profile 1") == "?", "linked to another account than the one it is held as: nobody can tell");
+  map.Set("Profile 3", "user-a");
+  Check(!FillSyncedAccounts(&map, {{"Profile 3", "user-a"}}, {{"Profile 3", "?"}}, /*linked=*/true) && written("Profile 3") == "user-a", "what was written before the hold stays");
+  Check(FillSyncedAccounts(&map, {{"Default", "user-a"}}) && written("Default") == "user-a", "a later look that reads everything names it");
+
+  base::ScopedTempDir dir;
+  Check(dir.CreateUniqueTempDir(), "a user data folder");
+  const base::FilePath root = dir.GetPath();
+  const auto put = [&root](const std::string& folder, const char* file, const std::string& text) {
+    const base::FilePath to = root.AppendASCII(folder);
+    return base::CreateDirectory(to) && base::WriteFile(to.AppendASCII(file), text);
+  };
+  Check(put("Default", "Preferences", "{\"crescent\":{\"profile_id\":\"mine\"}}") && put("Crescent Sync", "hub.sqlite", "vault") &&
+            put("Crescent Sync", "profiles.json", "{\"profiles\":{\"mine\":\"Default\"}}"),
+        "nobody's Hub, which has read the Profile");
+  const auto none = PairingsIn({}, {}, "");
+  auto claim = JudgeHubClaim(root, none, {}, "user-b", "Default");
+  Check(!claim.set_aside && claim.eligible, "with nothing held the account takes it");
+  claim = JudgeHubClaim(root, none, {}, "user-b", "Default", {{"Default", "?"}});
+  Check(claim.set_aside && claim.own.empty() && !claim.eligible, "held: the vault is not given, the Profile not written down as the account's, and no Hub starts from it");
+  claim = JudgeHubClaim(root, none, {}, "user-b", "Default", {{"Default", "user-b"}});
+  Check(!claim.set_aside && claim.eligible, "held as this account's own: nothing changes");
+}
+
 // A Hub turned on with no account took every Profile there was. Before it is given to an account, what it holds is looked at: another account's library in it, and it is
 // set aside.
 void HubClaimLooksIntoTheVault() {
@@ -1215,6 +1310,11 @@ struct ClaimRig {
   bool wanted = true, moves = true, answers = true;  // the account stays signed in; the vault can be moved; the move answers
   int stop_after = 0;  // the browser quits after this step (1 rest, 2 judge, 3 record, 4 move, 5 owners, 6 owner of the Hub); 0: it does not
   crescent::mac_sync::HubClaim claim;
+  // An apply round's record, planned from the vault that was there then, written when the Profiles' files are (ApplyRound).
+  void KeepRecord(uint64_t read_from, const std::string& text) {
+    if (crescent::hub_claim::JudgeRecordWrite(gate, read_from, true) != crescent::hub_claim::Record::kWrite) return;
+    Check(base::WriteFile(hub.AppendASCII("published.json"), text), "the record");
+  }
   bool Gone(int step) const { return stop_after && step > stop_after; }
   base::FilePath Archive() const { return root.AppendASCII("Crescent Retired Hub 20261223-000000"); }
 
@@ -1361,6 +1461,35 @@ void HubRestsWhileItIsJudged() {
     moving.Run();
     Check(moving.log == "rest judge retire wake " && !moving.gate.resting() && moving.owner.empty(), "a move that is dropped: awake: " + moving.log);
   }
+}
+
+// What an apply round planned waits for the Profiles' files. An account's claim that sets the vault aside in that wait, and a new vault after it, get none of it.
+void HubRecordWaitsOnTheProfiles() {
+  namespace claim = crescent::hub_claim;
+  {  // no claim: written into the vault it was read from
+    ClaimRig rig;
+    rig.KeepRecord(rig.gate.generation(), "plan");
+    Check(base::PathExists(rig.hub.AppendASCII("published.json")), "the record of a Hub that stayed is written");
+  }
+  {  // the vault is set aside and a new one made while the files are being written
+    ClaimRig rig;
+    rig.Sent("as", "Profile 1");  // the vault holds another account's Profile
+    const uint64_t read_from = rig.gate.generation();
+    rig.Give();
+    rig.Run();
+    Check(rig.end == "given" && !base::PathExists(rig.hub), "the old vault went");
+    Check(base::CreateDirectory(rig.hub), "the account's new one");
+    rig.gate.Renew();
+    rig.KeepRecord(read_from, "the old Hub's baseline");
+    Check(!base::PathExists(rig.hub.AppendASCII("published.json")), "the old vault's record is not written into the new one");
+  }
+  claim::Gate gate;
+  const uint64_t read_from = gate.generation();
+  Check(claim::JudgeRecordWrite(gate, read_from, false) == claim::Record::kNotOnDisk, "files that could not be written keep the record as it was");
+  gate.Rest();
+  Check(claim::JudgeRecordWrite(gate, read_from, true) == claim::Record::kOtherHub, "nothing is written while the Hub is looked into");
+  gate.Wake();
+  Check(claim::JudgeRecordWrite(gate, read_from, true) == claim::Record::kOtherHub, "nor what was planned before it was");
 }
 
 // The vault is moved before anything says whose its Profiles were: the record goes into it first, so that a browser that quits after any step and is started again gives the
@@ -2958,10 +3087,13 @@ int main() {
   SyncedAccountsContested();
   SyncedAccountsOfARejoinCutShort();
   SyncedAccountsOfASetAsideCutShort();
+  SyncedAccountsOfABindingHeld();
+  SyncedAccountsHeldAreNotWritten();
   HubClaimLooksIntoTheVault();
   HubStartsFromAProfileItReads();
   HubRestsWhileItIsJudged();
   HubClaimCutShort();
+  HubRecordWaitsOnTheProfiles();
   HubLeavesAnotherAccountsProfiles();
   AddedProfileRun();
   MassRemovals();

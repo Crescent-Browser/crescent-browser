@@ -159,13 +159,14 @@ struct LinkPair {
   std::string folder, remote;  // the local Profile's folder name, the Hub Profile's id
   bool operator==(const LinkPair&) const = default;
 };
-// The Profile `hub.mac` names, by folder: of the ones signed in as the Hub's host, the first by folder name that the Hub publishes. "" when it publishes none of them.
-// (One it leaves out, say Default still holding another account's library, does not stand in the way of the next.)
-inline std::string HubMacFolder(const std::set<std::string>& hosts, const std::set<std::string>& excluded) {
-  for (const std::string& folder : hosts) {
-    if (!excluded.contains(folder)) return folder;
+// Who `hub.mac` may name: the Hub ids of the Profiles signed in as the Hub's host (`hosts`: folder -> id) that the Hub does not leave out (say Default still holding another
+// account's library), by folder name. HubMacProfile takes the first of them that the tree has.
+inline std::vector<std::string> HubMacCandidates(const std::map<std::string, std::string>& hosts, const std::set<std::string>& excluded) {
+  std::vector<std::string> out;
+  for (const auto& [folder, id] : hosts) {
+    if (!excluded.contains(folder)) out.push_back(id);
   }
-  return std::string();
+  return out;
 }
 
 inline constexpr char kRelinkFile[] = "relink-profiles.json";  // {"links":[{"folder","remote"}]} in the new pairing's client folder
@@ -707,6 +708,16 @@ template <typename Nodes>
 bool IsLiveHubProfile(const Nodes& hub, const std::string& id) {
   const auto found = hub.find(id);
   return found != hub.end() && found->second.type == "profile" && found->second.parent == "root";
+}
+
+// The first of the candidates that the Hub's tree has: one that is never sent (say a Default whose Spaces cannot be read) does not stand in the way of the next. "" when the
+// tree has none of them yet: nothing is said, and the next look asks again.
+template <class Nodes>
+std::string HubMacProfile(const std::vector<std::string>& candidates, const Nodes& hub) {
+  for (const std::string& id : candidates) {
+    if (IsLiveHubProfile(hub, id)) return id;
+  }
+  return std::string();
 }
 
 }  // namespace crescent::mac_sync

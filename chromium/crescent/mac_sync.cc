@@ -338,11 +338,7 @@ void NoteSynced(const std::string& folder) {
   auto* local = g_browser_process ? g_browser_process->local_state() : nullptr;
   const std::string& account = DesktopSyncJoin::Get()->account_owner();
   if (!local || account.empty() || folder.empty()) return;
-  const std::string* known = local->GetDict(kSyncedAccountsPref).FindString(folder);
-  if (known && *known == account) return;
-  base::DictValue all = local->GetDict(kSyncedAccountsPref).Clone();
-  all.Set(folder, account);
-  local->SetDict(kSyncedAccountsPref, std::move(all));
+  MacSync::Get()->WriteSyncedAccounts({{folder, account}}, /*linked=*/true);
 }
 
 bool SyncedFor(const std::string& folder) {
@@ -922,12 +918,8 @@ void MacSync::OnSyncedAccountsRead(SyncedScan scan) {
     learning_synced_accounts_ = false;
     return;
   }
-  base::DictValue all = local->GetDict(kSyncedAccountsPref).Clone();
-  if (FillSyncedAccounts(&all, scan.found)) {
-    local->SetDict(kSyncedAccountsPref, std::move(all));
-    local->CommitPendingWrite();
-  }
   unsettled_accounts_ = std::move(scan.unsettled);
+  if (WriteSyncedAccounts(scan.found, /*linked=*/false)) local->CommitPendingWrite();
   if (!scan.complete && synced_account_looks_ < 2) {
     // (a file held open by another program, or a replica still being closed: a moment later)
     base::SequencedTaskRunner::GetCurrentDefault()->PostDelayedTask(FROM_HERE, base::BindOnce([](base::WeakPtr<MacSync> self) {
@@ -952,10 +944,18 @@ void MacSync::NoteHubRead(const std::map<std::string, std::string>& id_folders) 
   auto* local = g_browser_process ? g_browser_process->local_state() : nullptr;
   const std::string owner = local ? local->GetString(kHubOwnerPref) : std::string();
   if (owner.empty() || !synced_accounts_known_) return;
-  base::DictValue all = local->GetDict(kSyncedAccountsPref).Clone();
   std::map<std::string, std::string> read;
   for (const auto& [id, folder] : id_folders) read[folder] = owner;
-  if (FillSyncedAccounts(&all, read)) local->SetDict(kSyncedAccountsPref, std::move(all));  // (an owner already named stays)
+  WriteSyncedAccounts(read, /*linked=*/false);  // (an owner already named stays)
+}
+
+bool MacSync::WriteSyncedAccounts(const std::map<std::string, std::string>& found, bool linked) {
+  auto* local = g_browser_process ? g_browser_process->local_state() : nullptr;
+  if (!local) return false;
+  base::DictValue all = local->GetDict(kSyncedAccountsPref).Clone();
+  if (!FillSyncedAccounts(&all, found, unsettled_accounts_, linked)) return false;
+  local->SetDict(kSyncedAccountsPref, std::move(all));
+  return true;
 }
 
 std::string MacSync::SyncedAccountOf(const std::string& folder) const {

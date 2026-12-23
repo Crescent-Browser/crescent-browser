@@ -36,6 +36,14 @@ class Gate {
   int rests_ = 0;
 };
 
+// What becomes of the record an apply round planned, once the wait for the Profiles' files is over (phone_sync.cc: ApplyRound). It was made from one vault's record: it goes
+// into that vault and no other, and not into one that was looked into meanwhile. A record that is dropped costs nothing: the next round plans the same and finds it made.
+enum class Record { kWrite, kNotOnDisk, kOtherHub };
+inline Record JudgeRecordWrite(const Gate& gate, uint64_t read_from, bool on_disk) {
+  if (!gate.MaySend(read_from)) return Record::kOtherHub;
+  return on_disk ? Record::kWrite : Record::kNotOnDisk;
+}
+
 // The browser's hands (or a smoke's).
 struct Steps {
   // The Hub rests until what is returned is let go.
