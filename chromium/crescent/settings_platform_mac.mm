@@ -3,6 +3,7 @@
 #include <string_view>
 #include "crescent/key_sequences_mac.h"
 #include "crescent/key_trigger_hooks.h"
+#include "crescent/key_triggers.h"
 #include "crescent/mac_fn_key.h"
 #include "crescent/notices.h"
 #include "crescent/plan_end_gate.h"
@@ -176,7 +177,8 @@ ShortcutResolution ResolveMacShortcut(NSEvent* event, int default_command) {
   if (!browser || browser->GetType() != BrowserWindowInterface::TYPE_NORMAL) return {false, fallback};
   const auto accelerator = AcceleratorWithHeldFn(EventAccelerator(event), event, file);
   // A sequence's first key that is the input method's (a dead key) is as if the file did not name it: nothing here takes it from the text field.
-  if (StartsASequence(file, accelerator) && KeyGoesToInputMethod(event, MacInputMethodIsOn())) return {false, fallback};
+  // Unless a saved choice has the key: then the file's sequences do not (SequenceFeed).
+  if (!ResolveShortcut(keys, accelerator, std::nullopt).customized && StartsASequence(file, accelerator) && KeyGoesToInputMethod(event, MacInputMethodIsOn())) return {false, fallback};
   auto resolved = ResolveBoundShortcut(keys, file, accelerator, fallback, ModPanelKeyAbsentFor(browser));
   if (resolved.customized) return resolved;
   // Moving a menu binding must not uncover a legacy alias it used to shadow.
@@ -239,23 +241,21 @@ KeySequenceMonitor& Sequences() {
   static base::NoDestructor<KeySequenceMonitor> monitor(delegate.get());
   return *monitor;
 }
-void TakeSequences() { Sequences().SetKeymap(ActiveFileKeymap()); }
 }  // namespace
 
 void StartKeySequences() {
-  struct Subscriptions {
-    base::CallbackListSubscription changed, read_again, terminating;
+  struct Held {
+    std::unique_ptr<SequenceFeed> feed;
+    base::CallbackListSubscription terminating;
   };
-  static base::NoDestructor<Subscriptions> held;
-  if (held->changed) return;
-  held->changed = SubscribeFileKeymap(base::BindRepeating(&TakeSequences));
-  held->read_again = SubscribeFileReread(base::BindRepeating(&TakeSequences));
+  static base::NoDestructor<Held> held;
+  if (held->terminating) return;
   held->terminating = browser_shutdown::AddAppTerminatingCallback(base::BindOnce([] {
-    held->changed = {};
-    held->read_again = {};
+    held->feed.reset();
     Sequences().Shutdown();
   }));
-  TakeSequences();
+  held->feed = std::make_unique<SequenceFeed>(g_browser_process->local_state(),
+                                              base::BindRepeating([](const FileKeymap& keymap) { Sequences().SetKeymap(keymap); }));
 }
 
 bool StartKeySequence(NSEvent* event) { return Sequences().Start(event); }

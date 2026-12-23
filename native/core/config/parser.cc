@@ -5,6 +5,7 @@
 #include <limits>
 #include <map>
 #include <memory>
+#include <utility>
 
 #include "native/core/config/internal.h"
 #include "native/core/config/toml_lines.h"
@@ -95,7 +96,8 @@ class Parser {
     Error e;
     e.offset = offset;
     e.message = message;
-    size_t line = 1, line_start = 0;
+    // A byte order mark at the start is no column of the first line.
+    size_t line = 1, line_start = s_.starts_with("\xEF\xBB\xBF") ? 3 : 0;
     const size_t limit = std::min(offset, s_.size());
     for (size_t i = 0; i < limit; ++i) if (s_[i] == '\n') { ++line; line_start = i + 1; }
     size_t col = 1;
@@ -280,6 +282,8 @@ class Parser {
     if (!Has() || s_[pos_] == '\n' || s_[pos_] == '\r' || s_[pos_] == '#') return Fail(pos_, "expected a value");
     const size_t value_begin = pos_;
     Value value;
+    std::vector<InlineKeyInfo> inline_keys;
+    if (layout_ && s_[pos_] == '{') inline_keys_ = &inline_keys;
     if (!ParseValue(current_->depth + static_cast<int>(parts.size()), &value)) return false;  // each dotted part is a level
     const size_t value_end = pos_;
     if (!EndOfLine()) return false;
@@ -293,6 +297,7 @@ class Parser {
       kv.value_begin = value_begin;
       kv.value_end = value_end;
       kv.inline_table = s_[value_begin] == '{';
+      kv.inline_keys = std::move(inline_keys);
       layout_->keyvals.push_back(std::move(kv));
     }
     return true;
@@ -607,6 +612,7 @@ class Parser {
   }
 
   bool InlineTable(int depth, Value* out) {
+    std::vector<InlineKeyInfo>* const keys = std::exchange(inline_keys_, nullptr);  // not of a table inside this one
     ++pos_;
     Node table;
     table.origin = Origin::kRoot;
@@ -627,6 +633,7 @@ class Parser {
       if (!Key(&parts)) return false;
       SkipWs();
       if (!Has() || s_[pos_] != '=') return Fail(pos_, "expected = after the key");
+      if (keys) keys->push_back({parts.front(), key_at});
       ++pos_;
       SkipWs();
       Value value;
@@ -655,6 +662,7 @@ class Parser {
   Node* current_ = nullptr;
   Path section_;
   int section_index_ = -1;
+  std::vector<InlineKeyInfo>* inline_keys_ = nullptr;  // where the inline table that is about to be read says its keys are
 };
 
 }  // namespace

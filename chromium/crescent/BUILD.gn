@@ -969,7 +969,7 @@ source_set("key_trigger_hooks") {
 source_set("key_triggers") {
   public = [ "key_triggers.h" ]
   sources = [ "key_triggers.cc" ]
-  public_deps = [ ":config_core", ":shortcut_prefs", "//base", "//ui/events:events_base" ]
+  public_deps = [ ":config_core", ":shortcut_prefs", "//base", "//components/prefs", "//ui/events:events_base" ]
   deps = [ ":default_keys", ":sidebar_commands", "//ui/base" ]
 }
 if (is_mac) {
@@ -1404,8 +1404,12 @@ portable_cpp("config_core") {
     "native/core/config/key_sequence.h",
     "native/core/config/keybindings_edit.cc",
     "native/core/config/keybindings_edit.h",
+    "native/core/config/keybindings_lines.cc",
+    "native/core/config/keybindings_lines.h",
     "native/core/config/keybindings_map.cc",
     "native/core/config/keybindings_map.h",
+    "native/core/config/keybindings_page.cc",
+    "native/core/config/keybindings_page.h",
     "native/core/config/layout_map.cc",
     "native/core/config/layout_map.h",
     "native/core/config/layers.cc",

@@ -4,7 +4,9 @@
 #include <algorithm>
 #include <utility>
 
+#include "base/functional/bind.h"
 #include "base/strings/utf_string_conversions.h"
+#include "components/prefs/pref_service.h"
 #include "crescent/default_keys.h"
 #include "crescent/sidebar_commands.h"
 
@@ -140,6 +142,32 @@ std::u16string KeySequenceSession::Notice() const {
     text += (shown == 1 ? u"  " : u"   ") + StrokeText(next.stroke) + u" " + what;
   }
   return text;
+}
+
+FileKeymap KeymapForSequences(FileKeymap keymap, const std::vector<ShortcutOverride>& choices) {
+  std::erase_if(keymap.triggers, [&choices](const FileTrigger& trigger) {
+    return trigger.trigger.kind == config::KeyTriggerKind::kSequence && std::ranges::any_of(choices, [&trigger](const ShortcutOverride& choice) {
+             return choice.accelerator && ChordForAccelerator(*choice.accelerator) == trigger.trigger.strokes.front();
+           });
+  });
+  return keymap;
+}
+
+SequenceFeed::SequenceFeed(PrefService* local_state, base::RepeatingCallback<void(const FileKeymap&)> take) : local_state_(local_state), take_(std::move(take)) {
+  const base::RepeatingClosure give = base::BindRepeating(&SequenceFeed::Give, base::Unretained(this));
+  changed_ = SubscribeFileKeymap(give);
+  read_again_ = SubscribeFileReread(give);
+  if (local_state && local_state->FindPreference(kShortcutOverrides)) {
+    choices_.Init(local_state);
+    choices_.Add(kShortcutOverrides, give);
+  }
+  Give();
+}
+
+SequenceFeed::~SequenceFeed() = default;
+
+void SequenceFeed::Give() {
+  take_.Run(KeymapForSequences(ActiveFileKeymap(), ReadShortcutOverrides(local_state_).value_or(std::vector<ShortcutOverride>())));
 }
 
 std::optional<DeviceAction> BoundDevice(const FileKeymap& keymap, config::KeyTriggerKind kind, std::string_view device,

@@ -29,20 +29,27 @@
 #include "base/at_exit.h"
 #include "base/command_line.h"
 #include "base/files/file_enumerator.h"
+#include "base/files/file_path_watcher.h"
 #include "base/files/file_util.h"
 #include "base/files/scoped_temp_dir.h"
 #include "base/functional/bind.h"
 #include "base/functional/callback_helpers.h"
 #include "base/json/json_reader.h"
+#include "base/logging.h"
+#include "base/no_destructor.h"
 #include "base/process/launch.h"
 #include "base/process/process.h"
 #include "base/run_loop.h"
 #include "base/strings/string_number_conversions.h"
+#include "base/synchronization/lock.h"
 #include "base/task/single_thread_task_runner.h"
+#include "base/task/thread_pool.h"
 #include "base/task/thread_pool/thread_pool_instance.h"
 #include "base/test/bind.h"
 #include "base/test/task_environment.h"
 #include "base/test/test_timeouts.h"
+#include "base/thread_annotations.h"
+#include "base/threading/sequence_bound.h"
 #include "base/time/time.h"
 #include "build/build_config.h"
 #include "crescent/config_service.h"
@@ -2477,6 +2484,326 @@ void LookSeesAFolderGoneAfterTheReads() {
   Check(c.QuietLooks(3), "a folder that stays gone asks for nothing at every look");
 }
 
+// ---- keybindings.toml as Settings shows it ----
+
+#if BUILDFLAG(IS_MAC)
+constexpr config::Os kThisOs = config::Os::kMac;
+#elif BUILDFLAG(IS_WIN)
+constexpr config::Os kThisOs = config::Os::kWindows;
+#else
+constexpr config::Os kThisOs = config::Os::kLinux;
+#endif
+
+// Every thread's log lines while KeepLog is the handler.
+struct Logged {
+  base::Lock lock;
+  std::string text GUARDED_BY(lock);
+};
+Logged& LoggedNow() {
+  static base::NoDestructor<Logged> logged;
+  return *logged;
+}
+bool KeepLog(int, const char*, int, size_t, const std::string& text) {
+  Logged& logged = LoggedNow();
+  base::AutoLock hold(logged.lock);
+  logged.text += text;
+  return false;
+}
+bool WasLogged(const std::string& text) {
+  Logged& logged = LoggedNow();
+  base::AutoLock hold(logged.lock);
+  return logged.text.find(text) != std::string::npos;
+}
+
+const config::KeyLineNote* NoteAt(const ConfigService& service, size_t line) {
+  for (const config::KeyLineNote& note : service.keybindings_lines()) {
+    if (note.line == line) return &note;
+  }
+  return nullptr;
+}
+std::string NoteText(const ConfigService& service, size_t line) {
+  const config::KeyLineNote* note = NoteAt(service, line);
+  return note ? note->note : std::string();
+}
+
+// The text and the notes follow the file, a comment's edit included, whatever state the file is in. Only who subscribed to them hears of a change that is only theirs.
+void KeybindingsTextAndLines() {
+  World w;
+  const base::FilePath keys = w.Config().AppendASCII("keybindings.toml");
+  ConfigService service(w.Options());
+  Recorder recorder;
+  logging::SetLogMessageHandler(&KeepLog);
+  Start(&service, &recorder);
+  int told = 0, others = 0;
+  base::CallbackListSubscription subscription = service.SubscribeToKeybindingsText(base::BindLambdaForTesting([&] { ++told; }));
+  base::CallbackListSubscription general = service.Subscribe(base::BindLambdaForTesting([&] { ++others; }));
+  Check(WaitUntil([&] { return !service.keybindings_read_time().is_null(); }) && told == 1, "the first answer");
+  Check(service.keybindings_text().lines.empty() && service.keybindings_lines().empty() && !service.keybindings_older_in_use(), "no file, no text");
+
+  Write(keys, "[all]\n\"Mod+F9\" = \"page.find\"\n");
+  ReadNow(service);
+  Check(service.keybindings_text().lines == std::vector<std::string>({"[all]", "\"Mod+F9\" = \"page.find\""}), "the text of the file");
+  Check(NoteText(service, 2) == "adds a key for Find in Page" && service.keybindings_lines().size() == 1, "and its note: " + NoteText(service, 2));
+  Check(!service.keybindings_read_time().is_null() && told > 1 && others > 0, "with the time, and everyone is told");
+
+  // A comment changes no key, though it moves the lines below it: the tab is told, and nobody else.
+  int before = told;
+  const int others_before = others;
+  const int events = recorder.Count("keybindings.toml");
+  Write(keys, "# quiet-comment\n[all]\n\"Mod+F9\" = \"page.find\"\n");
+  ReadNow(service);
+  Check(service.keybindings_text().lines.size() == 3 && NoteText(service, 3) == "adds a key for Find in Page", "a comment is seen");
+  Check(told > before, "the tab is told of it");
+  Check(others == others_before, "no other page of Settings is");
+  Check(recorder.Count("keybindings.toml") == events, "and no observer");
+  // Nothing new: nobody is told.
+  before = told;
+  ReadNow(service);
+  Check(told == before, "a look that finds nothing new is silent");
+
+  // Another file changes what a line does: the text is as it was read, and the note is another one.
+  Write(keys, "# quiet-comment\n[all]\n\"Mod+F9\" = \"user.board\"\n");
+  ReadNow(service);
+  Check(NoteAt(service, 3) && NoteAt(service, 3)->warning, "an entry that is not there");
+  const base::Time read = service.keybindings_read_time();
+  Write(w.Config().AppendASCII("commands.jsonc"), "{ \"commands\": [ { \"id\": \"user.board\", \"title\": \"Board\", \"url\": \"https://example.com/\" } ] }\n");
+  ReadNow(service);
+  Check(NoteText(service, 3) == "adds a key for user.board", "and one that came: " + NoteText(service, 3));
+  Check(service.keybindings_read_time() == read, "the text was not read later for that");
+
+  // A choice that Settings saved wins over a line, and says so without a new read.
+  before = told;
+  service.SetShortcutOverrides({{"page.find", config::ParseKeyChord("Mod+F9", kThisOs).chord}});
+  Check(WaitUntil([&] { return told > before; }), "a saved choice is news");
+  Check(NoteAt(service, 3) && NoteAt(service, 3)->kind == config::KeyLineKind::kOverridden, "and the line says that it wins: " + NoteText(service, 3));
+  // config-status.json names the line, and follows it when a comment moves it.
+  const auto clash_on = [&](int line) { return Read(w.StatusFile()).find("line " + base::NumberToString(line) + ": \\\"") != std::string::npos; };
+  Check(clash_on(3), "config-status.json says so too");
+  Write(keys, "# quiet-comment\n# and one more\n[all]\n\"Mod+F9\" = \"user.board\"\n");
+  ReadNow(service);
+  Check(clash_on(4) && !clash_on(3), "and follows the line that a comment moved");
+  Write(keys, "# quiet-comment\n[all]\n\"Mod+F9\" = \"user.board\"\n");
+  ReadNow(service);
+  before = told;
+  service.SetShortcutOverrides({});
+  Check(WaitUntil([&] { return told > before; }) && NoteText(service, 3) == "adds a key for user.board", "and back");
+
+  // A file that does not parse is shown as it is, and the keys stay.
+  const config::KeybindingsResolved good = *service.keybindings_resolved();
+  Write(keys, "[all]\n\"Mod+F9\" = \n");
+  ReadNow(service);
+  Check(StatusOf(service, "keybindings.toml")->state == config::FileState::kError, "a mistake");
+  Check(service.keybindings_text().lines.size() == 2 && NoteAt(service, 2) && NoteAt(service, 2)->kind == config::KeyLineKind::kError, "is shown at its line");
+  Check(service.keybindings_older_in_use() && *service.keybindings_resolved() == good, "over the keys of the version before");
+  // An editor that puts a new file in its place.
+  const base::FilePath fresh = w.Config().AppendASCII("keybindings.toml.new");
+  Write(fresh, "[all]\n\"Mod+F8\" = \"page.find\"\n");
+  Check(base::ReplaceFile(fresh, keys, nullptr), "the file is replaced");
+  ReadNow(service);
+  Check(NoteText(service, 2) == "adds a key for Find in Page" && !service.keybindings_older_in_use(), "the new file is shown");
+
+  // The bounds: 2,000 lines, and a long line cut. Characters that turn the text round do not come through.
+  std::string many = "[all]\n# " + std::string(100000, 'x') + "\n# a\xE2\x80\xAE" "b\x01" "c\n";
+  for (int i = 3; i < 2340; ++i) many += "#\n";
+  Write(keys, many);
+  ReadNow(service);
+  Check(service.keybindings_text().lines.size() == config::kMaxShownFileLines && service.keybindings_text().more == 340, "2,000 lines, and how many more");
+  Check(service.keybindings_text().lines.size() > 2 && service.keybindings_text().lines[1].size() < config::kMaxShownLineBytes + 8 &&
+            service.keybindings_text().lines[2] == "# a b c",
+        "a long line is cut, and controls are spaces");
+  Write(keys, std::string((1u << 20) + 1, '#'));
+  ReadNow(service);
+  Check(StatusOf(service, "keybindings.toml")->state == config::FileState::kTooLarge && service.keybindings_text().lines.empty(), "a file that is too large is not shown");
+
+#if BUILDFLAG(IS_POSIX)
+  Write(w.Elsewhere().AppendASCII("keys.toml"), "[all]\n\"Mod+F7\" = \"page.find\"\n");
+  base::DeleteFile(keys);
+  Check(base::CreateSymbolicLink(w.Elsewhere().AppendASCII("keys.toml"), keys), "a link");
+  ReadNow(service);
+  Check(service.keybindings_text().lines.size() == 2 && NoteText(service, 2) == "adds a key for Find in Page", "a linked file is shown");
+#endif
+  base::DeleteFile(keys);
+  ReadNow(service);
+  Check(service.keybindings_text().lines.empty() && service.keybindings_lines().empty(), "a file that is gone is shown no more");
+  // What the service logs of every file, the first warning and the parser's words, may hold a command's id. The text itself, as the tab has it, is not logged.
+  Check(WasLogged("Crescent config") && !WasLogged("quiet-comment"), "the tab and its text add nothing to the log");
+  logging::SetLogMessageHandler(nullptr);
+}
+
+// The notes are made while somebody watches, from what was last read, and one answer goes to who asks during a load.
+void KeybindingsTextOnlyWhileWatched() {
+  NoLooks no_looks;
+  World w;
+  const base::FilePath keys = w.Config().AppendASCII("keybindings.toml");
+  Write(keys, "[all]\n\"Mod+F9\" = \"page.find\"\n");
+  {
+    ConfigService service(w.Options());
+    Recorder recorder;
+    const int looks = ConfigService::KeybindingsTextLooksForTesting();
+    Start(&service, &recorder);
+    Write(keys, "[all]\n\"Mod+F8\" = \"page.find\"\n");
+    ReadNow(service);
+    service.SetShortcutOverrides({{"tab.new", config::ParseKeyChord("Mod+F7", kThisOs).chord}});
+    ReadNow(service);
+    Check(ConfigService::KeybindingsTextLooksForTesting() == looks && service.keybindings_read_time().is_null(), "with no tab open nothing is made");
+
+    int first = 0, second = 0;
+    base::CallbackListSubscription one = service.SubscribeToKeybindingsText(base::BindLambdaForTesting([&] { ++first; }));
+    base::CallbackListSubscription two = service.SubscribeToKeybindingsText(base::BindLambdaForTesting([&] { ++second; }));
+    Check(WaitUntil([&] { return first > 0; }) && NoteText(service, 2) == "adds a key for Find in Page", "a tab that opens gets what was last read");
+    Check(first == 1 && second == 1 && ConfigService::KeybindingsTextLooksForTesting() == looks + 1, "made once, for two tabs");
+    one = {};
+    Write(keys, "[all]\n\"Mod+F9\" = \"page.find\"\n# one\n");
+    ReadNow(service);
+    Check(second == 2 && first == 1 && service.keybindings_text().lines.size() == 3, "the other tab goes on");
+    two = {};
+    Check(service.keybindings_text().lines.empty() && service.keybindings_read_time().is_null(), "with the last tab the text goes");
+    const int closed = ConfigService::KeybindingsTextLooksForTesting();
+    Write(keys, "[all]\n# two\n");
+    ReadNow(service);
+    Check(ConfigService::KeybindingsTextLooksForTesting() == closed && second == 2, "and nothing is made again");
+
+    // A tab that closes while its answer is on the way, and one that opens then: the second gets its own.
+    one = service.SubscribeToKeybindingsText(base::BindLambdaForTesting([&] { ++first; }));
+    one = {};
+    two = service.SubscribeToKeybindingsText(base::BindLambdaForTesting([&] { ++second; }));
+    ReadNow(service);
+    Check(first == 1 && second == 3 && service.keybindings_text().lines.size() == 2, "an answer goes to who asked for it");
+  }
+  {
+    // Before the first load, and during it.
+    ConfigService service(w.Options());
+    int told = 0;
+    bool fits = true;
+    auto look = [&] {
+      ++told;
+      const config::FileStatus* status = service.status("keybindings.toml");
+      fits = fits && status && status->state == config::FileState::kOk && service.keybindings_text().lines.size() == 2;
+    };
+    base::CallbackListSubscription early = service.SubscribeToKeybindingsText(base::BindLambdaForTesting(look));
+    service.Start();
+    ReadNow(service);
+    Check(told == 1 && fits, "a tab that was there before the first load gets one answer");
+    ConfigService other(w.Options());
+    int late = 0;
+    other.Start();
+    base::CallbackListSubscription during = other.SubscribeToKeybindingsText(base::BindLambdaForTesting([&] { ++late; }));
+    ReadNow(other);
+    Check(late == 1 && other.keybindings_text().lines.size() == 2 && other.loaded(), "and so does one that opens during it");
+  }
+}
+
+// A watcher of the test's own on the service's folder. What it hears, the system does tell, so the service must have heard it too.
+std::atomic<int> g_own_events{0};
+class OwnWatcher {
+ public:
+  explicit OwnWatcher(const base::FilePath& folder) {
+    watcher_.Watch(folder, base::FilePathWatcher::Type::kRecursive, base::BindRepeating([](const base::FilePath&, bool error) {
+                     if (!error) ++g_own_events;
+                   }));
+  }
+
+ private:
+  base::FilePathWatcher watcher_;
+};
+
+// The tab's news comes from the watcher of the folder alone: nothing here asks for a read, macOS's looks beside the watcher are held back, and every read is counted
+// by who asked for it. Where the system itself tells of no change in time, the rest is skipped, with a note.
+void KeybindingsTextLive() {
+  NoLooks no_looks;
+  Check(PoolIdleSoon(), "no earlier service is still at work");
+  constexpr base::TimeDelta kLimit = base::Seconds(60);
+  World w;
+  const base::FilePath keys = w.Config().AppendASCII("keybindings.toml");
+  Write(keys, "[all]\n");
+  // The reads that no watcher asked for, without those made while macOS's watcher is not heard from yet. (Both counts are read in the order that can only give one too few.)
+  auto timed = [] {
+    const int unwatched = ConfigService::UnwatchedReloadsForTesting();
+    return unwatched - ConfigService::UnheardReloadsForTesting();
+  };
+  auto by_watcher = [] {
+    const int all = ConfigService::ReloadsForTesting();
+    return all - ConfigService::UnwatchedReloadsForTesting();
+  };
+  const int timed_before = timed();
+  ConfigService service(w.Options());
+  Recorder recorder;
+  Start(&service, &recorder);
+  int told = 0, others = 0;
+  base::CallbackListSubscription subscription = service.SubscribeToKeybindingsText(base::BindLambdaForTesting([&] { ++told; }));
+  base::CallbackListSubscription general = service.Subscribe(base::BindLambdaForTesting([&] { ++others; }));
+  Check(WaitUntil([&] { return service.keybindings_text().lines.size() == 1; }), "the file as it is");
+  // The service reads once more a moment after its start, whatever its watcher says.
+  Check(WaitUntil([&] { return timed() > timed_before; }), "the second look after the start");
+  // Another file of the folder is written until it is heard of: first by the test's own watcher (on macOS its first call says only that it is on), then by the service.
+  base::SequenceBound<OwnWatcher> own(base::ThreadPool::CreateSequencedTaskRunner({base::MayBlock()}), w.Config());
+  int notes = 0;
+  auto written_until = [&](auto heard) {
+    const base::TimeTicks deadline = base::TimeTicks::Now() + kLimit;
+    while (base::TimeTicks::Now() < deadline) {
+      Write(w.Config().AppendASCII("notes.txt"), base::NumberToString(++notes));
+      if (WaitUntil(heard, base::Seconds(1))) return true;
+    }
+    return false;
+  };
+  int own_before = g_own_events;
+  bool on = written_until([&] { return g_own_events > own_before; });
+  own_before = g_own_events;
+  if (!on || !written_until([&] { return g_own_events > own_before; })) {
+    printf("note: the system told a watcher of the test's own nothing in 60 seconds; KeybindingsTextLive skipped\n");
+    return;
+  }
+  on = written_until([] { return ConfigService::AllWatchersHeardForTesting(); });
+  const int heard_before = by_watcher();
+  if (!on || !written_until([&] { return by_watcher() > heard_before; })) {
+    Check(false, "the folder's watcher is heard from");
+    return;
+  }
+  const int unwatched = ConfigService::UnwatchedReloadsForTesting();
+  auto news = [&](const std::string& what, auto seen) {
+    const int events_before = g_own_events;
+    if (WaitUntil(seen, kLimit)) {
+      Check(true, what);
+      return true;
+    }
+    if (g_own_events == events_before) {
+      printf("note: the system told of no change in 60 seconds (%s); the rest of KeybindingsTextLive skipped\n", what.c_str());
+    } else {
+      Check(false, "the watcher's own news: " + what);
+    }
+    return false;
+  };
+  int before = told;
+  Write(keys, "[all]\n\"Mod+F9\" = \"page.find\"\n");
+  if (!news("a file that is saved", [&] { return told > before && NoteText(service, 2) == "adds a key for Find in Page"; })) return;
+  // A comment above the others is the tab's news alone.
+  before = told;
+  const int others_before = others;
+  const int events = recorder.Count("keybindings.toml");
+  Check(others_before > 0 && events > 1, "a changed key was everyone's news");
+  Write(keys, "# a comment\n[all]\n\"Mod+F9\" = \"page.find\"\n");
+  if (!news("a comment", [&] { return told > before && NoteText(service, 3) == "adds a key for Find in Page"; })) return;
+  Check(others == others_before, "no other page of Settings is told of a comment");
+  Check(recorder.Count("keybindings.toml") == events, "and no observer");
+  // An editor that writes a new file and moves it over the old one.
+  const base::FilePath fresh = w.Config().AppendASCII("keybindings.toml.new");
+  before = told;
+  Write(fresh, "[all]\n\"Mod+F8\" = \"tab.new\"\n");
+  Check(base::ReplaceFile(fresh, keys, nullptr), "the file is replaced");
+  if (!news("a file that is replaced", [&] { return told > before && service.keybindings_text().lines.size() == 2; })) return;
+  before = told;
+  Check(base::DeleteFile(keys), "the file is removed");
+  if (!news("a file that is removed", [&] {
+        return told > before && service.keybindings_text().lines.empty() && StatusOf(service, "keybindings.toml")->state == config::FileState::kMissing;
+      })) {
+    return;
+  }
+  before = told;
+  Write(keys, "[all]\n\"Mod+F7\" = \"page.find\"\n");
+  if (!news("a file that is made again", [&] { return told > before && NoteText(service, 2) == "adds a key for Find in Page"; })) return;
+  Check(ConfigService::UnwatchedReloadsForTesting() == unwatched, "every read was one that the folder's watcher asked for");
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -2497,6 +2824,9 @@ int main(int argc, char** argv) {
   MissingAndNoFolder();
   TooLargeAndUnreadable();
   FailSoftAndLiveReload();
+  KeybindingsTextAndLines();
+  KeybindingsTextOnlyWhileWatched();
+  KeybindingsTextLive();
   FolderCreatedAfterStart();
   ModsFolderSignal();
   ModsFolderPartialSignal();

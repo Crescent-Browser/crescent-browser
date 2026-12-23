@@ -1,5 +1,32 @@
 # Implementation status — 2026-11-13
 
+## The Keybindings file tab (2026-12-23, v0.2 PR 5.11, branch `v0.2/keybindings-tab`)
+
+**What was built.** Settings > Shortcuts has two tabs, and the second shows `keybindings.toml` with what each line does. `DescribeKeybindingLines` (core) gives the notes from the reading that binds the keys (`ReadKeybindings`), for every kind of line: keys, sequences, side buttons, swipes, `hold:`, `preset`, `omit_defaults`, mod panels, SuperBoosts and entries of `commands.jsonc`. The config service makes the text and the notes on the file sequence (`keybindings_text()`, `keybindings_lines()`), at most 2,000 lines of 400 bytes, only while a tab is open: `SubscribeToKeybindingsText` gives a new subscriber what was last read, and nobody else hears of a change that is only the text's, so a saved comment draws no other Settings page again, also where it moves the lines below it (`SameButForLines`). In a file with a warning a moved line is everyone's news, since the warning names its line. The tab is changed in place, so the focus, a screen reader's place and the line at the top stay while the file changes. It writes nothing. Open in Editor looks at what the name leads to off the UI thread, and refuses a folder, anything the system would start, and on Windows a link, which the look does not follow there. On macOS and Linux it opens the resolved path.
+
+**Changed on the way.** The reader's note for a side button or a swipe set to `""` says "turns off Back on that button" and not "replaces Back"; `config check` prints it. A clash with another system's section says "on macOS: …" when it is about a line outside that section, and the one warning on the Shortcuts page always names the system it is of when that is not this one. A shortcut that Settings saved and that is not in the file yet wins over a sequence that starts with its key in the browser too, as the note says: `SequenceFeed` gives the macOS handler the sequences without those, and gives them back when the choice goes. (A saved choice is always a key, so none can have a side button or a swipe.) A key inside `all = { … }` has its own line number, also below a value of several lines. The column of a mistake on a TOML file's first line no longer counts a byte order mark.
+
+**What is logged.** The tab and its text add nothing to the log. The service logs, as for every config file and as before, the first warning and what the parser says of a mistake, and a warning may quote a command's id.
+
+**Departures and cuts.**
+- The note stands under its line, not beside it: the page is 544 pixels wide.
+- The text cannot be selected or copied. A label that can be selected takes the focus, and 2,000 stops of the Tab key are of no use.
+- The text is one stop of the Tab key; the arrow and page keys scroll it. A screen reader has one item for each line.
+- A choice that Settings saved before it wrote the file, `hold:` and a mistake that stops the reading have kinds of their own, which the plan does not list.
+- A line about a command that is not there in the window at hand (a mod's panel in a Profile without the mod) says what the file says.
+- A file that another program of the same person swaps between the look and the opening is not guarded against: such a program can open files itself.
+- A line that works here and clashes on another system keeps its warning sign, as the reader warns of it.
+- When a warning's own line number moves, everyone is told, and other Settings pages are drawn again, though only a comment changed.
+- A command's row on the Shortcuts page still lists a sequence whose first key a saved choice has; the Keybindings file tab says which wins.
+- A mode has no keys, so a mode that is on changes no note.
+- No headless live test: Settings is a window of the browser and not a page, so DevTools does not reach it.
+
+**Checks.** `keybindings_lines_test` (tables of lines, 120 random files on three systems held against the reader, the bounds, files of 1 MiB; also under AddressSanitizer), the other core tests, the Node and Python tests (one known Python failure: the ad-hoc release pipeline), and provenance. `config_service_smoke` (the text, the subscription, and the news from the folder's watcher alone, which is skipped with a note where the system tells a second watcher nothing either), `key_sequences_smoke` (a saved choice on a first key), `file_keybindings_smoke` and `settings_actions_smoke` (`KEYBINDINGS_FILE_TAB_PASS`) have new parts that have not been run: the strict build of the first version found one failed check of `config_service_smoke`, and what was changed since is not built yet.
+
+**For a person to try, no smoke reaches it.** The look of the tab; the arrow keys in the text; VoiceOver over the tabs and the lines; the place in the text while an editor saves, with Only changes on and off, also when the filtered list fits without scrolling; Open in Editor on a file, on a link, and with no app for `.toml`; two Settings windows; closing Settings right after Open in Editor; Open in Editor on a linked file on Windows; a comment saved while Privacy is open in another Settings window, with the focus on a switch; the file removed and made again while the tab is open.
+
+**Later rows.** `hold:` (5.14): when `KeyTriggerActs` turns it on, the notes for those lines become those of the other triggers; the rows for `hold:` in the test's tables change with it.
+
 ## Throwaway sessions for scripts (2026-12-23, v0.2 step 4, row 4.10, branch `v0.2/page-isolated`)
 
 Row 4.10 of [the plan](plans/v0.2/cli-and-agents.md), sections 4.3 to 4.7. The first version was built. Its `control_smoke` failed one check of 2001, and the live test found the four faults listed under **Live checks**. What was changed after that has not been compiled or run.

@@ -113,6 +113,12 @@ target_link_libraries(crescent_config_keybindings_edit_test PRIVATE crescent_con
 target_compile_options(crescent_config_keybindings_edit_test PRIVATE ${CRESCENT_STRICT} ${CRESCENT_NO_EXCEPTIONS})
 add_test(NAME crescent_config_keybindings_edit COMMAND crescent_config_keybindings_edit_test)
 
+# Settings > Shortcuts > Keybindings file (v0.2 step 5, PR 5.11): the note of each line, held against what the reader binds, and the page made of them.
+add_executable(crescent_config_keybindings_lines_test ${CMAKE_CURRENT_SOURCE_DIR}/test/keybindings_lines_test.cc)
+target_link_libraries(crescent_config_keybindings_lines_test PRIVATE crescent_config_core)
+target_compile_options(crescent_config_keybindings_lines_test PRIVATE ${CRESCENT_STRICT} ${CRESCENT_NO_EXCEPTIONS})
+add_test(NAME crescent_config_keybindings_lines COMMAND crescent_config_keybindings_lines_test)
+
 # Sequences in use (v0.2 step 5, PR 5.10): the state machine, with the time given to it.
 add_executable(crescent_config_key_sequence_test ${CMAKE_CURRENT_SOURCE_DIR}/test/key_sequence_test.cc)
 target_link_libraries(crescent_config_key_sequence_test PRIVATE crescent_config_core)

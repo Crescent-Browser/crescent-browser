@@ -87,6 +87,8 @@ struct CommandPathFacts {
   bool exists = false;
   bool folder = false;
   bool program = false;   // asking the system to open it would start it (config::OpensAsProgram, and on macOS what the system says it is)
+  // Windows only: the path itself is a link, which is not followed there, so all of this is about the link's name while the system would open what it leads to.
+  bool unfollowed_link = false;
   // What was looked at, and what is opened: the path with every link followed, and, for a Finder alias to a program, what the alias points at.
   base::FilePath real;
   // A program only: why it must not be started even with the switch on, in the words a `run` gets (the file that declares the entry, then the owner, who can write to

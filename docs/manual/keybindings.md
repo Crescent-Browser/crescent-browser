@@ -157,9 +157,10 @@ On Linux and Windows a line that cannot work there is skipped, with the reason. 
 
 - The first key of a sequence does nothing alone, and neither the page nor Crescent gets it. A line that binds that key alone is skipped, with a warning. A default key there is off: `Mod+G` no longer runs Find Next, and its menu item shows no key.
 - A key that is not a next step ends the wait. One with Cmd or Ctrl then does what it always does, at once: Cmd+Q quits, Cmd+W closes, Cmd+S saves. A plain key, or one with Shift or Option, goes nowhere. So does Escape, except in full screen, where it also leaves full screen. The keys pressed before it are not handed to the page.
-- A click, a menu that opens, a dialog, the window closing or losing the keyboard, Crescent going to the back, and `keybindings.toml` being read again also end it. So does time: the next key is then an ordinary key.
+- A click, a menu that opens, a dialog, the window closing or losing the keyboard, Crescent going to the back, and a change of `keybindings.toml` (more than a comment) also end it. So does time: the next key is then an ordinary key.
 - Dead keys and input methods come first. Where the focus takes text, a dead key never starts or continues a sequence, and nor does a key that an input method would compose with: the text field gets it. So an Option chord that is a dead key on your present keyboard (Option+E on the U.S. layout) does not start a sequence while a text field has the focus. With an input method on, type the later keys outside a text field, or use keys with Cmd or Ctrl.
 - A held key counts once, and the release of a key a sequence took does not reach the page either.
+- A shortcut saved in Settings that is [not in the file yet](#shortcuts-saved-by-earlier-versions) wins over a sequence that starts with its key. The sequence works again once that choice is gone.
 - Where Crescent looks for the first key, the same things come first as for a single key: a page that holds keys with Keyboard Lock, and an extension's shortcut.
 - A sequence works in an ordinary browser window, not in a Little Crescent window or a web app's window.
 - Keys that are in no sequence are not held back or changed.
@@ -167,7 +168,7 @@ On Linux and Windows a line that cannot work there is skipped, with the reason. 
 
 **Buttons and swipes in the browser.** A side button works over a page, in an ordinary window; the command runs as the button comes up over the page it went down on. A button or swipe with a line does that and no longer goes back or forward; with `""` it does nothing; without a line it does what it did. Only a three-finger swipe on a trackpad counts. macOS gives Crescent one only when the system does not use it itself: in **System Settings > Trackpad > More Gestures**, "Swipe between pages" needs three fingers, and Mission Control and the full-screen app swipes need another number. `priority` does not apply to sequences, buttons or swipes: they never go to the page first.
 
-**Notes.** `crescent config check` notes under `keybindings.toml` what a line takes over (`Mod+G no longer runs Find Next; it starts a sequence`, `replaces Back on that button`), and gives each `hold:` line `not used yet; this version reads it but does not act on it, so nothing changes`. Notes are not counted as warnings and do not show in **Settings > Advanced**.
+**Notes.** `crescent config check` notes under `keybindings.toml` what a line takes over (`Mod+G no longer runs Find Next; it starts a sequence`, `replaces Back on that button`), and gives each `hold:` line `not used yet; this version reads it but does not act on it, so nothing changes`. Notes are not counted as warnings and do not show in **Settings > Advanced**. [The Keybindings file tab](#the-keybindings-file-tab) says the same things beside the lines.
 
 ### Mistakes
 
@@ -188,6 +189,25 @@ Each row shows the command's keys and where each comes from: **Default** (Cresce
 - **Reset All Shortcuts** does that for every command. Lines for your own commands (`user.`) and `preset` stay.
 
 Settings writes only into this computer's own section (`[macos]`, `[linux]` or `[windows]`), using `Mod` for Cmd on macOS and Ctrl elsewhere. It never changes `[all]`, a line that binds another command, or a line Crescent skips as a mistake. A change in Settings also never gives another command a key: if removing a line would hand its key to one (through `[all]`, or through a second spelling of the key that Crescent was skipping, such as `cmd+j` below `Mod+J`), the line stays and says `""` instead. (A default key goes back to the command it belongs to.) A line you wrote in your own section for the same key is changed where it stands. Your other lines and your comments stay as they are; a comment at the end of a removed line stays on a line of its own. The version before the change is saved as `keybindings.toml.bak`, and the new file keeps the old one's permissions.
+
+#### The Keybindings file tab
+
+**Settings > Shortcuts > Keybindings file** shows the file itself. Under each line that does something, a few words say what it does on this computer:
+
+| The note | What it means |
+| --- | --- |
+| `adds a key for Find in Page` | The key did nothing before. |
+| `was Downloads` | The key was Downloads by default (your preset counted in). |
+| `the same as the default` | The line changes nothing. |
+| `line 31 in [macos] wins` | Another line, or a choice saved in Settings, decides. |
+| `not used on this Mac` | The line is in the section of another system. |
+| `not used yet; …` | This version reads the line and does not act on it (`hold:`). |
+| a sentence with a warning sign | The line is skipped, or has a mistake, and why. What starts with `on macOS:` (or another system) is wrong there and not here. |
+
+- A bar marks a line that changes a default, and a sign marks a warning. **Only changes** hides every other line.
+- The tab only shows the file. **Open in Editor** opens it in the app your system uses for `.toml` files, **Show in Folder** shows where it is, and **Open Config Folder** is there while you have no file yet. If the name leads to a folder or to something the system would start as a program, Open in Editor refuses. On Windows it also refuses a link: open the file it leads to yourself.
+- Save the file in your editor and the tab follows, and stays at the line you were reading. A file with a mistake that stops it from being read is shown too, with the reason at the line; the keys of the last version that could be read stay.
+- It shows the first 2,000 lines, and the first 400 bytes of a line. Control characters, and the marks that turn the reading direction round, show as spaces.
 
 #### When Settings does not write the file
 

@@ -17,6 +17,7 @@
 #include "components/prefs/pref_registry_simple.h"
 #include "components/prefs/testing_pref_service.h"
 #include "crescent/key_sequences_mac.h"
+#include "crescent/key_triggers.h"
 #include "crescent/settings_shortcuts.h"
 #include "crescent/sidebar_commands.h"
 
@@ -421,6 +422,37 @@ void Clashes() {
   crescent::SetFileKeymap(crescent::FileKeymap());
 }
 
+// A choice saved in Settings has the first key of a sequence: the sequence is not there while the choice is, and comes back with it gone. The keys go the way they
+// go in the browser: the file's keymap and the saved choices through SequenceFeed to the monitor, and what the monitor leaves to the browser's own lookup.
+void SavedChoices() {
+  TestingPrefServiceSimple prefs;
+  prefs.registry()->RegisterDictionaryPref(crescent::kShortcutOverrides);
+  const auto key = crescent::AcceleratorForChord(*config::ParseKeyChord("Mod+G", config::Os::kMac).chord);
+  CHECK(key);
+  const auto alone = [&] { return crescent::ResolveBoundShortcut(&prefs, *key, IDC_FIND_NEXT).command; };
+  crescent::SetFileKeymap(Keymap(kKeys));
+  Harness h("");
+  {
+    crescent::SequenceFeed feed(&prefs, base::BindRepeating(&crescent::KeySequenceMonitor::SetKeymap, base::Unretained(&h.monitor)));
+    h.First();
+    Check(!alone(), "with no choice the first key does nothing alone");
+    crescent::SetShortcutOverrideForTesting(&prefs, IDC_NEW_TAB, *key, crescent::ShortcutPriority::kBrowser);
+    Check(h.Over(), "a choice saved during the wait ends it");
+    Check(h.Passes(Press(h.window, @"g", kG, kCmd)) && h.Over(), "a saved choice has the first key: no sequence takes it");
+    Check(alone() == std::optional<int>(IDC_NEW_TAB), "and the key runs the choice");
+    Check(h.Takes(Press(h.window, @"y", kY, kCmd)) && h.monitor.waiting(), "a sequence with another first key goes on");
+    h.monitor.End();
+    crescent::SetFileKeymap(Keymap("[all]\n\"Mod+G A\" = \"space.previous\"\n"));
+    Check(h.Passes(Press(h.window, @"g", kG, kCmd)) && h.Over(), "a file saved meanwhile does not bring it back");
+    crescent::SetFileKeymap(Keymap(kKeys));
+    prefs.ClearPref(crescent::kShortcutOverrides);
+    h.First();
+    Check(h.Takes(Press(h.window, @"a", kA)) && h.browser.ran == std::vector<int>{Command("space.previous")}, "with the choice gone the sequence runs again");
+    Check(!alone(), "and the first key does nothing alone again");
+  }
+  crescent::SetFileKeymap(crescent::FileKeymap());
+}
+
 void AbsentTargets() {
   Harness h;
   h.browser.absent = true;
@@ -547,6 +579,7 @@ int main(int argc, char** argv) {
     InputMethods();
     Held();
     Clashes();
+    SavedChoices();
     AbsentTargets();
     Synthesized();
     Devices();

@@ -2,6 +2,7 @@
 // Behavioral invariants: cancellation/policy cannot cause partial mutations,
 // Profile labels never redefine identity, and counts diagnose corrupt data.
 #include "crescent/theme_test_support.h"
+#include "crescent/command_actions.h"
 #include "crescent/config_service.h"
 #include "crescent/profile_look.h"
 #include "crescent/theme_choices.h"
@@ -33,6 +34,7 @@
 #include "base/functional/callback_helpers.h"
 #include "base/functional/function_ref.h"
 #include "base/strings/string_number_conversions.h"
+#include "base/strings/utf_string_conversions.h"
 #include "components/prefs/in_memory_pref_store.h"
 #include "components/prefs/pref_change_registrar.h"
 #include "components/prefs/pref_registry_simple.h"
@@ -766,6 +768,83 @@ void MenuNamesInShortcuts() {
   const crescent::MenuShortcutRowText once = crescent::MenuShortcutRow(same, pin, u"Cmd+D \u00b7 Default");
   CHECK(once.label == pin);
   std::cout << "MENU_NAMES_IN_SHORTCUTS_PASS\n";
+}
+
+// Settings > Shortcuts > Keybindings file, without its window: the page from a file the service read, the filter, the reload, and what Open in Editor refuses.
+void KeybindingsFileTab() {
+  const auto page_now = [](const crescent::ConfigService* from, bool only_changes) { return crescent::KeybindingsPageNow(from, only_changes, "14:02"); };
+  namespace config = crescent::config;
+  CHECK(!page_now(nullptr, false).message.empty());
+
+  base::ScopedTempDir home;
+  CHECK(home.CreateUniqueTempDir());
+  const base::FilePath folder = home.GetPath().AppendASCII(".config").AppendASCII("crescent");
+  const base::FilePath keys = folder.AppendASCII("keybindings.toml");
+  CHECK(base::CreateDirectory(folder));
+  crescent::ConfigServiceOptions options;
+  options.config_folder = folder;
+  options.home_folder = home.GetPath();
+  options.may_save_themes = true;
+  auto service = std::make_unique<crescent::ConfigService>(std::move(options));
+  // Before the first read, nothing is said of the file.
+  config::KeybindingsPage page = page_now(service.get(), false);
+  CHECK(page.rows.empty() && !page.open_file && !page.open_folder && page.message == "Reading keybindings.toml\xE2\x80\xA6");
+  service->Start();
+  // As the tab does: the text is made only while somebody watches it.
+  base::CallbackListSubscription watching = service->SubscribeToKeybindingsText(base::BindRepeating([] {}));
+  const auto read = [&] {
+    base::RunLoop loop;
+    service->EnsureFolderExists(base::BindOnce([](base::OnceClosure done, bool) { std::move(done).Run(); }, loop.QuitClosure()));
+    loop.Run();
+  };
+  read();
+  page = page_now(service.get(), false);
+  CHECK(page.open_folder && !page.open_file && page.rows.empty() && page.message == "No keybindings.toml yet. A change in the Shortcuts tab creates it.") << page.message;
+
+  CHECK(base::WriteFile(keys, "[all]\n\"Mod+F9\" = \"page.find\"\n\"Mod+F\" = \"\"\n\"Mod+K\" = \"tabb.new\"\n"));
+  read();
+  page = page_now(service.get(), false);
+#if BUILDFLAG(IS_POSIX)
+  CHECK(page.heading == "~/.config/crescent/keybindings.toml \xC2\xB7 read 14:02") << page.heading;
+#endif
+  CHECK(page.rows.size() == 4 && page.open_file && page.show_file && page.filter && !page.open_folder && page.message.empty());
+  CHECK(page.rows[1].note == "adds a key for Find in Page" && page.rows[1].mark == config::KeyLineMark::kNone);
+  CHECK(page.rows[2].note == "was Find in Page" && page.rows[2].mark == config::KeyLineMark::kChanges);
+  CHECK(page.rows[3].mark == config::KeyLineMark::kWarning);
+  page = page_now(service.get(), /*only_changes=*/true);
+  CHECK(page.rows.size() == 2 && page.rows[0].number == 3 && page.rows[1].number == 4);
+
+  // The file changes under the page: a line above moves the others down, and a mistake is said first.
+  CHECK(base::WriteFile(keys, "# mine\n[all]\n\"Mod+F\" = \"\"\n"));
+  read();
+  page = page_now(service.get(), true);
+  CHECK(page.rows.size() == 1 && page.rows[0].number == 3);
+  CHECK(base::WriteFile(keys, "[all]\n\"Mod+F\" = \n"));
+  read();
+  page = page_now(service.get(), false);
+  CHECK(page.message.starts_with("line 2, column ") && page.message.ends_with("; the keys from the last version that could be read are still used")) << page.message;
+  CHECK(page.rows.size() == 2 && page.rows[1].mark == config::KeyLineMark::kWarning);
+  CHECK(base::DeleteFile(keys));
+  read();
+  CHECK(page_now(service.get(), false).open_folder);
+
+  // Open in Editor: a document opens. A folder, a program and a file that has gone do not.
+  const auto refusal = [](const base::FilePath& path) { return crescent::KeybindingsOpenRefusal(crescent::LookAtCommandPath(path, base::FilePath())); };
+  CHECK(!refusal(keys).empty());
+  CHECK(!refusal(folder).empty());
+  crescent::CommandPathFacts link;  // as Windows finds one
+  link.exists = link.unfollowed_link = true;
+  CHECK(crescent::KeybindingsOpenRefusal(link) == u"Not opened: keybindings.toml is a link. Open the file that it leads to.");
+#if BUILDFLAG(IS_POSIX)
+  const base::FilePath document = folder.AppendASCII("mine.toml"), program = folder.AppendASCII("mine.command");
+  CHECK(base::WriteFile(document, "[all]\n") && base::WriteFile(program, "#!/bin/sh\n"));
+  CHECK(base::CreateSymbolicLink(document, keys));
+  CHECK(refusal(keys).empty()) << base::UTF16ToUTF8(refusal(keys));
+  CHECK(base::DeleteFile(keys) && base::CreateSymbolicLink(program, keys));
+  CHECK(!refusal(keys).empty());
+#endif
+  CHECK(crescent::PathForShow(home.GetPath().AppendASCII("a"), base::FilePath()) == home.GetPath().AppendASCII("a").AsUTF8Unsafe());
+  std::cout << "KEYBINDINGS_FILE_TAB_PASS\n";
 }
 
 }  // namespace
@@ -1886,4 +1965,5 @@ int main(int argc, char** argv) {
   ProfileThemeEdits(task_environment);
   ThemeValuesStored();
   MenuNamesInShortcuts();
+  KeybindingsFileTab();
 }

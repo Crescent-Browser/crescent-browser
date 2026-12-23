@@ -911,7 +911,7 @@ void ClashRules() {
   Exactly(Resolve("[macos]\n\"gesture:swipe3_right\" = \"tab.new\"\n\"mouse:5\" = \"tab.new\"\n\"gesture:swipe3_left\" = \"\"\n\"mouse:4\" = \"page.back\"\n"
                   "\"gesture:swipe3_up\" = \"tab.new\"\n\"gesture:swipe3_down\" = \"tab.new\"\n\"hold:Alt\" = \"tab.new\"\n"),
           {},
-          {"line 2: replaces Forward on that swipe", "line 3: replaces Forward on that button", "line 4: replaces Back on that swipe",
+          {"line 2: replaces Forward on that swipe", "line 3: replaces Forward on that button", "line 4: turns off Back on that swipe",
            "line 5: replaces Back on that button"},
           "devices");
   // Only the line in use is noted, and only this system's.
@@ -954,6 +954,20 @@ void SettingsAndTriggers() {
   const KeybindingsResolved beneath = ResolveKeybindingsBeneathSequences(text, Os::kMac, kEntries);
   Check(read.Find(Chord("Mod+Alt+G"))->starts_sequence && At(beneath, "Mod+Alt+G") == "page.find" && At(beneath, "Mod+Alt+K") == "tab.new",
         "beneath the sequences, the chord does what its line says");
+
+  // A comment above moves every line and changes nothing; another command, key or trigger does, and so does a warning, which names its line.
+  const std::string good = "[all]\n\"Mod+T\" = \"tab.search\"\n\"Mod+F\" = \"\"\n\"Mod+F A\" = \"space.next\"\n\"mouse:4\" = \"tab.new\"\n\"hold:Alt\" = \"tab.new\"\n";
+  const KeybindingsResolved was = Resolve(good), moved = Resolve("# mine\n" + good);
+  Check(was.warnings.empty() && was.beneath.size() == 1 && was.triggers.size() == 3 && was.notes.size() == 1, "one of everything" + All(was));
+  Check(!(moved == was) && SameButForLines(moved, was), "lines that moved");
+  Check(!SameButForLines(Resolve(good + "\"mouse:5\" = \"tab.new\"\n"), was), "a line more");
+  Check(!SameButForLines(Resolve("[all]\n\"Mod+T\" = \"tab.search\"\n"), Resolve("[all]\n\"Mod+T\" = \"page.find\"\n")), "another command");
+  Check(!SameButForLines(Resolve("[all]\n\"nope\" = \"tab.new\"\n"), Resolve("# a\n[all]\n\"nope\" = \"tab.new\"\n")), "a warning that moved");
+  // Where no section stands beside it, the first warning names the system it is of.
+  const KeybindingsResolved other = Resolve("[linux]\n\"nope\" = \"tab.new\"\n"), own = Resolve("[macos]\n\"nope\" = \"tab.new\"\n");
+  Check(other.warnings.size() == 1 && other.warnings == own.warnings, "the reader's list shows the section's own lines alike" + All(other));
+  Check(own.first_warning == own.warnings.at(0) && other.first_warning == "line 2: on Linux: " + own.first_warning.substr(8), "the first warning alone: " + other.first_warning);
+  Check(was.first_warning.empty(), "and none without a warning");
 
   const KeybindingsResolved resolved = Resolve("[all]\n\"Mod+Alt+G A\" = \"space.next\"\n");
   const std::vector<SettingsKey> settings = {{"tab.new", Chord("Mod+Alt+G")}};

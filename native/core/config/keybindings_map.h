@@ -201,6 +201,9 @@ struct ShownKey {
   bool operator==(const ShownKey&) const = default;
 };
 
+// What a mouse button or a swipe does without a line ("Back"), or empty: a swipe up or down does nothing in the browser.
+std::string_view TriggerDefault(const KeyTrigger& trigger);
+
 // Something to know about a line that is no mistake, and is not counted as one.
 struct KeyNote {
   size_t line = 0;
@@ -219,6 +222,8 @@ struct KeybindingsResolved {
   std::vector<KeyBinding> beneath;
   std::vector<ShownKey> shown;
   std::vector<std::string> warnings;  // "line 4: ..."
+  // The first of them as one line on its own, where no section stands beside it: what is true of another system always starts with "on macOS: ".
+  std::string first_warning;
   size_t more_warnings = 0;
   std::vector<KeyNote> notes;  // in the order of their lines
   const KeyBinding* Find(const KeyChord& chord) const;
@@ -226,6 +231,10 @@ struct KeybindingsResolved {
   const ShownKey* Shown(std::string_view id) const;
   bool operator==(const KeybindingsResolved&) const = default;
 };
+
+// Whether two readings give the same keys, triggers, notes and warnings, wherever their lines stand: a comment above them moves them and changes nothing. (A warning
+// names its line in its text, so one that moved is another one.)
+bool SameButForLines(KeybindingsResolved a, KeybindingsResolved b);
 
 // `text` is keybindings.toml as last read cleanly (empty: no file). `entry_ids` are the ids of commands.jsonc's entries a key runs. `inert_entry_ids` are the ids of
 // entries that read cleanly and that no key runs (CommandKeyIds::waits: a provider): a line that names one is not an error and not "no such entry"; it is
@@ -235,6 +244,39 @@ KeybindingsResolved ResolveKeybindings(std::string_view text, Os os, std::span<c
 // The same, with no first chord taken by a sequence: each chord does what it would once the file's sequences were gone. Settings makes and checks its changes on
 // this (keybindings_edit.h).
 KeybindingsResolved ResolveKeybindingsBeneathSequences(std::string_view text, Os os, std::span<const std::string> entry_ids);
+
+// ---- What became of each line (keybindings_lines.h) ----
+
+enum class KeyRowUse {
+  kUsed,        // what the key does here comes from this line. A sequence turned off that no other line names is used too, and changes nothing
+  kNotActedOn,  // read, but of a kind this version does not run (KeyTriggerActs)
+  kOverridden,  // this system's section says something else of the same trigger, on line `by`
+  kSkipped,     // past the sequences' limit, or beaten by a sequence
+};
+// A good line of [all] or of this system's section.
+struct KeybindingsRow {
+  KeyBinding binding;
+  KeyRowUse use = KeyRowUse::kUsed;
+  size_t by = 0;
+};
+struct KeybindingsReading {
+  KeybindingsResolved resolved;     // what ResolveKeybindings gives for the same text
+  std::vector<KeybindingsRow> rows;  // [all]'s, then this system's section's, each in the order of its lines
+  // Every warning, none left out, without the line number. One that is true of another system, whose section was checked, starts with "on macOS: ";
+  // `resolved.warnings` is these, cut, and says that only of a line that is not under that system's header.
+  std::vector<KeyNote> warnings;
+  std::vector<size_t> past_keys;       // the lines of [all] and of this system's section past kMaxKeybindingLines
+  std::vector<size_t> past_sequences;  // the lines of the sequences past kMaxKeySequences
+  std::vector<size_t> other_lines;     // every key's line in the other systems' sections, good or not
+  std::vector<KeyBinding> below;       // what omit_defaults and the preset make of the shipped keys, before the sections: one for each chord
+  // The two settings at the top: where they are written (0: not there, or wrong), and how many keys they change on this system.
+  size_t preset_line = 0;
+  size_t preset_keys = 0;
+  size_t omit_line = 0;
+  size_t omit_keys = 0;
+};
+// ResolveKeybindings, with what became of each line. It is the same reading, so the two cannot differ.
+KeybindingsReading ReadKeybindings(std::string_view text, Os os, std::span<const std::string> entry_ids, std::span<const std::string> inert_entry_ids = {});
 
 // The chords, as written, of the lines of one section ("all", "macos", ...) that ResolveKeybindings takes as bindings.
 // A line that is wrong in any way, that repeats a key an earlier line of the section has in another spelling, or that is past kMaxKeybindingLines is not among
@@ -251,7 +293,14 @@ struct SettingsKey {
   std::optional<KeyChord> chord;
   bool operator==(const SettingsKey&) const = default;
 };
-// A warning for each line of the file that a choice in Settings keeps from doing anything.
+// A key of the file that a choice in Settings beats: its line, and what is said of it.
+struct KeybindingsClash {
+  size_t line = 0;
+  KeyChord chord;
+  std::string text;  // without the line number
+};
+std::vector<KeybindingsClash> KeybindingsClashes(const KeybindingsResolved& resolved, std::span<const SettingsKey> settings, Os os);
+// The same as warnings: "line 4: ...".
 std::vector<std::string> KeybindingsClashWarnings(const KeybindingsResolved& resolved, std::span<const SettingsKey> settings, Os os);
 
 }  // namespace crescent::config

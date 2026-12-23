@@ -21,7 +21,13 @@ struct HeaderInfo {
   size_t end = 0;           // after the line's newline (or end of text)
 };
 
-// A key/value line at the top level of a section (keys inside inline tables are not listed; they belong to their inline table's value).
+// A key written directly in the inline table that is a line's value: all = { "Mod+T" = ... }.
+struct InlineKeyInfo {
+  std::string name;  // the first part of a dotted key
+  size_t begin = 0;  // where the key starts
+};
+
+// A key/value line at the top level of a section (of the keys inside inline tables, only InlineKeyInfo is kept; they belong to their inline table's value).
 struct KeyValInfo {
   Path key;                 // the dotted key's own parts. The absolute path is the section's path (Layout::headers[header], or the root) followed by
                             // these; it is never stored whole, because a long header over many keys would cost header length x key count.
@@ -31,6 +37,7 @@ struct KeyValInfo {
   size_t value_begin = 0;   // first byte of the value
   size_t value_end = 0;     // one past the value's last byte
   bool inline_table = false;
+  std::vector<InlineKeyInfo> inline_keys;  // of an inline table, in the order they are written
 };
 
 struct Layout {

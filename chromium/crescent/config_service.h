@@ -57,6 +57,7 @@
 #include <native/core/config/hooks.h>
 #include <native/core/config/keybindings_edit.h>
 #include <native/core/config/keybindings_map.h>
+#include <native/core/config/keybindings_page.h>
 #include <native/core/config/layout_map.h>
 #include <native/core/config/links_map.h>
 #include <native/core/config/loader.h>
@@ -259,6 +260,8 @@ class ConfigService {
   static base::FilePath DefaultsFolderForApp();
   // Omarchy's state folder from the command line and environment (config::ResolveOmarchyFolder); empty when there is none to look at.
   static base::FilePath OmarchyFolderFromProcess();
+  // Tests only: how often any service has made the notes of keybindings.toml (SubscribeToKeybindingsText).
+  static int KeybindingsTextLooksForTesting();
   // Tests only: how often any service has read the folders again (a watcher's event, a timer, ReloadAll or a write).
   static int ReloadsForTesting();
   // Tests only: while held, the watchers of the folder, the themes, the hooks and links' targets are not heard from, as when macOS holds a new watcher's events
@@ -267,6 +270,8 @@ class ConfigService {
   // Tests only: no watcher of any service is still unheard from (macOS), so nothing is read in a watcher's place; and how many of ReloadsForTesting were.
   static bool AllWatchersHeardForTesting();
   static int UnheardReloadsForTesting();
+  // Tests only: how many of ReloadsForTesting the watcher of the config folder did not ask for: a timer, a look, another watcher, a write or a caller did.
+  static int UnwatchedReloadsForTesting();
   // Tests only: while held, the looks macOS makes at the config files beside the watchers do nothing, so that a test of a watcher is one of that watcher.
   static void HoldBackLooksForTesting(bool held);
   // Tests only: while held, a linked local/ folder is not looked at (every few seconds, on every system), so that a test of its watcher is one of that watcher.
@@ -317,6 +322,10 @@ class ConfigService {
   base::WeakPtr<ConfigService> AsWeakPtr() { return weak_factory_.GetWeakPtr(); }
   // `callback` runs after any file's state, the folder, or the folder's existence changed. For a view that shows the status line.
   base::CallbackListSubscription Subscribe(base::RepeatingClosure callback);
+  // `callback` runs after the text of keybindings.toml or its notes (keybindings_text below) are other than before; nobody else is told of a change that is only that.
+  // They are made while somebody is subscribed: the first subscriber gets them from what was last read, without another read, or from the first load when that is still
+  // to come. One who comes later finds them there, or on their way.
+  base::CallbackListSubscription SubscribeToKeybindingsText(base::RepeatingClosure callback);
   // `callback` runs after something under mods/ (a file edited, a folder added, removed or renamed) is not what it was at the last look, a moment after the change settles.
   // It says only that: the mods service reads the folder itself (it is not told at startup, where it reads the folder first).
   base::CallbackListSubscription SubscribeToMods(base::RepeatingClosure callback);
@@ -435,8 +444,16 @@ class ConfigService {
   void SetProfileNames(std::vector<std::string> names);
 
   // keybindings.toml as the file sequence resolved it for this system (config::ResolveKeybindings, once for each change of the file or of commands.jsonc), from
-  // the last text that parsed. Null before the first load.
+  // the last text that parsed. Null before the first load. Where an edit only moved the lines (config::SameButForLines), their numbers in it stay the earlier ones.
   const config::KeybindingsResolved* keybindings_resolved() const { return keys_.has_value() ? &*keys_ : nullptr; }
+  // The file itself as it was last read, ready to draw, for Settings > Shortcuts > Keybindings file (config::BuildKeybindingsPage): the start of its text, also when it does
+  // not parse (empty while there is none, or it cannot be read), and the notes of those lines (config::DescribeKeybindingLines). Only while somebody has subscribed to it
+  // (SubscribeToKeybindingsText). Made on the file sequence and bounded there (config::kMaxShownFileLines, kMaxShownLineBytes). Nothing here is logged.
+  const config::ShownFile& keybindings_text() const { return keys_text_; }
+  const std::vector<config::KeyLineNote>& keybindings_lines() const { return keys_lines_; }
+  // When that text was read (null: nothing is known of it yet), and whether an earlier version's keys are in use because this one cannot be read.
+  base::Time keybindings_read_time() const { return keys_read_time_; }
+  bool keybindings_older_in_use() const { return keys_older_in_use_; }
   // The choices Settings > Shortcuts has saved. Where one keeps a line of keybindings.toml from doing anything, that is a warning in the file's entry of
   // config-status.json, and only there. Safe to call before the first load.
   void SetShortcutOverrides(std::vector<config::SettingsKey> overrides);
@@ -528,7 +545,9 @@ class ConfigService {
   struct UpdateBatch;
   struct ThemeSaved;
   struct ModesState;
+  struct KeysText;
 
+  void KeysTextSubscriberGone();
   void ApplyLayoutMode();
   void TellModeChanged();
   void ApplyThemes(LoadedThemes themes);
@@ -551,6 +570,11 @@ class ConfigService {
   std::optional<config::LinksResolved> links_;
   std::optional<config::CommandsResolved> commands_;
   std::optional<config::KeybindingsResolved> keys_;
+  int keys_watch_ = 0;  // which answer of the worker is the one asked for last (Worker::WatchKeysText)
+  config::ShownFile keys_text_;
+  std::vector<config::KeyLineNote> keys_lines_;
+  base::Time keys_read_time_;
+  bool keys_older_in_use_ = false;
   std::optional<config::MenusResolved> menus_;
   std::optional<config::LiveFoldersResolved> live_folders_;
   std::optional<config::RulesResolved> rules_;             // the person's own
@@ -563,6 +587,7 @@ class ConfigService {
   std::optional<config::ThemedStatus> themed_;
   base::ObserverList<ConfigObserver> observers_;
   base::RepeatingClosureList subscribers_;
+  base::RepeatingClosureList keys_text_subscribers_;
   base::RepeatingClosureList mods_subscribers_;
   base::RepeatingClosureList superboost_subscribers_;
   base::RepeatingClosureList pages_subscribers_;
