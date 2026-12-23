@@ -2009,6 +2009,7 @@ void DeadTabClosing::Again() { DeadSpaceWatcher::Get()->ScheduleSweepAfter(profi
 // Every window of a Profile gives up the pages a move added to Space `space` (the tabs of it whose identity the move carried), and the Profile does not keep the pins it added: a move that stops after
 // its pages arrived leaves them in one Profile only. A page or a pin the person made in the Space meanwhile has another identity and is not touched here.
 void TakeBackAddedTabs(Profile* receiving, const std::string& space, const std::set<std::string>& moved) {
+  FlushPinSync();  // what waits to be noted of these pins is noted before they are forgotten: noted after, it would save them again
   std::vector<base::WeakPtr<content::WebContents>> added;
   for (auto* browser : ProfileWindows(receiving)) {
     const std::vector<tabs::TabInterface*> in_space = SpaceTabs(browser, space);
@@ -3968,9 +3969,10 @@ void RepairEntry(const MoveJournalEntry& entry, std::shared_ptr<base::ScopedClos
   // What the move copied, when the entry says: a take-back keeps in the receiving Profile whatever else is in the Space there (UndoAdoption).
   if (entry.copied) settlement->moved.emplace(entry.copied->begin(), entry.copied->end());
   const std::string key = MoveKey(settlement->source, entry.space);
-  if (MovesInProgress().Begin(key)) settlement->key = key;  // (nothing of it is deleted while it is settled)
+  if (MovesInProgress().Begin(key)) settlement->key = key;  // (nothing of it is deleted while it is settled; the start holds it already: RepairInterruptedSpaceMoves)
   if (what == MoveRepair::kRollBack) {
     // The old Profile keeps the Space's pins (kept_pins.h): the receiving Profile's saved copies of them go, or, their Space gone, they would be put back into its Home.
+    FlushPinSync();  // (first what waits to be noted, as in TakeBackAddedTabs)
     std::set<std::string> old_pins;
     std::vector<std::string> copies;
     if (const auto kept = RetainedProfilePins(source.get())) {
@@ -4030,7 +4032,18 @@ void RepairInterruptedSpaceMoves() {
   if (entries.empty()) return;
   // Phone sync takes no snapshot while the entries are put right: a Space may be in two registries until then.
   const uint64_t hold = phone_sync::PhoneSync::Get()->BeginSpaceMove();
-  auto release = std::make_shared<base::ScopedClosureRunner>(base::BindOnce([](uint64_t hold) { phone_sync::PhoneSync::Get()->EndSpaceMove(hold); }, hold));
+  // From now on, and not only once their Profiles are loaded, these Spaces are being moved: one exported or deleted in between would be settled from half of what there was.
+  std::vector<std::string> keys;
+  for (const MoveJournalEntry& entry : entries) {
+    const std::string key = MoveKey(base::FilePath::FromUTF8Unsafe(entry.source), entry.space);
+    if (MovesInProgress().Begin(key)) keys.push_back(key);
+  }
+  auto release = std::make_shared<base::ScopedClosureRunner>(base::BindOnce(
+      [](uint64_t hold, std::vector<std::string> keys) {
+        for (const std::string& key : keys) MovesInProgress().End(key);
+        phone_sync::PhoneSync::Get()->EndSpaceMove(hold);
+      },
+      hold, std::move(keys)));
   for (const MoveJournalEntry& entry : entries) {
     const base::FilePath source_path = manager->user_data_dir().Append(base::FilePath::FromUTF8Unsafe(entry.source));
     const base::FilePath target_path = manager->user_data_dir().Append(base::FilePath::FromUTF8Unsafe(entry.target));
