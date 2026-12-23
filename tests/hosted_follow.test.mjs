@@ -145,3 +145,18 @@ test('every computer of the vault looks for devices that ask to join, the one th
   assert.match(bound, /if \(ReplicaJoined\(\)\) LetDevicesIn\(/);
   assert.match(body(account, 'void CloudAccount::SetupHostedFounder('), /LetDevicesIn\([\s\S]*Run\("cloudReady"\)/);
 });
+
+test('the pairing with Crescent Cloud does not keep the network of a Profile, which may close while the pairing goes on (sync then stopped until a restart)', () => {
+  const open = body(account, 'bool CloudAccount::OpenHostedReplica()');
+  // Looked up by the Profile's folder at every request, with the browser's own while that Profile is not loaded.
+  assert.match(open, /BindRepeating\(\[\]\(const base::FilePath& path\)[\s\S]*GetProfileByPath\(path\)[\s\S]*system_network_context_manager\(\)[\s\S]*profile_->GetPath\(\)\)/);
+  assert.doesNotMatch(open, /profile_->GetDefaultStoragePartition/);
+  assert.match(read('crescent/sync_replica_service.cc'), /return getter_ \? getter_\.Run\(\) : factory_;/);
+});
+
+test('the signed-in Profile stays loaded with no window open while it syncs, as a client and as the Hub, and is let go of when it is deleted', () => {
+  assert.match(body(account, 'void CloudAccount::HoldProfileForSync()'), /KeepsProfileForSync\([\s\S]*ScopedProfileKeepAlive::TryAcquire\(profile_, ProfileKeepAliveOrigin::kBackgroundSync\)/);
+  assert.match(body(account, 'void CloudAccount::Notify()'), /RefreshSyncHolds\(\)/);
+  assert.match(body(account, 'void CloudAccount::ContinueSetup()'), /HoldProfileForSync\(\)/);
+  assert.match(account, /void OnProfileMarkedForPermanentDeletion\(Profile\* profile\) override \{[\s\S]{0,200}sync_hold_\.reset\(\)/);
+});
