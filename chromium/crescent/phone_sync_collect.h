@@ -22,6 +22,7 @@
 #include "base/json/json_reader.h"
 #include "base/values.h"
 
+#include "base/files/file_path.h"
 #include "crescent/phone_sync_snooze.h"
 #include "crescent/removal_file.h"
 #include "crescent/removal_markers.h"
@@ -169,6 +170,13 @@ class NodeIds {
   std::map<std::string, std::string> hub_of_;  // "<profile>_<raw>" -> the Hub's id, only where they differ
   std::map<std::string, std::string> key_of_;  // the other way
 };
+
+// ids.json is kept twice (docs/plans/removals-without-questions.md, 7.8): the second copy is written first, with the same call, and is read when the first is missing, empty, unreadable or not whole. Blocks.
+// Both written or the call says false; the text read is "" when neither file is there, nullopt when one is there and none can be read.
+bool WriteIdsFile(const base::FilePath& file, const std::string& text);
+std::optional<std::string> ReadIdsFile(const base::FilePath& file);
+// Which of the two texts the ids are read from: the first when it is whole (and not empty), else the second when that is, else the first as it was read.
+std::optional<std::string> ChooseIdsText(const std::optional<std::string>& first, const std::optional<std::string>& second);
 
 // ---- A Profile with no window ----
 // Every Profile that exists is listed, whether it has a window or not (docs/plans/profile-delete-and-snooze-integration.md, step 1): a Profile with no window is a Profile node with its Spaces

@@ -659,7 +659,7 @@ bool PhoneSync::IsHeldFolder(const std::string& folder) const {
 
 void PhoneSync::LoadNodeIds() {
   node_ids_loading_ = true;
-  runner_->PostTaskAndReplyWithResult(FROM_HERE, base::BindOnce(&ReadSyncFile, Directory().AppendASCII(kIdsFile)),
+  runner_->PostTaskAndReplyWithResult(FROM_HERE, base::BindOnce(&ReadIdsFile, Directory().AppendASCII(kIdsFile)),
                                       base::BindOnce(&PhoneSync::OnNodeIdsRead, weak_factory_.GetWeakPtr()));
 }
 
@@ -1641,8 +1641,7 @@ void PhoneSync::CommitProfilePrefs(base::OnceCallback<void(std::set<std::string>
 void PhoneSync::SaveNodeIds() {
   runner_->PostTask(FROM_HERE, base::BindOnce(
                                    [](base::FilePath file, std::string text) {
-                                     base::CreateDirectory(file.DirName());
-                                     if (!base::ImportantFileWriter::WriteFileAtomically(file, text, "CrescentSyncIds")) {
+                                     if (!WriteIdsFile(file, text)) {
                                        LOG(WARNING) << "phone sync: the ids of what a phone made could not be kept";
                                      }
                                    },
@@ -2144,7 +2143,7 @@ void PhoneSync::ForgetOp(std::string id) {
     ForgetWithIds(std::move(id), std::nullopt);
     return;
   }
-  runner_->PostTaskAndReplyWithResult(FROM_HERE, base::BindOnce(&ReadSyncFile, Directory().AppendASCII(kIdsFile)),
+  runner_->PostTaskAndReplyWithResult(FROM_HERE, base::BindOnce(&ReadIdsFile, Directory().AppendASCII(kIdsFile)),
                                       base::BindOnce(&PhoneSync::ForgetWithIds, weak_factory_.GetWeakPtr(), id));
 }
 
@@ -3743,7 +3742,7 @@ void PhoneSync::PersistLinkJob(crescent::hub_link::State state, std::string ids_
           [](Holder* holder, base::FilePath dir, crescent::hub_link::State state, std::string ids_text, std::optional<crescent::mac_sync::HeldFolders> lists) {
             // A Hub that was stopped or moved has no folder here any more, and a step that comes late must not make it again (WriteState would).
             if (!holder || !holder->service || !base::DirectoryExists(dir)) return false;
-            if (!ids_text.empty() && !base::ImportantFileWriter::WriteFileAtomically(dir.AppendASCII(kIdsFile), ids_text, "CrescentSyncIds")) return false;
+            if (!ids_text.empty() && !WriteIdsFile(dir.AppendASCII(kIdsFile), ids_text)) return false;
             if (lists) {
               if (!base::ImportantFileWriter::WriteFileAtomically(dir.AppendASCII(crescent::mac_sync::kPendingFile), crescent::mac_sync::SerializePairs(lists->pending), "CrescentHeldFolders")) return false;
               if (!base::ImportantFileWriter::WriteFileAtomically(dir.AppendASCII(crescent::mac_sync::kRelinkFile), crescent::mac_sync::SerializePairs(lists->relink), "CrescentHeldFolders")) return false;

@@ -6,7 +6,10 @@
 #include <set>
 #include <string_view>
 
+#include "base/files/file_util.h"
+#include "base/files/important_file_writer.h"
 #include "base/hash/hash.h"
+#include "crescent/phone_sync_files.h"
 #include "base/hash/sha1.h"
 #include "base/json/json_reader.h"
 #include "base/json/json_writer.h"
@@ -863,6 +866,27 @@ std::vector<bool> RunApplyActions(const crescent::sync::ApplyPlan& plan, const c
     done.push_back(run(action));
   }
   return done;
+}
+
+}  // namespace crescent::phone_sync
+
+namespace crescent::phone_sync {
+
+std::optional<std::string> ChooseIdsText(const std::optional<std::string>& first, const std::optional<std::string>& second) {
+  const auto whole = [](const std::optional<std::string>& text) { return text && !text->empty() && NodeIds::Read(*text).has_value(); };
+  if (whole(first)) return first;
+  if (whole(second)) return second;
+  return first;
+}
+
+std::optional<std::string> ReadIdsFile(const base::FilePath& file) {
+  return ChooseIdsText(ReadSyncFile(file), ReadSyncFile(file.AddExtensionASCII("backup")));
+}
+
+bool WriteIdsFile(const base::FilePath& file, const std::string& text) {
+  base::CreateDirectory(file.DirName());
+  return base::ImportantFileWriter::WriteFileAtomically(file.AddExtensionASCII("backup"), text, "CrescentSyncIdsBackup") &&
+         base::ImportantFileWriter::WriteFileAtomically(file, text, "CrescentSyncIds");
 }
 
 }  // namespace crescent::phone_sync

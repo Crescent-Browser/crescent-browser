@@ -1767,6 +1767,21 @@ void ProfileIdFile() {
   Check(crescent::ProfileIdFileNeedsWriting(std::nullopt, id) && crescent::ProfileIdFileNeedsWriting(std::string("other"), id) && !crescent::ProfileIdFileNeedsWriting(id, id), "the file is written when it is missing or says another id, not when it agrees");
 }
 
+// ids.json is kept twice, and the ids are read from the second copy when the first is missing, empty or not whole (phone_sync_collect.h: ChooseIdsText).
+void IdsAreKeptTwice() {
+  NodeIds ids;
+  ids.Keep(kProfile, "pin-a", "phone-made-id");
+  const std::string whole = ids.Serialize();
+  Check(ChooseIdsText(whole, std::nullopt) == whole, "the first copy is used when it is whole");
+  Check(ChooseIdsText(std::string(), whole) == whole, "the second when the first is not there");
+  Check(ChooseIdsText(std::nullopt, whole) == whole, "or cannot be read");
+  Check(ChooseIdsText(std::string("{not ids"), whole) == whole, "or is damaged");
+  Check(ChooseIdsText(whole, std::string("{not ids")) == whole, "and a damaged second copy is never taken over a whole first");
+  Check(ChooseIdsText(std::string(), std::string()) == std::string(), "with neither there, nothing is kept yet");
+  Check(ChooseIdsText(std::string("{not ids"), std::string("{also not")) == std::string("{not ids"), "with neither whole, the first as it was read");
+  Check(ChooseIdsText(std::nullopt, std::nullopt) == std::nullopt, "and an unreadable one stays unreadable");
+}
+
 int main(int argc, char** argv) {
   base::AtExitManager at_exit;
   base::CommandLine::Init(argc, argv);
@@ -1804,6 +1819,7 @@ int main(int argc, char** argv) {
   APartialRestoreIsNotAnUnpin();
   DeletionsAreNoted();
   ProfileIdFile();
+  IdsAreKeptTwice();
   printf("%d checks, %d failures\n", g_checks, g_failures);
   return g_failures == 0 ? 0 : 1;
 }

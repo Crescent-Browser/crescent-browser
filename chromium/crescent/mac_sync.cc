@@ -461,7 +461,7 @@ MacSync::ReadResult ReadTask(bool pull, SyncReplicaService* service, base::FileP
     read.other_tabs = sync::OtherTabsOfAnswer(read.tree, self);
   }
   read.record = phone_sync::ReadSyncFile(dir.AppendASCII(kPublishedFile));
-  read.ids = phone_sync::ReadSyncFile(dir.AppendASCII(kIdsFile));
+  read.ids = phone_sync::ReadIdsFile(dir.AppendASCII(kIdsFile));
   if (const auto mac = ParseDict(service->HubMac()); AnswerOk(mac) && mac->FindBool("present").value_or(false)) {
     read.hub_mac = true;
     read.hub_profile = StringOf(*mac, "profile");
@@ -531,7 +531,7 @@ MacSync::ReadResult ReadTask(bool pull, SyncReplicaService* service, base::FileP
 
 // The ids file, then nothing else: the first of the three writes of an apply round (mac_sync_policy.h: kWriteOrder).
 bool WriteIdsTask(std::string text, SyncReplicaService*, base::FilePath dir) {
-  return WriteWhole(dir.AppendASCII(kIdsFile), text);
+  return phone_sync::WriteIdsFile(dir.AppendASCII(kIdsFile), text);
 }
 bool WriteRecordTask(std::string text, SyncReplicaService*, base::FilePath dir) {
   return WriteWhole(dir.AppendASCII(kPublishedFile), text);
