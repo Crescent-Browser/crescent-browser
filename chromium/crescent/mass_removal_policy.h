@@ -72,6 +72,12 @@ inline std::set<std::string> SpokenFor(const sync::PublishSnapshot& snapshot) {
   for (const sync::PublishNode& node : snapshot.nodes) if (node.type == "profile") listed.insert(node.id);
   return listed;
 }
+// The answers a send of `snapshot` uses up. While a Profile is left out nothing is trashed in any (publisher.h: PublishSnapshot::left_out): what the person agreed to remove is still to go.
+inline Answers UsedBySend(const Answers& answers, const sync::PublishSnapshot& snapshot) {
+  Answers used = AnswersFor(answers, SpokenFor(snapshot));
+  if (!snapshot.left_out.empty()) used.send_remove.clear();
+  return used;
+}
 // An apply round's answers used up: those of the Profiles it reached. `answers` is what the person has said by now, `reached` is ApplyPlan::reached.
 inline void UseApplyAnswers(Answers* answers, const std::set<std::string>& reached) {
   for (const std::string& profile : reached) {

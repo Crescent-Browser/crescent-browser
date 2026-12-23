@@ -69,7 +69,8 @@ struct PublishSnapshot {
   // unpinning it. Such a pin is not trashed: the record lets go of it and apply.h brings it back.
   bool pins_kept = false;
   // Profiles whose files on this computer do not hold what is listed under them. They are not in `covered`, and nothing of theirs is made, changed or moved on the Hub either: after a crash the
-  // browser may not have it, and the next send would trash it. What the record has of it stays as it is.
+  // browser may not have it, and the next send would trash it. What the record has of it stays as it is. Nor is anything trashed in the other Profiles while one is left out: what is gone from
+  // them may have moved into it, under another id.
   std::set<std::string> left_out;
   std::map<std::string, std::set<std::string>> removed_pins;  // by the Profile they were removed from (its node id): the Hub ids of the pins that were removed here (by the person, or a command made for them)
   // The "home-<profile>" ids that a real Space of the browser is (or was) bound to (the host's id binding: a starter Space a link bound to the Hub's Home, or a Home applied from the Hub). When such a Space is gone from the

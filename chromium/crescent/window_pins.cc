@@ -561,7 +561,8 @@ std::map<base::FilePath, std::set<std::string>>& RestoredPins() {
   return *pins;
 }
 
-// What each of them was when it came back, by its identity: one that is unpinned or closed before the pass that finds the saved pin it is (PutBackKeptPins) is still that pin.
+// What each of them whose identity the saved list does not have was when it came back: one that is unpinned or closed before the pass that finds the saved pin it is (PutBackKeptPins) is
+// still that pin. (One the list has is itself, and closing it says nothing of another pin of the same page.)
 std::map<base::FilePath, std::map<std::string, PinFacts>>& RestoredAs() {
   static base::NoDestructor<std::map<base::FilePath, std::map<std::string, PinFacts>>> pins;
   return *pins;
@@ -1995,12 +1996,15 @@ void NotePinRestored(content::WebContents* contents, int pins_only_from) {
   if (!profile || profile->IsOffTheRecord()) return;
   const std::string identity = TabArchiveIdentity(contents);
   RestoredPins()[profile->GetPath()].insert(identity);
-  PinFacts facts = FactsOf(contents, identity);
-  if (facts.saved_url.empty()) facts.saved_url = contents->GetURL().spec();
-  RestoredAs()[profile->GetPath()][identity] = std::move(facts);
   // (under an identity the saved list does not have: a pass is to see it, also in a window that was there before)
   const std::vector<RetainedPin>& carried = CarriedPins(profile);
-  if (std::ranges::find(carried, identity, &RetainedPin::identity) == carried.end()) SchedulePutBack(profile);
+  const bool other = std::ranges::find(carried, identity, &RetainedPin::identity) == carried.end();
+  if (other) {
+    SchedulePutBack(profile);
+    PinFacts facts = FactsOf(contents, identity);
+    if (facts.saved_url.empty()) facts.saved_url = contents->GetURL().spec();
+    RestoredAs()[profile->GetPath()][identity] = std::move(facts);
+  }
   const SessionID tab = sessions::SessionTabHelper::IdForTab(contents);
   if (pins_only_from > 0 && tab.is_valid()) RestoredFrom()[profile->GetPath()][tab.id()] = {pins_only_from, identity, identity};
 }

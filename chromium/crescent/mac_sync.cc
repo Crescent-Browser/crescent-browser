@@ -734,7 +734,7 @@ MacSync::SendResult SendTask(sync::PublishSnapshot snapshot, bool merge, mass_re
     out.error = "RECORD_UNREADABLE";  // sent without it, the browser's state would undo what the Hub has changed
     return out;
   }
-  out.used = mass_removal::AnswersFor(answers, mass_removal::SpokenFor(snapshot));
+  out.used = mass_removal::UsedBySend(answers, snapshot);
   // A send that would trash most of a Profile waits for the person; what they chose to keep is let go of in the record first (mass_removal_policy.h).
   const std::map<std::string, sync::HubNode> hub = sync::HubNodesOfAnswer(service->CallText("tree", "{}"));
   mass_removal::SendFilter filter = mass_removal::FilterSend(&snapshot, *record, answers, &hub);
