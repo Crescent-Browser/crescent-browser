@@ -100,8 +100,9 @@ inline bool ReadSyncFolder(const base::FilePath& folder, const std::string& acco
   const FileState state = ReadWhole(folder.AppendASCII("published.json"), &record);
   if (state == FileState::kUnreadable) whole = false;
   if (state == FileState::kRead) {
-    // (Also a record that is not whole: the rows of it that can be read still say whose pages these are.)
-    if (!sync::Published::Readable(record)) whole = false;
+    // (Also a record that is not whole: the rows of it that can be read still say whose pages these are.) A record of no bytes is one that was cut short: Readable() takes "" for
+    // a file that is not there, and this one is.
+    if (record.empty() || !sync::Published::Readable(record)) whole = false;
     for (const auto& [id, entry] : sync::Published::Parse(record).entries) {
       if (entry.type != "profile") continue;
       if (const auto found = folders_of_id.find(id); found != folders_of_id.end()) {

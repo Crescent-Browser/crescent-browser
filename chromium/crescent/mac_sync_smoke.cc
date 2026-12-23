@@ -922,7 +922,12 @@ void SyncedAccountsUnreadable() {
   Check(owner(scan.found, "Profile 2").empty(), "a Profile that never had a sync id is nobody's");
   Check(!HoldsAnotherAccountsLibrary(owner(scan.found, "Profile 1"), "user-a") && HoldsAnotherAccountsLibrary(owner(scan.found, "Profile 1"), "user-b"),
         "so its owner syncs it as before and no other account may");
+  // Cut to nothing: a file that is there and holds no byte is not the empty record of a pairing that has sent nothing.
+  Check(base::DeletePathRecursively(record) && put(client, "published.json", ""), "a record of no bytes");
+  scan = ScanSyncedAccounts(root, pairings);
+  Check(!scan.complete && owner(scan.found, "Profile 1") == "user-a", "a record cut to nothing may have named any Profile that has synced");
   // Cut short, and a link list that is no list: the same.
+  Check(base::DeleteFile(record) && base::CreateDirectory(record), "the record back as it was");
   Check(base::DeletePathRecursively(record) && put(client, "published.json", "{\"v\":1,\"nodes\":[{\"id\""), "a record cut short");
   Check(!ScanSyncedAccounts(root, pairings).complete, "a damaged record is not a missing one");
   Check(base::DeleteFile(record) && put(client, "pending-links.json", "not json"), "a damaged list");
