@@ -42,7 +42,11 @@ IN_PROC_BROWSER_TEST_F(SidebarDragTest, TheFavoritesStayOnTopWhenAScrolledListCh
   auto* const region = static_cast<BaseTabStripRegionView*>(browser_view().tab_strip_view());
   views::ScrollView* const list = SidebarListScrollOf(region->root_node_for_testing()->GetNodeForHandle(model()->GetTabAtIndex(0)->GetHandle())->view());
   ASSERT_TRUE(list);
-  list->ScrollToOffset({0, static_cast<float>(list->contents()->height() - list->GetVisibleRect().height())});
+  const auto scroll_to_end = [&] {
+    list->ScrollToOffset({0, static_cast<float>(list->contents()->height() - list->GetVisibleRect().height())});
+    return list->GetVisibleRect().y();
+  };
+  scroll_to_end();
   ASSERT_GT(list->GetVisibleRect().y(), 300);
   EXPECT_EQ(RowBounds(0), favorite);
   const gfx::Rect shown = list->GetBoundsInScreen();
@@ -53,15 +57,22 @@ IN_PROC_BROWSER_TEST_F(SidebarDragTest, TheFavoritesStayOnTopWhenAScrolledListCh
     ASSERT_TRUE(base::test::RunUntil([&] { views::test::RunScheduledLayout(&browser_view()); return list->GetBoundsInScreen() == shown; }));
     EXPECT_EQ(RowBounds(0), favorite) << "round " << round;
   }
-  // Rows that go from the end of the list, and a window that gets lower and higher again.
+  // Rows that go from the end of the list, and a window that gets lower, is scrolled to its end again, and gets higher.
+  const int end_before = scroll_to_end();
   while (model()->count() > 30) model()->CloseWebContentsAt(model()->count() - 1, TabCloseTypes::CLOSE_NONE);
   EXPECT_EQ(RowBounds(0), favorite) << "rows closed";
+  EXPECT_LT(list->GetVisibleRect().y(), end_before);
   const gfx::Rect tall = window_bounds();
-  for (int height : {tall.height() - 150, tall.height()}) {
+  const auto resize = [&](int height) {
     browser_view().GetWidget()->SetBounds({tall.origin(), {tall.width(), height}});
     ASSERT_TRUE(base::test::RunUntil([&] { return window_bounds().height() == height; }));
     EXPECT_EQ(RowBounds(0), favorite) << "height " << height;
-  }
+  };
+  resize(tall.height() - 150);
+  const int end_low = scroll_to_end();
+  EXPECT_EQ(RowBounds(0), favorite) << "at the end";
+  resize(tall.height());
+  EXPECT_LT(list->GetVisibleRect().y(), end_low);
 }
 
 // Dropped between the Space's title and Today, a row becomes a pin of the Space.

@@ -1864,6 +1864,11 @@ class SpaceRowScrollView : public views::ScrollView {
     event->SetHandled();
     event->StopPropagation();
   }
+  void OnGestureEvent(ui::GestureEvent* event) override {
+    const gfx::PointF before = CurrentOffset();
+    views::ScrollView::OnGestureEvent(event);
+    if (contents() && CurrentOffset() != before) SpaceRowScrolledByHand(contents());
+  }
 #if BUILDFLAG(IS_WIN)
   // Windows sends wheels and touchpads as wheel messages, and a vertical wheel has to move this row too.
   bool OnMouseWheel(const ui::MouseWheelEvent& event) override {
