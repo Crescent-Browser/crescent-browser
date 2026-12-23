@@ -257,7 +257,7 @@ try {
   // More live Spaces, folders or pins than before, and two live Spaces of one name: something made twice.
   const doubledBetween = (before, after) => {
     const a = liveKinds(before), b = liveKinds(after);
-    const names = new Map(); for (const n of live(after)) if (n.type === 'space') names.set(n.name, (names.get(n.name) ?? 0) + 1);
+    const names = new Map(); for (const n of live(after)) if (n.type === 'space') names.set(n.parent + n.name, (names.get(n.parent + n.name) ?? 0) + 1);  // (alike within one Profile)
     return Math.max(0, b.space - a.space) + Math.max(0, b.folder - a.folder) + Math.max(0, b.pin - a.pin) + [...names.values()].filter(c => c > 1).length;
   };
   const lastError = async mark => (await trace()).slice(mark).filter(e => e.event === 'phase').at(-1)?.error ?? '';

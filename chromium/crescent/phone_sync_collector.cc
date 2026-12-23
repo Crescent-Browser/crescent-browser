@@ -1021,8 +1021,8 @@ bool BindStandIns(const std::vector<StandInProfile>& profiles, NodeIds& ids, con
     crescent::sync::PublishSnapshot now = CollectPublishSnapshot(nullptr, &ids, &only, nullptr);
     crescent::sync::MatchProfileText(&now, hub, {remote});
     const crescent::sync::LinkResult baseline = crescent::sync::LinkBaseline(record, remote, now, hub);
-    if (!baseline.error.empty() || !baseline.changed) { skip("record-not-changed"); continue; }  // (the record cannot be read: the round says so and writes nothing)
-    record = baseline.record;
+    if (!baseline.error.empty()) { skip("record-unreadable"); continue; }  // (the round says so and writes nothing)
+    if (baseline.changed) record = baseline.record;  // (when the record has the Space's entry already, only the ids are new)
     bound = true;
     (*last_said).erase(folder);
     trace(base::DictValue().Set("event", "stand-in").Set("folder", folder).Set("space", space));
