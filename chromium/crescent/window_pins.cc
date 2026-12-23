@@ -356,6 +356,9 @@ void SaveKeptPins(Profile* profile) {
   const base::ListValue& saved = prefs->GetList(kKeptPinsPref);
   std::set<std::string> left;
   for (const RetainedPin& pin : pins) left.insert(pin.identity);
+  // A renamed pin that is here is not gone under the identity the session to recover has it by either (unpinned and pinned again).
+  const auto from = RestoredFrom().find(profile->GetPath());
+  if (from != RestoredFrom().end()) AddFormerIdentities(left, from->second);
   std::set<std::string> gone;
   if (const auto due = RemovalsDue().find(profile->GetPath()); due != RemovalsDue().end()) {
     gone = std::move(due->second);
@@ -363,7 +366,7 @@ void SaveKeptPins(Profile* profile) {
   }
   for (const RetainedPin& pin : DecodeKeptPins(saved))
     if (!left.contains(pin.identity)) gone.insert(pin.identity);
-  if (const auto from = RestoredFrom().find(profile->GetPath()); from != RestoredFrom().end()) AddFormerIdentities(gone, from->second);
+  if (from != RestoredFrom().end()) AddFormerIdentities(gone, from->second);
   // The removals are noted beside the list (kRemovedPinsPref); a pin that is one of the Profile's again is taken off.
   bool removed = false;
   if (prefs->FindPreference(kRemovedPinsPref)) {

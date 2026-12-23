@@ -2531,7 +2531,7 @@ void PhoneSync::ReconcileDeletedProfiles() {
 void PhoneSync::QueueSendOwed(bool something_to_send_from) {
   if (send_owed_ && something_to_send_from && !send_op_queued_ && view_.kind == View::Kind::kOn && holder_) {
     send_op_queued_ = true;
-    RunRecordOp(base::BindOnce(&PhoneSync::SendOp, weak_factory_.GetWeakPtr(), 0, 0, SendDone()));
+    RunRecordOp(base::BindOnce(&PhoneSync::SendOp, weak_factory_.GetWeakPtr(), 0, 0, base::FilePath(), SendDone()));
   }
 }
 
@@ -2563,7 +2563,7 @@ void PhoneSync::OnTurnedOn(base::FilePath deleted, SendDone done, int waits, boo
         std::move(done).Run(BeforeDelete::kGoOnBehind, "NOT_RUNNING");
         return;
       }
-      RunRecordOp(base::BindOnce(&PhoneSync::SendOp, weak_factory_.GetWeakPtr(), 0, 0, std::move(done)));
+      RunRecordOp(base::BindOnce(&PhoneSync::SendOp, weak_factory_.GetWeakPtr(), 0, 0, std::move(deleted), std::move(done)));
       return;
     case SyncBeforeDelete::kBehind:
       // Turned on and not running (it did not start, or took too long), or the Profile stayed unread: the same as a send that failed.
@@ -2580,7 +2580,8 @@ void PhoneSync::OnTurnedOn(base::FilePath deleted, SendDone done, int waits, boo
 }
 
 // One pass of a send that does not wait for the gate: the browser's state as it is now, the passes the publisher needs (the Hub may not take every op at once), a few tries.
-void PhoneSync::SendOp(int tries, int pass, SendDone done) {
+// `deleted`: the Profile this send is made before the delete of; empty otherwise.
+void PhoneSync::SendOp(int tries, int pass, base::FilePath deleted, SendDone done) {
   if (!done) {
     send_op_queued_ = false;
   }
@@ -2591,7 +2592,7 @@ void PhoneSync::SendOp(int tries, int pass, SendDone done) {
   // No snapshot while a Space is being moved, or while the Hub is looked into for an account: this waits (it is not a try that failed).
   if (!space_moves_.empty() || claim_gate_.resting()) {
     send_op_queued_ = send_op_queued_ || !done;
-    base::SequencedTaskRunner::GetCurrentDefault()->PostDelayedTask(FROM_HERE, base::BindOnce(&PhoneSync::SendOp, weak_factory_.GetWeakPtr(), tries, pass, std::move(done)), base::Seconds(1));
+    base::SequencedTaskRunner::GetCurrentDefault()->PostDelayedTask(FROM_HERE, base::BindOnce(&PhoneSync::SendOp, weak_factory_.GetWeakPtr(), tries, pass, std::move(deleted), std::move(done)), base::Seconds(1));
     return;
   }
   if (view_.kind != View::Kind::kOn || !holder_) {
@@ -2599,11 +2600,12 @@ void PhoneSync::SendOp(int tries, int pass, SendDone done) {
     finish(std::move(done), BeforeDelete::kGoOn, std::string());
     return;
   }
-  if (!profile_folders_loaded_ || !node_ids_loaded_ || !OwnershipKnown()) {
+  // The Profile to be deleted may have begun to restore its session while this send waited for its turn: the snapshot would leave it out.
+  if (!profile_folders_loaded_ || !node_ids_loaded_ || !OwnershipKnown() || (!deleted.empty() && ProfilePinsUnread(deleted))) {
     // Not ready: counts as a try that did not go through.
     const BeforeDelete next = AfterSendBeforeDelete(true, "NOT_READY", tries + 1);
     if (next == BeforeDelete::kTryAgain) {
-      base::SequencedTaskRunner::GetCurrentDefault()->PostDelayedTask(FROM_HERE, base::BindOnce(&PhoneSync::SendOp, weak_factory_.GetWeakPtr(), tries + 1, 0, std::move(done)), base::Seconds(1));
+      base::SequencedTaskRunner::GetCurrentDefault()->PostDelayedTask(FROM_HERE, base::BindOnce(&PhoneSync::SendOp, weak_factory_.GetWeakPtr(), tries + 1, 0, std::move(deleted), std::move(done)), base::Seconds(1));
       return;
     }
     finish(std::move(done), next, "NOT_READY");
@@ -2620,10 +2622,10 @@ void PhoneSync::SendOp(int tries, int pass, SendDone done) {
     finish(std::move(done), rule.before_delete, "NO_WINDOW");
     return;
   }
-  PostSend(std::move(snapshot), base::BindOnce(&PhoneSync::OnSendOp, weak_factory_.GetWeakPtr(), tries, pass, std::move(done)));
+  PostSend(std::move(snapshot), base::BindOnce(&PhoneSync::OnSendOp, weak_factory_.GetWeakPtr(), tries, pass, std::move(deleted), std::move(done)));
 }
 
-void PhoneSync::OnSendOp(int tries, int pass, SendDone done, PublishOutcome outcome) {
+void PhoneSync::OnSendOp(int tries, int pass, base::FilePath deleted, SendDone done, PublishOutcome outcome) {
   NoteMassRemoval(outcome);
   AfterSend(outcome);
   auto finish = [this](SendDone done, BeforeDelete what, const std::string& error) {
@@ -2632,7 +2634,7 @@ void PhoneSync::OnSendOp(int tries, int pass, SendDone done, PublishOutcome outc
   };
   if (outcome.error.empty()) {
     if (outcome.ops > 0 && pass + 1 < crescent::phone_sync::PublishGate::kPasses) {
-      SendOp(tries, pass + 1, std::move(done));  // the Hub may not have taken every op: another pass says
+      SendOp(tries, pass + 1, std::move(deleted), std::move(done));  // the Hub may not have taken every op: another pass says
       return;
     }
     send_owed_ = false;
@@ -2641,7 +2643,7 @@ void PhoneSync::OnSendOp(int tries, int pass, SendDone done, PublishOutcome outc
   }
   const BeforeDelete next = AfterSendBeforeDelete(true, outcome.error, tries + 1);
   if (next == BeforeDelete::kTryAgain) {
-    base::SequencedTaskRunner::GetCurrentDefault()->PostDelayedTask(FROM_HERE, base::BindOnce(&PhoneSync::SendOp, weak_factory_.GetWeakPtr(), tries + 1, 0, std::move(done)), base::Seconds(1));
+    base::SequencedTaskRunner::GetCurrentDefault()->PostDelayedTask(FROM_HERE, base::BindOnce(&PhoneSync::SendOp, weak_factory_.GetWeakPtr(), tries + 1, 0, std::move(deleted), std::move(done)), base::Seconds(1));
     return;
   }
   finish(std::move(done), next, outcome.error);
