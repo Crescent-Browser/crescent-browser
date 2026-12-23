@@ -4,6 +4,7 @@
 #include <stdio.h>
 
 #include <algorithm>
+#include <initializer_list>
 #include <map>
 #include <optional>
 #include <set>
@@ -1690,6 +1691,54 @@ void SavedPinsNoWindowHoldsArePutBack() {
   Check(crescent::KeptPinsToPutBack(two, two, copy, {}, spaces, {}).empty(), "two such copies stand for both");
 }
 
+// The passes of a run (kept_pins.h: PinsToPutBack): a popup's tab holds a pin while it is open only, and a window made after the pin was put back gets it too.
+void SavedPinsAreAskedAboutAgain() {
+  using crescent::PinsHeld;
+  using crescent::RetainedPin;
+  const auto pin = [](const char* identity) {
+    RetainedPin out;
+    out.identity = identity;
+    out.url = std::string("https://example.com/") + identity;
+    out.space = "home";
+    return out;
+  };
+  const auto holding = [](std::initializer_list<const char*> identities) {
+    PinsHeld held;
+    for (const char* identity : identities) {
+      held.identities.insert(identity);
+      held.pins[identity] = {"home", std::string("https://example.com/") + identity};
+    }
+    return held;
+  };
+  const std::vector<RetainedPin> saved = {pin("a"), pin("b"), pin("c")};
+  const std::vector<std::string> spaces = {"home"};
+  const auto ids = [](const std::vector<std::vector<RetainedPin>>& back) {
+    std::string out;
+    for (const auto& window : back) {
+      for (const RetainedPin& one : window) out += one.identity;
+      out += "/";
+    }
+    return out;
+  };
+  std::set<std::string> put_back;
+  // c is in a popup: nothing for it yet. b is nowhere: both windows get it.
+  auto back = crescent::PinsToPutBack(saved, saved, {holding({"a"}), holding({"a"})}, {"c"}, {}, spaces, {}, &put_back);
+  Check(ids(back) == "b/b/" && put_back == std::set<std::string>({"b"}), "a pin no window holds goes into every window: " + ids(back));
+  // The popup has closed: its pin is put back.
+  back = crescent::PinsToPutBack(saved, saved, {holding({"a", "b"}), holding({"a", "b"})}, {}, {}, spaces, {}, &put_back);
+  Check(ids(back) == "c/c/", "a pin a popup held is put back once it has closed: " + ids(back));
+  // The crash bubble's Restore has made a window with the session's pins only: it gets what was put back, and no second copy of anything.
+  back = crescent::PinsToPutBack(saved, saved, {holding({"a", "b", "c"}), holding({"a"})}, {}, {}, spaces, {}, &put_back);
+  Check(ids(back) == "/bc/", "a window made later gets the pins put back before it: " + ids(back));
+  // Removed since: not for any window. A tab of it that is no pin (in the window, or in a popup) is not given a twin.
+  PinsHeld with_tab = holding({"a"});
+  with_tab.identities.insert("c");
+  back = crescent::PinsToPutBack(saved, saved, {holding({"a", "c"}), with_tab}, {}, {"b"}, spaces, {}, &put_back);
+  Check(ids(back) == "//", "a pin removed since is put back nowhere, and a window with a tab of one gets no twin: " + ids(back));
+  back = crescent::PinsToPutBack(saved, saved, {holding({"a"})}, {"b", "c"}, {}, spaces, {}, &put_back);
+  Check(ids(back) == "/", "what another window of the Profile holds is not copied: " + ids(back));
+}
+
 int main(int argc, char** argv) {
   base::AtExitManager at_exit;
   base::CommandLine::Init(argc, argv);
@@ -1726,6 +1775,7 @@ int main(int argc, char** argv) {
   OwnFiles();
   APartialRestoreIsNotAnUnpin();
   SavedPinsNoWindowHoldsArePutBack();
+  SavedPinsAreAskedAboutAgain();
   printf("%d checks, %d failures\n", g_checks, g_failures);
   return g_failures == 0 ? 0 : 1;
 }

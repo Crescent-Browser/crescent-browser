@@ -152,4 +152,29 @@ inline std::vector<RetainedPin> KeptPinsToPutBack(const std::vector<RetainedPin>
   return out;
 }
 
+// One pass of putting saved pins back (window_pins.cc: PutBackKeptPins): what each normal window of the Profile is to get, in the order of `windows`. A saved pin no window holds
+// is for every one of them, and `put_back` keeps its identity for the run: a window made later without it (the crash bubble's Restore makes such windows, and the session it
+// restores never had the pin) gets it too. `elsewhere` are the identities of the tabs of the Profile's other windows (a popup, Little Crescent): held while they are open. What
+// KeptPinsToPutBack leaves out, a removed pin first of all, is left out here too.
+inline std::vector<std::vector<RetainedPin>> PinsToPutBack(const std::vector<RetainedPin>& order, const std::vector<RetainedPin>& before, const std::vector<PinsHeld>& windows,
+                                                           const std::set<std::string>& elsewhere, const std::set<std::string>& removed, const std::vector<std::string>& spaces,
+                                                           const std::map<std::string, std::string>& folders, std::set<std::string>* put_back) {
+  PinsHeld all;
+  all.identities = elsewhere;
+  for (const PinsHeld& window : windows) {
+    all.identities.insert(window.identities.begin(), window.identities.end());
+    all.pins.insert(window.pins.begin(), window.pins.end());
+  }
+  for (const RetainedPin& pin : KeptPinsToPutBack(order, before, all, removed, spaces, folders)) put_back->insert(pin.identity);
+  std::vector<RetainedPin> recovered;
+  for (const RetainedPin& pin : order)
+    if (put_back->contains(pin.identity)) recovered.push_back(pin);
+  std::vector<std::vector<RetainedPin>> out;
+  for (PinsHeld window : windows) {
+    window.identities.insert(elsewhere.begin(), elsewhere.end());
+    out.push_back(KeptPinsToPutBack(order, recovered, window, removed, spaces, folders));
+  }
+  return out;
+}
+
 }  // namespace crescent

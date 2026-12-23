@@ -13,13 +13,25 @@ const body = head => {
   return pins.slice(from, pins.indexOf('\n}', from));
 };
 
-test('the first window of a Profile asks once for its saved pins to be put back', () => {
-  assert.match(body('void FillNewWindowPins(BrowserWindowInterface* window) {'), /PutBackAsked\(\)\.insert\(window->GetProfile\(\)->GetPath\(\)\)\.second\) \{\n\s*SchedulePutBack\(window->GetProfile\(\)\);/);
+test('a pass is asked for by the first window of a Profile, a window a restore makes and a window that closes', () => {
+  const fill = body('void FillNewWindowPins(BrowserWindowInterface* window) {');
+  assert.match(fill, /WatchClosingWindows\(\);/);
+  assert.match(fill, /!init \|\| init->is_session_restore\(\)/);
+  assert.match(fill, /if \(PutBackAsked\(\)\.insert\(window->GetProfile\(\)->GetPath\(\)\)\.second \|\| restored\) SchedulePutBack\(window->GetProfile\(\)\);/);
+  assert.match(pins, /void OnBrowserClosed\(BrowserWindowInterface\* window\) override \{[^}]*SchedulePutBack\(profile\);/s);
+  assert.match(pins, /browsers_\.Observe\(GlobalBrowserCollection::GetInstance\(\)\);/);
+  assert.match(pins, /void WatchClosingWindows\(\) \{ static base::NoDestructor<PutBackOnClose> watch; \}/);
 });
 
-test('they are put back after the windows are restored, never one removed, into every window', () => {
-  const put = body('void PutBackKeptPins(base::WeakPtr<Profile> profile) {');
+test('one pass of a Profile waits at a time', () => {
+  assert.match(body('void SchedulePutBack(Profile* profile) {'), /if \(!PutBackPending\(\)\.insert\(profile->GetPath\(\)\)\.second\) return;/);
+  assert.match(body('void PutBackKeptPins(base::WeakPtr<Profile> profile, const base::FilePath& path) {'), /^[^\n]*\n\s*PutBackPending\(\)\.erase\(path\);/);
+});
+
+test('the pins are put back after the windows are restored, never one removed, each window getting what it lacks', () => {
+  const put = body('void PutBackKeptPins(base::WeakPtr<Profile> profile, const base::FilePath& path) {');
   assert.match(put, /if \(ProfileIsRestoring\(profile\.get\(\)\) \|\| TabDragController::IsActive\(\)\) \{\n\s*SchedulePutBack\(profile\.get\(\)\);\n\s*return;/);
-  assert.match(put, /KeptPinsToPutBack\(order, carried, held, PinsRemovedHere\(profile\.get\(\)\), spaces, folders\)/);
-  assert.match(put, /for \(BrowserWindowInterface\* window : windows\) AddBatch\(window->GetWeakPtr\(\), plan, 0\);/);
+  assert.match(put, /elsewhere\.insert\(own\.identities\.begin\(\), own\.identities\.end\(\)\);/);
+  assert.match(put, /PinsToPutBack\(order, carried, held, elsewhere, PinsRemovedHere\(profile\.get\(\)\), spaces, folders, &PutBackPins\(\)\[path\]\)/);
+  assert.match(put, /if \(!back\[i\]\.empty\(\)\) AddPinsBack\(windows\[i\], order, back\[i\]\);/);
 });
