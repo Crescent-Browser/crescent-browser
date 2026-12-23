@@ -20,14 +20,20 @@
 #include "base/functional/bind.h"
 #include "base/functional/callback_helpers.h"
 #include "base/no_destructor.h"
+#include "base/scoped_observation.h"
 #include "base/strings/utf_string_conversions.h"
 #include "base/task/sequenced_task_runner.h"
 #include "base/task/thread_pool.h"
 #include "chrome/browser/browser_process.h"
+#include "chrome/browser/lifetime/browser_shutdown.h"
+#include "chrome/browser/net/system_network_context_manager.h"
+#include "chrome/browser/profiles/keep_alive/profile_keep_alive_types.h"
+#include "chrome/browser/profiles/keep_alive/scoped_profile_keep_alive.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/profiles/profile_attributes_entry.h"
 #include "chrome/browser/profiles/profile_attributes_storage.h"
 #include "chrome/browser/profiles/profile_manager.h"
+#include "chrome/browser/profiles/profile_manager_observer.h"
 #include "components/os_crypt/async/browser/os_crypt_async.h"
 #include "crescent/phone_sync.h"
 #include "components/os_crypt/async/common/encryptor.h"
@@ -186,6 +192,52 @@ class CloudAccount::SocialAttempt final : public content::WebContentsObserver {
   base::WeakPtr<CloudAccount> account_;
 };
 
+// A Profile the person deletes is let go of at once: the hold would keep it loaded, and its files, until the browser quits.
+class CloudAccount::DeletedProfiles : public ProfileManagerObserver {
+ public:
+  static void Watch() {
+    static base::NoDestructor<DeletedProfiles> watch;
+    auto* manager = g_browser_process ? g_browser_process->profile_manager() : nullptr;
+    if (manager && !watch->observation_.IsObserving()) watch->observation_.Observe(manager);
+  }
+  void OnProfileMarkedForPermanentDeletion(Profile* profile) override {
+    for (CloudAccount* account : LiveAccounts()) {
+      if (account->profile_ == profile) account->sync_hold_.reset();
+    }
+  }
+  void OnProfileManagerDestroying() override { observation_.Reset(); }
+
+ private:
+  base::ScopedObservation<ProfileManager, ProfileManagerObserver> observation_{this};
+};
+
+// static
+void CloudAccount::RefreshSyncHolds() {
+  for (CloudAccount* account : LiveAccounts()) account->HoldProfileForSync();
+}
+
+void CloudAccount::HoldProfileForSync() {
+  auto* manager = g_browser_process ? g_browser_process->profile_manager() : nullptr;
+  if (!manager || !g_browser_process->local_state()) return;
+  const auto* entry = manager->GetProfileAttributesStorage().GetProfileAttributesWithPath(profile_->GetPath());
+  const bool other = std::ranges::any_of(LiveAccounts(), [this](const CloudAccount* account) {
+    return account != this && account->session_ && account->phase_ == Phase::kSignedIn;
+  });
+  const bool keep = KeepsProfileForSync({.signed_in = session_ && (phase_ == Phase::kSignedIn || phase_ == Phase::kSigningOut),
+                                         .hosts_hub = HostsHubHere(),
+                                         .joined = ReplicaJoined(),
+                                         .being_deleted = IsProfileDirectoryMarkedForDeletion(profile_->GetPath()),
+                                         .ephemeral = entry && entry->IsEphemeral(),
+                                         .other_signed_in = other});
+  if (!keep) {
+    sync_hold_.reset();  // (with no window open the Profile is unloaded soon after, not in this call)
+    return;
+  }
+  if (sync_hold_ || browser_shutdown::HasShutdownStarted()) return;
+  DeletedProfiles::Watch();
+  sync_hold_ = ScopedProfileKeepAlive::TryAcquire(profile_, ProfileKeepAliveOrigin::kBackgroundSync);
+}
+
 // static
 CloudAccount* CloudAccount::ForProfile(Profile* profile) {
   if (!profile || profile->IsOffTheRecord() || profile->IsGuestSession()) return nullptr;
@@ -212,6 +264,7 @@ CloudAccount::CloudAccount(Profile* profile)
 
 CloudAccount::~CloudAccount() {
   LiveAccounts().erase(this);
+  if (!browser_shutdown::HasShutdownStarted()) RefreshSyncHolds();  // (this Profile closed: the one that stays may be the one that syncs now)
   EndOwnLinkCode();
   // This Profile may have been the one that links phones: the Profiles that stay look again.
   if (link_enabled_) UpdateAllLinking();
@@ -374,6 +427,7 @@ void CloudAccount::Notify() {
     setup_timer_.Stop();
     setup_request_.clear();
   }
+  RefreshSyncHolds();
   observers_.Notify();
   // Who links phones may change with this Profile's state (signed in, signing out, signed out): every Profile that links looks again, this one included.
   UpdateAllLinking();
@@ -1091,6 +1145,7 @@ void CloudAccount::ContinueSetup() {
   if (phase_ != Phase::kSignedIn) return;
   OnboardingSetup("lookup", base::BindOnce([](base::WeakPtr<CloudAccount> self, std::string state) {
     if (!self || self->phase_ != Phase::kSignedIn) return;
+    self->HoldProfileForSync();  // (it may have joined, or become the Hub, since)
     const bool finishing = state == "host" && !self->setup_initialized_ &&
         self->profile_->GetPrefs()->GetBoolean(kOnboardingCompletedPref);
     if (finishing || state == "connecting" || state == "waiting" || state == "waitingForKit" || state == "busy" ||
@@ -1164,6 +1219,7 @@ void CloudAccount::WatchJoinForRemoval() {
   join_subscription_ = DesktopSyncJoin::Get()->Subscribe(base::BindRepeating(
       [](base::WeakPtr<CloudAccount> self) {
         if (self) self->NoteHubDenied();
+        if (self) self->HoldProfileForSync();  // (the first pull is done: this Mac has joined)
         base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
             FROM_HERE, base::BindOnce([](base::WeakPtr<CloudAccount> self) { if (self) self->CheckRemovedByHub(); }, self));
       },
@@ -1517,9 +1573,19 @@ bool CloudAccount::OpenHostedReplica() {
     return false;
   }
   const std::string relationship = HostedRelationship(AccountId());
+  // This Profile's network (its proxy, its certificates), looked up for every request and never kept: the pairing's worker lives as long as the browser, and
+  // this Profile may close and open again meanwhile. A closed Profile's network drops every request before it is sent, so sync stopped until a restart.
+  // While the Profile is not loaded, the browser's own.
   auto network = base::MakeRefCounted<HostedNetwork>(
       base::SequencedTaskRunner::GetCurrentDefault(),
-      profile_->GetDefaultStoragePartition()->GetURLLoaderFactoryForBrowserProcess(),
+      base::BindRepeating([](const base::FilePath& path) -> scoped_refptr<network::SharedURLLoaderFactory> {
+        if (!g_browser_process) return nullptr;
+        auto* manager = g_browser_process->profile_manager();
+        if (Profile* profile = manager ? manager->GetProfileByPath(path) : nullptr)
+          return profile->GetDefaultStoragePartition()->GetURLLoaderFactoryForBrowserProcess();
+        auto* context = g_browser_process->system_network_context_manager();
+        return context ? context->GetSharedURLLoaderFactory() : nullptr;
+      }, profile_->GetPath()),
       GURL(*service), std::string(HostedRealm(origin_)));
   if (!DesktopSyncJoin::Get()->UseAccountRelationship(relationship, AccountId(), std::move(network))) return false;
   hosted_sync_ = true;
@@ -2441,6 +2507,7 @@ void CloudAccount::OnSetupAnswerChecked(std::string session, std::string action,
     // The service names this Mac as this account's host: the Hub here is theirs.
     if (*role == "host" && !session_->account_id.empty() && local->GetString(kHubOwnerPref) != session_->account_id) {
       local->SetString(kHubOwnerPref, session_->account_id);
+      HoldProfileForSync();
     }
     if (ReplicaIsStale(*role, registered_text, IsMine(ref.kind) ? ref.slot.relationship : std::string(), SignedInCount(), OwnerOfSlot(ref.kind))) {
       DesktopSyncJoin::Get()->ForgetAccountReplica(session_->account_id, base::BindOnce(
