@@ -116,7 +116,9 @@
     }
     for (const child of node.childNodes) reword(child);
   }
+  const onPc = () => navigator.platform.startsWith('Win');
   function useComputerWords() {
+    if (onPc()) document.documentElement.classList.add('pc');
     if (!navigator.platform.startsWith('Win') || state.server?.joinAvailable !== true) return;
     reword(document.body);
     // What the script writes later is worded as it arrives. (A rewritten text matches nothing, so this settles at once.)
@@ -455,7 +457,7 @@
     $('scene-note').hidden = !sticker;
     $('route-stage').hidden = !routeStage;
     $('import-back').hidden = state.cloudMade || state.step === 2 && !syncOffered();
-    if (!syncOffered() && firstStep() === 5) $('look-back').hidden = true;
+    $('look-back').hidden = !syncOffered() && firstStep() === 5 || state.route !== 'client' && !state.importBack;
     $('mark').hidden = preview || !!sticker || introOpen || routeStage;
     scheduleIntro();
     if (sticker) {
@@ -492,6 +494,13 @@
     if (previous && reachable(previous)) show(previous);
   }
 
+  // The way into Import (step 2). A PC cannot import from another browser yet, and the step would say only that: it goes on to Appearance, whose Back leads where Import's would.
+  function toImport() {
+    if (!onPc() || state.server?.importAvailable || hubReusedNote) return show(2);
+    const done = afterImport(state.step);
+    state.importBack = state.cloudMade ? 0 : state.route === 'host' ? 10 : 9;
+    return done;
+  }
   const importChosen = () => state.server?.importAvailable && state.selected.size > 0;
   const selectedIds = () => state.sources.map(source => source.id).filter(id => state.selected.has(id));
   const beforeLook = () => state.route === 'client' ? 11 : state.importBack;
@@ -1888,7 +1897,7 @@
   // Just this Mac (and the account-only ways of it): straight on to Import. There is nothing in between; Back from Import returns to page 2.
   function goLocal(route) {
     state.route = route;
-    show(2);
+    toImport();
   }
 
   function showSetupPending(message) {
@@ -2691,7 +2700,7 @@
     $('kit-continue').dataset.saved = String(!!result.recoveryKitSaved);
     if (action === 'confirmKit' && result.recoveryKitSaved && state.step === 10) {
       state.route = 'host';
-      show(2);
+      toImport();
       return;
     }
 
@@ -2795,7 +2804,7 @@
   $('kit-show').addEventListener('click', () => { if (kitFile) send('accountSetup', 'showKit').catch(() => {}); });
   // Continue: the kit is downloaded first if it was not in this visit, then confirmed, then Import. The Hub that is finished already (its kit was saved before) just goes on.
   $('kit-continue').addEventListener('click', event => {
-    if ($('kit-continue').dataset.saved === 'true') { state.route = 'host'; show(2); return; }
+    if ($('kit-continue').dataset.saved === 'true') { state.route = 'host'; toImport(); return; }
     queueSetup({control: event.currentTarget, action: kitFile ? 'confirmKit' : 'downloadKit', args: [], step: state.step, thenConfirm: !kitFile});
   });
   $('hub-endpoint').addEventListener('input', () => { routeEdited = true; });
@@ -3323,7 +3332,7 @@
       // Native lets the Mac that made the library import into it (MayImportHere).
       state.route = 'local';
       state.cloudMade = true;
-      show(2);
+      toImport();
       return;
     }
     cloudSetup.problem = result.hostedProblem || (result.state === 'conflict'

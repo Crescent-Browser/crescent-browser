@@ -90,13 +90,19 @@ test('a PC that can only join: it signs in first, page 2 offers only this comput
   }
 });
 
-test('a PC needs no account: “Use just this PC” on page 1 goes on to Import and claims nothing', async () => {
+test('a PC needs no account: “Use just this PC” on page 1 goes past Import, which has nothing to offer yet, to Appearance and claims nothing', async () => {
   const page = await load({accountSetup: account({lookup: {state: 'guest'}})}, PC);
   assert.ok(page.visible('setup-local'));
   page.click('setup-local');
   await page.settle();
-  assert.equal(page.step, 2);
+  assert.equal(page.step, 5);
+  assert.ok(page.visible('look-back'));
   assert.deepEqual(page.messages('accountSetup').filter(m => m.args[0] !== 'lookup'), []);
+  // A Mac shows the step in any case, and so does a PC once it can import.
+  const importing = await load({accountSetup: account({lookup: {state: 'guest'}})}, {...PC, server: {...PC.server, importAvailable: true}});
+  importing.click('setup-local');
+  await importing.settle();
+  assert.equal(importing.step, 2);
 });
 
 test('only a signed-out PC is offered that: not a Mac, and not once there is an account to answer for', async () => {
