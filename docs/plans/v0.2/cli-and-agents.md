@@ -152,7 +152,7 @@ UTF-8, one JSON object per line, no embedded newlines. A request line is at most
 
 ### 2.5 Errors
 
-Exit codes: `0` done, `1` the verb failed, `2` wrong usage (prints help, runs nothing), `3` no browser got the request (so a script may run it again), `4` refused (grant missing or denied, or a policy refusal: `never_allowed`, `command_not_runnable`, `eval_not_allowed`), `5` version mismatch.
+Exit codes: `0` done, `1` the verb failed, `2` wrong usage (prints help, runs nothing), `3` no browser got the request (so a script may run it again), `4` refused (grant missing or denied, or a policy refusal: `never_allowed`, `command_not_runnable`, `eval_not_allowed`), `5` version mismatch, `6` an act's input was sent and it is not known that the act was done (the reply has `"confirmed": false`).
 
 | Code | Meaning |
 | --- | --- |
@@ -164,7 +164,7 @@ Exit codes: `0` done, `1` the verb failed, `2` wrong usage (prints help, runs no
 | `not_found`, `ambiguous` (with `candidates`), `not_archivable`, `last_space`, `invalid_name`, `limit_reached` | Crescent's own things |
 | `unknown_command`, `command_not_runnable`, `command_disabled` | `commands run` |
 | `busy` (a split view's picker is open in a window) | every verb that changes anything |
-| `unknown_ref`, `tab_gone`, `tab_locked`, `tab_in_split`, `tab_pinned`, `tab_would_ask`, `site_not_allowed` (with `site`), `not_editable`, `read_only`, `disabled`, `not_checkable`, `option_not_found`, `not_multiple`, `malformed_value`, `timeout`, `navigation_failed`, `secret_field`, `eval_not_allowed`, `unsupported` | pages. The names agent-browser documents are used as they are (**F** its commands page: `tab_gone`, `tab_locked`, `not_editable`, `read_only`, `disabled`, `malformed_value`, `not_checkable`, `option_not_found`, `ambiguous`, `not_multiple`) |
+| `unknown_ref`, `tab_gone`, `tab_locked`, `tab_in_split`, `tab_pinned`, `tab_would_ask`, `site_not_allowed` (with `site`), `not_editable`, `read_only`, `disabled`, `not_checkable`, `option_not_found`, `not_multiple`, `element_covered`, `element_hidden`, `malformed_value`, `timeout`, `navigation_failed`, `secret_field`, `eval_not_allowed`, `unsupported` | pages. The names agent-browser documents are used as they are (**F** its commands page: `tab_gone`, `tab_locked`, `not_editable`, `read_only`, `disabled`, `malformed_value`, `not_checkable`, `option_not_found`, `ambiguous`, `not_multiple`) |
 | `internal` | a bug; the message carries an id that is also in the log |
 
 A message is one plain sentence saying what to do next. A refusal always names the exact grant (**F** issue #280: "A refused call returns a JSON error that names the exact grant").
@@ -495,7 +495,7 @@ The person's own typing and clicking are never blocked. A throwaway session's wi
 | --- | --- |
 | `snapshot` | `Accessibility.getFullAXTree` (each node carries a `backendDOMNodeId`) |
 | resolving `@eN`, a CSS selector or a `find` | `DOM.resolveNode`, `Runtime.callFunctionOn` in the isolated world |
-| `click`, `dblclick`, `hover` | `DOM.scrollIntoViewIfNeeded`, `DOM.getContentQuads`, `Input.dispatchMouseEvent` |
+| `click`, `dblclick`, `hover` | `DOM.scrollIntoViewIfNeeded`, `DOM.getNodeForLocation`, `Input.dispatchMouseEvent` |
 | `fill`, `type`, `press` | `DOM.focus`, `Input.insertText`, `Input.dispatchKeyEvent` |
 | `select`, `check`, `uncheck`, `get`, `is` | `Runtime.callFunctionOn` with fixed functions |
 | `scroll` | `Input.dispatchMouseEvent` (wheel) |
@@ -542,6 +542,9 @@ The value of a field is never in a snapshot.
 11. `get html` is `unsupported` with or without a selector.
 
 **Known limits of v0.2 (4.8), cut to keep reading safe.** (1) `get html` is not there. (2) No frame is ever entered. (3) No editable control's value is shown in a snapshot, and the text typed into one is in no `get text` and no accessible name. (4) A name that comes from another element is lost, so a control wrapped in its `<label>` shows no name, and so does a field named by `aria-labelledby`. Names whose source the browser does not describe are lost too. (5) `get value` refuses by name, so a field whose name has `code`, `key`, `pin` or `account` in it is refused though it holds nothing secret (`postal-code` and `tel-area-code` among them). (6) A selector cannot use an unquoted attribute value that is not an identifier (`[colspan=2]` is refused; `[colspan="2"]` works), a pseudo-class not on the list, or `:not`. (7) `wait --load networkidle` is not there. (8) A reply from the page over 8 MiB is refused unparsed (`too_large`), and a page over 20,000 elements is too large to read. (9) A count over 10,000 says `10000+`. (10) The log has the site that was allowed.
+
+**Decided in 4.9.** (1) What would be pressed is found by a fixed function in the isolated world (the element at the point, through open shadow roots), so `DOM.getContentQuads` is not sent. It is looked at before the pointer moves and again before the press; anything else there is `element_covered`, and an element that does not show is `element_hidden`. (2) Acting refuses more narrowly than `get value` does: a password, hidden, one-time-code or payment field by type, `autocomplete`, mask or name is `secret_field`. (3) A frame, a file input and a menu of the browser under the point are `unsupported`. (4) `press` takes no Control, Command or Alt; keys are given to the page alone, so they are no browser shortcut. (5) Input is never sent twice: when input was sent and it is not known that the act was done, the reply has `"confirmed": false` and the exit code is 6. A pointer move and `DOM.focus` count as input. (6) A tab that is behind is kept drawing while it is acted on. (7) `find` matches in the page's own function, not from the accessibility tree. (8) Input goes to the main frame's document only. Chromium routes a key to the frame that has the keyboard and a pointer event to the frame under the point, and the protocol cannot address the main frame's widget, so right before each key or text the browser is asked which frame has the keyboard and a function looks at the focused element, and before each pointer event the browser's hit test (`DOM.getNodeForLocation`) says what is under the point. A focused element that may hold a closed shadow root is refused. (9) A key goes down without text and the text follows a second look: `Input.insertText` into a field, a character event elsewhere and for Enter, since inserted text goes to the page's selection, which may be a field that no longer has the keyboard. (10) What is down is let go on every way out: the button by a press and a release with a count of 0 outside the window, which clicks nothing. (11) One act at a time on a tab (`busy`). (12) A permission taken back ends the act.
+
 
 ### 4.7 Downloads, uploads, screenshots
 

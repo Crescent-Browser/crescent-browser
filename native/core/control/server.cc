@@ -30,10 +30,6 @@ struct Arrives {
 // here (`instances` is the tool's own and has its own words below).
 constexpr auto kArrives = std::to_array<Arrives>({
     {"get.styles", "4.8"},
-    {"click", "4.9"},          {"dblclick", "4.9"},       {"fill", "4.9"},           {"type", "4.9"},           {"press", "4.9"},
-    {"hover", "4.9"},          {"focus", "4.9"},          {"select", "4.9"},         {"check", "4.9"},          {"uncheck", "4.9"},
-    {"scroll", "4.9"},         {"scrollintoview", "4.9"}, {"find.role", "4.9"},      {"find.text", "4.9"},      {"find.label", "4.9"},
-    {"find.placeholder", "4.9"},                          {"find.testid", "4.9"},
     {"screenshot", "4.10"},    {"eval", "4.10"},
 });
 
@@ -44,7 +40,10 @@ constexpr auto kAnswered = std::to_array<std::string_view>({"status", "log", "co
                                                             "reload", "close", "tab.list", "tab.new", "tab.select", "tab.close",
                                                             "tab.adopt", "snapshot", "wait", "get.text", "get.html", "get.value",
                                                             "get.attr", "get.title", "get.url", "get.count", "get.box", "is.visible",
-                                                            "is.enabled", "is.checked"});
+                                                            "is.enabled", "is.checked", "click", "dblclick", "fill", "type",
+                                                            "press", "hover", "focus", "select", "check", "uncheck", "scroll",
+                                                            "scrollintoview", "find.role", "find.text", "find.label", "find.placeholder",
+                                                            "find.testid"});
 
 std::string Words(const Verb& verb) { return std::string(verb.words); }
 

@@ -205,7 +205,7 @@ std::string TopHelp(const CommandTable& table) {
   text += "\nRun \"" + std::string(kProgram) + " <command> --help\" to see one command without running it, and \"" + kProgram +
           " commands --json\" for all of them as JSON.\n";
   text += "\nExit codes: 0 done, 1 a problem was found or the command could not finish, 2 the command was used wrongly, 3 no config folder or no browser reached, "
-          "4 refused by the browser, 5 protocol version mismatch, 127 no such command.\n";
+          "4 refused by the browser, 5 protocol version mismatch, 6 an act on a page was not confirmed, 127 no such command.\n";
   return text;
 }
 
@@ -341,6 +341,10 @@ int Run(const std::vector<std::string>& args, const CommandTable& table, Context
     return kExitOk;
   }
 
+  const auto unknown = [&command](const std::string& word) {
+    return command->quiet_words ? std::string("an option this command does not take (it is not said back). A text that starts with a dash is written after --.")
+                                : "unknown option \"" + word + "\"";
+  };
   Invocation invocation;
   bool only_positionals = false;
   for (size_t i = consumed; i < args.size(); ++i) {
@@ -360,18 +364,18 @@ int Run(const std::vector<std::string>& args, const CommandTable& table, Context
         for (const Arg& candidate : command->args) {
           if (candidate.kind == Arg::Kind::kFlag && candidate.short_name == token[1]) flag = &candidate;
         }
-        if (!flag) return UsageError(*command, "unknown option \"" + token + "\"", context);
+        if (!flag) return UsageError(*command, unknown(token), context);
         invocation.flags.insert(flag->name);
         continue;
       }
-      if (token.size() < 3 || token[1] != '-') return UsageError(*command, "unknown option \"" + token + "\"", context);
+      if (token.size() < 3 || token[1] != '-') return UsageError(*command, unknown(token), context);
       const size_t equals = token.find('=');
       const std::string name = token.substr(2, equals == std::string::npos ? std::string::npos : equals - 2);
       const Arg* arg = nullptr;
       for (const Arg& candidate : command->args) {
         if (candidate.kind != Arg::Kind::kPositional && candidate.name == name) arg = &candidate;
       }
-      if (!arg) return UsageError(*command, "unknown option \"--" + name + "\"", context);
+      if (!arg) return UsageError(*command, unknown("--" + name), context);
       if (arg->kind == Arg::Kind::kFlag) {
         if (equals != std::string::npos) return UsageError(*command, "--" + name + " takes no value", context);
         invocation.flags.insert(name);
@@ -408,7 +412,10 @@ int Run(const std::vector<std::string>& args, const CommandTable& table, Context
     takes_the_rest = arg.repeatable;
   }
   if (!takes_the_rest && invocation.positionals.size() > positional_count) {
-    return UsageError(*command, "unexpected argument \"" + invocation.positionals[positional_count] + "\"", context);
+    return UsageError(*command,
+                      command->quiet_words ? std::string("one word too many (it is not said back). Put quotes around a text of several words.")
+                                           : "unexpected argument \"" + invocation.positionals[positional_count] + "\"",
+                      context);
   }
   size_t next_positional = 0;
   for (const Arg& arg : command->args) {
@@ -647,23 +654,19 @@ CommandTable DefaultCommands() {
 
   // The actions: each has --json, --user-data-dir and --profile after its own arguments.
   const auto add_action = [&table](const char* route, const char* summary, std::vector<Arg> args, std::vector<Example> examples, const char* done,
-                                   const char* failed, const char* wrong, Handler run, std::vector<std::string> aliases = {}) {
+                                   const char* failed, const char* wrong, Handler run, std::vector<std::string> aliases = {}, bool page_act = false) {
     args.push_back({"json", Arg::Kind::kFlag, "", "Print one line of JSON: success, then data or error and code."});
     args.push_back({"user-data-dir", Arg::Kind::kOption, "path", "Ask the browser of this data folder (a full path)."});
     args.push_back({"profile", Arg::Kind::kOption, "name", "Act in this Profile, by name or directory."});
-    table.Add({route,
-               summary,
-               std::move(args),
-               std::move(examples),
-               {{0, done},
-                {1, failed},
-                {2, wrong},
-                {3, "No browser got the request: none is running for that data folder, its files or its socket are not safe to use, or it closed the connection first."},
-                {4, "The browser refused: a grant is missing or was denied, or no script may do this."},
-                {5, "The tool and the running browser speak different versions of the protocol."}},
-               run,
-               /*envelope=*/true,
-               std::move(aliases)});
+    std::vector<ExitMeaning> exits = {
+        {0, done},
+        {1, failed},
+        {2, wrong},
+        {3, "No browser got the request: none is running for that data folder, its files or its socket are not safe to use, or it closed the connection first."},
+        {4, "The browser refused: a grant is missing or was denied, or no script may do this."},
+        {5, "The tool and the running browser speak different versions of the protocol."}};
+    if (page_act) exits.push_back({control::kExitNotConfirmed, "Input was sent to the page, and it is not known that the act was done. Look at the page before you run it again."});
+    table.Add({route, summary, std::move(args), std::move(examples), std::move(exits), run, /*envelope=*/true, std::move(aliases), /*quiet_words=*/page_act});
   };
   const char* const wrong_use = "The command was used wrongly, or CRESCENT_USER_DATA_DIR, CRESCENT_CONTROL_ENDPOINT or CRESCENT_CAUSE holds something that cannot be used.";
   const Arg ids{"id", Arg::Kind::kPositional, "", "The tabs: each an id from `tabs list`, its first 8 characters or more, \"active\", or a session's t1.", true, false, true};
@@ -862,6 +865,64 @@ CommandTable DefaultCommands() {
            {{"crescent wait \"#results\"", "Until the element shows."}, {"crescent wait 500", "Half a second."}, {"crescent wait --text Done", "Until the page says Done."},
             {"crescent wait --load load", "Until the page has loaded."}},
            "What was waited for happened.", RunWait);
+
+  // ---- Acting on the page, in agent-browser's words ----
+  const char* const act_failed =
+      "The browser answered with an error (no tab in the session, a ref that is gone, an element that is not there, is covered or takes no such act, a field that holds "
+      "a secret, or a page that went away), its reply could not be used, it did not answer in time, or it closed the connection after it got the request, so it may "
+      "have acted. An act is never sent twice: look at the page before you run it again.";
+  const auto add_page_act = [&](const char* route, const char* summary, std::vector<Arg> args, std::vector<Example> examples, const char* done, Handler run,
+                                std::vector<std::string> aliases = {}) {
+    args.push_back(session);
+    add_action(route, summary, std::move(args), std::move(examples), done, act_failed, wrong_use, std::move(run), std::move(aliases), /*page_act=*/true);
+  };
+  add_page_act("click", "Press an element, as the mouse does", {element},
+               {{"crescent click @e3", "The element the last snapshot called e3."}, {"crescent click \"button[type=submit]\"", "The first button that sends a form."}},
+               "It was pressed.", RunClick);
+  add_page_act("dblclick", "Press an element twice", {element}, {{"crescent dblclick @e3", "Two presses, as a double click."}}, "It was pressed.", RunDblclick);
+  add_page_act("fill", "Clear a field and write in it",
+               {element, {"text", Arg::Kind::kPositional, "", "What the field then holds; \"\" clears it. A text that starts with a dash goes after --. It is not written to the script log.", true}},
+               {{"crescent fill @e2 \"hello\"", "The field holds hello."}, {"crescent fill @e2 -- \"-5\"", "A text that starts with a dash."}}, "The field was filled.", RunFill);
+  add_page_act("type", "Type into a field, key by key, after what it holds",
+               {element, {"text", Arg::Kind::kPositional, "", "What to type; a line break starts a new line in a field of many lines. A text that starts with a dash goes after --. It is not written to the script log.", true}},
+               {{"crescent type @e2 \"more\"", "Four key presses at the end of the field."}}, "It was typed.", RunType);
+  add_page_act("press", "Press a key where the keyboard is in the page",
+               {{"key", Arg::Kind::kPositional, "", "Enter, Tab, Escape, Backspace, Delete, Space, Home, End, PageUp, PageDown, ArrowUp, ArrowDown, ArrowLeft, ArrowRight or one "
+                                                   "character, with Shift+ before it when wanted. Control, Command and Alt are not pressed.",
+                 true}},
+               {{"crescent press Enter", "Enter, in the field that has the keyboard."}, {"crescent press Shift+Tab", "Back one field."}}, "The key was pressed.", RunPress);
+  add_page_act("hover", "Put the pointer over an element", {element}, {{"crescent hover @e4", "What the page shows on hover shows."}}, "The pointer is over it.", RunHover);
+  add_page_act("focus", "Put the keyboard in an element", {element}, {{"crescent focus \"input[name=q]\"", "The search field has the keyboard."}}, "It has the keyboard.", RunFocus);
+  add_page_act("select", "Choose an option of a list, by its value or its text",
+               {element, {"value", Arg::Kind::kPositional, "", "The option's value, or the text it shows.", true}},
+               {{"crescent select @e5 \"Germany\"", "The list's option of that name."}}, "It was chosen.", RunSelect);
+  add_page_act("check", "Tick a box or a radio button", {element}, {{"crescent check \"#agree\"", "Ticked; a box that is ticked already is left."}}, "It is ticked.", RunCheck);
+  add_page_act("uncheck", "Untick a box", {element}, {{"crescent uncheck \"#agree\"", "Not ticked."}}, "It is not ticked.", RunUncheck);
+  add_page_act("scroll", "Turn the wheel over the page",
+               {{"direction", Arg::Kind::kPositional, "", "up, down, left or right.", true},
+                {"px", Arg::Kind::kPositional, "", "How far, in pixels, 1 to 10000; 300 without it."}},
+               {{"crescent scroll down", "300 pixels down."}, {"crescent scroll up 1000", "Back up."}}, "The wheel was turned.", RunScroll);
+  add_page_act("scrollintoview", "Bring an element on screen", {element}, {{"crescent scrollintoview @e9", "The element is in view."}}, "It is in view.", RunScrollIntoView,
+               {"scrollinto"});
+
+  const Arg action{"action", Arg::Kind::kPositional, "", "click, dblclick, fill, type, hover, focus, check or uncheck.", true};
+  const Arg find_value{"value", Arg::Kind::kPositional, "", "What fill and type write; the others take none. A text that starts with a dash goes after --."};
+  const Arg exact{"exact", Arg::Kind::kFlag, "", "The whole text, with its capitals, instead of a part of it."};
+  const char* const found_done = "One element matched and it was done.";
+  add_page_act("find role", "Find the one element of a role, and act on it",
+               {{"role", Arg::Kind::kPositional, "", "A role, such as button, link, textbox or checkbox.", true}, action, find_value,
+                {"name", Arg::Kind::kOption, "name", "Only the element with this name."}, exact},
+               {{"crescent find role button click --name Save", "Press the button named Save."}}, found_done, RunFindRole);
+  add_page_act("find text", "Find the one element that shows a text, and act on it", {{"text", Arg::Kind::kPositional, "", "The text.", true}, action, find_value, exact},
+               {{"crescent find text \"Sign up\" click", "Press what says Sign up."}}, found_done, RunFindText);
+  add_page_act("find label", "Find the one field of a label, and act on it", {{"label", Arg::Kind::kPositional, "", "The label's text.", true}, action, find_value, exact},
+               {{"crescent find label Email fill name@example.com", "Fill the field labelled Email."}}, found_done, RunFindLabel);
+  add_page_act("find placeholder", "Find the one field by its placeholder, and act on it",
+               {{"placeholder", Arg::Kind::kPositional, "", "The placeholder's text.", true}, action, find_value, exact},
+               {{"crescent find placeholder Search type shoes", "Type in the search field."}}, found_done, RunFindPlaceholder);
+  add_page_act("find testid", "Find the one element of a data-testid, and act on it",
+               {{"testid", Arg::Kind::kPositional, "", "The whole value of data-testid.", true}, action, find_value},
+               {{"crescent find testid submit click", "Press the element the page marks submit."}}, found_done, RunFindTestid);
   return table;
 }
 

@@ -14,9 +14,12 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
+#include <utility>
 #include <vector>
 
+#include "native/core/control/page_act.h"
 #include "native/core/control/page_read.h"
 #include "native/core/control/page_verbs.h"
 
@@ -31,11 +34,24 @@ struct CdpReply {
   bool too_large = false;  // the page's answer was over kMaxCdpMessage and was not read
 };
 
+// What an act has caused so far, as the browser sees it (CdpPort::Effects).
+struct ActEffects {
+  bool navigating = false;  // a navigation to another document is under way in the main frame
+  bool dialog = false;      // a dialog or a chooser is open over the tab or its window
+  bool new_tab = false;     // the page opened a tab or a window since BeginAct
+  std::string download;     // the name of a download the page began since BeginAct; empty with none
+  bool gone = false;        // the tab, or the page's client, went
+};
+
 // What the reader needs from the browser: one protocol message to one tab's page, and the time. A read is bound to the page as it is when it begins, and the
 // port keeps it to that.
 class CdpPort {
  public:
-  virtual ~CdpPort() = default;
+  CdpPort();
+  virtual ~CdpPort();
+  // One act on a tab at a time: two would mix their input. False while another read of this port holds the tab.
+  bool TakeTab(const std::string& tab);
+  void FreeTab(const std::string& tab);
   // Binds a read to the tab's page: its committed main-frame document, now. 0 when there is none to bind to: nothing is attached, or a navigation to another
   // document is under way in the main frame. The number is this read's, and is given back to Close.
   virtual uint64_t Open(const std::string& profile_dir, const std::string& live) = 0;
@@ -45,9 +61,22 @@ class CdpPort {
   virtual void Send(uint64_t read, const std::string& method, Json params, std::function<void(CdpReply)> done) = 0;
   // The read is over: what it still waits for is dropped at once, and nothing answers it later. Anything the read turned on in the page is turned off.
   virtual void Close(uint64_t read) = 0;
+  // An act is about to begin on the page the read is bound to: the tab is kept drawing, so that input reaches one that is behind, until the read is closed (and a
+  // little longer), and what it causes from now on is told by Effects.
+  virtual void BeginAct(uint64_t /*read*/) {}
+  virtual ActEffects Effects(uint64_t read);
+  // Whether the frame that has the keyboard is the tab's main frame (or none has it). A key goes to the frame that has the keyboard, whatever was looked at, so
+  // this is asked in the same task as the send.
+  virtual bool FocusInMainFrame(uint64_t read);
+  // Sends what lets go of a button or a key an act left down: as Send, but a navigation that has not committed does not stop it, and nobody hears the answer.
+  // With another document committed, nothing is sent.
+  virtual void LetGo(uint64_t read, const std::string& method, Json params);
   // Runs `task` once, after `ms` milliseconds.
   virtual void After(int64_t ms, std::function<void()> task) = 0;
   virtual int64_t NowMs() = 0;
+
+ private:
+  std::set<std::string> acting_;
 };
 
 class PageReader : public std::enable_shared_from_this<PageReader> {
@@ -64,6 +93,8 @@ class PageReader : public std::enable_shared_from_this<PageReader> {
   // Nothing more is said, and nothing more is asked of the page.
   void Cancel();
   bool finished() const { return finished_; }
+  // An act ends here when the grant it runs under was taken back. Nothing else is affected.
+  void CheckAllowed();
 
  private:
   void Begin();
@@ -90,6 +121,44 @@ class PageReader : public std::enable_shared_from_this<PageReader> {
   void CallOn(const std::string& object, const char* function, Json arguments, std::function<void(const Json&)> then);
   void CallInWorld(const char* function, Json arguments, std::function<void(const CdpReply&)> then);
 
+  // The verbs that act (page_act.cc).
+  void StartAct();
+  const std::string& Verb() const;  // the verb, or what `find` was told to do
+  void ActFind();
+  void ActElement(std::string object);
+  void ActAt(const std::string& object);
+  void ActSelect(const std::string& object);
+  void ActPressAt(const std::string& object, int64_t x, int64_t y);
+  void ActWrite(const std::string& object);
+  void CheckKeyboard(const std::string& object, std::function<void()> then);
+  void TypeNext(const std::string& object, size_t at);
+  void ActPress();
+  void ActScroll();
+  void ActInWorld(const char* function, Json arguments, std::function<void(const Json&)> then);
+  void CallAct(const std::string& object, const char* function, Json arguments, std::function<void(const Json&)> then);
+  // What is under a point, as the browser's own hit test finds it, and whether it may be pressed (for `object`) or turned over (with none).
+  void LookUnder(const std::string& object, const Json& at, std::function<void(const Json&)> then);
+  // `point` again, at the same place, then LookUnder: run right before an event of the pointer.
+  void LookAgain(const std::string& object, int64_t x, int64_t y, std::function<void(const Json&)> then);
+  // Every message that changes the page goes through here. `last` says it is the one whose answer means the act was done.
+  void SendInput(const std::string& method, Json params, bool last, std::function<void(const CdpReply&)> then);
+  void Input(const std::string& method, Json params, bool last, std::function<void()> then);
+  void Mouse(const char* type, int64_t x, int64_t y, int64_t click_count, bool last, std::function<void()> then);
+  // A key: down with no text, then `then_type`, which puts in what it types (or nothing) and calls the step it is given, then up, when the keyboard is still
+  // somewhere the key may be let go.
+  void Stroke(const KeyStroke& stroke, bool last, std::function<void(std::function<void()>)> then_type, std::function<void()> then);
+  void LetUp(std::function<void()> then);
+  bool KeyboardHere();
+  // Lets go of what is still down, at a place that makes no click. Run on every way out.
+  void LetGoAll();
+  bool StillAllowed() const;
+  void Revoked();
+  void Watch();
+  void Settle();
+  void SettleStep();
+  // The answer of an act: `confirmed` is false when input was sent and it is not known that the act was done.
+  void Report();
+
   void ReadElement();
   void ReadCount();
   void ReadSnapshot();
@@ -108,6 +177,12 @@ class PageReader : public std::enable_shared_from_this<PageReader> {
     std::function<uint64_t(const std::string&, const std::string&)> Open;
     std::function<void(uint64_t, const std::string&, Json, std::function<void(CdpReply)>)> Send;
     std::function<void(uint64_t)> Close;
+    std::function<void(uint64_t)> BeginAct;
+    std::function<ActEffects(uint64_t)> Effects;
+    std::function<bool(uint64_t)> FocusInMainFrame;
+    std::function<void(uint64_t, const std::string&, Json)> LetGo;
+    std::function<bool(const std::string&)> TakeTab;
+    std::function<void(const std::string&)> FreeTab;
     std::function<void(int64_t, std::function<void()>)> After;
     std::function<int64_t()> NowMs;
     std::function<std::optional<PageTabFacts>(const std::string&, const std::string&)> PageTab;
@@ -117,6 +192,15 @@ class PageReader : public std::enable_shared_from_this<PageReader> {
   Done done_;
   bool finished_ = false;
   bool made_objects_ = false;
+  bool sent_ = false;    // an act's input was sent: from here on the page's moving is what the act did
+  bool landed_ = false;  // the input that does the act was answered
+  bool final_ = false;   // that input was sent: a dialog that opens now is its answer
+  std::string taken_;    // the tab this act holds (CdpPort::TakeTab)
+  bool mouse_down_ = false;
+  Json key_up_;  // what lets the held key go; null when none is down
+  Json act_data_ = Json::MakeObject();  // what the reply of an act says
+  std::vector<std::string> characters_;  // what `type` types, one by one
+  int64_t settle_from_ms_ = 0;
   std::string group_;  // the protocol object group of this read's handles
   std::string main_frame_;  // the page's own frame, as the browser gave it when the read began
   uint64_t read_ = 0;       // the port's number for this read, once bound

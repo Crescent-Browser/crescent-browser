@@ -38,6 +38,16 @@ Json ObjectParams(const char* key, Json value) {
 
 }  // namespace
 
+CdpPort::CdpPort() = default;
+CdpPort::~CdpPort() = default;
+bool CdpPort::TakeTab(const std::string& tab) { return acting_.insert(tab).second; }
+void CdpPort::FreeTab(const std::string& tab) { acting_.erase(tab); }
+ActEffects CdpPort::Effects(uint64_t /*read*/) { return {}; }
+bool CdpPort::FocusInMainFrame(uint64_t /*read*/) { return true; }
+void CdpPort::LetGo(uint64_t read, const std::string& method, Json params) {
+  Send(read, method, std::move(params), [](CdpReply) {});
+}
+
 PageReader::PageReader(CdpPort& cdp, PageHost& pages, ReadJob job, Done done)
     : job_(std::move(job)), done_(std::move(done)), group_("crescent-" + std::to_string(++g_reads)) {
   cdp_.Open = [&cdp](const std::string& profile_dir, const std::string& live) { return cdp.Open(profile_dir, live); };
@@ -45,6 +55,12 @@ PageReader::PageReader(CdpPort& cdp, PageHost& pages, ReadJob job, Done done)
     cdp.Send(read, method, std::move(params), std::move(reply));
   };
   cdp_.Close = [&cdp](uint64_t read) { cdp.Close(read); };
+  cdp_.BeginAct = [&cdp](uint64_t read) { cdp.BeginAct(read); };
+  cdp_.Effects = [&cdp](uint64_t read) { return cdp.Effects(read); };
+  cdp_.FocusInMainFrame = [&cdp](uint64_t read) { return cdp.FocusInMainFrame(read); };
+  cdp_.LetGo = [&cdp](uint64_t read, const std::string& method, Json params) { cdp.LetGo(read, method, std::move(params)); };
+  cdp_.TakeTab = [&cdp](const std::string& tab) { return cdp.TakeTab(tab); };
+  cdp_.FreeTab = [&cdp](const std::string& tab) { cdp.FreeTab(tab); };
   cdp_.After = [&cdp](int64_t ms, std::function<void()> task) { cdp.After(ms, std::move(task)); };
   cdp_.NowMs = [&cdp] { return cdp.NowMs(); };
   cdp_.PageTab = [&pages](const std::string& profile_dir, const std::string& live) { return pages.PageTab(profile_dir, live); };
@@ -66,6 +82,9 @@ void PageReader::Cancel() {
   if (finished_) return;
   finished_ = true;
   done_ = nullptr;
+  LetGoAll();
+  if (!taken_.empty()) cdp_.FreeTab(taken_);
+  taken_.clear();
   ReleaseObjects();
   // What the read still waits for is dropped now, not when the page answers.
   if (read_ != 0) {
@@ -80,13 +99,19 @@ void PageReader::Begin() {
   // Whatever the call is, it ends: when a step is never answered, this is what ends it.
   int64_t limit = kReadLimitMs;
   if (job_.verb == "wait") limit = (job_.ms >= 0 ? job_.ms + 1000 : job_.timeout_ms + kReadLimitMs);
-  Later(limit, [this] { Fail(MakeError(ErrorCode::kTimeout, "The page did not answer in time.")); });
+  if (IsActVerb(job_.verb)) limit = kActLimitMs;
+  // An act whose input was sent is not said to have failed: what became of it is not known, and it is not sent again.
+  Later(limit, [this] {
+    if (sent_) return Report();
+    Fail(MakeError(ErrorCode::kTimeout, "The page did not answer in time."));
+  });
   if (job_.verb == "get.html") return Fail(MakeError(ErrorCode::kUnsupported, "get html is not in this version of Crescent."));
   if (job_.verb == "wait" && job_.load == "networkidle") return Fail(MakeError(ErrorCode::kUnsupported, "wait --load networkidle is not in this version of Crescent."));
   // What is asked of the browser and not of the page, and a pause: nothing is bound.
   if (job_.verb == "get.title" || job_.verb == "get.url") return ReadTitleOrUrl();
   if (job_.verb == "wait" && (job_.ms >= 0 || !job_.url.empty())) return ReadWait();
   Bind([this] {
+    if (IsActVerb(job_.verb)) return StartAct();
     if (job_.verb == "snapshot") return ReadSnapshot();
     if (job_.verb == "wait") return ReadWait();
     if (job_.verb == "get.count") return ReadCount();
@@ -96,7 +121,8 @@ void PageReader::Begin() {
 
 Error PageReader::MovedError() const {
   if (job_.ref) return UnknownRefError(job_.ref->number);
-  return MakeError(ErrorCode::kNavigationFailed, "The page changed while it was read. Run the command again.");
+  return MakeError(ErrorCode::kNavigationFailed, IsActVerb(job_.verb) ? "The page changed before anything was done. Run the command again."
+                                                                      : "The page changed while it was read. Run the command again.");
 }
 
 void PageReader::Bind(std::function<void()> then) {
@@ -119,7 +145,7 @@ std::optional<Error> PageReader::Changed(std::optional<PageTabFacts>* facts) {
   if (job_.live.empty()) return std::nullopt;
   std::optional<PageTabFacts> now = cdp_.PageTab(job_.profile_dir, job_.live);
   if (!now) return MakeError(ErrorCode::kTabGone, "The tab is gone.");
-  if (!job_.site.empty() && now->site != job_.site) return SiteChangedError(now->site);
+  if (!job_.site.empty() && now->site != job_.site) return SiteChangedError(now->site, IsActVerb(job_.verb));
   const bool by_address = job_.verb == "wait" && !job_.url.empty();
   if (!by_address) {
     if (job_.document_holds && !job_.document_holds()) return MovedError();
@@ -135,6 +161,11 @@ bool PageReader::Guard(std::optional<PageTabFacts>* facts) {
   if (!error) return true;
   // What the page of another site or another document holds is not asked to be let go of: its objects are not this read's to reach.
   made_objects_ = false;
+  // After an act's input, the page moving on is what the act did: nothing more is sent, and the reply says where the tab is (FinishRead).
+  if (sent_) {
+    Report();
+    return false;
+  }
   Fail(std::move(*error));
   return false;
 }
@@ -165,7 +196,9 @@ void PageReader::Later(int64_t ms, std::function<void()> task) {
 bool PageReader::Broken(const CdpReply& reply) {
   if (reply.ok) return false;
   made_objects_ = made_objects_ && !reply.gone && !reply.moved;
-  if (reply.gone) {
+  if (sent_ && (reply.gone || reply.moved)) {
+    Report();
+  } else if (reply.gone) {
     Fail(MakeError(ErrorCode::kTabGone, "The tab is gone."));
   } else if (job_.ref) {
     Fail(MakeError(ErrorCode::kUnknownRef, RefWord(job_.ref->number) + " is no longer in the page. Take a new snapshot with `crescent snapshot`."));
@@ -191,7 +224,8 @@ void PageReader::Succeed(Json data) {
 // another site or another document, that is what the call says, and nothing that was read is given.
 void PageReader::Finish(ReadOutcome outcome) {
   if (finished_) return;
-  if (std::optional<Error> error = Changed(nullptr)) {
+  // An act that sent its input is past this check: the reply says where the tab went (FinishRead).
+  if (std::optional<Error> error = sent_ ? std::nullopt : Changed(nullptr)) {
     made_objects_ = false;
     outcome = ReadOutcome();
     outcome.error = std::move(error);
@@ -199,6 +233,9 @@ void PageReader::Finish(ReadOutcome outcome) {
   finished_ = true;
   // The caller may drop its hold of this reader from inside its own callback.
   std::shared_ptr<PageReader> self = shared_from_this();
+  LetGoAll();
+  if (!taken_.empty()) cdp_.FreeTab(taken_);
+  taken_.clear();
   ReleaseObjects();
   if (read_ != 0) {
     cdp_.Close(read_);

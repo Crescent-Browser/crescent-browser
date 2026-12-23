@@ -34,6 +34,7 @@
 #include "native/core/control/grants_file.h"
 #include "native/core/control/grants_item.h"
 #include "native/core/control/listing.h"
+#include "native/core/control/page_act.h"
 #include "native/core/control/page_rules.h"
 #include "native/core/control/page_session.h"
 #include "native/core/control/page_verbs.h"
@@ -294,7 +295,7 @@ void Errors() {
       {"private_window", 1},    {"not_found", 1},       {"ambiguous", 1},           {"not_archivable", 1},   {"last_space", 1},       {"invalid_name", 1},
       {"limit_reached", 1},     {"unknown_command", 1}, {"command_not_runnable", 4}, {"command_disabled", 1}, {"unknown_ref", 1},     {"tab_gone", 1},
       {"tab_locked", 1},        {"tab_in_split", 1},      {"tab_pinned", 1},      {"tab_would_ask", 1},      {"not_for_scripts", 4},      {"busy", 1},      {"site_not_allowed", 4}, {"not_editable", 1},       {"read_only", 1},        {"disabled", 1},         {"not_checkable", 1},
-      {"option_not_found", 1},  {"not_multiple", 1},    {"malformed_value", 1},     {"timeout", 1},          {"navigation_failed", 1}, {"secret_field", 1},
+      {"option_not_found", 1},  {"not_multiple", 1},    {"element_covered", 1},      {"element_hidden", 1},      {"malformed_value", 1},     {"timeout", 1},          {"navigation_failed", 1}, {"secret_field", 1},
       {"eval_not_allowed", 4},  {"unsupported", 1},     {"internal", 1},
   };
   Check(AllErrorCodes().size() == expected.size(), "the codes are section 2.5's: " + std::to_string(AllErrorCodes().size()));
@@ -911,6 +912,15 @@ void LogLines() {
           "fill records a length, the site, and no more");
   request.verb = "type";
   Check(Has(LogLine(context, request), "\"length\":14") && !Has(LogLine(context, request), secret), "type records a length");
+  request.verb = "find.label";
+  request.args = Object({{"query", "Email " + secret}, {"action", "fill"}, {"value", secret}});
+  Check(Has(LogLine(context, request), "\"length\":14") && !Has(LogLine(context, request), secret), "find records the length of what it writes, and neither that nor what it looked for");
+  request.verb = "press";
+  request.args = Object({{"key", "q"}});
+  Check(!Has(LogLine(context, request), "\"q\""), "no key");
+  request.verb = "select";
+  request.args = Object({{"selector", "#a"}, {"value", secret}});
+  Check(!Has(LogLine(context, request), secret), "no chosen value");
 
   request.verb = "eval";
   request.args = Object({{"script", "abc"}});
@@ -1757,7 +1767,7 @@ void Dispatch() {
   CheckEq(code(check("status", Object({{"extra", true}}))), "bad_args", "an argument it does not take");
   CheckEq(code(check("tabs.close", Object({{"extra", true}}))), "bad_args", "the arguments before the grant");
   CheckEq(code(check("status", Json::MakeObject(), "Nobody")), "not_found", "a Profile that is not there");
-  const Checked moves = check("click", Object({{"selector", "@e1"}}));
+  const Checked moves = check("screenshot", Json::MakeObject());
   Check(code(moves) == "unsupported" && moves.capability.empty(), "nobody is asked to allow what has no handler");
   const Checked later = check("eval", Object({{"script", "1"}}));
   Check(code(later) == "unsupported" && Has(later.error->message, "PR 4.10"), "a granted verb with no handler yet");
@@ -1806,7 +1816,10 @@ void Dispatch() {
                                          "reload",    "close",       "tab.list",      "tab.new",       "tab.select",   "tab.close",
                                          "tab.adopt",   "snapshot",   "wait",          "get.text",      "get.html",    "get.value",
                                          "get.attr",  "get.title",   "get.url",       "get.count",     "get.box",     "is.visible",
-                                         "is.enabled", "is.checked", "mods.list",   "mods.add",    "mods.update"};
+                                         "is.enabled", "is.checked", "mods.list",   "mods.add",    "mods.update",
+                                         "click",     "dblclick",      "fill",        "type",          "press",       "hover",        "focus",
+                                         "select",    "check",         "uncheck",     "scroll",        "scrollintoview", "find.role", "find.text",
+                                         "find.label", "find.placeholder", "find.testid"};
     Check(answered == built.contains(name), name + ": answered");
     if (name == "instances") {
       Check(NotBuiltYet(verb).code == "unsupported" && !ArrivesInPr(name), "instances is the tool's");
@@ -4008,11 +4021,13 @@ namespace {
 
 void PageRuleTables() {
   g_section = "page rules";
-  // The one list of protocol methods, spelled out again here: what the read verbs of 4.8 send, and nothing else. A verb that acts on a page (4.9) adds its own.
-  const std::vector<std::string_view> allowed = {"Accessibility.getFullAXTree", "DOM.resolveNode", "Page.createIsolatedWorld", "Runtime.callFunctionOn", "Runtime.releaseObjectGroup"};
+  // The one list of protocol methods, spelled out again here: what the read verbs and the verbs that act send, and nothing else.
+  const std::vector<std::string_view> allowed = {"Accessibility.getFullAXTree", "DOM.focus",                 "DOM.getNodeForLocation", "DOM.resolveNode",     "DOM.scrollIntoViewIfNeeded",
+                                                 "Input.dispatchKeyEvent",      "Input.dispatchMouseEvent",  "Input.insertText",    "Page.createIsolatedWorld",
+                                                 "Runtime.callFunctionOn",      "Runtime.releaseObjectGroup"};
   const std::span<const std::string_view> methods = PageCdpMethods();
   Check(std::vector<std::string_view>(methods.begin(), methods.end()) == allowed, "the protocol methods are exactly the allowed ones");
-  for (const char* method : {"Page.navigate", "Runtime.evaluate", "Runtime.enable", "Network.getAllCookies", "Target.attachToTarget", "Page.enable", "Page.getFrameTree", "Page.setLifecycleEventsEnabled", ""}) {
+  for (const char* method : {"Page.navigate", "Runtime.evaluate", "Runtime.enable", "Network.getAllCookies", "Target.attachToTarget", "Page.enable", "Page.getFrameTree", "Page.setLifecycleEventsEnabled", "Page.handleJavaScriptDialog", "DOM.setFileInputFiles", "DOM.getDocument", "Input.dispatchDragEvent", "Input.synthesizeTapGesture", ""}) {
     Check(!IsAllowedPageCdpMethod(method), std::string("not sent: ") + method);
   }
 
@@ -4443,7 +4458,10 @@ void PageVerbs() {
   for (const Verb& verb : Verbs()) {
     const std::set<std::string_view> page = {"open",       "back",     "forward",  "reload",    "close",     "tab.list",   "tab.new",    "tab.select",
                                              "tab.close",  "tab.adopt", "snapshot", "wait",      "get.text",  "get.html",   "get.value",  "get.attr",
-                                             "get.title",  "get.url",   "get.count", "get.box",  "is.visible", "is.enabled", "is.checked"};
+                                             "get.title",  "get.url",   "get.count", "get.box",  "is.visible", "is.enabled", "is.checked",
+                                             "click",      "dblclick",  "fill",     "type",      "press",      "hover",      "focus",       "select",     "check",
+                                             "uncheck",    "scroll",    "scrollintoview",        "find.role",  "find.text",  "find.label",  "find.placeholder",
+                                             "find.testid"};
     Check(IsPageVerb(verb.name) == page.contains(verb.name), std::string(verb.name) + ": whether it is a page verb");
   }
   Check(FindVerb("tab.adopt")->capability == "tabs.adopt", "handing a tab over is asked for by its own capability");
@@ -4705,6 +4723,29 @@ void ReadVerbs() {
   CheckEq(snap.log.tab, "t1", "the log has the tab");
   CheckEq(snap.log.page_address, "https://example.com/a", "and the page's address, of which the log keeps the site");
   Check(!Page(host, sessions, "snapshot", Json::MakeObject()).result.read->interactive, "-i is off unless asked");
+
+  // The verbs that act need the page's act grant, and hand back a job too.
+  Paged click = Page(host, sessions, "click", Object({{"selector", "#a"}}));
+  CheckEq(click.plan.capability, "page.act:https://example.com", "click asks to act on the site");
+  Check(click.result.read && click.result.read->verb == "click" && click.result.read->live == live && click.result.read->selector.css == "#a" &&
+            click.result.read->site == "https://example.com" && !click.result.navigate,
+        "and is a job for the reader");
+  CheckEq(click.result.reply.data.Get("tab")->as_string(), "t1", "whose reply names the tab");
+  Paged filled = Page(host, sessions, "fill", Object({{"selector", "#a"}, {"text", "x y"}}));
+  CheckEq(filled.result.read->value, "x y", "fill's text");
+  Paged chosen = Page(host, sessions, "select", Object({{"selector", "#a"}, {"value", "de"}}));
+  CheckEq(chosen.result.read->value, "de", "select's value");
+  Paged pressed = Page(host, sessions, "press", Object({{"key", "Enter"}}));
+  CheckEq(pressed.result.read->key, "Enter", "press's key");
+  Paged scrolled = Page(host, sessions, "scroll", Object({{"direction", "up"}}));
+  Check(scrolled.result.read->direction == "up" && scrolled.result.read->px == kScrollDefaultPx, "scroll, with its usual distance");
+  CheckEq(std::to_string(Page(host, sessions, "scroll", Object({{"direction", "up"}, {"px", 40}})).result.read->px), "40", "or the given one");
+  Paged found = Page(host, sessions, "find.role", Object({{"query", "button"}, {"action", "fill"}, {"value", "v"}, {"name", "Save"}, {"exact", true}}));
+  Check(found.result.read->query == "button" && found.result.read->action == "fill" && found.result.read->value == "v" && found.result.read->name == "Save" &&
+            found.result.read->exact,
+        "find's words");
+  CheckEq(Page(host, sessions, "click", Object({{"selector", "@e9"}})).code(), "unknown_ref", "a ref of no snapshot, before anyone is asked");
+  CheckEq(Page(host, sessions, "click", Object({{"selector", "#a"}}), "", false, "other").code(), "not_found", "a session with no tab acts on nothing");
 
   Paged text = Page(host, sessions, "get.text", Object({{"selector", "#a b"}}));
   Check(text.result.read && text.result.read->selector.kind == Selector::Kind::kCss && text.result.read->selector.css == "#a b" && !text.result.read->ref, "a CSS selector");

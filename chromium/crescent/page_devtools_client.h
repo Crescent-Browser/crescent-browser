@@ -58,6 +58,13 @@ class PageDevToolsClient : public content::DevToolsAgentHostClient, public conte
   void Send(uint64_t read, std::string_view method, const control::Json& params, Reply done);
   // The read is over: what it still waits for is dropped at once, and nothing answers it later.
   void Close(uint64_t read);
+  // Sends what lets go of a button or a key (control::CdpPort::LetGo): while the read's document is still the committed one, also with a navigation under way.
+  // Nothing hears the answer.
+  void LetGo(uint64_t read, std::string_view method, const control::Json& params);
+  // What an act is told of the tab (control::ActEffects): whether the primary main frame is on its way to another document, and how many tabs and windows the
+  // page has opened so far.
+  bool navigating() const { return !navigations_.empty(); }
+  uint64_t opened() const { return opened_; }
 
   // content::DevToolsAgentHostClient:
   void DispatchProtocolMessage(content::DevToolsAgentHost* host, base::span<const uint8_t> message) override;
@@ -72,9 +79,19 @@ class PageDevToolsClient : public content::DevToolsAgentHostClient, public conte
   void DidStartNavigation(content::NavigationHandle* navigation) override;
   void DidFinishNavigation(content::NavigationHandle* navigation) override;
   void PrimaryPageChanged(content::Page& page) override;
+  void DidOpenRequestedURL(content::WebContents* new_contents,
+                           content::RenderFrameHost* source_render_frame_host,
+                           const GURL& url,
+                           const content::Referrer& referrer,
+                           WindowOpenDisposition disposition,
+                           ui::PageTransition transition,
+                           bool started_from_context_menu,
+                           bool renderer_initiated) override;
 
  private:
   void Attach();
+  // Writes one message of the fixed list. Its id, or 0 when the method is not on the list.
+  int Message(std::string_view method, const control::Json& params, std::string* message);
   // Everything that waits for an answer gets "the tab is gone".
   void AnswerAllGone();
   // Posts the answer of a message to the read that sent it, unless the read was closed by then, or is gone with the client.
@@ -87,6 +104,7 @@ class PageDevToolsClient : public content::DevToolsAgentHostClient, public conte
   uint64_t document_ = 1;                // the committed main-frame document: another one each time the primary page changes
   std::set<int64_t> navigations_;        // the navigations to another document that began in the primary main frame and have not ended
   uint64_t last_read_ = 0;
+  uint64_t opened_ = 0;                  // the tabs and windows the page opened
   std::map<uint64_t, uint64_t> reads_;   // the open reads, and the document each is bound to
   base::RepeatingClosure new_document_;
   base::WeakPtrFactory<PageDevToolsClient> weak_{this};

@@ -16,6 +16,7 @@
 #include "native/core/cli/control_client.h"
 #include "native/core/control/actions.h"
 #include "native/core/control/listing.h"
+#include "native/core/control/page_act.h"
 #include "native/core/control/page_read.h"
 #include "native/core/control/page_verbs.h"
 #include "native/core/control/script_log.h"
@@ -906,6 +907,110 @@ int RunWait(const Invocation& invocation, Context& context) {
   context.control_timeouts.reply_ms = saved;
   return code;
 }
+
+// ---- Acting on a page ----
+
+namespace {
+
+// What the act did to the tab, a line each.
+bool Unconfirmed(const Json& data) {
+  const Json* said = data.is_object() ? data.Get("confirmed") : nullptr;
+  return said && said->is_bool() && !said->as_bool();
+}
+
+void PrintActed(const Json& data, Context& context) {
+  const bool confirmed = !Unconfirmed(data);
+  context.out << (confirmed ? "Done" : "Not confirmed");
+  if (const std::string tab = Member(data, "tab"); !tab.empty()) context.out << " in tab " << fs::ShownName(tab);
+  context.out << ".\n";
+  if (const Json* changed = data.is_object() ? data.Get("changed") : nullptr; changed && changed->is_bool() && !changed->as_bool()) {
+    context.out << "It was that way already: nothing changed.\n";
+  }
+  if (const std::string site = Member(data, "site"); !site.empty()) {
+    context.out << "The tab went to " << fs::ShownName(site) << ": Crescent asks you about that site before the next command reads or acts.\n";
+  } else if (Set(data, "navigated")) {
+    context.out << "The tab shows another page now. Take a new snapshot for new refs.\n";
+  }
+  if (Set(data, "navigating")) context.out << "A page is still loading.\n";
+  if (Set(data, "tabClosed")) context.out << "The tab closed.\n";
+  if (Set(data, "newTab")) context.out << "The page opened a new tab or window. It is not the script's: `crescent tab adopt` asks for it.\n";
+  if (Set(data, "dialog")) context.out << "A dialog is open. It is yours to answer.\n";
+  if (const Json* download = data.is_object() ? data.Get("download") : nullptr; download && download->is_object()) {
+    context.out << "A download started: " << fs::ShownName(Member(*download, "name")) << "\n";
+  }
+  if (const Json* up = data.is_object() ? data.Get("keyUpSent") : nullptr; up && up->is_bool() && !up->as_bool()) {
+    context.out << "The keyboard went into a frame or a part of the page a script cannot see, so the key was not let go there.\n";
+  }
+  if (!confirmed) context.err << "Input was sent to the page, and whether it worked is not known. Look at the page before you try again.\n";
+}
+
+int RunAct(const char* route, const char* verb, Json args, const Invocation& invocation, Context& context) {
+  control::Request request;
+  request.verb = verb;
+  request.args = std::move(args);
+  // The browser may take this long to answer, besides the time a person takes to answer a prompt.
+  const int saved = context.control_timeouts.reply_ms;
+  context.control_timeouts.reply_ms = saved + static_cast<int>(control::kActLimitMs) + 2000;
+  CallResult call;
+  const std::optional<int> failed = Page(route, request, invocation, context, call);
+  context.control_timeouts.reply_ms = saved;
+  if (failed) return *failed;
+  const int exit = Unconfirmed(call.data) ? control::kExitNotConfirmed : kExitOk;
+  if (invocation.Flag("json")) {
+    Succeed(std::move(call.data), context);
+    return exit;
+  }
+  PrintActed(call.data, context);
+  return exit;
+}
+
+// The words of a command, in order, under the names the protocol gives them.
+Json Words(const Invocation& invocation, std::initializer_list<const char*> keys) {
+  Json args = Json::MakeObject();
+  size_t at = 0;
+  for (const char* key : keys) {
+    if (at < invocation.positionals.size()) args.Set(key, invocation.positionals[at]);
+    ++at;
+  }
+  return args;
+}
+
+int RunFind(const char* route, const char* verb, const Invocation& invocation, Context& context) {
+  Json args = Words(invocation, {"query", "action", "value"});
+  if (const std::optional<std::string> name = invocation.Option("name")) args.Set("name", *name);
+  if (invocation.Flag("exact")) args.Set("exact", true);
+  return RunAct(route, verb, std::move(args), invocation, context);
+}
+
+}  // namespace
+
+int RunClick(const Invocation& invocation, Context& context) { return RunAct("click", "click", Words(invocation, {"selector"}), invocation, context); }
+int RunDblclick(const Invocation& invocation, Context& context) { return RunAct("dblclick", "dblclick", Words(invocation, {"selector"}), invocation, context); }
+int RunFill(const Invocation& invocation, Context& context) { return RunAct("fill", "fill", Words(invocation, {"selector", "text"}), invocation, context); }
+int RunType(const Invocation& invocation, Context& context) { return RunAct("type", "type", Words(invocation, {"selector", "text"}), invocation, context); }
+int RunPress(const Invocation& invocation, Context& context) { return RunAct("press", "press", Words(invocation, {"key"}), invocation, context); }
+int RunHover(const Invocation& invocation, Context& context) { return RunAct("hover", "hover", Words(invocation, {"selector"}), invocation, context); }
+int RunFocus(const Invocation& invocation, Context& context) { return RunAct("focus", "focus", Words(invocation, {"selector"}), invocation, context); }
+int RunSelect(const Invocation& invocation, Context& context) { return RunAct("select", "select", Words(invocation, {"selector", "value"}), invocation, context); }
+int RunCheck(const Invocation& invocation, Context& context) { return RunAct("check", "check", Words(invocation, {"selector"}), invocation, context); }
+int RunUncheck(const Invocation& invocation, Context& context) { return RunAct("uncheck", "uncheck", Words(invocation, {"selector"}), invocation, context); }
+int RunScrollIntoView(const Invocation& invocation, Context& context) {
+  return RunAct("scrollintoview", "scrollintoview", Words(invocation, {"selector"}), invocation, context);
+}
+int RunScroll(const Invocation& invocation, Context& context) {
+  Json args = Words(invocation, {"direction"});
+  if (invocation.positionals.size() > 1) {
+    const std::string& word = invocation.positionals[1];
+    if (!IsNumber(word)) return Fail("scroll", control::MakeError(ErrorCode::kBadArgs, "How far is a number of pixels."), nullptr, invocation, context);
+    args.Set("px", Millis(word));
+  }
+  return RunAct("scroll", "scroll", std::move(args), invocation, context);
+}
+int RunFindRole(const Invocation& invocation, Context& context) { return RunFind("find role", "find.role", invocation, context); }
+int RunFindText(const Invocation& invocation, Context& context) { return RunFind("find text", "find.text", invocation, context); }
+int RunFindLabel(const Invocation& invocation, Context& context) { return RunFind("find label", "find.label", invocation, context); }
+int RunFindPlaceholder(const Invocation& invocation, Context& context) { return RunFind("find placeholder", "find.placeholder", invocation, context); }
+int RunFindTestid(const Invocation& invocation, Context& context) { return RunFind("find testid", "find.testid", invocation, context); }
 
 int RunCommandsRun(const Invocation& invocation, Context& context) {
   control::Request request;

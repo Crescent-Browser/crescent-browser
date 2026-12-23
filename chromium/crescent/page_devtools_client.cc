@@ -144,17 +144,31 @@ void PageDevToolsClient::Send(uint64_t read, std::string_view method, const cont
   if (open == reads_.end() || !host_) return Post(read, std::move(done), GoneReply());
   // The page must be the document the read began on, and not on its way to another: else nothing is sent.
   if (open->second != document_ || !navigations_.empty()) return Post(read, std::move(done), MovedReply());
-  std::string text;
-  if (!control::IsAllowedPageCdpMethod(method) || !control::WriteJson(params, &text)) {
+  std::string message;
+  const int id = Message(method, params, &message);
+  if (id == 0) {
     control::CdpReply refused;
     refused.error = "That could not be sent.";
     return Post(read, std::move(done), std::move(refused));
   }
-  const int id = ++last_id_;
-  // The method is one of the list's, which is plain ASCII: it needs no escaping.
-  const std::string message = "{\"id\":" + base::NumberToString(id) + ",\"method\":\"" + std::string(method) + "\",\"params\":" + text + "}";
   waiting_.emplace(id, std::make_pair(read, std::move(done)));
   host_->DispatchProtocolMessage(this, base::as_byte_span(message));
+}
+
+void PageDevToolsClient::LetGo(uint64_t read, std::string_view method, const control::Json& params) {
+  const auto open = reads_.find(read);
+  if (open == reads_.end() || !host_ || open->second != document_) return;
+  std::string message;
+  if (Message(method, params, &message) != 0) host_->DispatchProtocolMessage(this, base::as_byte_span(message));
+}
+
+int PageDevToolsClient::Message(std::string_view method, const control::Json& params, std::string* message) {
+  std::string text;
+  if (!control::IsAllowedPageCdpMethod(method) || !control::WriteJson(params, &text)) return 0;
+  const int id = ++last_id_;
+  // The method is one of the list's, which is plain ASCII: it needs no escaping.
+  *message = "{\"id\":" + base::NumberToString(id) + ",\"method\":\"" + std::string(method) + "\",\"params\":" + text + "}";
+  return id;
 }
 
 // The answer to a message sent, or an event. Nothing is done in this call: the host may be in the middle of its own send.
@@ -232,6 +246,11 @@ void PageDevToolsClient::DidStartNavigation(content::NavigationHandle* navigatio
 void PageDevToolsClient::DidFinishNavigation(content::NavigationHandle* navigation) {
   navigations_.erase(navigation->GetNavigationId());
   if (navigation->IsInPrimaryMainFrame() && navigation->HasCommitted()) Attach();
+}
+
+void PageDevToolsClient::DidOpenRequestedURL(content::WebContents*, content::RenderFrameHost*, const GURL&, const content::Referrer&, WindowOpenDisposition,
+                                             ui::PageTransition, bool, bool) {
+  ++opened_;
 }
 
 void PageDevToolsClient::PrimaryPageChanged(content::Page&) {

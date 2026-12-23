@@ -83,6 +83,7 @@
 #include "native/core/control/grants_file.h"
 #include "native/core/control/grants_item.h"
 #include "native/core/control/listing.h"
+#include "native/core/control/page_act.h"
 #include "native/core/control/page_reader.h"
 #include "native/core/control/page_rules.h"
 #include "native/core/control/page_verbs.h"
@@ -1183,9 +1184,7 @@ void Refusals() {
   World world;
   Check(world.Listen(), "listening");
 
-  Json element = Json::MakeObject();
-  element.Set("selector", "@e1");
-  const cli::CallResult moves = Call(world, "click", element);
+  const cli::CallResult moves = Call(world, "screenshot");
   Check(Code(moves) == "unsupported" && world.host.shown == 0, "nobody is asked to allow what has no handler: " + Code(moves));
   const cli::CallResult later = Call(world, "get.html");
   Check(Code(later) == "unsupported" && later.error->message.find("not in this version") != std::string::npos, "a verb that is not in this version: " + Code(later));
@@ -3956,6 +3955,95 @@ std::string RefOfRole(const Json& snapshot, const std::string& role) {
   return std::string();
 }
 
+// What the page of the acting tests says: a field and a button, what is over the point when `covered`, and a secret field for "#password".
+control::CdpReply AnswerAct(bool covered, const std::string& method, const Json& params) {
+  if (method == "Page.createIsolatedWorld") return Answered(R"({"executionContextId":7})");
+  if (method == "DOM.getNodeForLocation") return Answered(R"({"backendNodeId":5,"frameId":"MAIN"})");
+  if (method == "DOM.resolveNode") return Answered(R"({"object":{"objectId":"obj-under"}})");
+  if (method != "Runtime.callFunctionOn") return Answered("{}");
+  const Json* declaration = params.Get("functionDeclaration");
+  const Json* object = params.Get("objectId");
+  const std::string source = declaration && declaration->is_string() ? declaration->as_string() : std::string();
+  const bool secret = object && object->is_string() && object->as_string() == "obj-password";
+  if (source == control::ReadFunctionSource("find_one")) return AnswerRead(ReadPage(), method, params);
+  const auto value = [](const std::string& json) { return Answered(R"({"result":{"value":)" + json + "}}"); };
+  if (source == control::ActFunctionSource("probe")) return value(secret ? R"({"text":true,"secret":true})" : R"({"text":true})");
+  if (source == control::ActFunctionSource("point") || source == control::ActFunctionSource("recheck")) return value(covered ? R"({"covered":true})" : R"({"x":5,"y":6})");
+  if (source == control::ActFunctionSource("under")) return value("{}");
+  if (source == control::ActFunctionSource("focus_check")) return value(R"({"same":true,"secret":false})");
+  if (source == control::ActFunctionSource("select_all")) return value(R"({"empty":false})");
+  control::CdpReply failed;
+  failed.error = "No such function.";
+  return failed;
+}
+
+void PageActVerbs() {
+  World world;
+  world.host.real_tabs = true;
+  world.host.browsing = {{"Default", PageBrowsing()}};
+  world.host.windows = {{"Default", true, false, "7"}};
+  bool covered = false;
+  world.host.cdp_answer = base::BindLambdaForTesting(
+      [&covered](const std::string& live, const std::string& method, const Json& params) { return AnswerAct(covered, method, params); });
+  Check(world.Listen(), "listening");
+  auto caller = std::make_unique<Raw>(world.SocketFile());
+  Check(!caller->Greet(world.Token()).empty(), "hello");
+  const auto reply = [&caller](const control::Request& request) { return ReplyBytes(*caller, request); };
+  const auto sent = [&world](std::string_view method) {
+    return std::ranges::count_if(world.host.cdp_sent, [method](const std::string& what) { return what.ends_with(" " + std::string(method)); });
+  };
+  std::string line = reply(PageRequest("open", Args("url", Json("https://a.example/one"))));
+  Check(Has(line, "\"sessionKey\":\"secret-1\""), "a session with a tab: " + line);
+  const std::string key = "secret-1";
+
+  // Acting needs the site, and nothing is asked of the page before the answer.
+  std::shared_ptr<Asking> asking = AskFor(world, PageRequest("click", Args("selector", Json("#go")), key));
+  Check(Until([&] { return world.host.prompt.has_value(); }), "the person is asked");
+  if (!world.host.prompt) return;
+  Check(Has(world.host.prompt->text.title, "https://a.example") && world.host.cdp_sent.empty(), "for the site, and the page is not asked anything yet");
+  world.host.Press(control::PromptChoice::kUntilQuit, control::SiteAccess::kAct);
+  Check(asking->Outcome().empty(), "click: " + asking->Outcome());
+  Check(sent("Input.dispatchMouseEvent") == 3 && sent("DOM.scrollIntoViewIfNeeded") == 1, "moved, pressed, released, once each");
+  for (const std::string& what : world.host.cdp_sent) {
+    Check(control::IsAllowedPageCdpMethod(what.substr(what.find(' ') + 1)), "sent only what is allowed: " + what);
+  }
+
+  Json fill = Args("selector", Json("#name"));
+  fill.Set("text", "typed-by-the-script");
+  line = reply(PageRequest("fill", fill, key));
+  Check(Has(line, "\"ok\":true") && sent("Input.insertText") == 1, "fill: " + line);
+  Check(!Has(Read(world.LogFile()), "typed-by-the-script") && Has(Read(world.LogFile()), "\"fill\""), "the log has the verb and never the text");
+
+  Json secret = Args("selector", Json("#password"));
+  secret.Set("text", "x");
+  line = reply(PageRequest("fill", secret, key));
+  Check(Has(line, "\"code\":\"secret_field\"") && sent("Input.insertText") == 1, "a password field is not written: " + line);
+
+  // A call that is refused names no site in the log.
+  line = reply(PageRequest("click", Args("selector", Json("@e9")), key));
+  std::string log = Read(world.LogFile());
+  log.erase(log.find_last_not_of('\n') + 1);
+  Check(Has(line, "\"code\":\"unknown_ref\"") && Has(log.substr(log.rfind('\n') + 1), "\"site\":\"\""), "a refused act logs no site: " + log.substr(log.rfind('\n') + 1));
+
+  covered = true;
+  line = reply(PageRequest("click", Args("selector", Json("#go")), key));
+  Check(Has(line, "\"code\":\"element_covered\"") && sent("Input.dispatchMouseEvent") == 4, "covered: the pointer moved for fill, and nothing is pressed: " + line);
+  covered = false;
+
+  // Stop while the page has not answered: the call ends, and nothing more is sent.
+  world.host.hold_cdp = true;
+  std::shared_ptr<Asking> stopped = AskFor(world, PageRequest("click", Args("selector", Json("#go")), key));
+  Check(Until([&] { return !world.host.held_cdp.empty(); }), "a click is under way");
+  const size_t before = world.host.cdp_sent.size();
+  world.service->StopAllScripts();
+  world.host.hold_cdp = false;
+  std::vector<base::OnceClosure> held = std::move(world.host.held_cdp);
+  world.host.held_cdp.clear();
+  for (base::OnceClosure& answer : held) std::move(answer).Run();
+  Check(!stopped->Outcome().empty(), "Stop ends the act with an error");
+  Check(world.host.cdp_sent.size() <= before + 1 && sent("Input.dispatchMouseEvent") == 4, "and nothing more is pressed");
+}
+
 void PageReadVerbs() {
   World world;
   world.host.real_tabs = true;
@@ -4535,6 +4623,7 @@ int main(int argc, char** argv) {
   Organising();
   PageSessionVerbs();
   PageReadVerbs();
+  PageActVerbs();
   CallsThatWaitForGrants();
   AnAllowThatEndsBeforeTheCallRuns();
   ACallWhoseTabMovedBeforeItRan();

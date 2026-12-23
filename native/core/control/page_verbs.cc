@@ -6,6 +6,7 @@
 #include <utility>
 
 #include "native/core/control/capabilities.h"
+#include "native/core/control/page_act.h"
 #include "native/core/control/verbs.h"
 
 namespace crescent::control {
@@ -126,12 +127,13 @@ void Describe(Json& item, const std::optional<PageTabFacts>& facts, const PageRe
 
 }  // namespace
 
-bool IsPageVerb(std::string_view verb) { return IsReadVerb(verb) || std::find(kPageVerbs.begin(), kPageVerbs.end(), verb) != kPageVerbs.end(); }
+bool IsPageVerb(std::string_view verb) { return IsReadVerb(verb) || IsActVerb(verb) || std::find(kPageVerbs.begin(), kPageVerbs.end(), verb) != kPageVerbs.end(); }
 
 std::optional<Error> CheckPageArgs(const Request& request) {
   if (!IsPageVerb(request.verb)) return std::nullopt;
   if (!IsSessionName(request.session)) return BadArgs("A session's name is 1 to 64 letters, digits, \".\", \"-\" and \"_\".");
   if (std::optional<Error> error = CheckReadArgs(request)) return error;
+  if (std::optional<Error> error = CheckActArgs(request)) return error;
   // `wait --url` takes a pattern of addresses, which CheckReadArgs looks at.
   if (const std::string* url = StringArg(request, "url"); url && !IsReadVerb(request.verb) && *url != kBlankPage && !IsOpenableAddress(*url)) return BadAddress(FindVerb(request.verb)->words);
   if (const std::string* label = StringArg(request, "label"); label && !IsTabLabel(*label)) {
@@ -311,6 +313,19 @@ PagePlan PlanPageVerb(const Request& request,
     return MakeError(ErrorCode::kTabGone, pages.TabAway(profile_dir, live) ? "That tab is being moved between windows. Try again." : "That tab is gone.");
   };
 
+  // A ref is one of the active tab's last snapshot, and of the document that is there. Said before anything is asked of the person.
+  const auto take_ref = [&]() -> std::optional<Error> {
+    const std::string* selector = StringArg(request, "selector");
+    if (!selector) return std::nullopt;
+    const std::optional<Selector> parsed = ParseSelector(*selector);
+    if (!parsed || parsed->kind != Selector::Kind::kRef) return std::nullopt;
+    const auto found = std::find_if(active->refs.begin(), active->refs.end(), [&parsed](const SnapshotRef& ref) { return ref.number == parsed->ref; });
+    if (found == active->refs.end()) return UnknownRefError(parsed->ref);
+    plan.ref = *found;
+    plan.document = active->document;
+    return std::nullopt;
+  };
+
   if (request.verb == "open") {
     if (!active) {
       if (std::optional<Error> error = new_tab()) return refuse(std::move(*error));
@@ -326,6 +341,14 @@ PagePlan PlanPageVerb(const Request& request,
     plan.tab = TabIdOf(active->number);
     if (shown->site.empty() || !shown->attachable) return refuse(MakeError(ErrorCode::kUnsupported, "That tab does not show a web page a script may use."));
     plan.capability = "page.act:" + shown->site;
+  } else if (IsActVerb(request.verb)) {
+    if (!active) return refuse(NoTab());
+    if (!look(active->live)) return refuse(unseen(active->live));
+    plan.tab = TabIdOf(active->number);
+    if (shown->site.empty() || !shown->attachable) return refuse(MakeError(ErrorCode::kUnsupported, "That tab does not show a web page a script may use."));
+    if (!shown->loaded) return refuse(MakeError(ErrorCode::kNavigationFailed, "The tab is not loaded. `crescent open` it first."));
+    if (std::optional<Error> error = take_ref()) return refuse(std::move(*error));
+    plan.capability = "page.act:" + shown->site;
   } else if (IsReadVerb(request.verb)) {
     // Not in this version: said before anything is looked at or asked.
     if (request.verb == "get.html") return refuse(MakeError(ErrorCode::kUnsupported, "get html is not in this version of Crescent."));
@@ -338,15 +361,7 @@ PagePlan PlanPageVerb(const Request& request,
     if (!shown->loaded && request.verb != "get.url" && request.verb != "get.title") {
       return refuse(MakeError(ErrorCode::kNavigationFailed, "The tab is not loaded. `crescent open` it first."));
     }
-    // A ref is one of this tab's last snapshot, and of the document that is there. Said before anything is asked of the person.
-    if (const std::string* selector = StringArg(request, "selector")) {
-      if (const std::optional<Selector> parsed = ParseSelector(*selector); parsed && parsed->kind == Selector::Kind::kRef) {
-        const auto found = std::find_if(active->refs.begin(), active->refs.end(), [&parsed](const SnapshotRef& ref) { return ref.number == parsed->ref; });
-        if (found == active->refs.end()) return refuse(UnknownRefError(parsed->ref));
-        plan.ref = *found;
-        plan.document = active->document;
-      }
-    }
+    if (std::optional<Error> error = take_ref()) return refuse(std::move(*error));
     plan.capability = "page.read:" + shown->site;
   } else if (request.verb == "tab.new") {
     if (std::optional<Error> error = new_tab()) return refuse(std::move(*error));
@@ -475,7 +490,7 @@ PageResult RunPageVerb(const Request& request,
     data.Set("tab", plan.tab);
     return done(std::move(data));
   }
-  if (IsReadVerb(request.verb)) {
+  if (IsReadVerb(request.verb) || IsActVerb(request.verb)) {
     ReadJob job;
     job.verb = request.verb;
     job.profile_dir = profile_dir;
@@ -498,8 +513,21 @@ PageResult RunPageVerb(const Request& request,
       if (const Json* ms = request.args.Get("ms"); ms && ms->is_int()) job.ms = ms->as_int();
       if (const Json* timeout = request.args.Get("timeout"); timeout && timeout->is_int()) job.timeout_ms = timeout->as_int();
     }
+    Json data = Json::MakeObject();
+    if (IsActVerb(request.verb)) {
+      // `fill` and `type` call their text "text", `select` and `find` "value".
+      if (const std::string* value = StringArg(request, request.verb == "fill" || request.verb == "type" ? "text" : "value")) job.value = *value;
+      if (const std::string* pressed = StringArg(request, "key")) job.key = *pressed;
+      if (const std::string* direction = StringArg(request, "direction")) job.direction = *direction;
+      if (const std::string* query = StringArg(request, "query")) job.query = *query;
+      if (const std::string* action = StringArg(request, "action")) job.action = *action;
+      job.exact = Flag(request, "exact");
+      job.px = kScrollDefaultPx;
+      if (const Json* px = request.args.is_object() ? request.args.Get("px") : nullptr; px && px->is_int()) job.px = px->as_int();
+      data.Set("tab", plan.tab);
+    }
     result.read = std::move(job);
-    return done(Json::MakeObject());
+    return done(std::move(data));
   }
   if (request.verb == "close") {
     Json data = Json::MakeObject();

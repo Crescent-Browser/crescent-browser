@@ -49,7 +49,7 @@ enum class ErrorCode {
   kNotFound, kAmbiguous, kNotArchivable, kLastSpace, kInvalidName, kLimitReached,                           // Crescent's own things
   kUnknownCommand, kCommandNotRunnable, kCommandDisabled, kNotForScripts, kBusy,                                       // commands run
   kUnknownRef, kTabGone, kTabLocked, kTabInSplit, kTabPinned, kTabWouldAsk, kSiteNotAllowed, kNotEditable, kReadOnly, kDisabled, kNotCheckable,    // pages
-  kOptionNotFound, kNotMultiple, kMalformedValue, kTimeout, kNavigationFailed, kSecretField, kEvalNotAllowed, kUnsupported,
+  kOptionNotFound, kNotMultiple, kElementCovered, kElementHidden, kMalformedValue, kTimeout, kNavigationFailed, kSecretField, kEvalNotAllowed, kUnsupported,
   kBadSelector,  // a CSS selector a script may not use (it could tell what was typed into a field)
   kInternal,
 };
@@ -58,7 +58,7 @@ std::optional<ErrorCode> ParseErrorCode(std::string_view name);
 std::span<const ErrorCode> AllErrorCodes();
 
 // The exit codes of the tool: 0 done, 1 the verb failed, 2 wrong usage, 3 no browser reached, 4 refused (grant missing or denied, or a thing no script may
-// do), 5 version mismatch. 3 means the request never reached a browser, so a script may run it again; connection_lost (1) is a browser that got the request
+// do), 5 version mismatch, 6 an act's input was sent and it is not known that the act was done (a reply with `"confirmed": false`). 3 means the request never reached a browser, so a script may run it again; connection_lost (1) is a browser that got the request
 // and may have acted.
 inline constexpr int kExitDone = 0;
 inline constexpr int kExitFailed = 1;
@@ -66,6 +66,7 @@ inline constexpr int kExitWrongUsage = 2;
 inline constexpr int kExitNoBrowser = 3;
 inline constexpr int kExitRefused = 4;
 inline constexpr int kExitVersion = 5;
+inline constexpr int kExitNotConfirmed = 6;
 int ExitCodeFor(ErrorCode code);
 int ExitCodeForName(std::string_view code);  // an unknown code is 1
 

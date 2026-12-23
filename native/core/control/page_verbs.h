@@ -150,7 +150,7 @@ class LoadWatch {
   std::set<int64_t> early_started_;  // and started
 };
 
-// Which page verb this is, or not one: the verbs of 4.1 to 4.3, and the reads of 4.8 (IsReadVerb).
+// Which page verb this is, or not one: the verbs of 4.1 to 4.3, the reads of 4.8 (IsReadVerb) and the acts of 4.9 (IsActVerb).
 bool IsPageVerb(std::string_view verb);
 // What is wrong with a page verb's arguments beyond their types (bad_args): the session's name, a label, an address, a selector (CheckReadArgs). Nothing for any other verb.
 std::optional<Error> CheckPageArgs(const Request& request);

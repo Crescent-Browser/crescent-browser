@@ -97,6 +97,7 @@ ControlDispatcher::ControlDispatcher(ControlHost* host,
       clock_(clock ? clock : base::DefaultTickClock::GetInstance()),
       hold_(hold) {
   grants_->SetSettledCallback(base::BindRepeating(&ControlDispatcher::Released, weak_.GetWeakPtr()));
+  grants_changed_ = grants_->Subscribe(base::BindRepeating(&ControlDispatcher::GrantsChanged, weak_.GetWeakPtr()));
 }
 
 ControlDispatcher::~ControlDispatcher() = default;
@@ -779,7 +780,8 @@ control::PagePlan ControlDispatcher::PlanPage(Pending& pending, const control::B
   pending.about = plan.about;
   pending.title = plan.title;
   pending.acted.tab = plan.tab;
-  pending.acted.page_address = plan.address;
+  // An act names its site in the log only once it was allowed (StartRead).
+  if (!control::IsActVerb(pending.call.line.request->verb)) pending.acted.page_address = plan.address;
   return plan;
 }
 
@@ -866,6 +868,13 @@ void ControlDispatcher::StartRead(Pending pending, control::Reply reply, control
       return self && self->HoldsDocument(live, session, document);
     };
   }
+  // An act asks before each input whether what allowed it is still held.
+  if (control::IsActVerb(job.verb)) {
+    job.allowed = [weak, ask = AskFor(pending)] {
+      ControlDispatcher* const self = weak.get();
+      return self && (GrantedToAll(ask.capability) || self->grants_->gate().Use(ask, self->NowMs()));
+    };
+  }
   Reading reading;
   reading.pending = std::move(pending);
   reading.reply = std::move(reply);
@@ -887,6 +896,21 @@ void ControlDispatcher::Read(uint64_t ticket, control::ReadOutcome outcome) {
   // The log keeps the site that was allowed (set when the read began), whatever address the tab has now.
   control::Reply answer = control::FinishRead(std::move(done.reply), std::move(outcome), done.job, pages_, now ? &now->site : nullptr);
   Finish(std::move(done.pending), std::move(answer));
+}
+
+// Told from inside whatever changed the grants, which may be in the middle of its own work: the acts are looked at from a task.
+void ControlDispatcher::GrantsChanged() {
+  base::SequencedTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE, base::BindOnce(&ControlDispatcher::CheckActs, weak_.GetWeakPtr()));
+}
+
+void ControlDispatcher::CheckActs() {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  // A reader that ends takes itself out of reading_.
+  std::vector<std::shared_ptr<control::PageReader>> readers;
+  for (const auto& [ticket, reading] : reading_) {
+    if (reading.reader) readers.push_back(reading.reader);
+  }
+  for (const std::shared_ptr<control::PageReader>& reader : readers) reader->CheckAllowed();
 }
 
 bool ControlDispatcher::HoldsDocument(const std::string& live, uint64_t session, uint64_t document) const {
@@ -1033,7 +1057,7 @@ void ControlDispatcher::CancelSession(const std::string& profile_dir, const std:
     at = navigating_.erase(at);
   }
   for (Pending& pending : refused) Refuse(std::move(pending), control::GrantRefusal::kStopped);
-  CancelReads([&](const Reading& reading) { return of_it(reading.pending); }, control::MakeError(control::ErrorCode::kTabGone, "The tab was taken from the script. Nothing more was read."));
+  CancelReads([&](const Reading& reading) { return of_it(reading.pending); }, control::MakeError(control::ErrorCode::kTabGone, "The tab was taken from the script. Nothing more was read or done."));
   for (Navigating& one : loads) {
     control::NavigationResult stopped;
     stopped.outcome = control::NavigationOutcome::kStopped;
@@ -1059,7 +1083,7 @@ void ControlDispatcher::StopSessions() {
   for (auto& [ticket, pending] : loading) Abandon(std::move(pending));
   for (auto& [ticket, pending] : held) Abandon(std::move(pending));
   for (auto& [ticket, one] : loads) Finish(std::move(one.pending), std::move(one.reply));
-  CancelReads([](const Reading&) { return true; }, control::MakeError(control::ErrorCode::kTabGone, "The scripts were stopped. Nothing more was read."));
+  CancelReads([](const Reading&) { return true; }, control::MakeError(control::ErrorCode::kTabGone, "The scripts were stopped. Nothing more was read or done."));
   EndSessions(pages_.EndAll());
   ShowSessions();
   ShowNext();
