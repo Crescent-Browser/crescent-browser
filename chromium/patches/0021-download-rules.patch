@@ -1,0 +1,184 @@
+diff --git a/chrome/browser/download/BUILD.gn b/chrome/browser/download/BUILD.gn
+index 10ff344..dba1c51 100644
+--- a/chrome/browser/download/BUILD.gn
++++ b/chrome/browser/download/BUILD.gn
+@@ -235,6 +235,7 @@ source_set("impl") {
+     "//components/supervised_user/core/browser",
+     "//components/supervised_user/core/common",
+     "//crescent:download_names",
++    "//crescent:download_rules_hook",
+     "//google_apis",
+     "//third_party/re2",
+     "//ui/base/unowned_user_data",
+diff --git a/chrome/browser/download/download_target_determiner.cc b/chrome/browser/download/download_target_determiner.cc
+index f3551fa..9cc5f02 100644
+--- a/chrome/browser/download/download_target_determiner.cc
++++ b/chrome/browser/download/download_target_determiner.cc
+@@ -6,6 +6,7 @@
+ 
+ #include <optional>
+ #include <string>
++#include <utility>
+ #include <vector>
+ 
+ #include "base/files/file_path.h"
+@@ -70,6 +71,8 @@
+ #include "crescent/safe_browsing_availability.h"
+ #endif
+ 
++#include "crescent/download_rules_hook.h"
++
+ #if BUILDFLAG(IS_WIN)
+ #include "ui/shell_dialogs/select_file_utils_win.h"
+ #endif
+@@ -408,6 +411,17 @@ DownloadTargetDeterminer::Result
+     virtual_path_ = target_directory.Append(generated_filename);
+     containment_directory_ = target_directory;
+     CHECK(virtual_path_.IsAbsolute(), base::NotFatalUntil::M161);
++    // Crescent: the person's download rules may give another folder and name
++    // (crescent/download_rules_hook.h). Every check below still runs.
++    if (crescent::DownloadRulesHook* rules = crescent::GetDownloadRulesHook();
++        rules && rules->Apply(
++                     download_, target_directory, generated_filename,
++                     download_prefs_->IsDownloadPathManaged(),
++                     base::BindOnce(
++                         &DownloadTargetDeterminer::CrescentRuleApplied,
++                         weak_ptr_factory_.GetWeakPtr()))) {
++      return QUIT_DOLOOP;
++    }
+   } else {
+     conflict_action_ = DownloadPathReservationTracker::OVERWRITE;
+     virtual_path_ = download_->GetForcedFilePath();
+@@ -425,6 +439,41 @@ DownloadTargetDeterminer::Result
+   return CONTINUE;
+ }
+ 
++void DownloadTargetDeterminer::CrescentRuleApplied(
++    const base::FilePath& directory,
++    const base::FilePath& file_name,
++    bool folder_set,
++    bool name_set) {
++  CHECK_CURRENTLY_ON(BrowserThread::UI, base::NotFatalUntil::M161);
++  virtual_path_ = directory.Append(file_name);
++  containment_directory_ = directory;
++  // A rule never writes over a file: where it gave the folder or the name, a
++  // name that is taken is made unique, whatever an extension asks.
++  crescent_rule_placed_ = folder_set || name_set;
++  crescent_rule_folder_ = folder_set;
++  if (crescent_rule_placed_) {
++    conflict_action_ = DownloadPathReservationTracker::UNIQUIFY;
++  }
++  // Extensions can only place a file under the Downloads folder, so they are
++  // not asked about one a rule gave a folder.
++  if (folder_set) {
++    should_notify_extensions_ = false;
++  }
++  CHECK(virtual_path_.IsAbsolute(), base::NotFatalUntil::M161);
++  DoLoop();
++}
++
++void DownloadTargetDeterminer::CrescentRuleRechecked(
++    const base::FilePath& directory,
++    const base::FilePath& file_name) {
++  CHECK_CURRENTLY_ON(BrowserThread::UI, base::NotFatalUntil::M161);
++  if (!directory.empty()) {
++    virtual_path_ = directory.Append(file_name);
++    containment_directory_ = directory;
++  }
++  DoLoop();
++}
++
+ base::FilePath DownloadTargetDeterminer::GenerateFileName() const {
+   std::string suggested_filename = download_->GetSuggestedFilename();
+   std::string sniffed_mime_type = download_->GetMimeType();
+@@ -568,9 +617,14 @@ void DownloadTargetDeterminer::NotifyExtensionsDone(
+     virtual_path_ = new_path;
+     create_target_directory_ = true;
+     containment_directory_ = download_prefs_->DownloadPath();
++    // Crescent: the place is the extension's now, not a download rule's.
++    if (crescent::DownloadRulesHook* rules = crescent::GetDownloadRulesHook()) {
++      rules->Overridden(download_);
++    }
+   }
+   // An extension may set conflictAction without setting filename.
+-  if (conflict_action != DownloadPathReservationTracker::UNIQUIFY)
++  if (conflict_action != DownloadPathReservationTracker::UNIQUIFY &&
++      !crescent_rule_placed_)
+     conflict_action_ = conflict_action;
+ 
+   DoLoop();
+@@ -581,6 +635,20 @@ DownloadTargetDeterminer::Result
+   CHECK_CURRENTLY_ON(BrowserThread::UI, base::NotFatalUntil::M161);
+   CHECK(!virtual_path_.empty(), base::NotFatalUntil::M161);
+ 
++  // Crescent: a rule's folder is looked at once more, right before a name is
++  // reserved in it.
++  if (std::exchange(crescent_rule_folder_, false)) {
++    if (crescent::DownloadRulesHook* rules = crescent::GetDownloadRulesHook();
++        rules && rules->Recheck(
++                     download_,
++                     base::BindOnce(
++                         &DownloadTargetDeterminer::CrescentRuleRechecked,
++                         weak_ptr_factory_.GetWeakPtr()))) {
++      next_state_ = STATE_RESERVE_VIRTUAL_PATH;
++      return QUIT_DOLOOP;
++    }
++  }
++
+   next_state_ = STATE_PROMPT_USER_FOR_DOWNLOAD_PATH;
+   if (download_->GetState() != DownloadItem::IN_PROGRESS)
+     return CONTINUE;
+diff --git a/chrome/browser/download/download_target_determiner.h b/chrome/browser/download/download_target_determiner.h
+index c796997..e418921 100644
+--- a/chrome/browser/download/download_target_determiner.h
++++ b/chrome/browser/download/download_target_determiner.h
+@@ -214,6 +214,14 @@ class DownloadTargetDeterminer : public download::DownloadItem::Observer {
+   // - STATE_SET_INSECURE_DOWNLOAD_STATUS : All other downloads.
+   Result DoGenerateTargetPath();
+ 
++  // Crescent: what the download rules answered (crescent/download_rules_hook.h).
++  void CrescentRuleApplied(const base::FilePath& directory,
++                           const base::FilePath& file_name,
++                           bool folder_set,
++                           bool name_set);
++  void CrescentRuleRechecked(const base::FilePath& directory,
++                             const base::FilePath& file_name);
++
+   // Determines the insecure download status of the download, so as to block it
+   // prior to prompting the user for the file path.  This function relies on the
+   // delegate for the actual determination.
+@@ -400,6 +408,10 @@ class DownloadTargetDeterminer : public download::DownloadItem::Observer {
+   DownloadConfirmationReason confirmation_reason_ =
+       DownloadConfirmationReason::NONE;
+   bool should_notify_extensions_;
++  // A download rule gave the folder or the name; the folder, still to be looked
++  // at again.
++  bool crescent_rule_placed_ = false;
++  bool crescent_rule_folder_ = false;
+   bool create_target_directory_;
+   download::DownloadPathReservationTracker::FilenameConflictAction
+       conflict_action_;
+diff --git a/chrome/browser/ui/views/frame/BUILD.gn b/chrome/browser/ui/views/frame/BUILD.gn
+index 8f7de7c..6562625 100644
+--- a/chrome/browser/ui/views/frame/BUILD.gn
++++ b/chrome/browser/ui/views/frame/BUILD.gn
+@@ -761,6 +761,10 @@ source_set("browser_view_header") {
+ 
+ source_set("browser_view") {
+   sources = [ "browser_view.cc", "//crescent/folder_views.cc", "//crescent/archive_views.cc", "//crescent/library_views.cc", "//crescent/library_controls.cc", "//crescent/library_profile_observer.cc", "//crescent/download_indicator.cc", "//crescent/download_warning_views.cc", "//crescent/space_icon_views.cc", "//crescent/settings_view.cc", "//crescent/settings_services.cc", "//crescent/theme_sync_browser.cc", "//crescent/config_sync_glue.cc", "//crescent/site_icon_sync.cc", "//crescent/look_sync_browser.cc", "//crescent/shared_quotes.cc", "//crescent/browser_import_view.cc", "//crescent/import_review_view.cc", "//crescent/import_bookmarks.cc", "//crescent/imported_pages_view.cc", "//crescent/imported_extensions_view.cc", "//crescent/keyboard_parity.cc", "//crescent/command_bar.cc", "//crescent/last_tab_navigation.cc", "//crescent/onboarding_ui.cc", "//crescent/welcome_library.cc", "//crescent/prism_views.cc", "//crescent/theme_apply.cc", "//crescent/profile_handoff.cc", "//crescent/import_materializer.cc", "//crescent/space_menu.cc", "//crescent/live_folders.cc", "//crescent/space_theme_editor.cc", "//crescent/site_preview.cc", "//crescent/notices.cc", "//crescent/page_capture.cc", "//crescent/window_pins.cc", "//crescent/use_both.cc", "//crescent/residency.cc", "//crescent/cloud_account.cc", "//crescent/floating_sidebar.cc", "//crescent/peek.cc", "//crescent/tab_switcher.cc", "//crescent/quick_window.cc", "//crescent/move_to_panel.cc", "//crescent/subtle_scroll.cc", "//crescent/now_playing.cc", "//crescent/default_browser.cc", "//crescent/start_page_ui.cc", "//crescent/pages_ui.cc", "//crescent/theme_vars_handler.cc", "//crescent/phone_sync.cc", "//crescent/phone_sync_collector.cc", "//crescent/phone_sync_apply.cc", "//crescent/profile_delete_view.cc", "//crescent/snapshot_capture.cc", "//crescent/snapshot_panel.cc", "//crescent/snapshot_store.cc", "//crescent/snapshot_ui.cc", "//crescent/page_bar.cc", "//crescent/page_bar_window.cc", "//crescent/page_bar_panel.cc", "//crescent/tab_strip_buttons.cc", "//crescent/snoozed_tab.cc", "//crescent/other_computers.cc", "//crescent/shortcut_tooltip.cc", "//crescent/row_join.cc", "//crescent/split_close.cc", "//crescent/tabs_left_tip.cc", "//crescent/content_blocking_site.cc", "//crescent/hooks_browser.cc", "//crescent/boost_engine.cc", "//crescent/boost_views.cc", "//crescent/boost_editor.cc", "//crescent/sidebar_bench.cc", "//crescent/sidebar_row_list.cc", "//crescent/browsing_actions.cc" ]
++  sources += [ "//crescent/download_rules.cc", "//crescent/download_rules.h" ]
++  if (is_mac) {
++    sources += [ "//crescent/download_rules_mac.h", "//crescent/download_rules_mac.mm" ]
++  }
+   if (is_mac) {
+     sources += [ "//crescent/settings_platform_mac.mm", "//crescent/floating_sidebar_mac.mm", "//crescent/tab_switcher_mac.mm", "//crescent/now_playing_mac.mm", "//crescent/quick_window_hotkey_mac.mm", "//crescent/page_bar_mac.mm", "//crescent/cloud_social_auth_mac.h", "//crescent/cloud_social_auth_mac.mm" ]
+     frameworks = [ "Carbon.framework", "Cocoa.framework", "CoreGraphics.framework", "CoreServices.framework", "ServiceManagement.framework" ]
+@@ -795,6 +799,8 @@ source_set("browser_view") {
+     "//crescent:sidebar_reveal_policy",
+     "//crescent:updater_public",
+     "//crescent:updater_resources",
++    "//crescent:download_rules_files",
++    "//crescent:download_rules_hook",
+     "//crescent:config_service",
+     "//crescent:content_blocking_mirror",
+     "//crescent:content_blocking_policy",

@@ -5,10 +5,10 @@
 # This file belongs to Crescent Browser and is replaced every time Crescent is updated. Do not edit it: the next update would replace your edit. Your own download
 # rules go in your config folder, in a file with the same name (Settings > Advanced > Open config folder).
 
-# A download rule says where a file goes, what it is called, what opens it and when it is cleaned up. With no rule, downloads are as they always were.
+# A download rule says where a file goes, what it is called and when it is cleaned up. With no rule, downloads are as they always were.
 #
 # A rule never changes a warning. Crescent and Safe Browsing check every download as before, whatever a rule says. A rule's folder and name are chosen before those
-# checks. A rule opens a file only after the download is complete and its verdict is final.
+# checks.
 #
 # Updates keep your changes, Settings never writes downloads.toml, and a mistake in it never stops the browser. A table that is wrong is ignored on its own (every other
 # table still applies) and the problem is listed in Settings > Advanced and in config-status.json. A mistake in the file's writing itself (a bracket or a quote that is
@@ -27,9 +27,8 @@
 #
 #   folder            where the file goes: "{downloads}/Installers", "~/Pictures/Figma", or "{path:finance}" (a folder you named in local/paths.toml).
 #   name              the new name, without its extension. You can use {name} (the original name), {date}, {time}, {site} and {host}.
-#   open_with         "default" (the system's app), or "{path:preview}" (an app or a program you named in local/paths.toml). The system's app opens only images and
-#                     plain text. An app you named also opens PDF and some audio and video. Archives, programs, Office files and unknown types are never opened.
-#   clean_after_days  1 to 365. The file goes to the Trash this many days after the download, if you have not renamed, moved or edited it.
+#   open_with         opening is not built yet: the key is read and checked, and nothing is opened.
+#   clean_after_days  1 to 365, with folder or name in the same rule. The file goes to the Trash after this many days, if you have not renamed, moved or edited it.
 #
 # and may have:
 #
@@ -62,4 +61,3 @@
 # type = "image"
 # site = "figma.com"
 # folder = "~/Pictures/Figma"
-# open_with = "{path:preview}"

@@ -1,9 +1,11 @@
 <!-- Copyright 2026 Crescent Authors. MIT License. -->
 # Download rules
 
-A download rule says where a file goes, what it is called, what opens it and when it is cleaned up. You write rules in `downloads.toml` in [your config folder](config-folder.md). With no rule, downloads work as they always have.
+A download rule says where a file goes, what it is called and when it is cleaned up. Opening the file for you (`open_with`) is not built yet. You write rules in `downloads.toml` in [your config folder](config-folder.md). With no rule, downloads work as they always have.
 
-**The browser does not act on download rules yet.** `crescent config check` reads and checks the file. This page says what the rules do when the browser applies them, which comes in a later release.
+The browser reads `downloads.toml` again when you save it. A change counts for the downloads that start after it. `local/downloads.toml` is checked by `crescent config check`, but the browser does not read it yet: keep what differs between computers in [`local/paths.toml`](config-folder.md#localpathstoml).
+
+Rules apply to downloads that start in a window. A download an extension starts, an extension being installed, and a file saved with Save Page As are left as they are.
 
 ## Write one
 
@@ -26,7 +28,6 @@ clean_after_days = 7
 type = "image"
 site = "figma.com"
 folder = "~/Pictures/Figma"
-open_with = "default"
 ```
 
 A rule needs `site` or `type`, or both.
@@ -53,8 +54,8 @@ A rule needs at least one action.
 | --- | --- |
 | `folder` | Where the file goes. See [Folders](#folders). |
 | `name` | The new name, without its extension. See [Names](#names). |
-| `open_with` | Opens the file when the download completes: `"default"` for the system's app, or `{path:name}` for an app or a program in `local/paths.toml`. See [Opening a file](#opening-a-file). |
-| `clean_after_days` | 1 to 365. Moves the file to the Trash this many days after the download. See [Cleaning up](#cleaning-up). |
+| `open_with` | Not built yet: the key is read and checked, and nothing is opened. See [Opening a file](#opening-a-file). |
+| `clean_after_days` | 1 to 365. Moves the file to the Trash after this many days. It needs `folder` or `name` in the same rule. See [Cleaning up](#cleaning-up). |
 
 A rule may also have `order` (a whole number, default 0, lower is looked at first) and `profile` (the name of one Profile).
 
@@ -82,9 +83,11 @@ Some folders are always refused, after links are followed:
 * anything inside an app bundle;
 * `/`, `/System`, `/Library`, `/usr`, `/bin`, `/sbin`, `/etc`, `/private/etc`, and the Windows system folders.
 
-Crescent looks at the folder again when the download completes. If it is not the folder that was checked, the file stays where it landed, it is not opened or cleaned up, and Crescent says why.
+Crescent looks at the folder again right before it takes a name in it. For a rule that cleans up, it looks once more when the download completes. If it is not the folder that was checked, the file is not cleaned up, and Crescent says why. These looks do not cover a folder swapped at the very moment the browser gives the file its name, or a program of yours that changes folders on purpose to get between them.
 
-A missing folder is made when a download needs it. A rule never replaces a file that is there: a second `invoice.pdf` becomes `invoice (1).pdf`, as always.
+If a policy sets your download folder, a rule does not move the file. Its `name` still applies, and so does `clean_after_days` when the rule gives a name. On Windows a rule's folder and `clean_after_days` do nothing yet; `name` works.
+
+A missing folder is made when a download needs it. Where a rule gave the folder or the name, a file that is there is not replaced, even if an extension asks for that: a second `invoice.pdf` becomes `invoice (1).pdf`. A place you choose yourself in the Save panel is yours, with what the panel asks you.
 
 ## Names
 
@@ -102,37 +105,25 @@ The name is made safe after it is filled. `/`, `\`, control characters and chara
 
 ## Warnings stay
 
-A rule changes where a file goes and what it is called. It never changes a warning. Crescent's checks and Safe Browsing look at the download as they always do, and the row of the download offers the same choices. A rule's folder and name are chosen before those checks. A rule opens a file only after the download is complete and the verdict about it is final.
+A rule changes where a file goes and what it is called. It never changes a warning. Crescent's checks and Safe Browsing look at the download as they always do, and the row of the download offers the same choices. A rule's folder and name are chosen before those checks.
 
 ## Opening a file
 
-`open_with` opens a file once, when its download completes. What it opens depends on who does the opening, and is judged by the last extension of the finished file's name:
-
-| `open_with` | It opens |
-| --- | --- |
-| `"default"`, the system's app | Images (png, jpg, jpeg, gif, webp, heic, heif, bmp, tif, tiff, avif) and plain text (txt, log). |
-| `{path:name}`, an app you chose | The same, and pdf, mp3, m4a, wav, flac, mp4, m4v, webm, ogg. |
-
-A PDF can carry actions, such as scripts and links that open, so it needs a viewer you chose. So do audio and video.
-
-Every other type is left alone, whichever you write, and so is a type Crescent does not know. That includes archives (macOS unpacks a zip as it opens it), disk images, installers, programs, scripts, shortcut and link files, `html`, `svg`, `epub`, Office and OpenDocument files, RTF and CSV. So `report.pdf.exe` is not opened.
-
-It also never opens:
-
-* a file Crescent warned about, even if you chose to keep it, or a file that has not been checked;
-* a file whose addresses Safe Browsing did not check, for example with Safe Browsing off;
-* a file that came over an insecure connection, even for one step of a redirect;
-* a file that is marked as able to run, or one of a type Crescent would not open by itself;
-* a file that is not the one it downloaded, such as another file it finds at the same name when it looks, just before opening it;
-* on macOS and Linux, a file whose name ends in a dot or a space;
-* on Windows, a file whose path has a stream or a device name in it;
-* anything from a private or guest window.
-
-A `{path:name}` app or program also needs **Settings > Advanced > Programs > Run my programs**, and does not run on Windows.
+`open_with` is not built yet. A rule that has it gives its folder and name, and opens nothing. Settings says so for each such rule.
 
 ## Cleaning up
 
-A file that a rule with `clean_after_days` placed is moved to the **Trash**, never deleted, once that many days have passed by your computer's clock. Crescent looks from time to time while it runs. A look moves nothing if it is the first, if the clock went back, or if the one before it was more than two days ago, so a file can go a little later than its day. It can also go early. If Crescent has looked at a file and your clock then jumps forward by more than two days, the look that meets the jump moves nothing, but the next one can move the file to the Trash before its time. With `clean_after_days` of 1 or 2, a smaller jump can do the same at the next look. It is moved only while it is provably the same file: the same file on disk (not another one with its name), in the same folder, with the same size, time of writing and time of change. A file you renamed, moved, replaced or edited is never touched. Other things that change what the system keeps about a file, such as a tag, keep it too. If Crescent cannot tell, it leaves the file. Changing or removing the rule changes what happens to the files it placed. If the move to the Trash fails, Crescent tries again a day later, and gives up after three tries. It remembers at most 5,000 files and forgets the oldest first; a forgotten file is never moved. On Linux and Windows nothing is removed yet.
+A file that a rule with `clean_after_days` placed is moved to the **Trash**, never deleted. You can put it back from the Trash. Crescent says which files it moved, and the Library marks each one **Moved to the Trash by rule** and the rule's id.
+
+**Which files.** Only a file whose folder or name a rule gave and that stayed there. A file is left out if you chose its place in the Save panel, if an extension named it, if it is larger than 2 GiB, or if Crescent cannot show that the file on disk is, byte for byte, the one it downloaded. To show that, Crescent reads the file once when the download completes. A rule with only `clean_after_days` cleans up nothing.
+
+**When.** Crescent looks a minute after it starts and every six hours, at the files of the Profiles that are open. The days are counted from the first look that saw the file. A look moves nothing if it is the first, if the clock went back, or if the one before it was more than two days ago, for instance because the computer was off; the next look goes on as before. A clock that went back starts the count of days again. A clock that is wrong forwards by hours can make a file go early; you can put it back from the Trash.
+
+**Only the same file.** It is moved only while it is the same file on disk (not another one with its name), in the same folder, with the same size, time of writing and time of change. A file you renamed, moved, replaced or edited is never touched. Other things that change what the system keeps about a file, such as a tag, keep it too. If Crescent cannot tell, it leaves the file.
+
+Changing or removing the rule changes what happens to the files it placed. If the move to the Trash fails, Crescent tries again a day later, and gives up after three tries. If the browser stops in the middle of a move, that file is not tried again. It remembers at most 5,000 files and forgets the oldest first; a forgotten file is never moved. If the file that keeps this list is damaged, Crescent sets it aside, next to it with `damaged` in its name, and starts a new one: the files listed there stay where they are.
+
+On Linux and Windows nothing is removed yet.
 
 ## Private and guest windows
 

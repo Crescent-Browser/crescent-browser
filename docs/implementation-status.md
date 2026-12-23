@@ -1,5 +1,39 @@
 # Implementation status — 2026-11-13
 
+## `downloads.toml` in the browser (2026-12-23, v0.2 step 5, PRs 5.5 and 5.6, branch `v0.2/downloads-browser`)
+
+The browser applies the folder, name and clean-after of the download rules of [the core](#downloadstoml-the-rules-in-the-core-2026-12-20-v02-step-5-branch-v02downloads-core). `open_with` is not built. **Not built with Chromium yet.**
+
+**What was built.**
+- **Folder and name** (`chromium/crescent/download_rules*`, patch 0021, the target determiner and GN files only): chosen in `DownloadTargetDeterminer` where Chromium makes the default target, for a download without a forced path. The folder is resolved, judged, made and judged again on a blocking thread, and looked at once more right before the path is reserved. Where a rule gave the folder or the name, a taken name is made unique, whatever an extension asks. Every Chromium check runs after it. With no rule that matches, nothing is different.
+- **Clean-after** (`download_cleanup.*`): a record only of a file a rule placed (not one chosen in the Save panel or by an extension), made after the file at the final path was read through one handle and matched the download's SHA-256 and size. A sweep a minute after the start and every six hours. The macOS Trash, through a file reference URL. A notice of what moved and the Library mark.
+
+**The hashing.** It runs at low priority after completion. A 2 GiB file from memory took 1.6 seconds on an Apple Silicon Mac; from a disk it takes as long as reading the file. A file over 2 GiB gets no record, and a notice says so.
+
+**Limits.**
+- A folder replaced at the very moment of Chromium's own rename of the finished file is not seen. That moment is Chromium's.
+- Another program of the same person that attacks on purpose, changing files and folders between a look and the act, is out of scope.
+- A file edited in place between the last look and the move to the Trash goes to the Trash with the edit. It can be put back.
+- If the browser stops between the note of a move and the move, and the person then removes or renames the file, the Library still says the rule moved it.
+- A clock that is wrong forwards by hours can make a file go early. It can be put back from the Trash. After a gap of more than 48 hours one sweep moves nothing; only a clock that went back starts the count again.
+
+**Cut: `open_with`.** The core still reads and checks the key; the status in Settings and the manual say opening is not built. A review found two things the PR that builds it has to solve:
+- Safe Browsing's "safe" can also mean that no usable list was asked (the lists not loaded or out of date, or a lookup that was not answered). A verdict of "safe" alone is not proof that the addresses were checked.
+- A path handed to an opener can name another file by the time the opener reads it. Checking the file and then passing its path does not tie the two together.
+
+**Other departures and cuts.**
+- `local/downloads.toml` is not read by the browser (`config check` reads it).
+- Windows: a rule's folder and clean-after do nothing (no file identity is read there). `name` works. Linux records and moves nothing, and the status says so.
+- A rule with only `clean_after_days` cleans up nothing, and Settings says so.
+- Downloads that an extension starts, extension installs, forced paths and Save Page As get no rule. A download that resumes before the first window exists gets none, and one that resumes after a restart is not recorded.
+- The plan named the Archive's keeper to wake the sweep; a timer of its own does.
+
+**Checked.** `download_rules_smoke` against a stand-in for `//base` on macOS (real files), also under AddressSanitizer and UndefinedBehaviorSanitizer; core ctest; the Python suite (its one known failure); `npm test`; provenance; patch 0021 applies after patches 0001 to 0020. The file reference URL was tried on a temporary disk image: after the file was renamed and another put at its path, the renamed one was the one moved. The Chromium build, the smoke inside it and the live check were not run.
+
+**Live checks no smoke reaches.** `node tools/chromium-download-rules-live-smoke.mjs <binary>` (a test folder stands in for the Trash). By hand, in a build: a due file lands in the real Trash and "Put Back" works; "Ask where to save" starts in the rule's folder, and a file saved there is not recorded; the Library's mark; a resumed download.
+
+**For later rows.** A row that opens a downloaded file has to solve the two findings above. A row that reads `local/` files in the service should add `local/downloads.toml`.
+
 ## The widget lines stick with the Favorites (2026-12-22, v0.2, branch `v0.2/merge-main-widgets`)
 
 **What was built.** `main`'s changes met the sidebar widgets. The `sidebar.top` lines are part of the header that stays at the top of the scrolling list: they move with the Favorites and the Space's title, the backdrop covers the rows under them, and their height counts in the header's (a header taller than half the list does not stick; bringing a row into view leaves room for it). The drop places of a Favorites drag are unchanged: the lines are below the grid. `0018` is re-made for this. The skill's settings table now says that Favorites are at most four to a row.

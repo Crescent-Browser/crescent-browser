@@ -45,6 +45,7 @@
 #include "content/public/browser/browser_context.h"
 #include "content/public/browser/download_manager.h"
 #include "crescent/download_manager_signal.h"
+#include "crescent/download_rules.h"
 #include "build/build_config.h"
 #include "crescent/config_service.h"
 #include "crescent/hook_events.h"
@@ -217,6 +218,7 @@ class HooksBrowserWatch : public BrowserCollectionObserver, public download::All
     if (!found->second.unfinished.erase(item->GetGuid())) return;
     Profile* profile = Profile::FromBrowserContext(manager->GetBrowserContext());
     if (!profile || download_crx_util::IsTrustedExtensionDownload(profile, *item)) return;
+    DownloadRulesFinished(profile, item);
     HookEvents::Get().DownloadFinished(KindOf(profile), item->GetTargetFilePath());
   }
 
@@ -329,6 +331,7 @@ void EnsureHooksBrowser(BrowserWindowInterface* browser) {
   if (!browser) return;
   HooksBrowserWatch& watch = HooksBrowserWatch::Get();
   g_watching = true;
+  EnsureDownloadRules(browser->GetProfile());
   StartThemedService();
   watch.WatchDownloads(browser->GetProfile());
   watch.LookSoon();

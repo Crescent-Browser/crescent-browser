@@ -244,4 +244,7 @@ Round 2 adds the history lines: `CRESCENT_THEME_ON_CHANGED`, `CRESCENT_SPACES_ON
 `0020-mod-history.patch` is made against the stack through `0019`. It adds `chrome.crescent.history`. Its code is in `chromium/crescent/mod_api_history*`, `history_source*` and `mod_history_prompt.h`.
 
 - The API: `chrome/common/extensions/api/crescent_history.json` (new), `api_sources.gni`, `chrome/browser/extensions/api/BUILD.gn` and `_api_features.json` (`crescent.history`).
+- `chrome/browser/ui/views/frame/BUILD.gn`: `browser_view` compiles `code_trust_prompt.cc`, which defines the dialog of `mod_history_prompt.h` (not on Windows). Its context is `0017`'s line.
 - **The history lines** `CRESCENTHISTORY_VISITED` (2011) and `CRESCENTHISTORY_SEARCH` (2012). Their context is `CRESCENTBOOSTS_CALL = 2010` of `0019`, with no gap. When lines are added above them, renumber and re-make these hunks.
+
+`0021-download-rules.patch` is made against the stack through `0020`. It is the download rules of `downloads.toml` in the target determiner and two GN files: the determiner asks `crescent/download_rules_hook.h` for a folder and name, has the folder looked at again before the path is reserved, makes a taken name unique where a rule placed the file, and says when an extension chose another place. No check, warning or prompt of Chromium's is changed. The code is in `chromium/crescent/download_rules*`.

@@ -4,6 +4,7 @@
 #include "crescent/subtle_scroll.h"
 #include "base/trace_event/trace_event.h"
 #include "crescent/space_theme_editor.h"
+#include "crescent/download_rules.h"
 #include "crescent/download_count.h"
 #include "crescent/download_indicator.h"
 #include "crescent/download_choices.h"
@@ -113,6 +114,7 @@
 #include "components/constrained_window/constrained_window_views.h"
 #include "components/download/public/common/download_item.h"
 #include "components/vector_icons/vector_icons.h"
+#include "content/public/browser/download_item_utils.h"
 #include "content/public/browser/download_manager.h"
 #include "services/data_decoder/public/cpp/decode_image.h"
 #include "ui/base/metadata/metadata_impl_macros.h"
@@ -348,7 +350,15 @@ std::u16string DisplayName(Item* item) {
 }
 // What a row says under a download's name: for a held one what Chromium's popup
 // says, when a finished one started, else Chromium's progress or failure text.
+// "Moved to the Trash by rule installers", for a file a download rule's clean-up moved (crescent/download_rules.h); empty otherwise.
+std::u16string TrashedMark(Item* item) {
+  content::BrowserContext* context = content::DownloadItemUtils::GetBrowserContext(item);
+  if (!context) return std::u16string();
+  const std::string rule = DownloadTrashedByRule(Profile::FromBrowserContext(context), item->GetGuid());
+  return rule.empty() ? std::u16string() : u"Moved to the Trash by rule " + base::UTF8ToUTF16(rule);
+}
 std::u16string DownloadStatus(Item* item, const ListedDownload& listed) {
+  if (std::u16string mark = TrashedMark(item); !mark.empty()) return mark;
   if (listed.plan.held) {
     return listed.plan.click == DownloadRowClick::kShowDownloadsPage ? HeldElsewhereStatus(listed.reading.status)
                                                                     : listed.reading.status;
@@ -647,7 +657,7 @@ class DownloadRow : public LibraryTextButton {
     if (name.empty()) name = u"Preparing download…";
     const auto status = DownloadStatus(item, listed);
     std::u16string detail = status;
-    if (!tile && !listed.plan.held && HasSafeFile(item)) {
+    if (!tile && !listed.plan.held && HasSafeFile(item) && TrashedMark(item).empty()) {
       const auto host = item->GetOriginalUrl().host();
       detail = host.empty() ? status : u"Download from " + base::UTF8ToUTF16(host);
     }

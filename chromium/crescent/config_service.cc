@@ -59,6 +59,7 @@
 #include "crescent/safe_mode.h"
 #include "crescent/theme_files.h"
 #include "crescent/theme_save.h"
+#include <native/core/config/downloads_map.h>
 #include <native/core/config/keybindings_map.h>
 #include <native/core/config/links_map.h>
 #include <native/core/config/migrations.h>
@@ -2364,6 +2365,22 @@ class ConfigService::Worker {
       output.status.warnings = resolved.warnings;
       output.status.more_warnings = resolved.more_warnings;
       menus = std::move(resolved);
+    } else if (name == config::kDownloadsFileName) {
+      config::DownloadsResolved resolved = config::ResolveDownloads(output.merged, FileRouteNormalizer());
+      for (const config::DownloadRule& rule : resolved.rules) {
+        const std::string prefix = "download." + rule.id + ": ";
+        if (!rule.open_with.empty()) resolved.warnings.push_back(prefix + "open_with: opening is not built yet, so the file is not opened");
+        if (rule.clean_after_days > 0 && rule.folder.empty() && rule.name.empty()) {
+          resolved.warnings.push_back(prefix + "clean_after_days: nothing is cleaned up unless the rule gives a folder or a name");
+        }
+      }
+#if !BUILDFLAG(IS_MAC)
+      if (std::ranges::any_of(resolved.rules, [](const config::DownloadRule& rule) { return rule.clean_after_days > 0; })) {
+        resolved.warnings.push_back("clean_after_days: nothing is moved to the Trash on this system yet");
+      }
+#endif
+      output.status.warnings = std::move(resolved.warnings);
+      output.status.more_warnings = resolved.more_warnings;
     } else if (name == config::kLiveFoldersFileName) {
       // Each table is checked on its own, as commands.jsonc's entries are, with the same context: a {path:name} that this check cannot place is not a warning here.
       config::CommandContext command_context;
