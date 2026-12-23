@@ -24,11 +24,13 @@
 #include "base/memory/scoped_refptr.h"
 #include "base/memory/weak_ptr.h"
 #include "base/no_destructor.h"
+#include "base/power_monitor/power_observer.h"
 #include "base/task/sequenced_task_runner.h"
 #include "base/timer/timer.h"
 #include "base/values.h"
 #include "build/build_config.h"
 #include "chrome/browser/profiles/nuke_profile_directory_utils.h"
+#include "net/base/network_change_notifier.h"
 #include "crescent/held_folders.h"
 #include "crescent/hub_link_policy.h"
 #include "crescent/keychain_retry_policy.h"
@@ -117,7 +119,7 @@ struct View {
 // runs only while the browser does). Whether a computer may join one is another question (sync_client_available.h: MayJoin).
 bool PhoneSyncAvailable();
 
-class PhoneSync : private ProfileDeletionObserver {
+class PhoneSync : private ProfileDeletionObserver, private net::NetworkChangeNotifier::NetworkChangeObserver, private base::PowerSuspendObserver {
  public:
   static PhoneSync* Get();
   // The Profile folders a Hub computer must not read for publishing (held pairs, a damaged list, a Hub link under way): the site icon pass leaves them out as the
@@ -255,7 +257,7 @@ class PhoneSync : private ProfileDeletionObserver {
   };
 
   PhoneSync();
-  ~PhoneSync();
+  ~PhoneSync() override;
 
   void StopHost(base::FilePath archive, base::OnceCallback<void(bool)> done,
                 scoped_refptr<os_crypt_async::Encryptor> encryptor = nullptr, bool retire = false);
@@ -266,6 +268,11 @@ class PhoneSync : private ProfileDeletionObserver {
   void Call(const std::string& action, const std::string& args_json, base::OnceCallback<void(std::string)> reply);
   void RefreshStatus();
   void RefreshBonjour();
+  // While the Hub runs: a change of network, a wake from sleep and a slow timer ask again for an advertisement that failed.
+  void WatchNetwork(bool watch);
+  void RetryBonjour();
+  void OnNetworkChanged(net::NetworkChangeNotifier::ConnectionType type) override;
+  void OnResume() override;
   // (Windows) Reads what Windows Firewall says of other devices reaching the Hub (windows_firewall.h) into the view. A no-op elsewhere, in a test run and while off.
   void CheckFirewall();
   void PublishTick();
@@ -386,6 +393,8 @@ class PhoneSync : private ProfileDeletionObserver {
   std::unique_ptr<Holder, base::OnTaskRunnerDeleter> holder_;
   base::RepeatingTimer pairing_expiry_;  // looks at the code's wall-clock deadline every five seconds until the code ends
   base::RepeatingTimer bonjour_check_;  // the responder's state, read again every ten seconds while on
+  base::RepeatingTimer bonjour_retry_;
+  bool watching_network_ = false;
   bool window_step_ = false;                     // PrepareLibraryWindow: one is being made,
   std::map<std::string, base::TimeTicks> window_after_;  // folder -> not before: one seen for the first time, or whose window could not be made
   std::set<std::string> window_settled_;         // the folders that have, had or were given a window

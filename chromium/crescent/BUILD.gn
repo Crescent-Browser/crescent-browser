@@ -1521,10 +1521,10 @@ executable("hub_rediscovery_smoke") {
 }
 # The Hub's Bonjour advertisement and a joined Mac's browse for it (macOS: dns_sd); a stub elsewhere.
 source_set("sync_bonjour") {
-  sources = [ "sync_bonjour.cc", "sync_bonjour.h" ]
+  sources = [ "sync_bonjour.cc", "sync_bonjour.h", "sync_dns_sd.h" ]
   public_deps = [ "//base" ]
   if (is_win) {
-    sources += [ "sync_bonjour_win.cc", "sync_bonjour_win.h", "sync_dns_sd.h" ]
+    sources += [ "sync_bonjour_win.cc", "sync_bonjour_win.h" ]
     libs = [ "dnsapi.lib", "ws2_32.lib" ]
   }
 }

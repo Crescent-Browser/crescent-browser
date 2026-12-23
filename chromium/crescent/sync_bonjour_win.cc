@@ -232,6 +232,9 @@ SyncBonjour::~SyncBonjour() {
 
 bool SyncBonjour::Start(const std::string& name, int port, const Txt& txt) {
   if (ref_) return false;
+  wanted_name_ = name;
+  wanted_port_ = port;
+  wanted_txt_ = txt;
   const std::optional<DnsSdService> service = MakeDnsSdService(name, base::WideToUTF8(HostName()), port, txt);
   if (!service) return false;
 
@@ -275,6 +278,7 @@ bool SyncBonjour::Start(const std::string& name, int port, const Txt& txt) {
 }
 
 void SyncBonjour::Stop() {
+  wanted_name_.clear();
   if (!ref_) return;
   const scoped_refptr<Registration> registration = native_->registration;
   bool withdraw = false, cancel = false;

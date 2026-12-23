@@ -20,6 +20,7 @@
 #include <utility>
 
 #include "base/barrier_closure.h"
+#include "base/power_monitor/power_monitor.h"
 #include "base/synchronization/lock.h"
 #include "base/thread_annotations.h"
 #include "base/command_line.h"
@@ -85,7 +86,6 @@
 #include "crescent/sync_qa_run.h"
 #if BUILDFLAG(IS_WIN)
 #include "crescent/private_folder.h"
-#include "crescent/sync_dns_sd.h"
 #include "crescent/windows_firewall.h"
 #endif
 #include "crescent/keychain_retry.h"
@@ -449,7 +449,7 @@ void PhoneSync::OnEncryptor(bool turned_on_by_person, uint64_t start, scoped_ref
 #if BUILDFLAG(IS_WIN)
   options.hands_over = false;  // a move is signed by hub_move.h, which is the Mac's
   // mDNSResponder gives a second Mac's "Crescent Browser" a number of its own; here the computer's name keeps two Hubs apart.
-  options.bonjour_name = DnsSdName("Crescent Browser", crescent::ComputerName());
+  options.bonjour_computer = crescent::ComputerName();
   // A test run's Hub listens on this computer only, and its codes say 127.0.0.1: nothing outside reaches it, Windows Firewall has nothing to ask, and it is not announced
   // (tools/windows-sync-qa.mjs).
   if (SyncQaRun(kQaSwitch)) {
@@ -554,6 +554,7 @@ void PhoneSync::OnStarted(uint64_t start, StartResult result) {
 #endif
   // The responder confirms (or refuses) a moment after the request.
   bonjour_check_.Start(FROM_HERE, base::Seconds(10), base::BindRepeating(&PhoneSync::RefreshBonjour, base::Unretained(this)));
+  WatchNetwork(true);
   publish_gate_.Reset();
   apply_coverage_.Reset();
   // Which Mac hosts the Hub is said again by each start: another computer may have hosted it since this process last did (a Hub moved away and back), and its
@@ -2738,6 +2739,37 @@ void PhoneSync::RefreshBonjour() {
           weak_factory_.GetWeakPtr()));
 }
 
+void PhoneSync::WatchNetwork(bool watch) {
+  if (watch == watching_network_) return;
+  watching_network_ = watch;
+  if (watch) {
+    net::NetworkChangeNotifier::AddNetworkChangeObserver(this);
+    base::PowerMonitor::GetInstance()->AddPowerSuspendObserver(this);
+    bonjour_retry_.Start(FROM_HERE, base::Minutes(5), base::BindRepeating(&PhoneSync::RetryBonjour, base::Unretained(this)));
+    return;
+  }
+  net::NetworkChangeNotifier::RemoveNetworkChangeObserver(this);
+  base::PowerMonitor::GetInstance()->RemovePowerSuspendObserver(this);
+  bonjour_retry_.Stop();
+}
+
+void PhoneSync::RetryBonjour() {
+  if (!holder_ || view_.kind != View::Kind::kOn) return;
+  runner_->PostTask(FROM_HERE, base::BindOnce(
+                                   [](Holder* holder) {
+                                     if (holder->service) holder->service->RetryBonjour();
+                                   },
+                                   holder_.get()));
+}
+
+void PhoneSync::OnNetworkChanged(net::NetworkChangeNotifier::ConnectionType type) {
+  if (type != net::NetworkChangeNotifier::CONNECTION_NONE) RetryBonjour();
+}
+
+void PhoneSync::OnResume() {
+  RetryBonjour();
+}
+
 void PhoneSync::Refresh() {
   if (view_.kind == View::Kind::kOn) {
     RefreshStatus();
@@ -3768,6 +3800,7 @@ void PhoneSync::StopHost(base::FilePath archive, base::OnceCallback<void(bool)> 
             }
             self->pairing_expiry_.Stop();
             self->bonjour_check_.Stop();
+            self->WatchNetwork(false);
             self->publish_check_.Stop();
             self->purge_timer_.Stop();
             self->ClearLink();  // the Hub and its code are gone; a link starts afresh at the next Turn On
@@ -3835,6 +3868,7 @@ void PhoneSync::Shutdown() {
   UpdateJoinPrompt();  // (a question still on screen goes with it)
   pairing_expiry_.Stop();
   bonjour_check_.Stop();
+  WatchNetwork(false);
   publish_check_.Stop();
   purge_timer_.Stop();
   reconcile_timer_.Stop();

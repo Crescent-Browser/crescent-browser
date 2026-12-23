@@ -89,6 +89,8 @@ struct SyncHubServiceOptions {
   int port = 0;                                              // 0: any
   bool local_peers_only = true;                              // serve only peers on a local network (IsLocalNetworkAddress): the person's own devices, not the internet
   std::string bonjour_name;                                  // advertise _crescent-hub._tcp under this name (the responder renames it if taken); empty: do not
+  // Windows: this computer's name. The advertised name then also carries it and a tag of the Hub's own (sync_dns_sd.h: DnsSdName), so that it is this Hub's alone.
+  std::string bonjour_computer;
   std::vector<std::string> lan_hosts;                        // the addresses put into pairing codes; empty: this machine's own (LanHosts)
   SyncHttpLimits limits;
   std::function<int64_t()> now;                              // milliseconds; the system clock when empty (tests move it)
@@ -141,6 +143,8 @@ class SyncHubService {
   // Whether the Bonjour advertisement was started (the responder confirms a moment later: bonjour().registered()). A failure to start it is not a failure of the service: the
   // pairing code's ip routes still work.
   bool advertising() const { return bonjour_.running(); }
+  // An advertisement the responder refused or never took is asked for again (the network changed, the computer woke, a while went by). Nothing for one that stands.
+  void RetryBonjour();
   const SyncBonjour& bonjour() const { return bonjour_; }
   // The routes a pairing code gets by default, as a JSON array.
   std::string Routes() const;

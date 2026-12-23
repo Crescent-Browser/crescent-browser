@@ -180,6 +180,23 @@ void Registration() {
   Check(crescent::DnsSdHeldForTest() == 0, "until its callback comes");
 }
 
+void Retry() {
+  const crescent::SyncBonjour::Txt txt = {{"h", "x"}};
+  g_system = System();
+  crescent::SyncBonjour hub;
+  Check(hub.Start("Crescent Smoke", 1234, txt) && !hub.Retry(), "one still waited for is not asked again");
+  g_system.add->pRegisterCompletionCallback(ERROR_SERVICE_EXISTS, g_system.add->pQueryContext, nullptr);
+  Check(hub.error() == ERROR_SERVICE_EXISTS && !hub.registered(), "a refusal is said");
+  g_system.add = nullptr;
+  Check(hub.Retry() && g_system.add != nullptr, "and the name is asked for again");
+  g_system.add->pRegisterCompletionCallback(ERROR_SUCCESS, g_system.add->pQueryContext, nullptr);
+  Check(hub.registered() && hub.error() == 0 && !hub.Retry(), "one that is registered is left as it is");
+  hub.Stop();
+  g_system.remove->pRegisterCompletionCallback(ERROR_SUCCESS, g_system.remove->pQueryContext, nullptr);
+  Check(!hub.Retry(), "and nothing is asked for again after Stop");
+  Wait();
+}
+
 }  // namespace
 
 int main() {
@@ -190,6 +207,7 @@ int main() {
   CancelNotConfirmed();
   AnsweredInsideTheCall();
   Registration();
+  Retry();
   crescent::SetDnsSdCallsForTest(nullptr, kForget);
   std::printf("%d checks, %d failures\n", g_checks, g_failures);
   return g_failures ? 1 : 0;

@@ -25,6 +25,7 @@
 #include "crescent/hub_move_policy.h"
 #include "crescent/private_folder.h"
 #include "crescent/sync_blob_store.h"
+#include "crescent/sync_dns_sd.h"
 #include "crescent/sync_hub_keys.h"
 #include "crescent/sync_network.h"
 #include "crescent/sync_sealed_store.h"
@@ -386,7 +387,12 @@ int SyncHubService::Start() {
           entries.emplace_back(item.first, base::NumberToString(item.second.GetInt()));
         }
       }
-      bonjour_.Start(options_.bonjour_name, port, entries);
+      std::string name = options_.bonjour_name;
+      if (!options_.bonjour_computer.empty()) {
+        const std::string* hub_device = txt->FindString("h");
+        name = DnsSdName(name, options_.bonjour_computer, hub_device ? DnsSdTag(*hub_device) : std::string());
+      }
+      bonjour_.Start(name, port, entries);
     }
   }
   if (bonjour_.running()) {
@@ -399,6 +405,12 @@ int SyncHubService::Start() {
 
 scoped_refptr<HubLoan> SyncHubService::Loan() const {
   return state_ && (host_ || offline_) ? state_->loan : nullptr;
+}
+
+void SyncHubService::RetryBonjour() {
+  if (!host_ || !state_ || !state_->hub || !bonjour_.Retry()) return;
+  base::AutoLock lock(link_lock_);  // (pairing codes read the new request's answer)
+  link_ = base::MakeRefCounted<Link>(host_->task_runner(), state_->hub.get(), state_.get(), serving_port_, bonjour_.status());
 }
 
 void SyncHubService::Stop() {

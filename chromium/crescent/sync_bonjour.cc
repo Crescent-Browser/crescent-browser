@@ -34,6 +34,15 @@ std::string SyncBonjour::Status::name() const {
   return name_;
 }
 
+bool SyncBonjour::Retry() {
+  if (wanted_name_.empty() || (running() && error() == 0)) return false;
+  const std::string name = wanted_name_;
+  const int port = wanted_port_;
+  const Txt txt = wanted_txt_;
+  Stop();
+  return Start(name, port, txt);
+}
+
 #if BUILDFLAG(IS_MAC)
 
 struct SyncBonjour::Native {
@@ -74,6 +83,9 @@ bool SyncBonjour::Start(const std::string& name, int port, const Txt& txt) {
   if (ref_ || name.empty() || name.size() > 63 || port < 1 || port > 65535) {
     return false;
   }
+  wanted_name_ = name;
+  wanted_port_ = port;
+  wanted_txt_ = txt;
   char buffer[1300];
   TXTRecordRef record;
   TXTRecordCreate(&record, sizeof(buffer), buffer);
@@ -117,6 +129,7 @@ bool SyncBonjour::Start(const std::string& name, int port, const Txt& txt) {
 }
 
 void SyncBonjour::Stop() {
+  wanted_name_.clear();
   if (!ref_) {
     return;
   }
