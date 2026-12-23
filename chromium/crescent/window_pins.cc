@@ -22,6 +22,7 @@
 #include "base/memory/weak_ptr.h"
 #include "base/uuid.h"
 #include "base/values.h"
+#include "base/i18n/rtl.h"
 #include "base/no_destructor.h"
 #include "base/scoped_observation.h"
 #include "base/strings/escape.h"
@@ -1761,7 +1762,8 @@ std::u16string EntryTitle(content::WebContents* contents) {
 }
 // Whether `title` is what an error page for `url` is titled (components/error_page/common/localized_error.cc). After a restart nothing else tells: the session brings the title back.
 bool IsErrorPageTitle(const std::u16string& title, const GURL& url) {
-  return title == (url.SchemeIsHTTPOrHTTPS() ? url_formatter::IDNToUnicode(url.GetHost())
+  // (An address is wrapped in direction marks in a right-to-left language.)
+  return base::i18n::StripWrappingBidiControlCharacters(title) == (url.SchemeIsHTTPOrHTTPS() ? url_formatter::IDNToUnicode(url.GetHost())
                                              : url_formatter::FormatUrl(url, url_formatter::kFormatUrlOmitNothing, base::UnescapeRule::NORMAL, nullptr, nullptr, nullptr));
 }
 }  // namespace
