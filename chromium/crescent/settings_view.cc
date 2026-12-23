@@ -26,6 +26,7 @@
 #include "ui/views/context_menu_controller.h"
 #include "ui/views/controls/highlight_path_generator.h"
 #include "crescent/cloud_account.h"
+#include "crescent/command_actions.h"
 #include "crescent/command_registry.h"
 #include "crescent/config_service.h"
 #include "crescent/themed_service.h"
@@ -78,6 +79,7 @@
 #include <cstdint>
 #include "base/functional/bind.h"
 #include "base/i18n/rtl.h"
+#include "base/i18n/time_formatting.h"
 #include "base/callback_list.h"
 #include "base/memory/weak_ptr.h"
 #include "base/scoped_observation.h"
@@ -156,6 +158,8 @@
 #include "ui/base/metadata/metadata_header_macros.h"
 #include "ui/gfx/canvas.h"
 #include "ui/gfx/font_list.h"
+#include "ui/gfx/scoped_canvas.h"
+#include "ui/gfx/text_constants.h"
 #include "ui/base/metadata/metadata_impl_macros.h"
 #include "ui/base/models/simple_combobox_model.h"
 #include "ui/base/models/dialog_model.h"
@@ -194,8 +198,8 @@
 #include "ui/gfx/image/image_skia.h"
 #include "chrome/app/vector_icons/vector_icons.h"
 #include <native/core/config/command_registry.h>
+#include <native/core/config/keybindings_page.h>
 #if !BUILDFLAG(IS_WIN)
-#include "base/i18n/time_formatting.h"
 #include "crescent/code_trust_prompt.h"
 #include "crescent/mods_engine.h"
 #include "crescent/start_pages.h"
@@ -1428,6 +1432,260 @@ void StylePageFootnote(views::Label* label) {
   StyleLabel(label, kMuted, -2);
   label->SetBorder(views::CreateEmptyBorder(gfx::Insets::TLBR(8, 10, 0, 10)));
 }
+
+// ---- Shortcuts > Keybindings file (native/core/config/keybindings_page.h) ----
+
+constexpr std::array<std::u16string_view, 2> kShortcutTabs = {u"Shortcuts", u"Keybindings file"};
+constexpr int kKeysBoxHeight = 360;  // the most the text takes; it scrolls in its own box
+constexpr int kKeysNumberWidth = 40;
+constexpr int kKeysTextLeft = 60;  // the number, then the mark, then the text and under it the note
+constexpr int kKeysTextRight = 14;
+
+// One line of the file: its number, its mark, its text, and under it what it does. It is one item to a screen reader, and nothing in it takes the focus.
+class KeybindingsLineView : public views::View {
+  METADATA_HEADER(KeybindingsLineView, views::View)
+ public:
+  explicit KeybindingsLineView(const gfx::FontList& font) : font_(font) {
+    text_ = AddChildView(std::make_unique<views::Label>());
+    StyleLabel(text_, kText, 0);
+    text_->SetFontList(font);
+    // The file is read from the left whatever it holds.
+    text_->SetDirectionalityMode(gfx::DirectionalityMode::DIRECTIONALITY_FORCE_LTR);
+    note_ = AddChildView(std::make_unique<views::Label>());
+    StyleLabel(note_, kMuted, -1);
+    note_->SetDirectionalityMode(gfx::DirectionalityMode::DIRECTIONALITY_FORCE_LTR);
+    GetViewAccessibility().SetRole(ax::mojom::Role::kListItem);
+    GetViewAccessibility().SetIsLeaf(true);
+  }
+  void Show(const config::KeybindingsPageRow& row) {
+    if (row == row_) return;
+    row_ = row;
+    text_->SetText(base::UTF8ToUTF16(row.text));
+    note_->SetText(base::UTF8ToUTF16(row.note));
+    note_->SetVisible(!row.note.empty());
+    GetViewAccessibility().SetName(base::UTF8ToUTF16(row.spoken));
+    measured_width_ = -1;
+    InvalidateLayout();
+    SchedulePaint();
+  }
+  size_t number() const { return row_.number; }
+  // Measured once for each width: a long file is laid out more than once for one change.
+  int HeightAt(int width) const {
+    if (width != measured_width_) {
+      const int room = TextRoom(width);
+      measured_width_ = width;
+      text_height_ = std::max(font_.GetHeight(), text_->GetHeightForWidth(room));
+      note_height_ = note_->GetVisible() ? note_->GetHeightForWidth(room) : 0;
+    }
+    return text_height_ + note_height_ + 4;
+  }
+  void Layout(PassKey) override {
+    HeightAt(width());
+    text_->SetBoundsRect(gfx::Rect(kKeysTextLeft, 2, TextRoom(width()), text_height_));
+    note_->SetBoundsRect(gfx::Rect(kKeysTextLeft, 2 + text_height_, TextRoom(width()), note_height_));
+  }
+  void OnPaint(gfx::Canvas* canvas) override {
+    views::View::OnPaint(canvas);
+    canvas->DrawStringRectWithFlags(base::NumberToString16(row_.number), font_, kMuted, gfx::Rect(0, 2, kKeysNumberWidth, font_.GetHeight()),
+                                    gfx::Canvas::TEXT_ALIGN_RIGHT | gfx::Canvas::NO_SUBPIXEL_RENDERING);
+    // A bar for a change of a default, a sign for a warning: told apart by their shape.
+    if (row_.mark == config::KeyLineMark::kChanges) {
+      canvas->FillRect(gfx::Rect(kKeysNumberWidth + 9, 2, 3, height() - 4), kAccent);
+    } else if (row_.mark == config::KeyLineMark::kWarning) {
+      gfx::ScopedCanvas scoped(canvas);
+      canvas->Translate(gfx::Vector2d(kKeysNumberWidth + 4, 2 + (font_.GetHeight() - 12) / 2));
+      gfx::PaintVectorIcon(canvas, vector_icons::kWarningIcon, 12, kText);
+    }
+  }
+ private:
+  static int TextRoom(int width) { return std::max(1, width - kKeysTextLeft - kKeysTextRight); }
+  const gfx::FontList font_;
+  config::KeybindingsPageRow row_;
+  raw_ptr<views::Label> text_ = nullptr;
+  raw_ptr<views::Label> note_ = nullptr;
+  mutable int measured_width_ = -1;
+  mutable int text_height_ = 0;
+  mutable int note_height_ = 0;
+};
+BEGIN_METADATA(KeybindingsLineView)
+END_METADATA
+
+// The lines, one under the other. Its rows are changed where they are when the file changes, so a screen reader stays on the line it was on.
+class KeybindingsLinesView : public views::View {
+  METADATA_HEADER(KeybindingsLinesView, views::View)
+ public:
+  KeybindingsLinesView()
+      : font_(std::vector<std::string>(std::begin(kDiffFontFamilies), std::end(kDiffFontFamilies)), gfx::Font::NORMAL, 12, gfx::Font::Weight::NORMAL) {
+    GetViewAccessibility().SetRole(ax::mojom::Role::kList);
+    GetViewAccessibility().SetName(u"Lines of keybindings.toml");
+  }
+  // A line's row stays its row while the filter hides others: both lists are in the order of the lines' numbers.
+  void Show(const std::vector<config::KeybindingsPageRow>& rows) {
+    std::vector<raw_ptr<KeybindingsLineView>> now;
+    now.reserve(rows.size());
+    size_t old = 0;
+    auto drop = [this, &old] {
+      KeybindingsLineView* const gone = rows_[old];
+      rows_[old] = nullptr;
+      ++old;
+      RemoveChildViewT(gone);
+    };
+    for (const config::KeybindingsPageRow& row : rows) {
+      while (old < rows_.size() && rows_[old]->number() < row.number) drop();
+      if (old < rows_.size() && rows_[old]->number() == row.number) {
+        now.push_back(rows_[old++]);
+      } else {
+        now.push_back(AddChildViewAt(std::make_unique<KeybindingsLineView>(font_), now.size()));
+      }
+      now.back()->Show(row);
+    }
+    while (old < rows_.size()) drop();
+    rows_ = std::move(now);
+    InvalidateLayout();
+  }
+  // The row at `y`, and how far below its top that is.
+  std::pair<size_t, int> RowAt(int y) const {
+    for (size_t i = 0; i < rows_.size(); ++i) {
+      if (rows_[i]->bounds().bottom() > y) return {i, y - rows_[i]->y()};
+    }
+    return {0, 0};
+  }
+  // The place `below` the top of a row, or its last pixel when the row is no longer that high.
+  int PlaceIn(size_t row, int below) const {
+    return row < rows_.size() ? rows_[row]->y() + std::clamp(below, 0, std::max(0, rows_[row]->height() - 1)) : 0;
+  }
+  gfx::Size CalculatePreferredSize(const views::SizeBounds& available_size) const override {
+    const int width = available_size.width().is_bounded() ? available_size.width().value() : kDiffWidth;
+    int height = 2 * kPadding;
+    for (const KeybindingsLineView* row : rows_) height += row->HeightAt(width);
+    return gfx::Size(width, height);
+  }
+  void Layout(PassKey) override {
+    int y = kPadding;
+    for (KeybindingsLineView* row : rows_) {
+      row->SetBoundsRect(gfx::Rect(0, y, width(), row->HeightAt(width())));
+      y = row->bounds().bottom();
+    }
+  }
+ private:
+  static constexpr int kPadding = 6;
+  const gfx::FontList font_;
+  std::vector<raw_ptr<KeybindingsLineView>> rows_;
+};
+BEGIN_METADATA(KeybindingsLinesView)
+END_METADATA
+
+// The page under the tabs: what BuildKeybindingsPage says, and nothing decided here. Built once for each visit and then changed where it is, so that the focus and the place
+// in the text stay while the file changes under it.
+class KeybindingsFilePane : public views::View {
+  METADATA_HEADER(KeybindingsFilePane, views::View)
+ public:
+  struct Actions {
+    base::RepeatingCallback<void(bool)> only_changes;
+    base::RepeatingClosure open_file, show_file, open_folder;
+  };
+  KeybindingsFilePane(const Actions& actions, bool only_changes) {
+    SetLayoutManager(std::make_unique<views::BoxLayout>(views::BoxLayout::Orientation::kVertical));
+    auto* card = AddChildView(std::make_unique<SettingsGroup>());
+    head_ = card->AddChildView(std::make_unique<SettingsRow>(true, std::u16string()));
+    message_ = head_->AddSubtitle(std::u16string());
+    filter_row_ = card->AddChildView(std::make_unique<SettingsRow>(true, u"Only changes"));
+    auto* toggle = filter_row_->AddChildView(std::make_unique<SettingsSwitch>());
+    StyleToggle(toggle);
+    toggle->GetViewAccessibility().SetName(u"Only changes");
+    toggle->SetIsOn(only_changes);
+    toggle->SetCallback(base::BindRepeating([](const base::RepeatingCallback<void(bool)>& changed, views::ToggleButton* button) { changed.Run(button->GetIsOn()); },
+                                            actions.only_changes, base::Unretained(toggle)));
+    auto box = std::make_unique<views::ScrollView>();
+    crescent::UseSubtleScrollBars(box.get(), kText);
+    box->SetHorizontalScrollBarMode(views::ScrollView::ScrollBarMode::kDisabled);
+    box->SetBackgroundColor(kCard);
+    box->ClipHeightTo(0, kKeysBoxHeight);
+    lines_ = box->SetContents(std::make_unique<KeybindingsLinesView>());
+    // One stop of the Tab key; the arrow and page keys scroll it.
+    box->SetFocusBehavior(views::View::FocusBehavior::ALWAYS);
+    views::FocusRing::Install(box.get());
+    box->GetViewAccessibility().SetName(u"keybindings.toml");
+    // Clear of the card's round corners.
+    box_room_ = card->AddChildView(std::make_unique<views::View>());
+    box_room_->SetLayoutManager(std::make_unique<views::BoxLayout>(views::BoxLayout::Orientation::kVertical, gfx::Insets::TLBR(3, 3, 10, 3)));
+    box_ = box_room_->AddChildView(std::move(box));
+    more_ = AddChildView(std::make_unique<views::Label>());
+    StylePageFootnote(more_);
+    auto* buttons = AddChildView(std::make_unique<views::View>());
+    auto* layout = buttons->SetLayoutManager(std::make_unique<views::BoxLayout>(views::BoxLayout::Orientation::kHorizontal, gfx::Insets::TLBR(8, 0, 0, 0), 8));
+    layout->set_main_axis_alignment(views::BoxLayout::MainAxisAlignment::kEnd);
+    open_file_ = AddButton(buttons, u"Open in Editor", actions.open_file);
+    show_file_ = AddButton(buttons, u"Show in Folder", actions.show_file);
+    open_folder_ = AddButton(buttons, u"Open Config Folder", actions.open_folder);
+    status_ = AddChildView(std::make_unique<views::Label>());
+    StylePageFootnote(status_);
+    status_->SetVisible(false);
+  }
+  // Shows `page` in place of what is shown. The line at the top of the box stays there; when it has gone, the one that took its place does.
+  void Show(const config::KeybindingsPage& page) {
+    if (shown_ && page == page_) return;
+    // While all of them fit there is no place to read off: the one before is kept, for when the filter is turned off.
+    if (!page_.rows.empty() && lines_->height() > box_->GetVisibleRect().height()) {
+      const int y = box_->GetVisibleRect().y();
+      const auto [row, below] = lines_->RowAt(y);
+      place_line_ = y <= 0 ? 0 : page_.rows[std::min(row, page_.rows.size() - 1)].number;
+      place_below_ = below;
+    }
+    page_ = page;
+    shown_ = true;
+    // With no file to name, the message is the title.
+    head_->title()->SetText(base::UTF8ToUTF16(page.heading.empty() ? page.message : page.heading));
+    message_->SetText(base::UTF8ToUTF16(page.message));
+    message_->SetVisible(!page.heading.empty() && !page.message.empty());
+    filter_row_->SetVisible(page.filter);
+    lines_->Show(page.rows);
+    box_room_->SetVisible(!page.rows.empty());
+    more_->SetText(base::UTF8ToUTF16(page.more));
+    more_->SetVisible(!page.more.empty());
+    open_file_->SetVisible(page.open_file);
+    show_file_->SetVisible(page.show_file);
+    open_folder_->SetVisible(page.open_folder);
+    InvalidateLayout();
+    if (!GetWidget() || page.rows.empty()) return;
+    GetWidget()->LayoutRootViewIfNecessary();
+    const size_t row = config::RowForLine(page.rows, place_line_);
+    const int top = place_line_ == 0 ? 0 : lines_->PlaceIn(row, page.rows[row].number == place_line_ ? place_below_ : 0);
+    box_->ScrollToOffset(gfx::PointF(0, std::clamp(top, 0, std::max(0, lines_->height() - box_->GetVisibleRect().height()))));
+  }
+  // How opening the file went, under the buttons; empty when there is nothing to say.
+  void Say(const std::u16string& text) {
+    status_->SetText(text);
+    status_->SetVisible(!text.empty());
+    InvalidateLayout();
+    if (!text.empty()) GetViewAccessibility().AnnouncePolitely(text);
+  }
+ private:
+  static views::LabelButton* AddButton(views::View* row, const std::u16string& text, const base::RepeatingClosure& action) {
+    auto* button = row->AddChildView(std::make_unique<views::LabelButton>(action, text));
+    StyleButton(button);
+    button->GetViewAccessibility().SetName(text);
+    return button;
+  }
+  config::KeybindingsPage page_;
+  bool shown_ = false;
+  // The line at the top of the box when there last were more lines than fit (0: the box was at its top), and how much of it is above the box.
+  size_t place_line_ = 0;
+  int place_below_ = 0;
+  raw_ptr<SettingsRow> head_ = nullptr;
+  raw_ptr<views::Label> message_ = nullptr;
+  raw_ptr<SettingsRow> filter_row_ = nullptr;
+  raw_ptr<views::View> box_room_ = nullptr;
+  raw_ptr<views::ScrollView> box_ = nullptr;
+  raw_ptr<KeybindingsLinesView> lines_ = nullptr;
+  raw_ptr<views::Label> more_ = nullptr;
+  raw_ptr<views::LabelButton> open_file_ = nullptr;
+  raw_ptr<views::LabelButton> show_file_ = nullptr;
+  raw_ptr<views::LabelButton> open_folder_ = nullptr;
+  raw_ptr<views::Label> status_ = nullptr;
+};
+BEGIN_METADATA(KeybindingsFilePane)
+END_METADATA
 
 // ---- The Theme section of a Profile's page (crescent/theme_choices.h) ----
 
@@ -3502,7 +3760,82 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
     shortcut_count_->SetText(base::NumberToString16(shown) + (shown == 1 ? u" command shown" : u" commands shown"));
     InvalidateLayout();
   }
+  // The two tabs at the top of the Shortcuts page. The second is the page below the first, so Back returns from it.
+  void ShortcutTabs() {
+    auto* tabs = body_->AddChildView(std::make_unique<views::View>());
+    tabs->SetLayoutManager(std::make_unique<views::BoxLayout>(views::BoxLayout::Orientation::kHorizontal, gfx::Insets::TLBR(0, 10, 4, 10), 8));
+    tabs->GetViewAccessibility().SetRole(ax::mojom::Role::kTabList);
+    tabs->GetViewAccessibility().SetName(u"Shortcuts");
+    for (size_t i = 0; i < kShortcutTabs.size(); ++i) {
+      const std::u16string name(kShortcutTabs[i]);
+      auto* tab = tabs->AddChildView(std::make_unique<views::LabelButton>(
+          base::BindRepeating(&SettingsView::QueueGoSub, weak_.GetWeakPtr(), static_cast<size_t>(kPageShortcuts), i), name));
+      if (i == sub_) {
+        StyleAccentButton(tab);
+      } else {
+        StyleButton(tab);
+      }
+      tab->GetViewAccessibility().SetRole(ax::mojom::Role::kTab);
+      tab->GetViewAccessibility().SetName(name);
+      tab->GetViewAccessibility().SetIsSelected(i == sub_);
+    }
+    shortcut_tabs_ = tabs;
+  }
+  // keybindings.toml as it is, with what each line does. It only reads: the editor and the other tab change the file.
+  void KeybindingsFile() {
+    ShortcutTabs();
+    Gap(14);
+    KeybindingsFilePane::Actions actions;
+    actions.only_changes = base::BindRepeating([](base::WeakPtr<SettingsView> view, bool on) {
+      if (!view) return;
+      view->only_key_changes_ = on;
+      view->UpdateKeybindingsFile();
+    }, weak_.GetWeakPtr());
+    actions.open_file = base::BindRepeating(&SettingsView::OpenKeybindingsFile, weak_.GetWeakPtr());
+    actions.show_file = base::BindRepeating(&SettingsView::ShowKeybindingsFile, weak_.GetWeakPtr());
+    actions.open_folder = base::BindRepeating(&SettingsView::OpenConfigFolder, weak_.GetWeakPtr());
+    // The text is made only while a tab is open, and nobody else hears of it.
+    if (auto* service = ConfigService::Get()) {
+      keys_text_subscription_ = service->SubscribeToKeybindingsText(base::BindRepeating(&SettingsView::UpdateKeybindingsFile, weak_.GetWeakPtr()));
+    }
+    keys_pane_ = body_->AddChildView(std::make_unique<KeybindingsFilePane>(actions, only_key_changes_));
+    UpdateKeybindingsFile();
+  }
+  // The tab as the file is now, changed where it is.
+  void UpdateKeybindingsFile() {
+    if (!keys_pane_) return;
+    const ConfigService* service = ConfigService::Get();
+    const base::Time read = service ? service->keybindings_read_time() : base::Time();
+    keys_pane_->Show(KeybindingsPageNow(service, only_key_changes_, read.is_null() ? std::string() : base::UTF16ToUTF8(base::TimeFormatTimeOfDay(read))));
+  }
+  static base::FilePath KeybindingsPath() {
+    const ConfigService* service = ConfigService::Get();
+    return service && !service->config_folder().empty() ? service->config_folder().AppendASCII(config::kKeybindingsFileName) : base::FilePath();
+  }
+  // The file may be a link to anything, and opening a program starts it: what it is is looked at first, off this thread.
+  void OpenKeybindingsFile() {
+    const base::FilePath file = KeybindingsPath();
+    if (file.empty()) return;
+    base::ThreadPool::PostTaskAndReplyWithResult(FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_VISIBLE},
+                                                 base::BindOnce(&LookAtCommandPath, file, base::FilePath()),
+                                                 base::BindOnce(&SettingsView::OpenKnownKeybindingsFile, weak_.GetWeakPtr()));
+  }
+  void OpenKnownKeybindingsFile(CommandPathFacts facts) {
+    if (!browser_) return;
+    const std::u16string refusal = KeybindingsOpenRefusal(facts);
+    if (keys_pane_) keys_pane_->Say(refusal);
+    if (!refusal.empty()) return;
+    platform_util::OpenItem(browser_->GetProfile(), facts.real, platform_util::OPEN_FILE, base::BindOnce(
+        [](base::WeakPtr<SettingsView> view, platform_util::OpenOperationResult result) {
+          if (view && view->keys_pane_ && result != platform_util::OPEN_SUCCEEDED) view->keys_pane_->Say(u"The system could not open keybindings.toml.");
+        }, weak_.GetWeakPtr()));
+  }
+  void ShowKeybindingsFile() {
+    const base::FilePath file = KeybindingsPath();
+    if (browser_ && !file.empty()) platform_util::ShowItemInFolder(browser_->GetProfile(), file);
+  }
   void Shortcuts() {
+    ShortcutTabs();
     Label(body_, u"Perform common actions faster. Select a command to change its keyboard shortcut. Custom shortcuts apply to browser windows in every Profile on this computer.", true);
     shortcut_state_ = ShortcutPageState();
     shortcut_menus_ = MenuFileEntries::Get().resolved();
@@ -3538,6 +3871,8 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
   }
   // The config service tells of every file: only a change of these draws the page again.
   void ShortcutFileChanged() {
+    UpdateKeybindingsFile();
+    if (keys_pane_) return;
     if (section_ == kPageShortcuts && (ShortcutPageState() != shortcut_state_ || MenuFileEntries::Get().resolved() != shortcut_menus_)) QueueSelect(kPageShortcuts);
   }
   void EditShortcut(int command, std::u16string title) {
@@ -3655,7 +3990,13 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
     const std::optional<crescent::hosted_move::Button> move_button = hosted_move_card_ ? hosted_move_card_->FocusedButton() : std::nullopt;
     hosted_move_card_ = nullptr;
 #endif
-    // So does the Mode row: switching the mode draws the page again.
+    // So do the tabs of the Shortcuts page: the one that was chosen has it.
+    const views::View* const focused = GetFocusManager() ? GetFocusManager()->GetFocusedView() : nullptr;
+    const bool tab_focused = shortcut_tabs_ && focused && shortcut_tabs_->Contains(focused);
+    shortcut_tabs_ = nullptr;
+    keys_pane_ = nullptr;
+    keys_text_subscription_ = {};
+    // And the Mode row: switching the mode draws the page again.
     const views::View* const mode_row = moved ? nullptr : body_->GetViewByID(kModeSettingViewId);
     const bool mode_focused = mode_row && mode_row->HasFocus();
     body_->RemoveAllChildViews();
@@ -3669,7 +4010,10 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
         else ProfilesPage();
         break;
       case kPageLinks: LinksPage(); break;
-      case kPageShortcuts: Shortcuts(); break;
+      case kPageShortcuts:
+        if (sub == 1) KeybindingsFile();
+        else Shortcuts();
+        break;
       case kPageAdvanced: AdvancedPage(); break;
       case kPageSuperBoosts: SuperBoostsPage(); break;
       case kPageMods: ModsPage(); break;
@@ -3679,6 +4023,7 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
     InvalidateLayout();
     if (GetWidget()) GetWidget()->LayoutRootViewIfNecessary();
     if (scroll_) scroll_->ScrollToOffset(gfx::PointF(0, scroll_y));
+    if (tab_focused && shortcut_tabs_ && sub_ < shortcut_tabs_->children().size()) shortcut_tabs_->children()[sub_]->RequestFocus();
     if (views::View* const again = mode_focused ? body_->GetViewByID(kModeSettingViewId) : nullptr) again->RequestFocus();
 #if BUILDFLAG(IS_MAC)
     if (move_focused && hosted_move_card_) {
@@ -6154,6 +6499,11 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
   }
   void Refresh(size_t section) {
     if (section != section_) return;
+    // The Keybindings file tab is never built again under the person: it is changed where it is.
+    if (keys_pane_) {
+      UpdateKeybindingsFile();
+      return;
+    }
 #if BUILDFLAG(IS_MAC)
     // While a move's card stands alone, its progress changes nothing but the card.
     if (section == kPageAccount && UpdateHostedMoveInPlace()) return;
@@ -6191,6 +6541,9 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
   base::CallbackListSubscription shortcut_search_changed_;
   raw_ptr<views::View> shortcut_rows_ = nullptr;
   raw_ptr<views::Label> shortcut_count_ = nullptr;
+  raw_ptr<views::View> shortcut_tabs_ = nullptr;
+  raw_ptr<KeybindingsFilePane> keys_pane_ = nullptr;  // while the Keybindings file tab is on show
+  bool only_key_changes_ = false;
   std::u16string shortcut_query_;
   std::u16string shortcut_status_;
   bool switching_profile_ = false;
@@ -6212,6 +6565,7 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
   base::CallbackListSubscription rules_file_subscription_;  // …and rules.toml
   base::CallbackListSubscription file_keys_subscription_;  // the Shortcuts page follows keybindings.toml
   base::CallbackListSubscription shortcut_file_subscription_;
+  base::CallbackListSubscription keys_text_subscription_;  // while the Keybindings file tab is on show
   std::pair<std::string, config::KeybindingsResolved> shortcut_state_;
   config::MenusResolved shortcut_menus_;  // menus.toml as the Shortcuts page was drawn: the names it gives commands
   base::CallbackListSubscription file_settings_subscription_;  // the page follows settings.toml's state (a link, a mistake) as well as its values

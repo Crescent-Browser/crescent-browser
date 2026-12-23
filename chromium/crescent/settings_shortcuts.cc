@@ -3,6 +3,7 @@
 #include "crescent/settings_shortcut_catalog.h"
 #include <algorithm>
 #include <set>
+#include "base/files/file_path.h"
 #include "base/functional/bind.h"
 #include "base/logging.h"
 #include "base/memory/weak_ptr.h"
@@ -12,6 +13,7 @@
 #include "build/build_config.h"
 #include <native/core/config/command_registry.h>
 #include <native/core/config/mode_ids.h>
+#include "crescent/command_actions.h"
 #include "crescent/command_registry.h"
 #include "crescent/config_service.h"
 namespace crescent {
@@ -772,7 +774,39 @@ std::string KeybindingsCannotSave(const ConfigService* service) {
 std::u16string ShortcutFileWarning(const ConfigService* service) {
   const config::KeybindingsResolved* keys = service ? service->keybindings_resolved() : nullptr;
   if (!keys || keys->warnings.empty()) return {};
-  return u"keybindings.toml, " + base::UTF8ToUTF16(keys->warnings.front());
+  return u"keybindings.toml, " + base::UTF8ToUTF16(keys->first_warning);
+}
+
+config::KeybindingsPage KeybindingsPageNow(const ConfigService* service, bool only_changes, std::string read_at) {
+  config::KeybindingsPageFacts facts;
+  if (!service) return config::BuildKeybindingsPage(facts, config::ShownFile(), {}, only_changes);
+  facts.safe_mode = service->safe_mode_on();
+  facts.has_folder = !service->config_folder().empty();
+  if (facts.has_folder) facts.path = PathForShow(service->config_folder().AppendASCII(config::kKeybindingsFileName), service->home_folder());
+  // The text comes a moment after the first look at it (SubscribeToKeybindingsText).
+  if (const config::FileStatus* status = !service->keybindings_read_time().is_null() ? service->status(config::kKeybindingsFileName) : nullptr) {
+    facts.loaded = true;
+    facts.state = status->state;
+    facts.error = status->error;
+    facts.cannot_save = KeybindingsCannotSave(service);
+    facts.older_in_use = service->keybindings_older_in_use();
+    facts.read_at = std::move(read_at);
+  }
+  return config::BuildKeybindingsPage(facts, service->keybindings_text(), service->keybindings_lines(), only_changes);
+}
+
+std::string PathForShow(const base::FilePath& path, const base::FilePath& home) {
+  base::FilePath below;
+  if (!home.empty() && home.AppendRelativePath(path, &below)) return "~/" + below.AsUTF8Unsafe();
+  return path.AsUTF8Unsafe();
+}
+
+std::u16string KeybindingsOpenRefusal(const CommandPathFacts& facts) {
+  if (!facts.exists) return u"keybindings.toml is not there any more.";
+  if (facts.unfollowed_link) return u"Not opened: keybindings.toml is a link. Open the file that it leads to.";
+  if (facts.folder) return u"Not opened: keybindings.toml is a folder.";
+  if (facts.program) return u"Not opened: the system would start keybindings.toml as a program.";
+  return {};
 }
 
 config::CommandPriority ShortcutEditorPriority(PrefService* prefs, int command, const std::optional<ui::Accelerator>& binding) {

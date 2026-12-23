@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cstddef>
 #include <map>
 #include <set>
 #include <utility>
@@ -446,13 +447,12 @@ KeyTrigger ChordTrigger(const KeyChord& chord) {
   return trigger;
 }
 
-// What a mouse button or a swipe did before a line took it, or empty. A swipe up or down does nothing in the browser.
-std::string_view Replaced(const KeyTrigger& trigger) {
-  if (trigger.kind == KeyTriggerKind::kMouse) return trigger.device == "4" ? "replaces Back on that button" : "replaces Forward on that button";
-  if (trigger.kind != KeyTriggerKind::kGesture) return {};
-  if (trigger.device == "swipe3_left") return "replaces Back on that swipe";
-  if (trigger.device == "swipe3_right") return "replaces Forward on that swipe";
-  return {};
+// What is said of a line that takes a mouse button or a swipe from what it did, or empty.
+std::string Replaced(const KeyBinding& binding) {
+  const std::string_view was = TriggerDefault(binding.trigger);
+  if (was.empty()) return {};
+  return std::string(binding.target == KeyTarget::kNone ? "turns off " : "replaces ") + std::string(was) +
+         (binding.trigger.kind == KeyTriggerKind::kMouse ? " on that button" : " on that swipe");
 }
 
 // What a later line says of a trigger replaces an earlier one's, and counts as written where the later one is.
@@ -479,6 +479,9 @@ class Lines {
       if (path.size() > 2) path.resize(2);
       for (size_t i = 0; i < keyval.key.size() && path.size() < 2; ++i) path.push_back(keyval.key[i]);
       Note(path, keyval.line_begin);
+      // all = { ... }: a key may stand below the line the table starts on, after a value of several lines.
+      if (path.size() != 1) continue;
+      for (const internal::InlineKeyInfo& key : keyval.inline_keys) Note({path[0], key.name}, key.begin);
     }
   }
 
@@ -489,7 +492,7 @@ class Lines {
       return found == top_.end() ? 1 : found->second;
     }
     if (const auto found = pairs_.find({section, key}); found != pairs_.end()) return found->second;
-    return Of(std::string(), section);  // written inline: all = { ... }
+    return Of(std::string(), section);
   }
 
  private:
@@ -505,16 +508,29 @@ class Lines {
   std::map<std::pair<std::string, std::string>, size_t> pairs_;
 };
 
+struct Warning {
+  size_t line = 0;
+  std::string message;
+  std::optional<Os> elsewhere;  // true on that system, whose section was checked, and not of the keys here
+  bool shared = false;          // `elsewhere`, about a line outside that system's section
+  bool operator==(const Warning&) const = default;
+};
+
 struct Warnings {
   // Kept in the order of the lines they name, so that a long list is cut at the file's end.
-  std::vector<std::pair<size_t, std::string>> found;
+  std::vector<Warning> found;
   std::vector<KeyNote> hints;  // notes about lines that have a warning
-  void Add(size_t line, std::string message) { found.emplace_back(line, "line " + std::to_string(line) + ": " + std::move(message)); }
-  void Finish(KeybindingsResolved& out) {
-    std::stable_sort(found.begin(), found.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
-    for (auto& [line, message] : found) {
+  void Add(size_t line, std::string message) { found.push_back({line, std::move(message), std::nullopt, false}); }
+  // `every`, when given, gets them all, without the line numbers. What is true of another system says so; in the list, a line under that system's own header does not
+  // need to.
+  void Finish(KeybindingsResolved& out, std::vector<KeyNote>* every) {
+    std::ranges::stable_sort(found, {}, &Warning::line);
+    for (const Warning& warning : found) {
+      const std::string there = warning.elsewhere ? "on " + std::string(OsName(*warning.elsewhere)) + ": " : std::string();
+      if (every) every->push_back({warning.line, there + warning.message});
+      if (out.first_warning.empty()) out.first_warning = "line " + std::to_string(warning.line) + ": " + there + warning.message;
       if (out.warnings.size() < kMaxKeybindingsWarnings) {
-        out.warnings.push_back(std::move(message));
+        out.warnings.push_back("line " + std::to_string(warning.line) + ": " + (warning.shared ? there : std::string()) + warning.message);
       } else {
         ++out.more_warnings;
       }
@@ -540,9 +556,15 @@ KeyTriggerKind WrittenKind(std::string_view text, Os os) {
   return SequenceStrokes(text, os).empty() ? KeyTriggerKind::kChord : KeyTriggerKind::kSequence;
 }
 
+// The lines of a section's keys, good or not, and the ones of them past the limit.
+struct SectionLines {
+  std::vector<size_t> all, past;
+};
+
 // One section's good lines, in the order they are written. `accepted` gets each of them as written; a line that repeats a key is not one.
 std::vector<KeyBinding> ReadSection(const Value& table, const std::string& section, Os os, std::span<const std::string> entry_ids,
-                                    std::span<const std::string> inert_entry_ids, const Lines& lines, Warnings& warnings, std::set<std::string>* accepted = nullptr) {
+                                    std::span<const std::string> inert_entry_ids, const Lines& lines, Warnings& warnings, std::set<std::string>* accepted = nullptr,
+                                    SectionLines* where = nullptr) {
   std::vector<KeyBinding> bindings;
   std::map<KeyTrigger, std::pair<std::string, size_t>> seen;  // trigger -> how and where the line in use is written
   std::map<KeyTrigger, size_t> tried;                         // trigger -> the first line that names it, good or not
@@ -550,6 +572,10 @@ std::vector<KeyBinding> ReadSection(const Value& table, const std::string& secti
   std::vector<std::pair<size_t, size_t>> order;
   for (size_t i = 0; i < table.size(); ++i) order.emplace_back(lines.Of(section, table.key(i)), i);
   std::stable_sort(order.begin(), order.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+  for (size_t i = 0; where && i < order.size(); ++i) {
+    where->all.push_back(order[i].first);
+    if (i >= kMaxKeybindingLines) where->past.push_back(order[i].first);
+  }
   if (order.size() > kMaxKeybindingLines) {
     warnings.Add(order[kMaxKeybindingLines].first,
                  "[" + section + "] has more than " + std::to_string(kMaxKeybindingLines) + " keys; the rest are ignored");
@@ -778,6 +804,14 @@ ParsedTrigger ParseKeyTrigger(std::string_view text, Os os) {
   return result;
 }
 
+std::string_view TriggerDefault(const KeyTrigger& trigger) {
+  if (trigger.kind == KeyTriggerKind::kMouse) return trigger.device == "4" ? "Back" : "Forward";
+  if (trigger.kind != KeyTriggerKind::kGesture) return {};
+  if (trigger.device == "swipe3_left") return "Back";
+  if (trigger.device == "swipe3_right") return "Forward";
+  return {};
+}
+
 std::string KeyTriggerText(const KeyTrigger& trigger, Os os) {
   switch (trigger.kind) {
     case KeyTriggerKind::kHold:
@@ -875,6 +909,16 @@ const ShownKey* KeybindingsResolved::Shown(std::string_view id) const {
   return nullptr;
 }
 
+bool SameButForLines(KeybindingsResolved a, KeybindingsResolved b) {
+  for (KeybindingsResolved* resolved : {&a, &b}) {
+    for (std::vector<KeyBinding>* bindings : {&resolved->keys, &resolved->triggers, &resolved->beneath}) {
+      for (KeyBinding& binding : *bindings) binding.line = 0;
+    }
+    for (KeyNote& note : resolved->notes) note.line = 0;
+  }
+  return a == b;
+}
+
 std::set<std::string> AcceptedKeybindingLines(std::string_view text, std::string_view section, Os os, std::span<const std::string> entry_ids,
                                               std::span<const std::string> inert_entry_ids) {
   std::set<std::string> accepted;
@@ -889,9 +933,9 @@ std::set<std::string> AcceptedKeybindingLines(std::string_view text, std::string
 
 namespace {
 
-// ResolveKeybindings. `sequences_take`: a sequence that acts has its first chord.
+// ResolveKeybindings. `sequences_take`: a sequence that acts has its first chord. `reading`, when given, gets what became of each line, but not the result itself.
 KeybindingsResolved Resolve(std::string_view text, Os os, std::span<const std::string> entry_ids, std::span<const std::string> inert_entry_ids,
-                            bool sequences_take) {
+                            bool sequences_take, KeybindingsReading* reading = nullptr) {
   KeybindingsResolved out;
   internal::Layout layout;
   const ParseResult parsed = internal::ParseWithLayout(text, ParseOptions(), &layout);
@@ -911,6 +955,7 @@ KeybindingsResolved Resolve(std::string_view text, Os os, std::span<const std::s
     if (key == "preset") {
       if (value.IsString() && (value.string_value() == "arc" || value.string_value() == "chrome")) {
         chrome = value.string_value() == "chrome";
+        if (reading) reading->preset_line = line;
       } else {
         warnings.Add(line, "preset can't be " + (value.IsString() ? Quoted(value.string_value()) : std::string("that")) + "; use \"arc\" or \"chrome\"");
       }
@@ -919,6 +964,7 @@ KeybindingsResolved Resolve(std::string_view text, Os os, std::span<const std::s
         warnings.Add(line, "omit_defaults is a list of groups, such as [\"splits\"]");
         continue;
       }
+      if (reading) reading->omit_line = line;
       for (size_t g = 0; g < value.size(); ++g) {
         const Value& item = value.item(g);
         const auto* group = item.IsString() ? std::ranges::find(kCommandGroups, std::string_view(item.string_value())) : std::end(kCommandGroups);
@@ -950,6 +996,7 @@ KeybindingsResolved Resolve(std::string_view text, Os os, std::span<const std::s
   std::vector<std::pair<size_t, KeyTrigger>> waiting;  // lines of a kind the browser does not act on yet: their line and trigger
   auto apply_here = [&](std::vector<KeyBinding> bindings) {
     for (const KeyBinding& binding : bindings) {
+      if (reading) reading->rows.push_back({binding, KeyRowUse::kUsed, 0});
       if (!KeyTriggerActs(binding.trigger.kind)) waiting.emplace_back(binding.line, binding.trigger);
     }
     Apply(file, written, std::move(bindings));
@@ -958,12 +1005,22 @@ KeybindingsResolved Resolve(std::string_view text, Os os, std::span<const std::s
   for (const Section& section : sections) {
     const Value* table = root.Find(section.name);
     if (!table || !table->IsTable()) continue;
-    std::vector<KeyBinding> bindings = ReadSection(*table, std::string(section.name), section.os, entry_ids, inert_entry_ids, lines, warnings);
+    SectionLines where;
+    const size_t warned = warnings.found.size();
+    std::vector<KeyBinding> bindings =
+        ReadSection(*table, std::string(section.name), section.os, entry_ids, inert_entry_ids, lines, warnings, /*accepted=*/nullptr, reading ? &where : nullptr);
+    if (reading) {
+      const bool here = section.name == "all" || section.name == own;
+      std::vector<size_t>& to = here ? reading->past_keys : reading->other_lines;
+      const std::vector<size_t>& from = here ? where.past : where.all;
+      to.insert(to.end(), from.begin(), from.end());
+    }
     if (section.name == "all") {
       apply_here(std::move(bindings));
     } else if (section.name == own) {
       own_bindings = std::move(bindings);
     } else {
+      for (size_t i = warned; i < warnings.found.size(); ++i) warnings.found[i].elsewhere = section.os;
       // What clashes there is said here too, by that system's rules. Nothing of it is applied. What [all] says there without this section, mistakes and clashes,
       // is not this system's.
       std::map<KeyTrigger, KeyBinding> shared, there;
@@ -987,7 +1044,10 @@ KeybindingsResolved Resolve(std::string_view text, Os os, std::span<const std::s
       };
       const auto of_all = clashes(shared, shared_order, {});
       for (auto& found : clashes(there, order, section_lines)) {
-        if (std::ranges::find(of_all, found) == of_all.end()) warnings.found.push_back(std::move(found));
+        if (std::ranges::find(of_all, found) != of_all.end()) continue;
+        found.elsewhere = section.os;
+        found.shared = !section_lines.contains(found.line);
+        warnings.found.push_back(std::move(found));
       }
     }
   }
@@ -999,6 +1059,28 @@ KeybindingsResolved Resolve(std::string_view text, Os os, std::span<const std::s
   out.triggers = CheckTriggers(file, written, os, /*section_lines=*/{}, warnings, skipped, prefixes);
   for (const auto& row : waiting) {
     if (!skipped.contains(row)) out.notes.push_back({row.first, "not used yet; this version reads it but does not act on it, so nothing changes"});
+  }
+
+  if (reading) {
+    for (KeybindingsRow& row : reading->rows) {
+      const KeyBinding& binding = row.binding;
+      const KeyBinding& wins = file.at(binding.trigger);
+      if (wins.line != binding.line || wins.written != binding.written) {
+        row.use = KeyRowUse::kOverridden;
+        row.by = wins.line;
+      } else if (skipped.contains({binding.line, binding.trigger}) ||
+                 (binding.trigger.kind == KeyTriggerKind::kChord && binding.target != KeyTarget::kNone && prefixes.contains(binding.chord))) {
+        row.use = KeyRowUse::kSkipped;
+      } else if (!KeyTriggerActs(binding.trigger.kind)) {
+        row.use = KeyRowUse::kNotActedOn;
+      }
+    }
+    std::vector<size_t> in_order;
+    for (const auto& [trigger, binding] : file) {
+      if (trigger.kind == KeyTriggerKind::kSequence && binding.target != KeyTarget::kNone) in_order.push_back(binding.line);
+    }
+    std::ranges::sort(in_order);
+    if (in_order.size() > kMaxKeySequences) reading->past_sequences.assign(in_order.begin() + static_cast<std::ptrdiff_t>(kMaxKeySequences), in_order.end());
   }
 
   // ---- The layers ----
@@ -1021,6 +1103,7 @@ KeybindingsResolved Resolve(std::string_view text, Os os, std::span<const std::s
     if (!omitted.contains(command.group)) continue;
     for (KeyChord& chord : DefaultKeyChords(command, os)) take(std::move(chord), KeyTarget::kNone, {}, CommandPriority::kBrowser, KeySource::kOmitted);
   }
+  const std::map<KeyChord, KeyBinding> omitted_only = reading ? keys : std::map<KeyChord, KeyBinding>();
   std::vector<KeyChord> preset_order;
   if (chrome) {
     for (const PresetKey& entry : kChromePreset) {
@@ -1034,6 +1117,16 @@ KeybindingsResolved Resolve(std::string_view text, Os os, std::span<const std::s
       } else {
         take(std::move(*chord.chord), KeyTarget::kNone, {}, CommandPriority::kBrowser, KeySource::kPreset);
       }
+    }
+  }
+  if (reading) {
+    reading->omit_keys = omitted_only.size();
+    for (const auto& [chord, binding] : keys) {
+      reading->below.push_back(binding);
+      if (binding.source != KeySource::kPreset) continue;
+      // A preset key that is what the key does anyway, or that turns off a key that does nothing, changes nothing.
+      const CommandInfo* shipped = omitted_only.contains(chord) ? nullptr : ShippedHolder(chord, os);
+      if (binding.id != (shipped ? shipped->id : std::string_view()) || (shipped && binding.priority != shipped->priority)) ++reading->preset_keys;
     }
   }
   std::vector<KeyChord> written_chords;
@@ -1067,7 +1160,7 @@ KeybindingsResolved Resolve(std::string_view text, Os os, std::span<const std::s
   }
   for (const KeyBinding& binding : out.triggers) {
     if (!KeyTriggerActs(binding.trigger.kind)) continue;
-    if (const std::string_view replaced = Replaced(binding.trigger); !replaced.empty()) out.notes.push_back({binding.line, std::string(replaced)});
+    if (std::string replaced = Replaced(binding); !replaced.empty()) out.notes.push_back({binding.line, std::move(replaced)});
   }
   out.notes.insert(out.notes.end(), warnings.hints.begin(), warnings.hints.end());
   std::ranges::stable_sort(out.notes, {}, &KeyNote::line);
@@ -1110,7 +1203,7 @@ KeybindingsResolved Resolve(std::string_view text, Os os, std::span<const std::s
   }
   for (KeyBinding& binding : held) keys.emplace(binding.chord, std::move(binding));
   for (auto& [chord, binding] : keys) out.keys.push_back(std::move(binding));
-  warnings.Finish(out);
+  warnings.Finish(out, reading ? &reading->warnings : nullptr);
   return out;
 }
 
@@ -1120,32 +1213,41 @@ KeybindingsResolved ResolveKeybindings(std::string_view text, Os os, std::span<c
   return Resolve(text, os, entry_ids, inert_entry_ids, /*sequences_take=*/true);
 }
 
+KeybindingsReading ReadKeybindings(std::string_view text, Os os, std::span<const std::string> entry_ids, std::span<const std::string> inert_entry_ids) {
+  KeybindingsReading reading;
+  reading.resolved = Resolve(text, os, entry_ids, inert_entry_ids, /*sequences_take=*/true, &reading);
+  return reading;
+}
+
 KeybindingsResolved ResolveKeybindingsBeneathSequences(std::string_view text, Os os, std::span<const std::string> entry_ids) {
   return Resolve(text, os, entry_ids, {}, /*sequences_take=*/false);
 }
 
-std::vector<std::string> KeybindingsClashWarnings(const KeybindingsResolved& resolved, std::span<const SettingsKey> settings, Os os) {
-  std::vector<std::pair<size_t, std::string>> found;
+std::vector<KeybindingsClash> KeybindingsClashes(const KeybindingsResolved& resolved, std::span<const SettingsKey> settings, Os os) {
+  std::vector<KeybindingsClash> found;
   for (const KeyBinding& binding : resolved.keys) {
     if (binding.source != KeySource::kFile) continue;
-    const std::string line = "line " + std::to_string(binding.line) + ": ";
     // Settings' choice for the key itself comes first: it decides what the key does.
     const auto holder = std::ranges::find_if(settings, [&](const SettingsKey& key) { return key.chord == binding.chord; });
     if (holder != settings.end()) {
       if (holder->id == binding.id) continue;
-      found.emplace_back(binding.line, line + Quoted(binding.written.empty() ? KeyChordText(binding.chord, os) : binding.written) + " is " + holder->id +
-                                           " in Settings > Shortcuts, which wins");
+      found.push_back({binding.line, binding.chord,
+                       Quoted(binding.written.empty() ? KeyChordText(binding.chord, os) : binding.written) + " is " + holder->id + " in Settings > Shortcuts, which wins"});
       continue;
     }
     const auto command = std::ranges::find_if(settings, [&](const SettingsKey& key) { return !binding.id.empty() && key.id == binding.id; });
     if (command != settings.end()) {
-      found.emplace_back(binding.line, line + binding.id + " has its own " + (command->chord ? "key" : "empty key") +
-                                           " in Settings > Shortcuts, which wins; reset it there to use this line");
+      found.push_back({binding.line, binding.chord,
+                       binding.id + " has its own " + (command->chord ? "key" : "empty key") + " in Settings > Shortcuts, which wins; reset it there to use this line"});
     }
   }
-  std::stable_sort(found.begin(), found.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+  std::ranges::stable_sort(found, {}, &KeybindingsClash::line);
+  return found;
+}
+
+std::vector<std::string> KeybindingsClashWarnings(const KeybindingsResolved& resolved, std::span<const SettingsKey> settings, Os os) {
   std::vector<std::string> warnings;
-  for (auto& [line, message] : found) warnings.push_back(std::move(message));
+  for (const KeybindingsClash& clash : KeybindingsClashes(resolved, settings, os)) warnings.push_back("line " + std::to_string(clash.line) + ": " + clash.text);
   return warnings;
 }
 

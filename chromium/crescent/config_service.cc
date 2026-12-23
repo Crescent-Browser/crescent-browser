@@ -62,7 +62,9 @@
 #include "crescent/theme_files.h"
 #include "crescent/theme_save.h"
 #include <native/core/config/downloads_map.h>
+#include <native/core/config/keybindings_lines.h>
 #include <native/core/config/keybindings_map.h>
+#include <native/core/config/keybindings_page.h>
 #include <native/core/config/links_map.h>
 #include <native/core/config/migrations.h>
 #include <native/core/config/boost_files.h>
@@ -149,6 +151,7 @@ constexpr int kUnheardPutOffs = 10;
 // The shortcut move's record: two hashes, a flag and the bounded sentences (config::kMaxMoveNotes), however JSON escapes them.
 constexpr size_t kMaxMoveRecordBytes = 128 * 1024;
 std::atomic<int> g_reloads{0};  // ConfigService::ReloadsForTesting
+std::atomic<int> g_unwatched_reloads{0};  // ConfigService::UnwatchedReloadsForTesting
 std::atomic<bool> g_hold_back_watchers{false};  // ConfigService::HoldBackWatchersForTesting
 std::atomic<int> g_unheard_watchers{0};  // ConfigService::AllWatchersHeardForTesting
 std::atomic<int> g_unheard_reloads{0};   // ConfigService::UnheardReloadsForTesting
@@ -163,6 +166,7 @@ std::atomic<int> g_local_look_reloads{0};         // ConfigService::LocalLookRel
 std::atomic<int> g_local_looks{0};                // ConfigService::LocalLooksForTesting
 std::atomic<bool> g_fail_local_reads{false};      // ConfigService::FailLocalReadsForTesting
 std::atomic<bool> g_hide_change_times{false};     // ConfigService::HideChangeTimesForTesting
+std::atomic<int> g_keys_text_looks{0};            // ConfigService::KeybindingsTextLooksForTesting
 std::atomic<bool> g_fail_local_lookups{false};    // ConfigService::FailLocalLookupsForTesting
 
 // What ConfigService::AfterNextReadsForTesting is to run, once, in the next reload's gap between its reads and the tidying that follows.
@@ -1001,9 +1005,21 @@ struct ConfigService::ModesState {
   int switch_serial = 0;                      // the switch (ConfigService::SetActiveMode) `turned_off` was found after
 };
 
+// keybindings.toml as Settings shows it (keybindings_text and the accessors after it).
+struct ConfigService::KeysText {
+  int watch = 0;  // which watch it answers (ConfigService::keys_watch_)
+  config::ShownFile text;
+  std::vector<config::KeyLineNote> lines;
+  base::Time read;
+  bool older_in_use = false;
+  bool operator==(const KeysText&) const = default;
+};
+
 struct ConfigService::UpdateBatch {
   std::optional<ModesState> modes;  // only when modes/ or the selected mode differs from what was last told
   std::vector<FileUpdate> files;
+  std::optional<KeysText> keys_text;  // only while a view watches it, and when it differs from what was last told (Worker::Publish)
+  bool only_keys_text = false;        // nothing else is told, and to nobody else (Worker::TellKeysText)
   bool folder_exists = false;
   bool folder_linked = false;
   bool folder_read_only = false;
@@ -1221,6 +1237,20 @@ class ConfigService::Worker {
     if (overrides == shortcut_overrides_) return;
     shortcut_overrides_ = std::move(overrides);
     if (status_written_) WriteStatusFile();  // as for the Profile names
+    // The notes say which lines these choices beat.
+    LookAtKeysText();
+    TellKeysText();
+  }
+
+  // A view shows keybindings.toml from now on (`watch` numbers its answers), or none does (0). The first answer is made of what was last read; before the first load
+  // there is none yet, and the load makes it.
+  void WatchKeysText(int watch) {
+    DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+    keys_watch_ = watch;
+    keys_shown_.reset();
+    keys_shown_news_ = false;
+    LookAtKeysText();
+    TellKeysText();
   }
 
   // Tests only: the platform watcher of this file's symbolic link target reports that it will not call again.
@@ -2010,6 +2040,8 @@ class ConfigService::Worker {
                                     (keys_changed && entries_[config::kKeybindingsFileName].status != keys_before) ||
                                     (menus_changed && entries_[config::kMenusFileName].status != menus_before));
     }
+    WriteMovedKeyLines();
+    TellKeysText();
     EnsureWatchers();
   }
 
@@ -2388,6 +2420,7 @@ class ConfigService::Worker {
     std::optional<config::LayoutResolved> layout;
     std::map<std::string, std::string> places_in_force;
     std::string keys_text;
+    std::string keys_file_text;
     if (name == config::kSettingsFileName) {
       config::SettingsResolved resolved = config::ResolveSettings(output.merged);
       output.status.warnings = std::move(resolved.warnings);
@@ -2421,6 +2454,7 @@ class ConfigService::Worker {
       }
       const config::CommandKeyIds key_ids = CommandEntryKeyIds();
       config::KeybindingsResolved resolved = config::ResolveKeybindings(keys_text, CurrentOs(), key_ids.runs, key_ids.waits);
+      keys_file_text = file.text;
       output.status.warnings = resolved.warnings;
       output.status.more_warnings = resolved.more_warnings;
       keys = std::move(resolved);
@@ -2484,8 +2518,11 @@ class ConfigService::Worker {
       // Past the cap, the order of the file says which names are in force, which the merged value's comparison does not.
       places_in_force.insert(resolved.paths.begin(), resolved.paths.end());
     }
-    const bool resolved_changed = keys != entry.keys || menus != entry.menus || live != entry.live || layout != entry.layout ||
+    // A comment above the lines of keybindings.toml moves them all: that is news for who shows the text (LookAtKeysText), and for nobody else.
+    const bool keys_moved = keys.has_value() && entry.keys.has_value() && config::SameButForLines(*keys, *entry.keys);
+    const bool resolved_changed = (keys != entry.keys && !keys_moved) || menus != entry.menus || live != entry.live || layout != entry.layout ||
                                   rules != entry.rules || places_in_force != entry.places_in_force;
+    if (keys_moved && keys != entry.keys) keys_lines_moved_ = true;
     bool changed = Keep(name, &entry, std::move(file)) || resolved_changed;
     if (overlay) {
       const std::string local_name = LocalOverlayOf(name);
@@ -2505,10 +2542,52 @@ class ConfigService::Worker {
     entry.layout = std::move(layout);
     entry.rules = std::move(rules);
     entry.places_in_force = std::move(places_in_force);
+    if (name == config::kKeybindingsFileName) {
+      if (keys_read_time_.is_null() || keys_file_text != keys_file_text_) keys_read_time_ = base::Time::Now();
+      keys_file_text_ = std::move(keys_file_text);
+      LookAtKeysText();
+    }
     return changed;
   }
 
-  void Reload(bool only_changed) {
+  // What Settings shows of keybindings.toml, from what was last read of it, while a view watches. Another text, or other notes for the same one (an entry of
+  // commands.jsonc that came, a choice of Settings), is news: the next Publish has it, else TellKeysText.
+  void LookAtKeysText() {
+    const Entry& entry = entries_[config::kKeybindingsFileName];
+    if (keys_watch_ == 0 || !entry.loaded) return;
+    ++g_keys_text_looks;
+    const config::FileState state = entry.status.state;
+    const bool reads = state == config::FileState::kOk || state == config::FileState::kSymlink || state == config::FileState::kMissing;
+    const config::CommandKeyIds ids = CommandEntryKeyIds();
+    KeysText now;
+    now.watch = keys_watch_;
+    now.text = config::ShowFile(keys_file_text_);
+    now.lines = config::ShownNotes(config::DescribeKeybindingLines(keys_file_text_, CurrentOs(), ids.runs, ids.waits, shortcut_overrides_), now.text);
+    now.read = keys_read_time_;
+    now.older_in_use = !reads && !entry.keys_text.empty();
+    if (keys_shown_ == now) return;
+    keys_shown_ = std::move(now);
+    keys_shown_news_ = true;
+  }
+
+  // A comment that moved the lines of keybindings.toml is no news to publish, but config-status.json names the lines a choice of Settings beats. It is written only
+  // when it would differ.
+  void WriteMovedKeyLines() {
+    if (std::exchange(keys_lines_moved_, false) && status_written_) WriteStatusFile();
+  }
+
+  // The news of the text that no Publish took: only who watches it hears of it (SubscribeToKeybindingsText).
+  void TellKeysText() {
+    if (!std::exchange(keys_shown_news_, false)) return;
+    UpdateBatch batch;
+    batch.keys_text = keys_shown_;
+    batch.only_keys_text = true;
+    deliver_.Run(std::move(batch));
+  }
+
+  // `watched`: the folder's watcher asked for it (only tests look at that).
+  void Reload(bool only_changed, bool watched = false) {
+    if (!watched) ++g_unwatched_reloads;
     ++g_reloads;
     const bool exists = FolderExists();
     UpdateBatch batch;
@@ -2566,6 +2645,8 @@ class ConfigService::Worker {
     batch.themed_changed = LookAtThemed();
     batch.pages_changed = LookAtPages();
     if (!batch.files.empty() || status_changed || batch.mods_changed || batch.superboosts_changed || batch.themed_changed || batch.pages_changed) Publish(std::move(batch), status_changed);
+    WriteMovedKeyLines();
+    TellKeysText();
     EnsureWatchers();
   }
 
@@ -3002,6 +3083,7 @@ class ConfigService::Worker {
     if (status_changed || !status_written_) WriteStatusFile();
     batch.folder_linked = folder_linked_;
     batch.folder_read_only = folder_read_only_;
+    if (std::exchange(keys_shown_news_, false)) batch.keys_text = keys_shown_;
     deliver_.Run(std::move(batch));
   }
 
@@ -3288,6 +3370,7 @@ class ConfigService::Worker {
       retry_timer_.Start(FROM_HERE, base::Seconds(1), base::BindOnce(&Worker::RetryWatching, base::Unretained(this)));
       return;
     }
+    watcher_asked_ = true;
     ScheduleReload();
   }
 
@@ -3316,7 +3399,7 @@ class ConfigService::Worker {
   void OnQuiet() {
     DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
     first_event_ = base::TimeTicks();
-    Reload(/*only_changed=*/true);
+    Reload(/*only_changed=*/true, /*watched=*/std::exchange(watcher_asked_, false));
   }
 
   // A local/ that is a link or a junction. Where it leads can change with no event anywhere a watcher looks (a link further along is pointed elsewhere, a junction
@@ -3524,6 +3607,12 @@ class ConfigService::Worker {
   bool watch_failure_logged_ = false;
   std::string last_status_json_;
   std::vector<config::SettingsKey> shortcut_overrides_;
+  std::string keys_file_text_;          // keybindings.toml as it was last read, also when it does not parse; empty while there is none, or it cannot be read
+  base::Time keys_read_time_;           // when that text was first read
+  int keys_watch_ = 0;                  // WatchKeysText
+  std::optional<KeysText> keys_shown_;  // LookAtKeysText
+  bool keys_shown_news_ = false;        // the UI has not been told of it
+  bool keys_lines_moved_ = false;       // the last read gave the same keys on other lines (WriteMovedKeyLines)
   std::vector<std::string> keys_notes_;
   std::vector<std::string> profile_names_;
   std::optional<config::ThemeSyncReport> theme_sync_;
@@ -3575,6 +3664,7 @@ class ConfigService::Worker {
   int look_put_offs_ = 0;            // of OnLook, since the files last matched or a read was asked for
 #endif
   base::TimeTicks first_event_;
+  bool watcher_asked_ = false;  // the folder's watcher is among those that asked for the read that is coming
   SEQUENCE_CHECKER(sequence_checker_);
 };
 
@@ -3584,6 +3674,7 @@ ConfigService::ConfigService(ConfigServiceOptions options)
           {base::MayBlock(), base::TaskPriority::USER_VISIBLE, base::TaskShutdownBehavior::BLOCK_SHUTDOWN})),
       worker_() {
   active_mode_ = options_.active_mode;
+  keys_text_subscribers_.set_removal_callback(base::BindRepeating(&ConfigService::KeysTextSubscriberGone, base::Unretained(this)));
   worker_.emplace(file_runner_, options_, base::BindPostTaskToCurrentDefault(base::BindRepeating(&ConfigService::OnUpdates, weak_factory_.GetWeakPtr())));
 }
 
@@ -3697,6 +3788,23 @@ void ConfigService::RemoveObserver(ConfigObserver* observer) {
 base::CallbackListSubscription ConfigService::Subscribe(base::RepeatingClosure callback) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   return subscribers_.Add(std::move(callback));
+}
+
+base::CallbackListSubscription ConfigService::SubscribeToKeybindingsText(base::RepeatingClosure callback) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  if (keys_text_subscribers_.empty()) worker_.AsyncCall(&Worker::WatchKeysText).WithArgs(++keys_watch_);
+  return keys_text_subscribers_.Add(std::move(callback));
+}
+
+void ConfigService::KeysTextSubscriberGone() {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  if (!keys_text_subscribers_.empty()) return;
+  ++keys_watch_;  // an answer that is on its way is for nobody
+  worker_.AsyncCall(&Worker::WatchKeysText).WithArgs(0);
+  keys_text_ = config::ShownFile();
+  keys_lines_.clear();
+  keys_read_time_ = base::Time();
+  keys_older_in_use_ = false;
 }
 
 base::CallbackListSubscription ConfigService::SubscribeToMods(base::RepeatingClosure callback) {
@@ -3872,6 +3980,9 @@ void ConfigService::OnThemeSaved(ConfigThemeCallback callback, ThemeSaved saved)
 }
 
 // static
+int ConfigService::KeybindingsTextLooksForTesting() { return g_keys_text_looks.load(); }
+
+// static
 int ConfigService::ReloadsForTesting() { return g_reloads.load(); }
 
 // static
@@ -3879,6 +3990,9 @@ void ConfigService::HoldBackWatchersForTesting(bool held) { g_hold_back_watchers
 
 // static
 bool ConfigService::AllWatchersHeardForTesting() { return g_unheard_watchers.load() == 0; }
+
+// static
+int ConfigService::UnwatchedReloadsForTesting() { return g_unwatched_reloads.load(); }
 
 // static
 int ConfigService::UnheardReloadsForTesting() { return g_unheard_reloads.load(); }
@@ -3936,6 +4050,18 @@ void ConfigService::SetDefaultsFolderForTesting(const base::FilePath& folder) { 
 
 void ConfigService::OnUpdates(UpdateBatch batch) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  // First, so that whoever hears of the file's status below finds the text that goes with it.
+  const bool keys_text_changed = batch.keys_text.has_value() && batch.keys_text->watch == keys_watch_;
+  if (keys_text_changed) {
+    keys_text_ = std::move(batch.keys_text->text);
+    keys_lines_ = std::move(batch.keys_text->lines);
+    keys_read_time_ = batch.keys_text->read;
+    keys_older_in_use_ = batch.keys_text->older_in_use;
+  }
+  if (batch.only_keys_text) {
+    if (keys_text_changed) keys_text_subscribers_.Notify();
+    return;
+  }
   loaded_ = true;
   folder_exists_ = batch.folder_exists;
   folder_linked_ = batch.folder_linked;
@@ -4000,6 +4126,7 @@ void ConfigService::OnUpdates(UpdateBatch batch) {
   }
   if (modes_changed) TellModeChanged();
   subscribers_.Notify();
+  if (keys_text_changed) keys_text_subscribers_.Notify();
   if (mods_changed) mods_subscribers_.Notify();
   if (superboosts_changed) superboost_subscribers_.Notify();
   if (batch.pages_changed) pages_subscribers_.Notify();

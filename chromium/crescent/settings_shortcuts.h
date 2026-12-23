@@ -9,6 +9,7 @@
 #include <utility>
 #include <vector>
 #include "base/callback_list.h"
+#include "base/files/file_path.h"
 #include "base/values.h"
 #include "base/functional/callback.h"
 #include "components/prefs/pref_service.h"
@@ -17,6 +18,7 @@
 #include "crescent/use_both_policy.h"
 #include <native/core/config/keybindings_edit.h>
 #include <native/core/config/keybindings_map.h>
+#include <native/core/config/keybindings_page.h>
 #if defined(__OBJC__)
 @class NSEvent;
 #endif
@@ -112,7 +114,7 @@ void SetFileKeymap(FileKeymap keymap);
 // chord is free of the browser's shipped keys and of keybindings.toml, for the commands that have no key from the file. The page gets such a key first.
 void SetSuperBoostKeys(std::vector<std::pair<std::vector<std::string>, config::KeyChord>> keys);
 base::CallbackListSubscription SubscribeFileKeymap(base::RepeatingClosure callback);
-// Told each time keybindings.toml is read again, also when no key is different for it.
+// Told each time keybindings.toml is read again and is not the same but for its comments, also when no key is different for it.
 base::CallbackListSubscription SubscribeFileReread(base::RepeatingClosure callback);
 // Whether a sequence of the file starts with this key.
 bool StartsASequence(const FileKeymap& keymap, const ui::Accelerator& accelerator);
@@ -157,7 +159,20 @@ std::vector<std::u16string> ShortcutTriggersOf(const ConfigService* service, int
 // What a command is called in Settings; an entry of commands.jsonc goes by its id.
 std::u16string CommandDisplayName(const std::string& id);
 // The first thing the file's reader skipped, as the Shortcuts page shows it ("keybindings.toml, line 4: ..."); empty when there is nothing.
+// What is true of another system names it ("line 4: on macOS: ...").
 std::u16string ShortcutFileWarning(const ConfigService* service);
+
+// ---- Settings > Shortcuts > Keybindings file ----
+// The page as it is now, from what the service last read of the file (config::BuildKeybindingsPage says what it holds). `service` may be null. The caller is subscribed to
+// the text (ConfigService::SubscribeToKeybindingsText), or the page says only that the file is being read. `read_at` is
+// ConfigService::keybindings_read_time() as the person reads a time.
+config::KeybindingsPage KeybindingsPageNow(const ConfigService* service, bool only_changes, std::string read_at);
+// A path as Settings shows it: with ~ for the home folder.
+std::string PathForShow(const base::FilePath& path, const base::FilePath& home);
+struct CommandPathFacts;
+// Why Open in Editor does not ask the system to open keybindings.toml, or empty: the file has gone, what its name leads to is a folder or would start a program (the file
+// may be a link to anything), or it is a link on Windows, where what it leads to is not looked at.
+std::u16string KeybindingsOpenRefusal(const CommandPathFacts& facts);
 // What the editor of one command holds when Save is pressed.
 struct ShortcutDraft {
   bool recorded = false;  // a key was recorded, whether or not it differs from the one shown

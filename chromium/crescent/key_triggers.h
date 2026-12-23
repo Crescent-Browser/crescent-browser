@@ -11,7 +11,10 @@
 #include <string_view>
 #include <vector>
 
+#include "base/callback_list.h"
 #include "base/functional/callback.h"
+#include "base/memory/raw_ptr.h"
+#include "components/prefs/pref_change_registrar.h"
 #include "crescent/settings_shortcuts.h"
 #include <native/core/config/key_sequence.h>
 #include "ui/events/gesture_event_details.h"
@@ -80,6 +83,27 @@ class KeySequenceSession {
   std::optional<int> taken_key_;  // the last key taken, whose repeats are taken too
   uintptr_t window_ = 0;
   bool synthesized_ = false;
+};
+
+// The keymap as a handler of sequences gets it: without the sequences whose first key a choice saved in Settings has. The choice wins over every line of that key,
+// and a handler sees the key before the choice is looked up. (A saved choice is always a key, so no side button or swipe is ever left out.)
+FileKeymap KeymapForSequences(FileKeymap keymap, const std::vector<ShortcutOverride>& choices);
+// Gives `take` that keymap at once, and again each time the file is read or the saved choices change.
+class SequenceFeed {
+ public:
+  // `local_state` may be null, and otherwise outlives this.
+  SequenceFeed(PrefService* local_state, base::RepeatingCallback<void(const FileKeymap&)> take);
+  SequenceFeed(const SequenceFeed&) = delete;
+  SequenceFeed& operator=(const SequenceFeed&) = delete;
+  ~SequenceFeed();
+
+ private:
+  void Give();
+
+  const raw_ptr<PrefService> local_state_;
+  const base::RepeatingCallback<void(const FileKeymap&)> take_;
+  base::CallbackListSubscription changed_, read_again_;
+  PrefChangeRegistrar choices_;
 };
 
 // What a side button ("4", "5") or swipe ("swipe3_left") does in place of its own meaning; none when no line says anything about it, so it does what it did.

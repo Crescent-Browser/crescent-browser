@@ -158,6 +158,9 @@ CommandPathFacts LookAtCommandPath(const base::FilePath& path, const base::FileP
   base::File::Info info;
   if (facts.real.empty() || !base::GetFileInfo(facts.real, &info)) return facts;
   facts.exists = true;
+#if BUILDFLAG(IS_WIN)
+  facts.unfollowed_link = base::IsLink(path);  // MakeAbsoluteFilePath follows none here
+#endif
   facts.folder = info.is_directory;
   facts.program = StartsAProgram(facts.real, facts.folder);
   if (!facts.program) return facts;

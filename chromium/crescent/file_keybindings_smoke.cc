@@ -1327,6 +1327,12 @@ void EditorAndWarning() {
   Check(WaitUntil([&] { return !crescent::ShortcutFileWarning(service.get()).empty(); }), "a key the system keeps is said");
   const std::u16string warning = crescent::ShortcutFileWarning(service.get());
   Check(warning.starts_with(u"keybindings.toml, line 2: ") && warning.find(u"so Crescent can't use it") != std::u16string::npos, "with its line");
+
+  // A mistake under another system's header names that system, since the page shows no header.
+  const bool mac = kOs == config::Os::kMac;
+  world.Write("keybindings.toml", std::string(mac ? "[linux]" : "[macos]") + "\n\"nope\" = \"tab.new\"\n");
+  Check(WaitUntil([&] { return crescent::ShortcutFileWarning(service.get()).starts_with(mac ? u"keybindings.toml, line 2: on Linux: " : u"keybindings.toml, line 2: on macOS: "); }),
+        "and another system's by its name");
   service.reset();
 }
 

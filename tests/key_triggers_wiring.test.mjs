@@ -29,10 +29,16 @@ test('the headers browser_view includes are public where a target lists them', (
 
 test('the monitor and the subscriptions go when the browser quits', () => {
   const mac = read('chromium/crescent/settings_platform_mac.mm');
-  assert.match(mac, /AddAppTerminatingCallback[\s\S]*?held->changed = \{\};[\s\S]*?held->read_again = \{\};[\s\S]*?Sequences\(\)\.Shutdown\(\);/);
+  assert.match(mac, /AddAppTerminatingCallback[\s\S]*?held->feed\.reset\(\);[\s\S]*?Sequences\(\)\.Shutdown\(\);/);
 });
 
 test('a first key that is the input method\'s is not taken by the lookup of single keys either', () => {
   assert.match(read('chromium/crescent/settings_platform_mac.mm'),
-    /if \(StartsASequence\(file, accelerator\) && KeyGoesToInputMethod\(event, MacInputMethodIsOn\(\)\)\) return \{false, fallback\};/);
+    /if \(!ResolveShortcut\(keys, accelerator, std::nullopt\)\.customized && StartsASequence\(file, accelerator\) && KeyGoesToInputMethod\(event, MacInputMethodIsOn\(\)\)\) return \{false, fallback\};/);
+});
+
+test('the browser\'s sequences come through the feed that leaves out a saved choice\'s, and no other way', () => {
+  const mac = read('chromium/crescent/settings_platform_mac.mm');
+  assert.match(mac, /std::make_unique<SequenceFeed>\(g_browser_process->local_state\(\),\s*base::BindRepeating\(\[\]\(const FileKeymap& keymap\) \{ Sequences\(\)\.SetKeymap\(keymap\); \}\)\)/);
+  assert.equal(mac.match(/SetKeymap\(/g).length, 1);
 });
