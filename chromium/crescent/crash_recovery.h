@@ -120,8 +120,17 @@ void MakeUnpinned(sessions::SessionWindow& window, const PresentPins& present);
 // Tells `present` the pins removed from `profile` that a saved session may still hold, an unpin still waiting to be carried out included. Every restore asks it
 // (chrome/browser/sessions/session_restore.cc); it is defined with the window pins (window_pins.cc).
 void AddRemovedPins(Profile* profile, PresentPins* present);
-// Says a pin was brought back by a session restore, which tells it from one made since (kept_pins.h). Defined with the window pins too.
-void NotePinRestored(content::WebContents* contents);
+// Says a pin was brought back by a session restore, which tells it from one made since (kept_pins.h). `pins_only_from`: after the start that restores the pins only,
+// the id the tab had in that session, which stays the one to recover until the crash question is answered; 0 otherwise. Defined with the window pins too.
+void NotePinRestored(content::WebContents* contents, int pins_only_from);
+
+// The ids a tab an unpin left open is noted under (kUnpinnedTabsPref): its own, and the one it had in the session it was put back from (`restored_from`: id -> that
+// id), which is all a second crash before the question is answered leaves to know it by.
+inline std::vector<int> SessionTabIds(int tab, const std::map<int, int>& restored_from) {
+  std::vector<int> ids = {tab};
+  if (const auto from = restored_from.find(tab); from != restored_from.end()) ids.push_back(from->second);
+  return ids;
+}
 
 // Which tabs of a saved window to restore, in order. The panes of a split view
 // are kept or skipped together: the split is skipped when any pane of it is

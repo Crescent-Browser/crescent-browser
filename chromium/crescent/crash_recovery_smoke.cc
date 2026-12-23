@@ -206,6 +206,22 @@ void TestUnpinned() {
   CHECK(crescent::TabsToRestore(AsRecovery(parted), RecoveryMode::kAll, one) == std::vector<bool>({true, false}));
 }
 
+// A second crash while "Restore pages?" is still open: the pin the pins-only start put back has a new tab id, nothing is saved, and the session to recover is still the
+// first one. The unpin is noted under both.
+void TestUnpinnedAfterSecondCrash() {
+  sessions::SessionWindow window;
+  window.tabs.push_back(Saved(true, "a", 11, "https://a.example/"));  // the first run's session
+  const std::map<int, int> restored_from = {{501, 11}};               // the pins-only start: its tab 501 is that session's 11
+  CHECK(crescent::SessionTabIds(501, restored_from) == std::vector<int>({501, 11}));
+  CHECK(crescent::SessionTabIds(502, restored_from) == std::vector<int>({502}));
+  PresentPins present;
+  present.Removed("a");
+  for (const int id : crescent::SessionTabIds(501, restored_from)) present.Unpinned("a", id);
+  crescent::MakeUnpinned(window, present);
+  CHECK(!window.tabs[0]->pinned);
+  CHECK(crescent::TabsToRestore(AsRecovery(window), RecoveryMode::kAll, present) == std::vector<bool>({true}));
+}
+
 void TestSelectedTab() {
   const std::vector<bool> keep = {true, false, true, false, true};
   CHECK_EQ(crescent::SelectedAfterTrim(keep, 0), 0);
@@ -314,6 +330,7 @@ int main() {
   TestSplits();
   TestRemoved();
   TestUnpinned();
+  TestUnpinnedAfterSecondCrash();
   TestSelectedTab();
   TestTodayOnly();
   TestGuardLifecycle();

@@ -28,7 +28,7 @@ test('a pin session restore brought back is told from one made since, and takes 
   assert.match(pins, /for \(const auto& \[restored, saved\] : stands\) TakeSavedIdentity\(profile\.get\(\), windows, restored, saved\);/);
   assert.match(pins, /data\[kArchiveTabIdentityKey\] = saved;\n\s*RestoreStash\(contents, data\);\n\s*SetPinned\(contents, true\);/);
   const patch = readFileSync(join(root, '..', 'patches', '0004-pinned-stash-lifecycle.patch'), 'utf8').replace(/\r\n/g, '\n');
-  assert.match(patch, /\+    if \(tab\.pinned\) \{\n\+      crescent::NotePinRestored\(web_contents\);/);
+  assert.match(patch, /\+    if \(tab\.pinned\) \{\n\+      crescent::NotePinRestored\(web_contents,/);
 });
 
 test('one pass of a Profile waits at a time', () => {
