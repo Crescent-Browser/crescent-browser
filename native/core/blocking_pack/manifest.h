@@ -30,7 +30,7 @@ struct Manifest {
   int64_t size = 0;
   std::string sha256;           // 64 lowercase hex digits
   std::string min_app_version;  // MAJOR.MINOR.PATCH
-  std::vector<std::string> revoked;  // versions a device must not use
+  std::vector<std::string> revoked;  // versions a device must not use; `version` itself may be one
 };
 
 enum class Result {
@@ -63,10 +63,11 @@ std::optional<int> CompareVersions(std::string_view a, std::string_view b);
 enum class Step {
   kKeep,      // nothing to do
   kDownload,  // fetch the named pack and use it
-  kDrop,      // the pack in use is revoked and nothing newer is named: use the blocker in the app
+  kDrop,      // the pack in use is revoked and nothing newer is named: remove it, and use the blocker in the app
 };
-// What an accepted manifest asks of a device whose pack in use is `installed` (empty: none). A pack is only ever replaced by a newer one (Chromium refuses the
-// rest), so a recall names a new version with older contents, or revokes the one in use.
+// What an accepted manifest asks of a device whose pack in use is `installed` (empty: none). A pack in use is only ever replaced by a newer one (Chromium refuses the
+// rest). So a recall either names a new version with older contents, which replaces the bad one at once; or revokes the bad one and names an older version, which is
+// installed at the next check after the bad one is gone; or revokes the version it names itself, which means that there is no pack to use.
 Step NextStep(const Manifest& manifest, std::string_view installed);
 
 }  // namespace crescent::blocking_pack

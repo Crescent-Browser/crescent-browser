@@ -112,7 +112,7 @@ async function newProfile(name, {ads = true, prefs = {}} = {}) {
   return profile;
 }
 let latest = null;                                       // for the message of a failed run
-const start = async (profile, {switches = true, extraArgs = []} = {}) => latest = await H.launch(profile, {resolver, background: false,
+const start = async (profile, {switches = true, extraArgs = []} = {}) => latest = await H.launch(profile, {resolver, background: false, externalProviders: true,
   extraArgs: ['--enable-logging=stderr', '--vmodule=blocking_pack*=1', ...(switches ? [`--crescent-blocking-pack-id=${PACK_ID}`,
     `--crescent-blocking-pack-url=http://127.0.0.1:${PORT}/pack-manifest.json`, `--crescent-blocking-pack-key=${KEY}`] : []), ...extraArgs]});
 
@@ -269,15 +269,20 @@ try {
     assert.equal(await packVersion(browser), v4.version);
     ok('A_GOOD_PACK_AFTER_A_SILENT_ONE_TAKES_OVER_AGAIN');
   }
-  // --- 9. Revoked: gone, and the blocker in the app is back.
+  // --- 9. Revoked, with an older version to go back to; then revoked with none.
   {
     serve(v1, 8, {revoked: [v4.version]});
+    await waitFor(async () => (await packVersion(browser)) === v1.version, {timeout: 60000, step: 500, what: 'the older pack'});
+    await handedOver(browser);
+    assert.equal(await adsReached(browser), 0);
+    ok('A_REVOKED_PACK_GIVES_WAY_TO_THE_OLDER_ONE_THAT_IS_NAMED');
+    serve(v1, 9, {revoked: [v4.version, v1.version]});
     await floorBack(browser);
     assert.equal(await packVersion(browser), null);
     assert.equal(await adsReached(browser), 0);
     await stop(browser);
     await assert.rejects(stat(join(profile.udd, 'Crescent Blocking Pack', 'pack.json')));
-    ok('A_REVOKED_PACK_IS_REMOVED_AND_THE_BLOCKER_IN_THE_APP_TAKES_OVER');
+    ok('WITH_NO_PACK_TO_USE_IT_IS_REMOVED_AND_THE_BLOCKER_IN_THE_APP_TAKES_OVER');
   }
   // --- 10. Nothing outside the loopback server, and nothing that names the pack.
   {

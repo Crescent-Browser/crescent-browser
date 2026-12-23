@@ -35,7 +35,7 @@ A minute after the start and every 4 to 6 hours, while ad blocking is on, the br
 `{"payload": "<base64 of the manifest>", "signatures": [{"keyId", "signature"}]}`, and the manifest: `type` ("crescent-blocking-pack"), `schemaVersion` (1), `sequence`, `packId`, `version`, `url`, `size`, `sha256`, `minAppVersion`, `revoked`.
 
 - Ed25519 over the manifest's bytes exactly as published. Checked in order: envelope, signature, fields, pack id, `sequence` not below the last one accepted, app version; then the file's size and SHA-256; then Chromium checks the CRX's own signature.
-- `revoked` lists versions a device must not use. A recall is a **new** version with older contents, because Chromium refuses to go back; if there is none, the version in use is revoked and the blocker in the app takes over.
+- `revoked` lists versions a device must not use. Chromium never replaces a pack by an older one, so there are three recalls: publish a **new** version with older contents, which replaces the bad one at once; or revoke the bad one and name an older version, which is installed at the next check after the bad one is gone (the blocker in the app covers the time between); or revoke the named version itself: no pack, the blocker in the app does the work.
 - Nothing expires. A failed fetch, a refused manifest or a wrong file changes nothing.
 - The requests carry no cookie, identifier or installed version, and may reach only that repository's releases (`request_policy.cc`).
 - `tools/release/blocking_pack_manifest.py` writes a manifest; `tests/fixtures/blocking-pack-manifest-vectors.json` holds the cases both sides pass.

@@ -69,7 +69,7 @@ def build_vectors(ed25519):
             'version-text': {'version': '1.0-beta'}, 'version-five-numbers': {'version': '1.2.3.4.5'}, 'url-http': {'url': 'http://github.com/x'},
             'size-zero': {'size': 0}, 'size-too-large': {'size': bpm.MAX_PACK + 1}, 'sha256-upper': {'sha256': 'AB' * 32},
             'app-version-short': {'minAppVersion': '0.2'}, 'revoked-text': {'revoked': '2026.1220.1'},
-            'revokes-itself': {'revoked': ['2026.1223.1']}, 'revokes-itself-spelled-otherwise': {'revoked': ['2026.1223.01']}}.items():
+            'revoked-not-a-version': {'revoked': ['all']}}.items():
         cases.append(case(name, 'invalid-field', envelope({**good, **change})))
     missing = {k: v for k, v in good.items() if k != 'revoked'}
     cases.append(case('missing-field', 'invalid-field', envelope(missing)))
@@ -84,6 +84,10 @@ def build_vectors(ed25519):
                 {'version': '2.0', 'revoked': ['2.1'], 'installed': '2.1.0', 'step': 'drop'},
                 {'version': '2.2', 'revoked': ['2.1'], 'installed': '2.1', 'step': 'download'},
                 {'version': '2.0', 'revoked': ['1.0'], 'installed': '2.0', 'step': 'keep'},
+                {'version': '2.0', 'revoked': ['2.1'], 'installed': '', 'step': 'download'},
+                {'version': '2.0', 'revoked': ['2.0.0'], 'installed': '2.0', 'step': 'drop'},
+                {'version': '2.0', 'revoked': ['2.0'], 'installed': '', 'step': 'keep'},
+                {'version': '2.0', 'revoked': ['2.0'], 'installed': '1.0', 'step': 'keep'},
             ]}
 
 
@@ -133,9 +137,10 @@ class BlockingPackManifest(unittest.TestCase):
         with self.assertRaises(ValueError):
             bpm.read_crx(b'PK not a crx at all')
 
-    def test_the_current_version_is_not_revoked(self):
+    def test_what_is_revoked_is_a_version(self):
         with self.assertRaises(ValueError):
-            bpm.make_manifest(**{**BASE, 'revoked': [BASE['version']]})
+            bpm.make_manifest(**{**BASE, 'revoked': ['all']})
+        self.assertEqual(bpm.make_manifest(**{**BASE, 'revoked': [BASE['version']]})['revoked'], [BASE['version']])
 
 
 if __name__ == '__main__':

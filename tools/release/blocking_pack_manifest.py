@@ -7,6 +7,8 @@ tests/fixtures/blocking-pack-manifest-vectors.json.
                                    --key-id ID --private-key PEM --output FILE
   blocking_pack_manifest.py show   FILE
 
+`--revoked` lists versions a browser must stop using. Naming the pack's own version there tells every browser to use no pack.
+
 The pack's id and version are read from the CRX itself. Nothing here creates a key, and no key belongs in a repository: the
 description's key is the owner's, and is another key than the one the CRX is signed with.
 """
@@ -79,8 +81,8 @@ def read_crx(data):
 
 
 def make_manifest(*, pack_id, version, url, size, sha256, sequence, min_app_version, revoked=()):
-    if not VERSION.fullmatch(version) or any(not VERSION.fullmatch(v) or v == version for v in revoked):
-        raise ValueError('A pack version is 1 to 4 numbers, and the current one is not revoked.')
+    if not VERSION.fullmatch(version) or any(not VERSION.fullmatch(v) for v in revoked):
+        raise ValueError('A pack version is 1 to 4 numbers.')
     if not APP_VERSION.fullmatch(min_app_version) or not url.startswith('https://') or sequence < 1 or not 0 < size <= MAX_PACK:
         raise ValueError('A field of the description is not usable.')
     return {'type': TYPE, 'schemaVersion': 1, 'sequence': sequence, 'packId': pack_id, 'version': version, 'url': url,

@@ -98,7 +98,7 @@ std::optional<Manifest> ReadManifest(std::string_view bytes) {
   const Value* revoked = root.Get("revoked");
   if (!revoked->is_array() || revoked->values.size() > 256) return std::nullopt;
   for (const Value& version : revoked->values) {
-    if (!version.is_string() || !VersionParts(version.string) || CompareVersions(version.string, manifest.version) == 0) return std::nullopt;
+    if (!version.is_string() || !VersionParts(version.string)) return std::nullopt;
     manifest.revoked.push_back(version.string);
   }
   return manifest;
@@ -163,10 +163,11 @@ std::optional<int> CompareVersions(std::string_view a, std::string_view b) {
 }
 
 Step NextStep(const Manifest& manifest, std::string_view installed) {
-  if (installed.empty() || CompareVersions(installed, manifest.version).value_or(-1) < 0) return Step::kDownload;
-  const bool revoked = std::any_of(manifest.revoked.begin(), manifest.revoked.end(),
-                                   [installed](const std::string& version) { return CompareVersions(version, installed) == 0; });
-  return revoked ? Step::kDrop : Step::kKeep;
+  const auto revoked = [&manifest](std::string_view version) {
+    return std::any_of(manifest.revoked.begin(), manifest.revoked.end(), [version](const std::string& entry) { return CompareVersions(entry, version) == 0; });
+  };
+  if (!revoked(manifest.version) && (installed.empty() || CompareVersions(installed, manifest.version).value_or(-1) < 0)) return Step::kDownload;
+  return !installed.empty() && revoked(installed) ? Step::kDrop : Step::kKeep;
 }
 
 }  // namespace crescent::blocking_pack
