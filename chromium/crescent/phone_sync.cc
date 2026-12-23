@@ -132,7 +132,6 @@ constexpr char kOtherDevices[] = "your phones or other Macs";  // where what did
 #endif
 constexpr base::TimeDelta kPairingCodeLife = base::Minutes(10);
 constexpr base::TimeDelta kPurgeEvery = base::Hours(1);       // PurgeNow, while the Hub runs
-constexpr base::TimeDelta kMoveHoldLimit = base::Seconds(60);  // a hold on snapshots that no move gives back is let go after this (the move itself is taken back by its watchdog at 30 s)
 
 std::string Json(base::DictValue dict) {
   return base::WriteJson(dict).value_or("{}");
@@ -1832,7 +1831,7 @@ void PhoneSync::EndSpaceMove(uint64_t token) {
   }
 }
 
-// A token that no one gave back (the move was lost without a word) is let go after a minute, for that move alone.
+// A token that no one gave back (the move was lost without a word) is let go after kMoveHoldLimit (profile_delete_policy.h), for that move alone.
 void PhoneSync::ExpireMoveHolds() {
   const base::TimeTicks now = base::TimeTicks::Now();
   std::vector<uint64_t> expired;

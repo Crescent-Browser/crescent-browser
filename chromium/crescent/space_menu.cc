@@ -150,8 +150,6 @@ using Window = base::WeakPtr<BrowserWindowInterface>;
 DEFINE_LOCAL_ELEMENT_IDENTIFIER_VALUE(kSpaceNameField);
 DEFINE_LOCAL_ELEMENT_IDENTIFIER_VALUE(kProfileNameField);
 
-constexpr base::TimeDelta kMoveWatchdog = base::Seconds(40);  // a move that has not finished by then, counted from its start (a receiving Profile that is slow to load included), is taken back: before the dialog that waits for it gives up (45 s) and phone sync lets go of its hold (60 s)
-
 Profile* LoadedProfile(const base::FilePath& path) {
   auto* manager = g_browser_process->profile_manager();
   return manager ? manager->GetProfileByPath(path) : nullptr;
@@ -1784,6 +1782,18 @@ std::vector<std::string> DeadSpaces(PrefService* prefs) {
   return dead;
 }
 
+// The ids of the Profile's Spaces, in the order of its registry.
+std::vector<std::string> SpaceIdsInOrder(PrefService* prefs) {
+  std::vector<std::string> ids;
+  if (const base::ListValue* spaces = prefs->GetDict(kWorkspaceRegistryPref).FindList("spaces")) {
+    for (const base::Value& value : *spaces) {
+      const base::DictValue* space = value.GetIfDict();
+      if (const std::string* id = space ? space->FindString("id") : nullptr) ids.push_back(*id);
+    }
+  }
+  return ids;
+}
+
 std::set<std::string> SpaceIdsOf(PrefService* prefs) {
   std::set<std::string> ids;
   const base::DictValue& registry = prefs->GetDict(kWorkspaceRegistryPref);
@@ -1852,13 +1862,23 @@ void SweepDeadSpacesIn(Profile* profile) {
       spaces.push_back(TabSpace(model->GetWebContentsAt(i)));
     }
     std::vector<base::WeakPtr<content::WebContents>> closing;
-    for (const size_t i : TabsOfDeadSpaces(dead, registry_ids, spaces)) closing.push_back(contents[i]);
-    // A pin a move did not carry is kept in Home under the identity its old tab in the session still has: the tab closes, the pin stays.
-    std::vector<std::pair<std::string, std::string>> pins;
-    if (const auto retained = RetainedProfilePins(profile)) {
-      for (const RetainedPin& pin : *retained) pins.emplace_back(pin.identity, pin.space);
+    bool rehomed = false;
+    for (const size_t i : TabsOfDeadSpaces(dead, registry_ids, spaces)) {
+      // A page or a pin the person made in a Space whose move a start took back, restored only now: it goes to Home.
+      if (!DeadTabStays(profile->GetPrefs()->GetDict(kDeadSpaceCopiesPref), spaces[i], TabArchiveIdentity(contents[i].get()))) {
+        closing.push_back(contents[i]);
+      } else if (const std::string home = SpaceToRehomeInto(SpaceIdsInOrder(profile->GetPrefs()), spaces[i]); !home.empty()) {
+        SetTabSpace(contents[i].get(), home);
+        SetTabFolder(contents[i].get(), std::string());
+        rehomed = true;
+      }
     }
+    // A pin a move did not carry is kept in Home under the identity its old tab in the session still has: the tab closes, the pin stays. Every saved record is asked, the open tabs' too: that
+    // old tab holds the identity.
+    std::vector<std::pair<std::string, std::string>> pins;
+    for (const RetainedPin& pin : SavedProfilePins(profile)) pins.emplace_back(pin.identity, pin.space);
     CloseCopies(profile, closing, PinsKeptInLivingSpaces(pins, registry_ids));
+    if (rehomed) RefreshAll();
   }
 }
 
@@ -1983,17 +2003,6 @@ void StartDeadSpaceSweep() {
 }
 void DeadTabClosing::Again() { DeadSpaceWatcher::Get()->ScheduleSweepAfter(profile_, kSweepAgainAfter); }
 
-// The ids of the Profile's Spaces, in the order of its registry.
-std::vector<std::string> SpaceIdsInOrder(PrefService* prefs) {
-  std::vector<std::string> ids;
-  if (const base::ListValue* spaces = prefs->GetDict(kWorkspaceRegistryPref).FindList("spaces")) {
-    for (const base::Value& value : *spaces) {
-      const base::DictValue* space = value.GetIfDict();
-      if (const std::string* id = space ? space->FindString("id") : nullptr) ids.push_back(*id);
-    }
-  }
-  return ids;
-}
 // Every window of a Profile gives up the pages a move added to Space `space` (the tabs of it whose identity the move carried), and the Profile does not keep the pins it added: a move that stops after
 // its pages arrived leaves them in one Profile only. A page or a pin the person made in the Space meanwhile has another identity and is not touched here.
 void TakeBackAddedTabs(Profile* receiving, const std::string& space, const std::set<std::string>& moved) {
@@ -2038,9 +2047,17 @@ void RehomeLeftovers(Profile* profile, const std::string& from, const std::strin
   RehomeRetainedPins(profile, from, to, moved);
 }
 
-// Records a Space's id as dead in a Profile and sweeps it (SweepDeadSpacesIn).
-void MarkSpaceDead(Profile* profile, const std::string& id) {
+// Records a Space's id as dead in a Profile and sweeps it (SweepDeadSpacesIn). `copied`: what a move that is taken back had copied into it; null for one the Profile has lost.
+void MarkSpaceDead(Profile* profile, const std::string& id, const std::set<std::string>* copied = nullptr) {
   PrefService* prefs = profile->GetPrefs();
+  base::DictValue copies = prefs->GetDict(kDeadSpaceCopiesPref).Clone();
+  copies.Remove(id);
+  if (copied) {
+    base::ListValue identities;
+    for (const std::string& identity : *copied) identities.Append(identity);
+    copies.Set(id, std::move(identities));
+  }
+  prefs->SetDict(kDeadSpaceCopiesPref, std::move(copies));
   base::ListValue list;
   for (const std::string& dead : DeadSpacesAfterRollback(DeadSpaces(prefs), id)) list.Append(dead);
   prefs->SetList(kDeadSpacesPref, std::move(list));
@@ -2069,8 +2086,8 @@ bool UndoAdoption(const base::FilePath& target, const std::string& adopted, cons
   if (!FindSpace(prefs, adopted)) return true;
   // What the move did not add to the Space (a pin or a page the person made in it while the move waited) is KEPT: it goes to the Profile's Home, and is not left with the id of a Space that is
   // about to be dead (a tab with a dead id is what the sweep closes). A Profile whose only Space is the adopted one (a new Profile) gets its Home first, so that there is somewhere to keep it, and only
-  // then is the id dead. `moved` is what the move carried, known to a move that stops in this process (a failure, the watchdog): its copies are closed and forgotten, the rest is kept. The start's
-  // repair knows only the journal (`moved` is null): it keeps nothing, and the sweep closes what the Profile's session restores under the dead id.
+  // then is the id dead. `moved` is what the move carried (in this process, or listed in its journal entry): its copies are closed and forgotten, the rest is kept, also what the Profile's session
+  // restores later. An entry of an earlier build has no list (`moved` is null): nothing is kept, and the sweep closes what is restored under the dead id.
   if (moved) {
     const std::string home = HomeBesides(prefs, adopted);
     if (home.empty()) return false;
@@ -2083,7 +2100,7 @@ bool UndoAdoption(const base::FilePath& target, const std::string& adopted, cons
   prefs->SetDict(kWorkspaceRegistryPref, std::move(registry));
   // In the same write: the Space's id is dead. Its pins may be in the Profile's session already (its timer, or the forced write), and a tab restored with a Space the registry does not have is shown
   // in Home: the sweep closes them (SweepDeadSpaces), so a move taken back leaves no duplicates of what the old Profile still has.
-  MarkSpaceDead(profile, adopted);
+  MarkSpaceDead(profile, adopted, moved);
   return true;
 }
 
@@ -2118,9 +2135,6 @@ void ClearMoveJournal(const MoveJournalEntry& entry) {
 
 // The Hub ids of the Space, its folders and its pins go with it to the receiving Profile only when the move is final (the entry's mark is on disk) and before the old Profile loses the Space, so that
 // nothing is noted as removed there while its Hub id is still bound there; a start that finishes a move moves them then. A move that is taken back must leave the old Profile's ids as they were.
-// How long a move waits for phone sync to save its Hub ids. Two such waits (the ids there, and back again) after the watchdog's 30 seconds stay under the minute after which phone sync lets a
-// move's hold go.
-constexpr base::TimeDelta kIdsWait = base::Seconds(14);
 void NoteMovedWithin(phone_sync::MovedSpace moved, base::OnceCallback<void(IdsTransfer)> then) {
   // The first answer counts: phone sync's, or that none came in time.
   auto once = std::make_shared<base::OnceCallback<void(IdsTransfer)>>(std::move(then));
@@ -2129,13 +2143,19 @@ void NoteMovedWithin(phone_sync::MovedSpace moved, base::OnceCallback<void(IdsTr
         if (*once) std::move(*once).Run(result);
       },
       once);
-  base::SingleThreadTaskRunner::GetCurrentDefault()->PostDelayedTask(FROM_HERE, base::BindOnce(answer, IdsTransfer::kNoAnswer), kIdsWait);
+  base::SingleThreadTaskRunner::GetCurrentDefault()->PostDelayedTask(FROM_HERE, base::BindOnce(answer, IdsTransfer::kNoAnswer), kMoveIdsWait);
   phone_sync::PhoneSync::Get()->NoteMovedSpace(std::move(moved), answer);
 }
-// The ids of a move the old Profile keeps the Space of after all, made its own again as far as that goes.
-void GiveHubIdsBack(const MoveJournalEntry& entry) {
+// The ids of a move the old Profile keeps the Space of after all, made its own again as far as that goes. `then` hears whether there is nothing more to wait for: read back as its own, or the ids file
+// cannot be read (as for the way there: AfterIdsTransfer). False: not saved, or no answer.
+void GiveHubIdsBack(const MoveJournalEntry& entry, base::OnceCallback<void(bool)> then = base::DoNothing()) {
   const std::optional<phone_sync::MovedSpace> moved = phone_sync::MovedSpaceFromJson(entry.binding);
-  if (moved && !moved->hubs.empty()) phone_sync::PhoneSync::Get()->NoteMovedSpace(phone_sync::ReversedMove(*moved));
+  if (!moved || moved->hubs.empty()) {
+    std::move(then).Run(true);
+    return;
+  }
+  NoteMovedWithin(phone_sync::ReversedMove(*moved), base::BindOnce(
+                      [](base::OnceCallback<void(bool)> then, IdsTransfer result) { std::move(then).Run(AfterIdsTransfer(result, /*can_give_back=*/false) == AfterIds::kGoOn); }, std::move(then)));
 }
 void TransferHubIds(const MoveJournalEntry& entry, base::OnceCallback<void(IdsTransfer)> then) {
   if (entry.binding.empty()) {
@@ -2343,6 +2363,23 @@ void CompleteMove(std::shared_ptr<Settlement> s, bool ok) {
   if (s->done) std::move(s->done).Run(ok);
 }
 
+void RunSettle(std::shared_ptr<Settlement> s, std::vector<MoveStep> steps, size_t at, bool ok);
+
+// A start keeps the Space in the old Profile after all: the entry is cleared only once the Space's Hub ids are that Profile's again on disk, else it stays for the next start.
+void ClearWhenIdsAreBack(std::shared_ptr<Settlement> s) {
+  const MoveJournalEntry entry = s->journal;
+  GiveHubIdsBack(entry, base::BindOnce(
+                            [](std::shared_ptr<Settlement> s, bool back) {
+                              if (!back) {
+                                LOG(ERROR) << "a Space move's Hub ids could not be given back at the start; its entry is left for the next one";
+                                CompleteMove(std::move(s), false);
+                                return;
+                              }
+                              RunSettle(std::move(s), {MoveStep::kJournalCleared, MoveStep::kClearCommitted}, 0, false);
+                            },
+                            std::move(s)));
+}
+
 // Runs the steps that end a move or settle an entry (profile_delete_policy.h: SettleSteps and RepairSteps; the smoke walks the same lists): the receiving Profile's copy taken out, or a final move
 // finished (the Hub ids, then the old Profile's loss), and the entry cleared, each commit read back. A step whose commit is not on disk leaves the entry for the next start, and the move is then over for whoever waits.
 void RunSettle(std::shared_ptr<Settlement> s, std::vector<MoveStep> steps, size_t at, bool ok) {
@@ -2379,8 +2416,7 @@ void RunSettle(std::shared_ptr<Settlement> s, std::vector<MoveStep> steps, size_
       }
       // Asked in the task that would take the Space out: the receiving Profile may not hold it any more.
       if (!OldProfileMayLoseIt(receiving && FindSpace(receiving->GetPrefs(), s->journal.adopted), leaving) && s->writes.Take(MoveStep::kKeptInOld)) {
-        GiveHubIdsBack(s->journal);
-        RunSettle(std::move(s), {MoveStep::kJournalCleared, MoveStep::kClearCommitted}, 0, false);
+        ClearWhenIdsAreBack(std::move(s));
         return;
       }
       if (!s->writes.Take(step) || !FinishOldProfile(source, receiving, s->journal)) {
@@ -3909,8 +3945,8 @@ void RepairEntry(const MoveJournalEntry& entry, std::shared_ptr<base::ScopedClos
     LOG(ERROR) << "a Space move's Profile cannot be read; its entry is left for the next start";
     return;
   }
-  // A final move whose receiving Profile has lost the Space: the old one keeps it, and its Hub ids may have gone already.
-  if (*what == MoveRepair::kClear && entry.final && source && FindSpace(source->GetPrefs(), entry.space)) GiveHubIdsBack(entry);
+  // What the move copied, when the entry says: a take-back keeps in the receiving Profile whatever else is in the Space there (UndoAdoption).
+  if (entry.copied) settlement->moved.emplace(entry.copied->begin(), entry.copied->end());
   const std::string key = MoveKey(settlement->source, entry.space);
   if (MovesInProgress().Begin(key)) settlement->key = key;  // (nothing of it is deleted while it is settled)
   if (what == MoveRepair::kRollBack) {
@@ -3930,6 +3966,8 @@ void RepairEntry(const MoveJournalEntry& entry, std::shared_ptr<base::ScopedClos
   }
   // (the settlement's last holder ends the phone sync hold: the release is kept until it is dropped)
   settlement->done = base::BindOnce([](std::shared_ptr<base::ScopedClosureRunner>, bool) {}, std::move(release));
+  // A final move whose receiving Profile has lost the Space: the old one keeps it, and its Hub ids may have gone already.
+  if (*what == MoveRepair::kClear && entry.final && source && FindSpace(source->GetPrefs(), entry.space)) return ClearWhenIdsAreBack(std::move(settlement));
   RunSettle(std::move(settlement), RepairSteps(*what), 0, /*ok=*/what != MoveRepair::kRollBack);
 }
 

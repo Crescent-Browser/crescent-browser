@@ -16,6 +16,7 @@
 #include <utility>
 #include <vector>
 
+#include "base/time/time.h"
 #include "base/values.h"
 
 namespace crescent {
@@ -202,6 +203,18 @@ bool ReceivingProfileCanTakeIt(bool window_alive, bool prefs_alive, bool being_d
 // not (the Space's removal forgets it, so it would be lost), and a Favorite is left to its Profile.
 MovePage RetainedPinInAMove(bool favorite, bool is_pin_address);
 
+// ---- A Space moved between Profiles: how long it may take ----
+// A move that has not finished by the watchdog's time, counted from its start (a receiving Profile that is slow to load included), is taken back. One past its point of no return by then goes on: it
+// may still wait for phone sync to save its Hub ids and, when that fails, to give them back, and for its commits. Whoever waits for a move waits longer than all of that, and is let go as soon as the
+// move is over.
+inline constexpr base::TimeDelta kMoveWatchdog = base::Seconds(40);
+inline constexpr base::TimeDelta kMoveIdsWait = base::Seconds(14);      // each of the two waits for the Hub ids
+inline constexpr base::TimeDelta kMoveCommitsWait = base::Seconds(12);  // (the old Profile's commit is tried three times, a second apart)
+inline constexpr base::TimeDelta kMoveSettledWithin = kMoveWatchdog + kMoveIdsWait * 2 + kMoveCommitsWait;
+inline constexpr base::TimeDelta kMoveDeleteWait = kMoveSettledWithin + base::Seconds(5);  // the delete dialog's, for each Space
+inline constexpr base::TimeDelta kMoveHoldLimit = kMoveSettledWithin + base::Seconds(10);  // phone sync's hold on snapshots, should no one give it back
+static_assert(kMoveSettledWithin > kMoveWatchdog + kMoveIdsWait * 2 && kMoveDeleteWait > kMoveSettledWithin && kMoveHoldLimit > kMoveSettledWithin);
+
 // ---- A Space moved between Profiles: what is on disk at a crash ----
 // A move changes three files that the browser writes on its own time, each up to ten seconds after a change: Local State (the journal), the receiving Profile's Preferences (the Space
 // added) and the old Profile's (the Space removed). Nothing orders those writes, so a crash may keep any of them and lose any other. The move forces them, one at a time, in the one order
@@ -223,7 +236,8 @@ MovePage RetainedPinInAMove(bool favorite, bool is_pin_address);
 // takes the move back (the old Profile has all of it; so does one whose entry was never marked final).
 // KNOWN LIMIT (written down, not fixed): the session is made to write and the write is checked for an error; it is not read back from the file, and a disk that accepts a write and loses it
 // (a failure after the write call) is outside what a process can see.
-// KNOWN LIMIT: a Today page opened in the receiving Profile's Space in the seconds between the copy and the mark, followed by a crash, is closed with the take-back.
+// KNOWN LIMIT: a saved address changed in the old Profile in the seconds between the mark and a crash goes back to the copied one.
+// KNOWN LIMIT: when the Hub ids could neither be saved nor given back and the browser then crashes, a pin added in the old Profile can show in the receiving one as well (a double, nothing lost).
 // KNOWN LIMIT: a Space moved back to the old Profile after a crash and before that Profile has opened a window can show its old tabs twice (duplicates, nothing lost).
 // The journal names the Space under both ids: `space` in the old Profile and `adopted` in the receiving one (which is not the old one when the receiving Profile already had that id).
 struct MoveJournalEntry {
@@ -414,7 +428,7 @@ std::vector<std::string> PinsToForgetOnTakeBack(const std::vector<std::string>& 
 std::set<std::string> StillAsCopied(const std::map<std::string, std::string>& copied, const std::map<std::string, std::string>& now);
 // The rest, which a rollback that removes the Space keeps (re-homed to the receiving Profile's Home, never closed): the tabs and the kept pins the move did NOT add. The two lists are a partition of
 // what is in the Space: what the move added is closed and forgotten (a copy of what the old Profile still has), and what is left is the person's. A move that stops in a path that knows what it moved
-// (a failure, the watchdog) uses both; the start's repair knows only the journal, so it keeps nothing and the sweep closes what is restored with the dead id.
+// (a failure, the watchdog) uses both, and so does the start's repair with the journal's list of what was copied; with an entry of an earlier build it keeps nothing and the sweep closes what is restored.
 // Whether a pin the Profile keeps (by identity and Space) is re-homed when a rollback removes Space `from`: it is in that Space and the move did not add it.
 bool RehomeKeptPin(const std::string& identity, const std::string& space, std::string_view from, const std::set<std::string>& moved_identities);
 std::vector<size_t> TabsLeftByAMove(const std::vector<std::string>& tab_identities, const std::set<std::string>& moved_identities);
@@ -426,6 +440,9 @@ std::set<std::string> PinsKeptInLivingSpaces(const std::vector<std::pair<std::st
 // Which of a Profile's tabs a sweep closes: those whose Space id is dead and that the registry does not have again (`registry_ids`). It has no notion of time: it is asked whenever a window of the
 // Profile restores or gains tabs, however long after the rollback that is.
 std::vector<size_t> TabsOfDeadSpaces(const std::vector<std::string>& dead, const std::set<std::string>& registry_ids, const std::vector<std::string>& tab_spaces);
+// Whether one of those is the person's and goes to Home, not closed: one that is not among what a move taken back had copied there (`copies`: dead id -> identities). A session can restore it long after
+// the take-back, a pin before its saved record was written. With no list for the id every tab of it closes.
+bool DeadTabStays(const base::DictValue& copies, const std::string& space, const std::string& identity);
 
 // What a forced session write means (the answer of SessionServiceBase::SaveNowAndReply): the backend answered and reported no write error, and nothing that was passed to it is waiting in memory
 // for the encryptor (an encrypted session's append is queued until the key is ready: the backend can then answer with no error while nothing is on disk). Only then are the pins on disk.

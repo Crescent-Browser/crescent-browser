@@ -697,6 +697,15 @@ std::vector<size_t> TabsOfDeadSpaces(const std::vector<std::string>& dead, const
   return out;
 }
 
+bool DeadTabStays(const base::DictValue& copies, const std::string& space, const std::string& identity) {
+  const base::ListValue* copied = copies.FindList(space);
+  if (!copied) return false;
+  for (const base::Value& id : *copied) {
+    if (id.is_string() && id.GetString() == identity) return false;
+  }
+  return true;
+}
+
 bool IsJsonObjectText(std::string_view text) {
   const std::optional<base::Value> root = base::JSONReader::Read(text, base::JSON_PARSE_RFC);
   return root && root->GetIfDict();

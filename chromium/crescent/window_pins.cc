@@ -1787,6 +1787,10 @@ std::optional<std::vector<RetainedPin>> RetainedProfilePins(Profile* profile) {
   return pins;
 }
 
+std::vector<RetainedPin> SavedProfilePins(Profile* profile) {
+  return WithCarriedPins(SnapshotPins(profile), CarriedPins(profile), {});
+}
+
 std::optional<split_tabs::SplitTabVisualData> RetainedSplitLayout(Profile* profile, const std::string& split) {
   const auto it = Snapshots().find(profile->GetPath());
   if (it == Snapshots().end() || split.empty()) return std::nullopt;

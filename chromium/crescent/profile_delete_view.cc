@@ -90,7 +90,6 @@ namespace {
 constexpr int kDialogWidth = 480;
 constexpr int kDialogInset = 20;
 constexpr base::TimeDelta kStatisticsWait = base::Seconds(4);
-constexpr base::TimeDelta kMoveWait = base::Seconds(45);  // the watchdog of a move (space_menu.cc) is shorter: it rolls the move back first
 
 // The window a deletion was started from, kept while the deletion runs and for minutes after it. On Aura a gfx::NativeWindow is a plain pointer that dangles when the window closes, so the window
 // is tracked there and this is null from then on.
@@ -806,7 +805,7 @@ void Flow::Move(size_t index) {
       FROM_HERE, base::BindOnce([](std::weak_ptr<Flow> weak, size_t index) {
                    if (auto flow = weak.lock(); flow && flow->next_ == index) flow->OnMoved(index, false);
                  }, std::weak_ptr<Flow>(self), index),
-      kMoveWait);
+      kMoveDeleteWait);
 }
 
 void Flow::OnMoved(size_t index, bool ok) {
