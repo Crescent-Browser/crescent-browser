@@ -768,7 +768,8 @@ executable("extension_import_smoke") {
 executable("import_smoke") {
   testonly = true
   sources = [ "import_smoke.cc" ]
-  defines = [ "CRESCENT_FIXTURES=\"" + rebase_path("testdata/fixtures") + "\"" ]  # read when no path is given
+  # Read when no path is given. Forward slashes: GN gives a PC's own, and a backslash in a C string starts an escape.
+  defines = [ "CRESCENT_FIXTURES=\"" + string_replace(rebase_path("testdata/fixtures"), "\\", "/") + "\"" ]
   deps = [ ":core" ]
   include_dirs = [ "." ]
 }
@@ -959,7 +960,8 @@ executable("command_bar_smoke") {
 executable("browser_import_smoke") {
   testonly = true
   sources = [ "browser_import_smoke.cc", "import_default_policy.h", "import_icon_policy.h", "other_device_file_policy.h" ]
-  defines = [ "CRESCENT_FIXTURES=\"" + rebase_path("testdata/fixtures") + "\"" ]  # read when no path is given
+  # Read when no path is given; forward slashes, as above.
+  defines = [ "CRESCENT_FIXTURES=\"" + string_replace(rebase_path("testdata/fixtures"), "\\", "/") + "\"" ]
   deps = [ ":smoke_files", ":theme_test_support", ":core", ":login_database", ":themes", "//components/tab_groups", "//sql", "//third_party/boringssl", "//third_party/sqlite", "//ui/base" ]
 }
 
