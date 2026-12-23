@@ -404,6 +404,8 @@ source_set("core") {
     "import_persistence.h",
     "prefs_on_disk.cc",
     "prefs_on_disk.h",
+    "removal_file.h",
+    "removal_ledger.h",
     "removal_markers.h",
     "removal_prefs.cc",
     "removal_prefs.h",
@@ -452,7 +454,7 @@ executable("prefs_on_disk_smoke") {
 # The record of what the person deleted (removal_markers.h): which markers a send may use, when one ends, what removals.json keeps, and the check that nothing leaves a list unexplained. Pure.
 executable("removal_markers_smoke") {
   testonly = true
-  sources = [ "removal_markers.h", "removal_markers_smoke.cc" ]
+  sources = [ "removal_file.h", "removal_markers.h", "removal_markers_smoke.cc" ]
   deps = [ ":sync_core" ]
 }
 

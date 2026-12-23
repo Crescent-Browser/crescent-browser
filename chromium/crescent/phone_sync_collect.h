@@ -23,6 +23,7 @@
 #include "base/values.h"
 
 #include "crescent/phone_sync_snooze.h"
+#include "crescent/removal_file.h"
 #include "crescent/removal_markers.h"
 #include "crescent/profile_node_name.h"
 

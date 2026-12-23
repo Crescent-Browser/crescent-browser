@@ -316,7 +316,7 @@ void SaveKeptPins(Profile* profile) {
     present.pins = left;
     std::set<std::string> withdrawn;
     removals::DropPresent(&markers, present, true, false, false, &withdrawn);
-    if (!withdrawn.empty()) RemovalLedger::Get()->Ended(withdrawn);
+    if (!withdrawn.empty()) EndMarkers(withdrawn);
   }
   if (prefs->FindPreference(kRemovedPinsPref)) {
     base::ListValue noted;

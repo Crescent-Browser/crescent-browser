@@ -54,6 +54,7 @@
 #include "crescent/imported_state.h"
 #include "crescent/phone_sync_collect.h"
 #include "crescent/quick_window.h"
+#include "crescent/removal_ledger.h"
 #include "crescent/removal_prefs.h"
 #include "crescent/sidebar_outline.h"
 #include "crescent/space_icon_policy.h"

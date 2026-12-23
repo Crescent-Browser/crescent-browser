@@ -1,6 +1,8 @@
 // Copyright 2026 Crescent Authors. MIT License.
 #include "crescent/removal_prefs.h"
 
+#include "crescent/removal_ledger.h"
+
 #include <algorithm>
 #include <optional>
 #include <utility>
@@ -213,6 +215,10 @@ void CheckDropped(PrefService* prefs, const std::set<std::string>& dropped, cons
 
 int UndeclaredDropCount() {
   return g_undeclared;
+}
+
+void EndMarkers(const std::set<std::string>& ids) {
+  RemovalLedger::Get()->Ended(ids);
 }
 
 // ---------------------------------------------------------------- removals.json --

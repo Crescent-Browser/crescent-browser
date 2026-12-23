@@ -7,6 +7,7 @@
 #include <string>
 #include <vector>
 
+#include "crescent/removal_file.h"
 #include "crescent/removal_markers.h"
 
 namespace {

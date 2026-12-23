@@ -2,6 +2,7 @@
 #include "crescent/phone_sync.h"
 #include "crescent/look_sync_browser.h"
 #include "crescent/prefs_on_disk.h"
+#include "crescent/removal_ledger.h"
 #include "crescent/removal_prefs.h"
 #include "crescent/removal_repair.h"
 #include "crescent/site_icon_sync.h"

@@ -52,6 +52,7 @@
 #include "chrome/common/chrome_constants.h"
 #include "crescent/import_persistence.h"
 #include "crescent/prefs_on_disk.h"
+#include "crescent/removal_ledger.h"
 #include "crescent/removal_prefs.h"
 #include "crescent/removal_repair.h"
 #include "chrome/browser/ui/chrome_pages.h"

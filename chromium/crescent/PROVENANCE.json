@@ -1515,6 +1515,12 @@
     "recovery_kit_name.h": {
       "provenance": "crescent"
     },
+    "removal_file.h": {
+      "provenance": "crescent"
+    },
+    "removal_ledger.h": {
+      "provenance": "crescent"
+    },
     "removal_markers.h": {
       "provenance": "crescent"
     },
