@@ -10,6 +10,7 @@
 #include <string>
 #include <vector>
 
+#include "base/functional/callback.h"
 #include "base/files/file_path.h"
 #include "base/functional/function_ref.h"
 #include "base/memory/raw_ptr.h"
@@ -56,10 +57,13 @@ class HostedNetwork : public base::RefCountedDeleteOnSequence<HostedNetwork> {
  public:
   HostedNetwork(scoped_refptr<base::SequencedTaskRunner> runner,
                 scoped_refptr<network::SharedURLLoaderFactory> factory, GURL origin, std::string realm);
+  // One that asks for the factory at every request, for a network that may go away and come back (a Profile's).
+  using FactoryGetter = base::RepeatingCallback<scoped_refptr<network::SharedURLLoaderFactory>()>;
+  HostedNetwork(scoped_refptr<base::SequencedTaskRunner> runner, FactoryGetter getter, GURL origin, std::string realm);
 
   using base::RefCountedDeleteOnSequence<HostedNetwork>::owning_task_runner;
-  // Use `factory` on owning_task_runner() only.
-  network::SharedURLLoaderFactory* factory() const { return factory_.get(); }
+  // On owning_task_runner() only. Null when there is no network to use (the browser is quitting).
+  scoped_refptr<network::SharedURLLoaderFactory> factory() const;
   const GURL& origin() const { return origin_; }
   // "production" or "development": sealed state made for one never opens for the other.
   const std::string& realm() const { return realm_; }
@@ -70,6 +74,7 @@ class HostedNetwork : public base::RefCountedDeleteOnSequence<HostedNetwork> {
   ~HostedNetwork();
 
   const scoped_refptr<network::SharedURLLoaderFactory> factory_;
+  const FactoryGetter getter_;
   const GURL origin_;
   const std::string realm_;
 };
