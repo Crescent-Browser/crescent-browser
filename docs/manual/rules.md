@@ -63,7 +63,7 @@ A rule needs at least one.
 
 A tag's name is lowercase letters, digits, `-` and `_`, starting with a letter or digit, at most 32 bytes. A tab holds at most 16 tags; a tag added past that is left out.
 
-`archive_after` offers the five choices Settings has. It takes the place of the Profile's choice for a matching tab of Today, also when that choice is Never. Pins, split views, groups, the tab in front and pages that are playing or would ask before leaving are never archived, as always. An archived tab is in the Archive like any other. A rule's time also waits, until a later pass, while a tab has input you typed, uses the camera or microphone or shares a tab, window or screen, has a Picture in Picture window or a Peek open, or is kept loaded.
+`archive_after` offers the five choices Settings has. It takes the place of the Profile's choice for a matching tab of Today, also when that choice is Never. Pins, split views, groups, the tab in front and pages that are playing or would ask before leaving are never archived, as always. An archived tab is in the Archive like any other. It waits for the same things as the Profile's time ([The Archive](archive.md)), and also while the tab has a Peek open or is kept loaded.
 
 `peek = false` turns Peek off for links on matching pages; `peek = true` turns it on there even when Settings has it off. It is the page the link is on that is matched, not the page it goes to. It covers all three ways a link opens in Peek: Shift-click, a link that leaves a pin's site, and a link that opens a new tab.
 

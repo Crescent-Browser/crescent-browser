@@ -75,6 +75,7 @@ ResidencyFacts TabResidencyFacts(tabs::TabInterface* tab) {
     if (auto indicator = dispatcher->GetMediaStreamCaptureIndicator()) {
       facts.capturing = indicator->IsCapturingUserMedia(contents) ||
                         indicator->IsBeingMirrored(contents) ||
+                        indicator->IsCapturingTab(contents) ||
                         indicator->IsCapturingWindow(contents) ||
                         indicator->IsCapturingDisplay(contents);
     }

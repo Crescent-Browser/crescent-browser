@@ -1,5 +1,21 @@
 # Implementation status — 2026-11-13
 
+## The Profile's archive time waits for typed input and capture (2026-12-23, branch `v0.2/rules-browser`)
+
+**What was built.** The auto-archive pass at the Profile's own time now leaves a tab with typed input, camera or microphone use, or a shared tab, window or screen (`ArchiveWaits`, the facts unloading uses, without Keep Loaded and an open Peek). The next pass looks again.
+- `TabResidencyFacts` did not count a tab the page shares through the screen-sharing picker (`IsCapturingTab`). It does now, so Unload and memory relief are held by it too.
+
+**Typed input in Chromium** (`PageNode::HadFormInteraction`, `HadUserEdits`, read from the source).
+- Set when the person changes the text of a text box or text area, or edits any editable area (`contenteditable`, `designMode`). Not set by a key that changes nothing, by a script's `value =` or `execCommand`, or by a checkbox or list.
+- Cleared only when the frame gets a new document (navigation or reload) or goes. Not by deleting the text, by sending a form without loading a page, by a same-page navigation, or by coming back through the back-forward cache.
+- Both are used: the form fact alone misses editable areas, where mail and chat are written. No narrower fact says whether text was sent without asking the page.
+
+**Limit.** On a site that sends without loading a new page, a typed-in tab waits until it is reloaded, navigated or closed.
+
+**Checks.** `residency_smoke` has each fact (not run); `tests/rules_wiring.test.mjs` reads the wiring. Nothing in `chromium/` has been compiled.
+
+**Live checks no test reaches:** past the archive time (`--crescent-qa-archive-hour-seconds=1`): a tab with text in a box, in an editable area, one with only arrow keys pressed (archived), one after a form that loads a page (archived), one with the microphone, one sharing a tab.
+
 ## rules.toml in the browser: after review (2026-12-23, v0.2 step 5, branch `v0.2/rules-browser`)
 
 **What changed.** This replaces what the two sections below say of the same things.
@@ -13,7 +29,7 @@
 - Texts of `rules.toml` shown in Settings go through `ShownText`.
 
 **Known, not changed.**
-- The Profile's own auto-archive time does not look at typed input, the camera or microphone, window or screen sharing, Keep Loaded, or an open Peek. It skips the tab in front, pins, groups and splits, tabs that play, are captured, have Picture in Picture or a leave-page handler.
+- The Profile's own auto-archive time does not look at Keep Loaded or an open Peek (typed input and capture: see the section above).
 - `links.toml`'s routes and the Profile's own link rules can still name a Space that is being made.
 - A link that waited at launch opens through the path queued links use, also when there is no `rules.toml`.
 

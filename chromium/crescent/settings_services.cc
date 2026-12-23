@@ -5,6 +5,7 @@
 #include "crescent/cloud_account.h"
 #include "crescent/hooks_browser.h"
 #include "crescent/phone_sync.h"
+#include "crescent/residency.h"
 #include "crescent/space_menu.h"
 #include "chrome/browser/ui/tabs/crescent_stash.h"
 // Copyright 2026 Crescent Authors. BSD-style license in Chromium's LICENSE.
@@ -343,7 +344,9 @@ class CrescentAutoArchive : public ProfileAttributesStorageObserver, public Prof
         contents->IsCurrentlyAudible() || contents->IsBeingCaptured() ||
             contents->HasPictureInPictureVideo() || contents->HasPictureInPictureDocument(),
         contents->NeedToFireBeforeUnloadOrUnloadEvents(),
-        crescent::IsSavablePinURL(contents->GetLastCommittedURL()));
+        crescent::IsSavablePinURL(contents->GetLastCommittedURL())) &&
+        // What the line above does not see: typed input, the camera or microphone, and a window, tab or screen the page shares. Asked last, of expired tabs only.
+        !crescent::ArchiveWaits(crescent::TabResidencyFacts(tab));
   }
   void Run() {
     if (!browser_ || browser_->GetProfile()->IsOffTheRecord()) return;
