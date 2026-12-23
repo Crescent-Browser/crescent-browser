@@ -64,7 +64,7 @@ class PagesHost {
   virtual std::string ProgramsRefusal() = 0;
   virtual uint64_t RunScript(ScriptRequest request, base::OnceCallback<void(ScriptResult)> done) = 0;
   virtual void CancelScript(uint64_t run) = 0;
-  // The hosts the person allowed the page `page` to load from; SetAllowedHosts with none forgets the page.
+  // What the person allowed the page `page` to load from (FetchSource: hosts, and "secret:NAME"); SetAllowedHosts with none forgets the page.
   virtual std::set<std::string> AllowedHosts(const std::string& page) = 0;
   virtual std::vector<std::string> AllowedPages() = 0;  // those with an OK
   virtual void SetAllowedHosts(const std::string& page, const std::set<std::string>& hosts) = 0;
@@ -78,6 +78,10 @@ class PagesHost {
   // This Profile's history; null when there is none. Lives as long as the host.
   virtual HistorySource* History() = 0;
   virtual scoped_refptr<network::SharedURLLoaderFactory> LoaderFactory() = 0;
+  // Where the value of a calendar's {secret:NAME} comes from; null when there are no secrets here.
+  virtual SecretSource Secrets() = 0;
+  // `changed` runs with the name of a secret that was added, replaced or removed, or with none when all may be different.
+  virtual void WatchSecrets(base::RepeatingCallback<void(const std::string&)> changed) = 0;
 };
 
 struct ComparedSection;
@@ -210,6 +214,8 @@ class PagesService : public base::SupportsUserData::Data {
   // A load that was stopped before it answered: asked again a minute after it was asked.
   void Unloaded(Runtime& runtime);
   void ConsentChanged();
+  // What was loaded with the secret `name`, or failed for want of it, is dropped and asked again. An empty name: with any.
+  void SecretChanged(const std::string& name);
   SectionState StateOf(const std::string& page, const config::PageSection& section) const;
   void Changed();
 

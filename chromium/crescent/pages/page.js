@@ -49,7 +49,9 @@
     node.hidden = !consent;
     node.replaceChildren();
     if (!consent) return;
-    const hosts = consent.hosts.length > 1 ? `${consent.hosts.slice(0, -1).join(', ')} and ${consent.hosts.at(-1)}` : consent.hosts[0];
+    // "secret:NAME" is a calendar whose address the person keeps as a secret.
+    const names = consent.hosts.map(host => host.startsWith('secret:') ? `the address in your secret ${host.slice(7)}` : host);
+    const hosts = names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names.at(-1)}` : names[0];
     node.dataset.allowed = String(consent.allowed);
     node.append(make('span', '', consent.allowed ? `Loads from ${hosts}.` : `${page.title} loads from ${hosts}. Nothing is fetched until you allow it.`));
     const button = make('button', '', consent.allowed ? 'Stop loading' : 'Allow');

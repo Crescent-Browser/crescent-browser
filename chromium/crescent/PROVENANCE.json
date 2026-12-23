@@ -2127,6 +2127,36 @@
     "scroll_hint_policy.h": {
       "provenance": "crescent"
     },
+    "secret_field.cc": {
+      "provenance": "crescent"
+    },
+    "secret_field.h": {
+      "provenance": "crescent"
+    },
+    "secret_field_smoke.cc": {
+      "provenance": "crescent"
+    },
+    "secret_source.cc": {
+      "provenance": "crescent"
+    },
+    "secret_source.h": {
+      "provenance": "crescent"
+    },
+    "secrets_service.cc": {
+      "provenance": "crescent"
+    },
+    "secrets_service.h": {
+      "provenance": "crescent"
+    },
+    "secrets_smoke.cc": {
+      "provenance": "crescent"
+    },
+    "secrets_store.cc": {
+      "provenance": "crescent"
+    },
+    "secrets_store.h": {
+      "provenance": "crescent"
+    },
     "settings_actions.h": {
       "provenance": "crescent"
     },

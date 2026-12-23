@@ -1,7 +1,8 @@
 // Copyright 2026 Crescent Authors. MIT License.
 // One scanner for every template in the config files (docs/plans/v0.2/files-and-rules.md 0.6). FillCommandUrl stays and calls FillTemplate.
 //
-// {secret:NAME} is reserved: it is refused, with "secrets come with Step 5's secrets work". The key `secrets` on an entry is reserved the same way.
+// {secret:NAME} is refused in every text that is filled here (kSecretTemplateMessage says why): its one place is a page's calendar address, which is the whole secret and is
+// no template (pages_map.h). A program gets a secret with the key `secrets` (secrets.h).
 // There is no {selection} and no page text. A value put into an argument is not split and not escaped, and it is cut at its first NUL.
 //
 // Pure, C++20, standard library only, no exceptions, no file I/O.
@@ -15,8 +16,6 @@
 
 namespace crescent::config {
 
-inline constexpr char kSecretsMessage[] = "secrets come with Step 5's secrets work";
-inline constexpr char kReservedSecretsKey[] = "secrets";
 inline constexpr char kBareProgramMessage[] = "write the full path, or name it in local/paths.toml";
 inline constexpr char kArgv0PlaceholderMessage[] = "the program takes no placeholder except a leading {path:name}";
 
@@ -63,7 +62,7 @@ enum class TemplateProblemKind {
   kUnclosed,        // a { with no } after it
   kNotAPlaceholder, // {name}: not a placeholder at all
   kNotHere,         // {name}: a placeholder, but not in this kind of text
-  kSecret,          // {secret:NAME}: reserved
+  kSecret,          // {secret:NAME}: never in a text that is filled here
   kPlaceName,       // {path:name} with a name that is not a place name
   kPlaceAtStart,    // a place after the start of a path
 };

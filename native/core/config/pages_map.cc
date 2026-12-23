@@ -17,6 +17,7 @@
 #include "native/core/config/jsonc.h"
 #include "native/core/config/pages_schedule.h"  // DaysFromCivil
 #include "native/core/config/provider_rows.h"  // IsPlainWebAddress
+#include "native/core/config/secrets.h"
 #include "native/core/config/toml.h"
 
 namespace crescent::config {
@@ -55,11 +56,6 @@ bool IsPageModId(std::string_view id) {
 bool IsPageRef(std::string_view ref) {
   if (ref.starts_with("mod:")) return IsPageModId(ref.substr(4));
   return IsPageId(ref);
-}
-
-bool IsPageSecretName(std::string_view name) {
-  if (name.empty() || name.size() > kMaxSecretNameBytes || IsDigit(name.front())) return false;
-  return std::ranges::all_of(name, [](char c) { return (c >= 'A' && c <= 'Z') || IsDigit(c) || c == '_'; });
 }
 
 PageFolders SelectPageFolders(std::vector<std::string> names, bool cut_short, std::vector<size_t> positions) {
@@ -193,7 +189,7 @@ std::optional<std::string_view> WholeSecret(std::string_view text) {
   constexpr std::string_view kStart = "{secret:";
   if (!text.starts_with(kStart) || !text.ends_with('}')) return std::nullopt;
   const std::string_view name = text.substr(kStart.size(), text.size() - kStart.size() - 1);
-  if (!IsPageSecretName(name)) return std::nullopt;
+  if (!IsSecretName(name)) return std::nullopt;
   return name;
 }
 
@@ -301,10 +297,10 @@ bool IsSymbol(std::string_view symbol) {
 
 using KeyList = std::span<const std::string_view>;
 constexpr std::array<std::string_view, 3> kUnwatchedKeys = {"feed", "show", "refresh"};
-constexpr std::array<std::string_view, 3> kQuotesKeys = {"symbols", "source", "refresh"};
+constexpr std::array<std::string_view, 4> kQuotesKeys = {"symbols", "source", "refresh", kSecretsKey};
 constexpr std::array<std::string_view, 3> kCalendarKeys = {"ics", "days", "refresh"};
 constexpr std::array<std::string_view, 3> kFeedKeys = {"feed", "show", "refresh"};
-constexpr std::array<std::string_view, 2> kScriptKeys = {"run", "every"};
+constexpr std::array<std::string_view, 3> kScriptKeys = {"run", "every", kSecretsKey};
 constexpr std::array<std::string_view, 1> kHtmlKeys = {"file"};
 constexpr std::array<std::string_view, 1> kModKeys = {"mod"};
 
@@ -385,6 +381,13 @@ bool ReadKindKeys(const Value& table, int64_t page_refresh, PageSection* section
         *problem = "source must be \"script:<name>\", a file in scripts/, or \"mod:<user>.<name>\"; there is no built-in source of quotes";
         return false;
       }
+      if (const Value* secrets = table.Find(kSecretsKey)) {
+        if (section->source != SectionSource::kScript) {
+          *problem = "secrets is only for a source that is a script; a mod gets none";
+          return false;
+        }
+        if (!ReadSecretNames(*secrets, &section->secrets, problem)) return false;
+      }
       return optional_refresh();
     }
     case SectionKind::kCalendar: {
@@ -404,7 +407,8 @@ bool ReadKindKeys(const Value& table, int64_t page_refresh, PageSection* section
       section->run = run->string_value();
       section->every_seconds = page_refresh;
       if (const Value* every = table.Find("every"); every != nullptr && !ReadRefresh(*every, "every", kMinScriptEverySeconds, kMaxScriptEverySeconds, &section->every_seconds, problem)) return false;
-      return true;
+      const Value* secrets = table.Find(kSecretsKey);
+      return secrets == nullptr || ReadSecretNames(*secrets, &section->secrets, problem);
     }
     case SectionKind::kHtml: {
       const Value* file = Needed(table, "file", "a file of this folder, file = \"note.html\"", problem);

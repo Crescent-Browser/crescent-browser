@@ -65,9 +65,11 @@ bool IsSmallEnough(const base::DictValue& data) {
 std::string Key(std::string_view page, std::string_view section) { return std::string(page) + "/" + std::string(section); }
 
 bool IsFetched(const config::PageSection& section) {
-  return (section.kind == config::SectionKind::kFeed || section.kind == config::SectionKind::kUnwatched || section.kind == config::SectionKind::kCalendar) &&
-         !IsLaterSection(section);
+  return !FetchSource(section).empty();
 }
+
+// What the fetcher is asked for.
+std::string AddressOf(const config::PageSection& section) { return section.ics_secret.empty() ? section.address : PagesFetch::SecretAddress(section.ics_secret); }
 
 // The instant at which the wall clock of a zone reads `time`: the zone by its IANA name or, as Outlook writes it, its Windows name; empty is the computer's own.
 std::optional<int64_t> ZoneInstant(std::string_view name, const config::CivilTime& time) {
@@ -131,7 +133,7 @@ ParsedSection ParseFeed(const config::PageSection& section, const PageAnswer& an
 
 ParsedSection ParseCalendar(const config::PageSection& section, const PageAnswer& answer, int64_t now, config::CivilDate today) {
   ParsedSection parsed;
-  const config::Calendar calendar = config::ReadCalendar(answer.body->as_string(), today, static_cast<int>(section.days), &ZoneInstant);
+  const config::Calendar calendar = config::ReadCalendar(answer.body->as_string(), today, static_cast<int>(section.days), &ZoneInstant, answer.secret_addresses);
   if (!calendar.ok) {
     parsed.error = "what it sent " + calendar.problem;
     return parsed;
@@ -228,6 +230,7 @@ PagesService::PagesService(std::unique_ptr<PagesHost> host)
       files_(base::ThreadPool::CreateSequencedTaskRunner({base::MayBlock(), base::TaskPriority::USER_VISIBLE, base::TaskShutdownBehavior::SKIP_ON_SHUTDOWN})),
       snapshot_(base::MakeRefCounted<base::RefCountedData<PagesSnapshot>>()) {
   host_->WatchAllowed(base::BindRepeating(&PagesService::ConsentChanged, weak_.GetWeakPtr()));
+  host_->WatchSecrets(base::BindRepeating(&PagesService::SecretChanged, weak_.GetWeakPtr()));
   if (HistorySource* history = host_->History()) deletions_ = history->OnDeleted(base::BindRepeating(&PagesService::HistoryDeleted, weak_.GetWeakPtr()));
 }
 
@@ -355,7 +358,7 @@ void PagesService::Unloaded(Runtime& runtime) {
 
 bool PagesService::Consented(const std::string& page, const Runtime& runtime) const {
   const std::set<std::string> allowed = host_->AllowedHosts(page);
-  if (!allowed.contains(runtime.definition.host)) return false;
+  if (!allowed.contains(FetchSource(runtime.definition))) return false;
   if (runtime.discovered.empty()) return true;
   const std::optional<std::string> host = config::PageFetchHost(runtime.discovered);
   return host && allowed.contains(*host);
@@ -381,7 +384,7 @@ void PagesService::ConsentChanged() {
   }
   for (const std::string& key : gone) {
     const Runtime& runtime = *runtimes_.at(key);
-    const std::string address = runtime.definition.address;
+    const std::string address = AddressOf(runtime.definition);
     const std::string discovered = runtime.discovered;
     Drop(key);
     // Nothing of it is kept, also an answer that came and was not yet let go of.
@@ -390,6 +393,23 @@ void PagesService::ConsentChanged() {
       fetch_->DropKept(discovered);
     }
   }
+  Changed();
+}
+
+void PagesService::SecretChanged(const std::string& name) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  std::vector<std::string> gone;
+  for (const auto& [key, runtime] : runtimes_) {
+    const config::PageSection& section = runtime->definition;
+    if (!section.ics_secret.empty() && (name.empty() || section.ics_secret == name)) {
+      gone.push_back(key);
+      if (fetch_) fetch_->DropKept(AddressOf(section));
+    } else if (!section.secrets.empty() && (name.empty() || std::ranges::contains(section.secrets, name))) {
+      ran_.erase(RanKey(key, section));  // its script is due: what it last showed stays until it answers
+    }
+  }
+  for (const std::string& key : gone) Drop(key);
+  Tick();
   Changed();
 }
 
@@ -428,7 +448,7 @@ void PagesService::Tick() {
     for (const config::PageSection& section : page->file.sections) {
       if (IsFetched(section)) {
         const std::string key = Key(name, section.id);
-        if (!allowed.contains(section.host)) {
+        if (!allowed.contains(FetchSource(section))) {
           // Taken back, perhaps in another Profile's page: nothing of it is kept.
           if (runtimes_.contains(key)) {
             Drop(key);
@@ -468,6 +488,7 @@ void PagesService::RunSection(const std::string& page, const config::PageSection
   request.id = Key(page, section.id);
   request.declared_in = host_->ConfigFolder().AppendASCII(config::kPagesFolderName).AppendASCII(page).AppendASCII(config::kPageFileName);
   request.argv = {"scripts/" + ScriptOf(section)};
+  request.secrets = section.secrets;
   runtime.running = true;
   const std::string key = request.id;
   runtime.run = host_->RunScript(std::move(request), base::BindOnce(&PagesService::Ran, weak_.GetWeakPtr(), key, runtime.token));
@@ -477,10 +498,10 @@ void PagesService::Load(const std::string& key, Runtime& runtime) {
   if (!fetch_) {
     scoped_refptr<network::SharedURLLoaderFactory> factory = host_->LoaderFactory();
     if (!factory) return;
-    fetch_ = std::make_unique<PagesFetch>(std::move(factory));
+    fetch_ = std::make_unique<PagesFetch>(std::move(factory), host_->Secrets());
   }
   runtime.running = true;
-  const std::string& address = runtime.discovered.empty() ? runtime.definition.address : runtime.discovered;
+  const std::string address = runtime.discovered.empty() ? AddressOf(runtime.definition) : runtime.discovered;
   runtime.ask = fetch_->Fetch(address, base::BindRepeating(&PagesService::Wanted, weak_.GetWeakPtr(), key, runtime.token),
                               base::BindOnce(&PagesService::Loaded, weak_.GetWeakPtr(), key, runtime.token));
 }
@@ -763,7 +784,7 @@ SectionState PagesService::StateOf(const std::string& page, const config::PageSe
     }
   }
   if (const std::string mod = ModOf(section); !mod.empty()) state.mod_on = mods_on_.contains(mod);
-  if (IsFetched(section)) state.allowed = host_->AllowedHosts(page).contains(section.host);
+  if (IsFetched(section)) state.allowed = host_->AllowedHosts(page).contains(FetchSource(section));
   if (section.kind == config::SectionKind::kUnwatched) {
     state.history_allowed = HistoryStands(page);
     if (!state.history_allowed) state.unopened.reset();

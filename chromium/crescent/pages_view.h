@@ -64,7 +64,10 @@ struct ParsedSection {
   std::string discovered;
 };
 
-// The hosts a page fetches from: its `feed` and `unwatched` sections and its `calendar` sections with an address.
+// What a person allows for a section that fetches: its host, or "secret:NAME" for a calendar whose address is a secret (the host is in the secret, and is not told). Empty
+// for a section that fetches nothing.
+std::string FetchSource(const config::PageSection& section);
+// The sources a page fetches from: those of its `feed`, `unwatched` and `calendar` sections.
 std::set<std::string> FetchHosts(const config::PageFile& file);
 
 // What the service knows of one section that runs, is sent or is fetched.
@@ -87,8 +90,6 @@ struct SectionState {
   size_t elsewhere = 0;          // of those, on a host whose history is not read
 };
 
-// The sources that are not built yet: a calendar whose address is a secret.
-bool IsLaterSection(const config::PageSection& section);
 // The mod a section is filled by: a `mod` section's, or the source of `quotes`; empty for any other.
 std::string ModOf(const config::PageSection& section);
 // The script a section runs: a `script` section's, or the source of `quotes`; empty for any other.

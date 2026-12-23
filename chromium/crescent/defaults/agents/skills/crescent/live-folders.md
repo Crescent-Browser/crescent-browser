@@ -21,6 +21,7 @@ max_items = 25
 | `run` | Needed. The program and its arguments, a list of text, at most 32. No shell, no placeholders. The first item is `scripts/<name>`, `~/…`, `{path:name}/…` or a full path. A bare name such as `gh` is refused. |
 | `every` | Optional. A number and a unit (`s`, `m`, `h`, `d`, `w`): from `5m` to `24h`. Default `30m`. |
 | `max_items` | Optional. 1 to 50. Default 25. |
+| `secrets` | Optional. Names of secrets the program gets, at most 16 (see [programs.md](programs.md)). |
 
 ## The program
 
@@ -41,7 +42,7 @@ The program's items are **live rows** in the folder, below the person's own pins
 
 ## Rules to keep
 
-1. **A program is code that runs on its own.** Show the person the whole script, and say when it runs, before you write it into `scripts/`. Never put a secret in an argument or in a script others can read. See [programs.md](programs.md) for what a program must be.
+1. **A program is code that runs on its own.** Show the person the whole script, and say when it runs, before you write it into `scripts/`. Never put a secret in an argument, a script or this file; use `secrets`. See [programs.md](programs.md) for what a program must be.
 2. **Never turn on Run my programs yourself.** Until it is on, nothing runs and the folder says "Not updating: Turn on Run my programs in Settings > Advanced". Tell the person where the switch is. Turning it on runs every program folder at once.
 3. A table that is wrong is ignored on its own, with one warning ("live.review: every must be from 5m to 24h"), and every other table still applies. At most 50 tables.
 4. Crescent makes each folder once for an id, at the top of its Space. After that the entry only fills the folder: renaming the entry's `name` does not rename a folder that exists. If the person deletes the folder or its Space, Crescent does not make it again; the Live Folders menu of the Space the entry names brings it back (the first Space of that name). Delete Space with Move leaves a plain folder in the other Space, which no longer updates; its pins are the person's and sync like other pins. A change of `run`, `space`, `profile` or `max_items` runs the entry as soon as the file is saved.

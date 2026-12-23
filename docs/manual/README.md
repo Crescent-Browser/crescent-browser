@@ -8,6 +8,7 @@
 * [Live Folders](live-folders.md): a sidebar folder that follows a feed, or that one of your own programs fills, declared in `live-folders.toml`.
 * [Download rules](downloads.md): `downloads.toml`: where a download goes, what it is called, what opens it and when it is cleaned up.
 * [Programs Crescent runs](programs.md): the Run my programs switch, what a program must be before it starts, and the limits of each kind.
+* [Secrets](secrets.md): tokens, passwords and private addresses, kept by name outside your config files.
 * [Themes](themes.md): the five themes that come with Crescent, how to write your own, and how to keep them the same on your computers.
 * [SuperBoost](superboost.md): your own CSS and scripts for a site, in a folder of the config folder, applied to the site's pages as you save it.
 * [Mods](mods.md): small extensions of your own with a side panel, a sidebar line or a start page. Off until you turn them on.

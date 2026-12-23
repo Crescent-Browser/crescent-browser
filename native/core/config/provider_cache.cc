@@ -81,7 +81,7 @@ void WriteProvider(const ProviderSpec& provider, Writer* w) {
 std::string ProviderCacheContent(const CommandEntry& entry) {
   // Every field is named, so one added to CommandEntry stops this from compiling until it is written here.
   const auto& [number, shipped, id, title, url, aliases, sites, uses_query, uses_page, kind, open, steps, argv, provider, timeout_s, notify, uses_title, local_only, inert,
-               inert_code, status] = entry;
+               inert_code, status, secrets] = entry;
   (void)number;   // where the entry sits in its file does not change what it does
   (void)shipped;
   (void)id;       // the cache keys by the id itself
@@ -105,6 +105,7 @@ std::string ProviderCacheContent(const CommandEntry& entry) {
   w.Flag(inert);
   w.Text(inert_code);
   w.Text(status);
+  w.List(secrets);
   return w.str();
 }
 

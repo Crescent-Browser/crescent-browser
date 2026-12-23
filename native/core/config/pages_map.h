@@ -18,10 +18,10 @@
 // A page folder's name is the page's id (IsPageId). Each [[section]] has an `id` (IsEntryId, unique in the page), a `kind` and the keys of that kind:
 //
 //   unwatched  feed (https address), show (1 to 10, default 5), refresh
-//   quotes     symbols (1 to 12), source ("script:<name>" or "mod:<id>"), refresh
+//   quotes     symbols (1 to 12), source ("script:<name>" or "mod:<id>"), refresh, secrets (with a script)
 //   calendar   ics (https address, or the whole value {secret:NAME}), days (1 to 14, default 1), refresh
 //   feed       feed (https address), show (1 to 50, default 5), refresh
-//   script     run (the name of a file in scripts/), every (30s to 24h)
+//   script     run (the name of a file in scripts/), every (30s to 24h), secrets (a list of names)
 //   html       file (a name in this folder, ending .html)
 //   mod        mod (<user>.<name>)
 //
@@ -85,7 +85,6 @@ inline constexpr int64_t kMinScriptEverySeconds = 30;
 inline constexpr int64_t kMaxScriptEverySeconds = 24 * 60 * 60;
 inline constexpr size_t kMaxScriptNameBytes = 128;
 inline constexpr size_t kMaxHtmlFileNameBytes = 64;
-inline constexpr size_t kMaxSecretNameBytes = 64;
 
 // ---- Folders ----
 
@@ -96,9 +95,6 @@ bool IsPageModId(std::string_view id);
 // What a schedule or a pin may name: a page id, or "mod:" and a mod's id (a mod's start page). An empty text is not one: it is Crescent's own start page, which a
 // caller says apart.
 bool IsPageRef(std::string_view ref);
-// The name of a secret in {secret:NAME}: 1 to 64 of A-Z, 0-9 and _, not starting with a digit. The secrets store (step 5) has not said its own rule yet; this is the
-// narrowest one, and a name it takes that this refuses can be added here.
-bool IsPageSecretName(std::string_view name);
 
 struct PageFolderSkip {
   std::string name;  // the folder's name when it is a page id (so it was checked); empty for any other name, and for a line about several folders or about pages/ itself
@@ -147,6 +143,7 @@ struct PageSection {
   SectionSource source = SectionSource::kNone;  // quotes
   std::string source_name;                      // the script's name, or the mod's id
   std::string run;                              // script: the name of the file in scripts/
+  std::vector<std::string> secrets;             // script, and quotes from a script: the names the program is given (secrets.h)
   int64_t every_seconds = 0;                    // script
   std::string file;                             // html
   std::string mod;                              // mod

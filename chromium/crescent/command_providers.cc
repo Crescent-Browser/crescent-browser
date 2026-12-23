@@ -2,8 +2,10 @@
 // The rows of a provider entry: see command_providers.h.
 #include "crescent/command_providers.h"
 
+#include <algorithm>
 #include <optional>
 #include <utility>
+#include <vector>
 
 #include "base/functional/bind.h"
 #include "base/logging.h"
@@ -11,6 +13,7 @@
 #include "base/task/sequenced_task_runner.h"
 #include "crescent/command_file_entries.h"
 #include "crescent/config_service.h"
+#include "crescent/secret_source.h"
 
 namespace crescent {
 
@@ -46,7 +49,7 @@ CommandProviders& CommandProviders::Get() {
   return *instance;
 }
 
-CommandProviders::CommandProviders(std::unique_ptr<CommandProvidersPlatform> platform) : platform_(std::move(platform)) {
+CommandProviders::CommandProviders(std::unique_ptr<CommandProvidersPlatform> platform) : platform_(std::move(platform)), cache_secrets_(SecretsGeneration()) {
   // Unretained: the subscription is a member, and goes with this object.
   files_subscription_ = CommandFileEntries::Get().SubscribeFiles(base::BindRepeating(&CommandProviders::FileChanged, base::Unretained(this)));
 }
@@ -62,6 +65,7 @@ ProviderAnswer CommandProviders::Query(const std::string& entry_id, const std::s
   const config::CommandEntry* entry = platform_->FindEntry(entry_id);
   if (!entry || entry->kind != config::CommandKind::kProvider || !platform_->ProgramsRefusal().empty()) return ProviderAnswer();
   const std::string content = config::ProviderCacheContent(*entry);
+  if (cache_secrets_ != SecretsGeneration()) FileChanged();
   if (std::optional<std::vector<config::ProviderRow>> rows = cache_.Get(entry_id, content, query, NowMs())) {
     return {ProviderAnswer::State::kRows, std::move(*rows), 0};
   }
@@ -89,7 +93,28 @@ void CommandProviders::Cancel(uint64_t ticket) {
 void CommandProviders::FileChanged() {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   cache_.Clear();
+  cache_secrets_ = SecretsGeneration();
   ++epoch_;
+}
+
+void CommandProviders::SecretChanged(const std::string& name) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  FileChanged();
+  std::vector<uint64_t> stopped;
+  for (auto& [ticket, flight] : flights_) {
+    if (!flight.run) continue;  // not started: it is given the values there are then
+    const config::CommandEntry* entry = platform_->FindEntry(flight.entry_id);
+    if (!entry || entry->secrets.empty() || (!name.empty() && std::ranges::find(entry->secrets, name) == entry->secrets.end())) continue;
+    stopped.push_back(flight.run);
+    Again(ticket, flight);
+  }
+  for (const uint64_t run : stopped) platform_->Cancel(run);
+}
+
+void CommandProviders::Again(uint64_t ticket, Flight& flight) {
+  flight.run = 0;
+  ++flight.attempt;
+  platform_->After(kProviderDebounce, base::BindOnce(&CommandProviders::Send, weak_.GetWeakPtr(), ticket));
 }
 
 void CommandProviders::Send(uint64_t ticket) {
@@ -124,17 +149,25 @@ void CommandProviders::Send(uint64_t ticket) {
   request.id = flight.entry_id;
   request.declared_in = platform_->DeclaredIn();
   request.argv = filled.argv;
+  request.secrets = entry->secrets;
+  if (!entry->secrets.empty()) flight.secrets = SecretsGeneration();
   request.timeout = base::Milliseconds(entry->provider.timeout_ms);
-  flight.run = platform_->Run(std::move(request), base::BindOnce(&CommandProviders::Ended, weak_.GetWeakPtr(), ticket));
+  flight.run = platform_->Run(std::move(request), base::BindOnce(&CommandProviders::Ended, weak_.GetWeakPtr(), ticket, flight.attempt));
 }
 
-void CommandProviders::Ended(uint64_t ticket, ScriptResult result) {
+void CommandProviders::Ended(uint64_t ticket, int attempt, ScriptResult result) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   const auto found = flights_.find(ticket);
-  if (found == flights_.end()) return;  // late: the query it answers is not asked any more
-  const Flight& flight = found->second;
+  if (found == flights_.end() || found->second.attempt != attempt) return;  // late: the query it answers is not asked any more, or was asked again
+  Flight& flight = found->second;
+  // A secret was changed while it ran, and SecretChanged is not told yet: it may have been given the old value.
+  if (flight.secrets && *flight.secrets != SecretsGeneration()) {
+    Again(ticket, flight);
+    return;
+  }
   ProviderAnswer answer;
   answer.state = ProviderAnswer::State::kNoAnswer;
+  if (result.wants_secret) answer.why = result.skipped;
   if (result.ok()) {
     config::ProviderRows parsed = config::ParseProviderRows(result.out, flight.limits);
     if (!parsed.over_limit) {
@@ -208,7 +241,7 @@ void ProviderSession::Answered(uint64_t generation, base::RepeatingClosure chang
 
 std::vector<ProviderBarRow> ProviderSession::Rows() const {
   std::vector<ProviderBarRow> rows;
-  const auto status = [this, &rows](const char16_t* words) {
+  const auto status = [this, &rows](const std::u16string& words) {
     ProviderBarRow row;
     row.title = title_ + words;
     row.score = kCommandBarProviderScore;
@@ -217,7 +250,7 @@ std::vector<ProviderBarRow> ProviderSession::Rows() const {
   switch (answer_.state) {
     case ProviderAnswer::State::kNone: break;
     case ProviderAnswer::State::kSearching: status(u": searching\u2026"); break;
-    case ProviderAnswer::State::kNoAnswer: status(u": no answer"); break;
+    case ProviderAnswer::State::kNoAnswer: status(answer_.why.empty() ? std::u16string(u": no answer") : u": " + base::UTF8ToUTF16(answer_.why)); break;
     case ProviderAnswer::State::kRows: {
       const std::string query = base::UTF16ToUTF8(query_);
       int at = 0;

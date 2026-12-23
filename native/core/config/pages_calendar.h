@@ -60,6 +60,9 @@ struct Calendar {
 };
 
 // The events on the `days` days from `today` (a day of the computer's own zone, which `zone("", …)` reads).
-Calendar ReadCalendar(std::string_view bytes, const CivilDate& today, int days, const CalendarZone& zone);
+// `secret_addresses`: where the file came from, when that is a secret (RepeatsSecretAddress in secrets.h). A title that repeats it is kRepeatsSecretTitle, and a place is left
+// out. No other text of the file is given.
+inline constexpr char kRepeatsSecretTitle[] = "(not shown: it repeats the calendar's secret address)";
+Calendar ReadCalendar(std::string_view bytes, const CivilDate& today, int days, const CalendarZone& zone, const std::vector<std::string>& secret_addresses = {});
 
 }  // namespace crescent::config

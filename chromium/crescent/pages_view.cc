@@ -4,6 +4,7 @@
 #include <utility>
 #include <vector>
 
+#include "crescent/pages_fetch.h"
 #include "crescent/pages_urls.h"
 
 namespace crescent {
@@ -160,16 +161,16 @@ void ShowFetched(const config::PageSection& definition, const SectionState& stat
   section.Set("updated", static_cast<double>(list.loaded));
 }
 
+// Where a section loads from, for a person.
+std::string SourceText(const config::PageSection& section) {
+  return section.ics_secret.empty() ? section.host : "the address in your secret " + section.ics_secret;
+}
+
 base::DictValue Section(const LoadedPage& page, const config::PageSection& definition, base::FunctionRef<SectionState(const config::PageSection&)> state_of) {
   base::DictValue section;
   section.Set("id", definition.id);
   section.Set("kind", config::SectionKindName(definition.kind));
   section.Set("title", definition.title);
-  if (IsLaterSection(definition)) {
-    Say(section, "later",
-        definition.ics_secret.empty() ? "This kind of section comes in a later version." : "This calendar needs a secret, which comes in a later version.");
-    return section;
-  }
   if (definition.kind == config::SectionKind::kHtml) {
     const auto found = page.html.find(definition.file);
     if (found == page.html.end() || !found->second.bytes) {
@@ -186,15 +187,15 @@ base::DictValue Section(const LoadedPage& page, const config::PageSection& defin
   const bool unwatched = definition.kind == config::SectionKind::kUnwatched;
   if (unwatched || definition.kind == config::SectionKind::kFeed || definition.kind == config::SectionKind::kCalendar) {
     if (!state.allowed) {
-      Say(section, "waiting", "Nothing is loaded from " + definition.host + " until you allow it.");
+      Say(section, "waiting", "Nothing is loaded from " + SourceText(definition) + " until you allow it.");
     } else if (unwatched && !state.history_allowed) {
       Say(section, "waiting", "Your history is not read for this page until you allow it.");
     } else if (state.fetched.has_value() && (!unwatched || state.unopened.has_value())) {
       ShowFetched(definition, state, section);
     } else if (!state.error.empty()) {
-      Say(section, "error", "Could not load it from " + definition.host + ": " + state.error);
+      Say(section, "error", "Could not load it from " + SourceText(definition) + ": " + state.error);
     } else {
-      Say(section, "loading", state.fetched.has_value() ? std::string("Comparing with your history") : "Loading from " + definition.host);
+      Say(section, "loading", state.fetched.has_value() ? std::string("Comparing with your history") : "Loading from " + SourceText(definition));
     }
     return section;
   }
@@ -224,8 +225,9 @@ base::DictValue Section(const LoadedPage& page, const config::PageSection& defin
 
 }  // namespace
 
-bool IsLaterSection(const config::PageSection& section) {
-  return section.kind == config::SectionKind::kCalendar && !section.ics_secret.empty();
+std::string FetchSource(const config::PageSection& section) {
+  if (section.kind != config::SectionKind::kFeed && section.kind != config::SectionKind::kUnwatched && section.kind != config::SectionKind::kCalendar) return std::string();
+  return section.ics_secret.empty() ? section.host : PagesFetch::SecretAddress(section.ics_secret);
 }
 
 std::string ModOf(const config::PageSection& section) {
@@ -241,8 +243,7 @@ std::string ScriptOf(const config::PageSection& section) {
 std::set<std::string> FetchHosts(const config::PageFile& file) {
   std::set<std::string> hosts;
   for (const config::PageSection& section : file.sections) {
-    if (IsLaterSection(section)) continue;
-    if (section.kind == config::SectionKind::kFeed || section.kind == config::SectionKind::kUnwatched || section.kind == config::SectionKind::kCalendar) hosts.insert(section.host);
+    if (std::string source = FetchSource(section); !source.empty()) hosts.insert(std::move(source));
   }
   return hosts;
 }

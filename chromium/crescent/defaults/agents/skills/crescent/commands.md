@@ -27,6 +27,7 @@
 | `title` | Required. What the command bar shows. Up to 200 bytes. |
 | `url` | One of five actions. The page to open: it must start with `https://` or `http://`, be at most 2048 bytes, and write a space as `%20`. An entry has exactly one of `url`, `open`, `steps`, `run` and `provider`; a `provider` may add one of `open`, `steps` or `run` next to it, as what Return does with a row. The fifth, `provider`, is live results (see "provider" below). |
 | `aliases` | Optional. Up to 3 one-word names (up to 40 bytes each, none starting with `@`). Typing one finds the entry. |
+| `secrets` | Optional, only on an entry that runs a program. Names of secrets its programs get, at most 16 (see [programs.md](programs.md)). `{secret:NAME}` is refused in this file. |
 | `sites` | Optional. Up to 10 domains. The entry is offered only while the page is on one of them or a subdomain, and is checked again when it runs, from a row, a key or a step ("it is only offered on its own sites, and this page is not one of them"). A chain's own `sites` are looked at once, when it starts. |
 
 ## Placeholders in the URL

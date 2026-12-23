@@ -295,6 +295,29 @@ void Calendars() {
     Check(real.events[0].all_day && real.events[0].first_day == CivilDate{2026, 12, 20} && real.events[0].end_day == CivilDate{2026, 12, 24}, "all day");
   }
 
+  // A file from a secret address that says the address again.
+  const std::vector<std::string> secret = {"https://cal.example.org/private-0a1b2c/basic.ics?key=x%2Fy"};
+  const auto echo = [&secret](const std::string& text) {
+    const Calendar calendar = ReadCalendar(Calendar1(Event("SUMMARY:" + text + "\r\nLOCATION:" + text + "\r\nDTSTART;VALUE=DATE:20261222\r\n")), kToday, 1, &Zone, secret);
+    return calendar.events.size() == 1 ? calendar.events[0].title + "|" + calendar.events[0].place : std::string("no event");
+  };
+  const std::string hidden = std::string(kRepeatsSecretTitle) + "|";
+  CheckEq(echo("See " + secret[0]), hidden, "as written");
+  CheckEq(echo("GET /private-0a1b2c/basic.ics?key=x%2Fy HTTP/1.1"), hidden, "as a site sees it");
+  CheckEq(echo("https://cal.example.org/priv\r\n ate-0a1b2c/basic.ics?key=x/y"), hidden, "decoded, and folded");
+  CheckEq(echo("/private-0a1b"), "/private-0a1b|/private-0a1b", "a part of it is not looked for");
+  CheckEq(echo("/private-0a1b\xe2\x80\x8e" "2c/basic.ics?key=x%2Fy"), hidden, "with a mark inside that the page would not get");
+  CheckEq(echo(std::string(kMaxFetchedText - 20, 'a') + secret[0]), hidden, "where the page would get only the start of it");
+  CheckEq(echo("Lunch"), "Lunch|Lunch", "anything else is shown");
+  // Two encoded spaces, which are one in the text that the page gets.
+  const auto spaced = [](const std::string& text) {
+    const Calendar calendar = ReadCalendar(Calendar1(Event("SUMMARY:" + text + "\r\nLOCATION:" + text + "\r\nDTSTART;VALUE=DATE:20261222\r\n")), kToday, 1, &Zone, {"https://cal.example.org/my%20%20own/basic.ics"});
+    return calendar.events.size() == 1 ? calendar.events[0].title + "|" + calendar.events[0].place : std::string("no event");
+  };
+  CheckEq(spaced("GET /my  own/basic.ics"), hidden, "decoded, with its two spaces");
+  CheckEq(spaced("GET /my%20%20own/basic.ics"), hidden, "and as written");
+  CheckEq(Titles(ReadCal(Event("SUMMARY:See " + secret[0] + "\r\nDTSTART;VALUE=DATE:20261222\r\n"))), "See " + secret[0] + ";", "an address that is no secret is shown");
+
   const auto repeats = [&](const std::string& start, const std::string& rule, int days, const std::string& more = "") {
     return ReadCal(Event("UID:r\r\nSUMMARY:r\r\nDTSTART;VALUE=DATE:" + start + "\r\nRRULE:" + rule + "\r\n" + more), days);
   };

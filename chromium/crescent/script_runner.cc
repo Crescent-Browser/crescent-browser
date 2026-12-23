@@ -29,6 +29,7 @@
 #include "crescent/program_files.h"
 #include <native/core/config/places.h>
 #include <native/core/config/program_queue.h>
+#include <native/core/config/secrets.h>
 #include <native/core/config/templates.h>
 
 #if BUILDFLAG(IS_POSIX)
@@ -176,6 +177,11 @@ class ScriptRunnerImpl : public base::RefCountedDeleteOnSequence<ScriptRunnerImp
     options_ = std::move(options);
   }
 
+  void SetSecretSource(SecretSource source) {
+    DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+    secret_source_ = std::move(source);
+  }
+
   // The owner quits: nothing waits and nothing starts (no callbacks), and every program that runs is told to stop and is killed at its KILL time. This sequence keeps
   // running, and keeps the places taken, until the last group is gone.
   void Disarm() {
@@ -219,7 +225,7 @@ class ScriptRunnerImpl : public base::RefCountedDeleteOnSequence<ScriptRunnerImp
       std::move(done).Run(Skipped(admitted.message));
       return;
     }
-    jobs_.emplace(run, Job{std::move(request), std::move(done), false});
+    jobs_.emplace(run, Job{std::move(request), std::move(done), false, SecretAnswer()});
     if (admitted.admission == config::ProgramAdmission::kStart) StartOne(run);
     Pump();
   }
@@ -242,7 +248,7 @@ class ScriptRunnerImpl : public base::RefCountedDeleteOnSequence<ScriptRunnerImp
     }
     const auto running = running_.find(run);
     if (running == running_.end()) {
-      // Its files are being looked at: it is told when they are.
+      // Its secrets are being read or its files looked at: it is told when that is done.
       if (const auto job = jobs_.find(run); job != jobs_.end()) job->second.cancelled = true;
       return;
     }
@@ -258,7 +264,8 @@ class ScriptRunnerImpl : public base::RefCountedDeleteOnSequence<ScriptRunnerImp
   struct Job {
     ScriptRequest request;
     base::OnceCallback<void(ScriptResult)> done;
-    bool cancelled = false;  // Cancel came while its files were being looked at
+    bool cancelled = false;  // Cancel came while its secrets were being read or its files looked at
+    SecretAnswer secrets;    // from when they were read to the start
   };
   // What ended a run before its process did, if anything.
   enum class Why { kNone, kTimeout, kOverLimit, kCancelled, kQuit };
@@ -302,14 +309,47 @@ class ScriptRunnerImpl : public base::RefCountedDeleteOnSequence<ScriptRunnerImp
     // Cheap answers first; the switch and the files are looked at again, once the files have been looked at, right before the start.
     std::string refusal = config::ProgramStartRefusal(ThisOs(), groups_->allowed());
     if (refusal.empty()) refusal = ArgumentRefusal(request.argv);
+    if (refusal.empty() && !request.secrets.empty() && !secret_source_) refusal = config::kSecretsPlatformMessage;
     if (!refusal.empty()) {
       LOG(WARNING) << "Crescent programs: " << Label(request.kind, request.id) << " skipped: " << refusal;
       Finish(run, Skipped(std::move(refusal)));
       return;
     }
     checking_.insert(run);
+    if (request.secrets.empty()) {
+      LookAtFiles(run, request);
+    } else {
+      secret_source_.Run(request.secrets, base::BindPostTask(monitor_, base::BindOnce(&ScriptRunnerImpl::GotSecrets, base::WrapRefCounted(this), run)));
+    }
+  }
+
+  void LookAtFiles(uint64_t run, const ScriptRequest& request) {
     checks_->PostTask(FROM_HERE, base::BindOnce(&CheckOnDisk, config_folder_, request.declared_in, request.argv[0],
                                                 base::BindPostTask(monitor_, base::BindOnce(&ScriptRunnerImpl::Checked, base::WrapRefCounted(this), run))));
+  }
+
+  // The secrets of `run` were read, or not. Whether it was cancelled or the browser quits is looked at once its files have been (Checked).
+  void GotSecrets(uint64_t run, SecretAnswer secrets) {
+    DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+    const auto found = jobs_.find(run);
+    if (found == jobs_.end()) {
+      checking_.erase(run);
+      queue_.Done(run);  // dropped by a quit meanwhile
+      Pump();
+      return;
+    }
+    if (secrets.problem.empty()) {
+      found->second.secrets = std::move(secrets);
+      LookAtFiles(run, found->second.request);
+      return;
+    }
+    checking_.erase(run);
+    const std::string refusal = found->second.cancelled ? std::string(config::kCancelledMessage) : secrets.problem;
+    LOG(WARNING) << "Crescent programs: " << Label(found->second.request.kind, found->second.request.id) << " skipped: " << refusal;
+    ScriptResult result = Skipped(refusal);
+    result.wants_secret = !found->second.cancelled;
+    Finish(run, std::move(result));
+    Pump();
   }
 
   // The files of `run` have been looked at.
@@ -358,11 +398,25 @@ class ScriptRunnerImpl : public base::RefCountedDeleteOnSequence<ScriptRunnerImp
     capture.output_bytes = limits.keep_bytes;
     capture.keep_head = limits.keep_head;
     const std::string label = Label(request.kind, request.id);
-    const std::map<std::string, std::string> environment = config::ProgramEnvironment(InheritedBrowserEnvironment(), HookPathText(config_folder_), request.kind, request.id,
-                                                                                     /*linux_desktop=*/BUILDFLAG(IS_LINUX));
+    std::map<std::string, std::string> environment = config::ProgramEnvironment(InheritedBrowserEnvironment(), HookPathText(config_folder_), request.kind, request.id,
+                                                                                /*linux_desktop=*/BUILDFLAG(IS_LINUX));
+    SecretAnswer& secrets = jobs_.find(run)->second.secrets;
+    config::AddSecretsToEnvironment(request.secrets, secrets.values, &environment);
+    const auto forget_values = [&secrets, &environment] {
+      for (const auto& [name, value] : secrets.values) config::WipeText(&environment[config::kSecretEnvironmentPrefix + name]);
+      config::WipeSecrets(&secrets.values);
+    };
     if (options_.before_launch_for_testing) options_.before_launch_for_testing.Run();
+    // A secret was changed since the values were read: they are read again, and the files looked at after that. What has started keeps its values.
+    if (!request.secrets.empty() && secrets.generation != SecretsGeneration()) {
+      forget_values();
+      StartOne(run);
+      return;
+    }
     HookStartFailure failure = HookStartFailure::kNone;
     std::unique_ptr<HookProcess> process = HookProcess::Start(groups_, argv, environment, config_folder_, capture, &failure);
+    // The process has its copy. These are of no more use.
+    forget_values();
     if (!process) {
       ScriptResult result;
       result.resolved = HookPathText(check.path);
@@ -550,9 +604,10 @@ class ScriptRunnerImpl : public base::RefCountedDeleteOnSequence<ScriptRunnerImp
   base::FilePath config_folder_;
   scoped_refptr<HookProcessGroups> groups_;
   ScriptRunnerOptions options_;
+  SecretSource secret_source_;
   config::ProgramQueue queue_;
   std::map<uint64_t, Job> jobs_;  // every run that waits, has its files looked at, or runs and has no result yet
-  std::set<uint64_t> checking_;   // the runs whose files are being looked at (they hold a place)
+  std::set<uint64_t> checking_;   // the runs whose secrets are being read or whose files are being looked at (they hold a place)
   std::map<uint64_t, std::unique_ptr<Running>> running_;
   base::RepeatingTimer poll_timer_;
   scoped_refptr<ScriptRunnerImpl> keep_alive_;  // set after a quit while a group is still to be killed
@@ -620,6 +675,7 @@ void ScriptRunner::Start(const base::FilePath& config_folder, ReportCallback rep
         base::ThreadPool::CreateSequencedTaskRunner({base::MayBlock(), base::TaskPriority::USER_VISIBLE, base::TaskShutdownBehavior::CONTINUE_ON_SHUTDOWN}));
   }
   impl_->monitor()->PostTask(FROM_HERE, base::BindOnce(&ScriptRunnerImpl::Arm, impl_, config_folder, groups_, std::move(options)));
+  SetSecretSource(secret_source_);
 }
 
 void ScriptRunner::SetAllowed(bool allowed) {
@@ -627,6 +683,15 @@ void ScriptRunner::SetAllowed(bool allowed) {
   allowed_ = allowed;
   // The one that counts: read by a start under the lock this takes.
   if (groups_) groups_->SetAllowed(allowed);
+}
+
+void ScriptRunner::SetSecretSource(SecretSource source) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  secret_source_ = std::move(source);
+  // The runner asks from its own sequence, and the source answers on this one.
+  if (!impl_) return;
+  impl_->monitor()->PostTask(FROM_HERE, base::BindOnce(&ScriptRunnerImpl::SetSecretSource, impl_,
+                                                       secret_source_ ? base::BindPostTaskToCurrentDefault(secret_source_) : SecretSource()));
 }
 
 std::string ScriptRunner::StartRefusal() const {

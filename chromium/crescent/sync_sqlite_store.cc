@@ -11,6 +11,7 @@
 #include "base/containers/span.h"
 #include "base/files/file.h"
 #include "base/files/file_util.h"
+#include "base/strings/escape.h"
 #include "build/build_config.h"
 #include "sql/initialization.h"
 #include "third_party/sqlite/sqlite3.h"
@@ -224,13 +225,31 @@ void SyncSqliteStore::Finalize() {
   }
 }
 
-bool SyncSqliteStore::Open(const base::FilePath& path) {
+bool SyncSqliteStore::IsEmpty() {
+  sqlite3_stmt* count = nullptr;
+  const bool empty = db_ && sqlite3_prepare_v2(db_, "SELECT count(*) FROM sqlite_schema", -1, &count, nullptr) == SQLITE_OK && sqlite3_step(count) == SQLITE_ROW &&
+                     sqlite3_column_int(count, 0) == 0;
+  sqlite3_finalize(count);
+  return empty;
+}
+
+bool SyncSqliteStore::Open(const base::FilePath& path, Access access) {
   Close();
   // Chromium's SQLite is built without auto-initialization. Its VFS wrapper is for sandboxed processes with pre-opened files; this store runs where it can
   // open its own.
   sql::EnsureSqliteInitialized(/*create_wrapper=*/false);
+  if (access == Access::kReadOnly) {
+    // immutable: SQLite takes the file as one that nothing changes, so it needs no lock, no log and no shared memory, also for a file in WAL mode.
+    const std::string address = "file:" + base::EscapePath(path.AsUTF8Unsafe()) + "?mode=ro&immutable=1";
+    if (path.empty() || sqlite3_open_v2(address.c_str(), &db_, SQLITE_OPEN_READONLY | SQLITE_OPEN_URI, nullptr) != SQLITE_OK || !Exec("PRAGMA trusted_schema=OFF")) {
+      Close();
+      return false;
+    }
+    return true;
+  }
   const bool in_memory = path.empty();
-  if (!in_memory) {
+  const bool create = access == Access::kCreate;
+  if (!in_memory && create) {
     // Create a new file ourselves first, so it is owner-only from its first byte (SQLite gives its -wal file the same mode). An existing file is never opened
     // here: closing any descriptor of a file drops all of this process's POSIX locks on it, including those another connection of ours holds.
     if (base::DirectoryExists(path)) {
@@ -250,7 +269,7 @@ bool SyncSqliteStore::Open(const base::FilePath& path) {
   }
   // SQLite takes the file name in UTF-8 (the native name is wide on Windows).
   const std::string name = in_memory ? std::string(":memory:") : path.AsUTF8Unsafe();
-  if (sqlite3_open_v2(name.c_str(), &db_, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE, nullptr) != SQLITE_OK) {
+  if (sqlite3_open_v2(name.c_str(), &db_, SQLITE_OPEN_READWRITE | (create ? SQLITE_OPEN_CREATE : 0), nullptr) != SQLITE_OK) {
     Close();
     return false;
   }
@@ -259,13 +278,13 @@ bool SyncSqliteStore::Open(const base::FilePath& path) {
   // secure_delete: what a purge removes (docs/plans/profile-delete-and-snooze-integration.md, step 5) is overwritten with zeros in the file's free pages, not left there.
   bool ok = Exec("PRAGMA locking_mode=EXCLUSIVE") && Exec("PRAGMA synchronous=FULL") && Exec("PRAGMA fullfsync=ON") &&
             Exec("PRAGMA checkpoint_fullfsync=ON") && Exec("PRAGMA trusted_schema=OFF") && Exec("PRAGMA secure_delete=ON");
-  if (ok && !in_memory) {
+  if (ok && !in_memory && create) {
     sqlite3_stmt* mode = nullptr;
     ok = sqlite3_prepare_v2(db_, "PRAGMA journal_mode=WAL", -1, &mode, nullptr) == SQLITE_OK && sqlite3_step(mode) == SQLITE_ROW &&
          std::string_view(reinterpret_cast<const char*>(sqlite3_column_text(mode, 0))) == "wal";
     sqlite3_finalize(mode);
   }
-  ok = ok && Exec("CREATE TABLE IF NOT EXISTS kv (space TEXT NOT NULL, key BLOB NOT NULL, value BLOB NOT NULL, PRIMARY KEY (space, key)) WITHOUT ROWID");
+  ok = ok && (!create || Exec("CREATE TABLE IF NOT EXISTS kv (space TEXT NOT NULL, key BLOB NOT NULL, value BLOB NOT NULL, PRIMARY KEY (space, key)) WITHOUT ROWID"));
   if (!ok) {
     Close();
     return false;

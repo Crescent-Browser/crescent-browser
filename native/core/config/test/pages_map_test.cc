@@ -82,9 +82,6 @@ void Ids() {
   Check(IsPageRef("morning") && IsPageRef("mod:alex.dashboard"), "a page ref");
   Check(!IsPageRef("") && !IsPageRef("mod:") && !IsPageRef("mod:alex") && !IsPageRef("MOD:alex.b") && !IsPageRef("mod:Alex.b") && !IsPageRef("other:alex.b"), "not a page ref");
 
-  for (const char* good : {"CALENDAR_ICS", "A", "_X", "X9", "A_B_C"}) Check(IsPageSecretName(good), std::string("secret name ") + good);
-  for (const char* bad : {"", "9A", "a", "Cal", "A-B", "A B", "A}", "A:B"}) Check(!IsPageSecretName(bad), std::string("not a secret name: ") + bad);
-  Check(IsPageSecretName(std::string(64, 'A')) && !IsPageSecretName(std::string(65, 'A')), "a secret name is at most 64 bytes");
 }
 
 // ---- Folders ----
@@ -340,6 +337,16 @@ void SectionKinds() {
   SectionLeftOut("id = \"a\"\nkind = \"script\"\nrun = 4", "run must be text in quotes", "run a number");
   SectionLeftOut("id = \"a\"\nkind = \"script\"\nrun = \"" + std::string(129, 'x') + "\"", "run is not the name of a file in scripts/", "a name of 129 bytes");
   SectionLeftOut("id = \"a\"\nkind = \"script\"\nrun = \"a\\u0007b\"", "run is not the name of a file in scripts/", "a control character");
+
+  // secrets: a script's, and a source that is a script
+  s = OnlySection("id = \"ci\"\nkind = \"script\"\nrun = \"x\"\nsecrets = [\"A\", \"B\"]", "script, secrets");
+  Check(s.secrets == std::vector<std::string>({"A", "B"}), "a script's secrets");
+  SectionLeftOut("id = \"a\"\nkind = \"script\"\nrun = \"x\"\nsecrets = [\"low\"]", "secrets: item 1 is not a secret's name", "a name in lower case");
+  s = OnlySection("id = \"q\"\nkind = \"quotes\"\nsymbols = [\"A\"]\nsource = \"script:q\"\nsecrets = [\"A\"]", "quotes, secrets");
+  Check(s.secrets == std::vector<std::string>({"A"}), "a script source's secrets");
+  SectionLeftOut("id = \"q\"\nkind = \"quotes\"\nsymbols = [\"A\"]\nsource = \"mod:alex.stocks\"\nsecrets = [\"A\"]", "secrets is only for a source that is a script", "a mod gets none");
+  SectionLeftOut("id = \"a\"\nkind = \"feed\"\nfeed = \"https://example.com/f\"\nsecrets = [\"A\"]", "an unknown key for a feed section", "a feed runs nothing");
+  SectionLeftOut("id = \"a\"\nkind = \"mod\"\nmod = \"alex.stocks\"\nsecrets = [\"A\"]", "an unknown key for a mod section", "a mod section gets none");
 
   // html
   s = OnlySection("id = \"note\"\nkind = \"html\"\nfile = \"note.html\"", "html");

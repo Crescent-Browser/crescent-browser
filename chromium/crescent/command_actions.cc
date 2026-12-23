@@ -254,6 +254,7 @@ CommandActions::Step CommandActions::StepOfEntry(const config::CommandEntry& ent
       step.kind = Step::Kind::kRun;
       step.id = entry.id;
       step.argv = entry.argv;
+      step.secrets = entry.secrets;
       step.timeout_s = entry.timeout_s;
       step.sites = entry.sites;
       break;
@@ -302,6 +303,7 @@ bool CommandActions::ResolveSteps(const config::CommandEntry& entry, const std::
         step.kind = Step::Kind::kRun;
         step.id = entry.id;
         step.argv = written.argv;
+        step.secrets = entry.secrets;
         step.wait = written.wait;
         break;
       case config::StepKind::kWait:
@@ -510,6 +512,7 @@ std::string CommandActions::DoProgram(Job& job, const Step& step) {
   request.id = step.id.empty() ? job.entry.id : step.id;
   request.declared_in = job.host->DeclaredIn();
   request.argv = filled.argv;
+  request.secrets = step.secrets;
   request.timeout = step.timeout_s > 0 ? base::Seconds(step.timeout_s) : base::TimeDelta();
   const std::string label = step.argv.empty() ? std::string() : step.argv.front();
   if (!step.wait) {

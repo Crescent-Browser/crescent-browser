@@ -23,7 +23,9 @@ When the switch is on, a program starts only when:
 
 It runs with no shell, each argument as its own text, in the config folder, with nothing on its input, with `CRESCENT_KIND` (`command`, `provider`, `live_folder`, `page` or `widget`). At most 32 arguments, each at most 4,096 bytes. It is stopped when its time is up (TERM to its whole group, then KILL five seconds later, so what it started and left running goes too) and when Crescent quits (TERM at once, and KILL at the last step of the shutdown: do not count on any time to clean up).
 
-**A program is code that runs on its own: show the person the whole script, and say when it would run, before you write it into `scripts/`.** Never put a secret in an argument or in a script that others can read.
+**A program is code that runs on its own: show the person the whole script, and say when it would run, before you write it into `scripts/`.** Never put a secret in an argument, a script or a config file.
+
+**Secrets.** A program that needs a token gets it by name: `secrets = ["GIT_TOKEN"]` on its entry (`"secrets": ["GIT_TOKEN"]` in `commands.jsonc`), at most 16 names of `A-Z`, `0-9` and `_`. That run has the value in its environment as `CRESCENT_SECRET_GIT_TOKEN`. The person adds it in **Settings > Advanced > Secrets**; nothing else can. Never ask for the value, never read or print it, and do not write a script that prints it. If a name is not set, the program does not start and the entry says which.
 
 ## Limits
 

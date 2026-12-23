@@ -34,6 +34,7 @@
 #include "native/core/config/pages_schedule.h"
 #include "native/core/config/places.h"
 #include "native/core/config/rules_map.h"
+#include "native/core/config/secret_scan.h"
 #include "native/core/config/settings_map.h"
 #include "native/core/config/theme_files.h"
 #include "native/core/config/theme_palette.h"
@@ -134,6 +135,15 @@ UserRead ReadUser(const std::string& path, PathKind* kind_out) {
   return read;
 }
 
+// What looks like a secret in a file the person wrote: the line and the kind, never the text. Said after what the file's reader says.
+std::vector<std::string> SecretWarnings(std::string_view text) {
+  std::vector<std::string> lines;
+  for (const SecretFinding& finding : LooksLikeSecret(text)) lines.push_back(SecretFindingText(finding));
+  return lines;
+}
+
+void AddLines(const std::vector<std::string>& lines, std::vector<std::string>* warnings) { warnings->insert(warnings->end(), lines.begin(), lines.end()); }
+
 struct Defaults {
   std::optional<std::string> text;
   bool unreadable = false;
@@ -164,6 +174,7 @@ struct LoadedFile {
   Value merged;
   std::vector<CommandOrigin> origins;
   std::vector<std::string> shipped_command_ids;
+  std::vector<std::string> secret_warnings;  // of the person's own file, added once the two files are combined
 };
 
 // local/commands.jsonc is checked as commands.jsonc. local/paths.toml is the places file itself, not an overlay of paths.toml.
@@ -191,6 +202,7 @@ LoadedFile LoadFile(const std::string& name, const std::string& config_folder, c
   input.user = ReadUser(path, &kind);
   const std::string text = name == kKeybindingsFileName ? input.user.text : std::string();
   LoadedFile loaded;
+  loaded.secret_warnings = SecretWarnings(input.user.text);
   loaded.folder_unreachable = input.user.kind == UserRead::Kind::kUnreadable && (kind == PathKind::kAbsent || kind == PathKind::kInaccessible) && !ParentSaysMissing(path);
   LayerOutput output = LoadLayer(input);
   int write_error = 0;
@@ -383,6 +395,7 @@ std::vector<FileStatus> ReadModes(const std::string& config_folder) {
           status.state = FileState::kError;
           status.error = parsed.error;
         }
+        AddLines(SecretWarnings(text), &status.warnings);
         break;
       }
       case ReadOutcome::kTooLarge:
@@ -691,6 +704,7 @@ void ReadPagesFolder(const std::string& config_folder, PagesStatus* status, std:
       status->entries = schedule.entries.size();
       status->schedule_warnings = schedule.warnings;
       status->schedule_more_warnings = schedule.more_warnings;
+      AddLines(SecretWarnings(text), &status->schedule_warnings);
       if (schedule.ok) {
         for (const OpenEntry& entry : schedule.entries) named.emplace_back(entry.page, entry.Label());
         named.emplace_back(schedule.default_page, "default");
@@ -795,6 +809,7 @@ void ReadPagesFolder(const std::string& config_folder, PagesStatus* status, std:
           else ++page.more_warnings;
         }
       }
+      AddLines(SecretWarnings(page_text), &page.warnings);
       status->pages.push_back(std::move(page));
     }
   }
@@ -1305,6 +1320,7 @@ int RunConfigCheck(const Invocation& invocation, Context& context) {
           else if (name == kDownloadsFileName) CombineDownloads(&loaded, &local);
           else if (name == kLayoutFileName) CombineLayout(&loaded, &local, key_ids, commands);
           const std::string local_name = local.status.name;
+          AddLines(local.secret_warnings, &local.status.warnings);
           by_name[local_name] = std::move(local.status);
         } else if (name == kCommandsFileName) {
           key_ids = std::move(loaded.key_ids);
@@ -1312,6 +1328,7 @@ int RunConfigCheck(const Invocation& invocation, Context& context) {
       } else if (name == kCommandsFileName) {
         key_ids = std::move(loaded.key_ids);
       }
+      AddLines(loaded.secret_warnings, &loaded.status.warnings);
       by_name[name] = std::move(loaded.status);
     }
     for (const char* name : kKnownFiles) {

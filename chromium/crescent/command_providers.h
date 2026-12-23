@@ -24,6 +24,7 @@
 #include <cstdint>
 #include <map>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -62,6 +63,7 @@ struct ProviderAnswer {
   State state = State::kNone;
   std::vector<config::ProviderRow> rows;
   uint64_t ticket = 0;  // while kSearching: the number CommandProviders::Cancel takes
+  std::string why = std::string();  // with kNoAnswer: what the person has to put right (a secret that is not set), else empty
 };
 
 // What the providers need of the browser. The real one is in command_providers.cc.
@@ -107,6 +109,9 @@ class CommandProviders {
   void Cancel(uint64_t ticket);
   // commands.jsonc or local/paths.toml changed: every remembered answer is dropped.
   void FileChanged();
+  // The secret `name` was added, replaced or removed, or (empty) any of them may have been: every remembered answer is dropped, and a program that runs for an entry that
+  // names it is stopped and asked again. Rows that a bar shows already stay until its text changes.
+  void SecretChanged(const std::string& name);
 
   size_t cached_for_testing() const { return cache_.Size(); }
 
@@ -121,7 +126,9 @@ class CommandProviders {
     std::string content;  // config::ProviderCacheContent of the entry that was asked
     std::string query;
     uint64_t run = 0;  // 0 until the program is asked for
+    int attempt = 0;   // goes up when its program is asked again: what an earlier one says is not used
     uint64_t epoch = 0;  // taken with the places, when the program starts
+    std::optional<uint64_t> secrets;  // for an entry that names secrets: SecretsGeneration() at that moment
     int cache_seconds = 0;
     config::ProviderRowLimits limits;
     ProviderContext context;
@@ -130,14 +137,17 @@ class CommandProviders {
 
   int64_t NowMs();
   void Send(uint64_t ticket);
-  void Ended(uint64_t ticket, ScriptResult result);
+  void Ended(uint64_t ticket, int attempt, ScriptResult result);
+  // The program of this query is asked again; what the one before says is not used.
+  void Again(uint64_t ticket, Flight& flight);
   void Finish(uint64_t ticket, ProviderAnswer answer);
 
   std::unique_ptr<CommandProvidersPlatform> platform_;
   std::map<uint64_t, Flight> flights_;  // by ticket
   config::ProviderCache cache_;
+  uint64_t cache_secrets_;  // SecretsGeneration() when the cache was last emptied: with another number nothing in it is given, also before SecretChanged is told
   uint64_t last_ticket_ = 0;
-  uint64_t epoch_ = 0;  // moves at each FileChanged: a program started before it is not remembered
+  uint64_t epoch_ = 0;  // moves at each FileChanged and SecretChanged: a program started before it is not remembered
   base::CallbackListSubscription files_subscription_;
   SEQUENCE_CHECKER(sequence_checker_);
   base::WeakPtrFactory<CommandProviders> weak_{this};

@@ -527,7 +527,7 @@ void ABadEntryIsRefusedOnItsOwn() {
   Check(Has(warnings, "entry 2: title is empty") && Has(warnings, "entry 3: id \"crescent.three\" starts with \"crescent.\", which is only for changing an entry Crescent ships; start yours with \"user.\"") &&
             Has(warnings, "entry 4: url must start with https:// or http://") &&
             Has(warnings, "entry 5: url has {nope}, which isn't a placeholder; use {query}, {url} or {host}") &&
-            Has(warnings, "entry 6: unknown key \"colour\"; use id, title, url, open, steps, run, provider, timeout, notify, aliases and sites") &&
+            Has(warnings, "entry 6: unknown key \"colour\"; use id, title, url, open, steps, run, provider, timeout, notify, secrets, aliases and sites") &&
             Has(warnings, "entry 7: uses {query} but has no aliases; add one (\"aliases\": [\"gh\"]), then type it, a space and what to fill in") &&
             Has(warnings, "entry 8: has 4 aliases; at most 3 are allowed"),
         "each warning reads as designed");

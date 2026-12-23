@@ -61,7 +61,9 @@
 #include "crescent/hook_process.h"
 #include "crescent/program_files.h"
 #include "crescent/script_runner.h"
+#include "crescent/secret_source.h"
 #include <native/core/config/program_rules.h>
+#include <native/core/config/secrets.h>
 #include <native/core/config/templates.h>
 
 #if BUILDFLAG(IS_POSIX)
@@ -675,6 +677,117 @@ void WhatAProgramIsGiven() {
   for (const auto& [which, name] : kinds) {
     CheckEq(w.RunAndWait(w.Request(which, "user.k", "scripts/kind")).out, std::string(name) + " user.k\n", std::string("CRESCENT_KIND of ") + name);
   }
+}
+
+// ---- Secrets ----
+
+// Only the run whose entry names a secret gets it, and only those it names; one that is not set, or a runner with no source, means that nothing starts; and the switch and
+// Cancel hold while the values are being read. A secret that is changed before the start is read again.
+void SecretsOfAnEntry() {
+  World w;
+  if (!w.clean()) return;
+  w.Script("show", "/usr/bin/env | grep CRESCENT_SECRET_ | sort\necho ran >> '" + w.out("ran") + "'");
+  w.Start();
+  const auto asking = [&](std::vector<std::string> names) {
+    ScriptRequest request = w.Command("show");
+    request.secrets = std::move(names);
+    return request;
+  };
+  ScriptResult result = w.RunAndWait(asking({"ONE"}));
+  CheckEq(result.skipped, config::kSecretsPlatformMessage, "with nowhere to get a secret from, an entry that names one is refused");
+  Check(!result.started && !w.Has("ran") && !result.wants_secret, "and does not start");
+
+  // The source answers with more than was asked for, on purpose: the names of the entry decide.
+  std::string one = "one two $(x) 'q' = \xc3\xa9";
+  std::vector<std::vector<std::string>> asked;
+  std::string problem;
+  bool hold = false;
+  std::vector<base::OnceClosure> held;
+  ScriptRunner::Get().SetSecretSource(base::BindLambdaForTesting([&](const std::vector<std::string>& names, base::OnceCallback<void(crescent::SecretAnswer)> done) {
+    asked.push_back(names);
+    crescent::SecretAnswer answer;
+    answer.problem = problem;
+    if (problem.empty()) answer.values = {{"ONE", one}, {"TWO", "2"}, {"THREE", "3"}};
+    base::OnceClosure give = base::BindOnce(std::move(done), std::move(answer));
+    if (hold) {
+      held.push_back(std::move(give));
+    } else {
+      std::move(give).Run();
+    }
+  }));
+  result = w.RunAndWait(asking({"ONE", "TWO"}));
+  Check(result.ok(), "with them it runs");
+  CheckEq(result.out, "CRESCENT_SECRET_ONE=" + one + "\nCRESCENT_SECRET_TWO=2\n", "it gets its own names, byte for byte, and no other");
+  Check(asked == std::vector<std::vector<std::string>>{{"ONE", "TWO"}}, "asked for once, by name");
+  result = w.RunAndWait(asking({}));
+  CheckEq(result.out, "", "the next run, which names none, has none of them");
+  Check(result.started && asked.size() == 1, "and nothing was asked for it");
+
+  const size_t ran = Lines(base::FilePath(w.out("ran"))).size();
+  problem = config::MissingSecretsText({"ONE"});
+  result = w.RunAndWait(asking({"ONE"}));
+  Check(!result.started && result.wants_secret, "one that is not set: it does not start");
+  CheckEq(result.skipped, problem, "and says which");
+  problem.clear();
+
+  hold = true;
+  uint64_t number = 0;
+  OutcomePtr waiting = w.Run(asking({"ONE"}), &number);
+  Check(WaitUntil([&] { return held.size() == 1; }), "the values are being read");
+  ScriptRunner::Get().Cancel(number);
+  Settle(base::Milliseconds(100));
+  if (held.size() == 1) std::move(held[0]).Run();
+  Check(WaitUntil([&] { return waiting->done; }), "cancelled meanwhile, it is answered");
+  CheckEq(waiting->result.skipped, "cancelled", "as cancelled");
+  waiting = w.Run(asking({"ONE"}));
+  Check(WaitUntil([&] { return held.size() == 2; }), "read again for the next");
+  ScriptRunner::Get().SetAllowed(false);
+  if (held.size() == 2) std::move(held[1]).Run();
+  Check(WaitUntil([&] { return waiting->done; }), "the switch turned off meanwhile");
+  CheckEq(waiting->result.skipped, "Turn on Run my programs in Settings > Advanced", "is what the run is refused with");
+  Check(Lines(base::FilePath(w.out("ran"))).size() == ran, "none of the three started");
+  Check(WaitUntil([] { return PlacesHeld() == 0; }), "and each gave its place back");
+
+  // Replaced after the value was read and before the program starts: it is started once, with the new one.
+  ScriptRunner::Get().SetAllowed(true);
+  const size_t asks = asked.size();
+  waiting = w.Run(asking({"ONE"}));
+  Check(WaitUntil([&] { return held.size() == 3; }), "the old value is read");
+  one = "the new one";
+  crescent::NoteSecretsChange();
+  if (held.size() == 3) std::move(held[2]).Run();
+  Check(WaitUntil([&] { return held.size() == 4 || waiting->done; }) && !waiting->done, "it is not started with that: the secret is read again");
+  if (held.size() == 4) std::move(held[3]).Run();
+  Check(WaitUntil([&] { return waiting->done; }), "and then it runs");
+  CheckEq(waiting->result.out, "CRESCENT_SECRET_ONE=the new one\n", "with the new value");
+  Check(asked.size() == asks + 2 && Lines(base::FilePath(w.out("ran"))).size() == ran + 1, "once");
+  ScriptRunner::Get().SetSecretSource(crescent::SecretSource());
+}
+
+// Replaced when the files have been looked at and the process is about to be made.
+void ASecretChangedAtTheLastMoment() {
+  World w;
+  if (!w.clean()) return;
+  w.Script("show", "echo $CRESCENT_SECRET_ONE\necho ran >> '" + w.out("ran") + "'");
+  auto changed = std::make_shared<std::atomic<bool>>(false);
+  ScriptRunnerOptions options = World::Quick();
+  options.before_launch_for_testing = base::BindLambdaForTesting([changed] {
+    if (!changed->exchange(true)) crescent::NoteSecretsChange();
+  });
+  w.Start(options);
+  int asked = 0;
+  ScriptRunner::Get().SetSecretSource(base::BindLambdaForTesting([&asked, changed](const std::vector<std::string>&, base::OnceCallback<void(crescent::SecretAnswer)> done) {
+    ++asked;
+    crescent::SecretAnswer answer;
+    answer.values = {{"ONE", changed->load() ? "new" : "old"}};
+    std::move(done).Run(std::move(answer));
+  }));
+  ScriptRequest request = w.Command("show");
+  request.secrets = {"ONE"};
+  const ScriptResult result = w.RunAndWait(std::move(request));
+  CheckEq(result.out, "new\n", "it starts with the new value");
+  Check(asked == 2 && Lines(base::FilePath(w.out("ran"))).size() == 1, "which was read again, and it starts once");
+  ScriptRunner::Get().SetSecretSource(crescent::SecretSource());
 }
 
 // ---- Output ----
@@ -1783,6 +1896,8 @@ int main(int argc, char** argv) {
   TheDeclaringFile();
   WhatIsNamed();
   WhatAProgramIsGiven();
+  SecretsOfAnEntry();
+  ASecretChangedAtTheLastMoment();
   OutputIsBounded();
   TheLimitEndsTheRunNotTheTime();
   TheTimeLimit();

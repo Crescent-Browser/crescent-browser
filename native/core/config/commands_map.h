@@ -16,6 +16,7 @@
 //
 // Each entry has `id` (required: dotted lowercase, held by one entry), `title` (required), exactly one of `url`, `open`, `steps` and `run`, and the optional
 // `aliases` (up to 3 one-word names), `sites` (the entry is offered only on these sites and their subdomains), `timeout` (a run) and `notify` (a run or a chain).
+// An entry that runs a program of its own (a run, a provider, a chain with a run step) may have `secrets`, the names of the secrets those programs get (secrets.h).
 // An entry that is wrong in any way on its own (a missing or malformed field, an unknown key, a value of the wrong type, an id that breaks the prefix rules below, a
 // placeholder that does not exist, a step that is not well formed, ...) is ignored and reported as one warning ("entry 3: ..."; the status line and Settings put
 // "commands.jsonc: " in front, as the file's name goes in front of the other files' warnings); every other entry still applies.
@@ -95,7 +96,7 @@ inline constexpr size_t kMaxCommandArgs = 32;
 // How many warnings are kept for the file; the ones left out are counted (CommandsResolved::more_warnings).
 inline constexpr size_t kMaxCommandsWarnings = 20;
 // The keys an unknown-key warning names, in the order an entry writes them.
-inline constexpr char kCommandEntryKeys[] = "id, title, url, open, steps, run, provider, timeout, notify, aliases and sites";
+inline constexpr char kCommandEntryKeys[] = "id, title, url, open, steps, run, provider, timeout, notify, secrets, aliases and sites";
 // A provider's own keys (`provider.<key>`): the ranges and defaults.
 inline constexpr char kProviderKeys[] = "run, min_chars, timeout_ms, cache_seconds and max_rows";
 inline constexpr int kProviderDefaultMinChars = 1;
@@ -204,6 +205,7 @@ struct CommandEntry {
   bool inert = false;
   std::string inert_code;
   std::string status;  // why it waits, when inert or when this computer will not run its program
+  std::vector<std::string> secrets;  // the names its own programs are given (secrets.h); a step that names another entry uses that entry's
   bool operator==(const CommandEntry&) const = default;
 };
 
@@ -258,7 +260,7 @@ struct CommandContext {
 
 // Reads the merged commands.jsonc (OverlayCommandsChecked of the shipped default and the user's file; `origins` is its answer's, and gives each item's file and number
 // for the warnings; without it every item counts as the person's file, numbered by its place in `merged`). Never fails: whatever is wrong becomes a warning, and the
-// rest still applies. Warnings read: `entry 3: needs a title`, `shipped entry 2: ...` and `entry 4: unknown key "colour"; use id, title, url, open, steps, run, provider, timeout, notify, aliases and sites`.
+// rest still applies. Warnings read: `entry 3: needs a title`, `shipped entry 2: ...` and `entry 4: unknown key "colour"; use id, title, url, open, steps, run, provider, timeout, notify, secrets, aliases and sites`.
 // A step that names nothing is `entry 3: step 2 names split.creat, which is not a command`.
 CommandsResolved ResolveCommands(const Value& merged, const SiteNormalizer& normalizer = SiteNormalizer(), const std::vector<CommandOrigin>* origins = nullptr,
                                  const CommandContext* context = nullptr);
