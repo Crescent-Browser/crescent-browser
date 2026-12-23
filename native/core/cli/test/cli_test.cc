@@ -6024,6 +6024,106 @@ void ControlReads() {
   Result bad = wrong({"get", "text", "h1\nh2", "--json"});
   CheckHas(bad.out, R"("code":"bad_args")", "bad_args in the envelope");
   CheckNo(bad.out, "h2", "the selector is not repeated");
+
+  // ---- Acting on a page: what each command sends ----
+  const std::string done = R"("tab":"t1")";
+  struct Sends {
+    std::vector<std::string> args;
+    std::string sent;
+  };
+  const Sends acts[] = {
+      {{"click", "@e3"}, R"(click {"selector":"@e3"} @default)"},
+      {{"dblclick", "#a"}, R"(dblclick {"selector":"#a"} @default)"},
+      {{"hover", "#a"}, R"(hover {"selector":"#a"} @default)"},
+      {{"focus", "#a"}, R"(focus {"selector":"#a"} @default)"},
+      {{"fill", "#a", "two words"}, R"(fill {"selector":"#a","text":"two words"} @default)"},
+      {{"fill", "#a", ""}, R"(fill {"selector":"#a","text":""} @default)"},
+      {{"type", "#a", "x"}, R"(type {"selector":"#a","text":"x"} @default)"},
+      {{"press", "Shift+Tab"}, R"(press {"key":"Shift+Tab"} @default)"},
+      {{"select", "#a", "Germany"}, R"(select {"selector":"#a","value":"Germany"} @default)"},
+      {{"check", "#a"}, R"(check {"selector":"#a"} @default)"},
+      {{"uncheck", "#a"}, R"(uncheck {"selector":"#a"} @default)"},
+      {{"scroll", "down"}, R"(scroll {"direction":"down"} @default)"},
+      {{"scroll", "up", "40"}, R"(scroll {"direction":"up","px":40} @default)"},
+      {{"scrollintoview", "#a"}, R"(scrollintoview {"selector":"#a"} @default)"},
+      {{"scrollinto", "#a"}, R"(scrollintoview {"selector":"#a"} @default)"},
+      {{"find", "role", "button", "click", "--name", "Save", "--exact"}, R"(find.role {"query":"button","action":"click","name":"Save","exact":true} @default)"},
+      {{"find", "text", "Sign up", "click"}, R"(find.text {"query":"Sign up","action":"click"} @default)"},
+      {{"find", "label", "Email", "fill", "a@b.c"}, R"(find.label {"query":"Email","action":"fill","value":"a@b.c"} @default)"},
+      {{"find", "placeholder", "Search", "type", "x"}, R"(find.placeholder {"query":"Search","action":"type","value":"x"} @default)"},
+      {{"find", "testid", "go", "click"}, R"(find.testid {"query":"go","action":"click"} @default)"},
+  };
+  for (const Sends& one : acts) {
+    const auto acted = run(one.args, reply(done));
+    CheckEq(acted.sent, one.sent, one.sent);
+    CheckCode(acted.result.code, 0, one.sent);
+    CheckEq(acted.result.out, "Done in tab t1.\n", "and says it is done");
+  }
+  ran = run({"click", "#a"}, reply(R"("tab":"t1","navigated":true,"site":"https://other.example","refsValid":false,"newTab":true,"dialog":true,"download":{"name":"a\u001b.zip","state":"started"})"));
+  CheckHas(ran.result.out, "https://other.example", "where the tab went");
+  CheckHas(ran.result.out, "new tab or window", "a new tab");
+  CheckHas(ran.result.out, "dialog", "a dialog");
+  CheckHas(ran.result.out, "download started", "a download");
+  CheckNo(ran.result.out, "\x1b", "with its name made safe");
+  {
+    const auto lost = run({"click", "#a"}, reply(R"("tab":"t1","confirmed":false,"keyUpSent":false)"));
+    CheckCode(lost.result.code, 6, "an act that was not confirmed has its own exit code");
+    CheckHas(lost.result.out, "Not confirmed in tab t1.", "and its own word");
+    CheckNo(lost.result.out, "Done", "never done");
+    CheckHas(lost.result.out, "not let go there", "a keyup that was not sent is said");
+    CheckHas(lost.result.err, "not known", "and why");
+    const auto json = run({"click", "#a", "--json"}, reply(R"("tab":"t1","confirmed":false)"));
+    CheckCode(json.result.code, 6, "in JSON too");
+    CheckHas(json.result.out, R"("confirmed":false)", "with the word false");
+  }
+  // Text a person typed is never said back, whatever is wrong with the command line.
+  for (const std::vector<std::string>& args : std::vector<std::vector<std::string>>{{"fill", "#a", "-hunter2"},
+                                                                                  {"fill", "#a", "--hunter2"},
+                                                                                  {"fill", "#a", "--hunter2=zz"},
+                                                                                  {"type", "#a", "-h2"},
+                                                                                  {"type", "#a", "-x"},
+                                                                                  {"fill", "#a", "one", "hunter2"},
+                                                                                  {"find", "label", "A", "fill", "-hunter2"},
+                                                                                  {"press", "-hunter2"}}) {
+    for (const bool json : {false, true}) {
+      std::vector<std::string> words = args;
+      if (json) words.insert(words.begin() + 1, "--json");
+      const auto said = run(words, reply(R"("tab":"t1")"));
+      CheckCode(said.result.code, 2, "wrong use: " + args.back());
+      CheckNo(said.result.out + said.result.err, "hunter2", "not said back");
+      CheckNo(said.result.out + said.result.err, "unknown option \"", "nor any option word");
+      CheckEq(said.sent, "nothing", "and nothing is sent");
+    }
+  }
+  {
+    // The helper appends its own option, which after "--" would be a word, so this one names the folder first.
+    FakeBrowser browser(launch.socket, Answering({reply(R"("tab":"t1")")}));
+    CheckCode(RunControl(root.path, {"fill", "#a", "--user-data-dir", data, "--", "-hunter2"}).code, 0, "after -- it is the text");
+    CheckEq(std::to_string(browser.Stop().size()), "2", "and is sent");
+  }
+  CheckHas(run({"fill", "--help"}, reply("")).result.out, "crescent fill @e2 -- ", "help shows it");
+  CheckHas(run({"click", "--help"}, reply("")).result.out, "6  Input was sent", "and the exit code");
+  CheckHas(run({"check", "#a"}, reply(R"("tab":"t1","changed":false)")).result.out, "nothing changed", "a box that was ticked");
+  CheckHas(run({"click", "#a", "--json"}, reply(R"("tab":"t1")")).result.out, R"({"success":true,"data":{"tab":"t1"}})", "--json is the envelope");
+  CheckCode(run({"click", "#a"}, refused(R"({"code":"element_covered","message":"Covered."})")).result.code, 1, "element_covered");
+  CheckCode(run({"fill", "#pw", "x"}, refused(R"({"code":"secret_field","message":"A password."})")).result.code, 1, "secret_field");
+  CheckCode(run({"click", "#a"}, refused(R"({"code":"site_not_allowed","message":"Not allowed.","site":"https://example.com"})")).result.code, 4, "site_not_allowed");
+  const std::vector<std::vector<std::string>> wrong_acts = {{"click"},
+                                                           {"click", "a", "b"},
+                                                           {"click", "[value=x]"},
+                                                           {"fill", "#a"},
+                                                           {"press", "ab"},
+                                                           {"scroll", "sideways"},
+                                                           {"scroll", "down", "x"},
+                                                           {"scroll", "down", "0"},
+                                                           {"find", "role", "button"},
+                                                           {"find", "text", "a", "remove"},
+                                                           {"find", "label", "a", "fill"},
+                                                           {"find", "testid", "a", "click", "--exact"}};
+  for (const std::vector<std::string>& args : wrong_acts) CheckCode(wrong(args).code, 2, "wrong use: " + args[0] + " " + (args.size() > 1 ? args[1] : std::string()));
+  CheckCode(wrong({"press", "Meta+w"}).code, 1, "a shortcut is unsupported, said without a browser");
+  Result typed = wrong({"fill", "[value=x]", "hunter2", "--json"});
+  CheckNo(typed.out, "hunter2", "the text is not repeated");
 }
 
 // The read verbs: what each command sends, its table, its notes and its exit codes.

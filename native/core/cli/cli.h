@@ -132,6 +132,8 @@ struct Command {
   bool envelope = false;
   // Other first words for a one-word route, as agent-browser has them ("goto" for "open"): not listed as commands of their own.
   std::vector<std::string> aliases = {};
+  // It takes text a person typed for a page: a mistake in the command line never says a word of it back.
+  bool quiet_words = false;
 };
 
 class CommandTable {

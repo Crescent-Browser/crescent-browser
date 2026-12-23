@@ -1,5 +1,40 @@
 # Implementation status — 2026-11-13
 
+## Page actions for scripts (v0.2, step 4, row 4.9, branch `v0.2/page-act`)
+
+**What was built.** `click`, `dblclick`, `fill`, `type`, `press`, `hover`, `focus`, `select`, `check`, `uncheck`, `scroll`, `scrollintoview` and `find role|text|label|placeholder|testid`, in the protocol, the tool and the browser. Each needs `page.act` of the tab's site and runs in the session's active tab. An act is a `PageReader` job (`page_act.cc`): it is bound to the site and document as a read is, looks at the element with a fixed function in the isolated world, looks again after the pointer is over it, and only then sends input. Input is never sent twice. The protocol list grew by six methods: `DOM.focus`, `DOM.getNodeForLocation`, `DOM.scrollIntoViewIfNeeded`, `Input.dispatchKeyEvent`, `Input.dispatchMouseEvent`, `Input.insertText`. In the browser the tab is kept drawing while it is acted on (a capturer count), and dialogs, new tabs, downloads and navigations are reported in the reply. Two new error codes: `element_covered`, `element_hidden`.
+
+**After review.** Keys and text are sent only while the browser says the main frame has the keyboard and a function sees no frame, secret field or possible closed shadow root there; each pointer event follows the browser's own hit test. A key goes down without text, and the text follows a second look. What is down is let go on every way out. A permission taken back ends the act; one act at a time on a tab; a closed tab ends it (the port holds pages weakly). A dash-leading word is never said back by an act command, and a refused act logs no site. `find` and `select` count every step against one budget, and the functions read properties through the interfaces' accessors. An act that is not confirmed says so, with exit code 6.
+
+**Departures and cuts.**
+- The plan has no code for a covered element; the two new codes say it.
+- The protocol has no way to address the main frame's widget: the focus is looked at in the same task as each send, and a page timer can still move it between the look and the input's arrival.
+- A page that turns a field into a password while the text is being put into it (`beforeinput`) gets the text.
+- Typed characters send no `keypress` in a field, and a page that stops `keydown` does not stop the text.
+- `press`, `type` and `fill` are refused on a focused custom element, `div`, `section` and the like that is not editable: it may hold a closed shadow root. `click` still works.
+- Tab into a frame or such a part: no keyup is sent.
+- Letting a button go adds a `mousedown` outside the window, which moves the keyboard off a field and reads as "outside" to a page's menus.
+- A release the reader cannot know was delivered is sent again as that press and release.
+- A menu that opens under the pointer on `mousedown` is not released on: the click is not made, and the reply is not confirmed.
+- The read functions of row 4.8 still read properties directly: a control named like a property can mislead them.
+- `DOM.getContentQuads` is not sent: the point is found by the same function that looks at what is over it.
+- `find` matches in a page function, not in the accessibility tree; names are computed there.
+- `press` takes no Control, Command or Alt, so not even select-all. Keys go to the page only (no native key code), so no browser shortcut or suggestion list sees them.
+- A secret field for acting is judged by type, `autocomplete`, mask and name; it is narrower than what `get value` refuses.
+- Date, time, colour and range fields are not filled. A list takes one choice, so `not_multiple` is never answered. A closed shadow root is not reached (a ref inside one reads as covered).
+- A download is not marked "by a script" in the downloads list.
+- Autofill is not turned off for a controlled tab: that is row 4.10.
+- Refs stay after an act that does not change the document; a new document ends them.
+- A dialog on the person's tab of the same window makes an act `busy`.
+- A page can move an element between the last look and the press.
+- A link to another program may open it without asking when the person allowed that before.
+
+**Checks.** The core's tests (`crescent_act`, `crescent_act_functions` and additions to `crescent_control` and `crescent_cli`). `control_smoke` has a new part, `PageActVerbs`, written and not compiled. No Chromium build. `tools/chromium-page-act-live-smoke.mjs --blink` (the page functions and the input rules in real Blink, headless, without the product) passed with Chrome for Testing 156; the runs that need the packaged browser were not made.
+
+**Live checks.** Only a person can allow a site, so the headless run of the smoke cannot act through the tool: it checks the refusal, the page functions in real Blink, and input to a tab that is behind. `--assisted` shows one window, needs one click, and runs every verb and error. By hand also: **Stop** on the sidebar row and on the page bar in the middle of a long `type`; a file chooser opened by a button (the reply says `dialog`); that a tab behind takes a press with no debugger attached; that the dots and the log show acts.
+
+**For later rows.** 4.10: turn autofill off for controlled tabs, since a press in a sign-in field can show suggestions. `eval` and `--isolated` are not built. Keep the list in `page_rules.cc` and `control_test.cc` together.
+
 ## Modes: review fixes (2026-12-23, v0.2 step 5, PR 5.8 and 5.9, branch `v0.2/modes`)
 
 Changed after review:

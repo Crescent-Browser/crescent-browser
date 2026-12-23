@@ -516,12 +516,13 @@ Error UnknownRefError(uint64_t number) {
                                      "new snapshot with `crescent snapshot`.");
 }
 
-Error SiteChangedError(const std::string& site) {
+Error SiteChangedError(const std::string& site, bool acting) {
   Error error = MakeError(ErrorCode::kSiteNotAllowed,
                           "The tab went to " + (site.empty() ? std::string("another page") : site) +
-                              " while it was read, and that is not the site you allowed. Nothing was read. Run the command again to be asked.");
+                              (acting ? " before anything was done, and that is not the site you allowed. Run the command again to be asked."
+                                      : " while it was read, and that is not the site you allowed. Nothing was read. Run the command again to be asked."));
   error.site = site;
-  if (!site.empty()) error.grant = "page.read:" + site;
+  if (!site.empty()) error.grant = (acting ? "page.act:" : "page.read:") + site;
   return error;
 }
 
@@ -541,6 +542,23 @@ Reply FinishRead(Reply reply, ReadOutcome outcome, const ReadJob& job, PageSessi
   }
   const PageSession* const holder = sessions.HolderOf(job.live);
   SessionTab* const tab = sessions.TabOf(job.live);
+  // An act that was done is said to be done, with what it did to the tab: the page has another document, another site, or is gone.
+  if (outcome.acted) {
+    Json data = std::move(outcome.data);
+    if (const Json* named = reply.data.is_object() ? reply.data.Get("tab") : nullptr) data.Set("tab", *named);
+    if (!site_now || !tab || !holder || holder->serial != job.session) {
+      data.Set("tabClosed", true);
+    } else if (*site_now != job.site) {
+      data.Set("navigated", true);
+      data.Set("site", *site_now);
+      data.Set("refsValid", false);
+    } else if (tab->document != job.document) {
+      data.Set("navigated", true);
+      data.Set("refsValid", false);
+    }
+    reply.data = std::move(data);
+    return reply;
+  }
   if (!holder || !tab || holder->serial != job.session || !site_now) return refuse(MakeError(ErrorCode::kTabGone, "The session no longer has the tab."));
   // Only what was read on the site that was allowed is given.
   if (*site_now != job.site) return refuse(SiteChangedError(*site_now));

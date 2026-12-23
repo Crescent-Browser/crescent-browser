@@ -18,6 +18,7 @@
 #include "base/environment.h"
 #include "base/files/file_path.h"
 #include "base/functional/bind.h"
+#include "base/functional/callback_helpers.h"
 #include "base/memory/raw_ptr.h"
 #include "base/memory/weak_ptr.h"
 #include "base/no_destructor.h"
@@ -51,6 +52,8 @@
 #include "chrome/browser/ui/tabs/tab_strip_model_observer.h"
 #include "chrome/browser/ui/unload_controller.h"
 #include "chrome/browser/ui/views/frame/browser_view.h"
+#include "components/download/public/common/download_item.h"
+#include "components/javascript_dialogs/tab_modal_dialog_manager.h"
 #include "components/prefs/pref_service.h"
 #include "components/sessions/core/session_id.h"
 #include "components/split_tabs/split_tab_id.h"
@@ -58,8 +61,11 @@
 #include "components/tabs/public/tab_group.h"
 #include "components/tabs/public/tab_interface.h"
 #include "components/web_modal/web_contents_modal_dialog_manager.h"
+#include "content/public/browser/browser_context.h"
 #include "content/public/browser/browser_task_traits.h"
 #include "content/public/browser/browser_thread.h"
+#include "content/public/browser/download_item_utils.h"
+#include "content/public/browser/download_manager.h"
 #include "content/public/browser/navigation_controller.h"
 #include "content/public/browser/navigation_handle.h"
 #include "content/public/browser/reload_type.h"
@@ -98,6 +104,7 @@
 #include "ui/base/base_window.h"
 #include "ui/base/mojom/ui_base_types.mojom-shared.h"
 #include "ui/base/page_transition_types.h"
+#include "ui/gfx/geometry/size.h"
 #include "ui/views/widget/widget.h"
 #include "ui/views/widget/widget_delegate.h"
 #include "url/gurl.h"
@@ -930,13 +937,13 @@ class BrowserControlHost : public ControlHost, public TabStripModelObserver, pub
     if (!client) return 0;
     const uint64_t opened = client->Open();
     if (opened == 0) return 0;
-    reads_.emplace(++last_read_, std::make_pair(client->web_contents(), opened));
+    reads_.emplace(++last_read_, std::make_pair(client->web_contents()->GetWeakPtr(), opened));
     return last_read_;
   }
 
   void Send(uint64_t read, const std::string& method, control::Json params, std::function<void(control::CdpReply)> done) override {
     const auto found = reads_.find(read);
-    PageDevToolsClient* const client = found == reads_.end() ? nullptr : ClientOf(found->second.first);
+    PageDevToolsClient* const client = found == reads_.end() ? nullptr : ClientOf(found->second.first.get());
     if (!client) {
       control::CdpReply gone;
       gone.gone = true;
@@ -956,8 +963,83 @@ class BrowserControlHost : public ControlHost, public TabStripModelObserver, pub
     const auto found = reads_.find(read);
     if (found == reads_.end()) return;
     // The page may be gone, and its client with it.
-    if (PageDevToolsClient* const client = ClientOf(found->second.first)) client->Close(found->second.second);
+    if (PageDevToolsClient* const client = ClientOf(found->second.first.get())) client->Close(found->second.second);
     reads_.erase(found);
+    // A tab that was acted on goes on drawing for a while, so that what the act began (a menu closing, a box ticking) is painted before the next look.
+    if (auto act = acts_.find(read); act != acts_.end()) {
+      base::SequencedTaskRunner::GetCurrentDefault()->PostDelayedTask(
+          FROM_HERE, base::BindOnce([](base::ScopedClosureRunner) {}, std::move(act->second.drawing)), kDrawnAfterAct);
+      acts_.erase(act);
+    }
+  }
+
+  bool FocusInMainFrame(uint64_t read) override {
+    const auto found = reads_.find(read);
+    content::WebContents* const page = found == reads_.end() ? nullptr : found->second.first.get();
+    if (!page) return false;
+    // With no frame focused, a key goes to the main frame's widget.
+    content::RenderFrameHost* const focused = page->GetFocusedFrame();
+    return !focused || focused == page->GetPrimaryMainFrame();
+  }
+
+  void LetGo(uint64_t read, const std::string& method, control::Json params) override {
+    const auto found = reads_.find(read);
+    if (found == reads_.end()) return;
+    if (PageDevToolsClient* const client = ClientOf(found->second.first.get())) client->LetGo(found->second.second, method, params);
+  }
+
+  void BeginAct(uint64_t read) override {
+    const auto found = reads_.find(read);
+    content::WebContents* const page = found == reads_.end() ? nullptr : found->second.first.get();
+    PageDevToolsClient* const client = page ? ClientOf(page) : nullptr;
+    if (!client) return;
+    ActWatch watch;
+    // Input reaches a page that draws. This makes a tab that is behind draw and think it is seen, without showing it.
+    watch.drawing = page->IncrementCapturerCount(gfx::Size(), /*stay_hidden=*/false, /*stay_awake=*/false, /*is_activity=*/false);
+    watch.opened = client->opened();
+    for (const download::DownloadItem* item : DownloadsOf(page)) watch.downloads.insert(item->GetGuid());
+    acts_.insert_or_assign(read, std::move(watch));
+  }
+
+  control::ActEffects Effects(uint64_t read) override {
+    control::ActEffects effects;
+    const auto found = reads_.find(read);
+    const auto act = acts_.find(read);
+    content::WebContents* const page = found == reads_.end() ? nullptr : found->second.first.get();
+    if (act == acts_.end()) return effects;
+    if (!page || !ClientOf(page)) {
+      effects.gone = true;
+      return effects;
+    }
+    if (PageDevToolsClient* const client = ClientOf(page)) {
+      effects.navigating = client->navigating();
+      effects.new_tab = client->opened() != act->second.opened;
+    }
+    const auto* const scripts = javascript_dialogs::TabModalDialogManager::FromWebContents(page);
+    const auto* const dialogs = web_modal::WebContentsModalDialogManager::FromWebContents(page);
+    tabs::TabInterface* const tab = tabs::TabInterface::MaybeGetFromContents(page);
+    BrowserWindowInterface* const window = tab ? tab->GetBrowserWindowInterface() : nullptr;
+    effects.dialog = (scripts && scripts->HasDialogOrPendingDialog()) || (dialogs && dialogs->IsDialogActive()) || (window && HasDialog(window));
+    for (const download::DownloadItem* item : DownloadsOf(page)) {
+      if (act->second.downloads.contains(item->GetGuid())) continue;
+      std::string name = item->GetTargetFilePath().BaseName().AsUTF8Unsafe();
+      if (name.empty()) name = item->GetSuggestedFilename();
+      if (name.empty()) name = item->GetURL().ExtractFileName();
+      effects.download = name.empty() ? std::string("download") : name;
+      break;
+    }
+    return effects;
+  }
+
+  // The downloads of the page's Profile that this page began.
+  static std::vector<download::DownloadItem*> DownloadsOf(content::WebContents* page) {
+    download::SimpleDownloadManager::DownloadVector all;
+    page->GetBrowserContext()->GetDownloadManager()->GetAllDownloads(&all);
+    std::vector<download::DownloadItem*> mine;
+    for (download::DownloadItem* item : all) {
+      if (content::DownloadItemUtils::GetWebContents(item) == page) mine.push_back(item);
+    }
+    return mine;
   }
 
   void After(int64_t ms, std::function<void()> task) override {
@@ -1124,13 +1206,14 @@ class BrowserControlHost : public ControlHost, public TabStripModelObserver, pub
     clients_ = std::move(attached);
     // A read of a page that is let go of has no page now: it is answered "gone" until the reader closes it.
     for (auto& open : reads_) {
-      content::WebContents* const page = open.second.first;
+      content::WebContents* const page = open.second.first.get();
       if (std::ranges::none_of(clients_, [page](const std::unique_ptr<PageDevToolsClient>& client) { return client && client->web_contents() == page; })) open.second.first = nullptr;
     }
   }
 
   // The attached client of this page, when a session holds its tab.
   PageDevToolsClient* ClientOf(content::WebContents* page) const {
+    if (!page) return nullptr;
     for (const std::unique_ptr<PageDevToolsClient>& client : clients_) {
       if (client && client->web_contents() == page) return client.get();
     }
@@ -1144,13 +1227,30 @@ class BrowserControlHost : public ControlHost, public TabStripModelObserver, pub
   std::vector<std::unique_ptr<PageLoad>> loads_;
   std::vector<std::unique_ptr<PageDevToolsClient>> clients_;  // of the tabs the sessions hold that are loaded
   // The reads that are open: the page, and the client's own number for the read.
-  std::map<uint64_t, std::pair<raw_ptr<content::WebContents>, uint64_t>> reads_;
+  std::map<uint64_t, std::pair<base::WeakPtr<content::WebContents>, uint64_t>> reads_;  // weak: a tab may close in the middle of an act
+  // The reads that act: what keeps the page drawing, and what there was before the act.
+  struct ActWatch {
+    ActWatch();
+    ActWatch(ActWatch&&);
+    ActWatch& operator=(ActWatch&&);
+    ~ActWatch();
+    base::ScopedClosureRunner drawing;
+    uint64_t opened = 0;
+    std::set<std::string> downloads;
+  };
+  static constexpr base::TimeDelta kDrawnAfterAct = base::Seconds(3);
+  std::map<uint64_t, ActWatch> acts_;
   uint64_t last_read_ = 0;
   std::string opened_live_;        // the tab OpenTab made last, and its load's navigation
   int64_t opened_navigation_ = 0;
   base::ScopedObservation<GlobalBrowserCollection, BrowserCollectionObserver> browsers_{this};
   base::WeakPtrFactory<BrowserControlHost> weak_{this};
 };
+
+BrowserControlHost::ActWatch::ActWatch() = default;
+BrowserControlHost::ActWatch::ActWatch(ActWatch&&) = default;
+BrowserControlHost::ActWatch& BrowserControlHost::ActWatch::operator=(ActWatch&&) = default;
+BrowserControlHost::ActWatch::~ActWatch() = default;
 
 BrowserControlHost::BrowserControlHost() {
   if (GlobalBrowserCollection* const browsers = GlobalBrowserCollection::GetInstance()) browsers_.Observe(browsers);

@@ -115,7 +115,7 @@ function field(tag, options = {}) {
 
 // ---- The set of functions ----
 
-equal(Object.keys(sources).sort(), ['attr', 'body_has_text', 'box', 'checked', 'count', 'count_nodes', 'enabled', 'find_one', 'ready_state', 'text', 'value', 'visible'], 'the functions');
+equal(Object.keys(sources).filter((name) => !name.startsWith('act.')).sort(), ['attr', 'body_has_text', 'box', 'checked', 'count', 'count_nodes', 'enabled', 'find_one', 'ready_state', 'text', 'value', 'visible'], 'the functions');
 
 // ---- get value: an allow-list of controls ----
 

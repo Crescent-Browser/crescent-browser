@@ -91,6 +91,8 @@ std::string LogLine(const LogContext& context, const Request& request) {
     if (const std::string* id = StringArg(request, "id"); id && crescent::config::FindCommand(*id)) line.Set("command", *id);
   } else if (verb == "fill" || verb == "type") {
     if (const std::string* text = StringArg(request, "text")) line.Set("length", text->size());
+  } else if (verb.starts_with("find.")) {
+    if (const std::string* value = StringArg(request, "value")) line.Set("length", value->size());
   } else if (verb == "eval") {
     if (const std::string* script = StringArg(request, "script")) {
       line.Set("length", script->size());

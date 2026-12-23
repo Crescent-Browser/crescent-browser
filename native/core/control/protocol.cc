@@ -53,6 +53,8 @@ constexpr auto kCodeNames = std::to_array<CodeName>({
     {ErrorCode::kNotCheckable, "not_checkable"},
     {ErrorCode::kOptionNotFound, "option_not_found"},
     {ErrorCode::kNotMultiple, "not_multiple"},
+    {ErrorCode::kElementCovered, "element_covered"},
+    {ErrorCode::kElementHidden, "element_hidden"},
     {ErrorCode::kMalformedValue, "malformed_value"},
     {ErrorCode::kTimeout, "timeout"},
     {ErrorCode::kNavigationFailed, "navigation_failed"},

@@ -78,7 +78,7 @@ std::optional<Error> CheckReadArgs(const Request& request);
 Error UnknownRefError(uint64_t number);
 
 // The error for a read that found the tab on another site than the one the person allowed: site_not_allowed, naming the new site and the grant it would need.
-Error SiteChangedError(const std::string& site);
+Error SiteChangedError(const std::string& site, bool acting = false);
 
 // A read, ready to ask the page. Built by RunPageVerb from a request the person allowed.
 struct ReadJob {
@@ -90,6 +90,8 @@ struct ReadJob {
   uint64_t document = 0;  // SessionTab::document when the call was planned
   // Whether the session still holds the tab with the document the call was planned for. Asked before every step. Empty: always (the tests).
   std::function<bool()> document_holds;
+  // Whether what an act was allowed by is still held: asked before each input. Empty for what has no grant to take back.
+  std::function<bool()> allowed;
   bool interactive = false;
   Selector selector;
   std::optional<SnapshotRef> ref;  // what a ref stands for, taken from the tab's table when the call was planned
@@ -99,6 +101,14 @@ struct ReadJob {
   std::string load;                // `wait --load`: "load" or "domcontentloaded"
   int64_t ms = -1;                 // `wait <ms>`; -1 when it waits for something else
   int64_t timeout_ms = kWaitDefaultMs;
+  // The verbs that act (page_act.h). `name` and `selector` and `ref` are used as above.
+  std::string value;      // `fill`, `type`: the text; `select`: the option; `find`: what its action writes
+  std::string key;        // `press`
+  std::string direction;  // `scroll`
+  int64_t px = 0;         // `scroll`
+  std::string query;      // `find`: what is looked for
+  std::string action;     // `find`: what is done with it
+  bool exact = false;     // `find --exact`
 };
 
 // What a snapshot was made from. The text is made when the call ends (FinishRead), so that its refs are numbered by what the tab holds then.
@@ -110,6 +120,7 @@ struct ReadOutcome {
   std::optional<Error> error;
   Json data = Json::MakeObject();
   std::optional<SnapshotRead> snapshot;
+  bool acted = false;  // an act's input was sent, or nothing needed sending
 };
 
 // The reply for a read that is over. `site_now` is the site the tab shows as the call ends, null when it is gone. A read gives nothing unless the session still holds the tab, the tab shows the

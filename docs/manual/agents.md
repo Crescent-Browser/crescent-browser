@@ -88,6 +88,7 @@ With it on, a program of your own user can ask the browser these things:
 | `tabs move`, `pins add`, `pin`, `pins move`, `folders new`, `folders move` | Moves tabs and pins, adds pins, and makes or moves folders. See [Pins, folders and moves](#pins-folders-and-moves). |
 | `open`, `back`, `forward`, `reload`, `close`, `tab list`, `tab new`, `tab select`, `tab close`, `tab adopt` | Opens and moves tabs of a script's own. See [Page sessions](#page-sessions). |
 | `snapshot`, `get text`, `get html`, `get value`, `get attr`, `get title`, `get url`, `get count`, `get box`, `is visible`, `is enabled`, `is checked`, `wait` | Reads a page in a tab of a script's own. See [Reading a page](#reading-a-page). |
+| `click`, `dblclick`, `fill`, `type`, `press`, `hover`, `focus`, `select`, `check`, `uncheck`, `scroll`, `scrollintoview`, `find` | Acts on a page in a tab of a script's own. See [Acting on a page](#acting-on-a-page). |
 | `log` | Gives the recent lines of the script log. |
 
 The tool has a command for each of these but `config reload` and `commands list`, which are requests on the channel only; the tool gets commands for them in a later step. `crescent commands` on its own is something else: it lists what the tool itself can do.
@@ -217,7 +218,7 @@ A pin has a copy in each window of the Profile, all with one id. The move is mad
 
 ### Page sessions
 
-A **page session** is a set of tabs that a script works in. It is how a script opens pages and moves through them without touching the tabs you use. A session opens pages, moves through them and reads them (see [Reading a page](#reading-a-page)). It does nothing on a page yet: clicking and typing come later. There is no `eval`, and there will not be one.
+A **page session** is a set of tabs that a script works in. It is how a script opens pages and moves through them without touching the tabs you use. A session opens pages, moves through them and reads them (see [Reading a page](#reading-a-page)). It also acts on them (see [Acting on a page](#acting-on-a-page)). There is no `eval`, and there will not be one.
 
 | Command | What it does | Permission |
 | --- | --- | --- |
@@ -336,6 +337,42 @@ A script reads a page with `snapshot`, `get`, `is` and `wait`, in the active tab
 **`wait`.** Gives up after `--timeout` milliseconds (25 000 by default, at most 60 000) with `timeout` (exit code 1). `wait <ms>` just waits that long, up to 60 000, and needs no tab and no site. A `wait` for an element, text or load ends with `navigation_failed` if the tab has another document than the one it began on. The reply says what was waited for (`waited`) and how long it took (`ms`).
 
 **What is replied.** `snapshot` replies `snapshot` (the text), `refs` (each reference and its role) and `refsValid`. `get` replies the one thing it read (`text`, `value`, `title`, `url`, `count`, or `x`, `y`, `width` and `height`), and `is` replies `visible`, `enabled` or `checked`. `is visible` of an element that is not there is `false`; the others, and `get`, say `not_found`. A CSS selector that is not one is `bad_args`, and one outside the grammar above is `bad_selector`. A tab that is not on the web (a Crescent page, `about:blank`, a file) is `unsupported`, and one that is not loaded yet, such as a tab waiting in the background, is `navigation_failed` except for `get url` and `get title`. A tab that goes away while it is read, or that you take back with **Stop**, ends the command with `tab_gone`.
+
+### Acting on a page
+
+A script presses, writes and scrolls in the active tab of its session, with the same mouse and keyboard input a person gives, so it also works in a tab behind yours. It needs **Act** on the page's site (see [Allowing a site](#allowing-a-site)). Crescent never runs a script of the caller in the page.
+
+| Command | What it does |
+| --- | --- |
+| **`crescent click <what>`**, **`dblclick <what>`** | Presses the element once, or twice. |
+| **`crescent hover <what>`** | Puts the pointer over it. |
+| **`crescent focus <what>`** | Puts the keyboard in it. |
+| **`crescent fill <what> <text>`** | The field then holds the text, and nothing else. `""` clears it. |
+| **`crescent type <what> <text>`** | Types the text key by key after what the field holds, at most 4096 bytes. |
+| **`crescent press <key>`** | One key where the keyboard is: `Enter`, `Tab`, `Escape`, `Backspace`, `Delete`, `Space`, `Home`, `End`, `PageUp`, `PageDown`, `ArrowUp`, `ArrowDown`, `ArrowLeft`, `ArrowRight` or one character, with `Shift+` when wanted. |
+| **`crescent select <what> <value>`** | Chooses the option of a list, by its value or the text it shows. |
+| **`crescent check <what>`**, **`uncheck <what>`** | Ticks or unticks. A box that is that way already is left alone. |
+| **`crescent scroll up\|down\|left\|right [px]`** | Turns the wheel over the page, 300 pixels without a number. |
+| **`crescent scrollintoview <what>`** | Brings the element on screen. |
+| **`crescent find role\|text\|label\|placeholder\|testid <value> <action> [text]`** | Finds the one element that matches and does `click`, `dblclick`, `fill`, `type`, `hover`, `focus`, `check` or `uncheck` with it. `find role` takes `--name`; all but `testid` take `--exact`. None is `not_found`, more than one is `ambiguous`. |
+
+`<what>` is a CSS selector (the first element it matches) or a reference such as `@e3` from `snapshot`. A reference stands for that element of that page: when the element left the page, or the tab has another page, the command ends with `unknown_ref`.
+
+**Before anything is pressed**, the element is scrolled into view and Crescent looks at what is at the point it will press, before each event of the pointer: before it moves there, before the button goes down, before it comes up, and again between the two presses of `dblclick`. If something else is there, the command ends with `element_covered`; if the element does not show, with `element_hidden`; if a frame is there, with `unsupported`; if the site or the page changed, with `site_not_allowed`, `unknown_ref` or `navigation_failed`. In each case nothing was pressed. Once the pointer has moved over the page, a page that changes ends the command as not confirmed instead.
+
+**Keys go only to the page you allowed.** Before each key and each text, Crescent looks where the keyboard is: in the tab's own page, not in a frame, not in a part a script cannot look into, and not in a secret field. A part that cannot be looked into is a custom element, or a `div`, `section` or other such element that has the keyboard itself and is not editable, since it may hold a closed shadow root; `press` is refused there. A key goes down without its text; Crescent looks again, and only then puts the text in. When a key such as `Tab` moves the keyboard into a frame, the key is not let go there, and the reply says `keyUpSent` false.
+
+**A button or key never stays down.** Stop, a lost connection, a timeout, a dialog, a change of page, or a permission taken back lets go: the mouse button outside the window, where it clicks nothing.
+
+**What a script does not do.** It does not type into a password, one-time-code or payment field, or a field the page masks (`secret_field`); Crescent judges this by the field's type, its `autocomplete` and its name, so a field that only sounds secret is refused too. It does not press a file input or what opens one, a frame or what is in one, a menu or colour chooser (use `select` for a list), or a Crescent page. `press` has no Control, Command or Alt, and no function keys (`unsupported`), and its keys are given to the page only: they are no shortcut of the browser.
+
+**What an act causes** is said in the reply. A new tab or window is not the script's. A dialog stays for you to answer, and while one is open an act answers `busy`. A download goes on as any other, and the reply names it. If the page goes to another page, the reply says `navigated` and the old references end; if it goes to another site, it names it, and Crescent asks about that site before the next command.
+
+**An act is done once, one at a time.** A second command for a tab that is being acted on answers `busy`. When input was sent and it is not known that the act was done, the reply holds `"confirmed": false`, the command does not say `Done`, and it ends with exit code 6: look at the page before you do it again. Moving the pointer and putting the keyboard somewhere count as input, since the page can notice them. **Stop** ends an act where it is: what was pressed or typed by then stays. So does taking the site's permission back.
+
+**Known limits of this version.** Date, time, colour and range fields are not filled. A list takes one choice. What is inside a closed shadow root is not reached. A page can still change something between the last look and the input, and can turn a field into a password while the text is being put into it. Into a field, text is put in as a whole character, so the page hears no `keypress` for it, and a page that stops a key's `keydown` does not stop the text.
+
+**What is replied.** The `tab`, and what applies: `changed` (`select`, `check`, `uncheck`), `checked`, `typed`, `navigated`, `navigating`, `site`, `refsValid`, `newTab`, `dialog`, `download`, `tabClosed`, `confirmed` (only when false), `keyUpSent` (only when false). The script log holds the length of a typed text, never the text, the key or the chosen value, and it names a site only for a command that was allowed to act on it.
 
 ### When Crescent asks you
 
@@ -729,6 +766,125 @@ Every command ends with one of these codes. A command that does not exist ends w
 | `wait` | 3 | No browser got the request: none is running for that data folder, its files or its socket are not safe to use, or it closed the connection first. |
 | `wait` | 4 | The browser refused: a grant is missing or was denied, or no script may do this. |
 | `wait` | 5 | The tool and the running browser speak different versions of the protocol. |
+| `click` | 0 | It was pressed. |
+| `click` | 1 | The browser answered with an error (no tab in the session, a ref that is gone, an element that is not there, is covered or takes no such act, a field that holds a secret, or a page that went away), its reply could not be used, it did not answer in time, or it closed the connection after it got the request, so it may have acted. An act is never sent twice: look at the page before you run it again. |
+| `click` | 2 | The command was used wrongly, or CRESCENT_USER_DATA_DIR, CRESCENT_CONTROL_ENDPOINT or CRESCENT_CAUSE holds something that cannot be used. |
+| `click` | 3 | No browser got the request: none is running for that data folder, its files or its socket are not safe to use, or it closed the connection first. |
+| `click` | 4 | The browser refused: a grant is missing or was denied, or no script may do this. |
+| `click` | 5 | The tool and the running browser speak different versions of the protocol. |
+| `click` | 6 | Input was sent to the page, and it is not known that the act was done. Look at the page before you run it again. |
+| `dblclick` | 0 | It was pressed. |
+| `dblclick` | 1 | The browser answered with an error (no tab in the session, a ref that is gone, an element that is not there, is covered or takes no such act, a field that holds a secret, or a page that went away), its reply could not be used, it did not answer in time, or it closed the connection after it got the request, so it may have acted. An act is never sent twice: look at the page before you run it again. |
+| `dblclick` | 2 | The command was used wrongly, or CRESCENT_USER_DATA_DIR, CRESCENT_CONTROL_ENDPOINT or CRESCENT_CAUSE holds something that cannot be used. |
+| `dblclick` | 3 | No browser got the request: none is running for that data folder, its files or its socket are not safe to use, or it closed the connection first. |
+| `dblclick` | 4 | The browser refused: a grant is missing or was denied, or no script may do this. |
+| `dblclick` | 5 | The tool and the running browser speak different versions of the protocol. |
+| `dblclick` | 6 | Input was sent to the page, and it is not known that the act was done. Look at the page before you run it again. |
+| `fill` | 0 | The field was filled. |
+| `fill` | 1 | The browser answered with an error (no tab in the session, a ref that is gone, an element that is not there, is covered or takes no such act, a field that holds a secret, or a page that went away), its reply could not be used, it did not answer in time, or it closed the connection after it got the request, so it may have acted. An act is never sent twice: look at the page before you run it again. |
+| `fill` | 2 | The command was used wrongly, or CRESCENT_USER_DATA_DIR, CRESCENT_CONTROL_ENDPOINT or CRESCENT_CAUSE holds something that cannot be used. |
+| `fill` | 3 | No browser got the request: none is running for that data folder, its files or its socket are not safe to use, or it closed the connection first. |
+| `fill` | 4 | The browser refused: a grant is missing or was denied, or no script may do this. |
+| `fill` | 5 | The tool and the running browser speak different versions of the protocol. |
+| `fill` | 6 | Input was sent to the page, and it is not known that the act was done. Look at the page before you run it again. |
+| `type` | 0 | It was typed. |
+| `type` | 1 | The browser answered with an error (no tab in the session, a ref that is gone, an element that is not there, is covered or takes no such act, a field that holds a secret, or a page that went away), its reply could not be used, it did not answer in time, or it closed the connection after it got the request, so it may have acted. An act is never sent twice: look at the page before you run it again. |
+| `type` | 2 | The command was used wrongly, or CRESCENT_USER_DATA_DIR, CRESCENT_CONTROL_ENDPOINT or CRESCENT_CAUSE holds something that cannot be used. |
+| `type` | 3 | No browser got the request: none is running for that data folder, its files or its socket are not safe to use, or it closed the connection first. |
+| `type` | 4 | The browser refused: a grant is missing or was denied, or no script may do this. |
+| `type` | 5 | The tool and the running browser speak different versions of the protocol. |
+| `type` | 6 | Input was sent to the page, and it is not known that the act was done. Look at the page before you run it again. |
+| `press` | 0 | The key was pressed. |
+| `press` | 1 | The browser answered with an error (no tab in the session, a ref that is gone, an element that is not there, is covered or takes no such act, a field that holds a secret, or a page that went away), its reply could not be used, it did not answer in time, or it closed the connection after it got the request, so it may have acted. An act is never sent twice: look at the page before you run it again. |
+| `press` | 2 | The command was used wrongly, or CRESCENT_USER_DATA_DIR, CRESCENT_CONTROL_ENDPOINT or CRESCENT_CAUSE holds something that cannot be used. |
+| `press` | 3 | No browser got the request: none is running for that data folder, its files or its socket are not safe to use, or it closed the connection first. |
+| `press` | 4 | The browser refused: a grant is missing or was denied, or no script may do this. |
+| `press` | 5 | The tool and the running browser speak different versions of the protocol. |
+| `press` | 6 | Input was sent to the page, and it is not known that the act was done. Look at the page before you run it again. |
+| `hover` | 0 | The pointer is over it. |
+| `hover` | 1 | The browser answered with an error (no tab in the session, a ref that is gone, an element that is not there, is covered or takes no such act, a field that holds a secret, or a page that went away), its reply could not be used, it did not answer in time, or it closed the connection after it got the request, so it may have acted. An act is never sent twice: look at the page before you run it again. |
+| `hover` | 2 | The command was used wrongly, or CRESCENT_USER_DATA_DIR, CRESCENT_CONTROL_ENDPOINT or CRESCENT_CAUSE holds something that cannot be used. |
+| `hover` | 3 | No browser got the request: none is running for that data folder, its files or its socket are not safe to use, or it closed the connection first. |
+| `hover` | 4 | The browser refused: a grant is missing or was denied, or no script may do this. |
+| `hover` | 5 | The tool and the running browser speak different versions of the protocol. |
+| `hover` | 6 | Input was sent to the page, and it is not known that the act was done. Look at the page before you run it again. |
+| `focus` | 0 | It has the keyboard. |
+| `focus` | 1 | The browser answered with an error (no tab in the session, a ref that is gone, an element that is not there, is covered or takes no such act, a field that holds a secret, or a page that went away), its reply could not be used, it did not answer in time, or it closed the connection after it got the request, so it may have acted. An act is never sent twice: look at the page before you run it again. |
+| `focus` | 2 | The command was used wrongly, or CRESCENT_USER_DATA_DIR, CRESCENT_CONTROL_ENDPOINT or CRESCENT_CAUSE holds something that cannot be used. |
+| `focus` | 3 | No browser got the request: none is running for that data folder, its files or its socket are not safe to use, or it closed the connection first. |
+| `focus` | 4 | The browser refused: a grant is missing or was denied, or no script may do this. |
+| `focus` | 5 | The tool and the running browser speak different versions of the protocol. |
+| `focus` | 6 | Input was sent to the page, and it is not known that the act was done. Look at the page before you run it again. |
+| `select` | 0 | It was chosen. |
+| `select` | 1 | The browser answered with an error (no tab in the session, a ref that is gone, an element that is not there, is covered or takes no such act, a field that holds a secret, or a page that went away), its reply could not be used, it did not answer in time, or it closed the connection after it got the request, so it may have acted. An act is never sent twice: look at the page before you run it again. |
+| `select` | 2 | The command was used wrongly, or CRESCENT_USER_DATA_DIR, CRESCENT_CONTROL_ENDPOINT or CRESCENT_CAUSE holds something that cannot be used. |
+| `select` | 3 | No browser got the request: none is running for that data folder, its files or its socket are not safe to use, or it closed the connection first. |
+| `select` | 4 | The browser refused: a grant is missing or was denied, or no script may do this. |
+| `select` | 5 | The tool and the running browser speak different versions of the protocol. |
+| `select` | 6 | Input was sent to the page, and it is not known that the act was done. Look at the page before you run it again. |
+| `check` | 0 | It is ticked. |
+| `check` | 1 | The browser answered with an error (no tab in the session, a ref that is gone, an element that is not there, is covered or takes no such act, a field that holds a secret, or a page that went away), its reply could not be used, it did not answer in time, or it closed the connection after it got the request, so it may have acted. An act is never sent twice: look at the page before you run it again. |
+| `check` | 2 | The command was used wrongly, or CRESCENT_USER_DATA_DIR, CRESCENT_CONTROL_ENDPOINT or CRESCENT_CAUSE holds something that cannot be used. |
+| `check` | 3 | No browser got the request: none is running for that data folder, its files or its socket are not safe to use, or it closed the connection first. |
+| `check` | 4 | The browser refused: a grant is missing or was denied, or no script may do this. |
+| `check` | 5 | The tool and the running browser speak different versions of the protocol. |
+| `check` | 6 | Input was sent to the page, and it is not known that the act was done. Look at the page before you run it again. |
+| `uncheck` | 0 | It is not ticked. |
+| `uncheck` | 1 | The browser answered with an error (no tab in the session, a ref that is gone, an element that is not there, is covered or takes no such act, a field that holds a secret, or a page that went away), its reply could not be used, it did not answer in time, or it closed the connection after it got the request, so it may have acted. An act is never sent twice: look at the page before you run it again. |
+| `uncheck` | 2 | The command was used wrongly, or CRESCENT_USER_DATA_DIR, CRESCENT_CONTROL_ENDPOINT or CRESCENT_CAUSE holds something that cannot be used. |
+| `uncheck` | 3 | No browser got the request: none is running for that data folder, its files or its socket are not safe to use, or it closed the connection first. |
+| `uncheck` | 4 | The browser refused: a grant is missing or was denied, or no script may do this. |
+| `uncheck` | 5 | The tool and the running browser speak different versions of the protocol. |
+| `uncheck` | 6 | Input was sent to the page, and it is not known that the act was done. Look at the page before you run it again. |
+| `scroll` | 0 | The wheel was turned. |
+| `scroll` | 1 | The browser answered with an error (no tab in the session, a ref that is gone, an element that is not there, is covered or takes no such act, a field that holds a secret, or a page that went away), its reply could not be used, it did not answer in time, or it closed the connection after it got the request, so it may have acted. An act is never sent twice: look at the page before you run it again. |
+| `scroll` | 2 | The command was used wrongly, or CRESCENT_USER_DATA_DIR, CRESCENT_CONTROL_ENDPOINT or CRESCENT_CAUSE holds something that cannot be used. |
+| `scroll` | 3 | No browser got the request: none is running for that data folder, its files or its socket are not safe to use, or it closed the connection first. |
+| `scroll` | 4 | The browser refused: a grant is missing or was denied, or no script may do this. |
+| `scroll` | 5 | The tool and the running browser speak different versions of the protocol. |
+| `scroll` | 6 | Input was sent to the page, and it is not known that the act was done. Look at the page before you run it again. |
+| `scrollintoview` | 0 | It is in view. |
+| `scrollintoview` | 1 | The browser answered with an error (no tab in the session, a ref that is gone, an element that is not there, is covered or takes no such act, a field that holds a secret, or a page that went away), its reply could not be used, it did not answer in time, or it closed the connection after it got the request, so it may have acted. An act is never sent twice: look at the page before you run it again. |
+| `scrollintoview` | 2 | The command was used wrongly, or CRESCENT_USER_DATA_DIR, CRESCENT_CONTROL_ENDPOINT or CRESCENT_CAUSE holds something that cannot be used. |
+| `scrollintoview` | 3 | No browser got the request: none is running for that data folder, its files or its socket are not safe to use, or it closed the connection first. |
+| `scrollintoview` | 4 | The browser refused: a grant is missing or was denied, or no script may do this. |
+| `scrollintoview` | 5 | The tool and the running browser speak different versions of the protocol. |
+| `scrollintoview` | 6 | Input was sent to the page, and it is not known that the act was done. Look at the page before you run it again. |
+| `find role` | 0 | One element matched and it was done. |
+| `find role` | 1 | The browser answered with an error (no tab in the session, a ref that is gone, an element that is not there, is covered or takes no such act, a field that holds a secret, or a page that went away), its reply could not be used, it did not answer in time, or it closed the connection after it got the request, so it may have acted. An act is never sent twice: look at the page before you run it again. |
+| `find role` | 2 | The command was used wrongly, or CRESCENT_USER_DATA_DIR, CRESCENT_CONTROL_ENDPOINT or CRESCENT_CAUSE holds something that cannot be used. |
+| `find role` | 3 | No browser got the request: none is running for that data folder, its files or its socket are not safe to use, or it closed the connection first. |
+| `find role` | 4 | The browser refused: a grant is missing or was denied, or no script may do this. |
+| `find role` | 5 | The tool and the running browser speak different versions of the protocol. |
+| `find role` | 6 | Input was sent to the page, and it is not known that the act was done. Look at the page before you run it again. |
+| `find text` | 0 | One element matched and it was done. |
+| `find text` | 1 | The browser answered with an error (no tab in the session, a ref that is gone, an element that is not there, is covered or takes no such act, a field that holds a secret, or a page that went away), its reply could not be used, it did not answer in time, or it closed the connection after it got the request, so it may have acted. An act is never sent twice: look at the page before you run it again. |
+| `find text` | 2 | The command was used wrongly, or CRESCENT_USER_DATA_DIR, CRESCENT_CONTROL_ENDPOINT or CRESCENT_CAUSE holds something that cannot be used. |
+| `find text` | 3 | No browser got the request: none is running for that data folder, its files or its socket are not safe to use, or it closed the connection first. |
+| `find text` | 4 | The browser refused: a grant is missing or was denied, or no script may do this. |
+| `find text` | 5 | The tool and the running browser speak different versions of the protocol. |
+| `find text` | 6 | Input was sent to the page, and it is not known that the act was done. Look at the page before you run it again. |
+| `find label` | 0 | One element matched and it was done. |
+| `find label` | 1 | The browser answered with an error (no tab in the session, a ref that is gone, an element that is not there, is covered or takes no such act, a field that holds a secret, or a page that went away), its reply could not be used, it did not answer in time, or it closed the connection after it got the request, so it may have acted. An act is never sent twice: look at the page before you run it again. |
+| `find label` | 2 | The command was used wrongly, or CRESCENT_USER_DATA_DIR, CRESCENT_CONTROL_ENDPOINT or CRESCENT_CAUSE holds something that cannot be used. |
+| `find label` | 3 | No browser got the request: none is running for that data folder, its files or its socket are not safe to use, or it closed the connection first. |
+| `find label` | 4 | The browser refused: a grant is missing or was denied, or no script may do this. |
+| `find label` | 5 | The tool and the running browser speak different versions of the protocol. |
+| `find label` | 6 | Input was sent to the page, and it is not known that the act was done. Look at the page before you run it again. |
+| `find placeholder` | 0 | One element matched and it was done. |
+| `find placeholder` | 1 | The browser answered with an error (no tab in the session, a ref that is gone, an element that is not there, is covered or takes no such act, a field that holds a secret, or a page that went away), its reply could not be used, it did not answer in time, or it closed the connection after it got the request, so it may have acted. An act is never sent twice: look at the page before you run it again. |
+| `find placeholder` | 2 | The command was used wrongly, or CRESCENT_USER_DATA_DIR, CRESCENT_CONTROL_ENDPOINT or CRESCENT_CAUSE holds something that cannot be used. |
+| `find placeholder` | 3 | No browser got the request: none is running for that data folder, its files or its socket are not safe to use, or it closed the connection first. |
+| `find placeholder` | 4 | The browser refused: a grant is missing or was denied, or no script may do this. |
+| `find placeholder` | 5 | The tool and the running browser speak different versions of the protocol. |
+| `find placeholder` | 6 | Input was sent to the page, and it is not known that the act was done. Look at the page before you run it again. |
+| `find testid` | 0 | One element matched and it was done. |
+| `find testid` | 1 | The browser answered with an error (no tab in the session, a ref that is gone, an element that is not there, is covered or takes no such act, a field that holds a secret, or a page that went away), its reply could not be used, it did not answer in time, or it closed the connection after it got the request, so it may have acted. An act is never sent twice: look at the page before you run it again. |
+| `find testid` | 2 | The command was used wrongly, or CRESCENT_USER_DATA_DIR, CRESCENT_CONTROL_ENDPOINT or CRESCENT_CAUSE holds something that cannot be used. |
+| `find testid` | 3 | No browser got the request: none is running for that data folder, its files or its socket are not safe to use, or it closed the connection first. |
+| `find testid` | 4 | The browser refused: a grant is missing or was denied, or no script may do this. |
+| `find testid` | 5 | The tool and the running browser speak different versions of the protocol. |
+| `find testid` | 6 | Input was sent to the page, and it is not known that the act was done. Look at the page before you run it again. |
 | `config check` | 0 | Every file loaded. Warnings are listed but do not change the code. |
 | `config check` | 1 | A file, a theme (your own, or the one Follow Omarchy offers), a page or `pages.toml` has an error, something in the config folder could not be looked at, or Crescent's shipped defaults were not found or could not be looked at. |
 | `config check` | 2 | The command was used wrongly. |

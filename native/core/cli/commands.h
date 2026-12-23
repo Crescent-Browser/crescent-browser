@@ -90,6 +90,25 @@ int RunIsEnabled(const Invocation& invocation, Context& context);
 int RunIsChecked(const Invocation& invocation, Context& context);
 int RunWait(const Invocation& invocation, Context& context);
 
+// Acting on a page.
+int RunClick(const Invocation& invocation, Context& context);
+int RunDblclick(const Invocation& invocation, Context& context);
+int RunFill(const Invocation& invocation, Context& context);
+int RunType(const Invocation& invocation, Context& context);
+int RunPress(const Invocation& invocation, Context& context);
+int RunHover(const Invocation& invocation, Context& context);
+int RunFocus(const Invocation& invocation, Context& context);
+int RunSelect(const Invocation& invocation, Context& context);
+int RunCheck(const Invocation& invocation, Context& context);
+int RunUncheck(const Invocation& invocation, Context& context);
+int RunScroll(const Invocation& invocation, Context& context);
+int RunScrollIntoView(const Invocation& invocation, Context& context);
+int RunFindRole(const Invocation& invocation, Context& context);
+int RunFindText(const Invocation& invocation, Context& context);
+int RunFindLabel(const Invocation& invocation, Context& context);
+int RunFindPlaceholder(const Invocation& invocation, Context& context);
+int RunFindTestid(const Invocation& invocation, Context& context);
+
 // A link that looks like one of Crescent's but is not this app's: a retired skill, an older or moved app. Only ever reported.
 struct OldLink {
   std::string name;

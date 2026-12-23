@@ -24,6 +24,7 @@
 #include <utility>
 #include <vector>
 
+#include "base/callback_list.h"
 #include "base/functional/callback.h"
 #include "base/memory/raw_ptr.h"
 #include "base/memory/weak_ptr.h"
@@ -281,10 +282,14 @@ class ControlDispatcher {
   void Settle(control::PromptChoice choice, const std::vector<control::GrantGate::Settled>& settled);
   // Settings allowed what was refused.
   void Released(std::vector<control::GrantGate::Settled> settled);
+  // A grant may have been taken back: an act that ran under it ends.
+  void GrantsChanged();
+  void CheckActs();
   int64_t NowMs() const;
 
   const raw_ptr<ControlHost> host_;
   const raw_ptr<ControlGrants> grants_;
+  base::CallbackListSubscription grants_changed_;
   const base::WeakPtr<ConfigService> config_;
   const Log log_;
   const raw_ptr<const base::TickClock> clock_;

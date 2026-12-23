@@ -1906,6 +1906,8 @@ if (!is_win) {
       "native/core/control/grants_item.h",
       "native/core/control/listing.cc",
       "native/core/control/listing.h",
+      "native/core/control/page_act.cc",
+      "native/core/control/page_act.h",
       "native/core/control/page_read.cc",
       "native/core/control/page_read.h",
       "native/core/control/page_reader.cc",
