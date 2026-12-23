@@ -26,6 +26,7 @@
 #include "base/files/file_util.h"
 #include "base/json/json_reader.h"
 #include "base/values.h"
+#include "crescent/mac_sync_policy.h"
 #include "crescent/replica_slots.h"
 #include "native/core/sync/publisher.h"
 
@@ -220,6 +221,24 @@ inline bool FillSyncedAccounts(base::DictValue* map, const std::map<std::string,
     changed = true;
   }
   return changed;
+}
+
+// The Profile folders the Hub of `hub_owner` neither reads nor writes: they hold another account's library (mac_sync_policy.h: HoldsAnotherAccountsLibrary). `map` is
+// crescent.synced_accounts and `unsettled` a scan's (SyncedScan). `published` are the folders this Hub already has as its own: one of those whose owner cannot be named is
+// the Hub's library itself (a Hub used before it had an account). A Hub with no account keeps nothing apart.
+inline std::set<std::string> FoldersKeptFromHub(const base::DictValue& map, const std::map<std::string, std::string>& unsettled, const std::string& hub_owner,
+                                                const std::set<std::string>& published) {
+  std::set<std::string> out;
+  const auto judge = [&](const std::string& folder, const std::string& synced) {
+    if (HoldsAnotherAccountsLibrary(synced, hub_owner) && !(synced == kUnknownAccount && published.contains(folder))) out.insert(folder);
+  };
+  for (const auto [folder, account] : map) {
+    if (account.is_string()) judge(folder, account.GetString());
+  }
+  for (const auto& [folder, account] : unsettled) {
+    if (!map.FindString(folder)) judge(folder, account);
+  }
+  return out;
 }
 
 }  // namespace crescent::mac_sync

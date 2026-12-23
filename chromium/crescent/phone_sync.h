@@ -129,6 +129,8 @@ class PhoneSync : private ProfileDeletionObserver, private net::NetworkChangeNot
   // The Profile folders a Hub computer must not read for publishing (held pairs, a damaged list, a Hub link under way): the site icon pass leaves them out as the
   // publish does (mac_sync_policy.h, "Held folders"). Empty on a computer that is not the Hub.
   std::set<std::string> FoldersNotToRead() const { return ExcludedFolders(); }
+  // The Profile in `folder` holds another account's library, so this computer's Hub leaves it alone (synced_accounts.h: FoldersKeptFromHub).
+  bool KeptFromHub(const std::string& folder) const { return FoldersOfAnotherAccount().contains(folder); }
   // The Hub's ids of the browser's nodes, as the last round left them.
   const NodeIds& node_ids() const { return node_ids_; }
 
@@ -422,6 +424,8 @@ class PhoneSync : private ProfileDeletionObserver, private net::NetworkChangeNot
   // record says of it (profile_delete_policy.h: KnownProfiles).
   std::set<std::string> profiles_present_;
   void NoteProfilesSeen(const std::map<std::string, std::string>& seen);
+  std::set<std::string> FoldersOfAnotherAccount() const;
+  bool OwnershipKnown();  // a Hub with an account reads no Profile before it is known whose library each one holds (synced_accounts.h)
   bool profile_folders_loaded_ = false;  // publishing waits for the file to be read (and for the lists of held folders, next)
   // The folders this Hub keeps out of what it collects, applies, sends deletions of and links at demotion (held_folders.h, mac_sync_policy.h: the invariant): the pending and rejoin pairs its client
   // folder had, read with profiles.json so that `profile_folders_loaded_` means they are known. `kept_folders_` (kept-apart.json) are collected like any Profile, except the ones that hold the id of a

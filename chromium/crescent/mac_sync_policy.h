@@ -71,7 +71,8 @@ inline bool ShowsJoinedMacCard(const SyncCardFacts& f) {
 // signed-in Profile). Found on two real Macs, 2026-12-06: both said "Sign in or create an account…" for an added Profile.
 //   kOwn               the Profile is on its own (it may sign in itself)
 //   kThroughMacAccount this Mac's account keeps the Profile's Spaces, folders and pins in step (the Hub Mac hosts every Profile; on a joined Mac, a Profile linked to a Hub Profile)
-//   kNotSynced         the Mac syncs through that account but this Profile is not kept in step (a joined Mac's Profile that was let go, e.g. after the Hub Mac deleted its Profile)
+//   kNotSynced         the Mac syncs through that account but this Profile is not kept in step (a joined Mac's Profile that was let go, e.g. after the Hub Mac deleted its Profile;
+//                      on the Hub Mac one that holds another account's library)
 enum class ProfileAccountLine { kOwn, kThroughMacAccount, kNotSynced };
 struct SignedOutProfileFacts {
   bool regular = true;                  // a regular Profile (not private, not Guest)
@@ -79,10 +80,11 @@ struct SignedOutProfileFacts {
   bool hub_mac = false;                 // that account hosts this Mac's Hub
   bool joined_mac = false;              // that account's pairing with a Hub on another Mac is saved here
   bool linked = false;                  // (joined Mac) this Profile is linked to a Hub Profile
+  bool kept_from_hub = false;           // (Hub Mac) it holds another account's library, which this Hub leaves alone (synced_accounts.h)
 };
 inline ProfileAccountLine AccountLineOf(const SignedOutProfileFacts& f) {
   if (!f.regular || !f.another_profile_signed_in) return ProfileAccountLine::kOwn;
-  if (f.hub_mac) return ProfileAccountLine::kThroughMacAccount;
+  if (f.hub_mac) return f.kept_from_hub ? ProfileAccountLine::kNotSynced : ProfileAccountLine::kThroughMacAccount;
   if (f.joined_mac) return f.linked ? ProfileAccountLine::kThroughMacAccount : ProfileAccountLine::kNotSynced;
   return ProfileAccountLine::kOwn;
 }

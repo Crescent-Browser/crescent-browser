@@ -446,6 +446,8 @@ One thing is accepted: a pin removed while offline on a version that kept no rem
 
 A file that is there and cannot be read (or is damaged) is not a file that names nothing. Until it can be read, a Profile that no readable file names, and that has a sync id (or whose own id cannot be read), is taken for the owner of that pairing or Hub: it syncs as before for them and no other account may have it, and that is written down, since the pairing's folder may be deleted later. A set-aside copy names no owner: its Profiles are held for this run and nothing is written, so the next start looks again. The files are read three times over about ten seconds before the first round; then sync runs with what is held.
 
+The Hub goes by the same map. A Hub with an account (`crescent.hub_owner`) neither reads nor writes a Profile that the map gives to another, or to `?` unless the Hub already publishes it, and makes no round before the map is filled; Settings says that Profile's Spaces, folders and pins are not kept in step with your Hub. A Hub with no account keeps nothing apart. The Hub writes its account down for the Profiles it reads, once its Recovery Kit is saved.
+
 What cannot be told: a pairing the person had already forgotten (its folder is deleted), so a Profile filled by it looks unsynced.
 
 ### 12.4 Tests of Phase B

@@ -5216,6 +5216,13 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
     Label(card, u"On. Listening for your phone on this network" + std::u16string(state.advertising ? u", visible to the Crescent app over Bonjour." : u"."), false);
     if (!state.advertising && state.bonjour_error != 0) Label(card, phone_sync::BonjourNote(state.bonjour_error), true);
     if (!state.message.empty()) Label(card, state.message, true);
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
+    // This Profile holds another account's library, so this Hub leaves it alone. (A Profile that is not signed in itself is told on its account card instead.)
+    if (crescent::mac_sync::MacSync::Get()->AccountLineFor(browser_->GetProfile()) == crescent::mac_sync::ProfileAccountLine::kOwn &&
+        sync->KeptFromHub(browser_->GetProfile()->GetPath().BaseName().AsUTF8Unsafe())) {
+      Label(card, u"This Profile uses the account signed in on this " CRESCENT_COMPUTER ", but its Spaces, folders and pins are not kept in step with your Hub.", true);
+    }
+#endif
 #if BUILDFLAG(IS_WIN)
     if (!state.firewall.empty()) {
       Action(card, state.firewall, u"Allowed apps", base::BindRepeating([] {

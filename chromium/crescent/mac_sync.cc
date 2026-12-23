@@ -935,6 +935,22 @@ void MacSync::OnSyncedAccountsRead(SyncedScan scan) {
   synced_accounts_known_ = true;
 }
 
+std::set<std::string> MacSync::FoldersKeptFromHub(const std::set<std::string>& published) const {
+  auto* local = g_browser_process ? g_browser_process->local_state() : nullptr;
+  if (!local) return {};
+  return mac_sync::FoldersKeptFromHub(local->GetDict(kSyncedAccountsPref), unsettled_accounts_, local->GetString(kHubOwnerPref), published);
+}
+
+void MacSync::NoteHubRead(const std::map<std::string, std::string>& id_folders) {
+  auto* local = g_browser_process ? g_browser_process->local_state() : nullptr;
+  const std::string owner = local ? local->GetString(kHubOwnerPref) : std::string();
+  if (owner.empty() || !synced_accounts_known_) return;
+  base::DictValue all = local->GetDict(kSyncedAccountsPref).Clone();
+  std::map<std::string, std::string> read;
+  for (const auto& [id, folder] : id_folders) read[folder] = owner;
+  if (FillSyncedAccounts(&all, read)) local->SetDict(kSyncedAccountsPref, std::move(all));  // (an owner already named stays)
+}
+
 std::string MacSync::SyncedAccountOf(const std::string& folder) const {
   auto* local = g_browser_process ? g_browser_process->local_state() : nullptr;
   if (const std::string* synced = local ? local->GetDict(kSyncedAccountsPref).FindString(folder) : nullptr) return *synced;
@@ -2253,6 +2269,7 @@ ProfileAccountLine MacSync::AccountLineFor(Profile* profile) const {
   facts.hub_mac = account->IsOnboardingHost();
   facts.joined_mac = !facts.hub_mac && (account->HasAccountReplica() || account->SavedReplicaOwner() == cloud::ReplicaOwner::kThisAccount);
   facts.linked = IsLinkedProfile(profile);
+  facts.kept_from_hub = facts.hub_mac && phone_sync::PhoneSync::Get()->KeptFromHub(FolderOf(profile));
   return AccountLineOf(facts);
 }
 

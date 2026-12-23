@@ -121,6 +121,10 @@ class MacSync : private net::NetworkChangeNotifier::NetworkChangeObserver, priva
   bool SyncedAccountsKnown() const { return synced_accounts_known_; }
   // The account whose library the Profile in `folder` has synced, kUnknownAccount for one that cannot be named, "" for none.
   std::string SyncedAccountOf(const std::string& folder) const;
+  // The Profile folders this computer's Hub leaves alone, for another account's library in them (synced_accounts.h: FoldersKeptFromHub). `published`: the Hub's own folders.
+  std::set<std::string> FoldersKeptFromHub(const std::set<std::string>& published) const;
+  // The Hub has read these folders for its account: whose library they hold is written down, as a joined computer writes it when it links one.
+  void NoteHubRead(const std::map<std::string, std::string>& id_folders);
   // "Sync now": a round at once, whatever the back-off.
   void SyncNow();
   // Whether what was last pulled is recent enough to plan themes and site icons from (theme_sync_browser.cc, site_icon_sync.cc).

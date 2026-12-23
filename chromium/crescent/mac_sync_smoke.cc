@@ -869,6 +869,26 @@ void SyncedAccountsFromDisk() {
   Check(with_legacy.count("Profile 2") && with_legacy.at("Profile 2") == "?" && with_legacy.at("Profile 1") == "?", "an owner never recorded is unknown, for the pairing and for the Hub");
 }
 
+// A Hub belongs to one account. A Profile that another account's library is in stays out of it, both ways, though no pairing is left to say so.
+void HubLeavesAnotherAccountsProfiles() {
+  using crescent::mac_sync::FoldersKeptFromHub;
+  base::DictValue map;
+  map.Set("Default", "user-a");
+  map.Set("Profile 1", "user-b");
+  map.Set("Profile 2", "?");
+  const std::map<std::string, std::string> unsettled{{"Profile 3", "?"}, {"Profile 4", "user-a"}, {"Default", "user-b"}};
+  Check(FoldersKeptFromHub(map, unsettled, "user-b", {}) == std::set<std::string>{"Default", "Profile 2", "Profile 3", "Profile 4"},
+        "B's new Hub leaves out what A synced, what nobody can be named for, and what is held while a file cannot be read");
+  Check(FoldersKeptFromHub(map, {}, "user-a", {}) == std::set<std::string>{"Profile 1", "Profile 2"}, "A's own Hub has A's Profiles");
+  Check(FoldersKeptFromHub(map, unsettled, "", {}).empty(), "a Hub with no account keeps nothing apart");
+  Check(FoldersKeptFromHub(base::DictValue(), {}, "user-b", {}).empty(), "the ordinary case: nothing was another's");
+  // A Hub used without an account, then signed in: what it already publishes under no name is its own library, and another account's stays out whatever it published.
+  Check(FoldersKeptFromHub(map, {}, "user-b", {"Profile 2", "Default"}) == std::set<std::string>{"Default"}, "a named other account stays out; the Hub's own unnamed library stays in");
+  // The Hub and the reading of the browser: a folder kept out is not read, and nothing is applied to it (phone_sync_collect.h: FolderMayBeRead).
+  const auto kept = FoldersKeptFromHub(map, {}, "user-b", {});
+  Check(!crescent::phone_sync::FolderMayBeRead(nullptr, &kept, "Default") && crescent::phone_sync::FolderMayBeRead(nullptr, &kept, "Profile 1"), "neither read nor written");
+}
+
 // A file that is there and cannot be read is not a file that names nothing: what it might have named is its owner's and no other account's, and the replica's own links count.
 void SyncedAccountsUnreadable() {
   using crescent::mac_sync::PairingsIn;
@@ -951,6 +971,9 @@ void RemovedRejoinAndKeep() {
   Check(AccountLineOf(f) == ProfileAccountLine::kOwn, "another Profile is signed in but this Mac neither hosts nor joined: on its own");
   f.hub_mac = true;
   Check(AccountLineOf(f) == ProfileAccountLine::kThroughMacAccount, "the Hub Mac hosts every Profile (Add Profile…)");
+  f.kept_from_hub = true;
+  Check(AccountLineOf(f) == ProfileAccountLine::kNotSynced, "except one that holds another account's library: no sync promise");
+  f.kept_from_hub = false;
   f.hub_mac = false;
   f.joined_mac = true;
   Check(AccountLineOf(f) == ProfileAccountLine::kNotSynced, "a joined Mac's Profile that is not linked (let go after the Hub Mac deleted its Profile): the account line, no sync promise");
@@ -2450,6 +2473,7 @@ int main() {
   RemovedRejoinAndKeep();
   SyncedAccountsFromDisk();
   SyncedAccountsUnreadable();
+  HubLeavesAnotherAccountsProfiles();
   AddedProfileRun();
   MassRemovals();
   HostedRounds();
