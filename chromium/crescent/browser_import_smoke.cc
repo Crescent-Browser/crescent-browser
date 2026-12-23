@@ -419,6 +419,7 @@ bool CheckSourceVariants() {
   // Test Profiles are made with --use-mock-keychain; read them the same way.
   // The real Keychain is never touched here.
   base::CommandLine::ForCurrentProcess()->AppendSwitch("use-mock-keychain");
+  crescent::SourceSafeStorage::AllowMockKeychainForTesting();  // a PC takes the switch only so
   const auto encrypt=&MockEncrypt;
   // One tab, plus commands Edge (131) and Vivaldi (22) write, and one with an
   // id Chromium knows (34, window extra data) but a payload it can't read.
@@ -719,6 +720,7 @@ bool CheckSourceVariants() {
 // Saved passwords (login_import.h): two "Login Data" files as Chrome keeps
 // them, read like the importer does, parsed, deduplicated and decrypted.
 bool CheckLoginImport() {
+  crescent::SourceSafeStorage::AllowMockKeychainForTesting();
   bool pass=true;
   auto check=[&](bool b,const char* what){ if(!b) std::cerr<<what<<'\n'; pass&=b; };
   // As in CheckSourceVariants: the mock key, never the real Keychain.
@@ -826,8 +828,11 @@ bool CheckLoginImport() {
 bool CheckWindowsImport() {
   bool pass=true;
   auto check=[&](bool b,std::string_view what){ if(!b) std::cerr<<"IMPORT_WINDOWS_FAIL "<<what<<'\n'; pass&=b; };
-  // As on a PC, where no key can be had (the later checks add the mock one).
-  base::CommandLine::ForCurrentProcess()->RemoveSwitch("use-mock-keychain");
+  // As in the product: no key can be had, even with the mock switch (only a
+  // smoke's own call lets it count, in the checks after these).
+  base::CommandLine::ForCurrentProcess()->AppendSwitch("use-mock-keychain");
+  check(!crescent::SourceSafeStorage::CanRead(),"a PC took the mock keychain");
+  for(const auto& s:crescent::kImportSources) check(!crescent::ImportOffersPasswords(s),"passwords offered on a PC");
   base::ScopedTempDir dir; CHECK(dir.CreateUniqueTempDir());
   const auto temp=base::MakeAbsoluteFilePath(dir.GetPath());
   crescent::ImportFolders folders;
@@ -884,14 +889,28 @@ bool CheckWindowsImport() {
   // The Chromium family.
   const auto chrome=usual("Chrome"),profile=chrome.AppendASCII("Default");
   const auto session_file=profile.AppendASCII("Sessions").AppendASCII("Session_13400000000000000");
-  write(chrome.AppendASCII("Local State"),R"({"profile":{"info_cache":{"Default":{"name":"Made up"}}}})");
-  write(profile.AppendASCII("Preferences"),"{}");
+  // What a real one also holds, made up: none of it may reach the parser.
+  write(chrome.AppendASCII("Local State"),R"({"os_crypt":{"encrypted_key":"secret-wrapped","app_bound_encrypted_key":"secret-bound"},
+      "profile":{"info_cache":{"DEFAULT":{"name":"Made up","gaia_id":"secret-account"},"Gone":{"name":"Left over"}}}})");
+  write(profile.AppendASCII("Preferences"),R"({"account_info":[{"token":"secret-token"}],"extensions":{"settings":{
+      "abcdefghijklmnopabcdefghijklmnop":{"location":1,"state":1,"granted_permissions":{"api":["secret-grant"]},
+          "manifest":{"name":"Made-up extension","manifest_version":3,"key":"secret-key"}},
+      "ponmlkjihgfedcbaponmlkjihgfedcba":"secret-record"}}})");
   write(profile.AppendASCII("Bookmarks"),bookmarks);
   write(session_file,session);
   write(profile.AppendASCII("Favicons"),"made-up favicons");
   const auto whole=read(chrome,"Chrome");
   check(whole.first.error.empty() && !whole.first.source_running && values(whole.second,"nodes","url")==urls,
         "Chrome's data folder");
+  check(whole.first.json.find("secret-")==std::string::npos,"a key or token handed on to the parser");
+  const auto* made=whole.second.document.FindList("profiles");
+  check(made && made->size()==1 && *made->front().GetDict().FindString("name")=="Made up",
+        "a Profile's name by its folder in another casing, and none for a name without a folder");
+  check(values(whole.second,"extensions","name")==std::multiset<std::string>{"Made-up extension"} &&
+        values(whole.second,"issues","reason").contains("invalid-extension-record"),"extension records cut wrongly");
+  std::wstring shouted=chrome.value();
+  for(auto& c:shouted) c=base::ToUpperASCII(c);
+  check(read(base::FilePath(shouted),"Chrome").first.instance==whole.first.instance,"another casing made another source");
   const auto above=read(chrome.DirName(),"Chrome");
   check(above.first.error.empty() && above.first.instance==whole.first.instance &&
         values(above.second,"nodes","url")==urls,"User Data picked one level up");
@@ -928,16 +947,49 @@ bool CheckWindowsImport() {
           reasons.contains("source-settings-locked") && values(held.second,"nodes","url").empty(),
           "held bookmarks or settings not reported");
   }
+  // A file this user may not read is not one the browser holds.
+  CHECK(crescent::SetModeForTesting(profile.AppendASCII("Bookmarks"),0));
+  const auto denied=read(chrome,"Chrome");
+  check(denied.first.json.empty() && denied.first.error.find("Windows doesn't let Crescent read")!=std::string::npos &&
+        denied.first.error.find("Quit")==std::string::npos,"a forbidden file called in use");
+  CHECK(crescent::SetModeForTesting(profile.AppendASCII("Bookmarks"),0600));
+  // Text that isn't JSON stops the import; JSON that isn't an object names nothing.
+  write(chrome.AppendASCII("Local State"),R"({"os_crypt":)");
+  const auto broken=read(chrome,"Chrome");
+  check(broken.first.json.empty() && broken.first.error.find("Malformed source JSON")!=std::string::npos,"broken Local State");
+  write(chrome.AppendASCII("Local State"),R"(["secret-list"])");
+  const auto listed=read(chrome,"Chrome");
+  check(listed.first.error.empty() && listed.first.json.find("secret-")==std::string::npos &&
+        values(listed.second,"nodes","url")==urls,"a Local State that is no object");
+  // A name no ASCII spells.
+  const base::FilePath accented=chrome.Append(L"Profil \u00e9");
+  write(accented.AppendASCII("Preferences"),"{}");
+  write(accented.AppendASCII("Favicons"),"accented favicons");
+  check(crescent::ReadSourceFavicons(chrome,"Chrome","Profil \xc3\xa9")=="accented favicons","a Profile folder's accents");
+  // Only what really lies in the picked folder is opened.
+  const auto picked=temp.AppendASCII("Picked"),outside=temp.AppendASCII("Outside");
+  write(picked.AppendASCII("own"),"own");
+  write(outside.AppendASCII("theirs"),"theirs");
+  CHECK(crescent::MakeFolderLinkForTesting(outside,picked.AppendASCII("way out")));
+  check(crescent::internal::SourceFileOpensForTesting(picked,picked.AppendASCII("own")),"a file of the folder refused");
+  check(!crescent::internal::SourceFileOpensForTesting(picked,picked.AppendASCII("way out").AppendASCII("theirs")),
+        "a file outside the folder, through a link, opened");
   // A database is copied while its browser shares it and isn't writing it.
   {
     base::File shared(profile.AppendASCII("Favicons"),base::File::FLAG_OPEN|base::File::FLAG_READ|base::File::FLAG_WRITE);
     CHECK(shared.IsValid());
     check(crescent::ReadSourceFavicons(chrome,"Chrome","Default")=="made-up favicons","Favicons beside a browser");
+    // Nothing else is in the way: only the check of the key refuses this.
+    check(crescent::ReadSourceFavicons(chrome,"Chrome","Default\\..\\Default").empty(),"a Profile key with a path in it");
+    // What a write-ahead log holds is not in the database yet.
+    write(profile.AppendASCII("Favicons-wal"),"log");
+    check(crescent::ReadSourceFavicons(chrome,"Chrome","Default").empty(),"Favicons read beside a write-ahead log");
+    write(profile.AppendASCII("Favicons-wal"),"");
+    check(crescent::ReadSourceFavicons(chrome,"Chrome","Default")=="made-up favicons","an empty write-ahead log");
     base::File journal(profile.AppendASCII("Favicons-journal"),base::File::FLAG_CREATE_ALWAYS|base::File::FLAG_WRITE);
     CHECK(journal.IsValid());
     CHECK(journal.WriteAtCurrentPosAndCheck(base::as_byte_span(std::string_view("transaction"))));
     check(crescent::ReadSourceFavicons(chrome,"Chrome","Default").empty(),"Favicons read while being written");
-    check(crescent::ReadSourceFavicons(chrome,"Chrome","..\\Default").empty(),"a Profile key with a path in it");
   }
 
   // Opera: under %APPDATA%, with its only Profile in the data folder itself.
@@ -976,11 +1028,18 @@ bool CheckWindowsImport() {
   const auto arc_read=read(arc_folder,"Arc");
   check(arc_read.first.error.empty() && arc_read.first.json.find("\"arc\":{}")!=std::string::npos &&
         arc_read.first.json.find("\"key\":\"Default\"")!=std::string::npos,"Arc's folder not read");
+  write(arc_folder.AppendASCII("User Data").AppendASCII("Default").AppendASCII("Bookmarks"),bookmarks);
   {
     base::File held(arc_folder.AppendASCII("StorableSidebar.json"),base::File::FLAG_OPEN|base::File::FLAG_READ|
                                                                     base::File::FLAG_WIN_EXCLUSIVE_READ);
     CHECK(held.IsValid());
-    check(read(arc_folder,"Arc").first.error.find("is using a file")!=std::string::npos,"a held sidebar not said");
+    const auto without=read(arc_folder,"Arc");
+    const auto reasons=values(without.second,"issues","reason");
+    check(without.first.error.empty() && reasons.contains("source-sidebar-locked") && !reasons.contains("missing-arc-sidebar") &&
+          values(without.second,"nodes","url")==urls,"a held sidebar took the rest, or wasn't said");
+    const auto* left=without.second.document.FindList("profiles");
+    check(left && !left->empty() && crescent::ImportSourceHeldFiles(*left->front().GetDict().FindList("issues")),
+          "a held sidebar not flagged");
   }
 
   // Firefox and Zen: under %APPDATA%. profiles.ini only marks the folder; the Profiles are the folders under Profiles.
