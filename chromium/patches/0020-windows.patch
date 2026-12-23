@@ -874,7 +874,7 @@ index 59255f78f9..dfaf490be3 100644
      return WindowState::kFullscreen;
    }
 diff --git a/chrome/browser/ui/views/frame/layout/browser_view_tabbed_layout_impl.cc b/chrome/browser/ui/views/frame/layout/browser_view_tabbed_layout_impl.cc
-index db24eea4a0..b764e65379 100644
+index db24eea4a0..0990d87b20 100644
 --- a/chrome/browser/ui/views/frame/layout/browser_view_tabbed_layout_impl.cc
 +++ b/chrome/browser/ui/views/frame/layout/browser_view_tabbed_layout_impl.cc
 @@ -940,6 +940,7 @@ BrowserViewTabbedLayoutImpl::CalculateProposedLayout(
@@ -930,7 +930,33 @@ index db24eea4a0..b764e65379 100644
      if (!crescent_floating) {
        layout.AddChild(views().vertical_tab_strip_region_view,
                        vertical_tab_strip_bounds,
-@@ -1290,6 +1293,13 @@ BrowserViewTabbedLayoutImpl::CalculateProposedLayout(
+@@ -1188,10 +1191,21 @@ BrowserViewTabbedLayoutImpl::CalculateProposedLayout(
+     // from the horizontal tab strip. SidePanel draws the top on top of the top
+     // content separator and some units of the toolbar by default, which is not
+     // needed for the side panel.
+-    const int top = params.visual_client_area.y() +
+-                    (layout_data_->separator_info.side_panel_top_padding
+-                         ? horizontal_layout.side_panel_padding
+-                         : 0);
++    int top = params.visual_client_area.y() +
++              (layout_data_->separator_info.side_panel_top_padding
++                   ? horizontal_layout.side_panel_padding
++                   : 0);
++    // Crescent: without a toolbar or tabs above, a panel in the window's upper
++    // corner starts below the caption buttons, which would cover its own pin
++    // and close buttons.
++    if (crescent::kPageBarButtonsAtEnd && !side_panel_leading &&
++        crescent::UsesPageBars(views().browser_view)) {
++      const auto buttons = params.trailing_exclusion.ContentWithPadding();
++      if (!buttons.IsEmpty()) {
++        top = std::max(top, params.visual_client_area.y() +
++                                base::ClampCeil(buttons.height()));
++      }
++    }
+     gfx::Rect side_panel_bounds(
+         side_panel_leading
+             ? params.visual_client_area.x() - (target_width - visible_width)
+@@ -1290,6 +1304,13 @@ BrowserViewTabbedLayoutImpl::CalculateProposedLayout(
            infobar_bounds.Inset(gfx::Insets::TLBR(
                0, base::ClampCeil(leading.width()), 0, 0));
          }
@@ -944,7 +970,7 @@ index db24eea4a0..b764e65379 100644
        }
        params.SetTop(params.visual_client_area.y() + infobar_height);
      }
-@@ -1622,8 +1632,13 @@ gfx::Rect BrowserViewTabbedLayoutImpl::CalculateTopContainerLayout(
+@@ -1622,8 +1643,13 @@ gfx::Rect BrowserViewTabbedLayoutImpl::CalculateTopContainerLayout(
      if (bookmarks_visible && needs_exclusion &&
          crescent::UsesPageBars(views().browser_view)) {
        const auto leading = params.leading_exclusion.ContentWithPadding();
