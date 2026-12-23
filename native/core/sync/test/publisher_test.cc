@@ -8637,6 +8637,73 @@ void LostThingsAreKept() {
   Check(taken.ops == 0 && taken.released.empty() && taken_record.entries.at("pin2").gone_at, "it is dropped as ever, and not let go of as lost");
 }
 
+// 7.6: what the host placed elsewhere because its own place is missing (`displaced`) is not the person's move: nothing is sent about it, the record keeps its place. A real move after is sent.
+void DisplacedThingsAreNotMoves() {
+  g_scenario = "displaced things";
+  Host host;
+  Published record;
+  PublishSnapshot snap = Noted(Basic());
+  PlanAndApply(&host, snap, &record, "base");
+  const std::map<std::string, HubNode> before = HubOf(&host);
+  // A lost registry: the folder, its pin, a pin and a favourite are shown at the first live Space, not in their places.
+  PublishSnapshot shown = snap;
+  const std::set<std::string> lost = {"fold1", "pin3", "pin1", "fav1"};
+  for (PublishNode& n : shown.nodes)
+    if (lost.count(n.id)) n.parent = "space2";
+  shown.displaced = lost;
+  PublishPlan plan = PlanAndApply(&host, shown, &record, "everything displaced");
+  Check(plan.ops == 0 && plan.commands.empty(), "nothing is sent about displaced things");
+  for (const auto& [id, node] : before) Check(HubOf(&host).at(id).parent == node.parent, "unchanged on the Hub: " + id);
+  // The same without the note is the person's move, as ever.
+  Host plain;
+  Published plain_record;
+  PlanAndApply(&plain, snap, &plain_record, "base");
+  PublishSnapshot moved = shown;
+  moved.displaced.clear();
+  plan = PlanAndApply(&plain, moved, &plain_record, "the same without the note");
+  Check(Count(plan, "node.move") >= 1 && HubOf(&plain).at("pin1").parent == "space2", "a move without the note is sent");
+  // Their places are back: still nothing to send.
+  plan = PlanAndApply(&host, snap, &record, "the places are back");
+  Check(plan.ops == 0, "back in place: nothing to send");
+  // A real move of another pin by the person while the others are displaced is sent; the displaced ones are not.
+  PublishSnapshot both = shown;
+  for (PublishNode& n : both.nodes)
+    if (n.id == "pin2") n.parent = "space2";
+  plan = PlanAndApply(&host, both, &record, "a real move meanwhile");
+  Check(Count(plan, "node.move") == 1 && HubOf(&host).at("pin2").parent == "space2" && HubOf(&host).at("pin1").parent == "space1", "the real move is sent, the displaced ones stay");
+  // A displaced thing the person then moves for real (the note is gone, it is shown somewhere else than its record place) is sent.
+  PublishSnapshot later = both;
+  later.displaced.clear();
+  plan = PlanAndApply(&host, later, &record, "the note is gone and the place is another");
+  Check(HubOf(&host).at("pin1").parent == "space2", "a real move right after is sent");
+  // A displaced thing the Hub never had is published where it is shown.
+  PublishSnapshot fresh = later;
+  fresh.nodes.push_back(Pin("pinNew", "space2", "https://example.com/new"));
+  fresh.displaced = {"pinNew"};
+  plan = PlanAndApply(&host, fresh, &record, "a new thing shown elsewhere");
+  Check(HubOf(&host).count("pinNew") && HubOf(&host).at("pinNew").parent == "space2", "a thing the Hub never had is published where it is shown");
+  // The note is carried by SnapshotOfProfiles.
+  Check(SnapshotOfProfiles(shown, {"prof1"}).displaced == lost, "SnapshotOfProfiles carries the note");
+}
+
+// 7.6: a stand-in Space (the host's own Home while the Profile has no real Space) is never published.
+void AStandInSpaceIsNotPublished() {
+  g_scenario = "stand-in Space";
+  Host host;
+  Published record;
+  PublishSnapshot snap = Noted(Basic());
+  PlanAndApply(&host, snap, &record, "base");
+  PublishSnapshot with_stand_in = snap;
+  with_stand_in.nodes.push_back(Group("standin", "space", "prof1", "Home"));
+  with_stand_in.nodes.push_back(Pin("pinX", "standin", "https://example.com/x"));
+  with_stand_in.stand_in_spaces = {"standin"};
+  const PublishPlan plan = PlanAndApply(&host, with_stand_in, &record, "a stand-in");
+  Check(!HubOf(&host).count("standin"), "the stand-in Space is not on the Hub");
+  bool named = false;
+  for (const PublishSkip& skip : plan.skipped) named = named || (skip.id == "standin" && skip.reason == "STAND_IN");
+  Check(named, "it is named as skipped");
+}
+
 // 7.3: markers are matched by the Hub's id, whatever Profile the record names, and are honoured for a Profile that is not covered; SnapshotOfProfiles keeps them.
 void MarkersFindTheirThing() {
   g_scenario = "markers find their thing";
@@ -9145,6 +9212,8 @@ int main() {
       OnlyTheOwnUndoBringsBack();
       AdditionsInADeletedContainerGoToTheLivePlace();
       LostThingsAreKept();
+      DisplacedThingsAreNotMoves();
+      AStandInSpaceIsNotPublished();
       MarkersFindTheirThing();
       AnEmptiedProfileTrashesOnlyWhatIsNamed();
       IsolationKeepsWhatTheFirstAttemptDid();
@@ -9211,6 +9280,8 @@ int main() {
   OnlyTheOwnUndoBringsBack();
   AdditionsInADeletedContainerGoToTheLivePlace();
   LostThingsAreKept();
+  DisplacedThingsAreNotMoves();
+  AStandInSpaceIsNotPublished();
   MarkersFindTheirThing();
   AnEmptiedProfileTrashesOnlyWhatIsNamed();
   IsolationKeepsWhatTheFirstAttemptDid();

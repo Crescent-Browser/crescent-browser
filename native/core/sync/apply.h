@@ -169,6 +169,8 @@ struct ApplyOptions {
 // A "home-<profile>" the Hub has that nobody has claimed: named Home, no icon or theme, and nothing in it, under it in Today or in its Archive (what an older build made up for a Profile with no Space). The one rule
 // of the applier (never made a Space), of a Mac that links (never a Space to bind a starter to) and of the Hub's count of live Spaces.
 bool IsPristineHome(const std::string& id, const std::map<std::string, HubNode>& hub);
+// The first live Space of `profile` on the Hub, in the Hub's order (IsHubSpaceOf: never a made-up or untouched Home), "" when it has none: the Space the host binds a stand-in Home to.
+std::string FirstLiveSpaceOf(const std::string& profile, const std::map<std::string, HubNode>& hub);
 // Whether the Hub node `id` is a Space of the Profile `profile` that counts: a live Space under it, a pristine "home-<profile>" excepted. What a Mac that links looks at to bind its starter Space.
 bool IsHubSpaceOf(const std::string& id, const std::string& profile, const std::map<std::string, HubNode>& hub);
 

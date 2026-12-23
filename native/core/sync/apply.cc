@@ -136,6 +136,18 @@ ApplyPlan Pass(const PublishSnapshot& now, const Published& record, const std::m
       ++unpublished_under[n.parent];
     }
   }
+  // What the host placed elsewhere because its own place is missing here (PublishSnapshot::displaced): the entry is the record's, with the place the browser really shows, so that the browser's place is not read as the
+  // person's change; once their own place is back, they are moved there by an ordinary action.
+  std::map<std::string, Published::Entry> shown_elsewhere;
+  for (const std::string& id : now.displaced) {
+    const auto b = browser.find(id);
+    const auto rec_entry = record.entries.find(id);
+    const auto at = std::find_if(now.nodes.begin(), now.nodes.end(), [&id](const PublishNode& n) { return n.id == id; });
+    if (b == browser.end() || rec_entry == record.entries.end() || rec_entry->second.gone_at || at == now.nodes.end()) continue;
+    Published::Entry shown = *b->second;
+    shown.parent = at->parent;
+    browser[id] = &(shown_elsewhere[id] = std::move(shown));
+  }
   std::set<std::string> open_tab_ids;  // this browser's open tabs (a snapshot with `open_tabs`)
   if (now.open_tabs) for (const PublishNode& n : now.nodes) if (n.type == "tab") open_tab_ids.insert(n.id);
   std::vector<std::string> unpin;      // the Hub's ids of what another computer made its open tab
@@ -271,6 +283,9 @@ ApplyPlan Pass(const PublishSnapshot& now, const Published& record, const std::m
   auto lacks_a_space = [&](const std::string& profile) {
     for (const auto& [id, place] : target) {
       if (type_at(id) == "space" && !now.made_up_spaces.count(id) && target_profile(id) == profile) return false;
+    }
+    for (const PublishNode& n : now.nodes) {
+      if (n.type == "space" && now.stand_in_spaces.count(n.id) && n.parent == profile) return false;  // (a stand-in: the Hub's Spaces are made all the same)
     }
     return true;
   };
@@ -428,8 +443,9 @@ ApplyPlan Pass(const PublishSnapshot& now, const Published& record, const std::m
         for (size_t step = 0; step <= target.size() && !hub_at(up) && target.count(up); ++step) up = StripFav(target.at(up).first);
         return deleted_container(up);
       }();
-      if (!restored.count(id) && (leaving || h.parent != rec->parent || h.pos != rec->pos)) {
-        if (!leaving && (b->parent != rec->parent || b->pos != rec->pos)) {
+      const bool displaced_here = now.displaced.count(id) > 0;
+      if (!restored.count(id) && (leaving || (displaced_here && b->parent != h.parent) || h.parent != rec->parent || h.pos != rec->pos)) {
+        if (!leaving && !displaced_here && (b->parent != rec->parent || b->pos != rec->pos)) {
           skip(id, "BROWSER_CHANGED");
         } else if (const std::string why = why_not(id, b->type, h.parent, /*moving=*/true); !why.empty()) {
           skip(id, why.c_str());
@@ -1001,6 +1017,14 @@ bool IsPristineHome(const std::string& id, const std::map<std::string, HubNode>&
     if (node.parent == id || node.parent == "today:" + id || node.parent == "archive:" + id) return false;
   }
   return true;
+}
+
+std::string FirstLiveSpaceOf(const std::string& profile, const std::map<std::string, HubNode>& hub) {
+  std::vector<std::pair<std::string, std::string>> spaces;  // (pos, id)
+  for (const auto& [id, node] : hub) {
+    if (node.type == "space" && node.parent == profile && IsHubSpaceOf(id, profile, hub)) spaces.push_back({node.pos, id});
+  }
+  return spaces.empty() ? std::string() : std::min_element(spaces.begin(), spaces.end())->second;
 }
 
 bool IsHubSpaceOf(const std::string& id, const std::string& profile, const std::map<std::string, HubNode>& hub) {

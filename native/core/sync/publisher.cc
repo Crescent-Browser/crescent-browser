@@ -1596,6 +1596,11 @@ PublishPlan PlanPublish(const PublishSnapshot& now, const Published& record, con
       continue;
     }
     if (given.type == "pin") pin_ids.insert(given.id);
+    if (given.type == "space" && now.stand_in_spaces.count(given.id)) {  // a stand-in is never published
+      plan.skipped.push_back({given.id, "STAND_IN"});
+      refused.insert(given.id);
+      continue;
+    }
     Item item;
     item.node = given;
     std::string reason = Clean(&item.node);
@@ -1920,6 +1925,7 @@ PublishPlan PlanPublish(const PublishSnapshot& now, const Published& record, con
       // Something added here and not sent, in a container that is deleted on the Hub, is sent at the live place at once (removals-own-mark.md, point 6); what was sent already is an orphan like any other and
       // is left where the record has it. A folder that would have to change its Space is not sent: what is in it is, and the folder goes with its container when it is empty.
       std::string key = level.key;
+      const bool displaced_here = now.displaced.count(item.node.id) > 0 && old != before.entries.end() && !old->second.gone_at;  // (its place is missing here: nothing is written about it)
       if (now.removals_noted && level.eff != level.key) {
         const bool orphan = old != before.entries.end() && !old->second.gone_at && old->second.parent == level.key;
         if (!orphan) key = level.eff;
@@ -1931,7 +1937,7 @@ PublishPlan PlanPublish(const PublishSnapshot& now, const Published& record, con
           if (old != before.entries.end()) after.entries[item.node.id] = old->second;
           continue;
         }
-        if (key != level.key && item.node.type == "folder" && old == before.entries.end()) {
+        if (key != level.key && item.node.type == "folder") {
           // The Space the container is in, and the Space the place is in: a folder cannot change its Space, so it is not sent, and what is in it goes to the place.
           const auto space_of = [&](std::string at) {
             for (size_t step = 0; step <= items.size() + (hub ? hub->size() : 0) + 2 && !at.empty(); ++step) {
@@ -1950,6 +1956,7 @@ PublishPlan PlanPublish(const PublishSnapshot& now, const Published& record, con
             return std::string();
           };
           if (space_of(level.key) != space_of(key)) {
+            if (old != before.entries.end()) after.entries[item.node.id] = old->second;  // (one the Hub has already stays where the record has it: a folder cannot change its Space)
             queue.push_back({item.node.id, item.node.type, level.owner, key});
             continue;
           }
@@ -2088,7 +2095,7 @@ PublishPlan PlanPublish(const PublishSnapshot& now, const Published& record, con
         // on a phone since, and not taken by the computer, which looks at no marked Profile (apply.h).
         std::string at;
         const bool strayed = e.deleted_profile && view.Parent(item.node.id, &at) && at != key;
-        if (e.parent != key || e.pos != pos[k] || strayed || releasing) {
+        if ((!displaced_here && (e.parent != key || e.pos != pos[k])) || strayed || releasing) {
           // A phone may have put it in the Trash: moving it out then brings back what the browser dropped under it since, which is trashed first. Without the Hub's tree there is no
           // telling, so what the record says was dropped under it is trashed again to be sure.
           if (!view.known() || view.HiddenUnder(item.node.id, std::set<std::string>())) clean_below(item);
@@ -2100,8 +2107,8 @@ PublishPlan PlanPublish(const PublishSnapshot& now, const Published& record, con
       }
       Published::Entry entry;
       entry.type = item.node.type;
-      entry.parent = keep_place ? kept_parent : key;
-      entry.pos = keep_place ? kept_pos : pos[k];
+      entry.parent = keep_place ? kept_parent : displaced_here ? old->second.parent : key;
+      entry.pos = keep_place ? kept_pos : displaced_here ? old->second.pos : pos[k];
       entry.meta = settled ? settled_meta : item.meta;
       entry.content = settled ? settled_content : item.content;
       entry.owner = item.node.type == "profile" ? item.node.id : level.owner;
@@ -2752,6 +2759,8 @@ PublishSnapshot SnapshotOfProfiles(const PublishSnapshot& snapshot, const std::s
   out.keep_profile_places = snapshot.keep_profile_places;
   out.pins_kept = snapshot.pins_kept;
   out.removed_pins = snapshot.removed_pins;  // (ids of pins: only those of the Profiles this publish speaks for are looked at)
+  out.displaced = snapshot.displaced;
+  out.stand_in_spaces = snapshot.stand_in_spaces;
   out.removals_noted = snapshot.removals_noted;
   out.removals = snapshot.removals;  // (by Hub id, whatever Profile the record names for it: a Space that was moved and then deleted is found by it; the planner reads only those of nodes it speaks for)
   out.open_tabs = snapshot.open_tabs;

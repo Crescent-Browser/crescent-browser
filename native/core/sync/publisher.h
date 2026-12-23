@@ -90,6 +90,14 @@ struct PublishSnapshot {
   // plan puts nothing in them. A Space with the same kind of id that is NOT listed here is a real Space of the browser which has been given that id (a joined Mac's starter Space is bound to the
   // Hub Profile's first Space, and that is the made-up "home-<profile>" when the Hub Mac's Profile had no Space yet): pages, folders and Favorites go in it as in any other.
   std::set<std::string> made_up_spaces;
+  // Hub ids (pins, folders, the pages of splits) that the host placed elsewhere because their own place is missing here: with the Space registry lost, the browser shows the pins of missing Spaces and folders in its first
+  // Space for the time being. PlanPublish writes no move, no order and no new place for them (their content and names go on as usual), and the record keeps the place it had; they do not stop their missing Space or
+  // folder from being released and brought back; PlanApply does not read the browser's place as the person's change, and once their own place is back here it moves them there by an ordinary action. One that the Hub
+  // has never had is published at the place it is shown in. When the Hub's place for it is itself deleted (marked), the rule of removals-own-mark.md point 6 holds: it follows the Hub.
+  std::set<std::string> displaced;
+  // The Spaces in `nodes` that are a stand-in (an untouched starter Space of a Profile that lost its Spaces): never published, and no reason to refuse the Spaces and Favorites the Hub has, which PlanApply creates though
+  // the Profile has no real Space yet. The host binds a stand-in to FirstLiveSpaceOf (apply.h) and replaces it by the Space it is bound to. Older hosts leave it empty and keep the refusal.
+  std::set<std::string> stand_in_spaces;
   // The profiles (their ids) whose first Space is one the person has not finished making: it is not in `nodes`, so the first Space listed there is not the Profile's main Space. Neither a send
   // nor a plan reads it; the question about a held removal does (crescent/mass_removal_policy.h: HeldApply).
   std::set<std::string> unfinished_first;

@@ -2619,6 +2619,56 @@ void AMissingProfileIsMadeAgain() {
   Check(!PlanApply(mine, full, nodes, options).actions.size() && !Forgets(PlanApply(mine, full, nodes, options), "p1"), "and does not let go of it");
 }
 
+// 7.6: a thing the host placed elsewhere (`displaced`) is not read as the person's change. Once its own place is here, it is moved there by an ordinary action; without the note nothing happens.
+void DisplacedThingsComeBack() {
+  g_scenario = "displaced things come back";
+  g_options = ApplyOptions();
+  PublishSnapshot snap = Basic();
+  Host host;
+  Published record;
+  Publish(&host, snap, &record, "everything");
+  PublishSnapshot shown = snap;  // the pin of the folder is shown in the other Space
+  for (PublishNode& n : shown.nodes)
+    if (n.id == "p1_c") n.parent = "p1_s2";
+  ApplyPlan plan = PlanApply(shown, record, host.Nodes(), g_options);
+  Check(plan.actions.empty(), "without the note nothing is taken (the publisher's business)");
+  shown.displaced = {"p1_c"};
+  plan = PlanApply(shown, record, host.Nodes(), g_options);
+  Check(Count(plan, ApplyAction::Kind::kMove) == 1, "with the note it goes back to its place: " + std::to_string(Count(plan, ApplyAction::Kind::kMove)));
+  for (const ApplyAction& action : plan.actions)
+    if (action.kind == ApplyAction::Kind::kMove) Check(action.id == "p1_c" && action.parent == "p1_f1", "to the Hub's place: " + action.id + " " + action.parent);
+  // A thing that is shown where its place is: nothing to do.
+  shown.displaced = {"p1_c"};
+  PublishSnapshot home = snap;
+  home.displaced = {"p1_c"};
+  Check(PlanApply(home, record, host.Nodes(), g_options).actions.empty(), "in its own place the note changes nothing");
+}
+
+// 7.6: a stand-in Space does not count as a real one, and the Hub's Spaces are made all the same; a host that does not say which Space is the stand-in is refused as before.
+void AStandInSpaceIsNotARealOne() {
+  g_scenario = "stand-in space";
+  g_options = ApplyOptions();
+  PublishSnapshot snap = Basic();
+  Host host;
+  Published record;
+  Publish(&host, snap, &record, "everything");
+  PublishSnapshot browser;  // a Profile with only its stand-in Home
+  browser.nodes = {Group("p1", "profile", "root", "Personal"), Group("stand", "space", "p1", "Home")};
+  const std::map<std::string, HubNode> nodes = host.Nodes();
+  Check(FirstLiveSpaceOf("p1", nodes) == "p1_s1", "the stand-in takes the first live Hub Space: " + FirstLiveSpaceOf("p1", nodes));
+  browser.made_up_spaces = {"stand"};
+  browser.stand_in_spaces = {"stand"};
+  const Published fresh;  // (this computer has told the Hub nothing yet)
+  const ApplyPlan with = PlanApply(browser, fresh, nodes, g_options);
+  size_t spaces = 0;
+  for (const ApplyAction& action : with.actions)
+    if (action.kind == ApplyAction::Kind::kCreate && action.type == "space") ++spaces;
+  Check(spaces >= 1 && !Skipped(with, "p1_s2", "NOT_REPRESENTED"), "the other Spaces are made");
+  browser.stand_in_spaces.clear();
+  const ApplyPlan without = PlanApply(browser, fresh, nodes, g_options);
+  Check(Skipped(without, "p1_s2", "NOT_REPRESENTED") || without.actions.size() < with.actions.size(), "an older host that does not name its stand-in is refused as before");
+}
+
 // An outstanding marker: the thing is never made again by apply, whatever the record says, and the publisher sends the deletion again while the Hub still has it live.
 void APendingDeletionIsNotUndone() {
   g_scenario = "a pending deletion is not undone";
@@ -2666,6 +2716,8 @@ int main() {
     OwnMarksAndOrphansHere();
     AMarkedParentDoesNotBypassTheHold();
     AMissingProfileIsMadeAgain();
+    DisplacedThingsComeBack();
+    AStandInSpaceIsNotARealOne();
     APendingDeletionIsNotUndone();
     std::printf("%d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
@@ -2703,6 +2755,8 @@ int main() {
   OwnMarksAndOrphansHere();
   AMarkedParentDoesNotBypassTheHold();
   AMissingProfileIsMadeAgain();
+  DisplacedThingsComeBack();
+  AStandInSpaceIsNotARealOne();
   APendingDeletionIsNotUndone();
   for (uint64_t seed : {0x2545f4914f6cdd1dull, 0x9e3779b97f4a7c15ull, 0xd1b54a32d192ed03ull}) Random(seed);
   for (uint64_t seed : {0x2545f4914f6cdd1dull, 0x9e3779b97f4a7c15ull, 0xd1b54a32d192ed03ull}) Random(seed, /*snoozes=*/true);
