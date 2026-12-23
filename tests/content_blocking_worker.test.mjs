@@ -57,7 +57,7 @@ function expected(state) {
   if (state.adsAndTrackers) out.push(...FIXTURE.ads, ...FIXTURE.trackers.filter(r => !r.condition.regexFilter));
   if (state.cookieBanners) out.push(...FIXTURE['cookie-banners']);
   state.sitesOff.forEach((host, i) => out.push({id: 900001 + i, priority: 10, action: {type: 'allowAllRequests'},
-    condition: {regexFilter: '^https?://(www\\.)?' + host.replace(/\./g, '\\.') + '(:[0-9]+)?([/?#]|$)', resourceTypes: ['main_frame']}}));
+    condition: {regexFilter: '^https?://([^/:@]+\\.)?' + host.replace(/\./g, '\\.') + '(:[0-9]+)?([/?#]|$)', resourceTypes: ['main_frame']}}));
   return sortRules(out);
 }
 

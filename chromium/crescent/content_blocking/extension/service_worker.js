@@ -60,10 +60,10 @@ async function readState() {
   return normalizeState(stored[STATE_KEY]);
 }
 
-// The key of a page: the exact host, lowercase, without a leading "www." (the rule of the per-site list).
-function siteKey(host) {
-  host = String(host || '').toLowerCase();
-  return host.startsWith('www.') ? host.slice(4) : host;
+// Is blocking off for a page's host? A site in the list covers itself and every host under it.
+function siteIsOff(sites, host) {
+  const chain = domainChain(String(host || '').toLowerCase());
+  return sites.some(site => chain.includes(site));
 }
 
 async function readJson(name) {
@@ -77,7 +77,7 @@ function siteRule(host, index) {
   const escaped = host.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   return {
     id: SITE_ID_BASE + index, priority: SITE_PRIORITY, action: {type: 'allowAllRequests'},
-    condition: {regexFilter: '^https?://(www\\.)?' + escaped + '(:[0-9]+)?([/?#]|$)', resourceTypes: ['main_frame']},
+    condition: {regexFilter: '^https?://([^/:@]+\\.)?' + escaped + '(:[0-9]+)?([/?#]|$)', resourceTypes: ['main_frame']},
   };
 }
 
@@ -444,7 +444,7 @@ const own = (object, key) => (object && typeof object === 'object' && Object.pro
 // page that found no usable index (the fallback); content_script.js works out the same answer from the index, and tests/content_blocking_script.test.mjs holds the two equal.
 async function selectorsFor(host, tokens) {
   const state = await readState();
-  if (!state.cookieBanners || state.sitesOff.includes(siteKey(host))) return {on: false, selectors: []};
+  if (!state.cookieBanners || siteIsOff(state.sitesOff, host)) return {on: false, selectors: []};
   const data = await hiding();
   const chain = domainChain(String(host).toLowerCase());
   if (chain.some(domain => data.noHiding.includes(domain))) return {on: true, selectors: []};

@@ -77,7 +77,15 @@ int main() {
   Check(sites == std::vector<std::string>({"a.example", "b.example"}), "the list stays sorted");
   Check(SetSiteOff(sites, "a.example", true) == SiteChange::kUnchanged && sites.size() == 2, "a site is listed once");
   Check(SiteIsOff(sites, "a.example") && !SiteIsOff(sites, "c.example") && !SiteIsOff(sites, "example"), "a site is off only if it is listed (never by a part of its name)");
-  Check(!SiteIsOff(sites, "sub.b.example") && !SiteIsOff(sites, "b.example.com") && !SiteIsOff(sites, "ab.example"), "a subdomain, or a longer name, of a listed site is not off");
+  Check(SiteIsOff(sites, "sub.b.example") && SiteIsOff(sites, "a.sub.b.example") && CoveringSiteOff(sites, "sub.b.example") == "b.example", "a host under a listed site is off with it");
+  Check(!SiteIsOff(sites, "b.example.com") && !SiteIsOff(sites, "ab.example"), "a longer name that is not under a listed site is not off");
+  Check(SetSiteOff(sites, "sub.b.example", true) == SiteChange::kUnchanged && sites.size() == 2, "a host under a site that is off adds nothing");
+  {
+    std::vector<std::string> nested = NormalizeSitesOff({"example.com", "shop.example.com", "other.example"});
+    Check(CoveringSiteOff(nested, "a.shop.example.com") == "example.com", "the widest site names the page");
+    Check(SetSiteOff(nested, "a.shop.example.com", false) == SiteChange::kChanged && nested == std::vector<std::string>{"other.example"},
+          "turning blocking on for a page takes out every site that had it off there");
+  }
   Check(SetSiteOff(sites, "a.example", false) == SiteChange::kChanged && !SiteIsOff(sites, "a.example") && sites.size() == 1, "a site leaves the list");
   Check(SetSiteOff(sites, "a.example", false) == SiteChange::kUnchanged, "turning on a site that is on changes nothing");
   Check(SetSiteOff(sites, "Not A Key", true) == SiteChange::kUnchanged && sites.size() == 1, "something that is not a key never joins the list");

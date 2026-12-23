@@ -1,6 +1,8 @@
 // Copyright 2026 Crescent Authors. MIT License.
 #include "crescent/blocking_pack.h"
 
+#include <utility>
+
 #include "base/command_line.h"
 #include "base/files/file_util.h"
 #include "base/json/json_reader.h"
@@ -32,14 +34,20 @@ bool IsTestCopy() {
 }
 
 std::string ResolveId() {
-  if (IsTestCopy()) {
-    std::string id = base::CommandLine::ForCurrentProcess()->GetSwitchValueASCII(kBlockingPackTestIdSwitch);
-    if (crx_file::id_util::IdIsValid(id)) return id;
-  }
-  return kBlockingPackId;
+  std::string id = BlockingPackTestValue(kBlockingPackTestIdSwitch);
+  return crx_file::id_util::IdIsValid(id) ? id : std::string(kBlockingPackId);
+}
+
+base::RepeatingClosureList& Changes() {
+  static base::NoDestructor<base::RepeatingClosureList> list;
+  return *list;
 }
 
 }  // namespace
+
+std::string BlockingPackTestValue(const char* name) {
+  return IsTestCopy() ? base::CommandLine::ForCurrentProcess()->GetSwitchValueASCII(name) : std::string();
+}
 
 const std::string& BlockingPackId() {
   static const base::NoDestructor<std::string> id(ResolveId());
@@ -77,5 +85,8 @@ std::optional<InstalledBlockingPack> ReadBlockingPackState(const base::FilePath&
   if (!pack || !base::PathExists(pack->crx)) return std::nullopt;
   return pack;
 }
+
+base::CallbackListSubscription SubscribeToBlockingPackChanges(base::RepeatingClosure on_change) { return Changes().Add(std::move(on_change)); }
+void NotifyBlockingPackChanged() { Changes().Notify(); }
 
 }  // namespace crescent

@@ -382,7 +382,7 @@ try {
       await finish(browser, profile);
     }
 
-    // --- 3. A site turned off (a preference of the Profile): exact host, www. folded in, a subdomain and another site still blocked; another Profile unaffected.
+    // --- 3. A site turned off (a preference of the Profile): that host and every host under it; another site still blocked; another Profile unaffected.
     {
       const profile = await newProfile('site', {prefs: sitesOffPrefs(['fixture.test'])});
       await mkdir(join(profile.udd, 'Profile 2'), {recursive: true});
@@ -394,14 +394,14 @@ try {
       const state = await mirror(sw);
       assert.deepEqual(state.sitesOff, ['fixture.test']);
       ok('A_SITE_IN_THE_PROFILE_LIST_REACHES_THE_EXTENSION', state);
-      for (const [host, expectLoads] of [['fixture.test', true], ['www.fixture.test', true], ['sub.fixture.test', false], ['other.test', false]]) {
+      for (const [host, expectLoads] of [['fixture.test', true], ['www.fixture.test', true], ['sub.fixture.test', true], ['other.test', false]]) {
         const {tab, since} = await load(browser, host, '/page.html');
         const loaded = myHits(ads, since).length > 0 && myHits(trackers, since).length > 0;
         assert.equal(loaded, expectLoads, `${host}: expected ${expectLoads ? 'everything to load' : 'blocking'}, ads reached the server: ${myHits(ads, since).length}`);
         assert.equal(await shows(tab, COOKIE_ID), expectLoads ? 'block' : 'none', `${host}: banner`);
         await tab.close();
       }
-      ok('A_SITE_OFF_LOADS_EVERYTHING_AND_ONLY_THAT_HOST_(WWW_FOLDED_IN)', {off: ['fixture.test', 'www.fixture.test'], stillBlocked: ['sub.fixture.test', 'other.test']});
+      ok('A_SITE_OFF_LOADS_EVERYTHING_THERE_AND_UNDER_IT', {off: ['fixture.test', 'www.fixture.test', 'sub.fixture.test'], stillBlocked: ['other.test']});
       await browser.stop();
       await auditNetLog(browser.netlog);
       // restart: the list is still there

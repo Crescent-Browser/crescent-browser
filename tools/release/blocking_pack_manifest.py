@@ -1,0 +1,130 @@
+#!/usr/bin/env python3
+"""Write and check the signed description of the blocking pack (docs/plans/blocking-pack.md): the small file a browser reads to
+learn which pack is current. native/core/blocking_pack is the browser's verifier; both pass
+tests/fixtures/blocking-pack-manifest-vectors.json.
+
+  blocking_pack_manifest.py create --crx PACK.crx --url URL --sequence N --min-app-version V [--revoked VERSION ...]
+                                   --key-id ID --private-key PEM --output FILE
+  blocking_pack_manifest.py show   FILE
+
+The pack's id and version are read from the CRX itself. Nothing here creates a key, and no key belongs in a repository: the
+description's key is the owner's, and is another key than the one the CRX is signed with.
+"""
+import argparse
+import base64
+import hashlib
+import io
+import json
+import re
+import struct
+import sys
+import zipfile
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import update_manifest as um  # noqa: E402
+
+TYPE = 'crescent-blocking-pack'
+VERSION = re.compile(r'\d{1,9}(\.\d{1,9}){0,3}')
+APP_VERSION = re.compile(r'(0|[1-9]\d{0,4})(\.(0|[1-9]\d{0,4})){2}')
+MAX_PACK = 64 * 1024 * 1024
+
+
+def _varint(data, at):
+    value = shift = 0
+    while True:
+        byte = data[at]
+        value |= (byte & 127) << shift
+        at, shift = at + 1, shift + 7
+        if byte < 128:
+            return value, at
+
+
+def _fields(data):
+    """The length-delimited fields of a protocol buffer message, which is all a CRX3 header holds."""
+    at = 0
+    while at < len(data):
+        tag, at = _varint(data, at)
+        if tag & 7 != 2:
+            raise ValueError('Not a CRX3 header.')
+        size, at = _varint(data, at)
+        if at + size > len(data):
+            raise ValueError('Not a CRX3 header.')
+        yield tag >> 3, data[at:at + size]
+        at += size
+
+
+def extension_id(public_key):
+    return ''.join(chr(97 + (b >> 4)) + chr(97 + (b & 15)) for b in hashlib.sha256(public_key).digest()[:16])
+
+
+def read_crx(data):
+    """(id, version) of a CRX3 file. The browser checks its signature; this only refuses a file whose key is not the id's."""
+    if data[:4] != b'Cr24' or len(data) < 12 or struct.unpack('<I', data[4:8])[0] != 3:
+        raise ValueError('Not a CRX3 file.')
+    size = struct.unpack('<I', data[8:12])[0]
+    header = list(_fields(data[12:12 + size]))
+    signed = [value for number, value in header if number == 10000]
+    named = [value for value_ in signed for number, value in _fields(value_) if number == 1]
+    keys = [value for number, proof in header if number in (2, 3) for inner, value in _fields(proof) if inner == 1]
+    ids = [extension_id(key) for key in keys]
+    if len(named) != 1 or len(named[0]) != 16:
+        raise ValueError('The CRX does not name its id.')
+    crx_id = ''.join(chr(97 + (b >> 4)) + chr(97 + (b & 15)) for b in named[0])
+    if crx_id not in ids:
+        raise ValueError('No key in the CRX gives the id it names.')
+    with zipfile.ZipFile(io.BytesIO(data[12 + size:])) as archive:
+        version = json.loads(archive.read('manifest.json'))['version']
+    return crx_id, version
+
+
+def make_manifest(*, pack_id, version, url, size, sha256, sequence, min_app_version, revoked=()):
+    if not VERSION.fullmatch(version) or any(not VERSION.fullmatch(v) or v == version for v in revoked):
+        raise ValueError('A pack version is 1 to 4 numbers, and the current one is not revoked.')
+    if not APP_VERSION.fullmatch(min_app_version) or not url.startswith('https://') or sequence < 1 or not 0 < size <= MAX_PACK:
+        raise ValueError('A field of the description is not usable.')
+    return {'type': TYPE, 'schemaVersion': 1, 'sequence': sequence, 'packId': pack_id, 'version': version, 'url': url,
+            'size': size, 'sha256': sha256, 'minAppVersion': min_app_version, 'revoked': list(revoked)}
+
+
+def sign(manifest_bytes, key_id, private_pem, ed25519=None):
+    """The envelope: the exact bytes that were signed, so that nothing has to be written the same way twice."""
+    ed25519 = ed25519 or um.backend()
+    signature = base64.b64encode(ed25519.sign(private_pem, manifest_bytes)).decode()
+    return {'payload': base64.b64encode(manifest_bytes).decode(), 'signatures': [{'keyId': key_id, 'signature': signature}]}
+
+
+def dumps(value):
+    return (json.dumps(value, indent=1) + '\n').encode()
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = parser.add_subparsers(dest='command', required=True)
+    create = sub.add_parser('create')
+    create.add_argument('--crx', type=Path, required=True)
+    create.add_argument('--url', required=True)
+    create.add_argument('--sequence', type=int, required=True)
+    create.add_argument('--min-app-version', required=True)
+    create.add_argument('--revoked', nargs='*', default=[])
+    create.add_argument('--key-id', required=True)
+    create.add_argument('--private-key', type=Path, required=True)
+    create.add_argument('--output', type=Path, required=True)
+    show = sub.add_parser('show')
+    show.add_argument('file', type=Path)
+    args = parser.parse_args(argv)
+    if args.command == 'show':
+        envelope = um.parse_strict(args.file.read_bytes())
+        print(base64.b64decode(envelope['payload'], validate=True).decode())
+        return 0
+    data = args.crx.read_bytes()
+    pack_id, version = read_crx(data)
+    manifest = make_manifest(pack_id=pack_id, version=version, url=args.url, size=len(data), sha256=hashlib.sha256(data).hexdigest(),
+                             sequence=args.sequence, min_app_version=args.min_app_version, revoked=args.revoked)
+    args.output.write_bytes(dumps(sign(dumps(manifest), args.key_id, args.private_key.read_text())))
+    print(f'{pack_id} {version}, sequence {args.sequence}')
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

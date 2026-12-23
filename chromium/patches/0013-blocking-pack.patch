@@ -1,21 +1,54 @@
+diff --git a/chrome/browser/chrome_browser_main.cc b/chrome/browser/chrome_browser_main.cc
+index d5fe056738..7b06fe0328 100644
+--- a/chrome/browser/chrome_browser_main.cc
++++ b/chrome/browser/chrome_browser_main.cc
+@@ -131,6 +131,7 @@
+ #include "content/public/browser/web_ui_controller_factory.h"
+ #include "content/public/common/content_features.h"
+ #include "content/public/common/content_switches.h"
++#include "crescent/blocking_pack_service.h"
+ #include "crescent/config_service.h"
+ #include "crescent/updater/updater_service.h"
+ #include "media/audio/audio_manager.h"
+@@ -1849,6 +1850,9 @@ int ChromeBrowserMainParts::PreMainMessageLoopRunImpl() {
+ #if BUILDFLAG(IS_MAC)
+   // Crescent: the in-app updater (crescent/updater/updater_service.h): a check a little after launch and every day, in the release only.
+   crescent::updater::UpdaterService::Start(user_data_dir_);
++  // Crescent: the blocking pack (crescent/blocking_pack_service.h). Does nothing while no pack is pinned.
++  crescent::BlockingPackService::Start(
++      crescent::updater::UpdaterService::Get()->crescent_version());
+ #endif
+ 
+ #if BUILDFLAG(IS_WIN)
+@@ -2314,6 +2318,7 @@ void ChromeBrowserMainParts::PostMainMessageLoopRun() {
+   // finishes whole).
+   crescent::ConfigService::StopBrowserService();
+ #if BUILDFLAG(IS_MAC)
++  crescent::BlockingPackService::Stop();
+   crescent::updater::UpdaterService::Stop();
+ #endif
+ 
 diff --git a/chrome/browser/extensions/BUILD.gn b/chrome/browser/extensions/BUILD.gn
-index 8e9561d15c..846f47242e 100644
+index 8e9561d15c..9e3d4a1b73 100644
 --- a/chrome/browser/extensions/BUILD.gn
 +++ b/chrome/browser/extensions/BUILD.gn
-@@ -357,6 +357,8 @@ source_set("extensions") {
+@@ -357,6 +357,10 @@ source_set("extensions") {
      "external_policy_loader.h",
      "external_pref_loader.cc",
      "external_pref_loader.h",
 +    "//crescent/blocking_pack_loader.cc",
 +    "//crescent/blocking_pack_loader.h",
++    "//crescent/blocking_pack_service.cc",
++    "//crescent/blocking_pack_service.h",
      "external_provider_impl.cc",
      "external_provider_impl.h",
      "external_provider_manager.cc",
-@@ -493,6 +495,7 @@ source_set("extensions") {
+@@ -493,6 +497,8 @@ source_set("extensions") {
      "//chrome/browser/ui/toolbar",
    ]
    deps = [
 +    "//crescent:blocking_pack",
++    "//crescent:content_blocking_prefs",
      "//crescent:content_blocking_mirror",
      "//crescent:core",
      "//crescent:sidebar_commands",

@@ -29,11 +29,24 @@ BlockingPackLoader::BlockingPackLoader() = default;
 BlockingPackLoader::~BlockingPackLoader() = default;
 
 void BlockingPackLoader::StartLoading() {
+  changes_ = SubscribeToBlockingPackChanges(base::BindRepeating(&BlockingPackLoader::Read, base::Unretained(this), /*first=*/false));
+  Read(/*first=*/true);
+}
+
+void BlockingPackLoader::Read(bool first) {
+  if (!has_owner()) return;
   base::ThreadPool::PostTaskAndReplyWithResult(
       FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_VISIBLE, base::TaskShutdownBehavior::SKIP_ON_SHUTDOWN},
-      base::BindOnce([](const base::FilePath& directory) { return ReadBlockingPackState(directory); }, BlockingPackDirectory()),
-      base::BindOnce([](scoped_refptr<BlockingPackLoader> loader, std::optional<InstalledBlockingPack> pack) { loader->LoadFinished(ListingFor(pack)); },
-                     base::WrapRefCounted(this)));
+      base::BindOnce([](const base::FilePath& directory) { return ListingFor(ReadBlockingPackState(directory)); }, BlockingPackDirectory()),
+      base::BindOnce(&BlockingPackLoader::Done, base::WrapRefCounted(this), first));
+}
+
+void BlockingPackLoader::Done(bool first, base::DictValue listing) {
+  if (first) {
+    LoadFinished(std::move(listing));
+  } else {
+    OnUpdated(std::move(listing));
+  }
 }
 
 }  // namespace crescent

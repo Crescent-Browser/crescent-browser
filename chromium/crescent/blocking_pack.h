@@ -13,14 +13,28 @@
 #include <string>
 #include <string_view>
 
+#include "base/callback_list.h"
 #include "base/files/file_path.h"
+#include "base/functional/callback.h"
 #include "base/version.h"
 
 namespace crescent {
 
+// Where the browser looks for the pack's signed description, and who may have signed it (blocking_pack_service.cc). Without a key nothing is fetched.
+struct BlockingPackKeyText {
+  const char* key_id;
+  const char* public_key;  // canonical base64 of the 32-byte Ed25519 key
+};
+inline constexpr BlockingPackKeyText kBlockingPackKey{"", ""};
+
 // The id the pack's public key gives. Empty until the owner has published the pack and created its key.
 inline constexpr char kBlockingPackId[] = "";
 inline constexpr char kBlockingPackTestIdSwitch[] = "crescent-blocking-pack-id";
+inline constexpr char kBlockingPackTestUrlSwitch[] = "crescent-blocking-pack-url";  // of a manifest on a loopback server; the pack is next to it
+inline constexpr char kBlockingPackTestKeySwitch[] = "crescent-blocking-pack-key";  // "<key id>:<base64>"
+
+// A test switch's value; always empty in the release identity.
+std::string BlockingPackTestValue(const char* name);
 
 // The id in use: the pinned one, or a test copy's throwaway one. Empty when there is no pack.
 const std::string& BlockingPackId();
@@ -41,5 +55,9 @@ std::optional<InstalledBlockingPack> ParseBlockingPackState(const base::FilePath
 
 // Reads the state file (blocking). Nothing when there is no usable copy, its CRX file included: the pack is then not listed and Chromium removes an installed one.
 std::optional<InstalledBlockingPack> ReadBlockingPackState(const base::FilePath& directory);
+
+// The state file was changed while the browser runs: every Profile's loader reads it again. On the UI thread.
+base::CallbackListSubscription SubscribeToBlockingPackChanges(base::RepeatingClosure on_change);
+void NotifyBlockingPackChanged();
 
 }  // namespace crescent

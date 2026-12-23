@@ -4,8 +4,9 @@
 //
 // - Two switches for the whole browser, both on by default, in Arc's words: "Block Ads & Trackers" and "Block Cookie Banners" (with Arc's caution under the
 //   second). One setting for every Profile on this computer, kept in local state.
-// - A list of sites with blocking off, per Profile. The key of a site is its exact host, lowercase, without a leading "www.", as the phone keys it. Only http and
-//   https pages have one. The list holds at most kMaxSitesOff sites, is sorted, has no duplicates, and is emptied when the Profile's browsing data is cleared for all
+// - A list of sites with blocking off, per Profile. The key of a site is its host, lowercase, without a leading "www.", as the phone keys it. Only http and https pages
+//   have one. A site that is off is off with every host under it (example.com covers shop.example.com): the blocking pack knows no narrower rule, and the two blockers
+//   and the shield must agree. The phone covers the exact host only. The list holds at most kMaxSitesOff sites, is sorted, has no duplicates, and is emptied when the Profile's browsing data is cleared for all
 //   time (history, or cookies and other site data) *of web origins*: a clear that names only extension origins (an extension holding the browsing-data permission can
 //   ask for that) does not touch it. Deleting a Profile deletes its folder, and the list with it.
 // - The shield in the page bar shows only on an http or https page of a normal (not private) window, only while at least one switch is on, and only where the
@@ -38,6 +39,10 @@ namespace crescent {
 inline constexpr char kBlockAdsAndTrackersPref[] = "crescent.content_blocking.ads_and_trackers";
 inline constexpr char kBlockCookieBannersPref[] = "crescent.content_blocking.cookie_banners";
 inline constexpr char kBlockingSitesOffPref[] = "crescent.content_blocking.sites_off";
+// Whether the blocking pack stopped ads and trackers in this Profile when it was last known (blocking_handover.h). Not a choice of the person's.
+inline constexpr char kBlockingPackBlocksPref[] = "crescent.content_blocking.pack_blocks";
+// Local state: the sequence of the last description of the pack this browser accepted (native/core/blocking_pack/manifest.h).
+inline constexpr char kBlockingPackSequencePref[] = "crescent.content_blocking.pack_sequence";
 
 // The most sites one Profile's list holds (one regular expression each in the extension's rules; Chromium allows 1,000 in all).
 inline constexpr size_t kMaxSitesOff = 500;
@@ -89,9 +94,21 @@ inline std::vector<std::string> NormalizeSitesOff(const std::vector<std::string>
   return sites;
 }
 
-inline bool SiteIsOff(const std::vector<std::string>& sites, const std::string& key) {
-  return std::binary_search(sites.begin(), sites.end(), key);
+// Whether `site` is `host` or a host above it ("example.com" covers "shop.example.com", never "badexample.com").
+inline bool SiteCovers(const std::string& site, const std::string& host) {
+  return host == site || (host.size() > site.size() && host[host.size() - site.size() - 1] == '.' && base::EndsWith(host, site));
 }
+
+// The entry of the list that turns blocking off for a host: the host's own, or that of a host above it. The widest when there are several.
+inline std::optional<std::string> CoveringSiteOff(const std::vector<std::string>& sites, const std::string& key) {
+  std::optional<std::string> widest;
+  for (const std::string& site : sites) {
+    if (SiteCovers(site, key) && (!widest || site.size() < widest->size())) widest = site;
+  }
+  return widest;
+}
+
+inline bool SiteIsOff(const std::vector<std::string>& sites, const std::string& key) { return CoveringSiteOff(sites, key).has_value(); }
 
 // Who makes a change (the command layer's actor types).
 enum class BlockingActor { kUser, kImport, kSync, kScript };
@@ -99,16 +116,16 @@ inline bool ActorMayChangeBlocking(BlockingActor actor) { return actor == Blocki
 
 enum class SiteChange { kChanged, kUnchanged, kFull, kRefused };
 
-// Turn blocking off for a site (it joins the list) or on again (it leaves). The list stays normalized. `kRefused`: not the person's change.
+// Turn blocking off for a site (it joins the list) or on again (every entry that covers it leaves, so blocking is on for the page the person is looking at). The list stays
+// normalized. `kRefused`: not the person's change.
 inline SiteChange SetSiteOff(std::vector<std::string>& sites, const std::string& key, bool off) {
   if (!IsSiteKey(key)) return SiteChange::kUnchanged;
-  const bool listed = SiteIsOff(sites, key);
-  if (off == listed) return SiteChange::kUnchanged;
+  if (off == SiteIsOff(sites, key)) return SiteChange::kUnchanged;
   if (off) {
     if (sites.size() >= kMaxSitesOff) return SiteChange::kFull;
     sites.insert(std::upper_bound(sites.begin(), sites.end(), key), key);
   } else {
-    sites.erase(std::lower_bound(sites.begin(), sites.end(), key));
+    std::erase_if(sites, [&key](const std::string& site) { return SiteCovers(site, key); });
   }
   return SiteChange::kChanged;
 }

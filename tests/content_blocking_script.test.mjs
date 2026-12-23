@@ -452,14 +452,15 @@ test('what a page reads: one read for the page (the mirror, the index, the gener
   assert.ok(p.hiddenSelectors().includes('.x-two'));
 });
 
-test('blocking off: the switch, a site in the list, www folded in, an exact host only; it hides nothing, watches nothing, and asks nobody', async () => {
+test('blocking off: the switch, a site in the list, and every host under it; it hides nothing, watches nothing, and asks nobody', async () => {
   const oracle = await runWorker(HIDING);
   const withState = state => { const storage = new Map(oracle.storage); storage.set(STATE_KEY, stateOn(state)); return storage; };
   for (const [state, host, off] of [
     [{cookieBanners: false}, 'site.example', true],
     [{sitesOff: ['site.example']}, 'site.example', true],
     [{sitesOff: ['site.example']}, 'www.site.example', true],
-    [{sitesOff: ['site.example']}, 'sub.site.example', false],
+    [{sitesOff: ['site.example']}, 'sub.site.example', true],
+    [{sitesOff: ['site.example']}, 'mysite.example', false],
     [{sitesOff: ['sub.site.example']}, 'site.example', false],
     [{sitesOff: ['other.example', 'site.example']}, 'SITE.example'.toLowerCase(), true],
     [{sitesOff: ['not a host', 5, null]}, 'site.example', false],

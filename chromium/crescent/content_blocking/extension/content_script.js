@@ -96,12 +96,13 @@
     return chain;
   }
 
-  // Is blocking of cookie banners off for this host? The worker's rule: the switch is off, or the host (without a leading "www.") is in the list of sites.
+  // Is blocking of cookie banners off for this host? The worker's rule: the switch is off, or the host or one above it is in the list of sites.
   function blockingOff(raw, host) {
     const state = raw && typeof raw === 'object' ? raw : {};
     if (state.cookieBanners === false) return true;
     const sites = list(state.sitesOff).filter(site => typeof site === 'string' && HOST.test(site));
-    return [...new Set(sites)].sort().slice(0, MAX_SITES).includes(host.startsWith('www.') ? host.slice(4) : host);
+    const chain = domainChain(host);
+    return [...new Set(sites)].sort().slice(0, MAX_SITES).some(site => chain.includes(site));
   }
 
   function usableIndex(index) {
