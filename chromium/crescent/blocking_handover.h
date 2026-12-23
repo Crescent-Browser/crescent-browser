@@ -2,8 +2,10 @@
 // Which blocker stops ads and trackers in a Profile: the blocking pack (blocking_pack.h) or the blocker in the app, the "floor". One of them does, and changing over is
 // what this decides; content_blocking_mirror.cc tells it what happened and does what it says. Standard library only, so tests/CMake runs it.
 //
-// - The pack is trusted once it has acknowledged the browser's latest write. The floor then leaves ads and trackers to it and keeps the cookie banners.
-// - The pack's rules work before its worker has started, so at a start the last state is believed for kPackWaitSeconds: an ordinary start does not install and then
+// - The pack is trusted once it has acknowledged the browser's latest write, and that write told it to block. The floor then leaves ads and trackers to it and keeps the cookie
+//   banners. An answer to "block nothing" says nothing of whether it can block, so it takes the pack out of charge: when blocking is wanted again, the floor starts at once and the
+//   pack takes over when it has answered to that.
+// - The pack's rules work before its worker has started, so at a start the last state is believed for kPackStartSeconds: an ordinary start does not install and then
 //   remove the floor's 15,000 rules.
 // - A pack that stays silent is switched off and only then does the floor take over. It may be blocking all the same, and nobody could stop it: its switches go
 //   through the worker that does not answer, and it is not on the extensions page. The next start switches it on again, which gives it another chance.
@@ -12,13 +14,16 @@
 
 namespace crescent {
 
+// How long the pack may take to answer. The first answer of a run waits for its worker, which on a busy computer can take far longer than usual, while its rules are already at work
+// and nothing is lost by waiting. After that it answers within a second or something is wrong with it.
+inline constexpr int kPackStartSeconds = 120;
 inline constexpr int kPackWaitSeconds = 20;
 
 class BlockingHandover {
  public:
   struct Actions {
     bool write = false;         // write the state to both blockers again: what the floor is to block has changed, or the pack needs telling
-    bool wait = false;          // (re)start the wait for the pack's acknowledgment of the latest write
+    int wait_seconds = 0;       // (re)start the wait for the pack's acknowledgment of the latest write; 0: leave it as it is
     bool stop_waiting = false;
     bool disable_pack = false;  // before the write
     bool save = false;          // pack_blocks() changed: keep it for the next start
@@ -31,29 +36,31 @@ class BlockingHandover {
   bool pack_loaded() const { return pack_loaded_; }
 
   // The Profile's blockers are being looked after from now on. PackLoaded follows when the pack is already there.
-  Actions Started() { return pack_blocks_ ? Actions{.wait = true} : Actions{}; }
+  Actions Started() { return pack_blocks_ ? Actions{.wait_seconds = kPackStartSeconds} : Actions{}; }
 
   Actions PackLoaded() {
     pack_loaded_ = true;
-    return Actions{.write = true, .wait = true};
+    answered_ = false;
+    return Actions{.write = true, .wait_seconds = kPackStartSeconds};
   }
 
   Actions PackUnloaded(bool being_replaced) {
     pack_loaded_ = false;
-    if (being_replaced && pack_blocks_) return Actions{.wait = true};
+    if (being_replaced && pack_blocks_) return Actions{.wait_seconds = kPackStartSeconds};
     return LeaveToFloor(Actions{.stop_waiting = true});
   }
 
   // A switch or the list of sites changed and was written to both. A pack that is not there cannot follow: the floor takes over at once, so that the page the person is
   // looking at is not reloaded with nobody blocking.
-  Actions Written() { return pack_loaded_ ? Actions{.wait = true} : LeaveToFloor(Actions{.stop_waiting = true}); }
+  Actions Written() { return pack_loaded_ ? Actions{.wait_seconds = answered_ ? kPackWaitSeconds : kPackStartSeconds} : LeaveToFloor(Actions{.stop_waiting = true}); }
 
-  // The pack has applied the latest write.
-  Actions PackAcknowledged() {
+  // The pack has applied the latest write, which told it to block ads or to block nothing.
+  Actions PackAcknowledged(bool told_to_block) {
     if (!pack_loaded_) return Actions{};
+    answered_ = true;
     Actions actions{.stop_waiting = true};
-    if (!pack_blocks_) {
-      pack_blocks_ = true;
+    if (pack_blocks_ != told_to_block) {
+      pack_blocks_ = told_to_block;
       actions.write = actions.save = true;
     }
     return actions;
@@ -70,6 +77,7 @@ class BlockingHandover {
 
   bool pack_blocks_;
   bool pack_loaded_ = false;
+  bool answered_ = false;  // since it was loaded
 };
 
 }  // namespace crescent

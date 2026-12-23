@@ -102,7 +102,7 @@
     if (state.cookieBanners === false) return true;
     const sites = list(state.sitesOff).filter(site => typeof site === 'string' && HOST.test(site));
     const chain = domainChain(host);
-    const narrow = list(state.narrowSites);   // a site that covers no host under it (gov.uk, when www.gov.uk is off)
+    const narrow = Array.isArray(state.narrowSites) ? state.narrowSites : sites;   // sites that cover no host under them (gov.uk, when www.gov.uk is off); all, in an older browser's state
     return [...new Set(sites)].sort().slice(0, MAX_SITES).some(site => (narrow.includes(site) ? host === site || host === 'www.' + site : chain.includes(site)));
   }
 

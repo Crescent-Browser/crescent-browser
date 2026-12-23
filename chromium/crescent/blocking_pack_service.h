@@ -42,8 +42,8 @@ class BlockingPackService {
   void ScheduleNext(base::TimeDelta delay);
   // One check, in order. Everything up to a downloaded file is given up when ad blocking is switched off (fetching_); what is written to disk after that is finished.
   void Check();
-  void Fetch(blocking_pack::Record record);
-  void OnManifest(blocking_pack::Record record, std::optional<std::string> body);
+  void Fetch(blocking_pack::Record record, bool file_here);
+  void OnManifest(blocking_pack::Record record, bool file_here, std::optional<std::string> body);
   void Download(blocking_pack::Manifest manifest, blocking_pack::Record before);
   void OnDownloaded(blocking_pack::Manifest manifest, blocking_pack::Record before, base::FilePath file);
   void OnWritten(bool notify, bool written);

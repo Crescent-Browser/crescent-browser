@@ -63,7 +63,7 @@ std::optional<std::array<int64_t, 4>> VersionParts(std::string_view text) {
     if (c == '.') {
       if (digits == 0 || ++part == parts.size()) return std::nullopt;
       digits = 0;
-    } else if (c >= '0' && c <= '9' && digits < 9) {
+    } else if (c >= '0' && c <= '9' && digits < 9 && !(digits > 0 && parts[part] == 0)) {
       parts[part] = parts[part] * 10 + (c - '0');
       ++digits;
     } else {
@@ -198,9 +198,13 @@ Record RecordFor(const Manifest& manifest) {
   return Record{manifest.sequence, manifest.pack->version, "pack-" + manifest.pack->version + "-" + std::to_string(manifest.sequence) + ".crx", manifest.pack->sha256};
 }
 
-Step NextStep(const Manifest& manifest, const Record& record) {
+Step NextStep(const Manifest& manifest, const Record& record, bool file_here) {
   if (!manifest.pack && record.has_pack()) return Step::kDrop;
-  if (manifest.pack && (!record.has_pack() || record.sha256 != manifest.pack->sha256 || record.version != manifest.pack->version)) return Step::kDownload;
+  if (manifest.pack) {
+    const bool same_version = record.has_pack() && CompareVersions(record.version, manifest.pack->version) == 0;
+    if (same_version && record.sha256 != manifest.pack->sha256) return Step::kRefuse;
+    if (!same_version || !file_here) return Step::kDownload;
+  }
   return manifest.sequence > record.sequence ? Step::kNote : Step::kKeep;
 }
 

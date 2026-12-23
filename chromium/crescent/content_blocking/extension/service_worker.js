@@ -31,7 +31,7 @@ const STATE_KEY = 'crescentBlocking';          // written by the browser
 const APPLIED_KEY = 'crescentBlockingApplied'; // what these rules are, written here
 const REPORT_KEY = 'crescentBlockingReport';   // how the last install went (counts only)
 const ACK_KEY = 'crescentBlockingAck';         // {session, seq} of the state the last finished pass applied: what the browser waits for before it reloads a page
-const RECORD_FORMAT = 'r2';                    // the record's format: a record of another format is not believed (r2: the fingerprint covers each rule's action and condition)
+const RECORD_FORMAT = 'r3';                    // the record's format: a record of another format is not believed (r3: which sites are narrow is part of it)
 const VERIFIED_KEY = 'crescentBlockingVerified'; // in storage.session (gone when the browser quits): the rules were read back and found right, or put right, this browser session
 const IDS = {ads: 1, trackers: 100001, 'cookie-banners': 200001};
 const GROUP_SPAN = 100000;                     // each list owns the ids IDS[name] .. IDS[name] + GROUP_SPAN - 1 (the converter's ranges)
@@ -50,7 +50,9 @@ function normalizeState(raw) {
     adsAndTrackers: state.adsAndTrackers !== false,
     cookieBanners: state.cookieBanners !== false,
     sitesOff: [...new Set(sites)].sort().slice(0, MAX_SITES),
-    narrowSites: Array.isArray(state.narrowSites) ? state.narrowSites : [],   // those of them that cover no host under them (gov.uk)
+    // Those of them that cover no host under them (gov.uk). A state without the list was written by a browser from before it, when every site was like that: until this browser
+    // has written its own, nothing is let through that was not.
+    narrowSites: [...new Set(Array.isArray(state.narrowSites) ? state.narrowSites.filter(h => sites.includes(h)) : sites)].sort(),
     session: typeof state.session === 'string' && /^[a-z0-9]{1,64}$/.test(state.session) ? state.session : '',   // which browser run wrote it, and the number of the write
     seq: Number.isSafeInteger(state.seq) && state.seq >= 0 ? state.seq : 0,
   };
@@ -83,6 +85,7 @@ function siteRule(host, index, narrow) {
   };
 }
 
+const sameSites = (applied, state) => JSON.stringify([applied.sites || [], applied.narrow || []]) === JSON.stringify([state.sitesOff, state.narrowSites]);
 const siteRules = state => state.sitesOff.map((site, index) => siteRule(site, index, state.narrowSites.includes(site)));
 
 const regexChecked = new Map();
@@ -249,7 +252,7 @@ async function changedSinceLastPass() {
   const groups = applied.groups && typeof applied.groups === 'object' ? applied.groups : {};
   const wanted = wantedGroups(state);
   for (const name of Object.keys(wanted)) if (Boolean(groups[name] && groups[name].on) !== wanted[name]) return true;
-  return JSON.stringify(applied.sites || []) !== JSON.stringify(state.sitesOff);
+  return !sameSites(applied, state);
 }
 
 // The version of the lists (and of the record's format) the record is for.
@@ -293,7 +296,7 @@ async function applySitesOnly() {
   const wanted = wantedGroups(state);
   for (const name of Object.keys(wanted)) if (Boolean(groups[name] && groups[name].on) !== wanted[name]) return false;
   if (!(await isVouched())) return false;
-  if (JSON.stringify(applied.sites || []) === JSON.stringify(state.sitesOff)) {
+  if (sameSites(applied, state)) {
     // the same sites as the pass that vouches for the rules applied (a write of a new number, nothing else): nothing to change, and the browser is told so
     await finish(state, {...applied, version}, (await chrome.storage.local.get(REPORT_KEY))[REPORT_KEY] || totalsOf(groups, 0, 0, 0), false);
     return true;
@@ -305,7 +308,7 @@ async function applySitesOnly() {
   for (let i = 0; i < SITE_SPAN; i++) remove.push(SITE_ID_BASE + i);
   const cleared = await unvouch();                    // before the rules change: a pass stopped from here on does not leave the word of an earlier one standing
   const refused = await updateRules(remove, sites);
-  const record = {...applied, version, sites: state.sitesOff};
+  const record = {...applied, version, sites: state.sitesOff, narrow: state.narrowSites};
   const totals = totalsOf(groups, report.regexLeftOut, refused.length, 0);
   if (!cleared) totals.unverified = true;
   await finish(state, record, totals, true);
@@ -385,7 +388,7 @@ async function reconcile() {
   if (!vouches) totals.unverified = true;
   // The record is what the installed rules are, written every time: a pass that finds the rules it wants already installed (it recovers a stopped one) still rewrites the record
   // from them, because the record it found may be the stopped pass's stale one (its list of sites says nothing of an exception that is installed), and it is about to vouch.
-  await finish(state, {version, groups: next, sites: state.sitesOff}, totals, true);
+  await finish(state, {version, groups: next, sites: state.sitesOff, narrow: state.narrowSites}, totals, true);
   // Only a pass that ran to its end, and could say it began, says so: one that was stopped is run again by the next worker that starts.
   await revouch(vouches);
 }

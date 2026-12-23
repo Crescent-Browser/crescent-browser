@@ -60,7 +60,8 @@ struct Verdict {
 // Envelope, signature, fields, pack, sequence, app version, in that order. No clock: an old manifest keeps the pack in use, it never takes it away.
 Verdict Verify(std::string_view envelope, const std::vector<update::PinnedKey>& keys, const Device& device, const update::Ed25519Verify& ed25519);
 
-// An extension's version compared number by number, missing ones being 0. Nothing when either is not 1 to 4 numbers of at most 9 digits.
+// An extension's version compared number by number, missing ones being 0. Nothing when either is not 1 to 4 numbers of at most 9
+// digits, without leading zeros (Chromium does not take those for a version).
 std::optional<int> CompareVersions(std::string_view a, std::string_view b);
 
 // What this computer holds, as the one file that says so (`pack.json`): the last manifest that was carried out and, unless that was "no pack", the file it named. One
@@ -78,11 +79,13 @@ Record RecordFor(const Manifest& manifest);
 
 enum class Step {
   kKeep,      // the record already says what the manifest says
+  kRefuse,    // other contents under the version that is here: a version is one set of contents for good, or Profiles that have it would keep the old ones
   kNote,      // the same pack, or none as before, under a newer sequence: write the record
   kDownload,  // fetch the named pack, then write the record
   kDrop,      // write a record with no pack
 };
 // What an accepted manifest asks of this computer. The manifest names the one pack to use, newer or older than the one here, or none: going back is an ordinary change.
-Step NextStep(const Manifest& manifest, const Record& record);
+// `file_here`: the file the record names exists. Without it a pack that is still wanted is fetched again.
+Step NextStep(const Manifest& manifest, const Record& record, bool file_here);
 
 }  // namespace crescent::blocking_pack

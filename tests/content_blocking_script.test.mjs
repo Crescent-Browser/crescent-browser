@@ -349,7 +349,7 @@ const INDEX_KEY = 'ch:i';
 // Which of the 64 tables a domain's exceptions are in, worked out here and not by the extension.
 const xKey = domain => 'ch:x:' + [...domain].reduce((hash, c) => (hash * 31 + c.charCodeAt(0)) % 2 ** 32, 0) % 64;
 const X_KEYS = Array.from({length: 64}, (_, n) => 'ch:x:' + n);
-const stateOn = (extra = {}) => ({v: 1, adsAndTrackers: true, cookieBanners: true, sitesOff: [], session: 's', seq: 1, ...extra});
+const stateOn = (extra = {}) => ({v: 1, adsAndTrackers: true, cookieBanners: true, sitesOff: [], narrowSites: [], session: 's', seq: 1, ...extra});
 
 // The real service worker, run on a storage of its own (a Map). Its install writes the hiding index there; `selectorsFor` is its own answer to a page that asks, which is the oracle
 // the page's hiding is compared with. `snapshots` (an array) receives a copy of the storage after each write the worker makes to it, for tests that read between the writes.
@@ -461,6 +461,8 @@ test('blocking off: the switch, a site in the list, and every host under it; it 
     [{sitesOff: ['site.example']}, 'www.site.example', true],
     [{sitesOff: ['site.example']}, 'sub.site.example', true],
     [{sitesOff: ['site.example']}, 'mysite.example', false],
+    [{sitesOff: ['site.example'], narrowSites: undefined}, 'sub.site.example', false],      // written by a browser from before narrowSites
+    [{sitesOff: ['site.example'], narrowSites: undefined}, 'www.site.example', true],
     [{sitesOff: ['gov.uk'], narrowSites: ['gov.uk']}, 'www.gov.uk', true],
     [{sitesOff: ['gov.uk'], narrowSites: ['gov.uk']}, 'gov.uk', true],
     [{sitesOff: ['gov.uk'], narrowSites: ['gov.uk']}, 'service.gov.uk', false],

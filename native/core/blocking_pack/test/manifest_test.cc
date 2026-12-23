@@ -25,6 +25,7 @@ bool OpenSslVerify(std::string_view message, const std::array<uint8_t, 64>& sign
 const char* StepName(blocking_pack::Step step) {
   switch (step) {
     case blocking_pack::Step::kKeep: return "keep";
+    case blocking_pack::Step::kRefuse: return "refuse";
     case blocking_pack::Step::kNote: return "note";
     case blocking_pack::Step::kDownload: return "download";
     case blocking_pack::Step::kDrop: return "drop";
@@ -74,9 +75,10 @@ int main(int argc, char** argv) {
       record.sequence = static_cast<int64_t>(has.values[0].number);
       if (!version.empty()) record = {record.sequence, version, "pack.crx", has.values.size() > 2 ? has.values[2].string : "digest of " + version};
     }
-    CHECK_EQ(std::string(StepName(blocking_pack::NextStep(manifest, record))), entry.Get("step")->string);
-    if (entry.Get("step")->string != "keep") {  // and carrying it out leaves nothing to do
-      CHECK(blocking_pack::NextStep(manifest, blocking_pack::RecordFor(manifest)) == blocking_pack::Step::kKeep);
+    const bool file_here = !entry.Get("fileGone");
+    CHECK_EQ(std::string(StepName(blocking_pack::NextStep(manifest, record, file_here))), entry.Get("step")->string);
+    if (entry.Get("step")->string != "keep" && entry.Get("step")->string != "refuse") {  // and carrying it out leaves nothing to do
+      CHECK(blocking_pack::NextStep(manifest, blocking_pack::RecordFor(manifest), true) == blocking_pack::Step::kKeep);
     }
   }
   for (const Value& entry : vectors.Get("records")->values) {
@@ -84,7 +86,8 @@ int main(int argc, char** argv) {
     CHECK_EQ(record.has_value(), entry.Get("good")->boolean);
     if (record) CHECK_EQ(blocking_pack::WriteRecord(*blocking_pack::ReadRecord(blocking_pack::WriteRecord(*record))), blocking_pack::WriteRecord(*record));
   }
-  CHECK(!blocking_pack::CompareVersions("1..2", "1") && !blocking_pack::CompareVersions("", "1") && !blocking_pack::CompareVersions("1.", "1"));
+  CHECK(!blocking_pack::CompareVersions("1..2", "1") && !blocking_pack::CompareVersions("", "1") && !blocking_pack::CompareVersions("1.", "1") &&
+        !blocking_pack::CompareVersions("01.2", "1.2") && blocking_pack::CompareVersions("0.10", "0.9.9") == 1 && blocking_pack::CompareVersions("4", "4.0") == 0);
 
   std::printf("%d checks, %d failed\n", update::test::Checks(), update::test::Failures());
   return update::test::Failures() ? 1 : 0;

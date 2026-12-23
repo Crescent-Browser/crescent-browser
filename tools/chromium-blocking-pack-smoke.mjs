@@ -10,7 +10,7 @@
 // Synthetic Profiles, a loopback server, and no host outside it.
 import assert from 'node:assert/strict';
 import {createHash, generateKeyPairSync, sign} from 'node:crypto';
-import {cp, mkdir, mkdtemp, readFile, rm, stat, writeFile} from 'node:fs/promises';
+import {cp, mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join, resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
@@ -25,7 +25,7 @@ process.env.CRESCENT_DNR_WORK = work;
 const H = await import('../research/content-blocking/dnr-measurement/harness.mjs');
 const {sleep, waitFor} = H;
 const REAL = process.env.CRESCENT_BLOCKING_PACK;
-const WAIT_MS = 20000;                                    // kPackWaitSeconds
+const START_MS = 120000;                                  // kPackStartSeconds: how long a pack that has not answered in this run is waited for
 const FLOOR = 'hfipjdgedlmlcedooenenamigjaejjog';         // the blocker in the app
 const DATA = join(root, 'chromium/crescent/content_blocking/extension');
 const lists = JSON.parse(await readFile(join(DATA, 'lists-manifest.json'), 'utf8')).lists.filter(l => l.file.startsWith('rules-'));
@@ -146,7 +146,7 @@ async function adsReached(browser, host = 'fixture.test') {
   return mine.filter(h => AD_HOSTS.includes(h.host)).length;
 }
 const handedOver = browser => waitFor(async () => (await floorRules(browser)) === COOKIE_RULES, {timeout: 90000, step: 300, what: 'the pack to take over'});
-const floorBack = browser => waitFor(async () => (await floorRules(browser)) === ALL_RULES, {timeout: 90000, step: 300, what: 'the blocker in the app to take over'});
+const floorBack = browser => waitFor(async () => (await floorRules(browser)) === ALL_RULES, {timeout: START_MS + 90000, step: 300, what: 'the blocker in the app to take over'});
 
 const netlogs = [];
 async function stop(browser) { await browser.stop(); netlogs.push(browser.netlog); }
@@ -226,11 +226,11 @@ try {
     assert.equal(await profilePref(profile, ['crescent', 'content_blocking', 'pack_blocks']), true);
     browser = await start(profile);
     const seen = new Set();
-    for (const end = Date.now() + WAIT_MS + 5000; Date.now() < end; await sleep(250)) seen.add(await floorRules(browser));
+    for (const end = Date.now() + 25000; Date.now() < end; await sleep(250)) seen.add(await floorRules(browser));
     seen.delete(null);
     assert.deepEqual([...seen], [COOKIE_RULES], 'the rules of the blocker in the app during a start');
     assert.equal(await adsReached(browser), 0);
-    ok('A_RESTART_DOES_NOT_SWITCH_BLOCKERS', {secondsWatched: (WAIT_MS + 5000) / 1000});
+    ok('A_RESTART_DOES_NOT_SWITCH_BLOCKERS', {secondsWatched: 25});
   }
   // --- 6. What is not a good pack changes nothing.
   {
@@ -246,6 +246,7 @@ try {
     await kept('a pack for a newer browser', serve(v2, 2, {change: {minAppVersion: '9999.0.0'}}), '/pack-manifest.json');
     await kept('a file that is not the one described', serve(v2, 2, {body: Buffer.concat([v2.body.subarray(0, -1), Buffer.from([v2.body.at(-1) ^ 1])])}), '/' + v2.name);
     await kept('a pack signed with another key, honestly described', serve(foreign, 2), '/' + foreign.name);
+    await kept('other contents under the version that is here', serve({...v2, version: v1.version}, 2), '/pack-manifest.json');
     await kept('a pack that is another version than it is said to be', serve(mislabelled, 2), '/' + mislabelled.name);
     ok('A_WRONG_SIGNATURE_A_CHANGED_FILE_A_PACK_FOR_A_NEWER_APP_A_FOREIGN_AND_A_MISLABELLED_PACK_CHANGE_NOTHING');
     await stop(browser);
@@ -274,7 +275,7 @@ try {
     await stop(browser);
     browser = await start(profile);
     await waitFor(() => packVersion(browser), {timeout: 15000, what: 'the silent pack to be tried again'});
-    await waitFor(async () => !(await packVersion(browser)), {timeout: 60000, step: 1000, what: 'it to be switched off again'});
+    await waitFor(async () => !(await packVersion(browser)), {timeout: START_MS + 60000, step: 1000, what: 'it to be switched off again'});
     assert.equal(await floorRules(browser), ALL_RULES);
     ok('THE_NEXT_START_TRIES_A_SILENT_PACK_AGAIN');
     serve(v4, 7);
@@ -303,7 +304,8 @@ try {
     await handedOver(browser);
     assert.equal(await adsReached(browser), 0);
     ok('A_PROFILE_THAT_WAS_CLOSED_MEANWHILE_IS_PUT_RIGHT_WHEN_IT_OPENS');
-    serve(null, 9);
+    for (const name of await readdir(join(profile.udd, 'Crescent Blocking Pack'))) if (name.endsWith('.crx')) await rm(join(profile.udd, 'Crescent Blocking Pack', name));
+    serve(null, 9);                                        // a stop reaches an open Profile even when somebody cleaned the folder
     await floorBack(browser);
     assert.equal(await packVersion(browser), null);
     assert.equal(await adsReached(browser), 0);

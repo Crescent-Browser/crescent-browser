@@ -4,8 +4,8 @@ learn which pack is current. native/core/blocking_pack is the browser's verifier
 tests/fixtures/blocking-pack-manifest-vectors.json.
 
   blocking_pack_manifest.py create --crx PACK.crx --url URL --sequence N --min-app-version V
-                                   --key-id ID --private-key PEM --output FILE
-  blocking_pack_manifest.py none   --pack-id ID --sequence N --min-app-version V --key-id ID --private-key PEM --output FILE
+                                   --key-id ID --private-key PEM --output FILE [--after LAST]
+  blocking_pack_manifest.py none   --pack-id ID --sequence N --min-app-version V --key-id ID --private-key PEM --output FILE --after LAST
   blocking_pack_manifest.py show   FILE
 
 Every browser moves to the pack that is named, newer or older than its own: to take a bad pack back, name the last good one under
@@ -29,7 +29,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import update_manifest as um  # noqa: E402
 
 TYPE = 'crescent-blocking-pack'
-VERSION = re.compile(r'\d{1,9}(\.\d{1,9}){0,3}')
+VERSION = re.compile(r'(0|[1-9]\d{0,8})(\.(0|[1-9]\d{0,8})){0,3}')
 APP_VERSION = re.compile(r'(0|[1-9]\d{0,4})(\.(0|[1-9]\d{0,4})){2}')
 MAX_PACK = 64 * 1024 * 1024
 # The one place a browser downloads a pack from (chromium/crescent/blocking_pack_endpoints.h).
@@ -90,9 +90,19 @@ def make_manifest(*, pack_id, sequence, min_app_version, pack=None):
         raise ValueError('The sequence, the pack id or the minimum app version is not usable.')
     if pack is not None and (set(pack) != {'version', 'url', 'size', 'sha256'} or not VERSION.fullmatch(pack['version']) or type(pack['size']) is not int
                              or not 0 < pack['size'] <= MAX_PACK or not re.fullmatch('[0-9a-f]{64}', pack['sha256'])
-                             or not PACK_URL.fullmatch(pack['url'])):
+                             or not PACK_URL.fullmatch(pack['url']) or len(pack['url']) > 2048):
         raise ValueError('The pack is not described in a way the browser accepts.')
     return {'type': TYPE, 'schemaVersion': 1, 'sequence': sequence, 'packId': pack_id, 'minAppVersion': min_app_version, 'pack': pack}
+
+
+def check_after(manifest, before):
+    """Refuses a description that may not follow `before`: the sequence goes up, and a version keeps its contents for good (a browser that
+    has the version would never fetch the others)."""
+    if manifest['sequence'] <= before['sequence']:
+        raise ValueError('The sequence has to be higher than the last one.')
+    pack, last = manifest['pack'], before['pack']
+    if pack and last and pack['version'] == last['version'] and pack['sha256'] != last['sha256']:
+        raise ValueError('Another file under a version that was published before: give it a version of its own.')
 
 
 def sign(manifest_bytes, key_id, private_pem, ed25519=None):
@@ -120,6 +130,7 @@ def main(argv=None):
         command.add_argument('--key-id', required=True)
         command.add_argument('--private-key', type=Path, required=True)
         command.add_argument('--output', type=Path, required=True)
+        command.add_argument('--after', type=Path, help='The last description that was published; required but for the first.')
     show = sub.add_parser('show')
     show.add_argument('file', type=Path)
     args = parser.parse_args(argv)
@@ -134,7 +145,14 @@ def main(argv=None):
         pack_id, version = read_crx(data)
         pack = {'version': version, 'url': args.url, 'size': len(data), 'sha256': hashlib.sha256(data).hexdigest()}
     manifest = make_manifest(pack_id=pack_id, sequence=args.sequence, min_app_version=args.min_app_version, pack=pack)
-    args.output.write_bytes(dumps(sign(dumps(manifest), args.key_id, args.private_key.read_text())))
+    if args.after:
+        check_after(manifest, json.loads(base64.b64decode(um.parse_strict(args.after.read_bytes())['payload'], validate=True)))
+    elif args.sequence != 1:
+        raise SystemExit('--after is required for every description but the first.')
+    envelope = dumps(sign(dumps(manifest), args.key_id, args.private_key.read_text()))
+    if len(envelope) > 64 * 1024:
+        raise SystemExit('The browser reads at most 64 KiB.')
+    args.output.write_bytes(envelope)
     print(f"{pack_id} {pack['version'] if pack else 'none'}, sequence {args.sequence}")
     return 0
 

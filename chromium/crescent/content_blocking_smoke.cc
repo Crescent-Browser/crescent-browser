@@ -87,9 +87,15 @@ int main() {
     Check(SiteIsOff(narrow, "gov.uk") && !SiteIsOff(narrow, "service.gov.uk") && SiteIsOff(narrow, "github.io") && !SiteIsOff(narrow, "someone.github.io") &&
               !SiteIsOff(narrow, "wiki.intranet") && SiteIsOff(narrow, "shop.example.co.uk"),
           "www.gov.uk being off says nothing of the other sites of gov.uk");
-    Check(!PackCanLeaveSiteAlone("gov.uk") && !PackCanLeaveSiteAlone("all-urls") && !PackCanLeaveSiteAlone("com") && PackCanLeaveSiteAlone("localhost") &&
-              PackCanLeaveSiteAlone("127.0.0.1") && PackCanLeaveSiteAlone("example.co.uk"),
+    Check(!PackCanLeaveSiteAlone("gov.uk") && !PackCanLeaveSiteAlone("all-urls") && !PackCanLeaveSiteAlone("com") && !PackCanLeaveSiteAlone("intranet") &&
+              PackCanLeaveSiteAlone("localhost") && PackCanLeaveSiteAlone("127.0.0.1") && PackCanLeaveSiteAlone("example.co.uk"),
           "the sites the pack cannot leave alone without leaving others alone too");
+    Check(SiteIsOff({"localhost"}, "app.localhost"), "all of localhost is this computer");
+    // A damaged preference: whatever passes for a key must not reach Chromium's registry lookup, which ends the browser for a name that is not a proper host.
+    for (const char* bad : {"bad.123", "127", "1.2.3", "0x7f.1", "a_b", "-", "a.-", "1.2.3.4.5", "xn--", "a.0x"}) {
+      const std::vector<std::string> damaged = NormalizeSitesOff({bad, "example.com"});
+      Check(SiteIsOff(damaged, "example.com") && !SiteIsOff(damaged, "other.example") && MirrorValue(true, true, damaged, "s", 1).FindList("sitesOff"), std::string("a damaged entry does no harm: ") + bad);
+    }
     const base::DictValue told = MirrorValue(true, true, narrow, "s", 1);
     Check(*told.FindList("narrowSites") == base::ListValue().Append("github.io").Append("gov.uk").Append("intranet"), "the extension is told which sites are narrow");
     Check(SetSiteOff(nested, "a.shop.example.com", false) == SiteChange::kChanged && nested == std::vector<std::string>{"other.example"},

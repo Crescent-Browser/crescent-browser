@@ -34,7 +34,6 @@
 #include "base/values.h"
 #include "net/base/registry_controlled_domains/registry_controlled_domain.h"
 #include "url/gurl.h"
-#include "url/url_util.h"
 
 namespace crescent {
 
@@ -95,18 +94,19 @@ inline std::vector<std::string> NormalizeSitesOff(const std::vector<std::string>
   return sites;
 }
 
-// A site that covers itself (and its "www." form) and nothing under it: a registry, under which anybody may have a site ("gov.uk", "github.io"), or a name without a dot.
-inline bool IsNarrowSite(const std::string& site) {
-  if (site.find('.') == std::string::npos) return true;
-  return !url::HostIsIPAddress(site) && net::registry_controlled_domains::HostIsRegistryIdentifier(site, net::registry_controlled_domains::INCLUDE_PRIVATE_REGISTRIES);
+// A registry, under which anybody may have a site ("gov.uk", "github.io"). Chromium's lookup insists on a proper host name; what a damaged preference holds is not one.
+inline bool IsRegistry(const std::string& site) {
+  const GURL url("http://" + site);
+  return url.is_valid() && url.host() == site && !url.HostIsIPAddress() &&
+         net::registry_controlled_domains::HostIsRegistryIdentifier(site, net::registry_controlled_domains::INCLUDE_PRIVATE_REGISTRIES);
 }
 
-// Can the blocking pack leave this site alone, and only it? It covers every host under a site, so not a registry; and "all-urls" is its word for everything. While the
-// list has such a site, the blocker in the app does the work in the Profile.
-inline bool PackCanLeaveSiteAlone(const std::string& site) {
-  if (site.find('.') == std::string::npos) return site != "all-urls" && !net::registry_controlled_domains::HostIsRegistryIdentifier(site, net::registry_controlled_domains::INCLUDE_PRIVATE_REGISTRIES);
-  return !IsNarrowSite(site);
-}
+// A site that covers itself (and its "www." form) and nothing under it: a registry, or a name without a dot. Not localhost, all of which is this computer.
+inline bool IsNarrowSite(const std::string& site) { return site != "localhost" && (site.find('.') == std::string::npos || IsRegistry(site)); }
+
+// Can the blocking pack leave this site alone, and only it? It covers every host under a site. While the list has a site that it cannot, the blocker in the app does the work in
+// the Profile. ("all-urls", its word for everything, is a name without a dot.)
+inline bool PackCanLeaveSiteAlone(const std::string& site) { return !IsNarrowSite(site); }
 
 // Whether `site` is `host` or a host above it ("example.com" covers "shop.example.com", never "badexample.com").
 inline bool SiteCovers(const std::string& site, const std::string& host) {

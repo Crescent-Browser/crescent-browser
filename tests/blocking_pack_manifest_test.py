@@ -71,7 +71,7 @@ def build_vectors(ed25519):
             'app-version-short': {'minAppVersion': '0.2'}, 'pack-text': {'pack': 'none'}, 'pack-empty': {'pack': {}}}.items():
         cases.append(case(name, 'invalid-field', envelope({**good, **change})))
     for name, change in {
-            'pack-unknown-field': {'note': 1}, 'version-text': {'version': '1.0-beta'}, 'version-five-numbers': {'version': '1.2.3.4.5'},
+            'pack-unknown-field': {'note': 1}, 'version-text': {'version': '1.0-beta'}, 'version-five-numbers': {'version': '1.2.3.4.5'}, 'version-leading-zero': {'version': '01.2'},
             'url-http': {'url': 'http://github.com/x'}, 'size-zero': {'size': 0}, 'size-too-large': {'size': bpm.MAX_PACK + 1},
             'sha256-upper': {'sha256': 'AB' * 32}}.items():
         cases.append(case(name, 'invalid-field', envelope({**good, 'pack': {**PACK_1, **change}})))
@@ -88,7 +88,10 @@ def build_vectors(ed25519):
                 {'sequence': 2, 'pack': '1.0', 'has': [1, '2.0'], 'step': 'download'},
                 {'sequence': 2, 'pack': '2.0', 'has': [2, '2.0'], 'step': 'keep'},
                 {'sequence': 3, 'pack': '2.0', 'has': [2, '2.0'], 'step': 'note'},
-                {'sequence': 3, 'pack': '2.0', 'has': [2, '2.0', 'other contents'], 'step': 'download'},
+                {'sequence': 3, 'pack': '2.0', 'has': [2, '2.0', 'other contents'], 'step': 'refuse'},
+                {'sequence': 3, 'pack': '2.0', 'has': [2, '2', 'other contents'], 'step': 'refuse'},
+                {'sequence': 2, 'pack': '2.0', 'has': [2, '2.0'], 'fileGone': True, 'step': 'download'},
+                {'sequence': 3, 'pack': '', 'has': [2, '2.0'], 'fileGone': True, 'step': 'drop'},
                 {'sequence': 2, 'pack': '', 'has': [1, '1.0'], 'step': 'drop'},
                 {'sequence': 2, 'pack': '', 'has': [1, ''], 'step': 'note'},
                 {'sequence': 2, 'pack': '', 'has': [2, ''], 'step': 'keep'},
@@ -139,7 +142,7 @@ class BlockingPackManifest(unittest.TestCase):
             crx, key, out = Path(tmp) / 'p.crx', Path(tmp) / 'k.pem', Path(tmp) / 'm.json'
             crx.write_bytes(fake_crx())
             key.write_text(pem)
-            bpm.main(['create', '--crx', str(crx), '--url', PACK_1['url'], '--sequence', '3', '--min-app-version', '0.2.0',
+            bpm.main(['create', '--crx', str(crx), '--url', PACK_1['url'], '--sequence', '1', '--min-app-version', '0.2.0',
                       '--key-id', KEY, '--private-key', str(key), '--output', str(out)])
             envelope = json.loads(out.read_text())
             payload = base64.b64decode(envelope['payload'])
@@ -147,6 +150,14 @@ class BlockingPackManifest(unittest.TestCase):
             self.assertEqual((manifest['packId'], manifest['pack']['version'], manifest['pack']['size']),
                              (bpm.extension_id(b'a public key'), '1.2.3', crx.stat().st_size))
             self.assertTrue(ed25519.verify(ed25519.public_key(pem), payload, base64.b64decode(envelope['signatures'][0]['signature'])))
+
+    def test_a_version_is_one_set_of_contents(self):
+        before = bpm.make_manifest(**BASE)
+        bpm.check_after(bpm.make_manifest(**{**BASE, 'sequence': 8}), before)
+        bpm.check_after(bpm.make_manifest(**{**BASE, 'sequence': 8, 'pack': None}), before)
+        for change in ({}, {'sequence': 8, 'pack': {**PACK_1, 'sha256': 'cd' * 32}}):
+            with self.assertRaises(ValueError):
+                bpm.check_after(bpm.make_manifest(**{**BASE, **change}), before)
 
     def test_a_pack_whose_key_does_not_give_its_id_is_refused(self):
         with self.assertRaises(ValueError):
@@ -157,7 +168,8 @@ class BlockingPackManifest(unittest.TestCase):
     def test_the_tool_refuses_what_the_browser_would(self):
         for change in ({'sequence': 0}, {'sequence': 2 ** 53}, {'pack_id': 'x'}, {'min_app_version': '1'}, {'pack': {**PACK_1, 'size': 0}},
                        {'pack': {**PACK_1, 'url': 'https://github.com/someone/else/releases/download/v1/pack.crx'}},
-                       {'pack': {**PACK_1, 'url': 'https://release-assets.githubusercontent.com/x'}}, {'pack': {**PACK_1, 'version': 'all'}}):
+                       {'pack': {**PACK_1, 'url': 'https://release-assets.githubusercontent.com/x'}}, {'pack': {**PACK_1, 'version': 'all'}},
+                       {'pack': {**PACK_1, 'version': '01.2'}}, {'pack': {**PACK_1, 'url': PACK_1['url'].replace('/v1/', '/' + 'v' * 2100 + '/')}}):
             with self.assertRaises(ValueError, msg=str(change)):
                 bpm.make_manifest(**{**BASE, **change})
 

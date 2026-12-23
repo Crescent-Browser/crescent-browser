@@ -13,7 +13,6 @@
 #include "base/memory/raw_ptr.h"
 #include "base/memory/scoped_refptr.h"
 #include "base/memory/weak_ptr.h"
-#include "base/one_shot_event.h"
 #include "base/rand_util.h"
 #include "base/strings/stringprintf.h"
 #include "base/task/single_thread_task_runner.h"
@@ -32,11 +31,9 @@
 #include "extensions/browser/api/storage/storage_area_namespace.h"
 #include "extensions/browser/api/storage/storage_frontend.h"
 #include "extensions/browser/disable_reason.h"
-#include "extensions/browser/extension_prefs.h"
 #include "extensions/browser/extension_registrar.h"
 #include "extensions/browser/extension_registry.h"
 #include "extensions/browser/extension_registry_observer.h"
-#include "extensions/browser/extension_system.h"
 #include "extensions/browser/unloaded_extension_reason.h"
 #include "extensions/common/extension.h"
 
@@ -66,7 +63,6 @@ class Mirror : public base::SupportsUserData::Data, public extensions::Extension
       return;
     }
     Do(handover_.Started());
-    extensions::ExtensionSystem::Get(context)->ready().Post(FROM_HERE, base::BindOnce(&Mirror::TryTheSilentPackAgain, weak_factory_.GetWeakPtr()));
     if (ThePack()) {
       Do(handover_.PackLoaded());
     } else {
@@ -108,10 +104,15 @@ class Mirror : public base::SupportsUserData::Data, public extensions::Extension
     const extensions::Extension* pack = ThePack();
     if (!floor && !pack) return;  // written when one loads
     ++seq_;
-    const bool pack_can = std::ranges::all_of(BlockingSitesOff(user_prefs::UserPrefs::Get(context_)), PackCanLeaveSiteAlone);
-    if (pack) WriteTo(pack, ads && pack_can);
-    if (floor) WriteTo(floor, ads && !(handover_.pack_blocks() && pack_can));
-    if (floor && !BlockingPackId().empty()) floor_check_.Start(FROM_HERE, floor_patience_, base::BindOnce(&Mirror::CheckTheFloor, base::Unretained(this)));
+    if (BlockingPackId().empty()) {
+      WriteTo(floor, ads);
+      return;
+    }
+    pack_told_to_block_ = ads && std::ranges::all_of(BlockingSitesOff(user_prefs::UserPrefs::Get(context_)), PackCanLeaveSiteAlone);
+    if (pack) WriteTo(pack, pack_told_to_block_);
+    if (!floor) return;
+    WriteTo(floor, ads && !(handover_.pack_blocks() && pack_told_to_block_));
+    floor_check_.Start(FROM_HERE, floor_patience_, base::BindOnce(&Mirror::CheckTheFloor, base::Unretained(this)));
   }
 
   // A switch or the list of sites changed.
@@ -138,25 +139,16 @@ class Mirror : public base::SupportsUserData::Data, public extensions::Extension
   // has not after a while, it is told again, less and less often.
   void CheckTheFloor() {
     ReadAckOf(Enabled(kBlockingExtensionId), base::BindOnce(
-                                        [](base::WeakPtr<Mirror> self, std::optional<ContentBlockingAck> ack) {
-                                          if (!self) return;
-                                          if (ack && ack->session == self->session_ && ack->seq >= self->seq_) {
+                                        [](base::WeakPtr<Mirror> self, int seq, std::optional<ContentBlockingAck> ack) {
+                                          if (!self || seq != self->seq_) return;  // a newer write has a check of its own
+                                          if (ack && ack->session == self->session_ && ack->seq >= seq) {
                                             self->floor_patience_ = kFloorPatience;
                                             return;
                                           }
                                           self->floor_patience_ = std::min(self->floor_patience_ * 2, base::Hours(1));
                                           self->Write();
                                         },
-                                        weak_factory_.GetWeakPtr()));
-  }
-
-  // The pack was switched off here, in an earlier run, for not answering. Nobody else can switch it off: it is on no page.
-  void TryTheSilentPackAgain() {
-    if (detached_) return;
-    const extensions::Extension* pack = registry_->disabled_extensions().GetByID(BlockingPackId());
-    if (IsManagedBlockingPack(pack) && extensions::ExtensionPrefs::Get(context_)->HasOnlyDisableReason(pack->id(), extensions::disable_reason::DISABLE_USER_ACTION)) {
-      extensions::ExtensionRegistrar::Get(context_)->EnableExtension(BlockingPackId());
-    }
+                                        weak_factory_.GetWeakPtr(), seq_));
   }
 
   void WriteTo(const extensions::Extension* extension, bool ads_and_trackers) {
@@ -202,8 +194,8 @@ class Mirror : public base::SupportsUserData::Data, public extensions::Extension
       extensions::ExtensionRegistrar::Get(context_)->DisableExtension(BlockingPackId(), {extensions::disable_reason::DISABLE_USER_ACTION});
     }
     if (actions.write) Write();
-    if (actions.wait) {
-      pack_wait_.Start(FROM_HERE, base::Seconds(kPackWaitSeconds), base::BindOnce(&Mirror::PackWaitEnded, base::Unretained(this)));
+    if (actions.wait_seconds) {
+      pack_wait_.Start(FROM_HERE, base::Seconds(actions.wait_seconds), base::BindOnce(&Mirror::PackWaitEnded, base::Unretained(this)));
       pack_poll_.Start(FROM_HERE, kPackPoll, base::BindRepeating(&Mirror::LookForPackAck, base::Unretained(this)));
     }
   }
@@ -222,7 +214,7 @@ class Mirror : public base::SupportsUserData::Data, public extensions::Extension
     ReadAckOf(ThePack(), base::BindOnce(
                                     [](base::WeakPtr<Mirror> self, std::optional<ContentBlockingAck> ack) {
                                       if (!self || !ack || !self->pack_wait_.IsRunning()) return;
-                                      if (ack->session == self->session_ && ack->seq >= self->seq_) self->Do(self->handover_.PackAcknowledged());
+                                      if (ack->session == self->session_ && ack->seq >= self->seq_) self->Do(self->handover_.PackAcknowledged(self->pack_told_to_block_));
                                     },
                                     weak_factory_.GetWeakPtr()));
   }
@@ -285,6 +277,7 @@ class Mirror : public base::SupportsUserData::Data, public extensions::Extension
   raw_ptr<PrefService> local_state_;
   raw_ptr<extensions::ExtensionRegistry> registry_;
   BlockingHandover handover_;
+  bool pack_told_to_block_ = false;  // in the latest write
   base::OneShotTimer pack_wait_;
   base::RepeatingTimer pack_poll_;
   base::OneShotTimer floor_check_;

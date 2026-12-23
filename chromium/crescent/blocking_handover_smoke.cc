@@ -18,17 +18,23 @@ int main() {
   {
     BlockingHandover h(false);
     auto a = h.Started();
-    Check(!a.wait && !a.write && !h.pack_blocks(), "without a pack the floor blocks and nothing waits");
+    Check(!a.wait_seconds && !a.write && !h.pack_blocks(), "without a pack the floor blocks and nothing waits");
     a = h.Written();
-    Check(!a.wait && !a.write && !a.save, "a switch without a pack waits for nobody");
+    Check(!a.wait_seconds && !a.write && !a.save, "a switch without a pack waits for nobody");
     a = h.PackLoaded();
-    Check(a.write && a.wait && !h.pack_blocks(), "a new pack is told the state, and the floor blocks until it answers");
-    a = h.PackAcknowledged();
+    Check(a.write && a.wait_seconds && !h.pack_blocks(), "a new pack is told the state, and the floor blocks until it answers");
+    Check(h.Written().wait_seconds == crescent::kPackStartSeconds, "a worker that has not answered yet has the time of a start");
+    a = h.PackAcknowledged(true);
     Check(a.write && a.save && a.stop_waiting && h.pack_blocks(), "its answer hands over");
-    a = h.PackAcknowledged();
+    a = h.PackAcknowledged(true);
     Check(!a.write && !a.save, "a second answer changes nothing");
     a = h.Written();
-    Check(a.wait && h.pack_blocks(), "a switch waits for the pack");
+    Check(a.wait_seconds == crescent::kPackWaitSeconds && h.pack_blocks(), "a switch waits for the pack, not for long");
+    a = h.PackAcknowledged(false);
+    Check(a.write && a.save && !h.pack_blocks(), "an answer to \"block nothing\" takes it out of charge");
+    a = h.PackAcknowledged(true);
+    Check(a.write && a.save && h.pack_blocks(), "and one to \"block\" puts it back");
+    a = h.Written();
     a = h.WaitEnded();
     Check(a.disable_pack && a.write && a.save && !h.pack_blocks(), "a silent pack is switched off and the floor takes over");
     a = h.PackUnloaded(false);
@@ -37,19 +43,19 @@ int main() {
   {
     BlockingHandover h(true);
     auto a = h.Started();
-    Check(a.wait && !a.write && h.pack_blocks(), "a start believes the last state");
+    Check(a.wait_seconds && !a.write && h.pack_blocks(), "a start believes the last state");
     a = h.PackLoaded();
-    Check(a.write && a.wait && h.pack_blocks(), "the pack is told this run's state; the floor stays off");
-    a = h.PackAcknowledged();
+    Check(a.write && a.wait_seconds && h.pack_blocks(), "the pack is told this run's state; the floor stays off");
+    a = h.PackAcknowledged(true);
     Check(!a.write && !a.save && a.stop_waiting, "an ordinary start changes nothing");
     a = h.PackUnloaded(true);
-    Check(a.wait && !a.write && h.pack_blocks(), "an update waits for the new version");
+    Check(a.wait_seconds && !a.write && h.pack_blocks(), "an update waits for the new version");
     a = h.PackLoaded();
-    a = h.PackAcknowledged();
+    a = h.PackAcknowledged(true);
     Check(h.pack_blocks() && !a.write, "the new version carries on");
     a = h.PackUnloaded(false);
     Check(a.write && a.save && a.stop_waiting && !h.pack_blocks(), "a removed pack leaves the floor at once");
-    a = h.PackAcknowledged();
+    a = h.PackAcknowledged(true);
     Check(!h.pack_blocks() && !a.write, "a late answer of a removed pack is not believed");
   }
   {

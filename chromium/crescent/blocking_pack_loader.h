@@ -34,11 +34,13 @@ class BlockingPackLoader : public extensions::ExternalLoader, public extensions:
   ~BlockingPackLoader() override;
 
   void Read();
-  void OnRead(std::optional<BlockingPackFile> wanted);
+  void OnRead(BlockingPackSelection selection);
   void Reconcile();
   void ReconcileSoon();
   void Publish(base::DictValue listing);
-  bool InstalledIsNotWanted() const;
+  void TryAgainIfSilent();
+  const extensions::Extension* Installed() const;  // under the pack's id, whoever put it there
+  const extensions::Extension* Managed() const;    // the pack
 
   void OnExtensionInstalled(content::BrowserContext* context, const extensions::Extension* extension, bool is_update) override;
   void OnShutdown(extensions::ExtensionRegistry* registry) override;
@@ -51,6 +53,7 @@ class BlockingPackLoader : public extensions::ExternalLoader, public extensions:
   bool changed_ = false;
   bool removing_ = false;
   bool known_ = false;
+  bool tried_ = false;
   std::optional<BlockingPackFile> wanted_;
   base::DictValue published_;
 };

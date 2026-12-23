@@ -7,6 +7,8 @@
 #include "base/memory/scoped_refptr.h"
 #include "base/task/single_thread_task_runner.h"
 #include "base/task/thread_pool.h"
+#include "extensions/browser/disable_reason.h"
+#include "extensions/browser/extension_prefs.h"
 #include "extensions/browser/extension_registrar.h"
 #include "extensions/browser/uninstall_reason.h"
 #include "extensions/common/extension.h"
@@ -47,28 +49,42 @@ void BlockingPackLoader::Read() {
   reading_ = true;
   base::ThreadPool::PostTaskAndReplyWithResult(
       FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_VISIBLE, base::TaskShutdownBehavior::SKIP_ON_SHUTDOWN},
-      base::BindOnce(&ReadBlockingPackFile, BlockingPackDirectory()), base::BindOnce(&BlockingPackLoader::OnRead, base::WrapRefCounted(this)));
+      base::BindOnce(&ReadBlockingPackSelection, BlockingPackDirectory()), base::BindOnce(&BlockingPackLoader::OnRead, base::WrapRefCounted(this)));
 }
 
-void BlockingPackLoader::OnRead(std::optional<BlockingPackFile> wanted) {
+void BlockingPackLoader::OnRead(BlockingPackSelection selection) {
   reading_ = false;
   if (std::exchange(changed_, false)) return Read();
-  wanted_ = std::move(wanted);
-  known_ = true;
+  if (selection.read) {
+    wanted_ = std::move(selection.file);
+    known_ = true;
+  } else if (!known_) {
+    // Not known yet, and the provider needs an answer: the pack that is here stays (naming its own version installs nothing). The next check reads again.
+    const extensions::Extension* here = Managed();
+    return Publish(here ? ListingFor(BlockingPackFile{BlockingPackDirectory(), here->version()}) : base::DictValue());
+  }
   Reconcile();
 }
 
-// A pack here that is newer than the one to have, or that is here when there is to be none. Only a pack that came this way: an extension a developer loaded under the same id
-// is theirs.
-bool BlockingPackLoader::InstalledIsNotWanted() const {
-  if (!registry_.IsObserving()) return false;
-  const extensions::Extension* installed = extensions::ExtensionRegistry::Get(context_)->GetInstalledExtension(BlockingPackId());
-  return IsManagedBlockingPack(installed) && (!wanted_ || wanted_->version < installed->version());
+const extensions::Extension* BlockingPackLoader::Installed() const {
+  return registry_.IsObserving() ? extensions::ExtensionRegistry::Get(context_)->GetInstalledExtension(BlockingPackId()) : nullptr;
+}
+
+const extensions::Extension* BlockingPackLoader::Managed() const {
+  const extensions::Extension* installed = Installed();
+  return IsManagedBlockingPack(installed) ? installed : nullptr;
 }
 
 void BlockingPackLoader::Reconcile() {
-  if (!known_ || !has_owner() || !registry_.IsObserving()) return;
-  if (!removing_ && InstalledIsNotWanted()) {
+  if (!known_ || reading_ || !has_owner() || !registry_.IsObserving()) return;  // a read under way ends here again, with what is true then
+  const extensions::Extension* here = Managed();
+  if (Installed() && !here) {
+    // An extension that a developer loaded under the same id is theirs. Naming the pack would do nothing, and naming it no more would have Chromium remove theirs.
+    if (owed_) Publish(base::DictValue());
+    return;
+  }
+  // Newer than the one to have, or here when there is to be none.
+  if (!removing_ && here && (!wanted_ || wanted_->version < here->version())) {
     removing_ = true;
     extensions::ExtensionRegistrar::Get(context_)->UninstallExtension(
         BlockingPackId(), extensions::UNINSTALL_REASON_ORPHANED_EXTERNAL_EXTENSION, nullptr,
@@ -78,8 +94,20 @@ void BlockingPackLoader::Reconcile() {
               loader->ReconcileSoon();
             },
             base::WrapRefCounted(this)));
+    here = nullptr;
   }
   Publish(ListingFor(removing_ ? std::nullopt : wanted_));
+  if (!removing_ && here && wanted_ && wanted_->version == here->version()) TryAgainIfSilent();
+}
+
+// The pack was switched off for not answering (content_blocking_mirror.cc), in an earlier run. Nobody else can have done it: it is on no page. Once a run, and only the pack that
+// is to be here.
+void BlockingPackLoader::TryAgainIfSilent() {
+  if (std::exchange(tried_, true)) return;
+  if (extensions::ExtensionRegistry::Get(context_)->disabled_extensions().Contains(BlockingPackId()) &&
+      extensions::ExtensionPrefs::Get(context_)->HasOnlyDisableReason(BlockingPackId(), extensions::disable_reason::DISABLE_USER_ACTION)) {
+    extensions::ExtensionRegistrar::Get(context_)->EnableExtension(BlockingPackId());
+  }
 }
 
 void BlockingPackLoader::ReconcileSoon() {
@@ -90,7 +118,12 @@ void BlockingPackLoader::Publish(base::DictValue listing) {
   if (std::exchange(owed_, false)) {
     published_ = listing.Clone();
     LoadFinished(std::move(listing));
-  } else if (listing != published_) {
+    return;
+  }
+  // The same list again starts an installation that failed before, and nothing where the pack is in place.
+  const extensions::Extension* here = Managed();
+  const bool missing = !listing.empty() && wanted_ && !(here && here->version() == wanted_->version);
+  if (listing != published_ || missing) {
     published_ = listing.Clone();
     OnUpdated(std::move(listing));
   }

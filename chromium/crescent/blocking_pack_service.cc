@@ -118,10 +118,14 @@ bool IsTheFileDescribed(const base::FilePath& path, const blocking_pack::Pack& p
   return update::Hex(hash.Finish()) == pack.sha256;
 }
 
-// The record, as far as it is true: without its file there is no pack, and the same one is fetched again.
-blocking_pack::Record RecordOnDisk(const base::FilePath& directory) {
-  blocking_pack::Record record = ReadBlockingPackRecord(directory).value_or(blocking_pack::Record());
-  return !record.has_pack() || base::PathExists(directory.AppendASCII(record.file)) ? record : blocking_pack::Record{record.sequence, {}, {}, {}};
+struct OnDisk {
+  std::optional<blocking_pack::Record> record;  // nothing: it cannot be read just now
+  bool file_here = false;
+};
+OnDisk LookOnDisk(const base::FilePath& directory) {
+  OnDisk found{ReadBlockingPackRecord(directory)};
+  found.file_here = found.record && found.record->has_pack() && base::PathExists(directory.AppendASCII(found.record->file));
+  return found;
 }
 
 bool WriteRecordFile(const base::FilePath& directory, const blocking_pack::Record& record) {
@@ -216,18 +220,24 @@ std::unique_ptr<network::SimpleURLLoader> BlockingPackService::NewLoader(const G
 
 void BlockingPackService::Check() {
   if (!AdsAndTrackersBlocked(g_browser_process->local_state())) return Finish("ad blocking is off");
-  base::ThreadPool::PostTaskAndReplyWithResult(FROM_HERE, kDiskTraits, base::BindOnce(&RecordOnDisk, BlockingPackDirectory()),
-                                               base::BindOnce(&BlockingPackService::Fetch, fetching_.GetWeakPtr()));
+  base::ThreadPool::PostTaskAndReplyWithResult(FROM_HERE, kDiskTraits, base::BindOnce(&LookOnDisk, BlockingPackDirectory()),
+                                               base::BindOnce(
+                                                   [](base::WeakPtr<BlockingPackService> self, OnDisk found) {
+                                                     if (!self) return;
+                                                     if (!found.record) return self->Finish("the record cannot be read");
+                                                     self->Fetch(std::move(*found.record), found.file_here);
+                                                   },
+                                                   fetching_.GetWeakPtr()));
 }
 
-void BlockingPackService::Fetch(blocking_pack::Record record) {
+void BlockingPackService::Fetch(blocking_pack::Record record, bool file_here) {
   loader_ = NewLoader(manifest_url_);
   loader_->SetTimeoutDuration(kRequestTimeout);
   loader_->DownloadToString(g_browser_process->shared_url_loader_factory().get(),
-                            base::BindOnce(&BlockingPackService::OnManifest, fetching_.GetWeakPtr(), std::move(record)), blocking_pack::kMaxEnvelopeBytes);
+                            base::BindOnce(&BlockingPackService::OnManifest, fetching_.GetWeakPtr(), std::move(record), file_here), blocking_pack::kMaxEnvelopeBytes);
 }
 
-void BlockingPackService::OnManifest(blocking_pack::Record record, std::optional<std::string> body) {
+void BlockingPackService::OnManifest(blocking_pack::Record record, bool file_here, std::optional<std::string> body) {
   if (!body || !MayUse(loader_->GetFinalURL())) return Finish("no description");
   const blocking_pack::Device device{BlockingPackId(), app_version_, record.sequence};
   blocking_pack::Verdict verdict = blocking_pack::Verify(*body, keys_, device, &VerifyEd25519);
@@ -235,10 +245,14 @@ void BlockingPackService::OnManifest(blocking_pack::Record record, std::optional
     LOG(WARNING) << "Crescent: the blocking pack's description was refused: " << blocking_pack::ReasonCode(verdict.result);
     return Finish("refused");
   }
-  const blocking_pack::Step step = blocking_pack::NextStep(*verdict.manifest, record);
+  const blocking_pack::Step step = blocking_pack::NextStep(*verdict.manifest, record, file_here);
   switch (step) {
     case blocking_pack::Step::kKeep:
+      NotifyBlockingPackChanged();  // nothing did, but a Profile whose installation failed (a full disk) tries again
       return Finish("up to date");
+    case blocking_pack::Step::kRefuse:
+      LOG(WARNING) << "Crescent: the blocking pack's description was refused: other contents under a version that is in use.";
+      return Finish("refused");
     case blocking_pack::Step::kDownload:
       return Download(std::move(*verdict.manifest), std::move(record));
     case blocking_pack::Step::kNote:

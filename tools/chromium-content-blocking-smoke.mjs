@@ -244,7 +244,7 @@ try {
       ok('RULES_REACH_A_NEW_PROFILE', {rules: EXPECTED_RULES, msFromLaunch: installedMs});
       const state = await mirror(sw);
       const {session, seq, ...told} = state;
-      assert.deepEqual(told, {v: 1, adsAndTrackers: true, cookieBanners: true, sitesOff: []});
+      assert.deepEqual(told, {v: 1, adsAndTrackers: true, cookieBanners: true, sitesOff: [], narrowSites: []});
       assert.match(session, /^[0-9a-f]{16}$/, 'the run that wrote it');
       assert.ok(Number.isInteger(seq) && seq >= 1, 'the number of the write');
       ok('BROWSER_MIRRORS_ITS_PREFERENCES_INTO_THE_EXTENSION', state);
