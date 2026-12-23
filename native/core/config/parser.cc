@@ -67,7 +67,7 @@ class Parser {
   ParseResult Run() {
     ParseResult result;
     if (s_.size() > opt_.max_bytes) {
-      Fail(0, "input is larger than " + std::to_string(opt_.max_bytes) + " bytes");
+      Fail(0, "input is larger than " + std::to_string(opt_.max_bytes) + " bytes", ErrorKind::kTooLarge);
     } else {
       size_t bad = 0;
       if (!ValidUtf8(s_, &bad)) Fail(bad, "invalid UTF-8");
@@ -76,6 +76,7 @@ class Parser {
     if (failed_) {
       result.ok = false;
       result.error = Locate(error_offset_, error_message_);
+      result.error.kind = error_kind_;
       return result;
     }
     result.ok = true;
@@ -88,8 +89,8 @@ class Parser {
   // How a message names a key: by its name when it is a plain word, or by "a key" when the caller asked for no key to be named (ParseOptions::name_keys).
   std::string KeyText(const std::string& key) const { return opt_.name_keys ? KeyForMessage(key) : std::string("a key"); }
 
-  bool Fail(size_t offset, std::string message) {
-    if (!failed_) { failed_ = true; error_offset_ = offset; error_message_ = std::move(message); }
+  bool Fail(size_t offset, std::string message, ErrorKind kind = ErrorKind::kSyntax) {
+    if (!failed_) { failed_ = true; error_offset_ = offset; error_message_ = std::move(message); error_kind_ = kind; }
     return false;
   }
   Error Locate(size_t offset, const std::string& message) const {
@@ -206,7 +207,7 @@ class Parser {
     for (size_t i = 0; i + 1 < parts.size(); ++i) {
       Entry* e = cur->Find(parts[i]);
       if (!e) {
-        if (cur->depth + 1 > opt_.max_depth) return Fail(at, "nesting is too deep");
+        if (cur->depth + 1 > opt_.max_depth) return Fail(at, "nesting is too deep", ErrorKind::kTooDeep);
         e = cur->Add(parts[i]);
         e->child = std::make_unique<Node>();
         e->child->depth = cur->depth + 1;
@@ -224,7 +225,7 @@ class Parser {
     Entry* e = cur->Find(last);
     if (!aot) {
       if (!e) {
-        if (cur->depth + 1 > opt_.max_depth) return Fail(at, "nesting is too deep");
+        if (cur->depth + 1 > opt_.max_depth) return Fail(at, "nesting is too deep", ErrorKind::kTooDeep);
         e = cur->Add(last);
         e->child = std::make_unique<Node>();
         e->child->depth = cur->depth + 1;
@@ -241,7 +242,7 @@ class Parser {
       cur = e->child.get();
     } else {
       if (!e) {
-        if (cur->depth + 2 > opt_.max_depth) return Fail(at, "nesting is too deep");
+        if (cur->depth + 2 > opt_.max_depth) return Fail(at, "nesting is too deep", ErrorKind::kTooDeep);
         e = cur->Add(last);
         e->child = std::make_unique<Node>();
         e->child->aot = true;
@@ -309,7 +310,7 @@ class Parser {
     for (size_t i = 0; i + 1 < parts.size(); ++i) {
       Entry* e = cur->Find(parts[i]);
       if (!e) {
-        if (cur->depth + 1 > opt_.max_depth) return Fail(at, "nesting is too deep");
+        if (cur->depth + 1 > opt_.max_depth) return Fail(at, "nesting is too deep", ErrorKind::kTooDeep);
         e = cur->Add(parts[i]);
         e->child = std::make_unique<Node>();
         e->child->depth = cur->depth + 1;
@@ -342,7 +343,7 @@ class Parser {
         part.assign(s_.substr(start, pos_ - start));
       }
       parts->push_back(std::move(part));
-      if (static_cast<int>(parts->size()) > opt_.max_depth) return Fail(pos_, "the key has too many parts");
+      if (static_cast<int>(parts->size()) > opt_.max_depth) return Fail(pos_, "the key has too many parts", ErrorKind::kTooDeep);
       SkipWs();
       if (Has() && s_[pos_] == '.') { ++pos_; continue; }
       return true;
@@ -468,12 +469,12 @@ class Parser {
   }
 
   bool CountValue() {
-    if (++values_ > opt_.max_values) return Fail(pos_, "the file has more than " + std::to_string(opt_.max_values) + " values; remove some");
+    if (++values_ > opt_.max_values) return Fail(pos_, "the file has more than " + std::to_string(opt_.max_values) + " values; remove some", ErrorKind::kTooMany);
     return true;
   }
 
   bool ParseValue(int depth, Value* out) {
-    if (depth > opt_.max_depth) return Fail(pos_, "nesting is too deep");
+    if (depth > opt_.max_depth) return Fail(pos_, "nesting is too deep", ErrorKind::kTooDeep);
     if (!CountValue()) return false;
     if (!Has()) return Fail(pos_, "expected a value");
     const char c = s_[pos_];
@@ -658,6 +659,7 @@ class Parser {
   bool failed_ = false;
   size_t error_offset_ = 0;
   std::string error_message_;
+  ErrorKind error_kind_ = ErrorKind::kSyntax;
   Node root_;
   Node* current_ = nullptr;
   Path section_;

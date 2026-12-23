@@ -45,8 +45,32 @@ struct Layout {
   std::vector<KeyValInfo> keyvals;
 };
 
+// The reason of an edit that a parser's error stopped (editor.cc).
+EditReason ReasonOf(const Error& error);
+
 // Parses `text` and, when `layout` is not null, records where everything is.
 ParseResult ParseWithLayout(std::string_view text, const ParseOptions& options, Layout* layout);
+
+// Where the parts of one JSONC object or list are.
+struct JsoncPart {
+  size_t begin = 0;        // the first byte of an object's key, or of a list's item
+  size_t end = 0;          // one past its value
+  size_t comma = std::string_view::npos;  // the comma behind it, when there is one
+};
+struct JsoncContainer {
+  size_t open = std::string_view::npos;  // its bracket; npos: it is not there
+  size_t close = 0;                      // its closing bracket
+  std::vector<JsoncPart> parts;
+};
+// The top-level object, and the list that is the value of its key `list_key`.
+struct JsoncLayout {
+  std::string_view list_key;  // set by the caller
+  bool has_list_key = false;  // the key is written, whatever its value (null too)
+  JsoncContainer root;
+  JsoncContainer list;
+};
+// ParseJsonc, and when `layout` is not null, records where everything is.
+ParseResult ParseJsoncWithLayout(std::string_view text, const ParseOptions& options, JsoncLayout* layout);
 
 // One UTF-8 sequence at `pos` (links_map.cc): its code point and length, or length 1 with the byte's own value (flagged invalid) for a byte that does not start a valid
 // sequence. `pos` is inside `text`.

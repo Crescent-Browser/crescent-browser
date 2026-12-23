@@ -95,11 +95,15 @@ bool Equivalent(const Value& a, const Value& b);
 // Equivalent, and every table lists its keys in the same order. For a file whose order says something, such as the widgets of equal `order`.
 bool EquivalentInOrder(const Value& a, const Value& b);
 
+// Which limit of ParseOptions stopped a parser, or that the text itself is wrong.
+enum class ErrorKind { kSyntax, kTooLarge, kTooMany, kTooDeep };
+
 struct Error {
   size_t line = 0;    // 1-based
   size_t column = 0;  // 1-based, in characters
   size_t offset = 0;  // byte offset
   std::string message;
+  ErrorKind kind = ErrorKind::kSyntax;
 };
 
 struct ParseOptions {
@@ -145,12 +149,36 @@ enum class EditStatus {
   kSelfCheckFailed, // the edit would not have produced the requested document; nothing is returned
 };
 
+// Which rule stopped an edit of a whole entry (RemoveTable, SetTable here, SetCommandEntry and RemoveCommandEntry in commands_edit.h). `message` says it in words.
+// The edits of one key leave it at kNone.
+enum class EditReason {
+  kNone,
+  kNotThere,       // status kOk, changed false: there was nothing to remove
+  kDoesNotParse,   // the file has a mistake
+  kTooLarge,       // the file, or what it would become, is over ParseOptions::max_bytes
+  kTooMany,        // it would hold more values, or more entries, than its reader takes
+  kTooDeep,        // the file, the path or a value is nested deeper than the parser takes
+  kBadPath,        // an empty path, or a name that is not UTF-8
+  kBadValue,       // a value the file's format or its reader does not take
+  kNameTaken,      // the name, or one on the way to it, is a value and not a table; or a field has the name of a table
+  kInlineTable,    // written as name = { ... }
+  kDottedKeys,     // written as name.key = ...
+  kArrayOfTables,  // [[name]]
+  kSeveralPlaces,  // a part of the entry has a [header] of its own
+  kImplied,        // only tables inside it are written, so there is nothing of its own to remove
+  kOrder,          // the edit would change the order of the entries that stay
+  kTwice,          // two entries have the id
+  kNotAList,       // "commands" is not a list
+  kSelfCheck,      // the new text did not read back as what was asked for
+};
+
 struct EditResult {
   EditStatus status = EditStatus::kOk;
   bool changed = false;  // false when the text is returned as it came in
   std::string text;      // the new text (the input, when !changed); empty unless status == kOk
   std::string message;   // why, when status != kOk
   Error parse_error;     // for kParseError
+  EditReason reason = EditReason::kNone;
 };
 
 // Sets `path` to `value`. See README.md for the exact rules.
@@ -161,5 +189,20 @@ EditResult RemoveValue(std::string_view text, const Path& path, bool keep_commen
 // comment with it (into an inline table: the comment follows that table on its line). A key that is not there is not an error (changed = false); a `to` that is
 // already used, or under something that is not a table, is refused.
 EditResult RenameValue(std::string_view text, const Path& from, const Path& to);
+
+// ---- Whole tables: one entry such as [rule.<id>], [widget.<id>] or [menu.<id>] ----
+
+// What a table inside the entry's table is. A rule's `pin_to = { ... }` is a field of the rule; [menu.work.ci] is a menu node of its own beside [menu.work].
+enum class TablesInside {
+  kFields,   // rules, widgets, panels, the tables of a mode
+  kEntries,  // menus: they are left alone, and neither edit takes, gives or counts one
+};
+
+// Removes the table at `path`, written as [path]: its header, its keys and what stands between them, and the comment lines directly above the header (README.md says
+// when those stay). Comments after its last key stay. A table that is not there is not an error (changed = false, reason kNotThere).
+EditResult RemoveTable(std::string_view text, const Path& path, TablesInside inside);
+// Makes the table at `path` hold exactly `values`: keys that are not in `values` go, those that differ get the new value in place, missing ones are added after the last
+// key. A table that is not there is written at the end of the file. A table that already holds `values`, however it is written, is left as it is (changed = false).
+EditResult SetTable(std::string_view text, const Path& path, const Value& values, TablesInside inside);
 
 }  // namespace crescent::config

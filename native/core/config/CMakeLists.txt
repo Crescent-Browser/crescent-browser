@@ -9,6 +9,12 @@ target_link_libraries(crescent_config_test PRIVATE crescent_config_core)
 target_compile_options(crescent_config_test PRIVATE ${CRESCENT_STRICT} ${CRESCENT_NO_EXCEPTIONS})
 add_test(NAME crescent_config COMMAND crescent_config_test)
 
+# The edits of one whole [table] (v0.2 entry sync): bytes, refusals, the readers of rules, menus, layout and modes, a seeded random test, broken and large files.
+add_executable(crescent_config_table_edit_test ${CMAKE_CURRENT_SOURCE_DIR}/test/table_edit_test.cc)
+target_link_libraries(crescent_config_table_edit_test PRIVATE crescent_config_core)
+target_compile_options(crescent_config_table_edit_test PRIVATE ${CRESCENT_STRICT} ${CRESCENT_NO_EXCEPTIONS})
+add_test(NAME crescent_config_table_edit COMMAND crescent_config_table_edit_test)
+
 # The loader's portable half (folder rules, layering, status document, write preparation).
 add_executable(crescent_config_loader_test ${CMAKE_CURRENT_SOURCE_DIR}/test/loader_test.cc)
 target_link_libraries(crescent_config_loader_test PRIVATE crescent_config_core)
@@ -56,6 +62,12 @@ add_executable(crescent_config_commands_test ${CMAKE_CURRENT_SOURCE_DIR}/test/co
 target_link_libraries(crescent_config_commands_test PRIVATE crescent_config_core)
 target_compile_options(crescent_config_commands_test PRIVATE ${CRESCENT_STRICT} ${CRESCENT_NO_EXCEPTIONS})
 add_test(NAME crescent_config_commands COMMAND crescent_config_commands_test ${PROJECT_SOURCE_DIR}/chromium/crescent/defaults/commands.jsonc)
+
+# The edits of one entry of commands.jsonc (v0.2 entry sync): bytes, commas and comments, refusals, the file's reader, seeded random tests, broken and large files.
+add_executable(crescent_config_commands_edit_test ${CMAKE_CURRENT_SOURCE_DIR}/test/commands_edit_test.cc)
+target_link_libraries(crescent_config_commands_edit_test PRIVATE crescent_config_core)
+target_compile_options(crescent_config_commands_edit_test PRIVATE ${CRESCENT_STRICT} ${CRESCENT_NO_EXCEPTIONS})
+add_test(NAME crescent_config_commands_edit COMMAND crescent_config_commands_edit_test)
 
 # Hooks (issue #279, PR 6): events and arguments, which files run and why one does not, the order, debounce and queue rules, status text.
 add_executable(crescent_config_hooks_test ${CMAKE_CURRENT_SOURCE_DIR}/test/hooks_test.cc)

@@ -1,7 +1,7 @@
 // Copyright 2026 Crescent Authors. MIT License.
 // A small JSON parser that also accepts the two things people expect of a hand-edited config file (JSON with comments, "JSONC", as VS Code reads it): `//` and
 // `/* */` comments and a comma after the last item of a list or object. It reads text into the same config::Value the TOML parser makes, so the loader's merge,
-// status and warning code serve both formats (issue #279, PR 5b: commands.jsonc). It is only a reader: Crescent writes no JSONC, and Settings never changes a
+// status and warning code serve both formats (issue #279, PR 5b: commands.jsonc). It is only a reader; commands_edit.h changes one entry of commands.jsonc. Settings never changes a
 // .jsonc file.
 //
 // What it accepts, exactly:

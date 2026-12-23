@@ -8,7 +8,7 @@ Chromium (the browser's `config_service` does the reading, watching and writing)
 
 | File | What it is |
 | --- | --- |
-| `toml.h` | The whole public API: `Value`, `Parse`, `Serialize`, `SerializeDocument`, `FormatKey`, `Merge`, `SetValue`, `RemoveValue`, `RenameValue`. |
+| `toml.h` | The whole public API: `Value`, `Parse`, `Serialize`, `SerializeDocument`, `FormatKey`, `Merge`, `SetValue`, `RemoveValue`, `RenameValue`, `RemoveTable`, `SetTable`. |
 | `parser.cc` | A TOML 1.0.0 parser written from the specification. Optionally records where every table header and key/value line sits (for the editor). |
 | `numeric.cc` | UTF-8 checking, the date-time grammar, and locale-free conversion between decimal text and `double` (correctly rounded in both directions, shortest round-trip text out). No `strtod`, `snprintf` or stream is used, so the process locale can never change what a file means. |
 | `value.cc` | The value model, `Equivalent`, `Merge`. |
@@ -47,6 +47,7 @@ Chromium (the browser's `config_service` does the reading, watching and writing)
 | `key_sequence.h`, `key_sequence.cc` | `KeySequenceTracker`: the state machine of a sequence in use, the time given as an argument. |
 | `jsonc.h`, `jsonc.cc` | A JSON parser that also accepts `//` and `/* */` comments and trailing commas, into the same `Value` (see "commands.jsonc" below). |
 | `commands_map.h`, `commands_map.cc` | `commands.jsonc`'s overlay rule, entries, limits and URL templates (see "commands.jsonc" below). |
+| `commands_edit.h`, `commands_edit.cc` | `SetCommandEntry` and `RemoveCommandEntry`: one entry of `commands.jsonc` changed in its text (see "One entry of commands.jsonc" below). |
 | `provider_rows.h`, `provider_rows.cc` | `ParseProviderRows`: a provider program's output into rows, with every limit of the output table (see "Live results" in the commands.jsonc section below). Nothing is started here. |
 | `provider_cache.h`, `provider_cache.cc` | `ProviderCache`: a provider's answers kept for `cache_seconds`, at most 32 queries per provider, time given as an argument. |
 | `menus_map.h`, `menus_map.cc` | `menus.toml`'s nodes (overrides, rows, groups), limits, order and the two-file rule (see "menus.toml" below). |
@@ -68,6 +69,7 @@ Chromium (the browser's `config_service` does the reading, watching and writing)
 | `program_queue.h`, `program_queue.cc` | Which waiting program starts next, per kind (how many at once, how many wait, what replaces what). Nothing is started here. |
 | `program_status.h` | `ProgramEntry`: one line of `config-status.json`'s `programs` list (`resolved` is the declared full path, `real` the same with every link followed, filled when the status is written); `ProgramLastRun` and `LastRunIsOf`, which join a run to the entry that names the same program. |
 | `test/config_test.cc`, `test/loader_test.cc`, `test/settings_map_test.cc`, `test/links_map_test.cc`, `test/rules_map_test.cc`, `test/downloads_map_test.cc`, `test/layout_map_test.cc`, `test/modes_map_test.cc`, `test/jsonc_test.cc`, `test/commands_map_test.cc`, `test/menus_map_test.cc`, `test/provider_rows_test.cc`, `test/provider_cache_test.cc`, `test/live_folders_map_test.cc`, `test/durations_test.cc`, `test/hooks_test.cc`, `test/migrations_test.cc`, `test/command_registry_test.cc`, `test/keybindings_map_test.cc`, `test/keybindings_edit_test.cc`, `test/keybindings_lines_test.cc`, `test/key_sequence_test.cc`, `test/code_item_test.cc`, `test/unicode_normalize_test.cc`, `test/mod_manifest_test.cc`, `test/mod_widgets_test.cc`, `test/mods_load_test.cc`, `test/mods_page_test.cc` | The tests (see below). |
+| `test/config_test.cc`, `test/table_edit_test.cc`, `test/loader_test.cc`, `test/settings_map_test.cc`, `test/links_map_test.cc`, `test/rules_map_test.cc`, `test/downloads_map_test.cc`, `test/layout_map_test.cc`, `test/modes_map_test.cc`, `test/jsonc_test.cc`, `test/commands_map_test.cc`, `test/commands_edit_test.cc`, `test/menus_map_test.cc`, `test/provider_rows_test.cc`, `test/provider_cache_test.cc`, `test/live_folders_map_test.cc`, `test/durations_test.cc`, `test/hooks_test.cc`, `test/migrations_test.cc`, `test/command_registry_test.cc`, `test/keybindings_map_test.cc`, `test/keybindings_edit_test.cc`, `test/key_sequence_test.cc`, `test/code_item_test.cc`, `test/unicode_normalize_test.cc`, `test/mod_manifest_test.cc`, `test/mod_widgets_test.cc`, `test/mods_load_test.cc`, `test/mods_page_test.cc` | The tests (see below). |
 
 ## What is supported
 
@@ -115,9 +117,9 @@ the result is `kParseError` with the position. Everything the editor does is one
   A key that is not there is not an error (`changed = false`).
 - **Inside an inline table** (`bind = { command = "x", priority = "both" }`): the whole inline table value is rewritten in the library's one-line form.
 - **Line endings and the byte order mark:** a file's line-ending style (the first line end decides: LF or CRLF) and a leading BOM are kept; new lines use
-  the file's style.
+  the file's style. A file with only a byte order mark, or a mark and a blank line, counts as empty: a first section gets no blank line (or no second one) above it.
 - **Refused (`kUnsupported`, with a message), never guessed:** any key inside `[[arrays of tables]]` or any other array; setting a name that is a table
-  (a `[section]`, an implied table, an array of tables) to a value; removing a whole table; a path that runs into a value that is not a table.
+  (a `[section]`, an implied table, an array of tables) to a value; removing a whole table (`RemoveTable` below does that); a path that runs into a value that is not a table.
   `kInvalidArgument`: an empty path, text that is not UTF-8, a value nested deeper than 64 levels.
 - **Rename** (`RenameValue(text, from, to)`, for migrations): within one section only the key's own bytes change, so the line stays where it is with its
   comment; a move to another table removes the line and adds one there, with the value and the trailing comment. Moved into an inline table, the comment follows
@@ -125,6 +127,32 @@ the result is `kParseError` with the position. Everything the editor does is one
   that is not a table, is refused.
 - **Self-check:** after every edit the output is parsed again and compared with the original document plus exactly the requested change (when removing, empty
   tables are ignored because dotted keys vanish with their last key). If it does not match, the result is `kSelfCheckFailed` and no text is returned.
+
+### One whole table
+
+`RemoveTable(text, path, inside)` and `SetTable(text, path, values, inside)` edit one entry that is a table: `[rule.<id>]`, `[widget.<id>]`, `[panel.<id>]`, `[menu.<id>]`,
+a table of a mode. Every byte outside the entry stays: comments, blank lines, order, line ends, a byte order mark and a missing last newline. Nothing in the browser
+calls them yet.
+
+- **`inside` says what a table inside the entry is.** `kFields` (rules, widgets, panels, modes): a field, as in `pin_to = { space = "Work" }`. `kEntries` (menus): an entry of
+  its own. `[menu.work.ci]` stays when `[menu.work]` goes, and `SetTable` neither takes nor touches it.
+- **Remove** takes the header, the keys and everything between them, and the comment lines directly above the header, with no blank line between. **Comments that stay:** the
+  first lines of the file, also when they touch the header (they may be about the whole file); a block with a blank line below it; what follows the last key, such as a
+  key that is commented out. Blank lines around the entry stay too, so two can meet. A table that is not there is no error (`changed = false`, reason `kNotThere`).
+- **Set** makes the entry hold exactly `values`. A key that is right keeps its bytes. A key that differs gets its new value in place, and keeps the comment behind it. A key
+  that is not in `values` goes with its line; a comment line above it stays. New keys go after the last one, with its indentation. A list over several lines
+  that changes becomes one line, and comments inside it are lost. A table that is not there is written at the end of the file after a blank line. A table that already holds `values` changes no
+  byte, however it is written.
+- **Refused,** each with an `EditReason` beside the message: a file that does not parse (this includes a table written twice), an entry written with dotted keys, as an inline
+  table, as or with an array of tables, or with a part under a header of its own (`kFields`); a name that is a value; a menu group that is only implied, or one with
+  a child written between its own keys; an edit that would change the order of the tables that stay, those inside the entry too (`order` ties go by the file's order); a value TOML cannot hold (null, bytes that are not UTF-8); a path or value too
+  deep; a file that would pass 1 MiB (known before the text is made) or 100,000 values. A file that is past a limit already gives that limit's reason with `kParseError`.
+- **The order, by example.** A table stands where the file first names it. With `[menu.user.jira]`, `[menu.user.other]`, `[menu.user.jira.board]`, removing `user.jira` would put
+  `user.jira.board` behind `user.other`, so it is refused (`kOrder`). So is removing `tab.archive` from `tab.archive`, `site.x`, `tab.close`: the group `tab` would move behind `site`. The first level of
+  the file (`menu`, `rule`, the sections of a mode) is not compared.
+- **Self-check:** the new text is parsed and must equal the old document plus exactly this change. Here empty tables count.
+
+The editor does not know which file it edits. Whether `rules.toml`'s reader takes a field is for the caller to ask that reader, before it sets the entry.
 
 Limits of the editor: it never reorders, re-indents or reflows existing lines; it does not preserve the formatting *inside* an inline table or array that it
 has to rewrite; a changed value is written as a basic (double-quoted) string whatever quote style the old one had; comment lines are never edited (a commented
@@ -162,7 +190,7 @@ on the shipped defaults alone and says why in Settings and in `config-status.jso
 config folder are written only by `WriteValue`/`RemoveValue` (a change the person made), `CopyExample`/`ResetFile` (a button the person pressed) and the migrations of a new version
 (below). Nothing else creates, changes or deletes anything there, not the loader, not the watcher, not the installation of an update. (The "Open config folder" button may create the empty folder.) The status file `config-status.json` lives in the user data directory.
 
-**Known files:** `settings.toml`, `keybindings.toml`, `links.toml`, `commands.jsonc`, `menus.toml`, `live-folders.toml`, `rules.toml`, `downloads.toml`, `layout.toml`, `local/paths.toml` (`kKnownFiles`). `settings.toml` is read for the settings in the map below, `links.toml` for the link rules in "links.toml" below, `commands.jsonc` for the command-bar entries in "commands.jsonc" below and `menus.toml` for the menus in "menus.toml" below and `live-folders.toml` for the Live Folders in "live-folders.toml" below, `keybindings.toml` for the shortcuts in "keybindings.toml" below, `rules.toml` is checked and applied as in "rules.toml" below, `downloads.toml` holds the rules in "downloads.toml" below (the browser loads it and reads no rule yet), and `layout.toml` is checked as in "layout.toml" below (only a mod's line is drawn). A file that is not in the list is never read or written. The format comes from the name (`FormatOfFile`): a name ending in `.jsonc` is JSON with comments (`ParseJsonc`), any other is TOML. `ParseFile` and `MergeFile` (the shipped default overlaid by the user's file: `Merge` for TOML, `OverlayCommandsChecked` for `commands.jsonc`) are what `LoadLayer` uses, so the fail-soft rule, the status line, `config-status.json` and the warnings are the same for both. Only TOML files can be written (`IsWritableFormat`): `PrepareWrite` and the service's `WriteValue`/`RemoveValue` refuse a `.jsonc` file ("Crescent reads this file but never changes it"), because Crescent has no editor for JSONC.
+**Known files:** `settings.toml`, `keybindings.toml`, `links.toml`, `commands.jsonc`, `menus.toml`, `live-folders.toml`, `rules.toml`, `downloads.toml`, `layout.toml`, `local/paths.toml` (`kKnownFiles`). `settings.toml` is read for the settings in the map below, `links.toml` for the link rules in "links.toml" below, `commands.jsonc` for the command-bar entries in "commands.jsonc" below and `menus.toml` for the menus in "menus.toml" below and `live-folders.toml` for the Live Folders in "live-folders.toml" below, `keybindings.toml` for the shortcuts in "keybindings.toml" below, `rules.toml` is checked and applied as in "rules.toml" below, `downloads.toml` holds the rules in "downloads.toml" below (the browser loads it and reads no rule yet), and `layout.toml` is checked as in "layout.toml" below (only a mod's line is drawn). A file that is not in the list is never read or written. The format comes from the name (`FormatOfFile`): a name ending in `.jsonc` is JSON with comments (`ParseJsonc`), any other is TOML. `ParseFile` and `MergeFile` (the shipped default overlaid by the user's file: `Merge` for TOML, `OverlayCommandsChecked` for `commands.jsonc`) are what `LoadLayer` uses, so the fail-soft rule, the status line, `config-status.json` and the warnings are the same for both. Only TOML files can be written (`IsWritableFormat`): `PrepareWrite` and the service's `WriteValue`/`RemoveValue` refuse a `.jsonc` file ("Crescent reads this file but never changes it"): they change one key, and this file has entries. `commands_edit.h` changes one entry; nothing calls it yet.
 
 **One file, two layers** (`LoadLayer`): the effective value is `Merge(shipped default, user file)`. The user file is read as at most 1 MiB (`kMaxUserFileBytes`); a symbolic link is
 read like a file (dotfile managers use them) and marked `symlink` so that writes are refused. The fail-soft rule: when the user file does not parse, is unreadable or is too large,
@@ -327,6 +355,27 @@ Command-bar entries a person writes in a file (issue #279, PR 5b). The file is J
 **The overlay** (`OverlayCommandsChecked`, which `LoadLayer` uses for this file; `OverlayCommands` is its merged value alone): the id rules are checked on each file before they meet. The shipped file may only use `crescent.` ids; the person's file adds entries with `user.` ids, and may use a `crescent.` id only to change an entry the shipped file defines; any other `crescent.` id and every other first part is refused with a warning ("start yours with `user.`"). The shipped entries come first; a user entry with a shipped entry's id replaces that entry field by field (it keeps the keys the user entry does not name; a list such as `aliases` is replaced whole); any other user entry is added after them. A second user entry with the same id is a duplicate and is reported. `LayerOutput::command_origins` says, for each item of the merged list, which file it was written in and its place there (and the refusal of an entry the id rules turned away), which is what the warnings' numbers are. The shipped default (`chromium/crescent/defaults/commands.jsonc`) sets `"commands": []` and shows the examples above in comments, including `open`, `steps`, `run` and `provider`.
 
 The browser half (`chromium/crescent/command_file_entries.*`, `command_bar.cc`) is described in `docs/implementation-status.md`. Settings never writes `commands.jsonc`.
+
+### One entry of commands.jsonc
+
+`SetCommandEntry(text, entry)` and `RemoveCommandEntry(text, id)` (`commands_edit.h`) change one entry of the person's file, found by its id. Every byte outside the entry
+stays, but for one comma. Nothing in the browser calls them yet.
+
+- **Set** writes the entry on one line. One that is there is replaced in its place, and comments inside it are lost; comments around it stay. One that already reads the same is left as it is,
+  however it is written. A new one goes behind the last one: on a line of its own with the same indentation when the last one has its own lines, else beside it. The list
+  keeps its habit of a comma after the last entry. Comments that start on the last one's line stay with it: the comma goes behind the entry, the new one behind the comments. A file without a list gets one, and an empty file gets the object too.
+- **Remove** takes the entry and one comma, and the whole lines when nothing else is on them. With those lines go the comment behind the entry on its last line and the comment
+  lines directly above it, with no blank line between. **Comments that stay:** the first lines under the list's `[` (they may be about the whole list), a block with a blank line
+  below it, one that is not on a line of its own (a line that holds the comma is not a comment line), and every comment when the entry shares a line with something else. This is the rule of `RemoveTable`. When the
+  last entry goes and had no comma behind it, the comma before it goes too.
+- **Refused,** each with an `EditReason`: a file that does not parse, a `commands` that is no list (`null` too), an id that two entries have, an entry that `ResolveCommands` refuses when it
+  reads it alone (an unknown key, a `crescent.` id, no title, ...), a value that no field takes (null, a fraction, bytes that are not UTF-8), nesting past 64 levels, a new entry in a file that has
+  200, a change to an entry past the first 200, a file that would pass 1 MiB or 100,000 values. Removing an id that is not there is no error
+  (`kNotThere`).
+- **Steps** are read beside the entries of the file that they name. Refused (`kBadValue`): a step that names its own entry, one that has steps or a provider, one the reader refuses, or an id that is no command.
+  Not refused: a `user.` or `crescent.` id that is not in the file, as the entry may come later or be one of Crescent's. Not looked at: whether an entry that changes or goes is named by the steps
+  of another. The message is the reader's, and counts the entry as "entry 1".
+- **Self-check:** the new text is parsed and must equal the old document plus exactly this change.
 
 ## keybindings.toml (`keybindings_map.h`, `key_sequence.h`)
 
