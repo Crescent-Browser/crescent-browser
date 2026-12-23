@@ -142,6 +142,7 @@ struct WindowStateFacts {
   bool target_maximized = false;
   bool target_minimized = false;
   bool same_place = false;  // The target already has the source's bounds and restored bounds.
+  bool same_bounds = false;  // It has the source's bounds, whatever its restored ones.
 };
 struct WindowStatePlan {
   bool restore = false;              // First: until the target is neither minimized nor maximized.
@@ -153,6 +154,8 @@ struct WindowStatePlan {
 inline WindowStatePlan PlanWindowState(const WindowStateFacts& facts) {
   WindowStatePlan plan;
   if (facts.source_maximized && facts.target_maximized && !facts.target_minimized && facts.same_place) return plan;
+  // Two ordinary windows at one place. Setting the same bounds again would end the target's snap.
+  if (!facts.source_maximized && !facts.source_minimized && !facts.target_maximized && !facts.target_minimized && facts.same_bounds) return plan;
   plan.restore = facts.target_maximized || facts.target_minimized;
   plan.set_bounds = true;
   plan.use_restored_bounds = facts.source_maximized || facts.source_minimized;

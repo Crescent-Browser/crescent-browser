@@ -1102,6 +1102,9 @@ void SpacePictures() {
   crescent::WindowStateFacts state;
   crescent::WindowStatePlan plan = crescent::PlanWindowState(state);
   CHECK(plan.set_bounds && !plan.use_restored_bounds && !plan.changes_state());
+  state.same_bounds = true;  // There already, perhaps snapped: left alone.
+  plan = crescent::PlanWindowState(state);
+  CHECK(!plan.set_bounds && !plan.changes_state());
   state.target_minimized = true;
   plan = crescent::PlanWindowState(state);
   CHECK(plan.restore && plan.set_bounds && !plan.use_restored_bounds && !plan.maximize);
