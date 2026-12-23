@@ -32,12 +32,20 @@ struct StoredSession {
   std::string relationship{};
   // The account service's own id for the account (stable; an email address can change). Empty for a session saved before this was kept: the next session check fills it in.
   std::string account_id{};
-  // The accounts origin that issued the token: it is sent nowhere else. Empty for a session saved before this was kept, which is the deployed production service's.
+  // The accounts origin that issued the token: it is sent nowhere else. Empty for a session saved before this was kept (SessionBelongsTo).
   std::string origin{};
 };
 
-// Whether `accounts_origin` is the service that issued this session.
-bool SessionBelongsTo(const StoredSession& session, const GURL& accounts_origin);
+// A build people are given (tools/chromium-args.production.gn), as against one somebody built.
+#if defined(OFFICIAL_BUILD)
+inline constexpr bool kReleasedBuild = true;
+#else
+inline constexpr bool kReleasedBuild = false;
+#endif
+// Whether `accounts_origin` is the service that issued this session. One saved with no service named is from a build that kept one file for every service
+// (--crescent-accounts-origin): in a released build it is production's, the only service a person is given, so nobody is signed out by the update; in any other build it
+// may be the development service's or a local one's, so it goes nowhere and the person signs in again.
+bool SessionBelongsTo(const StoredSession& session, const GURL& accounts_origin, bool released_build = kReleasedBuild);
 
 bool IsValidSessionToken(std::string_view token);
 // An account id as the service sends it: 1 to 128 printable ASCII characters without spaces.

@@ -721,10 +721,12 @@ void Storage() {
     CHECK(!OpenSession(*refused, *saved));  // a launch whose prompt was refused cannot open it, and does not lose it
     CHECK(!OpenSession(*AllowedEncryptor("another"), *saved));
   }
-  // A token goes only to the service that issued it. One saved before the issuer was kept is the production service's, so nobody is signed out by the update.
-  const GURL production(kProductionAccountsOrigin), local("http://127.0.0.1:8790"), other("http://127.0.0.1:8791");
+  // A token goes only to the service that issued it. One saved before the issuer was kept is the production service's in a released build, so nobody is signed out by the update; a build
+  // somebody made may have saved it from the development service or a local one, into the same file: it goes nowhere.
+  const GURL production(kProductionAccountsOrigin), development(kDevelopmentAccountsOrigin), local("http://127.0.0.1:8790"), other("http://127.0.0.1:8791");
   CHECK(opened->origin.empty());
-  CHECK(SessionBelongsTo(*opened, production) && !SessionBelongsTo(*opened, local));
+  CHECK(SessionBelongsTo(*opened, production, /*released_build=*/true) && !SessionBelongsTo(*opened, local, true) && !SessionBelongsTo(*opened, development, true));
+  CHECK(!SessionBelongsTo(*opened, production, /*released_build=*/false) && !SessionBelongsTo(*opened, development, false) && !SessionBelongsTo(*opened, local, false));
   StoredSession issued = session;
   issued.origin = local.spec();
   const auto issued_sealed = SealSession(*encryptor, issued);

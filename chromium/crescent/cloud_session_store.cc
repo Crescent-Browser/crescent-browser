@@ -68,8 +68,9 @@ std::optional<StoredSession> ParseNativeSession(std::string token, std::string_v
   return VerifiedSession(std::move(token), json->FindDict("user"));
 }
 
-bool SessionBelongsTo(const StoredSession& session, const GURL& accounts_origin) {
-  return GURL(session.origin.empty() ? std::string(kProductionAccountsOrigin) : session.origin) == accounts_origin;
+bool SessionBelongsTo(const StoredSession& session, const GURL& accounts_origin, bool released_build) {
+  if (session.origin.empty()) return released_build && accounts_origin == GURL(kProductionAccountsOrigin);
+  return GURL(session.origin) == accounts_origin;
 }
 
 base::FilePath SessionFilePath(const base::FilePath& profile_dir, const GURL& accounts_origin) {
