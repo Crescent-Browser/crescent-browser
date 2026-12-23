@@ -3131,71 +3131,111 @@ void MacSync::WriteRoundRecord(uint64_t id, bool record_changed, std::string rec
   if (!queued) EndRound(id, true);
 }
 
+namespace {
+
+// What one Profile's files must hold after a commit.
+struct ProfileOnDisk {
+  base::FilePath file;
+  base::DictValue present;
+  std::vector<std::string> absent;
+  std::string folder;
+  std::string name;
+  bool is_default = false;
+  bool has_name = false;
+};
+
+// The first preference whose file does not hold what was expected, by its key ("name in Local State" for that copy of the name); empty when all are there.
+std::string FirstNotOnDisk(const std::vector<ProfileOnDisk>& checks, const base::FilePath& local_state_file) {
+  for (const ProfileOnDisk& check : checks) {
+    if ((!check.present.empty() || !check.absent.empty()) && !VerifyPreferencesAndAbsent(check.file, check.present, check.absent)) {
+      for (const auto [key, value] : check.present) {
+        base::DictValue one;
+        one.Set(key, value.Clone());
+        if (!VerifyPreferencesAndAbsent(check.file, one, {})) return key;
+      }
+      return check.absent.empty() ? std::string("file") : "one of the cleared: " + base::JoinString(check.absent, ", ");
+    }
+    if (check.has_name && !VerifyProfileNameInLocalState(local_state_file, check.folder, check.name, check.is_default)) return "name in Local State";
+  }
+  return std::string();
+}
+
+}  // namespace
+
 // Commits the prefs of `profiles` and READS THEM BACK (a commit's callback reports no result): everything an apply round changes in a Profile must be what the disk holds before the round counts: the Spaces,
 // the folders and the stored library (or their absence, when the round cleared them), the Profile's name and its default-name flag in the Profile's own Preferences, AND the same name in Local State, where the
 // Profile Attributes keep it (a rename that reached one file and not the other is not saved). `done` gets false when any of them is not there, or a Profile went away meanwhile.
-void MacSync::CommitProfilesVerified(std::vector<Profile*> profiles, base::OnceCallback<void(bool)> done) {
+// What is expected is read BEFORE the commit: the windows note their pins a moment after a round made them, and a value read after the commit would then be one the file was never asked to hold. The same change
+// can still be written over the file before it is read, and another program can hold the file open for a moment (a virus scanner on Windows), so a difference is looked at again, with a new commit, before it counts.
+void MacSync::CommitProfilesVerified(std::vector<Profile*> profiles, base::OnceCallback<void(bool)> done, int tries) {
   if (profiles.empty()) {
     std::move(done).Run(true);
     return;
   }
   std::vector<base::WeakPtr<Profile>> weak;
-  for (Profile* profile : profiles) weak.push_back(profile->GetWeakPtr());
-  auto verify = base::BindOnce(
-      [](std::vector<base::WeakPtr<Profile>> profiles, base::OnceCallback<void(bool)> done) {
-        struct Expect {
-          base::FilePath file;
-          base::DictValue present;
-          std::vector<std::string> absent;
-          std::string folder;
-          std::string name;
-          bool is_default = false;
-          bool has_name = false;
-        };
-        std::vector<Expect> checks;
-        auto* manager = g_browser_process ? g_browser_process->profile_manager() : nullptr;
-        base::FilePath local_state_file;
-        if (manager) local_state_file = manager->user_data_dir().Append(chrome::kLocalStateFilename);
-        for (const base::WeakPtr<Profile>& profile : profiles) {
-          if (!profile) {
-            std::move(done).Run(false);  // a Profile that went away: its prefs cannot be vouched for
-            return;
-          }
-          PrefService* prefs = profile->GetPrefs();
-          Expect check;
-          check.file = profile->GetPath().Append(chrome::kPreferencesFilename);
-          // Every preference an apply round can change: a value it set must be on disk, and one it cleared must be gone from the file (prefs_on_disk.h; the pins are lists).
-          ExpectOnDisk(*prefs, {kWorkspaceRegistryPref, kSidebarFoldersPref, kImportedLibraryPref, kKeptPinsPref, kRemovedPinsPref, ::prefs::kProfileName, ::prefs::kProfileUsingDefaultName},
-                       &check.present, &check.absent);
-          // The Profile Attributes' own copy of the name (Local State, `profile.info_cache.<folder>.name`). The round WRITES the name pref, so the same stored name is what is verified: never the entry's display
-          // name (GetLocalProfileName), which is an enterprise label for a managed Profile and then differs from `name` for good. Nothing was written when the pref holds its default.
-          if (manager) {
-            if (const PrefService::Preference* pref = prefs->FindPreference(::prefs::kProfileName); pref && !pref->IsDefaultValue()) {
-              check.folder = profile->GetPath().BaseName().AsUTF8Unsafe();
-              check.name = prefs->GetString(::prefs::kProfileName);
-              check.is_default = prefs->GetBoolean(::prefs::kProfileUsingDefaultName);
-              check.has_name = true;
-            }
-          }
-          checks.push_back(std::move(check));
-        }
-        base::ThreadPool::PostTaskAndReplyWithResult(
-            FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_VISIBLE, base::TaskShutdownBehavior::BLOCK_SHUTDOWN},
-            base::BindOnce([](std::vector<Expect> checks, base::FilePath local_state_file) {
-              for (const Expect& check : checks) {
-                if ((!check.present.empty() || !check.absent.empty()) && !VerifyPreferencesAndAbsent(check.file, check.present, check.absent)) return false;
-                if (check.has_name && !VerifyProfileNameInLocalState(local_state_file, check.folder, check.name, check.is_default)) return false;
-              }
-              return true;
-            }, std::move(checks), std::move(local_state_file)),
-            std::move(done));
-      },
-      std::move(weak), std::move(done));
-  auto barrier = base::BarrierClosure(profiles.size() + 1, std::move(verify));
+  std::vector<ProfileOnDisk> checks;
+  auto* manager = g_browser_process ? g_browser_process->profile_manager() : nullptr;
+  base::FilePath local_state_file;
+  if (manager) local_state_file = manager->user_data_dir().Append(chrome::kLocalStateFilename);
   for (Profile* profile : profiles) {
-    for (const char* key : {kWorkspaceRegistryPref, kSidebarFoldersPref, kImportedLibraryPref, kKeptPinsPref, kRemovedPinsPref}) MarkForWriting(profile->GetPrefs(), key);  // (a write that failed is made again)
-    profile->GetPrefs()->CommitPendingWrite(barrier);
+    weak.push_back(profile->GetWeakPtr());
+    PrefService* prefs = profile->GetPrefs();
+    for (const char* key : {kWorkspaceRegistryPref, kSidebarFoldersPref, kImportedLibraryPref, kKeptPinsPref, kRemovedPinsPref}) MarkForWriting(prefs, key);  // (a write that failed is made again)
+    ProfileOnDisk check;
+    check.file = profile->GetPath().Append(chrome::kPreferencesFilename);
+    // Every preference an apply round can change: a value it set must be on disk, and one it cleared must be gone from the file (prefs_on_disk.h; the pins are lists).
+    ExpectOnDisk(*prefs, {kWorkspaceRegistryPref, kSidebarFoldersPref, kImportedLibraryPref, kKeptPinsPref, kRemovedPinsPref, ::prefs::kProfileName, ::prefs::kProfileUsingDefaultName},
+                 &check.present, &check.absent);
+    // The Profile Attributes' own copy of the name (Local State, `profile.info_cache.<folder>.name`). The round WRITES the name pref, so the same stored name is what is verified: never the entry's display
+    // name (GetLocalProfileName), which is an enterprise label for a managed Profile and then differs from `name` for good. Nothing was written when the pref holds its default.
+    if (manager) {
+      if (const PrefService::Preference* pref = prefs->FindPreference(::prefs::kProfileName); pref && !pref->IsDefaultValue()) {
+        check.folder = profile->GetPath().BaseName().AsUTF8Unsafe();
+        check.name = prefs->GetString(::prefs::kProfileName);
+        check.is_default = prefs->GetBoolean(::prefs::kProfileUsingDefaultName);
+        check.has_name = true;
+      }
+    }
+    checks.push_back(std::move(check));
   }
+  auto judged = base::BindOnce(
+      [](base::WeakPtr<MacSync> self, std::vector<base::WeakPtr<Profile>> profiles, base::OnceCallback<void(bool)> done, int tries, std::string missing) {
+        if (missing.empty()) {
+          std::move(done).Run(std::ranges::all_of(profiles, [](const base::WeakPtr<Profile>& profile) { return !!profile; }));  // (a Profile that went away: its prefs cannot be vouched for)
+          return;
+        }
+        LOG(WARNING) << "sync: not on disk as written: " << missing << (tries > 1 ? "; written again" : "");
+        if (self) self->Qa(base::DictValue().Set("event", "prefs-differ").Set("what", missing).Set("tries", tries));
+        if (!self || tries <= 1) {
+          std::move(done).Run(false);
+          return;
+        }
+        base::SequencedTaskRunner::GetCurrentDefault()->PostDelayedTask(
+            FROM_HERE,
+            base::BindOnce(
+                [](base::WeakPtr<MacSync> self, std::vector<base::WeakPtr<Profile>> weak, base::OnceCallback<void(bool)> done, int tries) {
+                  std::vector<Profile*> profiles;
+                  for (const base::WeakPtr<Profile>& profile : weak) {
+                    if (profile) profiles.push_back(profile.get());
+                  }
+                  if (!self || profiles.size() != weak.size()) {
+                    std::move(done).Run(false);
+                    return;
+                  }
+                  self->CommitProfilesVerified(std::move(profiles), std::move(done), tries);
+                },
+                self, std::move(profiles), std::move(done), tries - 1),
+            base::Milliseconds(250));
+      },
+      weak_.GetWeakPtr(), std::move(weak), std::move(done), tries);
+  auto verify = base::BindOnce(
+      [](std::vector<ProfileOnDisk> checks, base::FilePath local_state_file, base::OnceCallback<void(std::string)> judged) {
+        base::ThreadPool::PostTaskAndReplyWithResult(FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_VISIBLE, base::TaskShutdownBehavior::BLOCK_SHUTDOWN},
+                                                     base::BindOnce(&FirstNotOnDisk, std::move(checks), std::move(local_state_file)), std::move(judged));
+      },
+      std::move(checks), std::move(local_state_file), std::move(judged));
+  auto barrier = base::BarrierClosure(profiles.size() + 1, std::move(verify));
+  for (Profile* profile : profiles) profile->GetPrefs()->CommitPendingWrite(barrier);
   if (g_browser_process && g_browser_process->local_state()) g_browser_process->local_state()->CommitPendingWrite(barrier);
   else barrier.Run();
 }

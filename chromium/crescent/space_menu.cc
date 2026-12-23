@@ -1545,7 +1545,7 @@ std::optional<SpaceTabSpec> CarriedPin(tabs::TabInterface* tab) {
   SpaceTabSpec spec;
   spec.identity = TabArchiveIdentity(contents);
   spec.url = DisplaySpec(url);
-  spec.title = base::UTF16ToUTF8(contents->GetTitle());
+  spec.title = PinPageTitle(contents);
   spec.pinned = true;
   spec.name = PinName(contents);
   spec.emoji = PinEmoji(contents);
@@ -2312,7 +2312,7 @@ Captured CaptureSpace(Profile* source, const std::string& space_id) {
       out.live_titles.insert(spec.identity);
       // What another Profile is given never has a user name or password (crescent/url_display.h).
       spec.url = DisplaySpec(url);
-      spec.title = base::UTF16ToUTF8(contents->GetTitle());
+      spec.title = tab->IsPinned() ? PinPageTitle(contents) : base::UTF16ToUTF8(contents->GetTitle());
       spec.pinned = tab->IsPinned();
       if (spec.pinned && !pins.insert(spec.identity).second) continue;
       // The page's name and emoji go with it, pinned or in Today.
