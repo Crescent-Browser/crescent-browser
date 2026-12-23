@@ -327,6 +327,92 @@ index e5ec35a6b5..4c52de8aa4 100644
    // Timer for the total time spent running beforeunload handlers across all
    // browsers during a shutdown attempt.
    // This is emplaced when TryToCloseBrowsers() begins processing and is reset
+diff --git a/chrome/browser/shell_integration_win.cc b/chrome/browser/shell_integration_win.cc
+index 9b0fc8d752..4e60bc66a2 100644
+--- a/chrome/browser/shell_integration_win.cc
++++ b/chrome/browser/shell_integration_win.cc
+@@ -160,6 +160,8 @@ std::wstring GetExpectedAppId(const base::CommandLine& command_line,
+     prefix = install_static::GetBaseAppId();
+   } else {
+     app_name = ShellUtil::GetBrowserModelId(is_per_user_install);
++    // Crescent: the id every Profile shares, as in GetAppUserModelIdForBrowser.
++    profile_path = user_data_dir.AppendASCII(chrome::kInitialProfile);
+   }
+   CHECK(!app_name.empty(), base::NotFatalUntil::M162);
+ 
+@@ -898,7 +900,13 @@ std::wstring GetAppUserModelIdForApp(const std::wstring& app_name,
+                                profile_path);
+ }
+ 
+-std::wstring GetAppUserModelIdForBrowser(const base::FilePath& profile_path) {
++std::wstring GetAppUserModelIdForBrowser(const base::FilePath& path) {
++  // Crescent: one button on the taskbar for every Profile. A Space of another
++  // Profile is a step away in the same place, and a button that moved, or left
++  // the pinned icon, would be another app.
++  const base::FilePath profile_path =
++      path.empty() ? path
++                   : path.DirName().AppendASCII(chrome::kInitialProfile);
+   return GetAppUserModelIdImpl(
+       std::wstring(),
+       ShellUtil::GetBrowserModelId(InstallUtil::IsPerUserInstall()),
+diff --git a/chrome/browser/taskbar/taskbar_decorator_win.cc b/chrome/browser/taskbar/taskbar_decorator_win.cc
+index 75904415b2..180bd16f8a 100644
+--- a/chrome/browser/taskbar/taskbar_decorator_win.cc
++++ b/chrome/browser/taskbar/taskbar_decorator_win.cc
+@@ -20,12 +20,7 @@
+ #include "base/task/single_thread_task_runner.h"
+ #include "base/task/thread_pool.h"
+ #include "base/win/scoped_gdi_object.h"
+-#include "chrome/browser/browser_process.h"
+-#include "chrome/browser/profiles/avatar_menu.h"
+-#include "chrome/browser/profiles/profile.h"
+-#include "chrome/browser/profiles/profile_attributes_storage.h"
+ #include "chrome/browser/profiles/profile_avatar_icon_util.h"
+-#include "chrome/browser/profiles/profile_manager.h"
+ #include "skia/ext/font_utils.h"
+ #include "skia/ext/image_operations.h"
+ #include "skia/ext/legacy_display_globals.h"
+@@ -194,37 +189,9 @@ void DrawTaskbarDecoration(gfx::NativeWindow window, const gfx::Image* image) {
+ }
+ 
+ void UpdateTaskbarDecoration(Profile* profile, gfx::NativeWindow window) {
+-  if (profile->IsGuestSession() ||
+-      // Browser process and profile manager may be null in tests.
+-      (g_browser_process && g_browser_process->profile_manager() &&
+-       g_browser_process->profile_manager()
+-               ->GetProfileAttributesStorage()
+-               .GetNumberOfProfiles() <= 1)) {
+-    taskbar::DrawTaskbarDecoration(window, nullptr);
+-    return;
+-  }
+-
+-  // We need to draw the taskbar decoration. Even though we have an icon on the
+-  // window's relaunch details, we draw over it because the user may have
+-  // pinned the badge-less Chrome shortcut which will cause Windows to ignore
+-  // the relaunch details.
+-  // TODO(calamity): ideally this should not be necessary but due to issues
+-  // with the default shortcut being pinned, we add the runtime badge for
+-  // safety. See crbug.com/41070028.
+-  gfx::Image decoration;
+-  AvatarMenu::ImageLoadStatus status = AvatarMenu::GetImageForMenuButton(
+-      profile->GetPath(), &decoration, kOverlayIconSize);
+-
+-  // If the user is using a Gaia picture and the picture is still being loaded,
+-  // wait until the load finishes. This taskbar decoration will be triggered
+-  // again upon the finish of the picture load.
+-  if (status == AvatarMenu::ImageLoadStatus::LOADING ||
+-      status == AvatarMenu::ImageLoadStatus::PROFILE_DELETED ||
+-      status == AvatarMenu::ImageLoadStatus::BROWSER_SHUTTING_DOWN) {
+-    return;
+-  }
+-
+-  taskbar::DrawTaskbarDecoration(window, &decoration);
++  // Crescent: no avatar over the icon. A window stands for every Profile (its
++  // Spaces change them in place), as the one icon in the Dock does.
++  taskbar::DrawTaskbarDecoration(window, nullptr);
+ }
+ 
+ }  // namespace taskbar
 diff --git a/chrome/browser/ui/BUILD.gn b/chrome/browser/ui/BUILD.gn
 index 22fe33a44c..e9588cbceb 100644
 --- a/chrome/browser/ui/BUILD.gn
@@ -417,6 +503,31 @@ index 9f57d54c46..91325836b2 100644
    WaitForViewportSizeToMatchDisplay(new_browser);
  }
  #endif  // BUILDFLAG(IS_WIN)
+diff --git a/chrome/browser/ui/startup/startup_browser_creator.cc b/chrome/browser/ui/startup/startup_browser_creator.cc
+index 9e9d7a1f26..9d1b49cc94 100644
+--- a/chrome/browser/ui/startup/startup_browser_creator.cc
++++ b/chrome/browser/ui/startup/startup_browser_creator.cc
+@@ -42,6 +42,9 @@
+ #if BUILDFLAG(IS_MAC)
+ #include "crescent/first_pull_gate.h"
+ #endif
++#if BUILDFLAG(IS_WIN)
++#include "crescent/workspace_commands.h"
++#endif
+ #include "chrome/browser/app_mode/app_mode_utils.h"
+ #include "chrome/browser/apps/app_service/app_service_proxy.h"
+ #include "chrome/browser/apps/app_service/app_service_proxy_factory.h"
+@@ -1565,6 +1568,10 @@ void StartupBrowserCreator::ProcessLastOpenedProfiles(
+         !HasPendingUncleanExit(profile)) {
+       continue;
+     }
++#if BUILDFLAG(IS_WIN)
++    // Crescent: after a crash one Profile's window stays on screen.
++    const base::ScopedClosureRunner crashed = crescent::CrashedStart(profile);
++#endif
+     // Only record a launch mode histogram for |last_used_profile|. Pass a
+     // null launch_mode_recorder for other profiles.
+     LaunchBrowser((profile == last_used_profile) ? command_line
 diff --git a/chrome/browser/ui/startup/startup_browser_creator_impl.cc b/chrome/browser/ui/startup/startup_browser_creator_impl.cc
 index 4f96f2427b..2df8a67dfa 100644
 --- a/chrome/browser/ui/startup/startup_browser_creator_impl.cc
@@ -664,6 +775,249 @@ index 435af88d36..8401f05682 100644
      ":custom_corners",
      ":custom_corners_background",
      ":custom_floating_corner",
+diff --git a/chrome/browser/ui/views/frame/browser_desktop_window_tree_host_win.cc b/chrome/browser/ui/views/frame/browser_desktop_window_tree_host_win.cc
+index 234e7a390a..9df8641cf5 100644
+--- a/chrome/browser/ui/views/frame/browser_desktop_window_tree_host_win.cc
++++ b/chrome/browser/ui/views/frame/browser_desktop_window_tree_host_win.cc
+@@ -20,8 +20,6 @@
+ #include "base/win/windows_version.h"
+ #include "chrome/browser/browser_process.h"
+ #include "chrome/browser/lifetime/application_lifetime_desktop.h"
+-#include "chrome/browser/profiles/profile_avatar_icon_util.h"
+-#include "chrome/browser/profiles/profile_manager.h"
+ #include "chrome/browser/themes/theme_service.h"
+ #include "chrome/browser/themes/theme_service_factory.h"
+ #include "chrome/browser/ui/ui_features.h"
+@@ -34,7 +32,6 @@
+ #include "chrome/browser/ui/views/frame/tab_strip_region_view.h"
+ #include "chrome/browser/ui/views/frame/windows_caption_button.h"
+ #include "chrome/browser/ui/views/tabs/tab_strip.h"
+-#include "chrome/browser/win/app_icon.h"
+ #include "chrome/browser/win/titlebar_config.h"
+ #include "chrome/common/chrome_constants.h"
+ #include "components/policy/core/common/policy_pref_names.h"
+@@ -47,8 +44,6 @@
+ #include "ui/display/screen.h"
+ #include "ui/display/win/screen_win.h"
+ #include "ui/gfx/geometry/point.h"
+-#include "ui/gfx/image/image_family.h"
+-#include "ui/gfx/win/icon_util.h"
+ #include "ui/gfx/win/msg_util.h"
+ #include "ui/views/controls/menu/native_menu_win.h"
+ 
+@@ -239,9 +234,6 @@ BrowserDesktopWindowTreeHostWin::BrowserDesktopWindowTreeHostWin(
+       browser_view_(browser_view),
+       browser_widget_(browser_widget),
+       virtual_desktop_helper_(nullptr) {
+-  profile_observation_.Observe(
+-      &g_browser_process->profile_manager()->GetProfileAttributesStorage());
+-
+   // TODO(crbug.com/40118412) Make turning off this policy turn off
+   // native window occlusion on this browser win.
+   if (!g_browser_process->local_state()->GetBoolean(
+@@ -314,6 +306,14 @@ void BrowserDesktopWindowTreeHostWin::Show(
+   DesktopWindowTreeHostWin::Show(show_state, restore_bounds);
+ }
+ 
++void BrowserDesktopWindowTreeHostWin::HandleVisibilityChanged(bool visible) {
++  // Crescent: a Space of another Profile hides this window and shows its own.
++  // Windows hides a window's bubbles and dialogs with it only on minimizing:
++  // here they would stay on screen, over the other Profile's window.
++  ::ShowOwnedPopups(GetHWND(), visible);
++  DesktopWindowTreeHostWin::HandleVisibilityChanged(visible);
++}
++
+ void BrowserDesktopWindowTreeHostWin::HandleWindowMinimizedOrRestored(
+     bool restored) {
+   DesktopWindowTreeHostWin::HandleWindowMinimizedOrRestored(restored);
+@@ -397,15 +397,8 @@ void BrowserDesktopWindowTreeHostWin::HandleCreate() {
+   browser_window_property_manager_ =
+       BrowserWindowPropertyManager::CreateBrowserWindowPropertyManager(
+           browser_view_, GetHWND());
+-
+-  // Use the profile icon as the browser window icon, if there is more
+-  // than one profile. This makes alt-tab preview tabs show the profile-specific
+-  // icon in the multi-profile case.
+-  if (g_browser_process->profile_manager()
+-          ->GetProfileAttributesStorage()
+-          .GetNumberOfProfiles() > 1) {
+-    SetWindowIcon(/*badged=*/true);
+-  }
++  // Crescent: no Profile's avatar on the icon in the taskbar and Alt+Tab. A
++  // window stands for every Profile, as its Spaces change them in place.
+ }
+ 
+ void BrowserDesktopWindowTreeHostWin::HandleDestroying() {
+@@ -548,7 +541,6 @@ bool BrowserDesktopWindowTreeHostWin::ShouldWindowContentsBeTransparent()
+ }
+ 
+ void BrowserDesktopWindowTreeHostWin::ClientDestroyedWidget() {
+-  profile_observation_.Reset();
+   system_menu_.reset();
+   browser_window_property_manager_.reset();
+   browser_widget_ = nullptr;
+@@ -556,43 +548,6 @@ void BrowserDesktopWindowTreeHostWin::ClientDestroyedWidget() {
+   DesktopWindowTreeHostWin::ClientDestroyedWidget();
+ }
+ 
+-////////////////////////////////////////////////////////////////////////////////
+-// ProfileAttributesStorage::Observer overrides:
+-
+-void BrowserDesktopWindowTreeHostWin::OnProfileAvatarChanged(
+-    const base::FilePath& profile_path) {
+-  // If we're currently badging the window icon (>1 available profile),
+-  // and this window's profile's avatar changed, update the window icon.
+-  CHECK(browser_view_);
+-  if (browser_view_->browser()->GetProfile()->GetPath() == profile_path &&
+-      g_browser_process->profile_manager()
+-              ->GetProfileAttributesStorage()
+-              .GetNumberOfProfiles() > 1) {
+-    // If we went from 1 to 2 profiles, window icons should be badged.
+-    SetWindowIcon(/*badged=*/true);
+-  }
+-}
+-
+-void BrowserDesktopWindowTreeHostWin::OnProfileAdded(
+-    const base::FilePath& profile_path) {
+-  if (g_browser_process->profile_manager()
+-          ->GetProfileAttributesStorage()
+-          .GetNumberOfProfiles() == 2) {
+-    SetWindowIcon(/*badged=*/true);
+-  }
+-}
+-
+-void BrowserDesktopWindowTreeHostWin::OnProfileWasRemoved(
+-    const base::FilePath& profile_path,
+-    const std::u16string& profile_name) {
+-  if (g_browser_process->profile_manager()
+-          ->GetProfileAttributesStorage()
+-          .GetNumberOfProfiles() == 1) {
+-    // If we went from 2 profiles to 1, window icons should not be badged.
+-    SetWindowIcon(/*badged=*/false);
+-  }
+-}
+-
+ ////////////////////////////////////////////////////////////////////////////////
+ // BrowserDesktopWindowTreeHostWin, private:
+ 
+@@ -606,52 +561,6 @@ void BrowserDesktopWindowTreeHostWin::UpdateWorkspace() {
+                      weak_factory_.GetWeakPtr()));
+ }
+ 
+-SkBitmap GetBadgedIconBitmapForProfile(Profile* profile) {
+-  std::unique_ptr<gfx::ImageFamily> family = GetAppIconImageFamily();
+-  if (!family) {
+-    return SkBitmap();
+-  }
+-
+-  SkBitmap app_icon_bitmap = family
+-                                 ->CreateExact(profiles::kShortcutIconSizeWin,
+-                                               profiles::kShortcutIconSizeWin)
+-                                 .AsBitmap();
+-  if (app_icon_bitmap.isNull()) {
+-    return SkBitmap();
+-  }
+-
+-  ProfileAttributesEntry* entry =
+-      g_browser_process->profile_manager()
+-          ->GetProfileAttributesStorage()
+-          .GetProfileAttributesWithPath(profile->GetPath());
+-  if (!entry) {
+-    return SkBitmap();
+-  }
+-
+-  SkBitmap avatar_bitmap_2x = profiles::GetWin2xAvatarImage(entry);
+-  return profiles::GetBadgedWinIconBitmapForAvatar(app_icon_bitmap,
+-                                                   avatar_bitmap_2x);
+-}
+-
+-void BrowserDesktopWindowTreeHostWin::SetWindowIcon(bool badged) {
+-  // Keep the previous badged icon alive until the window has switched away
+-  // from it.
+-  base::win::ScopedGDIObject<HICON> previous_badged_icon =
+-      std::move(badged_icon_);
+-  HICON icon = nullptr;
+-  if (badged) {
+-    CHECK(browser_view_);
+-    badged_icon_ = IconUtil::CreateHICONFromSkBitmap(
+-        GetBadgedIconBitmapForProfile(browser_view_->browser()->GetProfile()));
+-    icon = badged_icon_.get();
+-  } else {
+-    icon = GetAppIcon();
+-  }
+-  SendMessage(GetHWND(), WM_SETICON, ICON_SMALL,
+-              reinterpret_cast<LPARAM>(icon));
+-  SendMessage(GetHWND(), WM_SETICON, ICON_BIG, reinterpret_cast<LPARAM>(icon));
+-}
+-
+ void BrowserDesktopWindowTreeHostWin::ShowViewsSystemMenuAtDefaultLocation() {
+   gfx::Point point = browser_widget_->non_client_view()
+                          ->frame_view()
+diff --git a/chrome/browser/ui/views/frame/browser_desktop_window_tree_host_win.h b/chrome/browser/ui/views/frame/browser_desktop_window_tree_host_win.h
+index 2f5e7d43e3..3c6404296b 100644
+--- a/chrome/browser/ui/views/frame/browser_desktop_window_tree_host_win.h
++++ b/chrome/browser/ui/views/frame/browser_desktop_window_tree_host_win.h
+@@ -14,10 +14,7 @@
+ 
+ #include "base/memory/raw_ptr.h"
+ #include "base/memory/weak_ptr.h"
+-#include "base/scoped_observation.h"
+ #include "base/task/sequenced_task_runner.h"
+-#include "base/win/scoped_gdi_object.h"
+-#include "chrome/browser/profiles/profile_attributes_storage.h"
+ #include "chrome/browser/ui/views/frame/browser_desktop_window_tree_host.h"
+ #include "ui/base/mojom/window_show_state.mojom-forward.h"
+ #include "ui/views/widget/desktop_aura/desktop_window_tree_host_win.h"
+@@ -34,8 +31,7 @@ class NativeMenuWin;
+ 
+ class BrowserDesktopWindowTreeHostWin
+     : public BrowserDesktopWindowTreeHost,
+-      public views::DesktopWindowTreeHostWin,
+-      public ProfileAttributesStorage::Observer {
++      public views::DesktopWindowTreeHostWin {
+  public:
+   BrowserDesktopWindowTreeHostWin(
+       views::internal::NativeWidgetDelegate* native_widget_delegate,
+@@ -75,21 +71,14 @@ class BrowserDesktopWindowTreeHostWin
+   views::FrameMode GetFrameMode() const override;
+   bool ShouldUseNativeFrame() const override;
+   bool ShouldWindowContentsBeTransparent() const override;
++  void HandleVisibilityChanged(bool visible) override;
+   void HandleWindowMinimizedOrRestored(bool restored) override;
+   void ClientDestroyedWidget() override;
+ 
+-  // ProfileAttributesStorage::Observer:
+-  void OnProfileAvatarChanged(const base::FilePath& profile_path) override;
+-  void OnProfileAdded(const base::FilePath& profile_path) override;
+-  void OnProfileWasRemoved(const base::FilePath& profile_path,
+-                           const std::u16string& profile_name) override;
+-
+   // Kicks off an asynchronous update of |workspace_|, and notifies
+   // WindowTreeHost of its value.
+   void UpdateWorkspace();
+ 
+-  void SetWindowIcon(bool badged);
+-
+   // Shows the custom Views system menu at the default location (top left).
+   void ShowViewsSystemMenuAtDefaultLocation();
+ 
+@@ -102,16 +91,6 @@ class BrowserDesktopWindowTreeHostWin
+   // The wrapped system menu itself.
+   std::unique_ptr<views::NativeMenuWin> system_menu_;
+ 
+-  // This is used to monitor when the window icon needs to be updated because
+-  // the icon badge has changed (e.g., avatar icon changed).
+-  base::ScopedObservation<ProfileAttributesStorage,
+-                          ProfileAttributesStorage::Observer>
+-      profile_observation_{this};
+-
+-  // The badged window icon, which this window created and owns. Empty while
+-  // the window shows the shared app icon, which must never be destroyed.
+-  base::win::ScopedGDIObject<HICON> badged_icon_;
+-
+   // This will be null pre Win10.
+   scoped_refptr<VirtualDesktopHelper> virtual_desktop_helper_;
+ 
 diff --git a/chrome/browser/ui/views/frame/browser_frame_view_win.cc b/chrome/browser/ui/views/frame/browser_frame_view_win.cc
 index 8bcc77c6b9..8783b33fc1 100644
 --- a/chrome/browser/ui/views/frame/browser_frame_view_win.cc
@@ -857,6 +1211,40 @@ index 77b14e7145..7f76f40d08 100644
  
    BrowserWindowInterface* const browser = browser_view_->browser();
    Profile* const profile = browser->GetProfile();
+diff --git a/chrome/browser/ui/views/frame/browser_window_property_manager_win.cc b/chrome/browser/ui/views/frame/browser_window_property_manager_win.cc
+index f81af1cfc8..ee52db3fda 100644
+--- a/chrome/browser/ui/views/frame/browser_window_property_manager_win.cc
++++ b/chrome/browser/ui/views/frame/browser_window_property_manager_win.cc
+@@ -86,26 +86,9 @@ void BrowserWindowPropertyManager::UpdateWindowProperties() {
+     }
+   }
+ 
+-  ProfileManager* const profile_manager = g_browser_process->profile_manager();
+-  ProfileShortcutManager* const shortcut_manager =
+-      profile_manager ? profile_manager->profile_shortcut_manager() : nullptr;
+-  // The profile manager may be null in testing.
+-
+-  base::FilePath icon_path;
+-  std::wstring command_line_string;
+-  std::wstring pinned_name;
+-  if ((browser->GetType() == BrowserWindowInterface::Type::TYPE_NORMAL ||
+-       browser->GetType() == BrowserWindowInterface::Type::TYPE_POPUP) &&
+-      shortcut_manager &&
+-      profile->GetPrefs()->HasPrefPath(prefs::kProfileIconVersion)) {
+-    // Set relaunch details to use profile.
+-    base::CommandLine command_line(base::CommandLine::NO_PROGRAM);
+-    shortcut_manager->GetShortcutProperties(profile->GetPath(), &command_line,
+-                                            &pinned_name, &icon_path);
+-    command_line_string = command_line.GetCommandLineString();
+-  }
+-  ui::win::SetAppDetailsForWindow(app_id, icon_path, 0, command_line_string,
+-                                  pinned_name, hwnd_);
++  // Crescent: no relaunch details of the Profile. The button stands for every
++  // Profile (GetAppUserModelIdForBrowser), so what is pinned from it is the app.
++  ui::win::SetAppIdForWindow(app_id, hwnd_);
+ }
+ 
+ // static
 diff --git a/chrome/browser/ui/views/frame/layout/browser_view_layout_delegate_impl.cc b/chrome/browser/ui/views/frame/layout/browser_view_layout_delegate_impl.cc
 index 59255f78f9..dfaf490be3 100644
 --- a/chrome/browser/ui/views/frame/layout/browser_view_layout_delegate_impl.cc
