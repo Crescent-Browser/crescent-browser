@@ -176,7 +176,7 @@ clean_after_days = 7
 
 A rule says which downloads it is for (`site`, `type`) and what to do with them (`folder`, `name`, `open_with`, `clean_after_days`). The first rule that matches wins. A rule never changes a warning. A table that is wrong is ignored on its own, with one warning, and every other table still applies. The whole file is described in [Download rules](downloads.md). Settings never changes this file. Crescent writes it only for **Copy example** and **Reset…** (when you ask) and when a new version's migration replaces an example you have not changed (see [Updates](#updates)).
 
-**The browser does not apply these rules yet.** `crescent config check` reads them.
+`open_with` is read and checked, and opens nothing yet.
 
 ### keybindings.toml
 

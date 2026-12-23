@@ -1,9 +1,9 @@
 <!-- Copyright 2026 Crescent Authors. MIT License. -->
 # downloads.toml
 
-Rules for downloads: where a file goes, what it is called, what opens it, and when it is moved to the Trash.
+Rules for downloads: where a file goes, what it is called, and when it is moved to the Trash. Opening a file (`open_with`) is not built yet: do not promise it.
 
-**The browser does not apply these rules yet.** `crescent config check` reads and checks the file. Tell the person that before you write one, and do not promise that a download will move.
+The browser applies a change to the downloads that start after you save. It does not read `local/downloads.toml` yet. On Windows only `name` works. `clean_after_days` needs `folder` or `name` in the same rule.
 
 ## A rule
 
@@ -37,7 +37,11 @@ name = "{date}-{name}"
 
 ## Opening
 
-`open_with = "default"` or `"{path:preview}"` (a name in `local/paths.toml`, and Run my programs on). `"default"` opens only images and plain text (txt, log). A `{path:name}` app also opens pdf, mp3, m4a, wav, flac, mp4, m4v, webm and ogg, so write one for those. Neither opens archives, programs, scripts, installers, disk images, Office files, unknown types, or files with a warning. A rule cannot turn a warning off; do not suggest that it can.
+`open_with` is read and checked, and nothing is opened: opening is not built yet. Say so if the person asks for it. A rule cannot turn a warning off; do not suggest that it can.
+
+## Clean-after
+
+`clean_after_days` moves the file to the Trash (never deletes it), on macOS, only while it is the same untouched file a rule placed. A file the person renamed, moved or edited stays, and so does one chosen in the Save panel, named by an extension or larger than 2 GiB. After the computer was off for more than two days, the first look moves nothing.
 
 ## Check
 

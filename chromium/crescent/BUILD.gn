@@ -239,6 +239,23 @@ source_set("download_names") {
   public = [ "download_names.h", "user_file_save.h" ]
   public_deps = [ "//base", "//third_party/icu" ]
 }
+# Download rules (downloads.toml, v0.2 step 5). The hook is what Chromium's download target determiner calls (patch 0021); the file work is apart from the browser so
+# the smoke runs it on real files. The browser side (download_rules.cc) is built with the browser view.
+source_set("download_rules_hook") {
+  sources = [ "download_rules_hook.cc", "download_rules_hook.h" ]
+  public = [ "download_rules_hook.h" ]
+  public_deps = [ "//base" ]
+}
+source_set("download_rules_files") {
+  sources = [ "download_cleanup.cc", "download_cleanup.h", "download_rules_files.cc", "download_rules_files.h" ]
+  public_deps = [ ":config_core", "//base" ]
+  deps = [ "//base:i18n", "//crypto" ]
+}
+executable("download_rules_smoke") {
+  testonly = true
+  sources = [ "download_rules_smoke.cc" ]
+  deps = [ ":config_core", ":download_rules_files", "//base", "//base/test:test_support", "//crypto" ]
+}
 # Declarations of Crescent notice and "Use Both" functions; the definitions
 # are compiled into //chrome/browser/ui/views/frame:browser_view.
 source_set("notices_public") {
