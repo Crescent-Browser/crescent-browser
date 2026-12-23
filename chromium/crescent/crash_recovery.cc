@@ -28,11 +28,13 @@ RestoredWindows::RestoredWindows() = default;
 RestoredWindows::~RestoredWindows() = default;
 
 void MakeUnpinned(sessions::SessionWindow& window, const PresentPins& present) {
+  std::set<split_tabs::SplitTabId> parted;  // the split views one of whose pages is made ordinary
   for (const auto& tab : window.tabs) {
     auto& data = tab->extra_data;
     const auto identity = data.find(kArchiveTabIdentityKey);
     if (!tab->pinned || identity == data.end() || !present.WasUnpinned(identity->second, tab->tab_id.id())) continue;
     tab->pinned = false;
+    if (tab->split_id) parted.insert(*tab->split_id);
     data.erase(identity);
     PinState state;
     state.saved_url = ReadSavedAddress(data[kRecoverySavedURLKey]);
@@ -46,6 +48,13 @@ void MakeUnpinned(sessions::SessionWindow& window, const PresentPins& present) {
     data[kRecoverySnoozeKey] = "0";
     data[kRecoveryPinAddedKey] = "0";
     data[kRecoveryPinOpenedKey] = "0";
+  }
+  // A split view is pinned or not as a whole. One with a page still pinned was taken apart before the unpin: none of its pages is in it any more, or the page left
+  // as a pin would answer for the ordinary one too (TabsToRestore) and that one would not come back.
+  for (const split_tabs::SplitTabId& split : parted) {
+    if (std::ranges::none_of(window.tabs, [&](const auto& tab) { return tab->pinned && tab->split_id == split; })) continue;
+    for (const auto& tab : window.tabs)
+      if (tab->split_id == split) tab->split_id.reset();
   }
 }
 
