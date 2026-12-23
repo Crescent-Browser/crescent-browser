@@ -147,6 +147,13 @@ inline bool InitializeWorkspaceRegistry(base::DictValue& data) {
   data = std::move(draft);
   return true;
 }
+// A Home made for a Profile that has been read for the Hub before (it has its sync id) and has no Space with no mark that the person deleted the last one: its Spaces were lost, not deleted. The Home is a stand-in (not sent
+// while it is untouched, bound to the first Space the Hub has: docs/plans/removals-without-questions.md, 7.9). Every place that makes a first Home for a Profile that may be one of those calls this.
+inline void MarkStandInIfSpacesWereLost(base::DictValue& fresh_registry, bool has_sync_id, bool spaces_removed) {
+  if (!has_sync_id || spaces_removed) return;
+  base::ListValue* spaces = fresh_registry.FindList("spaces");
+  if (spaces && spaces->size() == 1 && spaces->front().is_dict()) spaces->front().GetDict().Set("standin", true);
+}
 inline bool RenameSpace(base::DictValue& data, std::string_view id,
                         std::u16string_view value) {
   const auto name = NormalizeSpaceName(value);

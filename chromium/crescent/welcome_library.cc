@@ -51,6 +51,7 @@ std::string EnsureHomeSpace(PrefService* prefs) {
   }
   const std::string home = ResolveSpaceID(registry, "");
   if (prefs->GetDict(kWorkspaceRegistryPref).empty()) {
+    MarkStandInIfSpacesWereLost(registry, !prefs->GetString(kProfileSyncIdPref).empty(), prefs->GetBoolean(kProfileSpacesRemovedPref));
     prefs->SetDict(kWorkspaceRegistryPref, std::move(registry));
   }
   return home;

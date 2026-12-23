@@ -1923,7 +1923,7 @@ void GiveProfileItsFirstSpace(Profile* profile) {
   const std::string home_id = home ? *home : std::string();
   // A Profile that has been read for the Hub before (it has its sync id) and has lost its Spaces (not deleted: no mark says so) gets a stand-in Home: not sent while it is untouched, and bound to the first Space
   // the Hub has for the Profile (mac_sync.cc: BindStandIns), so that it is not made a second Home on every computer (docs/plans/removals-without-questions.md, 7.9).
-  if (home && !prefs->GetBoolean(kProfileSpacesRemovedPref) && !prefs->GetString(kProfileSyncIdPref).empty()) registry.FindList("spaces")->front().GetDict().Set(kSpaceStandInKey, true);
+  MarkStandInIfSpacesWereLost(registry, !prefs->GetString(kProfileSyncIdPref).empty(), prefs->GetBoolean(kProfileSpacesRemovedPref));
   const std::string removed = prefs->GetString(kProfileRemovedSpacePref);
   prefs->SetDict(kWorkspaceRegistryPref, std::move(registry));
   prefs->ClearPref(kProfileSpacesRemovedPref);  // it has a Space again: sync reads it as any Profile
