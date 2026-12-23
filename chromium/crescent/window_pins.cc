@@ -1343,6 +1343,46 @@ std::map<base::FilePath, std::set<std::string>>& PutBackPins() {
   return *pins;
 }
 
+// The identities of the pins session restore has brought back in this run, by Profile directory (NotePinRestored).
+std::map<base::FilePath, std::set<std::string>>& RestoredPins() {
+  static base::NoDestructor<std::map<base::FilePath, std::set<std::string>>> pins;
+  return *pins;
+}
+
+// A restored pin that stands for a saved one (kept_pins.h) is that pin: every copy of it takes the saved identity, so the Profile has one pin, now and at the next start.
+// What the copy shows is kept, as of any pin a window holds, and the identity it came back under is let go.
+void TakeSavedIdentity(Profile* profile, const std::vector<BrowserWindowInterface*>& windows, const std::string& held, const std::string& saved) {
+  if (const auto it = Snapshots().find(profile->GetPath()); it != Snapshots().end()) {
+    Collected& snapshot = it->second;
+    const bool there = snapshot.specs.contains(saved);
+    std::erase_if(snapshot.unique, [&](const PinCopy& copy) { return there && copy.identity == held; });
+    for (PinCopy& copy : snapshot.unique)
+      if (copy.identity == held) copy.identity = saved;
+    if (auto node = snapshot.specs.extract(held); !node.empty() && !there) {
+      node.key() = saved;
+      node.mapped().identity = saved;
+      snapshot.specs.insert(std::move(node));
+    }
+    if (auto node = snapshot.split_of.extract(held); !node.empty() && !there) {
+      node.key() = saved;
+      snapshot.split_of.insert(std::move(node));
+    }
+  }
+  ProfileDropsPin(profile->GetPath(), held);
+  for (BrowserWindowInterface* window : windows) {
+    for (tabs::TabInterface* tab : *window->GetTabStripModel()) {
+      content::WebContents* contents = tab->GetContents();
+      if (!tab->IsPinned() || TabArchiveIdentity(contents) != held) continue;
+      std::map<std::string, std::string> data;
+      PopulateStash(contents, &data);
+      data[kArchiveTabIdentityKey] = saved;
+      RestoreStash(contents, data);
+      SetPinned(contents, true);  // written to the session, and told to the other windows
+    }
+  }
+  ScheduleKeptSave(profile);
+}
+
 void PutBackKeptPins(base::WeakPtr<Profile> profile, const base::FilePath& path);
 
 void SchedulePutBack(Profile* profile) {
@@ -1410,6 +1450,7 @@ void PutBackKeptPins(base::WeakPtr<Profile> profile, const base::FilePath& path)
       if (!normal || !tab->IsPinned()) continue;
       const GURL saved = SavedURL(contents);
       own.pins[TabArchiveIdentity(contents)] = {SpaceForTab(window, tab), (saved.is_empty() ? contents->GetURL() : saved).spec()};
+      if (RestoredPins()[path].contains(TabArchiveIdentity(contents))) own.restored.insert(TabArchiveIdentity(contents));
     }
     if (normal) {
       windows.push_back(window);
@@ -1438,8 +1479,10 @@ void PutBackKeptPins(base::WeakPtr<Profile> profile, const base::FilePath& path)
   }
   const std::vector<RetainedPin>& carried = CarriedPins(profile.get());
   const std::vector<RetainedPin> order = WithCarriedPins(SnapshotPins(profile.get()), carried, {});
+  std::map<std::string, std::string> stands;
   const std::vector<std::vector<RetainedPin>> back =
-      PinsToPutBack(order, carried, held, elsewhere, PinsRemovedHere(profile.get()), spaces, folders, &PutBackPins()[path]);
+      PinsToPutBack(order, carried, held, elsewhere, PinsRemovedHere(profile.get()), spaces, folders, &PutBackPins()[path], &stands);
+  for (const auto& [restored, saved] : stands) TakeSavedIdentity(profile.get(), windows, restored, saved);
   for (size_t i = 0; i < windows.size(); ++i)
     if (!back[i].empty()) AddPinsBack(windows[i], order, back[i]);
 }
@@ -1876,6 +1919,11 @@ void NotePinLeftOpen(content::WebContents* contents, const std::string& identity
   if (!tab.is_valid()) return;
   AddLeftOpen(LeftOpenDue()[profile->GetPath()], identity, tab.id());
   ScheduleKeptSave(profile);
+}
+
+void NotePinRestored(content::WebContents* contents) {
+  Profile* profile = contents ? Profile::FromBrowserContext(contents->GetBrowserContext()) : nullptr;
+  if (profile && !profile->IsOffTheRecord()) RestoredPins()[profile->GetPath()].insert(TabArchiveIdentity(contents));
 }
 
 void AddRemovedPins(Profile* profile, PresentPins* present) {

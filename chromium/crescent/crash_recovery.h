@@ -27,6 +27,9 @@ class Profile;
 namespace sessions {
 struct SessionWindow;
 }
+namespace content {
+class WebContents;
+}
 
 namespace crescent {
 
@@ -117,6 +120,8 @@ void MakeUnpinned(sessions::SessionWindow& window, const PresentPins& present);
 // Tells `present` the pins removed from `profile` that a saved session may still hold, an unpin still waiting to be carried out included. Every restore asks it
 // (chrome/browser/sessions/session_restore.cc); it is defined with the window pins (window_pins.cc).
 void AddRemovedPins(Profile* profile, PresentPins* present);
+// Says a pin was brought back by a session restore, which tells it from one made since (kept_pins.h). Defined with the window pins too.
+void NotePinRestored(content::WebContents* contents);
 
 // Which tabs of a saved window to restore, in order. The panes of a split view
 // are kept or skipped together: the split is skipped when any pane of it is
