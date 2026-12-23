@@ -969,6 +969,11 @@ inline bool MayMintLinkCode(int signed_in, int same_account, bool leader) {
   return leader && same_account >= 1 && signed_in <= same_account;
 }
 
+// The loader's "Try again" (retryStart) is for the computer the account names as its Hub. It also goes on where this computer was named and the Hub here could not yet be given to
+// the account, because its vault had to be set aside and could not be moved (a file held open): nothing marks this computer as the host until that is through, and the button is
+// the page's only way to have it tried again. What it does is a lookup, never a claim.
+inline bool MayRetryStart(bool onboarding_host, bool vault_not_moved) { return onboarding_host || vault_not_moved; }
+
 // Whether a loaded Profile counts as "another Profile that keeps the account" for the one that wants to sign out: it is signed in (not signing out), to the same account, and its own sign-out has not
 // failed. A Profile stuck in a failed sign-out is not one that can keep the Hub: the same rule leaves it out of the Profiles that may link phones, so counting it would let this Profile sign out
 // and leave only a Profile that links nothing.

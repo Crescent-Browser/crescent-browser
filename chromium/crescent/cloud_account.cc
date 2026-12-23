@@ -933,7 +933,7 @@ void CloudAccount::Forget() {
   host_relationship_.clear();
   releasable_relationship_.clear();
   registered_relationship_.clear();
-  reused_old_hub_ = false;
+  reused_old_hub_ = vault_not_moved_ = false;
   session_.reset();
   confirmed_setup_relationship_.clear();
   setup_timer_.Stop();
@@ -2210,7 +2210,7 @@ void CloudAccount::OnboardingSetup(std::string action, SetupReply done) {
   // The loader's "Try again": a start that hangs or failed is let go, then the Hub starts the way "Start my Personal Hub" does (a lookup of the reservation this Mac already holds, never a claim).
   const bool restart = action == "retryStart";
   if (restart) {
-    if (!IsOnboardingHost()) { std::move(done).Run("conflict"); return; }
+    if (!MayRetryStart(IsOnboardingHost(), vault_not_moved_)) { std::move(done).Run("conflict"); return; }
     action = "resumeHost";
   }
   if (action == "release") {
@@ -2696,6 +2696,7 @@ void CloudAccount::GiveHubHere(std::string session, std::string action, SetupRep
       [](base::WeakPtr<CloudAccount> self, std::string session, std::string action, SetupReply done, int status, std::string body, hub_claim::End end, mac_sync::HubClaim claim) {
         if (!self) return;
         self->parking_host_ = false;
+        self->vault_not_moved_ = end == hub_claim::End::kNotMoved;
         if (end == hub_claim::End::kNotMoved) {
           std::move(done).Run("hostError");  // (nothing was given to anyone: the next look tries again)
           return;
