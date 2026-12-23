@@ -976,10 +976,10 @@ index 7dcb9271d7..4f34ee9a04 100644
  
    if (chrome::CanOpenTaskManager()) {
 diff --git a/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc b/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc
-index 6dd4a89352..c3ab29a06f 100644
+index 009dd83dc7..c41e6c51b1 100644
 --- a/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc
 +++ b/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc
-@@ -984,6 +984,14 @@ void VerticalTabStripRegionView::AddTabStripView(
+@@ -983,6 +983,14 @@ void VerticalTabStripRegionView::AddTabStripView(
      list->SetBackgroundColor(std::nullopt);
      list->SetHorizontalScrollBarMode(views::ScrollView::ScrollBarMode::kDisabled);
      list->SetOverflowGradientMask(views::ScrollView::GradientDirection::kVertical);
@@ -1048,10 +1048,22 @@ index 432dd10978..49d4d81f13 100644
      deps += [ "//ui/ozone" ]
    }
 diff --git a/chrome/browser/ui/views/tabs/common/tab_strip_view.cc b/chrome/browser/ui/views/tabs/common/tab_strip_view.cc
-index 661561403b..56c23d42bc 100644
+index 661561403b..53ee96961b 100644
 --- a/chrome/browser/ui/views/tabs/common/tab_strip_view.cc
 +++ b/chrome/browser/ui/views/tabs/common/tab_strip_view.cc
-@@ -980,7 +980,14 @@ void TabStripView::EnsureViewsVisibleInViewportPostLayout(
+@@ -889,6 +889,11 @@ void TabStripView::EnsureViewsVisibleInViewportPostLayout(
+   for (views::View* view : {target_views_tracker_->primary_view(),
+                             target_views_tracker_->secondary_view()}) {
+     if (view && Contains(view) && scroll_view->contents()->Contains(view)) {
++      // Crescent: a row hidden meanwhile (its group closed) keeps the place it
++      // had, which the list may no longer reach.
++      if (scroll_view != registered && !view->IsDrawn()) {
++        continue;
++      }
+       gfx::Rect view_bounds = GetBoundsInScrollViewContents(view, scroll_view);
+       if (!has_valid_views) {
+         combined_bounds = view_bounds;
+@@ -980,7 +985,14 @@ void TabStripView::EnsureViewsVisibleInViewportPostLayout(
            ? gfx::PointF(0, static_cast<float>(diff_avoid_overflow_gradient))
            : gfx::PointF(static_cast<float>(diff_avoid_overflow_gradient), 0);
  
@@ -2815,32 +2827,6 @@ index 1c77664e69..f5a8af1a04 100644
        theme->forced_colors() != ui::ColorProviderKey::ForcedColors::kNone) {
      const bool is_hover_or_pressed =
          (state == STATE_HOVERED || state == STATE_PRESSED);
-diff --git a/ui/views/controls/scroll_view.cc b/ui/views/controls/scroll_view.cc
-index bfa697bdbc..049f5c4aad 100644
---- a/ui/views/controls/scroll_view.cc
-+++ b/ui/views/controls/scroll_view.cc
-@@ -1005,6 +1005,7 @@ void ScrollView::Layout(PassKey) {
- 
-   ConstrainScrollToBounds(header_viewport_, header_,
-                           scroll_with_layers_enabled_);
-+  const gfx::PointF offset_before = CurrentOffset();
-   ConstrainScrollToBounds(contents_viewport_, contents_,
-                           scroll_with_layers_enabled_);
-   SchedulePaint();
-@@ -1013,6 +1014,13 @@ void ScrollView::Layout(PassKey) {
-     UpdateOverflowIndicatorVisibility(CurrentOffset());
-   }
- 
-+  // Crescent: whoever keeps other views in step with the scroll offset (the
-+  // Favorites kept on top of the sidebar's list) hears of an offset corrected
-+  // by the layout too, once the scroll bars know it.
-+  if (scroll_synchronizer_count_ > 0 && CurrentOffset() != offset_before) {
-+    on_contents_scrolled_.Notify();
-+  }
-+
-   // If registered, run the post-layout callback.
-   if (post_layout_callback_) {
-     // TODO(tluk): Consider adding a CHECK on needs_layout() once layout
 diff --git a/ui/views/widget/desktop_aura/desktop_window_tree_host_win.cc b/ui/views/widget/desktop_aura/desktop_window_tree_host_win.cc
 index 3c02443398..b2c8e91450 100644
 --- a/ui/views/widget/desktop_aura/desktop_window_tree_host_win.cc
