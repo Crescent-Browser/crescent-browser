@@ -119,12 +119,12 @@ bool IsTheFileDescribed(const base::FilePath& path, const blocking_pack::Pack& p
 }
 
 struct OnDisk {
-  std::optional<blocking_pack::Record> record;  // nothing: it cannot be read just now
+  BlockingPackState state;
   bool file_here = false;
 };
 OnDisk LookOnDisk(const base::FilePath& directory) {
-  OnDisk found{ReadBlockingPackRecord(directory)};
-  found.file_here = found.record && found.record->has_pack() && base::PathExists(directory.AppendASCII(found.record->file));
+  OnDisk found{ReadBlockingPackState(directory)};
+  found.file_here = found.state.record.has_pack() && base::PathExists(directory.AppendASCII(found.state.record.file));
   return found;
 }
 
@@ -224,8 +224,8 @@ void BlockingPackService::Check() {
                                                base::BindOnce(
                                                    [](base::WeakPtr<BlockingPackService> self, OnDisk found) {
                                                      if (!self) return;
-                                                     if (!found.record) return self->Finish("the record cannot be read");
-                                                     self->Fetch(std::move(*found.record), found.file_here);
+                                                     if (found.state.read == BlockingPackState::Read::kNotNow) return self->Finish("the record cannot be read");
+                                                     self->Fetch(std::move(found.state.record), found.file_here);
                                                    },
                                                    fetching_.GetWeakPtr()));
 }

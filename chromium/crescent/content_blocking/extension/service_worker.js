@@ -31,7 +31,7 @@ const STATE_KEY = 'crescentBlocking';          // written by the browser
 const APPLIED_KEY = 'crescentBlockingApplied'; // what these rules are, written here
 const REPORT_KEY = 'crescentBlockingReport';   // how the last install went (counts only)
 const ACK_KEY = 'crescentBlockingAck';         // {session, seq} of the state the last finished pass applied: what the browser waits for before it reloads a page
-const RECORD_FORMAT = 'r3';                    // the record's format: a record of another format is not believed (r3: which sites are narrow is part of it)
+const RECORD_FORMAT = 'r2';                    // the record's format: a record of another format is not believed (r2: the fingerprint covers each rule's action and condition)
 const VERIFIED_KEY = 'crescentBlockingVerified'; // in storage.session (gone when the browser quits): the rules were read back and found right, or put right, this browser session
 const IDS = {ads: 1, trackers: 100001, 'cookie-banners': 200001};
 const GROUP_SPAN = 100000;                     // each list owns the ids IDS[name] .. IDS[name] + GROUP_SPAN - 1 (the converter's ranges)
@@ -50,9 +50,6 @@ function normalizeState(raw) {
     adsAndTrackers: state.adsAndTrackers !== false,
     cookieBanners: state.cookieBanners !== false,
     sitesOff: [...new Set(sites)].sort().slice(0, MAX_SITES),
-    // Those of them that cover no host under them (gov.uk). A state without the list was written by a browser from before it, when every site was like that: until this browser
-    // has written its own, nothing is let through that was not.
-    narrowSites: [...new Set(Array.isArray(state.narrowSites) ? state.narrowSites.filter(h => sites.includes(h)) : sites)].sort(),
     session: typeof state.session === 'string' && /^[a-z0-9]{1,64}$/.test(state.session) ? state.session : '',   // which browser run wrote it, and the number of the write
     seq: Number.isSafeInteger(state.seq) && state.seq >= 0 ? state.seq : 0,
   };
@@ -63,11 +60,10 @@ async function readState() {
   return normalizeState(stored[STATE_KEY]);
 }
 
-// Is blocking off for a page's host? A site in the list covers itself and every host under it, or, a narrow one, itself and its "www." form.
-function siteIsOff(state, host) {
+// The key of a page: the exact host, lowercase, without a leading "www." (the rule of the per-site list).
+function siteKey(host) {
   host = String(host || '').toLowerCase();
-  const chain = domainChain(host);
-  return state.sitesOff.some(site => (state.narrowSites.includes(site) ? host === site || host === 'www.' + site : chain.includes(site)));
+  return host.startsWith('www.') ? host.slice(4) : host;
 }
 
 async function readJson(name) {
@@ -77,16 +73,13 @@ async function readJson(name) {
 
 // ------------------------------------------------------------------------------------------------------------------------------ network rules
 
-function siteRule(host, index, narrow) {
+function siteRule(host, index) {
   const escaped = host.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   return {
     id: SITE_ID_BASE + index, priority: SITE_PRIORITY, action: {type: 'allowAllRequests'},
-    condition: {regexFilter: '^https?://(' + (narrow ? 'www' : '[^/:@]+') + '\\.)?' + escaped + '(:[0-9]+)?([/?#]|$)', resourceTypes: ['main_frame']},
+    condition: {regexFilter: '^https?://(www\\.)?' + escaped + '(:[0-9]+)?([/?#]|$)', resourceTypes: ['main_frame']},
   };
 }
-
-const sameSites = (applied, state) => JSON.stringify([applied.sites || [], applied.narrow || []]) === JSON.stringify([state.sitesOff, state.narrowSites]);
-const siteRules = state => state.sitesOff.map((site, index) => siteRule(site, index, state.narrowSites.includes(site)));
 
 const regexChecked = new Map();
 async function regexIsSupported(rule) {
@@ -252,7 +245,7 @@ async function changedSinceLastPass() {
   const groups = applied.groups && typeof applied.groups === 'object' ? applied.groups : {};
   const wanted = wantedGroups(state);
   for (const name of Object.keys(wanted)) if (Boolean(groups[name] && groups[name].on) !== wanted[name]) return true;
-  return !sameSites(applied, state);
+  return JSON.stringify(applied.sites || []) !== JSON.stringify(state.sitesOff);
 }
 
 // The version of the lists (and of the record's format) the record is for.
@@ -296,19 +289,19 @@ async function applySitesOnly() {
   const wanted = wantedGroups(state);
   for (const name of Object.keys(wanted)) if (Boolean(groups[name] && groups[name].on) !== wanted[name]) return false;
   if (!(await isVouched())) return false;
-  if (sameSites(applied, state)) {
+  if (JSON.stringify(applied.sites || []) === JSON.stringify(state.sitesOff)) {
     // the same sites as the pass that vouches for the rules applied (a write of a new number, nothing else): nothing to change, and the browser is told so
     await finish(state, {...applied, version}, (await chrome.storage.local.get(REPORT_KEY))[REPORT_KEY] || totalsOf(groups, 0, 0, 0), false);
     return true;
   }
   const report = {regexLeftOut: 0};
-  const sites = await usable(siteRules(state), report);
+  const sites = await usable(state.sitesOff.map(siteRule), report);
   // every id of the per-site range is removed (an id that is not installed is ignored): the block is replaced whole, whatever the record says it held
   const remove = [];
   for (let i = 0; i < SITE_SPAN; i++) remove.push(SITE_ID_BASE + i);
   const cleared = await unvouch();                    // before the rules change: a pass stopped from here on does not leave the word of an earlier one standing
   const refused = await updateRules(remove, sites);
-  const record = {...applied, version, sites: state.sitesOff, narrow: state.narrowSites};
+  const record = {...applied, version, sites: state.sitesOff};
   const totals = totalsOf(groups, report.regexLeftOut, refused.length, 0);
   if (!cleared) totals.unverified = true;
   await finish(state, record, totals, true);
@@ -367,7 +360,7 @@ async function reconcile() {
   }
 
   // The per-site rules: replaced as a set when they are not what the list says (at most 500 of them).
-  const sites = await usable(siteRules(state), {regexLeftOut: 0});
+  const sites = await usable(state.sitesOff.map(siteRule), {regexLeftOut: 0});
   const haveSites = installed.get('sites') || [];
   const sitesInPlace = JSON.stringify(haveSites.map(ruleIdentity).sort()) === JSON.stringify(sites.map(ruleIdentity).sort());
   const siteLeftOut = state.sitesOff.length - sites.length;
@@ -388,7 +381,7 @@ async function reconcile() {
   if (!vouches) totals.unverified = true;
   // The record is what the installed rules are, written every time: a pass that finds the rules it wants already installed (it recovers a stopped one) still rewrites the record
   // from them, because the record it found may be the stopped pass's stale one (its list of sites says nothing of an exception that is installed), and it is about to vouch.
-  await finish(state, {version, groups: next, sites: state.sitesOff, narrow: state.narrowSites}, totals, true);
+  await finish(state, {version, groups: next, sites: state.sitesOff}, totals, true);
   // Only a pass that ran to its end, and could say it began, says so: one that was stopped is run again by the next worker that starts.
   await revouch(vouches);
 }
@@ -451,7 +444,7 @@ const own = (object, key) => (object && typeof object === 'object' && Object.pro
 // page that found no usable index (the fallback); content_script.js works out the same answer from the index, and tests/content_blocking_script.test.mjs holds the two equal.
 async function selectorsFor(host, tokens) {
   const state = await readState();
-  if (!state.cookieBanners || siteIsOff(state, host)) return {on: false, selectors: []};
+  if (!state.cookieBanners || state.sitesOff.includes(siteKey(host))) return {on: false, selectors: []};
   const data = await hiding();
   const chain = domainChain(String(host).toLowerCase());
   if (chain.some(domain => data.noHiding.includes(domain))) return {on: true, selectors: []};

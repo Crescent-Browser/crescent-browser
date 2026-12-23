@@ -1127,7 +1127,7 @@ executable("phone_sync_delete_smoke") {
 # Blocking ads, trackers and cookie banners on the computer (docs/plans/content-blocking-desktop.md): the rules that need no browser, with a smoke.
 source_set("content_blocking_policy") {
   public = [ "content_blocking_policy.h" ]
-  public_deps = [ "//base", "//net", "//url" ]
+  public_deps = [ "//base", "//url" ]
 }
 executable("content_blocking_smoke") {
   testonly = true

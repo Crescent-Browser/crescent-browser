@@ -21,8 +21,8 @@ namespace crescent {
 bool BlockingShieldShownFor(Profile* profile, const GURL& url);
 // Is blocking off for the page's site in this Profile? False for a page with no site.
 bool BlockingIsOffForSite(Profile* profile, const GURL& url);
-// The site the bubble's switch is about: the page's own, or, when a site above it is off, that one ("example.com" on shop.example.com). Empty when the page has none.
-std::string BlockingSiteName(Profile* profile, const GURL& url);
+// The key of the page's site, for the bubble's title; empty when it has none.
+std::string BlockingSiteName(const GURL& url);
 
 // Turns blocking off or on for the page's site, as `actor`. kChanged after a change; the extension then follows the preference (content_blocking_mirror.h).
 SiteChange SetBlockingForSite(Profile* profile, const GURL& url, bool off, BlockingActor actor);

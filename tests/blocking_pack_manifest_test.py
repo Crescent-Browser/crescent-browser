@@ -151,13 +151,15 @@ class BlockingPackManifest(unittest.TestCase):
                              (bpm.extension_id(b'a public key'), '1.2.3', crx.stat().st_size))
             self.assertTrue(ed25519.verify(ed25519.public_key(pem), payload, base64.b64decode(envelope['signatures'][0]['signature'])))
 
-    def test_a_version_is_one_set_of_contents(self):
-        before = bpm.make_manifest(**BASE)
-        bpm.check_after(bpm.make_manifest(**{**BASE, 'sequence': 8}), before)
-        bpm.check_after(bpm.make_manifest(**{**BASE, 'sequence': 8, 'pack': None}), before)
-        for change in ({}, {'sequence': 8, 'pack': {**PACK_1, 'sha256': 'cd' * 32}}):
+    def test_a_version_is_one_set_of_contents_for_good(self):
+        def of(sequence, version='4', digest='ab', **more):
+            return bpm.make_manifest(**{**BASE, 'sequence': sequence, 'pack': {**PACK_1, 'version': version, 'sha256': digest * 32}, **more})
+        history = [of(1), of(2, '5', 'cd'), of(3, pack=None)]
+        for fine in (of(4), of(4, '5', 'cd'), of(4, '6', 'ef'), of(4, pack=None)):
+            bpm.check_after(fine, history)
+        for wrong in (of(3), of(4, '4', 'ef'), of(4, '4.0', 'ab'), of(4, '4.0.0', 'ef'), of(4, '5', 'ab')):
             with self.assertRaises(ValueError):
-                bpm.check_after(bpm.make_manifest(**{**BASE, **change}), before)
+                bpm.check_after(wrong, history)
 
     def test_a_pack_whose_key_does_not_give_its_id_is_refused(self):
         with self.assertRaises(ValueError):

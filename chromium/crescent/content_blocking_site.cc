@@ -48,10 +48,9 @@ bool BlockingIsOffForSite(Profile* profile, const GURL& url) {
   return profile && key && SiteIsOff(BlockingSitesOff(profile->GetOriginalProfile()->GetPrefs()), *key);
 }
 
-std::string BlockingSiteName(Profile* profile, const GURL& url) {
+std::string BlockingSiteName(const GURL& url) {
   const auto key = SiteKey(url);
-  if (!key) return std::string();
-  return profile ? CoveringSiteOff(BlockingSitesOff(profile->GetOriginalProfile()->GetPrefs()), *key).value_or(*key) : *key;
+  return key ? *key : std::string();
 }
 
 SiteChange SetBlockingForSite(Profile* profile, const GURL& url, bool off, BlockingActor actor) {

@@ -1113,7 +1113,7 @@ void PageBar::UpdateShield() {
   const bool shown = ShieldShown();
   const bool off = shown && BlockingIsOffForSite(browser_view_->GetProfile(), url);
   shield_->SetIcon(off ? kShieldSlashedIcon : kShieldIcon);
-  const std::string site = BlockingSiteName(browser_view_->GetProfile(), url);
+  const std::string site = BlockingSiteName(url);
   shield_->SetTooltipText(shown ? std::u16string(ShieldTooltip(off)) : u"Blocking");
   // After the tooltip, which would otherwise be taken for the name: a screen reader hears the site too.
   shield_->GetViewAccessibility().SetName(shown ? ShieldAccessibleValue(site, off) : u"Blocking");
@@ -1141,8 +1141,8 @@ void PageBar::ToggleBlockingBubble() {
   ActivatePage();
   if (!ShieldShown()) return;
   const GURL url = page()->GetVisibleURL();
+  const std::string site = BlockingSiteName(url);
   Profile* profile = browser_view_->GetProfile();
-  const std::string site = BlockingSiteName(profile, url);
   blocking_delegate_ = std::make_unique<views::BubbleDialogDelegate>(shield_, views::BubbleBorder::TOP_RIGHT);
   blocking_delegate_->SetButtons(static_cast<int>(ui::mojom::DialogButton::kNone));
   blocking_delegate_->SetShowCloseButton(false);

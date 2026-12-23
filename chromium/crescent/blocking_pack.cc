@@ -76,25 +76,17 @@ base::FilePath BlockingPackDirectory() {
   return user_data.AppendASCII("Crescent Blocking Pack");
 }
 
-std::optional<blocking_pack::Record> ReadBlockingPackRecord(const base::FilePath& directory) {
-  if (directory.empty()) return std::nullopt;
+BlockingPackState ReadBlockingPackState(const base::FilePath& directory) {
+  using Read = BlockingPackState::Read;
+  if (directory.empty()) return {};
   base::File file(directory.AppendASCII(kBlockingPackStateFile), base::File::FLAG_OPEN | base::File::FLAG_READ);
-  if (!file.IsValid()) return file.error_details() == base::File::FILE_ERROR_NOT_FOUND ? std::make_optional<blocking_pack::Record>() : std::nullopt;
+  if (!file.IsValid()) return {.read = file.error_details() == base::File::FILE_ERROR_NOT_FOUND ? Read::kGood : Read::kNotNow};
   std::string json(kMaxStateSize, '\0');
   const std::optional<size_t> size = file.ReadAtCurrentPos(base::as_writable_byte_span(json));
-  if (!size) return std::nullopt;
+  if (!size) return {};
   json.resize(*size);
-  return blocking_pack::ReadRecord(json).value_or(blocking_pack::Record());
-}
-
-BlockingPackSelection ReadBlockingPackSelection(const base::FilePath& directory) {
-  const std::optional<blocking_pack::Record> record = ReadBlockingPackRecord(directory);
-  if (!record) return {};
-  if (!record->has_pack()) return {.read = true};
-  // The file may be gone (somebody cleaned up). A Profile that has the version needs no file, and one that has not waits for the next check, which fetches it again.
-  BlockingPackFile file{directory.AppendASCII(record->file), base::Version(record->version)};
-  if (!file.version.IsValid()) return {.read = true};
-  return {.read = true, .file = std::move(file)};
+  const std::optional<blocking_pack::Record> record = blocking_pack::ReadRecord(json);
+  return record ? BlockingPackState{Read::kGood, *record} : BlockingPackState{.read = Read::kDamaged};
 }
 
 bool IsUsableBlockingPack(const base::FilePath& crx, const std::string& version) {
@@ -116,8 +108,7 @@ bool IsUsableBlockingPack(const base::FilePath& crx, const std::string& version)
     if (!archive.ExtractCurrentEntryToString(kMaxExtensionManifestSize, &text)) return false;
     const std::optional<base::DictValue> manifest = base::JSONReader::ReadDict(text, base::JSON_PARSE_RFC);
     const std::string* found = manifest ? manifest->FindString("version") : nullptr;
-    const base::Version inside(found ? *found : std::string()), said(version);
-    return inside.IsValid() && said.IsValid() && inside == said;
+    return found && *found == version && base::Version(version).IsValid();  // to the letter: the manifest's rules for a version are stricter than Chromium's
   }
   return false;
 }

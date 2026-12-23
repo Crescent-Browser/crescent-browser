@@ -57,16 +57,18 @@ struct BlockingPackFile {
   base::Version version;
 };
 
-// What the state file says (blocking). A file that is not there, or is not a record, is an empty record: this computer never had a pack. One that cannot be read just now is
-// nothing at all: it may hold a sequence that must not be forgotten, or a pack that must not be taken away, so whoever asked changes nothing and asks again later.
-std::optional<blocking_pack::Record> ReadBlockingPackRecord(const base::FilePath& directory);
-
-// Which pack Profiles are to have. `read` false: not known just now.
-struct BlockingPackSelection {
-  bool read = false;
-  std::optional<BlockingPackFile> file;  // none: no pack
+// What the state file says (blocking).
+struct BlockingPackState {
+  enum class Read {
+    kGood,        // `record` is what it says; empty where there is no file: this computer never had a pack
+    kNotNow,      // it cannot be read at the moment: it may hold a sequence that must not be forgotten, so nobody does anything and everybody asks again later
+    kDamaged,     // it is not a record. No Profile loses its pack for that, and the next check writes a new one: it starts from no sequence, because a computer that waited for its
+                  // old one would never hear of a pack that is taken back
+  };
+  Read read = Read::kNotNow;
+  blocking_pack::Record record;
 };
-BlockingPackSelection ReadBlockingPackSelection(const base::FilePath& directory);
+BlockingPackState ReadBlockingPackState(const base::FilePath& directory);
 
 // Is this a pack Chromium will take: signed by the key our id stands for, and of this version? Chromium checks the same when it installs the file, in each Profile and long
 // after the file took the place of the last good one; so it is asked first.

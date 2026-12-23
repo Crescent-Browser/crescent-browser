@@ -19,22 +19,27 @@ int main() {
     BlockingHandover h(false);
     auto a = h.Started();
     Check(!a.wait_seconds && !a.write && !h.pack_blocks(), "without a pack the floor blocks and nothing waits");
-    a = h.Written();
+    a = h.Changed(true);
     Check(!a.wait_seconds && !a.write && !a.save, "a switch without a pack waits for nobody");
     a = h.PackLoaded();
     Check(a.write && a.wait_seconds && !h.pack_blocks(), "a new pack is told the state, and the floor blocks until it answers");
-    Check(h.Written().wait_seconds == crescent::kPackStartSeconds, "a worker that has not answered yet has the time of a start");
+    Check(a.wait_seconds == crescent::kPackStartSeconds && h.Changed(true).wait_seconds == 0, "a worker that has not answered yet has one long wait, which a switch does not renew");
     a = h.PackAcknowledged(true);
     Check(a.write && a.save && a.stop_waiting && h.pack_blocks(), "its answer hands over");
     a = h.PackAcknowledged(true);
     Check(!a.write && !a.save, "a second answer changes nothing");
-    a = h.Written();
+    a = h.Changed(true);
     Check(a.wait_seconds == crescent::kPackWaitSeconds && h.pack_blocks(), "a switch waits for the pack, not for long");
+    a = h.Changed(false);
+    Check(a.save && !h.pack_blocks(), "switching ad blocking off takes it out of charge there and then");
+    a = h.Changed(true);
+    Check(!h.pack_blocks(), "and switching it on again before any answer leaves the floor in charge");
+    a = h.Changed(false);
     a = h.PackAcknowledged(false);
-    Check(a.write && a.save && !h.pack_blocks(), "an answer to \"block nothing\" takes it out of charge");
+    Check(!a.write && !h.pack_blocks(), "an answer to \"block nothing\" does not put it back");
     a = h.PackAcknowledged(true);
     Check(a.write && a.save && h.pack_blocks(), "and one to \"block\" puts it back");
-    a = h.Written();
+    a = h.Changed(true);
     a = h.WaitEnded();
     Check(a.disable_pack && a.write && a.save && !h.pack_blocks(), "a silent pack is switched off and the floor takes over");
     a = h.PackUnloaded(false);
@@ -43,7 +48,7 @@ int main() {
   {
     BlockingHandover h(true);
     auto a = h.Started();
-    Check(a.wait_seconds && !a.write && h.pack_blocks(), "a start believes the last state");
+    Check(a.wait_seconds == crescent::kPackWaitSeconds && !a.write && h.pack_blocks(), "a start believes the last state, for as long as a pack takes to be there");
     a = h.PackLoaded();
     Check(a.write && a.wait_seconds && h.pack_blocks(), "the pack is told this run's state; the floor stays off");
     a = h.PackAcknowledged(true);
@@ -66,7 +71,7 @@ int main() {
     {
       BlockingHandover away(true);
       away.Started();
-      auto b = away.Written();
+      auto b = away.Changed(true);
       Check(b.write && b.save && b.stop_waiting && !away.pack_blocks(), "a switch while the pack is away does not wait for it");
     }
     h.PackLoaded();

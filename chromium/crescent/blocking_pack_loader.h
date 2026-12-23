@@ -12,6 +12,7 @@
 #include "base/callback_list.h"
 #include "base/memory/raw_ptr.h"
 #include "base/scoped_observation.h"
+#include "base/timer/timer.h"
 #include "base/values.h"
 #include "chrome/browser/extensions/external_loader.h"
 #include "crescent/blocking_pack.h"
@@ -34,7 +35,7 @@ class BlockingPackLoader : public extensions::ExternalLoader, public extensions:
   ~BlockingPackLoader() override;
 
   void Read();
-  void OnRead(BlockingPackSelection selection);
+  void OnRead(BlockingPackState state);
   void Reconcile();
   void ReconcileSoon();
   void Publish(base::DictValue listing);
@@ -55,6 +56,7 @@ class BlockingPackLoader : public extensions::ExternalLoader, public extensions:
   bool known_ = false;
   bool tried_ = false;
   std::optional<BlockingPackFile> wanted_;
+  base::OneShotTimer again_;
   base::DictValue published_;
 };
 

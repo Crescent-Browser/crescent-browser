@@ -244,7 +244,7 @@ try {
       ok('RULES_REACH_A_NEW_PROFILE', {rules: EXPECTED_RULES, msFromLaunch: installedMs});
       const state = await mirror(sw);
       const {session, seq, ...told} = state;
-      assert.deepEqual(told, {v: 1, adsAndTrackers: true, cookieBanners: true, sitesOff: [], narrowSites: []});
+      assert.deepEqual(told, {v: 1, adsAndTrackers: true, cookieBanners: true, sitesOff: []});
       assert.match(session, /^[0-9a-f]{16}$/, 'the run that wrote it');
       assert.ok(Number.isInteger(seq) && seq >= 1, 'the number of the write');
       ok('BROWSER_MIRRORS_ITS_PREFERENCES_INTO_THE_EXTENSION', state);
@@ -382,7 +382,7 @@ try {
       await finish(browser, profile);
     }
 
-    // --- 3. A site turned off (a preference of the Profile): that host and every host under it; another site still blocked; another Profile unaffected.
+    // --- 3. A site turned off (a preference of the Profile): exact host, www. folded in, a subdomain and another site still blocked; another Profile unaffected.
     {
       const profile = await newProfile('site', {prefs: sitesOffPrefs(['fixture.test'])});
       await mkdir(join(profile.udd, 'Profile 2'), {recursive: true});
@@ -394,14 +394,14 @@ try {
       const state = await mirror(sw);
       assert.deepEqual(state.sitesOff, ['fixture.test']);
       ok('A_SITE_IN_THE_PROFILE_LIST_REACHES_THE_EXTENSION', state);
-      for (const [host, expectLoads] of [['fixture.test', true], ['www.fixture.test', true], ['sub.fixture.test', true], ['other.test', false]]) {
+      for (const [host, expectLoads] of [['fixture.test', true], ['www.fixture.test', true], ['sub.fixture.test', false], ['other.test', false]]) {
         const {tab, since} = await load(browser, host, '/page.html');
         const loaded = myHits(ads, since).length > 0 && myHits(trackers, since).length > 0;
         assert.equal(loaded, expectLoads, `${host}: expected ${expectLoads ? 'everything to load' : 'blocking'}, ads reached the server: ${myHits(ads, since).length}`);
         assert.equal(await shows(tab, COOKIE_ID), expectLoads ? 'block' : 'none', `${host}: banner`);
         await tab.close();
       }
-      ok('A_SITE_OFF_LOADS_EVERYTHING_THERE_AND_UNDER_IT', {off: ['fixture.test', 'www.fixture.test', 'sub.fixture.test'], stillBlocked: ['other.test']});
+      ok('A_SITE_OFF_LOADS_EVERYTHING_AND_ONLY_THAT_HOST_(WWW_FOLDED_IN)', {off: ['fixture.test', 'www.fixture.test'], stillBlocked: ['sub.fixture.test', 'other.test']});
       await browser.stop();
       await auditNetLog(browser.netlog);
       // restart: the list is still there

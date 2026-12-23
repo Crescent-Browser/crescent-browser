@@ -51,8 +51,10 @@ function follow() { last = last.then(async () => {
   const state = (await chrome.storage.local.get(KEY))[KEY];
   if (!state) return;
   const allow = (id, condition) => ({id, priority: 100, action: {type: 'allowAllRequests'}, condition: {resourceTypes: ['main_frame'], ...condition}});
-  const add = !state.adsAndTrackers ? [allow(1, {})] : state.sitesOff.length ? [allow(1, {requestDomains: state.sitesOff})] : [];
-  await chrome.declarativeNetRequest.updateDynamicRules({removeRuleIds: [1], addRules: add});
+  const site = host => '^https?://(www\\\\.)?' + host.replaceAll('.', '\\\\.') + '(:[0-9]+)?([/?#]|$)';
+  const add = !state.adsAndTrackers ? [allow(1, {})] : state.sitesOff.map((host, i) => allow(i + 1, {regexFilter: site(host)}));
+  const had = await chrome.declarativeNetRequest.getDynamicRules();
+  await chrome.declarativeNetRequest.updateDynamicRules({removeRuleIds: had.map(r => r.id), addRules: add});
   await chrome.storage.local.set({[ACK]: {session: state.session, seq: state.seq}});
 }).catch(e => console.warn(e)); }
 chrome.storage.onChanged.addListener((c, area) => { if (area === 'local' && c[KEY]) follow(); });
@@ -105,7 +107,7 @@ const {port: PORT, hits, close} = await H.startServer((host, url) => {
   if (url.pathname === '/page.html') return {type: 'text/html', body: `<!doctype html><title>page</title><p>page</p>${AD_HOSTS.map(h => `<img src="http://${h}:${PORT}/a.gif">`).join('')}<img src="http://control.test:${PORT}/a.gif">`};
   return null;
 });
-const resolver = H.resolverRules({port: PORT, testHosts: [...AD_HOSTS, 'control.test', 'fixture.test', 'sub.fixture.test', 'other.test', 'www.co.uk', 'shop.co.uk']});
+const resolver = H.resolverRules({port: PORT, testHosts: [...AD_HOSTS, 'control.test', 'fixture.test', 'sub.fixture.test', 'www.fixture.test', 'other.test']});
 const F9 = {[String(2183)]: {key: 120, modifiers: 2 | 4, priority: 'browser'}};      // the command that turns blocking off and on for a site, on a chord of the test Profile
 
 async function newProfile(name, {ads = true, prefs = {}} = {}) {
@@ -210,7 +212,7 @@ try {
     await browser.cdp.send('Target.closeTarget', {targetId});
     ok('A_PRIVATE_WINDOW_IS_BLOCKED_TOO');
   }
-  // --- 4. The switch for one site: off and on again, with the reload after both have answered; hosts under the site go with it.
+  // --- 4. The switch for one site: off and on again, with the reload after both have answered; hosts under the site are other sites.
   {
     const tab = await H.openTab(browser);
     await tab.navigate(`http://fixture.test:${PORT}/page.html`);
@@ -220,7 +222,8 @@ try {
     await press();
     await reload(since);
     assert.ok(hits.some(h => h.at >= since && AD_HOSTS.includes(h.host)), 'the reloaded page is let through');
-    assert.ok(await adsReached(browser, 'sub.fixture.test') > 0, 'a host under it too');
+    assert.equal(await adsReached(browser, 'sub.fixture.test'), 0, 'a host under it is another site');
+    assert.ok(await adsReached(browser, 'www.fixture.test') > 0, 'its www. form is not');
     assert.equal(await adsReached(browser, 'other.test'), 0, 'another site is not');
     since = Date.now();
     await press();
@@ -326,21 +329,7 @@ try {
     await stop(browser);
     ok('WITH_NO_PACK_TO_USE_IT_IS_REMOVED_AND_THE_BLOCKER_IN_THE_APP_TAKES_OVER');
   }
-  // --- 10. A site the pack cannot leave alone by itself: the blocker in the app does the work, for that site as for the others.
-  {
-    serve(v1, 1);
-    const narrow = await newProfile('narrow', {prefs: {crescent: {content_blocking: {sites_off: ['co.uk']}}}});
-    browser = await start(narrow);
-    await waitFor(() => packVersion(browser), {timeout: 60000, step: 500, what: 'the pack'});
-    await sleep(3000);
-    assert.equal(await floorRules(browser), ALL_RULES);
-    assert.ok(await adsReached(browser, 'www.co.uk') > 0, 'the site that is off');
-    assert.equal(await adsReached(browser, 'shop.co.uk'), 0, 'somebody else\'s site under the same registry');
-    assert.equal(await adsReached(browser, 'fixture.test'), 0);
-    await stop(browser);
-    ok('A_REGISTRY_IN_THE_LIST_OF_SITES_KEEPS_THE_BLOCKER_IN_THE_APP_AT_WORK');
-  }
-  // --- 11. Nothing outside the loopback server, and nothing that names the pack.
+  // --- 10. Nothing outside the loopback server, and nothing that names the pack.
   {
     const outside = new Set();
     for (const path of netlogs) {

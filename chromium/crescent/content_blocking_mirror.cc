@@ -95,8 +95,7 @@ class Mirror : public base::SupportsUserData::Data, public extensions::Extension
     ReadAckOf(ThePack(), base::BindOnce(&Mirror::PackAckRead, weak_factory_.GetWeakPtr(), std::move(done)));
   }
 
-  // The state, to both blockers under one number. The floor is told to leave ads and trackers alone while the pack has them, and the pack to leave everything alone while the
-  // list has a site that it cannot leave alone by itself.
+  // The state, to both blockers under one number. The floor is told to leave ads and trackers alone while the pack has them.
   void Write() {
     if (detached_) return;
     const bool ads = AdsAndTrackersBlocked(local_state_);
@@ -108,17 +107,18 @@ class Mirror : public base::SupportsUserData::Data, public extensions::Extension
       WriteTo(floor, ads);
       return;
     }
-    pack_told_to_block_ = ads && std::ranges::all_of(BlockingSitesOff(user_prefs::UserPrefs::Get(context_)), PackCanLeaveSiteAlone);
-    if (pack) WriteTo(pack, pack_told_to_block_);
+    pack_told_to_block_ = ads;
+    if (pack) WriteTo(pack, ads);
     if (!floor) return;
-    WriteTo(floor, ads && !(handover_.pack_blocks() && pack_told_to_block_));
+    WriteTo(floor, ads && !handover_.pack_blocks());
     floor_check_.Start(FROM_HERE, floor_patience_, base::BindOnce(&Mirror::CheckTheFloor, base::Unretained(this)));
   }
 
   // A switch or the list of sites changed.
   void Changed() {
-    Write();
-    Do(handover_.Written());
+    BlockingHandover::Actions actions = handover_.Changed(AdsAndTrackersBlocked(local_state_));
+    actions.write = true;
+    Do(actions);
   }
 
  private:

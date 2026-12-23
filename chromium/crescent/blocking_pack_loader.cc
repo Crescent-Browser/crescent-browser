@@ -16,6 +16,8 @@
 namespace crescent {
 namespace {
 
+constexpr base::TimeDelta kAgain = base::Minutes(1);
+
 base::DictValue ListingFor(const std::optional<BlockingPackFile>& pack) {
   base::DictValue listing;
   if (!pack) return listing;
@@ -49,21 +51,24 @@ void BlockingPackLoader::Read() {
   reading_ = true;
   base::ThreadPool::PostTaskAndReplyWithResult(
       FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_VISIBLE, base::TaskShutdownBehavior::SKIP_ON_SHUTDOWN},
-      base::BindOnce(&ReadBlockingPackSelection, BlockingPackDirectory()), base::BindOnce(&BlockingPackLoader::OnRead, base::WrapRefCounted(this)));
+      base::BindOnce(&ReadBlockingPackState, BlockingPackDirectory()), base::BindOnce(&BlockingPackLoader::OnRead, base::WrapRefCounted(this)));
 }
 
-void BlockingPackLoader::OnRead(BlockingPackSelection selection) {
+void BlockingPackLoader::OnRead(BlockingPackState state) {
   reading_ = false;
   if (std::exchange(changed_, false)) return Read();
-  if (selection.read) {
-    wanted_ = std::move(selection.file);
-    known_ = true;
-  } else if (!known_) {
-    // Not known yet, and the provider needs an answer: the pack that is here stays (naming its own version installs nothing). The next check reads again.
-    const extensions::Extension* here = Managed();
-    return Publish(here ? ListingFor(BlockingPackFile{BlockingPackDirectory(), here->version()}) : base::DictValue());
+  known_ = state.read == BlockingPackState::Read::kGood;
+  if (known_) {
+    wanted_.reset();
+    if (state.record.has_pack()) wanted_ = BlockingPackFile{BlockingPackDirectory().AppendASCII(state.record.file), base::Version(state.record.version)};
+    return Reconcile();
   }
-  Reconcile();
+  // Not known: nothing is offered and nothing is taken away. The provider needs an answer at a start, and naming the version that is here installs nothing.
+  if (owed_) {
+    const extensions::Extension* here = Managed();
+    Publish(here ? ListingFor(BlockingPackFile{BlockingPackDirectory(), here->version()}) : base::DictValue());
+  }
+  again_.Start(FROM_HERE, kAgain, this, &BlockingPackLoader::Read);
 }
 
 const extensions::Extension* BlockingPackLoader::Installed() const {
@@ -122,7 +127,7 @@ void BlockingPackLoader::Publish(base::DictValue listing) {
   }
   // The same list again starts an installation that failed before, and nothing where the pack is in place.
   const extensions::Extension* here = Managed();
-  const bool missing = !listing.empty() && wanted_ && !(here && here->version() == wanted_->version);
+  const bool missing = known_ && !listing.empty() && wanted_ && !(here && here->version() == wanted_->version);
   if (listing != published_ || missing) {
     published_ = listing.Clone();
     OnUpdated(std::move(listing));
@@ -137,6 +142,7 @@ void BlockingPackLoader::OnExtensionInstalled(content::BrowserContext*, const ex
 void BlockingPackLoader::OnShutdown(extensions::ExtensionRegistry*) {
   registry_.Reset();
   changes_ = {};
+  again_.Stop();
   context_ = nullptr;
 }
 

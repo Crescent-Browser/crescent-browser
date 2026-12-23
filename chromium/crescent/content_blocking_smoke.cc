@@ -77,30 +77,7 @@ int main() {
   Check(sites == std::vector<std::string>({"a.example", "b.example"}), "the list stays sorted");
   Check(SetSiteOff(sites, "a.example", true) == SiteChange::kUnchanged && sites.size() == 2, "a site is listed once");
   Check(SiteIsOff(sites, "a.example") && !SiteIsOff(sites, "c.example") && !SiteIsOff(sites, "example"), "a site is off only if it is listed (never by a part of its name)");
-  Check(SiteIsOff(sites, "sub.b.example") && SiteIsOff(sites, "a.sub.b.example") && CoveringSiteOff(sites, "sub.b.example") == "b.example", "a host under a listed site is off with it");
-  Check(!SiteIsOff(sites, "b.example.com") && !SiteIsOff(sites, "ab.example"), "a longer name that is not under a listed site is not off");
-  Check(SetSiteOff(sites, "sub.b.example", true) == SiteChange::kUnchanged && sites.size() == 2, "a host under a site that is off adds nothing");
-  {
-    std::vector<std::string> nested = NormalizeSitesOff({"example.com", "shop.example.com", "other.example"});
-    Check(CoveringSiteOff(nested, "a.shop.example.com") == "example.com", "the widest site names the page");
-    const std::vector<std::string> narrow = NormalizeSitesOff({"gov.uk", "github.io", "intranet", "127.0.0.1", "example.co.uk"});
-    Check(SiteIsOff(narrow, "gov.uk") && !SiteIsOff(narrow, "service.gov.uk") && SiteIsOff(narrow, "github.io") && !SiteIsOff(narrow, "someone.github.io") &&
-              !SiteIsOff(narrow, "wiki.intranet") && SiteIsOff(narrow, "shop.example.co.uk"),
-          "www.gov.uk being off says nothing of the other sites of gov.uk");
-    Check(!PackCanLeaveSiteAlone("gov.uk") && !PackCanLeaveSiteAlone("all-urls") && !PackCanLeaveSiteAlone("com") && !PackCanLeaveSiteAlone("intranet") &&
-              PackCanLeaveSiteAlone("localhost") && PackCanLeaveSiteAlone("127.0.0.1") && PackCanLeaveSiteAlone("example.co.uk"),
-          "the sites the pack cannot leave alone without leaving others alone too");
-    Check(SiteIsOff({"localhost"}, "app.localhost"), "all of localhost is this computer");
-    // A damaged preference: whatever passes for a key must not reach Chromium's registry lookup, which ends the browser for a name that is not a proper host.
-    for (const char* bad : {"bad.123", "127", "1.2.3", "0x7f.1", "a_b", "-", "a.-", "1.2.3.4.5", "xn--", "a.0x"}) {
-      const std::vector<std::string> damaged = NormalizeSitesOff({bad, "example.com"});
-      Check(SiteIsOff(damaged, "example.com") && !SiteIsOff(damaged, "other.example") && MirrorValue(true, true, damaged, "s", 1).FindList("sitesOff"), std::string("a damaged entry does no harm: ") + bad);
-    }
-    const base::DictValue told = MirrorValue(true, true, narrow, "s", 1);
-    Check(*told.FindList("narrowSites") == base::ListValue().Append("github.io").Append("gov.uk").Append("intranet"), "the extension is told which sites are narrow");
-    Check(SetSiteOff(nested, "a.shop.example.com", false) == SiteChange::kChanged && nested == std::vector<std::string>{"other.example"},
-          "turning blocking on for a page takes out every site that had it off there");
-  }
+  Check(!SiteIsOff(sites, "sub.b.example") && !SiteIsOff(sites, "b.example.com") && !SiteIsOff(sites, "ab.example"), "a subdomain, or a longer name, of a listed site is not off");
   Check(SetSiteOff(sites, "a.example", false) == SiteChange::kChanged && !SiteIsOff(sites, "a.example") && sites.size() == 1, "a site leaves the list");
   Check(SetSiteOff(sites, "a.example", false) == SiteChange::kUnchanged, "turning on a site that is on changes nothing");
   Check(SetSiteOff(sites, "Not A Key", true) == SiteChange::kUnchanged && sites.size() == 1, "something that is not a key never joins the list");

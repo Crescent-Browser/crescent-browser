@@ -3,9 +3,9 @@
 // what this decides; content_blocking_mirror.cc tells it what happened and does what it says. Standard library only, so tests/CMake runs it.
 //
 // - The pack is trusted once it has acknowledged the browser's latest write, and that write told it to block. The floor then leaves ads and trackers to it and keeps the cookie
-//   banners. An answer to "block nothing" says nothing of whether it can block, so it takes the pack out of charge: when blocking is wanted again, the floor starts at once and the
-//   pack takes over when it has answered to that.
-// - The pack's rules work before its worker has started, so at a start the last state is believed for kPackStartSeconds: an ordinary start does not install and then
+//   banners. Switching ad blocking off takes the pack out of charge there and then: that it can let everything through says nothing of whether it can block, so when blocking
+//   is wanted again the floor starts at once and the pack takes over when it has answered to that.
+// - The pack's rules work before its worker has started, so at a start the last state is believed while the pack is waited for: an ordinary start does not install and then
 //   remove the floor's 15,000 rules.
 // - A pack that stays silent is switched off and only then does the floor take over. It may be blocking all the same, and nobody could stop it: its switches go
 //   through the worker that does not answer, and it is not on the extensions page. The next start switches it on again, which gives it another chance.
@@ -14,8 +14,8 @@
 
 namespace crescent {
 
-// How long the pack may take to answer. The first answer of a run waits for its worker, which on a busy computer can take far longer than usual, while its rules are already at work
-// and nothing is lost by waiting. After that it answers within a second or something is wrong with it.
+// How long the pack may take. To be there at all, or to answer once it has answered before: not long. To give the first answer after it was loaded: its worker has to start, which on
+// a busy computer can take far longer than usual, while its rules are already at work and nothing is lost by waiting.
 inline constexpr int kPackStartSeconds = 120;
 inline constexpr int kPackWaitSeconds = 20;
 
@@ -36,7 +36,7 @@ class BlockingHandover {
   bool pack_loaded() const { return pack_loaded_; }
 
   // The Profile's blockers are being looked after from now on. PackLoaded follows when the pack is already there.
-  Actions Started() { return pack_blocks_ ? Actions{.wait_seconds = kPackStartSeconds} : Actions{}; }
+  Actions Started() { return pack_blocks_ ? Actions{.wait_seconds = kPackWaitSeconds} : Actions{}; }
 
   Actions PackLoaded() {
     pack_loaded_ = true;
@@ -46,13 +46,21 @@ class BlockingHandover {
 
   Actions PackUnloaded(bool being_replaced) {
     pack_loaded_ = false;
-    if (being_replaced && pack_blocks_) return Actions{.wait_seconds = kPackStartSeconds};
+    if (being_replaced && pack_blocks_) return Actions{.wait_seconds = kPackWaitSeconds};
     return LeaveToFloor(Actions{.stop_waiting = true});
   }
 
-  // A switch or the list of sites changed and was written to both. A pack that is not there cannot follow: the floor takes over at once, so that the page the person is
+  // A switch or the list of sites changed and is about to be written to both. A pack that is not there cannot follow: the floor takes over at once, so that the page the person is
   // looking at is not reloaded with nobody blocking.
-  Actions Written() { return pack_loaded_ ? Actions{.wait_seconds = answered_ ? kPackWaitSeconds : kPackStartSeconds} : LeaveToFloor(Actions{.stop_waiting = true}); }
+  Actions Changed(bool ads_wanted) {
+    if (!pack_loaded_) return LeaveToFloor(Actions{.stop_waiting = true});
+    Actions actions{.wait_seconds = answered_ ? kPackWaitSeconds : 0};  // still waiting for the first answer: that wait goes on, it does not start again
+    if (!ads_wanted && pack_blocks_) {
+      pack_blocks_ = false;
+      actions.save = true;
+    }
+    return actions;
+  }
 
   // The pack has applied the latest write, which told it to block ads or to block nothing.
   Actions PackAcknowledged(bool told_to_block) {

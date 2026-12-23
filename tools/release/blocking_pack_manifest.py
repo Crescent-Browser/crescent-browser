@@ -4,8 +4,8 @@ learn which pack is current. native/core/blocking_pack is the browser's verifier
 tests/fixtures/blocking-pack-manifest-vectors.json.
 
   blocking_pack_manifest.py create --crx PACK.crx --url URL --sequence N --min-app-version V
-                                   --key-id ID --private-key PEM --output FILE [--after LAST]
-  blocking_pack_manifest.py none   --pack-id ID --sequence N --min-app-version V --key-id ID --private-key PEM --output FILE --after LAST
+                                   --key-id ID --private-key PEM --output FILE [--history EARLIER ...]
+  blocking_pack_manifest.py none   --pack-id ID --sequence N --min-app-version V --key-id ID --private-key PEM --output FILE --history EARLIER ...
   blocking_pack_manifest.py show   FILE
 
 Every browser moves to the pack that is named, newer or older than its own: to take a bad pack back, name the last good one under
@@ -95,14 +95,21 @@ def make_manifest(*, pack_id, sequence, min_app_version, pack=None):
     return {'type': TYPE, 'schemaVersion': 1, 'sequence': sequence, 'packId': pack_id, 'minAppVersion': min_app_version, 'pack': pack}
 
 
-def check_after(manifest, before):
-    """Refuses a description that may not follow `before`: the sequence goes up, and a version keeps its contents for good (a browser that
-    has the version would never fetch the others)."""
-    if manifest['sequence'] <= before['sequence']:
-        raise ValueError('The sequence has to be higher than the last one.')
-    pack, last = manifest['pack'], before['pack']
-    if pack and last and pack['version'] == last['version'] and pack['sha256'] != last['sha256']:
-        raise ValueError('Another file under a version that was published before: give it a version of its own.')
+def same_version(version):
+    """4 and 4.0.0 are one version to a browser."""
+    return tuple([*map(int, version.split('.')), 0, 0, 0][:4])
+
+
+def check_after(manifest, history):
+    """Refuses a description that may not follow those that were published: the sequence goes up, and a version keeps its contents for good,
+    also after it was taken back (a Profile that was closed all the while still has them, and a browser never installs a version again)."""
+    if any(manifest['sequence'] <= before['sequence'] for before in history):
+        raise ValueError('The sequence has to be higher than every one before.')
+    pack = manifest['pack']
+    for before in history:
+        old = before['pack']
+        if pack and old and same_version(pack['version']) == same_version(old['version']) and (pack['version'], pack['sha256']) != (old['version'], old['sha256']):
+            raise ValueError(f"Other contents, or another spelling, of version {old['version']}, published as sequence {before['sequence']}.")
 
 
 def sign(manifest_bytes, key_id, private_pem, ed25519=None):
@@ -130,7 +137,7 @@ def main(argv=None):
         command.add_argument('--key-id', required=True)
         command.add_argument('--private-key', type=Path, required=True)
         command.add_argument('--output', type=Path, required=True)
-        command.add_argument('--after', type=Path, help='The last description that was published; required but for the first.')
+        command.add_argument('--history', type=Path, nargs='*', default=[], help='Every description published before, in any order.')
     show = sub.add_parser('show')
     show.add_argument('file', type=Path)
     args = parser.parse_args(argv)
@@ -145,10 +152,10 @@ def main(argv=None):
         pack_id, version = read_crx(data)
         pack = {'version': version, 'url': args.url, 'size': len(data), 'sha256': hashlib.sha256(data).hexdigest()}
     manifest = make_manifest(pack_id=pack_id, sequence=args.sequence, min_app_version=args.min_app_version, pack=pack)
-    if args.after:
-        check_after(manifest, json.loads(base64.b64decode(um.parse_strict(args.after.read_bytes())['payload'], validate=True)))
-    elif args.sequence != 1:
-        raise SystemExit('--after is required for every description but the first.')
+    history = [json.loads(base64.b64decode(um.parse_strict(path.read_bytes())['payload'], validate=True)) for path in args.history]
+    if {before['sequence'] for before in history} != set(range(1, args.sequence)):
+        raise SystemExit('--history has to hold every description before this one: sequences 1 to ' + str(args.sequence - 1) + '.')
+    check_after(manifest, history)
     envelope = dumps(sign(dumps(manifest), args.key_id, args.private_key.read_text()))
     if len(envelope) > 64 * 1024:
         raise SystemExit('The browser reads at most 64 KiB.')

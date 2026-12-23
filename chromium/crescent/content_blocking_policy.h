@@ -4,10 +4,8 @@
 //
 // - Two switches for the whole browser, both on by default, in Arc's words: "Block Ads & Trackers" and "Block Cookie Banners" (with Arc's caution under the
 //   second). One setting for every Profile on this computer, kept in local state.
-// - A list of sites with blocking off, per Profile. The key of a site is its host, lowercase, without a leading "www.", as the phone keys it. Only http and https pages
-//   have one. A site that is off is off with every host under it (example.com covers shop.example.com): the blocking pack knows no narrower rule, and the two blockers
-//   and the shield must agree. Except where the hosts under it are other people's (IsNarrowSite): gov.uk, the key of www.gov.uk, is not all of the government. The phone covers
-//   the exact host only. The list holds at most kMaxSitesOff sites, is sorted, has no duplicates, and is emptied when the Profile's browsing data is cleared for all
+// - A list of sites with blocking off, per Profile. The key of a site is its exact host, lowercase, without a leading "www.", as the phone keys it. Only http and
+//   https pages have one. The list holds at most kMaxSitesOff sites, is sorted, has no duplicates, and is emptied when the Profile's browsing data is cleared for all
 //   time (history, or cookies and other site data) *of web origins*: a clear that names only extension origins (an extension holding the browsing-data permission can
 //   ask for that) does not touch it. Deleting a Profile deletes its folder, and the list with it.
 // - The shield in the page bar shows only on an http or https page of a normal (not private) window, only while at least one switch is on, and only where the
@@ -32,7 +30,6 @@
 #include "base/json/json_writer.h"
 #include "base/strings/string_util.h"
 #include "base/values.h"
-#include "net/base/registry_controlled_domains/registry_controlled_domain.h"
 #include "url/gurl.h"
 
 namespace crescent {
@@ -94,35 +91,9 @@ inline std::vector<std::string> NormalizeSitesOff(const std::vector<std::string>
   return sites;
 }
 
-// A registry, under which anybody may have a site ("gov.uk", "github.io"). Chromium's lookup insists on a proper host name; what a damaged preference holds is not one.
-inline bool IsRegistry(const std::string& site) {
-  const GURL url("http://" + site);
-  return url.is_valid() && url.host() == site && !url.HostIsIPAddress() &&
-         net::registry_controlled_domains::HostIsRegistryIdentifier(site, net::registry_controlled_domains::INCLUDE_PRIVATE_REGISTRIES);
+inline bool SiteIsOff(const std::vector<std::string>& sites, const std::string& key) {
+  return std::binary_search(sites.begin(), sites.end(), key);
 }
-
-// A site that covers itself (and its "www." form) and nothing under it: a registry, or a name without a dot. Not localhost, all of which is this computer.
-inline bool IsNarrowSite(const std::string& site) { return site != "localhost" && (site.find('.') == std::string::npos || IsRegistry(site)); }
-
-// Can the blocking pack leave this site alone, and only it? It covers every host under a site. While the list has a site that it cannot, the blocker in the app does the work in
-// the Profile. ("all-urls", its word for everything, is a name without a dot.)
-inline bool PackCanLeaveSiteAlone(const std::string& site) { return !IsNarrowSite(site); }
-
-// Whether `site` is `host` or a host above it ("example.com" covers "shop.example.com", never "badexample.com").
-inline bool SiteCovers(const std::string& site, const std::string& host) {
-  return host == site || (host.size() > site.size() && host[host.size() - site.size() - 1] == '.' && base::EndsWith(host, site) && !IsNarrowSite(site));
-}
-
-// The entry of the list that turns blocking off for a host: the host's own, or that of a host above it. The widest when there are several.
-inline std::optional<std::string> CoveringSiteOff(const std::vector<std::string>& sites, const std::string& key) {
-  std::optional<std::string> widest;
-  for (const std::string& site : sites) {
-    if (SiteCovers(site, key) && (!widest || site.size() < widest->size())) widest = site;
-  }
-  return widest;
-}
-
-inline bool SiteIsOff(const std::vector<std::string>& sites, const std::string& key) { return CoveringSiteOff(sites, key).has_value(); }
 
 // Who makes a change (the command layer's actor types).
 enum class BlockingActor { kUser, kImport, kSync, kScript };
@@ -130,16 +101,16 @@ inline bool ActorMayChangeBlocking(BlockingActor actor) { return actor == Blocki
 
 enum class SiteChange { kChanged, kUnchanged, kFull, kRefused };
 
-// Turn blocking off for a site (it joins the list) or on again (every entry that covers it leaves, so blocking is on for the page the person is looking at). The list stays
-// normalized. `kRefused`: not the person's change.
+// Turn blocking off for a site (it joins the list) or on again (it leaves). The list stays normalized. `kRefused`: not the person's change.
 inline SiteChange SetSiteOff(std::vector<std::string>& sites, const std::string& key, bool off) {
   if (!IsSiteKey(key)) return SiteChange::kUnchanged;
-  if (off == SiteIsOff(sites, key)) return SiteChange::kUnchanged;
+  const bool listed = SiteIsOff(sites, key);
+  if (off == listed) return SiteChange::kUnchanged;
   if (off) {
     if (sites.size() >= kMaxSitesOff) return SiteChange::kFull;
     sites.insert(std::upper_bound(sites.begin(), sites.end(), key), key);
   } else {
-    std::erase_if(sites, [&key](const std::string& site) { return SiteCovers(site, key); });
+    sites.erase(std::lower_bound(sites.begin(), sites.end(), key));
   }
   return SiteChange::kChanged;
 }
@@ -280,17 +251,13 @@ inline bool BlockingAvailabilityRebuildsSection(size_t section) { return section
 // What the browser writes into the built-in extension's chrome.storage.local, as JSON (the extension reads it as an object): the state, the run of the browser that wrote it and
 // the number of the write.
 inline base::DictValue MirrorValue(bool ads_and_trackers, bool cookie_banners, const std::vector<std::string>& sites_off, const std::string& session, int seq) {
-  base::ListValue sites, narrow;
-  for (const std::string& key : NormalizeSitesOff(sites_off)) {
-    sites.Append(key);
-    if (IsNarrowSite(key)) narrow.Append(key);
-  }
+  base::ListValue sites;
+  for (const std::string& key : NormalizeSitesOff(sites_off)) sites.Append(key);
   base::DictValue value;
   value.Set("v", 1);
   value.Set("adsAndTrackers", ads_and_trackers);
   value.Set("cookieBanners", cookie_banners);
   value.Set("sitesOff", std::move(sites));
-  value.Set("narrowSites", std::move(narrow));  // those of them that do not cover the hosts under them: the extension has no list of registries
   value.Set("session", session);
   value.Set("seq", seq);
   return value;

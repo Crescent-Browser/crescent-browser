@@ -57,7 +57,7 @@ function expected(state) {
   if (state.adsAndTrackers) out.push(...FIXTURE.ads, ...FIXTURE.trackers.filter(r => !r.condition.regexFilter));
   if (state.cookieBanners) out.push(...FIXTURE['cookie-banners']);
   state.sitesOff.forEach((host, i) => out.push({id: 900001 + i, priority: 10, action: {type: 'allowAllRequests'},
-    condition: {regexFilter: '^https?://(' + ((state.narrowSites ?? state.sitesOff).includes(host) ? 'www' : '[^/:@]+') + '\\.)?' + host.replace(/\./g, '\\.') + '(:[0-9]+)?([/?#]|$)', resourceTypes: ['main_frame']}}));
+    condition: {regexFilter: '^https?://(www\\.)?' + host.replace(/\./g, '\\.') + '(:[0-9]+)?([/?#]|$)', resourceTypes: ['main_frame']}}));
   return sortRules(out);
 }
 
@@ -150,7 +150,7 @@ function startWorker(st, crash = null, files = FILES, restart = true) {
   return {probe, idle, changed, fire, listeners, context};
 }
 
-const ON = {adsAndTrackers: true, cookieBanners: true, sitesOff: [], narrowSites: []};
+const ON = {adsAndTrackers: true, cookieBanners: true, sitesOff: []};
 // what the browser's mirror writes: the state, the run that wrote it and the number of the write
 const setState = (st, state) => { st.seq += 1; st.storage.set(STATE_KEY, {v: 1, ...state, session: 'testsession', seq: st.seq}); return st.seq; };
 const installed = st => sortRules(st.rules.values());
@@ -189,27 +189,11 @@ test('switches: each list follows its switch, ads and trackers together', async 
 
 test('sites: a site turned off is one rule, turned on again it is gone, and the rules of the lists stay', async () => {
   const {st, worker} = await installFresh(ON);
-  const off = {...ON, sitesOff: ['a.example', 'b.example'], narrowSites: ['b.example']};
+  const off = {...ON, sitesOff: ['a.example', 'b.example']};
   setState(st, off); await worker.changed(); assertInPlace(st, off);
   const one = {...ON, sitesOff: ['b.example']};
   setState(st, one); await worker.changed(); assertInPlace(st, one);
   setState(st, ON); await worker.changed(); assertInPlace(st, ON);
-});
-
-test('an upgrade from before narrowSites lets nothing more through, and a change of narrowSites alone is applied before it is acknowledged', async () => {
-  const sitesOff = ['example.com', 'gov.uk'];
-  const old = {...ON, sitesOff, narrowSites: undefined};         // what the older browser wrote, and is still there when this worker starts
-  const {st, worker} = await installFresh(old);
-  assert.equal(st.storage.get('crescentBlocking').narrowSites, undefined);
-  const covers = host => installed(st).some(r => r.id >= 900001 && new RegExp(r.condition.regexFilter).test(`https://${host}/`));
-  assert.ok(covers('gov.uk') && covers('www.gov.uk') && !covers('service.gov.uk') && !covers('shop.example.com'));
-  setState(st, {...ON, sitesOff, narrowSites: ['gov.uk']});      // then this browser writes its own: the same sites and switches
-  await worker.changed();
-  assert.ok(covers('www.gov.uk') && !covers('service.gov.uk') && covers('shop.example.com'));
-  assert.equal(st.acks.at(-1).seq, st.seq);
-  setState(st, {...ON, sitesOff, narrowSites: []});
-  await startWorker(st, null, FILES, false).idle();              // a worker that wakes in the same browser session
-  assert.ok(covers('service.gov.uk'), 'seen on a wake too');
 });
 
 test('a pass that changes nothing makes no call that changes anything, and keeps what an earlier pass counted', async () => {
