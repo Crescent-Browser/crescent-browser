@@ -300,14 +300,14 @@ LeftOpen LeftOpenPref(PrefService* prefs) {
   return out;
 }
 
-// The tabs the pins-only start put back: the id each has now -> the id it has in the session it came from (NotePinRestored). Ids are not used twice in a run.
-std::map<int, int>& RestoredFrom() {
-  static base::NoDestructor<std::map<int, int>> from;
+// The tabs the pins-only start put back, by Profile directory: the id each has now -> the id it has in the session it came from (NotePinRestored).
+std::map<base::FilePath, std::map<int, int>>& RestoredFrom() {
+  static base::NoDestructor<std::map<base::FilePath, std::map<int, int>>> from;
   return *from;
 }
 // The tab `tab`, which an unpin of `identity` leaves open, under each id a session may know it by.
-void NoteOpenTab(LeftOpen& list, const std::string& identity, int tab) {
-  for (const int id : SessionTabIds(tab, RestoredFrom())) AddLeftOpen(list, identity, id);
+void NoteOpenTab(LeftOpen& list, const base::FilePath& profile, const std::string& identity, int tab) {
+  for (const int id : SessionTabIds(tab, RestoredFrom()[profile])) AddLeftOpen(list, identity, id);
 }
 
 // Writes kUnpinnedTabsPref: what it holds, what has been noted since, and the ordinary tabs still going by a pin in `gone`, for the pins that `removed` still names.
@@ -328,7 +328,7 @@ bool SaveLeftOpen(Profile* profile, const std::set<std::string>& gone, const std
         content::WebContents* contents = tab->GetContents();
         if (tab->IsPinned() || IsPinClosing(contents) || !gone.contains(TabArchiveIdentity(contents))) continue;
         const SessionID id = sessions::SessionTabHelper::IdForTab(contents);
-        if (id.is_valid()) NoteOpenTab(open, TabArchiveIdentity(contents), id.id());
+        if (id.is_valid()) NoteOpenTab(open, profile->GetPath(), TabArchiveIdentity(contents), id.id());
       }
       return true;
     });
@@ -1931,7 +1931,7 @@ void NotePinLeftOpen(content::WebContents* contents, const std::string& identity
   if (!profile || profile->IsOffTheRecord() || identity.empty()) return;
   const SessionID tab = sessions::SessionTabHelper::IdForTab(contents);
   if (!tab.is_valid()) return;
-  NoteOpenTab(LeftOpenDue()[profile->GetPath()], identity, tab.id());
+  NoteOpenTab(LeftOpenDue()[profile->GetPath()], profile->GetPath(), identity, tab.id());
   ScheduleKeptSave(profile);
 }
 
@@ -1944,12 +1944,13 @@ void NotePinRestored(content::WebContents* contents, int pins_only_from) {
   const std::vector<RetainedPin>& carried = CarriedPins(profile);
   if (std::ranges::find(carried, identity, &RetainedPin::identity) == carried.end()) SchedulePutBack(profile);
   const SessionID tab = sessions::SessionTabHelper::IdForTab(contents);
-  if (pins_only_from > 0 && tab.is_valid()) RestoredFrom()[tab.id()] = pins_only_from;
+  if (pins_only_from > 0 && tab.is_valid()) RestoredFrom()[profile->GetPath()][tab.id()] = pins_only_from;
 }
 
 void AddRemovedPins(Profile* profile, PresentPins* present) {
   for (const std::string& identity : PinsRemovedHere(profile)) present->Removed(identity);
   if (profile->IsOffTheRecord()) return;
+  if (const auto from = RestoredFrom().find(profile->GetPath()); from != RestoredFrom().end()) AddPutBack(*present, from->second);
   for (const auto& [identity, tab] : LeftOpenPref(profile->GetPrefs())) present->Unpinned(identity, tab);
   if (const auto due = LeftOpenDue().find(profile->GetPath()); due != LeftOpenDue().end())
     for (const auto& [identity, tab] : due->second) present->Unpinned(identity, tab);

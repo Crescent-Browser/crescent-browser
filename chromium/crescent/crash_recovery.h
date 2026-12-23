@@ -95,11 +95,15 @@ class PresentPins {
     if (!identity.empty()) unpinned_.insert({identity, session_tab});
   }
   bool WasUnpinned(const std::string& identity, int session_tab) const { return unpinned_.contains({identity, session_tab}); }
+  // A saved tab that this run's pins-only start has put back: what became of the tab since is what it is, so the Restore that follows does not make it again (MakeUnpinned).
+  void PutBack(int session_tab) { put_back_.insert(session_tab); }
+  bool WasPutBack(int session_tab) const { return put_back_.contains(session_tab); }
   bool empty() const { return keys_.empty() && removed_.empty(); }
 
  private:
   std::set<std::string> keys_, removed_;
   std::set<std::pair<std::string, int>> unpinned_;
+  std::set<int> put_back_;
 };
 
 // The keys of a saved tab's data that only a pin has (chrome/browser/ui/tabs/crescent_stash.h, which this does not see; window_pins.cc checks they are the same).
@@ -130,6 +134,11 @@ inline std::vector<int> SessionTabIds(int tab, const std::map<int, int>& restore
   std::vector<int> ids = {tab};
   if (const auto from = restored_from.find(tab); from != restored_from.end()) ids.push_back(from->second);
   return ids;
+}
+
+// Tells `present` the saved tabs the pins-only start of this run put back in the Profile (`restored_from`: id now -> id in that session).
+inline void AddPutBack(PresentPins& present, const std::map<int, int>& restored_from) {
+  for (const auto& [tab, from] : restored_from) present.PutBack(from);
 }
 
 // Which tabs of a saved window to restore, in order. The panes of a split view
