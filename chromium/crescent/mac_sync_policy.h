@@ -159,6 +159,15 @@ struct LinkPair {
   std::string folder, remote;  // the local Profile's folder name, the Hub Profile's id
   bool operator==(const LinkPair&) const = default;
 };
+// The Profile `hub.mac` names, by folder: of the ones signed in as the Hub's host, the first by folder name that the Hub publishes. "" when it publishes none of them.
+// (One it leaves out, say Default still holding another account's library, does not stand in the way of the next.)
+inline std::string HubMacFolder(const std::set<std::string>& hosts, const std::set<std::string>& excluded) {
+  for (const std::string& folder : hosts) {
+    if (!excluded.contains(folder)) return folder;
+  }
+  return std::string();
+}
+
 inline constexpr char kRelinkFile[] = "relink-profiles.json";  // {"links":[{"folder","remote"}]} in the new pairing's client folder
 inline std::vector<LinkPair> RelinkablePairs(const std::vector<LinkPair>& old_pairs, const std::set<std::string>& local_folders_present, const std::set<std::string>& live_hub_profiles,
                                               const std::set<std::string>& linked_folders, const std::set<std::string>& taken_remotes) {

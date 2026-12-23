@@ -294,6 +294,9 @@ void HubMac() {
   const auto value = MakeHubMacValue("0f1e2d3c-aaaa-bbbb-cccc-1234567890ab", "Mac mini");
   Check(value && value->profile == "0f1e2d3c-aaaa-bbbb-cccc-1234567890ab" && value->name == "Mac mini", "the record says which Profile hosts the Hub and what the Mac is called");
   Check(!MakeHubMacValue("root", "Mac mini") && !MakeHubMacValue("0f1e2d3c-aaaa-bbbb-cccc-1234567890ab", "  "), "nothing is said without a Profile id or a name");
+  Check(HubMacFolder({"Default", "Profile 2"}, {}) == "Default" && HubMacFolder({"Profile 2"}, {"Default"}) == "Profile 2", "the record names the first host by folder name");
+  Check(HubMacFolder({"Default", "Profile 2"}, {"Default"}) == "Profile 2", "a host the Hub leaves out does not stand in the way of the next");
+  Check(HubMacFolder({"Default", "Profile 2"}, {"Default", "Profile 2"}).empty() && HubMacFolder({}, {}).empty(), "no host the Hub publishes: nothing is said");
 }
 
 void Origin() {

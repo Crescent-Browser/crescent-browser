@@ -3678,20 +3678,27 @@ void PhoneSync::PublishHubMac() {
   profile = QaHubProfile();  // (a test run, where nobody is signed in)
 #endif
   // The Profile that hosts the Hub is the one the account is signed in on; with none signed in, or Profiles of different accounts, nothing is said (a joined Mac then does not link by itself).
-  // Two Profiles signed in to the same account: the one the account service says hosts the Hub (the first by folder name when both do).
+  // Two Profiles signed in to the same account: the one the account service says hosts the Hub (the first by folder name that the Hub publishes when both do).
+  // A Profile the Hub leaves out (another account's library, a held pair) is never named: a joined computer could not link to it.
+  const std::set<std::string> excluded = ExcludedFolders();
   if (!profile) {
     if (!cloud::CloudAccount::SignedInProfilesShareOneAccount()) return;
     auto* manager = g_browser_process->profile_manager();
     if (!manager) return;
+    std::set<std::string> hosts;
+    std::map<std::string, Profile*> by_folder;
     for (const base::FilePath& path : cloud::CloudAccount::SignedInPaths(/*include_signing_out=*/false)) {
       Profile* candidate = manager->GetProfileByPath(path);
       auto* candidate_account = candidate ? cloud::CloudAccount::ForProfile(candidate) : nullptr;
       if (!candidate_account || !candidate_account->IsOnboardingHost()) continue;
-      if (!profile || candidate->GetPath().BaseName().AsUTF8Unsafe() < profile->GetPath().BaseName().AsUTF8Unsafe()) profile = candidate;
+      const std::string folder = candidate->GetPath().BaseName().AsUTF8Unsafe();
+      hosts.insert(folder);
+      by_folder[folder] = candidate;
     }
+    const std::string chosen = crescent::mac_sync::HubMacFolder(hosts, excluded);
+    if (!chosen.empty()) profile = by_folder[chosen];
   }
-  // A Profile the Hub leaves out (another account's library, a held pair) is never named: a joined computer could not link to it.
-  if (!profile || ExcludedFolders().contains(profile->GetPath().BaseName().AsUTF8Unsafe())) return;
+  if (!profile || excluded.contains(profile->GetPath().BaseName().AsUTF8Unsafe())) return;
   const auto value = crescent::mac_sync::MakeHubMacValue(ProfileSyncIdOf(profile->GetPrefs()), crescent::ComputerName());
   if (!value) return;
   const std::string wanted = value->profile + "\n" + value->name;
