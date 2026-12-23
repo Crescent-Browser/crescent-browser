@@ -101,6 +101,7 @@ struct View {
   bool advertising = false;          // visible over Bonjour (the Hub asked for it and the responder accepted)
   int bonjour_error = 0;             // the responder's code when it refused (BonjourNote says what to tell the person)
   std::string pairing_url;           // while a pairing code is showing
+  std::u16string firewall;           // (Windows) that Windows Firewall keeps other devices from the Hub, one line; "" when it does not, or nobody can tell
   std::optional<Request> request;    // a phone that asked to join, waiting for the person
   std::string kit;                   // the Recovery Kit to show until the person confirms they saved it
   bool recovery_kit_saved = false;
@@ -265,6 +266,8 @@ class PhoneSync : private ProfileDeletionObserver {
   void Call(const std::string& action, const std::string& args_json, base::OnceCallback<void(std::string)> reply);
   void RefreshStatus();
   void RefreshBonjour();
+  // (Windows) Reads what Windows Firewall says of other devices reaching the Hub (windows_firewall.h) into the view. A no-op elsewhere, in a test run and while off.
+  void CheckFirewall();
   void PublishTick();
   void SaveProfileFolders();
   void OnPublished(PublishOutcome outcome);

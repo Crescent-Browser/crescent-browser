@@ -2287,6 +2287,18 @@
     "window_pins_policy.h": {
       "provenance": "crescent"
     },
+    "windows_firewall.cc": {
+      "provenance": "crescent"
+    },
+    "windows_firewall.h": {
+      "provenance": "crescent"
+    },
+    "windows_firewall_policy.h": {
+      "provenance": "crescent"
+    },
+    "windows_firewall_smoke.cc": {
+      "provenance": "crescent"
+    },
     "workspace_commands.h": {
       "provenance": "crescent"
     },

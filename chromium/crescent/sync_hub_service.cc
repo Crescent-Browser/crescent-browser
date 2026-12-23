@@ -294,6 +294,7 @@ bool SyncHubService::OpenVault(bool existing_only) {
     config.blobs = state_->blobs.get();
   }
   config.software = options_.software;
+  config.hands_over = options_.hands_over;
   config.now = options_.now;
   EventSink sink = events_;
   config.events = sync::DesktopHub::TextEvents(

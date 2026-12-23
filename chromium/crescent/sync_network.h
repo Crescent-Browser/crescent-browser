@@ -28,7 +28,7 @@ struct SyncInterface {
 };
 
 // One entry of net::GetNetworkList as the ordering sees it, with what Windows says of the adapter. Blocking.
-SyncInterface ToSyncInterface(const net::NetworkInterface& interface);
+SyncInterface ToSyncInterface(const net::NetworkInterface& one);  // (`interface` is a macro to a file that includes COM's headers)
 
 // Whether `address` is on a network a person's devices share: IPv4 loopback, private (10/8, 172.16/12, 192.168/16), link-local (169.254/16) and carrier-grade NAT
 // (100.64/10, where tailnets live). IPv4-mapped IPv6 addresses count as their IPv4 address; any other IPv6 address does not (IPv4 only for now).

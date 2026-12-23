@@ -59,8 +59,8 @@ struct HubServerEvents {
 
 class HubServer {
  public:
-  // `desktop` is the device that hosts this Hub (its key is the Hub key). `software` is shown in /v2/hello.
-  HubServer(const Crypto* crypto, PersistentHub* hub, DeviceCore* desktop, std::string software, HubServerEvents events = {});
+  // `desktop` is the device that hosts this Hub (its key is the Hub key). `software` is shown in /v2/hello. `hands_over`: desktop.h, DesktopHub::Config.
+  HubServer(const Crypto* crypto, PersistentHub* hub, DeviceCore* desktop, std::string software, HubServerEvents events = {}, bool hands_over = true);
 
   HttpResponse Handle(const HttpRequest& request, int64_t now_ms, bool continuation = false);
 
@@ -114,6 +114,7 @@ class HubServer {
   PersistentHub* hub_;
   DeviceCore* desktop_;
   std::string software_;
+  const bool hands_over_;
   HubServerEvents events_;
   LocateBudget locate_budget_;  // how many anonymous locate questions it answers (SPEC 10.7)
 };

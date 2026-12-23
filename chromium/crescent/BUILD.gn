@@ -1562,6 +1562,19 @@ if (is_mac || is_win) {
     }
   }
 }
+if (is_win) {
+  # What Windows Firewall says about other devices reaching the Hub (read only; Settings shows it).
+  source_set("windows_firewall") {
+    sources = [ "windows_firewall.cc", "windows_firewall.h", "windows_firewall_policy.h" ]
+    public_deps = [ "//base" ]
+    deps = [ ":sync_network", "//net" ]
+  }
+  executable("windows_firewall_smoke") {
+    testonly = true
+    sources = [ "windows_firewall_smoke.cc" ]
+    deps = [ ":windows_firewall", "//base" ]
+  }
+}
 source_set("sync_hub_service") {
   sources = [ "hub_move_policy.h", "sync_hub_keys.h", "sync_hub_service.cc", "sync_hub_service.h" ]
   public_deps = [ ":sync_bonjour", ":sync_core", ":sync_http_host", ":sync_network", "//base" ]
@@ -1569,6 +1582,10 @@ source_set("sync_hub_service") {
   if (is_mac || is_win) {
     # (shown by phone_sync.cc, which is built with the browser view)
     public_deps += [ ":join_prompt" ]
+  }
+  if (is_win) {
+    # (read by phone_sync.cc and opened by settings_view.cc, likewise)
+    public_deps += [ ":windows_firewall" ]
   }
 }
 if (is_mac || is_win) {
@@ -1936,7 +1953,10 @@ group("sync_core_smokes") {
     deps += [ ":sync_desktop_replica_smoke" ]  # the joining computer's replica and its transport, over loopback
   }
   if (is_win) {
-    deps += [ ":private_folder_smoke" ]
+    deps += [
+      ":private_folder_smoke",
+      ":windows_firewall_smoke",
+    ]
   }
   if (is_posix) {
     # These use POSIX sockets, fork and files directly, like the CMake build, which skips them on Windows.

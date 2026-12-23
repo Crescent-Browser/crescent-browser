@@ -83,6 +83,7 @@
 #if BUILDFLAG(IS_WIN)
 #include "crescent/private_folder.h"
 #include "crescent/sync_dns_sd.h"
+#include "crescent/windows_firewall.h"
 #endif
 #include "crescent/keychain_retry.h"
 #include "crescent/phone_sync_qa.h"
@@ -441,6 +442,7 @@ void PhoneSync::OnEncryptor(bool turned_on_by_person, uint64_t start, scoped_ref
   options.software = "Crescent Browser";
   options.bonjour_name = "Crescent Browser";
 #if BUILDFLAG(IS_WIN)
+  options.hands_over = false;  // a move is signed by hub_move.h, which is the Mac's
   // mDNSResponder gives a second Mac's "Crescent Browser" a number of its own; here the computer's name keeps two Hubs apart.
   options.bonjour_name = DnsSdName("Crescent Browser", crescent::ComputerName());
   // A test run's Hub listens on this computer only, and its codes say 127.0.0.1: nothing outside reaches it, Windows Firewall has nothing to ask, and it is not announced
@@ -580,6 +582,7 @@ void PhoneSync::OnStarted(uint64_t start, StartResult result) {
   purge_due_ = true;  // PurgeNow at the first look, and then once an hour
   purge_timer_.Start(FROM_HERE, kPurgeEvery, base::BindRepeating([](PhoneSync* self) { self->purge_due_ = true; self->link_due_ = true; self->reconciled_ = false; self->reconcile_wait_ = 1; self->reconcile_countdown_ = 0; }, base::Unretained(this)));
   base::SequencedTaskRunner::GetCurrentDefault()->PostDelayedTask(FROM_HERE, base::BindOnce(&PhoneSync::RefreshBonjour, weak_factory_.GetWeakPtr()), base::Seconds(2));
+  base::SequencedTaskRunner::GetCurrentDefault()->PostDelayedTask(FROM_HERE, base::BindOnce(&PhoneSync::CheckFirewall, weak_factory_.GetWeakPtr()), base::Seconds(2));
 }
 
 // Which folder was which Profile, as the host last read them (kept between runs). Read when phone sync starts and, when it is off, when the start's settling of the list of deleted Profiles needs
@@ -2704,7 +2707,30 @@ void PhoneSync::RefreshBonjour() {
 void PhoneSync::Refresh() {
   if (view_.kind == View::Kind::kOn) {
     RefreshStatus();
+    CheckFirewall();
   }
+}
+
+void PhoneSync::CheckFirewall() {
+#if BUILDFLAG(IS_WIN)
+  if (view_.kind != View::Kind::kOn || SyncQaRun(kQaSwitch)) {  // (a test run listens on this computer only)
+    return;
+  }
+  base::ThreadPool::CreateCOMSTATaskRunner({base::MayBlock(), base::TaskPriority::USER_VISIBLE, base::TaskShutdownBehavior::CONTINUE_ON_SHUTDOWN})
+      ->PostTaskAndReplyWithResult(FROM_HERE, base::BindOnce(&firewall::CheckHub, view_.port),
+                                   base::BindOnce(
+                                       [](base::WeakPtr<PhoneSync> self, firewall::Verdict verdict) {
+                                         if (!self || self->view_.kind != View::Kind::kOn) {
+                                           return;
+                                         }
+                                         std::u16string line = firewall::Line(verdict);
+                                         if (self->view_.firewall != line) {
+                                           self->view_.firewall = std::move(line);
+                                           self->Notify();
+                                         }
+                                       },
+                                       weak_factory_.GetWeakPtr()));
+#endif
 }
 
 void PhoneSync::RefreshStatus() {

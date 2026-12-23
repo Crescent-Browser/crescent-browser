@@ -84,6 +84,7 @@ struct SyncHubServiceOptions {
   base::FilePath directory;                                  // created owner-only; holds device.sqlite and hub.sqlite
   scoped_refptr<const os_crypt_async::Encryptor> encryptor;  // seals the vault keys and the device key at rest; required
   std::string software = "Crescent Browser";                 // shown in /v2/hello
+  bool hands_over = true;                                    // another computer may take this Hub over (desktop.h: DesktopHub::Config)
   std::string bind_address = "0.0.0.0";                      // an IPv4 address of this machine; all of them by default, with peers limited by local_peers_only
   int port = 0;                                              // 0: any
   bool local_peers_only = true;                              // serve only peers on a local network (IsLocalNetworkAddress): the person's own devices, not the internet
