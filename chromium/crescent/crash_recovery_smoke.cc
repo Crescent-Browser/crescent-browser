@@ -126,10 +126,12 @@ std::unique_ptr<sessions::SessionTab> Saved(bool pinned, const std::string& iden
 }
 std::vector<RecoveryTab> AsRecovery(const sessions::SessionWindow& window) {
   std::vector<RecoveryTab> out;
+  std::map<split_tabs::SplitTabId, int> splits;  // as session_restore.cc numbers them
   for (const auto& tab : window.tabs) {
     const auto identity = tab->extra_data.find(crescent::kArchiveTabIdentityKey);
     out.push_back(Make(tab->pinned, identity == tab->extra_data.end() ? std::string() : identity->second,
-                       tab->navigations.back().virtual_url().spec(), "space-a", -1));
+                       tab->navigations.back().virtual_url().spec(), "space-a",
+                       tab->split_id ? splits.try_emplace(*tab->split_id, static_cast<int>(splits.size())).first->second : -1));
   }
   return out;
 }
@@ -188,9 +190,36 @@ void TestUnpinned() {
   both.Unpinned("l", 31);
   both.Unpinned("r", 32);
   crescent::MakeUnpinned(split, both);
-  std::vector<RecoveryTab> panes = AsRecovery(split);
-  panes[0].split = panes[1].split = 0;
-  CHECK(crescent::TabsToRestore(panes, RecoveryMode::kAll, both) == std::vector<bool>({true, true}));
+  CHECK(split.tabs[0]->split_id && split.tabs[0]->split_id == split.tabs[1]->split_id);  // unpinned together: still one split view
+  CHECK(crescent::TabsToRestore(AsRecovery(split), RecoveryMode::kAll, both) == std::vector<bool>({true, true}));
+  // Its pages were taken apart and only one unpinned, the session not yet written: the pins-only start has put the other back.
+  sessions::SessionWindow parted;
+  parted.tabs.push_back(Saved(true, "l", 31, "https://l.example/", 0));
+  parted.tabs.push_back(Saved(true, "r", 32, "https://r.example/", 0));
+  parted.tabs[1]->split_id = parted.tabs[0]->split_id;
+  PresentPins one;
+  one.Removed("l");
+  one.Unpinned("l", 31);
+  one.Add("r", "https://r.example/", "space-a");
+  crescent::MakeUnpinned(parted, one);
+  CHECK(!parted.tabs[0]->split_id && !parted.tabs[1]->split_id);
+  CHECK(crescent::TabsToRestore(AsRecovery(parted), RecoveryMode::kAll, one) == std::vector<bool>({true, false}));
+}
+
+// A second crash while "Restore pages?" is still open: the pin the pins-only start put back has a new tab id, nothing is saved, and the session to recover is still the
+// first one. The unpin is noted under both.
+void TestUnpinnedAfterSecondCrash() {
+  sessions::SessionWindow window;
+  window.tabs.push_back(Saved(true, "a", 11, "https://a.example/"));  // the first run's session
+  const std::map<int, int> restored_from = {{501, 11}};               // the pins-only start: its tab 501 is that session's 11
+  CHECK(crescent::SessionTabIds(501, restored_from) == std::vector<int>({501, 11}));
+  CHECK(crescent::SessionTabIds(502, restored_from) == std::vector<int>({502}));
+  PresentPins present;
+  present.Removed("a");
+  for (const int id : crescent::SessionTabIds(501, restored_from)) present.Unpinned("a", id);
+  crescent::MakeUnpinned(window, present);
+  CHECK(!window.tabs[0]->pinned);
+  CHECK(crescent::TabsToRestore(AsRecovery(window), RecoveryMode::kAll, present) == std::vector<bool>({true}));
 }
 
 void TestSelectedTab() {
@@ -301,6 +330,7 @@ int main() {
   TestSplits();
   TestRemoved();
   TestUnpinned();
+  TestUnpinnedAfterSecondCrash();
   TestSelectedTab();
   TestTodayOnly();
   TestGuardLifecycle();

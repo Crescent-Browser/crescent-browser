@@ -118,13 +118,22 @@ inline std::vector<RetainedPin> WithCarriedPins(std::vector<RetainedPin> now, co
 struct PinsHeld {
   std::set<std::string> identities;
   std::map<std::string, std::pair<std::string, std::string>> pins;
-  std::set<std::string> restored;  // those of `pins` that session restore brought back in this run
+  // Those of `pins` that session restore brought back in this run: the folder each is in, and whether it is a Favorite.
+  std::map<std::string, std::pair<std::string, bool>> restored;
 };
+
+// Whether that pass could still give a restored pin a saved identity: one of the restored is not in the list as it was saved (`before`), and one of the saved did not come
+// back. Until the pass has run, the Hub would be told of both.
+inline bool PutBackMayRename(const std::vector<RetainedPin>& before, const std::set<std::string>& restored) {
+  const size_t came_back = static_cast<size_t>(std::ranges::count_if(before, [&](const RetainedPin& pin) { return restored.contains(pin.identity); }));
+  return came_back < before.size() && came_back < restored.size();
+}
 
 // The saved pins to put back then (window_pins.cc: PutBackKeptPins): those of `before` (as the list was saved, less what was removed since) that no window holds. A pin that session
 // restore brought back under an identity the list never had is, by its address in the same Space, one of the missing ones: it stands for that one and no other, and `stands` says
-// which (its identity -> the saved pin's). Every other held pin stands for itself only: two pins of one page, in two folders, are two pins, and so is one the person made of the
-// same page since the start. `order` is the Profile's pins in their order; the result keeps it. Never one noted as removed
+// which (its identity -> the saved pin's). That is the one in the same folder, a Favorite for a Favorite; failing that, only when one saved pin and one such copy are left at that
+// place, since taking another's would leave its folder without it. Every other held pin stands for itself only: two pins of one page, in two folders, are two pins, and so is one
+// the person made of the same page since the start. `order` is the Profile's pins in their order; the result keeps it. Never one noted as removed
 // (`removed`), nor one whose Space is not among `spaces` (the Profile's, the first first), except a Favorite, which is in every Space and takes the first. A pin whose folder is
 // not one of its Space (`folders`: folder -> Space) goes to the top of it.
 inline std::vector<RetainedPin> KeptPinsToPutBack(const std::vector<RetainedPin>& order, const std::vector<RetainedPin>& before, const PinsHeld& held,
@@ -132,18 +141,35 @@ inline std::vector<RetainedPin> KeptPinsToPutBack(const std::vector<RetainedPin>
                                                   const std::map<std::string, std::string>& folders, std::map<std::string, std::string>* stands = nullptr) {
   std::set<std::string> saved;
   for (const RetainedPin& pin : before) saved.insert(pin.identity);
-  std::map<std::pair<std::string, std::string>, std::vector<std::string>> copies;  // the restored pins under identities never saved, per place
+  using Place = std::pair<std::string, std::string>;  // Space, saved address
+  std::map<Place, std::vector<std::string>> copies;    // the restored pins under identities never saved, per place
   for (const auto& [identity, place] : held.pins)
     if (held.restored.contains(identity) && !saved.contains(identity)) copies[place].push_back(identity);
+  std::vector<const RetainedPin*> missing;
+  for (const RetainedPin& pin : order)
+    if (saved.contains(pin.identity) && !removed.contains(pin.identity) && !held.identities.contains(pin.identity)) missing.push_back(&pin);
+  std::set<std::string> stood;  // the missing pins a copy is
+  const auto take = [&](const RetainedPin& pin, std::vector<std::string>& at, std::vector<std::string>::iterator copy) {
+    stood.insert(pin.identity);
+    if (stands) (*stands)[*copy] = pin.identity;
+    at.erase(copy);
+  };
+  for (const RetainedPin* pin : missing) {
+    std::vector<std::string>& at = copies[{pin->space, pin->url}];
+    const auto copy = std::ranges::find_if(at, [&](const std::string& identity) { return held.restored.at(identity) == std::pair(pin->folder, pin->favorite); });
+    if (copy != at.end()) take(*pin, at, copy);
+  }
+  std::map<Place, int> left;
+  for (const RetainedPin* pin : missing)
+    if (!stood.contains(pin->identity)) ++left[{pin->space, pin->url}];
+  for (const RetainedPin* pin : missing) {
+    std::vector<std::string>& at = copies[{pin->space, pin->url}];
+    if (!stood.contains(pin->identity) && left[{pin->space, pin->url}] == 1 && at.size() == 1) take(*pin, at, at.begin());
+  }
   std::vector<RetainedPin> out;
-  for (const RetainedPin& pin : order) {
-    if (!saved.contains(pin.identity) || removed.contains(pin.identity) || held.identities.contains(pin.identity)) continue;
-    if (const auto copy = copies.find({pin.space, pin.url}); copy != copies.end() && !copy->second.empty()) {
-      if (stands) (*stands)[copy->second.back()] = pin.identity;
-      copy->second.pop_back();
-      continue;
-    }
-    RetainedPin back = pin;
+  for (const RetainedPin* pin : missing) {
+    if (stood.contains(pin->identity)) continue;
+    RetainedPin back = *pin;
     if (std::find(spaces.begin(), spaces.end(), back.space) == spaces.end()) {
       if (!back.favorite || spaces.empty()) continue;
       back.space = spaces.front();
@@ -169,13 +195,18 @@ inline std::vector<std::vector<RetainedPin>> PinsToPutBack(const std::vector<Ret
     all.pins.insert(window.pins.begin(), window.pins.end());
     all.restored.insert(window.restored.begin(), window.restored.end());
   }
-  for (const RetainedPin& pin : KeptPinsToPutBack(order, before, all, removed, spaces, folders, stands)) put_back->insert(pin.identity);
+  std::map<std::string, std::string> matched;
+  for (const RetainedPin& pin : KeptPinsToPutBack(order, before, all, removed, spaces, folders, &matched)) put_back->insert(pin.identity);
+  if (stands) *stands = matched;
   std::vector<RetainedPin> recovered;
   for (const RetainedPin& pin : order)
     if (put_back->contains(pin.identity)) recovered.push_back(pin);
   std::vector<std::vector<RetainedPin>> out;
   for (PinsHeld window : windows) {
     window.identities.insert(elsewhere.begin(), elsewhere.end());
+    // A copy that is a saved pin is that pin in its window too: matched once, for all of them.
+    for (const auto& [copy, pin] : matched)
+      if (window.restored.erase(copy) > 0) window.identities.insert(pin);
     out.push_back(KeptPinsToPutBack(order, recovered, window, removed, spaces, folders));
   }
   return out;

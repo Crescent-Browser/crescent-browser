@@ -160,6 +160,9 @@ std::optional<std::vector<RetainedPin>> RetainedProfilePins(Profile* profile);
 // The page of the pin `identity` stays open as an ordinary tab and is about to be given another identity: noted with the pin's removal (kUnpinnedTabsPref), so that a
 // restore after a crash brings the tab back.
 void NotePinLeftOpen(content::WebContents* contents, const std::string& identity);
+// Whether session restore brought a pin of the Profile back under an identity that the pass still to run may swap for the saved one (kept_pins.h: PutBackMayRename). What
+// sends or applies the Profile's pins waits, as it does while the Profile is restoring: the Hub would get the pin twice, and then one of the two in its Trash.
+bool RestoredPinsAwaitPutBack(Profile* profile);
 // The identities of the pins removed from the Profile here (workspace_registry.h: kRemovedPinsPref), those not yet written included.
 std::set<std::string> RemovedProfilePins(Profile* profile);
 // The layout of a split view the Profile keeps pins of, by the id a RetainedPin's `split` names it by; nullopt when it keeps none.

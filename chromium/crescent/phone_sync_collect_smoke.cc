@@ -1660,7 +1660,7 @@ void SavedPinsNoWindowHoldsArePutBack() {
   crescent::PinsHeld held;
   held.identities = {"a", "other"};
   held.pins = {{"a", {"home", "https://example.com/a"}}, {"other", {"home", "https://example.com/f"}}};  // f came back under another identity
-  held.restored = {"a", "other"};
+  held.restored = {{"a", {}}, {"other", {}}};
   std::vector<RetainedPin> order = before;
   order.push_back(pin("new", "home"));  // made in this run: not a saved one, whatever holds it
   const std::vector<std::string> spaces = {"home", "work"};
@@ -1686,11 +1686,17 @@ void SavedPinsNoWindowHoldsArePutBack() {
   crescent::PinsHeld copy;
   copy.identities = {"x"};
   copy.pins = {{"x", {"home", first.url}}};
-  copy.restored = {"x"};
-  Check(crescent::KeptPinsToPutBack(two, two, copy, {}, spaces, {}).size() == 1, "a copy under an unknown identity stands for one of them, not both");
+  // (first is in the folder "read", second at the top: a copy in neither could be either, and taking one would leave the other's folder without its pin)
+  copy.restored = {{"x", {"elsewhere", false}}};
+  std::map<std::string, std::string> which;
+  Check(crescent::KeptPinsToPutBack(two, two, copy, {}, spaces, {{"read", "home"}}, &which).size() == 2 && which.empty(), "with two saved pins to choose from, a copy in neither folder takes neither");
+  copy.restored = {{"x", {}}};
+  const auto rest = crescent::KeptPinsToPutBack(two, two, copy, {}, spaces, {{"read", "home"}}, &which);
+  Check(rest.size() == 1 && rest.front().identity == "p1" && rest.front().folder == "read" && which == std::map<std::string, std::string>({{"x", "p2"}}),
+        "a copy is the saved pin of its own folder, not the first of that address");
   copy.identities.insert("y");
   copy.pins["y"] = {"home", first.url};
-  copy.restored.insert("y");
+  copy.restored = {{"x", {}}, {"y", {"read", false}}};
   Check(crescent::KeptPinsToPutBack(two, two, copy, {}, spaces, {}).empty(), "two such copies stand for both");
   // As it is in the browser: the pass comes after the window's snapshot, so the pin restored as B is one of the Profile's pins by then.
   const std::vector<RetainedPin> kept_a = {pin("A", "home")};
@@ -1700,7 +1706,7 @@ void SavedPinsNoWindowHoldsArePutBack() {
   crescent::PinsHeld as_b;
   as_b.identities = {"B"};
   as_b.pins = {{"B", {"home", kept_a.front().url}}};
-  as_b.restored = {"B"};
+  as_b.restored = {{"B", {}}};
   std::map<std::string, std::string> stands;
   Check(crescent::KeptPinsToPutBack(with_b, kept_a, as_b, {}, spaces, {}, &stands).empty() && stands == std::map<std::string, std::string>({{"B", "A"}}),
         "a saved pin restored under another identity is not put back beside itself: the restored one is it");
@@ -1716,6 +1722,35 @@ void SavedPinsNoWindowHoldsArePutBack() {
   const auto passed = crescent::PinsToPutBack(with_b, kept_a, {as_b, crescent::PinsHeld()}, {}, {}, spaces, {}, &put_back, &stands);
   Check(passed.size() == 2 && passed[0].empty() && passed[1].empty() && put_back.empty() && stands == std::map<std::string, std::string>({{"B", "A"}}),
         "a pass says which restored pin is which saved one");
+  // A Favorite is matched with a Favorite; the only saved pin and the only copy left at a place are matched wherever the copy is.
+  std::vector<RetainedPin> mixed = {pin("plain", "home"), pin("fav", "home", "read")};
+  mixed[1].url = mixed[0].url;
+  mixed[1].favorite = true;
+  mixed[1].folder.clear();
+  crescent::PinsHeld favorite_copy;
+  favorite_copy.identities = {"C"};
+  favorite_copy.pins = {{"C", {"home", mixed[0].url}}};
+  favorite_copy.restored = {{"C", {"", true}}};
+  stands.clear();
+  crescent::KeptPinsToPutBack(mixed, mixed, favorite_copy, {}, spaces, {}, &stands);
+  Check(stands == std::map<std::string, std::string>({{"C", "fav"}}), "a Favorite's copy is the saved Favorite");
+  favorite_copy.restored = {{"C", {"moved", false}}};
+  stands.clear();
+  crescent::KeptPinsToPutBack({mixed[0]}, {mixed[0]}, favorite_copy, {}, spaces, {}, &stands);
+  Check(stands == std::map<std::string, std::string>({{"C", "plain"}}), "one saved pin and one copy at a place are the same pin, though its folder differs");
+}
+
+// A send can come before the pass (before another Profile is deleted it does not wait): the Profile waits while the pass may still rename a restored pin.
+void SavedPinsAreNotSentTwice() {
+  using crescent::PutBackMayRename;
+  crescent::RetainedPin a, c;
+  a.identity = "A";
+  c.identity = "C";
+  Check(PutBackMayRename({a, c}, {"B", "C"}), "A did not come back and B is a pin the saved list never had: sent now, the Hub would get A and B");
+  Check(!PutBackMayRename({a, c}, {"A", "C"}), "once B has taken A's identity, and at an ordinary start, nothing waits");
+  Check(!PutBackMayRename({a, c}, {"A"}), "a saved pin that did not come back is put back under its own identity: nothing to wait for");
+  Check(!PutBackMayRename({a, c}, {"A", "C", "B"}), "with every saved pin back, one more stands for none");
+  Check(!PutBackMayRename({}, {"B"}), "with no saved list there is nothing to stand for");
 }
 
 // The passes of a run (kept_pins.h: PinsToPutBack): a popup's tab holds a pin while it is open only, and a window made after the pin was put back gets it too.
@@ -1803,6 +1838,7 @@ int main(int argc, char** argv) {
   APartialRestoreIsNotAnUnpin();
   SavedPinsNoWindowHoldsArePutBack();
   SavedPinsAreAskedAboutAgain();
+  SavedPinsAreNotSentTwice();
   printf("%d checks, %d failures\n", g_checks, g_failures);
   return g_failures == 0 ? 0 : 1;
 }
