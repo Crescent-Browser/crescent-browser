@@ -62,11 +62,14 @@
 #include <native/core/config/loader.h>
 #include <native/core/config/live_folders_map.h>
 #include <native/core/config/menus_map.h>
+#include <native/core/config/modes_map.h>
 #include <native/core/config/program_rules.h>
 #include <native/core/config/rules_map.h>
 #include <native/core/config/theme_files.h>
 #include <native/core/config/theme_save.h>
 #include <native/core/config/toml.h>
+
+class PrefService;
 
 namespace crescent {
 
@@ -90,6 +93,10 @@ class ConfigObserver : public base::CheckedObserver {
   // `file` was (re)loaded and is different from before: its merged value (shipped default overlaid by the user's file) and its state. Called once per file with
   // its first state when the service starts, then only when the merged value or the state changed. UI thread.
   virtual void OnConfigFileChanged(const std::string& file, const config::Value& merged, const config::FileStatus& status) = 0;
+
+ public:
+  // The mode that is on, or what its file says, is different from before (ConfigService::active_mode()). UI thread.
+  virtual void OnModeChanged() {}
 
  protected:
   ~ConfigObserver() override = default;
@@ -217,9 +224,17 @@ struct ConfigServiceOptions {
   base::RepeatingCallback<void(int phase)> before_replace_for_testing;
   // Tests only: runs on the file sequence inside MoveShortcuts once it has read the file, before the write reads it again.
   base::RepeatingClosure before_move_write_for_testing;
+  // The mode that was on when the browser last ran (crescent/mode_pref.h); empty: none, and empty in safe mode.
+  std::string active_mode;
+  // Keeps which mode is on, for the next start. Run on the UI thread at each change. None: it is not kept.
+  base::RepeatingCallback<void(const std::string& id)> save_active_mode;
   // Tests only: the config folder is on a volume that cannot create a file without replacing.
   bool cannot_create_for_testing = false;
 };
+
+// What ConfigServiceOptions::save_active_mode does in the browser: keeps the mode in Local State and asks for it to be written at once. No effect where the
+// preference is not registered.
+void SaveActiveModePref(PrefService* local_state, const std::string& id);
 
 class ConfigService {
  public:
@@ -282,6 +297,10 @@ class ConfigService {
   // The shipped migrations that have not run for this data directory, applied to the person's files at once, on the calling thread (which may block): startup
   // calls it before anything is read. Does nothing without `migration_markers`, a config folder or a shipped migrations folder. Returns what each one did.
   static std::vector<config::MigrationResult> RunMigrations(const ConfigServiceOptions& options);
+
+  // Startup only, on the thread that creates the first Profile: modes/<id>.toml of `options`' folder, read once as every later load reads it; none when there
+  // is no such mode to read.
+  static std::optional<config::Mode> ReadModeOnce(const ConfigServiceOptions& options, const std::string& id);
 
   // Reads everything and starts watching. Idempotent.
   void Start();
@@ -476,7 +495,24 @@ class ConfigService {
   // files declared it. Null before the first load. With no config folder (safe mode, or none chosen) it holds the shipped default alone, which declares no widgets.
   // local/layout.toml has its own status (statuses(), status()) while it is there, and keeps its own last good values. Nothing draws a widget or runs its program yet:
   // config-status.json lists each one under `programs` (the service adds them itself) with why it does not run.
-  const config::LayoutResolved* layout_resolved() const { return layout_.has_value() ? &*layout_ : nullptr; }
+  // While a mode is on, this is the layout with the mode laid over it (config::OverlayModeLayout); everything that draws a widget reads it here.
+  const config::LayoutResolved* layout_resolved() const { return effective_layout_.has_value() ? &*effective_layout_ : nullptr; }
+
+  // ---- Modes (modes/<id>.toml; native/core/config/modes_map.h) ----
+  // One mode is on at a time, for the whole browser. Its settings, rules and widgets are laid over the person's own where they are read; nothing of it is written
+  // into the person's files or preferences, so turning it off gives back what was there. merged() is always the person's own files alone.
+  // The modes whose files have been read, by id. A file that no longer reads keeps its last good version while the browser runs.
+  const std::vector<config::Mode>& modes() const { return modes_; }
+  const config::Mode* FindMode(std::string_view id) const;
+  // The id of the mode that is selected; empty when none is.
+  const std::string& active_mode_id() const { return active_mode_; }
+  // The selected mode as it is applied; null when none is selected, or its file has not been read.
+  const config::Mode* active_mode() const { return FindMode(active_mode_); }
+  // Turns the mode `id` on in place of the one that is on; an empty `id` turns modes off. False, and nothing changes, for an id with no mode that has been read.
+  // Applied before it returns: observers hear OnModeChanged, then Subscribe callbacks run.
+  bool SetActiveMode(const std::string& id);
+  // `base` (rules.toml with local/rules.toml, resolved) with the active mode's rules laid over it. Whatever acts on the rules asks through this.
+  config::RulesResolved RulesWithMode(const config::RulesResolved& base) const;
 
   // Tests only: the platform watcher on the target of this file's symbolic link reports an error, as the system can. The folder's watcher must go on, and the
   // target's is made again by the next reload.
@@ -491,7 +527,10 @@ class ConfigService {
   struct FileUpdate;
   struct UpdateBatch;
   struct ThemeSaved;
+  struct ModesState;
 
+  void ApplyLayoutMode();
+  void TellModeChanged();
   void ApplyThemes(LoadedThemes themes);
   void OnUpdates(UpdateBatch batch);
   void OnThemeSaved(ConfigThemeCallback callback, ThemeSaved saved);
@@ -514,8 +553,12 @@ class ConfigService {
   std::optional<config::KeybindingsResolved> keys_;
   std::optional<config::MenusResolved> menus_;
   std::optional<config::LiveFoldersResolved> live_folders_;
-  std::optional<config::LayoutResolved> layout_;
-  std::optional<config::RulesResolved> rules_;
+  std::optional<config::RulesResolved> rules_;             // the person's own
+  std::optional<config::LayoutResolved> layout_;          // the person's own
+  std::optional<config::LayoutResolved> effective_layout_;  // with the active mode over it
+  std::vector<config::Mode> modes_;
+  int mode_switch_ = 0;  // counts SetActiveMode, so that what the file sequence found before a switch does not undo it
+  std::string active_mode_;
   config::HooksStatus hooks_;
   std::optional<config::ThemedStatus> themed_;
   base::ObserverList<ConfigObserver> observers_;

@@ -22,6 +22,7 @@
 #include "crescent/snapshot_cleanup_policy.h"
 #include "crescent/snapshot_policy.h"
 #include "crescent/boost_store.h"
+#include "crescent/mode_pref.h"
 #include "crescent/pages_consent_prefs.h"
 #include "build/build_config.h"
 #include "components/prefs/pref_registry_simple.h"
@@ -121,6 +122,7 @@ inline void RegisterSetupAndMovePrefs(PrefRegistrySimple* registry) {
   registry->RegisterBooleanPref(kSyncThemesPref, false);
   registry->RegisterBooleanPref(kControlEnabledPref, false);
   registry->RegisterBooleanPref(kProgramsAllowedPref, false);
+  registry->RegisterStringPref(kActiveModePref, std::string());  // which mode of modes/ is on
   registry->RegisterDictionaryPref(kPagesAllowedHostsPref);
   registry->RegisterDictionaryPref(kConfigSyncPref);
   registry->RegisterDictionaryPref(kLookSyncPref);

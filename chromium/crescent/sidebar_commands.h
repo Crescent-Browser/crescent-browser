@@ -60,10 +60,16 @@ inline constexpr int kZapSuperBoostCommand = 2185;
 inline constexpr int kAddLeftSplitKeyId = 2400;
 inline constexpr int kWelcomeKeyId = 2401;
 inline constexpr int kGettingStartedKeyId = 2402;
+inline constexpr int kModeOffKeyId = 2403;
+inline constexpr int kModeShowKeyId = 2404;
 inline constexpr int kFirstEntryKeyId = 2410;
 inline constexpr int kLastEntryKeyId = 2609;
+// One number for each mode keybindings.toml gives a key ("mode:<id>"); a key for one more than these does nothing.
+inline constexpr int kFirstModeKeyId = 2620;
+inline constexpr int kLastModeKeyId = 2651;
 inline bool IsKeybindingTargetId(int command) {
-  return (command >= kAddLeftSplitKeyId && command <= kGettingStartedKeyId) || (command >= kFirstEntryKeyId && command <= kLastEntryKeyId);
+  return (command >= kAddLeftSplitKeyId && command <= kModeShowKeyId) || (command >= kFirstEntryKeyId && command <= kLastEntryKeyId) ||
+         (command >= kFirstModeKeyId && command <= kLastModeKeyId);
 }
 inline bool IsKeyboardParityCommand(int command) {
   return (command >= kCommandBarCommand && command <= kToggleFavoriteCommand) || command == kViewAllSnoozedCommand ||

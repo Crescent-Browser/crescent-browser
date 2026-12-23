@@ -1202,3 +1202,21 @@ priority = "browser"
 macos = []
 linux = []
 windows = []
+
+[[command]]
+id = "mode.off"
+description = "Turn Mode Off"
+group = "app"
+priority = "browser"
+macos = []
+linux = []
+windows = []
+
+[[command]]
+id = "mode.show"
+description = "Show Modes"
+group = "app"
+priority = "browser"
+macos = []
+linux = []
+windows = []

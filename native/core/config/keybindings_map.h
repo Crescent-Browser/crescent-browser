@@ -166,6 +166,7 @@ enum class KeyTarget {
   kCommand,  // a command of the registry
   kAction,   // an action of the registry, which has no command number
   kEntry,    // an entry of commands.jsonc
+  kMode,     // "mode:<id>": turns the mode on, and off again when it is on
 };
 
 enum class KeySource {

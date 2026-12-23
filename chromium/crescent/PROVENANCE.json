@@ -618,6 +618,9 @@
     "defaults/agents/skills/crescent/menus.md": {
       "provenance": "crescent"
     },
+    "defaults/agents/skills/crescent/modes.md": {
+      "provenance": "crescent"
+    },
     "defaults/agents/skills/crescent/mods.md": {
       "provenance": "crescent"
     },
@@ -664,6 +667,9 @@
       "provenance": "crescent"
     },
     "defaults/migrations/README": {
+      "provenance": "crescent"
+    },
+    "defaults/modes/README": {
       "provenance": "crescent"
     },
     "defaults/pages/morning/page.toml": {
@@ -1416,6 +1422,12 @@
       "provenance": "crescent"
     },
     "mod_widgets_profile.h": {
+      "provenance": "crescent"
+    },
+    "mode_pref.h": {
+      "provenance": "crescent"
+    },
+    "modes_smoke.cc": {
       "provenance": "crescent"
     },
     "mods_add.cc": {

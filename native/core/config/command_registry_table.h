@@ -186,6 +186,8 @@ CRESCENT_COMMAND("help.open", IDC_HELP_PAGE_VIA_KEYBOARD, "app", kWebsite, "Help
 CRESCENT_COMMAND("task_manager.open", IDC_TASK_MANAGER_SHORTCUT, "app", kWebsite, "Task Manager", "", "Shift+Escape", "Shift+Escape")
 CRESCENT_ACTION("welcome.open", welcome, "app", kBrowser, "Welcome to Crescent Browser", "", "", "")
 CRESCENT_ACTION("guide.open", getting_started, "app", kBrowser, "Getting Started", "", "", "")
+CRESCENT_ACTION("mode.off", mode_off, "app", kBrowser, "Turn Mode Off", "", "", "")
+CRESCENT_ACTION("mode.show", mode_show, "app", kBrowser, "Show Modes", "", "", "")
 
 // ---- macOS fallback keys ----
 // A key that is `holder`'s, and that runs `id` while the holder's menu item is greyed out: a greyed item takes no key, so macOS asks the hidden shortcuts next.

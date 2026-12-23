@@ -1,5 +1,55 @@
 # Implementation status — 2026-11-13
 
+## Modes: review fixes (2026-12-23, v0.2 step 5, PR 5.8 and 5.9, branch `v0.2/modes`)
+
+Changed after review:
+
+* **Refused in a mode**, each with its own warning, because the value leaves the browser's memory when it applies: `appearance.mode` (themed files and their hook, the theme-changed hook, theme colours in Chromium's preferences), `content_blocking.ads_and_trackers` and `content_blocking.cookie_banners` (the blocker's storage and lasting rules), `little_crescent.hotkey` (a system-wide shortcut; with more than one Profile, giving it back to its earlier owner is not a small change), and as before `[settings.sync]` and `[settings.scripts]`. So a mode changes no theme and no colours: the plan's "a theme" is cut.
+* The switch is written to Local State at once (`CommitPendingWrite`, not waited for). A crash before that write lands gives the previous choice back: a mode just switched off may be on again, one just switched on may be off.
+* The start and later looks choose mode files the same way (sorted, the first 32, 64 KiB read at most). Without a `modes/` folder the two-second look skips modes. A dangling link is a file that does not read.
+* A switch to a mode that does not read fails with the reason. An answer of the file sequence to an earlier switch is dropped.
+* Keys for modes with a file get their numbers first; keys for modes that are not there only take what is left, and still say "There is no mode <id>".
+* Guest windows switch no mode by any way in.
+* An open command bar follows a switch; titles that read alike get the file name; Settings keeps the focus on the Mode popup.
+
+## Modes: switching (2026-12-23, v0.2 step 5, PR 5.9, branch `v0.2/modes`)
+
+Built: a mode goes on and off from a command bar row ("Mode: Focus", "On" while it is), the registry actions `mode.off` and `mode.show` (the bar with the modes listed), a `"mode:<id>"` key in `keybindings.toml` (on, and off when on), a `{ "mode": … }` step of `commands.jsonc`, a pill in the sidebar footer with a menu of the modes and Off, and Settings > Advanced > Mode. A notice says what went on or off, except for a chain's step, which says something only when it fails. See [modes](manual/modes.md).
+
+Behaviour that is decided here:
+
+* Modes work in Private windows as in any window.
+* A `mode:` key may name a mode that is not there: pressing it says "There is no mode <id>". A mode step is checked the same way, when it runs.
+* In safe mode turning one on is refused ("Modes are off in safe mode"), and no row, pill or card shows, as no mode is read.
+
+Cut: `crescent mode set|off|list` (the plan's Step 4 command line).
+
+Checks: ctest, the python and npm tests and the provenance check; the Chromium side is compiled by nobody yet. Live: `node tools/chromium-modes-live-smoke.mjs <packaged binary>` covers the keys, `mode.off`, a restart, an edit and a delete while on, and that nothing is written.
+
+Live checks no smoke reaches: the pill (shows the title, its menu, gone when off, auto-hidden sidebar stays open with the menu); the command bar rows and **Show Modes**; a chain with a mode step in a real window; Settings > Advanced > Mode and the "Set by the mode" line with its control off; the tab size and sidebar side changing and coming back on screen; a Private and a Guest window.
+
+## Modes: files, reading and laying them over (2026-12-23, v0.2 step 5, PR 5.8, branch `v0.2/modes`)
+
+Built: `modes/<id>.toml` is read, checked and watched (linked folders and files too). One mode is on at a time; which one is the Local State string `crescent.mode.active`. Its settings are held in the settings layer above the file's, its rules and widgets are laid over the resolved ones, and nothing of it is written into the person's files or preferences. `crescent config check` reads the modes, `config-status.json` lists their files and says which is on (`mode`). See [modes](manual/modes.md).
+
+Behaviour that is decided here:
+
+* A file that stops reading keeps its last good version while the browser runs. After a restart it is selected and not applied until it reads. A file that is gone turns the mode off; a file missing for under a second (an editor writing it anew) does not.
+* A setting the mode sets cannot be changed until the mode is off: the control is disabled and says "Set by the mode <title>". A key the mode leaves alone is changed as usual, and stays.
+* `merged("settings.toml")` stays the person's file alone, so writes, the one-time upgrade and Reset never see a mode's value.
+* Safe mode reads no mode and leaves the Local State value as it is.
+
+Departures from the plan, each the narrower choice:
+
+* A mode's widget is a mod's line (`source`) or `hidden = true`. `exec` is refused: it is code.
+* `[settings.sync]` and `[settings.scripts]` are refused: sync sends data away and the control channel is a grant.
+* The plan hands observers overlaid merged values; they get the person's own, and settings, rules and layout are laid over where they are used.
+* `settings.toml` has no key that chooses a theme, and the colour mode is refused (see the review fixes), so a mode changes no theme.
+
+`RulesFile` (`rules_file.h`) asks `ConfigService::RulesWithMode(base)` for every edit and every switch, so everything that acts on `rules.toml` sees the mode's rules. For later rows: read rules only through it.
+
+Checks: `crescent_config_modes` (which files are modes, every refusal, rules and widgets laid over, the limits), `crescent_cli` (modes in `config check`), `modes_smoke` (the real service on a real folder with a fake Profile and Local State; not run here: it needs a Chromium build).
+
 ## The Profile's archive time waits for typed input and capture (2026-12-23, branch `v0.2/rules-browser`)
 
 **What was built.** The auto-archive pass at the Profile's own time now leaves a tab with typed input, camera or microphone use, or a shared tab, window or screen (`ArchiveWaits`, the facts unloading uses, without Keep Loaded and an open Peek). The next pass looks again.

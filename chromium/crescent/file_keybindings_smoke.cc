@@ -5,10 +5,12 @@
 // Shortcuts as a view of the file (PR 4): record, reset, the clash check, a file that can't be saved, and the one-time move of the saved choices (the text
 // of each edit is native/core/config/test/keybindings_edit_test.cc). Temporary folders only; no window, no user browser data. The same on every system: the macOS menus and Fn are file_keybindings_menu_smoke.mm, the file's own rules (sections,
 // reserved keys, warnings) native/core/config/test/keybindings_map_test.cc.
+#include <algorithm>
 #include <iostream>
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -22,6 +24,7 @@
 #include "base/i18n/icu_util.h"
 #include "base/notreached.h"
 #include "base/run_loop.h"
+#include "base/strings/strcat.h"
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/utf_string_conversions.h"
 #include "base/task/single_thread_task_runner.h"
@@ -219,6 +222,19 @@ void Run() {
   }
   Check(!crescent::DispatchKeybindingTarget(crescent::kLastEntryKeyId, actions), "a number that stands for nothing");
   Check(!crescent::DispatchKeybindingTarget(IDC_FIND, actions), "a command is not a target");
+  // Keys for modes: a number of their own for each mode, and one each for mode.off and mode.show.
+  const crescent::FileKeymap moded = crescent::BuildFileKeymap(config::ResolveKeybindings(
+      "[all]\n\"Mod+Alt+1\" = \"mode:focus\"\n\"Mod+Alt+2\" = \"mode:work\"\n\"Mod+Alt+3\" = \"mode:focus\"\n\"Mod+Alt+4\" = \"mode.off\"\n\"Mod+Alt+5\" = \"mode.show\"\n", kOs, {}));
+  Check(moded.keys.size() == 5 && moded.targets.size() == 4 && moded.targets.contains(crescent::kFirstModeKeyId) && moded.targets.at(crescent::kFirstModeKeyId) == "mode:focus" &&
+            moded.targets.contains(crescent::kFirstModeKeyId + 1) && moded.targets.contains(crescent::kModeOffKeyId) && moded.targets.contains(crescent::kModeShowKeyId),
+        "mode keys are bound, two keys of one mode to one number");
+  // Keys for modes that are not there crowd out none that is: 33 of them before the one that has a file.
+  std::string crowded = "[all]\n";
+  const std::string_view letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456";
+  for (size_t i = 0; i < letters.size(); ++i) crowded += base::StrCat({"\"Ctrl+Alt+Shift+", letters.substr(i, 1), "\" = \"mode:absent", base::NumberToString(i), "\"\n"});
+  crowded += "\"Ctrl+Alt+Shift+9\" = \"mode:zed\"\n";
+  const crescent::FileKeymap kept = crescent::BuildFileKeymap(config::ResolveKeybindings(crowded, kOs, {}), {"zed"});
+  Check(kept.targets.size() == 32 && std::ranges::any_of(kept.targets, [](const auto& target) { return target.second == "mode:zed"; }), "the mode that has a file has its key");
 
   // ---- A choice an earlier Settings saved wins until it moves into the file ----
   crescent::SetShortcutOverrideForTesting(&prefs, crescent::kCommandBarCommand, Key("Mod+Shift+U"), crescent::ShortcutPriority::kBoth);
@@ -349,6 +365,10 @@ class RecordingWindow final : public crescent::CommandActionsHost {
   }
   base::FilePath DeclaredIn() const override { return base::FilePath(); }
   std::string ProgramsRefusal() const override { return std::string(); }
+  std::string SwitchMode(const std::string& id) override {
+    log.push_back("mode " + id);
+    return id == "gone" ? "there is no mode gone" : std::string();
+  }
   std::string RunCommand(const std::string& id) override {
     log.push_back("command " + id);
     return std::string();

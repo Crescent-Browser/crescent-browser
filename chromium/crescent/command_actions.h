@@ -118,6 +118,8 @@ class CommandActionsHost {
   // Runs a command of the registry. Returns empty when it ran, else the words that follow its id in the notice ("is not available now": "split.create is not available
   // now"). The host remembers a tab the command made, for the open that follows (CommandOpenRequest::after_command).
   virtual std::string RunCommand(const std::string& id) = 0;
+  // A `mode` step: turns the mode `id` on, or with "off" turns the one that is on off. Returns empty when that is how things are now, else why not.
+  virtual std::string SwitchMode(const std::string& id) = 0;
   // Opens a page or a path and tells `done` when that is over: empty when it opened, else why it did not. A path is opened by the system, which can take a while (a folder
   // that is on a disk that sleeps), so the answer may come later; a page is opened and answered at once. With `after_command` the host fills the tab the last command made,
   // when there is one and it is still empty, and opens a new tab only when there is not: after split.create the pane that command made is the page's place.
@@ -176,10 +178,11 @@ class CommandActions {
 
  private:
   struct Step {
-    enum class Kind { kCommand, kOpen, kRun, kWait };
+    enum class Kind { kCommand, kOpen, kRun, kWait, kMode };
     Kind kind = Kind::kCommand;
     bool optional = false;
     std::string command;  // kCommand: the registry id
+    std::string mode;     // kMode: the mode, or "off"
     std::string id;       // kRun: the entry the program is declared in (the chain's, or the entry the step names); the id its runs are reported under
     config::OpenSpec open;
     std::vector<std::string> sites;  // kOpen or kRun made from an entry: where that entry is offered

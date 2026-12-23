@@ -86,7 +86,7 @@ void RulesFile::Attach(ConfigService* service) {
   service_ = service;
   if (!service) return;
   service->AddObserver(this);
-  if (const config::RulesResolved* rules = service->rules_resolved(); rules && Apply(*rules)) subscribers_.Notify();
+  Look();
 }
 
 void RulesFile::Detach(ConfigService* service) {
@@ -111,14 +111,21 @@ base::CallbackListSubscription RulesFile::Subscribe(base::RepeatingClosure callb
 
 void RulesFile::OnConfigFileChanged(const std::string& file, const config::Value&, const config::FileStatus&) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
-  if ((file != config::kRulesFileName && file != config::kLocalRulesFileName) || !service_) return;
-  if (const config::RulesResolved* rules = service_->rules_resolved(); rules && Apply(*rules)) subscribers_.Notify();
+  if (file == config::kRulesFileName || file == config::kLocalRulesFileName) Look();
 }
 
-bool RulesFile::Apply(config::RulesResolved rules) {
-  const bool changed = rules != rules_;
+void RulesFile::OnModeChanged() {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  Look();
+}
+
+void RulesFile::Look() {
+  if (!service_) return;
+  const config::RulesResolved* own = service_->rules_resolved();
+  config::RulesResolved rules = service_->RulesWithMode(own ? *own : config::RulesResolved());
+  if (rules == rules_) return;
   rules_ = std::move(rules);
-  return changed;
+  subscribers_.Notify();
 }
 
 config::RuleOutcome RuleOutcomeForPage(const GURL& url, std::string_view title, std::string_view profile_name, const base::DictValue& registry) {

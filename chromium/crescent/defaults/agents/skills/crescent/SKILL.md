@@ -33,6 +33,7 @@ Decide what kind of change it is, then read the guide for that file.
 | A page of their own (feeds, calendar, prices, a script) and when a new tab opens it | `pages/<name>/`, `pages.toml` | [pages.md](pages.md), and the `crescent-make-page` skill |
 | An entry in the command bar: a page, a search, an action on the current page, a page in a split or a Space, a file, a list of Crescent's own commands, your own program | `commands.jsonc` | [commands.md](commands.md) |
 | A keyboard shortcut | `keybindings.toml` | [keybindings.md](keybindings.md) |
+| Settings, rules and widgets that are turned on and off together ("a Focus mode") | `modes/<name>.toml` | [modes.md](modes.md) |
 | Another name for one of Crescent's commands in the command bar, a command hidden from it, or a group of your own commands in it | `menus.toml` | [menus.md](menus.md) |
 | A sidebar folder that one of the person's programs fills with pages | `live-folders.toml` | [live-folders.md](live-folders.md) |
 | Rules for where downloads go and what they are called (the browser does not apply them yet) | `downloads.toml` | [downloads.md](downloads.md) |

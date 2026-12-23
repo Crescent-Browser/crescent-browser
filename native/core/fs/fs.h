@@ -116,6 +116,8 @@ Listing ListEntries(const std::string& path);
 // The names of the folders in `path` (a link to a folder counts as one; a link to nowhere is not one), the first `limit` entries in directory order looked at.
 // A path that is not there, or not a folder, is absent (no error); a link to nowhere is an error. An entry that cannot be looked at is an error.
 Listing ListFolders(const std::string& path, size_t limit);
+// The same, with every entry's name, files and folders alike.
+Listing ListEntries(const std::string& path, size_t limit);
 
 // Whether a folder can be listed, and why not: kOk, kMissing (not there, or a link that leads nowhere is told apart by KindOf), kNotFolder, kDenied or kFailed.
 enum class FolderAccess { kOk, kMissing, kNotFolder, kDenied, kFailed };

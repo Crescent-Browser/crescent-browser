@@ -196,6 +196,12 @@ target_link_libraries(crescent_config_layout_test PRIVATE crescent_config_core)
 target_compile_options(crescent_config_layout_test PRIVATE ${CRESCENT_STRICT} ${CRESCENT_NO_EXCEPTIONS})
 add_test(NAME crescent_config_layout COMMAND crescent_config_layout_test ${PROJECT_SOURCE_DIR}/chromium/crescent/defaults/layout.toml)
 
+# modes/<id>.toml (v0.2 step 5, PR 5.8): which files are modes, what a mode may hold and every refusal, and its rules and widgets laid over the resolved ones.
+add_executable(crescent_config_modes_test ${CMAKE_CURRENT_SOURCE_DIR}/test/modes_map_test.cc)
+target_link_libraries(crescent_config_modes_test PRIVATE crescent_config_core)
+target_compile_options(crescent_config_modes_test PRIVATE ${CRESCENT_STRICT} ${CRESCENT_NO_EXCEPTIONS})
+add_test(NAME crescent_config_modes COMMAND crescent_config_modes_test)
+
 # "10m", "2h": the length of time a file may name (v0.2 step 3, PR 3.8).
 add_executable(crescent_config_durations_test ${CMAKE_CURRENT_SOURCE_DIR}/test/durations_test.cc)
 target_link_libraries(crescent_config_durations_test PRIVATE crescent_config_core)

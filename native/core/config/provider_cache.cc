@@ -51,7 +51,7 @@ void WriteOpen(const OpenSpec& open, Writer* w) {
 }
 
 void WriteStep(const CommandStep& step, Writer* w) {
-  const auto& [kind, optional, command, open, argv, wait, wait_ms, local_only, inert, inert_code, status] = step;
+  const auto& [kind, optional, command, open, argv, wait, wait_ms, mode, local_only, inert, inert_code, status] = step;
   w->Number(static_cast<int64_t>(kind));
   w->Flag(optional);
   w->Text(command);
@@ -59,6 +59,7 @@ void WriteStep(const CommandStep& step, Writer* w) {
   w->List(argv);
   w->Flag(wait);
   w->Number(wait_ms);
+  w->Text(mode);
   w->Flag(local_only);
   w->Flag(inert);
   w->Text(inert_code);

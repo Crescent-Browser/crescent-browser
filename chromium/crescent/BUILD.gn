@@ -933,10 +933,13 @@ source_set("prism") {
 source_set("pages_consent_prefs") {
   public = [ "pages_consent_prefs.h" ]
 }
+source_set("mode_pref") {
+  public = [ "mode_pref.h" ]
+}
 source_set("workspace_prefs") {
   sources = [ "settings_pref_observations.cc", "settings_profile_counts.cc" ]
   public = [ "workspace_prefs.h", "space_move_row.h", "space_row_order_policy.h", "replica_slots_prefs.h", "snapshot_policy.h", "settings_policy.h", "app_icon_catalog.h", "settings_icon_policy.h", "settings_actions.h", "settings_pref_observations.h", "settings_features.h", "settings_profile_counts.h", "crescent_export.h", "archive_export.h", "boost_policy.h", "boost_store.h" ]
-  public_deps = [ ":pages_consent_prefs", ":appearance", ":command_bar_rank", ":cloud_account_policy", ":start_page_core", ":themes", ":url_display", ":workspace_registry", ":core", ":profile_delete_policy", "//components/prefs", "//url" ]
+  public_deps = [ ":mode_pref", ":pages_consent_prefs", ":appearance", ":command_bar_rank", ":cloud_account_policy", ":start_page_core", ":themes", ":url_display", ":workspace_registry", ":core", ":profile_delete_policy", "//components/prefs", "//url" ]
 }
 
 # The registry's default keys in Chromium's accelerator tables (issue #282): linked by the three files that hold those tables.
@@ -1384,6 +1387,9 @@ portable_cpp("config_core") {
     "native/core/config/mod_manifest.h",
     "native/core/config/mod_widgets.cc",
     "native/core/config/mod_widgets.h",
+    "native/core/config/mode_ids.h",
+    "native/core/config/modes_map.cc",
+    "native/core/config/modes_map.h",
     "native/core/config/mod_permissions.h",
     "native/core/config/mods_page.cc",
     "native/core/config/mods_page.h",
@@ -1485,7 +1491,7 @@ source_set("config_service") {
   sources = [ "command_actions.cc", "command_actions.h", "command_file_entries.cc", "command_file_entries.h", "command_providers.cc", "command_providers.h", "config_service.cc", "config_service.h", "file_settings.cc", "file_settings.h", "hook_events.cc", "hook_events.h", "hook_files.cc", "hook_files.h", "hook_process.cc", "hook_process.h", "hook_runner.cc", "hook_runner.h", "link_file_routes.cc", "link_file_routes.h", "link_routing.h", "live_folder_engine.cc", "live_folder_engine.h", "live_folder_file_entries.cc", "live_folder_file_entries.h", "live_script_state.cc", "live_script_state.h", "menu_file_entries.cc", "menu_file_entries.h", "mods_folder_stamp.cc", "mods_folder_stamp.h", "program_files.cc", "program_files.h", "rules_file.cc", "rules_file.h", "safe_mode.cc", "safe_mode.h", "script_runner.cc", "script_runner.h", "theme_save.h", "window_pins_policy.h" ]
   # The theme templates (themed_engine.h): the pass that writes, the service that decides when, and the stamp the watcher looks at.
   sources += [ "themed_engine.cc", "themed_engine.h", "themed_files.cc", "themed_files.h", "themed_service.cc", "themed_service.h", "themed_stamp.cc", "themed_stamp.h" ]
-  public_deps = [ ":command_bar_rank", ":config_core", ":menu_bar", ":theme_files", "//base", "//base:i18n", "//components/prefs", "//net", "//url" ]
+  public_deps = [ ":command_bar_rank", ":config_core", ":menu_bar", ":mode_pref", ":theme_files", "//base", "//base:i18n", "//components/prefs", "//net", "//url" ]
   # live_script_state.cc makes folders with the registry's own functions; themed_engine.cc hashes a target, and includes user_file_save.h (download_names carries it) for the
   # Windows write and the file layer (fs_core: publish.h, POSIX only) for the other systems.
   deps = [ ":download_names", ":read_regular_file", ":workspace_registry", "//crypto" ]
@@ -1563,6 +1569,11 @@ executable("rules_file_smoke") {
   testonly = true
   sources = [ "rules_file_smoke.cc" ]
   deps = [ ":config_service", ":workspace_prefs", "//base", "//base/test:test_support", "//components/prefs", "//components/prefs:test_support", "//url" ]
+}
+executable("modes_smoke") {
+  testonly = true
+  sources = [ "modes_smoke.cc" ]
+  deps = [ ":config_service", ":mode_pref", ":workspace_prefs", "//base", "//base/test:test_support", "//components/prefs", "//components/prefs:test_support" ]
 }
 executable("file_settings_smoke") {
   testonly = true
@@ -2021,6 +2032,7 @@ if (is_mac) {
       ":crescent_default_hooks",
       ":crescent_default_migrations",
       ":crescent_default_pages",
+      ":crescent_default_modes",
       ":crescent_default_scripts",
       ":crescent_default_skill_crescent",
       ":crescent_default_skill_make_boost",
@@ -2064,6 +2076,11 @@ if (is_mac) {
     sources = [ "defaults/hooks/README" ]
     outputs = [ "{{bundle_resources_dir}}/defaults/hooks/{{source_file_part}}" ]
   }
+  # Only a note on how modes work: Crescent ships none.
+  bundle_data("crescent_default_modes") {
+    sources = [ "defaults/modes/README" ]
+    outputs = [ "{{bundle_resources_dir}}/defaults/modes/{{source_file_part}}" ]
+  }
   # Only a note on how scripts work: Crescent ships none.
   bundle_data("crescent_default_scripts") {
     sources = [ "defaults/scripts/README" ]
@@ -2081,6 +2098,7 @@ if (is_mac) {
       "defaults/agents/skills/crescent/links.md",
       "defaults/agents/skills/crescent/live-folders.md",
       "defaults/agents/skills/crescent/menus.md",
+      "defaults/agents/skills/crescent/modes.md",
       "defaults/agents/skills/crescent/mods.md",
       "defaults/agents/skills/crescent/pages.md",
       "defaults/agents/skills/crescent/programs.md",

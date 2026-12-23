@@ -164,6 +164,8 @@ constexpr auto kClasses = std::to_array<CommandClassEntry>({
     {"task_manager.open", kSafe, kKeeps},
     {"welcome.open", kNever, kKeeps},  // the welcome page signs in to an account and imports another browser's data
     {"guide.open", kSafe, kKeeps},
+    {"mode.off", kSafe, kKeeps},
+    {"mode.show", kSafe, kKeeps},
 });
 
 }  // namespace

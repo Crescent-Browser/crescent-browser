@@ -155,6 +155,10 @@ class FakeHost final : public CommandActionsHost {
   base::FilePath DeclaredIn() const override { return declared_in; }
   std::string ProgramsRefusal() const override { return programs_refusal; }
 
+  std::string SwitchMode(const std::string& id) override {
+    log.push_back("mode " + id);
+    return id == "gone" ? "there is no mode gone" : std::string();
+  }
   std::string RunCommand(const std::string& id) override {
     if (!facts.alive) return "cannot run: the window is closed";
     log.push_back("command " + id);
@@ -361,6 +365,24 @@ void AnOptionalStepThatFailsDoesNotStopIt(base::test::TaskEnvironment& env) {
   env.FastForwardBy(base::Seconds(1));
   Check(ended && outcome.ok && host->notices.empty(), "two optional steps that fail do not stop it, and say nothing");
   Check(Joined(host->log) == "command sidebar.toggle | run scripts/maybe | open https://still.example/ in=tab", "…and the step after them runs: " + Joined(host->log));
+}
+
+void AModeStepSwitchesAndAModeThatCannotStopsTheChain(base::test::TaskEnvironment& env) {
+  CommandActions actions;
+  auto host = HostWith(R"({"commands": [
+    {"id": "user.focus", "title": "Focus", "steps": [{"mode": "focus"}, {"mode": "gone"}, {"mode": "off"}]},
+    {"id": "user.maybe", "title": "Maybe", "steps": [{"mode": "gone", "optional": true}, {"mode": "off"}]}]})");
+  CommandRunOutcome outcome;
+  bool ended = false;
+  Check(Start(actions, host, "user.focus", &outcome, &ended).empty(), "a chain with mode steps starts");
+  env.FastForwardBy(base::Seconds(1));
+  Check(ended && !outcome.ok && outcome.step == 2 && Joined(host->log) == "mode focus | mode gone", "a mode that cannot be turned on stops the chain: " + Joined(host->log));
+  Check(host->notices.size() == 1 && host->notices[0] == "Focus stopped at step 2: there is no mode gone", "…and says why: " + Joined(host->notices));
+  host->log.clear();
+  ended = false;
+  Check(Start(actions, host, "user.maybe", &outcome, &ended).empty(), "an optional mode step starts");
+  env.FastForwardBy(base::Seconds(1));
+  Check(ended && outcome.ok && Joined(host->log) == "mode gone | mode off", "…and the chain goes on after it: " + Joined(host->log));
 }
 
 // ---- One chain at a time ----
@@ -1391,6 +1413,7 @@ int main(int argc, char** argv) {
   TheStepsRunInOrderEachOnItsOwnTask(env);
   AFailingStepStopsTheChainAndNothingIsUndone(env);
   AnOptionalStepThatFailsDoesNotStopIt(env);
+  AModeStepSwitchesAndAModeThatCannotStopsTheChain(env);
   OneChainRunsInAWindowAtATime(env);
   TheChainStopsAfterTwoMinutes(env);
   AProgramIsFilledFromTheWindowWhenItsStepRuns(env);

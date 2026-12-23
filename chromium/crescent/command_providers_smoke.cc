@@ -646,6 +646,10 @@ class FakeHost final : public CommandActionsHost {
   config::CommandContext Places() const override { return ::Places(); }
   base::FilePath DeclaredIn() const override { return base::FilePath(FILE_PATH_LITERAL("/srv/config/commands.jsonc")); }
   std::string ProgramsRefusal() const override { return programs_refusal; }
+  std::string SwitchMode(const std::string& id) override {
+    log.push_back("mode " + id);
+    return id == "gone" ? "there is no mode gone" : std::string();
+  }
   std::string RunCommand(const std::string& id) override {
     log.push_back("command " + id);
     return std::string();

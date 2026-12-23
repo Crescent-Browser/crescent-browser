@@ -55,6 +55,7 @@
 #include "crescent/hook_files.h"
 #include "crescent/script_runner.h"
 #include "crescent/link_file_routes.h"
+#include "crescent/mode_pref.h"
 #include "crescent/program_files.h"
 #include "crescent/read_regular_file.h"
 #include "crescent/safe_mode.h"
@@ -714,7 +715,7 @@ void RemoveLeftovers(const base::FilePath& folder) {
 }
 
 // Reads the user file as the loader's portable half wants it. Never writes, never follows a link out of the person's hands: a symbolic link is read like a file.
-config::UserRead ReadUserFile(const base::FilePath& path, const Fingerprint& fingerprint) {
+config::UserRead ReadUserFile(const base::FilePath& path, const Fingerprint& fingerprint, size_t limit = config::kMaxUserFileBytes) {
   config::UserRead read;
   read.symlink = fingerprint.is_link;
   if (fingerprint.presence == Presence::kAbsent) {
@@ -725,14 +726,14 @@ config::UserRead ReadUserFile(const base::FilePath& path, const Fingerprint& fin
     read.kind = config::UserRead::Kind::kUnreadable;
     return read;
   }
-  if (fingerprint.size > static_cast<int64_t>(config::kMaxUserFileBytes)) {
+  if (fingerprint.size > static_cast<int64_t>(limit)) {
     read.kind = config::UserRead::Kind::kTooLarge;
     return read;
   }
   // One byte more than the limit: a file that grew since the fingerprint is still told apart from one that fits.
-  switch (ReadRegularFile(path, config::kMaxUserFileBytes + 1, &read.text)) {
+  switch (ReadRegularFile(path, limit + 1, &read.text)) {
     case ReadOutcome::kOk:
-      read.kind = read.text.size() > config::kMaxUserFileBytes ? config::UserRead::Kind::kTooLarge : config::UserRead::Kind::kContent;
+      read.kind = read.text.size() > limit ? config::UserRead::Kind::kTooLarge : config::UserRead::Kind::kContent;
       if (read.kind == config::UserRead::Kind::kTooLarge) read.text.clear();
       break;
     case ReadOutcome::kAbsent:  // deleted between the fingerprint and the read: the next fingerprint will say so
@@ -992,7 +993,16 @@ struct ConfigService::FileUpdate {
   std::optional<config::RulesResolved> rules;        // rules.toml only, likewise
 };
 
+// modes/ as the file sequence last read it.
+struct ConfigService::ModesState {
+  std::vector<config::Mode> modes;            // those with a version that reads, by id
+  std::vector<config::FileStatus> statuses;   // one for each mode file, "modes" for the folder's own problems
+  std::string turned_off;                     // the mode that was selected and is off: its file is gone, or it does not read and never did
+  int switch_serial = 0;                      // the switch (ConfigService::SetActiveMode) `turned_off` was found after
+};
+
 struct ConfigService::UpdateBatch {
+  std::optional<ModesState> modes;  // only when modes/ or the selected mode differs from what was last told
   std::vector<FileUpdate> files;
   bool folder_exists = false;
   bool folder_linked = false;
@@ -1016,6 +1026,7 @@ class ConfigService::Worker {
  public:
   Worker(ConfigServiceOptions options, base::RepeatingCallback<void(UpdateBatch)> deliver)
       : options_(std::move(options)), deliver_(std::move(deliver)), link_waits_(options_.first_link_wait) {
+    active_mode_ = options_.active_mode;
     themes_.themes = options_.user_themes;
     for (const config::ThemeStatus& status : options_.themes) {
       (status.user || status.followed ? themes_.statuses : shipped_statuses_).push_back(status);
@@ -1040,6 +1051,7 @@ class ConfigService::Worker {
     batch.folder_exists = folder_exists_;
     for (const std::string& name : LoadOrder()) LoadOne(name);
     for (const char* name : config::kKnownFiles) AddUpdate(&batch, name);
+    if (LookAtModes(/*read_all=*/true)) batch.modes = ModesNow();
     LookAtHooks();
     batch.hooks = hooks_;
     if (LookAtThemes(/*wait_for_swap=*/true)) batch.themes = themes_;
@@ -1053,6 +1065,34 @@ class ConfigService::Worker {
 #if BUILDFLAG(IS_MAC)
     if (!options_.config_folder.empty()) look_timer_.Start(FROM_HERE, kLook, base::BindRepeating(&Worker::OnLook, base::Unretained(this)));
 #endif
+  }
+
+  // The person turned a mode on, or modes off (empty). `serial` numbers the switch, so that an answer to an earlier one is told apart.
+  void SetActiveMode(std::string id, int serial) {
+    DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+    active_mode_ = std::move(id);
+    switch_serial_ = serial;
+    gone_mode_.clear();
+    // Its file went while the switch was on the way.
+    if (!active_mode_.empty() && !mode_entries_.contains(active_mode_)) gone_mode_ = std::exchange(active_mode_, std::string());
+    // The rows the last batch may have held for a mode that was turned off go with this one.
+    UpdateBatch batch;
+    batch.folder_exists = folder_exists_;
+    batch.modes = ModesNow();
+    Publish(std::move(batch), /*status_changed=*/true);
+  }
+
+  // Startup only, as ReadOnceForStartup: one mode.
+  std::optional<config::Mode> ReadModeOnceForStartup(const std::string& id) {
+    DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+    startup_read_only_ = true;
+    if (options_.config_folder.empty()) return std::nullopt;
+    // The same choice of files as every later look: one that is past the limit is not on for a moment at the start.
+    const ModesListing listing = ListModes();
+    const config::ModeFiles files = config::SelectModeFiles(listing.names);
+    if (!listing.known || std::ranges::find(files.ids, id) == files.ids.end()) return std::nullopt;
+    LoadMode(id, /*read_all=*/true);
+    return mode_entries_[id].mode;
   }
 
   // Startup only, on the thread that creates the first Profile, with a Worker made for this one read (it is not Start()ed and is then dropped): reads one file once
@@ -2503,6 +2543,10 @@ class ConfigService::Worker {
     }
     folder_exists_ = exists;
     batch.folder_exists = exists;
+    if (LookAtModes(/*read_all=*/!only_changed)) {
+      batch.modes = ModesNow();
+      status_changed = true;
+    }
     const bool linked = FolderLinked();
     status_changed = status_changed || linked != folder_linked_;
     folder_linked_ = linked;
@@ -2686,6 +2730,231 @@ class ConfigService::Worker {
     return differs;
   }
 
+  // ---- Modes ----
+  // One mode file as it was last read.
+  struct ModeEntry {
+    bool loaded = false;
+    Fingerprint fingerprint;
+    std::optional<config::Value> last_good;
+    config::FileStatus status;
+    std::optional<config::Mode> mode;  // of the last version that read
+    base::TimeTicks missing_since;     // when it was first not there; null while it is
+  };
+  // The names in modes/. `known` is false when the folder could not be listed whole: nothing is then taken to be gone.
+  struct ModesListing {
+    std::vector<std::string> names;
+    bool known = false;
+    std::string problem;
+    Fingerprint folder;  // of modes/ itself
+  };
+  using ModesStampList = std::vector<std::pair<std::string, Fingerprint>>;
+
+  base::FilePath ModesFolder() const {
+    return options_.config_folder.empty() ? base::FilePath() : options_.config_folder.AppendASCII(config::kModesFolderName);
+  }
+
+  ModesListing ListModes() const {
+    constexpr size_t kMostNames = 1000;
+    ModesListing listing;
+    const base::FilePath folder = ModesFolder();
+    if (folder.empty()) return listing;
+    listing.folder = MakeFingerprint(folder);
+    if (listing.folder.presence == Presence::kAbsent) {
+      listing.known = true;
+      return listing;
+    }
+    if (listing.folder.presence != Presence::kPresent || listing.folder.kind != Kind::kDirectory) {
+      listing.problem = "cannot be read";
+      return listing;
+    }
+    int types = base::FileEnumerator::FILES | base::FileEnumerator::DIRECTORIES;
+#if BUILDFLAG(IS_POSIX)
+    types |= base::FileEnumerator::SHOW_SYM_LINKS;  // a link to nowhere is a file that does not read, not one that is gone
+#endif
+    base::FileEnumerator files(folder, /*recursive=*/false, types, base::FilePath::StringType(),
+                               base::FileEnumerator::FolderSearchPolicy::MATCH_ONLY, base::FileEnumerator::ErrorPolicy::STOP_ENUMERATION);
+    for (base::FilePath path = files.Next(); !path.empty() && listing.names.size() < kMostNames; path = files.Next()) {
+      listing.names.push_back(path.BaseName().AsUTF8Unsafe());
+    }
+    listing.known = files.GetError() == base::File::FILE_OK && listing.names.size() < kMostNames;
+    if (!listing.known) listing.problem = "cannot be read";
+    return listing;
+  }
+
+  // What the mode files look like, for the looks that do not wait for a watcher.
+  ModesStampList ModesStamp(const ModesListing& listing) const {
+    ModesStampList stamp;
+    if (ModesFolder().empty()) return stamp;
+    stamp.emplace_back(std::string(), listing.folder);
+    for (const std::string& id : config::SelectModeFiles(listing.names).ids) stamp.emplace_back(id, MakeFingerprint(UserPath(config::ModeFileName(id))));
+    return stamp;
+  }
+
+  // Reads one mode's file where it is not what it was. True when what is told of it differs.
+  bool LoadMode(const std::string& id, bool read_all) {
+    ModeEntry& entry = mode_entries_[id];
+    const std::string name = config::ModeFileName(id);
+    const base::FilePath path = UserPath(name);
+    const Fingerprint fingerprint = MakeFingerprint(path);
+    if (!read_all && entry.loaded && fingerprint == entry.fingerprint) return false;
+    config::UserRead read = ReadUserFile(path, fingerprint, config::kMaxModeFileBytes);
+    if (read.kind == config::UserRead::Kind::kMissing) return false;  // gone since the folder was listed: the next listing says so
+    const bool too_large = read.kind == config::UserRead::Kind::kTooLarge;
+    config::LayerInput input;
+    input.name = name;
+    input.user = std::move(read);
+    input.last_good_user = entry.last_good.has_value() ? &*entry.last_good : nullptr;
+    config::LayerOutput output = config::LoadLayer(input);
+    if (too_large) {  // a mode's limit is its own, so say it as it is
+      output.status.state = config::FileState::kError;
+      output.status.error = config::Error();
+      output.status.error.line = 1;
+      output.status.error.column = 1;
+      output.status.error.message = "larger than 64 KiB, not read";
+    }
+    std::optional<config::Mode> mode;
+    if (output.user_layer.has_value()) {
+      mode = config::ResolveMode(id, *output.user_layer, FileRouteNormalizer());
+      output.status.warnings = mode->warnings;
+      output.status.more_warnings = mode->more_warnings;
+    }
+    const bool same_value = output.user_layer.has_value() == entry.last_good.has_value() &&
+                            (!output.user_layer.has_value() || config::EquivalentInOrder(*output.user_layer, *entry.last_good));
+    const bool changed = !entry.loaded || output.status != entry.status || !same_value;
+    if (!startup_read_only_ && changed && IsProblem(output.status)) {
+      LOG(WARNING) << "Crescent config: " << config::SummarizeStatus({output.status}).text << "; the previous good values stay";
+    }
+    entry.loaded = true;
+    entry.fingerprint = fingerprint;
+    entry.last_good = std::move(output.user_layer);
+    entry.status = std::move(output.status);
+    entry.mode = std::move(mode);
+    return changed;
+  }
+
+  // modes/ as it is now. True when what is told of the modes differs from before.
+  bool LookAtModes(bool read_all) {
+    const ModesListing listing = ListModes();
+    const config::ModeFiles files = config::SelectModeFiles(listing.names);
+    bool changed = listing.problem != modes_problem_ || files.warnings != mode_folder_warnings_;
+    modes_problem_ = listing.problem;
+    mode_folder_warnings_ = files.warnings;
+    if (listing.known) {
+      const base::TimeTicks now = base::TimeTicks::Now();
+      for (auto it = mode_entries_.begin(); it != mode_entries_.end();) {
+        ModeEntry& entry = it->second;
+        if (std::ranges::find(files.ids, it->first) != files.ids.end()) {
+          entry.missing_since = base::TimeTicks();
+          ++it;
+          continue;
+        }
+        // An editor that saves by writing the file anew leaves a moment with no file: it is gone when it is still not there a while later.
+        if (entry.missing_since.is_null()) {
+          entry.missing_since = now;
+          modes_gone_timer_.Start(FROM_HERE, kSwapWait, base::BindOnce(&Worker::RetryWatching, base::Unretained(this)));
+        }
+        if (now - entry.missing_since < kSwapWait) {
+          ++it;
+          continue;
+        }
+        it = mode_entries_.erase(it);
+        changed = true;
+      }
+      for (const std::string& id : files.ids) changed = LoadMode(id, read_all) || changed;
+      if (!active_mode_.empty() && !mode_entries_.contains(active_mode_)) {
+        LOG(WARNING) << "Crescent config: the mode " << config::ShownText(active_mode_) << " is off: its file is gone";
+        gone_mode_ = std::exchange(active_mode_, std::string());
+        changed = true;
+      }
+    }
+    // Without a modes/ folder there is nothing to look at again: the config folder's watcher tells when one appears.
+    modes_stamp_ = listing.folder.presence == Presence::kAbsent && mode_entries_.empty() ? ModesStampList() : ModesStamp(listing);
+    UpdateModeWatchers();
+    return changed;
+  }
+
+  ModesState ModesNow() const {
+    ModesState state;
+    state.turned_off = gone_mode_;
+    if (!modes_problem_.empty() || !mode_folder_warnings_.empty()) {
+      config::FileStatus folder;
+      folder.name = config::kModesFolderName;
+      folder.state = modes_problem_.empty() ? config::FileState::kOk : config::FileState::kUnreadable;
+      folder.warnings = mode_folder_warnings_;
+      state.statuses.push_back(std::move(folder));
+    }
+    for (const auto& [id, entry] : mode_entries_) {
+      if (!entry.loaded) continue;
+      state.statuses.push_back(entry.status);
+      if (entry.mode.has_value()) state.modes.push_back(*entry.mode);
+    }
+    config::NameModesApart(&state.modes);
+    state.switch_serial = switch_serial_;
+    if (!gone_mode_.empty() && !mode_entries_.contains(gone_mode_)) {
+      config::FileStatus gone;
+      gone.name = config::ModeFileName(gone_mode_);
+      gone.warnings.push_back("the mode is off: its file is gone");
+      state.statuses.push_back(std::move(gone));
+    }
+    return state;
+  }
+
+  // The mode files in config-status.json, and which mode is on.
+  void AddModesToStatus(config::StatusDocument* document) {
+    ModesState state = ModesNow();
+    const auto active = mode_entries_.find(active_mode_);
+    const bool on = active != mode_entries_.end() && active->second.mode.has_value();
+    // What the limits of the layout leave out of the mode that is on is said on the mode's own file.
+    const std::optional<config::LayoutResolved>& layout = entries_[config::kLayoutFileName].layout;
+    if (on && layout.has_value()) {
+      const std::string name = config::ModeFileName(active_mode_);
+      for (config::FileStatus& status : state.statuses) {
+        if (status.name != name) continue;
+        for (std::string& warning : config::OverlayModeLayout(*layout, *active->second.mode).warnings) {
+          if (status.warnings.size() < config::kMaxModeWarnings) {
+            status.warnings.push_back(std::move(warning));
+          } else {
+            ++status.more_warnings;
+          }
+        }
+      }
+    }
+    std::move(state.statuses.begin(), state.statuses.end(), std::back_inserter(document->files));
+    if (active_mode_.empty() && gone_mode_.empty()) return;
+    config::ModeReport report;
+    report.selected = active_mode_;
+    report.on = on;
+    if (on) report.title = std::ranges::find(state.modes, active_mode_, &config::Mode::id)->title;
+    if (!gone_mode_.empty()) {
+      report.problem = "the mode " + gone_mode_ + " is off: " + config::ModeFileName(gone_mode_) + " is gone";
+    } else if (!on) {
+      report.problem = config::ModeFileName(active_mode_) + " has not been read";
+    }
+    document->mode = std::move(report);
+  }
+
+  // The folder's watcher does not go into a modes/ or a mode file that is a link: where it leads is watched too.
+  void UpdateModeWatchers() {
+    if (ModesFolder().empty() || startup_read_only_) return;
+    std::map<base::FilePath, base::FilePathWatcher::Type> targets;
+    for (const auto& [id, fingerprint] : modes_stamp_) {
+      if (!fingerprint.is_link) continue;
+      const base::FilePath path = id.empty() ? ModesFolder() : UserPath(config::ModeFileName(id));
+      const base::FilePath target = base::MakeAbsoluteFilePath(path);
+      if (!target.empty()) targets.emplace(target, id.empty() ? base::FilePathWatcher::Type::kRecursive : base::FilePathWatcher::Type::kNonRecursive);
+    }
+    std::map<base::FilePath, std::unique_ptr<HeardWatcher>> watchers;
+    for (const auto& [target, type] : targets) {
+      if (auto found = mode_watchers_.find(target); found != mode_watchers_.end() && found->second) {
+        watchers.emplace(target, std::move(found->second));
+        continue;
+      }
+      auto watcher = std::make_unique<HeardWatcher>();
+      if (watcher->Watch(target, type, base::BindRepeating(&Worker::OnHookWatchEvent, base::Unretained(this)))) watchers.emplace(target, std::move(watcher));
+    }
+    mode_watchers_ = std::move(watchers);
+  }
+
   // The hooks folder as it is now, with what is known of each hook's last run. True when that differs from before.
   bool LookAtHooks() {
     config::HooksStatus hooks = ScanHooks(options_.config_folder);
@@ -2808,6 +3077,7 @@ class ConfigService::Worker {
         }
       }
     }
+    AddModesToStatus(&document);
     document.hooks = hooks_;
     document.programs = declared_programs_;
     // The widgets of layout.toml and local/layout.toml, from the files as they were last read: nothing runs one, so no other code declares them. "widget" sorts after every declared kind.
@@ -2868,7 +3138,8 @@ class ConfigService::Worker {
 
   bool AnyUnheard() const {
     auto unheard = [](const auto& entry) { return entry.second && entry.second->unheard(); };
-    return (folder_watcher_ && folder_watcher_->unheard()) || std::ranges::any_of(theme_watchers_, unheard) || std::ranges::any_of(hook_watchers_, unheard);
+    return (folder_watcher_ && folder_watcher_->unheard()) || std::ranges::any_of(theme_watchers_, unheard) || std::ranges::any_of(hook_watchers_, unheard) ||
+           std::ranges::any_of(mode_watchers_, unheard);
   }
 
   // While a watcher has not been heard from (kUnheardLook), what it would report is looked for.
@@ -2904,7 +3175,7 @@ class ConfigService::Worker {
 
   void LogStillUnheard() {
     if (folder_watcher_) folder_watcher_->LogStillUnheard();
-    for (const auto* watchers : {&theme_watchers_, &hook_watchers_}) {
+    for (const auto* watchers : {&theme_watchers_, &hook_watchers_, &mode_watchers_}) {
       for (const auto& [path, watcher] : *watchers) {
         if (watcher) watcher->LogStillUnheard();
       }
@@ -2946,7 +3217,8 @@ class ConfigService::Worker {
       }
     }
     const bool themed_differs = themed_stamp_.has_value() && !options_.config_folder.empty() && ThemedStamp(options_.config_folder) != *themed_stamp_;
-    const bool differs = mods_differ || superboosts_differ || themed_differs || pages_differ ||
+    const bool modes_differ = !modes_stamp_.empty() && ModesStamp(ListModes()) != modes_stamp_;
+    const bool differs = mods_differ || superboosts_differ || themed_differs || pages_differ || modes_differ ||
                          std::ranges::any_of(FilesRead(), [this](const std::string& name) { return MakeFingerprint(UserPath(name)) != entries_[name].fingerprint; });
     // As for OnUnheard: no watcher's debounce waits for an editor that is saving a file in place, so the look does.
     if (differs && look_put_offs_ < kUnheardPutOffs && JustWritten()) {
@@ -2975,6 +3247,9 @@ class ConfigService::Worker {
     if (options_.config_folder.empty()) return false;
     for (const std::string& name : FilesRead()) {
       if (written(UserPath(name))) return true;
+    }
+    for (const auto& [id, entry] : mode_entries_) {
+      if (written(UserPath(config::ModeFileName(id)))) return true;
     }
     base::FileEnumerator themes(options_.config_folder.AppendASCII(config::kThemesFolderName), /*recursive=*/false, base::FileEnumerator::DIRECTORIES);
     size_t looked = 0;
@@ -3273,6 +3548,15 @@ class ConfigService::Worker {
   std::map<std::string, std::vector<std::string>> mod_panels_;                // the panel mods that are on, by Profile folder
   std::map<std::string, config::ProgramLastRun> last_program_runs_;
   std::map<base::FilePath, std::unique_ptr<HeardWatcher>> hook_watchers_;  // by the target of a linked hooks folder
+  std::map<std::string, ModeEntry> mode_entries_;                          // by the mode's id
+  std::string active_mode_;                                                // the selected mode's id; empty: none
+  std::string gone_mode_;                                                  // the selected mode that was turned off because its file went
+  int switch_serial_ = 0;                                                  // of the last switch the UI thread sent
+  std::string modes_problem_;                                              // why modes/ cannot be listed
+  std::vector<std::string> mode_folder_warnings_;                          // the names in modes/ that are no mode
+  ModesStampList modes_stamp_;
+  std::map<base::FilePath, std::unique_ptr<HeardWatcher>> mode_watchers_;  // by what a linked modes/ or mode file leads to
+  base::OneShotTimer modes_gone_timer_;
   std::unique_ptr<HeardWatcher> folder_watcher_;
   std::unique_ptr<HeardWatcher> local_watcher_;  // of the folder a linked local/ leads to; never one on Windows
   base::FilePath local_watched_;                 // that folder, while it is watched
@@ -3299,6 +3583,7 @@ ConfigService::ConfigService(ConfigServiceOptions options)
       file_runner_(base::ThreadPool::CreateSequencedTaskRunner(
           {base::MayBlock(), base::TaskPriority::USER_VISIBLE, base::TaskShutdownBehavior::BLOCK_SHUTDOWN})),
       worker_() {
+  active_mode_ = options_.active_mode;
   worker_.emplace(file_runner_, options_, base::BindPostTaskToCurrentDefault(base::BindRepeating(&ConfigService::OnUpdates, weak_factory_.GetWeakPtr())));
 }
 
@@ -3694,16 +3979,80 @@ void ConfigService::OnUpdates(UpdateBatch batch) {
     if (update.layout.has_value()) layout_ = std::move(update.layout);
     if (update.rules.has_value()) rules_ = std::move(update.rules);
   }
+  const bool modes_changed = batch.modes.has_value();
+  if (modes_changed) {
+    modes_ = std::move(batch.modes->modes);
+    std::erase_if(statuses_, [](const config::FileStatus& status) {
+      return status.name == config::kModesFolderName || status.name.starts_with(std::string(config::kModesFolderName) + "/");
+    });
+    std::move(batch.modes->statuses.begin(), batch.modes->statuses.end(), std::back_inserter(statuses_));
+    // Only the mode that is gone is turned off: the person may have chosen another since the files were read.
+    if (!batch.modes->turned_off.empty() && batch.modes->switch_serial == mode_switch_ && batch.modes->turned_off == active_mode_) {
+      active_mode_.clear();
+      if (options_.save_active_mode) options_.save_active_mode.Run(active_mode_);
+    }
+  }
+  ApplyLayoutMode();
   for (ConfigObserver& observer : observers_) {
     for (const FileUpdate& update : batch.files) {
       observer.OnConfigFileChanged(update.name, update.merged, update.status);
     }
   }
+  if (modes_changed) TellModeChanged();
   subscribers_.Notify();
   if (mods_changed) mods_subscribers_.Notify();
   if (superboosts_changed) superboost_subscribers_.Notify();
   if (batch.pages_changed) pages_subscribers_.Notify();
   if (batch.themed_changed) themed_subscribers_.Notify();
+}
+
+// ---- Modes ----
+
+const config::Mode* ConfigService::FindMode(std::string_view id) const {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  const auto found = std::ranges::find(modes_, id, &config::Mode::id);
+  return found == modes_.end() ? nullptr : &*found;
+}
+
+bool ConfigService::SetActiveMode(const std::string& id) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  // A saved mode whose file has not read is not on: asking for it says so.
+  if (!id.empty() && !FindMode(id)) return false;
+  if (id == active_mode_) return true;
+  active_mode_ = id;
+  if (options_.save_active_mode) options_.save_active_mode.Run(active_mode_);
+  worker_.AsyncCall(&Worker::SetActiveMode).WithArgs(active_mode_, ++mode_switch_);
+  ApplyLayoutMode();
+  TellModeChanged();
+  subscribers_.Notify();
+  return true;
+}
+
+config::RulesResolved ConfigService::RulesWithMode(const config::RulesResolved& base) const {
+  const config::Mode* mode = active_mode();
+  return mode ? config::OverlayModeRules(base, *mode) : base;
+}
+
+void ConfigService::ApplyLayoutMode() {
+  effective_layout_ = layout_;
+  if (const config::Mode* mode = active_mode(); mode && layout_.has_value()) effective_layout_ = config::OverlayModeLayout(*layout_, *mode).layout;
+}
+
+void ConfigService::TellModeChanged() {
+  for (ConfigObserver& observer : observers_) observer.OnModeChanged();
+}
+
+// static
+std::optional<config::Mode> ConfigService::ReadModeOnce(const ConfigServiceOptions& options, const std::string& id) {
+  Worker worker(options, base::DoNothing());
+  return worker.ReadModeOnceForStartup(id);
+}
+
+void SaveActiveModePref(PrefService* local_state, const std::string& id) {
+  if (!local_state || !local_state->FindPreference(kActiveModePref)) return;
+  local_state->SetString(kActiveModePref, id);
+  // Written now and not at the next periodic save, so that a mode that was switched off stays off after a crash. The write is not waited for.
+  local_state->CommitPendingWrite();
 }
 
 // ---- The browser's one service ----
@@ -3786,6 +4135,13 @@ void ConfigService::StartBrowserService(const base::FilePath& user_data_dir) {
     options.folder_error = folder.error;
     LOG(WARNING) << "Crescent config: no config folder (" << folder.error << "); only the shipped defaults apply";
   }
+  // Which mode was on, from Local State (this computer's). Safe mode has no mode, and leaves what is kept as it is.
+  if (PrefService* local_state = FileSettings::Get().local_state(); !safe.on && local_state && local_state->FindPreference(kActiveModePref)) {
+    options.active_mode = local_state->GetString(kActiveModePref);
+  }
+  options.save_active_mode = base::BindRepeating([](const std::string& id) {
+    SaveActiveModePref(FileSettings::Get().local_state(), id);
+  });
   options.defaults_folder = DefaultsFolderForApp();
   options.omarchy_folder = safe.on ? base::FilePath() : OmarchyFolderFromProcess();
   // The themes, read here, once and at once, before any window or Profile: every surface draws from these catalogs (crescent/themes.h). The shipped ones, then
@@ -3821,6 +4177,8 @@ void ConfigService::StartBrowserService(const base::FilePath& user_data_dir) {
   {
     Worker preload(options, base::DoNothing());
     FileSettings::Get().Preload(preload.ReadOnceForStartup(config::kSettingsFileName));
+    // The mode that is on, so that its settings are there for the first windows too.
+    if (!options.active_mode.empty()) FileSettings::Get().PreloadMode(ReadModeOnce(options, options.active_mode));
     // links.toml too: a link that launched the browser is routed by the file's rules before the service's own first load arrives.
     LinkFileRoutes::Get().Preload(preload.ReadLinksOnceForStartup());
   }

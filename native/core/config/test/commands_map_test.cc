@@ -791,13 +791,19 @@ void Actions() {
   Check(One("{\"id\": \"user.a\", \"title\": \"T\", \"steps\": [{\"wait_ms\": 50}]}").entries.size() == 1, "wait_ms 50");
   Check(One("{\"id\": \"user.a\", \"title\": \"T\", \"steps\": [{\"wait_ms\": 5000}]}").entries.size() == 1, "wait_ms 5000");
   Refused("{\"id\": \"user.a\", \"title\": \"T\", \"steps\": [{\"wait_ms\": 5001}]}", "entry 1: step 1: wait_ms must be from 50 to 5000", "wait_ms too big");
-  // Modes come in a later version, so a mode step is refused now, whatever it says.
-  for (const char* mode : {"\"focus\"", "\"off\"", "\"work\"", "3"}) {
-    Refused(std::string("{\"id\": \"user.a\", \"title\": \"T\", \"steps\": [{\"mode\": ") + mode + "}]}", "entry 1: step 1: mode steps come in a later version",
-            std::string("a mode step with ") + mode);
+  // A mode step names a mode or "off"; whether modes/ has the mode is asked when the step runs.
+  {
+    const CommandsResolved moded = One("{\"id\": \"user.a\", \"title\": \"T\", \"steps\": [{\"mode\": \"focus\"}, {\"mode\": \"off\", \"optional\": true}]}");
+    Check(moded.entries.size() == 1 && moded.entries[0].steps.size() == 2, "mode steps are read");
+    Check(moded.entries.size() == 1 && moded.entries[0].steps[0].kind == StepKind::kMode && moded.entries[0].steps[0].mode == "focus", "the mode's name");
+    Check(moded.entries.size() == 1 && moded.entries[0].steps[1].mode == "off" && moded.entries[0].steps[1].optional, "off, optional");
+    Check(moded.entries.size() == 1 && !CommandRunsProgram(moded.entries[0], moded.entries), "a mode step runs no program");
   }
-  Refused("{\"id\": \"user.a\", \"title\": \"T\", \"steps\": [\"split.create\", {\"mode\": \"off\", \"optional\": true}]}", "entry 1: step 2: mode steps come in a later version",
-          "an optional mode step");
+  for (const char* mode : {"\"Focus\"", "\"\"", "\"a b\"", "3", "true"}) {
+    Refused(std::string("{\"id\": \"user.a\", \"title\": \"T\", \"steps\": [{\"mode\": ") + mode + "}]}",
+            "entry 1: step 1: mode must be a mode's name in quotes (modes/<name>.toml), or \"off\"", std::string("a mode step with ") + mode);
+  }
+  Refused("{\"id\": \"user.a\", \"title\": \"T\", \"steps\": [{\"mode\": \"focus\", \"command\": \"split.create\"}]}", "entry 1: step 1 has more than one action; write exactly one of command, open, run, wait_ms and mode", "a mode and a command");
   Refused("{\"id\": \"user.a\", \"title\": \"T\", \"steps\": [{\"command\": \"split.create\", \"wait\": false}]}", "entry 1: step 1: wait is only for a run step", "wait on a command");
 
   CommandsResolved run = One("{\"id\": \"user.note\", \"title\": \"Add Page to Notes\", \"aliases\": [\"note\"], \"run\": [\"scripts/add-note\", \"{url}\", \"{title}\"], \"timeout\": 10, \"notify\": \"always\"}");
@@ -1589,7 +1595,7 @@ void Providers() {
   Refused(ProviderJson(kProviderRun, ", \"aliases\": [\"j\"], \"steps\": [{\"open\": \"https://e.com/{url}\"}]"), "entry 1: step 1: open has {url}, which isn't a placeholder; use {query}, {value} or {label}", "{url} in an open step");
   Refused(ProviderJson(kProviderRun, ", \"aliases\": [\"j\"], \"steps\": [{\"run\": [\"/bin/echo\", \"{title}\"]}]"), "entry 1: step 1: {title} is not a placeholder here", "{title} in a run step");
   Refused(ProviderJson(kProviderRun, ", \"aliases\": [\"j\"], \"steps\": []"), "entry 1: steps needs at least one step", "no steps");
-  Refused(ProviderJson(kProviderRun, ", \"aliases\": [\"j\"], \"steps\": [{\"mode\": \"focus\"}]"), "entry 1: step 1: mode steps come in a later version", "a mode step");
+  Check(One(ProviderJson(kProviderRun, ", \"aliases\": [\"j\"], \"steps\": [{\"mode\": \"focus\"}]")).entries.size() == 1, "a mode step in a provider's Return steps");
   // A place may start a run's argument here as it may in a run entry, and the shape is checked.
   CommandsResolved place_arg = One(ProviderJson(kProviderRun, ", \"aliases\": [\"j\"], \"run\": [\"/bin/echo\", \"{downloads}/{value}.md\"]"));
   Check(place_arg.entries.size() == 1 && place_arg.warnings.empty(), "a place at the start of a run's argument with a {value} after it: " + Joined(place_arg.warnings));

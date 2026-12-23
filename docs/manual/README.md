@@ -2,6 +2,7 @@
 # Crescent Browser user manual
 
 * [The config folder](config-folder.md): your own settings in plain-text files, link rules, command-bar entries, hooks, backups and what updates may change.
+* [Modes](modes.md): sets of settings, rules and widgets that you turn on and off.
 * [Commands](commands.md): `commands.jsonc`, including `open`, `steps` and `run`.
 * [Rules](rules.md): `rules.toml`, rules about pages. Which Space a link opens in, where Cmd+D pins, Peek, archiving, staying loaded.
 * [Live Folders](live-folders.md): a sidebar folder that follows a feed, or that one of your own programs fills, declared in `live-folders.toml`.

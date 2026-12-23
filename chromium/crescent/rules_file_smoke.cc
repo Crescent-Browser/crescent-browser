@@ -397,6 +397,17 @@ void PeekArchiveKeepAndTags() {
   Write(w.Rules(), "[rule.work]\nsite = \"github.com\"\ntag = [\"+work\"]\n");
   Check(WaitUntil([&] { return !crescent::AnyRuleSetsArchive(RulesFile::Get().rules()); }), "an edit applies to the next pass");
   Check(crescent::PeekWithRule(a.Page("https://github.com/x"), true), "…and to the next click");
+
+  // A mode's rules are laid over the person's own while it is on, and go with it.
+  Write(w.Config().AppendASCII("modes").AppendASCII("focus.toml"),
+        "[rule.work]\ndisabled = true\n[rule.quiet]\nsite = \"github.com\"\npeek = false\n");
+  ConfigService& service = attached.service;
+  Check(WaitUntil([&] { return service.FindMode("focus") != nullptr; }), "the mode is read");
+  Check(crescent::PeekWithRule(a.Page("https://github.com/x"), true) && a.Page("https://github.com/x").tags.contains("work"), "a mode that is not on changes no rule");
+  Check(service.SetActiveMode("focus") && !crescent::PeekWithRule(a.Page("https://github.com/x"), true) && a.Page("https://github.com/x").tags.empty(),
+        "with the mode on its rule applies, and the one it turns off does not");
+  Check(service.SetActiveMode("") && crescent::PeekWithRule(a.Page("https://github.com/x"), true) && a.Page("https://github.com/x").tags.contains("work"),
+        "and off gives back the person's own");
 }
 
 const char kRoutes[] =

@@ -144,8 +144,8 @@ struct OpenSpec {
   bool operator==(const OpenSpec&) const = default;
 };
 
-// One step of a chain. A string in the file is kCommand with optional false. A `mode` step comes with modes (a later version) and is refused until then.
-enum class StepKind { kCommand, kOpen, kRun, kWait };
+// One step of a chain. A string in the file is kCommand with optional false.
+enum class StepKind { kCommand, kOpen, kRun, kWait, kMode };
 
 struct CommandStep {
   StepKind kind = StepKind::kCommand;
@@ -155,6 +155,7 @@ struct CommandStep {
   std::vector<std::string> argv;
   bool wait = true;  // a run step waits for the program; wait defaults to true
   int wait_ms = 0;   // 50 to 5000, for kWait
+  std::string mode;  // kMode: the mode to turn on, or "off" (modes_map.h)
   bool local_only = false;
   bool inert = false;
   std::string inert_code;

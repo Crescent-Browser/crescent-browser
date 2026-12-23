@@ -32,6 +32,12 @@ enum class CommandByIdResult {
   kDisabled,     // not available in this window now
   kBusy,         // a blank split picker shows in this window: another command would discard its pane
 };
+// Modes (modes/<name>.toml). The mode `id` on in place of the one that is on, or with "off" none; a notice says what happened.
+void SwitchModeInWindow(BrowserWindowInterface* browser, const std::string& id);
+// A "mode:<id>" key and a mode's row: on, and off again when it is on.
+void ToggleMode(BrowserWindowInterface* browser, const std::string& id);
+// mode.show: the command bar listing the modes.
+void ShowModesInCommandBar(BrowserWindowInterface* browser);
 // Runs the command `id` in `browser`, a normal window that is not closing: what a commands.toml entry and `crescent commands run` do.
 CommandByIdResult RunCommandById(BrowserWindowInterface* browser, std::string_view id);
 // True while this window shows its (single) command bar.

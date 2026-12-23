@@ -9,6 +9,7 @@
 
 #include "native/core/config/boost_files.h"
 #include "native/core/config/internal.h"
+#include "native/core/config/mode_ids.h"
 #include "native/core/config/mod_panel_ids.h"
 
 namespace crescent::config {
@@ -617,7 +618,14 @@ std::vector<KeyBinding> ReadSection(const Value& table, const std::string& secti
     binding.written = written;
     CommandPriority usual = CommandPriority::kBrowser;
     if (!id.empty()) {
-      if (const CommandInfo* command = FindCommand(id)) {
+      if (id.starts_with(kModeKeyPrefix)) {
+        // Whether modes/ has this mode is not asked here: a key for a mode that is not there says so when it is pressed.
+        if (!IsModeId(std::string_view(id).substr(kModeKeyPrefix.size()))) {
+          warnings.Add(line, Quoted(id) + " is not a mode's name (lowercase letters, digits and -, as modes/<name>.toml)");
+          continue;
+        }
+        binding.target = KeyTarget::kMode;
+      } else if (const CommandInfo* command = FindCommand(id)) {
         binding.target = command->is_action ? KeyTarget::kAction : KeyTarget::kCommand;
         usual = command->priority;
       } else if (id != kModPanelsKnown && (std::ranges::find(entry_ids, id) != entry_ids.end() || ParseBoostCommandId(id))) {

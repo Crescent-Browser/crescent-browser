@@ -318,9 +318,13 @@ constexpr int kProviderRowAction = -2154;
 constexpr int kModPanelAction = -2155;
 // A command of a boost whose script runs on the page in front (crescent/superboost_script_policy.h); `user_id` is its id.
 constexpr int kBoostCommandAction = -2156;
+// Modes (modes/<name>.toml): the registry's mode.off and mode.show, and the row of one mode, whose `user_id` is its id.
+constexpr int kModeOffAction = -2157;
+constexpr int kModeShowAction = -2158;
+constexpr int kModeRowAction = -2159;
 
-const std::array<ActionSpec, 14>& Actions() {
-  static const std::array<ActionSpec, 14> actions{{
+const std::array<ActionSpec, 16>& Actions() {
+  static const std::array<ActionSpec, 16> actions{{
       {kSplitRightCommandBarCommand, u"Add Right Split",
        {u"split right", u"new split", u"split view"}, &kSplitSceneRightIcon, false, true},
       {kSplitRightCommandBarCommand, u"Add Left Split",
@@ -353,6 +357,10 @@ const std::array<ActionSpec, 14>& Actions() {
        &vector_icons::kCelebrationIcon, false, false},
       {kGuideAction, u"Getting Started", {u"tutorial", u"learn crescent", u"guide"},
        &vector_icons::kLightbulbIcon, false, false},
+      {kModeOffAction, u"Turn Mode Off", {u"mode off", u"leave mode", u""},
+       &vector_icons::kSettingsIcon, false, false},
+      {kModeShowAction, u"Show Modes", {u"modes", u"switch mode", u""},
+       &vector_icons::kSettingsIcon, false, false},
   }};
   return actions;
 }
@@ -362,7 +370,33 @@ std::string_view ActionId(const ActionSpec& spec) {
   if (spec.left) return "split.add_left";
   if (spec.command == kWelcomeAction) return "welcome.open";
   if (spec.command == kGuideAction) return "guide.open";
+  if (spec.command == kModeOffAction) return "mode.off";
+  if (spec.command == kModeShowAction) return "mode.show";
   return CommandStringId(spec.command).value_or(std::string_view());
+}
+
+// A Guest window is someone else's use of this computer: it switches no mode.
+constexpr char kNoGuestModes[] = "modes cannot be switched in a Guest window";
+bool GuestWindow(BrowserWindowInterface* browser) { return browser->GetProfile()->IsGuestSession(); }
+
+// Turns the mode `id` on, or with "off" turns the one that is on off. Empty when that is how things are now, else why not.
+std::string SwitchMode(const std::string& id) {
+  ConfigService* service = ConfigService::Get();
+  if (!service) return "modes are not ready yet";
+  if (service->safe_mode_on()) return "modes are off in safe mode";
+  if (service->SetActiveMode(id == config::kModeOff ? std::string() : id)) return std::string();
+  const std::string file = config::ModeFileName(id);
+  const bool broken = std::ranges::any_of(service->statuses(), [&](const config::FileStatus& status) {
+    return status.name == file && status.state != config::FileState::kOk && status.state != config::FileState::kMissing;
+  });
+  return broken ? base::StrCat({file, " does not read"}) : base::StrCat({"there is no mode ", id});
+}
+
+// What the bar's mode rows show: which mode is on, and each mode's title.
+std::string ModesShown(const ConfigService& service) {
+  std::string shown = service.active_mode_id();
+  for (const config::Mode& mode : service.modes()) base::StrAppend(&shown, {"\n", mode.id, "=", mode.title});
+  return shown;
 }
 
 // What running a command or action of the registry takes: the number the bar runs (an action has none: the bar's own numbers stand for it), which side a split opens
@@ -384,6 +418,10 @@ std::optional<RegisteredTarget> RegisteredTargetOf(std::string_view id) {
       target.command = kWelcomeAction;
     } else if (id == "guide.open") {
       target.command = kGuideAction;
+    } else if (id == "mode.off") {
+      target.command = kModeOffAction;
+    } else if (id == "mode.show") {
+      target.command = kModeShowAction;
     } else if (registered.number != 0) {
       target.command = registered.number;
     } else {
@@ -1152,6 +1190,12 @@ class CommandBar : public AutocompleteController::Observer,
   // Adds text typed or pasted elsewhere (the Start Page, before the bar had
   // the keyboard) to what the bar holds.
   void Type(const std::u16string& text, bool pasted);
+  // mode.show: the bar lists the actions with "Mode: " typed.
+  void ShowModes() {
+    if (const auto choice = KeywordFor(u"@actions")) EnterKeyword(*choice, u"Mode: ");
+  }
+  // A mode was switched, added or renamed elsewhere while the bar is open: its rows are made again.
+  void OnModesChanged();
 
   // AutocompleteController::Observer:
   void OnResultChanged(AutocompleteController* controller, bool default_match_changed) override;
@@ -1229,6 +1273,7 @@ class CommandBar : public AutocompleteController::Observer,
   void AppendUserCommandRows(std::u16string_view query, std::vector<Row>* rows, std::vector<int>* found) const;
   void RunUserCommand(const Row& row);
   void RunModPanelRow(std::string id);
+  void RunModeRow(std::string id);
   void AppendBoostCommandRows(std::u16string_view query, std::vector<Row>* rows, std::vector<int>* found) const;
   // commands.jsonc changed (or was read) while the bar is open: the rows are made again from the entries as they are now.
   void OnCommandEntriesChanged();
@@ -1314,6 +1359,8 @@ class CommandBar : public AutocompleteController::Observer,
   base::CallbackListSubscription entries_subscription_;
   base::CallbackListSubscription menus_subscription_;
   base::CallbackListSubscription mod_panels_subscription_;
+  base::CallbackListSubscription modes_subscription_;
+  std::string modes_shown_;  // what the rows were made from (ModesShown)
   ProviderSession provider_session_{&CommandProviders::Get()};
   base::WeakPtrFactory<CommandBar> weak_{this};
 };
@@ -1375,6 +1422,10 @@ CommandBar::CommandBar(CommandBarHost* host, BrowserWindowInterface* browser,
   menus_subscription_ = MenuFileEntries::Get().Subscribe(base::BindRepeating(&CommandBar::OnMenusChanged, weak_.GetWeakPtr()));
   // A mod that goes in this Profile takes its row along, whatever other Profiles have.
   mod_panels_subscription_ = SubscribeToModPanels(browser_.get(), base::BindRepeating(&CommandBar::OnCommandEntriesChanged, weak_.GetWeakPtr()));
+  if (ConfigService* service = ConfigService::Get()) {
+    modes_shown_ = ModesShown(*service);
+    modes_subscription_ = service->Subscribe(base::BindRepeating(&CommandBar::OnModesChanged, weak_.GetWeakPtr()));
+  }
   if (!typed.empty()) {
     user_text_ = std::move(typed);
     edited_ = true;
@@ -1764,6 +1815,12 @@ bool CommandBar::ActionAvailable(int command) const {
              !chrome::IsCommandEnabled(browser, IDC_NEW_SPLIT_TAB));
   }
   if (command == kWelcomeAction || command == kGuideAction) return !browser->GetProfile()->IsOffTheRecord();
+  if (command == kModeOffAction || command == kModeShowAction) {
+    // A Private window has modes as a normal one does: they are the browser's. A Guest window has none.
+    const ConfigService* service = ConfigService::Get();
+    if (!service || GuestWindow(browser)) return false;
+    return command == kModeOffAction ? !service->active_mode_id().empty() : !service->modes().empty();
+  }
   return chrome::IsCommandEnabled(browser, command);
 }
 
@@ -1852,6 +1909,25 @@ std::vector<Row> CommandBar::ActionRows(std::u16string_view query, size_t limit,
     row.icon = Icon(vector_icons::kKeyboardIcon);
     rows.push_back(std::move(row));
     found.push_back(score);
+  }
+  // One row for each mode, "Mode: Focus"; with nothing typed they are listed in @actions only.
+  if (const ConfigService* service = ConfigService::Get(); service && !GuestWindow(browser_.get())) {
+    for (const config::Mode& each : service->modes()) {
+      if (query.empty() && scope_ != BarScope::kActions) break;
+      const std::u16string name = base::StrCat({u"Mode: ", base::UTF8ToUTF16(each.title)});
+      const int score = query.empty() ? 0 : MenuNodeScore(query, nullptr, name, {});
+      if (!query.empty() && !score) continue;
+      Row row;
+      row.kind = RowKind::kAction;
+      row.command = kModeRowAction;
+      row.user_id = each.id;
+      row.title = name;
+      row.detail = each.id == service->active_mode_id() ? u"Mode \u00b7 On" : u"Mode";
+      row.hint = EntryKeyText(base::StrCat({config::kModeKeyPrefix, each.id}));
+      row.icon = Icon(vector_icons::kSettingsIcon);
+      rows.push_back(std::move(row));
+      found.push_back(score);
+    }
   }
   AppendUserCommandRows(query, &rows, &found);
   AppendBoostCommandRows(query, &rows, &found);
@@ -2949,6 +3025,8 @@ void CommandBar::RunRow(int index) {
       if (row.command == kMenuNoteAction) return;  // "Nothing in this menu yet" is no command
       if (row.command == kModPanelAction) {
         RunModPanelRow(row.user_id);
+      } else if (row.command == kModeRowAction) {
+        RunModeRow(row.user_id);
       } else if (row.command == kBoostCommandAction) {
         auto* active = browser_->GetTabStripModel()->GetActiveTab();
         content::WebContents* page = active ? active->GetContents() : nullptr;
@@ -3156,11 +3234,36 @@ void CommandBar::RunAction(int command, bool left) {
                          ShowCrescentWelcome(window.get());
                        } else if (command == kGuideAction) {
                          ShowCrescentGuide(window.get());
+                       } else if (command == kModeOffAction) {
+                         SwitchModeInWindow(window.get(), config::kModeOff);
+                       } else if (command == kModeShowAction) {
+                         ShowModesInCommandBar(window.get());
                        } else if (chrome::IsCommandEnabled(window.get(), command)) {
                          chrome::ExecuteCommand(window.get(), command);
                        }
                      },
                      window, command, left));
+}
+
+void CommandBar::OnModesChanged() {
+  const ConfigService* service = ConfigService::Get();
+  if (!service) return;
+  std::string now = ModesShown(*service);
+  if (now == modes_shown_) return;
+  modes_shown_ = std::move(now);
+  OnCommandEntriesChanged();
+}
+
+// A mode's row: on, or off when it is on. `id` is a copy, as for a mod's panel.
+void CommandBar::RunModeRow(std::string id) {
+  auto window = browser_;
+  Close(/*committed=*/false);
+  base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
+      FROM_HERE, base::BindOnce(
+                     [](base::WeakPtr<BrowserWindowInterface> window, std::string id) {
+                       if (window && IsNormalWindow(window.get())) ToggleMode(window.get(), id);
+                     },
+                     window, std::move(id)));
 }
 
 // A mod's panel command: the bar closes first, as for an action. `id` is a copy: closing may take the row with it.
@@ -3671,6 +3774,12 @@ class WindowCommandHost final : public CommandActionsHost {
 
   std::string ProgramsRefusal() const override { return config::ProgramStartRefusal(ThisOs(), ScriptRunner::Get().allowed()); }
 
+  std::string SwitchMode(const std::string& id) override {
+    if (!IsOpenWindow(browser_.get())) return "cannot run: the window is closed";
+    if (GuestWindow(browser_.get())) return kNoGuestModes;
+    return crescent::SwitchMode(id);
+  }
+
   std::string RunCommand(const std::string& id) override {
     auto* browser = browser_.get();
     if (!IsOpenWindow(browser)) return "cannot run: the window is closed";
@@ -3938,11 +4047,51 @@ CommandByIdResult RunCommandById(BrowserWindowInterface* browser, std::string_vi
     ShowCrescentWelcome(browser);
   } else if (target->command == kGuideAction) {
     ShowCrescentGuide(browser);
+  } else if ((target->command == kModeOffAction || target->command == kModeShowAction) && GuestWindow(browser)) {
+    return CommandByIdResult::kDisabled;
+  } else if (target->command == kModeOffAction) {
+    SwitchModeInWindow(browser, config::kModeOff);
+  } else if (target->command == kModeShowAction) {
+    ShowModesInCommandBar(browser);
   } else {
     if (!chrome::IsCommandEnabled(browser, target->command)) return CommandByIdResult::kDisabled;
     chrome::ExecuteCommand(browser, target->command);
   }
   return CommandByIdResult::kRan;
+}
+
+void SwitchModeInWindow(BrowserWindowInterface* browser, const std::string& id) {
+  if (!IsNormalWindow(browser)) return;
+  const ConfigService* service = ConfigService::Get();
+  const config::Mode* before = service ? service->active_mode() : nullptr;
+  const std::string was = before ? before->title : std::string();
+  std::string said = GuestWindow(browser) ? std::string(kNoGuestModes) : SwitchMode(id);
+  if (!said.empty()) {
+    said[0] = base::ToUpperASCII(said[0]);
+  } else if (id == config::kModeOff) {
+    said = was.empty() ? std::string("No mode is on") : was + " off";
+  } else if (const config::Mode* now = service ? service->active_mode() : nullptr) {
+    said = now->title + " on";
+  }
+  if (!said.empty()) ShowTextNotice(browser, base::UTF8ToUTF16(said));
+}
+
+void ToggleMode(BrowserWindowInterface* browser, const std::string& id) {
+  const ConfigService* service = ConfigService::Get();
+  // Only a mode that is on turns off: a saved one that has not read is asked for again, and says why it cannot be.
+  SwitchModeInWindow(browser, service && service->active_mode_id() == id && service->active_mode() ? std::string(config::kModeOff) : id);
+}
+
+void ShowModesInCommandBar(BrowserWindowInterface* browser) {
+  if (!IsNormalWindow(browser) || IsBlankSplitPickerShowing(browser)) return;
+  if (GuestWindow(browser)) {
+    ShowTextNotice(browser, u"Modes cannot be switched in a Guest window");
+    return;
+  }
+  auto* host = HostFor(browser, true);
+  if (!host) return;
+  if (!host->bar()) host->Open(Mode::kNewTab, {});
+  if (CommandBar* bar = host->bar()) bar->ShowModes();
 }
 
 void RunCommandBarCommand(BrowserWindowInterface* browser, int command) {

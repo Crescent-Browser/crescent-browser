@@ -11,6 +11,7 @@
 #include "base/strings/utf_string_conversions.h"
 #include "build/build_config.h"
 #include <native/core/config/command_registry.h>
+#include <native/core/config/mode_ids.h>
 #include "crescent/command_registry.h"
 #include "crescent/config_service.h"
 namespace crescent {
@@ -280,10 +281,24 @@ class FileKeybindingsFollower : public ConfigObserver {
   void OnConfigFileChanged(const std::string& file, const config::Value&, const config::FileStatus&) override {
     if (file == config::kKeybindingsFileName) Take();
   }
+  void OnModeChanged() override { Take(); }
 
  private:
   void Take() {
-    if (const auto* resolved = service_->keybindings_resolved()) SetFileKeymap(BuildFileKeymap(*resolved));
+    const auto* resolved = service_->keybindings_resolved();
+    if (!resolved) return;
+    std::set<std::string> modes;
+    for (const config::Mode& mode : service_->modes()) modes.insert(mode.id);
+    // A mode whose file does not read is there too: its key says why it cannot be on.
+    const std::string folder = std::string(config::kModesFolderName) + "/";
+    for (const config::FileStatus& status : service_->statuses()) {
+      constexpr std::string_view kSuffix = ".toml";
+      if (status.state == config::FileState::kOk || status.state == config::FileState::kMissing) continue;
+      if (status.name.starts_with(folder) && status.name.ends_with(kSuffix)) {
+        modes.insert(status.name.substr(folder.size(), status.name.size() - folder.size() - kSuffix.size()));
+      }
+    }
+    SetFileKeymap(BuildFileKeymap(*resolved, modes));
   }
   base::WeakPtr<ConfigService> service_;
 };
@@ -301,9 +316,15 @@ std::optional<config::KeyChord> ChordForAccelerator(const ui::Accelerator& accel
   return chord;
 }
 
-FileKeymap BuildFileKeymap(const config::KeybindingsResolved& resolved) {
+FileKeymap BuildFileKeymap(const config::KeybindingsResolved& resolved, const std::set<std::string>& present) {
   FileKeymap keymap;
   std::map<std::string, int> entries;
+  std::map<std::string, int> modes;
+  for (const config::KeyBinding& binding : resolved.keys) {
+    if (binding.target != config::KeyTarget::kMode || !present.contains(binding.id.substr(std::string_view(config::kModeKeyPrefix).size()))) continue;
+    const int next = kFirstModeKeyId + static_cast<int>(modes.size());
+    if (next <= kLastModeKeyId) modes.emplace(binding.id, next);
+  }
   for (const config::KeyBinding& binding : resolved.keys) {
     const auto accelerator = AcceleratorForChord(binding.chord);
     if (!accelerator) continue;
@@ -321,6 +342,8 @@ FileKeymap BuildFileKeymap(const config::KeybindingsResolved& resolved) {
         if (binding.id == "split.add_left") key.command = kAddLeftSplitKeyId;
         if (binding.id == "welcome.open") key.command = kWelcomeKeyId;
         if (binding.id == "guide.open") key.command = kGettingStartedKeyId;
+        if (binding.id == "mode.off") key.command = kModeOffKeyId;
+        if (binding.id == "mode.show") key.command = kModeShowKeyId;
         if (!key.command) continue;
         keymap.targets[*key.command] = binding.id;
         break;
@@ -329,6 +352,14 @@ FileKeymap BuildFileKeymap(const config::KeybindingsResolved& resolved) {
         const auto found = entries.find(binding.id);
         if (found == entries.end() && next > kLastEntryKeyId) continue;
         key.command = found == entries.end() ? entries.emplace(binding.id, next).first->second : found->second;
+        keymap.targets[*key.command] = binding.id;
+        break;
+      }
+      case config::KeyTarget::kMode: {
+        const int next = kFirstModeKeyId + static_cast<int>(modes.size());
+        const auto found = modes.find(binding.id);
+        if (found == modes.end() && next > kLastModeKeyId) continue;
+        key.command = found == modes.end() ? modes.emplace(binding.id, next).first->second : found->second;
         keymap.targets[*key.command] = binding.id;
         break;
       }
@@ -764,6 +795,9 @@ bool DispatchKeybindingTarget(int command, const KeybindingTargetActions& action
   if (command == kAddLeftSplitKeyId) actions.add_left_split.Run();
   else if (command == kWelcomeKeyId) actions.welcome.Run();
   else if (command == kGettingStartedKeyId) actions.getting_started.Run();
+  else if (command == kModeOffKeyId) actions.mode_off.Run();
+  else if (command == kModeShowKeyId) actions.mode_show.Run();
+  else if (command >= kFirstModeKeyId && command <= kLastModeKeyId) actions.mode.Run(found->second.substr(config::kModeKeyPrefix.size()));
   else actions.entry.Run(found->second);
   return true;
 }

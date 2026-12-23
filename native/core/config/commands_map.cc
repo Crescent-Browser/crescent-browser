@@ -3,6 +3,7 @@
 #include "native/core/config/commands_map.h"
 
 #include "native/core/config/command_registry.h"
+#include "native/core/config/mode_ids.h"
 #include "native/core/config/places.h"
 #include "native/core/config/program_rules.h"
 #include "native/core/config/templates.h"
@@ -724,16 +725,11 @@ ActionRead ReadStep(const Value& value, size_t index, const CommandContext* cont
     if (value.Find(key) != nullptr) ++actions;
   }
   if (actions == 0) {
-    read.problem = where + " needs a command, an open, a run or a wait_ms";
+    read.problem = where + " needs a command, an open, a run, a wait_ms or a mode";
     return read;
   }
   if (actions > 1) {
-    read.problem = where + " has more than one action; write exactly one of command, open, run and wait_ms";
-    return read;
-  }
-  // Modes come in a later version (docs/plans/v0.2/files-and-rules.md, item h). A step that names one is refused now, so a file that has one does not look as if it works.
-  if (value.Find("mode") != nullptr) {
-    read.problem = where + ": mode steps come in a later version";
+    read.problem = where + " has more than one action; write exactly one of command, open, run, wait_ms and mode";
     return read;
   }
   if (!TakeOptional(value, &step->optional, &read.problem)) return read;
@@ -798,6 +794,15 @@ ActionRead ReadStep(const Value& value, size_t index, const CommandContext* cont
     }
     step->kind = StepKind::kWait;
     step->wait_ms = static_cast<int>(ms);
+  } else if (const Value* mode = value.Find("mode")) {
+    // Whether modes/ has this mode is asked when the step runs, as modes/ can change without commands.jsonc.
+    const std::string_view id = mode->IsString() ? Trim(mode->string_value()) : std::string_view();
+    if (id != kModeOff && !IsModeId(id)) {
+      read.problem = where + ": mode must be a mode's name in quotes (modes/<name>.toml), or \"off\"";
+      return read;
+    }
+    step->kind = StepKind::kMode;
+    step->mode = std::string(id);
   }
   read.ok = true;
   return read;

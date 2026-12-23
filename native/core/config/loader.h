@@ -337,6 +337,14 @@ struct PagesScheduleStatus {
 // None when there is no Profile.
 std::optional<PagesScheduleStatus> MergePagesSchedule(const std::map<std::string, PagesScheduleStatus>& profiles);
 
+// The mode that is on (modes_map.h), as `mode` in config-status.json says it.
+struct ModeReport {
+  std::string selected;  // the mode's id; empty when none is
+  std::string title;     // empty while it cannot be read
+  bool on = false;       // it is selected and a version of its file is applied
+  std::string problem;   // why the mode that was selected is not, or not wholly
+};
+
 struct StatusDocument {
   std::string folder;        // empty when no folder could be chosen
   bool folder_exists = false;
@@ -353,6 +361,7 @@ struct StatusDocument {
   std::optional<SafeModeStatus> safe_mode = std::nullopt;  // listed only while safe mode is on (safe_mode.h)
   std::vector<ModStatusEntry> mods = {};  // every mod of every Profile that is open; not listed when there are none
   std::optional<PagesScheduleStatus> pages_schedule = std::nullopt;  // listed only when there is something to say
+  std::optional<ModeReport> mode = std::nullopt;  // listed only when a mode is selected, or one was turned off by itself
   bool folder_exists_unknown = false;  // whether it exists could not be found out (the file system gave an error): JSON says null; `folder_exists` is then false
 };
 inline constexpr int kStatusVersion = 1;

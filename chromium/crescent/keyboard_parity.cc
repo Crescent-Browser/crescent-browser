@@ -8,6 +8,8 @@
 #include <utility>
 #include <vector>
 
+#include <native/core/config/mode_ids.h>
+
 #include "base/functional/bind.h"
 #include "base/strings/utf_string_conversions.h"
 
@@ -236,6 +238,9 @@ void RunKeyboardParityCommand(BrowserWindowInterface* browser, int command) {
         .getting_started = base::BindRepeating([](BrowserWindowInterface* window) { ShowCrescentGuide(window); }, base::Unretained(browser)),
         .entry = base::BindRepeating([](BrowserWindowInterface* window, const std::string& id) { RunCommandFileEntry(window, id); },
                                      base::Unretained(browser)),
+        .mode_off = base::BindRepeating([](BrowserWindowInterface* window) { SwitchModeInWindow(window, config::kModeOff); }, base::Unretained(browser)),
+        .mode_show = base::BindRepeating([](BrowserWindowInterface* window) { ShowModesInCommandBar(window); }, base::Unretained(browser)),
+        .mode = base::BindRepeating([](BrowserWindowInterface* window, const std::string& id) { ToggleMode(window, id); }, base::Unretained(browser)),
     });
     return;
   }

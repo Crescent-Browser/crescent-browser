@@ -13,6 +13,7 @@
 #include "crescent/live_folders.h"
 #include "crescent/live_script_state.h"
 #include "crescent/live_row_policy.h"
+#include "crescent/config_service.h"
 #include "crescent/safe_mode.h"
 #include "crescent/sidebar_list_scroll.h"
 #include "crescent/subtle_scroll.h"
@@ -1940,6 +1941,90 @@ class SpaceRowScrollView : public views::ScrollView {
 BEGIN_METADATA(SpaceRowScrollView)
 END_METADATA
 
+// The footer's pill for the mode that is on (modes/<name>.toml), hidden while none is. A click opens the modes and Off. It follows the config service, as the mode can be
+// turned on and off from the command bar, a key, a chain or another window, and its file can change.
+class ModePill : public views::LabelButton, public ui::SimpleMenuModel::Delegate {
+  METADATA_HEADER(ModePill, views::LabelButton)
+ public:
+  explicit ModePill(BrowserWindowInterface* browser) : window_(browser->GetWeakPtr()), guest_(browser->GetProfile()->IsGuestSession()), menu_(this) {
+    SetID(kModePillViewID);
+    SetHorizontalAlignment(gfx::ALIGN_CENTER);
+    SetMaxSize(gfx::Size(96, 0));
+    SetCallback(base::BindRepeating(&ModePill::OpenMenu, base::Unretained(this)));
+    if (ConfigService* service = ConfigService::Get()) changed_ = service->Subscribe(base::BindRepeating(&ModePill::Update, base::Unretained(this)));
+    Update();
+  }
+  ~ModePill() override { Release(); }
+  bool IsCommandIdChecked(int command) const override {
+    const ConfigService* service = ConfigService::Get();
+    const std::string* id = IdOf(command);
+    return service && id && *id == service->active_mode_id();
+  }
+  bool IsCommandIdEnabled(int command) const override { return command == kOffCommand || IdOf(command); }
+  void ExecuteCommand(int command, int) override {
+    const std::string* id = IdOf(command);
+    if (command != kOffCommand && !id) return;
+    // Posted: turning the mode off hides this view, and the menu that called is still closing.
+    base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
+        FROM_HERE, base::BindOnce(
+                       [](base::WeakPtr<BrowserWindowInterface> window, std::string mode) {
+                         if (window) SwitchModeInWindow(window.get(), mode);
+                       },
+                       window_, id ? *id : std::string(config::kModeOff)));
+  }
+
+ private:
+  static constexpr int kOffCommand = 1000;  // above the number of any mode
+
+  const std::string* IdOf(int command) const {
+    return command >= 1 && static_cast<size_t>(command) <= ids_.size() ? &ids_[static_cast<size_t>(command - 1)] : nullptr;
+  }
+  void Update() {
+    const ConfigService* service = ConfigService::Get();
+    const config::Mode* mode = service ? service->active_mode() : nullptr;
+    if (mode) {
+      const std::u16string title = base::UTF8ToUTF16(mode->title);
+      SetText(title);
+      SetTooltipText(u"Mode: " + title);
+    }
+    SetVisible(mode != nullptr && !guest_);  // a Guest window switches no mode
+  }
+  void OpenMenu() {
+    const ConfigService* service = ConfigService::Get();
+    if (!service || !GetWidget() || held_ || (runner_ && runner_->IsRunning())) return;
+    runner_.reset();
+    menu_.Clear();
+    ids_.clear();
+    for (const config::Mode& mode : service->modes()) {
+      ids_.push_back(mode.id);
+      menu_.AddCheckItem(static_cast<int>(ids_.size()), base::UTF8ToUTF16(mode.title));
+    }
+    menu_.AddSeparator(ui::NORMAL_SEPARATOR);
+    menu_.AddItem(kOffCommand, u"Off");
+    held_ = true;
+    SidebarMenuOpened();
+    runner_ = std::make_unique<views::MenuRunner>(&menu_, views::MenuRunner::HAS_MNEMONICS | views::MenuRunner::CONTEXT_MENU,
+        base::BindRepeating(&ModePill::Release, weak_.GetWeakPtr()));
+    const base::WeakPtr<ModePill> alive = weak_.GetWeakPtr();
+    runner_->RunMenuAt(GetWidget(), nullptr, gfx::Rect(GetBoundsInScreen().origin(), gfx::Size()), views::MenuAnchorPosition::kTopLeft, ui::mojom::MenuSourceType::kNone);
+    if (alive && !alive->runner_->IsRunning()) alive->Release();
+  }
+  void Release() {
+    if (std::exchange(held_, false)) SidebarMenuClosed();
+  }
+
+  base::WeakPtr<BrowserWindowInterface> window_;
+  const bool guest_;
+  std::vector<std::string> ids_;  // of the menu's rows, as it was opened
+  ui::SimpleMenuModel menu_;
+  std::unique_ptr<views::MenuRunner> runner_;
+  base::CallbackListSubscription changed_;
+  bool held_ = false;
+  base::WeakPtrFactory<ModePill> weak_{this};
+};
+BEGIN_METADATA(ModePill)
+END_METADATA
+
 // The sidebar footer. Scrolls over its padding and buttons move the Space row
 // too, so a sideways swipe anywhere on the footer scrolls the icons.
 static_assert(kSidebarFooterViewID != kSpacesMenuButtonViewId);
@@ -3396,6 +3481,7 @@ std::unique_ptr<views::View> CreateSidebarFolderActions(BrowserWindowInterface* 
     pill->SetHorizontalAlignment(gfx::ALIGN_CENTER);
     footer->AddChildView(std::move(pill));
   }
+  footer->AddChildView(std::make_unique<ModePill>(browser));
   footer->AddChildView(std::make_unique<SidebarCreateButton>(browser));
   return footer;
 }

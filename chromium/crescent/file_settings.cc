@@ -165,6 +165,28 @@ void FileSettings::Attach(ConfigService* service) {
   service_->AddObserver(this);
   // A service that has already read the file has told nobody who was not there yet.
   if (const config::Value* merged = service_->merged(config::kSettingsFileName)) Apply(*merged);
+  if (service_->loaded()) OnModeChanged();
+}
+
+void FileSettings::PreloadMode(const std::optional<config::Mode>& mode) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  ApplyMode(mode.has_value() ? &*mode : nullptr);
+}
+
+void FileSettings::OnModeChanged() {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  if (service_) ApplyMode(service_->active_mode());
+}
+
+void FileSettings::ApplyMode(const config::Mode* mode) {
+  std::map<std::string, base::Value, std::less<>> next;
+  if (mode) {
+    for (const config::ResolvedSetting& setting : mode->settings) next.emplace(setting.spec->pref, ToBaseValue(setting.value));
+  }
+  mode_title_ = mode ? mode->title : std::string();
+  if (next == mode_values_) return;
+  mode_values_ = std::move(next);
+  PushToStores();
 }
 
 void FileSettings::Preload(const config::Value& merged) {
@@ -201,6 +223,8 @@ void FileSettings::ResetForTesting() {
   upgrade_done_.Reset();
   moved_.clear();
   values_.clear();
+  mode_values_.clear();
+  mode_title_.clear();
   warnings_.clear();
   PushToStores();
 }
@@ -246,6 +270,10 @@ std::map<std::string, base::Value, std::less<>> FileSettings::ValuesOfScope(conf
       if (out.find(spec->pref) != out.end() || !local_state_->FindPreference(spec->pref)) continue;
       if (const base::Value* fallback = local_state_->GetDefaultPrefValue(spec->pref)) out.emplace(spec->pref, fallback->Clone());
     }
+  }
+  for (const auto& [pref, value] : mode_values_) {
+    const config::SettingSpec* spec = config::FindSettingByPref(pref);
+    if (spec && spec->scope == scope) out.insert_or_assign(pref, value.Clone());
   }
   return out;
 }
@@ -525,6 +553,11 @@ FileSettings::RowState FileSettings::Row(std::string_view pref, const PrefServic
   if (!spec) return row;
   // Policy, a custodian or an extension decides this setting: the file's line is not what the control would change, and it stays locked as it is without a file.
   if (prefs && ControlledByOthers(prefs->FindPreference(pref))) return row;
+  if (ModeSets(pref)) {
+    row.file_controlled = true;  // a change would not show: the control is off until the mode is
+    row.note = u"Set by the mode " + base::UTF8ToUTF16(mode_title_);
+    return row;
+  }
   row.in_file = Sets(pref);
   const bool browser_wide = spec->scope == config::SettingScope::kLocalState;
   // A browser-wide setting lives in the file and nowhere else, so every change of it goes there, the first one creating the file.
@@ -560,6 +593,11 @@ void FileSettings::ChangeOnce(ProfilePrefsGetter profile_prefs, std::string_view
   const PrefService::Preference* preference = prefs ? prefs->FindPreference(pref) : nullptr;
   if (ControlledByOthers(preference)) {
     std::move(done).Run(u"This setting can't be changed here.");
+    return;
+  }
+  // Nothing is written: what is shown is the mode's, and the person's own value is what comes back when it is off.
+  if (ModeSets(pref)) {
+    std::move(done).Run(u"Set by the mode " + base::UTF8ToUTF16(mode_title_));
     return;
   }
   const config::SettingSpec* spec = config::FindSettingByPref(pref);
