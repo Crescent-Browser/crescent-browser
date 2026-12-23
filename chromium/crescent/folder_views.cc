@@ -819,9 +819,11 @@ class FolderSplitRow : public views::View {
   void SetOneIcon(bool one_icon) {
     static_cast<views::BoxLayout*>(GetLayoutManager())->set_inside_border_insets(gfx::Insets::TLBR(0, one_icon ? 0 : 12, 0, 0));
     // What is about to hide gives the keyboard to the page that stays.
-    const views::FocusManager* focus = GetFocusManager();
-    const views::View* const focused = focus ? focus->GetFocusedView() : nullptr;
-    if (one_icon && focused && Contains(focused) && !children().front()->Contains(focused)) children().front()->RequestFocus();
+    views::FocusManager* const focus = GetFocusManager();
+    const auto hides = [&](const views::View* view) { return one_icon && view && Contains(view) && !children().front()->Contains(view); };
+    if (focus && hides(focus->GetFocusedView())) children().front()->RequestFocus();
+    // In a window that is not in front it is only remembered, for when the window is in front again.
+    else if (focus && hides(focus->GetStoredFocusView())) focus->SetStoredFocusView(children().front());
     for (views::View* page : children())
       if (page != children().front() && page != button_) page->SetVisible(!one_icon);
     one_icon_ = one_icon;
