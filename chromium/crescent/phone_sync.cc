@@ -1,6 +1,8 @@
 // Copyright 2026 Crescent Authors. MIT License.
 #include "crescent/phone_sync.h"
 #include "crescent/look_sync_browser.h"
+#include "crescent/mac_sync.h"
+#include "crescent/prefs_on_disk.h"
 #include "crescent/site_icon_sync.h"
 #include "crescent/recovery_kit_file.h"
 #include "crescent/recovery_kit_name.h"
@@ -18,6 +20,7 @@
 #include <utility>
 
 #include "base/barrier_closure.h"
+#include "base/power_monitor/power_monitor.h"
 #include "base/synchronization/lock.h"
 #include "base/thread_annotations.h"
 #include "base/command_line.h"
@@ -46,6 +49,7 @@
 #include "base/values.h"
 #include "build/build_config.h"
 #include "chrome/browser/browser_process.h"
+#include "chrome/common/chrome_constants.h"
 #include "chrome/common/pref_names.h"
 #include "chrome/browser/lifetime/termination_notification.h"
 #include "chrome/browser/profiles/nuke_profile_directory_utils.h"
@@ -82,7 +86,6 @@
 #include "crescent/sync_qa_run.h"
 #if BUILDFLAG(IS_WIN)
 #include "crescent/private_folder.h"
-#include "crescent/sync_dns_sd.h"
 #include "crescent/windows_firewall.h"
 #endif
 #include "crescent/keychain_retry.h"
@@ -316,6 +319,7 @@ void PhoneSync::StartIfEnabled() {
   }
   checked_at_launch_ = true;
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
+  mac_sync::MacSync::Get()->LearnSyncedAccounts();  // (every start, so that what a Hub or a pairing here synced is written down while its owner is still recorded)
   if (DesktopSyncJoin::QaEnabled()) {
     DesktopSyncJoin::Get()->StartIfEnabled();
     return;
@@ -445,7 +449,7 @@ void PhoneSync::OnEncryptor(bool turned_on_by_person, uint64_t start, scoped_ref
 #if BUILDFLAG(IS_WIN)
   options.hands_over = false;  // a move is signed by hub_move.h, which is the Mac's
   // mDNSResponder gives a second Mac's "Crescent Browser" a number of its own; here the computer's name keeps two Hubs apart.
-  options.bonjour_name = DnsSdName("Crescent Browser", crescent::ComputerName());
+  options.bonjour_computer = crescent::ComputerName();
   // A test run's Hub listens on this computer only, and its codes say 127.0.0.1: nothing outside reaches it, Windows Firewall has nothing to ask, and it is not announced
   // (tools/windows-sync-qa.mjs).
   if (SyncQaRun(kQaSwitch)) {
@@ -536,6 +540,7 @@ void PhoneSync::OnStarted(uint64_t start, StartResult result) {
   view_.port = result.port;
   view_.advertising = false;  // not until the responder says so (RefreshBonjour)
   view_.bonjour_error = result.bonjour_error;
+  ForgetFirewall();  // (a reading under way was of the Hub before this one, and its port)
   view_.kit = opened.kit;
   view_.recovery_kit_saved = opened.recovery_kit_saved;
   Qa(base::DictValue().Set("event", "started").Set("port", result.port).Set("state", opened.state).Set("advertising", result.advertising).Set("bonjourError", result.bonjour_error));
@@ -550,6 +555,7 @@ void PhoneSync::OnStarted(uint64_t start, StartResult result) {
 #endif
   // The responder confirms (or refuses) a moment after the request.
   bonjour_check_.Start(FROM_HERE, base::Seconds(10), base::BindRepeating(&PhoneSync::RefreshBonjour, base::Unretained(this)));
+  WatchNetwork(true);
   publish_gate_.Reset();
   apply_coverage_.Reset();
   // Which Mac hosts the Hub is said again by each start: another computer may have hosted it since this process last did (a Hub moved away and back), and its
@@ -1184,12 +1190,19 @@ void PhoneSync::PostSend(crescent::sync::PublishSnapshot snapshot, base::OnceCal
     return;
   }
   SetOpenTabFields(ShareStore::Get()->settings(), &snapshot);
-  // The kept pins are on disk before the record may say that a pin was sent: one the record names and the next start's list lacks reads as removed (publisher.h: PublishSnapshot::pins_kept).
+  // What the record may say was sent is on disk first: a pin, Space or folder the record names and the next start lacks reads as removed (publisher.h: PublishSnapshot::pins_kept).
   FlushPinSync();
   CommitProfilePrefs(base::BindOnce(&PhoneSync::SendCommitted, weak_factory_.GetWeakPtr(), hub_generation_, std::move(snapshot), std::move(done)));
 }
 
-void PhoneSync::SendCommitted(uint64_t hub_generation, crescent::sync::PublishSnapshot snapshot, base::OnceCallback<void(PublishOutcome)> done) {
+void PhoneSync::SendCommitted(uint64_t hub_generation, crescent::sync::PublishSnapshot snapshot, base::OnceCallback<void(PublishOutcome)> done, bool on_disk) {
+  if (!on_disk) {  // a write failed: the send waits, and the gate asks again
+    LOG(WARNING) << "phone sync: a Profile's pins could not be written; nothing is sent";
+    PublishOutcome unwritten;
+    unwritten.error = "PINS_NOT_SAVED";
+    std::move(done).Run(std::move(unwritten));
+    return;
+  }
   if (!holder_ || hub_generation != hub_generation_) {  // the Hub this send was for has stopped meanwhile
     PublishOutcome stopped;
     stopped.error = "NOT_RUNNING";
@@ -1530,15 +1543,26 @@ void PhoneSync::OnApplyRead(ApplyRead read) {
   }
   const std::string record = crescent::sync::RecordTextAfterApply(plan, read.record, done, changed_browser ? CollectPublishSnapshot(nullptr, &node_ids_, nullptr, &excluded) : snapshot);
   if (record != read.record) {
+    const bool commit_first = changed_browser || prefs_unverified_;  // (an earlier round's write may have failed and this one find nothing to make)
     // The order of writes is ids, the Profiles' own files, and last the record. The record says "the browser has this", so it must never reach the disk ahead of what it describes: Chromium keeps
     // preferences in memory and writes them every ten seconds or so, and a crash in between would leave a record that names pages the Profile's files lack, which the next send reads as the
     // person having deleted them and trashes on every device. When the browser was changed here, the Profiles are committed first and the record is written when they are.
     const uint64_t generation = ++commit_generation_;
     auto write = base::BindOnce(
-        [](base::WeakPtr<PhoneSync> self, uint64_t generation, base::FilePath file, std::string text) {
+        [](base::WeakPtr<PhoneSync> self, uint64_t generation, base::FilePath file, std::string text, bool on_disk) {
           if (!self || self->commit_generation_ != generation) {
             return;  // (the watchdog let go of this commit: a record written now would go over what was written since)
           }
+          if (!on_disk) {
+            // The record must not name what the Profiles' files lack. The hold is let go of without it: the next round plans the same actions and finds them made.
+            LOG(WARNING) << "phone sync: what a phone changed could not be written; the record stays as it was";
+            self->prefs_unverified_ = true;
+            ++self->commit_generation_;
+            self->record_commit_pending_ = false;
+            self->DrainRecordOps();
+            return;
+          }
+          self->prefs_unverified_ = false;
           self->runner_->PostTask(FROM_HERE, base::BindOnce(
                                                  [](base::FilePath file, std::string text) {
                                                    if (!base::ImportantFileWriter::WriteFileAtomically(file, text, "CrescentSyncPublished")) {
@@ -1554,7 +1578,7 @@ void PhoneSync::OnApplyRead(ApplyRead read) {
           }
         },
         weak_factory_.GetWeakPtr(), generation, Directory().AppendASCII(kPublishedFile), record);
-    if (changed_browser) {
+    if (commit_first) {
       record_commit_pending_ = true;  // nothing reads or writes the record, or plans another round, until it is written
       // If a Profile's commit never answers (it went away meanwhile) the hold is let go of after 20 s, without the record: the next round plans the same actions and finds them made.
       base::SequencedTaskRunner::GetCurrentDefault()->PostDelayedTask(FROM_HERE, base::BindOnce([](base::WeakPtr<PhoneSync> self, uint64_t generation) {
@@ -1567,7 +1591,7 @@ void PhoneSync::OnApplyRead(ApplyRead read) {
       }, weak_factory_.GetWeakPtr(), generation), base::Seconds(20));
       CommitProfilePrefs(std::move(write));
     } else {
-      std::move(write).Run();
+      std::move(write).Run(/*on_disk=*/true);  // nothing of the browser's changed
     }
   }
   if (!plan.actions.empty() || !plan.error.empty() || record != read.record) {
@@ -1606,20 +1630,19 @@ void PhoneSync::OnApplyRead(ApplyRead read) {
   }
 }
 
-// Every loaded Profile's preferences are on disk when `then` runs (the browser keeps them in memory and writes them now and then).
-void PhoneSync::CommitProfilePrefs(base::OnceClosure then) {
-  std::vector<PrefService*> prefs;
+// Every loaded Profile's preferences are written (the browser keeps them in memory and writes them now and then); `then(false)` when what sync reads of them is not in the files.
+void PhoneSync::CommitProfilePrefs(base::OnceCallback<void(bool)> then) {
+  std::vector<StoredPrefs> stores;
   if (ProfileManager* manager = g_browser_process->profile_manager()) {
     for (Profile* profile : manager->GetLoadedProfiles()) {
-      if (profile->IsRegularProfile()) prefs.push_back(profile->GetPrefs());
+      if (profile->IsRegularProfile()) stores.push_back({profile->GetPrefs(), profile->GetPath().Append(chrome::kPreferencesFilename)});
     }
   }
-  if (prefs.empty()) {
-    std::move(then).Run();
+  if (stores.empty()) {
+    std::move(then).Run(true);
     return;
   }
-  auto barrier = base::BarrierClosure(prefs.size(), std::move(then));
-  for (PrefService* service : prefs) service->CommitPendingWrite(barrier);
+  CommitAndCheckOnDisk(stores, {kWorkspaceRegistryPref, kSidebarFoldersPref, kKeptPinsPref, kRemovedPinsPref}, std::move(then));
 }
 
 void PhoneSync::SaveNodeIds() {
@@ -1677,6 +1700,19 @@ void PhoneSync::FinishRecordOp() {
                        if (self->apply_again_ && !self->RecordBusy() && !self->applying_) self->ApplyRound();
                      },
                      weak_factory_.GetWeakPtr()));
+}
+
+void PhoneSync::CopyPairingCode() {
+  if (view_.pairing_url.empty()) return;
+  code_copy_.Write(base::UTF8ToUTF16(view_.pairing_url));
+  copied_code_ = view_.pairing_url;
+  Tell(u"Code copied. Paste it on the other PC.");
+}
+
+void PhoneSync::RemoveEndedCode() {
+  if (copied_code_.empty() || view_.pairing_url == copied_code_) return;
+  copied_code_.clear();
+  code_copy_.Remove();
 }
 
 void PhoneSync::Tell(const std::u16string& message) {
@@ -2717,6 +2753,40 @@ void PhoneSync::RefreshBonjour() {
           weak_factory_.GetWeakPtr()));
 }
 
+void PhoneSync::WatchNetwork(bool watch) {
+  if (watch == watching_network_) return;
+  watching_network_ = watch;
+  if (watch) {
+    net::NetworkChangeNotifier::AddNetworkChangeObserver(this);
+    base::PowerMonitor::GetInstance()->AddPowerSuspendObserver(this);
+    bonjour_retry_.Start(FROM_HERE, base::Minutes(5), base::BindRepeating(&PhoneSync::RetryBonjour, base::Unretained(this)));
+    return;
+  }
+  net::NetworkChangeNotifier::RemoveNetworkChangeObserver(this);
+  base::PowerMonitor::GetInstance()->RemovePowerSuspendObserver(this);
+  bonjour_retry_.Stop();
+}
+
+void PhoneSync::RetryBonjour() {
+  if (!holder_ || view_.kind != View::Kind::kOn) return;
+  runner_->PostTask(FROM_HERE, base::BindOnce(
+                                   [](Holder* holder) {
+                                     if (holder->service) holder->service->RetryBonjour();
+                                   },
+                                   holder_.get()));
+}
+
+void PhoneSync::OnNetworkChanged(net::NetworkChangeNotifier::ConnectionType type) {
+  ForgetFirewall();
+  if (type == net::NetworkChangeNotifier::CONNECTION_NONE) return;
+  CheckFirewall();
+  RetryBonjour();
+}
+
+void PhoneSync::OnResume() {
+  RetryBonjour();
+}
+
 void PhoneSync::Refresh() {
   if (view_.kind == View::Kind::kOn) {
     RefreshStatus();
@@ -2732,8 +2802,8 @@ void PhoneSync::CheckFirewall() {
   base::ThreadPool::CreateCOMSTATaskRunner({base::MayBlock(), base::TaskPriority::USER_VISIBLE, base::TaskShutdownBehavior::CONTINUE_ON_SHUTDOWN})
       ->PostTaskAndReplyWithResult(FROM_HERE, base::BindOnce(&firewall::CheckHub, view_.port),
                                    base::BindOnce(
-                                       [](base::WeakPtr<PhoneSync> self, firewall::Verdict verdict) {
-                                         if (!self || self->view_.kind != View::Kind::kOn) {
+                                       [](base::WeakPtr<PhoneSync> self, uint64_t number, firewall::Verdict verdict) {
+                                         if (!self || self->view_.kind != View::Kind::kOn || !self->firewall_gate_.Current(number)) {
                                            return;
                                          }
                                          std::u16string line = firewall::Line(verdict);
@@ -2742,7 +2812,17 @@ void PhoneSync::CheckFirewall() {
                                            self->Notify();
                                          }
                                        },
-                                       weak_factory_.GetWeakPtr()));
+                                       weak_factory_.GetWeakPtr(), firewall_gate_.Begin()));
+#endif
+}
+
+// The Hub or the network is another now: what was read of the firewall no longer says anything, and is not shown until it has been read again.
+void PhoneSync::ForgetFirewall() {
+#if BUILDFLAG(IS_WIN)
+  firewall_gate_.Changed();
+  if (view_.firewall.empty()) return;
+  view_.firewall.clear();
+  Notify();
 #endif
 }
 
@@ -3747,6 +3827,8 @@ void PhoneSync::StopHost(base::FilePath archive, base::OnceCallback<void(bool)> 
             }
             self->pairing_expiry_.Stop();
             self->bonjour_check_.Stop();
+            self->WatchNetwork(false);
+            self->ForgetFirewall();
             self->publish_check_.Stop();
             self->purge_timer_.Stop();
             self->ClearLink();  // the Hub and its code are gone; a link starts afresh at the next Turn On
@@ -3813,7 +3895,10 @@ void PhoneSync::Shutdown() {
   ClearLink();
   UpdateJoinPrompt();  // (a question still on screen goes with it)
   pairing_expiry_.Stop();
+  copied_code_.clear();
+  code_copy_.Remove();  // (quitting ends the Hub, and with it the code)
   bonjour_check_.Stop();
+  WatchNetwork(false);
   publish_check_.Stop();
   purge_timer_.Stop();
   reconcile_timer_.Stop();

@@ -5249,18 +5249,10 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
     // so it is shown here when asked for. What asks to join with it is allowed or not in the rows above, on the number both screens show.
     if (!OffersPhoneSyncTurnOff() && !state.request) {
       if (state.pairing_url.empty()) {
-        Action(card, u"Add another PC", u"Show pairing code", call(&phone_sync::PhoneSync::NewPairingCode));
+        Action(card, u"Add another PC", u"Make Pairing Code", call(&phone_sync::PhoneSync::NewPairingCode));
       } else {
-        Label(card, u"On the other PC, sign in to Crescent with this account and paste this code when Welcome asks for it. It works once, for ten minutes.", true);
-        buttons({{u"Copy Code", base::BindRepeating([](std::string code) {
-                    {
-                      ui::ScopedClipboardWriter writer(ui::ClipboardBuffer::kCopyPaste);
-                      writer.MarkAsConfidential();
-                      writer.WriteText(base::UTF8ToUTF16(code));
-                    }
-                    phone_sync::PhoneSync::Get()->Tell(u"Code copied.");
-                  }, state.pairing_url)},
-                 {u"Cancel", call(&phone_sync::PhoneSync::CancelPairing)}});
+        Label(card, u"A pairing code is ready. Copy it, sign in to Crescent on the other PC with this account, and paste it when Welcome asks for it. It works once, for ten minutes.", true);
+        buttons({{u"Copy Code", call(&phone_sync::PhoneSync::CopyPairingCode)}, {u"Cancel", call(&phone_sync::PhoneSync::CancelPairing)}});
       }
     }
 #endif

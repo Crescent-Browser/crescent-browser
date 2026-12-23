@@ -4,9 +4,13 @@
 // Its callbacks arrive on system threads, and may arrive after the registration or the browse they belong to was withdrawn. So what a callback is given is a number,
 // never a pointer: the number is looked up in a table that holds the object for as long as the system may still read what it was given, and a number that is no
 // longer there means there is nothing to do but free what came with it.
+//
+// What the system was given (a request and its cancel handle) may be read by it until the call's callback has come or its cancel is confirmed. So a number leaves the
+// table only after one of the two, and then a while later (kForgetAfter); with neither, what it holds is kept until the browser quits.
+#include "crescent/sync_bonjour_win.h"
+
 #include "crescent/sync_bonjour.h"
 
-#include <winsock2.h>
 #include <ws2tcpip.h>
 #include <windows.h>
 #include <windns.h>
@@ -32,8 +36,26 @@ namespace crescent {
 namespace {
 
 constexpr base::TimeDelta kWithdrawWait = base::Seconds(2);   // for the system to say the service is off the network
-constexpr base::TimeDelta kForgetAfter = base::Seconds(30);   // a cancelled look's objects are kept this long for the system, then let go
+constexpr base::TimeDelta kForgetAfter = base::Seconds(30);   // what the system is done with is kept this long all the same, then let go
 constexpr size_t kMaxServices = 16;                           // as on macOS (sync_bonjour.cc)
+
+const DnsSdCalls kSystemCalls = {
+    [](PDNS_SERVICE_BROWSE_REQUEST request, PDNS_SERVICE_CANCEL cancel) { return ::DnsServiceBrowse(request, cancel); },
+    [](PDNS_SERVICE_CANCEL cancel) { return ::DnsServiceBrowseCancel(cancel); },
+    [](PDNS_SERVICE_RESOLVE_REQUEST request, PDNS_SERVICE_CANCEL cancel) { return ::DnsServiceResolve(request, cancel); },
+    [](PDNS_SERVICE_CANCEL cancel) { return ::DnsServiceResolveCancel(cancel); },
+    [](PDNS_SERVICE_REGISTER_REQUEST request, PDNS_SERVICE_CANCEL cancel) { return ::DnsServiceRegister(request, cancel); },
+    [](PDNS_SERVICE_CANCEL cancel) { return ::DnsServiceRegisterCancel(cancel); },
+    [](PDNS_SERVICE_REGISTER_REQUEST request, PDNS_SERVICE_CANCEL cancel) { return ::DnsServiceDeRegister(request, cancel); },
+    [](PDNS_RECORD records) { ::DnsRecordListFree(records, DnsFreeRecordList); },
+};
+const DnsSdCalls* g_calls = &kSystemCalls;
+base::TimeDelta g_forget_after = kForgetAfter;
+
+// Whether a cancel's answer says the system has let go.
+bool Cancelled(DWORD result) {
+  return result == ERROR_SUCCESS || result == ERROR_CANCELLED;
+}
 
 // Number -> what a callback of that number is about.
 template <typename T>
@@ -57,6 +79,10 @@ class Table {
     if (found == items_.end()) return;
     gone = std::move(found->second);
     items_.erase(found);
+  }
+  size_t size() {
+    base::AutoLock lock(lock_);
+    return items_.size();
   }
 
  private:
@@ -127,12 +153,28 @@ struct SyncBonjour::Callbacks {
     Registrations().Erase(id);
   }
 
+  // A registration the system says it has cancelled is let go of a while later, unless its callback comes first (which then handles it: one that had made the service
+  // after all is withdrawn).
+  static void ForgetCancelled(scoped_refptr<Registration> registration, uint64_t id) {
+    if (!base::SequencedTaskRunner::HasCurrentDefault()) return;  // (kept until the browser quits)
+    base::SequencedTaskRunner::GetCurrentDefault()->PostDelayedTask(FROM_HERE, base::BindOnce(
+                                                                                   [](scoped_refptr<Registration> registration, uint64_t id) {
+                                                                                     {
+                                                                                       base::AutoLock lock(registration->lock);
+                                                                                       if (registration->state != Registration::State::kRegistering) return;
+                                                                                     }
+                                                                                     Gone(*registration, id);
+                                                                                   },
+                                                                                   std::move(registration), id),
+                                                                    g_forget_after);
+  }
+
   // Asks for the service to be taken off the network. The caller has set the state to kWithdrawing.
   static void Withdraw(const scoped_refptr<Registration>& registration, uint64_t id) {
     registration->withdrawal = registration->request;
     registration->withdrawal.pRegisterCompletionCallback = &Callbacks::OnWithdrawn;
     // (No cancel handle: windns.h's rule for a deregistration.)
-    const DWORD result = ::DnsServiceDeRegister(&registration->withdrawal, nullptr);
+    const DWORD result = g_calls->remove(&registration->withdrawal, nullptr);
     if (result != DNS_REQUEST_PENDING) {
       LOG(WARNING) << "sync bonjour: the service was not withdrawn (" << result << "); it goes when the browser quits";
       Gone(*registration, id);
@@ -190,6 +232,9 @@ SyncBonjour::~SyncBonjour() {
 
 bool SyncBonjour::Start(const std::string& name, int port, const Txt& txt) {
   if (ref_) return false;
+  wanted_name_ = name;
+  wanted_port_ = port;
+  wanted_txt_ = txt;
   const std::optional<DnsSdService> service = MakeDnsSdService(name, base::WideToUTF8(HostName()), port, txt);
   if (!service) return false;
 
@@ -219,7 +264,7 @@ bool SyncBonjour::Start(const std::string& name, int port, const Txt& txt) {
   registration->request.pServiceInstance = registration->instance;
   registration->request.pRegisterCompletionCallback = &Callbacks::OnRegistered;
   registration->request.pQueryContext = Context(id);
-  const DWORD result = ::DnsServiceRegister(&registration->request, &registration->cancel);
+  const DWORD result = g_calls->add(&registration->request, &registration->cancel);
   if (result != DNS_REQUEST_PENDING) {
     shared_->error_ = result ? static_cast<int>(result) : -1;
     Registrations().Erase(id);
@@ -233,17 +278,21 @@ bool SyncBonjour::Start(const std::string& name, int port, const Txt& txt) {
 }
 
 void SyncBonjour::Stop() {
+  wanted_name_.clear();
   if (!ref_) return;
   const scoped_refptr<Registration> registration = native_->registration;
-  bool withdraw = false;
+  bool withdraw = false, cancel = false;
   {
     base::AutoLock lock(registration->lock);
-    registration->unwanted = true;  // (one still being registered is withdrawn by its callback)
+    registration->unwanted = true;  // (one still being registered is cancelled, and withdrawn by its callback if it was made all the same)
     if (registration->state == Registration::State::kRegistered) {
       registration->state = Registration::State::kWithdrawing;
       withdraw = true;
+    } else {
+      cancel = registration->state == Registration::State::kRegistering;
     }
   }
+  if (cancel && Cancelled(g_calls->add_cancel(&registration->cancel))) Callbacks::ForgetCancelled(registration, native_->id);
   if (withdraw) {
     Callbacks::Withdraw(registration, native_->id);
     registration->gone.TimedWait(kWithdrawWait);
@@ -277,6 +326,8 @@ class BrowseSession : public base::RefCountedThreadSafe<BrowseSession> {
   BrowseSession& operator=(const BrowseSession&) = delete;
 
   bool Begin(const std::vector<uint32_t>& interfaces);
+  // The system is done with what `id` stands for: it leaves the table a while later.
+  void Forget(uint64_t id);
   // Ends the look: everything still asked of the system is cancelled, and what its callbacks bring from here on is dropped.
   void Cancel();
   // Cancel, and what was found.
@@ -292,14 +343,15 @@ class BrowseSession : public base::RefCountedThreadSafe<BrowseSession> {
     uint32_t interface_index = 0;
     uint64_t id = 0;
   };
+  // Where a resolve stands: inside the call that asks for it, asked and not answered, or done with (answered, refused, or its cancel confirmed).
+  enum class Asking { kStarting, kPending, kOver };
   struct Lookup {
     std::wstring name;  // the whole instance name
     uint32_t interface_index = 0;
     DNS_SERVICE_RESOLVE_REQUEST request = {};
     DNS_SERVICE_CANCEL cancel = {};
     uint64_t id = 0;
-    bool pending = false;  // `cancel` is the system's: asked, and not yet answered
-    bool answered = false;
+    Asking asking = Asking::kStarting;
     int port = 0;
     std::string host;
     std::map<std::string, std::string> txt;
@@ -309,10 +361,12 @@ class BrowseSession : public base::RefCountedThreadSafe<BrowseSession> {
   static void WINAPI OnResolve(DWORD result, PVOID context, PDNS_SERVICE_INSTANCE instance);
   void Found(size_t browse, const std::vector<std::wstring>& names);
   void Resolved(size_t lookup, DWORD result, const DNS_SERVICE_INSTANCE* instance);
+  void CancelResolve(Lookup* lookup);
 
   std::wstring query_ = base::UTF8ToWide(kDnsSdHubService);
   // Filled by Begin() before anything can answer, and not changed after.
   std::vector<std::unique_ptr<Browse>> browses_;
+  scoped_refptr<base::SequencedTaskRunner> runner_;
   base::Lock lock_;
   std::vector<std::unique_ptr<Lookup>> lookups_ GUARDED_BY(lock_);
   bool closed_ GUARDED_BY(lock_) = false;
@@ -322,6 +376,7 @@ BrowseSession::BrowseSession() = default;
 BrowseSession::~BrowseSession() = default;
 
 bool BrowseSession::Begin(const std::vector<uint32_t>& interfaces) {
+  if (base::SequencedTaskRunner::HasCurrentDefault()) runner_ = base::SequencedTaskRunner::GetCurrentDefault();
   for (const uint32_t index : interfaces) {
     auto browse = std::make_unique<Browse>();
     browse->interface_index = index;
@@ -337,7 +392,7 @@ bool BrowseSession::Begin(const std::vector<uint32_t>& interfaces) {
     browse.request.pBrowseCallback = &BrowseSession::OnBrowse;
     browse.request.pQueryContext = Context(browse.id);
     // An interface that went away between the read and now refuses its own browse and is skipped.
-    if (::DnsServiceBrowse(&browse.request, &browse.cancel) == DNS_REQUEST_PENDING) {
+    if (g_calls->browse(&browse.request, &browse.cancel) == DNS_REQUEST_PENDING) {
       any = true;
     } else {
       Browses().Erase(browse.id);
@@ -347,34 +402,41 @@ bool BrowseSession::Begin(const std::vector<uint32_t>& interfaces) {
   return any;
 }
 
+void BrowseSession::Forget(uint64_t id) {
+  if (!runner_) return;  // (kept until the browser quits)
+  runner_->PostDelayedTask(FROM_HERE, base::BindOnce([](uint64_t id) { Browses().Erase(id); }, id), g_forget_after);
+}
+
 void BrowseSession::Cancel() {
-  std::vector<DNS_SERVICE_CANCEL*> resolves;
-  std::vector<uint64_t> ids;
+  std::vector<Lookup*> resolves;
   {
     base::AutoLock lock(lock_);
     if (closed_) return;
     closed_ = true;
+    // (One still inside its call is cancelled by Found() when the call returns: there is no handle to cancel before that.)
     for (const auto& lookup : lookups_) {
-      if (lookup->pending) resolves.push_back(&lookup->cancel);
-      ids.push_back(lookup->id);
+      if (lookup->asking == Asking::kPending) resolves.push_back(lookup.get());
     }
   }
   // Outside the lock: the system may answer a cancel at once, on this thread.
   for (const auto& browse : browses_) {
-    if (!browse->id) continue;
-    ::DnsServiceBrowseCancel(&browse->cancel);
-    ids.push_back(browse->id);
+    if (browse->id && Cancelled(g_calls->browse_cancel(&browse->cancel))) Forget(browse->id);
   }
-  for (DNS_SERVICE_CANCEL* resolve : resolves) ::DnsServiceResolveCancel(resolve);
-  // What the system was given stays a while longer; a callback that comes after that finds its number gone and only frees what it brought.
-  if (base::SequencedTaskRunner::HasCurrentDefault()) {
-    base::SequencedTaskRunner::GetCurrentDefault()->PostDelayedTask(FROM_HERE, base::BindOnce(
-                                                                                   [](std::vector<uint64_t> ids) {
-                                                                                     for (const uint64_t id : ids) Browses().Erase(id);
-                                                                                   },
-                                                                                   std::move(ids)),
-                                                                    kForgetAfter);
+  for (Lookup* resolve : resolves) CancelResolve(resolve);
+  // What is not confirmed stays in the table: a callback that says it is over releases it.
+}
+
+void BrowseSession::CancelResolve(Lookup* lookup) {
+  const DWORD result = g_calls->resolve_cancel(&lookup->cancel);
+  if (!Cancelled(result)) {
+    LOG(WARNING) << "sync bonjour: a resolve was not cancelled (" << result << "); what it was given is kept";
+    return;
   }
+  {
+    base::AutoLock lock(lock_);
+    lookup->asking = Asking::kOver;
+  }
+  Forget(lookup->id);
 }
 
 SyncBonjourBrowser::Outcome BrowseSession::Finish() {
@@ -403,9 +465,11 @@ void WINAPI BrowseSession::OnBrowse(DWORD result, PVOID context, PDNS_RECORD rec
       if (record->wType == DNS_TYPE_PTR && record->dwTtl != 0 && record->Data.PTR.pNameHost) names.emplace_back(record->Data.PTR.pNameHost);
     }
   }
-  if (records) ::DnsRecordListFree(records, DnsFreeRecordList);
+  if (records) g_calls->free_records(records);
   const BrowseRef ref = Browses().Find(Id(context));
-  if (ref.session) ref.session->Found(ref.index, names);
+  if (!ref.session) return;
+  if (result == ERROR_CANCELLED) ref.session->Forget(Id(context));  // the browse's last word
+  else ref.session->Found(ref.index, names);
 }
 
 void BrowseSession::Found(size_t browse, const std::vector<std::wstring>& names) {
@@ -430,9 +494,20 @@ void BrowseSession::Found(size_t browse, const std::vector<std::wstring>& names)
     lookup->request.QueryName = lookup->name.data();
     lookup->request.pResolveCompletionCallback = &BrowseSession::OnResolve;
     lookup->request.pQueryContext = Context(lookup->id);
-    const bool asked = ::DnsServiceResolve(&lookup->request, &lookup->cancel) == DNS_REQUEST_PENDING;
-    base::AutoLock lock(lock_);
-    lookup->pending = asked && !lookup->answered;
+    const bool asked = g_calls->resolve(&lookup->request, &lookup->cancel) == DNS_REQUEST_PENDING;
+    bool cancel = false, over = false;
+    {
+      base::AutoLock lock(lock_);
+      if (!asked) {
+        lookup->asking = Asking::kOver;
+        over = true;
+      } else if (lookup->asking == Asking::kStarting) {  // (not answered during the call)
+        lookup->asking = Asking::kPending;
+        cancel = closed_;  // the look ended while this one was being asked
+      }
+    }
+    if (cancel) CancelResolve(lookup);
+    if (over) Forget(lookup->id);
   }
 }
 
@@ -446,8 +521,8 @@ void WINAPI BrowseSession::OnResolve(DWORD result, PVOID context, PDNS_SERVICE_I
 void BrowseSession::Resolved(size_t index, DWORD result, const DNS_SERVICE_INSTANCE* instance) {
   base::AutoLock lock(lock_);
   Lookup& lookup = *lookups_[index];
-  lookup.answered = true;
-  lookup.pending = false;
+  lookup.asking = Asking::kOver;
+  Forget(lookup.id);
   if (closed_ || result != ERROR_SUCCESS || !instance || !instance->ip4Address) return;
   in_addr address = {};
   address.s_addr = *instance->ip4Address;  // (in network order, as IP4_ADDRESS is)
@@ -465,6 +540,15 @@ void BrowseSession::Resolved(size_t index, DWORD result, const DNS_SERVICE_INSTA
 }
 
 }  // namespace
+
+void SetDnsSdCallsForTest(const DnsSdCalls* calls, base::TimeDelta forget_after) {
+  g_calls = calls ? calls : &kSystemCalls;
+  g_forget_after = calls ? forget_after : kForgetAfter;
+}
+
+size_t DnsSdHeldForTest() {
+  return Registrations().size() + Browses().size();
+}
 
 struct SyncBonjourBrowser::Native {
   scoped_refptr<BrowseSession> session;

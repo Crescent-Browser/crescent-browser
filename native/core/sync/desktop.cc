@@ -414,6 +414,33 @@ void DeleteNotedFiles(const DeviceCore& core, PersistentHub* hub, const Store& s
   if (CanonicalJson(kept) != CanonicalJson(NotedJson(noted))) Keep(store, "files", kept);
 }
 
+// Whether a folder `command` trashes holds, in `view`, something that is not among `held` (publisher.cc: FoldersHold).
+bool FolderHoldsMore(const State& view, const Json& command, const Json& held) {
+  std::set<std::string> known;
+  for (const Json& id : held.items()) {
+    if (id.is_string()) known.insert(id.as_string());
+  }
+  std::set<std::string> folders;
+  const Json* ops = command.Get("ops");
+  if (!ops || !ops->is_array()) return false;
+  for (const Json& op : ops->items()) {
+    if (StrOf(op, "op") != "node.trash") continue;
+    if (const auto node = view.nodes.find(StrOf(op, "id")); node != view.nodes.end() && node->second.type == "folder") folders.insert(node->first);
+  }
+  if (folders.empty()) return false;
+  for (const auto& [id, node] : view.nodes) {
+    if (known.count(id)) continue;
+    std::string at = node.parent;
+    for (size_t step = 0; step <= view.nodes.size(); ++step) {
+      if (folders.count(at)) return true;
+      const auto up = view.nodes.find(at);
+      if (up == view.nodes.end()) break;
+      at = up->second.parent;
+    }
+  }
+  return false;
+}
+
 }  // namespace
 
 // A P-256 private key: 32 bytes, from 1 to one less than the order of the group, whatever the crypto provider would accept.
@@ -1008,6 +1035,10 @@ Json DesktopHub::Call(const std::string& action, const Json& raw_args) {
     if (action == "command") {
       const Json* command = args.Get("command");
       if (!command || !command->is_object()) return Failure("BAD_ARGS", "command is required");
+      // A condition of the one who asks, on this computer only: it is no part of the command, and the journal and its readers never see it. What a phone sent is in the view
+      // already, since the Hub applies it as it takes it.
+      if (const Json* held = args.Get("foldersHold"); held && held->is_array() && core_->replica() && FolderHoldsMore(core_->replica()->View(), *command, *held))
+        return Failure("CHANGED", "a folder holds more than when it was looked at");
       Json result = core_->Command(*command);
       if (IsOk(result)) {
         // The change is durable in the core's outbox whatever happens next, so the answer keeps its result (and the command id the core may have made) even if the sync

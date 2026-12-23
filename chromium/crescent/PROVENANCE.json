@@ -1266,6 +1266,12 @@
     "other_device_file_policy.h": {
       "provenance": "crescent"
     },
+    "own_copy.h": {
+      "provenance": "crescent"
+    },
+    "own_copy_smoke.cc": {
+      "provenance": "crescent"
+    },
     "page_bar.cc": {
       "provenance": "crescent"
     },
@@ -1420,6 +1426,15 @@
       "provenance": "crescent"
     },
     "plan_end_text_smoke.cc": {
+      "provenance": "crescent"
+    },
+    "prefs_on_disk.cc": {
+      "provenance": "crescent"
+    },
+    "prefs_on_disk.h": {
+      "provenance": "crescent"
+    },
+    "prefs_on_disk_smoke.cc": {
       "provenance": "crescent"
     },
     "preview_look_policy.h": {
@@ -1999,6 +2014,12 @@
     "sync_bonjour_win.cc": {
       "provenance": "crescent"
     },
+    "sync_bonjour_win.h": {
+      "provenance": "crescent"
+    },
+    "sync_bonjour_win_smoke.cc": {
+      "provenance": "crescent"
+    },
     "sync_client_available.h": {
       "provenance": "crescent"
     },
@@ -2084,6 +2105,9 @@
       "provenance": "crescent"
     },
     "sync_store_smoke.cc": {
+      "provenance": "crescent"
+    },
+    "synced_accounts.h": {
       "provenance": "crescent"
     },
     "tab_appearance.cc": {

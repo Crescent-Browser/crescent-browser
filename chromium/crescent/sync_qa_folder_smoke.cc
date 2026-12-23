@@ -81,6 +81,21 @@ void Folders(const base::FilePath& root) {
   CHECK_TEST(!crescent::AcceptSyncQaFolder(linked));
 }
 
+// What a test run of the joined computer reads and writes: nothing in a folder with no mark, whoever asks, and both once the folder has it.
+void MarkedOnly(const base::FilePath& root) {
+  const base::FilePath data = root.AppendASCII("edits"), edits = root.AppendASCII("client-edits.json"), trace = root.AppendASCII("client-trace.jsonl");
+  CHECK_TEST(base::CreateDirectory(data) && base::WriteFile(edits, "[1]"));
+  crescent::AddSyncQaTrace(data, trace, "{}");
+  CHECK_TEST(crescent::TakeSyncQaEdits(data, edits).empty() && base::PathExists(edits) && !base::PathExists(trace));
+  CHECK_TEST(crescent::TakeSyncQaEdits(base::FilePath(), edits).empty() && base::PathExists(edits));
+  CHECK_TEST(crescent::AcceptSyncQaFolder(data));
+  crescent::AddSyncQaTrace(data, trace, "{}");
+  crescent::AddSyncQaTrace(data, trace, "[]");
+  std::string written;
+  CHECK_TEST(crescent::TakeSyncQaEdits(data, edits) == "[1]" && !base::PathExists(edits));
+  CHECK_TEST(base::ReadFileToString(trace, &written) && written == "{}\n[]\n");
+}
+
 // Each kind of test run's start marks an empty folder, the run of a PC on Crescent Cloud too; a start that asks for no run does not.
 void Starts(const base::FilePath& root) {
 #if !defined(OFFICIAL_BUILD)
@@ -114,6 +129,7 @@ int main() {
   base::ScopedTempDir temp;
   CHECK_TEST(temp.CreateUniqueTempDir());
   Folders(temp.GetPath());
+  MarkedOnly(temp.GetPath());
   Starts(temp.GetPath());
   std::printf("%d checks, 0 failures\n", checks);
 }

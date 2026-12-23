@@ -17,7 +17,19 @@ void Check(bool ok, std::string_view what) {
 
 }  // namespace
 
+void Names() {
+  using crescent::DnsSdName;
+  using crescent::DnsSdTag;
+  const std::string one = DnsSdName("Crescent Browser", "PC", DnsSdTag("desktop-0123456789ab")), two = DnsSdName("Crescent Browser", "PC", DnsSdTag("desktop-ba9876543210"));
+  Check(one == "Crescent Browser (PC 6789ab)" && two != one, "two Hubs on one computer ask for two names");
+  Check(DnsSdTag("a-b_c") == "abc" && DnsSdTag("").empty(), "the tag is the id's last letters and digits");
+  Check(DnsSdName("Crescent Browser", "", "6789ab") == "Crescent Browser (6789ab)", "a computer with no name leaves the tag");
+  const std::string long_name = DnsSdName("Crescent Browser", std::string(80, 'x'), "6789ab");
+  Check(long_name.size() == 63 && long_name.ends_with(" 6789ab)"), "a long computer name is cut, not the tag");
+}
+
 int main() {
+  Names();
   using crescent::DnsSdInstanceLabel;
   using crescent::DnsSdName;
   using crescent::MakeDnsSdService;

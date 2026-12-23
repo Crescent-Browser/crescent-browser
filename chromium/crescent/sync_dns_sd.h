@@ -26,15 +26,28 @@ inline std::string DnsSdCut(std::string_view text, size_t bytes) {
   return std::string(text.substr(0, end));
 }
 
-// The service name of a Hub on a computer called `computer`: "<base> (<computer>)", at most a DNS label's 63 bytes. macOS's responder numbers a second Hub of the same
-// name by itself; here the computer's name keeps them apart. A dot or a backslash would split or escape the label, so neither is kept.
-inline std::string DnsSdName(std::string_view base, std::string_view computer) {
+// What tells two Hubs of one computer apart: the last six letters and digits of the Hub's own device id (the TXT record's `h`).
+inline std::string DnsSdTag(std::string_view hub_device) {
+  std::string tag;
+  for (auto it = hub_device.rbegin(); it != hub_device.rend() && tag.size() < 6; ++it) {
+    if ((*it >= 'a' && *it <= 'z') || (*it >= 'A' && *it <= 'Z') || (*it >= '0' && *it <= '9')) tag.insert(tag.begin(), *it);
+  }
+  return tag;
+}
+
+// The service name of a Hub on a computer called `computer`: "<base> (<computer> <tag>)", at most a DNS label's 63 bytes. macOS's responder numbers a second Hub of the
+// same name by itself; here the computer's name keeps two computers apart and the tag two installations on one. A dot or a backslash would split or escape the label, so
+// neither is kept. It is the same at every start of the same Hub; no client reads it (a phone knows its Hub by the TXT record).
+inline std::string DnsSdName(std::string_view base, std::string_view computer, std::string_view tag = {}) {
   std::string clean;
   for (const char c : computer) {
     if (static_cast<unsigned char>(c) >= 0x20 && c != 0x7F && c != '.' && c != '\\') clean.push_back(c);
   }
-  if (clean.empty() || base.size() + 4 > 63) return DnsSdCut(base, 63);
-  return std::string(base) + " (" + DnsSdCut(clean, 63 - base.size() - 3) + ")";
+  const size_t fixed = base.size() + 3 + (tag.empty() ? 0 : tag.size() + 1);  // " (", ")" and " <tag>"
+  if (fixed >= 63) return DnsSdCut(base, 63);
+  std::string inside = DnsSdCut(clean, 63 - fixed);
+  if (!tag.empty()) inside += (inside.empty() ? "" : " ") + std::string(tag);
+  return inside.empty() ? DnsSdCut(base, 63) : std::string(base) + " (" + inside + ")";
 }
 
 struct DnsSdService {

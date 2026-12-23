@@ -15,7 +15,7 @@ import sys
 
 root = Path(__file__).resolve().parents[1]
 out = root / '.cache/chromium/src/out/Crescent'
-SUITES = ('phone_sync_smoke', 'phone_sync_collect_smoke', 'phone_sync_snooze_smoke', 'phone_sync_delete_smoke', 'profile_delete_smoke', 'content_blocking_smoke', 'sync_network_smoke', 'vpn_route_smoke', 'sync_header_smoke', 'sync_vectors_smoke', 'sync_core_smoke', 'sync_desktop_smoke', 'sync_publisher_smoke', 'sync_apply_smoke', 'sync_link_smoke', 'sync_two_desktop_smoke', 'sync_observer_smoke', 'sync_theme_smoke', 'sync_icon_smoke', 'theme_sync_smoke', 'site_icon_store_smoke', 'sync_hub_move_smoke', 'sync_hosting_smoke', 'sync_hosting_move_smoke', 'sync_sweep_smoke', 'hub_move_smoke', 'hub_move_hosted_smoke', 'hosted_move_smoke', 'plan_end_smoke', 'plan_end_text_smoke', 'hosted_follow_smoke', 'keychain_retry_smoke', 'hosted_move_text_smoke', 'hub_chip_smoke', 'theme_popover_smoke', 'mac_sync_smoke', 'sync_capi_smoke', 'sync_e2e_smoke', 'command_layer_smoke', 'snapshot_smoke',
+SUITES = ('phone_sync_smoke', 'phone_sync_collect_smoke', 'phone_sync_snooze_smoke', 'phone_sync_delete_smoke', 'prefs_on_disk_smoke', 'own_copy_smoke', 'profile_delete_smoke', 'content_blocking_smoke', 'sync_network_smoke', 'vpn_route_smoke', 'sync_header_smoke', 'sync_vectors_smoke', 'sync_core_smoke', 'sync_desktop_smoke', 'sync_publisher_smoke', 'sync_apply_smoke', 'sync_link_smoke', 'sync_two_desktop_smoke', 'sync_observer_smoke', 'sync_theme_smoke', 'sync_icon_smoke', 'theme_sync_smoke', 'site_icon_store_smoke', 'sync_hub_move_smoke', 'sync_hosting_smoke', 'sync_hosting_move_smoke', 'sync_sweep_smoke', 'hub_move_smoke', 'hub_move_hosted_smoke', 'hosted_move_smoke', 'plan_end_smoke', 'plan_end_text_smoke', 'hosted_follow_smoke', 'keychain_retry_smoke', 'hosted_move_text_smoke', 'hub_chip_smoke', 'theme_popover_smoke', 'mac_sync_smoke', 'sync_capi_smoke', 'sync_e2e_smoke', 'command_layer_smoke', 'snapshot_smoke',
           'sync_store_smoke', 'sync_http_host_smoke', 'sync_host_e2e_smoke', 'sync_sealed_store_smoke', 'sync_hub_service_smoke')
 if sys.platform == 'darwin':  # the GN target exists on macOS only: it needs the system's mDNS responder and /usr/bin/dns-sd
     SUITES += ('sync_bonjour_smoke',)
@@ -23,7 +23,7 @@ if sys.platform in ('darwin', 'win32'):
     SUITES += ('sync_desktop_replica_smoke',)
 if sys.platform == 'win32':  # these use POSIX sockets, fork or files directly, and their GN targets are is_posix
     SUITES = tuple(name for name in SUITES if name not in ('sync_e2e_smoke', 'sync_store_smoke', 'sync_http_host_smoke', 'sync_host_e2e_smoke', 'sync_hub_service_smoke'))
-    SUITES += ('private_folder_smoke',)
+    SUITES += ('private_folder_smoke', 'sync_bonjour_win_smoke', 'sync_qa_folder_smoke')
 
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('--no-build', action='store_true', help='Run the binaries already in out/Crescent')

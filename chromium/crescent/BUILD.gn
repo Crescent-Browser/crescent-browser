@@ -402,6 +402,8 @@ source_set("core") {
     "other_device_file_policy.h",
     "import_persistence.cc",
     "import_persistence.h",
+    "prefs_on_disk.cc",
+    "prefs_on_disk.h",
     "import_review.cc",
     "import_review.h",
     "browser_import_files.cc",
@@ -433,8 +435,15 @@ source_set("core") {
   if (is_mac) {
     sources += [ "source_safe_storage_mac.mm" ]
   }
-  public_deps = [ "//base", "//base:i18n", "//third_party/icu", "//url", "//components/sessions", "//crypto" ]
+  public_deps = [ "//base", "//base:i18n", "//third_party/icu", "//url", "//components/sessions", "//components/prefs", "//crypto" ]
   include_dirs = [ "." ]
+}
+
+# The commit of preferences that says whether they reached the file (prefs_on_disk.h): sync sends only then.
+executable("prefs_on_disk_smoke") {
+  testonly = true
+  sources = [ "prefs_on_disk_smoke.cc" ]
+  deps = [ ":core", "//base", "//components/prefs" ]
 }
 
 executable("pin_state_smoke") {
@@ -637,7 +646,7 @@ if (is_win) {
     deps = [ ":sync_hub_service", "//base" ]
   }
 }
-# The data folder a test run of sync may work in, on Windows (sync_qa_folder.h).
+# The data folder a test run of sync may work in (sync_qa_folder.h).
 source_set("sync_qa_folder") {
   sources = [ "cloud_endpoints.h", "sync_qa_folder.cc", "sync_qa_folder.h" ]
   public_deps = [ "//base" ]
@@ -1121,7 +1130,7 @@ executable("profile_delete_smoke") {
 # A joined Mac's sync rules (mac_sync_policy.h, change_origin.h, the collector's limits): pure, with synthetic values.
 executable("mac_sync_smoke") {
   testonly = true
-  sources = [ "mac_sync_smoke.cc", "mac_sync_policy.h", "first_pull_policy.h", "change_origin.cc", "change_origin.h", "welcome_window_policy.h", "site_icon_sync_policy.h", "workspace_registry.h" ]
+  sources = [ "mac_sync_smoke.cc", "mac_sync_policy.h", "first_pull_policy.h", "change_origin.cc", "change_origin.h", "welcome_window_policy.h", "site_icon_sync_policy.h", "workspace_registry.h", "synced_accounts.h", "replica_slots.h" ]
   deps = [ ":phone_sync_collect", ":sync_crypto", ":sync_core", "//base" ]
 }
 # Moving the Hub to another computer (issue #274): the two state machines, the preconditions, the words and the swap and demote steps (hub_move_policy.h), pure.
@@ -1309,8 +1318,8 @@ source_set("config_service") {
   }
   if (is_win) {
     deps += [ ":private_folder" ]  # (the start finishes what a replacement of a folder left)
-    public_deps += [ ":sync_qa_folder" ]  # (the start marks a test run's data folder; browser code asks which it is)
   }
+  public_deps += [ ":sync_qa_folder" ]  # (on Windows the start marks a test run's data folder; browser code asks which it is)
 }
 executable("config_reset_smoke") {
   testonly = true
@@ -1512,16 +1521,29 @@ executable("hub_rediscovery_smoke") {
 }
 # The Hub's Bonjour advertisement and a joined Mac's browse for it (macOS: dns_sd); a stub elsewhere.
 source_set("sync_bonjour") {
-  sources = [ "sync_bonjour.cc", "sync_bonjour.h" ]
+  sources = [ "sync_bonjour.cc", "sync_bonjour.h", "sync_dns_sd.h" ]
   public_deps = [ "//base" ]
   if (is_win) {
-    sources += [ "sync_bonjour_win.cc", "sync_dns_sd.h" ]
+    sources += [ "sync_bonjour_win.cc", "sync_bonjour_win.h" ]
     libs = [ "dnsapi.lib", "ws2_32.lib" ]
   }
+}
+# A copied pairing code is taken off the clipboard again (own_copy.h, used by phone_sync.cc), on a stand-in clipboard.
+executable("own_copy_smoke") {
+  testonly = true
+  sources = [ "own_copy.h", "own_copy_smoke.cc" ]
+  deps = [ "//base", "//ui/base/clipboard", "//ui/base/clipboard:clipboard_test_support" ]
 }
 executable("sync_dns_sd_smoke") {
   testonly = true
   sources = [ "sync_dns_sd.h", "sync_dns_sd_smoke.cc" ]
+}
+if (is_win) {
+  executable("sync_bonjour_win_smoke") {
+    testonly = true
+    sources = [ "sync_bonjour_win_smoke.cc" ]
+    deps = [ ":sync_bonjour", "//base" ]
+  }
 }
 if (is_mac) {
   executable("sync_bonjour_smoke") {
@@ -1608,6 +1630,7 @@ if (is_mac || is_win) {
     public_deps = [ ":private_folder", "//base", "//url" ]  # public: desktop_sync_join.cc, built with the browser view, makes folders with it
     deps = [
       ":cloud_account_policy",
+      ":sync_qa_folder",
       ":sync_crypto",
       ":sync_sealed_store",
       ":sync_sqlite_store",
@@ -1934,11 +1957,13 @@ group("sync_core_smokes") {
     ":phone_sync_snooze_smoke",
     ":other_computers_smoke",
     ":phone_sync_delete_smoke",
+    ":prefs_on_disk_smoke",
     ":profile_delete_smoke",
     ":content_blocking_smoke",
     ":sync_header_smoke",
     ":sync_network_smoke",
     ":sync_dns_sd_smoke",
+    ":own_copy_smoke",
     ":vpn_route_smoke",
     ":sync_vectors_smoke",
     ":update_logic_smoke",
@@ -1955,6 +1980,8 @@ group("sync_core_smokes") {
   if (is_win) {
     deps += [
       ":private_folder_smoke",
+      ":sync_bonjour_win_smoke",  # stand-ins for windns.h: nothing is asked of the network
+      ":sync_qa_folder_smoke",
       ":windows_firewall_smoke",
     ]
   }

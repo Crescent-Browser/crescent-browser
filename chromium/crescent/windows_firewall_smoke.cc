@@ -55,8 +55,23 @@ void Judgement() {
   udp.protocol = 17;
   Check(On(kPrivate, {udp}) == Verdict::kNoRule, "a UDP rule says nothing of the Hub");
   Rule narrowed = Program(true, kPrivate);
-  narrowed.narrowed = true;
-  Check(On(kPrivate, {narrowed, Program(false, kPrivate)}) == Verdict::kAllowed, "a rule with limits that are not read is not counted");
+  narrowed.narrowed = true;  // (some addresses, an interface, a port of the other end)
+  Check(On(kPrivate, {narrowed, Program(false, kPrivate)}) == Verdict::kUnknown, "a block with limits beside a broad allow: cannot be told");
+  Check(On(kPrivate, {narrowed}) == Verdict::kNoRule, "with nothing that lets it in, the block changes nothing");
+  Check(On(kPrivate, {narrowed, Program(true, kPrivate)}) == Verdict::kBlocked, "a block with no limits is one all the same");
+  Rule narrow_allow = Program(false, kPrivate);
+  narrow_allow.narrowed = true;
+  Check(On(kPrivate, {narrow_allow}) == Verdict::kUnknown, "an allow with limits and no other: cannot be told");
+  Check(On(kPrivate, {narrow_allow, Program(false, kPrivate)}) == Verdict::kAllowed, "beside a broad allow it changes nothing");
+  Check(On(kPrivate, {narrow_allow, Program(true, kPrivate)}) == Verdict::kBlocked, "and a block stands over it");
+  Rule service = narrowed;
+  service.names_program = service.this_program = false;
+  service.elsewhere = true;
+  Check(On(kPrivate, {service, Program(false, kPrivate)}) == Verdict::kAllowed, "a service's or a Store app's rule is not about this browser");
+  Rule narrowed_public = narrowed;
+  narrowed_public.profiles = kPublic;
+  Check(Judge({{Network(kPrivate), Network(kPublic)}, {narrowed_public, Program(false, kPublic)}}, kPort) == Verdict::kNoRule, "a network surely shut is said beside one that cannot be told");
+  Check(Judge({{Network(kPrivate), Network(kPublic)}, {narrowed_public, Program(false, kAllProfiles)}}, kPort) == Verdict::kUnknown, "one that cannot be told beside one that is open: nothing definite");
   Rule port = {.protocol = kTcp, .ports = "59000-60000"};
   Check(On(kPrivate, {port}) == Verdict::kAllowed, "a rule for no program that names the port");
   port.ports = "*";
@@ -80,6 +95,17 @@ void Judgement() {
   Check(Judge({{Network(kPrivate), Network(kPublic)}, {Program(false, kPrivate)}}, kPort) == Verdict::kPublicNetwork, "two networks, the Public one shut");
   Check(Judge({{Network(kPrivate), Network(kPublic)}, {}}, kPort) == Verdict::kNoRule, "neither lets it in");
   Check(Judge({}, kPort) == Verdict::kUnknown, "no network known");
+}
+
+// An answer counts only for the Hub and the network it was asked about.
+void Replies() {
+  CheckGate gate;
+  const uint64_t first = gate.Begin();
+  Check(gate.Current(first), "the answer to the latest reading is taken");
+  const uint64_t second = gate.Begin();
+  Check(!gate.Current(first) && gate.Current(second), "an earlier one is not");
+  gate.Changed();
+  Check(!gate.Current(second), "nor one asked before the Hub or the network changed");
 }
 
 void Texts() {
@@ -119,6 +145,7 @@ int main(int argc, char** argv) {
   base::AtExitManager exit_manager;
   base::CommandLine::Init(argc, argv);
   Judgement();
+  Replies();
   Texts();
   Paths();
   ThisPc();

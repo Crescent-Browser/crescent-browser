@@ -114,6 +114,9 @@ class MacSync : private net::NetworkChangeNotifier::NetworkChangeObserver, priva
 
   // Called when the joining Mac's replica is launched (desktop_sync_join.cc: StartIfEnabled); idempotent. The loop itself rests until this Mac has joined its Hub.
   void Start();
+  // Which account's library each Profile here has synced is filled from what sync left on this computer (synced_accounts.h): once a start, also with sync off, before a Hub's
+  // owner is forgotten or anything is linked. Idempotent.
+  void LearnSyncedAccounts();
   // "Sync now": a round at once, whatever the back-off.
   void SyncNow();
   // Whether what was last pulled is recent enough to plan themes and site icons from (theme_sync_browser.cc, site_icon_sync.cc).
@@ -348,6 +351,8 @@ class MacSync : private net::NetworkChangeNotifier::NetworkChangeObserver, priva
   base::RepeatingTimer timer_;
   base::OneShotTimer round_watchdog_;  // a round that never ends (a callback that never came back) is let go of after five minutes
   bool started_ = false;
+  void OnSyncedAccountsRead(std::map<std::string, std::string> found);
+  bool synced_accounts_known_ = false, learning_synced_accounts_ = false;  // LearnSyncedAccounts
   uint64_t round_counter_ = 0;
   // A link task asked for by a round that ended before its answer: (round id, local folder, the Profile's own id before the link, the Hub Profile's id). Its answer decides the Profile's id.
   struct CutLink {

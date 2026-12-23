@@ -17,7 +17,7 @@ import {createServer} from 'node:net';
 import {networkInterfaces, tmpdir} from 'node:os';
 import {join, resolve} from 'node:path';
 import {setTimeout as pause} from 'node:timers/promises';
-import {findTestBrowser, launchTestBrowser} from './chromium-test-process.mjs';
+import {findTestBrowser, launchTestBrowser, markTestDataFolder} from './chromium-test-process.mjs';
 import {connectCDP} from './chromium-cdp-client.mjs';
 
 if (process.platform !== 'darwin' || !process.argv[2]) throw Error('Run on macOS with a browser binary.');
@@ -96,6 +96,7 @@ async function startBrowser() {
 
 try {
   await mkdir(join(profile, 'Default'), {recursive: true, mode: 0o700});
+  await markTestDataFolder(profile);
   // A starter Profile: setup is done (no Welcome window in front of the browser), and it has the one Space a new Profile starts with.
   await writeFile(join(profile, 'Default', 'Preferences'), JSON.stringify({crescent: {onboarding: {completed: true}, ...(ownLibrary ? {workspace_registry: {version: 1, spaces: [{id: rawS1, name: 'Home (this Mac\'s name)'}, {id: rawOnly, name: 'Only here'}]}} : emptyRegistry ? {} : {workspace_registry: {version: 1, spaces: [{id: randomUUID(), name: 'Home'}]}})}}));
   // The Hub: its own Profile P (the one that "hosts" it) with two Spaces, a folder, three pins and a Favorite.

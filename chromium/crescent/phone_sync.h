@@ -24,17 +24,23 @@
 #include "base/memory/scoped_refptr.h"
 #include "base/memory/weak_ptr.h"
 #include "base/no_destructor.h"
+#include "base/power_monitor/power_observer.h"
 #include "base/task/sequenced_task_runner.h"
 #include "base/timer/timer.h"
 #include "base/values.h"
 #include "build/build_config.h"
 #include "chrome/browser/profiles/nuke_profile_directory_utils.h"
+#include "net/base/network_change_notifier.h"
 #include "crescent/held_folders.h"
 #include "crescent/hub_link_policy.h"
 #include "crescent/keychain_retry_policy.h"
 #include "crescent/mass_removal_policy.h"
 #include "crescent/other_computers_rules.h"
+#include "crescent/own_copy.h"
 #include "crescent/unplaced_policy.h"
+#if BUILDFLAG(IS_WIN)
+#include "crescent/windows_firewall_policy.h"
+#endif
 #include "crescent/phone_sync_collect.h"
 #include "crescent/phone_sync_model.h"
 #include "crescent/phone_sync_gate.h"
@@ -117,7 +123,7 @@ struct View {
 // runs only while the browser does). Whether a computer may join one is another question (sync_client_available.h: MayJoin).
 bool PhoneSyncAvailable();
 
-class PhoneSync : private ProfileDeletionObserver {
+class PhoneSync : private ProfileDeletionObserver, private net::NetworkChangeNotifier::NetworkChangeObserver, private base::PowerSuspendObserver {
  public:
   static PhoneSync* Get();
   // The Profile folders a Hub computer must not read for publishing (held pairs, a damaged list, a Hub link under way): the site icon pass leaves them out as the
@@ -153,6 +159,8 @@ class PhoneSync : private ProfileDeletionObserver {
   void Refresh();
   void NewPairingCode();
   void CancelPairing();
+  // The code showing goes to the clipboard, and is taken off it again when it ends (used, expired, cancelled, the Hub stopped, quit) if it is still there (own_copy.h).
+  void CopyPairingCode();
   void Approve();
   void Deny();
   void ConfirmKit();
@@ -255,7 +263,7 @@ class PhoneSync : private ProfileDeletionObserver {
   };
 
   PhoneSync();
-  ~PhoneSync();
+  ~PhoneSync() override;
 
   void StopHost(base::FilePath archive, base::OnceCallback<void(bool)> done,
                 scoped_refptr<os_crypt_async::Encryptor> encryptor = nullptr, bool retire = false);
@@ -266,8 +274,14 @@ class PhoneSync : private ProfileDeletionObserver {
   void Call(const std::string& action, const std::string& args_json, base::OnceCallback<void(std::string)> reply);
   void RefreshStatus();
   void RefreshBonjour();
+  // While the Hub runs: a change of network, a wake from sleep and a slow timer ask again for an advertisement that failed.
+  void WatchNetwork(bool watch);
+  void RetryBonjour();
+  void OnNetworkChanged(net::NetworkChangeNotifier::ConnectionType type) override;
+  void OnResume() override;
   // (Windows) Reads what Windows Firewall says of other devices reaching the Hub (windows_firewall.h) into the view. A no-op elsewhere, in a test run and while off.
   void CheckFirewall();
+  void ForgetFirewall();  // what was read says nothing any more (the Hub restarted or stopped, the network changed)
   void PublishTick();
   void SaveProfileFolders();
   void OnPublished(PublishOutcome outcome);
@@ -293,7 +307,7 @@ class PhoneSync : private ProfileDeletionObserver {
   void OnCompactionRead(std::optional<std::string> text);
   void AskCompaction();
   void WriteCompactionCheckpoint(int64_t checkpoint_s);  // compaction.json: the age the schedule starts from after a restart
-  void CommitProfilePrefs(base::OnceClosure then);
+  void CommitProfilePrefs(base::OnceCallback<void(bool)> then);
   void CheckPairingExpiry();
   void AutoApprove(Request request, uint64_t attempt, int tries);
   // Forgets the link attempt: what is still on its way for it (an approval, its retries) then changes nothing.
@@ -302,9 +316,11 @@ class PhoneSync : private ProfileDeletionObserver {
   bool PersonCodeIdle() const { return view_.pairing_url.empty() && !view_.request && !person_code_requested_; }
   void OnEvent(const std::string& kind, const std::string& json);
   void Notify() {
+    RemoveEndedCode();
     UpdateJoinPrompt();
     callbacks_.Notify();
   }
+  void RemoveEndedCode();  // a copied code that is no longer the one showing comes off the clipboard
   // The window that asks about the device waiting on a link code: on screen exactly while one waits.
   void UpdateJoinPrompt();
   void AnswerJoinPrompt(std::string id, bool allow);
@@ -323,7 +339,7 @@ class PhoneSync : private ProfileDeletionObserver {
   crescent::sync::PublishSnapshot BuildSnapshot(std::map<std::string, std::string>* seen, const NodeIds* ids = nullptr, bool* read_any = nullptr);
   void AddGoneAndDeleted(crescent::sync::PublishSnapshot* snapshot, const std::map<std::string, std::string>& seen);
   void PostSend(crescent::sync::PublishSnapshot snapshot, base::OnceCallback<void(PublishOutcome)> done);
-  void SendCommitted(uint64_t hub_generation, crescent::sync::PublishSnapshot snapshot, base::OnceCallback<void(PublishOutcome)> done);  // PostSend, its kept pins on disk
+  void SendCommitted(uint64_t hub_generation, crescent::sync::PublishSnapshot snapshot, base::OnceCallback<void(PublishOutcome)> done, bool on_disk);  // PostSend, its Profiles written
   std::string hub_mac_written_;     // "<profile id>\n<name>" as last written to the vault
   bool hub_mac_publishing_ = false;
   int hub_mac_looks_ = 0;
@@ -386,6 +402,13 @@ class PhoneSync : private ProfileDeletionObserver {
   std::unique_ptr<Holder, base::OnTaskRunnerDeleter> holder_;
   base::RepeatingTimer pairing_expiry_;  // looks at the code's wall-clock deadline every five seconds until the code ends
   base::RepeatingTimer bonjour_check_;  // the responder's state, read again every ten seconds while on
+  base::RepeatingTimer bonjour_retry_;
+  bool watching_network_ = false;
+  crescent::OwnCopy code_copy_;  // the pairing code on the clipboard
+  std::string copied_code_;      // and which it was; empty for none
+#if BUILDFLAG(IS_WIN)
+  crescent::firewall::CheckGate firewall_gate_;  // which reading of the firewall counts
+#endif
   bool window_step_ = false;                     // PrepareLibraryWindow: one is being made,
   std::map<std::string, base::TimeTicks> window_after_;  // folder -> not before: one seen for the first time, or whose window could not be made
   std::set<std::string> window_settled_;         // the folders that have, had or were given a window
@@ -467,6 +490,7 @@ class PhoneSync : private ProfileDeletionObserver {
   bool record_unreadable_ = false;  // the person has been told that the record, or the ids, cannot be read
   bool applying_ = false;     // an apply round is under way
   uint64_t commit_generation_ = 0;       // which commit the 20 s watchdog belongs to
+  bool prefs_unverified_ = false;  // a commit of the Profiles' files did not reach the disk: no record is written before one does
   bool record_commit_pending_ = false;  // an apply round changed the browser: the Profiles' files are being committed, and the record is written when they are (nothing touches it before)
   bool apply_again_ = false;  // the Hub changed while one was, or while a send was: another round follows
   bool last_space_retry_scheduled_ = false;  // a later round is waiting for a Profile's last Space another computer deleted (see ApplyStep)

@@ -66,7 +66,8 @@ class DesktopHub {
   //   "approve"     {"pairingId"} / "deny" {"pairingId"}
   //   "cancelPairing"  ends the code that is showing: a phone that has it is refused, a request nobody decided is dropped
   //   "revoke"      {"device"}                      the device's id, or a prefix of it that names one other active device
-  //   "command"     {"command":{"actor","ops"..}}   a change of the desktop's tree: through the core, then to the Hub
+  //   "command"     {"command":{"actor","ops"..}}   a change of the desktop's tree: through the core, then to the Hub. With "foldersHold":[ids], a condition of the one
+  //                                                 who asks (not part of the command): CHANGED, and nothing done, when a folder it trashes holds anything else
   //   "tree"        {"parent"?}                     the children of a node, or the whole view when none is named
   //   "themeRecords" -> {"ok":true,"records":{"theme.<id>":..,"theme.<id>:<i>":..},"seqs":{"<id>":n},"queued":[..],"stateBytes":n,"stateBudget":n}: the view's theme records alone
   //                     (theme_sync.h ThemeRecordsAnswer, SPEC 6.11). NOT_READY while there is no whole state to read.

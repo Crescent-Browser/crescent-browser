@@ -1,6 +1,6 @@
 import {execFile, spawn} from 'node:child_process';
 import {mkdtempSync} from 'node:fs';
-import {access, readFile, rm} from 'node:fs/promises';
+import {access, mkdir, readFile, rm, writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join, resolve} from 'node:path';
 import {promisify} from 'node:util';
@@ -16,6 +16,13 @@ export async function findTestBrowser(requested) {
     try { const binary = resolve(path); await access(binary); return binary; } catch {}
   }
   throw new Error('Build the full Chromium browser first, or provide an explicit test-browser path.');
+}
+
+// The mark of a data folder that was made for a test run (chromium/crescent/sync_qa_folder.h): without it a macOS browser makes no QA edit of a joined computer's library and
+// writes none of its trace, whatever its switches say. Only for a folder the caller made itself. (On Windows the browser writes its own mark, and a mark written here is refused.)
+export async function markTestDataFolder(userDataDir) {
+  await mkdir(join(userDataDir, 'Crescent Sync QA'), {recursive: true});
+  await writeFile(join(userDataDir, 'Crescent Sync QA', 'mark'), 'test run\n');
 }
 
 // Callers supply only their newly-created test data directory. The fixture uses

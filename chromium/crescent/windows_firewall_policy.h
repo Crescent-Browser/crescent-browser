@@ -5,6 +5,7 @@
 #define CRESCENT_WINDOWS_FIREWALL_POLICY_H_
 
 #include <stddef.h>
+#include <stdint.h>
 
 #include <string>
 #include <string_view>
@@ -31,8 +32,11 @@ struct Rule {
   bool names_program = false;  // it is about one program
   bool this_program = false;   // and that program is this one
   std::string ports;           // the local ports: "" or "*" for any, else "80,443,5000-5010"
-  // It is about a service, a Store app, one user, one kind of interface, or some addresses only: nothing this can judge, and not counted either way.
+  // It holds only for some addresses, ports of the other end, interfaces or users: whether it holds here is not judged. When it would change the answer, the answer is
+  // "cannot be told".
   bool narrowed = false;
+  // It is about a service, or a Store app and no program of ours: it can never be about this browser, and is not looked at.
+  bool elsewhere = false;
 };
 
 struct Facts {
@@ -77,38 +81,61 @@ inline bool PortsCover(std::string_view ports, int port) {
   return false;
 }
 
-// One network. A rule that blocks wins over one that allows, as in Windows.
+// One network. A rule that blocks wins over one that allows, as in Windows. kUnknown when a narrowed rule would change what the others say.
 inline Verdict JudgeNetwork(const Profile& network, const std::vector<Rule>& rules, int port) {
   if (!network.enabled) return Verdict::kAllowed;
   if (network.block_all_inbound) return Verdict::kBlocked;
   bool allowed = false;  // (the rules that block are all looked at, so the answer comes after the last one)
+  bool may_block = false, may_allow = false;  // narrowed rules that would count if they hold here
   for (const Rule& rule : rules) {
-    if (rule.narrowed || !(rule.profiles & network.bit) || (rule.protocol != kTcp && rule.protocol != kAnyProtocol)) continue;
+    if (rule.elsewhere || !(rule.profiles & network.bit) || (rule.protocol != kTcp && rule.protocol != kAnyProtocol)) continue;
     if (rule.names_program && !rule.this_program) continue;
     if (!PortsCover(rule.ports, port)) continue;
-    if (rule.block) return Verdict::kBlocked;
+    if (rule.block) {
+      if (!rule.narrowed) return Verdict::kBlocked;
+      may_block = true;
+      continue;
+    }
     // A rule for no program in particular counts when it names the port: an open rule of another kind may carry limits that are not read here.
-    if (rule.names_program || (!rule.ports.empty() && rule.ports != "*")) allowed = true;
+    if (rule.names_program || (!rule.ports.empty() && rule.ports != "*")) (rule.narrowed ? may_allow : allowed) = true;
   }
-  return allowed || network.allows_by_default ? Verdict::kAllowed : Verdict::kNoRule;
+  if (allowed || network.allows_by_default) return may_block ? Verdict::kUnknown : Verdict::kAllowed;
+  return may_allow ? Verdict::kUnknown : Verdict::kNoRule;
 }
 
-// Every network the Hub is reached on. A refusal on a Public network alone is said as that: what the person can do about it is another thing.
+// Every network the Hub is reached on. A refusal on a Public network alone is said as that: what the person can do about it is another thing. A network that is surely
+// shut is said even when another cannot be told.
 inline Verdict Judge(const Facts& facts, int port) {
   if (facts.networks.empty()) return Verdict::kUnknown;
-  bool blocked = false, no_rule = false, public_only = true, blocked_all = false;
+  bool blocked = false, no_rule = false, public_only = true, blocked_all = false, unknown = false;
   for (const Profile& network : facts.networks) {
     const Verdict verdict = JudgeNetwork(network, facts.rules, port);
     if (verdict == Verdict::kAllowed) continue;
+    if (verdict == Verdict::kUnknown) {
+      unknown = true;
+      continue;
+    }
     blocked = blocked || verdict == Verdict::kBlocked;
     no_rule = no_rule || verdict == Verdict::kNoRule;
     public_only = public_only && network.bit == kPublic;
     blocked_all = blocked_all || (network.enabled && network.block_all_inbound);
   }
-  if (!blocked && !no_rule) return Verdict::kAllowed;
+  if (!blocked && !no_rule) return unknown ? Verdict::kUnknown : Verdict::kAllowed;
   if (public_only && !blocked_all) return Verdict::kPublicNetwork;
   return blocked ? Verdict::kBlocked : Verdict::kNoRule;
 }
+
+// Which reading of the firewall an answer belongs to. A reading takes a while, and the Hub may have restarted on another port, or the computer moved to another network,
+// before it answers: only the answer to the latest question about the present state is taken.
+class CheckGate {
+ public:
+  uint64_t Begin() { return ++current_; }  // a reading is asked for: its number
+  void Changed() { ++current_; }           // the Hub or the network changed: no reading under way counts
+  bool Current(uint64_t number) const { return number == current_; }
+
+ private:
+  uint64_t current_ = 0;
+};
 
 // The line Settings shows beside the Hub; "" when there is nothing to say.
 inline std::u16string Line(Verdict verdict) {

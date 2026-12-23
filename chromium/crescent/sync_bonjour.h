@@ -39,6 +39,9 @@ class SyncBonjour {
   bool Start(const std::string& name, int port, const Txt& txt);
   // Withdraws the service and waits for the responder's callbacks to finish. Safe to call twice; Start may be called again.
   void Stop();
+  // Asks again for an advertisement the responder refused or never took: the same name, port and TXT as the last Start. True when a new request was made. False for one
+  // that is registered or still waited for, and after Stop. The status() object is then a new one.
+  bool Retry();
 
   bool running() const { return ref_ != nullptr; }
   bool registered() const;                // the responder confirmed: the service is on the network
@@ -72,6 +75,9 @@ class SyncBonjour {
 
   scoped_refptr<Status> shared_;
   std::unique_ptr<Native> native_;
+  std::string wanted_name_;  // what the last Start asked for; empty after Stop
+  int wanted_port_ = 0;
+  Txt wanted_txt_;
   RAW_PTR_EXCLUSION const void* ref_ = nullptr;      // the DNSServiceRef; null when not running
   RAW_PTR_EXCLUSION void* context_ = nullptr;        // what the responder's callback is given: a reference to Shared
 };
