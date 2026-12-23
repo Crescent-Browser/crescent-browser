@@ -3076,7 +3076,7 @@ void MacSync::ApplyStep(uint64_t id) {
       self->WriteRoundRecord(id, record_changed, std::move(record));
       return;
     }
-    self->CommitProfilesVerified(std::move(profiles), base::BindOnce(
+    self->CommitProfilesVerified(id, std::move(profiles), base::BindOnce(
         [](base::WeakPtr<MacSync> self, uint64_t id, bool record_changed, std::string record, bool prefs_ok) {
           if (!self || !self->round_ || self->round_->id != id) return;
           if (!prefs_ok) {
@@ -3167,7 +3167,8 @@ std::string FirstNotOnDisk(const std::vector<ProfileOnDisk>& checks, const base:
 // Profile Attributes keep it (a rename that reached one file and not the other is not saved). `done` gets false when any of them is not there, or a Profile went away meanwhile.
 // What is expected is read BEFORE the commit: the windows note their pins a moment after a round made them, and a value read after the commit would then be one the file was never asked to hold. The same change
 // can still be written over the file before it is read, and another program can hold the file open for a moment (a virus scanner on Windows), so a difference is looked at again, with a new commit, before it counts.
-void MacSync::CommitProfilesVerified(std::vector<Profile*> profiles, base::OnceCallback<void(bool)> done, int tries) {
+// All of it is `round`'s: when that has ended (a sign-out, the watchdog) nothing more is written and `done` does not run, and a browser that is quitting is not kept writing.
+void MacSync::CommitProfilesVerified(uint64_t round, std::vector<Profile*> profiles, base::OnceCallback<void(bool)> done, int tries) {
   if (profiles.empty()) {
     std::move(done).Run(true);
     return;
@@ -3199,35 +3200,38 @@ void MacSync::CommitProfilesVerified(std::vector<Profile*> profiles, base::OnceC
     checks.push_back(std::move(check));
   }
   auto judged = base::BindOnce(
-      [](base::WeakPtr<MacSync> self, std::vector<base::WeakPtr<Profile>> profiles, base::OnceCallback<void(bool)> done, int tries, std::string missing) {
+      [](base::WeakPtr<MacSync> self, uint64_t round, std::vector<base::WeakPtr<Profile>> profiles, base::OnceCallback<void(bool)> done, int tries, std::string missing) {
+        if (!self || !self->round_ || self->round_->id != round) return;
         if (missing.empty()) {
           std::move(done).Run(std::ranges::all_of(profiles, [](const base::WeakPtr<Profile>& profile) { return !!profile; }));  // (a Profile that went away: its prefs cannot be vouched for)
           return;
         }
         LOG(WARNING) << "sync: not on disk as written: " << missing << (tries > 1 ? "; written again" : "");
-        if (self) self->Qa(base::DictValue().Set("event", "prefs-differ").Set("what", missing).Set("tries", tries));
-        if (!self || tries <= 1) {
+        self->Qa(base::DictValue().Set("event", "prefs-differ").Set("what", missing).Set("tries", tries));
+        if (tries <= 1 || phone_sync::BrowserIsQuitting()) {
           std::move(done).Run(false);
           return;
         }
         base::SequencedTaskRunner::GetCurrentDefault()->PostDelayedTask(
             FROM_HERE,
             base::BindOnce(
-                [](base::WeakPtr<MacSync> self, std::vector<base::WeakPtr<Profile>> weak, base::OnceCallback<void(bool)> done, int tries) {
+                [](base::WeakPtr<MacSync> self, uint64_t round, std::vector<base::WeakPtr<Profile>> weak, base::OnceCallback<void(bool)> done, int tries) {
+                  if (!self || !self->round_ || self->round_->id != round) return;
                   std::vector<Profile*> profiles;
                   for (const base::WeakPtr<Profile>& profile : weak) {
                     if (profile) profiles.push_back(profile.get());
                   }
-                  if (!self || profiles.size() != weak.size()) {
+                  if (profiles.size() != weak.size() || phone_sync::BrowserIsQuitting()) {
                     std::move(done).Run(false);
                     return;
                   }
-                  self->CommitProfilesVerified(std::move(profiles), std::move(done), tries);
+                  if (PrefService* local_state = g_browser_process->local_state()) MarkForWriting(local_state, ::prefs::kProfileAttributes);  // (the names there: written again, as the Profiles' own)
+                  self->CommitProfilesVerified(round, std::move(profiles), std::move(done), tries);
                 },
-                self, std::move(profiles), std::move(done), tries - 1),
+                self, round, std::move(profiles), std::move(done), tries - 1),
             base::Milliseconds(250));
       },
-      weak_.GetWeakPtr(), std::move(weak), std::move(done), tries);
+      weak_.GetWeakPtr(), round, std::move(weak), std::move(done), tries);
   auto verify = base::BindOnce(
       [](std::vector<ProfileOnDisk> checks, base::FilePath local_state_file, base::OnceCallback<void(std::string)> judged) {
         base::ThreadPool::PostTaskAndReplyWithResult(FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_VISIBLE, base::TaskShutdownBehavior::BLOCK_SHUTDOWN},

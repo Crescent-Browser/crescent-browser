@@ -118,10 +118,7 @@ std::optional<CollectedPin> PinOfTab(content::WebContents* contents) {
     return std::nullopt;
   }
   pin.url = DisplaySpec(url);
-  // A pin that has navigated away shows another page's title: its own is not known until it is back.
-  if (!fields.saved_url.is_valid() || contents->GetLastCommittedURL() == fields.saved_url) {
-    pin.title = RealTitle(PinPageTitle(contents), url);
-  }
+  pin.title = RealTitle(PinPageTitle(contents), url);
   pin.name = base::UTF16ToUTF8(fields.name);
   pin.space = fields.space;
   pin.folder = fields.folder;
@@ -268,10 +265,10 @@ std::optional<CollectedProfile> ReadProfile(Profile* profile, const std::vector<
         live_pins.emplace(held->identity, std::move(*held));
       }
       const PinFields fields = GetPinFields(contents);
-      if (!fields.saved_url.is_valid() || contents->GetLastCommittedURL() != fields.saved_url || !IsLoadedCopy(contents) || ShowsErrorPage(contents)) {
+      if (!fields.saved_url.is_valid() || contents->GetLastCommittedURL() != fields.saved_url || !IsLoadedCopy(contents)) {
         continue;
       }
-      if (std::string title = RealTitle(base::UTF16ToUTF8(contents->GetTitle()), fields.saved_url); !title.empty()) {
+      if (std::string title = RealTitle(PinPageTitle(contents), fields.saved_url); !title.empty()) {
         live_titles.emplace(TabArchiveIdentity(contents), std::move(title));
       }
     }

@@ -314,7 +314,7 @@ class MacSync : private net::NetworkChangeNotifier::NetworkChangeObserver, priva
   void MaybeWriteMarker();
   void OnMarkerWritten(bool ok);
   void EnsurePullWindows();
-  void CommitProfilesVerified(std::vector<Profile*> profiles, base::OnceCallback<void(bool)> done, int tries = 3);
+  void CommitProfilesVerified(uint64_t round, std::vector<Profile*> profiles, base::OnceCallback<void(bool)> done, int tries = 3);
   void NotePullApplied(const Round& round, const first_pull::RoundWrites& writes);
   void DeliverQueued(BrowserWindowInterface* primary, const std::map<std::string, BrowserWindowInterface*>& prepared);
   void EvaluatePull();

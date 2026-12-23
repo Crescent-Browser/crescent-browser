@@ -17,6 +17,9 @@
 #include "chrome/browser/profiles/profile_test_util.h"
 #include "chrome/browser/ui/browser_window/public/create_browser_window.h"
 #include "chrome/browser/sessions/session_service_factory.h"
+#include "chrome/browser/prefs/session_startup_pref.h"
+#include "chrome/browser/sessions/session_service.h"
+#include "chrome/browser/sessions/session_service_factory.h"
 #include "chrome/browser/ui/browser_commands.h"
 #include "chrome/browser/ui/browser_tabstrip.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
@@ -37,6 +40,7 @@
 #include "net/test/embedded_test_server/http_request.h"
 #include "net/test/embedded_test_server/http_response.h"
 #include "crescent/command_bar.h"
+#include "crescent/kept_pins.h"
 #include "crescent/phone_sync_collector.h"
 #include "crescent/profile_handoff.h"
 #include "crescent/sidebar_interactive_test.h"
@@ -152,42 +156,85 @@ IN_PROC_BROWSER_TEST_F(BrowserKeysTest, TheCommandBarOpensAPageAndEscGivesTheKey
 }
 
 // An error page is titled with its host. A pin opened while its page cannot be reached keeps the title it had, in what the Profile keeps and in what sync sends to the other devices.
-IN_PROC_BROWSER_TEST_F(BrowserKeysTest, APinOpenedWithoutAConnectionKeepsItsTitle) {
-  embedded_test_server()->RegisterRequestHandler(base::BindRepeating([](const net::test_server::HttpRequest& request) -> std::unique_ptr<net::test_server::HttpResponse> {
-    auto response = std::make_unique<net::test_server::BasicHttpResponse>();
-    response->set_content_type("text/html");
-    response->set_content("<title>My own title</title>");
-    return response;
-  }));
-  ASSERT_TRUE(embedded_test_server()->Start());
-  ASSERT_TRUE(ui_test_utils::NavigateToURL(browser(), embedded_test_server()->GetURL("/page")));
-  Press(ui::VKEY_D, kCtrl);
-  ASSERT_TRUE(Soon([&] { return model()->GetActiveTab()->IsPinned(); }));
-  Profile* profile = browser()->GetProfile();
-  const std::string identity = TabArchiveIdentity(page());
-  const auto kept = [&] {
+class PinTitleTest : public BrowserKeysTest {
+ protected:
+  void MakePin() {
+    embedded_test_server()->RegisterRequestHandler(base::BindRepeating([](const net::test_server::HttpRequest& request) -> std::unique_ptr<net::test_server::HttpResponse> {
+      auto response = std::make_unique<net::test_server::BasicHttpResponse>();
+      response->set_content_type("text/html");
+      response->set_content(request.relative_url == "/other" ? "<title>Another page</title>" : "<title>My own title</title>");
+      return response;
+    }));
+    ASSERT_TRUE(embedded_test_server()->Start());
+    ASSERT_TRUE(ui_test_utils::NavigateToURL(browser(), embedded_test_server()->GetURL("/page")));
+    Press(ui::VKEY_D, kCtrl);
+    ASSERT_TRUE(Soon([&] { return model()->GetActiveTab()->IsPinned(); }));
+    ASSERT_TRUE(Soon([&] { return Sent() == "My own title" && Kept() == "My own title"; })) << Sent() << ", " << Kept();
+  }
+  void LoseTheConnection() {
+    ASSERT_TRUE(embedded_test_server()->ShutdownAndWaitUntilComplete());
+    chrome::Reload(browser(), WindowOpenDisposition::kCurrentTab);
+    ASSERT_TRUE(Soon([&] { return page()->GetPrimaryMainFrame()->IsErrorDocument() && page()->GetTitle() == u"127.0.0.1"; })) << page()->GetTitle();
+  }
+  // A pin change reads the pins of the window anew, a moment later.
+  void ReadAgain() {
+    NotifyPinChanged(page(), PinChangeKind::kEdit);
+    Pause(base::Milliseconds(600));
+  }
+  std::string Kept() {
     FlushPinSync();
-    for (const RetainedPin& pin : RetainedProfilePins(profile).value_or(std::vector<RetainedPin>()))
-      if (pin.identity == identity) return pin.title;
-    return std::string("(not kept)");
-  };
-  const auto sent = [&] {
+    for (const RetainedPin& pin : RetainedProfilePins(browser()->GetProfile()).value_or(std::vector<RetainedPin>()))
+      if (pin.url.ends_with("/page")) return pin.title;
+    return "(not kept)";
+  }
+  std::string Written() {
+    FlushPinSync();
+    for (const RetainedPin& pin : DecodeKeptPins(browser()->GetProfile()->GetPrefs()->GetList(kKeptPinsPref)))
+      if (pin.url.ends_with("/page")) return pin.title;
+    return "(not written)";
+  }
+  std::string Sent() {
     for (const auto& node : phone_sync::CollectPublishSnapshot(nullptr, nullptr, nullptr, nullptr).nodes)
-      if (node.url.find("/page") != std::string::npos) return node.title;
-    return std::string("(not sent)");
-  };
-  EXPECT_TRUE(Soon([&] { return sent() == "My own title" && kept() == "My own title"; })) << sent() << ", " << kept();
+      if (node.url.ends_with("/page")) return node.title;
+    return "(not sent)";
+  }
+  void ExpectOwnTitle() {
+    EXPECT_EQ(Sent(), "My own title");
+    EXPECT_EQ(Kept(), "My own title");
+    EXPECT_EQ(Written(), "My own title");
+  }
+};
 
-  ASSERT_TRUE(embedded_test_server()->ShutdownAndWaitUntilComplete());
-  chrome::Reload(browser(), WindowOpenDisposition::kCurrentTab);
-  ASSERT_TRUE(Soon([&] { return page()->GetPrimaryMainFrame()->IsErrorDocument() && page()->GetTitle() == u"127.0.0.1"; })) << page()->GetTitle();
-  EXPECT_EQ(sent(), "My own title");
-  EXPECT_EQ(kept(), "My own title");
-  // A pin change reads the pins of the window anew.
-  NotifyPinChanged(page(), PinChangeKind::kEdit);
-  Pause(base::Milliseconds(600));
-  EXPECT_EQ(sent(), "My own title");
-  EXPECT_EQ(kept(), "My own title");
+IN_PROC_BROWSER_TEST_F(PinTitleTest, APinOpenedWithoutAConnectionKeepsItsTitle) {
+  MakePin();
+  LoseTheConnection();
+  ExpectOwnTitle();
+  ReadAgain();
+  ExpectOwnTitle();
+}
+
+IN_PROC_BROWSER_TEST_F(PinTitleTest, APinThatShowsAnotherPageKeepsItsTitle) {
+  MakePin();
+  ASSERT_TRUE(content::NavigateToURL(page(), embedded_test_server()->GetURL("/other")));
+  ASSERT_TRUE(Soon([&] { return page()->GetTitle() == u"Another page"; }));
+  ReadAgain();
+  ExpectOwnTitle();
+}
+
+// The session brings the error page's title back with the tab.
+IN_PROC_BROWSER_TEST_F(PinTitleTest, PRE_ARestartKeepsTheTitleToo) {
+  SessionStartupPref::SetStartupPref(browser()->GetProfile(), SessionStartupPref(SessionStartupPref::LAST));
+  MakePin();
+  LoseTheConnection();
+  ExpectOwnTitle();
+  SessionServiceFactory::GetForProfile(browser()->GetProfile())->ResetFromCurrentBrowsers();  // (written anew with the title the tab has now)
+}
+IN_PROC_BROWSER_TEST_F(PinTitleTest, ARestartKeepsTheTitleToo) {
+  ASSERT_TRUE(Soon([&] { return model()->count() > 0 && model()->IsTabPinned(0); }));
+  EXPECT_EQ(model()->GetWebContentsAt(0)->GetTitle(), u"127.0.0.1");  // (else this test shows nothing)
+  ExpectOwnTitle();
+  ReadAgain();
+  ExpectOwnTitle();
 }
 
 IN_PROC_BROWSER_TEST_F(BrowserKeysTest, AClosedTabComesBack) {
