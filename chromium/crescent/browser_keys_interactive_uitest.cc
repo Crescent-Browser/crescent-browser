@@ -36,6 +36,7 @@
 #include "components/prefs/pref_service.h"
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/test/browser_test_utils.h"
+#include "net/test/embedded_test_server/controllable_http_response.h"
 #include "net/test/embedded_test_server/embedded_test_server.h"
 #include "net/test/embedded_test_server/http_request.h"
 #include "net/test/embedded_test_server/http_response.h"
@@ -243,6 +244,25 @@ IN_PROC_BROWSER_TEST_F(PinTitleTest, ANewerTitleInAnotherWindowIsTaken) {
   LoseTheConnection();
   EXPECT_EQ(Sent(), "A newer title");
   EXPECT_EQ(Kept(), "A newer title");
+}
+
+// The page answers again, slowly: until it is there with its own title, the pin keeps the one it had.
+IN_PROC_BROWSER_TEST_F(PinTitleTest, APageThatAnswersAgainIsNotCalledByItsHost) {
+  MakePin();
+  const GURL url = page()->GetLastCommittedURL();
+  LoseTheConnection();
+  net::test_server::EmbeddedTestServer again;
+  net::test_server::ControllableHttpResponse response(&again, "/page");
+  ASSERT_TRUE(again.Start(url.EffectiveIntPort()));
+  chrome::Reload(browser(), WindowOpenDisposition::kCurrentTab);
+  response.WaitForRequest();
+  response.Send(net::HTTP_OK, "text/html", "<p>The first part");
+  ASSERT_TRUE(Soon([&] { return !page()->GetPrimaryMainFrame()->IsErrorDocument(); }));
+  ExpectOwnTitle();
+  response.Send("<title>My newest title</title>");
+  response.Done();
+  ASSERT_TRUE(Soon([&] { return page()->GetTitle() == u"My newest title"; }));
+  EXPECT_EQ(Sent(), "My newest title");
 }
 
 // The session brings the error page's title back with the tab.

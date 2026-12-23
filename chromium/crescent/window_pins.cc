@@ -24,6 +24,7 @@
 #include "base/values.h"
 #include "base/no_destructor.h"
 #include "base/scoped_observation.h"
+#include "base/strings/escape.h"
 #include "base/strings/utf_string_conversions.h"
 #include "base/task/single_thread_task_runner.h"
 #include "base/time/time.h"
@@ -1758,6 +1759,11 @@ std::u16string EntryTitle(content::WebContents* contents) {
   auto* entry = contents->GetController().GetLastCommittedEntry();
   return entry ? entry->GetTitle() : std::u16string();
 }
+// Whether `title` is what an error page for `url` is titled (components/error_page/common/localized_error.cc). After a restart nothing else tells: the session brings the title back.
+bool IsErrorPageTitle(const std::u16string& title, const GURL& url) {
+  return title == (url.SchemeIsHTTPOrHTTPS() ? url_formatter::IDNToUnicode(url.GetHost())
+                                             : url_formatter::FormatUrl(url, url_formatter::kFormatUrlOmitNothing, base::UnescapeRule::NORMAL, nullptr, nullptr, nullptr));
+}
 }  // namespace
 
 std::string LoadedPinTitle(content::WebContents* contents) {
@@ -1767,17 +1773,19 @@ std::string LoadedPinTitle(content::WebContents* contents) {
       contents->GetPrimaryMainFrame()->GetLastCommittedURL() != url) {
     return std::string();
   }
-  return base::UTF16ToUTF8(EntryTitle(contents));
+  // The page that just took an error page's place gives its own title a moment later, and shows that one's until then. (A page may be titled with its host itself.)
+  const std::u16string title = EntryTitle(contents);
+  if (IsErrorPageTitle(title, url) && !contents->IsDocumentOnLoadCompletedInPrimaryMainFrame()) return std::string();
+  return base::UTF16ToUTF8(title);
 }
 
 std::string PinPageTitle(content::WebContents* contents) {
   if (std::string title = LoadedPinTitle(contents); !title.empty()) return title;
   const GURL url = PinPageURL(contents);
-  // A tab that is not loaded holds the title its page had. An error page's is not one, and after a restart nothing but the title itself tells: it is the host, as
-  // components/error_page/common/localized_error.cc writes it.
+  // A tab that is not loaded holds the title its page had. An error page's is not one.
   if (!ShowsErrorPage(contents) && contents->GetLastCommittedURL() == url) {
     const std::u16string title = EntryTitle(contents);
-    if (!title.empty() && title != url_formatter::IDNToUnicode(url.GetHost())) return base::UTF16ToUTF8(title);
+    if (!title.empty() && !IsErrorPageTitle(title, url)) return base::UTF16ToUTF8(title);
   }
   return KeptTitle(Profile::FromBrowserContext(contents->GetBrowserContext()), TabArchiveIdentity(contents), url);
 }
