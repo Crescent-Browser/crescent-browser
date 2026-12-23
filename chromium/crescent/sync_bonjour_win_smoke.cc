@@ -205,6 +205,14 @@ void Retry() {
   Check(hub.Retry() && g_system.add != nullptr, "and the name is asked for again");
   g_system.add->pRegisterCompletionCallback(ERROR_SUCCESS, g_system.add->pQueryContext, nullptr);
   Check(hub.registered() && hub.error() == 0 && !hub.Retry(), "one that is registered is left as it is");
+  // What macOS's responder says when it takes a service back (Add clear, no error): not one still waited for, so it is asked for again. (Windows reports no such thing.)
+  hub.status()->Reported(false);
+  Check(!hub.registered() && hub.error() == 0 && hub.status()->withdrawn(), "one taken back is not on the network, and was refused nothing");
+  g_system.add = nullptr;
+  Check(hub.Retry() && g_system.add != nullptr, "it is asked for again");
+  Check(!hub.status()->withdrawn() && !hub.Retry(), "and the new request is waited for");
+  g_system.remove->pRegisterCompletionCallback(ERROR_SUCCESS, g_system.remove->pQueryContext, nullptr);
+  g_system.add->pRegisterCompletionCallback(ERROR_SUCCESS, g_system.add->pQueryContext, nullptr);
   hub.Stop();
   g_system.remove->pRegisterCompletionCallback(ERROR_SUCCESS, g_system.remove->pQueryContext, nullptr);
   Check(!hub.Retry(), "and nothing is asked for again after Stop");

@@ -35,7 +35,7 @@ std::string SyncBonjour::Status::name() const {
 }
 
 bool SyncBonjour::Retry() {
-  if (wanted_name_.empty() || (running() && error() == 0)) return false;
+  if (wanted_name_.empty() || (running() && error() == 0 && !shared_->withdrawn())) return false;
   const std::string name = wanted_name_;
   const int port = wanted_port_;
   const Txt txt = wanted_txt_;
@@ -69,7 +69,7 @@ struct SyncBonjour::Callbacks {
     status->error_ = 0;
     // The responder reports the service coming (Add set) and going (Add clear: it withdrew the name, for a conflict or because it is shutting down): only the first is a
     // service on the network.
-    status->registered_ = (flags & kDNSServiceFlagsAdd) != 0;
+    status->Reported((flags & kDNSServiceFlagsAdd) != 0);
   }
 };
 
