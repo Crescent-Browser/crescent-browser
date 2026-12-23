@@ -18,6 +18,7 @@ import {execFile, spawn} from 'node:child_process';
 import {randomUUID} from 'node:crypto';
 import {createWriteStream} from 'node:fs';
 import {access, mkdir, mkdtemp, readdir, readFile, rename, rm, writeFile} from 'node:fs/promises';
+import {hostname} from 'node:os';
 import {join, resolve} from 'node:path';
 import {setTimeout as pause} from 'node:timers/promises';
 import {promisify} from 'node:util';
@@ -238,7 +239,9 @@ async function main() {
     await sees(client, m => m.has(reading) && m.has(home) && m.has(secondPin) && pins.every(p => m.has(p)), 'the Hub\'s library did not arrive', 240000);
     await inStep('the two libraries differ after the join');
     const device = await until(async () => (await hubState())?.devices?.find(d => d.platform), 'the Hub never named the joined computer');
-    if (device.platform !== 'windows' || /\bmac\b/i.test(device.name)) throw Error('the Hub knows the joined computer as ' + JSON.stringify(device));
+    // With no name typed in Settings the computer is called what its system calls it.
+    const own = hostname();
+    if (device.platform !== 'windows' || /\bmac\b/i.test(device.name) || (Buffer.byteLength(own) <= 64 && device.name !== own)) throw Error('the Hub knows the joined computer as ' + JSON.stringify(device));
     console.log(`     the Hub calls it "${device.name}" (${device.platform})`);
   });
 
