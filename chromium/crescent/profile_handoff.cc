@@ -1303,6 +1303,15 @@ class SwipeHandler : public ui::EventHandler, public gfx::AnimationDelegate {
     BlendSidebarBackdrop(window_.get(), look ? &*look : nullptr, std::abs(offset) / std::max(width_, 1));
   }
 
+  // `original` at the height `layer` is moved to now: the header kept on top of the list (crescent/sidebar_sticky_header.h) moves the Favorites up and down by
+  // the same transform, and may do so during a swipe (rows that go leave less to scroll). The swipe only moves them sideways.
+  static gfx::Transform AsLowAsNow(gfx::Transform original, const ui::Layer* layer) {
+    const gfx::Transform now = layer->transform();
+    if (now.IsIdentityOr2dTranslation() && original.IsIdentityOr2dTranslation())
+      original.PostTranslate(0, now.To2dTranslation().y() - original.To2dTranslation().y());
+    return original;
+  }
+
   // Favorites belong to every Space, so they stay where they are while the
   // Space's content slides: each gets a layer, moved back by the offset, for
   // as long as the content is away.
@@ -1311,10 +1320,12 @@ class SwipeHandler : public ui::EventHandler, public gfx::AnimationDelegate {
       for (auto& held : held_) {
         if (auto* view = held.view->view(); view && view->layer()) {
           if (view->layer() != held.layer.get()) continue;
-          if (held.original) view->layer()->SetTransform(*held.original);
+          if (held.original) view->layer()->SetTransform(AsLowAsNow(*held.original, view->layer()));
           else view->DestroyLayer();
         }
       }
+      // The header kept on top paints a copy of the sidebar's backdrop: one painted on the way is of another place.
+      if (!held_.empty()) RepaintSidebarWashCopies();
       held_.clear();
       return;
     }
@@ -1356,7 +1367,7 @@ class SwipeHandler : public ui::EventHandler, public gfx::AnimationDelegate {
           held->original = child->layer()->transform();
           held->layer = child->layer()->AsWeakPtr();
         }
-        gfx::Transform back = held->original.value_or(gfx::Transform());
+        gfx::Transform back = AsLowAsNow(held->original.value_or(gfx::Transform()), child->layer());
         back.PostTranslate(static_cast<float>(-offset), 0);
         child->layer()->SetTransform(back);
       }
