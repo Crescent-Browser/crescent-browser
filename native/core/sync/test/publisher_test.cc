@@ -794,6 +794,59 @@ void UnseenInADeletedFolder() {
   Check(at["fold1"] == "space1" && at["pin1"] == "fold1" && at["pin3"] == "trash", "the folder stays for the pin moved into it");
 }
 
+// The same page, arriving while the send is under way: after the tree was read and before the Trash is taken. The Hub refuses the command, and the next send keeps the folder.
+void ArrivesWhileAFolderIsTrashed() {
+  g_scenario = "arrives while a folder is trashed";
+  auto places = [](Host* host) {
+    std::map<std::string, std::string> at;
+    for (const Json& n : host->Nodes()) at[S(n, "id")] = S(n, "parent");
+    return at;
+  };
+  // A new page of the phone's; then a page of the library that the phone moves in.
+  for (const bool moved : {false, true}) {
+    Host host;
+    Published record;
+    PublishSnapshot snap = Basic();
+    PlanAndApply(&host, snap, &record, "base");
+    Json ops = Json::MakeArray();
+    if (moved) {
+      ops.Push(MoveOp("pin1", "fold1", "t"));
+    } else {
+      Json content = Json::MakeObject();
+      content.Set("url", "https://example.com/phone"); content.Set("title", "From the phone");
+      Json create = Json::MakeObject();
+      create.Set("op", "node.create"); create.Set("id", "phone-pin"); create.Set("type", "pin"); create.Set("parent", "fold1"); create.Set("pos", "t"); create.Set("content", content);
+      ops.Push(create);
+    }
+    const std::string page = moved ? "pin1" : "phone-pin";
+    std::erase_if(snap.nodes, [](const PublishNode& n) { return n.id == "fold1" || n.id == "pin3"; });
+    bool arrived = false;
+    const HubCall call = [&](const std::string& action, const std::string& args) {
+      if (action == "command" && !arrived) {
+        arrived = true;
+        Check(Ok(host.Command(PhoneCommand(ops))), "the phone's change arrives");
+      }
+      return host.hub->CallText(action, args);
+    };
+    const PublishResult refused = PublishNow(snap, record.Serialize(), "br0wser1", call);
+    std::map<std::string, std::string> at = places(&host);
+    Check(refused.error == "COMMAND_REFUSED:CHANGED", "the Trash is refused: " + refused.error);
+    Check(at["fold1"] == "space1" && at[page] == "fold1", "the folder and the page in it stay live");
+    const PublishResult next = PublishNow(snap, refused.record, "br0wser1", call);
+    at = places(&host);
+    Check(next.error.empty(), "the next send goes through: " + next.error);
+    Check(at["fold1"] == "space1" && at[page] == "fold1" && at["pin3"] == "trash", "it keeps the folder for that page, and trashes what was deleted");
+  }
+  // Nothing new in it: the same send with the condition goes through at once.
+  Host host;
+  Published record;
+  PublishSnapshot snap = Basic();
+  PlanAndApply(&host, snap, &record, "base");
+  std::erase_if(snap.nodes, [](const PublishNode& n) { return n.id == "fold1" || n.id == "pin3"; });
+  const PublishResult clean = PublishNow(snap, record.Serialize(), "br0wser1", [&](const std::string& a, const std::string& b) { return host.hub->CallText(a, b); });
+  Check(clean.error.empty() && places(&host)["fold1"] == "trash", "a folder that holds what was seen is trashed: " + clean.error);
+}
+
 // A host that keeps its pins across restarts and names the ones the person removed (PublishSnapshot::pins_kept): the first time, a pin the record holds that the browser lacks without
 // having removed it was lost, and comes back instead of being trashed.
 void LostPins() {
@@ -8454,6 +8507,7 @@ int main() {
   WhatAPhoneMoved();
   TheHubKnowsBest();
   UnseenInADeletedFolder();
+  ArrivesWhileAFolderIsTrashed();
   LostPins();
   WhereThingsReallyAre();
   ConfirmingWhatTheHubTook();

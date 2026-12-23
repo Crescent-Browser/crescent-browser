@@ -2321,6 +2321,35 @@ std::set<std::string> Tombstones(const Json& tree) {
   return out;
 }
 
+std::string StringOf(const Json& o, const char* key);  // (defined with the purge's helpers)
+
+// What a send gives the Hub with a command that trashes folders (DesktopHub "command": "foldersHold"): the ids that may be in them when it does, which are what the tree
+// read for this send shows there and what the send itself puts anywhere. Null when the command trashes no folder.
+Json FoldersHold(const Json& command, const std::map<std::string, HubNode>& read, const std::set<std::string>& placed) {
+  std::set<std::string> folders;
+  for (const Json& op : command.Get("ops")->items()) {
+    if (StringOf(op, "op") != "node.trash") continue;
+    if (const auto node = read.find(StringOf(op, "id")); node != read.end() && node->second.type == "folder") folders.insert(node->first);
+  }
+  if (folders.empty()) return Json();
+  std::set<std::string> held = placed;
+  for (const auto& [id, node] : read) {
+    std::string at = node.parent;
+    for (size_t step = 0; step <= read.size(); ++step) {
+      if (folders.count(at)) {
+        held.insert(id);
+        break;
+      }
+      const auto up = read.find(at);
+      if (up == read.end()) break;
+      at = up->second.parent;
+    }
+  }
+  Json out = Json::MakeArray();
+  for (const std::string& id : held) out.Push(Json(id));
+  return out;
+}
+
 }  // namespace
 
 PublishResult PublishNow(const PublishSnapshot& given, const std::string& record_text, const std::string& pos_suffix, const HubCall& call, const PublishActor* actor, int64_t now_ms) {
@@ -2368,6 +2397,15 @@ PublishResult PublishNow(const PublishSnapshot& given, const std::string& record
       (profile ? result.purged_profiles : result.purged_ids).push_back(skip.id);
     }
     result.apply_owed = !plan.sent_content.empty() || !plan.sent_meta.empty() || !plan.released.empty() || OwesARound(plan.after);
+    // A phone's page that arrives in a folder between the reading of the tree and the Trash of the folder would go with it, unseen. So the Hub of this computer is told what
+    // the folders held, and refuses the command ("CHANGED") when one holds more: the next send reads the tree again and keeps that folder (PlanPublish). A computer whose Hub
+    // is elsewhere cannot ask this of it: the protocol has no such condition (docs/design/mac-to-mac-sync.md).
+    std::set<std::string> placed;
+    for (const Json& planned : plan.commands) {
+      for (const Json& op : planned.Get("ops")->items()) {
+        if (const std::string name = StringOf(op, "op"); name == "node.create" || name == "node.move") placed.insert(StringOf(op, "id"));
+      }
+    }
     for (const Json& planned : plan.commands) {
       Json command = planned;
       if (actor) {
@@ -2378,6 +2416,7 @@ PublishResult PublishNow(const PublishSnapshot& given, const std::string& record
       }
       Json args = Json::MakeObject();
       args.Set("command", command);
+      if (Json held = FoldersHold(command, nodes, placed); !held.is_null()) args.Set("foldersHold", std::move(held));
       const std::string text = call("command", CanonicalJson(args));
       if (AnswerOf(text).is_null()) {
         std::string code = "UNKNOWN";
