@@ -3367,7 +3367,7 @@ void MacSync::SendStep(uint64_t id) {
     std::move(send).Run({});
     return;
   }
-  CommitAndCheckOnDisk(stores, {kWorkspaceRegistryPref, kSidebarFoldersPref, kKeptPinsPref, kRemovedPinsPref}, base::BindOnce(
+  CommitAndCheckOnDisk(stores, {kWorkspaceRegistryPref, kSidebarFoldersPref, kImportedLibraryPref, kKeptPinsPref, kRemovedPinsPref}, base::BindOnce(
       [](std::map<base::FilePath, std::string> profile_of, base::OnceCallback<void(std::set<std::string>)> send, std::set<base::FilePath> missing) {
         std::set<std::string> unwritten;
         for (const base::FilePath& file : missing) unwritten.insert(profile_of[file]);
