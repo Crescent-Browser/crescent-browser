@@ -146,7 +146,8 @@ void CheckTheCardFitsBesideItsTile() {
   CHECK_EQ(PreviewHeightFor(640, 100, 900), 640);  // room enough
   CHECK_EQ(PreviewHeightFor(640, 184, 500), 484);  // 2560 x 1440 at 200%
   CHECK_EQ(PreviewHeightFor(640, 700, 200), 640);  // a window at the bottom of the screen: the card goes above
-  CHECK_EQ(PreviewHeightFor(640, 250, 260), crescent::kMinPreviewHeight);
+  CHECK_EQ(PreviewHeightFor(640, 220, 240), 224);  // 1920 x 1080 at 200%, the tile in the middle
+  CHECK_EQ(PreviewHeightFor(640, 100, 120), crescent::kMinPreviewHeight);
 }
 
 int main() {
