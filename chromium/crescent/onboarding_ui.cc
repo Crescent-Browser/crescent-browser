@@ -849,13 +849,6 @@ class WelcomeHandler : public content::WebUIMessageHandler {
     }
     account->Refresh();
     const std::string& action = args[1].GetString();
-    // A computer that cannot host asks for nothing that would make, start or give up a Hub.
-    if (!phone_sync::PhoneSyncAvailable() &&
-        (action == "claim" || action == "resumeHost" || action == "retryStart" || action == "release" || action == "releaseStart" || action == "retireOldHub" ||
-         action == "cloud" || action == "showKit" || action == "copyKit" || action == "confirmKit" || action == "saveKit" || action == "downloadKit")) {
-      std::move(reply).Run("unavailable");
-      return;
-    }
     // Reveals the file this window wrote (never a path the page names).
     if (action == "showKit") {
       if (!kit_download_path_.empty() && IsWelcomeURL(web_ui()->GetWebContents()->GetLastCommittedURL()))
@@ -1144,8 +1137,10 @@ class WelcomeHandler : public content::WebUIMessageHandler {
                                 PrefWritable(prefs(), prefs::kVerticalTabsEnabled))
         // Where this browser has no sync yet, Welcome leaves the account and Hub steps out.
         .Set("syncAvailable", phone_sync::PhoneSyncAvailable())
-        // And where it can only join one (a PC in a test run), the steps that join.
+        // And where it can only join one, the steps that join.
         .Set("joinAvailable", crescent::sync_client::MayJoin())
+        // Where no Crescent Cloud plan is sold (a PC), page 2 offers the Hub and no plans.
+        .Set("cloudPlansSold", cloud::MayBuyCloudPlan())
         .Set("importAvailable", ImportAvailable())
         .Set("favoritesAvailable", MaySeedLibrary())
         .Set("favoriteIds", FavoriteIds())
@@ -1903,7 +1898,7 @@ class WelcomeHandler : public content::WebUIMessageHandler {
     }
     if (first && standalone()) OpenCrescentGuideAfterWelcome(profile());
     prefs()->SetBoolean(kOnboardingCompletedPref, true);
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
     if (auto* account = cloud::CloudAccount::ForProfile(profile()); account && account->IsOnboardingHost()) {
       prefs()->CommitPendingWrite(base::BindOnce([](base::WeakPtr<Profile> profile) {
         if (!profile) return;

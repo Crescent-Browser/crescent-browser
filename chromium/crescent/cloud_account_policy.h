@@ -814,13 +814,15 @@ struct LinkRequest {
   std::string platform;  // "ios" or "android"
 };
 
-// What a Windows computer does not do yet (issue #103): it only joins a library that exists. One rule per idea, so that each part can be switched on by itself.
+// What a Windows computer does not do yet (issue #103). One rule per idea, so that each part can be switched on by itself.
 // Whether this computer may make a Crescent Cloud library: found one, or move its own Hub's library there.
 constexpr bool MayFoundCloudLibrary() { return !BUILDFLAG(IS_WIN); }
 // Whether a library may be moved between this computer and Crescent Cloud, in either direction (hosted_move.h).
 constexpr bool MayMoveCloudLibrary() { return !BUILDFLAG(IS_WIN); }
-// Whether this computer may be an account's Personal Hub: claim it at the account service, or take the Hub over from another computer.
-constexpr bool MayBeAccountHub() { return !BUILDFLAG(IS_WIN); }
+// Whether this computer may be an account's Personal Hub: claim it at the account service and run the Hub it claimed. A Windows PC may (phone_sync.h: PhoneSyncAvailable).
+constexpr bool MayBeAccountHub() { return true; }
+// Whether this computer may take the Hub over from another computer (issue #274). The move's browser half (hub_move.h) is macOS only.
+constexpr bool MayTakeOverHub() { return !BUILDFLAG(IS_WIN); }
 // Whether a Crescent Cloud plan is sold here (the plan's library is made by the computer that buys it).
 constexpr bool MayBuyCloudPlan() { return !BUILDFLAG(IS_WIN); }
 // Whether this computer asks its account to be linked to the account's Personal Hub with no code (`/api/link`). Today's Crescent Cloud and Macs take that request from a Mac and

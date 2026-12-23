@@ -42,12 +42,7 @@ Network ReadNetwork() {
   net::NetworkInterfaceList list;
   if (!net::GetNetworkList(&list, net::EXCLUDE_HOST_SCOPE_VIRTUAL_INTERFACES)) return network;
   for (const net::NetworkInterface& n : list) {
-    SyncInterface interface;
-    interface.name = n.name;
-    interface.friendly_name = n.friendly_name;
-    interface.wifi_or_ethernet = n.type == net::NetworkChangeNotifier::CONNECTION_WIFI || n.type == net::NetworkChangeNotifier::CONNECTION_ETHERNET;
-    interface.address = n.address;
-    network.interfaces.push_back(std::move(interface));
+    network.interfaces.push_back(ToSyncInterface(n));
   }
   for (const std::string& host : ChooseLanHosts(network.interfaces)) {
     if (ClassifyAddress(host) != AddressClass::kPrivate) continue;
@@ -256,7 +251,7 @@ void DescribeWith(std::string provider_hint, Reply reply) {
 
 // Does the Hub that runs here answer on `address` as the Hub it answers as on this Mac's own loopback? Blocking (a worker).
 Probe ProbeOwnHub(std::string address, int port) {
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
   const auto own = HubKeyAt("127.0.0.1", port, /*loopback_only=*/true);
   if (!own || own->empty()) return Probe::kNoAnswer;
   const auto there = HubKeyAt(address, port, /*loopback_only=*/false);

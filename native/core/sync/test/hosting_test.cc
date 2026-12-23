@@ -112,6 +112,7 @@ struct World {
   std::unique_ptr<DesktopHub> hub;
   Json prompt;
   std::vector<std::string> move_events;
+  bool hands_over = true;  // DesktopHub::Config
 
   World(OpenSslCrypto* p, uint8_t fill) : provider(p), scalar(32, fill) {}
   DesktopHub::Config Config(MemoryStore* dev, MemoryStore* jr) {
@@ -121,6 +122,7 @@ struct World {
     config.hub_store = jr->table();
     config.blobs = &files;
     config.now = Now;
+    config.hands_over = hands_over;
     config.events = DesktopHub::TextEvents(
         [this](const std::string& kind, const std::string& json) {
           if (kind == "pairing") prompt = ParseJson(json);
@@ -1365,6 +1367,20 @@ void ExpiredPreparation() {
   Check(NoRow(r.a), "gone");
 }
 
+// A Hub whose host signs no move (a Windows PC): none is prepared or frozen, so no device can freeze it for good.
+void NotHandedOver() {
+  g_scenario = "a Hub that is not handed over";
+  Rig r;
+  r.a.hands_over = false;
+  r.a.Restart();
+  r.a.move_events.clear();
+  const std::string id = Uuid();
+  MoveRefused(r.phone.Move("begin", id), "NOT_READY", "unsupported", "begin");
+  MoveRefused(r.phone.Move("freeze", id), "NOT_READY", "unsupported", "freeze");
+  Check(NoRow(r.a) && r.a.move_events.empty(), "nothing is prepared, and nothing is said");
+  Check(S(Body(r.phone.Move("status", id)), "state") == "aborted", "status answers as for no move");
+}
+
 // ---- staging, both ways, with the computer as Crescent Cloud's member in between ----
 // A move home with the computer's replica doing its own half: it says what it holds, and consents over a checkpoint it stores at the head.
 void MoveHomeByTheReplica() {
@@ -1825,6 +1841,7 @@ int main() {
   VectorFour();
   VectorsEightAndNine();
   ExpiredPreparation();
+  NotHandedOver();
   StagingBothWays();
   std::printf("%d checks, %d failures\n", g_checks, g_failures);
   return g_failures ? 1 : 0;

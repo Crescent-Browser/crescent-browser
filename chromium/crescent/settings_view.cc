@@ -93,6 +93,9 @@
 #include "crescent/profile_restoring.h"
 #include "ui/base/ime/text_input_type.h"
 #endif
+#if BUILDFLAG(IS_WIN)
+#include "crescent/windows_firewall.h"
+#endif
 #if BUILDFLAG(IS_MAC)
 #include "crescent/hosted_move.h"
 #include "crescent/hosted_move_text.h"
@@ -2190,6 +2193,10 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
     // Back from the system's default-browser dialog, or from changing the
     // default elsewhere.
     if (active && default_browser_) default_browser_->WindowActivated();
+#if BUILDFLAG(IS_WIN)
+    // Back from Windows's question about the Hub, or its "Allowed apps" page: the firewall is looked at again.
+    if (active && section_ == kPageAccount) phone_sync::PhoneSync::Get()->Refresh();
+#endif
   }
   void OnWidgetDestroying(views::Widget*) override { widget_observation_.Reset(); }
   // Settings › General: whether Crescent is the default browser, with Make
@@ -3655,8 +3662,8 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
     if (phone_sync::PhoneSyncAvailable() || sync_client::MayJoin()) {
       PhoneSyncCard();
       VpnCard();
-      // Themes follow a library on macOS only (theme_sync_browser.cc); elsewhere only a Hub that runs here shares them.
-      if (phone_sync::PhoneSyncAvailable()) ThemeSyncCard();
+      // Themes follow a library on macOS only (theme_sync_browser.cc); elsewhere only a Hub that runs here shares them, and a computer that joined one is offered nothing.
+      if (phone_sync::PhoneSync::Get()->view().kind == phone_sync::View::Kind::kOn) ThemeSyncCard();
     }
 #endif
     Header(u"Profile");
@@ -5100,14 +5107,6 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
         return;
       }
     }
-    // A PC that only joins: nothing here turns a Hub on. Signed in and not yet connected, Welcome is where it joins.
-    if (!phone_sync::PhoneSyncAvailable()) {
-      if (account && account->View().kind != cloud::AccountView::Kind::kSignedOut) {
-        Header(u"Your personal Hub");
-        OpenSyncSetupRow(Card());
-      }
-      return;
-    }
 #endif
     auto* sync = phone_sync::PhoneSync::Get();
     // Macs that joined this Hub are listed beside the phones, so the card says so.
@@ -5215,6 +5214,15 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
     Label(card, u"On. Listening for your phone on this network" + std::u16string(state.advertising ? u", visible to the Crescent app over Bonjour." : u"."), false);
     if (!state.advertising && state.bonjour_error != 0) Label(card, phone_sync::BonjourNote(state.bonjour_error), true);
     if (!state.message.empty()) Label(card, state.message, true);
+#if BUILDFLAG(IS_WIN)
+    if (!state.firewall.empty()) {
+      Action(card, state.firewall, u"Allowed apps", base::BindRepeating([] {
+               base::ThreadPool::PostTask(FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_BLOCKING}, base::BindOnce(&firewall::OpenAllowedApps));
+             }));
+    }
+    // There is no background mode: the Hub is the browser's, and the browser quits when its last window closes.
+    Label(card, u"Keep Crescent Browser open on this PC: closing its last window quits it, and your other devices wait until it is open again.", true);
+#endif
     if (!state.request) {
       Label(card, u"Your Spaces, folders and pins stay in step with your paired phones. Split views stay on this computer. A Space deleted on another " CRESCENT_PEER " is deleted here too, and its pages go to the Archive.", true);
     }
@@ -5234,6 +5242,26 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
     }
     // Phones pair only through the same Crescent account (owner decision 2026-12-02): there is no code to show here.
     Note(card, u"To add a phone, sign in to Crescent on it with this account. It connects on the same Wi‑Fi, or over your VPN when you’re away.");
+#if BUILDFLAG(IS_WIN)
+    // Another PC joins an account's Hub by pasting its code into Welcome: a Windows Hub leaves no code with the account service (cloud_account_policy.h: MayLinkThroughAccount),
+    // so it is shown here when asked for. What asks to join with it is allowed or not in the rows above, on the number both screens show.
+    if (!OffersPhoneSyncTurnOff() && !state.request) {
+      if (state.pairing_url.empty()) {
+        Action(card, u"Add another PC", u"Show pairing code", call(&phone_sync::PhoneSync::NewPairingCode));
+      } else {
+        Label(card, u"On the other PC, sign in to Crescent with this account and paste this code when Welcome asks for it. It works once, for ten minutes.", true);
+        buttons({{u"Copy Code", base::BindRepeating([](std::string code) {
+                    {
+                      ui::ScopedClipboardWriter writer(ui::ClipboardBuffer::kCopyPaste);
+                      writer.MarkAsConfidential();
+                      writer.WriteText(base::UTF8ToUTF16(code));
+                    }
+                    phone_sync::PhoneSync::Get()->Tell(u"Code copied.");
+                  }, state.pairing_url)},
+                 {u"Cancel", call(&phone_sync::PhoneSync::CancelPairing)}});
+      }
+    }
+#endif
     // Two devices with the same name are told apart by a number ("iPhone", "iPhone (2)"), never by a piece of an id.
     const std::vector<std::u16string> device_titles = phone_sync::DeviceTitles(state.phones);
     for (size_t i = 0; i < state.phones.size(); ++i) {

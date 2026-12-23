@@ -1996,10 +1996,19 @@
     "sync_bonjour_smoke.cc": {
       "provenance": "crescent"
     },
+    "sync_bonjour_win.cc": {
+      "provenance": "crescent"
+    },
     "sync_client_available.h": {
       "provenance": "crescent"
     },
     "sync_cloud_qa.h": {
+      "provenance": "crescent"
+    },
+    "sync_dns_sd.h": {
+      "provenance": "crescent"
+    },
+    "sync_dns_sd_smoke.cc": {
       "provenance": "crescent"
     },
     "sync_e2e_host.h": {
@@ -2276,6 +2285,18 @@
       "provenance": "crescent"
     },
     "window_pins_policy.h": {
+      "provenance": "crescent"
+    },
+    "windows_firewall.cc": {
+      "provenance": "crescent"
+    },
+    "windows_firewall.h": {
+      "provenance": "crescent"
+    },
+    "windows_firewall_policy.h": {
+      "provenance": "crescent"
+    },
+    "windows_firewall_smoke.cc": {
       "provenance": "crescent"
     },
     "workspace_commands.h": {

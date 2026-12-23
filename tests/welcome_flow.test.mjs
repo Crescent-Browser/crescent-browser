@@ -142,8 +142,8 @@ test('a PC that joins reads "PC" for itself and "computer" for one that may be e
     const code = source.replace(/(^|\s)\/\/ .*$/gm, '');  // (not the comments)
     for (const [, literal] of code.matchAll(/['`]((?:[^'`\\\n]|\\.)*\bMacs?\b(?:[^'`\\\n]|\\.)*)['`]/g)) {
       const left = window.CrescentPcWords(literal).match(/\bMacs?\b/);
-      // (Sentences about a Mac that hosts, and ones only a host or the first-run Mac reaches.)
-      if (left) assert.match(literal, /Your Mac hosts|your Mac can|your Mac, iPhone|your Mac login|Sign in with|on a Mac first|a Mac, then|mac-|^Mac$|^\} Mac to sync/, literal);
+      // (What a PC that hosts nothing is told of a Mac, element ids, and a sentence built from parts.)
+      if (left) assert.match(literal, /Sign in with|on a Mac first|a Mac, then|mac-|^Mac$|^\} Mac to sync/, literal);
     }
   }
   // (the one sentence built from parts, as it reads)
@@ -153,6 +153,45 @@ test('a PC that joins reads "PC" for itself and "computer" for one that may be e
     other.mutated();
     assert.match(other.$('client-per-mac-note').textContent, /Privacy and Mac settings are saved on each Mac/, name);
   }
+});
+
+// A Windows computer as it ships: it hosts its own Hub or joins one, and is sold no Crescent Cloud plan.
+const HOSTING_PC = {server: {syncAvailable: true, joinAvailable: true, cloudPlansSold: false}, platform: 'Win32'};
+
+test('a PC hosts too: page 2 offers Self-host alone, continuing claims the Hub, and the words are the PC’s', async () => {
+  const page = await load({accountSetup: account({lookup: {state: 'choose'}, claim: {state: 'starting'}})}, HOSTING_PC);
+  assert.equal(page.step, 9);
+  await openDevices(page);
+  assert.ok(page.visible('devices-panel'));
+  page.mutated();
+  for (const count of [2, 50]) {
+    await slide(page, count);
+    assert.deepEqual(shownCards(page), ['free'], `${count} devices`);
+    assert.ok(page.$('plan-limit').hidden, `${count} devices: nothing about plans that are not sold`);
+  }
+  page.mutated();
+  const free = page.$('plan-cards').children.find(c => c.dataset.planCard === 'free');
+  assert.equal(free.querySelector('.plan-card-text').textContent, 'Syncs your devices from this PC, over Wi‑Fi or your VPN.');
+  free.querySelector('[data-plan-go]').click();
+  await page.settle();
+  assert.deepEqual(page.messages('accountSetup').filter(m => m.args[0] !== 'lookup').map(m => m.args[0]), ['claim']);
+  assert.equal(page.step, 13);
+});
+
+test('a PC that hosts is still usable without an account, and names no Keychain when its Hub does not start', async () => {
+  const signedOut = await load({accountSetup: account({lookup: {state: 'guest'}})}, HOSTING_PC);
+  assert.equal(signedOut.step, 1);
+  assert.ok(signedOut.visible('setup-local'));
+  const failed = {state: 'hostError', hubError: 'SECRETS_UNAVAILABLE', canReleaseStart: true};
+  const page = await load({accountSetup: account({lookup: {state: 'choose'}, claim: {state: 'starting'}})}, HOSTING_PC);
+  await openDevices(page);
+  page.$('plan-cards').children.find(c => c.dataset.planCard === 'free').querySelector('[data-plan-go]').click();
+  await page.settle();
+  page.answer('accountSetup', account({lookup: failed, retryStart: failed}));
+  await page.advance(1100);
+  page.mutated();
+  assert.equal(page.$('hub-start-note').textContent, 'Windows didn’t let Crescent protect the sync keys just now. Choose Try again. If it keeps happening, restart this PC.');
+  assert.equal(page.$('hub-start-local').textContent.trim(), 'Use just this PC');
 });
 
 test('when the account service cannot be reached, page 1 says so and offers Check again', async () => {

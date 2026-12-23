@@ -1,7 +1,7 @@
 // Copyright 2026 Crescent Authors. MIT License.
 // The Hub's Bonjour advertisement (SPEC 10.4, issue #68): the service `_crescent-hub._tcp` with the TXT record the core describes (BonjourTxt in transport.h), registered with the
 // system's mDNS responder, so a paired phone can find this machine when its address changes. It carries no vault id: the TXT holds a hint only a paired device can check.
-// macOS only (dns_sd); on other systems Start returns false and the pairing code's IP routes are what a phone has.
+// macOS (dns_sd, sync_bonjour.cc) and Windows (windns.h, sync_bonjour_win.cc); on other systems Start returns false and the pairing code's IP routes are what a phone has.
 #ifndef CRESCENT_SYNC_BONJOUR_H_
 #define CRESCENT_SYNC_BONJOUR_H_
 
@@ -35,7 +35,7 @@ class SyncBonjour {
   ~SyncBonjour();
 
   // Asks the responder to advertise `name` on `port` with `txt`. True when the responder accepted the request (it confirms, or refuses, a moment later: registered(), error()).
-  // False for an empty name, a port outside 1-65535, a TXT entry longer than 255 bytes or with an empty key, a second Start, and on systems without dns_sd.
+  // False for an empty name, a port outside 1-65535, a TXT entry longer than 255 bytes or with an empty key, a second Start, and on systems with no responder here.
   bool Start(const std::string& name, int port, const Txt& txt);
   // Withdraws the service and waits for the responder's callbacks to finish. Safe to call twice; Start may be called again.
   void Stop();
@@ -79,7 +79,7 @@ class SyncBonjour {
 // The other side (issue #377): a joined Mac looks for its Hub on the local network when the address it saved stops answering. Browses `_crescent-hub._tcp` in `local.` (never a wide-area or other search
 // domain) for a short window, only on the interfaces it is given (Wi-Fi and Ethernet of this Mac: not a tunnel, a VPN or a virtual bridge), resolves what it finds (service, host name, IPv4 addresses on
 // that same interface) and hands the lot back on the sequence that asked. It proves nothing: a service is a name and an address anyone on the network can offer, and the caller decides whether it is the Hub
-// it wants (crescent/hub_rediscovery_policy.h, DesktopReplica::AdoptRoute). macOS only (dns_sd); elsewhere Start returns false.
+// it wants (crescent/hub_rediscovery_policy.h, DesktopReplica::AdoptRoute). macOS and Windows; elsewhere Start returns false.
 class SyncBonjourBrowser {
  public:
   struct Service {
