@@ -183,7 +183,8 @@ test('the review fixes keep their glue: named destinations wait, claims are excl
   assert.ok(sync.includes('::mkdir(path.value().c_str(), 0700) == 0'), 'a new claim is an exclusive mkdir, never check-then-create');
   assert.ok(sync.includes('facts.marker_of = pull_marker_owner_;') && sync.includes('first_pull::FoldersToVerify(pull_, facts)'), 'the ownership marker is read before a folder is noted, linked or adopted');
   assert.ok(sync.includes('first_pull::MarkerSubmitted(&marker_post_, accepted)'), 'a refused marker task clears its flag and schedules a retry');
-  assert.ok(sync.includes('VerifyProfileNameInLocalState') && sync.includes('::prefs::kProfileUsingDefaultName') && sync.includes('check.absent.push_back'), 'an apply round verifies the Profile name, the default-name flag, Local State and cleared values');
+  assert.ok(sync.includes('VerifyProfileNameInLocalState') && sync.includes('::prefs::kProfileUsingDefaultName') && sync.includes('ExpectOnDisk(*prefs,') && sync.includes('&check.present, &check.absent'), 'an apply round verifies the Profile name, the default-name flag, Local State and cleared values');
+  assert.ok(read('prefs_on_disk.cc').includes('if (preference->IsDefaultValue()) absent->push_back(key);'), 'a cleared value is expected gone from the file');
   assert.ok(sync.includes('first_pull::HoldsFolder(pull_, linked'), 'the window hold covers only the pull\'s own Profiles');
   const view = read('browser_import_view.cc');
   assert.ok(view.includes('IconFingerprint(base::span<const uint8_t>(*current.bitmap_data))'), 'Undo compares page-icon content fingerprints, not a time or an address');
