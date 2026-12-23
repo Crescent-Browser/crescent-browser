@@ -1677,6 +1677,9 @@ namespace {
 void ExportSpace(Window window, std::string id, std::string target) {
   if (!window || !CanEditSpaces(window->GetProfile())) return;
   Profile* profile = window->GetProfile();
+  // A Space on its way to another Profile keeps its id until it is there: its tabs under another id would stay here and be in both.
+  const std::string row = SpaceRowProfileName(profile->GetPath());
+  if (SpaceMoveUnderWay(row, id) || SpaceMoveUnderWay(row, target)) return NoteSpaceKept(window.get(), UnsettledMoveNote());
   auto* prefs = profile->GetPrefs();
   // Imported pins not created yet become pins first, so they move too: the pinned split views among them as split views (their panes joined, the divider as the import
   // recorded it), as Delete Folder makes the ones it archives.
@@ -2101,6 +2104,8 @@ bool UndoAdoption(const base::FilePath& target, const std::string& adopted, cons
   // In the same write: the Space's id is dead. Its pins may be in the Profile's session already (its timer, or the forced write), and a tab restored with a Space the registry does not have is shown
   // in Home: the sweep closes them (SweepDeadSpaces), so a move taken back leaves no duplicates of what the old Profile still has.
   MarkSpaceDead(profile, adopted, moved);
+  // The pins forgotten and rehomed above are in this write too: left to their own later one, a crash in between would bring the copies back into Home.
+  FlushPinSync();
   return true;
 }
 
@@ -4085,6 +4090,10 @@ std::set<std::string> OpenPageIdentitiesHeldBy(Profile* profile, bool normal_win
     return true;
   });
   return OpenPageIdentities(windows, normal_windows_only ? WindowsCounted::kNormalOnly : WindowsCounted::kAll);
+}
+
+void ExportSpaceForTesting(BrowserWindowInterface* window, const std::string& space_id, const std::string& target_id) {
+  ExportSpace(window->GetWeakPtr(), space_id, target_id);
 }
 
 bool SpaceMoveUnderWay(const std::string& profile, const std::string& space) {

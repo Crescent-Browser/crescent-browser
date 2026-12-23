@@ -385,6 +385,9 @@ IN_PROC_BROWSER_TEST_F(SpaceMoveTest, NothingOfAMoveUnderWayIsDeleted) {
   };
   RemoveSpaceNow(source, work);
   RemoveSpaceNow(target, adopted);
+  // Nor is it made a folder of another Space, on either side: its tabs would then stay behind and be in both Profiles.
+  ExportSpaceForTesting(source, work, HomeOf(from));
+  ExportSpaceForTesting(target, adopted, HomeOf(to));
   EXPECT_EQ(SpacesNamed(from, "Work").size(), 1u);
   EXPECT_EQ(SpacesNamed(to, "Work").size(), 1u);
   EXPECT_FALSE(delete_profile(kSource));
@@ -393,8 +396,11 @@ IN_PROC_BROWSER_TEST_F(SpaceMoveTest, NothingOfAMoveUnderWayIsDeleted) {
   ASSERT_TRUE(Soon([&] { return Moved().has_value(); }));
   EXPECT_TRUE(*Moved());
   EXPECT_TRUE(Journal().empty());
-  RemoveSpaceNow(target, adopted);
+  EXPECT_TRUE(SpacesOf(from, kPin).empty());
+  EXPECT_EQ(SpacesOf(to, kPin), std::set<std::string>{adopted});
+  ExportSpaceForTesting(target, adopted, HomeOf(to));
   EXPECT_TRUE(Soon([&] { return SpacesNamed(to, "Work").empty(); }));
+  EXPECT_EQ(SpacesOf(to, kPin), std::set<std::string>{HomeOf(to)});
   EXPECT_TRUE(delete_profile(kSource));
   EXPECT_TRUE(delete_profile(kTarget));
 }
