@@ -293,6 +293,21 @@ std::string BuildStatusJson(const StatusDocument& document) {
   if (document.config_sync.has_value()) out += ",\n  \"configSync\": " + BuildConfigSyncJson(*document.config_sync);
   if (document.themed.has_value()) out += ",\n  \"themed\": " + BuildThemedJson(*document.themed, 2);
   if (document.safe_mode.has_value() && document.safe_mode->on) out += ",\n  \"safeMode\": " + BuildSafeModeJson(*document.safe_mode);
+  if (document.mode.has_value()) {
+    out += ",\n  \"mode\": {\"selected\": ";
+    AppendEscaped(&out, document.mode->selected);
+    out += ", \"on\": ";
+    out += document.mode->on ? "true" : "false";
+    if (!document.mode->title.empty()) {
+      out += ", \"title\": ";
+      AppendEscaped(&out, document.mode->title);
+    }
+    if (!document.mode->problem.empty()) {
+      out += ", \"problem\": ";
+      AppendEscaped(&out, document.mode->problem);
+    }
+    out += "}";
+  }
   if (!document.mods.empty()) out += ",\n  \"mods\": " + BuildModsJson(document.mods);
   if (document.pages_schedule.has_value() && !(*document.pages_schedule == PagesScheduleStatus())) {
     const PagesScheduleStatus& pages = *document.pages_schedule;

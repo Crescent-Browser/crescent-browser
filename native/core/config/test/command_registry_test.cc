@@ -244,7 +244,11 @@ void CommandBarActionsHaveIds(const std::string& path) {
     const bool named = name.starts_with("IDC_") || (name.starts_with("k") && (name.ends_with("Command") || name.ends_with("Action")));
     if (!named || !block.substr(brace + 1 + name.size()).starts_with(", u\"")) continue;
     ++found;
-    const std::string_view target = name == "kWelcomeAction" ? "welcome" : name == "kGuideAction" ? "getting_started" : name;
+    const std::string_view target = name == "kWelcomeAction"    ? "welcome"
+                                    : name == "kGuideAction"    ? "getting_started"
+                                    : name == "kModeOffAction"  ? "mode_off"
+                                    : name == "kModeShowAction" ? "mode_show"
+                                                                : name;
     Check(targets.contains(target), std::string(name) + ": a command bar action has an id");
   }
   Check(found >= 12, "command_bar.cc was read: " + std::to_string(found) + " actions");

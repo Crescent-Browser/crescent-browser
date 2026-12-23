@@ -36,6 +36,10 @@ Templates that turn your theme into files other apps read: `themed/<name>.tpl`, 
 
 `superboosts/<name>/` restyles a site or adds a script to it: see [SuperBoost](superboost.md). `mods/<id>/` holds a small extension with a side panel, a sidebar line or a start page: see [Mods](mods.md).
 
+### modes/
+
+Settings, rules and widgets that are turned on together, one file each: `modes/<name>.toml`. See [Modes](modes.md). Crescent never writes in this folder.
+
 ### settings.toml
 
 Appearance, the sidebar, Peek, Little Crescent, search options, content blocking, [theme sync](themes.md#sync-your-themes) and [whether programs may talk to the running browser](agents.md#let-programs-talk-to-the-running-browser), in [TOML](https://toml.io):

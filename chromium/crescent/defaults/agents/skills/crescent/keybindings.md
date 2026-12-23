@@ -64,7 +64,7 @@ A line can also name a sequence, a held modifier, a side button or a three-finge
 
 A command's name is `subject.action`, such as `page.find`, `history.open`, `tab.new`, `space.next` or `command_bar.open`. The names never change from one version to the next. **To find the name of a command, read `keybindings.reference.toml` in the app's `Contents/Resources/defaults/` folder** (read-only): it lists every command with what it does, its group and its default keys. Do not guess a name: an unknown one is skipped with a warning.
 
-A line may also name an entry of `commands.jsonc` by its id (such as `user.board`); the key then runs that entry: it opens its page or file, runs its steps, or starts its program (see [commands.md](commands.md)).
+A line may also name a mode, `mode:<name>` (`"Mod+Alt+F" = "mode:focus"`): the key turns it on, and off again when it is on (see [modes.md](modes.md)). A line may also name an entry of `commands.jsonc` by its id (such as `user.board`); the key then runs that entry: it opens its page or file, runs its steps, or starts its program (see [commands.md](commands.md)).
 
 ## Who gets the key first
 

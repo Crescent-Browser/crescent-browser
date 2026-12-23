@@ -54,8 +54,8 @@
 // the row says "choose a folder for `name` on this computer".
 //
 // "steps" is a list of 1 to 20 steps, run one after another. A string is a command id (split.create), an action id (split.add_left) or another entry that is not itself
-// steps. An object is { "command", "optional" }, { "open" }, { "run", "wait" } or { "wait_ms" } (50 to 5000). "optional": true may be written on any object step. A step
-// may name an entry written later in the file. A { "mode" } step comes with modes, in a later version: it is refused now. Each step is started on its own, after the one
+// steps. An object is { "command", "optional" }, { "open" }, { "run", "wait" }, { "wait_ms" } (50 to 5000) or { "mode" }. "optional": true may be written on any object step. A step
+// may name an entry written later in the file. A { "mode" } step turns a mode of modes/ on, or with "off" off. Each step is started on its own, after the one
 // before it, so the window has settled; add a { "wait_ms" } when a command needs longer. A step that fails stops the chain: nothing that already ran is undone, and a
 // notice names the step ("Standup stopped at step 2: ..."). A step with "optional": true that fails does not stop it. A "run" step with "wait": false is started and not
 // waited for. One chain runs in a window at a time ("Standup is still running"), and a chain is stopped after 120 seconds. An "open" step right after a command that made a

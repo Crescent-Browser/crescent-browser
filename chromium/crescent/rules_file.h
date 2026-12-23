@@ -70,14 +70,15 @@ class RulesFile : public ConfigObserver {
 
   // ConfigObserver
   void OnConfigFileChanged(const std::string& file, const config::Value& merged, const config::FileStatus& status) override;
+  void OnModeChanged() override;
 
  private:
   friend class base::NoDestructor<RulesFile>;
   RulesFile();
   ~RulesFile() override;
 
-  // Returns whether the rules are different from before.
-  bool Apply(config::RulesResolved rules);
+  // Takes the rules as they are now, with those of the mode that is on over them, and says so when they are different from before.
+  void Look();
 
   raw_ptr<ConfigService> service_ = nullptr;
   config::RulesResolved rules_;

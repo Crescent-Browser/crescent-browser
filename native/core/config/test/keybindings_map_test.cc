@@ -385,6 +385,12 @@ void Targets() {
   Check(target("Mod+Alt+1") == KeyTarget::kEntry && target("Mod+Alt+2") == KeyTarget::kEntry, "commands.jsonc entries");
   for (const char* chord : {"Mod+Alt+3", "Mod+Alt+4", "Mod+Alt+5"}) Check(target(chord) == KeyTarget::kAction, std::string(chord) + " is an action");
   Check(target("Mod+Alt+6") == KeyTarget::kCommand, "a command");
+  const KeybindingsResolved modes = Resolve("[all]\n\"Mod+Alt+1\" = \"mode:focus\"\n\"Mod+Alt+2\" = \"mode:Focus\"\n\"Mod+Alt+3\" = \"mode:off\"\n\"Mod+Alt+4\" = \"mode.off\"\n");
+  const auto* moded = modes.Find(Chord("Mod+Alt+1"));
+  Check(moded && moded->target == KeyTarget::kMode && moded->id == "mode:focus" && moded->priority == CommandPriority::kBrowser, "a key for a mode, whether or not modes/ has it");
+  Check(!modes.Find(Chord("Mod+Alt+2")) && !modes.Find(Chord("Mod+Alt+3")) && Warned(modes, "line 3", "is not a mode's name") && Warned(modes, "line 4", "is not a mode's name"),
+        "a name no mode can have" + All(modes));
+  Check(modes.Find(Chord("Mod+Alt+4")) && modes.Find(Chord("Mod+Alt+4"))->target == KeyTarget::kAction, "mode.off is an action of the registry");
   Check(!resolved.Shown("split.add_left") && !resolved.Shown("user.board"), "only commands have a key to show in menus");
   // Without the entry, the line is skipped.
   const KeybindingsResolved gone = ResolveKeybindings("[all]\n\"Mod+Alt+1\" = \"user.board\"\n", Os::kMac, {});

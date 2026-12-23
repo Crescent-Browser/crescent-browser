@@ -75,6 +75,8 @@ A website may use the same key. A plain line gives the command its usual rule (t
 
 ### Your own commands
 
+A line may name a [mode](modes.md), `"Mod+Alt+F" = "mode:focus"`: the key turns Focus on, and off again when it is on. A key for a mode that is not there says "There is no mode focus". `mode.off` and `mode.show` are ordinary commands.
+
 A line may name an entry of [`commands.jsonc`](config-folder.md#commandsjsonc) by its id, whatever its kind but one. A `url` entry opens its page in a new tab. An `open` entry opens its page or file as it says, in a new tab when it does not say where. A `steps` entry runs its steps one after another, and a `run` entry starts its program (when Run my programs is on). For an entry that takes text (`{query}`), the key opens the command bar with the entry's alias typed. An entry limited to some sites does not run elsewhere: for a chain, a program or a page with a place a notice says so.
 
 A `provider` entry is the one kind a key does not run: it runs only after its alias in the command bar. A line that names one is read and does nothing (the shipped key for that command stays), and `crescent config check` and `config-status.json` say "is an entry this version does not run from a key".

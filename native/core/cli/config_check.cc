@@ -25,6 +25,7 @@
 #include "native/core/config/downloads_map.h"
 #include "native/core/config/live_folders_map.h"
 #include "native/core/config/menus_map.h"
+#include "native/core/config/modes_map.h"
 #include "native/core/config/keybindings_map.h"
 #include "native/core/config/layout_map.h"
 #include "native/core/config/links_map.h"
@@ -342,6 +343,63 @@ void CombineLayout(LoadedFile* shared, LoadedFile* local, const CommandKeyIds& k
   shared->status.more_warnings = combined.shared.more_warnings;
   local->status.warnings = std::move(combined.local.warnings);
   local->status.more_warnings = combined.local.more_warnings;
+}
+
+// ---- Modes ----
+
+// modes/<id>.toml, as the browser reads each one (modes_map.h). Sites in a mode's rules are read without the browser's own normalizer, as rules.toml's are here.
+std::vector<FileStatus> ReadModes(const std::string& config_folder) {
+  std::vector<FileStatus> statuses;
+  if (config_folder.empty()) return statuses;
+  const std::string folder = Join(config_folder, kModesFolderName);
+  constexpr size_t kMostNames = 1000;
+  Listing listing = ListEntries(folder, kMostNames);
+  FileStatus of_folder;
+  of_folder.name = kModesFolderName;
+  if (listing.error != 0 || listing.cut_short) {
+    of_folder.state = FileState::kUnreadable;
+    statuses.push_back(std::move(of_folder));
+    return statuses;
+  }
+  ModeFiles files = SelectModeFiles(listing.names);
+  if (!files.warnings.empty()) {
+    of_folder.state = FileState::kOk;
+    of_folder.warnings = std::move(files.warnings);
+    statuses.push_back(std::move(of_folder));
+  }
+  for (const std::string& id : files.ids) {
+    FileStatus status;
+    status.name = ModeFileName(id);
+    std::string text;
+    switch (ReadRegularFile(Join(folder, id + ".toml"), kMaxModeFileBytes, &text)) {
+      case ReadOutcome::kOk: {
+        const ParseResult parsed = Parse(text);
+        if (parsed.ok) {
+          status.state = FileState::kOk;
+          Mode mode = ResolveMode(id, parsed.value);
+          status.warnings = std::move(mode.warnings);
+          status.more_warnings = mode.more_warnings;
+        } else {
+          status.state = FileState::kError;
+          status.error = parsed.error;
+        }
+        break;
+      }
+      case ReadOutcome::kTooLarge:
+        status.state = FileState::kError;
+        status.error.line = 1;
+        status.error.column = 1;
+        status.error.message = "larger than 64 KiB, not read";
+        break;
+      case ReadOutcome::kAbsent:
+      case ReadOutcome::kNotRegular:
+      case ReadOutcome::kFailed:
+        status.state = FileState::kUnreadable;
+        break;
+    }
+    statuses.push_back(std::move(status));
+  }
+  return statuses;
 }
 
 // ---- The themes ----
@@ -1262,6 +1320,8 @@ int RunConfigCheck(const Invocation& invocation, Context& context) {
       const auto local = by_name.find(local_name);
       if (local != by_name.end()) document.files.push_back(local->second);
     }
+
+    for (FileStatus& mode : ReadModes(document.folder)) document.files.push_back(std::move(mode));
 
     std::map<std::string, ThemeFile, std::less<>> shipped_files;
     document.themes = ReadShipped(report.defaults_folder, &shipped_files);

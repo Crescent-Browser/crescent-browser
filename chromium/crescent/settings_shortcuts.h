@@ -2,6 +2,7 @@
 #pragma once
 #include <map>
 #include <optional>
+#include <set>
 #include <memory>
 #include <string>
 #include <utility>
@@ -85,7 +86,8 @@ struct FileKeymap {
   std::map<int, std::string> targets;                   // the id behind each number of IsKeybindingTargetId
   bool operator==(const FileKeymap&) const = default;
 };
-FileKeymap BuildFileKeymap(const config::KeybindingsResolved& resolved);
+// `modes` are the ids of the modes that have a file: their keys get their numbers first, so that keys for modes that are not there crowd out none.
+FileKeymap BuildFileKeymap(const config::KeybindingsResolved& resolved, const std::set<std::string>& modes = {});
 // The browser's keymap, on the UI thread. Empty until a file is read.
 const FileKeymap& ActiveFileKeymap();
 void SetFileKeymap(FileKeymap keymap);
@@ -163,6 +165,9 @@ struct KeybindingTargetActions {
   base::RepeatingClosure welcome;
   base::RepeatingClosure getting_started;
   base::RepeatingCallback<void(const std::string& id)> entry;  // of commands.jsonc
+  base::RepeatingClosure mode_off;
+  base::RepeatingClosure mode_show;
+  base::RepeatingCallback<void(const std::string& id)> mode;  // of modes/: on, and off again when it is on
 };
 bool DispatchKeybindingTarget(int command, const KeybindingTargetActions& actions);
 // Desktop adapter: the platform's own keys for `command`, preferred first.

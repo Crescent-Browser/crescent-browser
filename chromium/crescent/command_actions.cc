@@ -305,6 +305,10 @@ bool CommandActions::ResolveSteps(const config::CommandEntry& entry, const std::
         step.kind = Step::Kind::kWait;
         step.wait_ms = written.wait_ms;
         break;
+      case config::StepKind::kMode:
+        step.kind = Step::Kind::kMode;
+        step.mode = written.mode;
+        break;
     }
     step.optional = written.optional;
     steps->push_back(std::move(step));
@@ -457,6 +461,9 @@ void CommandActions::Next(uint64_t id) {
     case Step::Kind::kCommand:
       reason = job->host->RunCommand(step.command);
       if (!reason.empty()) reason = base::StrCat({step.command, " ", reason});
+      break;
+    case Step::Kind::kMode:
+      reason = job->host->SwitchMode(step.mode);
       break;
     case Step::Kind::kOpen:
       reason = DoOpen(*job, step);

@@ -106,8 +106,7 @@ A list of 1 to 20 steps, run one after another. A step is:
 * `{ "open": … }` as above;
 * `{ "run": [ … ], "wait": false }` — `wait` defaults to true;
 * `{ "wait_ms": 300 }` — 50 to 5,000.
-
-A step `{ "mode": … }` is refused for now with "mode steps come in a later version": the entry is ignored and `crescent config check` names the step.
+* `{ "mode": "focus" }` or `{ "mode": "off" }` — turns a [mode](modes.md) on, or the one that is on off. The step fails when there is no such mode, and in safe mode.
 
 `"optional": true` may be written on any object step. A step that names nothing is reported: `entry 3: step 2 names split.creat, which is not a command`.
 

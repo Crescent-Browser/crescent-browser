@@ -25,6 +25,9 @@
 // in Local State MOVES into settings.toml (StartLocalStateUpgrade): written there, then cleared from Local State. Per-Profile values are never copied, because
 // two Profiles may differ.
 //
+// A mode that is on (modes/<id>.toml, ConfigService::active_mode) sets keys the same way, above the file: its values are held in the same layers, apart from the
+// file's, so that turning it off gives back exactly what was there, and nothing that writes, moves or clears a value ever sees a mode's.
+//
 // Everything here runs on the UI thread.
 #ifndef CRESCENT_FILE_SETTINGS_H_
 #define CRESCENT_FILE_SETTINGS_H_
@@ -32,6 +35,7 @@
 #include <map>
 #include <memory>
 #include <string>
+#include <optional>
 #include <string_view>
 #include <vector>
 
@@ -88,6 +92,8 @@ class FileSettings : public ConfigObserver {
   // Startup: the settings.toml the browser read before any Profile exists (ConfigService::StartBrowserService). Profiles made after this have the file's values
   // from their first moment, and the service's own first load, which finds the same values, tells nobody.
   void Preload(const config::Value& merged);
+  // Startup, after Preload: the settings of the mode that is on, when one is.
+  void PreloadMode(const std::optional<config::Mode>& mode);
   // Stops following `service` (a different one stays attached). The values the file set stay in the layer: they belong to what the Profiles already show,
   // until the next attach.
   void Detach(ConfigService* service);
@@ -117,6 +123,10 @@ class FileSettings : public ConfigObserver {
   static std::u16string UnknownPrivateEngineNote(std::string_view keyword, bool* logged = nullptr);
   // Whether the file sets this preference now.
   bool Sets(std::string_view pref) const { return values_.find(pref) != values_.end(); }
+  // Whether the mode that is on sets this preference. Such a setting cannot be changed until the mode is off.
+  bool ModeSets(std::string_view pref) const { return mode_values_.find(pref) != mode_values_.end(); }
+  // Local State, as given to WrapLocalStateCommandLineStore; null without it.
+  PrefService* local_state() const { return local_state_; }
   // Changes that one key in the user's settings.toml (nothing else in the file) and tells `done` when it is on disk, or why it is not (a plain sentence).
   // The row follows the reload, not this call. A write that finds the file changed under it is tried once more before it fails (a Change decides again where the value goes,
   // by the file as it is then).
@@ -177,6 +187,7 @@ class FileSettings : public ConfigObserver {
 
   // ConfigObserver
   void OnConfigFileChanged(const std::string& file, const config::Value& merged, const config::FileStatus& status) override;
+  void OnModeChanged() override;
 
  private:
   friend class FileSettingsPrefStore;
@@ -185,6 +196,7 @@ class FileSettings : public ConfigObserver {
   ~FileSettings() override;
 
   void Apply(const config::Value& merged);
+  void ApplyMode(const config::Mode* mode);
   void PushToStores();
   scoped_refptr<PrefStore> Wrap(scoped_refptr<PrefStore> command_line, config::SettingScope scope);
 
@@ -214,7 +226,9 @@ class FileSettings : public ConfigObserver {
   base::FilePath upgrade_dir_;
   UpgradeCallback upgrade_done_;
   std::vector<std::string> moved_;  // keys written to the file whose Local State value is cleared once the layer holds them
-  std::map<std::string, base::Value, std::less<>> values_;
+  std::map<std::string, base::Value, std::less<>> values_;  // the file's alone
+  std::map<std::string, base::Value, std::less<>> mode_values_;
+  std::string mode_title_;  // while mode_values_ holds anything
   std::vector<std::string> warnings_;
   std::vector<raw_ptr<FileSettingsPrefStore>> stores_;
   SEQUENCE_CHECKER(sequence_checker_);

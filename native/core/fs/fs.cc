@@ -455,7 +455,10 @@ Listing ListEntries(const std::string& path) {
   return listing;
 }
 
-Listing ListFolders(const std::string& path, size_t limit) {
+namespace {
+
+// ListFolders, or with `every` all of the entries.
+Listing List(const std::string& path, size_t limit, bool every) {
   Listing listing;
   size_t entries = 0;
   int entry_error = 0;
@@ -471,7 +474,7 @@ Listing ListFolders(const std::string& path, size_t limit) {
       entry_error = error;  // an entry that cannot be looked at may be a theme: not skipped
       return false;
     }
-    if (kind == PathKind::kFolder) listing.names.push_back(name);
+    if (every || kind == PathKind::kFolder) listing.names.push_back(name);
     return true;
   }, &opened);
   if (entry_error != 0) {
@@ -492,6 +495,12 @@ Listing ListFolders(const std::string& path, size_t limit) {
   }
   return listing;
 }
+
+}  // namespace
+
+Listing ListFolders(const std::string& path, size_t limit) { return List(path, limit, /*every=*/false); }
+
+Listing ListEntries(const std::string& path, size_t limit) { return List(path, limit, /*every=*/true); }
 
 FolderAccess ProbeFolder(const std::string& path, int* error) {
   SetError(error, 0);

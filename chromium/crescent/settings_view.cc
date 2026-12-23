@@ -3650,6 +3650,9 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
     const std::optional<crescent::hosted_move::Button> move_button = hosted_move_card_ ? hosted_move_card_->FocusedButton() : std::nullopt;
     hosted_move_card_ = nullptr;
 #endif
+    // So does the Mode row: switching the mode draws the page again.
+    const views::View* const mode_row = moved ? nullptr : body_->GetViewByID(kModeSettingViewId);
+    const bool mode_focused = mode_row && mode_row->HasFocus();
     body_->RemoveAllChildViews();
     switch (section) {
       case kPageGeneral: GeneralPage(); break;
@@ -3671,6 +3674,7 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
     InvalidateLayout();
     if (GetWidget()) GetWidget()->LayoutRootViewIfNecessary();
     if (scroll_) scroll_->ScrollToOffset(gfx::PointF(0, scroll_y));
+    if (views::View* const again = mode_focused ? body_->GetViewByID(kModeSettingViewId) : nullptr) again->RequestFocus();
 #if BUILDFLAG(IS_MAC)
     if (move_focused && hosted_move_card_) {
       hosted_move_wants_focus_ = false;
@@ -4150,6 +4154,7 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
     SnapshotsCard();
     Header(u"Performance");
     Action(Card(), u"Memory and energy use", u"Performance…", Page("performance"));
+    ModeCard();
     ConfigFolderCard();
     ProgramsCard();
 #if !BUILDFLAG(IS_WIN)
@@ -4341,6 +4346,30 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
 #if BUILDFLAG(IS_WIN)
     Label(card, u"Programs run on macOS and Linux for now.", true);
 #endif
+  }
+  // Settings > Advanced > Mode: which mode of modes/ is on. Not there while the folder has none. The page is drawn again when a mode goes on or off.
+  void ModeCard() {
+    const ConfigService* service = ConfigService::Get();
+    if (!service || service->modes().empty() || browser_->GetProfile()->IsGuestSession()) return;
+    Header(u"Mode");
+    auto* card = Card();
+    std::vector<std::u16string> items = {u"Off"};
+    std::vector<std::string> ids = {std::string()};
+    std::optional<size_t> selected = 0;
+    for (const config::Mode& mode : service->modes()) {
+      if (mode.id == service->active_mode_id()) selected = ids.size();
+      ids.push_back(mode.id);
+      items.push_back(base::UTF8ToUTF16(mode.title));
+    }
+    PopupValue* popup = Popup(Row(card, u"Mode"), u"Mode", std::move(items), selected, base::BindRepeating(
+        [](std::vector<std::string> modes, size_t index) {
+          if (ConfigService* config = ConfigService::Get(); config && index < modes.size()) config->SetActiveMode(modes[index]);
+        }, std::move(ids)));
+    popup->SetID(kModeSettingViewId);
+    Label(card,
+          u"A mode from your config folder’s modes/ lays its settings, link rules and sidebar widgets over yours while it is on. Turning it off gives yours back. A mode "
+          u"cannot set blocking, the colour mode or the Little Crescent shortcut.",
+          true);
   }
   // Settings > Advanced: the config folder (crescent/config_service.h): where Crescent's plain-text settings files live, a button that opens it, what state
   // they are in, and for each file with a shipped example a row with "Copy example" or "Reset…". The lines and rows follow the files while this page is open:

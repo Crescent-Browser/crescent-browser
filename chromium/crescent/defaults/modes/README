@@ -1,0 +1,21 @@
+# Copyright 2026 Crescent Authors. MIT License.
+#
+# Modes: settings, rules and sidebar widgets that are turned on together and off again.
+#
+# This file belongs to Crescent Browser and is replaced every time Crescent is updated. It is only a note: Crescent ships no modes. Write your own as
+# modes/<name>.toml in your config folder (Settings > Advanced > Open config folder). The name has a-z, 0-9 and "-", at most 32 bytes, and is not "off".
+#
+#   title = "Focus"                  # optional
+#
+#   [settings.sidebar]               # settings of settings.toml. Not appearance.mode, content_blocking.*, little_crescent.hotkey,
+#   side = "right"                   # [settings.sync] or [settings.scripts]: their values reach beyond the browser's memory.
+#
+#   [rule.quiet-x]                   # as in rules.toml. An id of yours takes that rule's place, or with only "disabled = true" switches it off.
+#   site = "x.com"
+#   keep_loaded = false
+#
+#   [widget.timer]                   # as in layout.toml, but only a mod's line (source) or "hidden = true": a mode runs no program
+#   slot = "sidebar.top"
+#   source = "mod:alex.pomodoro/timer"
+#
+# Turning a mode off gives back exactly what you had: nothing of a mode is written into your files or your settings.

@@ -131,3 +131,5 @@ welcome.open welcome
 guide.open getting_started
 bookmarks.add_tab IDC_BOOKMARK_THIS_TAB
 window.new_little kNewLittleCrescentWindowCommand
+mode.off mode_off
+mode.show mode_show

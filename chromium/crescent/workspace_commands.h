@@ -221,6 +221,8 @@ inline constexpr int kSpaceRowScrollViewID = 2188;  // The row's scroll area.
 // Library, the row and "+". Not 2189: the Spaces menu button has it
 // (kSpacesMenuButtonViewId), and what updates that button must not find this.
 inline constexpr int kSidebarFooterViewID = 2186;
+inline constexpr int kModePillViewID = 2202;  // The mode that is on, hidden while none is.
+inline constexpr int kModeSettingViewId = 2247;  // Settings > Advanced > Mode: the popup, found again to keep the focus.
 std::unique_ptr<views::View> CreateSpaceSwitcher(BrowserWindowInterface* browser);
 void RefreshSpaceSwitcher(BrowserWindowInterface* browser);
 void ShowSpaceIconPicker(BrowserWindowInterface* browser, std::string id);

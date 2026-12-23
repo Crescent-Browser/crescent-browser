@@ -538,6 +538,23 @@ void ConfigCheck(const Sandbox& box) {
   Check(names_the_theme, "the problem names the theme folder, in Settings' words");
   Check(ThemeNamed(theme_document, "Not A Theme Id") && ThemeNamed(theme_document, "Not A Theme Id")->GetBool({"ok"}) == false, "a folder that is not a theme id is listed, skipped");
 
+  // Modes: a key a mode may not hold is a warning; a file that does not parse is an error; a name that is no mode's id is said.
+  const fs::path modes = box.root / "modes-folder";
+  Write(modes / "modes" / "focus.toml", "title = \"Focus\"\n[settings.sidebar]\nside = \"right\"\n");
+  Result good_mode = RunCli(box, {"config", "check", "--json", "--dir", modes.string()});
+  CheckCode(good_mode.code, 0, "a mode that reads");
+  CheckHas(good_mode.out, "modes/focus.toml", "is listed");
+  Write(modes / "modes" / "focus.toml", "[keys]\nx = 1\n");
+  CheckHas(RunCli(box, {"config", "check", "--dir", modes.string()}).out, "a mode holds title, settings, rule and widget only", "a key a mode may not hold is a warning");
+  Write(modes / "modes" / "Bad Name.toml", "");
+  CheckHas(RunCli(box, {"config", "check", "--dir", modes.string()}).out, "Bad Name.toml: a mode", "a file that is no mode by its name is said");
+  Write(modes / "modes" / "broken.toml", "title = \n");
+  Result broken_mode = RunCli(box, {"config", "check", "--dir", modes.string()});
+  CheckCode(broken_mode.code, 1, "a mode that does not parse is an error");
+  CheckHas(broken_mode.out, "modes/broken.toml", "and is named");
+  fs::create_symlink(box.root / "nowhere.toml", modes / "modes" / "away.toml");
+  CheckHas(RunCli(box, {"config", "check", "--dir", modes.string()}).out, "modes/away.toml", "a link to nowhere is a mode's file that does not read");
+
   // A palette theme: an Omarchy colors.toml alone.
   const fs::path palette = box.root / "palette";
   Write(palette / "themes" / "night" / "colors.toml", "background = \"#1a1b26\"\nforeground = \"#c0caf5\"\naccent = \"#7aa2f7\"\n");
