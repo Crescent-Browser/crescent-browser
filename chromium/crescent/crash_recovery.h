@@ -23,6 +23,8 @@
 #include "base/files/file_path.h"
 #include "base/time/time.h"
 
+class Profile;
+
 namespace crescent {
 
 // One tab of a saved session window, as far as recovery is concerned.
@@ -77,11 +79,20 @@ class PresentPins {
     if (!tab.identity.empty()) return keys_.contains("i\n" + tab.identity);
     return !tab.url.empty() && keys_.contains("u\n" + tab.space_id + "\n" + tab.url);
   }
-  bool empty() const { return keys_.empty(); }
+  // A pin removed from the Profile since the session was written (unpinned, closed, removed on another computer): it does not come back as a pin, in any window.
+  void Removed(const std::string& identity) {
+    if (!identity.empty()) removed_.insert(identity);
+  }
+  bool IsRemoved(const RecoveryTab& tab) const { return removed_.contains(tab.identity); }
+  bool empty() const { return keys_.empty() && removed_.empty(); }
 
  private:
-  std::set<std::string> keys_;
+  std::set<std::string> keys_, removed_;
 };
+
+// Tells `present` the pins removed from `profile` that a saved session may still hold, an unpin still waiting to be carried out included. Every restore asks it
+// (chrome/browser/sessions/session_restore.cc); it is defined with the window pins (window_pins.cc).
+void AddRemovedPins(Profile* profile, PresentPins* present);
 
 // Which tabs of a saved window to restore, in order. The panes of a split view
 // are kept or skipped together: the split is skipped when any pane of it is
@@ -108,7 +119,7 @@ inline std::vector<bool> TabsToRestore(const std::vector<RecoveryTab>& tabs,
       held = splits[tab.split].second;
     }
     const bool wanted = mode == RecoveryMode::kAll || pinned == (mode == RecoveryMode::kPinsOnly);
-    keep.push_back(wanted && !held);
+    keep.push_back(wanted && !held && !(pinned && present.IsRemoved(tab)));
   }
   return keep;
 }

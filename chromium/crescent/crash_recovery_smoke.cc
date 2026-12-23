@@ -82,6 +82,24 @@ void TestSplits() {
   CHECK(crescent::TabsToRestore(mixed, RecoveryMode::kAll, pinned_pane) == std::vector<bool>({false, false}));
 }
 
+// A pin removed since the session was written does not come back, whatever else is there.
+void TestRemoved() {
+  const std::vector<RecoveryTab> tabs = {Pin("a", "https://a.example/"), Pin("b", "https://b.example/"), Make(false, "c", "https://c.example/", "space-a", -1),
+                                         Pin("d", "https://d.example/", "space-a", 0), Pin("e", "https://e.example/", "space-a", 0)};
+  PresentPins removed;
+  removed.Removed("a");
+  removed.Removed("c");
+  removed.Removed("");
+  CHECK(!removed.empty());
+  // No window holds anything: a removed pin still stays away, a Today tab of that identity comes back as it was.
+  CHECK(crescent::TabsToRestore(tabs, RecoveryMode::kAll, removed) == std::vector<bool>({false, true, true, true, true}));
+  CHECK(crescent::TabsToRestore(tabs, RecoveryMode::kPinsOnly, removed) == std::vector<bool>({false, true, false, true, true}));
+  // One pane of a pinned split view removed: the other is still a pin.
+  PresentPins one_pane;
+  one_pane.Removed("d");
+  CHECK(crescent::TabsToRestore(tabs, RecoveryMode::kAll, one_pane) == std::vector<bool>({true, true, true, false, true}));
+}
+
 void TestSelectedTab() {
   const std::vector<bool> keep = {true, false, true, false, true};
   CHECK_EQ(crescent::SelectedAfterTrim(keep, 0), 0);
@@ -188,6 +206,7 @@ int main() {
   base::AtExitManager at_exit;
   TestPinsOnlyAndPresent();
   TestSplits();
+  TestRemoved();
   TestSelectedTab();
   TestTodayOnly();
   TestGuardLifecycle();
