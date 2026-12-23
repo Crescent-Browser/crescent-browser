@@ -120,6 +120,10 @@ const std::vector<IssueGroup>& IssueGroups() {
        "The browser is using the file with its open tabs, so they weren’t read. Quit it, then preview the import "
        "again to bring them.",
        nullptr},
+      {{"source-sidebar-locked"},
+       "The browser is using its sidebar file, so its Spaces, folders, pins and tabs weren’t read. Quit it, then "
+       "preview the import again to bring them.",
+       nullptr},
       {{"source-bookmarks-locked"},
        "The browser is using a bookmarks file, so some bookmarks weren’t read. Quit it, then preview the import again "
        "to bring them.",
@@ -491,8 +495,8 @@ bool ImportSourceHeldFiles(const base::ListValue& issues) {
   for (const auto& value : issues) {
     const auto* issue = value.GetIfDict();
     const auto* reason = issue ? issue->FindString("reason") : nullptr;
-    if (reason && (*reason == "source-session-locked" || *reason == "source-bookmarks-locked" ||
-                   *reason == "source-settings-locked"))
+    if (reason && (*reason == "source-session-locked" || *reason == "source-sidebar-locked" ||
+                   *reason == "source-bookmarks-locked" || *reason == "source-settings-locked"))
       return true;
   }
   return false;

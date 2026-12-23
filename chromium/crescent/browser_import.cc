@@ -927,6 +927,8 @@ BrowserImportResult NormalizeBrowserImport(const base::DictValue& snapshot,
       parser.Issue("tabs",std::string(source_info->id)+"-native-tab-store-unverified-total-unknown");
     if(source_info->family==ImportFamily::kArc) {
       if(const auto* sidebar=snapshot.FindDict("arc")) Arc(*sidebar,key,parser,inventory_keys);
+      // Windows: the running Arc held the file.
+      else if(snapshot.FindBool("arc_held").value_or(false)) parser.Issue("sidebar","source-sidebar-locked");
       else parser.Issue("sidebar","missing-arc-sidebar");
     }
     if(source_info->family==ImportFamily::kChromium)
