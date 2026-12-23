@@ -237,6 +237,18 @@ in a running build.
 | A plan that ends | A signed-in Mac tells the accounts service that it exists (`PUT /api/computers/this`): its name as other devices see it, its platform, and the ID and size of the library it syncs through Crescent Cloud, if any. Sent when one of these changes; signing out takes the Mac off the list (`DELETE`). It asks `GET /api/plan-end` every 15 minutes (every minute while an ended plan covers the browser), and when a window comes to the front, at most once a minute. Before a plan's library comes to this Mac it also sends how much disk space is needed and free (`POST /api/plan-end/space`). Choosing a computer, ending a plan or keeping it are `POST`s to the same address, sent only when the person chooses them. |
 | Stored | The vault key, device key and Recovery Kit (until the person says it is saved) sealed with OSCrypt in the account's own client folder; the Cloud choice (an account ID) in the Profile's prefs. Production and development state do not open for each other. |
 
+## Blocking pack (dormant)
+
+Built on 2026-12-23 and not in use: no pack is pinned, so no release sends any of this. Once one is, and only while "Block Ads & Trackers" is on:
+
+| | |
+| --- | --- |
+| Endpoint | The releases of the pack's own repository on `github.com`, which redirects to `release-assets.githubusercontent.com`. Nowhere else: the network policy pins the annotation `crescent_blocking_pack` to them |
+| When | A minute after the browser starts and every 4 to 6 hours: a file of about 1 KB. The pack, about 9 MB, only when that file names a newer one |
+| Sent | Plain requests for public files: no cookies, no account, no identifier, and not which version is installed. GitHub sees the network address and the time |
+| Google | Chromium's own extension updater skips the pack, so its id and version are not in the update checks |
+| Stored | `Crescent Blocking Pack` in the user data folder, and an unpacked copy in each Profile |
+
 ## Components
 
 Components update over the component updater (update checks to Google's update server). The owner's decision of 2026-11-30, from
