@@ -300,6 +300,16 @@ LeftOpen LeftOpenPref(PrefService* prefs) {
   return out;
 }
 
+// The tabs the pins-only start put back: the id each has now -> the id it has in the session it came from (NotePinRestored). Ids are not used twice in a run.
+std::map<int, int>& RestoredFrom() {
+  static base::NoDestructor<std::map<int, int>> from;
+  return *from;
+}
+// The tab `tab`, which an unpin of `identity` leaves open, under each id a session may know it by.
+void NoteOpenTab(LeftOpen& list, const std::string& identity, int tab) {
+  for (const int id : SessionTabIds(tab, RestoredFrom())) AddLeftOpen(list, identity, id);
+}
+
 // Writes kUnpinnedTabsPref: what it holds, what has been noted since, and the ordinary tabs still going by a pin in `gone`, for the pins that `removed` still names.
 // True when it changed.
 bool SaveLeftOpen(Profile* profile, const std::set<std::string>& gone, const std::set<std::string>& removed) {
@@ -318,7 +328,7 @@ bool SaveLeftOpen(Profile* profile, const std::set<std::string>& gone, const std
         content::WebContents* contents = tab->GetContents();
         if (tab->IsPinned() || IsPinClosing(contents) || !gone.contains(TabArchiveIdentity(contents))) continue;
         const SessionID id = sessions::SessionTabHelper::IdForTab(contents);
-        if (id.is_valid()) AddLeftOpen(open, TabArchiveIdentity(contents), id.id());
+        if (id.is_valid()) NoteOpenTab(open, TabArchiveIdentity(contents), id.id());
       }
       return true;
     });
@@ -1917,13 +1927,16 @@ void NotePinLeftOpen(content::WebContents* contents, const std::string& identity
   if (!profile || profile->IsOffTheRecord() || identity.empty()) return;
   const SessionID tab = sessions::SessionTabHelper::IdForTab(contents);
   if (!tab.is_valid()) return;
-  AddLeftOpen(LeftOpenDue()[profile->GetPath()], identity, tab.id());
+  NoteOpenTab(LeftOpenDue()[profile->GetPath()], identity, tab.id());
   ScheduleKeptSave(profile);
 }
 
-void NotePinRestored(content::WebContents* contents) {
+void NotePinRestored(content::WebContents* contents, int pins_only_from) {
   Profile* profile = contents ? Profile::FromBrowserContext(contents->GetBrowserContext()) : nullptr;
-  if (profile && !profile->IsOffTheRecord()) RestoredPins()[profile->GetPath()].insert(TabArchiveIdentity(contents));
+  if (!profile || profile->IsOffTheRecord()) return;
+  RestoredPins()[profile->GetPath()].insert(TabArchiveIdentity(contents));
+  const SessionID tab = sessions::SessionTabHelper::IdForTab(contents);
+  if (pins_only_from > 0 && tab.is_valid()) RestoredFrom()[tab.id()] = pins_only_from;
 }
 
 void AddRemovedPins(Profile* profile, PresentPins* present) {
