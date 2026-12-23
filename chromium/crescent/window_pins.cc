@@ -300,14 +300,14 @@ LeftOpen LeftOpenPref(PrefService* prefs) {
   return out;
 }
 
-// The tabs the pins-only start put back, by Profile directory: the id each has now -> the id it has in the session it came from (NotePinRestored).
-std::map<base::FilePath, std::map<int, int>>& RestoredFrom() {
-  static base::NoDestructor<std::map<base::FilePath, std::map<int, int>>> from;
+// The tabs the pins-only start put back, by Profile directory: the id each has now -> what it was in the session it came from (NotePinRestored).
+std::map<base::FilePath, std::map<int, SessionOrigin>>& RestoredFrom() {
+  static base::NoDestructor<std::map<base::FilePath, std::map<int, SessionOrigin>>> from;
   return *from;
 }
-// The tab `tab`, which an unpin of `identity` leaves open, under each id a session may know it by.
+// The tab `tab`, which an unpin of `identity` leaves open, as each session may know it.
 void NoteOpenTab(LeftOpen& list, const base::FilePath& profile, const std::string& identity, int tab) {
-  for (const int id : SessionTabIds(tab, RestoredFrom()[profile])) AddLeftOpen(list, identity, id);
+  for (const auto& [pin, id] : UnpinNotes(identity, tab, RestoredFrom()[profile])) AddLeftOpen(list, pin, id);
 }
 
 // Writes kUnpinnedTabsPref: what it holds, what has been noted since, and the ordinary tabs still going by a pin in `gone`, for the pins that `removed` still names.
@@ -363,6 +363,7 @@ void SaveKeptPins(Profile* profile) {
   }
   for (const RetainedPin& pin : DecodeKeptPins(saved))
     if (!left.contains(pin.identity)) gone.insert(pin.identity);
+  if (const auto from = RestoredFrom().find(profile->GetPath()); from != RestoredFrom().end()) AddFormerIdentities(gone, from->second);
   // The removals are noted beside the list (kRemovedPinsPref); a pin that is one of the Profile's again is taken off.
   bool removed = false;
   if (prefs->FindPreference(kRemovedPinsPref)) {
@@ -1366,6 +1367,8 @@ void TakeSavedIdentity(Profile* profile, const std::vector<BrowserWindowInterfac
   std::set<std::string>& restored = RestoredPins()[profile->GetPath()];
   restored.erase(held);
   restored.insert(saved);
+  for (auto& [tab, from] : RestoredFrom()[profile->GetPath()])
+    if (from.pin == held) from.pin = saved;
   if (const auto it = Snapshots().find(profile->GetPath()); it != Snapshots().end()) {
     Collected& snapshot = it->second;
     const bool there = snapshot.specs.contains(saved);
@@ -1944,7 +1947,7 @@ void NotePinRestored(content::WebContents* contents, int pins_only_from) {
   const std::vector<RetainedPin>& carried = CarriedPins(profile);
   if (std::ranges::find(carried, identity, &RetainedPin::identity) == carried.end()) SchedulePutBack(profile);
   const SessionID tab = sessions::SessionTabHelper::IdForTab(contents);
-  if (pins_only_from > 0 && tab.is_valid()) RestoredFrom()[profile->GetPath()][tab.id()] = pins_only_from;
+  if (pins_only_from > 0 && tab.is_valid()) RestoredFrom()[profile->GetPath()][tab.id()] = {pins_only_from, identity, identity};
 }
 
 void AddRemovedPins(Profile* profile, PresentPins* present) {

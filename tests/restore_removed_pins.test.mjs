@@ -39,12 +39,15 @@ test('a page an unpin leaves open is written down with the removal', () => {
 test('a tab the pins-only start put back is noted under its id in the session to recover too', () => {
   assert.match(read('patches/0004-pinned-stash-lifecycle.patch'), /crescent::NotePinRestored\(web_contents,\n\+\s*pins_only_ \? tab\.tab_id\.id\(\) : 0\);/);
   const pins = read('crescent/window_pins.cc');
-  assert.match(pins, /if \(pins_only_from > 0 && tab\.is_valid\(\)\) RestoredFrom\(\)\[profile->GetPath\(\)\]\[tab\.id\(\)\] = pins_only_from;/);
+  assert.match(pins, /if \(pins_only_from > 0 && tab\.is_valid\(\)\) RestoredFrom\(\)\[profile->GetPath\(\)\]\[tab\.id\(\)\] = \{pins_only_from, identity, identity\};/);
+  // A rename by the put-back pass is followed, and a removal under the new identity is noted under the old one too.
+  assert.match(pins, /if \(from\.pin == held\) from\.pin = saved;/);
+  assert.match(pins, /AddFormerIdentities\(gone, from->second\);[\s\S]*?prefs->SetList\(kRemovedPinsPref/);
   // The Restore of the same run is told which saved tabs are back already.
   assert.match(pins, /AddPutBack\(\*present, from->second\);/);
   // Both ways a page left open is noted.
   assert.equal(pins.match(/\bNoteOpenTab\((open|LeftOpenDue)/g).length, 2);
-  assert.match(pins, /for \(const int id : SessionTabIds\(tab, RestoredFrom\(\)\[profile\]\)\) AddLeftOpen\(list, identity, id\);/);
+  assert.match(pins, /for \(const auto& \[pin, id\] : UnpinNotes\(identity, tab, RestoredFrom\(\)\[profile\]\)\) AddLeftOpen\(list, pin, id\);/);
 });
 
 test('the removed pins are those written down and those an unpin still waiting names', () => {
