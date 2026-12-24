@@ -9557,6 +9557,26 @@ void AnOrphanStaysInItsProfile() {
   Check(RemovalEvidenceOf(host.hub->Call("tree", Json::MakeObject())).trashed_in.empty(), "the mark is right now: nothing is noted");
 }
 
+// What a computer that has not heard of a deletion reorders or moves in the deleted container is not written: a move into a place that is in the Trash is refused by the guard of a joined computer (NOT_LINKED), and
+// holds back the rest of its send. The rescue moves orphans; nothing else does.
+void NoMoveIsWrittenIntoADeletedPlace() {
+  g_scenario = "no move into a deleted place";
+  PublishSnapshot base = Noted(Basic());
+  Host host;
+  Published record;
+  PlanAndApply(&host, base, &record, "base");
+  Check(Ok(host.Command(PhoneCommand(OneOp(MarkedTrashOf("space1", "prof1"))))), "another computer deletes the Space; what it holds is still under it");
+  PublishSnapshot reordered = base;  // this computer has not heard: the person put pin2 first in the Space
+  std::stable_partition(reordered.nodes.begin(), reordered.nodes.end(), [](const PublishNode& n) { return n.id != "pin2"; });
+  std::swap(*std::find_if(reordered.nodes.begin(), reordered.nodes.end(), [](const PublishNode& n) { return n.id == "pin2"; }), *std::find_if(reordered.nodes.begin(), reordered.nodes.end(), [](const PublishNode& n) { return n.id == "pin1"; }));
+  const Json tree = host.hub->Call("tree", Json::MakeObject());
+  const std::map<std::string, std::string> parents = HubParents(tree);
+  const std::map<std::string, HubNode> nodes = HubNodes(tree);
+  const PublishPlan plan = PlanPublish(reordered, record, "br0wser1", &parents, &nodes);
+  for (const Json& command : plan.commands)
+    for (const Json& op : command.Get("ops")->items()) Check(S(op, "op") != "node.move" || S(op, "parent") != "space1", "no move into the deleted Space: " + CanonicalJson(op));
+}
+
 // Leaving the Trash: only by the person's own undo; never for somebody else's deletion, whatever the record says.
 void OnlyTheOwnUndoBringsBack() {
   g_scenario = "undo";
@@ -9708,6 +9728,8 @@ int main() {
       KeptFromTheConfirmedStateIsKept();
       ALongProfileHasABoundedHome();
       ADisplacedThingWithALostRecord();
+      NoMoveIsWrittenIntoADeletedPlace();
+  NoMoveIsWrittenIntoADeletedPlace();
   AMarkerNamesItsProfile();
   AnotherDeletionsMarkIsNotMine();
   AnUnsentPageInAPurgedFolder();
