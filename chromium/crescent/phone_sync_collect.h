@@ -58,6 +58,8 @@ struct CollectedPin {
   bool imported = false;  // an import brought it as a pin (MarkImportedPins)
   // Its snooze (phone_sync_snooze.h: PinSnooze): 0 awake, else the wake time in milliseconds since the Unix epoch (a due pin keeps its time); not set when the browser cannot read it.
   std::optional<int64_t> snooze;
+  // The start put it where it is because its own folder or Space was gone (window_pins.h: PinIsPutElsewhere): not where the Hub has it, and not a move the person made.
+  bool put_elsewhere = false;
 };
 // An open Today tab (docs/device-open-tabs.md): a page that is open in a window, not pinned. Its identity is the node id's source, as a pin's is, so a tab that is pinned (Cmd+D) is the same
 // node. Only what is shown to the other computers: the address, the title and the Space; `viewed_ms` (0 for not known) is when it was last in front, for the limits' sake.

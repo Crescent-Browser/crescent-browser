@@ -488,7 +488,7 @@ void AppendProfile(const CollectedProfile& read, crescent::sync::PublishSnapshot
     }
     const std::string parent = pin.favorite ? favorites : shared_parent(pin.folder, pin.space);
     // (a pin in a stand-in that is not the person's is one the browser put there because its own Space was lost)
-    if (noted && !pin.favorite && (OwnPlaceMissing(pin.folder, pin.space) || unclaimed_stand_ins.contains(pin.space))) snapshot->displaced.insert(node_id(pin.identity));
+    if (noted && !pin.favorite && (OwnPlaceMissing(pin.folder, pin.space) || pin.put_elsewhere || unclaimed_stand_ins.contains(pin.space))) snapshot->displaced.insert(node_id(pin.identity));
     under[parent].pins.push_back(i);
   }
 

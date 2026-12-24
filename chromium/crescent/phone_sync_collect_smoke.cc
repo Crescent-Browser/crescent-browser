@@ -1845,11 +1845,14 @@ void DisplacedAndStandIn() {
   // Finding 14: its Space is here but its folder is gone: it is shown at the top of the Space, which is not its place either (a send would move it there).
   p.pins.push_back({"pin-folder-lost", "https://example.com/n", "N", "", "aaaaaaaa-0000-4000-8000-000000000001", "f-gone", false});
   p.folders.push_back({"f-sub", "Sub", "aaaaaaaa-0000-4000-8000-000000000001", "f-gone", std::nullopt, std::nullopt});
+  // Finding 14: a pin the start put back at the top of its Space (its folder was gone) stands where it was put, in a folder and a Space that are here: not where the Hub has it, so displaced.
+  p.pins.push_back({"pin-put-back", "https://example.com/o", "O", "", kHome, "", false});
+  p.pins.back().put_elsewhere = true;
   crescent::removals::Noted noted;
   PublishSnapshot s;
   AppendProfile(p, &s, nullptr, true, &noted);
   const auto hub = [&](const std::string& raw) { return std::string(kProfile) + "_" + raw; };
-  Check(s.displaced == std::set<std::string>({hub("pin-lost"), hub("f-lost"), hub("pin-folder-lost"), hub("f-sub")}), "a pin or folder whose Space or folder is missing is displaced; one whose folder and Space are here is not");
+  Check(s.displaced == std::set<std::string>({hub("pin-lost"), hub("f-lost"), hub("pin-folder-lost"), hub("f-sub"), hub("pin-put-back")}), "a pin or folder whose Space or folder is missing, or that the start put elsewhere, is displaced; one whose folder and Space are here is not");
   Check(s.stand_in_spaces.empty(), "no stand-in, none told");
   p.spaces.push_back({"aaaaaaaa-0000-4000-8000-0000000000aa", "Home", "", /*stand_in=*/true});
   crescent::removals::Noted with_stand_in;

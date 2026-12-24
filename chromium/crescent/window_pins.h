@@ -169,6 +169,11 @@ std::optional<split_tabs::SplitTabVisualData> RetainedSplitLayout(Profile* profi
 // Profile no longer keeps them (they would otherwise read as pins whose Space has gone and be moved to another Space instead of trashed).
 void ForgetRetainedPins(Profile* profile, std::string_view space, const std::set<std::string>& folders, removals::Why why);
 
+// A pin the start put back in another place than the one it had, because its folder or Space was gone (PinsToBringBack): the place it was put in is remembered while the browser runs, so that sync does not
+// read it for a move the person made (the Hub still has it where it was). It is no longer so once the pin is anywhere else, whoever moved it.
+void NotePinPutElsewhere(Profile* profile, const std::string& identity, const std::string& space, const std::string& folder);
+bool PinIsPutElsewhere(Profile* profile, const std::string& identity, const std::string& space, const std::string& folder);
+
 // One pin the person closed on purpose, by a command that does it for them (deleting a Space or a folder, moving a Space to another Profile, a feed item that has left its folder): it is
 // no longer one of the Profile's pins either.
 void ForgetRetainedPin(Profile* profile, const std::string& identity, removals::Why why);
