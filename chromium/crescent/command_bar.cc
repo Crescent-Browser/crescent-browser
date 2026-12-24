@@ -19,6 +19,7 @@
 #include <algorithm>
 #include <array>
 #include <map>
+#include <numeric>
 #include <memory>
 #include <optional>
 #include <string>
@@ -109,6 +110,7 @@
 #include "content/public/common/url_constants.h"
 #include "crescent/command_bar_placement.h"
 #include "crescent/command_bar_rank.h"
+#include "crescent/command_bar_selection.h"
 #include "crescent/command_bar_scope.h"
 #include "crescent/command_actions.h"
 #include "crescent/command_file_entries.h"
@@ -180,6 +182,8 @@
 #include "ui/views/controls/label.h"
 #include "ui/views/controls/scroll_view.h"
 #include "ui/views/view_class_properties.h"
+#include "ui/views/view_targeter.h"
+#include "ui/views/view_targeter_delegate.h"
 #include "ui/views/controls/textfield/textfield.h"
 #include "ui/views/controls/textfield/textfield_controller.h"
 #include "ui/views/layout/box_layout.h"
@@ -292,6 +296,7 @@ struct Row {
   std::vector<ui::ImageModel> split_icons;
   std::vector<std::u16string> split_titles;
   std::vector<GURL> split_favicon_urls;  // kPendingSplit: each page's address, looked up asynchronously for its own icon (the generic one stands until it arrives)
+  std::string identity;  // what the row is and what Return does with it, when the rows were made (CommandBar::IdentityOf)
 };
 
 struct ActionSpec {
@@ -467,6 +472,13 @@ config::CommandContext CommandPlaces(BrowserWindowInterface* browser) {
     if (const config::Value* merged = service->merged(config::kPathsFileName)) places.paths = config::ResolvePaths(*merged, ThisOs()).paths;
   }
   return places;
+}
+
+// What running the entry `id` would do in `browser` now (BarEntryRuns); empty when there is no such entry.
+std::string EntryRunsNow(BrowserWindowInterface* browser, const std::string& id) {
+  const CommandFileEntries& files = CommandFileEntries::Get();
+  const config::CommandEntry* entry = files.Find(id);
+  return entry ? BarEntryRuns(*entry, files.entries(), CommandPlaces(browser)) : std::string();
 }
 
 // The key keybindings.toml gives an entry of commands.jsonc, as the bar shows it beside the row; empty when no line binds it.
@@ -845,13 +857,15 @@ class CommandBarField : public views::Textfield {
 BEGIN_METADATA(CommandBarField)
 END_METADATA
 
-class CommandBarRowView : public views::View {
+class CommandBarRowView : public views::View, public views::ViewTargeterDelegate {
   METADATA_HEADER(CommandBarRowView, views::View)
 
  public:
   using Callback = base::RepeatingCallback<void(CommandBarRowView*)>;
-  CommandBarRowView(const Row& row, SkColor accent, Callback hover, Callback activate)
+  using HoverCallback = base::RepeatingCallback<void(CommandBarRowView*, const gfx::Point&)>;  // with the pointer's place on the screen
+  CommandBarRowView(const Row& row, SkColor accent, HoverCallback hover, Callback activate)
       : accent_(accent), hover_(std::move(hover)), activate_(std::move(activate)) {
+    SetEventTargeter(std::make_unique<views::ViewTargeter>(this));
     auto* layout = SetLayoutManager(std::make_unique<views::BoxLayout>(
         views::BoxLayout::Orientation::kHorizontal,
         gfx::Insets::VH(0, kStyle.row_inset), kStyle.row_inset));
@@ -955,6 +969,10 @@ class CommandBarRowView : public views::View {
     return true;
   }
 
+  // views::ViewTargeterDelegate: the pointer's events over the icon and the texts are the row's, as nothing in a row can be pressed by itself. (The texts keep their
+  // tooltips, which SetCanProcessEventsWithinSubtree would take away.)
+  views::View* TargetForRect(views::View* root, const gfx::Rect& rect) override { return root; }
+
   // views::View:
   void OnPaintBackground(gfx::Canvas* canvas) override {
     if (!selected_ && !hovered_) return;
@@ -993,7 +1011,9 @@ class CommandBarRowView : public views::View {
       hovered_ = true;
       SchedulePaint();
     }
-    if (!selected_) hover_.Run(this);
+    gfx::Point at = event.location();
+    views::View::ConvertPointToScreen(this, &at);
+    hover_.Run(this, at);  // the selected row too: pointing at it is a choice
   }
   void OnMouseExited(const ui::MouseEvent& event) override {
     hovered_ = false;
@@ -1015,7 +1035,7 @@ class CommandBarRowView : public views::View {
   }
 
   const SkColor accent_;
-  Callback hover_;
+  HoverCallback hover_;
   Callback activate_;
   raw_ptr<views::ImageView> icon_ = nullptr;
   std::vector<raw_ptr<views::ImageView>> split_icon_views_;
@@ -1233,9 +1253,16 @@ class CommandBar : public AutocompleteController::Observer,
   bool ShowsProviderRows() const { return scope_ == BarScope::kNone && mode_ != Mode::kSplitPane && mode_ != Mode::kNeighbourPane; }
   // Asks the provider the typed text names, or drops the one that was asked (crescent/command_providers.h).
   void UpdateProviderQuery();
-  // A provider's answer came in: the list is made again, and a selection the person moved stays on its row.
+  // A provider's answer came in: the list is made again.
   void OnProviderRows();
-  void BuildRows();
+  // Makes the rows again. Which one is selected then is decided in crescent/command_bar_selection.h.
+  void BuildRows(BarRefresh why);
+  // What `row` is and what Return does with it, as things are now: two rows that would do another thing never have the same.
+  std::string IdentityOf(const Row& row) const;
+  // The first of `rows` that is the row to stay selected (keep_), or none.
+  std::optional<size_t> KeptIn(const std::vector<Row>& rows) const;
+  // New results: the rows are made again, as the refresh when one is waiting, so that results never bring in what a file changed.
+  void ShowResults();
   void AppendZeroStateRows(std::vector<Row>* rows);
   void AppendTypedRows(std::vector<Row>* rows);
   Row MatchRow(const AutocompleteMatch& match) const;
@@ -1262,8 +1289,17 @@ class CommandBar : public AutocompleteController::Observer,
   void ShowMenuLabels();
   // A new scope starts with its first row selected: nothing of the list before it, and no move of the person's, is kept.
   void ResetSelection();
+  // The list the selected row was in is gone: nothing is selected until the person acts (BarSelection::lost).
+  void LoseSelection();
   // menus.toml changed (or was read) while the bar is open.
   void OnMenusChanged();
+  // The rows are made again once for all that changed together: one save of commands.jsonc changes the entries and then the menus, in one task. Until then no row runs.
+  void ScheduleRefresh();
+  void RefreshNow();
+  // Runs the row that had this identity when it was clicked, if it is still there after the refresh that was waiting.
+  void RunRowIfStillThere(std::string identity);
+  // The person chose this row, with a key or the pointer.
+  void ChooseRow(int index, bool announce);
   // Spaces and folders whose name matches `query`.
   std::vector<Row> PlaceRows(std::u16string_view query, size_t limit,
                              std::vector<int>* scores) const;
@@ -1283,7 +1319,7 @@ class CommandBar : public AutocompleteController::Observer,
   void Select(int index, bool announce);
   void Move(int delta);
   int IndexOf(const CommandBarRowView* row) const;
-  void OnRowHovered(CommandBarRowView* row);
+  void OnRowHovered(CommandBarRowView* row, const gfx::Point& at);
   void OnRowActivated(CommandBarRowView* row);
   void RunRow(int index);
   void RunVerbatim();
@@ -1329,7 +1365,14 @@ class CommandBar : public AutocompleteController::Observer,
   // The change being reported is a paste into the field (cleared by the next
   // change or key press).
   bool pasting_ = false;
-  bool user_moved_ = false;
+  bool user_moved_ = false;      // BarSelection::chosen
+  bool selection_lost_ = false;  // BarSelection::lost
+  bool selection_fresh_ = true;  // BarSelection::fresh
+  std::string keep_;     // while rows are made: the identity of the row that is to stay selected, which keeps a place in the list
+  std::string deleted_;  // the identity of the row the person deleted last with this text
+  BarPointer pointer_;
+  bool refresh_pending_ = false;  // ScheduleRefresh was asked and RefreshNow has not run
+  bool menus_changed_ = false;    // ... and menus.toml is among what changed
   bool committed_ = false;
   bool closing_ = false;
   bool widget_destroying_ = false;
@@ -1357,6 +1400,7 @@ class CommandBar : public AutocompleteController::Observer,
   std::unique_ptr<views::Widget> widget_;
   base::ScopedObservation<views::Widget, views::WidgetObserver> widget_observation_{this};
   base::CallbackListSubscription entries_subscription_;
+  base::CallbackListSubscription files_subscription_;
   base::CallbackListSubscription menus_subscription_;
   base::CallbackListSubscription mod_panels_subscription_;
   base::CallbackListSubscription modes_subscription_;
@@ -1419,6 +1463,8 @@ CommandBar::CommandBar(CommandBarHost* host, BrowserWindowInterface* browser,
   }
   user_text_ = prefill_;
   entries_subscription_ = CommandFileEntries::Get().Subscribe(base::BindRepeating(&CommandBar::OnCommandEntriesChanged, weak_.GetWeakPtr()));
+  // local/paths.toml too: it decides where a place that an entry names is.
+  files_subscription_ = CommandFileEntries::Get().SubscribeFiles(base::BindRepeating(&CommandBar::OnCommandEntriesChanged, weak_.GetWeakPtr()));
   menus_subscription_ = MenuFileEntries::Get().Subscribe(base::BindRepeating(&CommandBar::OnMenusChanged, weak_.GetWeakPtr()));
   // A mod that goes in this Profile takes its row along, whatever other Profiles have.
   mod_panels_subscription_ = SubscribeToModPanels(browser_.get(), base::BindRepeating(&CommandBar::OnCommandEntriesChanged, weak_.GetWeakPtr()));
@@ -1609,6 +1655,9 @@ bool CommandBar::Show() {
   // does. The first pass can add the completion at once, so the caret goes
   // after the typed text first.
   if (edited_) field_->SetSelectedRange(gfx::Range(user_text_.size()));
+  // Where the pointer rests as the bar opens is no choice.
+  const gfx::Point pointer = display::Screen::Get()->GetCursorScreenPoint();
+  pointer_.Moved(pointer.x(), pointer.y());
   StartQuery(/*prevent_inline=*/!edited_ || pasted_);
   widget_->Show();
   if (!field_ || closing_) return !closing_;
@@ -1636,7 +1685,7 @@ void CommandBar::Type(const std::u16string& text, bool pasted) {
   edited_ = true;
   inline_.clear();
   user_text_ = next;
-  user_moved_ = false;
+  ResetSelection();
   StartQuery(/*prevent_inline=*/true);
 }
 
@@ -1672,22 +1721,12 @@ void CommandBar::UpdateProviderQuery() {
 
 void CommandBar::OnProviderRows() {
   if (closing_ || !field_ || !list_) return;
-  std::u16string title;
-  std::u16string detail;
-  const bool chosen = user_moved_ && selected_ >= 0 && selected_ < static_cast<int>(rows_.size());
-  if (chosen) {
-    title = rows_[selected_].title;
-    detail = rows_[selected_].detail;
-  }
-  BuildRows();
-  // Rows that arrive move what is under a selection: one the person moved stays on the row it was on, so Return does not run another.
-  if (chosen) {
-    for (size_t i = 0; i < rows_.size(); ++i) {
-      if (rows_[i].title != title || rows_[i].detail != detail) continue;
-      Select(static_cast<int>(i), /*announce=*/false);
-      break;
-    }
-  }
+  ShowResults();
+}
+
+void CommandBar::ShowResults() {
+  if (refresh_pending_) RefreshNow();
+  else BuildRows(BarRefresh::kResults);
   MaybeInlineAutocomplete();
 }
 
@@ -1698,7 +1737,7 @@ void CommandBar::StartQuery(bool prevent_inline) {
   const auto page = PageClassification();
   if (scope_ == BarScope::kSpaces || scope_ == BarScope::kActions || scope_ == BarScope::kMenu) {
     autocomplete_->Stop(AutocompleteStopReason::kClobbered);
-    BuildRows();
+    BuildRows(BarRefresh::kResults);
     return;
   }
   if (scope_ != BarScope::kNone) {
@@ -1737,8 +1776,7 @@ void CommandBar::StartQuery(bool prevent_inline) {
 
 void CommandBar::OnResultChanged(AutocompleteController* controller, bool) {
   if (closing_ || !field_) return;
-  BuildRows();
-  MaybeInlineAutocomplete();
+  ShowResults();
 }
 
 Row CommandBar::MatchRow(const AutocompleteMatch& match) const {
@@ -1797,9 +1835,9 @@ Row CommandBar::TabRow(tabs::TabInterface* tab, bool zero_state) const {
 
 // Keeps the `limit` best rows (stable on ties) and their scores.
 std::vector<Row> BestRows(std::vector<Row> rows, std::vector<int> found, size_t limit,
-                          std::vector<int>* scores) {
+                          std::vector<int>* scores, std::optional<size_t> kept) {
   std::vector<Row> best;
-  for (size_t index : CommandBarMergeOrder(found, limit)) {
+  for (size_t index : BarOrderKeeping(CommandBarMergeOrder(found, limit), limit, kept)) {
     best.push_back(std::move(rows[index]));
     if (scores) scores->push_back(found[index]);
   }
@@ -1936,7 +1974,8 @@ std::vector<Row> CommandBar::ActionRows(std::u16string_view query, size_t limit,
   // @actions lists every entry of commands.jsonc that is offered here and that the text finds, and every group of menus.toml; the bar's list scrolls, so they are not cut
   // to the rows that fit.
   whole += rows.size() - before_file;
-  return BestRows(std::move(rows), std::move(found), scope_ == BarScope::kActions ? limit + whole : limit, scores);
+  const std::optional<size_t> kept = KeptIn(rows);
+  return BestRows(std::move(rows), std::move(found), scope_ == BarScope::kActions ? limit + whole : limit, scores, kept);
 }
 
 // What the rows of a group need from the bar: whether the command a row names can run here and now (a command that is enabled; an entry the browser runs that is
@@ -2210,7 +2249,8 @@ std::vector<Row> CommandBar::PlaceRows(std::u16string_view query, size_t limit,
       found.push_back(score);
     }
   }
-  return BestRows(std::move(rows), std::move(found), limit, scores);
+  const std::optional<size_t> kept = KeptIn(rows);
+  return BestRows(std::move(rows), std::move(found), limit, scores, kept);
 }
 
 void CommandBar::AppendZeroStateRows(std::vector<Row>* rows) {
@@ -2229,7 +2269,7 @@ void CommandBar::AppendZeroStateRows(std::vector<Row>* rows) {
   size_t suggestions = 0;
   auto* service = TemplateURLServiceFactory::GetForProfile(browser_->GetProfile());
   for (const auto& match : autocomplete_->result()) {
-    if (suggestions >= 2) break;
+    if (suggestions >= 2 && keep_.empty()) break;
     if (!IsPresentable(match, service)) continue;
     if (mode_ == Mode::kCurrentURL && targets_.target &&
         SameURL(match.destination_url, PageURL(targets_.target.get())))
@@ -2244,7 +2284,9 @@ void CommandBar::AppendZeroStateRows(std::vector<Row>* rows) {
       }
     }
     if (split_page) continue;
-    rows->push_back(MatchRow(match));
+    Row row = MatchRow(match);
+    if (suggestions >= 2 && IdentityOf(row) != keep_) continue;
+    rows->push_back(std::move(row));
     ++suggestions;
   }
   // 3. Pinned pages: the active Space first, then other Spaces.
@@ -2261,7 +2303,11 @@ void CommandBar::AppendZeroStateRows(std::vector<Row>* rows) {
   if (mode_ == Mode::kNewTab || mode_ == Mode::kCurrentURL) {
     for (auto& row : ActionRows({}, 2, nullptr)) rows->push_back(std::move(row));
   }
-  if (rows->size() > max_rows_) rows->resize(max_rows_);
+  std::vector<size_t> order(rows->size());
+  std::iota(order.begin(), order.end(), size_t{0});
+  std::vector<Row> cut;
+  for (size_t index : BarOrderKeeping(std::move(order), max_rows_, KeptIn(*rows))) cut.push_back(std::move((*rows)[index]));
+  *rows = std::move(cut);
 }
 
 void CommandBar::AppendTypedRows(std::vector<Row>* rows) {
@@ -2461,26 +2507,87 @@ void CommandBar::AppendTypedRows(std::vector<Row>* rows) {
   for (size_t i = 0; i < candidates.size(); ++i) {
     if (candidates[i].leads) leading.push_back(i);
   }
-  for (size_t index : CommandBarMergeOrderLed(std::move(scores), max_rows_, reserved, leading))
+  for (size_t index : BarOrderKeeping(CommandBarMergeOrderLed(std::move(scores), max_rows_, reserved, leading), max_rows_, KeptIn(candidates)))
     rows->push_back(std::move(candidates[index]));
 }
 
-void CommandBar::BuildRows() {
+std::string CommandBar::IdentityOf(const Row& row) const {
+  const std::string kind = base::NumberToString(static_cast<int>(row.kind));
+  switch (row.kind) {
+    case RowKind::kMatch:
+      // The words too: an engine that is sent them in the body of the request has one address for all.
+      if (AutocompleteMatch::IsSearchType(row.match.type)) {
+        return BarRowIdentity({kind, "search", base::UTF16ToUTF8(row.match.keyword),
+                               row.match.search_terms_args ? base::UTF16ToUTF8(row.match.search_terms_args->search_terms) : std::string(),
+                               BarSearchAddress(row.match.destination_url.possibly_invalid_spec())});
+      }
+      return BarRowIdentity({kind, "page", row.match.destination_url.possibly_invalid_spec()});
+    case RowKind::kTab:
+    case RowKind::kPin:
+      // A pin that is unloaded or loaded meanwhile is the same page.
+      return BarRowIdentity({"tab", row.tab ? base::NumberToString(row.tab->GetHandle().raw_value()) : std::string()});
+    case RowKind::kSpace:
+    case RowKind::kFolder:
+    case RowKind::kPendingSplit:
+      return BarRowIdentity({kind, row.space_id, row.folder_id});
+    case RowKind::kScope:
+      return BarRowIdentity({kind, base::UTF16ToUTF8(row.keyword), row.menu_group});
+    case RowKind::kAction:
+      break;
+  }
+  // What the command would do, where its number and id do not say it.
+  std::string does;
+  if (row.command == kUserCommandAction || row.command == kProviderRowAction) {
+    does = EntryRunsNow(browser_.get(), row.user_id);
+  } else if (row.command == kModeRowAction) {
+    const ConfigService* service = ConfigService::Get();
+    does = service && service->active_mode_id() == row.user_id ? "off" : "on";
+  } else if (row.command == kToggleSiteBlockingCommand) {
+    does = base::UTF16ToUTF8(SiteBlockingCommandName(browser_.get()));
+  } else if (row.command == kToggleSuperBoostCommand) {
+    does = base::UTF16ToUTF8(SuperBoostCommandName(browser_.get()));
+  } else if (row.command == kZapSuperBoostCommand) {
+    does = IsSuperBoostZapping(browser_.get()) ? "stop" : "start";
+  }
+  return BarRowIdentity({kind, base::NumberToString(row.command), row.left ? "left" : "", row.user_id, base::UTF16ToUTF8(row.user_text), row.runnable ? "runs" : "",
+                         row.provider_value, row.provider_label, does});
+}
+
+std::optional<size_t> CommandBar::KeptIn(const std::vector<Row>& rows) const {
+  if (keep_.empty()) return std::nullopt;
+  for (size_t i = 0; i < rows.size(); ++i) {
+    if (IdentityOf(rows[i]) == keep_) return i;
+  }
+  return std::nullopt;
+}
+
+void CommandBar::BuildRows(BarRefresh why) {
   if (!browser_ || !IsNormalWindow(browser_.get())) return;
-  // Keep a keyboard selection across async updates of the same input.
-  const int previous = user_moved_ ? selected_ : -1;
+  const BarSelection before{.index = selected_ < static_cast<int>(rows_.size()) ? selected_ : -1, .chosen = user_moved_, .lost = selection_lost_, .fresh = selection_fresh_};
+  std::vector<std::string> shown;
+  for (const Row& row : rows_) shown.push_back(row.identity);
+  const bool stays = before.index >= 0 && !before.fresh && (before.chosen || why == BarRefresh::kElsewhere);
+  keep_ = stays ? rows_[before.index].identity : std::string();
   std::vector<Row> rows;
   if (IsZeroState()) {
     AppendZeroStateRows(&rows);
   } else {
     AppendTypedRows(&rows);
   }
+  keep_.clear();
   rows_ = std::move(rows);
-  int selected = rows_.empty() ? -1 : 0;
+  std::vector<std::string> identities;
+  for (Row& row : rows_) {
+    row.identity = IdentityOf(row);
+    identities.push_back(row.identity);
+  }
   // Cmd+L with the unchanged URL: Enter keeps meaning "go to this URL".
-  if (IsZeroState() && !prefill_.empty()) selected = -1;
-  if (previous >= 0 && previous < static_cast<int>(rows_.size())) selected = previous;
-  selected_ = selected;
+  const int first = rows_.empty() || (IsZeroState() && !prefill_.empty()) ? -1 : 0;
+  const BarSelection after = BarSelectionAfter(why, before, shown, identities, first, deleted_);
+  selected_ = after.index;
+  user_moved_ = after.chosen;
+  selection_lost_ = after.lost;
+  selection_fresh_ = after.fresh;
   RebuildRowViews();
 }
 
@@ -2575,6 +2682,7 @@ bool CommandBar::AcceptInline() {
   user_text_ = field_->GetText();
   field_->SetSelectedRange(gfx::Range(user_text_.size()));
   edited_ = true;
+  ResetSelection();  // another text now
   UpdateKeywordHint();
   StartQuery(/*prevent_inline=*/true);
   return true;
@@ -2610,9 +2718,15 @@ void CommandBar::Move(int delta) {
   const int size = static_cast<int>(row_views_.size());
   if (!size) return;
   int index = selected_ < 0 ? (delta > 0 ? 0 : size - 1) : (selected_ + delta + size) % size;
-  user_moved_ = true;
-  Select(index, /*announce=*/true);
+  ChooseRow(index, /*announce=*/true);
   row_views_[index]->ScrollViewToVisible();
+}
+
+void CommandBar::ChooseRow(int index, bool announce) {
+  user_moved_ = true;
+  selection_lost_ = false;
+  selection_fresh_ = false;
+  Select(index, announce);
 }
 
 int CommandBar::IndexOf(const CommandBarRowView* row) const {
@@ -2622,12 +2736,31 @@ int CommandBar::IndexOf(const CommandBarRowView* row) const {
   return -1;
 }
 
-void CommandBar::OnRowHovered(CommandBarRowView* row) {
-  if (const int index = IndexOf(row); index >= 0) Select(index, false);
+void CommandBar::OnRowHovered(CommandBarRowView* row, const gfx::Point& at) {
+  if (!pointer_.Moved(at.x(), at.y())) return;
+  const int index = IndexOf(row);
+  if (index < 0 || (index == selected_ && user_moved_)) return;
+  ChooseRow(index, /*announce=*/false);
 }
 
 void CommandBar::OnRowActivated(CommandBarRowView* row) {
-  if (const int index = IndexOf(row); index >= 0) RunRow(index);
+  const int index = IndexOf(row);
+  if (index < 0) return;
+  if (!refresh_pending_) {
+    RunRow(index);
+    return;
+  }
+  // The files changed since these rows were made. The refresh deletes this view, which is still in its own event, so it comes first in a task of its own.
+  base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE, base::BindOnce(&CommandBar::RunRowIfStillThere, weak_.GetWeakPtr(), rows_[index].identity));
+}
+
+void CommandBar::RunRowIfStillThere(std::string identity) {
+  RefreshNow();
+  for (size_t i = 0; i < rows_.size(); ++i) {
+    if (rows_[i].identity != identity) continue;
+    RunRow(static_cast<int>(i));
+    return;
+  }
 }
 
 void CommandBar::ContentsChanged(views::Textfield*, const std::u16string& new_contents) {
@@ -2645,7 +2778,7 @@ void CommandBar::ContentsChanged(views::Textfield*, const std::u16string& new_co
   edited_ = true;
   inline_.clear();
   user_text_ = new_contents;
-  user_moved_ = false;
+  ResetSelection();
   // Editing the word the key typed is choosing something else: the entry the key was bound to no longer leads.
   if (!bound_entry_id_.empty() && CommandEntryBoundTo(bound_entry_id_, bound_entry_word_, user_text_).empty()) bound_entry_id_.clear();
   if (scope_ == BarScope::kNone && space_typed && KeywordSpaceTriggering()) {
@@ -2780,7 +2913,17 @@ void CommandBar::ShowMenuLabels() {
 
 void CommandBar::ResetSelection() {
   user_moved_ = false;
+  selection_lost_ = false;
+  selection_fresh_ = true;
+  deleted_.clear();
   selected_ = -1;
+}
+
+void CommandBar::LoseSelection() {
+  ResetSelection();
+  selection_lost_ = true;
+  selection_fresh_ = false;
+  Select(-1, /*announce=*/false);
 }
 
 // The group is shown like a keyword scope: a pill with its title, the field's placeholder, and the typed text kept as the filter.
@@ -2799,7 +2942,7 @@ void CommandBar::EnterMenuGroup(const std::string& group, std::u16string rest) {
   if (!field_ || closing_) return;
   const config::MenuNode* node = MenuFileEntries::Get().resolved().Find(group);
   if (!node || node->kind != config::MenuNodeKind::kGroup) {
-    BuildRows();  // the file changed and the group has gone: the list shows what is there now
+    BuildRows(BarRefresh::kElsewhere);  // the file changed and the group has gone: the list shows what is there now
     return;
   }
   // What the bar was in before the first group is given back when the menu is left.
@@ -2838,27 +2981,41 @@ void CommandBar::LeaveMenuGroup(bool all) {
 }
 
 void CommandBar::OnMenusChanged() {
+  menus_changed_ = true;
+  ScheduleRefresh();
+}
+
+void CommandBar::ScheduleRefresh() {
+  if (closing_ || refresh_pending_) return;
+  refresh_pending_ = true;
+  base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE, base::BindOnce(&CommandBar::RefreshNow, weak_.GetWeakPtr()));
+}
+
+void CommandBar::RefreshNow() {
+  if (!std::exchange(refresh_pending_, false)) return;
+  const bool menus_changed = std::exchange(menus_changed_, false);
   if (closing_ || !field_ || !list_) return;
-  if (scope_ == BarScope::kMenu) {
+  if (scope_ == BarScope::kMenu && menus_changed) {
     // The group the bar is in may be gone, or its parent: the path ends at the deepest one still in the file. One that is still there may have another title now, which
     // the pill, the placeholder and the spoken text say.
     const bool trimmed = menu_path_.Trim(MenuFileEntries::Get().resolved());
     if (trimmed && menu_path_.empty()) {
       LeaveMenuGroup(/*all=*/true);
+      LoseSelection();
       return;
     }
     // The bar is in another group now when the path got shorter (a subgroup that was open has gone), so the row that was selected is no longer the one the person chose.
     // A rename leaves the path as it is, and the selection with it.
-    if (trimmed) ResetSelection();
+    if (trimmed) LoseSelection();
     ShowMenuLabels();
-    BuildRows();
+    BuildRows(BarRefresh::kElsewhere);
     return;
   }
   // An alias a group has now, or has lost, changes the hint that says Tab enters it. A provider's alias may have come or gone too: the query that waits for one that has
   // gone is dropped before it starts, and its rows with it.
-  UpdateKeywordHint();
+  if (menus_changed) UpdateKeywordHint();
   UpdateProviderQuery();
-  BuildRows();
+  BuildRows(BarRefresh::kElsewhere);
 }
 
 void CommandBar::UpdateKeywordHint() {
@@ -2905,6 +3062,8 @@ void CommandBar::UpdateDestinationHints() {
 bool CommandBar::HandleKeyEvent(views::Textfield*, const ui::KeyEvent& event) {
   if (closing_) return false;
   pasting_ = false;  // a key, not a paste, makes the next change
+  if (event.type() == ui::EventType::kKeyPressed) RefreshNow();  // what the key acts on is the list as it is now
+  if (closing_ || !field_) return false;
   // Modifier presses and releases update where Enter will open the page.
   constexpr int kModifiers =
       ui::EF_SHIFT_DOWN | ui::EF_CONTROL_DOWN | ui::EF_ALT_DOWN | ui::EF_COMMAND_DOWN;
@@ -2930,8 +3089,11 @@ bool CommandBar::HandleKeyEvent(views::Textfield*, const ui::KeyEvent& event) {
       Move(1);
       return true;
     case ui::VKEY_RETURN:
+      if (event.is_repeat()) return true;  // a key held down chooses nothing
       if (selected_ >= 0 && selected_ < static_cast<int>(rows_.size())) {
         RunRow(selected_);
+      } else if (selection_lost_) {
+        Move(1);  // the row that was selected is gone: this press selects the first one, and the next may run it
       } else {
         RunVerbatim();
       }
@@ -2957,6 +3119,7 @@ bool CommandBar::HandleKeyEvent(views::Textfield*, const ui::KeyEvent& event) {
       const Row& row = rows_[selected_];
       if (row.kind != RowKind::kMatch || !row.match.SupportsDeletion()) break;
       const AutocompleteMatch match = row.match;
+      deleted_ = row.identity;  // the next row that is still there is selected when it has gone
       autocomplete_->DeleteMatch(match);
       return true;
     }
@@ -3011,7 +3174,8 @@ bool CommandBar::HandleKeyEvent(views::Textfield*, const ui::KeyEvent& event) {
 }
 
 void CommandBar::RunRow(int index) {
-  if (closing_ || index < 0 || index >= static_cast<int>(rows_.size())) return;
+  // Files changed and the list on screen is from before: nothing of it runs (OnRowActivated waits for the refresh, a key press makes it).
+  if (closing_ || refresh_pending_ || index < 0 || index >= static_cast<int>(rows_.size())) return;
   const Row row = rows_[index];
   switch (row.kind) {
     case RowKind::kMatch:
@@ -3302,7 +3466,7 @@ void CommandBar::RunUserCommand(const Row& row) {
       return;
     case CommandEntryRun::Kind::kRebuild:
       // The file changed while the bar was open and the entry is gone: nothing runs, and the list shows what is offered now.
-      BuildRows();
+      BuildRows(BarRefresh::kElsewhere);
       return;
     case CommandEntryRun::Kind::kOpen:
       break;
@@ -3314,14 +3478,21 @@ void CommandBar::RunUserCommand(const Row& row) {
       config::CommandEntry chosen = *entry;
       std::u16string typed = row.user_text;
       const CommandBarDestination destination = Destination();
+      std::string runs = EntryRunsNow(browser, chosen.id);
       Close(/*committed=*/false);
       base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
           FROM_HERE, base::BindOnce(
                          [](base::WeakPtr<BrowserWindowInterface> window, config::CommandEntry entry, std::u16string text, CommandBarDestination destination,
-                            std::optional<config::ProviderChoice> picked) {
-                           if (window && IsNormalWindow(window.get())) RunCommandEntry(window.get(), entry, text, destination, std::move(picked));
+                            std::optional<config::ProviderChoice> picked, std::string runs) {
+                           if (!window || !IsNormalWindow(window.get())) return;
+                           // A file can change between Return and this task, and a step or a place then means another program than the one that was accepted.
+                           if (EntryRunsNow(window.get(), entry.id) != runs) {
+                             CommandFileEntries::Get().LogRefusedOnce(entry.id, "it changed just after it was chosen");
+                             return;
+                           }
+                           RunCommandEntry(window.get(), entry, text, destination, std::move(picked));
                          },
-                         window, std::move(chosen), std::move(typed), destination, std::move(facts.row)));
+                         window, std::move(chosen), std::move(typed), destination, std::move(facts.row), std::move(runs)));
       return;
     }
   }
@@ -3332,11 +3503,7 @@ void CommandBar::RunUserCommand(const Row& row) {
   Navigate(match, Destination(), /*learn=*/false);
 }
 
-void CommandBar::OnCommandEntriesChanged() {
-  if (closing_ || !field_ || !list_) return;
-  UpdateProviderQuery();
-  BuildRows();
-}
+void CommandBar::OnCommandEntriesChanged() { ScheduleRefresh(); }
 
 // A saved split view whose pins were not made yet: made, joined and opened once the bar has gone.
 void CommandBar::OpenPendingSplit(const std::string& split) {

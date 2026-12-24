@@ -11,6 +11,7 @@
 //   * the path of groups the bar is in goes up one level, leaves, names itself ("Work › CI") and is cut where the file no longer has the group;
 //   * the service follows the file live: an edit changes the menus, an edit that changes nothing tells nobody, a file that stops parsing keeps its last good menus,
 //     and a change of commands.jsonc changes the rows that name its entries;
+//   * local/menus.toml is laid over the file, reaches the bar when it alone changes, and says its own mistakes;
 //   * a bad table is refused on its own with one warning (status line, config-status.json, the service's status);
 //   * entries of commands.jsonc take the override's title, aliases and `hidden` in the rows the bar finds;
 //   * with no config folder (safe mode) there are no menus, whatever the unread folder holds;
@@ -694,6 +695,7 @@ struct World {
   base::FilePath Defaults() const { return dir.GetPath().AppendASCII("app/defaults"); }
   base::FilePath UserData() const { return dir.GetPath().AppendASCII("user-data"); }
   base::FilePath Menus() const { return Config().AppendASCII("menus.toml"); }
+  base::FilePath LocalMenus() const { return Config().AppendASCII("local/menus.toml"); }
   base::FilePath Commands() const { return Config().AppendASCII("commands.jsonc"); }
   base::FilePath Status() const { return UserData().AppendASCII("config-status.json"); }
   ConfigServiceOptions Options() const {
@@ -901,9 +903,44 @@ void EntriesTakeTheOverrideInTheBar() {
   Check(crescent::CommandBarEntryRows(entries, context, u"", GURL(), menus).size() == 2, "the bar's own rows follow: two entries, one hidden");
 }
 
+// local/menus.toml alone changes: the bar has the new menus, and a mistake in it is not said as one of menus.toml.
+void ThisComputersMenusReachTheBar() {
+  World w;
+  Write(w.Menus(), "[menu.work]\ntitle = \"Work\"\n[menu.work.done]\ncommand = \"tab.archive\"\n[menu.tab.duplicate]\nhidden = true\n");
+  Attached attached(w.Options());
+  Check(WaitUntil([&] { return Menus().nodes.size() == 3; }), "the shared menus");
+  Check(crescent::MenuHides(MenuFileEntries::Get().OverrideOf("tab.duplicate")), "the shared file hides a command");
+  int notified = 0;
+  base::CallbackListSubscription subscription = MenuFileEntries::Get().Subscribe(base::BindRepeating([](int* count) { ++*count; }, &notified));
+
+  Write(w.LocalMenus(), "[menu.work]\ntitle = \"Office\"\n[menu.work.new]\ncommand = \"tab.new\"\n[menu.tab.duplicate]\nhidden = false\n");
+  Check(WaitUntil([&] { return Menus().Find("work.new") != nullptr; }), "a row of this computer arrives");
+  Check(notified == 1, "…and subscribers are told once: " + std::to_string(notified));
+  Check(Menus().Find("work") && Menus().Find("work")->title == "Office", "the group has the title this computer gives it");
+  Check(!crescent::MenuHides(MenuFileEntries::Get().OverrideOf("tab.duplicate")), "and the command is shown here");
+  const auto world = [](const config::MenuNode& node) {
+    crescent::MenuRowFacts known;
+    known.own_name = W(node.command);
+    known.available = true;
+    return known;
+  };
+  const std::string rows = RowIds(crescent::MenuGroupRows(Menus(), "work", u"", world));
+  Check(rows == "work.done work.new", "the bar lists the shared row, then this computer's: " + rows);
+
+  Write(w.LocalMenus(), "[menu.work.new]\ncommand = \"tab.nothing\"\n");
+  Check(WaitUntil([&] { return Menus().Find("work.new") == nullptr; }), "a row that names nothing goes");
+  Check(attached.Status() && attached.Status()->warnings.empty(), "menus.toml has no warning for it");
+  const config::FileStatus* local = attached.service.status("local/menus.toml");
+  Check(local && Has(local->warnings, "menu.work.new: command \"tab.nothing\" is not a command or an entry of commands.jsonc"), "local/menus.toml has");
+
+  base::DeleteFile(w.LocalMenus());
+  Check(WaitUntil([&] { return Menus().Find("work") && Menus().Find("work")->title == "Work" && Menus().nodes.size() == 3; }), "a deleted file leaves the shared menus");
+}
+
 void NoFolderMeansNoMenus() {
   World w;
   Write(w.Menus(), "[menu.work]\ntitle = \"Work\"\n");
+  Write(w.LocalMenus(), "[menu.home]\ntitle = \"Home\"\n");
   ConfigServiceOptions options = w.Options();
   options.config_folder = base::FilePath();  // safe mode: the folder is not read
   options.revealed_folder = w.Config();
@@ -912,7 +949,7 @@ void NoFolderMeansNoMenus() {
   Settle(base::Milliseconds(200));
   Check(attached.service.safe_mode_on(), "safe mode");
   Check(attached.service.menus_resolved() != nullptr && attached.service.menus_resolved()->nodes.empty(), "the service has no menu");
-  Check(Menus().nodes.empty() && Menus().warnings.empty(), "…so the bar has none, though the unread folder holds one");
+  Check(Menus().nodes.empty() && Menus().warnings.empty(), "…so the bar has none, though the unread folder holds two files of them");
   Check(Read(w.Menus()) == "[menu.work]\ntitle = \"Work\"\n", "…and the file is as it was");
 }
 
@@ -1027,6 +1064,7 @@ int main(int argc, char** argv) {
   ACommandsChangeMovesTheRows();
   TheStatusHasTheWarnings();
   EntriesTakeTheOverrideInTheBar();
+  ThisComputersMenusReachTheBar();
   NoFolderMeansNoMenus();
   ShippedDefaultSetsNothing();
   StartBrowserServiceAttachesTheMenus();

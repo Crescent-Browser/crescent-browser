@@ -174,8 +174,8 @@ class ProviderSession {
   // CommandPageURL gives it), with the title `menus` gives it, or drops the query when the text names none.
   void Ask(const std::vector<config::CommandEntry>& entries, std::u16string_view typed, const GURL& page, const config::MenusResolved* menus,
            const CommandMatchOptions& options, ProviderContext context, base::RepeatingClosure changed);
-  // The provider the field's text asks now (null: none), its title as the bar shows it, and the query. It is asked only when the entry or the query is not what is asked
-  // already. `changed` is run when a later answer to it comes in.
+  // The provider the field's text asks now (null: none), its title as the bar shows it, and the query. It is asked only when the entry, a place it names or the query is not
+  // what is asked already. `changed` is run when a later answer to it comes in.
   void Update(const config::CommandEntry* entry, const std::u16string& title, const std::u16string& query, ProviderContext context, base::RepeatingClosure changed);
   // The bar is closing: the query is dropped.
   void Reset();
@@ -190,7 +190,7 @@ class ProviderSession {
 
   raw_ptr<CommandProviders> providers_;
   std::string id_;
-  std::string content_;
+  std::string content_;  // config::ProviderCacheContent of the entry, and where the places it names are
   std::u16string title_;
   std::u16string query_;
   bool opens_value_ = false;  // the entry has no open, run or steps: Return opens a row's value

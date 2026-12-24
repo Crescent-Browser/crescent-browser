@@ -627,6 +627,14 @@ void APlaceChangedBeforeTheStart() {
   crescent::CommandFileEntries::Get().OnConfigFileChanged(config::kPathsFileName, config::Value(), config::FileStatus());
   field.state->Answer(1, "B\thttps://b.example/\n");
   Check(field.Shown() == "B>https://b.example/" && field.providers.cached_for_testing() == 0, "rows of a program started before the change are not kept: " + field.Shown());
+  // The bar makes its list again at such a change, and asks with the same text: the program in the new place is asked.
+  field.Type("p b");
+  field.state->Advance(kMoment);
+  Check(field.state->runs.size() == 3 && field.state->Argv(2) == "/srv/tools/find b", "the same text is asked again after the place changed: " + field.state->Argv(2));
+  field.state->Answer(2, "C\thttps://c.example/\n");
+  field.Type("p b");
+  field.state->Advance(kMoment);
+  Check(field.Shown() == "C>https://c.example/" && field.state->runs.size() == 3, "and not once more when nothing changed: " + field.Shown());
 }
 
 // menus.toml gives and takes a provider's alias while a query of it waits.

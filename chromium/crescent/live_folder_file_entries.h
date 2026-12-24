@@ -7,7 +7,7 @@
 // programs) is crescent/live_folder_engine.h, over the browser's windows in crescent/live_folders.cc.
 //
 // The entries are checked once, on the config service's file sequence (ConfigService::live_folders_resolved); nothing here checks them again. local/live-folders.toml is read by
-// `crescent config check` and not here yet, as local/menus.toml is not.
+// `crescent config check` and not here yet, as local/commands.jsonc is not.
 #ifndef CRESCENT_LIVE_FOLDER_FILE_ENTRIES_H_
 #define CRESCENT_LIVE_FOLDER_FILE_ENTRIES_H_
 

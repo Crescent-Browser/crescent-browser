@@ -165,7 +165,7 @@ class WiringTest(unittest.TestCase):
         self.assertIn("ShowMenuScope(", enter)
 
     def test_a_renamed_open_group_is_drawn_again(self):
-        changed = body_of(self.bar, "CommandBar::OnMenusChanged")
+        changed = body_of(self.bar, "CommandBar::RefreshNow")
         self.assertIn("ShowMenuLabels()", changed)
         labels = body_of(self.bar, "CommandBar::ShowMenuLabels")
         for needle in ("menu_path_.Label(", "BarScopeLabel(BarScope::kMenu", "BarScopePlaceholder(BarScope::kMenu", "SetDescription("):
@@ -174,8 +174,8 @@ class WiringTest(unittest.TestCase):
 
     # A provider's alias may come from menus.toml: the query that waits for one that has gone is dropped before the list is made again (command_providers_smoke tests Ask).
     def test_a_change_of_the_menus_updates_the_providers_query(self):
-        changed = body_of(self.bar, "CommandBar::OnMenusChanged")
-        self.assertRegex(changed, r"UpdateKeywordHint\(\);\s*UpdateProviderQuery\(\);\s*BuildRows\(\);")
+        changed = body_of(self.bar, "CommandBar::RefreshNow")
+        self.assertRegex(changed, r"UpdateKeywordHint\(\);\s*UpdateProviderQuery\(\);\s*BuildRows\(BarRefresh::kElsewhere\);")
         self.assertIn("provider_session_.Ask(", body_of(self.bar, "CommandBar::UpdateProviderQuery"))
 
     # ---- what a row of a group is filtered by ----

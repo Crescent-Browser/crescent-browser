@@ -207,6 +207,13 @@ target_link_libraries(crescent_config_menus_test PRIVATE crescent_config_core)
 target_compile_options(crescent_config_menus_test PRIVATE ${CRESCENT_STRICT} ${CRESCENT_NO_EXCEPTIONS})
 add_test(NAME crescent_config_menus COMMAND crescent_config_menus_test ${PROJECT_SOURCE_DIR}/chromium/crescent/defaults/menus.toml)
 
+# Whether following a menu entry or a rule can start a program (v0.2, entry sync): every kind of entry and step, chains to any depth, circles, ids that do not exist or
+# that mean something else later, that every command of the registry has been judged, and the way that is told.
+add_executable(crescent_config_program_check_test ${CMAKE_CURRENT_SOURCE_DIR}/test/program_check_test.cc)
+target_link_libraries(crescent_config_program_check_test PRIVATE crescent_config_core)
+target_compile_options(crescent_config_program_check_test PRIVATE ${CRESCENT_STRICT} ${CRESCENT_NO_EXCEPTIONS})
+add_test(NAME crescent_config_program_check COMMAND crescent_config_program_check_test)
+
 # live-folders.toml and what a person's program prints for a Live Folder (v0.2 step 3, PR 3.8): the entry's keys and their limits, both JSON shapes, every kind of bad item, the
 # empty list against a failure, the retry and failure-mark rules, what an answer changes in a folder, and the liveFolders part of config-status.json. The argument is the
 # shipped default file, which the test parses.
@@ -269,6 +276,13 @@ target_include_directories(crescent_config_superboost_plan_test PRIVATE ${PROJEC
 target_link_libraries(crescent_config_superboost_plan_test PRIVATE crescent_config_core)
 target_compile_options(crescent_config_superboost_plan_test PRIVATE ${CRESCENT_STRICT} ${CRESCENT_NO_EXCEPTIONS})
 add_test(NAME crescent_config_superboost_plan COMMAND crescent_config_superboost_plan_test)
+
+# Which row of an open command bar stays selected when its rows are made again (chromium/crescent/command_bar_selection.h): pure, so it is compiled here.
+add_executable(crescent_config_command_bar_selection_test ${CMAKE_CURRENT_SOURCE_DIR}/test/command_bar_selection_test.cc)
+target_include_directories(crescent_config_command_bar_selection_test PRIVATE ${PROJECT_SOURCE_DIR} ${PROJECT_SOURCE_DIR}/chromium)
+target_link_libraries(crescent_config_command_bar_selection_test PRIVATE crescent_config_core)
+target_compile_options(crescent_config_command_bar_selection_test PRIVATE ${CRESCENT_STRICT} ${CRESCENT_NO_EXCEPTIONS})
+add_test(NAME crescent_config_command_bar_selection COMMAND crescent_config_command_bar_selection_test)
 
 # The start page slot's decision (chromium/crescent/start_slot.cc, v0.2 step 7, row 21), which is pure, so it is compiled here.
 add_executable(crescent_config_start_slot_test ${CMAKE_CURRENT_SOURCE_DIR}/test/start_slot_test.cc ${PROJECT_SOURCE_DIR}/chromium/crescent/start_slot.cc)

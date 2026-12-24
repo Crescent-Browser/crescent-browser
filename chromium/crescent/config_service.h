@@ -526,14 +526,14 @@ class ConfigService {
   // resolves it again. Null before the first load.
   const config::CommandsResolved* commands_resolved() const { return commands_.has_value() ? &*commands_ : nullptr; }
 
-  // menus.toml as the file sequence resolved it (config::ResolveMenus, once for each change of the file or of commands.jsonc, whose entries a row may name), delivered
-  // with the file's value. Null before the first load. With no config folder (safe mode, or none chosen) it holds the shipped default alone, which has no menus.
-  // local/menus.toml is read by `crescent config check` and not here yet, as local/commands.jsonc is not.
+  // menus.toml with local/menus.toml laid over it, as the file sequence resolved them (config::CombineMenuFiles, once for each change of either file or of
+  // commands.jsonc, whose entries a row may name), delivered with menus.toml's value. local/menus.toml has its own status while it is there, and its
+  // own last good values. Null before the first load. With no config folder (safe mode, or none chosen) it holds the shipped default alone, which has no menus.
   const config::MenusResolved* menus_resolved() const { return menus_.has_value() ? &*menus_ : nullptr; }
 
   // live-folders.toml as the file sequence resolved it (config::ResolveLiveFolders, once for each change of the file), delivered with the file's value. Null before the first
   // load. With no config folder (safe mode, or none chosen) it holds the shipped default alone, which declares none. local/live-folders.toml is read by
-  // `crescent config check` and not here yet, as local/menus.toml is not.
+  // `crescent config check` and not here yet, as local/commands.jsonc is not.
   const config::LiveFoldersResolved* live_folders_resolved() const { return live_folders_.has_value() ? &*live_folders_ : nullptr; }
 
   // layout.toml and local/layout.toml as the file sequence resolved them together (config::CombineLayoutFiles), delivered with layout.toml's value: again for each change

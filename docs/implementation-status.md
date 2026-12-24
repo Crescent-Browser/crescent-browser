@@ -1,5 +1,47 @@
 # Implementation status — 2026-11-13
 
+## Menus of this computer, and "can it start a program?" (2026-12-23, `docs/plans/v0.2/entry-sync.md` 5.2 and row 6, branch `v0.2/local-menus`)
+
+**What was built.**
+- **The browser reads `local/menus.toml`** and lays it over `menus.toml`, as it does with `local/layout.toml` and `local/rules.toml`. The rule for who wins, the order, the limit of 500 and which file a problem belongs to were in the core already (`CombineMenuFiles`), and `crescent config check` used them. Now the browser does too. The file has its own line in the status and its own last good menus. An edit is seen at once, also behind a linked `local/`. A change of `commands.jsonc` reads both again. Safe mode reads neither.
+- **`native/core/config/program_check.{h,cc}`** says whether following a menu entry or a rule can start a program on this computer: no, yes (with the ids that lead there), or not known. It follows chains of `commands.jsonc` to any depth and ends on circles. **Nothing calls it yet.** Entry sync is to ask it in three places: when an entry is sent, when it arrives, and when a row that arrived is listed or run.
+
+**After the review (2026-12-23).**
+- **Return never runs a row that the person did not see selected.** The open command bar kept its selected row by number, so a save that put a row ahead made Return run another command. Now a row is known by what it is and what it runs (`chromium/crescent/command_bar_selection.h`, a pure header with a test in the core). A row that is gone, or runs something else now, leaves nothing selected. Return then selects the first row and runs nothing, and the next Return runs it. The rule is for every source: both menus files, `commands.jsonc`, a program's rows, modes, mods' panels, history and suggestions. A new title is no other row.
+- **One case stays as in every address bar:** while the first row is selected only because it is first, late results for the typed text can put a better one there. A row chosen with an arrow key or the pointer never moves.
+- **A Return that repeats because the key is held down does nothing.** So it cannot select a row and run it in one press.
+- **One save makes the list again once.** `commands.jsonc` and the menus it changes are told one after the other. Both now ask for one refresh, which comes in the next task. A key press before it makes the list again first. A click before it waits for the refresh, and runs the row if it is still there and the same.
+- **Results that come before that refresh** are shown by it, so they cannot make a changed command the first row and select it.
+- **A change after Return.** An entry that runs after the bar has closed is compared once more just before it runs. If the entry, an entry its steps name, or a place it names has changed since Return, nothing runs, and the log says so.
+- **A change of `local/paths.toml`** makes the open bar's list again. What `{path:name}` leads to is part of what a row runs, and a provider that names it is asked again.
+- **Two search suggestions with the same words** are two rows when their addresses differ. Only the statistics of the search box (`gs_lcrp`, `aqs`) are left out.
+- **A chosen row keeps a place in the list** while the text is the same, however many rows of a provider arrive.
+- **Shift+Delete** selects the next row that is still there.
+- **Pointing at the row that is selected already** is a choice too. A list made again under a still pointer chooses nothing.
+- **Known limits of the open bar.** A chain whose path is changed in the moment between Return and its first step opens the new place. A list that is made again between mouse down and mouse up drops that click, as before this work. A suggestion that Chromium's own limit drops cannot be kept.
+- **A lost folder event.** When a linked `local/` became a plain folder, or went away, right after the files were read, the looks stopped and the old menus could stay. The service now asks for one more read by itself. **Known limit:** a file that cannot be read at that moment, and can be read later with no event, is missed until the next event or read.
+- **The check holds back `page.go_home`** too: the Home page is a setting or a launch flag, and can be a file.
+- **The order of a replaced table** is in the manual: it takes its place in the local file, after the shared tables with the same `order` that are left alone.
+
+**Put right on the way.** After an edit, a new warning in `local/rules.toml` alone did not reach `config-status.json`. It does now, for all three local files. And `crescent config check` lists no `local/menus.toml` and no `local/rules.toml` behind a `local/` that leads nowhere, as the browser does: `local/paths.toml` says it once.
+
+**Decisions and cuts.**
+- The check holds back more than the plan said: `superboost.toggle_site`, `url.email`, a mod's panel, `page.go_home` ("not known") and any mode (`mode.off` and a `mode` step are "not known"). A command that is added to the registry is "not known" until somebody judges it, and a test fails until then.
+- **It does not count what this computer does by itself at an event:** the person's hooks, a SuperBoost that is on for a page that opens, a widget. A rule that moves a page to a Space can set off `space-switched`. If that must count, no rule and almost no command would be free of programs.
+- A chain that is running fills the places of a later step when that step runs, as before. The comparison is made once, before the first step.
+- **"A program" is the person's:** a command line, a script of the config folder, a hook, an app, a mod's or a SuperBoost's own code. Crescent's own page code is part of the browser and does not count, such as the picker of `superboost.zap` and the reader of `snapshot.take`.
+- **Known limit: a web address is "no program".** A site can redirect to an address of an app that the person has allowed it to open always. Any link does the same.
+- The answer is for the entries it was given. It must be asked again at each use.
+- Settings > Advanced has no row for `local/menus.toml`. Its rows are the files that have a shipped example, so the other local files have none either. Problems show in the status line there and in `config-status.json`.
+- A mode has no menus, so there is no third layer.
+- `local/commands.jsonc`, `local/live-folders.toml` and `local/downloads.toml` are still read by `crescent config check` only.
+
+**Checks.** `crescent_config_program_check`, `crescent_config_command_bar_selection` and `crescent_cli` in the core, `tests/local_menus_wiring_test.py`, `tests/command_bar_selection_test.py`, and new tests in `config_service_smoke` and `menus_file_smoke`. The two smokes were compiled for their types only and were not run: no Chromium build.
+
+**To look at in a window.** A group and a renamed command from `local/menus.toml` in the command bar and in Settings > Shortcuts, with the bar open while the file is saved: the selected row stays selected when a row comes ahead of it, and when it is taken out of the file the next Return only selects the first row. A mistake in the file: Settings > Advanced names `local/menus.toml`. A start in safe mode: no menus.
+
+**Row 6** must ask `MayStartProgram(CheckMenuNode(node, entries))` for the node of the shared file, not of the two together: a local row can replace one that arrived. `CheckRule` always says no today. It stops compiling when a rule gets a new field.
+
 ## Entry sync, after the third review (2026-12-23, `docs/plans/v0.2/entry-sync.md` rows 1 and 4, branch `v0.2/entry-sync-core`)
 
 **What changed.** Still nothing calls entry sync, and a person sees nothing of it. Where this section and the three below differ, this one is right.

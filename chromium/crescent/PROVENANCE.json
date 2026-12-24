@@ -316,6 +316,9 @@
     "command_bar_scope.h": {
       "provenance": "crescent"
     },
+    "command_bar_selection.h": {
+      "provenance": "crescent"
+    },
     "command_bar_smoke.cc": {
       "provenance": "crescent"
     },

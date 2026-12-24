@@ -1,5 +1,5 @@
 // Copyright 2026 Crescent Authors. MIT License.
-// menus.toml in the browser (v0.2 step 3, PR 3.7): the person's own menus and the names they give Crescent's commands.
+// menus.toml in the browser (v0.2 step 3, PR 3.7), with local/menus.toml laid over it: the person's own menus and the names they give Crescent's commands.
 //
 // The reading, the checks of each node, the limits and the order are in native/core/config/menus_map.h; this file adds what the browser needs: the service's live
 // reload, the name a command is shown by (command bar and Settings > Shortcuts), how typed text finds a renamed command, and the rows of a group. The macOS menu bar

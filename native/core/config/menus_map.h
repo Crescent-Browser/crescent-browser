@@ -50,7 +50,7 @@
 // other node still applies. The file as a whole never fails.
 //
 // local/menus.toml is laid over the shared file by node (OverlayEntries, "menu": a local node replaces the shared node with the same id, and its children stay).
-// CombineMenuFiles is the one rule for which file a problem belongs to.
+// CombineMenuFiles is the one rule for which file a problem belongs to. The browser and `crescent config check` both read the two files with it. A mode has no menus.
 //
 // Pure, C++20, standard library only, no exceptions, no file I/O.
 #pragma once
@@ -71,6 +71,7 @@ namespace crescent::config {
 
 // The file this reads (loader.h's kKnownFiles has it too).
 inline constexpr char kMenusFileName[] = "menus.toml";
+inline constexpr char kLocalMenusFileName[] = "local/menus.toml";
 
 inline constexpr size_t kMaxMenuNodes = 500;
 inline constexpr size_t kMaxMenuLevels = kMaxMenuIdParts;  // the parts of an id: [menu.a.b.c.d] is four levels
