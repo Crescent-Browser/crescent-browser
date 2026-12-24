@@ -190,6 +190,21 @@ try {
     await stop(browser);
   }
 
+  // --- 3a. No network at the start: again soon, three times, and then in the ordinary time (2 and 5 seconds in a test copy; minutes and hours in a release).
+  {
+    files.delete('/pack-manifest.json');
+    const profile = await newProfile('unreached'), since = Date.now();
+    const browser = await start(profile);
+    const asks = () => hits.filter(h => h.at >= since && h.path === '/pack-manifest.json').map(h => h.at);
+    await waitFor(() => asks().length >= 5, {timeout: 40000, step: 200, what: 'five checks'});
+    const gaps = asks().slice(0, 5).map((at, i, all) => i && at - all[i - 1]).slice(1);
+    assert.ok(gaps.slice(0, 3).every(g => g < 4500) && gaps[3] >= 4500, `the time between checks: ${gaps}`);
+    serve(v1, 1);
+    await handedOver(browser);
+    ok('A_CHECK_WITHOUT_A_NETWORK_IS_MADE_AGAIN_SOON', {gaps});
+    await stop(browser);
+  }
+
   const profile = await newProfile('main');
   let browser = await start(profile);
   // --- 3. Fetched, installed, and in charge; hidden.
@@ -265,12 +280,25 @@ try {
   }
   // --- 7. A newer pack while the browser runs; then an old description is refused.
   {
-    serve(v2, 5);
+    // a page that is open all the while and asks for something of an ad host ten times a second
     browser = await start(profile);
+    await handedOver(browser);
+    const open = await H.openTab(browser);
+    await open.navigate(`http://fixture.test:${PORT}/page.html`);
+    await open.eval(`window.asking = setInterval(() => { new Image().src = 'http://${AD_HOSTS[0]}:${PORT}/a.gif?' + Math.random(); new Image().src = 'http://control.test:${PORT}/a.gif?' + Math.random(); }, 100), 1`);
+    await sleep(3000);
+    const updateFrom = serve(v2, 5);
     await waitFor(async () => (await packVersion(browser)) === v2.version, {timeout: 60000, step: 500, what: 'the newer pack'});
     await sleep(3000);
     assert.equal(await floorRules(browser), COOKIE_RULES);
     assert.equal(await adsReached(browser), 0);
+    const through = hits.filter(h => h.at >= updateFrom && h.host === AD_HOSTS[0]).map(h => h.at), asks = hits.filter(h => h.at >= updateFrom && h.host === 'control.test').length;
+    await open.close();
+    assert.ok(asks > 30, `the open page went on asking: ${asks}`);
+    const gapMs = through.length ? through.at(-1) - through[0] : 0;
+    assert.ok(gapMs < 3000, `ads came through for ${gapMs} ms during the update`);
+    scenarios.updateUnderAnOpenPage = {adRequestsThrough: through.length, gapMs, asks};
+    console.log('during the update:', scenarios.updateUnderAnOpenPage);
     await asked(serve(v4, 4), '/pack-manifest.json');
     await sleep(6000);
     assert.equal(await packVersion(browser), v2.version, 'a lower sequence is refused');
@@ -322,7 +350,7 @@ try {
     await sleep(6000);
     assert.equal(await packVersion(browser), v1.version, 'an older description after the damage');
     for (const name of await readdir(join(profile.udd, 'Crescent Blocking Pack'))) if (name.endsWith('.crx')) await rm(join(profile.udd, 'Crescent Blocking Pack', name));
-    serve(null, 9);                                        // and with the pack's file gone too
+    serve(null, 9, {change: {minAppVersion: '9999.0.0'}});  // and with the pack's file gone too; "no pack" is for a browser of any age
     await floorBack(browser);
     assert.equal(await packVersion(browser), null);
     assert.equal(await adsReached(browser), 0);

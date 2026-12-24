@@ -77,6 +77,11 @@ class Mirror : public base::SupportsUserData::Data, public extensions::Extension
 
   base::CallbackListSubscription AddAvailabilityCallback(base::RepeatingClosure callback) { return availability_.Add(std::move(callback)); }
 
+  std::string PackInCharge() const {
+    const extensions::Extension* pack = ThePack();
+    return pack && handover_.pack_blocks() ? pack->VersionString() : std::string();
+  }
+
   std::optional<ContentBlockingWrite> LastWrite() const {
     if (seq_ == 0) return std::nullopt;
     return ContentBlockingWrite{session_, seq_};
@@ -314,6 +319,11 @@ base::CallbackListSubscription SubscribeToContentBlockingAvailability(content::B
   AttachContentBlockingMirror(context, local_state);
   auto* mirror = MirrorOf(context);
   return mirror ? mirror->AddAvailabilityCallback(std::move(on_change)) : base::CallbackListSubscription();
+}
+
+std::string BlockingPackInCharge(content::BrowserContext* context) {
+  auto* mirror = MirrorOf(context);
+  return mirror ? mirror->PackInCharge() : std::string();
 }
 
 std::optional<ContentBlockingWrite> LastContentBlockingWrite(content::BrowserContext* context) {

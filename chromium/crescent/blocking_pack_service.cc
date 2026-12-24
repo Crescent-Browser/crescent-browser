@@ -37,6 +37,8 @@ namespace crescent {
 namespace {
 
 constexpr base::TimeDelta kFirstCheck = base::Minutes(1);
+// A computer that has just started or woken often has no network yet, and one that was in a hotel's sign-in page had none that counts. After these it is every few hours again.
+constexpr std::array<base::TimeDelta, 3> kAgainAfter = {base::Minutes(2), base::Minutes(10), base::Minutes(30)};
 constexpr base::TimeDelta kRequestTimeout = base::Seconds(30);
 constexpr base::TimeDelta kDownloadTimeout = base::Minutes(15);
 constexpr base::TaskTraits kDiskTraits = {base::MayBlock(), base::TaskPriority::USER_VISIBLE, base::TaskShutdownBehavior::BLOCK_SHUTDOWN};
@@ -48,7 +50,8 @@ constexpr net::NetworkTrafficAnnotationTag kTrafficAnnotation = net::DefineNetwo
       description:
         "Keeps the filter lists and scripts that block ads and trackers up to date. It reads a small signed description of the current blocking "
         "pack and downloads the pack when there is a newer one."
-      trigger: "A minute after the browser starts and every 4 to 6 hours, while blocking of ads and trackers is on."
+      trigger: "A minute after the browser starts and every 4 to 6 hours, while blocking of ads and trackers is on; after a failure up to three times within an "
+        "hour."
       data:
         "A plain GET request for a public file. No cookies, no account and no identifier are sent, and not which pack is installed; the operating "
         "system and browser version are in the usual User-Agent header."
@@ -199,7 +202,16 @@ void BlockingPackService::ScheduleNext(base::TimeDelta delay) { timer_.Start(FRO
 void BlockingPackService::Finish(const char* outcome) {
   VLOG(1) << "Crescent: the blocking pack's check: " << outcome;
   loader_.reset();
+  unreached_ = 0;
   ScheduleNext(test_server_ ? base::Seconds(5) : base::RandTimeDelta(base::Hours(4), base::Hours(6)));
+}
+
+void BlockingPackService::FinishUnreached(const char* outcome) {
+  if (unreached_ >= kAgainAfter.size()) return Finish(outcome);
+  VLOG(1) << "Crescent: the blocking pack's check: " << outcome << "; again soon";
+  loader_.reset();
+  ScheduleNext(test_server_ ? base::Seconds(2) : kAgainAfter[unreached_]);
+  ++unreached_;
 }
 
 // The person switched ad blocking off: nothing more is asked for, and what is on its way is dropped. On: the next check does not wait for hours.
@@ -226,7 +238,7 @@ void BlockingPackService::Check() {
                                                base::BindOnce(
                                                    [](base::WeakPtr<BlockingPackService> self, OnDisk found) {
                                                      if (!self) return;
-                                                     if (found.state.read == BlockingPackState::Read::kNotNow) return self->Finish("the record cannot be read");
+                                                     if (found.state.read == BlockingPackState::Read::kNotNow) return self->FinishUnreached("the record cannot be read");
                                                      // Two copies of the sequence: a damaged file does not open the door to an older pack.
                                                      found.state.record.sequence = std::max(found.state.record.sequence, g_browser_process->local_state()->GetInt64(kBlockingPackSequencePref));
                                                      self->Fetch(std::move(found.state.record), found.file_here);
@@ -242,7 +254,7 @@ void BlockingPackService::Fetch(blocking_pack::Record record, bool file_here) {
 }
 
 void BlockingPackService::OnManifest(blocking_pack::Record record, bool file_here, std::optional<std::string> body) {
-  if (!body || !MayUse(loader_->GetFinalURL())) return Finish("no description");
+  if (!body || !MayUse(loader_->GetFinalURL())) return FinishUnreached("no description");
   const blocking_pack::Device device{BlockingPackId(), app_version_, record.sequence};
   blocking_pack::Verdict verdict = blocking_pack::Verify(*body, keys_, device, &VerifyEd25519);
   if (!verdict.manifest) {
@@ -281,7 +293,7 @@ void BlockingPackService::Download(blocking_pack::Manifest manifest, blocking_pa
       base::BindOnce(
           [](base::WeakPtr<BlockingPackService> self, blocking_pack::Manifest manifest, blocking_pack::Record before, GURL url, bool made) {
             if (!self) return;
-            if (!made) return self->Finish("no folder for the pack");
+            if (!made) return self->FinishUnreached("no folder for the pack");
             self->loader_ = self->NewLoader(url);
             self->loader_->SetTimeoutDuration(kDownloadTimeout);
             auto* loader = self->loader_.get();
@@ -294,7 +306,7 @@ void BlockingPackService::Download(blocking_pack::Manifest manifest, blocking_pa
 }
 
 void BlockingPackService::OnDownloaded(blocking_pack::Manifest manifest, blocking_pack::Record before, base::FilePath file) {
-  if (file.empty() || loader_->NetError() != net::OK || !MayUse(loader_->GetFinalURL())) return Finish("the pack could not be downloaded");
+  if (file.empty() || loader_->NetError() != net::OK || !MayUse(loader_->GetFinalURL())) return FinishUnreached("the pack could not be downloaded");
   writing_ = true;
   const int64_t sequence = manifest.sequence;
   base::ThreadPool::PostTaskAndReplyWithResult(FROM_HERE, kDiskTraits,
