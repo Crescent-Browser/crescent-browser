@@ -17,6 +17,7 @@ namespace crescent {
 namespace {
 
 constexpr base::TimeDelta kAgain = base::Minutes(1);
+constexpr base::TimeDelta kSilentAgain = base::Hours(3);  // less than the time between two checks, which end here
 
 base::DictValue ListingFor(const std::optional<BlockingPackFile>& pack) {
   base::DictValue listing;
@@ -105,10 +106,11 @@ void BlockingPackLoader::Reconcile() {
   if (!removing_ && here && wanted_ && wanted_->version == here->version()) TryAgainIfSilent();
 }
 
-// The pack was switched off for not answering (content_blocking_mirror.cc), in an earlier run. Nobody else can have done it: it is on no page. Once a run, and only the pack that
-// is to be here.
+// The pack was switched off for not answering (content_blocking_mirror.cc), for example on a computer that was very busy. Nobody else can have done it: it is on no page. At a start and
+// after a check that found all in order, not more often, and only the pack that is to be here: browsers stay open for weeks.
 void BlockingPackLoader::TryAgainIfSilent() {
-  if (std::exchange(tried_, true)) return;
+  if (!tried_.is_null() && base::TimeTicks::Now() - tried_ < kSilentAgain) return;
+  tried_ = base::TimeTicks::Now();
   if (extensions::ExtensionRegistry::Get(context_)->disabled_extensions().Contains(BlockingPackId()) &&
       extensions::ExtensionPrefs::Get(context_)->HasOnlyDisableReason(BlockingPackId(), extensions::disable_reason::DISABLE_USER_ACTION)) {
     extensions::ExtensionRegistrar::Get(context_)->EnableExtension(BlockingPackId());

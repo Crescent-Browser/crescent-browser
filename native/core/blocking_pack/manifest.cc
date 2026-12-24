@@ -161,7 +161,8 @@ Verdict Verify(std::string_view envelope, const std::vector<update::PinnedKey>& 
   if (manifest->pack_id != device.pack_id) return refuse(Result::kWrongPack);
   if (manifest->sequence < device.last_sequence) return refuse(Result::kRollback);
   // A release says 0.2.0; a development build still carries Chromium's own four numbers, and is newer than any release.
-  if (CompareVersions(device.app_version, manifest->min_app_version).value_or(-1) < 0) return refuse(Result::kNeedsNewerApp);
+  // "No pack" is for every browser: one that is too old for the packs of today may have one that is to be taken back.
+  if (manifest->pack && CompareVersions(device.app_version, manifest->min_app_version).value_or(-1) < 0) return refuse(Result::kNeedsNewerApp);
   return Verdict{Result::kAccept, std::move(manifest)};
 }
 

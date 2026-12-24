@@ -3711,7 +3711,9 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
       banners->SetID(2231);
       AddRowChip(banners, vector_icons::kCookieIcon, SkColorSetRGB(232, 133, 38));
       Label(blocking, BlockCookieBannersCaution(), true)->SetID(2232);
-      Label(body_, BlockingSettingsScope(), true)->SetID(2233);
+      std::u16string scope = BlockingSettingsScope();
+      if (const std::string lists = BlockingPackInCharge(browser_->GetProfile()->GetOriginalProfile()); !lists.empty()) scope += u" Lists: " + base::UTF8ToUTF16(lists) + u".";
+      Label(body_, scope, true)->SetID(2233);
     } else {
       Label(blocking, BlockingUnavailableNote(), true)->SetID(2234);
     }

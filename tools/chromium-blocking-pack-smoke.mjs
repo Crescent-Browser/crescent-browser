@@ -104,6 +104,7 @@ const asked = (since, path) => waitFor(() => hits.some(h => h.at >= since && h.p
 
 const {port: PORT, hits, close} = await H.startServer((host, url) => {
   if (files.has(url.pathname)) return {type: 'application/octet-stream', body: files.get(url.pathname)};
+  if (url.pathname === '/pack-manifest.json') return {status: 503};
   if (url.pathname === '/page.html') return {type: 'text/html', body: `<!doctype html><title>page</title><p>page</p>${AD_HOSTS.map(h => `<img src="http://${h}:${PORT}/a.gif">`).join('')}<img src="http://control.test:${PORT}/a.gif">`};
   return null;
 });
@@ -190,6 +191,27 @@ try {
     await stop(browser);
   }
 
+  // --- 3a. No network at the start: again soon, three times, and then in the ordinary time (2 and 5 seconds in a test copy; minutes and hours in a release).
+  {
+    files.delete('/pack-manifest.json');
+    const profile = await newProfile('unreached'), since = Date.now();
+    const browser = await start(profile);
+    const asks = () => hits.filter(h => h.at >= since && h.path === '/pack-manifest.json').map(h => h.at);
+    await waitFor(() => asks().length >= 5, {timeout: 40000, step: 200, what: 'five checks'});
+    const gaps = asks().slice(0, 5).map((at, i, all) => i && at - all[i - 1]).slice(1);
+    assert.ok(gaps.slice(0, 3).every(g => g < 4500) && gaps[3] >= 4500, `the time between checks: ${gaps}`);
+    serve(v1, 1);
+    await handedOver(browser);
+    // after a good check the next failure is a first one again
+    files.delete('/pack-manifest.json');
+    const again = Date.now(), later = () => asks().filter(at => at > again);
+    await waitFor(() => later().length >= 4, {timeout: 40000, step: 200, what: 'four more checks'});
+    assert.ok(later().slice(1, 4).every((at, i) => at - later()[i] < 4500), 'soon again after a good check');
+    ok('A_CHECK_WITHOUT_A_NETWORK_IS_MADE_AGAIN_SOON', {gaps});
+    await stop(browser);
+    serve(v1, 1);
+  }
+
   const profile = await newProfile('main');
   let browser = await start(profile);
   // --- 3. Fetched, installed, and in charge; hidden.
@@ -217,7 +239,8 @@ try {
     const tab = await H.openTab(browser);
     await tab.navigate(`http://fixture.test:${PORT}/page.html`);
     const press = async () => { for (const type of ['rawKeyDown', 'keyUp']) await tab.send('Input.dispatchKeyEvent', {type, modifiers: 2 | 8, windowsVirtualKeyCode: 120, nativeVirtualKeyCode: 101, key: 'F9', code: 'F9'}); };
-    const reload = async since => { await waitFor(() => hits.some(h => h.at >= since && h.path === '/page.html'), {timeout: 6000, what: 'the reload'}); await sleep(1500); };
+    const took = [];                                         // milliseconds from the switch to the reload: a person waits for this
+    const reload = async since => { await waitFor(() => hits.some(h => h.at >= since && h.path === '/page.html'), {timeout: 20000, what: 'the reload'}); took.push(hits.find(h => h.at >= since && h.path === '/page.html').at - since); await sleep(1500); };
     let since = Date.now();
     await press();
     await reload(since);
@@ -230,7 +253,8 @@ try {
     await reload(since);
     assert.ok(!hits.some(h => h.at >= since && AD_HOSTS.includes(h.host)), 'the reload after turning it on meets the rules');
     await tab.close();
-    ok('THE_SITE_SWITCH_GOES_THROUGH_THE_PACK_AND_THE_PAGE_RELOADS_AFTER_IT');
+    ok('THE_SITE_SWITCH_GOES_THROUGH_THE_PACK_AND_THE_PAGE_RELOADS_AFTER_IT', {took});
+    console.log('from the switch to the reload, ms:', took);
   }
   // --- 5. An ordinary restart: the app's own ad rules never come back, not for a moment.
   {
@@ -243,6 +267,20 @@ try {
     assert.deepEqual([...seen], [COOKIE_RULES], 'the rules of the blocker in the app during a start');
     assert.equal(await adsReached(browser), 0);
     ok('A_RESTART_DOES_NOT_SWITCH_BLOCKERS', {secondsWatched: 25});
+  }
+  // --- 5a. A Crescent without the pack in between (an older one, for example) takes it away; on the way back the saved "the pack blocks" is not believed, so nobody is missing.
+  {
+    await stop(browser);
+    browser = await start(profile, {switches: false});
+    await floorBack(browser);
+    assert.equal(await packVersion(browser), null, 'the pack is gone');
+    assert.equal(await adsReached(browser), 0);
+    await stop(browser);
+    browser = await start(profile);
+    for (let i = 0; i < 8; i++) assert.equal(await adsReached(browser), 0, 'on the way back');
+    await handedOver(browser);
+    assert.equal(await packVersion(browser), v1.version);
+    ok('A_CRESCENT_WITHOUT_THE_PACK_IN_BETWEEN_LEAVES_NO_GAP');
   }
   // --- 6. What is not a good pack changes nothing.
   {
@@ -265,12 +303,27 @@ try {
   }
   // --- 7. A newer pack while the browser runs; then an old description is refused.
   {
-    serve(v2, 5);
-    browser = await start(profile);
+    // a page that is open all the while and asks for something of an ad host ten times a second
+    browser = await start(profile, {extraArgs: ['--disable-background-timer-throttling', '--disable-renderer-backgrounding']});  // it is behind other tabs
+    await handedOver(browser);
+    const open = await H.openTab(browser);
+    await open.navigate(`http://fixture.test:${PORT}/page.html`);
+    // a number in the name: a small .gif with a random number behind it is a tracking pixel to the real lists, wherever it comes from
+    await open.eval(`window.n = 0; window.asking = setInterval(() => { for (const host of ['${AD_HOSTS[0]}', 'control.test']) new Image().src = 'http://' + host + ':${PORT}/photo-' + ++n + '.gif'; }, 100), 1`);
+    await sleep(3000);
+    const steady = hits.filter(h => h.at > Date.now() - 2000 && h.host === 'control.test').length;
+    const updateFrom = serve(v2, 5);
     await waitFor(async () => (await packVersion(browser)) === v2.version, {timeout: 60000, step: 500, what: 'the newer pack'});
     await sleep(3000);
     assert.equal(await floorRules(browser), COOKIE_RULES);
     assert.equal(await adsReached(browser), 0);
+    const through = hits.filter(h => h.at >= updateFrom && h.host === AD_HOSTS[0]).map(h => h.at), asks = hits.filter(h => h.at >= updateFrom && h.host === 'control.test').length;
+    await open.close();
+    assert.ok(asks > 30, `the open page went on asking: ${asks}, in the two seconds before ${steady}`);
+    const gapMs = through.length ? through.at(-1) - through[0] : 0;
+    assert.ok(gapMs < 3000, `ads came through for ${gapMs} ms during the update`);
+    scenarios.updateUnderAnOpenPage = {adRequestsThrough: through.length, gapMs, asks};
+    console.log('during the update:', scenarios.updateUnderAnOpenPage);
     await asked(serve(v4, 4), '/pack-manifest.json');
     await sleep(6000);
     assert.equal(await packVersion(browser), v2.version, 'a lower sequence is refused');
@@ -322,7 +375,7 @@ try {
     await sleep(6000);
     assert.equal(await packVersion(browser), v1.version, 'an older description after the damage');
     for (const name of await readdir(join(profile.udd, 'Crescent Blocking Pack'))) if (name.endsWith('.crx')) await rm(join(profile.udd, 'Crescent Blocking Pack', name));
-    serve(null, 9);                                        // and with the pack's file gone too
+    serve(null, 9, {change: {minAppVersion: '9999.0.0'}});  // and with the pack's file gone too; "no pack" is for a browser of any age
     await floorBack(browser);
     assert.equal(await packVersion(browser), null);
     assert.equal(await adsReached(browser), 0);

@@ -39,6 +39,10 @@ bool ContentBlockingAvailable(content::BrowserContext* context);
 // the blocker has loaded hears of it. The subscription may outlive the Profile.
 base::CallbackListSubscription SubscribeToContentBlockingAvailability(content::BrowserContext* context, PrefService* local_state, base::RepeatingClosure on_change);
 
+// The version of the blocking pack that blocks ads and trackers in the Profile now; empty while the blocker in the app does. For the one line in Settings by which a person who
+// writes in can say which lists they have.
+std::string BlockingPackInCharge(content::BrowserContext* context);
+
 // One write of the mirror: the run of the browser that made it and its number (written into the extension's storage with the state; the extension writes the pair back
 // when a pass that applied it is done).
 struct ContentBlockingWrite {
