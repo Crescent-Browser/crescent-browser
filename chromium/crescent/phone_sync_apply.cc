@@ -35,7 +35,6 @@
 #include "components/tabs/public/tab_interface.h"
 #include "content/public/browser/web_contents.h"
 #include "crescent/browser_import.h"
-#include "crescent/command_bar.h"
 #include "crescent/space_delete_policy.h"
 #include "crescent/removal_prefs.h"
 #include "crescent/folder_registry.h"
@@ -99,8 +98,8 @@ std::map<std::string, Place> Places(const std::set<std::string>* excluded_folder
 }
 
 // Whether anything is left in the Space or folder `container` (the browser's id), looked at now, straight at the browser, and never taken from a plan or a snapshot (docs/plans/removals-own-mark.md): a folder
-// inside it, a pin the Profile keeps, a pin or page in ANY window of the Profile (also one that is closing, a page still loading, a pin with no address, a pin that waits for its page's answer to leave), an
-// imported page not opened yet. A Space or folder that came by a marked deletion is removed only when none is left; a page made meanwhile survives. In doubt it is not empty: what cannot be read says "left"
+// inside it, a pin the Profile keeps, a pin in ANY window of the Profile (also one that is closing, a page still loading, a pin with no address, a pin that waits for its page's answer to leave), an
+// imported page not opened yet (not an ordinary Today page: those go to the Archive with the Space). A Space or folder that came by a marked deletion is removed only when none is left; a page made meanwhile survives. In doubt it is not empty: what cannot be read says "left"
 // (the rule is space_delete_policy.h: ContainerHoldsAnything; this gathers what it looks at).
 bool ContainerHoldsAnything(Profile* profile, const std::string& container, bool container_is_space) {
   PrefService* prefs = profile->GetPrefs();
@@ -127,8 +126,6 @@ bool ContainerHoldsAnything(Profile* profile, const std::string& container, bool
       content::WebContents* contents = tab->GetContents();
       if (tab->IsPinned()) {
         if (!IsFavorite(contents)) facts.pins.push_back({TabSpace(contents), TabFolder(contents)});  // (a Favorite is the Profile's, in every Space)
-      } else if (!IsSpaceFiller(tab)) {
-        facts.pages.push_back({SpaceForTab(window, tab)});  // (the Space's own empty page, which a window keeps when its last tab goes, is not one)
       }
     }
     return true;

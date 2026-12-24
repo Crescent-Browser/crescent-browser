@@ -1687,12 +1687,14 @@ void APartialRestoreIsNotAnUnpin() {
   full.added_ms = 1'700'000'000'001;
   full.snooze_until_ms = 1'800'000'000'002;
   full.favorite = true;
+  full.own_space = "own-space";  // (finding 14: the place the pin belongs while its tab stands elsewhere is kept with it, so that it survives a restart)
+  full.own_folder = "own-folder";
   const std::vector<RetainedPin> read = crescent::DecodeKeptPins(crescent::EncodeKeptPins({full}));
   // Every member by name, so that a field added to RetainedPin stops this compiling until it is saved (or, as the split view, is not).
   const auto fields = [](const RetainedPin& pin) {
-    const auto& [identity, space, folder, url, title, name, emoji, added_ms, split, favorite, snooze_until_ms] = pin;
+    const auto& [identity, space, folder, url, title, name, emoji, added_ms, split, favorite, snooze_until_ms, own_space, own_folder] = pin;
     (void)split;
-    return std::make_tuple(identity, space, folder, url, title, name, emoji, added_ms, favorite, snooze_until_ms);
+    return std::make_tuple(identity, space, folder, url, title, name, emoji, added_ms, favorite, snooze_until_ms, own_space, own_folder);
   };
   Check(read.size() == 1 && fields(read[0]) == fields(full), "every field of a saved pin is read back");
 }

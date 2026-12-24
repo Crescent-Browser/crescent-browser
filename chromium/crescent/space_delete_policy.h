@@ -27,14 +27,14 @@ inline constexpr bool SpaceHasPins(const SpaceHoldings& holdings) {
 }
 
 // What a Space or folder that has to be empty (the Hub has it in the Trash with its own mark) is looked at for, gathered straight from the browser by the host (phone_sync_apply.cc: ContainerHoldsAnything).
+// Only what is shared and not deleted keeps it: pins, folders, imported pages, what cannot be read. This computer's own Today pages do not: they go to the Archive and are closed with the Space (SyncMayDeleteSpace), and one opened
+// between the look and the removal goes the same way.
 struct ContainerFacts {
   struct Folder { std::string id, space, parent; };       // every folder of the Profile ("" parent: at the top of its Space)
   struct Pin { std::string space, folder; };               // a pin that is not a Favorite: one the Profile keeps, or a pinned tab of any window of the Profile, whatever state it is in
-  struct Page { std::string space; };                      // a page of Today in any window of the Profile that is not the Space's own empty page
   struct Imported { std::string space, parent; };          // an imported page not opened yet (not removed, not made a pin)
   std::vector<Folder> folders;
   std::vector<Pin> pins;
-  std::vector<Page> pages;
   std::vector<Imported> imported;
   bool unreadable = false;  // a list that is there and cannot be read: nothing can be said, so it is not empty
 };
@@ -56,9 +56,6 @@ inline bool ContainerHoldsAnything(const ContainerFacts& facts, const std::strin
     if (folder.id != container && in_container(folder.id)) return true;
   for (const ContainerFacts::Pin& pin : facts.pins)
     if ((container_is_space && pin.space == container) || (!pin.folder.empty() && in_container(pin.folder))) return true;
-  if (container_is_space)
-    for (const ContainerFacts::Page& page : facts.pages)
-      if (page.space == container) return true;
   for (const ContainerFacts::Imported& page : facts.imported)
     if ((container_is_space && page.space == container) || (!page.parent.empty() && in_container(page.parent))) return true;
   return false;

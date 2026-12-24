@@ -226,6 +226,21 @@ std::map<base::FilePath, Collected>& Snapshots() {
   return *snapshots;
 }
 
+// The pins whose tab stands where the start put it because its own place was gone, by identity: its own place, and the place it stands in. Seeded from what the Profile kept (CarriedPins), so that it outlives restarts.
+struct PutElsewhere {
+  std::string own_space, own_folder, space, folder;
+};
+std::vector<RetainedPin>& CarriedPins(Profile* profile);
+std::map<std::string, PutElsewhere>& PinsPutElsewhere(Profile* profile) {
+  static base::NoDestructor<std::map<base::FilePath, std::map<std::string, PutElsewhere>>> all;
+  const auto [it, first] = all->try_emplace(profile->GetPath());
+  if (first) {
+    for (const RetainedPin& pin : CarriedPins(profile))
+      if (!pin.own_space.empty() || !pin.own_folder.empty()) it->second[pin.identity] = {pin.own_space, pin.own_folder, pin.space, pin.folder};
+  }
+  return it->second;
+}
+
 // The pins of the snapshot, in its order.
 std::vector<RetainedPin> SnapshotPins(Profile* profile) {
   std::vector<RetainedPin> out;
@@ -246,6 +261,16 @@ std::vector<RetainedPin> SnapshotPins(Profile* profile) {
     pin.split = copy.split;
     pin.favorite = spec->second.favorite;
     pin.snooze_until_ms = spec->second.snooze_until_ms;
+    // Its own place, while its tab stands where the start put it (PinsPutElsewhere); once it stands anywhere else the memory ends.
+    auto& put = PinsPutElsewhere(profile);
+    if (const auto own = put.find(pin.identity); own != put.end()) {
+      if (own->second.space == pin.space && own->second.folder == pin.folder) {
+        pin.own_space = own->second.own_space;
+        pin.own_folder = own->second.own_folder;
+      } else {
+        put.erase(own);
+      }
+    }
     out.push_back(std::move(pin));
   }
   return out;
@@ -1003,7 +1028,7 @@ void BringBackKeptPins(Profile* profile) {
   // A pin put in another place than its own (its folder or Space is gone) is remembered as put there, until it stands anywhere else: sync tells the Hub it is displaced, and sends no move.
   for (const RetainedPin& pin : missing) {
     const auto was = std::ranges::find(carried, pin.identity, &RetainedPin::identity);
-    if (was != carried.end() && !pin.favorite && (was->space != pin.space || was->folder != pin.folder)) NotePinPutElsewhere(profile, pin.identity, pin.space, pin.folder);
+    if (was != carried.end() && !pin.favorite && (was->space != pin.space || was->folder != pin.folder)) NotePinPutElsewhere(profile, pin.identity, was->space, was->folder, pin.space, pin.folder);
   }
   // A pin whose Space was lost goes to the first Space. When that Space is a stand-in (a Home made for a Profile that lost its Spaces: workspace_registry.h) the pin is not the person's pin in it, and does not
   // make the Home theirs: it would be sent as a new Space of the Hub, with the pins moved into it.
@@ -1651,21 +1676,8 @@ void RehomeRetainedPins(Profile* profile, std::string_view from, std::string_vie
   }
 }
 
-namespace {
-std::map<std::pair<base::FilePath, std::string>, std::pair<std::string, std::string>>& PutElsewhere() {
-  static base::NoDestructor<std::map<std::pair<base::FilePath, std::string>, std::pair<std::string, std::string>>> put;
-  return *put;
-}
-}  // namespace
-
-void NotePinPutElsewhere(Profile* profile, const std::string& identity, const std::string& space, const std::string& folder) {
-  if (profile && !identity.empty()) PutElsewhere()[{profile->GetPath(), identity}] = {space, folder};
-}
-
-bool PinIsPutElsewhere(Profile* profile, const std::string& identity, const std::string& space, const std::string& folder) {
-  if (!profile) return false;
-  const auto found = PutElsewhere().find({profile->GetPath(), identity});
-  return found != PutElsewhere().end() && found->second.first == space && found->second.second == folder;
+void NotePinPutElsewhere(Profile* profile, const std::string& identity, const std::string& own_space, const std::string& own_folder, const std::string& space, const std::string& folder) {
+  if (profile && !identity.empty()) PinsPutElsewhere(profile)[identity] = {own_space, own_folder, space, folder};
 }
 
 void ForgetRetainedPin(Profile* profile, const std::string& identity, removals::Why why) {

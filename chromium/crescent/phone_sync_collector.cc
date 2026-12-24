@@ -344,7 +344,7 @@ std::optional<CollectedProfile> ReadProfile(Profile* profile, const std::vector<
       pin.space = kept.space;
       pin.folder = kept.folder;
       pin.favorite = kept.favorite;
-      pin.put_elsewhere = PinIsPutElsewhere(profile, kept.identity, kept.space, kept.folder);
+      pin.put_elsewhere = !kept.own_space.empty() || !kept.own_folder.empty();  // (the kept pin remembers where it belongs: its tab only stands elsewhere)
       // What a tab holds is the snooze; with no tab, what the Profile kept for the pin (RetainedPin: always the wake time it was kept with).
       {
         const auto held = live_pins.find(kept.identity);

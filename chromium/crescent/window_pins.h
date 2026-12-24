@@ -130,13 +130,18 @@ struct RetainedPin {
   // Its snooze as the Profile knows it (crescent/snooze_policy.h): 0 awake, else the wake time in milliseconds since the Unix epoch (a due pin keeps its time until it is opened, dismissed
   // or woken). Kept with the pin so that a tab made from it again is asleep as it was, and so that phone sync can tell a pin that sleeps from one that was never snoozed.
   int64_t snooze_until_ms = 0;
+  // Where the pin belongs when its tab stands somewhere else only because that place was gone at a start (PinsToBringBack put it at the top of a Space): its own Space and folder. Kept with the pin, so that it
+  // survives restarts; empty for a pin that stands where it belongs. It ends when the pin is moved (the tab no longer stands where it was put).
+  std::string own_space, own_folder;
 };
 
 // A retained pin as a Space's move gives it to the receiving Profile and compares it before the old Profile loses it: every field the Profile keeps. Every member is bound by name, so a field added
 // to RetainedPin stops this compiling until it is taken here (and in space_menu.cc's capture, which builds the pin to create from the same fields).
 inline PinRecord RetainedPinRecord(const RetainedPin& pin, size_t position) {
-  const auto& [identity, space, folder, url, title, name, emoji, added_ms, split, favorite, snooze_until_ms] = pin;
+  const auto& [identity, space, folder, url, title, name, emoji, added_ms, split, favorite, snooze_until_ms, own_space, own_folder] = pin;
   (void)space;
+  (void)own_space;
+  (void)own_folder;
   (void)split;  // (the split view is compared as a membership, with the Space's other splits: MoveContent::splits)
   PinRecord record;
   record.identity = identity;
@@ -169,10 +174,9 @@ std::optional<split_tabs::SplitTabVisualData> RetainedSplitLayout(Profile* profi
 // Profile no longer keeps them (they would otherwise read as pins whose Space has gone and be moved to another Space instead of trashed).
 void ForgetRetainedPins(Profile* profile, std::string_view space, const std::set<std::string>& folders, removals::Why why);
 
-// A pin the start put back in another place than the one it had, because its folder or Space was gone (PinsToBringBack): the place it was put in is remembered while the browser runs, so that sync does not
-// read it for a move the person made (the Hub still has it where it was). It is no longer so once the pin is anywhere else, whoever moved it.
-void NotePinPutElsewhere(Profile* profile, const std::string& identity, const std::string& space, const std::string& folder);
-bool PinIsPutElsewhere(Profile* profile, const std::string& identity, const std::string& space, const std::string& folder);
+// A pin the start put back in another place than the one it had, because its folder or Space was gone (PinsToBringBack): the kept pin remembers its own place (RetainedPin::own_space, own_folder) while its tab
+// stands where it was put, so that sync does not read it for a move the person made (the Hub still has it where it was), also after restarts. It ends when the pin is anywhere else, whoever moved it.
+void NotePinPutElsewhere(Profile* profile, const std::string& identity, const std::string& own_space, const std::string& own_folder, const std::string& space, const std::string& folder);
 
 // One pin the person closed on purpose, by a command that does it for them (deleting a Space or a folder, moving a Space to another Profile, a feed item that has left its folder): it is
 // no longer one of the Profile's pins either.

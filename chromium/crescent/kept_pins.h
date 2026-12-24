@@ -33,6 +33,8 @@ inline base::ListValue EncodeKeptPins(const std::vector<RetainedPin>& pins) {
     };
     text("space", pin.space);
     text("folder", pin.folder);
+    text("own_space", pin.own_space);
+    text("own_folder", pin.own_folder);
     text("title", pin.title);
     text("name", base::UTF16ToUTF8(pin.name));
     text("emoji", base::UTF16ToUTF8(pin.emoji));
@@ -66,6 +68,8 @@ inline std::vector<RetainedPin> DecodeKeptPins(const base::ListValue& list) {
     if (pin.identity.empty() || pin.url.empty() || !seen.insert(pin.identity).second) continue;
     pin.space = text("space");
     pin.folder = text("folder");
+    pin.own_space = text("own_space");
+    pin.own_folder = text("own_folder");
     pin.title = text("title");
     pin.name = base::UTF8ToUTF16(text("name"));
     pin.emoji = base::UTF8ToUTF16(text("emoji"));

@@ -6481,9 +6481,6 @@ void SpaceDeletePolicy() {
       in_folder.folders = {{"f1", "s1", ""}, {"f2", "s1", "f1"}};
       in_folder.pins = {{"s9", "f2"}};  // a pin whose own Space says another one, but which is in the folder
       CHECK(ContainerHoldsAnything(in_folder, "f1", false) && ContainerHoldsAnything(in_folder, "f2", false) && ContainerHoldsAnything(in_folder, "s1", true));
-      ContainerFacts today;
-      today.pages = {{"s1"}};
-      CHECK(ContainerHoldsAnything(today, "s1", true) && !ContainerHoldsAnything(today, "s2", true) && !ContainerHoldsAnything(today, "f1", false));  // a page of Today is in the Space, not in a folder
       ContainerFacts import;
       import.imported = {{"s1", ""}};
       CHECK(ContainerHoldsAnything(import, "s1", true) && !ContainerHoldsAnything(import, "s2", true));
