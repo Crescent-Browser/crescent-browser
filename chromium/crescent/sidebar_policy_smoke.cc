@@ -5781,13 +5781,13 @@ void MoveToPolicy() {
   {
     using crescent::RowContent;
     using crescent::RowPageState;
-    const std::string pin = RowPageState("http://a/", true, "s", "f", "Name", "E", 0);
+    const std::string page_state = RowPageState("http://a/", true, "s", "f", "Name", "E", 0);
     RowContent copied;
-    copied.pages["id1"] = {pin};
+    copied.pages["id1"] = {page_state};
     copied.folders["f"] = "{name:Reading}";
     RowContent now = copied;
     CHECK(!crescent::RowChangedSinceCopy(copied, now));
-    now.pages["id1"] = {pin};  // another window's copy in the same state
+    now.pages["id1"] = {page_state};  // another window's copy in the same state
     CHECK(!crescent::RowChangedSinceCopy(copied, now));
     for (const std::string& changed : {RowPageState("http://a/b", true, "s", "f", "Name", "E", 0),     // navigated
                                        RowPageState("http://a/", false, "s", "f", "Name", "E", 0),    // unpinned
@@ -5801,13 +5801,13 @@ void MoveToPolicy() {
       CHECK(crescent::RowChangedSinceCopy(copied, now));
     }
     now = copied;
-    now.pages["id1"] = {pin, RowPageState("http://a/", true, "s", "f", "Other", "E", 0)};  // a copy in one window differs
+    now.pages["id1"] = {page_state, RowPageState("http://a/", true, "s", "f", "Other", "E", 0)};  // a copy in one window differs
     CHECK(crescent::RowChangedSinceCopy(copied, now));
     now = copied;
     now.pages.erase("id1");  // closed
     CHECK(crescent::RowChangedSinceCopy(copied, now));
     now = copied;
-    now.pages["id2"] = {pin};  // added
+    now.pages["id2"] = {page_state};  // added
     CHECK(crescent::RowChangedSinceCopy(copied, now));
     now = copied;
     now.folders["f"] = "{name:Renamed}";
@@ -5819,10 +5819,10 @@ void MoveToPolicy() {
   // The command ids: a Space's row and the two fixed items are always kept, and the tab's own Profile is not starved by the others.
   {
     const auto alone = crescent::MoveSpaceIdBudget(10000, 3, 0);
-    CHECK_EQ(alone.per_own, (10000 - 2 - 3) / 3);
+    CHECK_EQ(alone.per_own, size_t{(10000 - 2 - 3) / 3});
     CHECK_EQ(alone.per_other, size_t{0});
     const auto both = crescent::MoveSpaceIdBudget(10000, 1, 4);
-    CHECK_EQ(both.per_own, (10000 - 2 - 5) / 2);
+    CHECK_EQ(both.per_own, size_t{(10000 - 2 - 5) / 2});
     CHECK(both.per_other * 4 + both.per_own + 5 + 2 <= 10000);
     CHECK(both.per_own >= (10000 - 7) / 2 - 1);
     const auto tiny = crescent::MoveSpaceIdBudget(5, 3, 3);
