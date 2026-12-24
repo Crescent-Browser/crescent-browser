@@ -8,6 +8,7 @@
 #include <initializer_list>
 #include <set>
 
+#include "native/core/config/base64.h"
 #include "native/core/config/canonical_json.h"
 #include "native/core/config/commands_map.h"  // ShownText
 #include "native/core/config/internal.h"
@@ -940,24 +941,6 @@ void Reader::CheckHistory() {
   }
 }
 
-// ---- A small base64 ----
-
-std::string Base64(std::string_view bytes) {
-  static constexpr std::string_view kAlphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-  std::string out;
-  for (size_t i = 0; i < bytes.size(); i += 3) {
-    const size_t left = bytes.size() - i;
-    uint32_t group = static_cast<uint32_t>(static_cast<unsigned char>(bytes[i])) << 16;
-    if (left > 1) group |= static_cast<uint32_t>(static_cast<unsigned char>(bytes[i + 1])) << 8;
-    if (left > 2) group |= static_cast<uint32_t>(static_cast<unsigned char>(bytes[i + 2]));
-    out.push_back(kAlphabet[(group >> 18) & 63]);
-    out.push_back(kAlphabet[(group >> 12) & 63]);
-    out.push_back(left > 1 ? kAlphabet[(group >> 6) & 63] : '=');
-    out.push_back(left > 2 ? kAlphabet[group & 63] : '=');
-  }
-  return out;
-}
-
 std::string HexToBytes(std::string_view hex) {
   const auto digit = [](char c) { return c >= 'a' ? c - 'a' + 10 : c - '0'; };
   std::string out;
@@ -1173,7 +1156,7 @@ std::string ModExtensionKey(std::string_view id) {
   std::string seed = "crescent/mod-key/1";
   seed.push_back('\0');
   seed.append(id);
-  return Base64(HexToBytes(Sha256Hex(seed)));
+  return EncodeBase64(HexToBytes(Sha256Hex(seed)));
 }
 
 

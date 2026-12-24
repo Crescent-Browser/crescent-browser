@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <map>
 #include <set>
+#include <utility>
 
 #include "native/core/config/internal.h"
 #include "native/core/config/toml.h"
@@ -266,6 +267,73 @@ EditResult RewriteInline(std::string_view text, const ParseResult& parsed, const
   return result;
 }
 
+// Keys that are not there yet, each on a line of its own, one below the other. `site` is where the first of them would be.
+struct NewKey {
+  std::string name;
+  std::string literal;
+};
+EditResult AddNewKeys(std::string_view text, const Layout& layout, const Site& site, const Path& table, const std::vector<NewKey>& keys, const Value& expected) {
+  const std::string eol = DetectEol(text);
+  // The first line is given its indentation by InsertLine.
+  const auto lines = [&](const std::string& before_key, const std::string& indent) {
+    std::string out;
+    for (const NewKey& key : keys) out += (out.empty() ? std::string() : eol + indent) + before_key + FormatKey(key.name) + " = " + key.literal;
+    return out;
+  };
+
+  if (table.empty()) {
+    const KeyValInfo* last = nullptr;
+    for (const KeyValInfo& kv : layout.keyvals) if (kv.header == -1) last = &kv;
+    if (last) {
+      const std::string indent = IndentOf(text, last->line_begin);
+      return Verify(expected, InsertLine(text, last->line_end, indent, lines("", indent), eol, false), false, true);
+    }
+    if (!layout.headers.empty()) {
+      const size_t pos = RootInsertPosition(text, layout);
+      const bool next_blank = pos < text.size() && BlankLine(text.substr(pos, std::min(text.find('\n', pos), text.size()) - pos));
+      return Verify(expected, InsertLine(text, pos, "", lines("", ""), eol, !next_blank), false, true);
+    }
+    std::string base(text);
+    if (text.size() > BomLength(text) && text.back() != '\n') base += eol;
+    if (!EndsWithBlankLine(base)) base += eol;
+    return Verify(expected, base + lines("", "") + eol, false, true);
+  }
+
+  if (site.existing == table.size()) {
+    // The table exists. As its own [section]?
+    int header_index = -1;
+    for (size_t h = 0; h < layout.headers.size(); ++h) {
+      const HeaderInfo& info = layout.headers[h];
+      if (info.path == table && !info.array_of_tables && !info.in_array) header_index = static_cast<int>(h);
+    }
+    if (header_index >= 0) {
+      size_t pos = layout.headers[static_cast<size_t>(header_index)].end;
+      std::string indent;
+      for (const KeyValInfo& kv : layout.keyvals) {
+        if (kv.header == header_index) { pos = kv.line_end; indent = IndentOf(text, kv.line_begin); }
+      }
+      return Verify(expected, InsertLine(text, pos, indent, lines("", indent), eol, false), false, true);
+    }
+    // Or by dotted keys in an enclosing section?
+    const KeyValInfo* last = nullptr;
+    size_t base = 0;
+    const std::vector<bool> heads = HeaderPrefixes(layout, table);
+    for (const KeyValInfo& kv : layout.keyvals) {
+      const size_t s = SectionSize(layout, kv);
+      if (s < table.size() && FullSize(layout, kv) > table.size() && KeyPathPrefix(layout, heads, kv, table, table.size())) {
+        last = &kv;
+        base = s;
+      }
+    }
+    if (last) {
+      const std::string indent = IndentOf(text, last->line_begin);
+      return Verify(expected, InsertLine(text, last->line_end, indent, lines(KeyText(table, base) + ".", indent), eol, false), false, true);
+    }
+  }
+  // A section that is not there yet (or only implied by a deeper one): add it at the end.
+  return Verify(expected, AppendSection(text, table, lines("", ""), eol), false, true);
+}
+
 }  // namespace
 
 EditResult SetValue(std::string_view text, const Path& path, const Value& value) {
@@ -304,59 +372,47 @@ EditResult SetValue(std::string_view text, const Path& path, const Value& value)
   }
 
   // 3. A new key.
-  const std::string eol = DetectEol(text);
-  const std::string key = FormatKey(path.back());
-  const Path table(path.begin(), path.end() - 1);
+  return AddNewKeys(text, layout, site, Path(path.begin(), path.end() - 1), {{path.back(), literal}}, expected);
+}
 
-  if (table.empty()) {
-    std::string line = key + " = " + literal;
-    const KeyValInfo* last = nullptr;
-    for (const KeyValInfo& kv : layout.keyvals) if (kv.header == -1) last = &kv;
-    if (last) return Verify(expected, InsertLine(text, last->line_end, IndentOf(text, last->line_begin), line, eol, false), false, true);
-    if (!layout.headers.empty()) {
-      const size_t pos = RootInsertPosition(text, layout);
-      const bool next_blank = pos < text.size() && BlankLine(text.substr(pos, std::min(text.find('\n', pos), text.size()) - pos));
-      return Verify(expected, InsertLine(text, pos, "", line, eol, !next_blank), false, true);
-    }
-    std::string base(text);
-    if (text.size() > BomLength(text) && text.back() != '\n') base += eol;
-    if (!EndsWithBlankLine(base)) base += eol;
-    return Verify(expected, base + line + eol, false, true);
+EditResult AddValues(std::string_view text, const Path& table, const std::vector<std::pair<std::string, Value>>& values) {
+  if (values.empty()) return Unchanged(text);
+  std::string why;
+  std::vector<NewKey> keys;
+  for (const auto& [name, value] : values) {
+    std::string literal;
+    if (!internal::ValidUtf8(name)) return Failure(EditStatus::kInvalidArgument, "a key is not valid UTF-8");
+    if (!Serialize(value, &literal, &why)) return Failure(EditStatus::kInvalidArgument, why);
+    keys.push_back({name, std::move(literal)});
   }
-
-  if (site.existing == table.size()) {
-    // The table exists. As its own [section]?
-    int header_index = -1;
-    for (size_t h = 0; h < layout.headers.size(); ++h) {
-      const HeaderInfo& info = layout.headers[h];
-      if (info.path == table && !info.array_of_tables && !info.in_array) header_index = static_cast<int>(h);
-    }
-    if (header_index >= 0) {
-      size_t pos = layout.headers[static_cast<size_t>(header_index)].end;
-      std::string indent;
-      for (const KeyValInfo& kv : layout.keyvals) {
-        if (kv.header == header_index) { pos = kv.line_end; indent = IndentOf(text, kv.line_begin); }
-      }
-      return Verify(expected, InsertLine(text, pos, indent, key + " = " + literal, eol, false), false, true);
-    }
-    // Or by dotted keys in an enclosing section?
-    const KeyValInfo* last = nullptr;
-    size_t base = 0;
-    const std::vector<bool> heads = HeaderPrefixes(layout, table);
-    for (const KeyValInfo& kv : layout.keyvals) {
-      const size_t s = SectionSize(layout, kv);
-      if (s < table.size() && FullSize(layout, kv) > table.size() && KeyPathPrefix(layout, heads, kv, table, table.size())) {
-        last = &kv;
-        base = s;
-      }
-    }
-    if (last) {
-      const std::string line = KeyText(path, base) + " = " + literal;
-      return Verify(expected, InsertLine(text, last->line_end, IndentOf(text, last->line_begin), line, eol, false), false, true);
-    }
+  if (!table.empty() && !ValidPath(table, &why)) return Failure(EditStatus::kInvalidArgument, why);
+  Layout layout;
+  const ParseResult parsed = internal::ParseWithLayout(text, ParseOptions(), &layout);
+  if (!parsed.ok) {
+    EditResult r = Failure(EditStatus::kParseError, "the text is not valid TOML: " + parsed.error.message);
+    r.parse_error = parsed.error;
+    return r;
   }
-  // A section that is not there yet (or only implied by a deeper one): add it at the end.
-  return Verify(expected, AppendSection(text, table, key + " = " + literal, eol), false, true);
+  Path path = table;
+  path.push_back(values.front().first);
+  const Site site = Walk(parsed.value, path);
+  if (site.blocked) return Failure(EditStatus::kUnsupported, "unsupported edit: a part of the path is a value, not a table");
+  if (FindInlineParent(layout, path)) {
+    EditResult r = Failure(EditStatus::kUnsupported, "unsupported edit: the table is written on one line, as name = { ... }");
+    r.reason = EditReason::kInlineTable;
+    return r;
+  }
+  Value expected = parsed.value;
+  for (const auto& [name, value] : values) {
+    path.back() = name;
+    if (Walk(expected, path).exact) {
+      EditResult r = Failure(EditStatus::kUnsupported, "unsupported edit: a key is there already");
+      r.reason = EditReason::kNameTaken;
+      return r;
+    }
+    if (!TreeSet(&expected, path, 0, value)) return Failure(EditStatus::kUnsupported, "unsupported edit: the path conflicts with the document");
+  }
+  return AddNewKeys(text, layout, site, table, keys, expected);
 }
 
 EditResult RemoveValue(std::string_view text, const Path& path, bool keep_comment) {

@@ -184,6 +184,9 @@ struct EditResult {
 
 // Sets `path` to `value`. See README.md for the exact rules.
 EditResult SetValue(std::string_view text, const Path& path, const Value& value);
+// Adds keys to `table`, in one step: the text that SetValue gives for one after the other, with the file parsed once and not once for each. Refused as a whole when one of them is
+// there already (kNameTaken), and when the table is written as name = { ... } (kInlineTable).
+EditResult AddValues(std::string_view text, const Path& table, const std::vector<std::pair<std::string, Value>>& values);
 // Removes the key at `path`. A key that is not there is not an error (changed = false). With `keep_comment`, a comment after the value stays, on a line of its own.
 EditResult RemoveValue(std::string_view text, const Path& path, bool keep_comment = false);
 // Gives the key at `from` the name `to`. Within one section only the key's own bytes change; a move to another table takes the value and the line's trailing

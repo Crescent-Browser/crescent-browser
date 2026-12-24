@@ -1477,10 +1477,18 @@ source_set("content_blocking_mirror") {
 portable_cpp("config_core") {
   kind = "source_set"
   sources = [
+    "native/core/config/base64.cc",
+    "native/core/config/base64.h",
     "native/core/config/boost_files.cc",
     "native/core/config/boost_files.h",
     "native/core/config/boost_write.cc",
     "native/core/config/boost_write.h",
+    "native/core/config/bundle.h",
+    "native/core/config/bundle_internal.h",
+    "native/core/config/bundle_make.cc",
+    "native/core/config/bundle_plan.cc",
+    "native/core/config/bundle_read.cc",
+    "native/core/config/bundle_rules.cc",
     "native/core/config/zap_css.cc",
     "native/core/config/zap_css.h",
     "native/core/config/canonical_json.cc",
@@ -1491,6 +1499,7 @@ portable_cpp("config_core") {
     "native/core/config/code_item.h",
     "native/core/config/code_trust.cc",
     "native/core/config/code_trust.h",
+    "native/core/config/command_bar_words.h",
     "native/core/config/command_registry.cc",
     "native/core/config/command_registry.h",
     "native/core/config/command_registry_table.h",

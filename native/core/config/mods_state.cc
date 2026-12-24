@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cstdint>
 
+#include "native/core/config/base64.h"
 #include "native/core/config/migrations.h"
 #include "native/core/config/mod_manifest.h"
 #include "native/core/config/mod_permissions.h"
@@ -11,42 +12,6 @@
 namespace crescent::config {
 
 namespace {
-
-// Standard base64 with padding, as base::Base64Decode reads it. Nullopt-like: returns false for anything else.
-bool DecodeBase64(std::string_view text, std::string* out) {
-  if (text.empty() || text.size() % 4 != 0) return false;
-  const auto value = [](char c) -> int {
-    if (c >= 'A' && c <= 'Z') return c - 'A';
-    if (c >= 'a' && c <= 'z') return c - 'a' + 26;
-    if (c >= '0' && c <= '9') return c - '0' + 52;
-    if (c == '+') return 62;
-    if (c == '/') return 63;
-    return -1;
-  };
-  out->clear();
-  for (size_t i = 0; i < text.size(); i += 4) {
-    const bool last = i + 4 == text.size();
-    int quad[4];
-    int padding = 0;
-    for (size_t k = 0; k < 4; ++k) {
-      const char c = text[i + k];
-      if (c == '=') {
-        if (!last || k < 2) return false;
-        ++padding;
-        quad[k] = 0;
-      } else {
-        if (padding > 0) return false;  // a digit after the padding
-        quad[k] = value(c);
-        if (quad[k] < 0) return false;
-      }
-    }
-    const uint32_t group = (static_cast<uint32_t>(quad[0]) << 18) | (static_cast<uint32_t>(quad[1]) << 12) | (static_cast<uint32_t>(quad[2]) << 6) | static_cast<uint32_t>(quad[3]);
-    out->push_back(static_cast<char>((group >> 16) & 0xFF));
-    if (padding < 2) out->push_back(static_cast<char>((group >> 8) & 0xFF));
-    if (padding < 1) out->push_back(static_cast<char>(group & 0xFF));
-  }
-  return true;
-}
 
 bool IsHash(std::string_view text) {
   if (text.size() != 64) return false;

@@ -140,6 +140,7 @@
 #include "crescent/superboost_zap.h"
 #include "crescent/workspace_commands.h"
 #include "crescent/workspace_registry.h"
+#include <native/core/config/command_bar_words.h>
 #include <native/core/config/links_map.h>
 #include <native/core/config/places.h>
 #include <native/core/config/program_rules.h>
@@ -302,7 +303,7 @@ struct Row {
 struct ActionSpec {
   int command;
   std::u16string_view name;
-  std::array<std::u16string_view, 3> aliases;
+  std::array<std::u16string_view, 3> aliases;  // native/core/config/command_bar_words.h
   // Points at a generated static icon; this table is a static constant.
   RAW_PTR_EXCLUSION const gfx::VectorIcon* icon;
   bool left;
@@ -334,40 +335,40 @@ constexpr size_t kActionCount = BUILDFLAG(IS_WIN) ? 21 : 16;
 const std::array<ActionSpec, kActionCount>& Actions() {
   static const std::array<ActionSpec, kActionCount> actions{{
       {kSplitRightCommandBarCommand, u"Add Right Split",
-       {u"split right", u"new split", u"split view"}, &kSplitSceneRightIcon, false, true},
+       config::CommandBarWordsOf("split.add_right"), &kSplitSceneRightIcon, false, true},
       {kSplitRightCommandBarCommand, u"Add Left Split",
-       {u"split left", u"", u""}, &kSplitSceneLeftIcon, true, false},
-      {kCreateSpaceCommand, u"Create Space", {u"new space", u"add space", u""},
+       config::CommandBarWordsOf("split.add_left"), &kSplitSceneLeftIcon, true, false},
+      {kCreateSpaceCommand, u"Create Space", config::CommandBarWordsOf("space.create"),
        &kAddIcon, false, false},
-      {kClearTodayCommand, u"Clear Today", {u"archive today", u"close today", u""},
+      {kClearTodayCommand, u"Clear Today", config::CommandBarWordsOf("today.clear"),
        &kDeleteIcon, false, false},
-      {kCopyCleanURLCommand, u"Copy URL", {u"copy link", u"copy current url", u""},
+      {kCopyCleanURLCommand, u"Copy URL", config::CommandBarWordsOf("url.copy_clean"),
        &vector_icons::kContentCopyIcon, false, true},
       {kToggleSidebarCommand, u"Toggle Sidebar",
-       {u"hide sidebar", u"show sidebar", u"sidebar"}, &kDockToLeftIcon, false, false},
+       config::CommandBarWordsOf("sidebar.toggle"), &kDockToLeftIcon, false, false},
       // Snapshots (crescent/snapshot_capture.h); Open Live Page only on a snapshot tab.
       // Blocking ads, trackers and cookie banners on this page's site (crescent/content_blocking_site.h); the row's title names what it will do.
-      {kToggleSiteBlockingCommand, u"Blocking on This Site", {u"turn off blocking", u"turn on blocking", u"block ads"},
+      {kToggleSiteBlockingCommand, u"Blocking on This Site", config::CommandBarWordsOf("site.toggle_blocking"),
        &vector_icons::kShieldIcon, false, false},
       // The page's SuperBoost (crescent/superboost_site.h); the row's title names what it will do.
-      {kToggleSuperBoostCommand, u"SuperBoost on This Site", {u"turn off superboost", u"turn on superboost", u"boost"},
+      {kToggleSuperBoostCommand, u"SuperBoost on This Site", config::CommandBarWordsOf("superboost.toggle_site"),
        &kBoltIcon, false, false},
       // Hide a part of the page for good (crescent/superboost_zap.h); the row's title is "Stop Zapping" while picking.
-      {kZapSuperBoostCommand, u"Zap an Element", {u"zap", u"hide element", u"remove element"},
+      {kZapSuperBoostCommand, u"Zap an Element", config::CommandBarWordsOf("superboost.zap"),
        &kBoltIcon, false, false},
-      {kTakeSnapshotCommand, u"Take Snapshot", {u"snapshot", u"save page", u"save a copy"},
+      {kTakeSnapshotCommand, u"Take Snapshot", config::CommandBarWordsOf("snapshot.take"),
        &kScreenshotRegionIcon, false, false},
-      {kOpenLivePageCommand, u"Open Live Page", {u"live page", u"original page", u""},
+      {kOpenLivePageCommand, u"Open Live Page", config::CommandBarWordsOf("snapshot.open_live_page"),
        &kOpenInNewIcon, false, true},
-      {IDC_OPTIONS, u"Settings", {u"preferences", u"options", u""},
+      {IDC_OPTIONS, u"Settings", config::CommandBarWordsOf("settings.open"),
        &vector_icons::kSettingsIcon, false, false},
-      {kWelcomeAction, u"Welcome to Crescent Browser", {u"onboarding", u"import browser", u""},
+      {kWelcomeAction, u"Welcome to Crescent Browser", config::CommandBarWordsOf("welcome.open"),
        &vector_icons::kCelebrationIcon, false, false},
-      {kGuideAction, u"Getting Started", {u"tutorial", u"learn crescent", u"guide"},
+      {kGuideAction, u"Getting Started", config::CommandBarWordsOf("guide.open"),
        &vector_icons::kLightbulbIcon, false, false},
-      {kModeOffAction, u"Turn Mode Off", {u"mode off", u"leave mode", u""},
+      {kModeOffAction, u"Turn Mode Off", config::CommandBarWordsOf("mode.off"),
        &vector_icons::kSettingsIcon, false, false},
-      {kModeShowAction, u"Show Modes", {u"modes", u"switch mode", u""},
+      {kModeShowAction, u"Show Modes", config::CommandBarWordsOf("mode.show"),
        &vector_icons::kSettingsIcon, false, false},
 #if BUILDFLAG(IS_WIN)
       {kBlankWindowCommand, u"Blank Window", {u"new blank window", u"empty window", u""},

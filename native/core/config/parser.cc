@@ -1,6 +1,7 @@
 // Copyright 2026 Crescent Authors. MIT License.
 // The TOML 1.0.0 parser. Written from the specification (https://toml.io/en/v1.0.0). Errors are returned, never thrown; input size and nesting are capped.
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <limits>
 #include <map>
@@ -669,7 +670,18 @@ class Parser {
 
 }  // namespace
 
+namespace {
+std::atomic<size_t> g_parsed_texts{0}, g_parsed_bytes{0};
+}  // namespace
+
+ParseWork ParseWorkSoFar() { return {g_parsed_texts.load(std::memory_order_relaxed), g_parsed_bytes.load(std::memory_order_relaxed)}; }
+void CountParse(size_t bytes) {
+  g_parsed_texts.fetch_add(1, std::memory_order_relaxed);
+  g_parsed_bytes.fetch_add(bytes, std::memory_order_relaxed);
+}
+
 ParseResult ParseWithLayout(std::string_view text, const ParseOptions& options, Layout* layout) {
+  CountParse(text.size());
   Parser parser(text, options, layout);
   return parser.Run();
 }

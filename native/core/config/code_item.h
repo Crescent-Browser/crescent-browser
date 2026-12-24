@@ -209,6 +209,10 @@ bool IsNativeBinary(std::string_view head);
 std::string PrintableCodeText(std::string_view text);
 // The same, never cut: for what a person reads in full before agreeing (a file shown in the approval prompt, a name).
 std::string WholeCodeText(std::string_view text);
+// For the raw text of a file, never cut, in which two different texts never look the same: "\u{202E}" that somebody typed and the character it stands for do not. Where a
+// backslash could be taken for the start of such a mark, or stands right before one, each backslash of the run is written twice: a mark is real when an odd number of them
+// stands before its "u{" or "x". Every other backslash is as it is. Use it once, on the text itself: a sentence that quotes a text already has marks in it.
+std::string ExactCodeText(std::string_view text);
 
 // ---- What changed ----
 

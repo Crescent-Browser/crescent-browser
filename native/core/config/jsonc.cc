@@ -508,8 +508,11 @@ class JsoncParser {
 
 }  // namespace
 
-ParseResult ParseJsonc(std::string_view text, const ParseOptions& options) { return JsoncParser(text, options, nullptr).Run(); }
+ParseResult ParseJsonc(std::string_view text, const ParseOptions& options) { return internal::ParseJsoncWithLayout(text, options, nullptr); }
 
-ParseResult internal::ParseJsoncWithLayout(std::string_view text, const ParseOptions& options, JsoncLayout* layout) { return JsoncParser(text, options, layout).Run(); }
+ParseResult internal::ParseJsoncWithLayout(std::string_view text, const ParseOptions& options, JsoncLayout* layout) {
+  CountParse(text.size());
+  return JsoncParser(text, options, layout).Run();
+}
 
 }  // namespace crescent::config

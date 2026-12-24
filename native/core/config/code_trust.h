@@ -196,8 +196,10 @@ struct QuarantineAddPlan {
 // What to do to add `incoming` (its `at` is now) to what is there. `approved` maps an item to the hash that was approved, which is never removed (`approved_hashes` holds
 // "<item>/<hash>" pairs as QuarantineApprovedKey makes them). At most five versions of an item stay, the oldest that is not approved going first; when the total is over
 // 64 MiB, the oldest versions that are neither approved nor the newest of their item go, any item's; when that is not enough, it is refused and nothing is removed.
+// Without `may_evict` it is refused when anything would have to go: what somebody sends must not push out what waits.
 std::string QuarantineApprovedKey(std::string_view item, std::string_view hash);
-QuarantineAddPlan PlanQuarantineAdd(const std::vector<QuarantinedVersion>& there, const QuarantinedVersion& incoming, const std::vector<std::string>& approved_hashes);
+QuarantineAddPlan PlanQuarantineAdd(const std::vector<QuarantinedVersion>& there, const QuarantinedVersion& incoming, const std::vector<std::string>& approved_hashes,
+                                    bool may_evict = true);
 
 // What the browser tells a person is waiting, and how an approval ended.
 struct WaitingVersions {
@@ -224,11 +226,15 @@ struct TrustBuild {
   std::vector<std::string> problems;  // why there is no item, as sentences without a full stop
   std::vector<std::string> warnings;
   size_t hidden_files = 0;            // a mod's files that start with a dot, left out of it
+  // A SuperBoost that keeps every rule and holds no code. There is no item, because there is nothing to approve, and `problems` says so. False for everything else, a
+  // SuperBoost with a mistake too: then the mistake comes first in `problems`.
+  bool data_only = false;
   bool Ok() const { return item.has_value(); }
 };
 // A boost's "*." sites are refused under a public suffix, and without a list of them (portable code has none) are not taken at all. The browser sets the list of Chromium's
 // registry once, at its start; a test sets its own. The callback is held atomically, so setting it from two threads is not a race, but it is a function with no state and the same function every time.
 void SetPublicSuffixCheck(bool (*is_public_suffix)(std::string_view host));
+bool (*PublicSuffixCheck())(std::string_view host);  // the one that was set, or null
 // `files` are the files found under the item's folder (or the one file of a script), as CodeFileInput says, with `bytes`. Every rule of the kind is applied (code_item.h,
 // mod_manifest.h for a mod, boost_files.h for a boost, which also has to hold code: a script, or a stylesheet that loads from the network), and ApprovalRefusal.
 TrustBuild BuildTrustItem(CodeKind kind, const std::string& id, std::vector<CodeFileInput> files);
@@ -287,6 +293,12 @@ struct DisplayChunk {
   bool operator==(const DisplayChunk&) const = default;
 };
 std::vector<DisplayChunk> ChunkForDisplay(std::string_view text, size_t most);
+
+// The bytes of a file as a person reads them: each kind of line end is one line break, a tab is four spaces, and every character that shows nothing or turns the reading
+// order round is written out (ExactCodeText). At most `most` bytes, by whole lines; `cut` says that it stops before the end.
+std::string ShownFileText(std::string_view bytes, size_t most, bool* cut);
+size_t ShownLineCount(std::string_view bytes);  // how many lines ShownFileText makes of all of it
+std::string FileSizeText(uint64_t bytes);  // "512 bytes", "3 KB", "2 MB"
 
 // What a version's files hold, by path: for the first version's whole text and for the change against the approved version.
 struct ApprovalFileBytes {

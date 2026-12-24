@@ -255,6 +255,24 @@ void VersionsKeptAndApproved() {
   bool lists_approved = false;
   for (const config::QuarantinedVersion& version : waiting.versions) lists_approved = lists_approved || version.hash == hashes.front();
   Check(waiting.whole && !lists_approved && waiting.versions.size() == count - 1, "what waits is every version but the approved one");
+
+  // What comes in a shared file has to be the files that were looked at, and pushes none of them out.
+  const std::map<std::string, std::string> before = Snapshot(w.Incoming());
+  const auto put_shared = [&](const std::string& id, const base::FilePath& from, const std::string& hash) {
+    return w.trust->PutFromSharedFile(config::CodeKind::kMod, id, from.AsUTF8Unsafe(), "work.crescent-bundle", hash, w.At(50));
+  };
+  const base::FilePath shared = w.MakeMod("shared", "alex.pomodoro", {{"notes.txt", "shared\n"}});
+  const config::QuarantinePut others = put_shared("alex.pomodoro", shared, hashes.back());
+  Check(!others.ok && config::IsQuarantineHash(others.hash) && others.hash != hashes.back(), "a shared file's mod with other files than were looked at is refused");
+  Check(!put_shared("alex.pomodoro", shared, std::string()).ok, "and one of which nobody says what they have to be");
+  Check(!put_shared("alex.pomodoro", shared, others.hash).ok, "and a sixth version");
+  Check(Snapshot(w.Incoming()) == before, "none of them changes anything");
+  const base::FilePath friends = w.MakeMod("friends", "alex.friends");
+  const std::string friends_hash = put_shared("alex.friends", friends, hashes.back()).hash;
+  const config::QuarantinePut added = put_shared("alex.friends", friends, friends_hash);
+  Check(added.ok && !added.evicted, "with room and the right files it waits");
+  const config::CodeOrigin origin = w.Shown(config::CodeKind::kMod, "alex.friends", added.hash);
+  Check(origin.from == config::OriginFrom::kBundle && origin.file == "work.crescent-bundle", "and says which file it came in");
 }
 
 // ---- The trust store ----

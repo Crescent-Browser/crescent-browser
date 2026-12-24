@@ -384,6 +384,11 @@ void PlanTests() {
   for (int i = 5; i >= 1; --i) same.push_back(V(item, H(i), 10));
   plan = PlanQuarantineAdd(same, V(item, H(6), 10), {});
   Check(plan.evict.size() == 1 && plan.evict[0].hash == H(1), "versions of one time: the lowest hash first");
+  // Who may not push anything out is refused instead, and nothing is named to go.
+  plan = PlanQuarantineAdd(there, V(item, H(6), 60), {}, false);
+  Check(plan.outcome == QuarantineAddPlan::Outcome::kRefused && plan.evict.empty() && Has(plan.reason, "there is no room for it beside what waits"), "the sixth, when nothing may go");
+  plan = PlanQuarantineAdd({V(item, H(1), 10)}, V(item, H(6), 60), {}, false);
+  Check(plan.outcome == QuarantineAddPlan::Outcome::kAdd, "and with room it is added");
   // Other items' versions do not count against five.
   std::vector<QuarantinedVersion> mixed = there;
   for (int i = 1; i <= 5; ++i) mixed.push_back(V("mod.alex.other", H(i), 1));
@@ -477,6 +482,18 @@ void BuildTests() {
   Check(sub.Ok() && sub.item->match->sites == std::vector<std::string>{"*.example.test"}, "a site and its subdomains: " + Joined(sub.problems) + (sub.item ? Joined(sub.item->match->sites) : ""));
   const TrustBuild data_only = BuildTrustItem(CodeKind::kBoost, "mail.example.test", {In("boost.toml", toml), In("style.css", "body { color: red }\n")});
   Check(!data_only.Ok() && Has(Joined(data_only.problems), "holds no code"), "a boost of local CSS is data, and needs no approval");
+  Check(data_only.data_only && data_only.problems.size() == 1 && data_only.name == "Wide mail", "and says so");
+  Check(!boost.data_only && !mod.data_only && !hook.data_only, "nothing else is only data");
+  // Data keeps the rules too, and the mistake comes before the sentence that it holds no code.
+  const auto not_data = [](const std::string& id, const std::vector<CodeFileInput>& inputs, const std::string& what) {
+    const TrustBuild built = BuildTrustItem(CodeKind::kBoost, id, inputs);
+    Check(!built.Ok() && !built.data_only && !built.problems.empty() && !Has(built.problems.front(), "holds no code"), what + ": " + Joined(built.problems));
+  };
+  const std::string css = "body { color: red }\n";
+  not_data("mail.example.test", {In("boost.toml", "sites = [\n"), In("style.css", css)}, "CSS with a boost.toml that is not TOML");
+  not_data("mail.example.test", {In("boost.toml", toml), In("style.css", css), In("other.txt", "x")}, "CSS beside a file a boost does not hold");
+  not_data("example.test", {In("boost.toml", "sites = [\"*.example.test\"]\n"), In("style.css", css)}, "CSS for a site with its subdomains, without a list of public suffixes");
+  not_data("Mail.Example", {In("style.css", css)}, "CSS in a folder with capitals");
   const TrustBuild remote_css = BuildTrustItem(CodeKind::kBoost, "mail.example.test", {In("boost.toml", toml), In("style.css", "@import url(https://x.example.test/a.css);\n")});
   Check(remote_css.Ok(), "a stylesheet that loads from the network is code");
   Check(!BuildTrustItem(CodeKind::kBoost, "mail.example.test", {In("boost.toml", "sites = [\n"), In("script.js", script)}).Ok(), "a boost.toml that is not TOML");
@@ -993,6 +1010,35 @@ void LimitsOnDiskTests() {
   Check(!Exists(c.data + "/Crescent Sync/incoming/mod.alex.pomodoro/" + hashes[1]) && !Exists(c.data + "/Crescent Sync/incoming/mod.alex.pomodoro/" + hashes[1] + ".origin.json") &&
             !Exists(c.data + "/Crescent Sync/incoming/mod.alex.pomodoro/" + hashes[1] + ".manifest.json"),
         "with its origin and manifest");
+
+  // From a shared file nothing is pushed out, and the hash counts before anything is touched.
+  Write(c.source + "/notes.txt", "version 6");
+  QuarantinePutRules rules;
+  rules.may_evict = false;
+  const std::vector<std::string> five = Tree(c.data);
+  const auto put = [&](const QuarantinePutRules& with) { return PutFolderInQuarantine(c.data, CodeKind::kMod, "alex.pomodoro", c.source, Folder(c.source), 106, {}, with); };
+  const QuarantinePut no_room = put(rules);
+  Check(!no_room.ok && no_room.evicted == 0 && Has(Joined(no_room.problems), "no room for it beside what waits") && Joined(Tree(c.data)) == Joined(five), "five wait, and nothing goes for a shared file");
+  // What a crash left behind is swept by a put, but not by one whose files are other ones.
+  Write(c.data + "/Crescent Sync/incoming/mod.alex.pomodoro/" + kHashA + ".partial/x", "left");
+  const std::vector<std::string> left = Tree(c.data);
+  rules.may_evict = true;
+  rules.expected_hash = hashes[2];
+  const QuarantinePut other_files = put(rules);
+  Check(!other_files.ok && other_files.evicted == 0 && Has(Joined(other_files.problems), "not the ones that were looked at") && Joined(Tree(c.data)) == Joined(left), "other files than were looked at change nothing");
+  rules.expected_hash = no_room.hash;
+  const QuarantinePut right = put(rules);
+  Check(right.ok && right.evicted == 1 && right.hash == no_room.hash && Joined(Tree(c.data)) != Joined(left), "the right hash is put: " + Joined(right.problems));
+
+  // The version that waits already, but its origin cannot be read: a shared file does not take it away, and a folder of the person's puts it right as before.
+  rules.may_evict = false;
+  const std::string origin_file = c.data + "/Crescent Sync/incoming/mod.alex.pomodoro/" + right.hash + ".origin.json";
+  Write(origin_file, "{", 0600);
+  const std::vector<std::string> as_it_was = Tree(c.data);
+  const QuarantinePut unread = put(rules);
+  Check(!unread.ok && Has(Joined(unread.problems), "waits already and cannot be read whole") && Joined(Tree(c.data)) == Joined(as_it_was) && Read(origin_file) == "{", "a version that waits and does not read stays");
+  const QuarantinePut mended = put(QuarantinePutRules());
+  Check(mended.ok && !mended.already_there && Read(origin_file) != "{", "and the person's own put mends it");
 
   // 64 MiB: three items of about 20 MiB, then a fourth that does not fit and is refused with nothing changed.
   Case big = NewCase();
@@ -1555,6 +1601,11 @@ void ClassifyTests() {
 }
 
 void ChunkTests() {
+  bool cut = true;
+  Equal(ShownFileText("a\r\nb\rc\n\td\xE2\x80\xAE", std::string::npos, &cut), "a\nb\nc\n    d\\u{202E}\n", "a file as a person reads it");
+  Check(!cut, "to its end");
+  Equal(ShownFileText("one\ntwo\nthree\n", 9, &cut), "one\ntwo\n", "and cut by whole lines");
+  Check(cut, "which is said");
   const auto joined = [](const std::vector<DisplayChunk>& chunks) {
     std::string out;
     for (const DisplayChunk& chunk : chunks) out += chunk.text;

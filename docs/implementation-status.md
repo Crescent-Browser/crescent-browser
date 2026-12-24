@@ -1,5 +1,109 @@
 # Implementation status — 2026-11-13
 
+## The core of shared files, after the third review (2026-12-24, `docs/plans/v0.2/step-8.md` section 5, row 8.13, branch `v0.2/bundle-core`)
+
+**What changed.** Nothing that a person sees yet. Each time the smaller rule that refuses was taken.
+- **Files that are not shown in full** (images, long scripts) have their name, their size and "Its contents are not shown" or how many lines are, also images, and also when a mod leaves. The item says how many there are.
+- **The home folder is found** when a character of it is written as `\u00e7`.
+- **A second SuperBoost for a site** is added, and its preview says that the site's command asks which one from then on.
+- **A shared key is not added** when `keybindings.toml` or Settings says anything about its command, a key or a removal. Before, it could bring back a shortcut that was cleared.
+- **A word with a dot, a slash or a colon** in it is not taken for a command, and does not leave: a search engine may have it in another spelling.
+- **A key leaves and arrives only when it is one on macOS, Linux and Windows.** One that comes with a warning here is not added, with the warning as the reason (Ctrl+Alt with a letter, on Windows).
+- **A box that is not ticked** takes no other item with it but what needs it. The menu sentence of a key no longer hangs on the other keys of the file.
+- **The work is bounded:** commands and keys go into their file together, and in halves when that fails, at most 100 tries. The files here are read about 8 times for a plan and 16 times for a choice, for 100 items as for 200.
+- **The items stand in the order of the writes**, and what is not written comes last.
+
+**Checks.** The core's tests, also with AddressSanitizer. **No Chromium build was made.**
+
+**Row 8.14** also fills in `boost_sites`: `BoostFile::sites` of every SuperBoost that is here, on or off. Unset: no SuperBoost is added. `BundlePlan::items()` is in the order to show; `BundlePlanItem::place` is the place in the file, for messages only.
+
+## The core of shared files, after the second review (2026-12-23, `docs/plans/v0.2/step-8.md` section 5, row 8.13, branch `v0.2/bundle-core`)
+
+**What changed.** Nothing that a person sees.
+- **Commands are read as the browser reads them** (`BundleHere::command_context`). Before, a chain here with a path of Windows was not seen, and a shared command could wake it.
+- **A write no longer stops the next one.** A theme that is written puts its base in use, and that stopped a theme built on it. Now `rests_on` says of the lists of themes, words and keys only that the item's own name is not in them. A test writes every kind of item in order to a pretend disk, and looks at it again before each write.
+- **The home folder is found** when an address has `+` and `%20` for its spaces, both at once too.
+- **A command without an alias** does not rest on the words of the search engines.
+- **Choices that Settings still holds** count (`saved_keys`): their key is taken, a key for their command would do nothing, and "already here" and what may leave go by them.
+- **The words of Crescent's own rows in the command bar** ("sidebar", "zap", "options") are taken. The list moved from `command_bar.cc` to `native/core/config/command_bar_words.h`, and both read it there.
+- **Quarantine:** when the same version waits already and does not read back whole, for example because its origin file is broken, a shared file is refused and the copy stays.
+- **The number of lines** of a text that is cut counts each kind of line end, as the text itself does.
+
+**Checks.** The core's tests, also with AddressSanitizer. **No Chromium build was made:** `command_bar.cc` with its moved words, and the files of the section below, have not been compiled.
+
+**Row 8.14** also fills in now:
+- `command_context`: the same `CommandContext` that `config_service.cc` gives `ResolveCommands` for `commands.jsonc`, and nothing more.
+- `saved_keys`: `SettingsKeysForFile`. It gives an empty list also for choices that it cannot read, so ask `ReadShortcutOverrides` first and leave the field unset then. The key of a choice for a command without an id goes into `keys_in_use`.
+- `search_keywords`: only the keywords of search engines and extensions.
+
+## The core of shared files, after the review (2026-12-23, `docs/plans/v0.2/step-8.md` section 5, row 8.13, branch `v0.2/bundle-core`)
+
+**What changed.** Still nothing that a person can open or save. One thing shows already, in the approval window: see "Marks".
+- **An addition wakes nothing up.** A line of the person's can name a command that is not there: a key, a sequence, a menu entry, a click on a widget. A shared command with that id would have made it work. Now the effective keys, menus and layout are compared before and after each command, and the command is refused when one changes. So a mistake in `keybindings.toml`, `menus.toml`, `layout.toml` or their files in `local/` stops every command of a shared file, with the line to fix.
+- **A theme in use** by a Profile, a Space or a file, whose folder is gone, is not added: the browser would look different at once.
+- **An alias** that is the word of a search engine, or of something else in the command bar, is refused.
+- **What was judged must still be so.** Each write has `rests_on`, and `BundleChangedSince` compares it with the disk right before the write.
+- **Quarantine.** `PutFolderInQuarantine` takes `QuarantinePutRules`: no version that waits may go, and the hash is compared before anything is changed. `CodeTrust::PutFromSharedFile` is the browser's way to it. `PutFolder` and `PutFetched` do what they did.
+- **The home folder** is found in percent-decoded text too, up to three times over, and with a `+` for a space. **The login name** as a word of its own gives a warning beside the item, and does not keep it here. Neither message repeats the text.
+- **Marks.** `\u{202E}` that somebody typed now reads `\\u{202E}`, in shared files and in the approval window. So it never looks like the real mark.
+- **A text that is cut** says its full size and how much of it is shown, and the item says how many of its files are cut. Themes, commands and keys are never cut.
+- **Keys.** An inline `all = { … }` is never written again, so it takes no key. "Already here" goes by what the key does on this system. A line in `[all]` that this system's section overrides does not leave.
+- **Also:** at most 16 folders in a file's path. `light.mode` leaves and arrives empty, and the item says when something was in it. A second key for a command that ships with one was refused by mistake, and can be added now.
+
+**Decisions.**
+- **The person's own hooks do not count.** A shared key for a harmless command, such as the next Space, can lead to the person's hook for a changed Space. The hook is theirs, and it runs whenever a Space changes, however that came about.
+- **A new key may become the one that menus show** for its command. The item says so. It is no reason to refuse, because the old key works as before.
+- **What is not known is refused:** no list of themes in use means no theme, no list of search words means no command with an alias, no list of keys in use means no key.
+- **The login name counts as a word** between anything but letters and digits, so `name-laptop` has it and `names` does not. A login name of one letter is not looked for.
+
+**Known limits.** As in the section below. A shared key's command is judged for itself, not for the person's hooks. The check right before a write cannot see a change in the moment between the two; the writes themselves (a new folder put in place in one step and never over something, `PublishFile` with `expects`) close that for the item's own file, but not for the other files that its answer rests on.
+
+**Checks.** The core's tests, also with AddressSanitizer. The random files now include lines here that name what arrives, and each time only what was ticked may be written, and every key, menu and widget has to do what it did. **No Chromium build was made:** `chromium/crescent/code_trust.{h,cc}` and the new checks in `code_trust_smoke.cc` have not been compiled.
+
+**Row 8.14** follows the lists in `bundle.h`, which changed. Beside what the section below says:
+- Fill the new fields of `BundleHere` (and those of the section above): `menus`, `local_menus`, `layout`, `local_layout`, `shipped_menus`, `shipped_layout`, `themes_in_use` (every Profile and Space, light and dark, the settings files, every mode, and the bases of the themes that are here), `search_keywords` and `keys_in_use`. The last three are "not known" until they are set.
+- Fill a `BundleHere` again right before **each** write and call `BundleChangedSince` with its `rests_on`.
+- Send code to quarantine with `PutFromSharedFile`, never with `PutFetched`.
+- Show `warnings` beside their items before Save… can be pressed, and texts and lists as "HOW 8.14 SHOWS IT" says.
+
+## The core of shared files (2026-12-23, `docs/plans/v0.2/step-8.md` section 5, row 8.13, branch `v0.2/bundle-core`)
+
+**What was built.** The pure core of the `.crescent-bundle` file, in `native/core/config/`. **Nothing in the browser calls it yet**, and a person sees nothing of it. So the manual is unchanged.
+- **`bundle.h`** has the format, the two sides and the steps that row 8.14 has to take, in order.
+- **`ReadBundle`** (`bundle_read.cc`): strict JSON and exactly the format, or the whole file is refused.
+- **`PlanBundle`** (`bundle_plan.cc`): for each item "will be added", "goes to review", "already here" or "not added" with the reason, and what a person sees of it, made from the bytes that would be written.
+- **`BundlePlan::Choose`**: the only way to get bytes. It judges everything again for the disk as it is at that moment. An item whose answer or whose look is another one now is not written, and is named.
+- **`ListShareable` and `MakeBundle`** (`bundle_make.cc`): every item there is, with the reason for what stays, and the file of what was ticked. The file is read back before it is given out.
+- **`bundle_rules.cc`** has the rules of each kind once, for what leaves and for what arrives.
+- **`code_trust.h`** says of a SuperBoost with no code whether it keeps every other rule (`TrustBuild::data_only`). Before, a mistake beside "holds no code" could stay unsaid. `ShownFileText` and `PublicSuffixCheck` are public now.
+- **`base64.h`** is the base64 that `mod_manifest.cc` and `mods_state.cc` each had. They use it now.
+
+**Decisions, where the plan left room.**
+- **A theme is `crescent.toml`, `colors.toml` and `light.mode`.** Other files of the folder stay here without a word, because no reader looks at them. A theme that arrives with another file is refused.
+- **An item may name only what ships with Crescent or is in the same file:** a theme's base, the commands of a chain, the command of a key. Else the same file would mean something else on each computer. When that other item is not added, neither is this one.
+- **A SuperBoost leaves switched off too**, by the same edit that Settings makes. A `boost.toml` that this edit would not touch is refused.
+- **Only keys that are pressed together.** Sequences, held keys, mouse buttons, swipes, a key that is turned off and a line with `priority` stay. The kind can grow later without a new number.
+- **The site of a command's address is in plain letters.** An international name needs its `xn--` form, so nobody has to tell a Cyrillic letter from a Latin one in a dialog.
+- **An addition may push nothing out** (the readers take 64 themes, 200 SuperBoosts and 200 commands), and may not change what another command or key here does. An entry of the person's that waits for the id would start to work, so the item is refused.
+- **`local/commands.jsonc` counts**, although the browser does not read it yet.
+- **Text that is written as base64 is refused.** So a person who reads the file finds every text as text.
+- **When Crescent does not know the home folder, nothing leaves.**
+
+**Cuts.** A mod that is here in another version is "not added", because a file only adds. A folder's permission to run files is not in the format, and mods have none. A left-out item has no text to look at in the dialog: it may be the private text.
+
+**Known limits.** A secret in UTF-16, or spelled with escapes inside a mod's file, is not found. Added commands are tried one after the other: 200 of them take about 0.1 seconds, and up to 2 seconds with very large files. So none of this may run on the UI thread. That the same version of a mod waits in quarantine already is not in the plan: the put says it.
+
+**Checks.** `crescent_config_bundle` (new), `crescent_config_code_trust`, `crescent_config_mod_manifest` and the rest of the core's tests. Random files, 1,500 at each run, are judged by other code than the plan's own: nothing that is written may run a program or hold code. No Chromium build was made. The new files are in `chromium/crescent/BUILD.gn` and were not compiled there.
+
+**To look at in a window:** nothing yet.
+
+**Row 8.14** follows the two lists in `bundle.h`. Take care of these:
+- Fill **`keys_in_use`** with the keys that the files do not show (a SuperBoost's, an extension's, one Settings saved before), and **`homes`** with the path as `$HOME` says it and with its links followed.
+- Give `ShippedThemes` and the shipped `commands.jsonc`. Without them, items are refused that could be added.
+- `folders` of `Choose` stand in the order they have to be written in. When one fails, go on: `BundleChangedSince` stops what needed it.
+- `keys_of_one_system` is for the sentence that many people need: their keys are of one system, and do not leave.
+- `PutFromSharedFile` takes a folder. Write the files of a `BundleReview` to a private one first.
+
 ## Theme look (2026-12-23, `docs/plans/v0.2/step-8.md` 3 and row 8.11, branch `v0.2/theme-look`)
 
 **What was built.**
