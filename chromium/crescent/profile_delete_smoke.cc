@@ -1314,13 +1314,16 @@ void AskedDeletions() {
   Check(AskedIdAtPress("", "Profile 3", known) == kC && AskedIdAtPress("", "Profile 2", known).empty() && AskedIdAtPress("not an id", "Profile 9", known).empty(), "else the only Profile known in the folder; with several, or none, no id");
   // When an intent nothing was found for may go (finding 13: never on a guess).
   AskedDeletion asked_a{kA, "Profile 2"}, asked_none{"", "Profile 9"}, asked_many{"", "Profile 2"};
-  Check(AskedEntryIsSettled(asked_a, /*folder_is_a_profile_now=*/true, true, true, known), "the Profile is still there: the deletion did not start, the intent goes");
-  Check(!AskedEntryIsSettled(asked_a, false, false, true, known), "the Profile is known and its folder is gone: the list's write settles it, not this");
-  Check(!AskedEntryIsSettled(asked_a, false, true, true, known), "the folder is on disk and is not that Profile: left");
-  Check(!AskedEntryIsSettled(asked_none, false, false, /*record_readable=*/false, known), "a record that could not be read decides nothing");
-  Check(AskedEntryIsSettled(asked_none, false, false, true, known), "a folder the host never knew a Profile in: nothing of it was sent");
-  Check(AskedEntryIsSettled(asked_many, false, false, true, known), "no id and several candidates: nobody is deleted, the intent goes");
-  Check(AskedEntryIsSettled({"44444444-4444-4444-8444-444444444444", "Profile 8"}, false, false, true, known), "an id the host never read: nothing of it was sent");
+  Check(AskedEntryIsSettled(asked_a, /*folder_is_a_profile_now=*/true, true, true, known, {}), "the Profile is still there: the deletion did not start, the intent goes");
+  Check(!AskedEntryIsSettled(asked_a, false, false, true, known, {}), "the Profile is known and its folder is gone: the list's write settles it, not this");
+  Check(!AskedEntryIsSettled(asked_a, false, true, true, known, {}), "the folder is on disk and is not that Profile: left");
+  Check(!AskedEntryIsSettled(asked_none, false, false, /*record_readable=*/false, known, {}), "a record that could not be read decides nothing");
+  Check(AskedEntryIsSettled(asked_none, false, false, true, known, {}), "a folder the host never knew a Profile in: nothing of it was sent");
+  Check(AskedEntryIsSettled(asked_many, false, false, true, known, {}), "no id and several candidates: nobody is deleted, the intent goes");
+  // The press itself reached the list before the kill: the list has the Profile, so the intent is settled (nobody else clears it: no start finds the Profile "lost" that the list already has).
+  Check(AskedEntryIsSettled(asked_a, false, false, true, known, {{kA, "Profile 2"}}) && AskedEntryIsSettled({"", "Profile 3"}, false, false, true, known, {{kC, "Profile 3"}}) && !AskedEntryIsSettled(asked_a, false, false, true, known, {{kB, "Profile 2"}}),
+        "a Profile the list has already settles its intent; another Profile of the same folder does not");
+  Check(AskedEntryIsSettled({"44444444-4444-4444-8444-444444444444", "Profile 8"}, false, false, true, known, {}), "an id the host never read: nothing of it was sent");
   // The folders' list for the deleted Profiles of a start: the person's intent matches one of the two Profiles that had the folder.
   DeletedList none;
   const DeletedList nuked = UnlistedNukedProfiles({"Profile 2"}, known, none);

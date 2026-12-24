@@ -2702,7 +2702,7 @@ void PhoneSync::CoverLostProfiles() {
               const bool still_a_profile = on_disk != absent.asked_ids.end() && manager->GetProfileAttributesStorage().GetProfileAttributesWithPath(path) && !IsProfileDirectoryMarkedForDeletion(path) &&
                                            std::ranges::find(self->chromium_deleted_at_start_, entry.folder) == self->chromium_deleted_at_start_.end() &&
                                            on_disk->second.has_value() && (entry.id.empty() || *on_disk->second == entry.id);
-              if (AskedEntryIsSettled(entry, still_a_profile, on_disk != absent.asked_ids.end(), absent.record_readable, self->profile_folders_)) self->ForgetAsked(entry);
+              if (AskedEntryIsSettled(entry, still_a_profile, on_disk != absent.asked_ids.end(), absent.record_readable, self->profile_folders_, self->deleted_)) self->ForgetAsked(entry);
             }
             self->asked_at_start_.clear();  // (what is left is looked at again at the next start, from the file)
           },

@@ -489,7 +489,8 @@ std::optional<AskedDeletion> AskedEntryFor(const std::vector<AskedDeletion>& ask
 std::string AskedIdAtPress(const std::string& loaded_id, const std::string& folder, const std::map<std::string, std::string>& known_folders);
 // Whether the start can let go of an entry nothing was found for: its folder still exists as a Profile of the browser (the deletion did not start or was called off), or the folder is gone and the host knows
 // no Profile there (nothing of it was ever sent). False while the record could not be read (nothing is decided on a guess), and for a Profile the host knows that is gone (it is settled by the list's write).
-bool AskedEntryIsSettled(const AskedDeletion& entry, bool folder_is_a_profile_now, bool folder_on_disk, bool record_readable, const std::map<std::string, std::string>& known_folders);
+// A Profile that is on the host's list of deleted Profiles already (`listed`: the write of the press itself reached the disk before the kill) is settled too: the list has it.
+bool AskedEntryIsSettled(const AskedDeletion& entry, bool folder_is_a_profile_now, bool folder_on_disk, bool record_readable, const std::map<std::string, std::string>& known_folders, const DeletedList& listed);
 
 // The ids of the Profiles on the list that a snapshot covers as gone: the deletions that are certain, not the ones that are only waiting, and not the ones the Hub has purged.
 std::vector<std::string> CoverableDeletedIds(const DeletedList& list);

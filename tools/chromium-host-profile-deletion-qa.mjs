@@ -54,7 +54,7 @@ const targets = async () => (await cdp.send('Target.getTargets')).targetInfos.fi
 const page = async e => { const r = await cdp.send('Runtime.evaluate', {expression: e, returnByValue: true, awaitPromise: true, userGesture: true}, sid); if (r.exceptionDetails) throw Error('page'); return r.result.value; };
 const step = () => page('window.crescentWelcome?.step'); const click = id => page(`document.getElementById('${id}').click()`);
 const start = async () => { await rm(join(profile, 'DevToolsActivePort'), {force: true}); child = spawn('/usr/bin/env', ['-i', 'HOME=' + homedir(), 'USER=' + process.env.USER, 'PATH=/usr/bin:/bin', 'TMPDIR=' + tmpdir(), 'LANG=en_US.UTF-8', binary, ...args(false)], {stdio: 'ignore'}); await connect(); await until(async () => (await targets()).length, 'a window'); };
-const stop = async () => { const gone = new Promise(ok => child.once('exit', ok)); cdp.send('Browser.close').catch(() => {}); await gone; child = null; try { cdp.close(); } catch {} await pause(1500); };
+const stop = async () => { const gone = new Promise(ok => child.once('exit', ok)); cdp.send('Browser.close').catch(() => {}); const timer = setTimeout(() => { try { process.kill(child.pid, 'SIGKILL'); } catch {} }, 60000); await gone; clearTimeout(timer); child = null; try { cdp.close(); } catch {} await pause(1500); };
 const kill = async () => { const gone = new Promise(ok => child.once('exit', ok)); process.kill(child.pid, 'SIGKILL'); await gone; child = null; try { cdp.close(); } catch {} await pause(500); };
 const localStateFile = join(profile, 'Local State');
 const editLocalState = async f => { const state = JSON.parse(await readFile(localStateFile, 'utf8')); f(state); await writeFile(localStateFile, JSON.stringify(state)); };
@@ -83,7 +83,7 @@ const listedInLocalState = async folder => !!(await read(localStateFile, {})).pr
 // The Hub's own counts, from the trace of its looks ("hub-look": live Spaces, nodes in the Trash): the library the other computers share.
 const looks = async () => (await readFile(trace, 'utf8').catch(() => '')).split('\n').filter(Boolean).flatMap(l => { try { const e = JSON.parse(l); return e.event === 'hub-look' ? [e] : []; } catch { return []; } });
 // The counts of a look made after this moment (one look is skipped: it may have begun before), so that what an earlier deletion trashed is counted already.
-const hubNow = async () => { const all = await looks(); if (!all.length) return null; const n = all.length; const last = await until(async () => { const now = await looks(); return now.length > n + 1 && now.at(-1); }, 'a look of the Hub', 900).catch(() => null); return last ? {spaces: last.hubSpaces, trashed: last.hubTrashed} : null; };
+const hubNow = async () => { const all = await looks(); if (!all.length) return null; const n = all.length; const last = await until(async () => { const now = await looks(); return now.length > n + 1 && now.at(-1); }, 'a look of the Hub', 3000).catch(() => null); return last ? {spaces: last.hubSpaces, trashed: last.hubTrashed} : null; };
 const sees = id => until(async () => (await recordOf(id)) === 'live', 'the record lists ' + id, 1800).then(() => true, () => false);
 try {
   await mkdir(join(dir, 'sources'), {recursive: true}); await mkdir(join(dir, 'downloads')); await mkdir(join(profile, 'Default'), {recursive: true});
@@ -108,6 +108,9 @@ try {
   if (!listed.every(([, ok]) => ok)) console.log(label, 'not listed:', listed.filter(([, ok]) => !ok).map(([n]) => n).join(','), JSON.stringify((await record()).slice(0, 6)));
   const idOf = name => folders[name].id;
 
+  const onlyC = process.argv.includes('--only-c');  // (just the crashes of c: the rest is skipped)
+  if (onlyC) await stop();
+  else {
   // a. the person's deletions
   for (const how of ['dialog', 'settings', 'manager']) {
     await press(names[how], how);
@@ -154,6 +157,7 @@ try {
     report(`e. its Hub Profile is on no list of deleted Profiles and is not trashed (record: ${await recordOf(held)}, listed: ${await inList(held)})`, !(await inList(held)) && (await recordOf(held)) !== 'gone');
     report(`e. and is still live in the shared library (the Hub's Spaces ${before?.spaces} -> ${after?.spaces}, in its Trash ${before?.trashed} -> ${after?.trashed})`, !!before && !!after && after.spaces === before.spaces && after.trashed === before.trashed); }
   await stop();
+  }
 
   // c. killed right after the person's press, twice: the press itself kills the browser (settings-and-die), so the intent on disk is what the browser wrote and nothing is put there by this tool.
   const askedFile = join(hubDir, 'asked-deletions.json');
@@ -170,7 +174,8 @@ try {
   { const intent = await askedNow();
     report('c. the browser was killed by the press, and the intent is on disk with the Profile\'s id and its folder (' + JSON.stringify(intent.map(e => e.folder)) + ')', intent.some(e => e.folder === names.killedgone && e.id === idOf('killedgone'))); }
   await rm(join(profile, names.killedgone), {recursive: true, force: true}); await editLocalState(state => { forgetInLocalState(state, names.killedgone); });
-  await start(); await pause(30000);
+  await start(); await pause(15000);
+  await until(async () => (await recordOf(idOf('killedgone'))) === 'gone', 'the record forgot it', 1200).catch(() => {});
   report(`c. killed after the press, the folder gone: still the person's (listed: ${await inList(idOf('killedgone'))}, record: ${await recordOf(idOf('killedgone'))})`, (await inList(idOf('killedgone'))) && (await recordOf(idOf('killedgone'))) === 'gone');
   report('c. and its intent is gone from the file once the list holds it', !(await askedNow()).some(e => e.folder === names.killedgone));
   await stop();

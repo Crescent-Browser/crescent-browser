@@ -721,7 +721,12 @@ std::string AskedIdAtPress(const std::string& loaded_id, const std::string& fold
   return candidates.size() == 1 ? candidates.front() : std::string();
 }
 
-bool AskedEntryIsSettled(const AskedDeletion& entry, bool folder_is_a_profile_now, bool folder_on_disk, bool record_readable, const std::map<std::string, std::string>& known_folders) {
+bool AskedEntryIsSettled(const AskedDeletion& entry, bool folder_is_a_profile_now, bool folder_on_disk, bool record_readable, const std::map<std::string, std::string>& known_folders, const DeletedList& listed) {
+  {
+    const std::vector<std::string> in_folder = ProfilesInFolder(known_folders, entry.folder);
+    const std::string id = !entry.id.empty() ? entry.id : in_folder.size() == 1 ? in_folder.front() : std::string();
+    if (!id.empty() && std::any_of(listed.begin(), listed.end(), [&](const DeletedProfile& profile) { return profile.id == id; })) return true;
+  }
   if (folder_is_a_profile_now) return true;  // it exists: the deletion did not start, or was called off
   if (!record_readable || folder_on_disk) return false;
   const std::vector<std::string> candidates = ProfilesInFolder(known_folders, entry.folder);
