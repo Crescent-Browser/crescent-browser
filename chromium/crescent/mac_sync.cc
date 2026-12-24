@@ -1345,7 +1345,10 @@ void MacSync::RescueAfterRound() {
             phone_sync::RescueRun run;
             run.state = std::move(state);
             const std::optional<std::string> record = phone_sync::ReadSyncFile(dir.AppendASCII(kPublishedFile));
-            if (!service || !record) return run;
+            if (!service || !record) {
+              run.error = !service ? "NOT_RUNNING" : "RECORD_UNREADABLE";  // (told, and tried again)
+              return run;
+            }
             return phone_sync::RescueOrphansNow([service](const std::string& action, const std::string& args) { return service->CallText(action, args); }, *record, profiles, std::move(run.state));
           },
           std::move(profiles), rescue_state_),
@@ -1362,7 +1365,7 @@ void MacSync::RescueAfterRound() {
                 self->requested_ = true;  // look again: what moved is the browser's to take, and what is waiting is seen a minute
                 self->not_before_ms_ = 0;
                 self->Tick();
-              }, self), base::Seconds(again));
+              }, self), base::Seconds(mass_removal::RescueDelaySeconds(again)));
             }
           },
           weak_.GetWeakPtr()));

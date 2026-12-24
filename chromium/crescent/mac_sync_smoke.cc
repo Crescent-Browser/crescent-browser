@@ -657,6 +657,7 @@ void RealMacRun() {
     Check(RescueProfiles(loaded, known, {}) == std::set<std::string>{"pa"}, "only a Profile that is loaded, known, and in the folder it was published from (pc is let go of, pb moved folders, pd is not known)");
     Check(RescueProfiles(loaded, known, {"Default"}).empty(), "and not one that is kept out");
     Check(RescueMayStart(false, false) && !RescueMayStart(true, false) && !RescueMayStart(false, true), "it starts only when none runs and no round's record waits to be written");
+    Check(RescueDelaySeconds(5) == kRescueThrottleSeconds && RescueDelaySeconds(30) == 30, "a pass asked for after a move waits for the throttle too: it would find it shut and ask for nothing again");
     Check(RescueAgainInSeconds(2, 0, false) == 5 && RescueAgainInSeconds(0, 1, false) == 30 && RescueAgainInSeconds(0, 0, true) == 30 && RescueAgainInSeconds(0, 0, false) == 0, "it asks again after a move, a wait, or a failure, and not otherwise");
   }
   {

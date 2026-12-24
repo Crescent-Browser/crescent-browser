@@ -1541,7 +1541,7 @@ void PhoneSync::ApplyRound() {
 void PhoneSync::RescueRound() {
   // Not while a round's record is waiting for the Profiles' files (record_commit_pending_): it would read the record from before that round (the commit asks again when it is written).
   if (view_.kind != View::Kind::kOn || !holder_ || !mass_removal::RescueMayStart(rescue_running_, record_commit_pending_) || move_hold_ || !profile_folders_loaded_ || base::TimeTicks::Now() < rescue_next_) return;
-  rescue_next_ = base::TimeTicks::Now() + base::Seconds(10);  // (not after every look: the orphans wait a minute anyway)
+  rescue_next_ = base::TimeTicks::Now() + base::Seconds(mass_removal::kRescueThrottleSeconds);  // (not after every look: the orphans wait a minute anyway)
   // The Profiles this computer holds NOW: loaded, with the id the Hub knows them by, in the folder it was published from. A Profile that was let go of or deleted (profile_folders_ remembers them) is not
   // this computer's to rescue anything for.
   std::vector<mass_removal::LoadedProfile> loaded;
@@ -1558,9 +1558,15 @@ void PhoneSync::RescueRound() {
           [](Holder* holder, base::FilePath file, std::set<std::string> profiles, crescent::sync::RescueState state) {
             RescueRun run;
             run.state = std::move(state);
-            if (!holder || !holder->service) return run;
+            if (!holder || !holder->service) {
+              run.error = "NOT_RUNNING";  // (told, and tried again)
+              return run;
+            }
             const std::optional<std::string> record = ReadSyncFile(file);
-            if (!record) return run;
+            if (!record) {
+              run.error = "RECORD_UNREADABLE";
+              return run;
+            }
             SyncHubService* service = holder->service.get();
             return RescueOrphansNow([service](const std::string& action, const std::string& args) { return service->Call(action, args); }, *record, profiles, std::move(run.state));
           },
@@ -1574,9 +1580,10 @@ void PhoneSync::RescueRound() {
             if (!run.error.empty()) self->Qa(base::DictValue().Set("event", "orphans-refused").Set("error", run.error));
             if (run.commands > 0) self->apply_again_ = true;  // what moved is the browser's to take
             if (const int again = mass_removal::RescueAgainInSeconds(run.commands, run.waiting, !run.error.empty())) {  // (a refusal or a sync that did not go through is tried again: nothing else would ask)
+              // The rescue asks for itself, at the later of the wanted time and the throttle (the apply round it follows would not run it before the throttle has passed).
               base::SequencedTaskRunner::GetCurrentDefault()->PostDelayedTask(FROM_HERE, base::BindOnce([](base::WeakPtr<PhoneSync> self) {
-                if (self) self->ApplyRound();
-              }, self), base::Seconds(again));
+                if (self) self->RescueRound();
+              }, self), base::Seconds(mass_removal::RescueDelaySeconds(again)));
             }
           },
           weak_factory_.GetWeakPtr()));
