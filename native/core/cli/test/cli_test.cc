@@ -6052,6 +6052,361 @@ void ControlScreenshot() {
   CheckCode(run({"screenshot"}, picture, [&](const std::string& path) { fs::remove_all(fs::path(path).parent_path()); }).result.code, 1, "a folder that went");
 }
 
+// `theme look`: the name is all the browser is told, the pictures go to new files only, and a check that failed is exit 1.
+void ControlThemeLook() {
+  g_section = "theme look";
+  ShortFolder root;
+  Check(!root.path.empty(), "a temporary folder");
+  const std::string data = root.path + "/data";
+  const Launch launch = Launched(root.path, data);
+  const std::string shots = fs::canonical(root.path).string() + "/shots";
+  PrivateFolder(shots);
+  const auto from_hex = [](std::string_view digits) {
+    const auto value = [](char c) { return c <= '9' ? c - '0' : c - 'a' + 10; };
+    std::string out;
+    for (size_t at = 0; at + 1 < digits.size(); at += 2) out += static_cast<char>(value(digits[at]) << 4 | value(digits[at + 1]));
+    return out;
+  };
+  // A real picture, black, 960 by 600 at one bit a pixel, as an image library wrote it.
+  const std::string bytes = from_hex(
+      "89504e470d0a1a0a0000000d49484452000003c000000258010000000085efb2ac0000005d4944415478daedc13101000000c2a0f54f6d0b2fa0000000000000000000000000"
+      "0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000078181ba70001d90cc86d0000"
+      "000049454e44ae426082");
+  // Others by their chunks, with the checksums a PNG has.
+  const auto number = [](size_t value) {
+    std::string out;
+    for (const int shift : {24, 16, 8, 0}) out += static_cast<char>(value >> shift & 0xFF);
+    return out;
+  };
+  const auto chunk = [&number](const std::string& type, const std::string& body) {
+    uint32_t sum = 0xFFFFFFFFu;
+    for (const char c : type + body) {
+      sum ^= static_cast<unsigned char>(c);
+      for (int bit = 0; bit < 8; ++bit) sum = sum & 1 ? sum >> 1 ^ 0xEDB88320u : sum >> 1;
+    }
+    return number(body.size()) + type + body + number(sum ^ 0xFFFFFFFFu);
+  };
+  const std::string signature("\x89PNG\r\n\x1a\n", 8);
+  const std::string header = chunk("IHDR", number(960) + number(600) + std::string("\x08\x02\0\0\0", 5));
+  const std::string pixels = chunk("IDAT", "pixels"), end = chunk("IEND", "");
+  const auto flipped = [&bytes](size_t at) {
+    std::string other = bytes;
+    other[at] = static_cast<char>(other[at] ^ 1);
+    return other;
+  };
+  const auto encoded = [](const std::string& raw) {
+    static constexpr std::string_view kDigits = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    std::string out;
+    for (size_t at = 0; at < raw.size(); at += 3) {
+      unsigned held = 0;
+      for (size_t i = 0; i < 3; ++i) held = held << 8 | (at + i < raw.size() ? static_cast<unsigned char>(raw[at + i]) : 0u);
+      for (size_t i = 0; i < 4; ++i) out += at + i <= raw.size() ? kDigits[held >> (18 - 6 * i) & 63] : '=';
+    }
+    return out;
+  };
+  const auto reply = [](const std::string& members) { return "{\"v\":1,\"id\":\"1\",\"ok\":true,\"data\":{" + members + "}}"; };
+  const auto refused = [](const std::string& code) { return "{\"v\":1,\"id\":\"1\",\"ok\":false,\"error\":{\"code\":\"" + code + "\",\"message\":\"No theme.\"}}"; };
+  const auto holding = [&encoded](const std::string& mode, const std::string& raw, int width = 960, int height = 600) {
+    return "{\"mode\":\"" + mode + "\",\"width\":" + std::to_string(width) + ",\"height\":" + std::to_string(height) + ",\"png\":\"" + encoded(raw) + "\"}";
+  };
+  const auto drawn = [&](const std::string& mode) { return holding(mode, bytes); };
+  const std::string light = drawn("light"), dark = drawn("dark");
+  const std::string light_checks = R"([{"mode":"light","name":"tab text on sidebar","ratio":"7.12","needed":"4.5","passed":true}])";
+  const std::string light_fails = R"([{"mode":"light","name":"tab text on sidebar","ratio":"4.1","needed":"4.5","passed":false}])";
+  const std::string good_checks =
+      R"([{"mode":"light","name":"tab text on sidebar","ratio":"7.12","needed":"4.5","passed":true},{"mode":"dark","name":"tab text on sidebar","ratio":"8.0","needed":"4.5","passed":true}])";
+  const std::string bad_checks =
+      R"([{"mode":"light","name":"tab text on sidebar","ratio":"7.12","needed":"4.5","passed":true},{"mode":"dark","name":"dim text on sidebar","ratio":"2.6","needed":"3.0","passed":false}])";
+  const auto look = [&](const std::string& pictures, const std::string& checks, const char* passed, const std::string& id = "harbor") {
+    return reply("\"id\":\"" + id + "\",\"name\":\"Harbor\",\"passed\":" + std::string(passed) + ",\"pictures\":[" + pictures + "],\"checks\":" + checks + ",\"warnings\":[\"nonsense is not a token\"]");
+  };
+  const std::string fine = look(light + "," + dark, good_checks, "true");
+  struct Ran {
+    Result result;
+    std::vector<std::string> seen;
+  };
+  const auto run = [&](std::vector<std::string> args, const std::string& answer, std::function<void(const std::string&)> before = {}) {
+    FakeBrowser browser(launch.socket, Answering({answer}));
+    args.insert(args.begin(), {"theme", "look"});
+    args.insert(args.end(), {"--user-data-dir", data});
+    cli::Environment env;
+    env.os = config::Os::kMac;
+    env.vars.emplace("HOME", root.path + "/home");
+    env.darwin_temp_dir = root.path;
+    std::ostringstream out, err;
+    cli::Context context{env, out, err};
+    context.control_timeouts = {10000, 30000};
+    context.before_change = std::move(before);
+    Ran ran;
+    ran.result.code = cli::Run(args, cli::DefaultCommands(), context);
+    ran.result.out = out.str();
+    ran.result.err = err.str();
+    ran.seen = browser.Stop();
+    return ran;
+  };
+  const auto held = [](const std::string& path) {
+    std::ifstream in(path, std::ios::binary);
+    return in ? std::string(std::istreambuf_iterator<char>(in), {}) : std::string("<none>");
+  };
+  const auto mode = [](const std::string& path) {
+    struct stat info = {};
+    return lstat(path.c_str(), &info) == 0 ? static_cast<int>(info.st_mode & 07777) : -1;
+  };
+  const auto temporaries = [&] {
+    size_t count = 0;
+    for (const std::string& name : NamesIn(root.path)) count += name.rfind("crescent-theme-look-", 0) == 0 ? 1 : 0;
+    return count;
+  };
+
+  Ran ran = run({"harbor", "--out", shots}, fine);
+  CheckCode(ran.result.code, 0, "a theme whose checks pass: " + ran.result.err);
+  CheckEq(ran.result.out,
+          shots + "/harbor-light.png\n" + shots + "/harbor-dark.png\nDrawings with sample words, not your window.\npassed  tab text on sidebar 7.12, needs 4.5 (light)\npassed  tab text on sidebar 8.0, needs 4.5 (dark)\nEvery contrast check passed.\n",
+          "the paths, what the pictures are, and the checks");
+  CheckHas(ran.result.err, "warning: nonsense is not a token", "what the loader left out");
+  for (const char* name : {"/harbor-light.png", "/harbor-dark.png"}) {
+    Check(held(shots + name) == bytes, std::string("the bytes the browser gave are in ") + name);
+    CheckEq(std::to_string(mode(shots + name)), std::to_string(0600), "for the user alone");
+  }
+  Check(NamesIn(shots).size() == 2, "nothing else is left in the folder");
+  {
+    const control::Parsed<control::Request> request = ran.seen.size() == 2 ? control::ParseRequest(ran.seen[1]) : control::Parsed<control::Request>();
+    std::string args;
+    Check(request && request.value->verb == "theme.look" && control::WriteJson(request.value->args, &args), "it asks theme.look");
+    CheckEq(args, R"({"theme":"harbor"})", "and the browser is told the name, not the folder");
+    Check(ran.seen.size() == 2 && ran.seen[1].find("shots") == std::string::npos, "nor anywhere else in the request");
+  }
+
+  // Again: what is there stays, and the browser is not asked.
+  ran = run({"harbor", "--out", shots}, fine);
+  CheckCode(ran.result.code, 2, "pictures that are there already");
+  Check(ran.seen.empty(), "no browser is asked");
+  const std::string half = shots + "/half";
+  PrivateFolder(half);
+  { std::ofstream(half + "/harbor-dark.png") << "mine"; }
+  CheckCode(run({"harbor", "--out", half}, fine).result.code, 2, "one of the two is there");
+  Check(held(half + "/harbor-dark.png") == "mine" && NamesIn(half).size() == 1, "it is as it was, and the other is not written");
+
+  // Where no folder is, and where the name is no theme's.
+  for (const std::string& bad : {std::string(""), shots + "/none", shots + "/harbor-light.png"}) {
+    ran = run({"harbor", "--out", bad}, fine);
+    CheckCode(ran.result.code, 2, "no folder for pictures: " + bad);
+    Check(ran.seen.empty(), "and no browser is asked");
+  }
+  Check(!fs::exists(shots + "/none"), "no folder is made");
+  for (const char* odd : {"", "..", "../harbor", "Harbor", "har bor", "harbor/", "h\xC3\xA4" "fen", "\x1b[2J", "abcdefghijklmnopqrstuvwxyz0123456"}) {
+    ran = run({odd}, fine);
+    CheckCode(ran.result.code, 2, std::string("no theme's name: ") + odd);
+    Check(ran.seen.empty(), "and no browser is asked");
+  }
+  CheckCode(run({}, fine).result.code, 2, "no name");
+  CheckCode(run({"harbor", "night"}, fine).result.code, 2, "two names");
+
+  // A check that failed is exit 1, with the pictures all the same.
+  Check(temporaries() == 0, "nothing was made in the temporary folder so far");
+  ran = run({"harbor"}, look(light + "," + dark, bad_checks, "false"));
+  CheckCode(ran.result.code, 1, "a check failed");
+  CheckHas(ran.result.out, "failed  dim text on sidebar 2.6, needs 3.0 (dark)\npassed  tab text", "it is named first, with its numbers and its mode");
+  CheckHas(ran.result.out, "1 of 2 contrast checks failed. The theme can be chosen all the same.", "and it is advice");
+  const std::string made = fs::path(ran.result.out.substr(0, ran.result.out.find('\n'))).parent_path().string();
+  Check(held(made + "/harbor-light.png") == bytes && held(made + "/harbor-dark.png") == bytes, "the pictures are in a new folder: " + made);
+  CheckEq(std::to_string(mode(made)), std::to_string(0700), "which is private");
+  Check(temporaries() == 1, "one folder a look");
+
+  const std::string json = shots + "/json";
+  PrivateFolder(json);
+  ran = run({"harbor", "--json", "--out", json}, look(light + "," + dark, bad_checks, "false"));
+  CheckCode(ran.result.code, 1, "--json exits 1 too");
+  CheckEq(ran.result.out,
+          R"({"success":true,"data":{"id":"harbor","name":"Harbor","passed":false,"pictures":[{"mode":"light","path":")" + json + R"(/harbor-light.png","width":960,"height":600},{"mode":"dark","path":")" + json +
+              R"(/harbor-dark.png","width":960,"height":600}],"checks":)" + bad_checks + R"(,"warnings":["nonsense is not a token"]}})" + "\n",
+          "--json, with paths and no picture in it");
+  CheckCode(run({"harbor", "--json"}, fine).result.code, 0, "--json, all passed");
+
+  const std::string largest = signature + header + chunk("IDAT", std::string(crescent::control::kMaxThemeLookPictureBytes - signature.size() - header.size() - end.size() - 12, 'p')) + end;
+  CheckCode(run({"harbor", "--json"}, look(light + "," + holding("dark", largest), good_checks, "true")).result.code, 0, "a picture of 2 MiB");
+
+  // A theme with one mode.
+  const std::string one = shots + "/one";
+  PrivateFolder(one);
+  ran = run({"lumen", "--out", one}, look(light, light_checks, "true", "lumen"));
+  CheckCode(ran.result.code, 0, "a theme that is always light");
+  CheckHas(ran.result.out, "one mode only", "it is said");
+  Check(NamesIn(one) == std::vector<std::string>{"lumen-light.png"}, "one picture");
+
+  // Both pictures are whole under private names before the first has its own. What goes wrong until then leaves nothing: here a file that comes to the second name.
+  const auto comes = [](const std::string& path) { std::ofstream(path) << "late"; };
+  const std::string late = shots + "/late";
+  PrivateFolder(late);
+  std::vector<std::string> steps;
+  ran = run({"harbor", "--out", late}, fine, [&](const std::string& path) {
+    steps.push_back(path + " " + std::to_string(NamesIn(late).size()));
+    if (path != late) return;
+    Check(!fs::exists(late + "/harbor-light.png") && !fs::exists(late + "/harbor-dark.png"), "neither has its name yet");
+    size_t whole = 0;
+    for (const std::string& name : NamesIn(late)) whole += held(late + "/" + name) == bytes ? 1 : 0;
+    Check(whole == 2, "and both are there, whole");
+    comes(late + "/harbor-dark.png");
+  });
+  CheckCode(ran.result.code, 1, "a file that came meanwhile");
+  Check(steps == std::vector<std::string>{late + " 2"}, "it is seen before the first is published");
+  CheckEq(held(late + "/harbor-dark.png"), "late", "is as it was");
+  Check(NamesIn(late) == std::vector<std::string>{"harbor-dark.png"}, "nothing else is there");
+  CheckHas(ran.result.err, "No picture was written.", "and that is said");
+  // One that comes after the first is published: the first stays, whoever's file has its name by then, and the message says which is there.
+  for (const bool other : {false, true}) {
+    const std::string half_done = shots + (other ? "/other" : "/first");
+    PrivateFolder(half_done);
+    ran = run({"harbor", "--out", half_done}, fine, [&](const std::string& path) {
+      if (!path.ends_with("dark.png")) return;
+      CheckEq(held(half_done + "/harbor-light.png"), bytes, "the first has its name by now");
+      if (other) {
+        fs::remove(half_done + "/harbor-light.png");
+        std::ofstream(half_done + "/harbor-light.png") << "mine";
+      }
+      comes(path);
+    });
+    CheckCode(ran.result.code, 1, "a second name that is taken at the last moment");
+    CheckEq(held(half_done + "/harbor-light.png"), other ? "mine" : bytes, "nothing is removed under a public name");
+    CheckEq(held(half_done + "/harbor-dark.png"), "late", "nor written over");
+    Check(NamesIn(half_done).size() == 2, "the private name is gone");
+    CheckHas(ran.result.err, half_done + "/harbor-dark.png meanwhile", "the one that is not there is named");
+    CheckHas(ran.result.err, "The other one was written: " + half_done + "/harbor-light.png.", "and the one that is");
+  }
+  // The same in a folder of its own, which then stays.
+  const size_t folders = temporaries();
+  ran = run({"harbor"}, fine, [&](const std::string& path) {
+    if (path.ends_with("dark.png")) comes(path);
+  });
+  CheckCode(ran.result.code, 1, "in a temporary folder too");
+  Check(temporaries() == folders + 1, "the folder with the first picture stays");
+  // One in which no picture has its name does not.
+  ran = run({"harbor"}, fine, [](const std::string& path) {
+    if (path.ends_with(".png")) return;
+    for (const std::string& name : NamesIn(path)) fs::remove(path + "/" + name);
+  });
+  CheckCode(ran.result.code, 1, "pictures that were taken away before they had their names");
+  CheckHas(ran.result.err, "No picture was written.", "that is said");
+  Check(temporaries() == folders + 1, "and the empty folder is removed");
+  // A private name that cannot be removed is told of.
+  ran = run({"harbor"}, fine, [](const std::string& path) {
+    if (!path.ends_with(".png")) chmod(path.c_str(), 0500);
+  });
+  CheckCode(ran.result.code, 1, "a folder that takes no name any more");
+  CheckHas(ran.result.err, "could not be removed", "and what is left in it is named");
+  Check(temporaries() == folders + 2, "it stays");
+  for (const std::string& name : NamesIn(root.path)) {
+    if (name.rfind("crescent-theme-look-", 0) == 0) chmod((root.path + "/" + name).c_str(), 0700);
+  }
+  // A folder in which nothing can be made.
+  const std::string closed = shots + "/closed";
+  PrivateFolder(closed);
+  chmod(closed.c_str(), 0500);
+  ran = run({"harbor", "--out", closed}, fine);
+  chmod(closed.c_str(), 0700);
+  CheckCode(ran.result.code, 1, "a folder in which nothing can be written");
+  CheckHas(ran.result.err, "could not be written", "is said");
+  Check(NamesIn(closed).empty(), "and nothing is in it");
+
+  // The folder is opened once: a link is followed then, and the pictures and the paths that are told are of the folder it led to, wherever that is by now.
+  PrivateFolder(shots + "/real");
+  PrivateFolder(shots + "/elsewhere");
+  fs::create_symlink("real", shots + "/link");
+  ran = run({"harbor", "--out", shots + "/link"}, fine, [&](const std::string& path) {
+    if (path != shots + "/real") return;
+    fs::remove(shots + "/link");
+    fs::create_symlink("elsewhere", shots + "/link");
+  });
+  CheckHas(ran.result.out, shots + "/real/harbor-light.png\n" + shots + "/real/harbor-dark.png\n", "a link that leads elsewhere since");
+  Check(NamesIn(shots + "/real").size() == 2 && NamesIn(shots + "/elsewhere").empty(), "the folder that was opened has the pictures");
+  PrivateFolder(shots + "/before");
+  ran = run({"harbor", "--out", shots + "/before"}, fine, [&](const std::string& path) {
+    if (path == shots + "/before") fs::rename(path, shots + "/after");
+  });
+  CheckHas(ran.result.out, shots + "/after/harbor-light.png\n" + shots + "/after/harbor-dark.png\n", "a folder that was renamed meanwhile is named as it is now");
+
+  // What is no look writes nothing, and leaves no folder.
+  const size_t before = temporaries();
+  const size_t most = crescent::control::kMaxThemeLookPictureBytes;
+  const auto padded = [&](size_t size) { return signature + header + chunk("IDAT", std::string(size - signature.size() - header.size() - end.size() - 12, 'p')) + end; };
+  const std::string smaller = chunk("IHDR", number(0) + number(600) + std::string("\x08\x02\0\0\0", 5));
+  const std::vector<std::pair<std::string, std::string>> no_pictures = {
+      {"none", ""},
+      {"one mode twice", light + "," + light},
+      {"three", light + "," + dark + "," + dark},
+      {"a mode that is a path", drawn("../x")},
+      {"no mode", drawn("")},
+      {"a number", "7"},
+      {"no bytes", R"({"mode":"light","width":960,"height":600})"},
+      {"no base64", R"({"mode":"light","width":960,"height":600,"png":"not base64"})"},
+      {"no PNG", holding("light", "not a picture")},
+      {"another size than it names", light + "," + holding("dark", bytes, 961)},
+      {"another height than it names", light + "," + holding("dark", bytes, 960, 599)},
+      {"a PNG that stops in a chunk", light + "," + holding("dark", bytes.substr(0, bytes.size() - 14))},
+      {"with no end", light + "," + holding("dark", signature + header + pixels)},
+      {"with nothing drawn", light + "," + holding("dark", signature + header + end)},
+      {"with an empty drawing", light + "," + holding("dark", signature + header + chunk("IDAT", "") + end)},
+      {"with something after its end", light + "," + holding("dark", bytes + pixels)},
+      {"with an end that holds something", light + "," + holding("dark", signature + header + pixels + chunk("IEND", "x"))},
+      {"with two headers", light + "," + holding("dark", signature + header + header + pixels + end)},
+      {"that does not begin with its header", light + "," + holding("dark", signature + pixels + header + pixels + end)},
+      {"whose first part only looks like a header", light + "," + holding("dark", signature + chunk("tEXt", header.substr(8, 13)) + pixels + end)},
+      {"with no width", light + "," + holding("dark", signature + smaller + pixels + end, 0)},
+      {"with a length outside of it", light + "," + holding("dark", signature + header + number(0xFFFFFFF4u) + "IDATpixelssum!" + end)},
+      {"with another bit in its header", light + "," + holding("dark", flipped(24))},
+      {"with another bit in its drawing", light + "," + holding("dark", flipped(60))},
+      {"with another bit in a checksum", light + "," + holding("dark", flipped(bytes.size() - 1))},
+      {"one byte over 2 MiB", light + "," + holding("dark", padded(most + 1))},
+      {"far over 2 MiB", light + "," + holding("dark", padded(most + 1000))},
+  };
+  for (const auto& [what, pictures] : no_pictures) CheckCode(run({"harbor"}, look(pictures, good_checks, "true")).result.code, 1, "no pictures: " + what);
+  // Whole pictures whose words do not fit them.
+  const auto check = [](const char* mode, const char* rest) { return "{\"mode\":\"" + std::string(mode) + "\"," + rest + "}"; };
+  const char* const whole = R"("name":"text","ratio":"7.0","needed":"4.5","passed":true)";
+  const std::vector<std::pair<std::string, std::string>> no_checks = {
+      {"for one of the two pictures", light_checks},
+      {"for a mode with no picture", "[" + check("light", whole) + "," + check("dark", whole) + "," + check("sepia", whole) + "]"},
+      {"for a mode with no picture instead of the dark one", "[" + check("light", whole) + "," + check("sepia", whole) + "]"},
+      {"one of them twice", "[" + check("light", whole) + "," + check("light", whole) + "," + check("dark", whole) + "]"},
+      {"with no name", "[" + check("light", whole) + "," + check("dark", R"("ratio":"7.0","needed":"4.5","passed":true)") + "]"},
+      {"with no ratio", "[" + check("light", whole) + "," + check("dark", R"("name":"text","needed":"4.5","passed":true)") + "]"},
+      {"that say no result", "[" + check("light", whole) + "," + check("dark", R"("name":"text","ratio":"7.0","needed":"4.5")") + "]"},
+      {"that are no objects", "[1]"},
+      {"that are no list", "{}"},
+  };
+  for (const auto& [what, checks] : no_checks) CheckCode(run({"harbor"}, look(light + "," + dark, checks, "true")).result.code, 1, "no checks: " + what);
+  CheckCode(run({"harbor"}, look(light, good_checks, "true")).result.code, 1, "checks for two modes and a picture of one");
+  CheckCode(run({"harbor"}, look(light + "," + dark, good_checks, "\"yes\"")).result.code, 1, "no answer to whether it passed");
+  // The one word, each check's word and the numbers have to agree.
+  CheckHas(run({"harbor"}, look(light, light_fails, "true")).result.err, "holds no look", "\"passed\" with a check that failed");
+  CheckHas(run({"harbor"}, look(light, light_checks, "false")).result.err, "holds no look", "\"failed\" with none");
+  for (const char* rest : {R"("ratio":"4.1","needed":"4.5","passed":true)", R"("ratio":"4.49","needed":"4.5","passed":true)", R"("ratio":"4.5","needed":"4.5","passed":false)",
+                           R"("ratio":"21.0","needed":"4.5","passed":false)", R"("ratio":"high","needed":"4.5","passed":true)", R"("ratio":"7.0","needed":"","passed":true)",
+                           R"("ratio":"1e9","needed":"4.5","passed":true)"}) {
+    const std::string said = "[" + check("light", (std::string(R"("name":"text",)") + rest).c_str()) + "]";
+    for (const char* passed : {"true", "false"}) CheckHas(run({"harbor"}, look(light, said, passed)).result.err, "holds no look", std::string("a check that its numbers do not bear out: ") + rest);
+  }
+  CheckCode(run({"harbor"}, look(light, "[" + check("light", R"("name":"text","ratio":"4.5","needed":"4.5","passed":true)") + "]", "true")).result.code, 0,
+            "just enough is enough");
+  CheckCode(run({"harbor"}, look(light + "," + dark, good_checks, "true", "tide")).result.code, 1, "a look at another theme");
+  Check(temporaries() == before + 1, "and none of the others left a file or a folder");
+  CheckCode(run({"harbor"}, look(light, "[]", "true")).result.code, 1, "no checks are no pass");
+  CheckCode(run({"harbor"}, reply("\"other\":1")).result.code, 1, "another reply");
+  CheckCode(run({"harbor"}, refused("not_found")).result.code, 1, "no such theme");
+  CheckHas(run({"harbor"}, refused("malformed_value")).result.err, "No theme. (malformed_value)", "the browser's reason is said");
+  CheckCode(run({"harbor"}, refused("busy")).result.code, 1, "another look is being drawn");
+  CheckCode(run({"harbor"}, refused("grant_required")).result.code, 4, "a refusal is exit 4");
+  Check(temporaries() == before + 1, "and no folder is left");
+  CheckCode(run({"harbor"}, fine, [](const std::string& path) { fs::remove_all(path); }).result.code, 1, "a folder that went");
+
+  // A message cannot write to the terminal.
+  ran = run({"harbor"}, look(light, R"([{"mode":"light","name":"a\u001b[2Jb","ratio":"1.0","needed":"4.5","passed":false}])", "false"));
+  CheckNo(ran.result.out, "\x1b", "a name is shown, not sent");
+  Result off = RunControl(root.path, {"theme", "look", "harbor", "--json", "--user-data-dir", root.path + "/other"});
+  CheckCode(off.code, 3, "no browser");
+  CheckHas(off.out, R"("code":"not_running")", "not_running");
+}
+
 // The verbs that read a page: what each sends, what it prints, and its exit codes.
 void ControlReads() {
   g_section = "reads";
@@ -7111,6 +7466,7 @@ int main(int argc, char** argv) {
   ControlPages();
   ControlReads();
   ControlScreenshot();
+  ControlThemeLook();
   ControlInstances();
   ControlBundle();
   CommandLines(box);

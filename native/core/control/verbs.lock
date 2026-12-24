@@ -70,3 +70,4 @@ theme.render theme render
 mods.list mods list
 mods.add mods add
 mods.update mods update
+theme.look theme look

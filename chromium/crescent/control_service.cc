@@ -102,6 +102,7 @@ ControlService::ControlService(ControlOptions options)
                                                     options_.prompt_hold);
   dispatcher_->SetLogReader(base::BindRepeating(&ControlService::ReadRecentLog, base::Unretained(this)));
   dispatcher_->SetReplyLimit(options_.reply_limit);
+  dispatcher_->SetLookLimit(options_.look_limit);
 }
 
 ControlService::~ControlService() {

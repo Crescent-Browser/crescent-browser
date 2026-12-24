@@ -337,12 +337,12 @@ inline const ThemePreset* FindPreset(const ThemeRef& theme, std::string_view id)
   return nullptr;
 }
 // The shade a theme has chosen when nothing else is: its default, else its first, else the rules' fallback.
-inline const ThemePreset& DefaultThemePreset(const ThemeRef& theme) {
-  const ThemeDefinition& data = ThemeData(theme);
+inline const ThemePreset& DefaultPresetOf(const ThemeDefinition& data, Theme rules) {
   for (const auto& preset : data.presets)
     if (preset.id == data.default_preset) return preset;
-  return data.presets.empty() ? FallbackThemePreset(theme.rules) : data.presets.front();
+  return data.presets.empty() ? FallbackThemePreset(rules) : data.presets.front();
 }
+inline const ThemePreset& DefaultThemePreset(const ThemeRef& theme) { return DefaultPresetOf(ThemeData(theme), theme.rules); }
 // The shade the theme draws with for `id`: that one, else its default.
 inline const ThemePreset& ThemePresetInEffect(const ThemeRef& theme, std::string_view id) {
   if (const ThemePreset* preset = FindPreset(theme, id)) return *preset;
@@ -702,31 +702,31 @@ void ApplyThemeTokens(const ThemeDefinition& data, bool colours_picked, ThemeTok
 // Sets each colour in `colours` on the field it names (what the palette rules work out, config::PaletteTokens).
 void ApplyColorTokens(const std::vector<config::TokenValue>& colours, ThemeTokens* tokens);
 
-inline bool ThemeIsDark(const ThemeSettings& s, bool system_dark) {
+inline bool ThemeIsDark(const ThemeDefinition& data, const ThemeSettings& s, bool system_dark) {
+  const ThemeScheme scheme = s.chosen_scheme.value_or(data.scheme);
   switch (s.theme.rules) {
     case Theme::kPrism:
     case Theme::kEclipse: return true;
     case Theme::kLumen: return false;
     case Theme::kPalette: {
       // "auto" is the palette's own mode; without its colours it is drawn as Prism is.
-      const auto& palette = ThemeData(s.theme).palette;
-      if (!palette) return true;
-      return s.scheme() == ThemeScheme::kAuto ? !palette->light : s.scheme() == ThemeScheme::kDark;
+      if (!data.palette) return true;
+      return scheme == ThemeScheme::kAuto ? !data.palette->light : scheme == ThemeScheme::kDark;
     }
     case Theme::kAfterglow:
     case Theme::kMeridian: break;
   }
-  return s.scheme() == ThemeScheme::kAuto ? system_dark : s.scheme() == ThemeScheme::kDark;
+  return scheme == ThemeScheme::kAuto ? system_dark : scheme == ThemeScheme::kDark;
 }
+inline bool ThemeIsDark(const ThemeSettings& s, bool system_dark) { return ThemeIsDark(ThemeData(s.theme), s, system_dark); }
 
 // The colours a look draws with: those picked, else its shade's, as its rules take them. One the rules do not use is 0.
 struct ThemeColours {
   PrismColor primary = 0, secondary = 0, tertiary = 0, accent = 0;
   bool operator==(const ThemeColours&) const = default;
 };
-inline ThemeColours LookColours(const ThemeSettings& s) {
+inline ThemeColours LookColours(const ThemeSettings& s, const ThemePreset& preset) {
   using themecolor::Mix;
-  const ThemePreset& preset = ThemePresetInEffect(s.theme, s.preset);
   ThemeColours c;
   switch (s.theme.rules) {
     case Theme::kPrism: break;
@@ -747,28 +747,35 @@ inline ThemeColours LookColours(const ThemeSettings& s) {
   }
   return c;
 }
+inline ThemeColours LookColours(const ThemeSettings& s) { return LookColours(s, ThemePresetInEffect(s.theme, s.preset)); }
 
 // Prism's own surface, the colour wash (not its Facets, nor a plain fill).
 inline bool ThemeIsColourWash(const ThemeTokens& t) {
   return t.theme == Theme::kPrism && t.sidebar_fill == SidebarFill::kGradient && t.sidebar_top != t.sidebar_bottom;
 }
 
-inline ThemeTokens ResolveTheme(const ThemeSettings& s, bool system_dark) {
+inline ThemeTokens ResolveTheme(const ThemeSettings& s, bool system_dark);
+// The tokens of a look whose theme says `data` and whose shade is `preset`. The catalogs are not asked, so the theme need not be in one: `crescent theme look`
+// draws a theme from its files this way, with nothing installed. Everything else asks ResolveTheme.
+inline ThemeTokens ResolveThemeWith(const ThemeDefinition& data, const ThemePreset& preset, const ThemeSettings& s, bool system_dark) {
   using themecolor::Mix;
   using themecolor::WithAlpha;
   constexpr PrismColor kWhite = PrismRGB(0xFF, 0xFF, 0xFF);
   constexpr PrismColor kBlack = PrismRGB(0, 0, 0);
   // A palette theme whose colours are gone (its folder was removed while it was in use) is drawn as Prism.
-  if (s.theme.rules == Theme::kPalette && !ThemeData(s.theme).palette) {
+  if (s.theme.rules == Theme::kPalette && !data.palette) {
     ThemeSettings prism_settings = s;
     prism_settings.theme = Theme::kPrism;
     return ResolveTheme(prism_settings, system_dark);
   }
   ThemeTokens t;
   t.theme = s.theme.rules;
-  t.dark = ThemeIsDark(s, system_dark);
-  const ThemePreset* preset = &ThemePresetInEffect(s.theme, s.preset);
-  const ThemeColours colours = LookColours(s);
+  t.dark = ThemeIsDark(data, s, system_dark);
+  const ThemeColours colours = LookColours(s, preset);
+  // The person's, else the theme's own (ThemeSettings::grain and the rest, without the catalogs).
+  const int grain = s.chosen_grain.value_or(data.grain);
+  const int glow = s.chosen_glow.value_or(data.glow);
+  const SidebarTexture texture = s.chosen_texture.value_or(data.texture);
 
   switch (s.theme.rules) {
     case Theme::kPrism: {
@@ -803,7 +810,7 @@ inline ThemeTokens ResolveTheme(const ThemeSettings& s, bool system_dark) {
       t.seed = t.accent;
       t.seed_variant = mono ? SeedVariant::kNeutral : SeedVariant::kTonalSpot;
       // Prism's own surface is the colour wash, one for every Space. The facets are drawn over the flat void above, only where the Facets texture is picked.
-      if (s.texture() != SidebarTexture::kFacets) {
+      if (texture != SidebarTexture::kFacets) {
         t.sidebar_fill = SidebarFill::kGradient;
         t.sidebar_top = mono ? prism::kMonoWashTop : prism::kWashTop;
         t.sidebar_bottom = mono ? prism::kMonoWashBottom : prism::kWashBottom;
@@ -822,7 +829,7 @@ inline ThemeTokens ResolveTheme(const ThemeSettings& s, bool system_dark) {
       const PrismColor c3 = colours.tertiary;  // 0: two colours
       const PrismColor accent_light = colours.accent;
       t.toolbar_style = ToolbarStyle::kHidden;
-      t.grain_alpha = s.grain() * 255 * 26 / (100 * 100);  // up to ~.26 opacity
+      t.grain_alpha = grain * 255 * 26 / (100 * 100);  // up to ~.26 opacity
       t.content_inset = 8;
       t.content_radius = 12;
       t.panel_radius = 14;
@@ -832,7 +839,7 @@ inline ThemeTokens ResolveTheme(const ThemeSettings& s, bool system_dark) {
         t.sidebar_bottom = themecolor::EnsureContrast(c2, t.text, 7.0, kWhite);
         if (c3) t.sidebar_middle = themecolor::EnsureContrast(c3, t.text, 7.0, kWhite);
         t.frame = t.sidebar_bottom;
-        t.glow = WithAlpha(PrismRGB(0xFF, 0xC4, 0x96), static_cast<uint32_t>(150 * s.glow() / 100));
+        t.glow = WithAlpha(PrismRGB(0xFF, 0xC4, 0x96), static_cast<uint32_t>(150 * glow / 100));
         const PrismColor mid = c3 ? t.sidebar_middle : Mix(t.sidebar_top, t.sidebar_bottom, 0.5);
         t.text_dim = Mix(mid, t.text, 0.62);
         t.icon = Mix(mid, t.text, 0.75);
@@ -853,7 +860,7 @@ inline ThemeTokens ResolveTheme(const ThemeSettings& s, bool system_dark) {
         if (c3) t.sidebar_middle = themecolor::EnsureContrast(Mix(c3, PrismRGB(0x12, 0x12, 0x16), 0.76), t.text, 9.0, kBlack);
         const PrismColor mid = c3 ? t.sidebar_middle : Mix(t.sidebar_top, t.sidebar_bottom, 0.5);
         t.frame = t.sidebar_bottom;
-        t.glow = WithAlpha(c1, static_cast<uint32_t>(36 * s.glow() / 100));
+        t.glow = WithAlpha(c1, static_cast<uint32_t>(36 * glow / 100));
         t.text_dim = Mix(t.sidebar_top, t.text, 0.5);
         t.icon = Mix(t.sidebar_top, t.text, 0.72);
         t.separator = Mix(t.sidebar_top, kWhite, 0.08);
@@ -942,7 +949,7 @@ inline ThemeTokens ResolveTheme(const ThemeSettings& s, bool system_dark) {
       t.seed_variant = SeedVariant::kNeutral;
       // Only the shade the shipped Eclipse file itself gives: a stored "pixel" while the file cannot be read draws the plain fallback, and a theme of the person's
       // own that writes a shade "pixel" sets what it wants in its [tokens].
-      if (preset->pixel_surfaces) {
+      if (preset.pixel_surfaces) {
         // The iOS Pixel icon's dark screen, magenta phosphor and green cursor.
         t.sidebar_top = t.sidebar_bottom = 0xFF141621u;
         t.frame = t.toolbar = 0xFF10121Bu;
@@ -1007,15 +1014,15 @@ inline ThemeTokens ResolveTheme(const ThemeSettings& s, bool system_dark) {
     }
     case Theme::kPalette: {
       // Which token comes from which colour, and what is nudged to stay readable: config::kPaletteMapping and config::PaletteTokens.
-      const config::PaletteTheme palette = config::PaletteInMode(*ThemeData(s.theme).palette, !t.dark);
+      const config::PaletteTheme palette = config::PaletteInMode(*data.palette, !t.dark);
       const PrismColor accent = colours.primary ? colours.primary : palette.accent;
       ApplyColorTokens(config::PaletteTokens(palette, accent), &t);
       t.content_inset = 8;
       t.content_radius = 12;
       t.panel_radius = 12;
       t.seed_variant = SeedVariant::kNeutral;
-      t.glow = s.glow() > 0 ? WithAlpha(accent, static_cast<uint32_t>(36 * s.glow() / 100)) : 0;
-      t.grain_alpha = s.grain() * 255 * 26 / (100 * 100);
+      t.glow = glow > 0 ? WithAlpha(accent, static_cast<uint32_t>(36 * glow / 100)) : 0;
+      t.grain_alpha = grain * 255 * 26 / (100 * 100);
       break;
     }
   }
@@ -1042,12 +1049,15 @@ inline ThemeTokens ResolveTheme(const ThemeSettings& s, bool system_dark) {
       t.dark ? PrismRGB(0xFF, 0x8F, 0x85) : PrismRGB(0xB3, 0x1B, 0x1B), t.page_bar, 4.5, ink);
 
   // A Space look: its texture, and its grain in every theme.
-  t.texture = s.texture();
+  t.texture = texture;
   if (t.texture == SidebarTexture::kSmooth) t.sidebar_fill = SidebarFill::kGradient;
   if (t.texture == SidebarTexture::kFacets) t.sidebar_fill = SidebarFill::kFacets;
-  if (s.space_look) t.grain_alpha = s.grain() * 255 * 26 / (100 * 100);
-  ApplyThemeTokens(ThemeData(s.theme), s.custom1.has_value(), &t);
+  if (s.space_look) t.grain_alpha = grain * 255 * 26 / (100 * 100);
+  ApplyThemeTokens(data, s.custom1.has_value(), &t);
   return t;
+}
+inline ThemeTokens ResolveTheme(const ThemeSettings& s, bool system_dark) {
+  return ResolveThemeWith(ThemeData(s.theme), ThemePresetInEffect(s.theme, s.preset), s, system_dark);
 }
 
 // One tile of the Space theme editor: a theme with one of its shades.

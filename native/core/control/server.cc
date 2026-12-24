@@ -8,6 +8,7 @@
 #include "native/core/config/code_item.h"
 #include "native/core/config/command_registry.h"
 #include "native/core/config/mods_page.h"
+#include "native/core/config/theme_files.h"
 #include "native/core/control/actions.h"
 #include "native/core/control/capabilities.h"
 #include "native/core/control/command_classes.h"
@@ -32,7 +33,7 @@ constexpr auto kArrives = std::to_array<Arrives>({
     {"get.styles", "4.8"},
 });
 
-constexpr auto kAnswered = std::to_array<std::string_view>({"status", "log", "config.reload", "theme.check", "theme.render", "mods.list", "mods.add", "mods.update", "commands.list", "commands.run", "tabs.list",
+constexpr auto kAnswered = std::to_array<std::string_view>({"status", "log", "config.reload", "theme.check", "theme.render", "theme.look", "mods.list", "mods.add", "mods.update", "commands.list", "commands.run", "tabs.list",
                                                             "spaces.list", "pins.list", "folders.list", "tabs.open", "tabs.close",
                                                             "tabs.archive", "tabs.mute", "spaces.new", "spaces.switch", "tabs.move", "pins.add",
                                                             "pin", "pins.move", "folders.new", "folders.move", "open", "back", "forward",
@@ -444,6 +445,7 @@ std::optional<Error> CheckRequest(const Request& request, std::span<const Profil
   if (std::optional<Error> error = CheckActionArgs(request)) return error;
   if (std::optional<Error> error = CheckPageArgs(request)) return error;
   if (std::optional<Error> error = CheckModArgs(request)) return error;
+  if (std::optional<Error> error = CheckLookArgs(request)) return error;
   if (verb->name != "commands.run") {
     // A list asked for with its addresses needs the grant to read them, and is asked like anything that needs one.
     *capability = AsksForAddresses(request) ? "tabs.read" : verb->capability;
@@ -566,6 +568,88 @@ Json ThemedData(const config::ThemedStatus& status) {
   if (!status.targets_error.empty()) out.Set("targetsError", shown(status.targets_error));
   if (status.record_failed) out.Set("recordFailed", true);
   if (status.hook_paused) out.Set("hookPaused", true);
+  return out;
+}
+
+ThemeLook::ThemeLook() = default;
+ThemeLook::ThemeLook(const ThemeLook&) = default;
+ThemeLook::ThemeLook(ThemeLook&&) = default;
+ThemeLook& ThemeLook::operator=(const ThemeLook&) = default;
+ThemeLook& ThemeLook::operator=(ThemeLook&&) = default;
+ThemeLook::~ThemeLook() = default;
+
+std::optional<Error> CheckLookArgs(const Request& request) {
+  if (request.verb != "theme.look" || config::IsThemeId(request.args.Get("theme")->as_string())) return std::nullopt;
+  return MakeError(ErrorCode::kBadArgs, "A theme is named by its folder in themes/: lowercase letters, digits and hyphens.");
+}
+
+std::optional<Error> LookRefused(const ThemeLook& look) {
+  if (look.pictures.empty() || look.checks.empty()) return MakeError(ErrorCode::kInternal, "The theme could not be drawn.");
+  for (const ThemeLookPicture& picture : look.pictures) {
+    if (picture.bytes > kMaxThemeLookPictureBytes) return MakeError(ErrorCode::kTooLarge, "The " + picture.mode + " drawing of the theme is larger than 2 MiB.");
+    if (picture.bytes == 0 || picture.png.size() != (picture.bytes + 2) / 3 * 4) {
+      return MakeError(ErrorCode::kInternal, "The " + picture.mode + " drawing of the theme could not be made into a picture.");
+    }
+  }
+  return std::nullopt;
+}
+
+std::string ContrastText(double ratio) {
+  // The largest there is, 21, is black on white. The addition takes back what a number like 1.08 loses as a double.
+  const int64_t hundredths = ratio > 0 ? static_cast<int64_t>(std::min(ratio, 100.0) * 100 + 1e-6) : 0;
+  std::string text = std::to_string(hundredths / 100) + "." + std::to_string(hundredths / 10 % 10);
+  if (hundredths % 10) text += std::to_string(hundredths % 10);
+  return text;
+}
+
+std::optional<int64_t> ContrastHundredths(std::string_view text) {
+  const size_t dot = text.find('.');
+  if (dot == std::string_view::npos || dot < 1 || dot > 3 || text.size() - dot < 2 || text.size() - dot > 3) return std::nullopt;
+  int64_t value = 0;
+  for (const char c : text) {
+    if (c == '.') continue;
+    if (c < '0' || c > '9') return std::nullopt;
+    value = value * 10 + (c - '0');
+  }
+  // A second dot was passed over: then there are fewer digits than places.
+  if (text.find('.', dot + 1) != std::string_view::npos) return std::nullopt;
+  return text.size() - dot == 2 ? value * 10 : value;
+}
+
+Json ThemeLookData(const ThemeLook& look) {
+  Json pictures = Json::MakeArray();
+  for (const ThemeLookPicture& picture : look.pictures) {
+    Json one = Json::MakeObject();
+    one.Set("mode", picture.mode);
+    one.Set("width", static_cast<int64_t>(picture.width));
+    one.Set("height", static_cast<int64_t>(picture.height));
+    one.Set("png", picture.png);
+    pictures.Push(std::move(one));
+  }
+  bool passed = true;
+  Json checks = Json::MakeArray();
+  for (const ThemeLookCheck& check : look.checks) {
+    const std::string ratio = ContrastText(check.ratio), needed = ContrastText(check.needed);
+    const bool enough = ContrastHundredths(ratio) >= ContrastHundredths(needed);
+    passed = passed && enough;
+    Json one = Json::MakeObject();
+    one.Set("mode", check.mode);
+    one.Set("name", check.name);
+    one.Set("ratio", ratio);
+    one.Set("needed", needed);
+    one.Set("passed", enough);
+    checks.Push(std::move(one));
+  }
+  Json warnings = Json::MakeArray();
+  for (const std::string& warning : look.warnings) warnings.Push(crescent::fs::DisplayName(warning));
+  Json out = Json::MakeObject();
+  out.Set("id", look.id);
+  out.Set("name", crescent::fs::DisplayName(look.name));
+  out.Set("passed", passed);
+  out.Set("pictures", std::move(pictures));
+  out.Set("checks", std::move(checks));
+  out.Set("warnings", std::move(warnings));
+  if (look.more_warnings) out.Set("moreWarnings", static_cast<int64_t>(look.more_warnings));
   return out;
 }
 

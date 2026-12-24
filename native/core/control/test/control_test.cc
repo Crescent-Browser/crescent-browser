@@ -367,7 +367,7 @@ void VerbTable(const std::string& lock_path) {
   // What each verb needs, for the ones section 3.3 names a capability for.
   const std::map<std::string, std::string> capabilities = {
       {"status", "status"},          {"instances", "status"},     {"log", "status"},              {"commands.list", "status"},     {"config.reload", "config.reload"},
-      {"theme.check", "status"},     {"theme.render", "config.reload"},
+      {"theme.check", "status"},     {"theme.render", "config.reload"}, {"theme.look", "status"},
       {"commands.run", "commands.safe"}, {"tabs.list", "structure.read"}, {"tabs.open", "open"},   {"tabs.close", "tabs.close"},    {"tabs.archive", "tabs.close"},
       {"tabs.move", "organize"},     {"tabs.mute", "organize"},   {"spaces.list", "structure.read"}, {"spaces.new", "spaces.write"}, {"spaces.switch", "spaces.write"},
       {"pins.list", "structure.read"}, {"pins.add", "pins.add"},  {"pin", "organize"},            {"pins.move", "organize"},       {"folders.list", "structure.read"},
@@ -1798,6 +1798,16 @@ void Dispatch() {
   CheckEq(code(check("commands.run", Object({{"id", "no.such.command"}}))), "unknown_command", "no such command");
   CheckEq(code(check("commands.run", Json::MakeObject())), "bad_args", "without an id");
   CheckEq(code(check("commands.run", Object({{"id", 3}}))), "bad_args", "an id that is no string");
+  // `theme look` takes a folder's name in themes/, and nothing that is none.
+  CheckEq(code(check("theme.look", Object({{"theme", "harbor"}}))), "", "a folder's name");
+  CheckEq(code(check("theme.look", Object({{"theme", "afterglow"}}))), "", "a theme that comes with Crescent");
+  CheckEq(code(check("theme.look", Object({}))), "bad_args", "no theme");
+  CheckEq(code(check("theme.look", Object({{"theme", "harbor"}, {"out", "/tmp"}}))), "bad_args", "a path is not taken");
+  for (const char* odd : {"", ".", "..", "../harbor", "harbor/..", "/harbor", "Harbor", "har bor", "harbor\n", "h\u00e4fen", "-harbor", "harbor.png", "abcdefghijklmnopqrstuvwxyz0123456"}) {
+    const Checked one = check("theme.look", Object({{"theme", odd}}));
+    CheckEq(code(one), "bad_args", std::string("no folder name of a theme: ") + odd);
+    Check(one.error && (std::string(odd).size() < 3 || !Has(one.error->message, odd)), "and it is not repeated");
+  }
   for (const CommandClassEntry& entry : CommandClasses()) {
     const Checked one = check("commands.run", Object({{"id", std::string(entry.id).c_str()}}));
     const std::string want = entry.command_class == CommandClass::kSafe ? "commands.safe" : entry.command_class == CommandClass::kAsk ? "commands.all" : "";
@@ -1810,7 +1820,7 @@ void Dispatch() {
     const std::string name(verb.name);
     Check(FindCapability(verb.capability) != nullptr, name + " has a capability");
     const bool answered = BrowserAnswers(name);
-    const std::set<std::string> built = {"status",    "log",         "config.reload", "theme.check",   "theme.render", "commands.list", "commands.run", "tabs.list",
+    const std::set<std::string> built = {"status",    "log",         "config.reload", "theme.check",   "theme.render", "theme.look", "commands.list", "commands.run", "tabs.list",
                                          "spaces.list", "pins.list", "folders.list",  "tabs.open",     "tabs.close",   "tabs.archive",
                                          "tabs.mute", "spaces.new",  "spaces.switch", "tabs.move",    "pins.add",     "pin",
                                          "pins.move", "folders.new", "folders.move", "open",          "back",         "forward",
@@ -1988,7 +1998,7 @@ void Answers() {
     for (const crescent::control::Verb& verb : crescent::control::Verbs()) {
       if (verb.name.find("replace") != std::string_view::npos || verb.name.find("theme.leave") != std::string_view::npos) replace_verb = true;
       for (const crescent::control::VerbArg& arg : verb.args()) {
-        if (verb.name.starts_with("theme.") && arg.key != "template") replace_verb = true;
+        if (verb.name.starts_with("theme.") && verb.name != "theme.look" && arg.key != "template") replace_verb = true;
       }
     }
     Check(!replace_verb, "there is no verb or argument that replaces or leaves a changed target");
@@ -1996,6 +2006,60 @@ void Answers() {
     asks_replace.Set("replace", std::string("notes"));
     const std::optional<crescent::control::Error> refused = crescent::control::CheckArgs("theme.render", asks_replace);
     Check(refused && refused->code == "bad_args", "an argument that asks for a Replace is refused as bad_args");
+  }
+
+  // `theme look`: a read that anybody the channel lets in may ask for, with the theme's name and nothing else: no path is ever sent.
+  {
+    const crescent::control::Verb* look = crescent::control::FindVerb("theme.look");
+    Check(look && look->capability == "status" && look->kind == crescent::control::VerbKind::kRead, "theme look is a read that needs no grant");
+    Check(look && look->args().size() == 1 && look->args()[0].key == "theme" && look->args()[0].required, "its one argument is the theme");
+    crescent::control::ThemeLook drawn;
+    drawn.id = "harbor";
+    drawn.name = "Harbor";
+    drawn.pictures = {{"light", 960, 600, 3, "AAAA"}, {"dark", 960, 600, 3, "BBBB"}};
+    drawn.checks = {{"light", "tab text on sidebar top", 7.129, 4.5}, {"dark", "dim text on sidebar", 2.6, 3.0}};
+    drawn.warnings = {"nonsense is not a token"};
+    std::string text;
+    Check(WriteJson(ThemeLookData(drawn), &text), "a look is written");
+    CheckEq(text,
+            R"({"id":"harbor","name":"Harbor","passed":false,"pictures":[{"mode":"light","width":960,"height":600,"png":"AAAA"},{"mode":"dark","width":960,"height":600,"png":"BBBB"}],)"
+            R"("checks":[{"mode":"light","name":"tab text on sidebar top","ratio":"7.12","needed":"4.5","passed":true},{"mode":"dark","name":"dim text on sidebar","ratio":"2.6","needed":"3.0","passed":false}],)"
+            R"("warnings":["nonsense is not a token"]})",
+            "as the tool reads it");
+    drawn.checks.pop_back();
+    drawn.more_warnings = 3;
+    Check(WriteJson(ThemeLookData(drawn), &text) && Has(text, "\"passed\":true") && Has(text, "\"moreWarnings\":3"), "every check passed, and warnings that are not listed are counted");
+    Check(!LookRefused(drawn), "small pictures go");
+    const size_t most = crescent::control::kMaxThemeLookPictureBytes;
+    drawn.pictures[1].bytes = most;
+    drawn.pictures[1].png.assign((most + 2) / 3 * 4, 'A');
+    Check(!LookRefused(drawn), "2 MiB still goes");
+    // 2 MiB is 2 more than a multiple of 3: its base64 has room for one byte more, so the length of the base64 would not tell.
+    drawn.pictures[1].bytes = most + 1;
+    Check(LookRefused(drawn) && LookRefused(drawn)->code == "too_large" && Has(LookRefused(drawn)->message, "dark"), "one byte more does not");
+    drawn.pictures[1].png.clear();
+    Check(LookRefused(drawn) && LookRefused(drawn)->code == "too_large", "and is told as too large when it was not even written in base64");
+    drawn.pictures[1].bytes = 0;
+    Check(LookRefused(drawn) && LookRefused(drawn)->code == "internal", "nor does a picture with nothing in it");
+    drawn.pictures[1].bytes = 3;
+    Check(LookRefused(drawn) && LookRefused(drawn)->code == "internal", "nor one whose bytes are not there");
+    drawn.pictures[1].png = "BBBB";
+    Check(!LookRefused(drawn), "(a whole one goes)");
+    drawn.checks.clear();
+    Check(LookRefused(drawn) && LookRefused(drawn)->code == "internal", "nor do pictures with no checks, which would read as a pass");
+    Check(LookRefused(crescent::control::ThemeLook()) && LookRefused(crescent::control::ThemeLook())->code == "internal", "nor a look with nothing in it");
+
+    // Rounded down: what fails never reads as what was needed.
+    const std::pair<double, const char*> ratios[] = {{2.6, "2.6"}, {3.0, "3.0"}, {2.99999, "2.99"}, {1.08, "1.08"}, {1.03, "1.03"}, {4.5, "4.5"}, {21, "21.0"}, {0, "0.0"}, {-1, "0.0"}, {1e300, "100.0"}};
+    for (const auto& [ratio, shown] : ratios) CheckEq(ContrastText(ratio), shown, std::string("a ratio: ") + shown);
+    // What passed is told by the ratios as they are written, so that the tool can hold the one to the other.
+    drawn.checks = {{"light", "a", 4.4999999999, 4.5}, {"light", "b", 1.0799, 1.08}};
+    CheckEq(ContrastText(4.4999999999), "4.5", "(a ratio that is written as what it needs)");
+    Check(WriteJson(ThemeLookData(drawn), &text) && Has(text, R"("ratio":"4.5","needed":"4.5","passed":true)") && Has(text, R"("ratio":"1.07","needed":"1.08","passed":false)"),
+          "has passed, and one that is written as less has not: " + text);
+    using crescent::control::ContrastHundredths;
+    Check(ContrastHundredths("4.5") == 450 && ContrastHundredths("4.52") == 452 && ContrastHundredths("21.0") == 2100 && ContrastHundredths("0.05") == 5, "a ratio is read back");
+    for (const char* odd : {"", ".", "4", "4.", ".5", "4.523", "1000.0", "-1.0", "4,5", "4.5 ", "4..", "4.5.", "4..5", "x.y"}) Check(!ContrastHundredths(odd), std::string("no ratio: ") + odd);
   }
 
   CheckEq(ChannelFor("com.crescentbrowser.macos"), "release", "the release");

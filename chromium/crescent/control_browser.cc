@@ -16,11 +16,13 @@
 #include <vector>
 
 #include "base/auto_reset.h"
+#include "base/base64.h"
 #include "base/environment.h"
 #include "base/files/file_path.h"
 #include "base/functional/bind.h"
 #include "base/functional/callback_helpers.h"
 #include "base/memory/raw_ptr.h"
+#include "base/memory/scoped_refptr.h"
 #include "base/memory/weak_ptr.h"
 #include "base/no_destructor.h"
 #include "base/process/kill.h"
@@ -29,6 +31,8 @@
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/utf_string_conversions.h"
 #include "base/task/sequenced_task_runner.h"
+#include "base/task/task_traits.h"
+#include "base/task/thread_pool.h"
 #include "base/time/time.h"
 #include "base/timer/timer.h"
 #include "base/uuid.h"
@@ -90,10 +94,14 @@
 #include "crescent/page_capture.h"
 #include "crescent/page_devtools_client.h"
 #include "crescent/pin_state.h"
+#include "crescent/prism_views.h"
 #include "crescent/script_contexts.h"
 #include "crescent/script_marks.h"
 #include "crescent/space_menu.h"
+#include "crescent/theme_checks.h"
+#include "crescent/theme_files.h"
 #include "crescent/themed_service.h"
+#include "crescent/themes.h"
 #include "crescent/superboost_service.h"
 #include "crescent/url_display.h"
 #include "crescent/window_pins.h"
@@ -109,9 +117,11 @@
 #include "net/base/filename_util.h"
 #include "net/base/net_errors.h"
 #include "net/base/schemeful_site.h"
+#include "third_party/skia/include/core/SkBitmap.h"
 #include "ui/base/base_window.h"
 #include "ui/base/mojom/ui_base_types.mojom-shared.h"
 #include "ui/base/page_transition_types.h"
+#include "ui/gfx/codec/png_codec.h"
 #include "ui/gfx/geometry/size.h"
 #include "ui/views/widget/widget.h"
 #include "ui/views/widget/widget_delegate.h"
@@ -581,6 +591,85 @@ void TellNewDocument(std::string live) {
 // Whether a session's own page may be at this address: what `tab new` opens, and a page that is given its address or its text by the one that opened it.
 bool IsAddressOfATab(const GURL& address) {
   return address.is_empty() || address.IsAboutBlank() || address.SchemeIsHTTPOrHTTPS();
+}
+
+// ---- `theme look` ----
+// None of this touches the host, a window or a Profile: a theme is read, drawn and thrown away.
+
+using LookReply = base::OnceCallback<void(std::optional<control::Error>, control::ThemeLook)>;
+using LookStop = scoped_refptr<ControlHost::LookStop>;
+
+struct LookWork {
+  control::ThemeLook look;           // a picture for each of `modes`, without its bytes and with no checks until the end
+  std::vector<ThemeTokens> modes;
+  std::vector<SkBitmap> drawings;    // of the first modes, in order
+  LookStop stop;
+  LookReply done;
+};
+
+void NoLook(control::ErrorCode code, std::string why, LookReply done) {
+  std::move(done).Run(control::MakeError(code, std::move(why)), control::ThemeLook());
+}
+
+// For a look that nobody waits for any more: the dispatcher counts the answer and throws it away.
+void GiveUp(LookReply done) { NoLook(control::ErrorCode::kInternal, "Nobody waits for this look any more.", std::move(done)); }
+
+// The drawings as the files they are sent as, and the contrast rules. On the thread pool.
+control::ThemeLook EncodeLook(control::ThemeLook look, std::vector<ThemeTokens> modes, std::vector<SkBitmap> drawings, LookStop stop) {
+  for (size_t at = 0; at < drawings.size() && at < look.pictures.size() && at < modes.size(); ++at) {
+    if (stop->data.IsSet()) return control::ThemeLook();
+    control::ThemeLookPicture& picture = look.pictures[at];
+    if (const std::optional<std::vector<uint8_t>> png = gfx::PNGCodec::EncodeBGRASkBitmap(drawings[at], /*discard_transparency=*/true)) {
+      picture.bytes = png->size();
+      // One that is too large is not sent (control::LookRefused).
+      if (picture.bytes <= control::kMaxThemeLookPictureBytes) picture.png = base::Base64Encode(*png);
+    }
+    for (const ThemeCheck& check : ThemeChecks(modes[at])) look.checks.push_back({picture.mode, std::string(check.name), check.ratio, check.needed});
+  }
+  return look;
+}
+
+// One drawing in each task, so that what the person does comes in between.
+void DrawNextLook(std::unique_ptr<LookWork> work) {
+  if (work->stop->data.IsSet()) return GiveUp(std::move(work->done));
+  if (work->drawings.size() < work->modes.size()) {
+    work->drawings.push_back(BuildThemeLook(work->modes[work->drawings.size()]));
+    base::SequencedTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE, base::BindOnce(&DrawNextLook, std::move(work)));
+    return;
+  }
+  base::ThreadPool::PostTaskAndReplyWithResult(
+      FROM_HERE, {base::TaskPriority::USER_VISIBLE, base::TaskShutdownBehavior::SKIP_ON_SHUTDOWN},
+      base::BindOnce(&EncodeLook, std::move(work->look), std::move(work->modes), std::move(work->drawings), work->stop),
+      base::BindOnce([](LookReply done, control::ThemeLook look) { std::move(done).Run(std::nullopt, std::move(look)); }, std::move(work->done)));
+}
+
+void DrawLook(const UserTheme& theme, const config::ThemeStatus& status, LookStop stop, LookReply done) {
+  auto work = std::make_unique<LookWork>();
+  work->look.id = theme.id;
+  work->look.name = base::UTF16ToUTF8(theme.data.name);
+  work->look.warnings = status.warnings;
+  work->look.more_warnings = status.more_warnings;
+  work->modes = ThemeLookModes(theme);
+  for (const ThemeTokens& tokens : work->modes) {
+    control::ThemeLookPicture picture;
+    picture.mode = tokens.dark ? "dark" : "light";
+    picture.width = kThemeLookWidth;
+    picture.height = kThemeLookHeight;
+    work->look.pictures.push_back(std::move(picture));
+  }
+  work->stop = std::move(stop);
+  work->done = std::move(done);
+  DrawNextLook(std::move(work));
+}
+
+void ThemeWasRead(LookStop stop, LookReply done, OneTheme read) {
+  if (stop->data.IsSet()) return GiveUp(std::move(done));
+  if (read.theme) return DrawLook(*read.theme, read.status, std::move(stop), std::move(done));
+  if (read.status.id.empty()) {
+    return NoLook(control::ErrorCode::kNotFound, "There is no theme of that name: no folder in themes/ of the config folder, and none that comes with Crescent.",
+                  std::move(done));
+  }
+  NoLook(control::ErrorCode::kMalformedValue, "The theme does not load: " + read.status.error + ".", std::move(done));
 }
 
 class BrowserControlHost : public ControlHost, public TabStripModelObserver, public BrowserCollectionObserver {
@@ -1125,6 +1214,24 @@ class BrowserControlHost : public ControlHost, public TabStripModelObserver, pub
     service->RunNow(std::move(options), base::BindOnce([](base::OnceCallback<void(std::optional<config::ThemedStatus>)> reply, config::ThemedStatus status) {
                       std::move(reply).Run(std::move(status));
                     }, std::move(done)));
+  }
+
+  void LookAtTheme(const std::string& id, scoped_refptr<ControlHost::LookStop> stop, LookReply done) override {
+    if (const std::optional<Theme> built_in = ParseTheme(id)) {
+      // Read once, at startup: the app's own files do not change.
+      if (!ThemeData(*built_in).loaded) {
+        return NoLook(control::ErrorCode::kMalformedValue, "The theme does not load: its file, which comes with Crescent, is missing or damaged.", std::move(done));
+      }
+      UserTheme theme;
+      theme.id = id;
+      theme.rules = *built_in;
+      theme.data = ThemeData(*built_in);
+      return DrawLook(theme, config::ThemeStatus(), std::move(stop), std::move(done));
+    }
+    ConfigService* const config = ConfigService::Get();
+    if (!config) return NoLook(control::ErrorCode::kInternal, "This Crescent has no config service to read the theme with.", std::move(done));
+    if (config->safe_mode_on()) return NoLook(control::ErrorCode::kNotFound, "Crescent is in safe mode, where no theme of your own is read.", std::move(done));
+    config->ReadThemeNow(id, stop, base::BindOnce(&ThemeWasRead, stop, std::move(done)));
   }
 
   void AddMod(const std::string& source, const std::string& update_id, base::OnceCallback<void(std::string, control::ModAdded)> done) override {

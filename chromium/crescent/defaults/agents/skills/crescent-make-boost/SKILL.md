@@ -105,7 +105,36 @@ Ask for the fewest. All calls return promises. `[command.<name>]` adds a command
 
 Run `crescent config check`. Each boost is listed with its warnings and errors. A warning means something was ignored: fix it. A boost that stops reading keeps its last good version on the page while Crescent runs.
 
-Look at the result. Ask the person to open the site. If they let programs talk to the running browser, `crescent open https://notes.example/app/` opens it in a tab of your own, with no other permission. Reading the page (`crescent is visible ".sidebar-ad"`, `crescent get box main`) also needs their permission for that site: Crescent asks them, and they answer, you never do.
+**Look at your CSS in a throwaway session.** It has a window of its own, signed in nowhere and with no SuperBoost, so you put the CSS on the page yourself. Nobody is asked, and nothing of the person's changes. In the boost's folder:
+
+```sh
+(
+  set -eu
+  css=$(python3 -c 'import json, sys; print(json.dumps(open(sys.argv[1], encoding="utf-8").read()))' style.css)
+  session="boost-look-$(python3 -c 'import secrets; print(secrets.token_hex(8))')"
+  running=$(crescent status --json)
+  profile=$(printf '%s' "$running" | python3 -c 'import json, sys; print(next(one["dir"] for one in json.load(sys.stdin)["data"]["profiles"] if one["active"]))')
+  set -- --session "$session" "--profile=$profile"
+  trap 'crescent close "$@" >/dev/null 2>&1 || true' EXIT
+  trap 'exit 130' HUP INT TERM
+  crescent open --isolated https://notes.example/app/ "$@"
+  crescent screenshot "$@"
+  crescent eval "{ const sheet = new CSSStyleSheet(); sheet.replaceSync($css); document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet]; }" "$@"
+  crescent screenshot "$@"
+)
+```
+
+Run the whole block at once. The session has a new name each time, because a name that is in use would take over that session and then close it. The Profile is asked for once and named in every command: a session is found only in its own Profile, and the person may go to a window of another one meanwhile. The block stops at the first step that fails, and closes its own session in any case.
+
+Each `screenshot` prints where its picture is: the first is the page as it was, the second with your CSS. Open both. What this does not show:
+
+* A page behind a sign-in. Do not sign in there. Ask the person to look instead.
+* `[vars]` and the theme variables. `var(--boost-leading)` has no value there, so put `:root { --boost-leading: 1.6; }` in front of the CSS in a copy outside the config folder, and look at the copy.
+* An `@import`, a script, and whether `sites` and `paths` are right.
+
+It needs a running Crescent that lets programs talk to it. With exit 3, see `cli.md` of the `crescent` skill.
+
+Then look at the boost itself. Ask the person to open the site. If they let programs talk to the running browser, `crescent open https://notes.example/app/` opens it in a tab of your own, with no other permission. Reading the page (`crescent is visible ".sidebar-ad"`, `crescent get box main`) also needs their permission for that site: Crescent asks them, and they answer, you never do.
 
 ## 5. Tell the person
 

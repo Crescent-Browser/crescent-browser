@@ -2922,6 +2922,9 @@
     "theme_apply.cc": {
       "provenance": "crescent"
     },
+    "theme_checks.h": {
+      "provenance": "crescent"
+    },
     "theme_choices.h": {
       "provenance": "crescent"
     },

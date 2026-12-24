@@ -7,11 +7,14 @@
 
 #include <algorithm>
 #include <map>
+#include <optional>
 #include <string>
 #include <vector>
 
 #include "base/files/file_path.h"
+#include "base/functional/function_ref.h"
 #include "base/time/time.h"
+#include "build/build_config.h"
 #include "crescent/themes.h"
 #include <native/core/config/theme_files.h>
 
@@ -57,6 +60,29 @@ struct LoadedThemes {
 // while `wait_for_swap`, reports `swapping` and keeps what `before` had. May block.
 LoadedThemes LoadThemes(const base::FilePath& config_folder, const base::FilePath& omarchy_folder,
                         const std::map<std::string, config::ThemeFile, std::less<>>& shipped, const LoadedThemes& before, bool wait_for_swap);
+
+// One of the person's themes, or Follow Omarchy, as its files are now, for `crescent theme look`. Nothing is installed or remembered, and nobody is told.
+struct OneTheme {
+  OneTheme();
+  OneTheme(OneTheme&&);
+  OneTheme& operator=(OneTheme&&);
+  ~OneTheme();
+  std::optional<UserTheme> theme;  // empty: it is not there, or it does not load
+  config::ThemeStatus status;      // its id is empty when there is no such theme; its error says why one that is there does not load
+};
+// `id` is a theme's folder name (config::IsThemeId); any other finds nothing. The version that last loaded is never given for one that no longer does. Only the theme's own
+// folder and those of the themes it is based on are opened, so another theme that does not answer (a link to a volume that is gone) holds nothing up. The other names in themes/
+// are read, for the limit of kMaxUserThemes, but not where they lead: a link counts for none there. `go_on` is asked before each file and folder that is
+// opened or looked for, in Omarchy's folder too, with its path; once it says no, nothing more is read and there is no theme. `shipped`: ShippedThemes::files. May block.
+OneTheme ReadOneTheme(const base::FilePath& config_folder, const base::FilePath& omarchy_folder,
+                      const std::map<std::string, config::ThemeFile, std::less<>>& shipped, const std::string& id,
+                      base::FunctionRef<bool(const base::FilePath&)> go_on);
+
+#if BUILDFLAG(IS_POSIX)
+// Whether the entry `name` of the open folder `folder` is a folder itself, and no link to one. `type` is what the listing says of it (d_type): on some disks it says
+// DT_UNKNOWN, and the entry is then looked at, without following it. May block.
+bool IsFolderItself(int folder, const char* name, unsigned char type);
+#endif
 
 // How long until a link that points nowhere (a volume that is not mounted yet) is looked at again: `first`, then twice as long each time up to
 // kLongestLinkWait, and from `first` again after Reset (something changed).

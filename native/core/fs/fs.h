@@ -244,6 +244,9 @@ class Folder {
   bool Lineage(std::vector<Identity>* chain, int* error = nullptr) const;
   // The identity of this very folder alone; none when it could not be asked. The fault hook sees "fstat".
   std::optional<Identity> Id() const;
+  // Where this very folder is now, in full and with no link in it, asked of the descriptor: not the path it was opened by, which may lead elsewhere since. Empty when the
+  // system cannot say, or when the answer does not lead to this folder.
+  std::string PathNow() const;
   // Each returns 0 or the errno. Symlink refuses to replace anything: it fails with EEXIST.
   int Symlink(const std::string& target, const std::string& name) const;
   // Sets the permission bits of a link itself (not of what it points to). Where the system has no such thing (Linux), that is not an error: 0.

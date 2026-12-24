@@ -28,6 +28,9 @@ std::optional<control::Json> AskModStates(const Invocation& invocation, Context&
 
 // `crescent theme render [--check] [<template>] [--json] [--user-data-dir <path>] [--profile <name>]` (verbs_browser.cc): the running browser renders the theme templates.
 int RunThemeRender(const Invocation& invocation, Context& context);
+// `crescent theme look <id> [--out <folder>] [--json] [--user-data-dir <path>] [--profile <name>]` (verbs_browser.cc): the running browser draws a theme that need not be
+// in use, and this writes the pictures.
+int RunThemeLook(const Invocation& invocation, Context& context);
 
 // `crescent skills install|status|remove` (skills.cc).
 int RunSkillsInstall(const Invocation& invocation, Context& context);

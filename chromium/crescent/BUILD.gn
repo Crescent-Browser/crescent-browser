@@ -909,7 +909,7 @@ component("tab_appearance") {
 # Whole-window themes: per-Profile settings, the theme catalog and resolved
 # tokens. Skia-free like :appearance, and reads no file (:theme_files does).
 source_set("themes") {
-  public = [ "themes.h" ]
+  public = [ "theme_checks.h", "themes.h" ]
   sources = [ "themes.cc" ]
   public_deps = [ ":appearance", ":config_core", "//base", "//components/prefs" ]
   deps = [ "//base:i18n" ]

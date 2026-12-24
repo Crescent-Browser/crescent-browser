@@ -30,6 +30,10 @@ constexpr base::TimeDelta kReadGrantsWait = base::Seconds(5);
 // How often the page sessions that ran out are looked for, while there is one.
 constexpr base::TimeDelta kSessionSweep = base::Minutes(1);
 constexpr std::string_view kBlankPage = "about:blank";
+// How long the next `theme look` waits after one ended.
+constexpr base::TimeDelta kLookRest = base::Milliseconds(250);
+// How many looks may be at the host at once: the one somebody waits for, and one that was given up and is still stuck; or two that are stuck.
+constexpr size_t kMostLooks = 2;
 
 // Whether the reply to this verb holds more for a caller with tabs.read.
 bool ShowsMoreWithGrant(const std::string& verb) {
@@ -105,7 +109,9 @@ ControlDispatcher::ControlDispatcher(ControlHost* host,
   grants_changed_ = grants_->Subscribe(base::BindRepeating(&ControlDispatcher::GrantsChanged, weak_.GetWeakPtr()));
 }
 
-ControlDispatcher::~ControlDispatcher() = default;
+ControlDispatcher::~ControlDispatcher() {
+  if (look_stop_) look_stop_->data.Set();
+}
 
 int64_t ControlDispatcher::NowMs() const { return (clock_->NowTicks() - base::TimeTicks()).InMilliseconds(); }
 
@@ -519,6 +525,9 @@ void ControlDispatcher::ConnectionClosed(const std::string& connection) {
   // A read changes nothing: with nobody to tell, it is over.
   CancelReads([&connection](const Reading& reading) { return reading.pending.call.connection == connection; },
               control::MakeError(control::ErrorCode::kConnectionLost, "The caller went away before the page was read."));
+  if (look_ && look_->call.connection == connection) {
+    EndLook(control::MakeError(control::ErrorCode::kConnectionLost, "The caller went away before the theme was drawn."));
+  }
   for (const uint64_t ticket : grants_->gate().CloseConnection(connection)) {
     asks_.erase(ticket);
     const auto held = waiting_.find(ticket);
@@ -542,6 +551,7 @@ void ControlDispatcher::DropAll() {
   loads.swap(navigating_);
   for (auto& [ticket, one] : loads) Finish(std::move(one.pending), std::move(one.reply));
   CancelReads([](const Reading&) { return true; }, control::MakeError(control::ErrorCode::kConnectionLost, "The channel closed before the page was read."));
+  EndLook(control::MakeError(control::ErrorCode::kConnectionLost, "The channel closed before the theme was drawn."));
   pages_.EndAll();  // CloseAll() has ended what they were allowed
   ShowSessions();
   ShowNext();
@@ -629,6 +639,8 @@ void ControlDispatcher::Run(Pending pending) {
     const bool check = request.verb == "theme.check";  // before `pending` is moved: `request` is part of it
     host_->RenderThemes(check, only, base::BindOnce(&ControlDispatcher::ThemeRendered, weak_.GetWeakPtr(), std::move(pending)));
     return;
+  } else if (request.verb == "theme.look") {
+    return StartLook(std::move(pending));
   } else if (request.verb == "mods.list") {
     std::string folder;
     if (const std::optional<std::vector<control::ModFacts>> mods = host_->ModStates(pending.profile_dir, &folder)) {
@@ -659,6 +671,78 @@ void ControlDispatcher::ModAddDone(Pending pending, std::string error, control::
     answer.error = control::MakeError(control::ErrorCode::kNotFound, error);
   }
   Finish(std::move(pending), std::move(answer));
+}
+
+void ControlDispatcher::StartLook(Pending pending) {
+  if (look_ || looks_out_ >= kMostLooks) {
+    control::Reply answer;
+    answer.id = pending.call.line.id;
+    answer.error = control::MakeError(control::ErrorCode::kBusy, look_ ? "Another look at a theme is being drawn. Ask again when it is done."
+                                                                      : "Crescent still waits for the files of themes that were asked for before. Ask again later.");
+    return Finish(std::move(pending), std::move(answer));
+  }
+  // A caller that leaves is heard of (ConnectionClosed).
+  if (pending.call.hold) pending.call.hold.Run(std::string());
+  look_ = std::move(pending);
+  const base::TimeDelta rested = base::TimeTicks::Now() - look_ended_;
+  if (look_ended_.is_null() || rested >= kLookRest) return BeginLook();
+  look_rest_.Start(FROM_HERE, kLookRest - rested, base::BindOnce(&ControlDispatcher::BeginLook, weak_.GetWeakPtr()));
+}
+
+void ControlDispatcher::BeginLook() {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  if (!look_) return;
+  const uint64_t number = ++look_number_;
+  ++looks_out_;
+  look_stop_ = base::MakeRefCounted<ControlHost::LookStop>();
+  look_timer_.Start(FROM_HERE, look_limit_,
+                    base::BindOnce(&ControlDispatcher::EndLook, weak_.GetWeakPtr(),
+                                   control::MakeError(control::ErrorCode::kTimeout, "The theme was not drawn in time.")));
+  const std::string id = look_->call.line.request->args.Get("theme")->as_string();
+  host_->LookAtTheme(id, look_stop_, base::BindOnce(&ControlDispatcher::LookDone, weak_.GetWeakPtr(), number));
+}
+
+void ControlDispatcher::LookDone(uint64_t number, std::optional<control::Error> error, control::ThemeLook look) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  --looks_out_;
+  if (!look_ || !look_stop_ || number != look_number_) return;  // one that was given up: its caller has had an answer, and who waits now waits for another
+  look_ended_ = base::TimeTicks::Now();
+  look_stop_.reset();
+  look_timer_.Stop();
+  Pending pending = std::move(*look_);
+  look_.reset();
+  control::Reply answer;
+  answer.id = pending.call.line.id;
+  if (!error) error = control::LookRefused(look);
+  if (error) {
+    answer.error = std::move(*error);
+  } else {
+    answer.ok = true;
+    answer.data = control::ThemeLookData(look);
+  }
+  Finish(std::move(pending), std::move(answer));
+}
+
+void ControlDispatcher::EndLook(control::Error error) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  look_rest_.Stop();
+  look_timer_.Stop();
+  if (look_stop_) {
+    look_stop_->data.Set();
+    look_stop_.reset();
+    look_ended_ = base::TimeTicks::Now();
+  }
+  if (!look_) return;
+  Pending pending = std::move(*look_);
+  look_.reset();
+  control::Reply answer;
+  answer.id = pending.call.line.id;
+  answer.error = std::move(error);
+  Finish(std::move(pending), std::move(answer));
+}
+
+void ControlHost::LookAtTheme(const std::string&, scoped_refptr<LookStop>, base::OnceCallback<void(std::optional<control::Error>, control::ThemeLook)> done) {
+  std::move(done).Run(control::MakeError(control::ErrorCode::kInternal, "This Crescent cannot draw a theme."), control::ThemeLook());
 }
 
 void ControlHost::AddMod(const std::string&, const std::string&, base::OnceCallback<void(std::string, control::ModAdded)> done) {
@@ -1162,6 +1246,7 @@ void ControlDispatcher::StopSessions() {
   for (auto& [ticket, pending] : held) Abandon(std::move(pending));
   for (auto& [ticket, one] : loads) Finish(std::move(one.pending), std::move(one.reply));
   CancelReads([](const Reading&) { return true; }, control::MakeError(control::ErrorCode::kTabGone, "The scripts were stopped. Nothing more was read or done."));
+  EndLook(control::MakeError(control::ErrorCode::kConnectionLost, "The scripts were stopped before the theme was drawn."));
   EndSessions(pages_.EndAll());
   ShowSessions();
   ShowNext();

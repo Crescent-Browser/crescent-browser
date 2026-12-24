@@ -41,6 +41,24 @@ Harbor now has a card on your Profile's page in Settings, after the five themes,
 
 You can also copy one of the themes that come with Crescent and change the copy. They are in the app (on macOS in `Contents/Resources/defaults/themes/`). Copy a folder into your `themes/` folder **under a new name**. Do not edit the originals: an update replaces them.
 
+## Look at a theme before you use it
+
+```sh
+crescent theme look harbor
+```
+
+This draws the theme in the folder `themes/harbor/`, or one of the five by its name, such as `afterglow`. `omarchy` draws the theme that [Follow Omarchy](#follow-omarchy) takes. It works in a terminal, when Crescent runs and you have turned on **Let programs talk to this browser** in **Settings › Advanced › Scripts** (see [The command line](cli.md)). No theme changes: not the one you use, not a Space's, and not what Settings lists. Crescent itself writes only the usual line in its script log, as for every command that talks to it.
+
+* **The pictures** are drawings of a window, 960 by 600, with sample words: the sidebar with a row under the pointer and a selected one, a page with its bar, the command bar, and a small pop-up window, the only kind that has a toolbar. Nothing of yours is in them: no tab, no address, no Space. The page is plain paper, since a page's colours are its site's. You get a light and a dark picture, or one if the theme has one mode only. The command prints where they are.
+* **Where they go.** To a new folder in your temporary folder, or with `--out <folder>` to a folder that is there, as `harbor-light.png` and `harbor-dark.png`. The command never writes over a file: if one of the two names is taken, it ends with exit code 2 and draws nothing. Both pictures are written under private names first, so nearly all that can go wrong leaves neither. If something takes the second name at the very last moment, the first picture stays, and the message says which one is there and which is not. The paths it prints are those of the folder itself, also when you named a link to it.
+* **The contrast checks** are the ones that the themes that come with Crescent are held to: how well the words of the sidebar, the toolbar, the page bar and the command bar can be read on what is behind them, and whether the selected tab and the page bar stand out. In the sidebar the worst place counts, between the colours of its gradient and in the glow too, since a tab can be anywhere. A command bar that you can see through is measured over the plain page of the picture; over a dark or colourful page it can be harder to read. Texture, facets and grain are not in the numbers. Each line gives the ratio and what it needs. The command ends with exit code 1 when one fails. You can choose the theme all the same.
+* **What is drawn.** The files as they are now, with the theme's default shade and with the texture, grain and glow that the file asks for. Changes you made in Settings are left out, and so are **Reduce transparency** and **Increase contrast** of your system. The line at the edge of a panel is drawn more simply than in a window.
+* **A theme with a mistake** that does not load is not drawn: the command says what is wrong. The last good version, which a window may still show, is not drawn in its place. Warnings are printed after the checks.
+* **Only what it needs is read:** the theme's own folder, and those of the themes it is based on. Another theme that is on a drive that does not answer does not hold it up.
+* One look is drawn at a time. A second one meanwhile gets `busy`. A look that takes more than ten seconds ends with `timeout`, for example when the theme is on a network drive that does not answer. The next one can start at once, unless two are stuck like that: then you get `busy` until one of them ends.
+
+`--json` gives the paths, the sizes and the checks for a program to read. The ratios are strings, such as `"4.52"`, rounded down.
+
 ## Change a theme while Crescent runs
 
 Crescent watches your `themes/` folder, a linked `themes/` folder or theme folder included. Save a file and every window, Space and Profile that uses the theme repaints within about a second, as do the cards in Settings and the tiles of an open theme editor. A new folder is a new theme. This suits a script or an agent: write the file, look at the window, change it again.

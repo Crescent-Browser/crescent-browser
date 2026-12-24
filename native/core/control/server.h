@@ -235,6 +235,53 @@ Json ReloadData(const std::string& folder, const std::string& folder_error, std:
 // What `theme check` and `theme render` answer: {"ok","checked","follow","filesWritten","templates":[{"name","output","source","ok","state","reason"?,"error"?,"line"?,"column"?,"path"?}],
 // "targets":[{"name","template","path","resolved"?,"state","reason"?,"message"?}],"warnings":[…],"moreWarnings"?}. `ok` is false when any template or target is in error.
 Json ThemedData(const config::ThemedStatus& status);
+// ---- `theme look` ----
+
+// What a picture of `theme look` may be, as a PNG. One that is larger is refused, never cut.
+inline constexpr size_t kMaxThemeLookPictureBytes = 2 * 1024 * 1024;
+
+// A theme drawn without being used: one drawing with sample words for each mode it has, and the contrast rules worked out for it.
+struct ThemeLookPicture {
+  std::string mode;  // "light" or "dark"
+  int width = 0;
+  int height = 0;
+  size_t bytes = 0;  // of the PNG itself, before it is written in base64
+  std::string png;   // the file in base64, as it goes over the channel; empty where it is not to go (none was made, or it is too large)
+};
+struct ThemeLookCheck {
+  std::string mode;
+  std::string name;  // "dim text on sidebar"
+  double ratio = 0;
+  double needed = 0;
+};
+struct ThemeLook {
+  ThemeLook();
+  ThemeLook(const ThemeLook&);
+  ThemeLook(ThemeLook&&);
+  ThemeLook& operator=(const ThemeLook&);
+  ThemeLook& operator=(ThemeLook&&);
+  ~ThemeLook();
+  std::string id;
+  std::string name;
+  std::vector<ThemeLookPicture> pictures;  // light, then dark
+  std::vector<ThemeLookCheck> checks;
+  std::vector<std::string> warnings;  // what the loader left out of the theme
+  size_t more_warnings = 0;
+};
+// bad_args for a `theme` that cannot be a theme's folder name. It is not repeated in the message.
+std::optional<Error> CheckLookArgs(const Request& request);
+// Why this look is not sent: there is no picture or no check, or a picture has no bytes, too many (kMaxThemeLookPictureBytes, of the PNG and not of its base64),
+// or base64 of another length than its bytes have.
+std::optional<Error> LookRefused(const ThemeLook& look);
+// What `theme look` answers: {"id","name","passed","pictures":[{"mode","width","height","png"}],"checks":[{"mode","name","ratio","needed","passed"}],"warnings":[…],
+// "moreWarnings"?}. The ratios are text (ContrastText), since a number of the protocol is whole.
+Json ThemeLookData(const ThemeLook& look);
+// A contrast ratio with one or two decimals, rounded down, so that one that fails never reads as if it passed: "2.6", "3.0", "1.08".
+std::string ContrastText(double ratio);
+// The ratio of such a text in hundredths; none when it is not written so. A check has passed when its ratio is at least what it needs, both as they are written: the browser says
+// so by this, and the tool holds the reply to it.
+std::optional<int64_t> ContrastHundredths(std::string_view text);
+
 // What `status` answers: {"browser","protocol":{"min","max"},"profiles":[{"dir","name","active","loaded"}]}.
 Json StatusData(const std::string& browser, std::span<const ProfileFacts> profiles);
 

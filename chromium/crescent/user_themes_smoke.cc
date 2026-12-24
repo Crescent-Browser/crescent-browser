@@ -7,8 +7,10 @@
 //     and Undo;
 //   * the pickers list the five, then the person's own by name.
 // The built-in themes' own oracles are theme_files_smoke's.
+#include <algorithm>
 #include <iostream>
 #include <map>
+#include <memory>
 #include <string>
 #include <utility>
 #include <vector>
@@ -17,12 +19,20 @@
 #include "base/command_line.h"
 #include "base/files/file_util.h"
 #include "base/files/scoped_temp_dir.h"
+#include "base/functional/bind.h"
+#include "base/functional/callback_helpers.h"
 #include "base/json/json_reader.h"
 #include "base/json/json_writer.h"
+#include "base/memory/ref_counted.h"
+#include "base/memory/scoped_refptr.h"
 #include "base/run_loop.h"
 #include "base/strings/utf_string_conversions.h"
+#include "base/synchronization/atomic_flag.h"
+#include "base/task/sequenced_task_runner.h"
 #include "base/test/task_environment.h"
 #include "base/test/test_timeouts.h"
+#include "base/threading/platform_thread.h"
+#include "base/time/time.h"
 #include "base/values.h"
 #include "build/build_config.h"
 #include "components/prefs/pref_registry_simple.h"
@@ -37,7 +47,10 @@
 #include "crescent/themes.h"
 
 #if BUILDFLAG(IS_POSIX)
+#include <dirent.h>
+#include <fcntl.h>
 #include <sys/stat.h>
+#include <unistd.h>
 #endif
 
 namespace {
@@ -77,6 +90,9 @@ struct Folder {
   }
   base::ScopedTempDir dir;
 };
+
+// The colours of a palette theme.
+constexpr char kColours[] = "background = \"#0f1216\"\nforeground = \"#d8dee9\"\naccent = \"#5B8FD6\"\n";
 
 // The themes of the main test: each of the cases a person can run into.
 void WriteThemes(const Folder& folder) {
@@ -633,6 +649,232 @@ void OddFolders() {
 #endif
 }
 
+// One theme read for `crescent theme look`: as its files are now, with nothing installed.
+void OneThemeAtATime() {
+  const auto shipped = crescent::ReadShippedThemes(crescent::ShippedDefaultsForTesting()).files;
+  Folder folder;
+  WriteThemes(folder);
+  int told = 0;
+  const base::CallbackListSubscription heard = crescent::SubscribeUserThemes(base::BindRepeating([](int* count) { ++*count; }, &told));
+  const std::vector<crescent::UserTheme> before(crescent::UserThemes().begin(), crescent::UserThemes().end());
+  // Each file and folder it opens, below themes/. `most`: it is told to stop after so many.
+  std::vector<std::string> opened;
+  size_t most = 1000;
+  const auto go_on = [&](const base::FilePath& path) {
+    const std::string whole = path.AsUTF8Unsafe();
+    std::string below = whole.substr(std::min(whole.size(), folder.Config().AppendASCII("themes").AsUTF8Unsafe().size()));
+    std::ranges::replace(below, '\\', '/');
+    opened.push_back(std::move(below));
+    return opened.size() <= most;
+  };
+  auto read = [&](const std::string& id) {
+    opened.clear();
+    return crescent::ReadOneTheme(folder.Config(), base::FilePath(), shipped, id, go_on);
+  };
+
+  crescent::OneTheme one = read("harbor-two");
+  Require(one.theme && one.theme->id == "harbor-two" && one.theme->data.grain == 10 && one.theme->data.default_preset == "storm" && one.status.error.empty(),
+          "a theme with what it is based on");
+  one = read("smudge");
+  Require(one.theme && !one.status.warnings.empty(), "with what the loader left out");
+  one = read("palette-only");
+  Require(!one.theme && one.status.id == "palette-only" && !one.status.error.empty(), "one that does not load says why");
+  one = read("broken");
+  Require(!one.theme && one.status.id == "broken" && one.status.error.rfind("line 3", 0) == 0, "with the line: " + one.status.error);
+  one = read("afterglow");
+  Require(!one.theme && one.status.error.find("comes with Crescent") != std::string::npos, "a folder with a shipped theme's name is not read");
+  one = read(crescent::config::kOmarchyThemeId);
+  Require(!one.theme && one.status.id.empty(), "no Omarchy here");
+  for (const char* none : {"none", "", "..", "../themes/harbor", "Bad Name", "harbor/", "HARBOR"}) {
+    one = read(none);
+    Require(!one.theme && one.status.id.empty() && one.status.error.empty(), std::string("no such theme: ") + none);
+  }
+  Require(!crescent::ReadOneTheme(base::FilePath(), base::FilePath(), shipped, "harbor", go_on).theme, "no config folder, as in safe mode");
+  // Only the theme and what it is based on are opened: another one, which may be on a volume that does not answer, is never touched.
+  const std::vector<std::string> chain = {"", "/harbor-two", "/harbor-two/crescent.toml", "/harbor-two/colors.toml", "/harbor", "/harbor/crescent.toml", "/harbor/colors.toml"};
+  one = read("harbor-two");
+  Require(one.theme.has_value() && opened == chain, "of the other themes nothing is opened");
+#if BUILDFLAG(IS_POSIX)
+  // Also when it is a link that leads nowhere, or a folder that may not be looked into.
+  Require(symlink("/nonexistent/volume/theme", folder.Theme("aa-gone").value().c_str()) == 0, "a link that leads nowhere");
+  folder.Write("aa-closed", "name = \"x\"\nrules = \"lumen\"\n");
+  Require(chmod(folder.Theme("aa-closed").value().c_str(), 0) == 0, "a folder that may not be read");
+  one = read("harbor-two");
+  Require(one.theme.has_value() && opened == chain, "whatever the others are");
+  chmod(folder.Theme("aa-closed").value().c_str(), 0700);
+#endif
+  // Told to stop, it opens nothing more, wherever it is, and there is no theme.
+  for (most = 0; most < chain.size(); ++most) {
+    one = read("harbor-two");
+    Require(!one.theme && one.status.id.empty() && opened.size() == most + 1, "stopped after " + std::to_string(most) + ", with " + std::to_string(opened.size()) + " asked for");
+  }
+  most = 1000;
+  // One of colours alone has the marker of a light theme beside them, which is looked for only when it may be.
+  folder.Write("lamp", kColours, "colors.toml");
+  folder.Write("lamp", "", "light.mode");
+  const std::vector<std::string> lamp = {"", "/lamp", "/lamp/crescent.toml", "/lamp/colors.toml", "/lamp/light.mode"};
+  one = read("lamp");
+  Require(one.theme.has_value() && opened == lamp, "the marker is asked for too: " + one.status.error);
+  for (most = 0; most < lamp.size(); ++most) {
+    one = read("lamp");
+    Require(!one.theme && one.status.id.empty() && opened.size() == most + 1, "colours, stopped after " + std::to_string(most));
+  }
+  most = 1000;
+  // Bases that go round, and one that is missing, end as they do at startup.
+  folder.Write("round", "name = \"R\"\nbase = \"trip\"\n");
+  folder.Write("trip", "name = \"T\"\nbase = \"round\"\n");
+  folder.Write("lost", "name = \"L\"\nbase = \"nowhere\"\n");
+  Require(read("round").status.error == "its base goes round in a circle (round, trip, round)" && opened.size() == 7, "a circle is refused, and each is read once");
+  Require(read("lost").status.error == "there is no theme \"nowhere\" to base it on", "a base that is not there");
+  // As among all of them.
+  const crescent::UserThemeFiles all = crescent::ReadUserThemes(folder.Config(), shipped);
+  for (const crescent::config::ThemeStatus& status : all.statuses) {
+    if (status.skipped) continue;
+    const crescent::OneTheme alone = read(status.id);
+    const auto among = std::ranges::find(all.themes, status.id, &crescent::UserTheme::id);
+    Require(alone.status == status && alone.theme.has_value() == (among != all.themes.end()) && (!alone.theme || *alone.theme == *among), status.id + " is what it is among the others");
+  }
+  // Past the folders that are read.
+  for (int i = 0; i < 70; ++i) folder.Write("a" + std::to_string(100 + i), "name = \"x\"\nrules = \"lumen\"\n");
+  one = read("harbor");
+  Require(!one.theme && one.status.id == "harbor" && one.status.error.find("64") != std::string::npos, "a folder past the limit is told apart from none: " + one.status.error);
+  Require(told == 0 && std::ranges::equal(before, crescent::UserThemes()), "nothing was installed, and nobody was told");
+  // Past the entries that are looked at at all. Which ones these are is up to the disk: of one more folder than that, one is left out at least.
+  for (size_t i = 0; i <= crescent::config::kMaxThemeFolderEntries; ++i) {
+    Require(base::CreateDirectory(folder.Theme("m" + std::to_string(i))), "a folder among very many");
+  }
+  size_t silent = 0, not_looked_at = 0;
+  for (size_t i = 0; i <= crescent::config::kMaxThemeFolderEntries; ++i) {
+    one = read("m" + std::to_string(i));
+    if (one.theme || one.status.error.empty()) ++silent;
+    if (one.status.error.starts_with("it is past the first 1024 entries of the themes folder")) ++not_looked_at;
+  }
+  Require(silent == 0 && not_looked_at > 0, "a folder that was not looked at is told of, not said to be missing");
+  Require(read("not-there").status.id.empty(), "one that is missing is still missing among very many");
+}
+
+// Follow Omarchy, read for a look: it asks before each file and folder of Omarchy's, and stops at any of them.
+void OmarchyForALook() {
+  const auto shipped = crescent::ReadShippedThemes(crescent::ShippedDefaultsForTesting()).files;
+  Folder folder;
+  const base::FilePath omarchy = folder.dir.GetPath().AppendASCII("omarchy"), current = omarchy.AppendASCII("current"), theme = current.AppendASCII("theme");
+  Require(base::CreateDirectory(theme) && base::WriteFile(theme.AppendASCII("colors.toml"), kColours) && base::WriteFile(current.AppendASCII("theme.generation"), "1\n"),
+          "Omarchy's folder");
+  const std::vector<base::FilePath> all = {omarchy, current.AppendASCII("theme.generation"), theme, theme.AppendASCII("colors.toml"), theme.AppendASCII("light.mode"),
+                                           current.AppendASCII("theme.generation"), theme};
+  std::vector<base::FilePath> asked;
+  size_t most = 1000;
+  const auto go_on = [&](const base::FilePath& path) {
+    asked.push_back(path);
+    return asked.size() <= most;
+  };
+  crescent::OneTheme one = crescent::ReadOneTheme(folder.Config(), omarchy, shipped, crescent::config::kOmarchyThemeId, go_on);
+  Require(one.theme.has_value() && one.status.error.empty() && asked == all, "Omarchy's theme, with each file asked for: " + one.status.error);
+  for (most = 0; most < all.size(); ++most) {
+    asked.clear();
+    one = crescent::ReadOneTheme(folder.Config(), omarchy, shipped, crescent::config::kOmarchyThemeId, go_on);
+    Require(!one.theme && one.status.id.empty() && one.status.error.empty() && asked.size() == most + 1, "Omarchy, stopped after " + std::to_string(most));
+  }
+  // A swap while it is read is still told.
+  most = 1000;
+  asked.clear();
+  one = crescent::ReadOneTheme(folder.Config(), omarchy, shipped, crescent::config::kOmarchyThemeId, [&](const base::FilePath& path) {
+    if (path == theme.AppendASCII("light.mode")) Require(base::WriteFile(current.AppendASCII("theme.generation"), "2\n"), "the swap");
+    return true;
+  });
+  Require(!one.theme && one.status.error.find("changing its theme") != std::string::npos, "a swap meanwhile: " + one.status.error);
+}
+
+#if BUILDFLAG(IS_POSIX)
+// What counts for the limit of theme folders, also on a disk whose listing does not say what an entry is.
+void FoldersThemselves() {
+  Folder folder;
+  const base::FilePath root = folder.dir.GetPath();
+  Require(base::CreateDirectory(root.AppendASCII("real")) && base::WriteFile(root.AppendASCII("file"), "x") &&
+              symlink(root.AppendASCII("real").value().c_str(), root.AppendASCII("link").value().c_str()) == 0,
+          "a folder, a file and a link");
+  const int held = open(root.value().c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+  Require(held >= 0, "the folder is open");
+  Require(crescent::IsFolderItself(held, "real", DT_UNKNOWN), "a folder of a type not said counts");
+  Require(!crescent::IsFolderItself(held, "link", DT_UNKNOWN), "a link to one does not");
+  Require(!crescent::IsFolderItself(held, "file", DT_UNKNOWN) && !crescent::IsFolderItself(held, "none", DT_UNKNOWN), "nor a file, nor what is gone");
+  // What the listing says is not looked at again.
+  Require(crescent::IsFolderItself(held, "none", DT_DIR) && !crescent::IsFolderItself(held, "real", DT_LNK) && !crescent::IsFolderItself(held, "real", DT_REG),
+          "a type that is said is taken");
+  close(held);
+}
+#endif
+
+crescent::OneTheme ReadNow(crescent::ConfigService* service, const std::string& id) {
+  crescent::OneTheme one;
+  base::RunLoop loop;
+  service->ReadThemeNow(id, base::MakeRefCounted<base::RefCountedData<base::AtomicFlag>>(), base::BindOnce(
+                                [](crescent::OneTheme* out, base::OnceClosure done, crescent::OneTheme answer) {
+                                  *out = std::move(answer);
+                                  std::move(done).Run();
+                                },
+                                &one, loop.QuitClosure()));
+  loop.Run();
+  return one;
+}
+
+// A theme is read for a look though the service's own file sequence is stuck, as it is when a theme in use is on a volume that does not answer.
+void ReadWhileFilesAreStuck() {
+  struct Stuck {
+    base::AtomicFlag reached, release;
+  };
+  const auto stuck = base::MakeRefCounted<base::RefCountedData<Stuck>>();
+  Folder folder;
+  folder.Write("fresh", "name = \"Fresh\"\nrules = \"lumen\"\n");
+  crescent::ConfigServiceOptions options;
+  options.config_folder = folder.Config();
+  options.defaults_folder = crescent::ShippedDefaultsForTesting();
+  options.before_replace_for_testing = base::BindRepeating(
+      [](scoped_refptr<base::RefCountedData<Stuck>> held, int) {
+        held->data.reached.Set();
+        while (!held->data.release.IsSet()) base::PlatformThread::Sleep(base::Milliseconds(5));
+      },
+      stuck);
+  auto service = std::make_unique<crescent::ConfigService>(std::move(options));
+  {
+    base::RunLoop loop;
+    const auto subscription = service->Subscribe(loop.QuitClosure());
+    service->Start();
+    if (!service->loaded()) loop.Run();
+  }
+  // A theme without a name is refused, and the file sequence then waits in the hook.
+  service->SaveTheme(crescent::config::SavedTheme(), base::DoNothing());
+  const base::TimeTicks begun = base::TimeTicks::Now();
+  while (!stuck->data.reached.IsSet() && base::TimeTicks::Now() - begun < base::Seconds(20)) {
+    base::RunLoop turn;
+    base::SequencedTaskRunner::GetCurrentDefault()->PostDelayedTask(FROM_HERE, turn.QuitClosure(), base::Milliseconds(5));
+    turn.Run();
+  }
+  Require(stuck->data.reached.IsSet(), "the file sequence is stuck");
+  // So that a read that does wait for it ends too, and the test says so.
+  base::SequencedTaskRunner::GetCurrentDefault()->PostDelayedTask(
+      FROM_HERE, base::BindOnce([](scoped_refptr<base::RefCountedData<Stuck>> held) { held->data.release.Set(); }, stuck), base::Seconds(5));
+  const bool read = ReadNow(service.get(), "fresh").theme.has_value();
+  Require(read && !stuck->data.release.IsSet(), "a theme is read meanwhile");
+  // One that is told to stop before it begins reads nothing.
+  const auto stop = base::MakeRefCounted<base::RefCountedData<base::AtomicFlag>>();
+  stop->data.Set();
+  bool found = true;
+  base::RunLoop stopped;
+  service->ReadThemeNow("fresh", stop, base::BindOnce(
+                                           [](bool* out, base::OnceClosure done, crescent::OneTheme answer) {
+                                             *out = answer.theme.has_value();
+                                             std::move(done).Run();
+                                           },
+                                           &found, stopped.QuitClosure()));
+  stopped.Run();
+  Require(!found, "a look that is stopped reads no theme");
+  if (!stuck->data.release.IsSet()) stuck->data.release.Set();
+  service.reset();
+  base::RunLoop().RunUntilIdle();
+  crescent::SetUserThemes({});
+}
+
 // The browser's startup, as it is.
 void Startup() {
   Folder folder;
@@ -679,6 +921,10 @@ void Startup() {
   warned.Write("smudge", "name = \"Smudge\"\nrules = \"lumen\"\n[shades.good]\nprimary = \"#0A72E8\"\n[tokens]\nnonsense = 1\n");
   base::CommandLine::ForCurrentProcess()->RemoveSwitch(crescent::kConfigDirSwitch);
   base::CommandLine::ForCurrentProcess()->AppendSwitchPath(crescent::kConfigDirSwitch, warned.Config());
+  // The app's own files, in a copy that is changed below.
+  const base::FilePath app = warned.dir.GetPath().AppendASCII("app");
+  Require(base::CopyDirectory(crescent::ShippedDefaultsForTesting(), app, /*recursive=*/true), "a copy of the shipped defaults");
+  crescent::ConfigService::SetDefaultsFolderForTesting(app);
   crescent::ConfigService::StartBrowserService(user_data);
   service = crescent::ConfigService::Get();
   base::RunLoop second;
@@ -686,6 +932,31 @@ void Startup() {
   if (!service->loaded()) second.Run();
   Require(service->status_line().text.rfind("The Smudge theme: ", 0) == 0, "a warning: " + service->status_line().text);
   Require(!base::PathExists(warned.Config().AppendASCII("themes").AppendASCII("smudge").AppendASCII("colors.toml")), "nothing is written in themes/");
+  // ReadThemeNow: the disk as it is, whether or not the watcher has seen it, and never the version that is in use.
+  {
+    int told = 0;
+    const base::CallbackListSubscription heard = service->Subscribe(base::BindRepeating([](int* count) { ++*count; }, &told));
+    const std::string line_before = service->status_line().text;
+    Require(ReadNow(service, "smudge").theme.has_value() && !ReadNow(service, "none").theme, "the service reads one theme");
+    Require(told == 0 && service->status_line().text == line_before && crescent::UserThemes().size() == 1, "and nothing it holds changed");
+  }
+  warned.Write("fresh", "name = \"Fresh\"\nrules = \"lumen\"\n");
+  Require(ReadNow(service, "fresh").theme.has_value(), "a folder made a moment ago");
+  warned.Write("smudge", "name = \"Smudge\"\nrules = \"lumen\"\n[shades.a\n");
+  const crescent::OneTheme spoiled = ReadNow(service, "smudge");
+  Require(!spoiled.theme && !spoiled.status.error.empty(), "a mistake is told, though the last good version is in use");
+  // The themes that come with Crescent are those that startup read. The app's own files are not opened for a look: here one says something else by now, and the
+  // others are gone.
+  warned.Write("based", "name = \"Based\"\nbase = \"afterglow\"\n");
+  const base::FilePath app_themes = app.AppendASCII("themes");
+  Require(base::DeletePathRecursively(app_themes) && base::CreateDirectory(app_themes.AppendASCII("afterglow")) &&
+              base::WriteFile(app_themes.AppendASCII("afterglow").AppendASCII("crescent.toml"),
+                              "name = \"Afterglow\"\nrules = \"afterglow\"\n[shades.other]\nname = \"Other\"\nprimary = \"#010203\"\n"),
+          "the app's files change");
+  const crescent::OneTheme based = ReadNow(service, "based");
+  const auto as_shipped = crescent::ReadUserThemes(warned.Config(), crescent::ReadShippedThemes(crescent::ShippedDefaultsForTesting()).files).themes;
+  const auto wanted = std::ranges::find(as_shipped, "based", &crescent::UserTheme::id);
+  Require(based.theme && wanted != as_shipped.end() && *based.theme == *wanted, "a look is based on the shipped themes in use: " + based.status.error);
   next = {};
   crescent::ConfigService::StopBrowserService();
   base::RunLoop().RunUntilIdle();
@@ -704,6 +975,7 @@ int main(int argc, char** argv) {
   base::test::TaskEnvironment task_environment;
 
   Startup();
+  ReadWhileFilesAreStuck();
   crescent::LoadShippedThemesForTesting();
   EveryToken();
   TokenLimits();
@@ -711,6 +983,11 @@ int main(int argc, char** argv) {
   InheritedPixel();
   OddFolders();
   CrowdedFolders();
+  OneThemeAtATime();
+  OmarchyForALook();
+#if BUILDFLAG(IS_POSIX)
+  FoldersThemselves();
+#endif
 
   if (failures) {
     std::cerr << failures << " of " << checks << " checks failed\n";

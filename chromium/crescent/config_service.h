@@ -45,10 +45,13 @@
 #include "base/callback_list.h"
 #include "base/files/file_path.h"
 #include "base/functional/callback.h"
+#include "base/memory/ref_counted.h"
+#include "base/memory/scoped_refptr.h"
 #include "base/memory/weak_ptr.h"
 #include "base/observer_list.h"
 #include "base/observer_list_types.h"
 #include "base/sequence_checker.h"
+#include "base/synchronization/atomic_flag.h"
 #include "base/task/sequenced_task_runner.h"
 #include "base/threading/sequence_bound.h"
 #include "base/time/time.h"
@@ -194,6 +197,7 @@ struct ConfigThemeResult {
   std::string id;       // the new theme's folder name
 };
 using ConfigThemeCallback = base::OnceCallback<void(ConfigThemeResult)>;
+using ConfigReadThemeCallback = base::OnceCallback<void(OneTheme)>;
 
 struct ConfigServiceOptions {
   // The user's config folder; empty when none could be chosen, and empty in safe mode (then `folder_error` says why, and only the shipped defaults apply).
@@ -218,6 +222,9 @@ struct ConfigServiceOptions {
   std::vector<config::MigrationResult> migrations;
   // The themes as this start read them, shipped and the person's own (crescent/theme_files.h), for config-status.json and Settings.
   std::vector<config::ThemeStatus> themes;
+  // The themes that come with Crescent, read once, at the start: the service and every look at one theme (ReadThemeNow) go by these. None, as in tests that make a
+  // service of their own: the service reads them from `defaults_folder` when it is made.
+  scoped_refptr<const base::RefCountedData<ShippedThemes>> shipped_themes;
   // The person's themes as this start installed them: what a theme that stops loading falls back to.
   std::vector<UserTheme> user_themes;
   // Omarchy's state folder, which "Follow Omarchy" reads; empty: not followed. Nothing is ever written there.
@@ -462,6 +469,14 @@ class ConfigService {
   // already has (ignoring case and spaces around it), and where the themes folder already has as many themes as are read. On success the
   // person's themes are read again and installed (SetUserThemes) before the reply, and Subscribe callbacks run. Runs on the file sequence.
   void SaveTheme(config::SavedTheme theme, ConfigThemeCallback callback);
+
+  // ---- A look at a theme that need not be in use ----
+  // Reads one of the person's themes from the disk (ReadOneTheme), whether or not its last change was seen yet. The themes in use, their statuses, the watchers
+  // and config-status.json stay as they are, and no subscriber runs. The reply runs on the UI thread, and may come after the service is gone. The read is on a thread
+  // of its own, not on the file sequence, so one that is stuck (a theme on a volume that does not answer) holds up neither the config folder nor the shutdown; it is for
+  // the caller to bound how many are under way. Once `stop` is set no further file is opened, and what comes back means nothing. No file of the app is read again: a
+  // theme that is based on one that comes with Crescent is based on what the themes in use are (ConfigServiceOptions::shipped_themes).
+  void ReadThemeNow(const std::string& id, scoped_refptr<base::RefCountedData<base::AtomicFlag>> stop, ConfigReadThemeCallback callback);
 
   // The config folder, or a folder between the home folder and it, is a symbolic link.
   bool folder_linked() const { return folder_linked_; }

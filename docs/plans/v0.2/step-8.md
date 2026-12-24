@@ -181,7 +181,7 @@ A failed check is advice. The theme can still be chosen.
 
 - `browser/theme_checks.h`: the contrast lines of the smoke as one list `{name, ratio, needed}`. The smoke uses the same list, so the two cannot differ. The layout checks stay in the smoke.
 - `BuildThemeLook`: 960 × 600, with sample text on the sidebar, a selected tab, the address, a page bar and the command bar. The words are fixed. It never shows the person's tabs.
-- The verb `theme.look`, a read verb with the capability `status`, like `theme.check`: no prompt, and nothing is written by the browser. The reply holds the checks and two PNGs, at most 2 MiB each.
+- The verb `theme.look`, a read verb with the capability `status`, like `theme.check`: no prompt, and the browser writes nothing but the control channel's usual line in the script log. The reply holds the checks and two PNGs, at most 2 MiB each.
 
 The output says "a drawing, not your window". The text effects of the real window (vibrancy, fonts that are missing) are not in it.
 
