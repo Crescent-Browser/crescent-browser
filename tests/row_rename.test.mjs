@@ -125,3 +125,9 @@ test('review fixes: every copy surface uses the one rule', () => {
   assert.match(patch4, /links\.push_back\(crescent::CopyableTabAddress\(tab\)\);/);
   assert.match(crescent('keyboard_parity.cc'), /GURL CopyableTabAddress\(tabs::TabInterface\* tab\)[\s\S]*IsStashed\(contents\)[\s\S]*SavedURL\(contents\)/);
 });
+
+test('the field follows the row\'s title colours (a row that turns active after the first click)', () => {
+  assert.match(rename, /void RefreshInk\(\) \{[\s\S]*label->GetEnabledColor\(\)[\s\S]*tab->IsActivated\(\)[\s\S]*host->SetInk\(ink_\)/);
+  assert.match(rename, /ink_timer_\.Start\(/);
+  assert.match(rename, /void Layout\(\) \{\n\s*RefreshInk\(\);/);
+});

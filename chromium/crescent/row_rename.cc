@@ -190,13 +190,17 @@ class Session : public views::TextfieldController, public views::ViewObserver {
     auto host = std::make_unique<RenameHost>();
     RenameField* field = host->field();
     field->SetFontList(label->font_list());
-    field->SetTextColorId(tab->IsActivated() ? kColorTabForegroundActiveFrameActive : kColorTabForegroundInactiveFrameActive);
+    text_id_ = tab->IsActivated() ? kColorTabForegroundActiveFrameActive : kColorTabForegroundInactiveFrameActive;
+    field->SetTextColorId(text_id_);
     field->SetBackgroundEnabled(false);
     host->SetBorder(views::CreateEmptyBorder(gfx::Insets::VH(0, kPadX)));
     field->SetBorder(views::CreateEmptyBorder(gfx::Insets()));  // no frame and no focus ring: the row's own look
     field->GetViewAccessibility().SetName(u"Tab name");
     field->set_controller(this);
     host->SetInk(label->GetEnabledColor());
+    ink_ = label->GetEnabledColor();
+    // The row may turn active or change theme after this (the first click of the double click opened it): the colours follow its title.
+    ink_timer_.Start(FROM_HERE, base::Milliseconds(80), base::BindRepeating(&Session::RefreshInk, base::Unretained(this)));
     field->set_blurred(base::BindRepeating(&Session::Blurred, weak_.GetWeakPtr()));
     field->SetText(draft_);
     field->SetSelectedRange(selection_);
@@ -277,7 +281,26 @@ class Session : public views::TextfieldController, public views::ViewObserver {
     return host ? host->field() : nullptr;
   }
 
+  // The field's colours follow the row's title: its colour, and whether the tab is the active one, are read again.
+  void RefreshInk() {
+    RenameHost* host = Host();
+    if (!host || !row_ || !row_view_) return;
+    views::Label* label = row_->RenameLabel();
+    tabs::TabInterface* tab = tab_.get();
+    if (!label || !tab) return;
+    const int id = tab->IsActivated() ? kColorTabForegroundActiveFrameActive : kColorTabForegroundInactiveFrameActive;
+    const SkColor ink = label->GetEnabledColor();
+    if (ink == ink_ && id == text_id_) return;
+    ink_ = ink;
+    if (id != text_id_) {
+      text_id_ = id;
+      host->field()->SetTextColorId(text_id_);
+    }
+    host->SetInk(ink_);
+  }
+
   void Layout() {
+    RefreshInk();
     RenameField* field = Field();
     if (!row_ || !field) return;
     const gfx::Rect area = row_->RenameArea();
@@ -389,6 +412,9 @@ class Session : public views::TextfieldController, public views::ViewObserver {
   std::u16string prefix_;
   bool finishing_ = false;
   base::OneShotTimer orphan_timer_;
+  base::RepeatingTimer ink_timer_;
+  SkColor ink_ = SK_ColorTRANSPARENT;
+  int text_id_ = 0;
   base::ScopedMultiSourceObservation<views::View, views::ViewObserver> observations_{this};
   base::WeakPtrFactory<Session> weak_{this};
 };
