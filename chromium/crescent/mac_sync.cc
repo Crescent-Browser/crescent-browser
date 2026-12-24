@@ -375,6 +375,11 @@ struct MacSync::Round {
   bool gate_pending = false;  // this round holds the publish gate (it was started by a look that said send)
   std::map<std::string, sync::HubNode> hub;
   sync::RemovalEvidence evidence;  // what the confirmed state shows of removals (from the same tree)
+  // The one way the round takes a tree it has read: the nodes and the evidence come from the same answer, so that a removal is never judged against the evidence of another tree.
+  void TakeTree(const std::string& tree) {
+    hub = sync::HubNodesOfAnswer(tree);
+    evidence = sync::RemovalEvidenceOfAnswer(tree);
+  }
   std::string record;
   phone_sync::NodeIds ids;
   uint64_t ids_revision = 0;
@@ -1422,8 +1427,7 @@ void MacSync::OnRead(uint64_t id, ReadResult read) {
   last_pull_ms_ = NowMs();
   view_.last_synced = base::Time::Now();
   if (view_.phase == View::Phase::kHubSilent || view_.phase == View::Phase::kWaiting || view_.phase == View::Phase::kError) SetPhase(View::Phase::kSyncing);
-  r.hub = sync::HubNodesOfAnswer(read.tree);
-  r.evidence = sync::RemovalEvidenceOfAnswer(read.tree);
+  r.TakeTree(read.tree);
   // removals.json, beside the sync data of this pairing, is read for the vault before anything is sent or applied (docs/plans/removals-without-questions.md, 7.2); the same call again changes nothing.
   if (!read.vault.empty()) RemovalLedger::Get()->Bind(read.dir.AppendASCII(kRemovalsFile), read.vault);
   live_hub_profiles_.clear();
@@ -3064,7 +3068,7 @@ void MacSync::SendStep(uint64_t id) {
             self->EndRound(id, true);
             return;
           }
-          r.hub = sync::HubNodesOfAnswer(read.tree);
+          r.TakeTree(read.tree);
           r.record = *read.record;
           r.cursor = read.cursor;
           if (!r.hub.empty()) self->open_tab_saved_ = sync::OpenTabSavedRows(sync::Published::Parse(r.record), r.hub, read.device);
