@@ -38,8 +38,8 @@ class RenameRow {
   // whole title again. The row keeps that through its own updates of the title.
   virtual void SetRenamePrefix(std::optional<std::u16string> prefix) = 0;
 
- protected:
-  ~RenameRow() = default;
+ public:
+  virtual ~RenameRow() = default;
 };
 
 // A row that was added to a window or taken out of one, and one that is about to be deleted: the rows tell this to the registry that finds

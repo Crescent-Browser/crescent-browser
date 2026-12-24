@@ -25,7 +25,7 @@ test('the field saves with Return, drops with Escape, and keeps every key', () =
   assert.match(rename, /VKEY_RETURN\) \{\n\s*Finish\(\/\*save=\*\/true/);
   assert.match(rename, /VKEY_ESCAPE\) \{\n\s*Finish\(\/\*save=\*\/false/);
   assert.match(rename, /event\.key_code\(\) == ui::VKEY_TAB \|\|/, 'Tab moves no focus');
-  assert.match(rename, /bool OnKeyPressed\(const ui::KeyEvent& event\) override \{\n\s*views::Textfield::OnKeyPressed\(event\);\n\s*return true;/);
+  assert.match(rename, /class RenameHost : public views::View[\s\S]*bool OnKeyPressed\(const ui::KeyEvent& event\) override \{ return true; \}/, 'a key the field does not use stops at its parent');
   assert.match(rename, /field->GetViewAccessibility\(\)\.SetName\(u"Tab name"\)/);
 });
 

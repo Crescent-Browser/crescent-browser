@@ -8,6 +8,7 @@
 
 #include "base/functional/bind.h"
 #include "base/location.h"
+#include "base/memory/raw_ptr.h"
 #include "base/memory/weak_ptr.h"
 #include "base/no_destructor.h"
 #include "base/scoped_multi_source_observation.h"
@@ -36,6 +37,7 @@
 #include "ui/views/controls/label.h"
 #include "ui/views/controls/textfield/textfield.h"
 #include "ui/views/controls/textfield/textfield_controller.h"
+#include "ui/views/layout/fill_layout.h"
 #include "ui/views/view.h"
 #include "ui/views/view_observer.h"
 #include "ui/views/view_tracker.h"
@@ -64,21 +66,16 @@ std::u16string ShownName(tabs::TabInterface* tab) {
   return name.empty() ? contents->GetTitle() : name;
 }
 
-// The text field. It takes every key it is given: nothing it does not use reaches the list behind it (Tab moves no focus, arrows and Space
-// select no row).
+// The text field.
 class RenameField : public views::Textfield {
   METADATA_HEADER(RenameField, views::Textfield)
 
  public:
   void set_blurred(base::RepeatingClosure blurred) { blurred_ = std::move(blurred); }
+  // Tab is the field's own key: it moves no focus.
   bool SkipDefaultKeyEventProcessing(const ui::KeyEvent& event) override {
     return event.key_code() == ui::VKEY_TAB || views::Textfield::SkipDefaultKeyEventProcessing(event);
   }
-  bool OnKeyPressed(const ui::KeyEvent& event) override {
-    views::Textfield::OnKeyPressed(event);
-    return true;
-  }
-  bool OnKeyReleased(const ui::KeyEvent& event) override { return true; }
   void OnBlur() override {
     views::Textfield::OnBlur();
     if (blurred_) blurred_.Run();
@@ -88,6 +85,26 @@ class RenameField : public views::Textfield {
   base::RepeatingClosure blurred_;
 };
 BEGIN_METADATA(RenameField)
+END_METADATA
+
+// The field's parent in the row. A key the field does not use goes up to its parent, and the rows and lists above would act on it (Space
+// opens the row, arrows select another one): this takes every key that is left, so nothing reaches the list while the field is there.
+class RenameHost : public views::View {
+  METADATA_HEADER(RenameHost, views::View)
+
+ public:
+  RenameHost() {
+    SetLayoutManager(std::make_unique<views::FillLayout>());
+    field_ = AddChildView(std::make_unique<RenameField>());
+  }
+  RenameField* field() { return field_; }
+  bool OnKeyPressed(const ui::KeyEvent& event) override { return true; }
+  bool OnKeyReleased(const ui::KeyEvent& event) override { return true; }
+
+ private:
+  raw_ptr<RenameField> field_ = nullptr;
+};
+BEGIN_METADATA(RenameHost)
 END_METADATA
 
 class Session;
@@ -127,7 +144,8 @@ class Session : public views::TextfieldController, public views::ViewObserver {
     left_ = area.x();
     prefix_ = RowTitlePrefix(label->GetText(), ShownName(tab));
     row->SetRenamePrefix(prefix_);
-    auto field = std::make_unique<RenameField>();
+    auto host = std::make_unique<RenameHost>();
+    RenameField* field = host->field();
     field->SetFontList(label->font_list());
     field->SetTextColorId(tab->IsActivated() ? kColorTabForegroundActiveFrameActive : kColorTabForegroundInactiveFrameActive);
     field->SetBackgroundEnabled(false);
@@ -137,12 +155,12 @@ class Session : public views::TextfieldController, public views::ViewObserver {
     field->set_blurred(base::BindRepeating(&Session::Blurred, weak_.GetWeakPtr()));
     field->SetText(draft_);
     field->SetSelectedRange(selection_);
-    RenameField* raw = view->AddChildView(std::move(field));
-    field_.SetView(raw);
+    RenameHost* raw_host = view->AddChildView(std::move(host));
+    field_.SetView(raw_host);
     observations_.AddObservation(view);
     observations_.AddObservation(label);
     Layout();
-    raw->RequestFocus();
+    field->RequestFocus();
     return true;
   }
 
@@ -172,7 +190,7 @@ class Session : public views::TextfieldController, public views::ViewObserver {
     if (finishing_) return;
     finishing_ = true;
     orphan_timer_.Stop();
-    const std::u16string typed = Field() ? Field()->GetText() : draft_;
+    const std::u16string typed = Field() ? std::u16string(Field()->GetText()) : draft_;
     base::WeakPtr<tabs::TabInterface> tab = tab_;
     RemoveField();
     std::unique_ptr<Session> self = std::move(CurrentSession());
@@ -207,21 +225,25 @@ class Session : public views::TextfieldController, public views::ViewObserver {
   }
 
  private:
-  RenameField* Field() { return static_cast<RenameField*>(field_.view()); }
+  RenameHost* Host() { return static_cast<RenameHost*>(field_.view()); }
+  RenameField* Field() {
+    RenameHost* host = Host();
+    return host ? host->field() : nullptr;
+  }
 
   void Layout() {
     RenameField* field = Field();
     if (!row_ || !field) return;
     const gfx::Rect area = row_->RenameArea();
     const int start = left_ + gfx::GetStringWidth(prefix_, field->GetFontList());
-    field->SetBoundsRect(gfx::Rect(start, area.y(), std::max(0, area.right() - start), area.height()));
+    Host()->SetBoundsRect(gfx::Rect(start, area.y(), std::max(0, area.right() - start), area.height()));
   }
 
   void ForgetField() {
     observations_.RemoveAllObservations();
-    if (RenameField* field = Field()) {
-      field->set_blurred(base::RepeatingClosure());
-      if (views::View* parent = field->parent()) parent->RemoveChildViewT(field);
+    if (RenameHost* host = Host()) {
+      host->field()->set_blurred(base::RepeatingClosure());
+      if (views::View* parent = host->parent()) parent->RemoveChildViewT(host);
     }
     field_.SetView(nullptr);
   }
@@ -232,12 +254,12 @@ class Session : public views::TextfieldController, public views::ViewObserver {
     row_ = nullptr;
     row_view_ = nullptr;
     observations_.RemoveAllObservations();
-    if (RenameField* field = Field()) {
-      field->set_blurred(base::RepeatingClosure());
-      field->SetVisible(false);
-      if (views::View* parent = field->parent()) {
+    if (RenameHost* host = Host()) {
+      host->field()->set_blurred(base::RepeatingClosure());
+      host->SetVisible(false);
+      if (views::View* parent = host->parent()) {
         // This can run inside the field's own key handler: it is deleted a moment later.
-        std::unique_ptr<views::View> owned = parent->RemoveChildViewT(static_cast<views::View*>(field));
+        std::unique_ptr<views::View> owned = parent->RemoveChildViewT(static_cast<views::View*>(host));
         base::SingleThreadTaskRunner::GetCurrentDefault()->DeleteSoon(FROM_HERE, std::move(owned));
       }
     }
@@ -300,8 +322,8 @@ class Session : public views::TextfieldController, public views::ViewObserver {
   const std::u16string initial_;  // what the field began with
   std::u16string draft_;          // the text while no field is shown
   gfx::Range selection_;
-  RenameRow* row_ = nullptr;
-  views::View* row_view_ = nullptr;  // only compared, never used: the row may be gone
+  raw_ptr<RenameRow, DanglingUntriaged> row_ = nullptr;
+  raw_ptr<views::View, DanglingUntriaged> row_view_ = nullptr;  // only compared, never used: the row may be gone
   views::ViewTracker field_;
   int left_ = 0;                  // where the row's title starts, in its coordinates
   std::u16string prefix_;
