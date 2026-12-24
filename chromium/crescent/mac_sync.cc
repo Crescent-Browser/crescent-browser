@@ -2936,7 +2936,7 @@ void MacSync::ApplyStep(uint64_t id) {
           if (!prefs_ok) {
             self->prefs_unverified_ = true;
             self->SetPhase(View::Phase::kError, "PREFS_NOT_SAVED");
-            self->Qa(base::DictValue().Set("event", "prefs-not-saved"));
+            self->Qa(base::DictValue().Set("event", "prefs-not-saved").Set("why", PrefsCheckWhy()));
             first_pull::RoundWrites failed;
             failed.prefs_written = false;
             self->NotePullApplied(*self->round_, failed);  // (never counts)
@@ -2988,6 +2988,14 @@ void MacSync::WriteRoundRecord(uint64_t id, bool record_changed, std::string rec
 // Commits the prefs of `profiles` and READS THEM BACK (a commit's callback reports no result): everything an apply round changes in a Profile must be what the disk holds before the round counts: the Spaces,
 // the folders and the stored library (or their absence, when the round cleared them), the Profile's name and its default-name flag in the Profile's own Preferences, AND the same name in Local State, where the
 // Profile Attributes keep it (a rename that reached one file and not the other is not saved). `done` gets false when any of them is not there, or a Profile went away meanwhile.
+namespace {
+// What the last check of the Profiles' files found wrong (for the trace of PREFS_NOT_SAVED): written by the thread that checks, read after its reply.
+std::string& PrefsCheckWhy() {
+  static base::NoDestructor<std::string> why;
+  return *why;
+}
+}  // namespace
+
 void MacSync::CommitProfilesVerified(std::vector<Profile*> profiles, base::OnceCallback<void(bool)> done) {
   if (profiles.empty()) {
     std::move(done).Run(true);
@@ -3037,8 +3045,18 @@ void MacSync::CommitProfilesVerified(std::vector<Profile*> profiles, base::OnceC
             FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_VISIBLE, base::TaskShutdownBehavior::BLOCK_SHUTDOWN},
             base::BindOnce([](std::vector<Expect> checks, base::FilePath local_state_file) {
               for (const Expect& check : checks) {
-                if ((!check.present.empty() || !check.absent.empty()) && !VerifyPreferencesAndAbsent(check.file, check.present, check.absent)) return false;
-                if (check.has_name && !VerifyProfileNameInLocalState(local_state_file, check.folder, check.name, check.is_default)) return false;
+                if ((!check.present.empty() || !check.absent.empty()) && !VerifyPreferencesAndAbsent(check.file, check.present, check.absent)) {
+                  std::string keys;
+                  for (const auto item : check.present) keys += item.first + ",";
+                  keys += " absent:";
+                  for (const std::string& key : check.absent) keys += key + ",";
+                  PrefsCheckWhy() = "preferences file (" + check.folder + ") does not hold: " + keys;
+                  return false;
+                }
+                if (check.has_name && !VerifyProfileNameInLocalState(local_state_file, check.folder, check.name, check.is_default)) {
+                  PrefsCheckWhy() = "Local State does not hold the name '" + check.name + "' (default " + std::to_string(check.is_default) + ") for " + check.folder;
+                  return false;
+                }
               }
               return true;
             }, std::move(checks), std::move(local_state_file)),
