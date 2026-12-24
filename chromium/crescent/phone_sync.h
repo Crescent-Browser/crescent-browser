@@ -359,6 +359,7 @@ class PhoneSync : private ProfileDeletionObserver {
   void ForgetAsked(const AskedDeletion& entry);
   base::OnceCallback<void(bool)> ForgetAskedWhenWritten(AskedDeletion entry);  // for NoteDeleted: the intent is dropped once the list of deleted Profiles is on disk with the Profile
   void RunQaDeletions();
+  void RunQaEdits();  // QA only (--crescent-host-qa-edits): deletes what a test file names, by the browser's own executor, as the person's deletion
   void ReleaseOp(std::string id);
   void OnForgot(std::string id, RecordOutcome outcome);
   void UnmarkOp(DeletedProfile profile);

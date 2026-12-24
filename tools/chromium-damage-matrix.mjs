@@ -42,22 +42,28 @@ if (!flag('--scenario')) {
   const results = [];
   for (const [name, args] of rows) {
     if (only.length && !only.some(o => name.startsWith(o))) continue;
+    let code = 0;
     const out = await new Promise(done => {
       let text = '';
       const child = spawn(process.execPath, [new URL(import.meta.url).pathname, process.argv[2], '--dev-hub', devHub, '--label', name, ...args, ...process.argv.slice(3).filter((a, i, all) => ['--more', '--headed'].includes(a) || ['--more'].includes(all[i - 1]))], {stdio: ['ignore', 'pipe', 'pipe']});
       child.stdout.on('data', d => { text += d; });
       child.stderr.on('data', d => { text += d; });
-      child.on('close', () => done(text));
+      child.on('close', status => { code = status ?? 1; done(text); });
     });
+    // A row that ends with an error, or has a check that did not hold, is a failed row, whatever its numbers say.
+    const failedChecks = out.split('\n').filter(l => l.startsWith(name + ' |') && l.endsWith('| FAIL'));
     const line = out.split('\n').find(l => l.startsWith('ROW '));
-    results.push(line ? JSON.parse(line.slice(4)) : {label: name, error: 'the run failed: ' + out.trim().split('\n').slice(-2).join(' / ').slice(0, 160)});
+    const row = line ? JSON.parse(line.slice(4)) : {label: name, error: 'the run failed: ' + out.trim().split('\n').slice(-2).join(' / ').slice(0, 160)};
+    if (!row.error && (failedChecks.length || code !== 0)) row.error = failedChecks.length ? failedChecks.length + ' check(s) failed: ' + failedChecks[0].slice(name.length + 3, 110) : 'the run ended with status ' + code;
+    row.failed = !!row.error || row.trashed !== 0 || row.moved !== 0 || row.doubled !== 0 || row.back === null || row.back === undefined;
+    results.push(row);
     console.error(out.split('\n').filter(l => l.startsWith(name + ' |')).join('\n'));
   }
   const cell = (v, bad) => v === undefined || v === null ? '?' : bad(v) ? v + ' !' : String(v);
   console.log('| row | trashed on the Hub | moved | doubled | everything back (s, max 120) | error left |');
   console.log('|---|---|---|---|---|---|');
   for (const r of results) console.log(`| ${r.label} | ${cell(r.trashed, v => v !== 0)} | ${cell(r.moved, v => v !== 0)} | ${cell(r.doubled, v => v !== 0)} | ${r.back === null ? 'NOT BACK !' : cell(r.back, () => false)} | ${r.error ? r.error + ' !' : 'none'} |`);
-  process.exit(0);
+  process.exit(results.some(r => r.failed) ? 1 : 0);
 }
 const headed = process.argv.includes('--headed');
 // --empty-registry: the starter Profile has no Space at all (the sidebar gives it one only when something needs it): linking gives it its first Space, which becomes the Hub's first.
@@ -252,7 +258,8 @@ try {
   // An edit the browser has made (its "qa-edits" line): the edits file is read now and then, and a browser killed before it was read would be killed before it did anything.
   const editDone = async edits => { const seen = (await trace()).filter(e => e.event === 'qa-edits').length; await edit(edits); await until(async () => (await trace()).filter(e => e.event === 'qa-edits').length > seen, 'the browser made the edit', 60000); };
   const label = flag('--label') ?? scenario;
-  const report = (what, ok) => console.log(`${label} | ${what} | ${ok ? 'OK' : 'FAIL'}`);
+  let failed = 0;  // the checks that did not hold: the run ends with an error when there is one
+  const report = (what, ok) => { console.log(`${label} | ${what} | ${ok ? 'OK' : 'FAIL'}`); if (!ok) failed++; };
   const row = extra => console.log('ROW ' + JSON.stringify({label, ...extra}));
   // Seconds until `check` holds (polled), or null after `ms`.
   const waited = async (check, ms) => { const t0 = Date.now(); for (;;) { if (await check().catch(() => false)) return Math.round((Date.now() - t0) / 1000); if (Date.now() - t0 > ms) return null; await pause(1500); } };
@@ -265,7 +272,7 @@ try {
     return Math.max(0, b.space - a.space) + Math.max(0, b.folder - a.folder) + Math.max(0, b.pin - a.pin) + [...names.values()].filter(c => c > 1).length;
   };
   const lastError = async mark => (await trace()).slice(mark).filter(e => e.event === 'phase').at(-1)?.error ?? '';
-  const finish = async () => { await browser.stop().catch(() => {}); hubSay('quit'); await pause(500); hub.kill('SIGTERM'); if (process.env.CRESCENT_QA_KEEP) console.error('kept ' + dir); else await rm(dir, {recursive: true, force: true}); process.exit(0); };
+  const finish = async () => { await browser.stop().catch(() => {}); hubSay('quit'); await pause(500); hub.kill('SIGTERM'); if (process.env.CRESCENT_QA_KEEP) console.error('kept ' + dir); else await rm(dir, {recursive: true, force: true}); process.exit(failed ? 1 : 0); };
 
   if (scenario === 'delete' || scenario === 'delete-offline') {
     // What the person deletes goes to the other computer at once, with no question, of any size; also when the browser is killed a second after, and when the Hub cannot be reached meanwhile.

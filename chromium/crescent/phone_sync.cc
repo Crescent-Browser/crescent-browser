@@ -303,7 +303,61 @@ std::optional<base::FilePath> QaDeletionFile() {
 }
 }  // namespace
 
+namespace {
+// Tests cannot press what deletes a Space, a folder or a pin, and must not write the notes of a deletion into the files themselves (that would test nothing of the code that writes them):
+// --crescent-host-qa-edits=<file> names a file of lines {"op":"remove","type":"space"|"folder"|"pin","raw":"<the browser's own id of it>"}, read and removed once a second, and each is deleted by the browser's
+// own executor of removals (phone_sync_apply.cc: the code a deletion runs, with the person's reason, so the markers and notes are the ones a click leaves). Like the other QA switches, never in an official
+// (release) build, and only with --use-mock-keychain.
+std::optional<base::FilePath> QaEditsFile() {
+#if !defined(OFFICIAL_BUILD)
+  const base::CommandLine& command = *base::CommandLine::ForCurrentProcess();
+  if (command.HasSwitch("use-mock-keychain") && command.HasSwitch("crescent-host-qa-edits")) return command.GetSwitchValuePath("crescent-host-qa-edits");
+#endif
+  return std::nullopt;
+}
+}  // namespace
+
+void PhoneSync::RunQaEdits() {
+  const std::optional<base::FilePath> file = QaEditsFile();
+  if (!file || !node_ids_loaded_ || !base::PathExists(*file)) return;  // (the ids are read first: the file waits)
+  std::string text;
+  if (!base::ReadFileToStringWithMaxSize(*file, &text, 1 << 20)) return;
+  base::DeleteFile(*file);
+  const std::set<std::string> excluded = ExcludedFolders();
+  const crescent::sync::PublishSnapshot snapshot = CollectPublishSnapshot(nullptr, &node_ids_, nullptr, &excluded);
+  const std::map<std::string, std::string> profile_of = ProfilesOfNodes(snapshot);
+  crescent::sync::ApplyPlan plan;
+  for (const std::string_view line : base::SplitStringPiece(text, "\n", base::TRIM_WHITESPACE, base::SPLIT_WANT_NONEMPTY)) {
+    const std::optional<base::DictValue> edit = base::JSONReader::ReadDict(line, base::JSON_PARSE_RFC);
+    const std::string* type = edit ? edit->FindString("type") : nullptr;
+    const std::string* raw = edit ? edit->FindString("raw") : nullptr;
+    const std::string* op = edit ? edit->FindString("op") : nullptr;
+    if (!op || *op != "remove" || !type || !raw) continue;
+    for (const crescent::sync::PublishNode& node : snapshot.nodes) {
+      const auto owner = profile_of.find(node.id);
+      if (node.type != *type || owner == profile_of.end() || node_ids_.RawId(owner->second, node.id) != std::optional<std::string>(*raw)) continue;
+      crescent::sync::ApplyAction action;
+      action.kind = crescent::sync::ApplyAction::Kind::kRemove;
+      action.id = node.id;
+      action.type = node.type;
+      action.profile = owner->second;
+      plan.actions.push_back(std::move(action));
+      break;
+    }
+  }
+  const uint64_t ids_before = node_ids_.revision();
+  size_t refused = 0;
+  const std::vector<bool> done = ApplyToBrowser(plan, snapshot, &node_ids_, &excluded, &refused, nullptr, static_cast<size_t>(-1), removals::Why::kPersonDeleted);
+  if (node_ids_.revision() != ids_before) SaveNodeIds();
+  if (std::find(done.begin(), done.end(), true) != done.end()) {
+    FlushPinSync();
+    publish_gate_.Invalidate();
+  }
+  Qa(base::DictValue().Set("event", "qa-edits").Set("edits", static_cast<int>(plan.actions.size())).Set("made", static_cast<int>(std::count(done.begin(), done.end(), true))));
+}
+
 void PhoneSync::RunQaDeletions() {
+  RunQaEdits();
   const std::optional<base::FilePath> file = QaDeletionFile();
   auto* manager = g_browser_process ? g_browser_process->profile_manager() : nullptr;
   if (!file || !manager) return;
@@ -369,7 +423,7 @@ void PhoneSync::StartIfEnabled() {
         // Ordinary host directories also reconcile local Profile deletions while hosting is off.
         self->reconcile_timer_.Start(FROM_HERE, base::Seconds(2),
             base::BindRepeating(&PhoneSync::ReconcileTick, self));
-        if (QaDeletionFile()) self->qa_deletion_timer_.Start(FROM_HERE, base::Seconds(1), base::BindRepeating(&PhoneSync::RunQaDeletions, self));
+        if (QaDeletionFile() || QaEditsFile()) self->qa_deletion_timer_.Start(FROM_HERE, base::Seconds(1), base::BindRepeating(&PhoneSync::RunQaDeletions, self));
         // A resumed Hub writes its mark again (the same as a Turn On), so that the next start does not depend on the owner record.
         if (*start != Start::kOff) self->Begin(/*turned_on_by_person=*/*start == Start::kResume, keychain_retry::Ask::kQuietly);
       }, weak_factory_.GetWeakPtr()));
