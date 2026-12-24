@@ -689,7 +689,7 @@ void RealMacRun() {
       crescent::sync::ApplyAction list_a = act(Kind::kOrder, "pin", ""), list_b = list_a;
       list_a.parent = "list-a";
       list_b.parent = "list-b";
-      Check(ActionKey(list_a) != ActionKey(list_b), "list_b orderings of list_b lists are list_b actions");
+      Check(ActionKey(list_a) != ActionKey(list_b), "two orderings of two lists are two actions");
     }
     // Finding 15: a second read brings its own nodes AND its own evidence (one function takes both).
     std::map<std::string, crescent::sync::HubNode> hub;
