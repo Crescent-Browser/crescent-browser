@@ -1845,6 +1845,46 @@ void IdsAreKeptTwice() {
   Check(ChooseIdsText(std::nullopt, std::nullopt) == std::nullopt, "and an unreadable one stays unreadable");
 }
 
+// Finding 16: ids.json is read and written through its two copies only, in a move of a Space while phone sync is off, and removals.json goes with the Hub when it moves.
+void TheTwoCopiesAndTheCarriedFile() {
+  base::ScopedTempDir dir;
+  Check(dir.CreateUniqueTempDir(), "a folder to work in");
+  const base::FilePath file = dir.GetPath().AppendASCII("ids.json");
+  const std::string from = "11111111-1111-4111-8111-111111111111", to = "22222222-2222-4222-8222-222222222222";
+  NodeIds unrelated;
+  unrelated.Keep(kProfile, "pin-x", "phone-made-x");
+  Check(WriteIdsFile(file, unrelated.Serialize()) && base::PathExists(file.AddExtensionASCII("backup")), "both copies are written");
+  MovedSpace moved;
+  moved.from_profile = from;
+  moved.to_profile = to;
+  moved.space_from = kHome;
+  moved.space_to = kHome;
+  moved.pins = {"pin-1"};
+  const std::vector<MovedSpace> moves = {moved};
+  // The first copy is gone, the second holds what the Hub knows: the move starts from that, and does not overwrite unrelated mappings with an empty start.
+  Check(base::DeleteFile(file), "the first copy is lost");
+  Check(KeepMovedSpacesInFile(file, moves), "a move with phone sync off is put into the ids");
+  const std::optional<std::string> text = ReadIdsFile(file);
+  const std::optional<NodeIds> after = text ? NodeIds::Read(*text) : std::nullopt;
+  Check(after && after->HubId(kProfile, "pin-x") == "phone-made-x" && after->HubId(to, "pin-1") == from + "_pin-1", "what the second copy held is kept, and the move is in");
+  Check(base::PathExists(file) && base::PathExists(file.AddExtensionASCII("backup")) && IdsFileHolds(file, moves), "both copies are there again and hold the move");
+  // The first copy is damaged afterwards: the read-back still finds the move (in the second), and a later write puts both right.
+  Check(base::WriteFile(file, "{not ids"), "the first copy is damaged");
+  Check(IdsFileHolds(file, moves), "the second copy answers");
+  Check(KeepMovedSpacesInFile(file, moves) && ChooseIdsText(ReadSyncFile(file), ReadSyncFile(file.AddExtensionASCII("backup"))) == ReadSyncFile(file), "writing the same move again makes the first copy whole");
+  // Neither copy can be read: left as it is, the entry stays.
+  const base::FilePath none = dir.GetPath().AppendASCII("none").AppendASCII("ids.json");
+  Check(base::CreateDirectory(none.DirName()) && base::WriteFile(none, "{not ids") && base::WriteFile(none.AddExtensionASCII("backup"), "{nor this") && !KeepMovedSpacesInFile(none, moves), "ids that cannot be read are left as they are");
+  // removals.json goes with the Hub: none is nothing to carry, one is carried whole.
+  const base::FilePath old_hub = dir.GetPath().AppendASCII("old"), new_hub = dir.GetPath().AppendASCII("new");
+  Check(base::CreateDirectory(old_hub) && CarrySyncFile(old_hub, new_hub, "removals.json") && !base::PathExists(new_hub.AppendASCII("removals.json")), "no removals.json: nothing is carried");
+  const std::string ledger = "{\"v\":1,\"vault\":\"v1\",\"finished\":[\"m1\"]}";
+  Check(base::WriteFile(old_hub.AppendASCII("removals.json"), ledger) && CarrySyncFile(old_hub, new_hub, "removals.json"), "removals.json is carried");
+  std::string carried;
+  Check(base::ReadFileToString(new_hub.AppendASCII("removals.json"), &carried) && carried == ledger, "whole, as it was");
+  Check(base::WriteFile(old_hub.AppendASCII("removals.json"), "") && !CarrySyncFile(old_hub, new_hub, "removals.json"), "one that is there and empty is not carried as nothing: the move waits");
+}
+
 // What the publisher is told for 7.6 and 7.9: the pins and folders put in the first Space only because their own place is missing here, and the untouched stand-in Homes (Hub ids).
 void DisplacedAndStandIn() {
   CollectedProfile p = Full();
@@ -2008,6 +2048,7 @@ int main(int argc, char** argv) {
   DeletionsAreNoted();
   ProfileIdFile();
   IdsAreKeptTwice();
+  TheTwoCopiesAndTheCarriedFile();
   DisplacedAndStandIn();
   printf("%d checks, %d failures\n", g_checks, g_failures);
   return g_failures == 0 ? 0 : 1;

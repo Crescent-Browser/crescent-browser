@@ -941,6 +941,40 @@ std::optional<std::string> ChooseIdsText(const std::optional<std::string>& first
   return first;
 }
 
+bool IdsFileHolds(const base::FilePath& file, const std::vector<MovedSpace>& moves) {
+  const std::optional<std::string> text = ReadIdsFile(file);
+  const std::optional<NodeIds> ids = text ? NodeIds::Read(*text) : std::nullopt;
+  if (!ids) return false;
+  for (const MovedSpace& moved : moves) {
+    if (!MovedSpaceHolds(moved, *ids)) return false;
+  }
+  return true;
+}
+
+bool KeepMovedSpacesInFile(const base::FilePath& file, const std::vector<MovedSpace>& moves) {
+  const std::optional<std::string> text = ReadIdsFile(file);
+  std::optional<NodeIds> ids = text ? NodeIds::Read(*text) : std::nullopt;
+  if (!ids) return false;  // unreadable ids are left as they are, and the move's entry stays
+  bool bound = false;
+  for (const MovedSpace& moved : moves) bound = KeepMovedSpace(moved, &*ids) || bound;
+  // Written when something was bound, and also when one copy is damaged or gone while the other holds the ids, so that both are whole again (a later failure of one must not bring back the other, older).
+  const auto whole = [](const std::optional<std::string>& copy) { return copy && !copy->empty() && NodeIds::Read(*copy).has_value(); };
+  const bool one_copy_lost = !text->empty() && !(whole(ReadSyncFile(file)) && whole(ReadSyncFile(file.AddExtensionASCII("backup"))));
+  if ((bound || one_copy_lost) && !WriteIdsFile(file, ids->Serialize())) return false;
+  return IdsFileHolds(file, moves);
+}
+
+bool CarrySyncFile(const base::FilePath& from_folder, const base::FilePath& to_folder, const char* name) {
+  const base::FilePath from = from_folder.AppendASCII(name);
+  if (!base::PathExists(from)) return true;
+  std::string text;
+  if (!base::ReadFileToString(from, &text) || text.empty()) return false;
+  const base::FilePath to = to_folder.AppendASCII(name);
+  base::CreateDirectory(to_folder);
+  std::string back;
+  return base::ImportantFileWriter::WriteFileAtomically(to, text, "CrescentSyncCarried") && base::ReadFileToString(to, &back) && back == text;
+}
+
 std::optional<std::string> ReadIdsFile(const base::FilePath& file) {
   return ChooseIdsText(ReadSyncFile(file), ReadSyncFile(file.AddExtensionASCII("backup")));
 }

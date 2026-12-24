@@ -321,6 +321,14 @@ void ResolveMovedHubs(MovedSpace* moved, const NodeIds& ids);
 bool KeepMovedSpace(const MovedSpace& moved, NodeIds* ids);
 // Whether `ids` already holds everything `moved` would bind: applying it again changes nothing (the ids file, read back, holds the move).
 bool MovedSpaceHolds(const MovedSpace& moved, const NodeIds& ids);
+// ids.json as it is on disk, through its two copies only (ReadIdsFile, WriteIdsFile): whether it holds every one of `moves` (read back, so that a move's entry is cleared only when it is there), and the
+// moves put into it when phone sync is off (what is read of the two copies, with the moves added, written to both). False when the file cannot be read, or the moves are not in it after. Blocks.
+bool IdsFileHolds(const base::FilePath& file, const std::vector<MovedSpace>& moves);
+bool KeepMovedSpacesInFile(const base::FilePath& file, const std::vector<MovedSpace>& moves);
+// A small file of the sync data (removals.json: what has come of the person's deletions) goes with the Hub when it moves from one computer to another within the same vault: the whole file, kept as it is. True
+// when `from_folder` has none, or it was written to `to_folder` and reads back the same; false when it is there and cannot be read or written (the move waits). A file of another vault does no harm (the ledger
+// ignores it). Blocks.
+bool CarrySyncFile(const base::FilePath& from_folder, const base::FilePath& to_folder, const char* name);
 // The same as text, for the journal of a move (Local State): the ids go with the Space only when the move is final, and a crash right after must not lose them.
 std::string MovedSpaceToJson(const MovedSpace& moved);
 std::optional<MovedSpace> MovedSpaceFromJson(std::string_view text);

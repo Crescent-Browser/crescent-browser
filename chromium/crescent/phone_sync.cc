@@ -1961,7 +1961,7 @@ void PhoneSync::ResolveMovedSpace(MovedSpace moved, base::OnceCallback<void(Move
       FROM_HERE,
       base::BindOnce(
           [](base::FilePath file, MovedSpace moved) {
-            const std::optional<std::string> text = ReadSyncFile(file);
+            const std::optional<std::string> text = ReadIdsFile(file);  // (both copies)
             if (const std::optional<NodeIds> ids = text ? NodeIds::Read(*text) : std::nullopt) ResolveMovedHubs(&moved, *ids);
             return moved;
           },
@@ -1970,16 +1970,6 @@ void PhoneSync::ResolveMovedSpace(MovedSpace moved, base::OnceCallback<void(Move
 }
 
 namespace {
-// Whether the ids file, read back, holds every move: the answer a move's entry waits for before it is cleared.
-bool IdsFileHolds(const base::FilePath& file, const std::vector<MovedSpace>& moves) {
-  const std::optional<std::string> text = ReadSyncFile(file);
-  const std::optional<NodeIds> ids = text ? NodeIds::Read(*text) : std::nullopt;
-  if (!ids) return false;
-  for (const MovedSpace& moved : moves) {
-    if (!MovedSpaceHolds(moved, *ids)) return false;
-  }
-  return true;
-}
 void RunAll(std::vector<base::OnceCallback<void(bool)>> dones, bool ok) {
   for (base::OnceCallback<void(bool)>& done : dones) {
     if (done) std::move(done).Run(ok);
@@ -2015,26 +2005,7 @@ void PhoneSync::ApplyMovedSpaces() {
     pending_moves_.clear();
     runner_->PostTaskAndReplyWithResult(
         FROM_HERE,
-        base::BindOnce(
-            [](base::FilePath file, std::vector<MovedSpace> moves) {
-              const std::optional<std::string> text = ReadSyncFile(file);
-              std::optional<NodeIds> ids = text ? NodeIds::Read(*text) : std::nullopt;
-              if (!ids) {
-                return false;  // unreadable ids are left as they are, and the move's entry stays
-              }
-              bool bound = false;
-              for (const MovedSpace& moved : moves) {
-                bound = KeepMovedSpace(moved, &*ids) || bound;
-              }
-              if (bound) {
-                base::CreateDirectory(file.DirName());
-                if (!base::ImportantFileWriter::WriteFileAtomically(file, ids->Serialize(), "CrescentSyncIds")) {
-                  return false;
-                }
-              }
-              return IdsFileHolds(file, moves);
-            },
-            Directory().AppendASCII(kIdsFile), moves),
+        base::BindOnce(&KeepMovedSpacesInFile, Directory().AppendASCII(kIdsFile), moves),
         base::BindOnce(&RunAll, std::move(dones)));
   }
   // Else the ids are being read (phone sync is starting): OnNodeIdsRead binds them.

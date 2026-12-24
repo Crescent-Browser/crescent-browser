@@ -19,6 +19,7 @@
 #include "crescent/phone_sync_files.h"
 #include "crescent/phone_sync_model.h"
 #include "crescent/profile_delete_policy.h"
+#include "crescent/removal_ledger.h"
 #include "crescent/replica_slots_prefs.h"
 #include "crescent/workspace_prefs.h"
 #include <native/core/sync/publisher.h>
@@ -159,6 +160,7 @@ bool WriteStagedHubRecords(const base::FilePath& staged, const HubRecords& in) {
   // What this computer's own joined-computer record says it told the Hub becomes the record of what this Hub told its browser (the same format: SPEC-wise the same `Published`), and the ids
   // of what other devices made: both carried so that the new Hub's first publish sends nothing it should not.
   if (!CarryIds(in.client_dir, staged)) ok = false;
+  if (!phone_sync::CarrySyncFile(in.client_dir, staged, kRemovalsFile)) ok = false;  // what has come of the person's deletions goes with the Hub (same vault)
   for (const char* name : {"published.json"}) {
     const base::FilePath from = in.client_dir.AppendASCII(name);
     if (!base::PathExists(from)) continue;
@@ -209,6 +211,7 @@ bool FinishStagedClient(const base::FilePath& hub, const base::FilePath& partial
 bool CopyHubRecords(const base::FilePath& hub, const base::FilePath& staging) {
   // What this Hub last told its browser and the ids it knows: the joined computer's own record, so that its first round sends nothing it should not and brings nothing back.
   if (!CarryIds(hub, staging)) return false;
+  if (!phone_sync::CarrySyncFile(hub, staging, kRemovalsFile)) return false;
   for (const char* name : {"published.json"}) {
     const base::FilePath from = hub.AppendASCII(name);
     if (!base::PathExists(from)) continue;
