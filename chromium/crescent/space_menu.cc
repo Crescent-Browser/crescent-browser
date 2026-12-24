@@ -1689,8 +1689,10 @@ void ExportSpace(Window window, std::string id, std::string target) {
   const std::set<std::string> created = pending.imported;
   auto registry = prefs->GetDict(kWorkspaceRegistryPref).Clone();
   auto folders = prefs->GetDict(kSidebarFoldersPref).Clone();
-  const auto folder = ExportSpaceIntoFolder(registry, folders, id, target);
-  if (!folder) return;
+  const TablessPins retained = CollectTablessPins(profile, id, {}, {});  // (pins the Profile keeps that no window holds: they are made into pins first, so that they move into their folder's new id too)
+  const auto exported = ExportSpaceIntoFolder(registry, folders, id, target);
+  if (!exported) return;
+  MakeTablessPins(window.get(), retained, id);
   MakeTablessPins(window.get(), pending, id);
   if (!created.empty()) {
     auto library = prefs->GetDict(kImportedLibraryPref).Clone();
@@ -1698,16 +1700,19 @@ void ExportSpace(Window window, std::string id, std::string target) {
   }
   for (auto* browser : ProfileWindows(profile)) {
     for (auto* tab : SpaceTabs(browser, id)) {
-      // A pin keeps the folder it was in (the Space's folders went into the new folder with it); SetTabSpace forgets it, so it is read first.
+      // A pin keeps the folder it was in, under the folder's new id (the Space's folders went into the new folder with it); SetTabSpace forgets it, so it is read first.
       const std::string was_in = TabFolder(tab->GetContents());
       SetTabSpace(tab->GetContents(), target);
-      if (tab->IsPinned()) SetTabFolder(tab->GetContents(), was_in.empty() ? *folder : was_in);
+      if (tab->IsPinned()) {
+        const auto renamed = exported->renamed.find(was_in);
+        SetTabFolder(tab->GetContents(), was_in.empty() ? exported->folder : renamed != exported->renamed.end() ? renamed->second : was_in);
+      }
     }
   }
   std::vector<BrowserWindowInterface*> showing;
   for (auto* browser : ProfileWindows(profile))
     if (ActiveSpace(browser) == id) showing.push_back(browser);
-  SetSidebarFolders(prefs, std::move(folders), removals::Why::kPersonDeleted);  // (Export Space: the Space and its folders are made again as a folder, under new ids)
+  SetSidebarFolders(prefs, std::move(folders), removals::Why::kPersonDeleted);  // (Export Space: the Space and its folders are made again as a folder, under new ids: every old folder id gets a marker)
   SetSpaceRegistry(prefs, std::move(registry), removals::Why::kPersonDeleted);
   // What the Archive holds of the Space (its closed tabs, and its imported records) is the destination's now, as when a Space is deleted: with the retired Space's id an entry is
   // listed by no Space, not even All Spaces.
