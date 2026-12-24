@@ -530,7 +530,7 @@ size_t TabsNotArchivable(const std::vector<base::WeakPtr<content::WebContents>>&
 
 std::vector<base::WeakPtr<content::WebContents>> CloseTabsIntoArchive(
     BrowserWindowInterface* window, const std::vector<base::WeakPtr<content::WebContents>>& tabs,
-    const std::string& into) {
+    const std::string& into, removals::Why why) {
   if (!window || !CanUseArchive(window)) return tabs;
   Profile* profile = window->GetProfile();
   auto* service = TabRestoreServiceFactory::GetForProfile(profile);
@@ -601,7 +601,7 @@ std::vector<base::WeakPtr<content::WebContents>> CloseTabsIntoArchive(
           if (page && page->IsPinned()) model->SetTabPinned(model->GetIndexOfTab(page.get()), false);
       }
       for (tabs::TabInterface* page : here())
-        if (!page->IsPinned()) ForgetRetainedPin(profile, TabArchiveIdentity(page->GetContents()), removals::Why::kPersonDeleted);
+        if (!page->IsPinned()) ForgetRetainedPin(profile, TabArchiveIdentity(page->GetContents()), why);
     }
     // Its record is of the Space that stays; so is the page, should it ask to be kept.
     for (tabs::TabInterface* page : here()) SetTabSpace(page->GetContents(), into);

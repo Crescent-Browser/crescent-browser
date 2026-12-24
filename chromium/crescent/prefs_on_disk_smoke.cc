@@ -21,6 +21,7 @@
 #include "components/prefs/pref_registry_simple.h"
 #include "components/prefs/pref_service.h"
 #include "components/prefs/pref_service_factory.h"
+#include "crescent/browser_import.h"
 #include "crescent/import_persistence.h"
 #include "components/prefs/in_memory_pref_store.h"
 #include "crescent/prefs_on_disk.h"
@@ -94,6 +95,7 @@ void EveryThingGetsItsOwnMarker() {
   registry->RegisterDictionaryPref(crescent::kWorkspaceRegistryPref);
   registry->RegisterDictionaryPref(crescent::kSidebarFoldersPref);
   registry->RegisterListPref(crescent::kRemovalMarkersPref);
+  registry->RegisterDictionaryPref(crescent::kImportedLibraryPref);
   PrefServiceFactory factory;
   factory.set_user_prefs(base::MakeRefCounted<InMemoryPrefStore>());
   std::unique_ptr<PrefService> prefs = factory.Create(registry);
@@ -136,6 +138,45 @@ void EveryThingGetsItsOwnMarker() {
   // Imported pages never opened: a marker each.
   crescent::MarkDeleted(prefs.get(), "pin", {"i1", "i2"});
   Check(Things(prefs.get(), "pin") == std::set<std::string>({"i1", "i2"}), "imported pages not opened yet have a marker each");
+
+  // Finding 3 and 9: the import's pages that wait to become pins (the Hub may have them as pins) get a marker when the PERSON removes them (Remove, a deleted Space, Undo import), and none when the apply round or a rollback does.
+  {
+    const auto uuid = [](int n) { return std::string("00000000-0000-4000-8000-0000000000") + (n < 10 ? "0" : "") + std::to_string(n); };
+    const auto library = [&](bool first_removed, bool second_made) {
+      base::ListValue nodes;
+      for (int n : {1, 2}) {
+        base::DictValue node = base::DictValue().Set("id", uuid(n)).Set("space_id", uuid(10)).Set("parent_id", "").Set("title", "t").Set("category", "saved").Set("source_key", "k" + std::to_string(n)).Set("kind", "tab").Set("url", "https://example.org/" + std::to_string(n)).Set("openable", true);
+        if (n == 1 && first_removed) node.Set("removed", true);
+        if (n == 2 && second_made) node.Set("materialized", true);
+        nodes.Append(std::move(node));
+      }
+      base::ListValue spaces;
+      spaces.Append(base::DictValue().Set("id", uuid(10)).Set("name", "s"));
+      return base::DictValue().Set("version", 1).Set("spaces", std::move(spaces)).Set("nodes", std::move(nodes));
+    };
+    Check(crescent::IsValidImportedLibrary(library(false, false)), "the import fixture is a library");
+    for (const Why why : {Why::kApplied, Why::kImported, Why::kSameIdElsewhere}) {
+      prefs->ClearPref(crescent::kRemovalMarkersPref);
+      prefs->SetDict(crescent::kImportedLibraryPref, library(false, false));
+      crescent::SetImportedLibrary(prefs.get(), library(true, false), why);
+      Check(crescent::ReadRemovalMarkers(prefs.get()).empty(), (std::string("an imported page removed for the reason ") + crescent::removals::WhyName(why) + " has no marker").c_str());
+    }
+    prefs->ClearPref(crescent::kRemovalMarkersPref);
+    prefs->SetDict(crescent::kImportedLibraryPref, library(false, false));
+    crescent::SetImportedLibrary(prefs.get(), library(true, false), Why::kPersonDeleted);
+    Check(Things(prefs.get(), "pin") == std::set<std::string>({uuid(1)}), "a page the person removed has its marker, the other none");
+    prefs->ClearPref(crescent::kRemovalMarkersPref);
+    prefs->SetDict(crescent::kImportedLibraryPref, library(false, false));
+    crescent::SetImportedLibrary(prefs.get(), base::DictValue(), Why::kPersonDeleted);
+    Check(Things(prefs.get(), "pin") == std::set<std::string>({uuid(1), uuid(2)}) && prefs->GetDict(crescent::kImportedLibraryPref).empty(), "Undo import: every page it published unopened is deleted, the library is gone");
+    prefs->ClearPref(crescent::kRemovalMarkersPref);
+    prefs->SetDict(crescent::kImportedLibraryPref, library(false, true));
+    crescent::SetImportedLibrary(prefs.get(), base::DictValue(), Why::kPersonDeleted);
+    Check(Things(prefs.get(), "pin") == std::set<std::string>({uuid(1)}), "a page already made a pin of the browser is not the import's to delete");
+    prefs->ClearPref(crescent::kImportedLibraryPref);
+    prefs->ClearPref(crescent::kRemovalMarkersPref);
+    crescent::MarkDeleted(prefs.get(), "pin", {"i1", "i2"});  // (as before this block, for the check below)
+  }
 
   // A marker has a random id of at most 29 characters of A-Za-z0-9_-, and the same thing never has two.
   for (const crescent::removals::Marker& marker : crescent::ReadRemovalMarkers(prefs.get())) Check(crescent::removals::ValidMarkerId(marker.id), "a marker's id can be carried");

@@ -322,8 +322,7 @@ std::optional<CollectedProfile> ReadProfile(Profile* profile, const std::vector<
   out.markers = ReadRemovalMarkers(prefs);
   for (removals::Marker& pending : PendingPinMarkers(profile)) out.markers.push_back(std::move(pending));  // (a pin removed this moment: its marker is written with the next pass of the kept pins)
   CheckRemovals(prefs);
-  // A page of an import removed before it was ever a tab was no kept pin: the import says it is gone.
-  out.removed_pins.merge(ImportedPinsRemovedUnmade(library));
+  // (A page of an import removed before it was ever a tab has its own marker, written with the removal: SetImportedLibrary. A tombstone alone is not the person's word: the apply round and the moves make them too.)
   std::set<std::string> have;  // the identities of the pins collected so far
   if (std::optional<std::vector<RetainedPin>> retained = RetainedProfilePins(profile)) {
     for (const RetainedPin& kept : *retained) {

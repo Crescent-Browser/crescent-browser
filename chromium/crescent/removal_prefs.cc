@@ -21,6 +21,8 @@
 #include "base/time/time.h"
 #include "components/prefs/pref_service.h"
 #include "crescent/folder_registry.h"
+#include "crescent/browser_import.h"
+#include "crescent/imported_state.h"
 #include "crescent/phone_sync_files.h"
 #include "crescent/workspace_registry.h"
 
@@ -166,6 +168,16 @@ void MarkDeleted(PrefService* prefs, const char* type, const std::set<std::strin
   if (added.empty()) return;
   AddMarkers(prefs, added);
   prefs->CommitPendingWrite();
+}
+
+void SetImportedLibrary(PrefService* prefs, base::DictValue library, removals::Why why) {
+  std::vector<removals::Marker> added;
+  if (removals::WritesMarker(why))
+    for (const std::string& page : ImportedPinsGoneBetween(prefs->GetDict(kImportedLibraryPref), library)) added.push_back(NewMarker(removals::kPin, page));
+  if (!added.empty()) AddMarkers(prefs, added);
+  if (library.empty()) prefs->ClearPref(kImportedLibraryPref);
+  else prefs->SetDict(kImportedLibraryPref, std::move(library));
+  if (!added.empty()) prefs->CommitPendingWrite();  // (as a list's deletion: written now)
 }
 
 void SetSpaceRegistry(PrefService* prefs, base::DictValue registry, removals::Why why) {

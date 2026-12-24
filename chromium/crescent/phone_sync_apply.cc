@@ -35,6 +35,7 @@
 #include "components/tabs/public/tab_interface.h"
 #include "content/public/browser/web_contents.h"
 #include "crescent/browser_import.h"
+#include "crescent/removal_prefs.h"
 #include "crescent/folder_registry.h"
 #include "crescent/imported_state.h"
 #include "crescent/last_tab_navigation.h"
@@ -728,7 +729,7 @@ class Executor {
     PrefService* prefs = place.profile->GetPrefs();
     base::DictValue library = prefs->GetDict(kImportedLibraryPref).Clone();
     if (!library.empty() && IsValidImportedLibrary(library) && TombstoneImportedNodes(library, {*raw})) {
-      prefs->SetDict(kImportedLibraryPref, std::move(library));  // an import's pin not made yet
+      SetImportedLibrary(prefs, std::move(library), why_);  // an import's pin not made yet (no marker: another computer removed it)
     }
     return true;
   }
@@ -808,7 +809,7 @@ class Executor {
     PrefService* prefs = place.profile->GetPrefs();
     base::DictValue library = prefs->GetDict(kImportedLibraryPref).Clone();
     if (!library.empty() && IsValidImportedLibrary(library) && TombstoneImportedNodes(library, {*raw})) {
-      prefs->SetDict(kImportedLibraryPref, std::move(library));  // an import's pin not made yet
+      SetImportedLibrary(prefs, std::move(library), why_);  // an import's pin not made yet (no marker: another computer removed it)
     }
     return true;
   }

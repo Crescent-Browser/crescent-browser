@@ -238,10 +238,10 @@ std::u16string PendingPinTitle(const ImportedPin& pin) {
 // Import records of a Space that left this Profile (deleted or moved) are
 // retired so the imported list and the materializer forget them.
 // `keep`: pages of it the Archive did not take (DeleteSpace): they stay with the import, and the import says so.
-void RetireImportedSpace(Profile* profile, std::string_view id, const std::set<std::string>& keep = {}) {
+void RetireImportedSpace(Profile* profile, std::string_view id, const std::set<std::string>& keep, removals::Why why) {
   auto* prefs = profile->GetPrefs();
   auto library = prefs->GetDict(kImportedLibraryPref).Clone();
-  if (RetireImportedSpaceNodes(library, id, keep)) prefs->SetDict(kImportedLibraryPref, std::move(library));
+  if (RetireImportedSpaceNodes(library, id, keep)) SetImportedLibrary(prefs, std::move(library), why);
 }
 
 void CloseTabs(const std::vector<base::WeakPtr<content::WebContents>>& tabs, removals::Why why) {
@@ -744,11 +744,10 @@ void DeleteSpaceOf(Window window, std::string id, std::string keep_in, bool last
   const TablessPins tabless = CollectTablessPins(profile, id, {}, PendingSpacePins(profile, id));
   if (!tabless.imported.empty()) {
     auto library = prefs->GetDict(kImportedLibraryPref).Clone();
-    if (TombstoneImportedNodes(library, tabless.imported)) prefs->SetDict(kImportedLibraryPref, std::move(library));
-    if (removals::WritesMarker(why)) MarkDeleted(prefs, removals::kPin, tabless.imported);  // (each imported page not opened yet has its own marker, as each pin does)
+    if (TombstoneImportedNodes(library, tabless.imported)) SetImportedLibrary(prefs, std::move(library), why);  // (each imported page not opened yet has its own marker, as each pin does)
   }
   for (auto& contents : MakeTablessPins(window.get(), tabless, id)) closing.push_back(std::move(contents));
-  CloseTabs(CloseTabsIntoArchive(window.get(), closing, into), why);
+  CloseTabs(CloseTabsIntoArchive(window.get(), closing, into, why), why);
   // (Closing the last tab of the last window may let the Profile go: nothing below touches it unless it is still there.)
   if (!profile_weak) return;
   // The import forgets a page only once the Archive holds it (as Delete Folder does): any other stays with the import.
@@ -761,11 +760,12 @@ void DeleteSpaceOf(Window window, std::string id, std::string keep_in, bool last
   if (last) {
     // Before the registry goes empty, so that no look of sync sees it empty without the mark.
     prefs->SetString(kProfileRemovedSpacePref, id);
-    prefs->SetString(kProfileTrashedSpacePref, AddTrashedSpace(prefs->GetString(kProfileTrashedSpacePref), id));
+    // The note that sync sends as the person's deletion of this Space: only when the person made it. A Space another computer deleted is not told again, or a later restore of it would be deleted a second time.
+    if (removals::WritesMarker(why)) prefs->SetString(kProfileTrashedSpacePref, AddTrashedSpace(prefs->GetString(kProfileTrashedSpacePref), id));
     prefs->SetBoolean(kProfileSpacesRemovedPref, true);
   }
   SetSpaceRegistry(prefs, std::move(registry), why);
-  RetireImportedSpace(profile, id, unarchived);
+  RetireImportedSpace(profile, id, unarchived, why);
   ForgetRetainedPins(profile, id, {}, why);
   RefreshAll();
 }
@@ -1506,12 +1506,11 @@ bool DeleteFolderNow(Profile* profile, const std::string& id, removals::Why why)
   // Imported pins not created yet would otherwise land outside any folder.
   if (!forgotten.empty()) {
     auto library = prefs->GetDict(kImportedLibraryPref).Clone();
-    if (TombstoneImportedNodes(library, forgotten)) prefs->SetDict(kImportedLibraryPref, std::move(library));
-    if (removals::WritesMarker(why)) MarkDeleted(prefs, removals::kPin, forgotten);
+    if (TombstoneImportedNodes(library, forgotten)) SetImportedLibrary(prefs, std::move(library), why);
   }
   if (window)
     for (auto& made : MakeTablessPins(window, tabless, space)) contents->tabs.push_back(std::move(made));
-  CloseTabs(window ? CloseTabsIntoArchive(window, contents->tabs, space) : contents->tabs, why);
+  CloseTabs(window ? CloseTabsIntoArchive(window, contents->tabs, space, why) : contents->tabs, why);
   auto folders = prefs->GetDict(kSidebarFoldersPref).Clone();
   if (!DeleteSidebarFolder(folders, prefs->GetDict(kWorkspaceRegistryPref), id)) return false;
   SetSidebarFolders(prefs, std::move(folders), why);
@@ -1716,7 +1715,7 @@ void ExportSpace(Window window, std::string id, std::string target) {
   {
     // The Space's unopened imported pages (its Today pages) join the Space it goes into; its other records are retired (RetireExportedSpaceNodes).
     auto library = prefs->GetDict(kImportedLibraryPref).Clone();
-    if (RetireExportedSpaceNodes(library, id, target, prefs->GetDict(kWorkspaceRegistryPref))) prefs->SetDict(kImportedLibraryPref, std::move(library));
+    if (RetireExportedSpaceNodes(library, id, target, prefs->GetDict(kWorkspaceRegistryPref))) SetImportedLibrary(prefs, std::move(library), removals::Why::kPersonDeleted);
   }
   for (auto* browser : showing) SwitchSpace(browser, target);
   RefreshAll();
@@ -2725,7 +2724,7 @@ void AfterSessionWritten(std::shared_ptr<SpaceMove> move, AdoptedSpace adopted, 
   // they keep a tab.
   for (auto* browser : showing) SwitchSpace(browser, first);
   CloseTabs(move->closing, removals::Why::kSameIdElsewhere);
-  RetireImportedSpace(source, move->space_id);
+  RetireImportedSpace(source, move->space_id, {}, removals::Why::kSameIdElsewhere);
   // Pins the Profile keeps for it that no window holds now (their window closed) leave with it too.
   ForgetRetainedPins(source, move->space_id, {}, removals::Why::kSameIdElsewhere);
   RefreshAll();
@@ -3979,8 +3978,7 @@ void AfterRowSessionWritten(std::shared_ptr<RowMoveToProfile> move, bool written
     ForgetRetainedPins(source, "", move->source_folders_gone, removals::Why::kPersonDeleted);
     if (!move->forgotten.empty()) {
       auto library = source_prefs->GetDict(kImportedLibraryPref).Clone();
-      if (TombstoneImportedNodes(library, move->forgotten)) source_prefs->SetDict(kImportedLibraryPref, std::move(library));
-      MarkDeleted(source_prefs, removals::kPin, move->forgotten);
+      if (TombstoneImportedNodes(library, move->forgotten)) SetImportedLibrary(source_prefs, std::move(library), removals::Why::kPersonDeleted);
     }
   } else if (!move->from_today) {
     ForgetRetainedPin(source, move->specs.front().identity, removals::Why::kPersonDeleted);
