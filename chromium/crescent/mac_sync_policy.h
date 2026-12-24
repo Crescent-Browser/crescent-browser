@@ -672,6 +672,51 @@ inline std::optional<HubMacValue> MakeHubMacValue(std::string_view profile_id, s
   return HubMacValue{std::string(profile_id), name};
 }
 
+// ---- What Settings > Account says of each Profile, and of a failure (docs/plans/all-profiles-sync.md, step 6) ----
+// Every Profile of this computer is listed with what is true of it, in a few words. "Computer", never "Mac".
+enum class ProfileSyncState { kSynced, kSentOnly, kWaitingForWindow, kOnlyHere, kNotSynced };
+struct ProfileSyncFacts {
+  bool linked = false;                // this computer keeps it in step with the library (a Hub Profile is linked to it, or the Hub computer reads it)
+  bool has_window = false;
+  bool read_without_window = false;   // its preferences give what a send needs (PublishSnapshot::windowless)
+  bool kept_apart = false;            // the person keeps it to this computer (it was here before this computer joined)
+  bool managed = false;               // an organization manages it
+  bool other_account = false;         // it is signed in to a different account
+  bool temporary = false;             // it goes when its last window closes
+  bool refused = false;               // the last send of it was refused, and it rests a few minutes
+  bool not_all_here = false;          // the library has pages that it cannot show yet
+};
+struct ProfileSyncLine {
+  ProfileSyncState state = ProfileSyncState::kOnlyHere;
+  std::string summary;  // two or three words: "Synced", "Waiting for a window"
+  std::string detail;   // a short sentence when there is something to add, else ""
+};
+inline ProfileSyncLine ProfileSyncLineOf(const ProfileSyncFacts& f, std::string_view library) {
+  using S = ProfileSyncState;
+  if (f.temporary) return {S::kNotSynced, "Not synced", "It is removed when its last window closes."};
+  if (f.managed) return {S::kNotSynced, "Not synced", "An organization manages it."};
+  if (f.other_account) return {S::kNotSynced, "Not synced", "It is signed in to a different account."};
+  if (f.kept_apart || !f.linked) return {S::kOnlyHere, "Only on this computer", ""};
+  if (f.refused) return {S::kNotSynced, "Not synced just now", std::string(library) + " refused the last change. It tries again in a few minutes."};
+  if (f.has_window) return {S::kSynced, "Synced", f.not_all_here ? "Some pages do not fit here yet." : ""};
+  if (f.read_without_window) return {S::kSentOnly, "Waiting for a window", "Your changes are sent. New ones arrive when you open it."};
+  return {S::kWaitingForWindow, "Waiting for a window", "Open it to bring in your library."};
+}
+
+// The reason a pull failed, said as it is. "Unreachable" is for a request that got no answer; a refusal or a fault says what it was. `error` is the code the sync core gave.
+inline std::string PullFailureLine(std::string_view error, bool answered, std::string_view library) {
+  const std::string who(library);
+  if (!answered || error.empty() || error == "NO_ANSWER" || error == "UNAVAILABLE") {
+    return who + " is unreachable. This computer keeps its changes and tries again.";
+  }
+  if (error == "NOT_THIS_HUB") return "The computer that answered is not the one that holds your library. This computer keeps its changes and looks again.";
+  if (error == "HUB_TOO_OLD") return "Update Crescent Browser on the computer that holds your library.";
+  if (error == "DEVICE_REVOKED") return "This computer was removed from your library.";
+  if (error == "STORAGE_FULL") return who + " has no room left for your library.";
+  if (error == "NOT_READY" || error == "INTERNAL") return "This computer could not read its own sync files just now. It tries again.";
+  return who + " answered, but this computer could not use the answer (" + std::string(error) + "). It tries again.";
+}
+
 }  // namespace crescent::mac_sync
 
 #endif  // CRESCENT_MAC_SYNC_POLICY_H_

@@ -42,6 +42,9 @@ crescent::sync::PublishSnapshot CollectPublishSnapshot(std::map<std::string, std
 crescent::sync::PublishSnapshot LookPublishSnapshot(std::map<std::string, std::string>* folders, const NodeIds* ids, const std::set<std::string>* only_folders,
                                                     const std::set<std::string>* excluded_folders, bool windowless = false);
 
+// Whether a send speaks for the Profile of this folder with no window: it is loaded and its pins are kept, or its Preferences file was read and has the kept list (windowless in a snapshot).
+bool WindowlessReadable(const std::string& folder, Profile* loaded);
+
 // A line for each QA trace that is switched on (the joined computer's, the Hub's); nothing, and no object made, when neither is.
 void TraceHomeEvent(base::DictValue line);
 

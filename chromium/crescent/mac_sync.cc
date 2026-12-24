@@ -1174,6 +1174,46 @@ std::set<std::string> MacSync::LinkedFolders() const {
   return folders;
 }
 
+std::vector<MacSync::ProfileLine> MacSync::ProfileLines(bool host) const {
+  std::vector<ProfileLine> lines;
+  auto* manager = g_browser_process ? g_browser_process->profile_manager() : nullptr;
+  if (!manager) return lines;
+  const std::set<std::string> linked = LinkedFolders();
+  const std::set<std::string> not_read = host ? phone_sync::PhoneSync::Get()->FoldersNotToRead() : std::set<std::string>();
+  const std::string account = [&] {
+    Profile* profile = SignedInProfile();
+    auto* one = profile ? cloud::CloudAccount::ForProfile(profile) : nullptr;
+    return one ? one->AccountId() : std::string();
+  }();
+  const std::set<std::string> refused_names(view_.refused.begin(), view_.refused.end());
+  std::set<std::string> not_all_here;
+  for (const View::Unplaced& unplaced : view_.unplaced) not_all_here.insert(unplaced.name);
+  const std::string library = DesktopSyncJoin::Get()->view().hosted ? "Crescent Cloud" : host ? "This computer" : "your Hub";
+  for (const ProfileAttributesEntry* entry : manager->GetProfileAttributesStorage().GetAllProfilesAttributes()) {
+    if (entry->IsOmitted() || IsProfileDirectoryMarkedForDeletion(entry->GetPath())) continue;
+    const std::string folder = entry->GetPath().BaseName().AsUTF8Unsafe();
+    const std::string name = base::UTF16ToUTF8(entry->GetLocalProfileName());
+    ProfileSyncFacts facts;
+    facts.temporary = entry->IsEphemeral();
+    facts.managed = entry->UserAcceptedAccountManagement() || entry->GetIsManaged() == signin::Tribool::kTrue;
+    facts.linked = host ? !not_read.contains(folder) : linked.contains(folder);
+    facts.kept_apart = kept_folders_.contains(folder);
+    Profile* profile = ProfileOfFolder(folder);
+    facts.has_window = profile && WindowOfProfile(profile);
+    facts.read_without_window = !facts.has_window && phone_sync::WindowlessReadable(folder, profile);
+    facts.refused = refused_names.contains(name);
+    facts.not_all_here = not_all_here.contains(name);
+    // A Profile signed in to another account than this computer's is not the library's.
+    if (profile && !account.empty()) {
+      auto* own = cloud::CloudAccount::ForProfile(profile);
+      facts.other_account = own && !own->AccountId().empty() && own->AccountId() != account;
+    }
+    lines.push_back({folder, name, ProfileSyncLineOf(facts, library)});
+  }
+  std::sort(lines.begin(), lines.end(), [](const ProfileLine& a, const ProfileLine& b) { return a.folder.size() != b.folder.size() ? a.folder.size() < b.folder.size() : a.folder < b.folder; });
+  return lines;
+}
+
 Profile* MacSync::SignedInProfile() const {
   auto* manager = g_browser_process->profile_manager();
   if (!manager) return nullptr;
@@ -1447,6 +1487,7 @@ void MacSync::OnRead(uint64_t id, ReadResult read) {
     // What the pull applied before it stopped may have been a revocation: the members the replica now has are applied (the rows are not read again: the tree was not read).
     TakeOtherMembers(r.pairing, read);
     // The Hub did not answer (or answered with something this Mac cannot use): nothing is sent, nothing is queued, and the next try waits.
+    view_.pull_answered = read.pull_answered;
     if (view_.phase != View::Phase::kChoose && view_.phase != View::Phase::kUpdateHub) SetPhase(View::Phase::kHubSilent, read.pull_error);
     Qa(base::DictValue().Set("event", "pull").Set("ok", false).Set("error", read.pull_error));
     HubRediscovery::Get()->PullDone(read.pull_answered, read.pull_error);  // (a Hub that did not answer may have moved: it is looked for on the local network)
@@ -4548,7 +4589,7 @@ void MacSync::ProcessQaEdits(std::string text) {
     action.title = StringOf(*edit, "title");
     action.url_changed = !action.url.empty();
     action.title_changed = !action.title.empty();
-    action.kind = op == "create" ? sync::ApplyAction::Kind::kCreate : op == "remove" ? sync::ApplyAction::Kind::kRemove
+    action.kind = op == "create" ? sync::ApplyAction::Kind::kCreate : op == "remove" ? sync::ApplyAction::Kind::kRemove : op == "move" ? sync::ApplyAction::Kind::kMove
                 : action.type == "pin" ? sync::ApplyAction::Kind::kSetContent : sync::ApplyAction::Kind::kSetMeta;
     plan.actions.push_back(std::move(action));
   }

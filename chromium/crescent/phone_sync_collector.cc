@@ -703,6 +703,14 @@ void RefreshWindowlessProfiles(base::OnceClosure done) {
           std::move(done)));
 }
 
+bool WindowlessReadable(const std::string& folder, Profile* loaded) {
+  if (loaded) return !crescent::ProfileIsRestoring(loaded) && !loaded->GetPrefs()->GetBoolean(kProfileSpacesRemovedPref) && RetainedProfilePins(loaded).has_value();
+  auto* manager = g_browser_process ? g_browser_process->profile_manager() : nullptr;
+  if (!manager) return false;
+  const auto read = DiskReads().find(manager->user_data_dir().Append(base::FilePath::FromUTF8Unsafe(folder)));
+  return read != DiskReads().end() && read->second.profile && read->second.profile->windowless_read;
+}
+
 std::optional<PinCounts> CountProfilePins(Profile* profile) {
   std::vector<BrowserWindowInterface*> windows;
   ForEachCurrentBrowserWindowInterfaceOrderedByActivation([&](BrowserWindowInterface* window) {

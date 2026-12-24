@@ -72,6 +72,7 @@ struct View {
   Phase phase = Phase::kOff;
   std::string hub_name;      // the Hub Mac's name ("Mac mini"), "" until it says
   std::string error;         // a code, for Settings to put in words
+  bool pull_answered = false;  // with kHubSilent: the library answered (the error is then a refusal or a fault, not a silence)
   std::string profile_name;  // the Profile that is linked (or to be linked)
   int hub_nodes = 0;         // the Hub's Spaces, folders and pins of the linked Profile
   int made_here = 0;         // of them, how many this Mac has
@@ -110,6 +111,12 @@ class MacSync : private net::NetworkChangeNotifier::NetworkChangeObserver, priva
   static MacSync* Get();
 
   View view() const { return view_; }
+  // Every Profile of this computer and what is true of it (mac_sync_policy.h: ProfileSyncLineOf). `host`: this computer is the Hub, which reads every Profile it does not hold back.
+  struct ProfileLine {
+    std::string folder, name;
+    ProfileSyncLine line;
+  };
+  std::vector<ProfileLine> ProfileLines(bool host) const;
   base::CallbackListSubscription Subscribe(base::RepeatingClosure callback) { return callbacks_.Add(std::move(callback)); }
 
   // Called when the joining Mac's replica is launched (desktop_sync_join.cc: StartIfEnabled); idempotent. The loop itself rests until this Mac has joined its Hub.

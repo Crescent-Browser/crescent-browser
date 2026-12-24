@@ -4611,6 +4611,7 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
     // A removal that waits for the person (a Hub that removed most of a Profile with no mark that a person did it).
     HeldRows(card, view.held, view.hub_name.empty() ? holder : view.hub_name,
              base::BindRepeating([](mass_removal::Held shown, bool remove) { crescent::mac_sync::MacSync::Get()->AnswerHeld(std::move(shown), remove); }));
+    ProfileSyncRows(card, /*host=*/false);
     // Hub Profiles this Mac has no Profile for: an Add row each. A Profile that was made for one and has no window yet says so.
     for (const auto& profile : view.addable) {
       Action(card, base::UTF8ToUTF16((profile.name.empty() ? std::string("A Profile") : profile.name) + " · on " + holder + ", not on this Mac"), u"Add",
@@ -4625,6 +4626,16 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
     // A Profile whose send was refused rests a few minutes and is tried again; the others sync as usual.
     for (const std::string& name : view.refused) {
       Note(card, base::UTF8ToUTF16("Changes in " + name + " couldn’t be sent to " + holder + " just now. This Mac tries again in a few minutes, and everything else keeps syncing."));
+    }
+  }
+
+  // Every Profile of this computer and what is true of it, one short row each (mac_sync_policy.h: ProfileSyncLineOf).
+  void ProfileSyncRows(views::View* card, bool host) {
+    const auto lines = crescent::mac_sync::MacSync::Get()->ProfileLines(host);
+    if (lines.size() < 2) return;  // (one Profile says what the card already says)
+    for (const auto& one : lines) {
+      Label(card, base::UTF8ToUTF16(one.name.empty() ? one.folder : one.name) + u" · " + base::UTF8ToUTF16(one.line.summary));
+      if (!one.line.detail.empty()) Label(card, base::UTF8ToUTF16(one.line.detail), true);
     }
   }
 
@@ -4689,7 +4700,7 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
         if (view.finding_hub) Note(card, base::UTF8ToUTF16(crescent::rediscovery::StatusLine(true)));
         else if (view.local_network_denied) Note(card, base::UTF8ToUTF16(crescent::rediscovery::LocalNetworkDeniedLine()));
         else if (!HostedFollow::Get()->view().waiting)  // (a library that moved has its own sentence at the top of the card: FollowWaitingRow)
-          Note(card, hosted ? u"Crescent Cloud is unreachable. This Mac keeps its edits and retries." : u"Your Hub isn’t answering. Changes on this Mac sync when it does.");
+          Note(card, base::UTF8ToUTF16(crescent::mac_sync::PullFailureLine(view.error, view.pull_answered, hosted ? "Crescent Cloud" : "Your Hub")));
         sync_now();
         return;
       case Phase::kNeedsWindow:
@@ -4989,9 +5000,11 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
       if (problem.empty()) Note(card, u"Joining. Open Crescent Browser on a computer that is already on your plan, and it lets this Mac in by itself. If it has an older version of Crescent, update it first.");
     } else if (hosted->ReplicaJoined()) {
       if (problem.empty() && !waiting) {
-        Note(card, replica.reach == DesktopSyncJoin::View::Reach::kSilent ||
-                           crescent::mac_sync::MacSync::Get()->view().phase == crescent::mac_sync::View::Phase::kHubSilent
-                       ? u"Crescent Cloud is unreachable. This Mac keeps its edits and retries."
+        const auto sync_view = crescent::mac_sync::MacSync::Get()->view();
+        Note(card, sync_view.phase == crescent::mac_sync::View::Phase::kHubSilent
+                       ? base::UTF8ToUTF16(crescent::mac_sync::PullFailureLine(sync_view.error, sync_view.pull_answered, "Crescent Cloud"))
+                   : replica.reach == DesktopSyncJoin::View::Reach::kSilent
+                       ? u"Crescent Cloud is unreachable. This computer keeps its changes and tries again."
                        : u"Your encrypted library syncs over the internet.");
       }
       MacSyncRows(card);
@@ -5147,6 +5160,9 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
         break;
       case Kind::kOn:
         PhoneSyncOn(card, state, buttons, copy, call);
+#if BUILDFLAG(IS_MAC)
+        if (state.kit.empty()) ProfileSyncRows(card, /*host=*/true);
+#endif
         break;
     }
     if (!footnote.empty()) Label(body_, footnote, true);
