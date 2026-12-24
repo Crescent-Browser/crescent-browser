@@ -237,7 +237,8 @@ class SidebarBench {
     bool presented = false, idled = false, after_idle_done = false, finished = false;
     int iteration = 0;
     std::string target;  // the token of the page the action was about
-    int target_pinned = -1;  // whether that page is pinned when the recording ends (-1: not found)
+    int target_pinned = -1;  // whether the page in front when the action began is pinned when the recording ends (-1: gone)
+    base::WeakPtr<tabs::TabInterface> tab;
     std::unique_ptr<FrameRecorder> frames;  // the rows frame by frame, for a step that asks (Step::frames)
     bool frames_open = false;
     base::OnceClosure next;
@@ -776,13 +777,6 @@ class SidebarBench {
     base::StringToInt(base::CommandLine::ForCurrentProcess()->GetSwitchValueASCII("crescent-sidebar-bench-frames-ms"), &ms);
     return ms > 0 ? ms : 900;
   }
-  // 1 when the page whose title holds `token` is pinned, 0 when it is not, -1 when there is none.
-  int IsPinnedToken(const std::string& token) {
-    if (!window_ || token.empty()) return -1;
-    for (tabs::TabInterface* tab : *window_->GetTabStripModel())
-      if (base::UTF16ToUTF8(tab->GetContents()->GetTitle()).find(token) != std::string::npos) return tab->IsPinned() ? 1 : 0;
-    return -1;
-  }
   // Puts the page whose title holds `token` in front without a click (a hidden sidebar has no row to click).
   bool ActivateToken(const std::string& token) {
     if (!window_) return false;
@@ -835,6 +829,8 @@ class SidebarBench {
     }
     p->handled = p->last_busy = base::TimeTicks::Now();
     p->target = target_;
+    if (window_)
+      if (auto* active = window_->GetTabStripModel()->GetActiveTab()) p->tab = active->GetWeakPtr();
     if (p->frames) p->frames->Snap("sync");
     if (!ok) {
       p->frames.reset();
@@ -858,13 +854,13 @@ class SidebarBench {
     base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
         FROM_HERE, base::BindOnce(&SidebarBench::Probe, weak_.GetWeakPtr(), p, base::TimeTicks::Now(), 0));
     base::SingleThreadTaskRunner::GetCurrentDefault()->PostDelayedTask(
-        FROM_HERE, base::BindOnce(&SidebarBench::MaybeFinish, weak_.GetWeakPtr(), p, true), base::Seconds(3));
+        FROM_HERE, base::BindOnce(&SidebarBench::MaybeFinish, weak_.GetWeakPtr(), p, true), base::Milliseconds(std::max(3000, FramesMs() + 2000)));
     if (p->frames) {
       base::SingleThreadTaskRunner::GetCurrentDefault()->PostDelayedTask(
           FROM_HERE,
           base::BindOnce([](base::WeakPtr<SidebarBench> bench, std::shared_ptr<Pending> p) {
             p->frames_open = false;
-            if (bench) p->target_pinned = bench->IsPinnedToken(p->target);
+            if (p->tab) p->target_pinned = p->tab->IsPinned() ? 1 : 0;
             if (bench) bench->MaybeFinish(p, false);
           }, weak_.GetWeakPtr(), p),
           base::Milliseconds(FramesMs()));
