@@ -339,7 +339,8 @@ void AStandInSpaceIsNotPublishedUntilClaimed() {
     back.spaces[0].inherited_pins = {"p1"};
     Check(!StandInIsClaimed(back, back.spaces[0]), "a pin the browser carried into a stand-in does not claim it");
     PublishSnapshot carried;
-    AppendProfile(back, &carried);
+    crescent::removals::Noted carried_noted;  // (displacement is told only when the deletions are noted: AppendProfile's `noted`)
+    AppendProfile(back, &carried, nullptr, true, &carried_noted);
     Check(carried.stand_in_spaces.count(Id(back, space)) == 1 && carried.displaced.count(Id(back, "p1")) == 1, "and it stays a stand-in, and the pin in it is displaced (it is not where the Hub has it)");
     back.pins.push_back({"p2", "https://example.com/2", "Two", "", space, "", false});
     Check(StandInIsClaimed(back, back.spaces[0]), "a pin the person made in it does");
@@ -376,7 +377,8 @@ void AStandInSpaceIsNotPublishedUntilClaimed() {
   favorite.pins = {{"f1", "https://example.com/f", "Fav", "", "", "", true}};
   PublishSnapshot with_favorite;
   AppendProfile(favorite, &with_favorite);
-  Check(!Find(with_favorite, Id(favorite, space)) && Find(with_favorite, Id(favorite, "f1")), "a Favorite does not: the stand-in stays out, the Favorite is the Profile's");
+  Check(with_favorite.stand_in_spaces.count(Id(favorite, space)) == 1 && !IsRealSpace(with_favorite, *Find(with_favorite, Id(favorite, space))) && Find(with_favorite, Id(favorite, "f1")),
+        "a Favorite does not: the stand-in stays a stand-in (a node the publisher never sends, and no real Space), the Favorite is the Profile's");
   // Both readers (the open window's and the Preferences file's) read a registry record with this one function, so the live path does not publish the untouched starter either.
   {
     base::DictValue record;
@@ -1837,6 +1839,18 @@ void DisplacedAndStandIn() {
   AppendProfile(p, &t, nullptr, true, &with_stand_in);
   Check(t.stand_in_spaces == std::set<std::string>({hub("aaaaaaaa-0000-4000-8000-0000000000aa")}), "an untouched stand-in Home is told, by its Hub id");
   Check(Find(t, hub("aaaaaaaa-0000-4000-8000-0000000000aa")) != nullptr, "and is a node of the snapshot, which the publisher never sends");
+  // Finding 11: the stand-in counts as no real Space wherever the question is asked, the Profile's own Spaces do.
+  Check(!IsRealSpace(t, *Find(t, hub("aaaaaaaa-0000-4000-8000-0000000000aa"))), "a stand-in is no real Space");
+  size_t real = 0;
+  for (const PublishNode& node : t.nodes) real += IsRealSpace(t, node);
+  Check(real == p.spaces.size() - 1 && real >= 1, "every other Space of the Profile is one, and the Profile node and pins are not");
+  PublishSnapshot only_stand_in;
+  CollectedProfile alone = p;
+  alone.pins.clear();
+  alone.folders.clear();
+  alone.spaces = {{"aaaaaaaa-0000-4000-8000-0000000000aa", "Home", "", /*stand_in=*/true}};
+  AppendProfile(alone, &only_stand_in, nullptr, true, &with_stand_in);
+  Check(std::none_of(only_stand_in.nodes.begin(), only_stand_in.nodes.end(), [&](const PublishNode& node) { return IsRealSpace(only_stand_in, node); }), "a Profile with only its stand-in has no real Space");
   PublishSnapshot off;
   AppendProfile(p, &off);
   Check(Find(off, hub("pin-lost")) != nullptr, "with no record asked for, the snapshot is what it was");

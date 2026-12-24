@@ -242,8 +242,8 @@ ProfileFacts FactsOf(Profile* profile) {
   facts.pins_known = true;
   facts.folders_known = true;
   for (const sync::PublishNode& node : snapshot.nodes) {
-    // (A made-up Home is not a Space of the Profile; a real Space bound to the Hub's "home-<profile>" is.)
-    if (node.type == "space" && !snapshot.made_up_spaces.contains(node.id)) ++facts.spaces;
+    // (A made-up Home or a stand-in is not a Space of the Profile; a real Space bound to the Hub's "home-<profile>" is.)
+    if (phone_sync::IsRealSpace(snapshot, node)) ++facts.spaces;
     else if (node.type == "folder") ++facts.folders;
     else if (node.type == "pin") ++(node.parent.rfind("fav:", 0) == 0 ? facts.favorites : facts.pins);
   }

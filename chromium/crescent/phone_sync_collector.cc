@@ -939,7 +939,7 @@ bool BindStandIns(const std::vector<StandInProfile>& profiles, NodeIds& ids, con
     // Not one that cannot be read now, not one the person has put something in (it is theirs, and is sent), and never for a Space they deleted here.
     if (!before.covered.contains(remote)) { skip("not-read"); continue; }
     if (before.removed_spaces.contains(space)) { skip("space-deleted-here"); continue; }
-    if (std::ranges::any_of(before.nodes, [&](const crescent::sync::PublishNode& node) { return node.type == "space" && node.id != now_id && !before.made_up_spaces.contains(node.id); })) { skip("home-is-the-persons"); continue; }
+    if (std::ranges::any_of(before.nodes, [&](const crescent::sync::PublishNode& node) { return IsRealSpace(before, node) && node.id != now_id; })) { skip("home-is-the-persons"); continue; }
     ids.Keep(remote, *raw, space);
     crescent::sync::PublishSnapshot now = CollectPublishSnapshot(nullptr, &ids, &only, nullptr);
     crescent::sync::MatchProfileText(&now, hub, {remote});
@@ -990,7 +990,7 @@ bool RecoverLostIds(const crescent::sync::PublishSnapshot& snapshot, const std::
     // The browser's nodes the Hub and the record have nothing of: new here, or the same thing under another id.
     std::vector<std::pair<std::string, const crescent::sync::PublishNode*>> fresh;  // raw id, node
     for (const crescent::sync::PublishNode& node : snapshot.nodes) {
-      if (!kind(node.type) || snapshot.made_up_spaces.contains(node.id) || record.entries.contains(node.id) || hub.contains(node.id)) continue;
+      if (!kind(node.type) || (node.type == "space" && !IsRealSpace(snapshot, node)) || record.entries.contains(node.id) || hub.contains(node.id)) continue;
       const auto owner = profile_of.find(node.id);
       if (owner == profile_of.end() || owner->second != profile) continue;
       if (const std::optional<std::string> raw = ids.RawId(profile, node.id)) fresh.emplace_back(*raw, &node);

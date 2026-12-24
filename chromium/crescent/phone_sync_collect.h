@@ -329,6 +329,13 @@ std::optional<MovedSpace> MovedSpaceFromJson(std::string_view text);
 // decision: "Profiles deleted before shipping: leave them").
 std::set<std::string> RecordProfileIds(const std::string& record_text);
 
+// Whether `node` is a real Space of the browser: not the Home the host made up, and not a stand-in (an untouched starter Space of a Profile that lost its Spaces, which is a node of the snapshot the
+// publisher never sends). The one question every reader of the snapshot asks, so that a stand-in counts as no Space everywhere: when a Profile has a real Space, when a Hub Space may be bound to the stand-in,
+// when something is a node the Hub does not have.
+inline bool IsRealSpace(const crescent::sync::PublishSnapshot& snapshot, const crescent::sync::PublishNode& node) {
+  return node.type == "space" && !snapshot.made_up_spaces.contains(node.id) && !snapshot.stand_in_spaces.contains(node.id);
+}
+
 // Each node of the snapshot -> the Profile it is in (walking up through folders and Favorites lists), for telling whose a node was.
 std::map<std::string, std::string> ProfilesOfNodes(const crescent::sync::PublishSnapshot& snapshot);
 
