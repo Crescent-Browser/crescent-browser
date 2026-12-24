@@ -1930,16 +1930,19 @@ void LostIdsAreMatchedByIdAlone() {
     space.type = "space";
     space.parent = kProfile;
     space.owner = kProfile;
+    space.pos = "a1";  // (a record entry with no valid position is left out when the text is read)
     space.meta = "{\"name\":\"Reading\"}";
     record.entries[hub_space] = space;
     crescent::sync::Published::Entry pin;
     pin.type = "pin";
     pin.parent = hub_space;
     pin.owner = kProfile;
+    pin.pos = "a1";
     pin.content = "{\"url\":\"https://example.com/a\"}";
     record.entries[hub_pin] = pin;
   }
   const std::string record_text = record.Serialize();
+  Check(crescent::sync::Published::Parse(record_text).entries.size() == 2, "the record the test makes reads back whole (else every check below would hold for nothing)");
   std::map<std::string, crescent::sync::HubNode> hub;
   crescent::sync::HubNode hub_space_node, hub_pin_node;
   hub_space_node.type = "space";
