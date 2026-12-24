@@ -268,6 +268,11 @@ class SidebarBench {
     Widget()->SetBounds(gfx::Rect(40, 40, 1280, 900));
     if (spec_.seed) Seed();
     ReadOutline();
+    if (base::CommandLine::ForCurrentProcess()->HasSwitch("crescent-sidebar-bench-report-pins")) {
+      base::SingleThreadTaskRunner::GetCurrentDefault()->PostDelayedTask(
+          FROM_HERE, base::BindOnce(&SidebarBench::WritePinnedTitles, weak_.GetWeakPtr()), base::Seconds(4));
+      return;
+    }
     // Let icon lookups, layout and the first rebuilds settle.
     base::SingleThreadTaskRunner::GetCurrentDefault()->PostDelayedTask(
         FROM_HERE, base::BindOnce(&SidebarBench::WaitForGo, weak_.GetWeakPtr()), base::Seconds(6));
@@ -402,8 +407,41 @@ class SidebarBench {
           FROM_HERE, base::BindOnce(&SidebarBench::WaitForGo, weak_.GetWeakPtr()), base::Milliseconds(500));
       return;
     }
+    if (base::CommandLine::ForCurrentProcess()->HasSwitch("crescent-sidebar-bench-pin-quit")) {
+      PinThenQuit();
+      return;
+    }
     BuildSteps();
     RunStep(0, 0);
+  }
+
+  // QA: --crescent-sidebar-bench-pin-quit=<ms> puts a Today page in front, pins it, writes <out>.pinned, and quits <ms> after the pin
+  // (a negative number does not quit: the harness kills the browser). Whether the pin lasted is read by the next run (WritePinnedTitles).
+  void PinThenQuit() {
+    target_ = TodayToken(0, 2);
+    if (!Hover("TabView", target_) || !Click("TabView", target_)) return;
+    base::SingleThreadTaskRunner::GetCurrentDefault()->PostDelayedTask(
+        FROM_HERE, base::BindOnce([](base::WeakPtr<SidebarBench> bench) {
+          if (!bench || !bench->window_) return;
+          chrome::ExecuteCommand(bench->window_.get(), IDC_WINDOW_PIN_TAB);
+          base::WriteFile(bench->out_.AddExtensionASCII("pinned"), "1");
+          int ms = -1;
+          base::StringToInt(base::CommandLine::ForCurrentProcess()->GetSwitchValueASCII("crescent-sidebar-bench-pin-quit"), &ms);
+          if (ms >= 0)
+            base::SingleThreadTaskRunner::GetCurrentDefault()->PostDelayedTask(
+                FROM_HERE, base::BindOnce([](base::WeakPtr<SidebarBench> bench) {
+                  if (bench && bench->window_) chrome::ExecuteCommand(bench->window_.get(), IDC_EXIT);
+                }, bench), base::Milliseconds(ms));
+        }, weak_.GetWeakPtr()),
+        base::Milliseconds(250));
+  }
+
+  // QA: --crescent-sidebar-bench-report-pins writes <out>.pins, the titles of the pinned pages, and does nothing else.
+  void WritePinnedTitles() {
+    std::string titles;
+    for (tabs::TabInterface* tab : *window_->GetTabStripModel())
+      if (tab->IsPinned()) titles += base::UTF16ToUTF8(tab->GetContents()->GetTitle()) + "\n";
+    base::WriteFile(out_.AddExtensionASCII("pins"), titles);
   }
 
   // --- Input -------------------------------------------------------------
