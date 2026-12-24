@@ -270,13 +270,13 @@ async function setup() {
 const pickPin = (k, i = 5) => lib[k].pins[i];
 const expectedNew = new Set();
 // What the person does just before closing a Profile's last window, and what the Hub must have afterwards.
-const variants = k => ({
+const variants = (k, round = 0) => ({
   pin: () => { const id = randomUUID(); expectedNew.add(id); return {edit: [{op: 'create', type: 'pin', id, profile: H[k], parent: lib[k].space, url: `https://example.com/new/${id.slice(0, 6)}`, title: 'Pinned just before closing'}],
     test: live => [...live.values()].some(n => n.type === 'pin' && urlOf(n) === `https://example.com/new/${id.slice(0, 6)}`)}; },
   rename: () => { const name = `${NAMES[k]} renamed ${Math.floor(Math.random() * 1000)}`; return {edit: [{op: 'rename', type: 'space', id: lib[k].space, profile: H[k], name}], test: live => nameOf(live.get(lib[k].space) ?? {}) === name}; },
-  move: () => { const id = pickPin(k, 7), to = lib[k].folders[0] ?? lib[k].space; return {edit: [{op: 'move', type: 'pin', id, profile: H[k], parent: to}], test: live => live.get(id)?.parent === to}; },
-  unpin: () => { const id = pickPin(k, 11); expectedGone.add(id); return {edit: [{op: 'remove', type: 'pin', id, profile: H[k]}], test: live => !live.has(id)}; },
-  'delete-folder': async () => { const f = lib[k].folders.at(-1); for (const id of descendants((await hubLive()).live, f)) expectedGone.add(id); return {edit: [{op: 'remove', type: 'folder', id: f, profile: H[k]}], test: live => !live.has(f)}; },
+  move: () => { const id = pickPin(k, 7 + 20 * round), to = lib[k].folders[round] ?? lib[k].space; return {edit: [{op: 'move', type: 'pin', id, profile: H[k], parent: to}], test: live => live.get(id)?.parent === to}; },
+  unpin: () => { const id = pickPin(k, 11 + 20 * round); expectedGone.add(id); return {edit: [{op: 'remove', type: 'pin', id, profile: H[k]}], test: live => !live.has(id)}; },
+  'delete-folder': async () => { const f = lib[k].folders.at(-1 - round); for (const id of descendants((await hubLive()).live, f)) expectedGone.add(id); return {edit: [{op: 'remove', type: 'folder', id: f, profile: H[k]}], test: live => !live.has(f)}; },
 });
 // One variant: edit, close the Profile's windows a second later, and the Hub must have it with nobody opening the Profile again. Then the window comes back.
 async function closeAndCheck(name, k, v, {quit = false, kill = false, wait = 60000} = {}) {
@@ -284,8 +284,8 @@ async function closeAndCheck(name, k, v, {quit = false, kill = false, wait = 600
   await pause(1000);
   closedProfiles.add(k);
   await opNoWait([{op: 'close-windows', profile: lib[k].local}]);
-  if (quit) { await pause(200); await stopBrowser(); await startBrowser(); }
-  if (kill) { await pause(3000); await killBrowser(); await startBrowser(); }
+  if (quit) { await pause(200); await stopBrowser(); await startBrowser(); for (const j of [1, 2, 3]) closedProfiles.add(j); await pause(5000); }  // (a start brings back the window of the Profile last used only)
+  if (kill) { await pause(3000); await killBrowser(); await startBrowser(); for (const j of [1, 2, 3]) closedProfiles.add(j); await pause(5000); }
   const arrived = await hubHas(name, 'the Hub has the change with no window open', v.test, wait);
   await noStray(name);
   await opNoWait([{op: 'open-window', profile: lib[k].local}]);
@@ -296,14 +296,16 @@ async function closeAndCheck(name, k, v, {quit = false, kill = false, wait = 600
 }
 const scenarios = {
   async 'close-after-change'() {
-    let k = 1;
-    for (const [what, make] of Object.entries(variants(k))) { await closeAndCheck(`close-after-change/${what}`, k, await variants(k)[what]()); k = k % 3 + 1; }
+    const profileFor = {pin: 1, rename: 2, move: 2, unpin: 1, 'delete-folder': 2};  // (the move needs a Profile with a folder)
+    for (const what of Object.keys(profileFor)) { const k = profileFor[what]; await closeAndCheck(`close-after-change/${what}`, k, await variants(k, 0)[what]()); }
   },
   async 'close-then-quit'() {
-    for (const what of Object.keys(variants(2))) await closeAndCheck(`close-then-quit/${what}`, 2, await variants(2)[what](), {quit: true});
+    for (const what of Object.keys(variants(2))) await closeAndCheck(`close-then-quit/${what}`, 2, await variants(2, 1)[what](), {quit: true});
+    for (const j of [1, 2, 3]) { await opNoWait([{op: 'open-window', profile: lib[j].local}]); closedProfiles.delete(j); await pause(2500); }
   },
   async 'close-then-kill'() {
-    for (const what of Object.keys(variants(3))) await closeAndCheck(`close-then-kill/${what}`, 3, await variants(3)[what](), {kill: true});
+    for (const what of Object.keys(variants(2))) await closeAndCheck(`close-then-kill/${what}`, 2, await variants(2, 2)[what](), {kill: true});
+    for (const j of [1, 2, 3]) { await opNoWait([{op: 'open-window', profile: lib[j].local}]); closedProfiles.delete(j); await pause(2500); }
   },
   async 'b-edits-while-closed'() {
     for (let k = 1; k < 4; k++) { closedProfiles.add(k); await opNoWait([{op: 'close-windows', profile: lib[k].local}]); await pause(1500); }
