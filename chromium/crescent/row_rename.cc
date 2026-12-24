@@ -20,6 +20,7 @@
 #include "base/task/single_thread_task_runner.h"
 #include "base/time/time.h"
 #include "base/timer/timer.h"
+#include "chrome/app/chrome_command_ids.h"
 #include "chrome/browser/ui/browser_ui_controller/browser_ui_controller.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/color/chrome_color_id.h"
@@ -225,6 +226,7 @@ class Session : public views::TextfieldController, public views::ViewObserver {
       base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE, base::BindOnce(&Session::Refocus, weak_.GetWeakPtr()));
       return;
     }
+    // A new row made before the old one goes takes the field when the old one is gone (Orphan looks for it then); one made after takes it now.
     if (!row_) TryAttachLater(kAttachTries);
   }
 
@@ -288,6 +290,7 @@ class Session : public views::TextfieldController, public views::ViewObserver {
     observations_.RemoveAllObservations();
     if (RenameHost* host = Host()) {
       host->field()->set_blurred(base::RepeatingClosure());
+      host->field()->set_controller(nullptr);
       if (views::View* parent = host->parent()) parent->RemoveChildViewT(host);
     }
     field_.SetView(nullptr);
@@ -301,6 +304,7 @@ class Session : public views::TextfieldController, public views::ViewObserver {
     observations_.RemoveAllObservations();
     if (RenameHost* host = Host()) {
       host->field()->set_blurred(base::RepeatingClosure());
+      host->field()->set_controller(nullptr);  // (the field lives a moment longer than this session)
       host->SetVisible(false);
       if (views::View* parent = host->parent()) {
         // This can run inside the field's own key handler: it is deleted a moment later.
@@ -314,14 +318,22 @@ class Session : public views::TextfieldController, public views::ViewObserver {
 
   // Keeps the typed text while the field's row goes.
   void Orphan() {
+    views::View* going = row_view_;
     if (RenameField* field = Field()) {
       draft_ = field->GetText();
       selection_ = field->GetSelectedRange();
+      field->set_blurred(base::RepeatingClosure());
+      field->set_controller(nullptr);
     }
     observations_.RemoveAllObservations();
     field_.SetView(nullptr);
     row_ = nullptr;
     row_view_ = nullptr;
+    // Another row of the tab that is already there (made before this one goes) takes the field at once; else the one made next does (RowAdded).
+    tabs::TabInterface* tab = tab_.get();
+    for (RenameRow* row : Rows()) {
+      if (tab && row->RenameView() != going && row->RenameTab() == tab && IsUsable(row) && Attach(row)) return;
+    }
     orphan_timer_.Start(FROM_HERE, kWaitForRow, base::BindOnce(&Session::NoRow, weak_.GetWeakPtr()));
   }
   void NoRow() {
@@ -420,6 +432,23 @@ void RequestRowRename(RenameRow* row) {
       FROM_HERE, base::BindOnce([](base::WeakPtr<tabs::TabInterface> tab) {
                    if (tab) BeginRowRenameFor(tab.get());
                  }, tab->GetWeakPtr()));
+}
+
+void CommitRowRename() {
+  if (Session* session = CurrentSession().get()) session->Finish(/*save=*/true, /*focus_page=*/false);
+}
+
+void CommitRowRenameForCommand(int command) {
+  switch (command) {
+    case IDC_CUT:
+    case IDC_COPY:
+    case IDC_PASTE:
+    case IDC_SELECT_ALL:
+    case IDC_UNDO:
+    case IDC_REDO:
+      return;
+  }
+  CommitRowRename();
 }
 
 bool IsRenamingTab(const tabs::TabInterface* tab) {

@@ -87,3 +87,35 @@ test('Copy URL runs on every page: no fallback key and no committed-equals-visib
   for (const file of readdirSync(resolve(root, 'chromium/crescent')).filter(name => /^(page_bar|command_bar)\.cc$/.test(name)))
     assert.doesNotMatch(crescent(file), /GetLastCommittedURL\(\) == url/, file);
 });
+
+test('review fixes: a typed name is saved before a command, a window close or a split', () => {
+  assert.match(rename, /void CommitRowRename\(\) \{\n\s*if \(Session\* session = CurrentSession\(\)\.get\(\)\) session->Finish\(\/\*save=\*\/true/);
+  for (const edit of ['IDC_CUT', 'IDC_COPY', 'IDC_PASTE', 'IDC_SELECT_ALL']) assert.match(rename, new RegExp('case ' + edit + ':'), edit + ' runs in the field itself');
+  assert.match(patch4, /DCHECK\(IsCommandEnabled\(id\)\)[^\n]*\n[^\n]*\n\+  \/\/ Crescent: a name being typed[\s\S]{0,260}crescent::CommitRowRenameForCommand\(id\);\n\+  \/\/ Crescent window commands/, 'before Split Right, Close Tab, Clear Today, Quit');
+  assert.match(tabs6, /OnWindowCloseRequested\(\) \{\n\+  \/\/ Crescent: a name being typed[^\n]*\n\+  crescent::CommitRowRename\(\);/);
+});
+
+test('review fixes: the field leaves its session cleanly and a new row takes it at once', () => {
+  assert.equal((rename.match(/set_controller\(nullptr\)/g) || []).length, 3, 'ForgetField, RemoveField, Orphan');
+  const orphan = rename.slice(rename.indexOf('void Orphan() {'), rename.indexOf('void NoRow()'));
+  assert.match(orphan, /row->RenameView\(\) != going && row->RenameTab\(\) == tab && IsUsable\(row\) && Attach\(row\)\) return;[\s\S]*orphan_timer_\.Start/);
+});
+
+test('review fixes: a dragged press is no rename, also on capture loss', () => {
+  assert.match(tabs6, /crescent_rename_press_ && views::View::ExceededDragThreshold\(event\.location\(\) - crescent_rename_press_point_\)\) \{\n\+    crescent_rename_press_ = false;/);
+  assert.match(tabs6, /void TabView::OnMouseCaptureLost\(\) \{\n\+  crescent_rename_press_ = false;/);
+});
+
+test('review fixes: every copy surface uses the one rule', () => {
+  const peek = crescent('peek.cc');
+  assert.match(peek, /source != browser->GetTabStripModel\(\)->GetActiveTab\(\)\) return nullptr;/, 'only the active tab\'s own Peek');
+  const bar = crescent('command_bar.cc');
+  assert.match(bar, /GURL ShownPageURL\(tabs::TabInterface\* tab\)[\s\S]*ShownAddress\(contents->GetVisibleURL\(\), contents->GetLastCommittedURL\(\)\)/);
+  assert.match(bar, /const GURL url = ShownPageURL\(targets_\.target\.get\(\)\);/);
+  assert.match(bar, /input_\.set_current_url\(ShownPageURL\(/);
+  const panel = crescent('page_bar_panel.cc');
+  assert.match(panel, /const GURL url = CopyableAddress\(page\);/);
+  assert.match(panel, /link->SetEnabled\(!url\.is_empty\(\)\);/);
+  assert.match(patch4, /links\.push_back\(crescent::CopyableTabAddress\(tab\)\);/);
+  assert.match(crescent('keyboard_parity.cc'), /GURL CopyableTabAddress\(tabs::TabInterface\* tab\)[\s\S]*IsStashed\(contents\)[\s\S]*SavedURL\(contents\)/);
+});

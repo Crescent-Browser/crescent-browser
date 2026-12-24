@@ -375,6 +375,16 @@ GURL CopyableAddress(content::WebContents* contents) {
   return CleanCopyURL(shown);
 }
 
+GURL CopyableTabAddress(tabs::TabInterface* tab) {
+  content::WebContents* contents = tab ? tab->GetContents() : nullptr;
+  if (!contents) return GURL();
+  if (IsStashed(contents)) {
+    const GURL saved = SavedURL(contents);
+    return IsNewTabPageURL(saved) || !HasCopyableAddress(saved) ? GURL() : CleanCopyURL(saved);
+  }
+  return CopyableAddress(contents);
+}
+
 bool CopyCleanLink(BrowserWindowInterface* browser, content::WebContents* contents) {
   const std::string link = CopyText(contents, /*markdown=*/false);
   if (!browser || link.empty()) return false;

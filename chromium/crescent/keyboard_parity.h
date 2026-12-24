@@ -25,6 +25,8 @@ void ShowCopiedURLToast(BrowserWindowInterface* browser);
 // (a blank new tab, data:, javascript:). The one rule of the key, the menu, the command bar, the page bar's
 // button, the share sheet and Copy Split Links.
 GURL CopyableAddress(content::WebContents* contents);
+// The same for a tab that may not be loaded: a pin closed to its saved page gives that address.
+GURL CopyableTabAddress(tabs::TabInterface* tab);
 // Copies that link of `contents` for the page bar's button. False when there is none.
 bool CopyCleanLink(BrowserWindowInterface* browser, content::WebContents* contents);
 // Copy URL and Copy URL as Markdown for the window's page: writes the clipboard (marked in a private window)

@@ -1103,7 +1103,9 @@ bool PeekHandlesCommand(BrowserWindowInterface* browser, int command_id) {
 content::WebContents* ShownPeekPage(BrowserWindowInterface* browser) {
   PeekController* controller = browser ? PeekController::For(browser, false) : nullptr;
   tabs::TabInterface* source = controller ? controller->ShowingSource() : nullptr;
-  PeekView* view = source ? controller->ViewFor(source) : nullptr;
+  // Only the active tab's own Peek: one over the other pane of a split shows beside the page that has the focus.
+  if (!source || source != browser->GetTabStripModel()->GetActiveTab()) return nullptr;
+  PeekView* view = controller->ViewFor(source);
   return view ? view->Page() : nullptr;
 }
 

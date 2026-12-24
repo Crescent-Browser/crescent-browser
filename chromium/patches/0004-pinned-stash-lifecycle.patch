@@ -2316,7 +2316,7 @@ diff --git a/chrome/browser/ui/browser_command_controller.cc b/chrome/browser/ui
 index 7a28550f0e..6dfa5daf1f 100644
 --- a/chrome/browser/ui/browser_command_controller.cc
 +++ b/chrome/browser/ui/browser_command_controller.cc
-@@ -2,9 +2,33 @@
+@@ -2,9 +2,34 @@
  // Use of this source code is governed by a BSD-style license that can be
  // found in the LICENSE file.
  
@@ -2330,6 +2330,7 @@ index 7a28550f0e..6dfa5daf1f 100644
 +#include "crescent/command_bar.h"
 +#include "crescent/keyboard_parity.h"
 +#include "crescent/peek.h"
++#include "crescent/row_rename.h"
 +#include "crescent/plan_end_gate.h"
 +#include "crescent/tab_switcher.h"
 +#include "crescent/clear_today.h"
@@ -2350,7 +2351,7 @@ index 7a28550f0e..6dfa5daf1f 100644
  #include <string>
  #include <string_view>
  
-@@ -50,6 +74,8 @@
+@@ -50,6 +75,8 @@
  #include "chrome/browser/ui/side_panel/side_panel_entry_id.h"
  #include "chrome/browser/ui/side_panel/side_panel_ui.h"
  #include "chrome/browser/ui/tabs/tab_strip_model.h"
@@ -2359,7 +2360,7 @@ index 7a28550f0e..6dfa5daf1f 100644
  #include "chrome/browser/ui/toolbar/chrome_labs/chrome_labs_utils.h"
  #include "chrome/browser/ui/views/frame/browser_view.h"
  #include "chrome/browser/ui/views/side_panel/tabs_from_other_devices/tabs_from_other_devices_side_panel_coordinator.h"
-@@ -77,6 +103,8 @@
+@@ -77,6 +104,8 @@
  #include "components/tabs/public/tab_interface.h"
  #include "components/translate/core/browser/translate_manager.h"
  #include "components/zoom/zoom_controller.h"
@@ -2368,7 +2369,7 @@ index 7a28550f0e..6dfa5daf1f 100644
  #include "content/public/browser/web_contents.h"
  #include "content/public/common/profiling.h"
  #include "extensions/browser/extension_registrar.h"
-@@ -160,6 +188,241 @@ bool IsLockedForOnTask(BrowserWindowInterface* browser) {
+@@ -160,6 +189,241 @@ bool IsLockedForOnTask(BrowserWindowInterface* browser) {
  }
  #endif  // BUILDFLAG(IS_CHROMEOS)
  
@@ -2610,7 +2611,7 @@ index 7a28550f0e..6dfa5daf1f 100644
  }  // namespace
  
  ///////////////////////////////////////////////////////////////////////////////
-@@ -233,6 +496,13 @@ BrowserCommandController::BrowserCommandController(BrowserWindowInterface* bwi)
+@@ -233,6 +497,13 @@ BrowserCommandController::BrowserCommandController(BrowserWindowInterface* bwi)
    }
  
    profile_pref_registrar_.Init(profile()->GetPrefs());
@@ -2624,7 +2625,7 @@ index 7a28550f0e..6dfa5daf1f 100644
  #if BUILDFLAG(IS_LINUX)
    profile_pref_registrar_.Add(
        prefs::kUseCustomChromeFrame,
-@@ -376,9 +646,17 @@ bool BrowserCommandController::IsReservedCommandOrKey(
+@@ -376,9 +647,17 @@ bool BrowserCommandController::IsReservedCommandOrKey(
    // In Apps mode, no keys are reserved.
    if (browser_->GetType() == BrowserWindowInterface::Type::TYPE_APP ||
        browser_->GetType() == BrowserWindowInterface::Type::TYPE_APP_POPUP) {
@@ -2643,7 +2644,7 @@ index 7a28550f0e..6dfa5daf1f 100644
  #if BUILDFLAG(IS_CHROMEOS)
    // On Chrome OS, the top row of keys are mapped to browser actions like
    // back/forward or refresh. We don't want web pages to be able to change the
-@@ -428,7 +706,31 @@ bool BrowserCommandController::IsReservedCommandOrKey(
+@@ -428,7 +707,31 @@ bool BrowserCommandController::IsReservedCommandOrKey(
    }
  #endif
  
@@ -2676,7 +2677,7 @@ index 7a28550f0e..6dfa5daf1f 100644
  }
  
  void BrowserCommandController::TabStateChanged() {
-@@ -445,6 +747,14 @@ void BrowserCommandController::ContentRestrictionsChanged() {
+@@ -445,6 +748,14 @@ void BrowserCommandController::ContentRestrictionsChanged() {
  }
  
  void BrowserCommandController::FullscreenStateChanged() {
@@ -2691,7 +2692,7 @@ index 7a28550f0e..6dfa5daf1f 100644
    UpdateCommandsForFullscreenMode();
  }
  
-@@ -520,10 +830,68 @@ void BrowserCommandController::ShowCustomizeChromeSidePanel(
+@@ -520,10 +831,68 @@ void BrowserCommandController::ShowCustomizeChromeSidePanel(
  // BrowserCommandController, CommandUpdater implementation:
  
  bool BrowserCommandController::SupportsCommand(int id) const {
@@ -2760,10 +2761,13 @@ index 7a28550f0e..6dfa5daf1f 100644
    return command_updater_->IsCommandEnabled(id);
  }
  
-@@ -549,6 +917,12 @@ bool BrowserCommandController::ExecuteCommandWithDispositionAndContext(
+@@ -549,6 +918,15 @@ bool BrowserCommandController::ExecuteCommandWithDispositionAndContext(
  
    DCHECK(IsCommandEnabled(id)) << "Invalid/disabled command " << id;
  
++  // Crescent: a name being typed in a sidebar row is saved before any command acts (Close Tab, a split, Clear Today,
++  // Quit ...): the command may close the tab or capture the window's state.
++  crescent::CommitRowRenameForCommand(id);
 +  // Crescent window commands have no upstream ActionId. Run them here after
 +  // the same eligibility and selected-tab checks.
 +  if (crescent::IsCrescentWindowCommand(id)) {
@@ -2773,7 +2777,7 @@ index 7a28550f0e..6dfa5daf1f 100644
    return command_updater_->ExecuteCommandWithDisposition(
        id, disposition, std::move(context), time_stamp);
  }
-@@ -1422,8 +1796,9 @@ void BrowserCommandController::UpdateCommandsForFullscreenMode() {
+@@ -1422,8 +1800,9 @@ void BrowserCommandController::UpdateCommandsForFullscreenMode() {
    command_updater_->UpdateCommandEnabled(IDC_CHROME_WHATS_NEW, show_main_ui);
  #endif
    command_updater_->UpdateCommandEnabled(IDC_SHARING_HUB, show_main_ui);
@@ -2785,7 +2789,7 @@ index 7a28550f0e..6dfa5daf1f 100644
    command_updater_->UpdateCommandEnabled(IDC_SHOW_APP_MENU, show_main_ui);
    command_updater_->UpdateCommandEnabled(IDC_SHOW_MANAGEMENT_PAGE, true);
  
-@@ -1702,10 +2077,17 @@ void BrowserCommandController::UpdateTabRestoreCommandState() {
+@@ -1702,10 +2081,17 @@ void BrowserCommandController::UpdateTabRestoreCommandState() {
        TabRestoreServiceFactory::GetForProfile(profile());
    // The command is enabled if the service hasn't loaded yet to trigger loading.
    // The command is updated once the load completes.
@@ -2804,7 +2808,7 @@ index 7a28550f0e..6dfa5daf1f 100644
  }
  
  void BrowserCommandController::UpdateCheckedState(actions::ActionId action_id,
-@@ -1798,6 +2180,15 @@ void BrowserCommandController::UpdateCommandsForWebContentsFocus() {
+@@ -1798,6 +2184,15 @@ void BrowserCommandController::UpdateCommandsForWebContentsFocus() {
  }
  
  void BrowserCommandController::UpdateCommandsForTabStripStateChanged() {
@@ -2820,7 +2824,7 @@ index 7a28550f0e..6dfa5daf1f 100644
    if (IsInLockedFullscreenMode(/*allow_ontask=*/false)) {
      // Keep tab management commands disabled when in locked fullscreen so users
      // cannot exit this mode. Only relevant for non-web browser scenarios.
-@@ -1960,3 +2351,24 @@ Profile* BrowserCommandController::profile() {
+@@ -1960,3 +2355,24 @@ Profile* BrowserCommandController::profile() {
  }
  
  }  // namespace chrome
@@ -5939,7 +5943,7 @@ index 001dffea4e..c1b7c61025 100644
 +  std::vector<GURL> links;
 +  for (auto* tab : tabs) {
 +    auto* contents = tab->GetContents();
-+    links.push_back(crescent::IsStashed(contents) ? crescent::SavedURL(contents) : contents->GetVisibleURL());
++    links.push_back(crescent::CopyableTabAddress(tab));
 +  }
 +  return crescent::JoinTabLinks(links);
 +}
