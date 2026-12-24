@@ -302,12 +302,14 @@ try {
   // --- 7. A newer pack while the browser runs; then an old description is refused.
   {
     // a page that is open all the while and asks for something of an ad host ten times a second
-    browser = await start(profile);
+    browser = await start(profile, {extraArgs: ['--disable-background-timer-throttling', '--disable-renderer-backgrounding']});  // it is behind other tabs
     await handedOver(browser);
     const open = await H.openTab(browser);
     await open.navigate(`http://fixture.test:${PORT}/page.html`);
-    await open.eval(`window.asking = setInterval(() => { new Image().src = 'http://${AD_HOSTS[0]}:${PORT}/a.gif?' + Math.random(); new Image().src = 'http://control.test:${PORT}/a.gif?' + Math.random(); }, 100), 1`);
+    // a number in the name: a small .gif with a random number behind it is a tracking pixel to the real lists, wherever it comes from
+    await open.eval(`window.n = 0; window.asking = setInterval(() => { for (const host of ['${AD_HOSTS[0]}', 'control.test']) new Image().src = 'http://' + host + ':${PORT}/photo-' + ++n + '.gif'; }, 100), 1`);
     await sleep(3000);
+    const steady = hits.filter(h => h.at > Date.now() - 2000 && h.host === 'control.test').length;
     const updateFrom = serve(v2, 5);
     await waitFor(async () => (await packVersion(browser)) === v2.version, {timeout: 60000, step: 500, what: 'the newer pack'});
     await sleep(3000);
@@ -315,7 +317,7 @@ try {
     assert.equal(await adsReached(browser), 0);
     const through = hits.filter(h => h.at >= updateFrom && h.host === AD_HOSTS[0]).map(h => h.at), asks = hits.filter(h => h.at >= updateFrom && h.host === 'control.test').length;
     await open.close();
-    assert.ok(asks > 30, `the open page went on asking: ${asks}`);
+    assert.ok(asks > 30, `the open page went on asking: ${asks}, in the two seconds before ${steady}`);
     const gapMs = through.length ? through.at(-1) - through[0] : 0;
     assert.ok(gapMs < 3000, `ads came through for ${gapMs} ms during the update`);
     scenarios.updateUnderAnOpenPage = {adRequestsThrough: through.length, gapMs, asks};
