@@ -26,11 +26,14 @@ test('the tab menu\'s Move To is a submenu of the menu model, not an item that o
 
 test('every Space is a submenu of places, each place and each folder with folders in it too', () => {
   assert.match(panel, /class MoveToMenu : public ui::SimpleMenuModel, public ui::SimpleMenuModel::Delegate/);
-  assert.match(panel, /AddSubmenu\(this, lead\.empty\(\) \? space\.name : lead \+ u"  " \+ space\.name, menu\);/);
+  assert.match(panel, /AddSubmenu\(this, MoveSpaceLabel\(space\), menu\);/);
+  // A Space of another Profile reads "name  —  Profile" and every Space's row keeps its command id (move_to_policy.h: MoveSpaceIdBudget).
+  assert.match(panel, /MoveSpaceTitle\(name, profile_name, !own\)/);
+  assert.match(panel, /MoveSpaceIdBudget\(kMaxActions, own_count, spaces\.size\(\) - own_count\)/);
   for (const label of ['Pin at Top Level', 'Keep in Today', 'Remind Me', 'No folders in this Space', 'This Folder', 'Find Folder…'])
     assert.ok(panel.includes(`u"${label}`), `${label} is in the menu`);
   // Remind Me opens the same places once for each of the four times.
-  assert.match(panel, /for \(size_t i = 0; i < presets\.size\(\) && i < 4; \+\+i\) \{[\s\S]{0,200}AddPlaces\(places, space, static_cast<int>\(i\)\);/);
+  assert.match(panel, /for \(size_t i = 0; i < presets\.size\(\) && i < 4; \+\+i\) \{[\s\S]{0,200}AddPlaces\(places, space, static_cast<int>\(i\), folder_ids\);/);
   // Command ids are unique across the whole tree: a Views menu looks an id up in every submenu.
   assert.match(panel, /static constexpr int kFirstCommand = 20000;/);
   assert.match(panel, /static constexpr size_t kMaxActions = 10000;/);
@@ -38,8 +41,9 @@ test('every Space is a submenu of places, each place and each folder with folder
 
 test('what a pick does is what the panel did', () => {
   assert.match(panel, /MoveTargetFor\(action\.space, action\.folder, action\.pin, action\.remind\)/);
-  assert.match(panel, /MoveTargetFor\(space_, choice\.kind == Kind::kFolder \? choice\.folder : std::string\(\),\s*choice\.kind != Kind::kToday, snooze_\)/);
-  assert.match(panel, /if \(!live\.empty\(\) && browser_\)\s*MoveTabsTo\(live,/);
+  assert.match(panel, /MoveTargetFor\(Current\(\)\.id, choice\.kind == Kind::kFolder \? choice\.folder : std::string\(\), choice\.kind != Kind::kToday, snooze_\)/);
+  // Within the tabs' own Profile the ordinary move, else the safe move across (all tabs as one).
+  assert.match(panel, /if \(profile == browser->GetProfile\(\)->GetPath\(\)\) MoveTabsTo\(live, target\);\s*else MoveTabsAcross\(/);
   assert.match(panel, /case ActionKind::kNewSpace:[\s\S]{0,200}StartNewSpaceFor/);
   assert.match(panel, /case ActionKind::kFindFolder:[\s\S]{0,300}ShowMoveToPanel\(live\)/);
 });
