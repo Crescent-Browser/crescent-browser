@@ -161,20 +161,29 @@ inline SpacesGone::~SpacesGone() {
   if (at_end && !names.empty()) at_end(*this);
 }
 
-// Leaves `profiles` out of what `snapshot` speaks for: nothing of theirs is taken for removed. They stay listed, so that a Space moved into one of them is seen to have moved. False when that is everything: nothing may be sent then (no name in `covered` would speak for every Profile).
-inline bool LeaveOut(sync::PublishSnapshot* snapshot, const std::set<std::string>& profiles) {
-  if (profiles.empty()) return true;
-  std::set<std::string> covered = SpokenFor(*snapshot);
+// Takes every deletion of `profiles` out of `snapshot`: what the person deleted from them is not told. This is the one place that lists what a snapshot holds of a Profile's deletions (the markers, the
+// pin and Space notes, the emptied and tab-less Profiles, their open tabs): whoever adds another such field adds it here, and mac_sync_smoke's LeaveOut check sets each one.
+// A marker is honoured by the planner for a Profile that is not covered too, so leaving the Profile out of `covered` alone would still send its markers.
+inline void DropDeletionsOf(sync::PublishSnapshot* snapshot, const std::set<std::string>& profiles) {
   for (const std::string& id : profiles) {
-    covered.erase(id);
     snapshot->emptied.erase(id);  // (a deleted last Space is told whether the Profile is covered or not)
     snapshot->no_open_tabs.erase(id);
+    snapshot->removed_pins.erase(id);
   }
   // Its open tabs go too, as those of a Profile that is not read: a pin that became one is unpinned by it, and what the Hub shows of its tabs stays as it is.
   std::set<std::string> spaces;
   for (const sync::PublishNode& node : snapshot->nodes) if (node.type == "space" && profiles.count(node.parent)) spaces.insert("today:" + node.id);
   std::erase_if(snapshot->nodes, [&](const sync::PublishNode& node) { return node.type == "tab" && spaces.count(node.parent) > 0; });
   std::erase_if(snapshot->removed_spaces, [&](const auto& removed) { return profiles.count(removed.second) > 0; });
+  std::erase_if(snapshot->removals, [&](const auto& removal) { return profiles.count(removal.second.profile) > 0; });
+}
+
+// Leaves `profiles` out of what `snapshot` speaks for: nothing of theirs is taken for removed. They stay listed, so that a Space moved into one of them is seen to have moved. False when that is everything: nothing may be sent then (no name in `covered` would speak for every Profile).
+inline bool LeaveOut(sync::PublishSnapshot* snapshot, const std::set<std::string>& profiles) {
+  if (profiles.empty()) return true;
+  std::set<std::string> covered = SpokenFor(*snapshot);
+  for (const std::string& id : profiles) covered.erase(id);
+  DropDeletionsOf(snapshot, profiles);
   snapshot->covered = std::move(covered);
   return !snapshot->covered.empty();
 }

@@ -3128,6 +3128,7 @@ void MacSync::SendStep(uint64_t id) {
         return;
       }
       snapshot = sync::SnapshotOfProfiles(snapshot, speak);
+      mass_removal::DropDeletionsOf(&snapshot, resting);  // (the markers of a resting Profile are not told either: the planner honours them for a Profile that is not covered)
     }
   }
   SetPhase(View::Phase::kSyncing);

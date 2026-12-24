@@ -618,6 +618,10 @@ void RealMacRun() {
   }
   looked.removed_spaces = {{"s1", "pa"}, {"s2", "pb"}};
   looked.emptied = {"pb"};
+  looked.removals_noted = true;
+  looked.removals = {{"n1", {"m1", "pa"}}, {"n2", {"m2", "pb"}}};
+  looked.removed_pins = {{"pa", {"x"}}, {"pb", {"y"}}};
+  looked.no_open_tabs = {"pa", "pb"};
   Check(SpokenFor(looked) == std::set<std::string>{"pa", "pb"}, "a snapshot that names no Profile speaks for each it lists");
   for (const char* id : {"pa", "pb"}) {
     crescent::sync::PublishNode space, tab;
@@ -633,6 +637,7 @@ void RealMacRun() {
   crescent::sync::PublishSnapshot none_left = looked;
   Check(!LeaveOut(&none_left, {"pa", "pb"}), "with every Profile left out nothing may be sent");
   Check(LeaveOut(&looked, {"pb"}) && looked.covered == std::set<std::string>{"pa"} && looked.removed_spaces.size() == 1 && looked.removed_spaces.count("s1") && looked.emptied.empty() && looked.nodes.size() == 5 && looked.nodes.back().id == "space-pb", "one that could not be written is left out, the other is sent");
+  Check(looked.removals.size() == 1 && looked.removals.count("n1") && looked.removed_pins.size() == 1 && looked.removed_pins.count("pa") && looked.no_open_tabs == std::set<std::string>{"pa"}, "(finding 2) what the person deleted from a Profile that could not be written is not sent: its markers, pin notes and tab-less mark go with it, those of the other stay");
   UseApplyAnswers(&two, {"pa"});
   Check(two.apply_keep.empty() && two.apply_remove.count("pb"), "and for a round that reaches it");
   Check(Question({"pa", "Work", 33, 45}, "a phone or another Mac").find("a phone or another Mac removed 33 pages and folders from Work") != std::string::npos, "the question reads the same on the Hub Mac");
