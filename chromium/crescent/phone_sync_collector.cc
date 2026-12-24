@@ -743,7 +743,13 @@ bool RestoreSpaceBindings(NodeIds& ids, const std::map<std::string, crescent::sy
       const std::string* hub_id = record ? record->FindString(kSpaceHubIdKey) : nullptr;
       if (!raw || !hub_id || ids.HubId(remote, *raw) == *hub_id) continue;
       const auto node = hub.find(*hub_id);
-      if (node == hub.end() || node->second.type != "space" || node->second.parent != remote || ids.RawId(remote, *hub_id)) continue;  // the Hub's own Space of this Profile, and nothing else has it
+      if (node == hub.end() || node->second.type != "space" || node->second.parent != remote) continue;  // the Hub's own Space of this Profile
+      // ... and no other Space of the Profile has that Hub id (the id the browser would make from its own id is one: it counts too).
+      const bool taken = std::any_of(spaces->begin(), spaces->end(), [&](const base::Value& other) {
+        const std::string* other_raw = other.is_dict() ? other.GetDict().FindString("id") : nullptr;
+        return other_raw && *other_raw != *raw && ids.HubId(remote, *other_raw) == *hub_id;
+      });
+      if (taken) continue;
       ids.Keep(remote, *raw, *hub_id);
       changed = true;
     }
