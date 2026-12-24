@@ -22,6 +22,18 @@ namespace crescent::other_computers {
 using LinkedFolders = std::map<std::string, std::set<std::string>>;
 // Who claims each Hub Profile id: id -> the folders of the browser's Profiles that carry it in their crescent.profile_id.
 using IdClaims = std::map<std::string, std::set<std::string>>;
+// Whether another folder holds a Profile id, as far as is known: kYes (one does: deleting `folder` is not deleting the Profile), kUnknown (none is known to, but another folder's Preferences have not been read yet or cannot be read just now:
+// it may), kNo (every other folder is read, and none holds it). A deletion is sent only on kNo. One function for the press, the moment a deletion is certain, and the recovery at the start.
+enum class IdHeld { kNo, kYes, kUnknown };
+inline IdHeld HeldByAnotherFolder(const std::map<std::string, std::set<std::string>>& claims, const std::set<std::string>& unknown, const std::string& id, const std::string& folder) {
+  const auto found = claims.find(id);
+  if (found != claims.end())
+    for (const std::string& other : found->second)
+      if (other != folder) return IdHeld::kYes;
+  for (const std::string& other : unknown)
+    if (other != folder) return IdHeld::kUnknown;
+  return IdHeld::kNo;
+}
 // Whether a folder OTHER than `folder` claims the Profile id `id` (a copy of a Profile folder that is registered as a Profile holds the id of the original): deleting `folder` must not delete the Hub's Profile then,
 // since the Profile lives on in the other folder.
 inline bool ClaimedByAnotherFolder(const std::map<std::string, std::set<std::string>>& claims, const std::string& id, const std::string& folder) {

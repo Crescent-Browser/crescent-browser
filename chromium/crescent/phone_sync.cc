@@ -2253,7 +2253,14 @@ void PhoneSync::NoteDeletionBeforeIt(Deletion deletion, base::OnceCallback<void(
     WhenFoldersLoaded(base::BindOnce(&PhoneSync::NoteDeletionBeforeIt, weak_factory_.GetWeakPtr(), std::move(deletion), std::move(then)));
     return;
   }
-  if (IsHeldFolder(deletion.folder) || (!deletion.id.empty() && crescent::other_computers::ClaimedByAnotherFolder(ProfileIdClaims().ids, deletion.id, deletion.folder))) {
+  // Whether another folder holds the id (a copy): known now, or not yet (a folder not read): then the press waits, a look at a time, and goes on only when every other folder has been read.
+  const crescent::other_computers::IdHeld elsewhere = deletion.id.empty() ? crescent::other_computers::IdHeld::kNo : IdHeldElsewhere(deletion.id, deletion.folder);
+  if (elsewhere == crescent::other_computers::IdHeld::kUnknown && ++claim_tries_[deletion.path] <= kClaimTries) {
+    base::SequencedTaskRunner::GetCurrentDefault()->PostDelayedTask(FROM_HERE, base::BindOnce(&PhoneSync::NoteDeletionBeforeIt, weak_factory_.GetWeakPtr(), std::move(deletion), std::move(then)), base::Seconds(2));
+    return;
+  }
+  claim_tries_.erase(deletion.path);
+  if (IsHeldFolder(deletion.folder) || elsewhere != crescent::other_computers::IdHeld::kNo) {
     held_deletions_.insert(deletion.path);  // (a folder that holds a Hub Profile's id and is not linked, or whose id another folder holds too: a copy. The Profile lives on in the other folder)  // decided here, once: ExpectDeletion and AbandonDeletion go by this, whatever the lists say later
     deletion.id.clear();
   }
@@ -2337,8 +2344,15 @@ base::OnceCallback<void(bool)> PhoneSync::ForgetAskedWhenWritten(AskedDeletion e
 
 // A Profile found gone at the start. When the person had asked to delete its folder (asked-deletions.json) it is theirs: on the list of deleted Profiles and forgotten in the record, as the deletion would have
 // done had the browser not been killed. Otherwise nobody is known to have asked for it, and the Hub keeps it (7.5).
+crescent::other_computers::IdHeld PhoneSync::IdHeldElsewhere(const std::string& id, const std::string& folder) {
+  const ProfileClaims claims = ProfileIdClaims();
+  return crescent::other_computers::HeldByAnotherFolder(claims.ids, claims.unknown, id, folder);
+}
+
 void PhoneSync::GoneAtStart(const DeletedProfile& profile) {
-  if (HeldOrUnknown(profile.folder)) return;  // (the same question as at the press: a held folder's Profile is not this host's to delete, and an unreadable list says nothing)
+  if (HeldOrUnknown(profile.folder)) return;
+  // The same question as at the press and when the deletion is certain: another folder holds the id (a copy), or one is not read yet and may. Nothing is deleted then; the intent stays, and is asked again at the next start.
+  if (IdHeldElsewhere(profile.id, profile.folder) != crescent::other_computers::IdHeld::kNo) return;  // (the same question as at the press: a held folder's Profile is not this host's to delete, and an unreadable list says nothing)
   // The person asked for THIS Profile (its id and its folder): not any other Profile a folder of that name held.
   const std::optional<AskedDeletion> asked = AskedEntryFor(asked_at_start_, profile.id, profile.folder);
   if (!asked) {
@@ -2445,9 +2459,18 @@ void PhoneSync::JudgeDeletionCertain(const base::FilePath& path) {
   std::string id = asked ? asked->id : from_dialog ? pending.deletion.id : VerifiedIdOf(path);
   if (from_dialog && !pending.deletion.id.empty() && pending.deletion.id != id) id.clear();
   // Another folder holds the same id (a copy of a Profile folder, registered as a Profile): the Profile is not gone, and nothing of it is deleted on the Hub. Looked at when the deletion is certain, as at the press.
-  if (!id.empty() && crescent::other_computers::ClaimedByAnotherFolder(ProfileIdClaims().ids, id, pending.deletion.folder)) {
+  const crescent::other_computers::IdHeld elsewhere = id.empty() ? crescent::other_computers::IdHeld::kNo : IdHeldElsewhere(id, pending.deletion.folder);
+  if (elsewhere == crescent::other_computers::IdHeld::kUnknown && ++claim_tries_[path] <= kClaimTries) {
+    // A folder that has not been read (or cannot be read just now) may hold the id: nothing is sent yet. The deletion is judged again at the next look, with everything it was given and the intent kept.
+    if (from_dialog) pending_deletions_[path] = std::move(pending);
+    if (asked) asked_deletions_[path] = *asked;
+    base::SequencedTaskRunner::GetCurrentDefault()->PostDelayedTask(FROM_HERE, base::BindOnce(&PhoneSync::JudgeDeletionCertain, weak_factory_.GetWeakPtr(), path), base::Seconds(2));
+    return;
+  }
+  claim_tries_.erase(path);
+  if (elsewhere != crescent::other_computers::IdHeld::kNo) {  // (another folder holds it, or one stays unread for good: the Profile is not deleted, and the intent is kept for a start that can tell when it is not settled)
     pending.deletion.id.clear();
-    if (asked) ForgetAsked(*asked);
+    if (asked && elsewhere == crescent::other_computers::IdHeld::kYes) ForgetAsked(*asked);
     base::SequencedTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE, base::BindOnce(&PhoneSync::OnDeletionCertain, weak_factory_.GetWeakPtr(), std::move(pending)));
     return;
   }

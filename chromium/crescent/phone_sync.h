@@ -206,6 +206,10 @@ class PhoneSync : private ProfileDeletionObserver {
   bool IsHeldFolder(const std::string& folder) const;
   // The delete was not started after all (something arrived since the person confirmed): the entry made for it comes off the list.
   void AbandonDeletion(const Deletion& deletion);
+  // Whether another folder holds the Profile id (copy of a folder): one function for the press, the moment a deletion is certain and the recovery at start (other_computers_rules.h: HeldByAnotherFolder).
+  crescent::other_computers::IdHeld IdHeldElsewhere(const std::string& id, const std::string& folder);
+  static constexpr int kClaimTries = 30;               // looks (2 s apart) a deletion waits for the other folders to be read
+  std::map<base::FilePath, int> claim_tries_;
   // A Space is being moved to another Profile (it is in both Profiles' registries for a moment): nothing is sent, applied, forgotten or purged until it has finished or failed. Each move has its
   // own token (Begin returns it, End gives it back), so that one that gives up does not release another; a token no one gives back is let go after a minute.
   uint64_t BeginSpaceMove();

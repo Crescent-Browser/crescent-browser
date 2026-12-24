@@ -653,6 +653,12 @@ void ACopyOfAProfileFolder() {
   Check(ClaimedByAnotherFolder(claims, "id-a", "Default"), "and the other way round");
   Check(!ClaimedByAnotherFolder(claims, "id-b", "Profile 3"), "a Profile that only this folder holds is deleted");
   Check(!ClaimedByAnotherFolder(claims, "id-z", "Profile 3") && !ClaimedByAnotherFolder({}, "id-a", "Default"), "an id nobody holds, or no claims at all");
+  // One function for the press, the moment a deletion is certain and the start: a folder that is not read may hold the id, and the deletion waits for it.
+  Check(HeldByAnotherFolder(claims, {}, "id-a", "Profile 2") == IdHeld::kYes, "another folder holds it");
+  Check(HeldByAnotherFolder(claims, {"Default"}, "id-b", "Profile 3") == IdHeld::kUnknown, "the original's Preferences are not read yet: it may hold the id; the deletion waits");
+  Check(HeldByAnotherFolder(claims, {"Profile 3"}, "id-b", "Profile 3") == IdHeld::kNo, "the unread folder is the one deleted itself: it says nothing");
+  Check(HeldByAnotherFolder(claims, {}, "id-b", "Profile 3") == IdHeld::kNo, "every other folder read, none holds it: the deletion goes");
+  Check(HeldByAnotherFolder(claims, {"Default"}, "id-a", "Profile 2") == IdHeld::kYes, "one that holds it wins over one that is unread");
 }
 
 int main() {
