@@ -3817,6 +3817,8 @@ struct RowMoveToProfile {
     if (hold) {
       if (auto* sync = phone_sync::PhoneSync::Get()) sync->EndSpaceMove(hold);
     }
+    // Told once the move is over (a moment later: whoever asked then changes windows, which must not happen inside this object's end).
+    if (done) base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE, base::BindOnce(std::move(done), moved));
   }
   base::WeakPtr<BrowserWindowInterface> from, to;
   base::WeakPtr<BrowserWindowInterface> notes;  // the window the person is looking at (the Library's): where a take-back says why
@@ -3831,6 +3833,9 @@ struct RowMoveToProfile {
   std::vector<base::WeakPtr<content::WebContents>> closing;   // the open pins here that go
   std::set<std::string> forgotten, source_folders_gone;
   std::vector<std::string> keys;
+  std::vector<std::string> other_pins;  // a move of several tabs: the identities of the pins after the first (the first is `specs.front()`), whose kept records go as its does
+  base::OnceCallback<void(bool)> done;  // runs with whether every page moved
+  bool moved = false;
   uint64_t hold = 0;
   bool finished = false;
   base::OneShotTimer watchdog;
@@ -3904,15 +3909,15 @@ void AfterRowSessionWritten(std::shared_ptr<RowMoveToProfile> move, bool written
     }
   }
   // The place of the row among the other Profile's: the pin beside its new neighbours, the tab among its Today's, or the folder in its list.
-  if (!move->is_folder) {
+  if (!move->is_folder && move->specs.size() == 1) {
     tabs::TabInterface* made = nullptr;
     for (auto* page : *to->GetTabStripModel())
       if (page->IsPinned() != move->to_today && TabArchiveIdentity(page->GetContents()) == move->specs.front().identity) made = page;
     if (made && move->to_today) PlaceTodayTab(to, made, move->today_before.get(), move->today_after.get());
     else if (made) PlaceSpaceRow(to, move->to_space, made, std::string(), move->list, move->list, move->before, move->first);
-  } else {
+  } else if (move->is_folder) {
     PlaceSpaceRow(to, move->to_space, nullptr, move->new_root, move->list, move->list, move->before, move->first);
-  }
+  }  // (several tabs arrive in their order at the end of their list)
   // A window that has one of the pins in front shows another tab of its Space (or a new one when they were its only tabs) before they go.
   for (auto* browser : ProfileWindows(source)) {
     std::vector<tabs::TabInterface*> leaving;
@@ -3936,13 +3941,16 @@ void AfterRowSessionWritten(std::shared_ptr<RowMoveToProfile> move, bool written
   } else if (!move->from_today) {
     ForgetRetainedPin(source, move->specs.front().identity);
   }
+  for (const std::string& identity : move->other_pins) ForgetRetainedPin(source, identity);
+  move->moved = true;
   RefreshAll();
 }
 }  // namespace
 
-std::u16string MoveRowToOtherProfile(BrowserWindowInterface* from, bool is_folder, const std::string& folder, base::WeakPtr<tabs::TabInterface> tab,
-                                     BrowserWindowInterface* to, const std::string& to_space, const std::string& list, const std::string& before, bool first,
-                                     base::WeakPtr<BrowserWindowInterface> notes, TodayPlace into_today) {
+// The one move behind MoveRowToOtherProfile (a row of the Spaces page: one tab or one folder) and MoveTabsToOtherProfile (the tabs of Move To, one move for all of them).
+static std::u16string StartRowMove(BrowserWindowInterface* from, bool is_folder, const std::string& folder, const std::vector<base::WeakPtr<tabs::TabInterface>>& tabs,
+                                   BrowserWindowInterface* to, const std::string& to_space, const std::string& list, const std::string& before, bool first,
+                                   base::WeakPtr<BrowserWindowInterface> notes, TodayPlace into_today, int64_t snooze_until_ms, base::OnceCallback<void(bool)> done) {
   if (!from || !to || from->GetProfile() == to->GetProfile()) return u"There is no window of that Profile to move it with.";
   if (is_folder && into_today.today) return u"A folder can't go to Today.";
   Profile* source = from->GetProfile();
@@ -3959,27 +3967,34 @@ std::u16string MoveRowToOtherProfile(BrowserWindowInterface* from, bool is_folde
   if (!HasRealSpaceID(target_registry, to_space)) return u"That Space is not there any more.";
   if (!list.empty() && !IsFolderInSpace(target_folders, target_registry, list, to_space)) return u"That folder is not there any more.";
   if (ImportedPinsBeingMade(source) || ImportedPinsBeingMade(target)) return u"An import is still running. Nothing was changed; try again when it has finished.";
-  std::string from_space;
+  std::set<std::string> from_spaces;  // (the tabs of a Move To are of one window, and may be in more than one of its Spaces)
   if (is_folder) {
     const base::DictValue* record = FindSidebarFolder(source_folders, folder);
     if (!record) return u"That folder is not there any more.";
-    from_space = *record->FindString("space_id");
+    from_spaces.insert(*record->FindString("space_id"));
   } else {
-    tabs::TabInterface* page = tab.get();
-    if (!page || page->GetBrowserWindowInterface() != from || page->IsSplit() || IsFavorite(page->GetContents()) ||
-        from->GetTabStripModel()->GetIndexOfTab(page) == TabStripModel::kNoTab)
-      return u"That tab is not there any more.";
-    // (a pin, or a Today tab: the page is made again in the other Profile, as a pin or in its Today)
-    if (!page->IsPinned() && page->GetGroup()) return u"A tab in a tab group can't be moved here yet.";
-    from_space = SpaceForTab(from, page);
+    if (tabs.empty()) return u"That tab is not there any more.";
+    for (const auto& weak : tabs) {
+      tabs::TabInterface* page = weak.get();
+      if (!page || page->GetBrowserWindowInterface() != from || page->IsSplit() || IsFavorite(page->GetContents()) ||
+          from->GetTabStripModel()->GetIndexOfTab(page) == TabStripModel::kNoTab)
+        return u"That tab is not there any more.";
+      // (a pin, or a Today tab: the page is made again in the other Profile, as a pin or in its Today)
+      if (!page->IsPinned() && page->GetGroup()) return u"A tab in a tab group can't be moved here yet.";
+      from_spaces.insert(SpaceForTab(from, page));
+    }
   }
   // A Space that is being moved to another Profile is in two registries for a moment: nothing is added to or taken from it meanwhile (a Space is moved once at a time).
-  const std::string source_key = MoveKey(source->GetPath(), from_space);
-  const std::string target_key = MoveKey(target->GetPath(), to_space);
-  for (const auto& [profile, space, key] : {std::tuple(source->GetPath(), from_space, source_key), std::tuple(target->GetPath(), to_space, target_key)})
+  std::vector<std::tuple<base::FilePath, std::string, std::string>> held_spaces;
+  for (const std::string& from_space : from_spaces) held_spaces.emplace_back(source->GetPath(), from_space, MoveKey(source->GetPath(), from_space));
+  held_spaces.emplace_back(target->GetPath(), to_space, MoveKey(target->GetPath(), to_space));
+  for (const auto& [profile, space, key] : held_spaces)
     if (MovesInProgress().Contains(key) || SpaceMovesNow(SpaceRowProfileName(profile), space)) return u"A Space is being moved to another Profile. Try again when it has finished.";
   // A saved page (snapshot) is a file in its Profile's own folder, which the viewer reads from the Profile it is open in: it cannot go to another Profile (as the Space move says).
-  if (const size_t snapshots = SnapshotsInRow(source, is_folder, folder, tab.get())) return SpacesCannotMoveNote(snapshots, 0, /*deleting_a_profile=*/false);
+  size_t snapshots = is_folder ? SnapshotsInRow(source, true, folder, nullptr) : 0;
+  if (!is_folder)
+    for (const auto& weak : tabs) snapshots += SnapshotsInRow(source, false, folder, weak.get());
+  if (snapshots) return SpacesCannotMoveNote(snapshots, 0, /*deleting_a_profile=*/false);
   auto move = std::make_shared<RowMoveToProfile>();
   std::vector<SpaceTabSpec>& specs = move->specs;
   std::vector<base::WeakPtr<content::WebContents>>& closing = move->closing;
@@ -3990,28 +4005,37 @@ std::u16string MoveRowToOtherProfile(BrowserWindowInterface* from, bool is_folde
   if (const std::optional<std::vector<RetainedPin>> kept = RetainedProfilePins(target))
     for (const RetainedPin& pin : *kept) held.insert(pin.identity);
   if (!is_folder) {
-    tabs::TabInterface* page = tab.get();
-    const bool was_today = !page->IsPinned();
-    auto spec = was_today ? CarriedToday(page) : CarriedPin(page);
-    if (!spec) return u"That page can't move to another Profile.";
-    if (held.contains(spec->identity)) return u"That page is already in that Profile.";
-    spec->pinned = !into_today.today;
-    if (into_today.today) {
-      // In Today it is a tab: no folder, and none of a pin's own name or emoji.
-      spec->folder.clear();
-      spec->added_ms = 0;
-      spec->name.clear();
-      spec->emoji.clear();
-    } else {
-      spec->folder = list;
-      spec->added_ms = list.empty() ? 0 : NowMs();
+    std::set<std::string> pins_here;  // the identities of the tabs that were pins
+    for (const auto& weak : tabs) {
+      tabs::TabInterface* page = weak.get();
+      const bool was_today = !page->IsPinned();
+      auto spec = was_today ? CarriedToday(page) : CarriedPin(page);
+      if (!spec) return u"That page can't move to another Profile.";
+      if (held.contains(spec->identity)) return u"That page is already in that Profile.";
+      if (!carried.insert(spec->identity).second) continue;
+      spec->pinned = !into_today.today;
+      if (into_today.today) {
+        // In Today it is a tab: no folder, and none of a pin's own name or emoji.
+        spec->folder.clear();
+        spec->added_ms = 0;
+        spec->name.clear();
+        spec->emoji.clear();
+      } else {
+        spec->folder = list;
+        spec->added_ms = list.empty() ? 0 : NowMs();
+        // Asleep when asked (a reminder), else as it was.
+        spec->snooze_until_ms = snooze_until_ms ? snooze_until_ms : SnoozeUntil(page->GetContents());
+      }
+      if (specs.empty()) move->from_today = was_today;
+      else if (!was_today) move->other_pins.push_back(spec->identity);
+      if (!was_today) pins_here.insert(spec->identity);
+      specs.push_back(std::move(*spec));
+      // A Today tab is open only in its window.
+      if (was_today) closing.push_back(page->GetContents()->GetWeakPtr());
     }
-    carried.insert(spec->identity);
-    specs.push_back(std::move(*spec));
-    // A pin is open in every window of its Profile; a Today tab only in the one.
-    if (was_today) closing.push_back(page->GetContents()->GetWeakPtr());
-    else closing = PinCopies(source, carried);
-    move->from_today = was_today;
+    // A pin is open in every window of its Profile.
+    if (!pins_here.empty())
+      for (auto& copy : PinCopies(source, pins_here)) closing.push_back(std::move(copy));
   } else {
     if (!FolderSubtreeFitsUnder(source_folders, folder, list, target_folders)) return u"Folders can't nest that deep";
     auto contents = CollectFolder(source, folder);
@@ -4055,10 +4079,10 @@ std::u16string MoveRowToOtherProfile(BrowserWindowInterface* from, bool is_folde
   for (const auto& weak : closing)
     if (weak && PageMayAskBeforeLeaving(weak.get())) return u"A page asks before it closes. Close it or answer it first, then move it.";
   // Held to the end: neither Space is moved meanwhile, and phone sync takes no snapshot while the pages are in both Profiles.
-  if (!MovesInProgress().Begin(source_key)) return u"A Space is being moved to another Profile. Try again when it has finished.";
-  move->keys.push_back(source_key);
-  if (!MovesInProgress().Begin(target_key)) return u"A Space is being moved to another Profile. Try again when it has finished.";
-  move->keys.push_back(target_key);
+  for (const auto& [profile, space, key] : held_spaces) {
+    if (!MovesInProgress().Begin(key)) return u"A Space is being moved to another Profile. Try again when it has finished.";
+    move->keys.push_back(key);
+  }
   if (auto* sync = phone_sync::PhoneSync::Get()) move->hold = sync->BeginSpaceMove();
   move->from = from->GetWeakPtr();
   move->to = to->GetWeakPtr();
@@ -4086,6 +4110,7 @@ std::u16string MoveRowToOtherProfile(BrowserWindowInterface* from, bool is_folde
     target_prefs->SetDict(kSidebarFoldersPref, std::move(staged));
     move->new_root = copy->root;
   }
+  move->done = std::move(done);  // from here on the move is told when it is over
   // Made in the other Profile: unloaded pins, at the end of its pins (the place is given once they have arrived). Its pages load with that Profile's sign-ins: no cookie or site data
   // moves. Pins reach disk through that Profile's session only, so the session is written now and the pages leave here only once the write holds; not in time, it is all taken back.
   AddUnloadedSpaceTabs(to, specs, to_space);
@@ -4100,6 +4125,20 @@ std::u16string MoveRowToOtherProfile(BrowserWindowInterface* from, bool is_folde
       base::Unretained(move.get())));
   FlushSession(target, base::BindOnce(&AfterRowSessionWritten, move));
   return std::u16string();
+}
+
+std::u16string MoveRowToOtherProfile(BrowserWindowInterface* from, bool is_folder, const std::string& folder, base::WeakPtr<tabs::TabInterface> tab,
+                                     BrowserWindowInterface* to, const std::string& to_space, const std::string& list, const std::string& before, bool first,
+                                     base::WeakPtr<BrowserWindowInterface> notes, TodayPlace into_today) {
+  return StartRowMove(from, is_folder, folder, {std::move(tab)}, to, to_space, list, before, first, std::move(notes), into_today, 0, {});
+}
+
+std::u16string MoveTabsToOtherProfile(BrowserWindowInterface* from, const std::vector<base::WeakPtr<tabs::TabInterface>>& tabs, BrowserWindowInterface* to,
+                                      const std::string& to_space, const std::string& list, bool pin, int64_t snooze_until_ms, base::OnceCallback<void(bool)> done) {
+  TodayPlace into_today;
+  into_today.today = !pin;
+  return StartRowMove(from, /*is_folder=*/false, std::string(), tabs, to, to_space, list, std::string(), /*first=*/false, from ? from->GetWeakPtr() : base::WeakPtr<BrowserWindowInterface>(),
+                      into_today, snooze_until_ms, std::move(done));
 }
 
 void MoveSpaceToProfile(BrowserWindowInterface* window, const std::string& space_id, const base::FilePath& target, base::OnceCallback<void(bool)> done, base::RepeatingCallback<bool()> may_go_on) {

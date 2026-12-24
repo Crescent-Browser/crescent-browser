@@ -5705,32 +5705,78 @@ void MoveToPolicy() {
   CHECK(crescent::MoveRecentFor({}, live).empty());
   // The Move To submenu's Space entries. A pin in Work's Clients folder:
   crescent::MoveFacts pin;
+  pin.profile = "P1";
   pin.space = "work";
   pin.folder = "clients";
   pin.any_pinned = pin.all_pinned = true;
-  CHECK(crescent::MovePinTopEnabled(pin, "work", false));       // in a folder: the top level of its Space is a move
-  CHECK(crescent::MovePinTopEnabled(pin, "home", false));
-  CHECK(!crescent::MoveKeepTodayShown(pin, "home", false));     // a pin never goes back to Today
-  CHECK_EQ(crescent::MoveCurrentFolder(pin, "work"), std::string("clients"));
-  CHECK_EQ(crescent::MoveCurrentFolder(pin, "home"), std::string());
+  CHECK(crescent::MovePinTopEnabled(pin, "P1", "work", false));       // in a folder: the top level of its Space is a move
+  CHECK(crescent::MovePinTopEnabled(pin, "P1", "home", false));
+  CHECK(!crescent::MoveKeepTodayShown(pin, "P1", "home", false));     // a pin never goes back to Today
+  CHECK_EQ(crescent::MoveCurrentFolder(pin, "P1", "work"), std::string("clients"));
+  CHECK_EQ(crescent::MoveCurrentFolder(pin, "P1", "home"), std::string());
   // A pin already at the top level of Work: nothing to move, unless it is to be reminded.
   crescent::MoveFacts top = pin;
   top.folder.clear();
-  CHECK(!crescent::MovePinTopEnabled(top, "work", false));
-  CHECK(crescent::MovePinTopEnabled(top, "work", true));
-  CHECK(crescent::MovePinTopEnabled(top, "home", false));
+  CHECK(!crescent::MovePinTopEnabled(top, "P1", "work", false));
+  CHECK(crescent::MovePinTopEnabled(top, "P1", "work", true));
+  CHECK(crescent::MovePinTopEnabled(top, "P1", "home", false));
   // A Today tab: "Keep in Today" in another Space only, and not with a reminder (a reminder pins).
   crescent::MoveFacts today;
+  today.profile = "P1";
   today.space = "work";
-  CHECK(!crescent::MoveKeepTodayShown(today, "work", false));
-  CHECK(crescent::MoveKeepTodayShown(today, "home", false));
-  CHECK(!crescent::MoveKeepTodayShown(today, "home", true));
-  CHECK(crescent::MovePinTopEnabled(today, "work", false));
+  CHECK(!crescent::MoveKeepTodayShown(today, "P1", "work", false));
+  CHECK(crescent::MoveKeepTodayShown(today, "P1", "home", false));
+  CHECK(!crescent::MoveKeepTodayShown(today, "P1", "home", true));
+  CHECK(crescent::MovePinTopEnabled(today, "P1", "work", false));
   // Tabs pinned in different places have no current folder.
   crescent::MoveFacts mixed = pin;
   mixed.uniform = false;
-  CHECK_EQ(crescent::MoveCurrentFolder(mixed, "work"), std::string());
-  CHECK(crescent::MovePinTopEnabled(mixed, "work", false));
+  CHECK_EQ(crescent::MoveCurrentFolder(mixed, "P1", "work"), std::string());
+  CHECK(crescent::MovePinTopEnabled(mixed, "P1", "work", false));
+  // A Space of another Profile with the same id (a restored or imported Profile may hold one) is another Space: the
+  // tab is not "here" in it, its top level is a place to go to, its folder is not the tab's folder, and Today may keep the tab.
+  CHECK(crescent::MoveHere(top, "P1", "work"));
+  CHECK(!crescent::MoveHere(top, "P2", "work"));
+  CHECK(crescent::MovePinTopEnabled(top, "P2", "work", false));
+  CHECK_EQ(crescent::MoveCurrentFolder(pin, "P2", "work"), std::string());
+  CHECK(crescent::MoveKeepTodayShown(today, "P2", "work", false));
+  CHECK(!crescent::MoveKeepTodayShown(today, "P1", "work", false));
+  // The list: the footer row's order, every Space of every Profile once; Profiles whose Spaces are not known are left out.
+  using crescent::MoveRowEntry;
+  const std::vector<MoveRowEntry> row = {{"P2", "a"}, {"P1", "work"}, {"P3", ""}, {"P1", "home"}, {"P4", "z"}, {"P2", "a"}};
+  CHECK((crescent::MoveListedSpaces(row, "P1", {"work", "home"}) ==
+         std::vector<MoveRowEntry>{{"P2", "a"}, {"P1", "work"}, {"P1", "home"}, {"P4", "z"}}));
+  // A row without the tab's own Profile: its Spaces first, as the menu always had them.
+  CHECK((crescent::MoveListedSpaces({{"P2", "a"}}, "P1", {"work", "home"}) ==
+         std::vector<MoveRowEntry>{{"P1", "work"}, {"P1", "home"}, {"P2", "a"}}));
+  // One Profile: exactly its own Spaces.
+  CHECK((crescent::MoveListedSpaces({{"P1", "work"}, {"P1", "home"}}, "P1", {"work", "home"}) ==
+         std::vector<MoveRowEntry>{{"P1", "work"}, {"P1", "home"}}));
+  CHECK(crescent::MoveListedSpaces({}, "P1", {}).empty());
+  // Which Spaces are places: not drafts; another Profile's only when loaded and ordinary.
+  CHECK(crescent::MoveSpaceListed(false, true, true, true));
+  CHECK(!crescent::MoveSpaceListed(true, true, true, true));
+  CHECK(crescent::MoveSpaceListed(false, false, true, true));
+  CHECK(!crescent::MoveSpaceListed(false, false, false, true));
+  CHECK(!crescent::MoveSpaceListed(false, false, true, false));
+  CHECK(crescent::MoveSpacePickable(true, false));
+  CHECK(crescent::MoveSpacePickable(false, true));
+  CHECK(!crescent::MoveSpacePickable(false, false));
+  // Its name: "Work  —  Home" in another Profile, else just the name.
+  CHECK(crescent::MoveSpaceTitle(u"Work", u"Home", true) == u"Work  \u2014  Home");
+  CHECK(crescent::MoveSpaceTitle(u"Work", u"Home", false) == u"Work");
+  CHECK(crescent::MoveSpaceTitle(u"Work", u"", true) == u"Work");
+  // The window follows a move to another Profile unless it is a reminder or the move stays in the Profile.
+  CHECK(crescent::MoveWindowFollows(true, false));
+  CHECK(!crescent::MoveWindowFollows(true, true));
+  CHECK(!crescent::MoveWindowFollows(false, false));
+  // The page it opens on: the one that was in front, else the first awake; none when all sleep.
+  using crescent::MovedPage;
+  CHECK(crescent::MovePageToShow({{false, false}, {true, false}, {false, false}}) == std::optional<size_t>(1));
+  CHECK(crescent::MovePageToShow({{false, true}, {true, true}, {false, false}}) == std::optional<size_t>(2));
+  CHECK(crescent::MovePageToShow({{false, false}, {false, false}}) == std::optional<size_t>(0));
+  CHECK(!crescent::MovePageToShow({{true, true}, {false, true}}).has_value());
+  CHECK(!crescent::MovePageToShow({}).has_value());
   std::cout << "MOVE_TO_PASS\n";
 }
 
