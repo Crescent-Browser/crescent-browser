@@ -128,8 +128,8 @@ test('the moves: within a Profile Today and the pins are the sidebar\'s own oper
   assert.match(after, /page->IsPinned\(\) != move->to_today\) arrived\[/, 'a Today page must have arrived as a tab of its Today before anything leaves');
   assert.match(after, /PlaceTodayTab\(to, made, move->today_before\.get\(\), move->today_after\.get\(\)\)/);
   assert.ok(after.indexOf('Not every page arrived') < after.indexOf('CloseTabs(move->closing, removals::Why::kPersonDeleted)'), 'nothing leaves before everything arrived');
-  assert.match(after, /else if \(!move->from_today\) \{\n    ForgetRetainedPin\(source, move->specs\.front\(\)\.identity, removals::Why::kPersonDeleted\);/, 'a Today tab had no pin to forget');
-  assert.match(menu, /auto copies = PinCopies\(target, identities\);\n  for \(auto& today : TodayCopies\(target, identities\)\) copies\.push_back\(std::move\(today\)\);\n  CloseTabs\(copies, removals::Why::kPersonDeleted\);/, 'a take-back closes what it made, a tab or a pin, whichever it is by then');
+  assert.match(after, /else if \(!move->from_today\) \{\n    ForgetRetainedPin\(source, move->old_identities\.front\(\), removals::Why::kPersonDeleted\);/, 'a Today tab had no pin to forget');
+  assert.match(menu, /auto copies = PinCopies\(target, identities\);\n  for \(auto& today : TodayCopies\(target, identities\)\) copies\.push_back\(std::move\(today\)\);\n  CloseTabs\(copies, removals::Why::kMoveTakenBack\);/, 'a take-back closes what it made, a tab or a pin, whichever it is by then');
   const carried = menu.slice(menu.indexOf('std::optional<SpaceTabSpec> CarriedToday('), menu.indexOf('std::u16string MoveFolderToSpaceAt('));
   assert.match(carried, /PageInAMove\(\/\*pinned=\*\/false, url\.SchemeIsHTTPOrHTTPS\(\), IsSavablePinURL\(url\)\) != MovePage::kCarried\) return std::nullopt;/, 'a web page carries, as in a Space\'s move');
 });

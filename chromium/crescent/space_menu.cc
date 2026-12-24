@@ -3927,7 +3927,11 @@ struct RowMoveToProfile {
     }
     // Told a moment later: whoever asked then changes windows, which must not happen inside this object's end. (At shutdown there is no task runner to tell.)
     if (done && base::SingleThreadTaskRunner::HasCurrentDefault())
-      base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE, base::BindOnce(std::move(done), ok));
+    {
+      std::vector<std::string> made;
+      for (const SpaceTabSpec& spec : specs) made.push_back(spec.identity);
+      base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE, base::BindOnce(std::move(done), ok, std::move(made)));
+    }
   }
   ~RowMoveToProfile() { Finish(false); }  // only a fallback
   base::WeakPtr<BrowserWindowInterface> from, to;
@@ -3945,7 +3949,8 @@ struct RowMoveToProfile {
   std::set<std::string> identities;  // of every page that leaves (set when the row is looked at again)
   std::vector<std::string> keys;
   std::vector<std::string> other_pins;  // a move of several tabs: the identities of the pins after the first (the first is `specs.front()`), whose kept records go as its does
-  base::OnceCallback<void(bool)> done;  // runs with whether every page moved
+  base::OnceCallback<void(bool, std::vector<std::string>)> done;  // runs with whether every page moved, and the identities the pages have in the other Profile, in order
+  std::vector<std::string> old_identities;  // the identity each of `specs` had here: the pages are made in the other Profile under identities of their own, never the old ones
   std::vector<base::WeakPtr<tabs::TabInterface>> tabs;  // a move of tabs: the tabs
   RowContent copied;                                   // what was copied, looked at again before anything leaves here (ReadRowNow)
   std::vector<base::WeakPtr<tabs::TabInterface>> holders;  // the tabs that held the row when it was copied: one still open but no longer counted stops the move
@@ -4066,9 +4071,9 @@ void TakeBackRowCopies(const RowMoveToProfile& move) {
   // The copies are looked for pinned and not (one may have been pinned or unpinned while the session was written), and a kept record is forgotten whichever it was.
   auto copies = PinCopies(target, identities);
   for (auto& today : TodayCopies(target, identities)) copies.push_back(std::move(today));
-  CloseTabs(copies, removals::Why::kPersonDeleted);
+  CloseTabs(copies, removals::Why::kMoveTakenBack);  // (the copies have identities of their own and were never sent: phone sync is held during the move)
   for (const std::string& identity : identities) {
-    ForgetRetainedPin(target, identity, removals::Why::kPersonDeleted);
+    ForgetRetainedPin(target, identity, removals::Why::kMoveTakenBack);
     ForgetQueuedPinReports(target, identity);  // (an edit queued just before would make the pin the Profile's again)
   }
   if (!move.new_root.empty()) {
@@ -4079,7 +4084,7 @@ void TakeBackRowCopies(const RowMoveToProfile& move) {
     for (const auto& folder : move.made_folders) {
       auto folders = prefs->GetDict(kSidebarFoldersPref).Clone();
       const auto removed = DeleteSidebarFolder(folders, prefs->GetDict(kWorkspaceRegistryPref), std::get<0>(folder));
-      if (removed && std::ranges::all_of(*removed, [&](const std::string& id) { return made.contains(id); })) SetSidebarFolders(prefs, std::move(folders), removals::Why::kPersonDeleted);  // (only what this move made: its markers)
+      if (removed && std::ranges::all_of(*removed, [&](const std::string& id) { return made.contains(id); })) SetSidebarFolders(prefs, std::move(folders), removals::Why::kMoveTakenBack);  // (only what this move made, never sent: no marker)
     }
   }
   RefreshAll();
@@ -4191,7 +4196,7 @@ void AfterRowSessionWrittenNow(std::shared_ptr<RowMoveToProfile> move, bool writ
       if (TombstoneImportedNodes(library, move->forgotten)) SetImportedLibrary(source_prefs, std::move(library), removals::Why::kPersonDeleted);
     }
   } else if (!move->from_today) {
-    ForgetRetainedPin(source, move->specs.front().identity, removals::Why::kPersonDeleted);
+    ForgetRetainedPin(source, move->old_identities.front(), removals::Why::kPersonDeleted);
   }
   for (const std::string& identity : move->other_pins) ForgetRetainedPin(source, identity, removals::Why::kPersonDeleted);
   // A pin edit queued just before (a reminder woken, a rename) would be reported about 150 ms later from the facts it was queued with and make the pin the old Profile's again.
@@ -4210,7 +4215,7 @@ void AfterRowSessionWritten(std::shared_ptr<RowMoveToProfile> move, bool written
 // The one move behind MoveRowToOtherProfile (a row of the Spaces page: one tab or one folder) and MoveTabsToOtherProfile (the tabs of Move To, one move for all of them).
 static std::u16string StartRowMove(BrowserWindowInterface* from, bool is_folder, const std::string& folder, const std::vector<base::WeakPtr<tabs::TabInterface>>& tabs,
                                    BrowserWindowInterface* to, const std::string& to_space, const std::string& list, const std::string& before, bool first,
-                                   base::WeakPtr<BrowserWindowInterface> notes, TodayPlace into_today, bool move_to, int64_t snooze_until_ms, base::OnceCallback<void(bool)> done) {
+                                   base::WeakPtr<BrowserWindowInterface> notes, TodayPlace into_today, bool move_to, int64_t snooze_until_ms, base::OnceCallback<void(bool, std::vector<std::string>)> done) {
   if (!from || !to || from->GetProfile() == to->GetProfile()) return u"There is no window of that Profile to move it with.";
   if (is_folder && into_today.today) return u"A folder can't go to Today.";
   Profile* source = from->GetProfile();
@@ -4260,11 +4265,6 @@ static std::u16string StartRowMove(BrowserWindowInterface* from, bool is_folder,
   std::vector<base::WeakPtr<content::WebContents>>& closing = move->closing;
   std::set<std::string> carried;                // the identities of the pins that are made
   std::optional<FolderSubtreeCopy> copy;
-  // What the other Profile already has, open or kept: no page is made under an identity it holds (a take-back would close its own pin).
-  std::set<std::string> held = OpenIdentities(target);
-  for (const std::string& id : UnopenedImportedIds(target, "")) held.insert(id);
-  if (const std::optional<std::vector<RetainedPin>> kept = RetainedProfilePins(target))
-    for (const RetainedPin& pin : *kept) held.insert(pin.identity);
   if (!is_folder) {
     std::set<std::string> pins_here;  // the identities of the tabs that were pins
     for (const auto& weak : tabs) {
@@ -4272,7 +4272,6 @@ static std::u16string StartRowMove(BrowserWindowInterface* from, bool is_folder,
       const bool was_today = !page->IsPinned();
       auto spec = was_today ? CarriedToday(page) : CarriedPin(page);
       if (!spec) return u"That page can't move to another Profile.";
-      if (held.contains(spec->identity)) return u"That page is already in that Profile.";
       // Two selected tabs of one page record (a duplicate that kept its identity) would be one page in the other Profile and both would close here: refused before anything is made.
       if (!carried.insert(spec->identity).second) return u"Two of the tabs are the same page, so nothing was moved. Move them one at a time.";
       spec->pinned = !into_today.today;
@@ -4332,12 +4331,16 @@ static std::u16string StartRowMove(BrowserWindowInterface* from, bool is_folder,
       if (!IsSavablePinURL(GURL(pin.url))) return u"One of its pages can't move to another Profile.";
       specs.push_back({pin.id, pin.url, pin.title, copy->renamed.at(pin.folder_id), base::UTF8ToUTF16(pin.custom_name), base::UTF8ToUTF16(pin.emoji), true});
     }
-    for (const SpaceTabSpec& spec : specs)
-      if (held.contains(spec.identity)) return u"One of its pages is already in that Profile.";
   }
   // A page that asks "Leave site?" when it closes could be answered Stay, and the pin would then be in both Profiles: such a move is refused up front (nothing is closed that could say no).
   for (const auto& weak : closing)
     if (weak && PageMayAskBeforeLeaving(weak.get())) return u"A page asks before it closes. Close it or answer it first, then move it.";
+  // Every page made in the other Profile has an identity of its own: the same one would be the same node for the other computers (the page moved back there by another computer, or taken back, would delete the one
+  // that moved here). The old identity stays in `old_identities` for what happens here (the comparison, the closing, the kept records).
+  for (SpaceTabSpec& spec : specs) {
+    move->old_identities.push_back(spec.identity);
+    spec.identity = base::Uuid::GenerateRandomV4().AsLowercaseString();
+  }
   // Held to the end: neither Space is moved meanwhile, and phone sync takes no snapshot while the pages are in both Profiles.
   for (const auto& [profile, space, key] : held_spaces) {
     if (!MovesInProgress().Begin(key)) return u"A Space is being moved to another Profile. Try again when it has finished.";
@@ -4410,7 +4413,7 @@ std::u16string MoveRowToOtherProfile(BrowserWindowInterface* from, bool is_folde
 }
 
 std::u16string MoveTabsToOtherProfile(BrowserWindowInterface* from, const std::vector<base::WeakPtr<tabs::TabInterface>>& tabs, BrowserWindowInterface* to,
-                                      const std::string& to_space, const std::string& list, bool pin, int64_t snooze_until_ms, base::OnceCallback<void(bool)> done) {
+                                      const std::string& to_space, const std::string& list, bool pin, int64_t snooze_until_ms, base::OnceCallback<void(bool, std::vector<std::string>)> done) {
   TodayPlace into_today;
   into_today.today = !pin;
   return StartRowMove(from, /*is_folder=*/false, std::string(), tabs, to, to_space, list, std::string(), /*first=*/false, from ? from->GetWeakPtr() : base::WeakPtr<BrowserWindowInterface>(),

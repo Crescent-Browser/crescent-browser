@@ -148,9 +148,9 @@ std::u16string MoveRowToOtherProfile(BrowserWindowInterface* from, bool is_folde
 // The tabs of "Move To" (one window's, pins and Today tabs) go to Space `to_space` of another Profile as ONE move, all or nothing: the same move as above for every tab, in the strip's order
 // the caller gives, and the tabs arrive at the end of `list` ("" the top level of the pins), or, when `pin` is false, in the Space's Today. `snooze_until_ms` (when not 0) puts the pins to sleep
 // there. Returns what to tell the person when the move was refused at once (nothing was changed); otherwise `done` (when given) runs once, a moment after the move is over, with whether every page
-// moved (false: all was taken back, and a note was said over `from`).
+// moved (false: all was taken back, and a note was said over `from`) and the identities the pages have in the other Profile, in the order of `tabs` (they are made there under identities of their own).
 std::u16string MoveTabsToOtherProfile(BrowserWindowInterface* from, const std::vector<base::WeakPtr<tabs::TabInterface>>& tabs, BrowserWindowInterface* to,
-                                      const std::string& to_space, const std::string& list, bool pin, int64_t snooze_until_ms, base::OnceCallback<void(bool)> done = {});
+                                      const std::string& to_space, const std::string& list, bool pin, int64_t snooze_until_ms, base::OnceCallback<void(bool, std::vector<std::string>)> done = {});
 
 // Asks, then deletes a sidebar folder with its subfolders; their pins close
 // in every window of the Profile (a Live Folder stops following its feed).
