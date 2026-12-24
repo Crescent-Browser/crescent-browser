@@ -768,9 +768,7 @@ void ShowCreateFolder(BrowserWindowInterface* browser, std::string space = std::
   if (!CanUseFolders(browser)) return;
   auto* prefs = browser->GetProfile()->GetPrefs();
   if (prefs->GetDict(kWorkspaceRegistryPref).empty()) {
-    base::DictValue registry;
-    if (!InitializeWorkspaceRegistry(registry)) return;
-    prefs->SetDict(kWorkspaceRegistryPref, std::move(registry));
+    if (GiveProfileItsFirstSpace(browser->GetProfile(), "folder").empty()) return;
     RefreshSpaces(browser);
   }
   if (space.empty() || !HasSpaceID(prefs->GetDict(kWorkspaceRegistryPref), space)) space = ActiveSpace(browser);

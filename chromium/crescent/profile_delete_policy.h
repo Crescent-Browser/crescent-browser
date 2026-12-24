@@ -460,13 +460,31 @@ bool AddDeleted(DeletedList* list, const DeletedProfile& profile);
 bool DropDeleted(DeletedList* list, std::string_view id);
 bool IsPlainFolderName(std::string_view folder);
 
-// Which Profile a deletion that has become certain is, for any deletion, the person's through Crescent's dialog or Chromium's own (a policy that forbids the signed-in account, a failed
-// sign-in): the id the loaded Profile's prefs hold, else the id the host last knew for that folder (`known_folders`: Profile id -> folder), else the id in its Preferences file. "" when none
-// is a valid id: a Profile phone sync never read, of which nothing was sent.
-std::string ResolveDeletedProfileId(const std::string& folder, const std::string& loaded_id, const std::map<std::string, std::string>& known_folders, const std::string& preferences_id);
 // The Profiles Chromium's own list of deleted ones (Local State) names that the host's list does not hold: Chromium finishes a deletion that survived a crash at the next start and has no word for
 // phone sync, so this is how the host learns of one it was not told of. Matched by folder with the Profiles the host has read (`known_folders`); one it never read has no text to scrub.
 DeletedList UnlistedNukedProfiles(const std::vector<std::string>& chromium_folders, const std::map<std::string, std::string>& known_folders, const DeletedList& listed);
+
+// ---- What the person asked to delete (asked-deletions.json) ----
+// The person pressed delete for a Profile: kept with the Profile's id and its folder, from the moment Chromium has scheduled the deletion until the list of deleted Profiles is on disk with it (or the deletion is
+// known not to have happened), so that a crash or a kill in between still leaves the host knowing who asked. The id is the one read from that Profile itself at the press (VerifiedProfileId), never one the host
+// remembers for the folder: a folder is reused by other Profiles, and a Profile is deleted from the shared library only under the id it was read to have. No certain id, or a folder this host holds: no intent.
+struct AskedDeletion {
+  std::string id;
+  std::string folder;
+  bool operator==(const AskedDeletion&) const = default;
+};
+// {"v":1,"deletions":[{"id","folder"}]}. Text that is not whole, and an entry with no valid id, ask for nothing.
+std::string SerializeAsked(const std::vector<AskedDeletion>& asked);
+std::vector<AskedDeletion> ParseAsked(std::string_view text);
+// The id a Profile has from what was read of it: the loaded preference, its Preferences file, its id file ("" for what is missing or not an id). The one id every valid source agrees on; "" when none is valid or two
+// say different ones (nothing then names the Profile for certain).
+std::string VerifiedProfileId(const std::string& loaded, const std::string& preferences_file, const std::string& id_file);
+// The entry of `asked` that says the person asked to delete exactly this Profile (id and folder).
+std::optional<AskedDeletion> AskedEntryFor(const std::vector<AskedDeletion>& asked, const std::string& id, const std::string& folder);
+// Whether the start can let go of an entry: the list of deleted Profiles has the Profile as a certain entry ON DISK (`acknowledged`: what was read from the file or acknowledged by a write, never what is only in
+// memory), or the folder is still this very Profile and not marked for deletion (the deletion did not start or was called off), or the folder is gone and the host never read a Profile of that id (nothing of it
+// was sent). False while the record could not be read, and for a Profile the host knows that is gone: the write of the list settles it.
+bool AskedEntryIsSettled(const AskedDeletion& entry, bool folder_is_this_profile_now, bool folder_on_disk, bool record_readable, const std::map<std::string, std::string>& known_folders, const DeletedList& acknowledged);
 
 // The ids of the Profiles on the list that a snapshot covers as gone: the deletions that are certain, not the ones that are only waiting, and not the ones the Hub has purged.
 std::vector<std::string> CoverableDeletedIds(const DeletedList& list);

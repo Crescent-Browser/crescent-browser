@@ -308,7 +308,8 @@ void AStaleSnapshotOfAMovedSpace() {
     b->data = receiving_before;
     if (!recovered) b->exists = false;
     const PublishResult stale = h.Send("the stale send");
-    Check(!h.hub.Live(space), "the stale snapshot sends the Space to the Trash, as a Space closed");
+    // A Space that is only missing (nothing noted it as deleted, and its pins are still live) is lost, not removed: it stays on the Hub (the old rule trashed it "as a Space closed"). The deletion that IS the person's is 8b below.
+    Check(h.hub.Live(space) && h.hub.Live(pin1) && h.hub.Live(pin3) && h.hub.Live(fold), "the stale snapshot trashes nothing: a Space that is only missing is lost, not deleted");
     // The next send lists it under its new Profile.
     *b = stale_b;
     b->exists = true;
@@ -597,7 +598,7 @@ void AMoveTakenBackKeepsTheHubIds() {
     if (!moved_early) {
       Check(after.ops == 0 && h.hub.Live(phone_pin) && h.hub.Live(Hid(kA, kSpaceA, h)) && h.hub.Live(Hid(kA, "pin-a1", h)), "nothing is sent and the Space and its pins stay as they were");
     } else {
-      Check(!h.hub.Live(phone_pin) && after.ops > 0, "(the old order sent the pin again under another id and trashed the phone's: the test sees it)");
+      Check(h.hub.Live(phone_pin), "(the old order sent the pin again under another id; it can no longer trash the phone's, which is only missing: the first check above is what sees the old order)");
     }
   }
 }
@@ -666,14 +667,14 @@ void ADeletionNobodyToldTheHostOf() {
   Check(!h.hub.Live(kB) && h.hub.Live(Hid(kA, "pin-a1", h)), "the Hub has it in the Trash and the other Profile live");
 }
 
-// The Profile of a deletion that became certain is found for any deletion, in this order: the loaded Profile's own id, the id the host knew for that folder, the id in its Preferences file.
+// Which Profile a deletion is (review 2, point 1): only the id read from that Profile itself (the loaded preference, its Preferences file, its id file) names it. The folder's history never does, not even
+// when it knows only one id: a folder is reused by other Profiles.
 void WhichProfileADeletionIs() {
   g_scenario = "which Profile a deletion is";
-  const std::map<std::string, std::string> known = {{kA, "Default"}, {kB, "Profile 2"}};
-  Check(ResolveDeletedProfileId("Profile 2", kA, known, kB) == kA, "the loaded Profile's id comes first");
-  Check(ResolveDeletedProfileId("Profile 2", "", known, std::string()) == kB, "then the id the host knew for the folder");
-  Check(ResolveDeletedProfileId("Profile 7", "", known, kA) == kA, "then the id in its Preferences file");
-  Check(ResolveDeletedProfileId("Profile 7", "", known, "").empty() && ResolveDeletedProfileId("Profile 7", "not-an-id", known, "also-not").empty(), "none valid: a Profile phone sync never read, of which nothing was sent");
+  Check(VerifiedProfileId(kA, kA, kA) == kA && VerifiedProfileId(kA, "", "") == kA, "the loaded Profile's id");
+  Check(VerifiedProfileId("", kB, "") == kB && VerifiedProfileId("", "", kB) == kB && VerifiedProfileId("", kB, kB) == kB, "else the id in its Preferences file or its id file");
+  Check(VerifiedProfileId(kA, kB, "").empty() && VerifiedProfileId("", kA, kB).empty() && VerifiedProfileId(kA, "", kB).empty(), "two sources that say different ids name nothing for certain");
+  Check(VerifiedProfileId("", "", "").empty() && VerifiedProfileId("not-an-id", "also-not", "").empty(), "none valid: a Profile phone sync never read, of which nothing was sent");
 }
 
 // 11. A move's Hub ids replayed after a crash (the review's second round, finding 2). The reviewer applied the same journal twice and the destination's id changed from the phone's to the old Space's
@@ -1044,6 +1045,7 @@ void AProfilesLastSpaceDeletedWhileItsWindowIsOpen() {
     a->data.pins = {favorite};
     a->data.emptied_on_purpose = true;
     a->data.removed_space = kSpaceA;
+    a->data.removed_pins = {"pin-a1", "pin-a2", "pin-a3"};  // (ForgetRetainedPins: the pins that went with the Space are noted, as the host's Delete Space does)
     a->window = true;
     if (reopened_before_the_send) {
       a->data.emptied_on_purpose = false;  // FirstSpaceGuard made the Home and cleared this; the removed Space stays named
@@ -1070,6 +1072,7 @@ void AProfilesLastSpaceDeletedWhileItsWindowIsOpen() {
     const std::string added = Hid(kA, "pin-new", h);
     Check(h.hub.Live(added), "a pin added to the new Home is on the Hub");
     a->data.pins = {favorite};
+    a->data.removed_pins = {"pin-new"};  // (the person removed it: noted)
     h.Send("and removed");
     Check(!h.hub.Live(added), "and removing it sends it to the Trash: the named old Space does not hold later deletions back");
   }
