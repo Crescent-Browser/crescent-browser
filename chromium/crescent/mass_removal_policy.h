@@ -134,10 +134,14 @@ struct SpacesGone {
   SpacesGone(const SpacesGone&) = delete;
   SpacesGone& operator=(const SpacesGone&) = delete;
   ~SpacesGone();
+  // Whether an action takes a Space away (a Space deleted as it is, or one that is removed when it is empty: both are told).
+  static bool IsSpaceRemoval(const sync::ApplyAction& action) {
+    return (action.kind == sync::ApplyAction::Kind::kRemove || action.kind == sync::ApplyAction::Kind::kRemoveEmpty) && action.type == "space";
+  }
   // What a batch removed: `done[i]` says whether action i of `plan` was made, and `snapshot` is what the browser had before it.
   void Add(const sync::ApplyPlan& plan, const std::vector<bool>& done, const sync::PublishSnapshot& snapshot) {
     for (size_t i = 0; i < plan.actions.size() && i < done.size(); ++i) {
-      if (!done[i] || plan.actions[i].kind != sync::ApplyAction::Kind::kRemove || plan.actions[i].type != "space") continue;
+      if (!done[i] || !IsSpaceRemoval(plan.actions[i])) continue;
       for (const sync::PublishNode& node : snapshot.nodes) {
         if (node.id == plan.actions[i].id) {
           names.push_back(node.name);

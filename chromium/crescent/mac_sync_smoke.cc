@@ -638,6 +638,24 @@ void RealMacRun() {
   Check(!LeaveOut(&none_left, {"pa", "pb"}), "with every Profile left out nothing may be sent");
   Check(LeaveOut(&looked, {"pb"}) && looked.covered == std::set<std::string>{"pa"} && looked.removed_spaces.size() == 1 && looked.removed_spaces.count("s1") && looked.emptied.empty() && looked.nodes.size() == 5 && looked.nodes.back().id == "space-pb", "one that could not be written is left out, the other is sent");
   Check(looked.removals.size() == 1 && looked.removals.count("n1") && looked.removed_pins.size() == 1 && looked.removed_pins.count("pa") && looked.no_open_tabs == std::set<std::string>{"pa"}, "(finding 2) what the person deleted from a Profile that could not be written is not sent: its markers, pin notes and tab-less mark go with it, those of the other stay");
+  {
+    // Other correctness: a Space that went as an empty marked container (kRemoveEmpty) is told like one deleted as it was (SpacesGone::Add).
+    crescent::sync::PublishSnapshot before;
+    crescent::sync::PublishNode node;
+    node.id = "sp1";
+    node.type = "space";
+    node.name = "Reading";
+    before.nodes = {node};
+    crescent::sync::ApplyPlan plan;
+    crescent::sync::ApplyAction action;
+    action.kind = crescent::sync::ApplyAction::Kind::kRemoveEmpty;
+    action.type = "space";
+    action.id = "sp1";
+    plan.actions = {action};
+    SpacesGone gone;
+    gone.Add(plan, {true}, before);
+    Check(gone.names == std::vector<std::string>{"Reading"} && gone.ids == std::vector<std::string>{"sp1"}, "a Space removed when it was empty is told as removed");
+  }
   UseApplyAnswers(&two, {"pa"});
   Check(two.apply_keep.empty() && two.apply_remove.count("pb"), "and for a round that reaches it");
   Check(Question({"pa", "Work", 33, 45}, "a phone or another Mac").find("a phone or another Mac removed 33 pages and folders from Work") != std::string::npos, "the question reads the same on the Hub Mac");

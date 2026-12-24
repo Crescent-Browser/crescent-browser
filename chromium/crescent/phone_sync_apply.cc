@@ -622,6 +622,8 @@ class Executor {
         if (page && page->IsPinned() && std::find(pages.begin(), pages.end(), page) == pages.end()) pages.push_back(page);
       }
     }
+    std::vector<tabs::TabHandle> handles;
+    for (tabs::TabInterface* copy : pages) handles.push_back(copy->GetHandle());
     for (tabs::TabInterface* copy : pages) {
       content::WebContents* contents = copy->GetContents();
       BrowserWindowInterface* window = copy->GetBrowserWindowInterface();
@@ -643,6 +645,14 @@ class Executor {
           SetTabFolder(contents, to->folder);
         }
       }
+    }
+    // Done only when every page stands where it was meant to (the browser may have refused a step); else the next round plans the move again.
+    for (const tabs::TabHandle& handle : handles) {
+      tabs::TabInterface* copy = handle.Get();
+      if (!copy) return false;
+      content::WebContents* contents = copy->GetContents();
+      if (IsFavorite(contents) != to->favorite) return false;
+      if (!to->favorite && (TabSpace(contents) != to->space || TabFolder(contents) != to->folder)) return false;
     }
     return true;
   }
@@ -710,6 +720,7 @@ class Executor {
     if (!raw) {
       return false;
     }
+    bool removed = true;  // every copy is gone
     for (BrowserWindowInterface* window : place.windows) {
       std::vector<tabs::TabInterface*> closing;
       for (tabs::TabInterface* tab : *window->GetTabStripModel()) {
@@ -720,13 +731,18 @@ class Executor {
       }
       KeepATab(window, closing);
       TabStripModel* model = window->GetTabStripModel();
+      std::vector<tabs::TabHandle> asked;
       for (tabs::TabInterface* tab : closing) {
         const int index = model->GetIndexOfTab(tab);
         if (index == TabStripModel::kNoTab) continue;
+        asked.push_back(tab->GetHandle());
+        if (IsPinClosing(tab->GetContents())) continue;  // asked before: its page has not answered, and is not asked again every round
         // Closed on purpose: the Profile stops keeping it, also while its page asks whether to leave (window_pins.h).
         ForgetPinWhenClosed(tab->GetContents(), why_);
         model->CloseWebContentsAt(index, TabCloseTypes::CLOSE_NONE);
       }
+      // A page that asks whether to leave is still open (and may stay): the pin is not removed yet.
+      for (const tabs::TabHandle& handle : asked) removed = removed && !handle.Get();
     }
     ForgetRetainedPin(place.profile, *raw, why_);
     PrefService* prefs = place.profile->GetPrefs();
@@ -734,7 +750,7 @@ class Executor {
     if (!library.empty() && IsValidImportedLibrary(library) && TombstoneImportedNodes(library, {*raw})) {
       SetImportedLibrary(prefs, std::move(library), why_);  // an import's pin not made yet (no marker: another computer removed it)
     }
-    return true;
+    return removed;
   }
 
   // Another computer made this pin (or this page, which this computer has open) its open tab (SPEC 6.10; owner decisions 2026-12-09 and 2026-12-10, "Only where it's open"): the Hub's row of that id is

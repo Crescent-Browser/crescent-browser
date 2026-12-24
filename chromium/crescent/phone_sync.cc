@@ -1704,7 +1704,7 @@ void PhoneSync::OnApplyRead(ApplyRead read) {
   {
     std::vector<std::string> gone, gone_by, ids;
     for (size_t i = 0; i < plan.actions.size() && i < done.size(); ++i) {
-      if (!done[i] || plan.actions[i].kind != crescent::sync::ApplyAction::Kind::kRemove || plan.actions[i].type != "space") continue;
+      if (!done[i] || !mass_removal::SpacesGone::IsSpaceRemoval(plan.actions[i])) continue;
       for (const crescent::sync::PublishNode& node : snapshot.nodes) {
         if (node.id != plan.actions[i].id) continue;
         gone.push_back(node.name);
@@ -1792,7 +1792,8 @@ void PhoneSync::OnApplyRead(ApplyRead read) {
   // five minutes (space_delete_policy.h), and nothing else asks for another round, so one is scheduled for when the wait is over. Closing the page that held it back lets the deletion finish on that round.
   if (!last_space_retry_scheduled_) {
     for (size_t i = 0; i < plan.actions.size() && i < done.size(); ++i) {
-      if (!crescent::SyncDeletionWaits(plan.actions[i].kind == crescent::sync::ApplyAction::Kind::kRemove && plan.actions[i].type == "space", done[i])) continue;
+      const crescent::sync::ApplyAction& action = plan.actions[i];
+      if (!crescent::SyncDeletionWaits(action.kind == crescent::sync::ApplyAction::Kind::kRemove && action.type == "space", action.kind == crescent::sync::ApplyAction::Kind::kRemoveEmpty, done[i])) continue;
       last_space_retry_scheduled_ = true;
       base::SequencedTaskRunner::GetCurrentDefault()->PostDelayedTask(FROM_HERE, base::BindOnce([](base::WeakPtr<PhoneSync> self) {
         if (!self) return;
