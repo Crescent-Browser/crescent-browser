@@ -182,6 +182,11 @@ class ProfileIds : public ProfileManagerObserver {
 
   void Watch(Profile* profile);
 
+ public:
+  bool HadFile(Profile* profile) const { return had_file_.contains(profile->GetPath()); }
+
+ private:
+
   void LookLater(base::WeakPtr<Profile> profile) {
     if (profile) Look(profile.get());
   }
@@ -270,6 +275,7 @@ class ProfileIds : public ProfileManagerObserver {
   }
 
   bool started_ = false;
+  std::set<base::FilePath> had_file_;  // the folders that had their id file when the Profile was first seen (before this service wrote one)
   scoped_refptr<base::SequencedTaskRunner> runner_;
   std::set<base::FilePath> looking_;                             // folders being read
   std::map<base::FilePath, base::WeakPtr<Profile>> waiting_links_;  // Profiles that wait for the links
@@ -307,11 +313,17 @@ class ProfileIds::Watcher : public base::SupportsUserData::Data, public ProfileO
 
 void ProfileIds::Watch(Profile* profile) {
   if (!profile->IsRegularProfile()) return;
-  if (!profile->GetUserData(Watcher::kKey)) profile->SetUserData(Watcher::kKey, std::make_unique<Watcher>(profile));
+  if (!profile->GetUserData(Watcher::kKey)) {
+    // The first sight of the Profile, before this service has written anything in its folder: whether the file is there already.
+    if (base::PathExists(profile->GetPath().AppendASCII(kProfileIdFile))) had_file_.insert(profile->GetPath());
+    profile->SetUserData(Watcher::kKey, std::make_unique<Watcher>(profile));
+  }
   Look(profile);
 }
 
 }  // namespace
+
+bool ProfileHadIdFile(Profile* profile) { return profile && ProfileIds::Get().HadFile(profile); }
 
 void StartProfileIdService() { ProfileIds::Get().Start(); }
 

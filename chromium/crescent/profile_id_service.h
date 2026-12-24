@@ -21,6 +21,10 @@ void StartProfileIdService();
 // Runs `then(true)` once the Profile has an id (at once when it has), or `then(false)` when the Profile goes away first. For what the person asked for, which needs the id before it can go on.
 void WhenProfileHasId(Profile* profile, base::OnceCallback<void(bool)> then);
 
+// Whether the Profile's folder already had its id file when the service first saw the Profile: it had an id once, so it is no new Profile even when its Preferences did not exist (they were wiped, a restored
+// folder): the Space it gets with its first window waits for the id and is a stand-in, as for any Profile that lost its Spaces. A Profile made now has no file yet. UI thread only.
+bool ProfileHadIdFile(Profile* profile);
+
 // A joined computer's links (folder name -> the Hub Profile's id), as the last read of its pairing gave them; nullopt when they are not known (not read yet, or the pairing closed). A Profile of this
 // computer that has no id and no file waits for them (profile_id_file.h: ChooseProfileId).
 void NoteHubLinks(std::optional<std::map<std::string, std::string>> links);
