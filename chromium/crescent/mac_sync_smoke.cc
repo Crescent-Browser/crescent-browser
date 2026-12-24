@@ -671,6 +671,25 @@ void RealMacRun() {
       Check(failed.size() == 150 && !failed.count(ActionKey(big[150])), "only what was tried is put back: the deletion behind the 150 was never reached, and is not");
       const std::vector<size_t> second = ExecutionOrder(big, failed);
       Check(big[second[0]].id == "gone", "the second round runs the deletion first");
+      // 300 that fail, then one deletion: the failed ones take turns (150 and 150, never the first 150 again), and the deletion is made in the third round.
+      std::vector<crescent::sync::ApplyAction> many;
+      for (int i = 0; i < 300; ++i) many.push_back(act(Kind::kCreate, "pin", ("y" + std::to_string(i)).c_str()));
+      many.push_back(act(Kind::kRemove, "pin", "gone"));
+      std::set<std::string> remembered;
+      std::vector<size_t> run = ExecutionOrder(many, remembered);
+      UpdateNotDone(many, run, std::vector<bool>(many.size(), false), kActionsAtOnce, &remembered);  // round 1: the first 150 fail
+      run = ExecutionOrder(many, remembered);
+      size_t again = 0;
+      for (size_t i = 0; i < kActionsAtOnce; ++i) again += remembered.count(ActionKey(many[run[i]])) ? 1 : 0;
+      Check(again == 0 && many[run[0]].id == "y150", "round 2 runs the next 150, not the first 150 again");
+      UpdateNotDone(many, run, std::vector<bool>(many.size(), false), kActionsAtOnce, &remembered);  // round 2: they fail too
+      run = ExecutionOrder(many, remembered);
+      Check(many[run[0]].id == "gone", "round 3 makes the deletion first: it did not wait behind 300 for ever");
+      // The parent of an ordering names its list.
+      crescent::sync::ApplyAction one = act(Kind::kOrder, "pin", ""), two = one;
+      one.parent = "list-a";
+      two.parent = "list-b";
+      Check(ActionKey(one) != ActionKey(two), "two orderings of two lists are two actions");
     }
     // Finding 15: a second read brings its own nodes AND its own evidence (one function takes both).
     std::map<std::string, crescent::sync::HubNode> hub;

@@ -193,7 +193,7 @@ inline bool LeaveOut(sync::PublishSnapshot* snapshot, const std::set<std::string
 }
 
 // An action of a plan as the next round knows it again: its kind, type and id.
-inline std::string ActionKey(const sync::ApplyAction& action) { return std::to_string(static_cast<int>(action.kind)) + action.type + ":" + action.id; }
+inline std::string ActionKey(const sync::ApplyAction& action) { return std::to_string(static_cast<int>(action.kind)) + action.type + ":" + action.id + "@" + action.parent; }  // (a reordering of a list names the list, not an id)
 // A round makes the first batch of its plan, in an order of its own: what the last round TRIED and could not make (`not_done`: the keys of the actions it ran and reported "not done"; never those it did not reach)
 // goes to the END, so that the actions behind them reach this computer too. The others keep their order. A container is removed after its contents, so every removal of a container goes behind them as well
 // while any is put back. Returns the indexes of the plan's actions in the order they are run: the plan itself stays as it is (what was made is recorded by its own indexes).
@@ -216,6 +216,17 @@ inline std::set<std::string> TriedAndFailed(const std::vector<sync::ApplyAction>
   for (size_t i = 0; i < order.size() && i < tried && i < made_in_run_order.size(); ++i)
     if (!made_in_run_order[i]) out.insert(ActionKey(actions[order[i]]));
   return out;
+}
+
+// What the rounds remember of what failed: the keys of the actions that were tried and could not be made, kept until everything that is outstanding has had its turn, then a new pass begins (else 300 that fail
+// would take turns of 150 for ever and the deletion behind them never run). What was made, or is no longer in the plan, is forgotten.
+inline void UpdateNotDone(const std::vector<sync::ApplyAction>& actions, const std::vector<size_t>& order, const std::vector<bool>& made_in_run_order, size_t tried, std::set<std::string>* failed) {
+  std::set<std::string> present;
+  for (const sync::ApplyAction& action : actions) present.insert(ActionKey(action));
+  std::erase_if(*failed, [&](const std::string& key) { return !present.count(key); });
+  for (const std::string& key : TriedAndFailed(actions, order, made_in_run_order, tried)) failed->insert(key);
+  // (A key of an action that was made now is not in the plan next time: it goes then.)
+  if (std::ranges::all_of(present, [&](const std::string& key) { return failed->count(key) > 0; })) failed->clear();  // every one has had its turn: a new pass
 }
 
 // The one way a round takes a tree it has read: the nodes and the removal evidence come from the same answer, so that a removal is never judged against the evidence of another tree.

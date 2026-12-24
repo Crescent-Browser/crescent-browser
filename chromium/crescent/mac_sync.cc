@@ -2847,7 +2847,7 @@ void MacSync::ApplyStep(uint64_t id) {
   }
   NoteUnplaced(plan, snapshot, r.hub);
   size_t refused = 0;
-  std::vector<bool> done;
+  std::vector<bool> done, made_in_run_order;  // (by the plan's indexes; by the order they were run in)
   {
     // Everything this makes in the browser is sync's (change_origin.h).
     ScopedChangeOrigin origin(ChangeActor::kSync, merge_actor_pending_ ? "mac-link" : "hub");
@@ -2857,11 +2857,11 @@ void MacSync::ApplyStep(uint64_t id) {
     sync::ApplyPlan run = plan;
     run.actions.clear();
     for (size_t index : order) run.actions.push_back(plan.actions[index]);
-    const std::vector<bool> made_in_run_order = phone_sync::ApplyToBrowser(run, snapshot, &r.ids, nullptr, &refused, &r.spaces_gone.archived, kActionsAtOnce, removals::Why::kApplied);
+    made_in_run_order = phone_sync::ApplyToBrowser(run, snapshot, &r.ids, nullptr, &refused, &r.spaces_gone.archived, kActionsAtOnce, removals::Why::kApplied);
     done.assign(plan.actions.size(), false);
     for (size_t i = 0; i < order.size() && i < made_in_run_order.size(); ++i) done[order[i]] = made_in_run_order[i];
-    // Only what was TRIED and failed goes last next time, not what the limit left unreached.
-    not_done_ = mass_removal::TriedAndFailed(plan.actions, order, made_in_run_order, kActionsAtOnce);
+    // What was TRIED and failed goes last in the next rounds, until everything outstanding has had its turn (never what the limit left unreached).
+    mass_removal::UpdateNotDone(plan.actions, order, made_in_run_order, kActionsAtOnce, &not_done_);
   }
   const size_t made = static_cast<size_t>(std::count(done.begin(), done.end(), true));
   const bool changed_browser = made > 0;
@@ -2885,7 +2885,7 @@ void MacSync::ApplyStep(uint64_t id) {
   // The first pull counts differently: an action that ran and was not made is retryable (the next plan has it again), and a round counts only when the plan after its last batch is empty.
   r.planned = plan.actions.size();
   r.made = made;
-  r.outstanding = first_pull::OutstandingAfter(plan.actions.size(), done, kActionsAtOnce);
+  r.outstanding = first_pull::OutstandingAfter(plan.actions.size(), made_in_run_order, kActionsAtOnce);  // (what was run, in the order it was run: the plan's own order is not that)
   r.send_owed = r.send_owed || plan.publish_owed;
   r.applies++;
   int have = 0;
