@@ -11,7 +11,7 @@
 // Usage: node tools/chromium-mac-sync-qa.mjs <browser binary> --dev-hub <crescent_dev_hub binary> [--headed] [--empty-registry | --own-library | --own-library-keep | --rejoin]
 import assert from 'node:assert/strict';
 import {execFileSync, spawn} from 'node:child_process';
-import {randomUUID} from 'node:crypto';
+import {createHash, randomUUID} from 'node:crypto';
 import {mkdtemp, mkdir, readFile, rm, writeFile} from 'node:fs/promises';
 import {createServer} from 'node:net';
 import {networkInterfaces, tmpdir} from 'node:os';
@@ -572,12 +572,17 @@ try {
     assert.ok(!sends.some(e => e.error || e.refused > 0 || (e.undeclared ?? 0) > undeclaredBefore), 'and no send was refused or failed, and nothing left a list without a marker saying why: ' + JSON.stringify(sends.filter(e => e.error || e.refused > 0 || (e.undeclared ?? 0) > undeclaredBefore))); }
   assert.ok((await hubTree()).get(wave2[49].id)?.parent === home, 'the page that was not deleted is still on the Hub');
   // What the Hub brings in with the mark of a deletion a person made (removals.h: MakeRemovalPos) goes at once too, of any size; the same removal with no mark waited above.
-  const markPos = deletion => 'rmark' + Buffer.from(deletion.padEnd(10, '\0'), 'latin1').toString('hex') + 'z';
+  // The mark of a deletion (native/core/sync/removals.cc: MakeRemovalPos): "rmark", the deletion's id as hex digits (padded with NULs to 10 bytes), the first 16 hex digits of the SHA-256 of the Profile's Hub id, "z".
+  const markPos = deletion => 'rmark' + Buffer.from(deletion.padEnd(10, '\0'), 'latin1').toString('hex') + createHash('sha256').update(P).digest('hex').slice(0, 16) + 'z';
+  // The same reading the core makes (IsRemovalPos / ReadRemovalPos / RemovalPosProfileTag): asserted before the mark's effect is tested, so that an unmarked removal can never stand in for a marked one.
+  const readsAsMark = pos => /^rmark((?:[0-9a-f]{2}){10,40})([0-9a-f]{16})z$/.test(pos) && RegExp.$2 === createHash('sha256').update(P).digest('hex').slice(0, 16);
   const wave4 = bulkPins(home, 70, 'four');
   command(wave4.map(w => ({...w.op, id: w.id})));
   await until(() => inState(n => wave4.every(w => n.has(w.id))), 'the next 70 pages reached the browser', 90000);
   const markedAt = (await trace()).length;
-  command(wave4.slice(0, 50).map(w => ({op: 'node.trash', id: w.id, pos: markPos('qa-marked')})));
+  const marks = wave4.slice(0, 50).map((w, i) => markPos('qa-marked-' + i));  // (a distinct deletion for each page)
+  assert.ok(marks.every(readsAsMark) && new Set(marks).size === 50, 'the marks the test makes are marks the core reads, for this Profile, one for each page');
+  command(wave4.slice(0, 50).map((w, i) => ({op: 'node.trash', id: w.id, pos: marks[i]})));
   await until(() => inState(n => wave4.slice(0, 50).every(w => !n.has(w.id)) && wave4.slice(50).every(w => n.has(w.id))), 'a removal of 50 pages that carries the mark of a deletion went at once', 90000);
   assert.ok(!(await trace()).slice(markedAt).some(e => e.event === 'applied' && e.held >= 1), 'with no question');
 

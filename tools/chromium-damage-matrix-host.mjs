@@ -71,7 +71,7 @@ const recordOf = async () => {
   const nodes = JSON.parse(text).nodes ?? [];
   return new Map(nodes.filter(n => ['space', 'folder', 'pin'].includes(n.t)).map(n => [n.id, {type: n.t, parent: n.p, name: n.m ?? '', trashed: !!n.x}]));
 };
-const countsOf = rec => { const out = {space: 0, folder: 0, pin: 0, trashed: 0, dup: 0}; const seen = new Set(); for (const n of rec.values()) { if (n.trashed) { out.trashed++; continue; } out[n.type]++; if (n.type === 'space' && !seen.add(n.parent + n.name)) out.dup++; } return out; };
+const countsOf = rec => { const out = {space: 0, folder: 0, pin: 0, trashed: 0, dup: 0}; const seen = new Set(); for (const n of rec.values()) { if (n.trashed) { out.trashed++; continue; } out[n.type]++; if (n.type === 'space') { const key = n.parent + n.name; if (seen.has(key)) out.dup++; seen.add(key); } } return out; };
 const trace = async () => (await readFile(traceFile, 'utf8').catch(() => '')).split('\n').filter(Boolean).flatMap(l => { try { return [JSON.parse(l)]; } catch { return []; } });
 const looks = async mark => (await trace()).slice(mark).filter(e => e.event === 'hub-look');
 const summary = c => JSON.stringify({spaces: (c.workspace_registry?.spaces ?? []).map(sp => sp.name).sort(), folders: (c.sidebar_folders?.folders ?? []).length, pins: (c.kept_pins ?? []).length});
@@ -149,7 +149,10 @@ try {
         if (damage === 'delete') await pause(1000);
         await kill(); await start();
       }
-      const back = deleting ? await waited(async () => { const r = await recordOf(); return r && countsOf(r).trashed >= baseline.trashed + expected.size; }, 120000)
+      // What the person deleted, by exact id: the ids of the record (Hub id: "<Profile>_<raw>") that are in the Trash now and were not at the baseline.
+      const trashedNow = r => new Set([...r].filter(([id, n]) => n.trashed && !baselineRecord.get(id)?.trashed).map(([id]) => id));
+      const isExpected = id => [...expected].some(raw => id.endsWith('_' + raw));
+      const back = deleting ? await waited(async () => { const r = await recordOf(); return r && [...expected].every(raw => [...trashedNow(r)].some(id => id.endsWith('_' + raw))); }, 120000)
         : await waited(async () => summary(await readPrefs()) === seededSummary, 120000);
       await pause(back === null ? 5000 : Math.max(30000, 75000 - back * 1000));  // (a late send, trashing or move would show in this time)
       await stop();
@@ -157,7 +160,8 @@ try {
       const record = await recordOf();
       if (!record) { results.push({label: name, error: 'no record of the Hub'}); continue; }
       const now = countsOf(record);
-      const trashed = now.trashed - baseline.trashed - (deleting ? expected.size : 0);
+      // Not the count but the set: what is in the Trash that the person did not delete (and, for a deleting row, what they deleted that is not).
+      const trashed = [...trashedNow(record)].filter(id => !deleting || !isExpected(id)).length + (deleting ? [...expected].filter(raw => ![...trashedNow(record)].some(id => id.endsWith('_' + raw))).length : 0);
       const moved = [...baselineRecord].filter(([id, n]) => !n.trashed && record.has(id) && !record.get(id).trashed && record.get(id).parent !== n.parent).length;
       const doubled = Math.max(0, now.space - baseline.space + (deleting ? 1 : 0)) + Math.max(0, now.folder - baseline.folder + (deleting ? 1 : 0)) + Math.max(0, now.pin - baseline.pin + (deleting ? expected.size - 2 : 0)) + now.dup;
       results.push({label: name, trashed, moved, doubled, back, error});
@@ -179,4 +183,4 @@ console.log('| row (the computer that hosts the Hub) | trashed on the Hub | move
 console.log('|---|---|---|---|---|---|');
 for (const r of results) console.log(`| ${r.label} | ${cell(r.trashed, v => v !== 0)} | ${cell(r.moved, v => v !== 0)} | ${cell(r.doubled, v => v !== 0)} | ${r.back === null ? 'NOT BACK !' : cell(r.back, () => false)} | ${r.error ? r.error + ' !' : 'none'} |`);
 // A row that did not hold (anything moved, trashed or made twice, not everything back, an error, or a row that could not be run) is a failed run, and the tool says so by its exit status.
-process.exit(results.length === 0 || results.some(r => r.error || r.trashed !== 0 || r.moved !== 0 || r.doubled !== 0 || r.back === null || r.back === undefined) ? 1 : 0);
+process.exit(results.length === 0 /* (an empty selection is a failure) */ || results.some(r => r.error || r.trashed !== 0 || r.moved !== 0 || r.doubled !== 0 || r.back === null || r.back === undefined) ? 1 : 0);
