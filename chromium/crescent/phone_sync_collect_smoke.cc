@@ -339,7 +339,8 @@ void AStandInSpaceIsNotPublishedUntilClaimed() {
     back.spaces[0].inherited_pins = {"p1"};
     Check(!StandInIsClaimed(back, back.spaces[0]), "a pin the browser carried into a stand-in does not claim it");
     PublishSnapshot carried;
-    AppendProfile(back, &carried);
+    crescent::removals::Noted carried_noted;  // (displaced is told by a collection that notes removals, AppendProfile's `noted`)
+    AppendProfile(back, &carried, nullptr, true, &carried_noted);
     Check(carried.stand_in_spaces.count(Id(back, space)) == 1 && carried.displaced.count(Id(back, "p1")) == 1, "and it stays a stand-in, and the pin in it is displaced (it is not where the Hub has it)");
     back.pins.push_back({"p2", "https://example.com/2", "Two", "", space, "", false});
     Check(StandInIsClaimed(back, back.spaces[0]), "a pin the person made in it does");
@@ -376,7 +377,8 @@ void AStandInSpaceIsNotPublishedUntilClaimed() {
   favorite.pins = {{"f1", "https://example.com/f", "Fav", "", "", "", true}};
   PublishSnapshot with_favorite;
   AppendProfile(favorite, &with_favorite);
-  Check(!Find(with_favorite, Id(favorite, space)) && Find(with_favorite, Id(favorite, "f1")), "a Favorite does not: the stand-in stays out, the Favorite is the Profile's");
+  // (the stand-in is a node of the snapshot, named in stand_in_spaces, which the publisher never sends; it is no Space of the Profile's)
+  Check(with_favorite.stand_in_spaces.count(Id(favorite, space)) == 1 && Find(with_favorite, Id(favorite, "f1")), "a Favorite does not: the stand-in stays a stand-in, the Favorite is the Profile's");
   // Both readers (the open window's and the Preferences file's) read a registry record with this one function, so the live path does not publish the untouched starter either.
   {
     base::DictValue record;
@@ -1825,11 +1827,14 @@ void DisplacedAndStandIn() {
   p.pins.push_back({"pin-lost", "https://example.com/l", "Lost", "", "aaaaaaaa-0000-4000-8000-0000000000ff", "", false});   // its Space is not here
   p.pins.push_back({"pin-in-folder", "https://example.com/m", "M", "", "aaaaaaaa-0000-4000-8000-0000000000ff", "f1", false});  // its Space is not here, its folder is
   p.folders.push_back({"f-lost", "Lost folder", "aaaaaaaa-0000-4000-8000-0000000000ff", "", std::nullopt, std::nullopt});
+  // Finding 14: its Space is here but its folder is gone: it is shown at the top of the Space, which is not its place either (a send would move it there).
+  p.pins.push_back({"pin-folder-lost", "https://example.com/n", "N", "", "aaaaaaaa-0000-4000-8000-000000000001", "f-gone", false});
+  p.folders.push_back({"f-sub", "Sub", "aaaaaaaa-0000-4000-8000-000000000001", "f-gone", std::nullopt, std::nullopt});
   crescent::removals::Noted noted;
   PublishSnapshot s;
   AppendProfile(p, &s, nullptr, true, &noted);
   const auto hub = [&](const std::string& raw) { return std::string(kProfile) + "_" + raw; };
-  Check(s.displaced == std::set<std::string>({hub("pin-lost"), hub("f-lost")}), "a pin or folder whose Space and folder are both missing is displaced; one whose folder is here is not; nor one in a Space that is");
+  Check(s.displaced == std::set<std::string>({hub("pin-lost"), hub("f-lost"), hub("pin-folder-lost"), hub("f-sub")}), "a pin or folder whose Space or folder is missing is displaced; one whose folder and Space are here is not");
   Check(s.stand_in_spaces.empty(), "no stand-in, none told");
   p.spaces.push_back({"aaaaaaaa-0000-4000-8000-0000000000aa", "Home", "", /*stand_in=*/true});
   crescent::removals::Noted with_stand_in;

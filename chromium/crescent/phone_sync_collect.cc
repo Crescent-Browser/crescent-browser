@@ -459,8 +459,13 @@ void AppendProfile(const CollectedProfile& read, crescent::sync::PublishSnapshot
     }
     return folder_ids.contains(folder) ? folder : space_ids.contains(space) ? space : default_space;
   };
-  // Whether neither the folder nor the Space a pin or folder is in exists here: it is put in the first Space, which is not its place.
-  auto OwnPlaceMissing = [&](const std::string& folder, const std::string& space) { return !folder_ids.contains(folder) && !space_ids.contains(space) && !default_space.empty(); };
+  // Whether the place a pin or folder says it has is not here, so that it is shown somewhere else: the folder it names is gone (it shows at the top of its Space), or it names no folder and its Space is gone (it is put in the first
+  // Space). Either is not its place, and sending where it is shown would be a move the person never made. (The local welcome folder is a place: it syncs under its nearest shared parent.)
+  auto OwnPlaceMissing = [&](const std::string& folder, const std::string& space) {
+    if (default_space.empty()) return false;
+    if (!folder.empty()) return !folder_ids.contains(folder) && !local_folders.contains(folder);
+    return !space_ids.contains(space);
+  };
   const std::string favorites = "fav:" + profile.id;
   std::map<std::string, Under> under;  // by the parent's raw id (or the Favorites list's)
   std::set<std::string> seen_folders;
