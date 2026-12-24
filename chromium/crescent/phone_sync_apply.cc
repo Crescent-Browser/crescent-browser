@@ -748,6 +748,7 @@ class Executor {
       const int index = tab ? model->GetIndexOfTab(tab) : TabStripModel::kNoTab;
       if (index == TabStripModel::kNoTab) return false;
       if (tab->IsPinned()) {
+        const ScopedPinReason reason(why_);  // (the other windows' copies and every pane of a split follow under this reason, not the person's)
         model->SetTabPinned(index, false);  // as the person's Unpin (the sidebar's, archive_views.cc): the other windows' copies follow in window_pins' pass
         tab = copies[plan.copy].tab.Get();  // (the call may have moved it)
         if (!tab || tab->IsPinned()) return false;  // refused (or gone): not done
@@ -755,6 +756,7 @@ class Executor {
         // Already an ordinary page under the pin's identity (the person unpinned it a moment ago, or an extension moved it out of the Pinned part): the pass is told of the unpin by that identity,
         // so the placeholders of the pin in other windows close. The page's stored pin state is cleared first, as the person's Unpin does (it reports as it clears): a page moved by an
         // extension still says it is a pin, and the report would otherwise name the old identity as pinned (#334 round 13).
+        const ScopedPinReason reason(why_);
         crescent::SetPinned(tab->GetContents(), false);
       }
       // After the unpin, not before: the pass above names the pin by the identity it had when it was reported, and renewing first would leave the other windows' copies alone.

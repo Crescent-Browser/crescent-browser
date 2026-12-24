@@ -264,7 +264,7 @@ std::vector<RetainedPin> SnapshotPins(Profile* profile) {
     // Its own place, while its tab stands where the start put it (PinsPutElsewhere); once it stands anywhere else the memory ends.
     auto& put = PinsPutElsewhere(profile);
     if (const auto own = put.find(pin.identity); own != put.end()) {
-      if (own->second.space == pin.space && own->second.folder == pin.folder) {
+      if (!pin.favorite && own->second.space == pin.space && own->second.folder == pin.folder) {  // (a move to the Favorites ends it too)
         pin.own_space = own->second.own_space;
         pin.own_folder = own->second.own_folder;
       } else {
@@ -299,6 +299,8 @@ std::map<base::FilePath, std::map<std::string, removals::Marker>>& RemovalsDue()
 
 // Whether a report still waiting for its pass says the pin was unpinned (defined with the reports).
 bool UnpinReported(const Profile* profile, const std::string& identity);
+// The reason a report still waiting for its pass gives for the unpin (the one it was made under: ScopedPinReason; an unpin nobody gave a reason for is the person's own, in a window), nullopt when none says it was unpinned.
+std::optional<removals::Why> UnpinReason(const Profile* profile, const std::string& identity);
 
 // Writes what the Profile keeps to its preferences.
 void SaveKeptPins(Profile* profile) {
@@ -308,8 +310,9 @@ void SaveKeptPins(Profile* profile) {
   // An unpin just before the browser quits, its pass still to run, is kept too (and is the person's: it gets its marker).
   std::set<std::string> unpinned;
   std::erase_if(pins, [&](const RetainedPin& pin) {
-    if (!UnpinReported(profile, pin.identity)) return false;
-    unpinned.insert(pin.identity);
+    const std::optional<removals::Why> reason = UnpinReason(profile, pin.identity);
+    if (!reason) return false;
+    if (removals::WritesMarker(*reason)) unpinned.insert(pin.identity);  // (another computer's removal, a move: no marker of this computer's)
     return true;
   });
   base::ListValue list = EncodeKeptPins(pins);
@@ -525,6 +528,7 @@ bool KeepsPin(Profile* profile, const std::string& identity) {
 
 // The Profile keeps the pin no more. When `why` is the person's own deletion the removal is noted for sync with a marker (removal_prefs.h); any other reason is named and writes none.
 void SnapshotRemove(Profile* profile, const std::string& identity, removals::Why why) {
+  PinsPutElsewhere(profile).erase(identity);  // (removed: a pin made again under the same identity starts with nothing remembered)
   if (!identity.empty()) ProfileDropsPin(profile->GetPath(), identity);  // (remembered only while a fill names it)
   std::erase_if(CarriedPins(profile), [&](const RetainedPin& pin) { return pin.identity == identity; });
   if (!identity.empty() && !profile->IsOffTheRecord()) {  // (a private window's directory is the Profile's own)
@@ -962,7 +966,10 @@ struct PinNote {
   PinFacts facts;  // as told, for when the page has gone by the pass
   PinChangeKind kind = PinChangeKind::kEdit;
   int retries = 0;  // passes it waited out a session restore
+  std::optional<removals::Why> why;  // the reason it was reported under (ScopedPinReason); none: the person's own unpin in a window
 };
+
+std::optional<removals::Why> g_pin_reason;
 
 std::vector<PinNote>& Notes() {
   static base::NoDestructor<std::vector<PinNote>> notes;
@@ -1081,11 +1088,12 @@ void BringBackKeptPins(Profile* profile) {
   again(base::Seconds(5));
 }
 
-bool UnpinReported(const Profile* profile, const std::string& identity) {
-  return std::ranges::any_of(Notes(), [&](const PinNote& note) {
-    return note.profile.get() == profile && note.facts.identity == identity && !note.facts.pinned && note.kind != PinChangeKind::kLoad;
-  });
+std::optional<removals::Why> UnpinReason(const Profile* profile, const std::string& identity) {
+  for (const PinNote& note : Notes())
+    if (note.profile.get() == profile && note.facts.identity == identity && !note.facts.pinned && note.kind != PinChangeKind::kLoad) return note.why.value_or(removals::Why::kPersonDeleted);
+  return std::nullopt;
 }
+bool UnpinReported(const Profile* profile, const std::string& identity) { return UnpinReason(profile, identity).has_value(); }
 
 void ReportPinnedHere(tabs::TabInterface* tab) {
   TRACE_EVENT0("views", "Crescent.WindowPins.ReportPinnedHere");
@@ -1212,7 +1220,7 @@ void FlushNotes() {
     if (truth.pinned) {
       SnapshotUpsert(profile, truth, source ? base::UTF16ToUTF8(source->GetTitle()) : std::string());
     } else if (KeepsPin(profile, truth.identity)) {
-      SnapshotRemove(profile, truth.identity, removals::Why::kPersonDeleted);  // (unpinned in a window: the person's, or the apply round's unpin, which the Hub shows as this computer's open tab and the marker ends with)
+      SnapshotRemove(profile, truth.identity, note.why.value_or(removals::Why::kPersonDeleted));  // (unpinned in a window: the person's, unless the report was made under another reason, as the apply round's unpin or a Space's deletion)
     } else {
       ProfileDropsPin(profile->GetPath(), truth.identity);  // an ordinary tab, moved or renamed: no pin was removed
     }
@@ -1677,7 +1685,10 @@ void RehomeRetainedPins(Profile* profile, std::string_view from, std::string_vie
 }
 
 void NotePinPutElsewhere(Profile* profile, const std::string& identity, const std::string& own_space, const std::string& own_folder, const std::string& space, const std::string& folder) {
-  if (profile && !identity.empty()) PinsPutElsewhere(profile)[identity] = {own_space, own_folder, space, folder};
+  if (!profile || identity.empty()) return;
+  PutElsewhere& put = PinsPutElsewhere(profile)[identity];
+  if (put.own_space.empty() && put.own_folder.empty()) put = {own_space, own_folder, space, folder};
+  else { put.space = space; put.folder = folder; }  // (a second fallback: the place it belongs stays the first one, only where it stands now changes)
 }
 
 void ForgetRetainedPin(Profile* profile, const std::string& identity, removals::Why why) {
@@ -1699,8 +1710,12 @@ class PinClosing : public content::WebContentsObserver, public content::WebConte
  public:
   ~PinClosing() override = default;
 
-  void Closing() { kept_ = false; }
-  bool closing() const { return !kept_; }
+  // Every attempt to close names its own pin and reason: the newest counts (PinClosingState).
+  void Closing(base::WeakPtr<Profile> profile, std::string identity, removals::Why why) {
+    profile_ = std::move(profile);
+    state_.Begin(std::move(identity), why);
+  }
+  bool closing() const { return state_.closing; }
 
   // The page answered "stay" (or the person did): the close is off, and it is an ordinary pin again. The Profile forgot it, and nothing kept it while it was
   // closing: a note brings the Profile and its other windows back in step (FlushNotes).
@@ -1709,28 +1724,23 @@ class PinClosing : public content::WebContentsObserver, public content::WebConte
   }
   void BeforeUnloadDialogCancelled() override { Kept(); }
   void WebContentsDestroyed() override {
-    if (!kept_ && profile_) ForgetRetainedPin(profile_.get(), identity_, why_);
+    if (const auto gone = state_.Gone(); gone && profile_) ForgetRetainedPin(profile_.get(), gone->first, gone->second);
   }
 
  private:
   friend class content::WebContentsUserData<PinClosing>;
-  PinClosing(content::WebContents* contents, base::WeakPtr<Profile> profile, std::string identity, removals::Why why)
+  explicit PinClosing(content::WebContents* contents)
       : content::WebContentsObserver(contents),
-        content::WebContentsUserData<PinClosing>(*contents),
-        profile_(std::move(profile)),
-        identity_(std::move(identity)),
-        why_(why) {}
+        content::WebContentsUserData<PinClosing>(*contents) {}
 
   void Kept() {
-    if (kept_) return;
-    kept_ = true;
+    if (!state_.closing) return;
+    state_.Cancel();
     NotifyPinChanged(web_contents(), PinChangeKind::kEdit);
   }
 
   base::WeakPtr<Profile> profile_;
-  std::string identity_;
-  removals::Why why_;  // why the pin is closing: it goes along with the deferred work
-  bool kept_ = false;
+  PinClosingState state_;
   WEB_CONTENTS_USER_DATA_KEY_DECL();
 };
 
@@ -1738,14 +1748,17 @@ WEB_CONTENTS_USER_DATA_KEY_IMPL(PinClosing);
 
 }  // namespace
 
+ScopedPinReason::ScopedPinReason(removals::Why why) : previous_(g_pin_reason) { g_pin_reason = why; }
+ScopedPinReason::~ScopedPinReason() { g_pin_reason = previous_; }
+
 void ForgetPinWhenClosed(content::WebContents* contents, removals::Why why) {
   if (!contents) return;
   Profile* profile = Profile::FromBrowserContext(contents->GetBrowserContext());
   const std::string identity = TabArchiveIdentity(contents);
   if (!profile || identity.empty()) return;
   ForgetRetainedPin(profile, identity, why);
-  PinClosing::CreateForWebContents(contents, profile->GetWeakPtr(), identity, why);  // nothing when it is there already
-  PinClosing::FromWebContents(contents)->Closing();
+  PinClosing::CreateForWebContents(contents);  // nothing when it is there already
+  PinClosing::FromWebContents(contents)->Closing(profile->GetWeakPtr(), identity, why);  // (the newest attempt's own pin and reason)
 }
 
 bool IsPinClosing(content::WebContents* contents) {
@@ -1866,6 +1879,7 @@ void NotifyPinChanged(content::WebContents* contents, PinChangeKind kind) {
   const std::string identity = TabArchiveIdentity(contents);
   if (identity.empty()) return;
   PinNote note{profile->GetWeakPtr(), contents->GetWeakPtr(), FactsOf(contents, identity), kind};
+  note.why = g_pin_reason;
   // An unpin is written at once, not with the pass: the browser may quit before it.
   if (!note.facts.pinned && kind != PinChangeKind::kLoad) ScheduleKeptSave(profile);
   auto& notes = Notes();

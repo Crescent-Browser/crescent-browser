@@ -4832,6 +4832,21 @@ void WindowPinsSync() {
     CHECK(PinReportReplaces(PinChangeKind::kPinnedHere, true, PinChangeKind::kPin, false));
     CHECK(PinReportReplaces(PinChangeKind::kPinnedHere, true, PinChangeKind::kEdit, true));
   }
+  {
+    // Review 2: a cancelled close leaves nothing behind; the newest attempt's own pin and reason count, in both orders.
+    using crescent::removals::Why;
+    PinClosingState a;
+    a.Begin("pin-1", Why::kApplied);
+    a.Cancel();
+    CHECK(!a.Gone());
+    a.Begin("pin-2", Why::kPersonDeleted);  // the person's attempt after another computer's was cancelled
+    CHECK(a.Gone() && a.Gone()->first == "pin-2" && a.Gone()->second == Why::kPersonDeleted);
+    PinClosingState b;
+    b.Begin("pin-1", Why::kPersonDeleted);
+    b.Cancel();
+    b.Begin("pin-1", Why::kApplied);  // another computer's attempt after the person's was cancelled
+    CHECK(b.Gone() && b.Gone()->second == Why::kApplied && !crescent::removals::WritesMarker(b.Gone()->second));
+  }
   std::cout << "WINDOW_PINS_SYNC_PASS\n";
   // A split view's row (crescent/split_row.h).
   {
