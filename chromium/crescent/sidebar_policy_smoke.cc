@@ -5777,6 +5777,58 @@ void MoveToPolicy() {
   CHECK(crescent::MovePageToShow({{false, false}, {false, false}}) == std::optional<size_t>(0));
   CHECK(!crescent::MovePageToShow({{true, true}, {false, true}}).has_value());
   CHECK(!crescent::MovePageToShow({}).has_value());
+  // A copied row is looked at again before it is removed: any change in a page, a folder or the set of pages is a take-back; a window opened meanwhile (one more copy in the same state) is not.
+  {
+    using crescent::RowContent;
+    using crescent::RowPageState;
+    const std::string pin = RowPageState("http://a/", true, "s", "f", "Name", "E", 0);
+    RowContent copied;
+    copied.pages["id1"] = {pin};
+    copied.folders["f"] = "{name:Reading}";
+    RowContent now = copied;
+    CHECK(!crescent::RowChangedSinceCopy(copied, now));
+    now.pages["id1"] = {pin};  // another window's copy in the same state
+    CHECK(!crescent::RowChangedSinceCopy(copied, now));
+    for (const std::string& changed : {RowPageState("http://a/b", true, "s", "f", "Name", "E", 0),     // navigated
+                                       RowPageState("http://a/", false, "s", "f", "Name", "E", 0),    // unpinned
+                                       RowPageState("http://a/", true, "t", "f", "Name", "E", 0),     // another Space
+                                       RowPageState("http://a/", true, "s", "g", "Name", "E", 0),     // another folder
+                                       RowPageState("http://a/", true, "s", "f", "New", "E", 0),      // renamed
+                                       RowPageState("http://a/", true, "s", "f", "Name", "F", 0),     // another emoji
+                                       RowPageState("http://a/", true, "s", "f", "Name", "E", 5)}) {  // put to sleep
+      now = copied;
+      now.pages["id1"] = {changed};
+      CHECK(crescent::RowChangedSinceCopy(copied, now));
+    }
+    now = copied;
+    now.pages["id1"] = {pin, RowPageState("http://a/", true, "s", "f", "Other", "E", 0)};  // a copy in one window differs
+    CHECK(crescent::RowChangedSinceCopy(copied, now));
+    now = copied;
+    now.pages.erase("id1");  // closed
+    CHECK(crescent::RowChangedSinceCopy(copied, now));
+    now = copied;
+    now.pages["id2"] = {pin};  // added
+    CHECK(crescent::RowChangedSinceCopy(copied, now));
+    now = copied;
+    now.folders["f"] = "{name:Renamed}";
+    CHECK(crescent::RowChangedSinceCopy(copied, now));
+    now = copied;
+    now.folders["g"] = "{}";
+    CHECK(crescent::RowChangedSinceCopy(copied, now));
+  }
+  // The command ids: a Space's row and the two fixed items are always kept, and the tab's own Profile is not starved by the others.
+  {
+    const auto alone = crescent::MoveSpaceIdBudget(10000, 3, 0);
+    CHECK_EQ(alone.per_own, (10000 - 2 - 3) / 3);
+    CHECK_EQ(alone.per_other, size_t{0});
+    const auto both = crescent::MoveSpaceIdBudget(10000, 1, 4);
+    CHECK_EQ(both.per_own, (10000 - 2 - 5) / 2);
+    CHECK(both.per_other * 4 + both.per_own + 5 + 2 <= 10000);
+    CHECK(both.per_own >= (10000 - 7) / 2 - 1);
+    const auto tiny = crescent::MoveSpaceIdBudget(5, 3, 3);
+    CHECK_EQ(tiny.per_own, size_t{0});
+    CHECK_EQ(tiny.per_other, size_t{0});
+  }
   std::cout << "MOVE_TO_PASS\n";
 }
 

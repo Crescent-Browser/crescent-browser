@@ -11,6 +11,7 @@
 #include <cstddef>
 #include <map>
 #include <optional>
+#include <cstdint>
 #include <set>
 #include <string>
 #include <string_view>
@@ -135,6 +136,43 @@ inline std::optional<size_t> MovePageToShow(const std::vector<MovedPage>& pages)
   for (size_t i = 0; i < pages.size(); ++i)
     if (!pages[i].asleep) return i;
   return std::nullopt;
+}
+
+// What a row move to another Profile copied, as it was in the old Profile, so that it can be looked at again in the task that removes it: for each page (by identity) the distinct states
+// its open copies are in (a pin is open in every window of its Profile, and a window opened meanwhile holds one more copy in the same state), and for a folder each folder's record.
+struct RowContent {
+  std::map<std::string, std::set<std::string>> pages;
+  std::map<std::string, std::string> folders;
+  bool operator==(const RowContent&) const = default;
+};
+
+// One page's state: the address that is carried, whether it is a pin, its Space and folder, its name, emoji and reminder. Not its title, which changes by itself.
+inline std::string RowPageState(std::string_view url, bool pinned, std::string_view space, std::string_view folder, std::string_view name,
+                                std::string_view emoji, int64_t snooze_until_ms) {
+  std::string out;
+  for (const std::string_view part : {url, std::string_view(pinned ? "pin" : "today"), space, folder, name, emoji, std::string_view(std::to_string(snooze_until_ms))}) {
+    out += part;
+    out += '\x1f';
+  }
+  return out;
+}
+
+// A copied row that is not as it was copied (a page navigated, renamed, pinned or unpinned, moved, put to sleep, closed or added; a folder changed) is not removed: it is taken back.
+inline bool RowChangedSinceCopy(const RowContent& copied, const RowContent& now) { return !(copied == now); }
+
+// Command ids of the Move To menu: every Space's row and the two fixed items keep theirs, and the rest is shared, half to the Spaces of the tab's own Profile when there are
+// other Profiles' (so that a Profile with thousands of folders cannot use up what the others and Find Folder… need).
+struct MoveIdBudget {
+  size_t per_own = 0, per_other = 0;
+};
+inline MoveIdBudget MoveSpaceIdBudget(size_t total, size_t own_spaces, size_t other_spaces, size_t fixed_items = 2) {
+  MoveIdBudget out;
+  const size_t reserved = fixed_items + own_spaces + other_spaces;
+  const size_t rest = total > reserved ? total - reserved : 0;
+  const size_t own_pool = other_spaces ? rest / 2 : rest;
+  if (own_spaces) out.per_own = own_pool / own_spaces;
+  if (other_spaces) out.per_other = (rest - own_pool) / other_spaces;
+  return out;
 }
 
 // The last folders used (ids), newest first, in the Profile's preferences.

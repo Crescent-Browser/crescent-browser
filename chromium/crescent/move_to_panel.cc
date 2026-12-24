@@ -302,13 +302,16 @@ std::vector<MoveSpace> ReadMoveSpaces(BrowserWindowInterface* browser) {
   const std::string own_name = SpaceRowProfileName(own->GetPath());
   const auto read = [](Profile* profile, const std::string& id) -> const base::DictValue* {
     if (const auto* list = profile->GetPrefs()->GetDict(kWorkspaceRegistryPref).FindList("spaces"))
-      for (const auto& value : *list)
-        if (*value.GetDict().FindString("id") == id) return &value.GetDict();
+      for (const auto& value : *list) {
+        const std::string* found = value.is_dict() ? value.GetDict().FindString("id") : nullptr;
+        if (found && *found == id) return &value.GetDict();
+      }
     return nullptr;
   };
   std::vector<std::string> own_spaces;
   if (const auto* list = own->GetPrefs()->GetDict(kWorkspaceRegistryPref).FindList("spaces"))
-    for (const auto& value : *list) own_spaces.push_back(*value.GetDict().FindString("id"));
+    for (const auto& value : *list)
+      if (const std::string* id = value.is_dict() ? value.GetDict().FindString("id") : nullptr) own_spaces.push_back(*id);
   std::map<std::string, base::FilePath> paths{{own_name, own->GetPath()}};
   std::vector<MoveRowEntry> row;
   for (const SpaceRowEntry& entry : CurrentSpaceRow()) {
@@ -319,8 +322,11 @@ std::vector<MoveSpace> ReadMoveSpaces(BrowserWindowInterface* browser) {
   for (const MoveRowEntry& entry : MoveListedSpaces(row, own_name, own_spaces)) {
     const bool is_own = entry.profile == own_name;
     Profile* profile = is_own ? own : LoadedProfileAt(paths.at(entry.profile));
+    // Another Profile's Spaces and folders are checked as the window's own are (CanUseFolders): a damaged preference leaves that Profile's Spaces out, and is never read.
+    if (profile && !is_own && !(HasWritableWorkspaceRegistry(profile->GetPrefs()) && HasWritableSidebarFolders(profile->GetPrefs()))) continue;
     const base::DictValue* record = profile ? read(profile, entry.space) : nullptr;
-    if (!record) continue;
+    const std::string* record_name = record ? record->FindString("name") : nullptr;
+    if (!record || !record_name) continue;
     // (a Space still being made is no place to move to)
     if (!MoveSpaceListed(IsDraftSpaceRecord(*record), is_own, true,
                          profile->IsRegularProfile() && !profile->IsGuestSession() && !profile->IsOffTheRecord()))
@@ -329,7 +335,7 @@ std::vector<MoveSpace> ReadMoveSpaces(BrowserWindowInterface* browser) {
     space.path = profile->GetPath();
     space.profile = entry.profile;
     space.id = entry.space;
-    space.name = base::UTF8ToUTF16(*record->FindString("name"));
+    space.name = base::UTF8ToUTF16(*record_name);
     space.icon = SpaceIcon(*record);
     space.profile_name = is_own ? std::u16string() : LocalProfileDisplayName(profile);
     space.own = is_own;
@@ -342,14 +348,17 @@ std::vector<MoveSpace> ReadMoveSpaces(BrowserWindowInterface* browser) {
 std::vector<MoveFolder> ReadMoveFolders(const MoveSpace& space) {
   std::vector<MoveFolder> out;
   Profile* profile = LoadedProfileAt(space.path);
-  if (!profile) return out;
+  if (!profile || !HasWritableSidebarFolders(profile->GetPrefs())) return out;
   const auto& data = profile->GetPrefs()->GetDict(kSidebarFoldersPref);
   if (const auto* list = data.FindList("folders"))
     for (const auto& value : *list) {
-      const auto& record = value.GetDict();
-      if (*record.FindString("space_id") == space.id)
-        out.push_back({*record.FindString("id"), *record.FindString("parent_id"),
-                       base::UTF8ToUTF16(*record.FindString("name"))});
+      const base::DictValue* record = value.is_dict() ? &value.GetDict() : nullptr;
+      if (!record) continue;
+      const std::string* space_id = record->FindString("space_id");
+      const std::string* id = record->FindString("id");
+      const std::string* parent = record->FindString("parent_id");
+      const std::string* name = record->FindString("name");
+      if (space_id && id && parent && name && *space_id == space.id) out.push_back({*id, *parent, base::UTF8ToUTF16(*name)});
     }
   return out;
 }
@@ -419,6 +428,7 @@ void StartNewSpaceFor(base::WeakPtr<BrowserWindowInterface> browser, std::vector
 struct AcrossMove {
   base::WeakPtr<BrowserWindowInterface> from, to;
   base::FilePath profile;
+  std::string from_space;  // the Space `from` showed when the choice was made
   MoveTarget target;
   std::vector<std::string> identities;  // of the moved pages, in order
   std::vector<MovedPage> pages;         // and how each was in its window
@@ -439,7 +449,10 @@ void AfterMoveAcross(AcrossMove move, bool moved) {
     prefs->SetList(kMoveRecentPref, std::move(list));
   }
   if (!MoveWindowFollows(true, move.target.snooze_until_ms != 0)) return;
+  // Only if the person is still where they started: the window shows the Space it showed at the choice and is the window in use. Otherwise every window is left alone.
+  BrowserWindowInterface* from = move.from.get();
   BrowserWindowInterface* to = move.to.get();
+  if (!from || !from->GetWindow() || !from->GetWindow()->IsActive() || ActiveSpace(from) != move.from_space) return;
   if (!to || !to->GetWindow() || !SwitchSpace(to, move.target.space)) return;
   if (const std::optional<size_t> shown = MovePageToShow(move.pages)) {
     auto* model = to->GetTabStripModel();
@@ -450,9 +463,7 @@ void AfterMoveAcross(AcrossMove move, bool moved) {
       break;
     }
   }
-  BrowserWindowInterface* from = move.from.get();
-  if (from && from->GetWindow()) HandOffToWindow(from, to);
-  else to->GetWindow()->Activate();
+  HandOffToWindow(from, to);
 }
 
 // Moves the tabs to a Space of another Profile (the pages are made there, and leave here only when they have arrived: MoveTabsToOtherProfile).
@@ -474,6 +485,7 @@ void MoveTabsAcross(BrowserWindowInterface* from, const std::vector<tabs::TabInt
   move.from = from->GetWeakPtr();
   move.to = to->GetWeakPtr();
   move.profile = profile_path;
+  move.from_space = ActiveSpace(from);
   move.target = target;
   std::vector<base::WeakPtr<tabs::TabInterface>> weak;
   for (auto* tab : ordered) {
@@ -955,7 +967,7 @@ class MoveToMenu : public ui::SimpleMenuModel, public ui::SimpleMenuModel::Deleg
   }
   // The command id of a new action, or -1 when there is no room for more.
   int Add(Action action) {
-    if (actions_.size() >= kMaxActions) return -1;
+    if (actions_.size() >= ceiling_) return -1;
     actions_.push_back(std::move(action));
     return kFirstCommand + static_cast<int>(actions_.size()) - 1;
   }
@@ -988,6 +1000,7 @@ class MoveToMenu : public ui::SimpleMenuModel, public ui::SimpleMenuModel::Deleg
   std::vector<base::WeakPtr<tabs::TabInterface>> tabs_;
   MoveFacts facts_;
   std::vector<Action> actions_;
+  size_t ceiling_ = kMaxActions;  // the ids a Space's contents may use now (Build)
   std::vector<std::unique_ptr<ui::SimpleMenuModel>> models_;
 };
 
@@ -1010,8 +1023,15 @@ bool MoveToMenu::Build() {
   if (spaces.empty()) return false;
   facts_ = ReadMoveFacts(browser, tabs_);
   const auto presets = crescent::SnoozePresets(base::Time::Now());
+  // Every Space's row and the two fixed items keep their ids; the rest is shared, so that a Profile with thousands of folders cannot use up the others' (move_to_policy.h).
+  const size_t own_count = static_cast<size_t>(std::ranges::count_if(spaces, [](const MoveSpace& space) { return space.own; }));
+  const MoveIdBudget budget = MoveSpaceIdBudget(kMaxActions, own_count, spaces.size() - own_count);
+  size_t rows_after = spaces.size();
   for (const MoveSpace& space : spaces) {
+    --rows_after;
+    ceiling_ = std::min(actions_.size() + (space.own ? budget.per_own : budget.per_other), kMaxActions - 2 - rows_after - 1);
     if (!space.pickable) {
+      ceiling_ = kMaxActions;
       // A Profile with no window open: shown, not to be chosen (the pages are made in one of its windows).
       AddPlace(this, MoveSpaceLabel(space) + u"  (" + kMoveNoWindowNote + u")", space, std::string(), true, -1, /*enabled=*/false);
       continue;
@@ -1027,8 +1047,10 @@ bool MoveToMenu::Build() {
     }
     menu->AddSeparator(ui::NORMAL_SEPARATOR);
     AddSubmenu(menu, u"Remind Me", remind);
+    ceiling_ = kMaxActions;
     AddSubmenu(this, MoveSpaceLabel(space), menu);
   }
+  ceiling_ = kMaxActions;
   AddSeparator(ui::NORMAL_SEPARATOR);
   {
     // One Create a Space panel at a time: with one open, the tabs would not follow this one.
