@@ -4248,7 +4248,8 @@ static std::u16string StartRowMove(BrowserWindowInterface* from, bool is_folder,
   // moves. Pins reach disk through that Profile's session only, so the session is written now and the pages leave here only once the write holds; not in time, it is all taken back.
   AddUnloadedSpaceTabs(to, specs, to_space);
   move->watchdog.Start(FROM_HERE, kMoveWatchdog, base::BindOnce(
-      [](RowMoveToProfile* move) {
+      // (holds the move itself, so that the timer still answers when the session never calls back)
+      [](std::shared_ptr<RowMoveToProfile> move) {
         if (move->finished) return;
         move->finished = true;
         LOG(WARNING) << "a row move is taken back: the receiving Profile did not save in time";
@@ -4256,7 +4257,7 @@ static std::u16string StartRowMove(BrowserWindowInterface* from, bool is_folder,
         NoteRowNotMoved(*move, u"The other Profile did not save the pages in time, so nothing was moved.");
         move->Finish(false);
       },
-      base::Unretained(move.get())));
+      move));
   FlushSession(target, base::BindOnce(&AfterRowSessionWritten, move));
   return std::u16string();
 }
