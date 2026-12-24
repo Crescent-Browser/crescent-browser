@@ -1397,21 +1397,28 @@ void HeldFoldersAreNotCollected() {
 void WindowlessProfilesThatKeepPins() {
   const std::string work = "33333333-3333-4333-8333-333333333333";
   const std::string folder = "bbbbbbbb-0000-4000-8000-000000000001";
-  const std::string registry = std::string("\"workspace_registry\":{\"version\":1,\"spaces\":[{\"id\":\"") + kHome + "\",\"name\":\"Home\"}]},";
-  const std::string folders = std::string("\"sidebar_folders\":{\"version\":1,\"folders\":[{\"id\":\"") + folder + "\",\"name\":\"Reading\",\"space_id\":\"" + kHome + "\",\"parent_id\":\"\"}]},";
-  const std::string kept = "\"kept_pins\":[{\"id\":\"p1\",\"url\":\"https://example.com/a\",\"space\":\"" + std::string(kHome) + "\",\"title\":\"A\",\"name\":\"Mine\",\"snooze\":\"1700000000000\"},"
+  const std::string registry = std::string("\"workspace_registry\":{\"version\":1,\"spaces\":[{\"id\":\"") + kHome + "\",\"name\":\"Home\"}]}";
+  const std::string folders = std::string("\"sidebar_folders\":{\"version\":1,\"folders\":[{\"id\":\"") + folder + "\",\"name\":\"Reading\",\"space_id\":\"" + kHome + "\",\"parent_id\":\"\"}]}";
+  const std::string kept = std::string("\"kept_pins\":[{\"id\":\"p1\",\"url\":\"https://example.com/a\",\"space\":\"") + kHome + "\",\"title\":\"A\",\"name\":\"Mine\",\"snooze\":\"1700000000000\"},"
       "{\"id\":\"p2\",\"url\":\"https://example.com/b\",\"space\":\"" + kHome + "\",\"folder\":\"" + folder + "\",\"favorite\":true},{\"id\":\"p1\",\"url\":\"https://example.com/dup\"},{\"id\":\"\",\"url\":\"x\"},7]";
-  const std::string head = std::string("{\"crescent\":{\"profile_id\":\"") + work + "\",";
-  const std::optional<CollectedProfile> read = ParseWindowlessProfile(head + registry + folders + kept + "}}", "Work");
+  const auto doc = [&](std::vector<std::string> parts) {
+    std::string out = "{\"crescent\":{\"profile_id\":\"" + work + "\"";
+    for (const std::string& part : parts) out += "," + part;
+    return out + "}}";
+  };
+  const std::optional<CollectedProfile> read = ParseWindowlessProfile(doc({registry, folders, kept}), "Work");
   Check(read && read->windowless_read && read->kept_read.size() == 2 && read->folders.size() == 1 && read->folders[0].id == folder && read->folders[0].name == "Reading",
         "a file with a kept list gives the folders and the kept pins, one of an id, the ones with no id or address left out");
-  Check(read && read->kept_read[0].identity == "p1" && read->kept_read[0].name == "Mine" && read->kept_read[0].snooze_until_ms == 1700000000000 && read->kept_read[1].folder == folder && read->kept_read[1].favorite,
+  Check(read && read->kept_read.size() == 2 && read->kept_read[0].identity == "p1" && read->kept_read[0].name == "Mine" && read->kept_read[0].snooze_until_ms == 1700000000000 && read->kept_read[1].folder == folder && read->kept_read[1].favorite,
         "with name, folder, favorite and snooze as the kept list has them");
-  Check(!ParseWindowlessProfile(head + registry + folders + "\"kept_pins\":null}}", "x")->windowless_read && !ParseWindowlessProfile(head + registry + "}}", "x")->windowless_read,
-        "a Profile that kept no list says nothing of its pins (listed as before)");
-  Check(!ParseWindowlessProfile(head + "\"spaces_removed\":true," + registry + kept + "}}", "x")->windowless_read, "one whose last Space was deleted on purpose is listed as before");
-  Check(!ParseWindowlessProfile(head + registry + "\"imported_library\":{\"version\":1,\"tabs\":[]}," + kept + "}}", "x")->windowless_read, "one with an import not finished is not read without a window: its pages are not tabs yet");
-  Check(!ParseWindowlessProfile(head + registry + "\"sidebar_folders\":{\"version\":1,\"folders\":[{\"id\":\"" + folder + "\",\"name\":\"X\",\"space_id\":\"nowhere\",\"parent_id\":\"\"}]}," + kept + "}}", "x")->windowless_read,
+  const auto says_nothing = [&](std::vector<std::string> parts) {
+    const std::optional<CollectedProfile> one = ParseWindowlessProfile(doc(std::move(parts)), "x");
+    return one && !one->windowless_read;
+  };
+  Check(says_nothing({registry, folders, "\"kept_pins\":null"}) && says_nothing({registry, folders}), "a Profile that kept no list says nothing of its pins (listed as before)");
+  Check(says_nothing({"\"spaces_removed\":true", registry, kept}), "one whose last Space was deleted on purpose is listed as before");
+  Check(says_nothing({registry, "\"imported_library\":{\"version\":1,\"tabs\":[]}", kept}), "one with an import not finished is not read without a window: its pages are not tabs yet");
+  Check(says_nothing({registry, "\"sidebar_folders\":{\"version\":1,\"folders\":[{\"id\":\"" + folder + "\",\"name\":\"X\",\"space_id\":\"nowhere\",\"parent_id\":\"\"}]}", kept}),
         "a folder list that does not fit the registry cannot be read as it is: not covered");
   if (!read) return;
   CollectedProfile profile = *read;
