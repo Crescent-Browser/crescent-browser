@@ -951,6 +951,8 @@ class MoveToMenu : public ui::SimpleMenuModel, public ui::SimpleMenuModel::Deleg
   static constexpr int kFirstCommand = 20000;
   // A very large Profile gets the first of its folders only: the ids stay below Chromium's (33000 and up).
   static constexpr size_t kMaxActions = 10000;
+  // What a Space's fixed rows can need: Pin at Top Level five times, Keep in Today, Remind Me and its four times, up to three Recent folders in each of five lists, and a few spare.
+  static constexpr size_t kFixedIdsPerSpace = 32;
   enum class ActionKind { kSubmenu, kPlace, kNewSpace, kFindFolder };
   struct Action {
     ActionKind kind = ActionKind::kPlace;
@@ -987,7 +989,7 @@ class MoveToMenu : public ui::SimpleMenuModel, public ui::SimpleMenuModel::Deleg
     action.kind = ActionKind::kSubmenu;
     if (const int command = Add(std::move(action)); command >= 0) menu->AddSubMenu(command, label, submenu);
   }
-  void AddPlaces(ui::SimpleMenuModel* menu, const MoveSpace& space, int remind);
+  void AddPlaces(ui::SimpleMenuModel* menu, const MoveSpace& space, int remind, size_t folder_ids);
   void AddFolders(ui::SimpleMenuModel* menu, const MoveSpace& space, const std::vector<MoveFolder>& folders, int remind);
   std::u16string RemindLabel(const crescent::SnoozePreset& preset) const;
   // The Space's row: the mark of the Space the tabs are in, as the panel has it, else the Space's icon, then its name (and its Profile's, when another).
@@ -1030,6 +1032,10 @@ bool MoveToMenu::Build() {
   for (const MoveSpace& space : spaces) {
     --rows_after;
     ceiling_ = std::min(actions_.size() + (space.own ? budget.per_own : budget.per_other), kMaxActions - 2 - rows_after - 1);
+    // The Space's fixed rows (Pin at Top Level in the menu and in each reminder time, Keep in Today, the last folders used, Remind Me and its four times) come first;
+    // what is left is shared by the five lists of folders (the menu's and each reminder time's).
+    const size_t room = ceiling_ > actions_.size() ? ceiling_ - actions_.size() : 0;
+    const size_t folder_ids = room > kFixedIdsPerSpace ? (room - kFixedIdsPerSpace) / 5 : 0;
     if (!space.pickable) {
       ceiling_ = kMaxActions;
       // A Profile with no window open: shown, not to be chosen (the pages are made in one of its windows).
@@ -1037,12 +1043,12 @@ bool MoveToMenu::Build() {
       continue;
     }
     auto* menu = NewMenu();
-    AddPlaces(menu, space, -1);
+    AddPlaces(menu, space, -1, folder_ids);
     // Remind me: a time first, then the place; the tabs are pinned there and sleep until then.
     auto* remind = NewMenu();
     for (size_t i = 0; i < presets.size() && i < 4; ++i) {
       auto* places = NewMenu();
-      AddPlaces(places, space, static_cast<int>(i));
+      AddPlaces(places, space, static_cast<int>(i), folder_ids);
       AddSubmenu(remind, RemindLabel(presets[i]), places);
     }
     menu->AddSeparator(ui::NORMAL_SEPARATOR);
@@ -1072,7 +1078,7 @@ bool MoveToMenu::Build() {
 
 // What one Space offers: the top level, Today, the last folders used, then its folders. With a reminder
 // (`remind` an index of the times) the tabs are pinned wherever they go, so Today is not offered.
-void MoveToMenu::AddPlaces(ui::SimpleMenuModel* menu, const MoveSpace& space, int remind) {
+void MoveToMenu::AddPlaces(ui::SimpleMenuModel* menu, const MoveSpace& space, int remind, size_t folder_ids) {
   auto* browser = browser_.get();
   if (!browser) return;
   const auto folders = ReadMoveFolders(space);
@@ -1100,7 +1106,11 @@ void MoveToMenu::AddPlaces(ui::SimpleMenuModel* menu, const MoveSpace& space, in
     menu->AddTitle(u"No folders in this Space");
   } else {
     menu->AddTitle(u"Folders");
+    // The folders use only their share of the ids (the Remind Me times after them are attached first in effect: their rows are counted in the fixed part).
+    const size_t whole = ceiling_;
+    ceiling_ = std::min(ceiling_, actions_.size() + folder_ids);
     AddFolders(menu, space, folders, remind);
+    ceiling_ = whole;
   }
 }
 

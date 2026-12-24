@@ -33,7 +33,7 @@ test('every Space is a submenu of places, each place and each folder with folder
   for (const label of ['Pin at Top Level', 'Keep in Today', 'Remind Me', 'No folders in this Space', 'This Folder', 'Find Folder…'])
     assert.ok(panel.includes(`u"${label}`), `${label} is in the menu`);
   // Remind Me opens the same places once for each of the four times.
-  assert.match(panel, /for \(size_t i = 0; i < presets\.size\(\) && i < 4; \+\+i\) \{[\s\S]{0,200}AddPlaces\(places, space, static_cast<int>\(i\)\);/);
+  assert.match(panel, /for \(size_t i = 0; i < presets\.size\(\) && i < 4; \+\+i\) \{[\s\S]{0,200}AddPlaces\(places, space, static_cast<int>\(i\), folder_ids\);/);
   // Command ids are unique across the whole tree: a Views menu looks an id up in every submenu.
   assert.match(panel, /static constexpr int kFirstCommand = 20000;/);
   assert.match(panel, /static constexpr size_t kMaxActions = 10000;/);

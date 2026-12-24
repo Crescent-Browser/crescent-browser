@@ -150,7 +150,8 @@ struct RowContent {
 inline std::string RowPageState(std::string_view url, bool pinned, std::string_view space, std::string_view folder, std::string_view name,
                                 std::string_view emoji, int64_t snooze_until_ms) {
   std::string out;
-  for (const std::string_view part : {url, std::string_view(pinned ? "pin" : "today"), space, folder, name, emoji, std::string_view(std::to_string(snooze_until_ms))}) {
+  const std::string snooze = std::to_string(snooze_until_ms);  // (a local: a range-for over a braced list does not keep a temporary alive)
+  for (const std::string_view part : {url, std::string_view(pinned ? "pin" : "today"), space, folder, name, emoji, std::string_view(snooze)}) {
     out += part;
     out += '\x1f';
   }
