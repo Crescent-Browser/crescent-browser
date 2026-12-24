@@ -15,7 +15,8 @@
 namespace crescent {
 
 inline constexpr char kProfileIdFile[] = "crescent-profile-id.txt";
-// The marker a folder reserved for a Hub Profile carries (mac_sync.cc): its Profile takes that Hub Profile's id from the join, so the id is never made for it before.
+// The marker a folder reserved for a Hub Profile carries (mac_sync.cc): its Profile takes that Hub Profile's id from the join, so the id is never made for it before. It says "reserved" only until the link is
+// made (ChooseProfileId): the file stays in the folder, but from the link on the folder is an ordinary Profile that may recover its id.
 inline constexpr char kReservationFile[] = ".crescent-first-pull";
 
 // The file's text for `id` (one line).
@@ -27,8 +28,9 @@ inline std::optional<std::string> ParseProfileId(std::string_view text) {
   return base::Uuid::ParseLowercase(id).is_valid() ? std::optional<std::string>(id) : std::nullopt;
 }
 // Whether the Profile whose preference lacks its id takes `from_file`: it is one, and no other Profile of this browser holds it (`used_by_others`: the ids the other loaded Profiles have and the other folders claim).
-inline bool MayTakeProfileId(const std::optional<std::string>& from_file, const std::set<std::string>& used_by_others) {
-  return from_file && !used_by_others.contains(*from_file);
+// `others_unreadable`: a folder's Preferences or id file is there and cannot be read (or is not whole): it may hold the id, so it is not taken until that can be read.
+inline bool MayTakeProfileId(const std::optional<std::string>& from_file, const std::set<std::string>& used_by_others, bool others_unreadable = false) {
+  return from_file && !others_unreadable && !used_by_others.contains(*from_file);
 }
 // Whether the file has to be written for a Profile whose id is `id`: it is missing, unreadable, or says another.
 inline bool ProfileIdFileNeedsWriting(const std::optional<std::string>& on_disk, const std::string& id) { return !on_disk || *on_disk != id; }
@@ -36,20 +38,28 @@ inline bool ProfileIdFileNeedsWriting(const std::optional<std::string>& on_disk,
 // What the one place that settles a Profile's id (profile_id_service.cc) knows when it looks at a Profile that has none.
 struct IdFacts {
   std::optional<std::string> from_file;  // the id its folder's file holds (nullopt: missing, unreadable, not an id)
-  std::set<std::string> used_by_others;  // the ids the other loaded Profiles hold and the other folders claim
+  std::set<std::string> used_by_others;  // the ids the other loaded Profiles hold and the other folders claim (their Preferences files and their id files)
+  bool others_unreadable = false;        // another folder's Preferences or id file is there and cannot be read: it may hold any id
+  bool marker = false;                   // the folder carries the reservation marker (kReservationFile)
   bool new_profile = false;              // made in this run (its Preferences did not exist): it never had an id to lose
   bool pairing_on_disk = false;          // this computer has joined a Hub (a client folder exists): a Profile that was linked has its id in the link
   bool links_known = false;              // the links of that pairing have been read
   std::optional<std::string> linked_id;  // the Hub Profile this folder is linked to (only when links_known)
 };
-enum class IdChoice { kTakeFile, kTakeLink, kWait, kMake };
+enum class IdChoice { kTakeFile, kTakeLink, kWait, kRetry, kMake };  // kWait: until the links are read or made; kRetry: look again soon (a file that could not be read)
 // The id a Profile with none gets, in this order: the file's (when no other Profile has it: a copied folder carries the same file and gets a new id); the Hub Profile its folder is linked to, on a computer that
 // joined (the file is gone too); else a new one. A Profile that is not new, on a computer that joined, waits until the links are read: a made-up id would make it another Profile than the Hub's.
+// A folder reserved for a Hub Profile (the marker) waits for its join while this computer has a pairing, and until the link names it: from then it is an ordinary Profile. What cannot be read of the other
+// folders counts as "may hold it": the id of the file or the link is not taken, and the Profile looks again soon.
+inline bool IsReservedFolder(const IdFacts& facts) {
+  return facts.marker && facts.pairing_on_disk && !(facts.links_known && facts.linked_id);
+}
 inline IdChoice ChooseProfileId(const IdFacts& facts) {
-  if (MayTakeProfileId(facts.from_file, facts.used_by_others)) return IdChoice::kTakeFile;
+  if (IsReservedFolder(facts)) return IdChoice::kWait;
+  if (facts.from_file && !facts.used_by_others.contains(*facts.from_file)) return facts.others_unreadable ? IdChoice::kRetry : IdChoice::kTakeFile;
   if (!facts.new_profile && facts.pairing_on_disk) {
     if (!facts.links_known) return IdChoice::kWait;
-    if (facts.linked_id && base::Uuid::ParseLowercase(*facts.linked_id).is_valid() && !facts.used_by_others.contains(*facts.linked_id)) return IdChoice::kTakeLink;
+    if (facts.linked_id && base::Uuid::ParseLowercase(*facts.linked_id).is_valid() && !facts.used_by_others.contains(*facts.linked_id)) return facts.others_unreadable ? IdChoice::kRetry : IdChoice::kTakeLink;
   }
   return IdChoice::kMake;
 }

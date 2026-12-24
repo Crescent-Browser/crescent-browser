@@ -1804,6 +1804,30 @@ void ProfileIdFile() {
   Check(crescent::ChooseProfileId(facts) == crescent::IdChoice::kTakeLink, "a copied folder (the file's id is held by the original) takes its own link, if it has one");
   facts.pairing_on_disk = false;
   Check(crescent::ChooseProfileId(facts) == crescent::IdChoice::kMake, "or else gets a new id");
+
+  // Finding 12: the reservation marker says "reserved" only until the link is made; and what cannot be read of the other folders counts as "may hold it".
+  crescent::IdFacts reserved;
+  reserved.marker = true;
+  reserved.pairing_on_disk = true;
+  reserved.from_file = id;
+  Check(crescent::ChooseProfileId(reserved) == crescent::IdChoice::kWait, "a folder reserved for a join waits while the links are not read");
+  reserved.links_known = true;
+  Check(crescent::ChooseProfileId(reserved) == crescent::IdChoice::kWait, "and while the links do not name it");
+  reserved.linked_id = hub;
+  Check(crescent::ChooseProfileId(reserved) == crescent::IdChoice::kTakeFile, "once the link is made the marker reserves nothing: the Profile that lost its id takes it back from its file");
+  reserved.from_file = std::nullopt;
+  Check(crescent::ChooseProfileId(reserved) == crescent::IdChoice::kTakeLink, "or from the link");
+  crescent::IdFacts no_join = reserved;
+  no_join.pairing_on_disk = false;
+  no_join.linked_id = std::nullopt;
+  no_join.links_known = false;
+  Check(crescent::ChooseProfileId(no_join) == crescent::IdChoice::kMake, "a marker with no pairing on this computer reserves nothing (the join is gone)");
+  crescent::IdFacts unread;
+  unread.from_file = id;
+  unread.others_unreadable = true;
+  Check(crescent::ChooseProfileId(unread) == crescent::IdChoice::kRetry && !crescent::MayTakeProfileId(id, {}, /*others_unreadable=*/true), "a folder that cannot be read may hold the id: it is not taken, and the Profile looks again");
+  unread.others_unreadable = false;
+  Check(crescent::ChooseProfileId(unread) == crescent::IdChoice::kTakeFile, "and is taken once every folder can be read");
 }
 
 // ids.json is kept twice, and the ids are read from the second copy when the first is missing, empty or not whole (phone_sync_collect.h: ChooseIdsText).
