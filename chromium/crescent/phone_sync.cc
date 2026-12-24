@@ -2251,8 +2251,8 @@ void PhoneSync::NoteDeletionBeforeIt(Deletion deletion, base::OnceCallback<void(
     WhenFoldersLoaded(base::BindOnce(&PhoneSync::NoteDeletionBeforeIt, weak_factory_.GetWeakPtr(), std::move(deletion), std::move(then)));
     return;
   }
-  if (IsHeldFolder(deletion.folder)) {
-    held_deletions_.insert(deletion.path);  // decided here, once: ExpectDeletion and AbandonDeletion go by this, whatever the lists say later
+  if (IsHeldFolder(deletion.folder) || (!deletion.id.empty() && crescent::other_computers::ClaimedByAnotherFolder(ProfileIdClaims().ids, deletion.id, deletion.folder))) {
+    held_deletions_.insert(deletion.path);  // (a folder that holds a Hub Profile's id and is not linked, or whose id another folder holds too: a copy. The Profile lives on in the other folder)  // decided here, once: ExpectDeletion and AbandonDeletion go by this, whatever the lists say later
     deletion.id.clear();
   }
   if (deletion.id.empty()) {
@@ -2442,6 +2442,13 @@ void PhoneSync::JudgeDeletionCertain(const base::FilePath& path) {
   // folder's history never names one. With no certain id the Hub keeps it: nothing is listed, nothing is forgotten.
   std::string id = asked ? asked->id : from_dialog ? pending.deletion.id : VerifiedIdOf(path);
   if (from_dialog && !pending.deletion.id.empty() && pending.deletion.id != id) id.clear();
+  // Another folder holds the same id (a copy of a Profile folder, registered as a Profile): the Profile is not gone, and nothing of it is deleted on the Hub. Looked at when the deletion is certain, as at the press.
+  if (!id.empty() && crescent::other_computers::ClaimedByAnotherFolder(ProfileIdClaims().ids, id, pending.deletion.folder)) {
+    pending.deletion.id.clear();
+    if (asked) ForgetAsked(*asked);
+    base::SequencedTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE, base::BindOnce(&PhoneSync::OnDeletionCertain, weak_factory_.GetWeakPtr(), std::move(pending)));
+    return;
+  }
   if (auto* manager = g_browser_process->profile_manager()) {
     if (Profile* loaded = manager->GetProfileByPath(path)) {
       const std::string now = loaded->GetPrefs()->GetString(kProfileSyncIdPref);

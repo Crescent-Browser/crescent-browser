@@ -22,6 +22,15 @@ namespace crescent::other_computers {
 using LinkedFolders = std::map<std::string, std::set<std::string>>;
 // Who claims each Hub Profile id: id -> the folders of the browser's Profiles that carry it in their crescent.profile_id.
 using IdClaims = std::map<std::string, std::set<std::string>>;
+// Whether a folder OTHER than `folder` claims the Profile id `id` (a copy of a Profile folder that is registered as a Profile holds the id of the original): deleting `folder` must not delete the Hub's Profile then,
+// since the Profile lives on in the other folder.
+inline bool ClaimedByAnotherFolder(const std::map<std::string, std::set<std::string>>& claims, const std::string& id, const std::string& folder) {
+  const auto found = claims.find(id);
+  if (found == claims.end()) return false;
+  for (const std::string& other : found->second)
+    if (other != folder) return true;
+  return false;
+}
 
 // The Profile folders the computer that HOSTS the Hub shows a Hub Profile's sections in: the one folder that is that Profile (an id read in two folders is not any one's). `known` is what the host
 // last read, Hub Profile id -> the folder it read it in (kept between runs); `claims` is who claims each id now, id -> the folders of the browser's Profiles that carry it (a restored copy of a

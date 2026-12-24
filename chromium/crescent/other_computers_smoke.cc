@@ -646,9 +646,19 @@ void MenuTallyBalancesEveryOpen() {
   Check(menus.Closed(b) && !menus.AnyOpen(), "closing the last leaves none");
 }
 
+// Review 3, point 4: a copy of a Profile folder that is registered as a Profile holds the original's id: deleting the copy must not delete the Hub's Profile.
+void ACopyOfAProfileFolder() {
+  const IdClaims claims = {{"id-a", {"Default", "Profile 2"}}, {"id-b", {"Profile 3"}}};
+  Check(ClaimedByAnotherFolder(claims, "id-a", "Profile 2"), "the copy's id is held by the original too: its deletion is not the Profile's");
+  Check(ClaimedByAnotherFolder(claims, "id-a", "Default"), "and the other way round");
+  Check(!ClaimedByAnotherFolder(claims, "id-b", "Profile 3"), "a Profile that only this folder holds is deleted");
+  Check(!ClaimedByAnotherFolder(claims, "id-z", "Profile 3") && !ClaimedByAnotherFolder({}, "id-a", "Default"), "an id nobody holds, or no claims at all");
+}
+
 int main() {
 #ifndef CRESCENT_RULES_ONLY
   CHECK(base::i18n::InitializeICU());  // GURL's IDNA tables: an international host name is turned into punycode with ICU
+  ACopyOfAProfileFolder();
   GroupingAndOrder();
   LabelsAndFallbacks();
   TwoDevicesOneLabel();
