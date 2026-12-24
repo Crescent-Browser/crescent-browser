@@ -169,10 +169,65 @@ struct SyncHoldFacts {
   bool joined = false;         // this computer joined the account's library, on Crescent Cloud or on a Hub
   bool being_deleted = false;  // the person deletes this Profile
   bool ephemeral = false;      // this Profile goes when its last window closes, and is only then deleted
-  bool other_signed_in = false;  // another loaded Profile is signed in too: a Mac that joined syncs with one, and closing either window is how the person says which
+  bool not_account_profile = false;  // another Profile is the one the account is signed in on here (AccountProfileFolder): only that one is held
 };
 inline bool KeepsProfileForSync(const SyncHoldFacts& f) {
-  return f.signed_in && (f.hosts_hub || f.joined) && !f.being_deleted && !f.ephemeral && !f.other_signed_in;
+  return f.signed_in && (f.hosts_hub || f.joined) && !f.being_deleted && !f.ephemeral && !f.not_account_profile;
+}
+
+// ---- The Profile the account is signed in on, here (docs/plans/all-profiles-sync.md, section 9) ----
+// Two Profiles of one computer may be signed in to one account. Sync (the joined computer's loop, the hold of the Profile with no window, what starts at launch) uses ONE of them, chosen by
+// the same rule whatever windows are open, so that closing a window never changes who syncs: the one that hosts the Hub, else `Default`, else the lowest folder (Profile 2 before Profile 10).
+struct AccountCandidate {
+  std::string folder;      // the Profile's folder name ("Default", "Profile 1")
+  std::string account_id;  // "" when its session has no account id (an older session)
+  bool hosts_hub = false;  // known only for a Profile that is loaded: the account service says this Profile hosts the Hub
+};
+inline bool FolderComesBefore(const std::string& x, const std::string& y) {
+  const bool first_x = x == "Default", first_y = y == "Default";
+  if (first_x != first_y) return first_x;
+  return x.size() != y.size() ? x.size() < y.size() : x < y;
+}
+// The folder of the account's Profile, "" when there is none or the Profiles are not of one account: with several, a session with no account id cannot be told from another account's.
+inline std::string AccountProfileFolder(const std::vector<AccountCandidate>& signed_in) {
+  if (signed_in.empty()) return std::string();
+  if (signed_in.size() > 1) {
+    if (signed_in.front().account_id.empty()) return std::string();
+    for (const AccountCandidate& one : signed_in) {
+      if (one.account_id != signed_in.front().account_id) return std::string();
+    }
+  }
+  const AccountCandidate* best = nullptr;
+  for (const AccountCandidate& one : signed_in) {
+    if (!best || (one.hosts_hub && !best->hosts_hub) || (one.hosts_hub == best->hosts_hub && FolderComesBefore(one.folder, best->folder))) best = &one;
+  }
+  return best->folder;
+}
+// What the browser has recorded at the start (Local State's folder -> account id, kProfileAccountsPref), as candidates: the folders whose account is known, none for an empty id.
+inline std::vector<AccountCandidate> RecordedCandidates(const base::DictValue& recorded) {
+  std::vector<AccountCandidate> out;
+  for (const auto [folder, id] : recorded) {
+    if (id.is_string() && !id.GetString().empty()) out.push_back({folder, id.GetString(), false});
+  }
+  return out;
+}
+// Whether the browser loads the account's Profile at its start, with no window: sync is set up on this computer (a pairing is saved, or it hosts a Hub), a Profile is named, it is not loaded
+// already, the first-run flow is not open, and its last try is not resting.
+struct LaunchLoadFacts {
+  bool sync_set_up = false;
+  bool welcome_open = false;
+  bool loaded = false;
+  bool resting = false;
+  bool unusable = false;  // ephemeral, omitted, managed, marked for deletion, or not in the list of Profiles
+};
+inline bool LoadsAccountProfileAtLaunch(const std::string& folder, const LaunchLoadFacts& f) {
+  return !folder.empty() && f.sync_set_up && !f.welcome_open && !f.loaded && !f.resting && !f.unusable;
+}
+// How long a failed load rests: 15 s, doubling to 10 minutes.
+inline base::TimeDelta LaunchLoadRest(int failures) {
+  base::TimeDelta rest = base::Seconds(15);
+  for (int i = 1; i < failures && rest < base::Minutes(10); ++i) rest *= 2;
+  return std::min(rest, base::Minutes(10));
 }
 
 // The "error" of an OAuth error response, or empty.

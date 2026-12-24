@@ -1052,13 +1052,43 @@ void ProfileKeptForSync() {
   CHECK(!KeepsProfileForSync({.hosts_hub = true, .joined = true}));
   CHECK(!KeepsProfileForSync({.signed_in = true, .hosts_hub = true, .joined = true, .being_deleted = true}));
   CHECK(!KeepsProfileForSync({.signed_in = true, .joined = true, .ephemeral = true}));
-  // Two Profiles signed in: neither is kept, so that closing one leaves the other to sync.
-  CHECK(!KeepsProfileForSync({.signed_in = true, .joined = true, .other_signed_in = true}));
+  // Two Profiles signed in to one account: only the account's Profile is kept (AccountProfileFolder), whichever window closes.
+  CHECK(!KeepsProfileForSync({.signed_in = true, .joined = true, .not_account_profile = true}));
+}
+
+void AccountProfileChoice() {
+  using namespace crescent::cloud;
+  const auto pick = [](std::vector<AccountCandidate> c) { return AccountProfileFolder(c); };
+  CHECK(pick({}) == "");
+  CHECK(pick({{"Profile 3", "acc", false}}) == "Profile 3");
+  CHECK(pick({{"Profile 3", "acc", false}, {"Default", "acc", false}}) == "Default");
+  CHECK(pick({{"Profile 10", "acc", false}, {"Profile 2", "acc", false}}) == "Profile 2");  // (Profile 2 before Profile 10)
+  CHECK(pick({{"Default", "acc", false}, {"Profile 4", "acc", true}}) == "Profile 4");        // (the one that hosts the Hub comes first)
+  CHECK(pick({{"Default", "a", false}, {"Profile 1", "b", false}}) == "");                    // (two accounts: none is chosen for the person)
+  CHECK(pick({{"Default", "", false}, {"Profile 1", "", false}}) == "");                      // (sessions with no account id cannot be told apart)
+  CHECK(pick({{"Profile 1", "", false}}) == "Profile 1");                                      // (one older session: the only Profile)
+  // What Local State says at the start, before anything is loaded.
+  base::DictValue recorded;
+  recorded.Set("Profile 1", "acc");
+  recorded.Set("Default", "");
+  CHECK(pick(RecordedCandidates(recorded)) == "Profile 1");
+  // Loaded at the start only when sync is set up here, nothing else is in the way, and it is not loaded already.
+  const LaunchLoadFacts ok{.sync_set_up = true};
+  CHECK(LoadsAccountProfileAtLaunch("Default", ok));
+  CHECK(!LoadsAccountProfileAtLaunch("", ok));
+  CHECK(!LoadsAccountProfileAtLaunch("Default", {}));  // (a person who does not sync: nothing is loaded)
+  CHECK(!LoadsAccountProfileAtLaunch("Default", {.sync_set_up = true, .welcome_open = true}));
+  CHECK(!LoadsAccountProfileAtLaunch("Default", {.sync_set_up = true, .loaded = true}));
+  CHECK(!LoadsAccountProfileAtLaunch("Default", {.sync_set_up = true, .resting = true}));
+  CHECK(!LoadsAccountProfileAtLaunch("Default", {.sync_set_up = true, .unusable = true}));  // (ephemeral, managed, being deleted, gone)
+  CHECK(LaunchLoadRest(1) == base::Seconds(15) && LaunchLoadRest(2) == base::Seconds(30) && LaunchLoadRest(3) == base::Seconds(60));
+  CHECK(LaunchLoadRest(20) == base::Minutes(10));
 }
 
 int main() {
   HostedCrescentCloud();
   ProfileKeptForSync();
+  AccountProfileChoice();
   Classification();
   HubMoveAnswers();
   NativeSocialSignIn();

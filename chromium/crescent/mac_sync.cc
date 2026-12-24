@@ -1187,9 +1187,9 @@ Profile* MacSync::SignedInProfile() const {
     }
     return first;
   }
-  const std::vector<base::FilePath> paths = cloud::CloudAccount::SignedInPaths();
-  if (paths.size() != 1) return nullptr;  // none, or several accounts: no Profile is chosen for the person
-  return manager->GetProfileByPath(paths[0]);
+  // One Profile is the account's (cloud_account_policy.h: AccountProfileFolder), whichever others are signed in to the same account too; several accounts: none is chosen for the person.
+  const base::FilePath path = cloud::CloudAccount::AccountProfilePath();
+  return path.empty() ? nullptr : manager->GetProfileByPath(path);
 }
 
 bool MacSync::Eligible(Profile** candidate) const {
@@ -1814,10 +1814,17 @@ MacSync::LibraryWork MacSync::LibraryWorkNow() {
   }
   remotes.insert(pending_remotes_.begin(), pending_remotes_.end());
   std::set<std::string> held = ours;
+  Profile* account_profile = SignedInProfile();
+  cloud::CloudAccount* signed_in_account = account_profile ? cloud::CloudAccount::ForProfile(account_profile) : nullptr;
   held.insert(kept_folders_.begin(), kept_folders_.end());
   held.insert(pull_.kept_apart);
   for (const auto& [folder, remote] : relink_pairs_) held.insert(folder);
-  for (const base::FilePath& path : cloud::CloudAccount::SignedInPaths()) held.insert(path.BaseName().AsUTF8Unsafe());
+  for (const base::FilePath& path : cloud::CloudAccount::SignedInPaths()) {
+    // (A Profile signed in to the account's own account is an ordinary Profile of the library, whichever the account's Profile is; one of another account is not the library's.)
+    auto* account = ProfileOfFolder(path.BaseName().AsUTF8Unsafe()) ? cloud::CloudAccount::ForProfile(ProfileOfFolder(path.BaseName().AsUTF8Unsafe())) : nullptr;
+    const bool same_account = account && signed_in_account && account->AccountId() == signed_in_account->AccountId();
+    if (!same_account || path == cloud::CloudAccount::AccountProfilePath()) held.insert(path.BaseName().AsUTF8Unsafe());
+  }
   LibraryMemory memory = ReadLibraryMemory();
   if (replica.hosted && !memory.known) {
     std::set<std::string> unlinked;

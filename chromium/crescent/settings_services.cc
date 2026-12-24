@@ -439,6 +439,8 @@ void EnsureSettingsServices(BrowserWindowInterface* browser) {
 #if BUILDFLAG(IS_MAC)
   // Every kind of window and a private one too: a plan that ended covers them all, from the first window of a start.
   ResumeLibraryMoves(browser->GetProfile());
+  // Sync starts with the browser: the Profile the account is signed in on is loaded now, whichever Profile this window is of (crescent/cloud_account_policy.h: AccountProfileFolder).
+  cloud::CloudAccount::StartAtLaunch();
 #endif
   if (browser->GetType() != BrowserWindowInterface::TYPE_NORMAL) return;
   // Every regular Profile gets its sync id, or takes it back from its folder's file, as soon as it is loaded (crescent/profile_id_service.h; a no-op after the first call).

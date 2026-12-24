@@ -34,6 +34,7 @@
 #include "chrome/browser/profiles/profile_attributes_storage.h"
 #include "chrome/browser/profiles/profile_manager.h"
 #include "chrome/browser/profiles/profile_manager_observer.h"
+#include "chrome/browser/ui/profiles/profile_picker.h"
 #include "components/os_crypt/async/browser/os_crypt_async.h"
 #include "crescent/phone_sync.h"
 #include "components/os_crypt/async/common/encryptor.h"
@@ -221,15 +222,14 @@ void CloudAccount::HoldProfileForSync() {
   auto* manager = g_browser_process ? g_browser_process->profile_manager() : nullptr;
   if (!manager || !g_browser_process->local_state()) return;
   const auto* entry = manager->GetProfileAttributesStorage().GetProfileAttributesWithPath(profile_->GetPath());
-  const bool other = std::ranges::any_of(LiveAccounts(), [this](const CloudAccount* account) {
-    return account != this && account->session_ && account->phase_ == Phase::kSignedIn;
-  });
+  const base::FilePath account_path = AccountProfilePath();
+  const bool not_account_profile = account_path.empty() || account_path != profile_->GetPath();
   const bool keep = KeepsProfileForSync({.signed_in = session_ && (phase_ == Phase::kSignedIn || phase_ == Phase::kSigningOut),
                                          .hosts_hub = HostsHubHere(),
                                          .joined = ReplicaJoined(),
                                          .being_deleted = IsProfileDirectoryMarkedForDeletion(profile_->GetPath()),
                                          .ephemeral = entry && entry->IsEphemeral(),
-                                         .other_signed_in = other});
+                                         .not_account_profile = not_account_profile});
   if (!keep) {
     sync_hold_.reset();  // (with no window open the Profile is unloaded soon after, not in this call)
     return;
@@ -237,6 +237,84 @@ void CloudAccount::HoldProfileForSync() {
   if (sync_hold_ || browser_shutdown::HasShutdownStarted()) return;
   DeletedProfiles::Watch();
   sync_hold_ = ScopedProfileKeepAlive::TryAcquire(profile_, ProfileKeepAliveOrigin::kBackgroundSync);
+  if (sync_hold_) launch_hold_.reset();  // (the account's own hold has the Profile now)
+}
+
+// static
+base::FilePath CloudAccount::AccountProfilePath() {
+  std::vector<AccountCandidate> signed_in;
+  for (const CloudAccount* account : LiveAccounts()) {
+    if (!account->session_ || (account->phase_ != Phase::kSignedIn && account->phase_ != Phase::kSigningOut)) continue;
+    signed_in.push_back({account->profile_->GetPath().BaseName().AsUTF8Unsafe(), account->session_->account_id, account->HostsHubHere()});
+  }
+  const std::string folder = AccountProfileFolder(signed_in);
+  if (folder.empty()) return base::FilePath();
+  for (const CloudAccount* account : LiveAccounts()) {
+    if (account->session_ && account->profile_->GetPath().BaseName().AsUTF8Unsafe() == folder) return account->profile_->GetPath();
+  }
+  return base::FilePath();
+}
+
+namespace {
+int g_launch_load_failures = 0;
+base::TimeTicks g_launch_load_rests_until;
+bool g_launch_load_running = false;
+}  // namespace
+
+// static
+void CloudAccount::StartAtLaunch() {
+  LoadAccountProfileAtLaunch();
+}
+
+// static
+void CloudAccount::LoadAccountProfileAtLaunch() {
+  auto* manager = g_browser_process ? g_browser_process->profile_manager() : nullptr;
+  auto* local = g_browser_process ? g_browser_process->local_state() : nullptr;
+  if (!manager || !local || g_launch_load_running || browser_shutdown::HasShutdownStarted()) return;
+  // Nothing to do for a person who does not sync: no pairing and no Hub on this computer.
+  const bool sync_set_up = !local->GetDict(kAccountReplicasPref).empty() || !local->GetString(kAccountReplicaPref).empty() || !local->GetString(kHubOwnerPref).empty();
+  if (!sync_set_up) return;
+  // Profiles that are loaded and signed in decide first (one may host the Hub); the folders recorded at sign-in say the rest.
+  std::vector<AccountCandidate> candidates = RecordedCandidates(local->GetDict(kProfileAccountsPref));
+  for (const CloudAccount* account : LiveAccounts()) {
+    if (!account->session_ || account->phase_ != Phase::kSignedIn) continue;
+    const std::string folder = account->profile_->GetPath().BaseName().AsUTF8Unsafe();
+    std::erase_if(candidates, [&](const AccountCandidate& one) { return one.folder == folder; });
+    candidates.push_back({folder, account->session_->account_id, account->HostsHubHere()});
+  }
+  const std::string folder = AccountProfileFolder(candidates);
+  const base::FilePath path = manager->user_data_dir().Append(base::FilePath::FromUTF8Unsafe(folder));
+  LaunchLoadFacts facts;
+  facts.sync_set_up = true;
+  facts.welcome_open = ProfilePicker::IsFirstRunOpen();
+  facts.loaded = !folder.empty() && manager->GetProfileByPath(path);
+  facts.resting = base::TimeTicks::Now() < g_launch_load_rests_until;
+  const ProfileAttributesEntry* entry = folder.empty() ? nullptr : manager->GetProfileAttributesStorage().GetProfileAttributesWithPath(path);
+  facts.unusable = !entry || entry->IsOmitted() || entry->IsEphemeral() || IsProfileDirectoryMarkedForDeletion(path) || entry->GetIsManaged() == signin::Tribool::kTrue || entry->UserAcceptedAccountManagement();
+  if (!LoadsAccountProfileAtLaunch(folder, facts)) return;
+  g_launch_load_running = true;
+  manager->LoadProfileByPath(path, /*incognito=*/false, base::BindOnce(&CloudAccount::OnAccountProfileLoaded, folder));
+}
+
+// static
+void CloudAccount::OnAccountProfileLoaded(std::string folder, Profile* profile) {
+  g_launch_load_running = false;
+  if (!profile || browser_shutdown::HasShutdownStarted()) {
+    g_launch_load_rests_until = base::TimeTicks::Now() + LaunchLoadRest(++g_launch_load_failures);
+    return;
+  }
+  g_launch_load_failures = 0;
+  CloudAccount* account = ForProfile(profile);
+  if (!account) return;
+  // The loader holds the Profile until its own account hold has it, and lets go when it turns out not to be signed in (or not the account's): then it unloads as any Profile does.
+  account->launch_hold_ = ScopedProfileKeepAlive::TryAcquire(profile, ProfileKeepAliveOrigin::kBackgroundSync);
+  account->StartLinking();
+  account->Refresh();
+  account->release_launch_hold_timer_.Start(FROM_HERE, base::Minutes(2), base::BindOnce(&CloudAccount::ReleaseLaunchHold, base::Unretained(account)));
+}
+
+void CloudAccount::ReleaseLaunchHold() {
+  launch_hold_.reset();  // by now the session has been read: a signed-in account has its own hold, anything else may unload
 }
 
 // static
@@ -493,6 +571,7 @@ void CloudAccount::OnLoaded(std::optional<StoredSession> saved) {
     RecordAccount();
     ResumeFromLegacyStop();
     WatchJoinForRemoval();
+    RefreshSyncHolds();  // (it may be the account's Profile: loaded at the start with no window, it is held from here)
   }
   Notify();
   if (session_) CheckSession();

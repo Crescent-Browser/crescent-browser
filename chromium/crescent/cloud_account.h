@@ -233,8 +233,15 @@ class CloudAccount : public base::SupportsUserData::Data {
   // its session has no account id (an older one); with several, a session with no id cannot be told from another account's, so they do not share one. A phone of that account is let in
   // by the one Profile that links (cloud_account_policy.h: ProfileThatLinksPhones); PhoneSync asks this where it used to ask for exactly one Profile.
   static bool SignedInProfilesShareOneAccount();
+  // The loaded signed-in Profile that is the account's here (cloud_account_policy.h: AccountProfileFolder), empty when there is none or they are of several accounts. Sync uses this one.
+  static base::FilePath AccountProfilePath();
+  // Asked at every window that opens (cheap when there is nothing to do): when sync is set up on this computer (a pairing is saved or it hosts a Hub) and the Profile the account is recorded on is not loaded, it is
+  // loaded with no window, so that sync starts with the browser and not with a window of that Profile. A failed load rests (LaunchLoadRest). A no-op for a person who does not sync.
+  static void StartAtLaunch();
 
  private:
+  static void LoadAccountProfileAtLaunch();
+  static void OnAccountProfileLoaded(std::string folder, Profile* profile);
   class SocialAttempt;
   class DeletedProfiles;
   enum class Phase { kNotLoaded, kLoading, kSignedOut, kSignedIn, kSigningOut };
@@ -409,6 +416,10 @@ class CloudAccount : public base::SupportsUserData::Data {
   // The same for every loaded Profile: one that signs in, signs out or closes changes what the others do.
   static void RefreshSyncHolds();
   std::unique_ptr<ScopedProfileKeepAlive> sync_hold_;
+  // The loader's own hold on the account's Profile at launch, until HoldProfileForSync has it (or it was not the account's after all).
+  std::unique_ptr<ScopedProfileKeepAlive> launch_hold_;
+  base::OneShotTimer release_launch_hold_timer_;
+  void ReleaseLaunchHold();
   bool link_busy_ = false;     // a look (and its answer) is under way
   base::TimeTicks link_started_;
   base::OneShotTimer link_timer_;
