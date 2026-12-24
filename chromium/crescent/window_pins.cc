@@ -1785,6 +1785,27 @@ std::set<std::string> RemovedProfilePins(Profile* profile) {
   return out;
 }
 
+namespace {
+// A pin made or removed is in the session file within a moment, not after the session's 2.5 s save timer: a browser killed in between
+// (a crash, a power cut, a force quit) must not lose it. After the movement has started: this is not on the way to the first frame.
+void SaveSessionSoon(Profile* profile) {
+  static bool queued = false;
+  if (queued) return;
+  queued = true;
+  base::SingleThreadTaskRunner::GetCurrentDefault()->PostDelayedTask(
+      FROM_HERE,
+      base::BindOnce(
+          [](base::WeakPtr<Profile> profile) {
+            queued = false;
+            if (!profile) return;
+            if (auto* service = SessionServiceFactory::GetForProfileIfExisting(profile.get()))
+              service->SaveNowAndReply(base::DoNothing());
+          },
+          profile->GetWeakPtr()),
+      base::Milliseconds(100));
+}
+}  // namespace
+
 void NotifyPinChanged(content::WebContents* contents, PinChangeKind kind) {
   TRACE_EVENT0("views", "Crescent.NotifyPinChanged");
   if (!contents) return;
@@ -1804,6 +1825,7 @@ void NotifyPinChanged(content::WebContents* contents, PinChangeKind kind) {
   } else if (PinReportReplaces(same->kind, same->facts.pinned, kind, note.facts.pinned)) {
     *same = std::move(note);
   }
+  if (kind == PinChangeKind::kPin || kind == PinChangeKind::kPinnedHere) SaveSessionSoon(profile);
   // A moment later: the tab strip has settled (a tab made a pin is moved into
   // the pinned part after the stash is written), and a burst is one pass.
   PostFlush(base::Milliseconds(150));
