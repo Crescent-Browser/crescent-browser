@@ -31,7 +31,8 @@ function differs(a, b) {
 function analyse(sample) {
   const rec = sample.recording;
   if (!rec) return null;
-  const frames = rec.frames;
+  // The 'sync' snapshot is taken right after the command, before any layout: rows hold the old lists' coordinates. Only real frames count.
+  const frames = rec.frames.filter(f => f.kind !== 'sync');
   const before = frames[0];
   const token = sample.target;
   const rowOf = f => f.tabs.find(t => t.n.includes(token));

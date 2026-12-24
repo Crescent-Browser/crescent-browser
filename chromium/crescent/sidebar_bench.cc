@@ -572,6 +572,36 @@ class SidebarBench {
           return b->window_ && chrome::ExecuteCommand(b->window_.get(), IDC_WINDOW_PIN_TAB);
         }, self),
         /*frames=*/true});
+    // Cmd+D, and again 80 ms later (in the middle of the movement): the row turns round.
+    steps_.push_back({"pin_double_press", 4,
+        base::BindRepeating([](SidebarBench* b, int i) {
+          const int today = std::max(1, b->spec_.today / static_cast<int>(std::max<size_t>(1, b->spaces_.size())));
+          b->target_ = TodayToken(0, std::min(today - 1, 2 + i));
+          return b->Hover("TabView", b->target_) && b->Click("TabView", b->target_);
+        }, self),
+        base::BindRepeating([](SidebarBench* b, int) {
+          if (!b->window_ || !chrome::ExecuteCommand(b->window_.get(), IDC_WINDOW_PIN_TAB)) return false;
+          base::SingleThreadTaskRunner::GetCurrentDefault()->PostDelayedTask(
+              FROM_HERE, base::BindOnce([](base::WeakPtr<SidebarBench> bench) {
+                if (bench && bench->window_) chrome::ExecuteCommand(bench->window_.get(), IDC_WINDOW_PIN_TAB);
+              }, b->weak_.GetWeakPtr()), base::Milliseconds(80));
+          return true;
+        }, self),
+        /*frames=*/true});
+    // A Today page the list is scrolled away from (the sidebar shows the top; the row is far below), pinned and then unpinned.
+    steps_.push_back({"pin_offscreen", 4,
+        base::BindRepeating([](SidebarBench* b, int i) {
+          if (i % 2 == 1) return true;
+          const int today = std::max(1, b->spec_.today / static_cast<int>(std::max<size_t>(1, b->spaces_.size())));
+          b->target_ = TodayToken(0, today - 1 - i / 2);
+          if (!b->Hover("TabView", b->target_) || !b->Click("TabView", b->target_)) return false;
+          b->Reveal("TabView", PinToken(0, 0));  // the first Favorite: the top of the list
+          return true;
+        }, self),
+        base::BindRepeating([](SidebarBench* b, int) {
+          return b->window_ && chrome::ExecuteCommand(b->window_.get(), IDC_WINDOW_PIN_TAB);
+        }, self),
+        /*frames=*/true});
     // The same on a pin that lives in a folder (it goes to Today, without its folder).
     steps_.push_back({"unpin_folder_pin", 2,
         base::BindRepeating([](SidebarBench* b, int i) {
