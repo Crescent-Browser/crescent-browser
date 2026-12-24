@@ -156,7 +156,10 @@ removals::Marker NewMarker(const char* type, const std::string& thing) {
 void AddMarkers(PrefService* prefs, const std::vector<removals::Marker>& added) {
   if (!prefs->FindPreference(kRemovalMarkersPref)) return;
   std::vector<removals::Marker> markers = ReadRemovalMarkers(prefs);
-  bool changed = false;
+  // A marker that has ended (and waits to be dropped) stands for nothing: a thing deleted again after an undo gets a new marker of its own, whatever the old one is still waiting for.
+  const size_t before = markers.size();
+  std::erase_if(markers, [](const removals::Marker& marker) { return RemovalLedger::Get()->IsEnded(marker.id); });
+  bool changed = markers.size() != before;
   for (const removals::Marker& marker : added) changed = removals::AddMarker(&markers, marker) || changed;
   if (changed) WriteRemovalMarkers(prefs, markers);
 }
@@ -315,6 +318,8 @@ void RemovalLedger::Bind(const base::FilePath& file, const std::string& vault) {
   ++generation_;
   path_ = file;
   ready_ = false;
+  ending_.clear();
+  writing_.clear();
   reading_vault_ = vault;
   FileRunner()->PostTaskAndReplyWithResult(FROM_HERE, base::BindOnce(&phone_sync::ReadSyncFile, file),
                                            base::BindOnce(&RemovalLedger::OnRead, weak_factory_.GetWeakPtr(), generation_, file, vault));
@@ -323,6 +328,8 @@ void RemovalLedger::Bind(const base::FilePath& file, const std::string& vault) {
 void RemovalLedger::Unbind() {
   ++generation_;
   ready_ = false;
+  ending_.clear();
+  writing_.clear();
   path_.clear();
   reading_vault_.clear();
   file_ = removals::File();
@@ -351,17 +358,8 @@ void RemovalLedger::OnRead(uint64_t generation, base::FilePath file, std::string
   }
 }
 
-void RemovalLedger::Write(base::OnceClosure then) {
-  FileRunner()->PostTaskAndReplyWithResult(FROM_HERE, base::BindOnce(&WriteFile, path_, Serialize(file_)),
-                                           base::BindOnce(
-                                               [](base::OnceClosure then, bool ok) {
-                                                 if (!ok) {
-                                                   LOG(WARNING) << "removals: removals.json could not be kept; the markers stay";
-                                                   return;
-                                                 }
-                                                 if (then) std::move(then).Run();
-                                               },
-                                               std::move(then)));
+void RemovalLedger::Write(removals::File content, base::OnceCallback<void(bool)> then) {
+  FileRunner()->PostTaskAndReplyWithResult(FROM_HERE, base::BindOnce(&WriteFile, path_, Serialize(content)), std::move(then));
 }
 
 void RemovalLedger::Ended(const std::set<std::string>& ids) {
@@ -370,11 +368,31 @@ void RemovalLedger::Ended(const std::set<std::string>& ids) {
     waiting_ended_.insert(ids.begin(), ids.end());
     return;
   }
-  if (removals::Finish(&file_, ids)) {
-    Write(base::BindOnce(&RemovalLedger::DropEnded, weak_factory_.GetWeakPtr(), ids));  // the file first, then the preferences
-  } else {
-    DropEnded(ids);
+  std::set<std::string> on_disk, fresh;
+  for (const std::string& id : ids) {
+    if (file_.IsFinished(id)) on_disk.insert(id);
+    else if (!writing_.count(id)) fresh.insert(id);
+    if (!file_.IsFinished(id)) ending_.insert(id);
   }
+  if (!on_disk.empty()) DropEnded(on_disk);  // the file says it: dropped now
+  if (fresh.empty()) return;
+  writing_.insert(fresh.begin(), fresh.end());
+  // The file as it will be: what is on disk, what is being written and these (a write started before this one may not have come back, and this one must not leave its ids out).
+  removals::File next = file_;
+  removals::Finish(&next, writing_);
+  Write(next, base::BindOnce(&RemovalLedger::OnWritten, weak_factory_.GetWeakPtr(), generation_, next, fresh));
+}
+
+void RemovalLedger::OnWritten(uint64_t generation, removals::File written, std::set<std::string> ids, bool ok) {
+  if (generation != generation_) return;
+  for (const std::string& id : ids) writing_.erase(id);
+  if (!ok) {
+    LOG(WARNING) << "removals: removals.json could not be kept; the markers stay";  // they stay in the preferences and in `ending_`, and the next look ends them again
+    return;
+  }
+  file_ = std::move(written);
+  for (const std::string& id : ids) ending_.erase(id);
+  DropEnded(ids);  // the file first, then the preferences
 }
 
 void RemovalLedger::DropEnded(const std::set<std::string>& ids) {

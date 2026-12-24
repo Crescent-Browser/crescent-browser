@@ -1,6 +1,7 @@
 // Copyright 2026 Crescent Authors. MIT License.
 // The commit that says whether the preferences reached the file (crescent/prefs_on_disk.h). A write is made to fail by a folder standing where the file belongs.
 #include <cstdio>
+#include <functional>
 #include <iostream>
 #include <optional>
 #include <set>
@@ -14,6 +15,7 @@
 #include "base/functional/bind.h"
 #include "base/run_loop.h"
 #include "base/task/single_thread_task_executor.h"
+#include "base/task/single_thread_task_runner.h"
 #include "base/task/thread_pool/thread_pool_instance.h"
 #include "base/time/time.h"
 #include "base/values.h"
@@ -25,6 +27,7 @@
 #include "crescent/import_persistence.h"
 #include "components/prefs/in_memory_pref_store.h"
 #include "crescent/prefs_on_disk.h"
+#include "crescent/removal_ledger.h"
 #include "crescent/removal_prefs.h"
 #include "crescent/workspace_registry.h"
 #include "crescent/folder_registry.h"
@@ -184,6 +187,60 @@ void EveryThingGetsItsOwnMarker() {
   Check(crescent::ReadRemovalMarkers(prefs.get()).size() == 2, "one marker for a thing");
 }
 
+// Finding 7: "finished" is what is on disk. A marker whose write is going or failed stays in the preferences, and a thing deleted again after an undo gets a marker of its own.
+bool WaitFor(const std::function<bool()>& done, int rounds = 250) {
+  for (int i = 0; i < rounds && !done(); ++i) {
+    base::RunLoop loop;
+    base::SingleThreadTaskRunner::GetCurrentDefault()->PostDelayedTask(FROM_HERE, loop.QuitClosure(), base::Milliseconds(20));
+    loop.Run();
+  }
+  return done();
+}
+void TheLedgerSaysFinishedOnlyWhatIsOnDisk() {
+  using crescent::RemovalLedger;
+  base::ScopedTempDir dir;
+  Check(dir.CreateUniqueTempDir(), "a folder for the ledger");
+  const base::FilePath file = dir.GetPath().AppendASCII(crescent::kRemovalsFile);
+  auto registry = base::MakeRefCounted<PrefRegistrySimple>();
+  registry->RegisterListPref(crescent::kRemovalMarkersPref);
+  PrefServiceFactory factory;
+  factory.set_user_prefs(base::MakeRefCounted<InMemoryPrefStore>());
+  std::unique_ptr<PrefService> prefs = factory.Create(registry);
+  PrefService* raw_prefs = prefs.get();
+  RemovalLedger::SetLoadedPrefsSource(base::BindRepeating([](PrefService* prefs) { return std::vector<PrefService*>{prefs}; }, raw_prefs));
+  RemovalLedger* ledger = RemovalLedger::Get();
+  ledger->Bind(file, "vault");
+  Check(WaitFor([&] { return ledger->ready(); }), "the ledger is read");
+  const auto marker = [](const char* id, const char* thing) {
+    crescent::removals::Marker m;
+    m.id = id;
+    m.type = "pin";
+    m.thing = thing;
+    return m;
+  };
+  crescent::AddMarkers(prefs.get(), {marker("MARKERONE", "t1")});
+  // The file cannot be written (a folder stands in its place): the marker ended twice is still in the preferences, and is not finished.
+  Check(base::CreateDirectory(file), "the folder in the ledger file's place");
+  ledger->Ended({"MARKERONE"});
+  ledger->Ended({"MARKERONE"});
+  WaitFor([&] { return false; }, 15);  // (the writes had their time)
+  Check(crescent::ReadRemovalMarkers(prefs.get()).size() == 1 && !ledger->file().IsFinished("MARKERONE"), "a marker whose write failed is not dropped, however often it ended");
+  Check(ledger->IsEnded("MARKERONE"), "it is known to have ended");
+  // A thing deleted again meanwhile has a marker of its own.
+  crescent::AddMarkers(prefs.get(), {marker("MARKERTWO", "t1")});
+  Check(crescent::ReadRemovalMarkers(prefs.get()).size() == 1 && crescent::ReadRemovalMarkers(prefs.get())[0].id == "MARKERTWO", "a second deletion of the same thing is not lost to the first marker, which has ended");
+  // The place is free: the next look ends it, writes it, and only then it is dropped (the second marker is not).
+  Check(base::DeletePathRecursively(file), "the folder removed");
+  crescent::AddMarkers(prefs.get(), {marker("MARKERONE", "t9")});  // (back, to be dropped by its id)
+  ledger->Ended({"MARKERONE"});
+  Check(WaitFor([&] { return ledger->file().IsFinished("MARKERONE"); }), "the file says it is finished once it was written");
+  std::string text;
+  Check(base::ReadFileToString(file, &text) && text.find("MARKERONE") != std::string::npos, "and it is on disk");
+  Check(WaitFor([&] { return crescent::ReadRemovalMarkers(prefs.get()).size() == 1; }) && crescent::ReadRemovalMarkers(prefs.get())[0].id == "MARKERTWO", "the ended marker is dropped after its write, the new one stays");
+  ledger->Unbind();
+  RemovalLedger::SetLoadedPrefsSource(RemovalLedger::PrefsSource());
+}
+
 int main() {
   base::AtExitManager at_exit;
   base::SingleThreadTaskExecutor executor;
@@ -253,6 +310,7 @@ int main() {
   other.reset();
   prefs.reset();
   EveryThingGetsItsOwnMarker();
+  TheLedgerSaysFinishedOnlyWhatIsOnDisk();
   base::ThreadPoolInstance::Get()->Shutdown();
   std::printf("%d checks, %d failures\n", g_checks, g_failures);
   return g_failures ? 1 : 0;
