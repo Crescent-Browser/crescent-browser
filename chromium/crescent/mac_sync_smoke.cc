@@ -676,15 +676,15 @@ void RealMacRun() {
       for (int i = 0; i < 300; ++i) many.push_back(act(Kind::kCreate, "pin", ("y" + std::to_string(i)).c_str()));
       many.push_back(act(Kind::kRemove, "pin", "gone"));
       std::set<std::string> remembered;
-      std::vector<size_t> run = ExecutionOrder(many, remembered);
-      UpdateNotDone(many, run, std::vector<bool>(many.size(), false), kActionsAtOnce, &remembered);  // round 1: the first 150 fail
-      run = ExecutionOrder(many, remembered);
+      std::vector<size_t> pass = ExecutionOrder(many, remembered);
+      UpdateNotDone(many, pass, std::vector<bool>(many.size(), false), kActionsAtOnce, &remembered);  // round 1: the first 150 fail
+      pass = ExecutionOrder(many, remembered);
       size_t again = 0;
-      for (size_t i = 0; i < kActionsAtOnce; ++i) again += remembered.count(ActionKey(many[run[i]])) ? 1 : 0;
-      Check(again == 0 && many[run[0]].id == "y150", "round 2 runs the next 150, not the first 150 again");
-      UpdateNotDone(many, run, std::vector<bool>(many.size(), false), kActionsAtOnce, &remembered);  // round 2: they fail too
-      run = ExecutionOrder(many, remembered);
-      Check(many[run[0]].id == "gone", "round 3 makes the deletion first: it did not wait behind 300 for ever");
+      for (size_t i = 0; i < kActionsAtOnce; ++i) again += remembered.count(ActionKey(many[pass[i]])) ? 1 : 0;
+      Check(again == 0 && many[pass[0]].id == "y150", "round 2 runs the next 150, not the first 150 again");
+      UpdateNotDone(many, pass, std::vector<bool>(many.size(), false), kActionsAtOnce, &remembered);  // round 2: they fail too
+      pass = ExecutionOrder(many, remembered);
+      Check(many[pass[0]].id == "gone", "round 3 makes the deletion first: it did not wait behind 300 for ever");
       // The parent of an ordering names its list.
       crescent::sync::ApplyAction one = act(Kind::kOrder, "pin", ""), two = one;
       one.parent = "list-a";
