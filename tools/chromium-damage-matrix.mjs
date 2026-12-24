@@ -36,7 +36,7 @@ if (!flag('--scenario')) {
     ['ids.json (one copy)', ['--scenario', 'ids-one']], ['ids.json (both copies)', ['--scenario', 'ids-both']], ['ids.json (a day old)', ['--scenario', 'ids-old']],
     ['removals.json', ['--scenario', 'none', '--ledger', 'drop']], ['markers', ['--scenario', 'markers-lost']], ['profile id', ['--scenario', 'profile-id']], ['profile id and its file', ['--scenario', 'profile-id-both']], ['a copied folder', ['--scenario', 'copied-folder']], ['a new Profile', ['--scenario', 'new-profile']],
     ['Local State, one Profile out', ['--scenario', 'local-state']], ['session files', ['--scenario', 'session']],
-    ['delete: 26 pins, folder, Space; killed 1 s after', ['--scenario', 'delete']], ['delete: the same offline', ['--scenario', 'delete-offline']],
+    ['delete: 26 pins, folder, Space; killed 1 s after', ['--scenario', 'delete']], ['delete: the same offline; killed 1 s after', ['--scenario', 'delete-offline']],
   ];
   const only = (flag('--only') ?? '').split(',').filter(Boolean);
   const results = [];
