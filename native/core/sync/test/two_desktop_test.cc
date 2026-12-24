@@ -575,7 +575,7 @@ size_t RescueRound(Mac* m, const std::function<std::string(const std::string&, c
   const std::map<std::string, HubNode> optimistic = HubNodesOfAnswer(call("tree", "{}"));
   if (confirmed.empty()) return 0;
   g_rescue_clock += 70 * 1000;
-  const RescueResult result = RescueOrphans(confirmed, optimistic, Published::Parse(m->record), m->linked.empty() ? std::set<std::string>{"pa"} : m->linked, g_rescue_clock, &m->rescue, RemovalEvidenceOfAnswer(call("tree", "{}")).purged, m->tag + "res001");
+  const RescueResult result = RescueOrphans(confirmed, optimistic, Published::Parse(m->record), m->linked.empty() ? std::set<std::string>{"pa"} : m->linked, g_rescue_clock, &m->rescue, RemovalEvidenceOfAnswer(call("tree", "{}")), m->tag + "res001");
   size_t ops = result.waiting;
   for (const Json& command : result.commands) {
     Json args = Json::MakeObject();
@@ -1724,13 +1724,6 @@ void RemovalsRandom(uint64_t seed, int rounds, bool old_computer, bool two = fal
       bool born_in_crossed = false;  // put in a container that a person moved into this Profile, before it was told
       for (const std::string& up : born_under[id]) if (crossed_to.count(up) && crossed_to.at(up) == at) born_in_crossed = true;
       if (born_in_crossed) continue;
-      bool rescued_by_mark = false;  // a container it was in was deleted from this Profile (the mark names the Profile its orphans are put in)
-      for (const std::string& up : born_under[id]) if (g_removed_from.count(up) && g_removed_from.at(up) == at) rescued_by_mark = true;
-      if (rescued_by_mark) continue;
-      // A container that one person moved to the other Profile and another deleted from the Profile it was moved out of (a view that was behind): what was in it is put in the Profile the mark names.
-      bool stale_deletion = false;
-      for (const std::string& u : crossed) if (g_removed_from.count(u) && g_removed_from.at(u) == at) stale_deletion = true;
-      if (stale_deletion) continue;
       if (!allowed.at(id).count(at)) {
         std::string chain;
         for (std::string up = id; hub.count(up); up = Strip(hub.at(up).parent)) chain += up + (crossed.count(up) ? "(crossed)" : "") + " < ";

@@ -380,7 +380,7 @@ PublishResult PublishNowIsolated(const PublishSnapshot& snapshot, const std::str
 // Each thing the person deletes is trashed on its own, with its own mark, contents first and the container last. An ORPHAN is what is still under a Space, folder or split that is in the Trash with a mark,
 // in the confirmed state: nobody deleted it, or its own deletion has not arrived (a page another computer made in it, a move that was queued). Held tabs and Today or Archive rows are none; under something
 // trashed without a mark, things are deleted with it, as before. Any computer that follows this rule moves an orphan it has seen as one for a minute (kOrphanWaitMs: an older version that is just applying the
-// deletion must not take the move for its own page, and the deletion's other parts can arrive), in the Profile it publishes (named by the mark: ProfileTag; nothing else decides), to the place of LivePlaceAbove,
+// deletion must not take the move for its own page, and the deletion's other parts can arrive), in the Profile it publishes (the one the container was in when it went to the Trash: the mark's, ProfileTag, unless the core saw otherwise: RemovalEvidence::trashed_in; nothing else decides), to the place of LivePlaceAbove,
 // else the Profile's Home: a live one nothing is in is taken as it is; otherwise a new Space named "Home" under an id from the Profile and the first number free in the tree and the purged ids. A pin or a split moves as a whole by node.move; a folder moves whole when it stays in its Space, and when it would have to change its Space its pages and
 // splits move to the place, side by side, and the folders that are empty by then in the confirmed state are trashed with a mark.
 constexpr int64_t kOrphanWaitMs = 60 * 1000;
@@ -401,9 +401,9 @@ struct RescueResult {
 };
 // The commands that move the orphans of the Profiles `profiles` (Hub ids: the ones this computer publishes). `confirmed` is HubNodes of the answer of "confirmedTree", `optimistic` of "tree" (what this computer has
 // queued is not queued twice). All arguments are required: a host that leaves one out does not compile. A tree that could not be read (empty `confirmed`) asks for nothing.
-// `purged` is RemovalEvidence::purged of the answer of "tree": the ids the Hub has purged, which may not be made again.
+// `evidence` is RemovalEvidenceOfAnswer of the answer of "tree": the ids the Hub has purged, which may not be made again, and the Profile a container was in when it went to the Trash.
 RescueResult RescueOrphans(const std::map<std::string, HubNode>& confirmed, const std::map<std::string, HubNode>& optimistic, const Published& record, const std::set<std::string>& profiles, int64_t now_ms,
-                           RescueState* state, const std::set<std::string>& purged, const std::string& pos_suffix);
+                           RescueState* state, const RemovalEvidence& evidence, const std::string& pos_suffix);
 // The vault's Profile when it has exactly one (one in the Trash counts too); "" otherwise. The one case in which a thing's Profile is certain with nothing else to say it: a guess could show a page
 // of one Profile in another.
 std::string OnlyProfileOf(const std::map<std::string, HubNode>& tree);

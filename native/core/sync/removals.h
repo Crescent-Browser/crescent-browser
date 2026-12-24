@@ -39,6 +39,9 @@ inline bool IsRemovalPos(const std::string& pos) { return ReadRemovalPos(pos).ha
 struct RemovalEvidence {
   bool known = false;
   std::set<std::string> hidden, purged, closed;
+  // A Space, folder or split in the Trash -> the Profile it was live in when it went there, where its mark says another or it has none (the core saw it in the journal; a computer that began from a snapshot
+  // since has no word of it, and goes by the mark).
+  std::map<std::string, std::string> trashed_in;
   bool Removed(const std::string& id) const { return hidden.count(id) > 0 || purged.count(id) > 0 || closed.count(id) > 0; }
 };
 // The evidence in the answer of "tree" (DesktopHub and DesktopReplica add it). known false when the answer has none. Never throws.

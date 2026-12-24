@@ -146,6 +146,9 @@ RemovalEvidence RemovalEvidenceOf(const Json& tree) {
     out.hidden = IdsOf(*evidence, "hidden");
     out.purged = IdsOf(*evidence, "purged");
     out.closed = IdsOf(*evidence, "closed");
+    if (const Json* in = evidence->Get("in"); in && in->is_object()) {
+      for (const auto& [id, profile] : in->members()) if (profile.is_string()) out.trashed_in[id] = profile.as_string();
+    }
     out.known = true;
   } catch (...) {
     out = RemovalEvidence();
@@ -315,11 +318,11 @@ std::string RescueHome(const std::map<std::string, HubNode>& nodes, const std::s
 }
 
 RescueResult RescueOrphans(const std::map<std::string, HubNode>& confirmed, const std::map<std::string, HubNode>& optimistic, const Published& record, const std::set<std::string>& profiles,
-                           int64_t now_ms, RescueState* state, const std::set<std::string>& purged, const std::string& pos_suffix) {
+                           int64_t now_ms, RescueState* state, const RemovalEvidence& evidence, const std::string& pos_suffix) {
   RescueResult result;
   if (confirmed.empty() || !state) return result;  // a tree that could not be read says nothing
   const Tree tree(confirmed);
-  const PlaceFinder finder(confirmed, purged);
+  const PlaceFinder finder(confirmed, evidence.purged);
   std::map<std::string, std::string> by_tag;  // the Profiles this computer publishes, by the tag a mark carries
   for (const std::string& profile : profiles) by_tag[ProfileTag(profile)] = profile;
   const auto pending = [&](const std::string& id) {  // a command of this computer already moves it (the view has it elsewhere than the confirmed state)
@@ -336,7 +339,9 @@ RescueResult RescueOrphans(const std::map<std::string, HubNode>& confirmed, cons
     const auto tag = RemovalPosProfileTag(node.pos);
     const auto owner = tag ? by_tag.find(*tag) : by_tag.end();
     std::string profile;
-    if (owner != by_tag.end()) {
+    if (const auto was = evidence.trashed_in.find(container); was != evidence.trashed_in.end() && (tag || (node.type == "split" && tree.Kids(container).size() < 2))) {
+      if (profiles.count(was->second)) profile = was->second;  // where it was live when it went, whatever Profile the mark names
+    } else if (owner != by_tag.end()) {
       profile = owner->second;
     } else if (!tag && node.type == "split" && tree.Kids(container).size() < 2) {
       // A split with fewer than two members in the Trash and no mark: the reducer dissolved it when its pages were deleted (each with a mark), and what a late page put in it is left under it. Its Profile is

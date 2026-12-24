@@ -239,7 +239,8 @@ class DeviceCore {
   std::set<int64_t> saved_pending_;
   std::set<std::string> saved_ids_;
   std::vector<std::string> removed_noted_;  // ids a tab.close or tab.forget removed from the confirmed tree as the journal was applied, oldest first (at most kRemovedNoted)
-  bool removed_dirty_ = false;               // removed_noted_ changed since it was stored
+  std::map<std::string, std::string> trashed_in_;  // a Space, folder or split in the Trash -> the Profile it was live in when it went there, where its mark does not say it (none, or another's)
+  bool removed_dirty_ = false;               // removed_noted_ or trashed_in_ changed since it was stored
   std::set<int64_t> dirty_pending_;          // pending rows to rewrite on the next save
   bool state_dirty_ = true;                  // the confirmed state changed since it was stored
   bool needs_bootstrap_ = false;             // paired (enrolled by the desktop) but the first bootstrap has not completed

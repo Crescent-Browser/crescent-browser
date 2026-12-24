@@ -8596,6 +8596,7 @@ Json CreateAt(const std::string& id, const std::string& type, const std::string&
   else { group.Set("name", text); op.Set("meta", group); }
   return op;
 }
+RemovalEvidence Purged(const std::set<std::string>& ids) { RemovalEvidence out; out.known = true; out.purged = ids; return out; }
 Json OneOp(Json op) { Json ops = Json::MakeArray(); ops.Push(std::move(op)); return ops; }
 std::map<std::string, HubNode> HubOf(Host* host) { return HubNodes(host->hub->Call("tree", Json::MakeObject())); }
 std::map<std::string, HubNode> ConfirmedHubOf(Host* host) { return HubNodes(host->hub->Call("confirmedTree", Json::MakeObject())); }
@@ -9151,8 +9152,8 @@ void TheHomeIsTheLastResort() {
   };
   const auto rescue = [](Host* host, const Published& record, const std::set<std::string>& purged = {}) {
     RescueState state;
-    RescueOrphans(ConfirmedHubOf(host), HubOf(host), record, {"prof1"}, 0, &state, purged, "resc0001");
-    return RescueOrphans(ConfirmedHubOf(host), HubOf(host), record, {"prof1"}, 2 * kOrphanWaitMs, &state, purged, "resc0001");
+    RescueOrphans(ConfirmedHubOf(host), HubOf(host), record, {"prof1"}, 0, &state, Purged(purged), "resc0001");
+    return RescueOrphans(ConfirmedHubOf(host), HubOf(host), record, {"prof1"}, 2 * kOrphanWaitMs, &state, Purged(purged), "resc0001");
   };
   const auto create_of = [](const std::vector<Json>& ops) {
     for (const Json& op : ops) if (S(op, "op") == "node.create") return S(op, "id");
@@ -9199,8 +9200,8 @@ void TheHomeIsTheLastResort() {
     Published twin_record;
     setup(&twin, &twin_record, [](Host*) {});
     RescueState state;
-    RescueOrphans(ConfirmedHubOf(&twin), HubOf(&twin), twin_record, {"prof1"}, 0, &state, {"home-prof1"}, "resc0009");
-    const RescueResult again = RescueOrphans(ConfirmedHubOf(&twin), HubOf(&twin), twin_record, {"prof1"}, 2 * kOrphanWaitMs, &state, {"home-prof1"}, "resc0009");
+    RescueOrphans(ConfirmedHubOf(&twin), HubOf(&twin), twin_record, {"prof1"}, 0, &state, Purged({"home-prof1"}), "resc0009");
+    const RescueResult again = RescueOrphans(ConfirmedHubOf(&twin), HubOf(&twin), twin_record, {"prof1"}, 2 * kOrphanWaitMs, &state, Purged({"home-prof1"}), "resc0009");
     Check(create_of(OpsOf(again)) == create_of(OpsOf(result)), "two computers that read the same tree make the same Space");
   }
 }
@@ -9296,6 +9297,12 @@ void NothingGoesUnmarked() {
     RescueState waits;
     RescueOrphans(ConfirmedHubOf(&two), HubOf(&two), two_record, {"prof1"}, 0, &waits, {}, "resc0001");
     Check(MovedTo(OpsOf(RescueOrphans(ConfirmedHubOf(&two), HubOf(&two), two_record, {"prof1"}, 2 * kOrphanWaitMs, &waits, {}, "resc0001")), "late").empty(), "the page's Profile is not guessed");
+    // With the core's word for where the split was when it went (the evidence of the tree) it is certain.
+    RescueState told;
+    const RemovalEvidence evidence = RemovalEvidenceOf(two.hub->Call("tree", Json::MakeObject()));
+    Check(evidence.trashed_in.count("sp") && evidence.trashed_in.at("sp") == "prof1", "the core saw which Profile the split was in");
+    RescueOrphans(ConfirmedHubOf(&two), HubOf(&two), two_record, {"prof1"}, 0, &told, evidence, "resc0001");
+    Check(!MovedTo(OpsOf(RescueOrphans(ConfirmedHubOf(&two), HubOf(&two), two_record, {"prof1"}, 2 * kOrphanWaitMs, &told, evidence, "resc0001")), "late").empty(), "and the late page is moved out");
     // The marker says which Profile it was deleted from: with two Profiles in the vault the split is marked in that one's name; a marker that names none is refused (NO_PROFILE), and nothing is written.
     PublishSnapshot nameless = marked;
     nameless.removals["sp"].profile.clear();
@@ -9524,6 +9531,32 @@ void ADisplacedThingWithALostRecord() {
   Check(Count(again, "node.move") == 0, "a lost record moves nothing that is where the Hub has it");
 }
 
+// Somebody moves a folder to another Profile while somebody else, who still sees it in the first, deletes it there. The mark names the first Profile, but the page added to it in the second belongs to the second.
+void AnOrphanStaysInItsProfile() {
+  g_scenario = "a container moved to another Profile, then deleted from the first";
+  Host host;
+  Published record;
+  PublishSnapshot base = Noted(Basic());
+  PlanAndApply(&host, base, &record, "base");
+  Check(Ok(host.Command(PhoneCommand(OneOp(CreateAt("prof2", "profile", "root", "z", "Two"))))) && Ok(host.Command(PhoneCommand(OneOp(CreateAt("two-space", "space", "prof2", "i", "Second"))))), "a second Profile with a Space");
+  Json move = Json::MakeObject();
+  move.Set("op", "node.move"); move.Set("id", "fold1"); move.Set("parent", "two-space"); move.Set("pos", "m");
+  Check(Ok(host.Command(PhoneCommand(OneOp(move)))), "the folder is moved to it");
+  Check(Ok(host.Command(PhoneCommand(OneOp(CreateAt("late", "pin", "fold1", "t", "late"))))), "and a page is added there");
+  Check(Ok(host.Command(PhoneCommand(OneOp(MarkedTrashOf("fold1", "prof1"))))), "the deletion from the first Profile arrives");
+  const auto rescue = [&](const std::set<std::string>& profiles) {
+    RescueState state;
+    const RemovalEvidence evidence = RemovalEvidenceOf(host.hub->Call("tree", Json::MakeObject()));
+    RescueOrphans(ConfirmedHubOf(&host), HubOf(&host), record, profiles, 0, &state, evidence, "resc0001");
+    return MovedTo(OpsOf(RescueOrphans(ConfirmedHubOf(&host), HubOf(&host), record, profiles, 2 * kOrphanWaitMs, &state, evidence, "resc0001")), "late");
+  };
+  Check(rescue({"prof1", "prof2"}) == "two-space", "the page goes to a Space of the Profile it was in: " + rescue({"prof1", "prof2"}));
+  Check(rescue({"prof1"}).empty(), "a computer that has only the first Profile leaves it alone");
+  Check(rescue({"prof2"}) == "two-space", "one that has only the second moves it, whatever the mark names");
+  Check(Ok(host.Command(PhoneCommand(OneOp(move)))) && Ok(host.Command(PhoneCommand(OneOp(MarkedTrashOf("fold1", "prof2"))))), "put back, and deleted from the second");
+  Check(RemovalEvidenceOf(host.hub->Call("tree", Json::MakeObject())).trashed_in.empty(), "the mark is right now: nothing is noted");
+}
+
 // Leaving the Trash: only by the person's own undo; never for somebody else's deletion, whatever the record says.
 void OnlyTheOwnUndoBringsBack() {
   g_scenario = "undo";
@@ -9687,7 +9720,8 @@ int main() {
   TheHomeIsTheLastResort();
   AnAdditionToTheLastDeletedSpaceIsSent();
   NothingGoesUnmarked();
-      OnlyTheOwnUndoBringsBack();
+      AnOrphanStaysInItsProfile();
+  OnlyTheOwnUndoBringsBack();
       AdditionsInADeletedContainerGoToTheLivePlace();
       LostThingsAreKept();
       DisplacedThingsAreNotMoves();
@@ -9755,6 +9789,7 @@ int main() {
   EachThingIsDeletedOnItsOwn();
   ARefusedRemovalKeepsItsMarker();
   OrphansAreMovedOut();
+  AnOrphanStaysInItsProfile();
   OnlyTheOwnUndoBringsBack();
   AdditionsInADeletedContainerGoToTheLivePlace();
   LostThingsAreKept();
