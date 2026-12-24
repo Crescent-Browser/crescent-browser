@@ -150,6 +150,20 @@ void EveryThingGetsItsOwnMarker() {
   MarkDeleted(prefs.get(), "pin", {"i1", "i2"});
   Check(Things(prefs.get(), "pin") == std::set<std::string>({"i1", "i2"}), "imported pages not opened yet have a marker each");
 
+  // Review 3, point 7: a Profile that was never read for the Hub (no id) keeps no markers, one that has an id does, and one that cannot say does.
+  {
+    auto registry = base::MakeRefCounted<PrefRegistrySimple>();
+    registry->RegisterListPref(crescent::kRemovalMarkersPref);
+    registry->RegisterStringPref(crescent::kProfileSyncIdPref, "");
+    PrefServiceFactory factory;
+    factory.set_user_prefs(base::MakeRefCounted<InMemoryPrefStore>());
+    std::unique_ptr<PrefService> never = factory.Create(registry);
+    crescent::AddMarkers(never.get(), {crescent::NewMarker("pin", "t1")});
+    Check(crescent::ReadRemovalMarkers(never.get()).empty(), "a Profile that was never read for the Hub keeps no marker");
+    never->SetString(crescent::kProfileSyncIdPref, "11111111-1111-4111-8111-111111111111");
+    crescent::AddMarkers(never.get(), {crescent::NewMarker("pin", "t1")});
+    Check(crescent::ReadRemovalMarkers(never.get()).size() == 1, "once it has an id its deletions are marked");
+  }
   // Finding 3 and 9: the import's pages that wait to become pins (the Hub may have them as pins) get a marker when the PERSON removes them (Remove, a deleted Space, Undo import), and none when the apply round or a rollback does.
   {
     const auto uuid = [](int n) { return std::string("00000000-0000-4000-8000-0000000000") + (n < 10 ? "0" : "") + std::to_string(n); };

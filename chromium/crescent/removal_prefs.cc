@@ -180,6 +180,9 @@ removals::Marker NewMarker(const char* type, const std::string& thing) {
 
 void AddMarkers(PrefService* prefs, const std::vector<removals::Marker>& added) {
   if (!prefs->FindPreference(kRemovalMarkersPref)) return;
+  // A Profile that has no id for the Hub has never been read for it: nothing of it was ever told, so a deletion has nothing to follow (and a marker would pile up for good, rewritten every time). One that joins
+  // later gets an id then, and what it deleted before is unknown to the Hub: nothing is missing. When it is not known (no such preference), the marker is written.
+  if (const PrefService::Preference* id = prefs->FindPreference(kProfileSyncIdPref); id && prefs->GetString(kProfileSyncIdPref).empty()) return;
   std::vector<removals::Marker> markers = ReadRemovalMarkers(prefs);
   // A marker that has ended (and waits for its write) is never taken away here: it stays until the file says it is finished. A thing deleted again after an undo gets a marker of its own beside it.
   bool changed = false;
