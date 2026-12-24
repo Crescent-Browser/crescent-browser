@@ -593,6 +593,7 @@ std::vector<base::WeakPtr<content::WebContents>> CloseTabsIntoArchive(
     TabStripModel* model = browser->GetTabStripModel();
     // A pin is recorded at its saved address and is no pin any more (as in crescent/split_close.cc).
     if (pages.front()->IsPinned()) {
+      const ScopedPinReason reason(why);  // (every pane of a split view, and the reports that follow, are unpinned for this reason)
       for (tabs::TabInterface* page : pages) ArchiveAtSavedURL(page->GetContents());
       if (const auto split = pages.front()->GetSplit(); split && pages.size() > 1) {
         model->UnpinSplit(*split);

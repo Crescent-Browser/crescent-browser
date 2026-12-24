@@ -315,6 +315,7 @@ class MacSync : private net::NetworkChangeNotifier::NetworkChangeObserver, priva
   bool BindStandIns(Round& round);
   // After a round: what is still under a container the Hub has in the Trash with a mark is moved to its live place (publisher.h: RescueOrphans), and a round comes again within a minute while there are some.
   void RescueAfterRound();
+  std::set<std::string> not_done_;  // the actions the last apply round ran and could not make (mass_removal::ActionKey): they go last in the next plan
   crescent::sync::RescueState rescue_state_;  // when each orphan was first seen as one (in memory only)
   bool rescue_running_ = false;
   int64_t rescue_last_ms_ = 0;

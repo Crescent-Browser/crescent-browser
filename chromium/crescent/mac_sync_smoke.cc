@@ -236,6 +236,7 @@ void Writes() {
   Check(!WriteOrderOk({Write::kIds, Write::kIds}), "nor a write twice in a round");
   Check(kActionsAtOnce == 150, "150 actions at a time");
   Check(ActionsLeftAfter(0) == 0 && ActionsLeftAfter(150) == 0 && ActionsLeftAfter(151) == 1 && ActionsLeftAfter(400) == 250, "only what the limit left unrun is left");
+  Check(NoProgress(151, 0) && !NoProgress(151, 1) && !NoProgress(150, 0) && !NoProgress(0, 0), "a batch that made nothing of a plan that is more than a batch makes no progress, and a smaller or a partly made one does");
   Check(MaySend(true, true, true, ActionsLeftAfter(3) > 0, true), "three actions the browser refused do not stop the send");
   Check(AnswersUsedBy(true, 150) && !AnswersUsedBy(true, 151) && !AnswersUsedBy(false, 3), "an answer is kept until its plan ran whole");
 }
@@ -641,6 +642,25 @@ void RealMacRun() {
   Check(LeaveOut(&looked, {"pb"}) && looked.covered == std::set<std::string>{"pa"} && looked.removed_spaces.size() == 1 && looked.removed_spaces.count("s1") && looked.emptied.empty() && looked.nodes.size() == 5 && looked.nodes.back().id == "space-pb", "one that could not be written is left out, the other is sent");
   Check(looked.removals.size() == 1 && looked.removals.count("n1") && looked.removed_pins.size() == 1 && looked.removed_pins.count("pa") && looked.no_open_tabs == std::set<std::string>{"pa"}, "(finding 2) what the person deleted from a Profile that could not be written is not sent: its markers, pin notes and tab-less mark go with it, those of the other stay");
   {
+    // A plan whose first actions cannot be made: what was reported "not done" goes to the end, the others keep their order, and a container removal waits behind its contents.
+    {
+      const auto act = [](crescent::sync::ApplyAction::Kind kind, const char* type, const char* id) {
+        crescent::sync::ApplyAction a;
+        a.kind = kind;
+        a.type = type;
+        a.id = id;
+        return a;
+      };
+      using Kind = crescent::sync::ApplyAction::Kind;
+      std::vector<crescent::sync::ApplyAction> plan = {act(Kind::kRemove, "pin", "p1"), act(Kind::kRemove, "pin", "p2"), act(Kind::kCreate, "pin", "p3"), act(Kind::kRemoveEmpty, "folder", "f1"), act(Kind::kRemove, "pin", "p4")};
+      const std::vector<crescent::sync::ApplyAction> before = plan;
+      PutNotDoneLast(&plan, {});
+      Check(plan.size() == 5 && plan[0].id == "p1" && plan[4].id == "p4", "nothing was reported not done: the plan is as it was");
+      PutNotDoneLast(&plan, {ActionKey(before[0])});
+      std::string order;
+      for (const auto& a : plan) order += a.id + " ";
+      Check(order == "p2 p3 p4 f1 p1 ", "the action that could not be made goes last, the others keep their order, and the folder waits behind them: " + order);
+    }
     // Finding 15: a second read brings its own nodes AND its own evidence (one function takes both).
     std::map<std::string, crescent::sync::HubNode> hub;
     crescent::sync::RemovalEvidence evidence;
@@ -656,6 +676,7 @@ void RealMacRun() {
     Check(RescueProfiles(loaded, known, {}) == std::set<std::string>{"pa"}, "only a Profile that is loaded, known, and in the folder it was published from (pc is let go of, pb moved folders, pd is not known)");
     Check(RescueProfiles(loaded, known, {"Default"}).empty(), "and not one that is kept out");
     Check(RescueMayStart(false, false) && !RescueMayStart(true, false) && !RescueMayStart(false, true), "it starts only when none runs and no round's record waits to be written");
+    Check(RescueDelaySeconds(5) == kRescueThrottleSeconds && RescueDelaySeconds(30) == 30, "a pass asked for after a move waits for the throttle too: it would find it shut and ask for nothing again");
     Check(RescueAgainInSeconds(2, 0, false) == 5 && RescueAgainInSeconds(0, 1, false) == 30 && RescueAgainInSeconds(0, 0, true) == 30 && RescueAgainInSeconds(0, 0, false) == 0, "it asks again after a move, a wait, or a failure, and not otherwise");
   }
   {

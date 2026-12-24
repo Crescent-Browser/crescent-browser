@@ -174,6 +174,19 @@ std::optional<split_tabs::SplitTabVisualData> RetainedSplitLayout(Profile* profi
 // Profile no longer keeps them (they would otherwise read as pins whose Space has gone and be moved to another Space instead of trashed).
 void ForgetRetainedPins(Profile* profile, std::string_view space, const std::set<std::string>& folders, removals::Why why);
 
+// Reports of pin changes made while this is alive carry its reason (every pane of a split view, every deferred report): an unpin made by the apply round or by a Space's deletion is not the person's. A report
+// made with none alive is the person's own unpin in a window.
+class ScopedPinReason {
+ public:
+  explicit ScopedPinReason(removals::Why why);
+  ~ScopedPinReason();
+  ScopedPinReason(const ScopedPinReason&) = delete;
+  ScopedPinReason& operator=(const ScopedPinReason&) = delete;
+
+ private:
+  std::optional<removals::Why> previous_;
+};
+
 // A pin the start put back in another place than the one it had, because its folder or Space was gone (PinsToBringBack): the kept pin remembers its own place (RetainedPin::own_space, own_folder) while its tab
 // stands where it was put, so that sync does not read it for a move the person made (the Hub still has it where it was), also after restarts. It ends when the pin is anywhere else, whoever moved it.
 void NotePinPutElsewhere(Profile* profile, const std::string& identity, const std::string& own_space, const std::string& own_folder, const std::string& space, const std::string& folder);

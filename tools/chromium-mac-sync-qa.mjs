@@ -203,8 +203,9 @@ try {
     assert.equal(nodes.get(ONLY).name, 'Only here');
   } else {
     assert.ok(events.some(e => e.event === 'link' && e.starter === true), 'a starter Profile links with no question');
-    // The first window of a Profile gives it its first Space (a Profile made with "Add Profile" used to have none): by the time it is linked it has exactly one, with or without a registry on disk.
-    assert.equal(events.find(e => e.event === 'link')?.spaces, 1, 'the Profile had its first Space when it was linked' + (emptyRegistry ? ' (the first window made it: the registry was empty on disk)' : ''));
+    // The Profile has one real Space when it is linked, or, with the registry empty on disk, none: the link then gives it a stand-in Home (a Space only to open pages in, never sent: workspace_registry.h kSpaceStandInKey) that is bound to the
+    // Hub's first Space (BindStandIns). What matters is the end state, asserted above (exactly the Hub's two Spaces, no third) and below (nothing sent, nothing doubled).
+    assert.equal(events.find(e => e.event === 'link')?.spaces, emptyRegistry ? 0 : 1, emptyRegistry ? 'with the registry empty on disk the Profile had no real Space when it was linked (its stand-in Home is made by the link)' : 'the Profile had its first Space when it was linked');
     assert.ok(!events.some(e => e.event === 'phase' && e.phase === 3), 'the choice was never shown');
   }
   await pauseFor('library-arrived');

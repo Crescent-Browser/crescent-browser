@@ -62,6 +62,7 @@ class RemovalLedger {
   std::set<std::string> writing_;     // of those, the ones in a write that is going
   bool ready_ = false, unreadable_ = false;
   uint64_t generation_ = 0;
+  int failed_writes_ = 0;  // writes that failed in a row: the wait before the next try
   std::set<std::string> waiting_ended_;
   base::WeakPtrFactory<RemovalLedger> weak_factory_{this};
 };

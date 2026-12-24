@@ -1345,7 +1345,10 @@ void MacSync::RescueAfterRound() {
             phone_sync::RescueRun run;
             run.state = std::move(state);
             const std::optional<std::string> record = phone_sync::ReadSyncFile(dir.AppendASCII(kPublishedFile));
-            if (!service || !record) return run;
+            if (!service || !record) {
+              run.error = !service ? "NOT_RUNNING" : "RECORD_UNREADABLE";  // (told, and tried again)
+              return run;
+            }
             return phone_sync::RescueOrphansNow([service](const std::string& action, const std::string& args) { return service->CallText(action, args); }, *record, profiles, std::move(run.state));
           },
           std::move(profiles), rescue_state_),
@@ -1362,7 +1365,7 @@ void MacSync::RescueAfterRound() {
                 self->requested_ = true;  // look again: what moved is the browser's to take, and what is waiting is seen a minute
                 self->not_before_ms_ = 0;
                 self->Tick();
-              }, self), base::Seconds(again));
+              }, self), base::Seconds(mass_removal::RescueDelaySeconds(again)));
             }
           },
           weak_.GetWeakPtr()));
@@ -2813,7 +2816,8 @@ void MacSync::ApplyStep(uint64_t id) {
   options.evidence = r.evidence;  // a node is removed here only on evidence in the confirmed state; one that is merely absent is kept and sent again (7.7)
   options.confirmed_removals = answers_.apply_remove;
   options.keep_profiles = answers_.apply_keep;
-  const sync::ApplyPlan plan = sync::PlanApply(snapshot, record, r.hub, options);
+  sync::ApplyPlan plan = sync::PlanApply(snapshot, record, r.hub, options);
+  mass_removal::PutNotDoneLast(&plan.actions, not_done_);  // (what the last round could not make does not hold up what is behind it)
   {
     std::vector<mass_removal::Held> fresh;
     for (const auto& held : plan.held) fresh.push_back(mass_removal::HeldApply(snapshot, held));
@@ -2832,6 +2836,9 @@ void MacSync::ApplyStep(uint64_t id) {
     done = phone_sync::ApplyToBrowser(plan, snapshot, &r.ids, nullptr, &refused, &r.spaces_gone.archived, kActionsAtOnce, removals::Why::kApplied);
   }
   const size_t made = static_cast<size_t>(std::count(done.begin(), done.end(), true));
+  not_done_.clear();
+  for (size_t i = 0; i < plan.actions.size() && i < done.size(); ++i)
+    if (!done[i]) not_done_.insert(mass_removal::ActionKey(plan.actions[i]));
   const bool changed_browser = made > 0;
   if (changed_browser) {
     FlushPinSync();
@@ -3057,7 +3064,9 @@ void MacSync::SendStep(uint64_t id) {
   // What the Hub has that this browser has not made yet comes first: another go at applying, with what is left, before anything is sent (what the browser has not got yet must not read as deleted).
   // The first pull redoes the plan after each batch, until the plan is empty (first_pull::RedoPlan): what a batch made uncovers more (a Space's pins, a folder's children).
   const bool redo_plan = first_pull::Running(pull_.state) && first_pull::RedoPlan(r.planned, r.made, r.applies, 40);
-  if ((r.actions_left > 0 || redo_plan) && r.applies < 40) {
+  // A batch that made nothing of a plan that has more than a batch: the same first actions would be planned and refused again, the round after round. It ends here, with the wait of a failed round, and no round is asked for at once.
+  const bool stalled = NoProgress(r.planned, r.made);
+  if ((r.actions_left > 0 || redo_plan) && r.applies < 40 && !stalled) {
     DesktopSyncJoin::Get()->PostToReplica<ReadResult>(base::BindOnce(&ReadTask, /*pull=*/false), base::BindOnce(
         [](base::WeakPtr<MacSync> self, uint64_t id, ReadResult read) {
           if (!self || !self->round_ || self->round_->id != id) return;
@@ -3080,8 +3089,9 @@ void MacSync::SendStep(uint64_t id) {
     return;
   }
   if (r.actions_left > 0) {
-    requested_ = true;  // a very large library: the rest is made by the next round
-    EndRound(id, false);
+    if (stalled) LOG(WARNING) << "sync: " << r.planned << " actions planned and none made; tried again after the wait of a failed round";
+    requested_ = !stalled;  // a very large library: the rest is made by the next round (not when nothing of this one was made)
+    EndRound(id, stalled);
     return;
   }
   const bool wanted = r.gate_pending || r.kind == RoundReason::kLocalChange || r.kind == RoundReason::kOwed || r.kind == RoundReason::kRequested || r.kind == RoundReason::kCoverage || r.send_owed || send_owed_ ||

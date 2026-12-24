@@ -80,8 +80,9 @@ try {
   await until(() => stateHas(S1, S2), 'the library arrived', 120000);
 
   // ---- (b) a folder with 60 pins, deleted elsewhere ----
+  // (a position may not end in "0": the core refuses the whole command if one does, so the 60 positions are letters)
   const F = id(), pins60 = Array.from({length: 60}, () => id());
-  command([create(F, 'folder', S1, 'm', {name: 'Sixty'}), ...pins60.map((p, i) => create(p, 'pin', F, 'b' + String(i).padStart(3, '0'), {url: 'https://example.com/sixty' + i, title: 'Sixty ' + i}))]);
+  command([create(F, 'folder', S1, 'm', {name: 'Sixty'}), ...pins60.map((p, i) => create(p, 'pin', F, 'b' + String.fromCharCode(97 + Math.floor(i / 26)) + String.fromCharCode(97 + i % 26), {url: 'https://example.com/sixty' + i, title: 'Sixty ' + i}))]);
   await until(() => stateHas(F, ...pins60), 'the folder with 60 pins arrived', 150000);
   await pause(5000);
   const markB = (await trace()).length;

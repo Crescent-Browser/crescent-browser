@@ -192,6 +192,21 @@ inline bool LeaveOut(sync::PublishSnapshot* snapshot, const std::set<std::string
   return !snapshot->covered.empty();
 }
 
+// An action of a plan as the next round knows it again: its kind, type and id.
+inline std::string ActionKey(const sync::ApplyAction& action) { return std::to_string(static_cast<int>(action.kind)) + action.type + ":" + action.id; }
+// A round makes the first batch of its plan. What it could not make (`not_done`: the keys of the actions the last round ran and reported "not done") goes to the END of the next plan, so that the actions behind
+// them reach this computer too: the others keep their order. A container is removed after its contents, so every removal of a container goes behind them as well while any is put back.
+inline void PutNotDoneLast(std::vector<sync::ApplyAction>* actions, const std::set<std::string>& not_done) {
+  if (not_done.empty()) return;
+  const auto is_container_removal = [](const sync::ApplyAction& a) {
+    return (a.kind == sync::ApplyAction::Kind::kRemoveEmpty || a.kind == sync::ApplyAction::Kind::kRemove) && (a.type == "space" || a.type == "folder");
+  };
+  std::stable_partition(actions->begin(), actions->end(), [&](const sync::ApplyAction& a) { return !not_done.count(ActionKey(a)) && !is_container_removal(a); });
+  // (the partition above put the rest after the others in their order; those that were not done come last of all)
+  std::stable_partition(std::find_if(actions->begin(), actions->end(), [&](const sync::ApplyAction& a) { return not_done.count(ActionKey(a)) || is_container_removal(a); }), actions->end(),
+                        [&](const sync::ApplyAction& a) { return !not_done.count(ActionKey(a)); });
+}
+
 // The one way a round takes a tree it has read: the nodes and the removal evidence come from the same answer, so that a removal is never judged against the evidence of another tree.
 inline void TakeTree(std::map<std::string, sync::HubNode>* hub, sync::RemovalEvidence* evidence, const std::string& tree) {
   *hub = sync::HubNodesOfAnswer(tree);
@@ -214,6 +229,10 @@ inline std::set<std::string> RescueProfiles(const std::vector<LoadedProfile>& lo
 }
 // Not while one is running, nor while an apply round's record waits for the Profiles' files: the rescue reads the record from disk and would read the one from before that round.
 inline bool RescueMayStart(bool running, bool record_commit_pending) { return !running && !record_commit_pending; }
+// The least time between two rescue passes: not after every look, the orphans wait a minute anyway.
+inline constexpr int kRescueThrottleSeconds = 10;
+// When the pass asked for `again_seconds` after is made: not before the throttle has passed (a pass asked for earlier would find the throttle shut, run nothing, and ask for nothing again).
+inline constexpr int RescueDelaySeconds(int again_seconds) { return again_seconds > kRescueThrottleSeconds ? again_seconds : kRescueThrottleSeconds; }
 // Seconds until the next round after a rescue: 5 when it moved something, 30 when something waits or it failed (a refused command, a sync that did not go through: nothing else would ask), 0 for none.
 inline int RescueAgainInSeconds(size_t commands, size_t waiting, bool failed) {
   if (commands > 0) return 5;
