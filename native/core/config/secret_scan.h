@@ -41,6 +41,12 @@ struct SecretFinding {
 // The lines of `text` that look like they hold a secret, each once, in order. A `{secret:NAME}` and any other placeholder is not one.
 std::vector<SecretFinding> LooksLikeSecret(std::string_view text);
 
+// For the history of the config folder (config_history.h), which keeps old texts for months and so is stricter: whether a line gives a quoted text, however short, to a name that says it is
+// a password, a passphrase, a secret, a token or an API key: `password = "hunter2"`, `"apiKey": 'x'`. Not an empty text, not a `{secret:NAME}`, and not a call or a variable, also one in
+// quotes ("$(pass show x)", "${TOKEN}"), and not a condition of a CSS selector ([data-token="accent"]). `dollar_names`: in this file "$TOKEN" is a variable too, as in a shell script; elsewhere it is a text.
+// It knows this one shape. A name that says nothing, a text on the next line and a word without quotes are not found.
+bool GivesSecretLiteral(std::string_view text, bool dollar_names);
+
 // "line 7 looks like it holds a secret (a GitHub token); put it in a secret (Settings > Advanced > Secrets) and write {secret:NAME} or secrets = ["NAME"]".
 std::string SecretFindingText(const SecretFinding& finding);
 

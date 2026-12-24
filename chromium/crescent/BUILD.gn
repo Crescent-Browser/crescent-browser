@@ -1626,10 +1626,14 @@ portable_cpp("config_core") {
   public_configs = [ ":sync_include" ]
   if (!is_win) {
     deps = [ ":fs_core" ]  # the safe-mode marker (safe_mode.cc) is read through the file layer, which is POSIX only
-    # A mod's folder read once, staged from what was read, and the scan of mods/ (v0.2 step 7, PR 13): the same file layer, so POSIX only.
+    # A mod's folder read once, staged from what was read, and the scan of mods/ (v0.2 step 7, PR 13); the history of the config folder (step 8): the same file layer, so POSIX only.
     sources += [
       "native/core/config/code_quarantine.cc",
       "native/core/config/code_quarantine.h",
+      "native/core/config/config_history.cc",
+      "native/core/config/config_history.h",
+      "native/core/config/config_undo.cc",
+      "native/core/config/config_undo.h",
       "native/core/config/mod_folder_read.cc",
       "native/core/config/mod_folder_read.h",
       "native/core/config/mod_stage.cc",

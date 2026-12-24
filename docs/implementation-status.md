@@ -1,5 +1,84 @@
 # Implementation status — 2026-11-13
 
+## The core of history and undo (2026-12-23, `docs/plans/v0.2/step-8.md` row 8.8, branch `v0.2/history-core`)
+
+**What was built.** Nothing calls it, and a person sees nothing of it.
+- **`native/core/config/config_history.{h,cc}`**: a look at the config folder, the store with every version of its text files, the index, the bounds, held files, the state after any change, pruning, the damaged store and Forget. POSIX only.
+- **`native/core/config/config_undo.{h,cc}`**: `PlanUndo` says what an undo would do, and **`CarryOutUndo` does it**. A caller shows the plan, asks, and calls it.
+- **The file layer** can add to the end of a file of ours (`AppendToEntry`), exchange and move files between two open folders (`ExchangeWith`, `MoveEntryTo`), and replace or take away a person's file with the old one going straight into another folder (`PublishFile` with a `side`, `TakeFileAway`). `PublishFile` as entry sync and the themes use it is as it was.
+
+**How it keeps its promises.**
+- **A config change is never held back.** Every failure is an answer in words, and the next look tries again. The recorder only reads the config folder: a test checks that no call writes there.
+- **A secret leaves nothing.** A file is judged in memory before it is hashed or written. A **name** that looks like it holds a secret is written nowhere either: the file is left out, and the answer says how many were. If the config folder's own path is such a name, nothing is recorded. The test searches the whole data folder at each step, so in temporary files too.
+- **A stop at any moment, and a power failure.** The test stops a real process before each call that changes something, and makes each call fail. A version goes only after the disk said that it has the index that does not name it, also at the next start. A Forget renames the store first; if it is stopped, the next start ends it.
+- **What cannot be read is not gone, and not damaged.** A file keeps its last known version and is named. A version in the store that cannot be read stays; one that is truly bad is replaced by one rename.
+- **An undo loses no save.** Each file is compared with what the plan saw through the open folder, exchanged in one step, and what comes out is looked at again. If somebody saved at that moment, the save goes back, and never over a later one. The old file, the very one, is in `config-backups/replaced/`. The test makes a save, a rename as editors do it, and a link in the place of a folder at every call of the file layer.
+
+**After the review (2026-12-23), 13 points.**
+- The core carries out the undo itself. Before, it gave its callers a list of things to do.
+- Names with secrets, read errors, the order of flushes and removals, and an interrupted Forget: as above.
+- **What is not in the history yet is not undone.** A file that was changed since the last look is left and named.
+- **Code is known by its name as the disk knows it**, so `SCRIPT.JS` too. In a SuperBoost everything is code but `boost.toml` and stylesheets that load nothing. Whether a data file names a program is asked of its own reader and of `program_check`: keys, menus, commands, the layout, modes, pages. An id that no commands file explains, and a file with any warning, is marked.
+- **Bounds.** Known files count in the 32 MiB of a look as fresh ones do. A file that was held for them is looked at again each time. If the present files alone are over a bound, nothing is recorded, and it is said.
+- An index that could not be made shorter is made shorter before the next line is added, so it cannot get stuck when it is full.
+- A line is only added to the very index that was read, else it is read again.
+- A note of a source is for one version, and its age goes by a clock that nobody sets.
+- A system clock that was ahead for a time does not keep old changes for ever.
+- Every spelling of a name is protected when an undo cannot tell them apart, of folders too.
+- One bound for the numbers of changes, refused before anything is written.
+- `crescent_fs_publish` failed in some temporary folders: on macOS a new file gets the group of its folder, and a person who is not in that group cannot set the setgid bit. The test now gives its folder the person's own group.
+
+**After the second review (2026-12-24).**
+- An older version that had the name for a moment, and gave it back to a save, is kept in `config-backups/saves/`. An editor may have it open.
+- `CarryOutUndo` does nothing when `config-backups` is not the folder any more that was opened. A move after that look is a known limit.
+- The history holds back a file with a short password: a quoted text for a name that says it is a password, a passphrase, a secret, a token or an API key. **The scan knows shapes, not meaning.** Forget is there for the rest.
+- An old copy goes 30 days after the last save into it, not after the time in its name.
+- A Forget that was stopped is ended before the config folder is looked at. `not_forgotten` says when it could not be.
+- Every `boost.toml` is marked. One whose variables load something is code, as before.
+- A mod is stamped through its open folder, and one that cannot be looked at keeps its last version and is named.
+- The bounds are checked for the whole state that would be written, with what is kept of files that cannot be read now.
+
+**After the third review (2026-12-24).**
+- **A name is no sign that a folder is ours.** A store that is damaged, or that Forget removes, gets a mark before it gets its other name. Only a folder with the mark is removed, and an empty one. Everything else with such a name is left, and `left_alone` names it. A Forget that was stopped between the mark and the rename is ended at the next start, and nothing is recorded into that store until then.
+- The pruning after an undo removes our copy alone, and its folder when it is empty. What a person put beside it stays.
+- A version in the store of more than 512 KiB is damaged, and counts for no bound. It stopped every later record before.
+- A CSS selector is no short password, and a name of a secret may be written with `\u0047`.
+- A mod of which a part cannot be read keeps its last stamp and is named. `ModsStamp` is as it was.
+- The time of the tests is a function. It was a constant that another one was made from before it was set, so a Release build failed the undo's test.
+- Two cuts: Forget needs room for one small file, so on a full disk it says that it did not work. A link in the place of `config-history` is refused, where it was removed before.
+
+**Departures from the plan, and decisions.**
+- The sync core's `ParseJson` could not be used: it throws, and its library stands on the config core. The index is read by the config core's own `ParseJsonc` in its strict form, and written by `CanonicalJson`.
+- The format: a held version stands on its side of the change, there is a fourth reason `link`, and a mod is a stamp. One look can make several changes, one for each source.
+- More bounds: 16 MiB of index and 32 MiB in one look. Pruning goes one day, or an eighth, further than it must, so that it does not run at every save.
+- An undo needs a disk that can exchange two files, rename without replacing, and say that a folder is on it. Elsewhere it does nothing and says so. The history itself takes a disk that cannot say it at its word.
+- The CLI keeps the old file in `config-backups/replaced/` like everybody, not as `<file>.bak.<time>`.
+- A change from one held text to another is noticed by the file's times, so only while Crescent runs. A touch of a held file is a change too.
+- A store that is damaged is kept once, for 90 days. It can hold what the history held.
+- One recorder at a time. A second one is noticed at the next line, but there is no lock.
+
+**Not kept, and so not undone:** `local/themed.toml` (it is not in the list of known files; whether it should be is open), the files of mods, permission bits, and the first files of a config folder that Crescent itself made at that start. A better scanner in a later version does not clean older versions; Forget does.
+
+**Known limits.** A version that was written to the store just before a stop, and replaced before the next start, is not recorded. A stop can leave a temporary file or an empty folder in `config-backups/`. A folder that a removal empties stays. A system clock that was behind for a time makes the changes before that go early, but never the newest 20.
+
+**Checks.** `crescent_config_history` and `crescent_config_undo` (each well under a minute on a quiet machine; `CRESCENT_LONG_TESTS=1` makes the random runs long, `CRESCENT_TEST_TIMES=1` says where the time goes), and new blocks in `crescent_fs` and `crescent_fs_publish`. There is no smoke in Chromium, because no browser code calls it. The sources are in `BUILD.gn`, and were not built there. A power failure is not simulated; the order of the flushes is checked, and what happens when one fails.
+
+**To look at live, once 8.10 calls it:** a save while the disk is full, a config folder on a disk that is taken away and comes back, a stop by force during a save, a first start with a big folder, and an undo of a file that is open in an editor.
+
+**For row 8.9.** Read with `ReadHistory`, `ReadHistoryVersion` and `LookAtConfigFolder`. They write nothing and may run while the browser records.
+- `config restore` records first, with `Record(kStart)`, when no browser runs with this data folder: it is then the only recorder. It has to be certain of that, and that none starts meanwhile, for there is no lock in here. An edit made while Crescent was closed is then the newest change. If a browser runs in safe mode, the command asks for the same through it, or refuses with that reason.
+- Then it is `PlanUndo` with `only`, then `OpenConfigBackups` and `CarryOutUndo` with `UndoBy::kCommandLine`. That leaves code and removes nothing, and says so. Print its sentences, `kept_as` and `set_aside`.
+
+**For row 8.10.** The two headers say who calls what.
+- One recorder on the config service's file sequence, never in safe mode. `Record(kStart)` before the migrations, `Record(kAfterMigrations)` after them if one ran, `Record(kReload)` after each reload.
+- The migrations run at start, on the thread that starts the browser. With none to run, the first record can wait for the file sequence. The first look at 1,000 small files took 0.4 s on a laptop, and later ones 8 ms.
+- A writer calls `NoteWrite` with the very bytes right before it writes (`NoteMod` right after a mod is in place), and `DropNote` when it did not write.
+- An undo: `Record(kReload)`, `PlanUndo`, the dialog, then `NoteUndo` and `CarryOutUndo` with that very plan, on the file sequence. Show what it says of each file. Nothing else is to be checked, copied or flushed.
+- `damaged` is said once, by the call that found it. Keep it for Settings. `names_left_out` is a line of its own, and so are `not_forgotten` and `left_alone`.
+- After Forget the numbers go on in that run only. A dialog that is open must look at its change again. `forgotten` false means that some of it is still there, and that the next record or start ends it.
+- The manual must not say "at most 90 days": the newest 20 changes stay longer.
+- **Still open:** whether code trust judges a SuperBoost that an undo puts back. If not, take the steps with `runs` `kCode` out of the plan.
+
 ## The crash note (2026-12-23, `docs/plans/v0.2/step-8.md` section 4 and row 8.12, branch `v0.2/crash-note`)
 
 **Built and run since (2026-12-24).** Everything below compiles in the strict Chromium build. `crash_note_smoke`, `safe_mode_smoke` and `tools/chromium-crash-note-live-smoke.mjs` pass. The checks by hand below are still to do.

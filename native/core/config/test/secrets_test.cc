@@ -236,12 +236,45 @@ void Scanner() {
   Check(text.starts_with("line 7 looks like it holds a secret (a GitHub token); put it in a secret"), "the sentence: " + text);
 }
 
+// A short text for a name that says it is a secret: held back from the history only.
+void Literals() {
+  for (const char* line : {
+           "password = \"hunter2\"", "password = 'x'", "password=\"hunter2\"", "\"password\": \"hunter2\",", "{\"a\": 1, \"apiKey\": \"x\"}", "PASSPHRASE = \"open sesame\"", "const token = `abc`;", "let secret: string = \"x\"",
+           "password: Optional[str] = \"x\"", "db.password = \"x\"", "config[\"password\"] = \"x\"", "os.environ['API_TOKEN'] = 'x'", "api_key = \"x\"", "API-Key: \"x\"", "dbPassword2 = \"x\"", "DBPASSWORD = \"x\"",
+           "GITHUB_TOKEN_WORK=\"x\"", "export TOKEN='$X'", "password := \"x\"", "password ?" "?= \"x\"", ":password => \"x\"", "# password = \"x\"", "// don't tell: password = 'hunter2'", "password = b\"x\"",
+           "password = f\"{user}1\"", "password = \"\"\"", "password = \"\"\"x\"\"\"", "password = \"pa$$word\"", "password = \"${user}1\"", "TOKEN=\"${TOKEN:-hunter2}\"", "run = \"PASSWORD=\\\"hunter2\\\" scripts/a\"",
+           "\"{\\\"token\\\": \\\"x\\\"}\"", "const [token = \"x\"] = list", "[token=\"x\"]=list", "['password' => \"x\"]", "[password: \"x\"]", "[data-token=\"a\"] { } a { b: 1 } password = \"x\"", "<a data-token=\"accent\">",
+           "\"secrets\": [\"\\u0068unter2\"]", "\"password\": \"\\u0078\"", "password = \"\\q\"", "sh -c 'PASSWORD=\"x\" run'", "passwords = [\"\", \"x\"]", "secrets = [\"NAME\", \"hunter2\"]", "secrets = \"hunter2\"", "password = (\"x\")", "--password=\"x\"", "password = \"{hunter2}\"",
+           "password = \"{secret:not a name}\"", "password = \"{secret:NAME}1\"", "input.password.value = \"x\"", "a = \"b: c\"; password = \"x\"", "pwd = \"x\"", "  \tpassword\t=\t\"x\"\r",
+       }) {
+    Check(GivesSecretLiteral(std::string("a = 1\n") + line + "\nb = 2\n", true) && GivesSecretLiteral(line, false), std::string("a literal: ") + line);
+  }
+  for (const char* line : {
+           "password = \"\"", "password = ''", "password = \"\"\"\"\"\"", "password = \"  \"", "password = \"{secret:NAME}\"", "token = \"Bearer {secret:NAME}\"", "password = getpass(\"Password: \")", "password = os.environ[\"PASSWORD\"]",
+           "password = other", "password = \"${PASSWORD}\"", "password = \"${PASSWORD:-}\"", "password = \"${PASSWORD:-$OTHER}\"", "password = `${get()}`", "password=\"$(pass show \"my mail\")\"", "password=`security find-generic-password -s a`", "password = f\"{password}\"",
+           "secrets = [\"NAME\", \"GIT_TOKEN\"]", "\"secrets\": [\"\\u0047IT_TOKEN\", \"\\u0041\"]", "\"token\": \"\\u007bsecret:NAME}\"",
+           "[data-token=\"accent\"] { color: red }", "a[data-token='accent' i]::before, [ data-token = \"b\" s ] { }", "[data-token|=\"accent\"]", "[data-token~=\"accent\"]", "[token=\"accent\"][token=\"b\"]", "q('[data-token=\"accent\"]') === x", "q(\"[data-token=\\\"accent\\\"]\")", "token_type = \"bearer\"", "tokenUrl = \"https://example.com/\"", "password_field = \"#pw\"", "public_token = \"x\"", "keyword = \"x\"", "key = \"x\"", "tokens.color.primary = \"#fff\"",
+           "if (token === \"x\") {", "if [ \"$token\" == \"x\" ]", "token != \"x\"", "label = \"Password: \"", "ask(\"Password: \", \"x\")", "ask('Password:' + \"x\")", "url = \"/?token=\" + t", "input[type=\"password\"] { color: red }",
+           "type = \"password\"", "password_command = \"pass show mail\"", "std::password::Type = 1", "pass = \"yes\"", "tokens = [\"#a\"]", "\"title\" = \"Token\"",
+       }) {
+    Check(!GivesSecretLiteral(line, false) && !GivesSecretLiteral(line, true), std::string("no literal: ") + line);
+  }
+  // "$NAME" is a variable where a shell reads it, and not between single quotes; elsewhere it is a text.
+  Check(!GivesSecretLiteral("TOKEN=\"$MY_TOKEN\"", true) && !GivesSecretLiteral("TOKEN=\"$1\"", true) && !GivesSecretLiteral("AUTH_TOKEN=\"Bearer $MY_TOKEN\"", true), "a variable in a script");
+  Check(GivesSecretLiteral("token = \"$ecret\"", false) && GivesSecretLiteral("TOKEN='$ecret'", true), "a text that begins with a dollar sign");
+  Holds("[data-token=\"gh" "p_" + Times(4, "aB3dE6gH9k") + "\"] { color: red }", SecretKind::kGitHubToken, "a token in a selector is still a token");
+  Check(!LooksLikeSecret("password = \"" + Times(4, "aB3dE6gH9k") + "\"").empty() && LooksLikeSecret("password = \"hunter2\"").empty(), "the warning for a person is as it was");
+}
+
 // Each of these goes back over what it has read if a rule does: at a megabyte that takes minutes, and the test's own time limit ends it.
 void Linear() {
   for (const char* part : {"key=", "key=key:", "?key=", "://a:b", "://", "bearer ", "authorization: ", "authorization", "eyJaaaaaaaa.", "a", "=", " ", "= ", "-----BEGIN ", "gh" "p_", "[\"", "&token=a", "\"key\" : ", "{secret:", "{secret:A}"}) {
     const std::string text = Times(2 * kMaxSecretScanBytes / std::string(part).size(), part);
     const std::vector<SecretFinding> found = LooksLikeSecret(text);
     Check(found.size() <= 1, std::string("one line has at most one finding: ") + part);
+  }
+  for (const char* part : {"token=", "token:", "token=\"", "token=\"$(", "token='$(token=\"$(token=`$(", "token=\\\"$(token=\"$(", "token=[\"\",", "token=[\"$(\",\"token=", "token: a ", "token: a|", "\"", "\\", "a.token.b.token_type=\"\"", "token=\"${", "token=\"$(((", "[token=\"a\"]", "[token=\"\\u0041\", ", "secrets=[\"\\u0041\",\"\\u0041\","}) {
+    GivesSecretLiteral(Times(2 * kMaxSecretScanBytes / std::string(part).size(), part), true);
   }
   std::string far = std::string(kMaxSecretScanBytes, '\n') + "password = \"" + Times(4, "aB3dE6gH9k") + "\"";
   Check(LooksLikeSecret(far).empty(), "what is past the limit is not read");
@@ -258,6 +291,7 @@ int main() {
   Uses();
   Echoes();
   Scanner();
+  Literals();
   Linear();
   std::printf("%d checks, %d failures\n", g_checks, g_failures);
   return g_failures == 0 ? 0 : 1;

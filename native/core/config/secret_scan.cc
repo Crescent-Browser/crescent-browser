@@ -6,6 +6,7 @@
 #include <array>
 #include <optional>
 
+#include "native/core/config/jsonc.h"
 #include "native/core/config/secrets.h"
 
 namespace crescent::config {
@@ -235,6 +236,230 @@ std::string WithoutReferences(std::string_view line) {
   return rest += line;
 }
 
+// ---- A short text for a name that says it is a secret ----
+
+// The words of a name, in lower case: "dbPassword2" is "db" and "password", without the number.
+std::vector<std::string> WordsOf(std::string_view name) {
+  std::vector<std::string> words;
+  for (size_t pos = 0; pos < name.size();) {
+    if (!IsAlnum(name[pos])) {
+      ++pos;
+      continue;
+    }
+    size_t end = pos + 1;
+    while (end < name.size() && IsAlnum(name[end]) && !(IsUpper(name[end]) && IsLower(name[end - 1]))) ++end;
+    std::string word = Lower(name.substr(pos, end - pos));
+    while (word.size() > 1 && IsDigit(word.back())) word.pop_back();
+    words.push_back(std::move(word));
+    pos = end;
+  }
+  return words;
+}
+
+enum class NameSays { kNothing, kSecret, kSecretNames };  // kSecretNames: `secrets`, which in Crescent's own files lists names
+
+NameSays WhatNameSays(std::string_view name) {
+  // Of a.b.c the last part; "password.value" says no more than "password".
+  if (name.ends_with(".value")) name.remove_suffix(6);
+  if (const size_t dot = name.rfind('.'); dot != std::string_view::npos) name.remove_prefix(dot + 1);
+  const std::vector<std::string> words = WordsOf(name);
+  if (words.empty()) return NameSays::kNothing;
+  // What is only about one: "token_type", "passwordField".
+  for (const std::string_view about : {"name", "names", "url", "uri", "type", "kind", "field", "input", "selector", "id", "file", "path", "folder", "dir", "command", "cmd", "env", "var", "variable", "label",
+                                       "placeholder", "hint", "prompt", "title", "length", "size", "header", "pattern", "regex", "format", "scope", "endpoint", "host", "class", "description", "message", "error",
+                                       "style", "color", "expires", "expiry"}) {
+    if (words.back() == about) return NameSays::kNothing;
+  }
+  NameSays says = NameSays::kNothing;
+  for (size_t i = 0; i < words.size(); ++i) {
+    const std::string& word = words[i];
+    if (word == "public") return NameSays::kNothing;
+    if (word == "secrets") says = std::max(says, NameSays::kSecretNames);
+    for (const std::string_view end : {"password", "passwords", "passphrase", "passphrases", "passwd", "passcode", "secret", "token", "apikey", "apikeys"}) {
+      if (word.ends_with(end)) return NameSays::kSecret;
+    }
+    if (word == "pwd" || ((word == "key" || word == "keys") && i > 0 && words[i - 1] == "api")) return NameSays::kSecret;
+  }
+  return says;
+}
+
+struct Quoted {
+  char quote = 0;        // 0: there is no quoted text here
+  bool escaped = false;  // \"...\", in another text
+  bool format = false;   // f"...", as Python has it
+  bool ends = true;      // on this line
+  std::string_view text;
+  std::string_view rest;  // of the line, after it
+};
+
+// The quoted text at the start of `rest`: "x", 'x', `x`, \"x\", three quotes, and what a language may write before the first one.
+Quoted ReadQuoted(std::string_view rest) {
+  Quoted out;
+  const size_t prefix = Run(rest, [](char c) { return IsAlnum(c) || c == '$' || c == '@'; }).size();
+  if (prefix > 2) return out;
+  for (const char c : rest.substr(0, prefix)) {
+    if (std::string_view("rRbBuUfF$@").find(c) == std::string_view::npos) return out;
+    out.format = out.format || c == 'f' || c == 'F';
+  }
+  rest.remove_prefix(prefix);
+  if (rest.starts_with("\\")) {
+    out.escaped = true;
+    rest.remove_prefix(1);
+  }
+  if (rest.empty() || (!IsQuote(rest.front()) && rest.front() != '`')) return out;
+  const char quote = rest.front();
+  out.quote = quote;
+  if (const std::string three(3, quote); !out.escaped && rest.starts_with(three)) {
+    rest.remove_prefix(3);
+    const size_t end = rest.find(three);
+    out.ends = end != std::string_view::npos;
+    out.text = rest.substr(0, end);
+    out.rest = out.ends ? rest.substr(end + 3) : std::string_view();
+    return out;
+  }
+  rest.remove_prefix(1);
+  size_t end = 0;
+  while (end < rest.size() && rest[end] != (out.escaped ? '\\' : quote)) end += !out.escaped && rest[end] == '\\' ? 2 : 1;
+  out.ends = end < rest.size();
+  out.text = rest.substr(0, end);
+  out.rest = out.ends ? rest.substr(end + (out.escaped ? 2 : 1)) : std::string_view();
+  return out;
+}
+
+// Whether something is in the text besides references, variables and calls.
+bool IsLiteralText(const Quoted& quoted, bool dollar_names) {
+  std::string literal;
+  bool taken = false;
+  std::string_view text = quoted.text;
+  const auto take = [&](size_t size) {
+    taken = true;
+    text.remove_prefix(std::min(size, text.size()));
+  };
+  while (!text.empty()) {
+    if (constexpr std::string_view kStart = "{secret:"; text.starts_with(kStart)) {
+      const std::string_view name = Run(text.substr(kStart.size()), IsTokenChar);
+      const size_t end = kStart.size() + name.size();
+      if (IsSecretName(name) && end < text.size() && text[end] == '}') {
+        take(end + 1);
+        continue;
+      }
+    }
+    if (text.starts_with("${") || (quoted.format && text.front() == '{')) {
+      const size_t end = text.find('}');
+      const std::string_view inside = text.substr(0, end);
+      // ${TOKEN:-hunter2}: what is used when there is none.
+      const size_t other = std::min(inside.find(":-"), inside.find(":="));
+      if (other != std::string_view::npos && other + 2 < inside.size() && inside[other + 2] != '$') return true;
+      take(end == std::string_view::npos ? text.size() : end + 1);
+      continue;
+    }
+    if (text.starts_with("$(")) {
+      size_t end = 1;
+      int depth = 0;
+      do {
+        depth += text[end] == '(' ? 1 : text[end] == ')' ? -1 : 0;
+        ++end;
+      } while (end < text.size() && depth > 0);
+      take(end);
+      continue;
+    }
+    if (dollar_names && quoted.quote == '"' && text.size() > 1 && text.front() == '$') {
+      const size_t name = Run(text.substr(1), [](char c) { return IsAlnum(c) || c == '_'; }).size();
+      if (name > 0 || text[1] == '@' || text[1] == '*') {
+        take(1 + std::max<size_t>(name, 1));
+        continue;
+      }
+    }
+    literal += text.front();
+    text.remove_prefix(1);
+  }
+  const size_t begin = literal.find_first_not_of(" \t");
+  if (begin == std::string::npos) return !quoted.ends && !taken;  // a text that begins on this line and goes on below
+  literal = Lower(std::string_view(literal).substr(begin, literal.find_last_not_of(" \t") - begin + 1));
+  return !taken || (literal != "bearer" && literal != "basic" && literal != "token");
+}
+
+// What a text with \u0047 and the like says, as JSON reads it. None when there is nothing to read in it, or when it is no text of JSON.
+std::optional<std::string> Decoded(const Quoted& quoted) {
+  if (quoted.quote != '"' || quoted.escaped || quoted.text.find('\\') == std::string_view::npos) return std::nullopt;
+  const ParseResult parsed = ParseJsonc("{\"text\":\"" + std::string(quoted.text) + "\"}");
+  const Value* text = parsed.ok && parsed.value.size() == 1 ? parsed.value.Find("text") : nullptr;
+  return text != nullptr && text->IsString() ? std::optional<std::string>(text->string_value()) : std::nullopt;
+}
+
+// Whether name="text" is a condition of a CSS selector, [data-token="accent"], also with an "i" or an "s" after the text. `before` is the line before the name. In a script
+// [token = "x"] = list gives the name a value.
+bool IsSelector(std::string_view before, bool plain_sign, const Quoted& quoted) {
+  while (!before.empty() && IsBlank(before.back())) before.remove_suffix(1);
+  if (!plain_sign || !before.ends_with('[')) return false;
+  std::string_view rest = SkipBlanks(quoted.rest);
+  if (!rest.empty() && std::string_view("iIsS").find(rest.front()) != std::string_view::npos) rest = SkipBlanks(rest.substr(1));
+  if (!rest.starts_with(']')) return false;
+  rest = SkipBlanks(rest.substr(1));
+  return !rest.starts_with('=') || rest.starts_with("==");
+}
+
+constexpr size_t kMaxTypeBytes = 64;
+constexpr size_t kMaxListed = 64;
+
+bool LineGivesSecretLiteral(std::string_view line, bool dollar_names) {
+  char inside = 0;  // the quote of the text that `at` is in
+  size_t seen = 0;
+  for (size_t at = line.find_first_of("=:"); at != std::string_view::npos; at = line.find_first_of("=:", at + 1)) {
+    for (; seen < at; ++seen) {
+      const char c = line[seen];
+      if (c == '\\') {
+        ++seen;
+      } else if (inside != 0) {
+        if (c == inside) inside = 0;
+      } else if (c == '"' || c == '`' || (c == '\'' && !(seen > 0 && IsAlnum(line[seen - 1]) && seen + 1 < line.size() && IsAlnum(line[seen + 1])))) {  // not the one of "don't"
+        inside = c;
+      }
+    }
+    const char before = at > 0 ? line[at - 1] : ' ', after = at + 1 < line.size() ? line[at + 1] : ' ';
+    size_t end = at;
+    std::string_view rest = line.substr(at + 1);
+    if (line[at] == '=') {
+      if (after == '>') rest.remove_prefix(1);
+      // What an assignment may have before its sign. A comparison ("!=", "==") has another one there, and so no name.
+      while (end > 0 && std::string_view(":+?|&").find(line[end - 1]) != std::string_view::npos) --end;
+    } else {
+      if (after == '=' || after == ':' || before == ':') continue;
+      // password: string = "x"
+      const std::string_view type = Run(rest.substr(0, kMaxTypeBytes), [](char c) { return IsAlnum(c) || IsBlank(c) || std::string_view("_.|[]<>").find(c) != std::string_view::npos; });
+      if (!SkipBlanks(type).empty() && type.size() + 1 < rest.size() && rest[type.size()] == '=' && rest[type.size() + 1] != '=') rest.remove_prefix(type.size() + 1);
+    }
+    rest = SkipBlanks(rest);
+    const bool list = rest.starts_with("[");
+    if (list || rest.starts_with("(")) rest = SkipBlanks(rest.substr(1));
+    Quoted quoted = ReadQuoted(rest);
+    if (quoted.quote == 0) continue;
+    // "Password: " is a text that ends here, and no other one begins.
+    const char next = !quoted.text.empty() ? quoted.text.front() : quoted.ends ? quoted.quote : ' ';
+    if (inside == quoted.quote && !quoted.escaped && !list && std::string_view(" \t,;:)]}+>").find(next) != std::string_view::npos) continue;
+
+    while (end > 0 && IsBlank(line[end - 1])) --end;
+    if (end > 0 && line[end - 1] == ']') --end;
+    if (end > 0 && (IsQuote(line[end - 1]) || line[end - 1] == '`')) --end;
+    if (end > 0 && line[end - 1] == '\\') --end;
+    size_t begin = end;
+    while (begin > 0 && end - begin < kMaxSecretNameBytes && (IsTokenChar(line[begin - 1]) || line[begin - 1] == '.')) --begin;
+    const NameSays says = WhatNameSays(line.substr(begin, end - begin));
+    if (says == NameSays::kNothing || IsSelector(line.substr(0, begin), line[at] == '=' && after != '>', quoted)) continue;
+    // TOKEN=`pass show x`, in a shell.
+    if (quoted.quote == '`' && !IsBlank(before) && !IsBlank(after) && std::ranges::any_of(quoted.text, IsBlank)) continue;
+    for (size_t i = 0; i < kMaxListed && quoted.quote != 0; ++i) {
+      const std::optional<std::string> meant = Decoded(quoted);
+      if (meant) quoted.text = *meant;
+      if (IsLiteralText(quoted, dollar_names) && !(says == NameSays::kSecretNames && IsSecretName(quoted.text))) return true;
+      rest = SkipBlanks(quoted.rest);
+      if (!list || !rest.starts_with(",")) break;
+      quoted = ReadQuoted(SkipBlanks(rest.substr(1)));
+    }
+  }
+  return false;
+}
+
 }  // namespace
 
 const char* SecretKindText(SecretKind kind) {
@@ -266,6 +491,16 @@ std::vector<SecretFinding> LooksLikeSecret(std::string_view text) {
     if (const std::optional<SecretKind> kind = KindOf(WithoutReferences(one))) findings.push_back({line, *kind});
   }
   return findings;
+}
+
+bool GivesSecretLiteral(std::string_view text, bool dollar_names) {
+  text = text.substr(0, kMaxSecretScanBytes);
+  while (!text.empty()) {
+    const size_t end = text.find('\n');
+    if (LineGivesSecretLiteral(text.substr(0, end), dollar_names)) return true;
+    text = end == std::string_view::npos ? std::string_view() : text.substr(end + 1);
+  }
+  return false;
 }
 
 std::string SecretFindingText(const SecretFinding& finding) {

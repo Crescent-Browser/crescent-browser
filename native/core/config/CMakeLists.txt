@@ -376,6 +376,20 @@ if(NOT WIN32)
   set_tests_properties(crescent_config_mods_load PROPERTIES TIMEOUT 120)
 endif()
 
+# The history of the config folder (v0.2 step 8, row 8.8): what is kept and held, a secret that leaves nothing, the index and its damage, a stop and a failure at every call,
+# pruning, a reader in another process, and forgetting; and undo: the plan, and carrying it out against saves, links and failures at every call. With CRESCENT_LONG_TESTS=1 the random
+# runs are long. POSIX only, like the file layer.
+if(NOT WIN32)
+  foreach(name history undo)
+    add_executable(crescent_config_${name}_test ${CMAKE_CURRENT_SOURCE_DIR}/test/config_${name}_test.cc)
+    target_link_libraries(crescent_config_${name}_test PRIVATE crescent_config_core)
+    target_sources(crescent_config_${name}_test PRIVATE $<TARGET_OBJECTS:crescent_fs_faults>)  # with the fault hook
+    target_compile_options(crescent_config_${name}_test PRIVATE ${CRESCENT_STRICT} ${CRESCENT_NO_EXCEPTIONS})
+    add_test(NAME crescent_config_${name} COMMAND crescent_config_${name}_test)
+    set_tests_properties(crescent_config_${name} PROPERTIES TIMEOUT 600)
+  endforeach()
+endif()
+
 # Settings > Mods and `mods add` (v0.2 step 7, PR 14): the rows and the turn-on prompt, the addresses that are cloned, and the `mods` section of the status. POSIX only.
 if(NOT WIN32)
   add_executable(crescent_config_mods_page_test ${CMAKE_CURRENT_SOURCE_DIR}/test/mods_page_test.cc)
