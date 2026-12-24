@@ -1,0 +1,363 @@
+// Copyright 2026 Crescent Authors. MIT License.
+#include "crescent/row_rename.h"
+
+#include <algorithm>
+#include <memory>
+#include <utility>
+#include <vector>
+
+#include "base/functional/bind.h"
+#include "base/location.h"
+#include "base/memory/weak_ptr.h"
+#include "base/no_destructor.h"
+#include "base/scoped_multi_source_observation.h"
+#include "base/task/single_thread_task_runner.h"
+#include "base/time/time.h"
+#include "base/timer/timer.h"
+#include "chrome/browser/ui/browser_ui_controller/browser_ui_controller.h"
+#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+#include "chrome/browser/ui/color/chrome_color_id.h"
+#include "chrome/browser/ui/tabs/crescent_stash.h"
+#include "chrome/browser/ui/tabs/tab_change_type.h"
+#include "components/tabs/public/tab_interface.h"
+#include "content/public/browser/web_contents.h"
+#include "crescent/row_rename_policy.h"
+#include "crescent/workspace_commands.h"
+#include "ui/base/metadata/metadata_header_macros.h"
+#include "ui/base/metadata/metadata_impl_macros.h"
+#include "ui/events/event.h"
+#include "ui/events/keycodes/keyboard_codes.h"
+#include "ui/gfx/font_list.h"
+#include "ui/gfx/geometry/insets.h"
+#include "ui/gfx/range/range.h"
+#include "ui/gfx/text_utils.h"
+#include "ui/views/accessibility/view_accessibility.h"
+#include "ui/views/border.h"
+#include "ui/views/controls/label.h"
+#include "ui/views/controls/textfield/textfield.h"
+#include "ui/views/controls/textfield/textfield_controller.h"
+#include "ui/views/view.h"
+#include "ui/views/view_observer.h"
+#include "ui/views/view_tracker.h"
+#include "ui/views/widget/widget.h"
+
+namespace crescent {
+namespace {
+
+// A field narrower than this is no use (the collapsed sidebar's rows).
+constexpr int kMinFieldWidth = 40;
+// How long a field waits for a row to be made again before it saves what was typed.
+constexpr base::TimeDelta kWaitForRow = base::Milliseconds(800);
+constexpr base::TimeDelta kRetryAttach = base::Milliseconds(40);
+constexpr int kAttachTries = 20;
+
+std::vector<RenameRow*>& Rows() {
+  static base::NoDestructor<std::vector<RenameRow*>> rows;
+  return *rows;
+}
+
+// The name a row shows for `tab`: its own name, else the page's title.
+std::u16string ShownName(tabs::TabInterface* tab) {
+  content::WebContents* contents = tab ? tab->GetContents() : nullptr;
+  if (!contents) return std::u16string();
+  std::u16string name = PinName(contents);
+  return name.empty() ? contents->GetTitle() : name;
+}
+
+// The text field. It takes every key it is given: nothing it does not use reaches the list behind it (Tab moves no focus, arrows and Space
+// select no row).
+class RenameField : public views::Textfield {
+  METADATA_HEADER(RenameField, views::Textfield)
+
+ public:
+  void set_blurred(base::RepeatingClosure blurred) { blurred_ = std::move(blurred); }
+  bool SkipDefaultKeyEventProcessing(const ui::KeyEvent& event) override {
+    return event.key_code() == ui::VKEY_TAB || views::Textfield::SkipDefaultKeyEventProcessing(event);
+  }
+  bool OnKeyPressed(const ui::KeyEvent& event) override {
+    views::Textfield::OnKeyPressed(event);
+    return true;
+  }
+  bool OnKeyReleased(const ui::KeyEvent& event) override { return true; }
+  void OnBlur() override {
+    views::Textfield::OnBlur();
+    if (blurred_) blurred_.Run();
+  }
+
+ private:
+  base::RepeatingClosure blurred_;
+};
+BEGIN_METADATA(RenameField)
+END_METADATA
+
+class Session;
+std::unique_ptr<Session>& CurrentSession() {
+  static base::NoDestructor<std::unique_ptr<Session>> session;
+  return *session;
+}
+
+// One rename: the tab, the text so far, and the row the field is on now (none for a moment while the row is made again).
+class Session : public views::TextfieldController, public views::ViewObserver {
+ public:
+  explicit Session(tabs::TabInterface* tab) : tab_(tab->GetWeakPtr()), initial_(ShownName(tab)), draft_(initial_) {
+    selection_ = gfx::Range(0, static_cast<uint32_t>(draft_.size()));
+  }
+
+  tabs::TabInterface* tab() const { return tab_.get(); }
+  bool has_field() const { return field_.view() != nullptr; }
+
+  static bool IsUsable(RenameRow* row) {
+    views::View* view = row->RenameView();
+    return view && view->GetWidget() && view->GetWidget()->IsVisible() && view->IsDrawn() && !view->GetVisibleBounds().IsEmpty() &&
+           row->RenameArea().width() >= kMinFieldWidth;
+  }
+
+  // Puts the field on `row`, with the text so far selected as it was. False when the row cannot take it.
+  bool Attach(RenameRow* row) {
+    views::View* view = row->RenameView();
+    views::Label* label = row->RenameLabel();
+    tabs::TabInterface* tab = tab_.get();
+    if (!view || !label || !tab || !view->GetWidget() || row->RenameTab() != tab) return false;
+    const gfx::Rect area = row->RenameArea();
+    if (area.width() < kMinFieldWidth) return false;
+    orphan_timer_.Stop();
+    ForgetField();
+    row_ = row;
+    row_view_ = view;
+    left_ = area.x();
+    prefix_ = RowTitlePrefix(label->GetText(), ShownName(tab));
+    row->SetRenamePrefix(prefix_);
+    auto field = std::make_unique<RenameField>();
+    field->SetFontList(label->font_list());
+    field->SetTextColorId(tab->IsActivated() ? kColorTabForegroundActiveFrameActive : kColorTabForegroundInactiveFrameActive);
+    field->SetBackgroundEnabled(false);
+    field->SetBorder(views::CreateEmptyBorder(gfx::Insets()));  // no frame and no focus ring: the row's own look
+    field->GetViewAccessibility().SetName(u"Tab name");
+    field->set_controller(this);
+    field->set_blurred(base::BindRepeating(&Session::Blurred, weak_.GetWeakPtr()));
+    field->SetText(draft_);
+    field->SetSelectedRange(selection_);
+    RenameField* raw = view->AddChildView(std::move(field));
+    field_.SetView(raw);
+    observations_.AddObservation(view);
+    observations_.AddObservation(label);
+    Layout();
+    raw->RequestFocus();
+    return true;
+  }
+
+  void Refocus() {
+    if (RenameField* field = Field(); field && field->GetWidget() && !finishing_) field->RequestFocus();
+  }
+
+  // The tab's row is being deleted (the sidebar made its rows again, a Space was left): the typed text is kept for the row that shows the
+  // tab next, and saved if none does.
+  void RowGone(RenameRow* row) {
+    if (row_ != row) return;
+    Orphan();
+  }
+
+  // A row was added to a window: the one that shows the tab takes the field.
+  void RowAdded(RenameRow* row) {
+    if (finishing_ || row->RenameTab() != tab_.get()) return;
+    if (row_ == row) {
+      base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE, base::BindOnce(&Session::Refocus, weak_.GetWeakPtr()));
+      return;
+    }
+    if (!row_) TryAttachLater(kAttachTries);
+  }
+
+  // Ends the session: saves what was typed, or not. The session is deleted when this returns.
+  void Finish(bool save, bool focus_page) {
+    if (finishing_) return;
+    finishing_ = true;
+    orphan_timer_.Stop();
+    const std::u16string typed = Field() ? Field()->GetText() : draft_;
+    base::WeakPtr<tabs::TabInterface> tab = tab_;
+    RemoveField();
+    std::unique_ptr<Session> self = std::move(CurrentSession());
+    if (tab && save) Apply(tab.get(), typed);
+    if (tab && focus_page && tab->IsActivated() && tab->GetContents()) tab->GetContents()->Focus();
+  }
+
+  // views::TextfieldController:
+  void ContentsChanged(views::Textfield* sender, const std::u16string& contents) override {
+    // A name is at most kMaxRowName units, as the dialog has it.
+    if (contents.size() > kMaxRowName)
+      sender->SetText(contents.substr(0, kMaxRowName - (IsLeadSurrogate(contents[kMaxRowName - 1]) ? 1 : 0)));
+  }
+  bool HandleKeyEvent(views::Textfield* sender, const ui::KeyEvent& event) override {
+    if (event.type() != ui::EventType::kKeyPressed || finishing_) return false;
+    if (event.key_code() == ui::VKEY_RETURN) {
+      Finish(/*save=*/true, /*focus_page=*/true);
+      return true;
+    }
+    if (event.key_code() == ui::VKEY_ESCAPE) {
+      Finish(/*save=*/false, /*focus_page=*/true);
+      return true;
+    }
+    return false;
+  }
+
+  // views::ViewObserver:
+  void OnViewBoundsChanged(views::View*) override { Layout(); }
+  void OnViewIsDeleting(views::View* view) override {
+    if (observations_.IsObservingSource(view)) observations_.RemoveObservation(view);
+    if (row_view_ == view) Orphan();
+  }
+
+ private:
+  RenameField* Field() { return static_cast<RenameField*>(field_.view()); }
+
+  void Layout() {
+    RenameField* field = Field();
+    if (!row_ || !field) return;
+    const gfx::Rect area = row_->RenameArea();
+    const int start = left_ + gfx::GetStringWidth(prefix_, field->GetFontList());
+    field->SetBoundsRect(gfx::Rect(start, area.y(), std::max(0, area.right() - start), area.height()));
+  }
+
+  void ForgetField() {
+    observations_.RemoveAllObservations();
+    if (RenameField* field = Field()) {
+      field->set_blurred(base::RepeatingClosure());
+      if (views::View* parent = field->parent()) parent->RemoveChildViewT(field);
+    }
+    field_.SetView(nullptr);
+  }
+
+  // The field goes and the row shows its whole title again.
+  void RemoveField() {
+    RenameRow* row = row_;
+    row_ = nullptr;
+    row_view_ = nullptr;
+    observations_.RemoveAllObservations();
+    if (RenameField* field = Field()) {
+      field->set_blurred(base::RepeatingClosure());
+      field->SetVisible(false);
+      if (views::View* parent = field->parent()) {
+        // This can run inside the field's own key handler: it is deleted a moment later.
+        std::unique_ptr<views::View> owned = parent->RemoveChildViewT(static_cast<views::View*>(field));
+        base::SingleThreadTaskRunner::GetCurrentDefault()->DeleteSoon(FROM_HERE, std::move(owned));
+      }
+    }
+    field_.SetView(nullptr);
+    if (row && std::ranges::find(Rows(), row) != Rows().end()) row->SetRenamePrefix(std::nullopt);
+  }
+
+  // Keeps the typed text while the field's row goes.
+  void Orphan() {
+    if (RenameField* field = Field()) {
+      draft_ = field->GetText();
+      selection_ = field->GetSelectedRange();
+    }
+    observations_.RemoveAllObservations();
+    field_.SetView(nullptr);
+    row_ = nullptr;
+    row_view_ = nullptr;
+    orphan_timer_.Start(FROM_HERE, kWaitForRow, base::BindOnce(&Session::NoRow, weak_.GetWeakPtr()));
+  }
+  void NoRow() {
+    if (!row_) Finish(/*save=*/true, /*focus_page=*/false);
+  }
+
+  void TryAttachLater(int tries) {
+    base::SingleThreadTaskRunner::GetCurrentDefault()->PostDelayedTask(
+        FROM_HERE, base::BindOnce(&Session::TryAttach, weak_.GetWeakPtr(), tries), kRetryAttach);
+  }
+  void TryAttach(int tries) {
+    tabs::TabInterface* tab = tab_.get();
+    if (finishing_ || row_ || !tab) return;
+    for (RenameRow* row : Rows()) {
+      if (row->RenameTab() == tab && IsUsable(row) && Attach(row)) return;
+    }
+    if (tries > 0) TryAttachLater(tries - 1);
+  }
+
+  // The focus left the field. A click elsewhere saves; the window going to the background, or the row going away, does not end it.
+  void Blurred() {
+    if (finishing_) return;
+    base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE, base::BindOnce(&Session::CheckBlurred, weak_.GetWeakPtr()));
+  }
+  void CheckBlurred() {
+    RenameField* field = Field();
+    if (finishing_ || !field || !field->GetWidget()) return;
+    if (!field->GetWidget()->IsActive() || field->HasFocus()) return;
+    Finish(/*save=*/true, /*focus_page=*/false);
+  }
+
+  // Saves `typed` as the tab's name, as the dialog does: the tab and the sidebar show it at once.
+  void Apply(tabs::TabInterface* tab, const std::u16string& typed) {
+    const RowRenameResult result = RowRenameFor(typed, initial_, PinName(tab->GetContents()));
+    if (!result.change || !SetPinName(tab, result.name)) return;
+    BrowserWindowInterface* browser = tab->GetBrowserWindowInterface();
+    if (!browser) return;
+    if (BrowserUiController* ui = BrowserUiController::From(browser)) ui->NotifyTabUIChanged(tab, TabChangeType::kAll);
+    RefreshSpaces(browser, /*follow_active=*/false);
+  }
+
+  base::WeakPtr<tabs::TabInterface> tab_;
+  const std::u16string initial_;  // what the field began with
+  std::u16string draft_;          // the text while no field is shown
+  gfx::Range selection_;
+  RenameRow* row_ = nullptr;
+  views::View* row_view_ = nullptr;  // only compared, never used: the row may be gone
+  views::ViewTracker field_;
+  int left_ = 0;                  // where the row's title starts, in its coordinates
+  std::u16string prefix_;
+  bool finishing_ = false;
+  base::OneShotTimer orphan_timer_;
+  base::ScopedMultiSourceObservation<views::View, views::ViewObserver> observations_{this};
+  base::WeakPtrFactory<Session> weak_{this};
+};
+
+}  // namespace
+
+void RenameRowAdded(RenameRow* row) {
+  if (!row) return;
+  if (std::ranges::find(Rows(), row) == Rows().end()) Rows().push_back(row);
+  if (Session* session = CurrentSession().get()) session->RowAdded(row);
+}
+
+void RenameRowRemoved(RenameRow* row) {
+  if (!row) return;
+  std::erase(Rows(), row);
+  if (Session* session = CurrentSession().get()) session->RowGone(row);
+}
+
+bool BeginRowRenameFor(tabs::TabInterface* tab) {
+  if (!tab) return false;
+  if (Session* session = CurrentSession().get()) {
+    if (session->tab() == tab && session->has_field()) {
+      session->Refocus();
+      return true;
+    }
+    // Another tab's field (or this one's, waiting for a row) ends first: what was typed is saved.
+    session->Finish(/*save=*/true, /*focus_page=*/false);
+  }
+  for (RenameRow* row : Rows()) {
+    if (row->RenameTab() != tab || !Session::IsUsable(row)) continue;
+    CurrentSession() = std::make_unique<Session>(tab);
+    if (CurrentSession()->Attach(row)) return true;
+    CurrentSession().reset();
+    return false;
+  }
+  return false;
+}
+
+void RequestRowRename(RenameRow* row) {
+  tabs::TabInterface* tab = row ? row->RenameTab() : nullptr;
+  if (!tab) return;
+  // After the click's own work (selecting the tab, opening a pin) has finished and settled the focus.
+  base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
+      FROM_HERE, base::BindOnce([](base::WeakPtr<tabs::TabInterface> tab) {
+                   if (tab) BeginRowRenameFor(tab.get());
+                 }, tab->GetWeakPtr()));
+}
+
+bool IsRenamingTab(const tabs::TabInterface* tab) {
+  const Session* session = CurrentSession().get();
+  return session && tab && session->tab() == tab;
+}
+
+}  // namespace crescent

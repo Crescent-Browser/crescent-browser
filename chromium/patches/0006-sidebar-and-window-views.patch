@@ -286,7 +286,7 @@ index 55ba2ce1fa..1ea8f85dbd 100644
  
  source_set("browser_view") {
 -  sources = [ "browser_view.cc" ]
-+  sources = [ "browser_view.cc", "//crescent/folder_views.cc", "//crescent/archive_views.cc", "//crescent/library_views.cc", "//crescent/library_controls.cc", "//crescent/library_profile_observer.cc", "//crescent/download_indicator.cc", "//crescent/download_warning_views.cc", "//crescent/space_icon_views.cc", "//crescent/settings_view.cc", "//crescent/settings_services.cc", "//crescent/theme_sync_browser.cc", "//crescent/site_icon_sync.cc", "//crescent/look_sync_browser.cc", "//crescent/shared_quotes.cc", "//crescent/browser_import_view.cc", "//crescent/import_review_view.cc", "//crescent/import_bookmarks.cc", "//crescent/imported_pages_view.cc", "//crescent/imported_extensions_view.cc", "//crescent/keyboard_parity.cc", "//crescent/command_bar.cc", "//crescent/last_tab_navigation.cc", "//crescent/onboarding_ui.cc", "//crescent/welcome_library.cc", "//crescent/prism_views.cc", "//crescent/theme_apply.cc", "//crescent/profile_handoff.cc", "//crescent/import_materializer.cc", "//crescent/space_menu.cc", "//crescent/live_folders.cc", "//crescent/space_theme_editor.cc", "//crescent/site_preview.cc", "//crescent/notices.cc", "//crescent/page_capture.cc", "//crescent/window_pins.cc", "//crescent/use_both.cc", "//crescent/residency.cc", "//crescent/cloud_account.cc", "//crescent/floating_sidebar.cc", "//crescent/peek.cc", "//crescent/tab_switcher.cc", "//crescent/quick_window.cc", "//crescent/move_to_panel.cc", "//crescent/subtle_scroll.cc", "//crescent/now_playing.cc", "//crescent/default_browser.cc", "//crescent/start_page_ui.cc", "//crescent/phone_sync.cc", "//crescent/phone_sync_collector.cc", "//crescent/phone_sync_apply.cc", "//crescent/profile_delete_view.cc", "//crescent/snapshot_capture.cc", "//crescent/snapshot_panel.cc", "//crescent/snapshot_store.cc", "//crescent/snapshot_ui.cc", "//crescent/page_bar.cc", "//crescent/page_bar_window.cc", "//crescent/page_bar_panel.cc", "//crescent/tab_strip_buttons.cc", "//crescent/snoozed_tab.cc", "//crescent/other_computers.cc", "//crescent/shortcut_tooltip.cc", "//crescent/row_join.cc", "//crescent/split_close.cc", "//crescent/tabs_left_tip.cc", "//crescent/content_blocking_site.cc", "//crescent/hooks_browser.cc", "//crescent/boost_engine.cc", "//crescent/boost_views.cc", "//crescent/boost_editor.cc", "//crescent/sidebar_bench.cc", "//crescent/sidebar_row_list.cc" ]
++  sources = [ "browser_view.cc", "//crescent/folder_views.cc", "//crescent/archive_views.cc", "//crescent/library_views.cc", "//crescent/library_controls.cc", "//crescent/library_profile_observer.cc", "//crescent/download_indicator.cc", "//crescent/download_warning_views.cc", "//crescent/space_icon_views.cc", "//crescent/settings_view.cc", "//crescent/settings_services.cc", "//crescent/theme_sync_browser.cc", "//crescent/site_icon_sync.cc", "//crescent/look_sync_browser.cc", "//crescent/shared_quotes.cc", "//crescent/browser_import_view.cc", "//crescent/import_review_view.cc", "//crescent/import_bookmarks.cc", "//crescent/imported_pages_view.cc", "//crescent/imported_extensions_view.cc", "//crescent/keyboard_parity.cc", "//crescent/command_bar.cc", "//crescent/last_tab_navigation.cc", "//crescent/onboarding_ui.cc", "//crescent/welcome_library.cc", "//crescent/prism_views.cc", "//crescent/theme_apply.cc", "//crescent/profile_handoff.cc", "//crescent/import_materializer.cc", "//crescent/space_menu.cc", "//crescent/live_folders.cc", "//crescent/space_theme_editor.cc", "//crescent/site_preview.cc", "//crescent/notices.cc", "//crescent/page_capture.cc", "//crescent/window_pins.cc", "//crescent/use_both.cc", "//crescent/residency.cc", "//crescent/cloud_account.cc", "//crescent/floating_sidebar.cc", "//crescent/peek.cc", "//crescent/tab_switcher.cc", "//crescent/quick_window.cc", "//crescent/move_to_panel.cc", "//crescent/subtle_scroll.cc", "//crescent/now_playing.cc", "//crescent/default_browser.cc", "//crescent/start_page_ui.cc", "//crescent/phone_sync.cc", "//crescent/phone_sync_collector.cc", "//crescent/phone_sync_apply.cc", "//crescent/profile_delete_view.cc", "//crescent/snapshot_capture.cc", "//crescent/snapshot_panel.cc", "//crescent/snapshot_store.cc", "//crescent/snapshot_ui.cc", "//crescent/page_bar.cc", "//crescent/page_bar_window.cc", "//crescent/page_bar_panel.cc", "//crescent/tab_strip_buttons.cc", "//crescent/snoozed_tab.cc", "//crescent/other_computers.cc", "//crescent/shortcut_tooltip.cc", "//crescent/row_join.cc", "//crescent/split_close.cc", "//crescent/tabs_left_tip.cc", "//crescent/content_blocking_site.cc", "//crescent/hooks_browser.cc", "//crescent/boost_engine.cc", "//crescent/boost_views.cc", "//crescent/boost_editor.cc", "//crescent/sidebar_bench.cc", "//crescent/sidebar_row_list.cc", "//crescent/row_rename.cc" ]
 +  if (is_mac) {
 +    sources += [ "//crescent/settings_platform_mac.mm", "//crescent/floating_sidebar_mac.mm", "//crescent/tab_switcher_mac.mm", "//crescent/now_playing_mac.mm", "//crescent/quick_window_hotkey_mac.mm", "//crescent/page_bar_mac.mm", "//crescent/cloud_social_auth_mac.h", "//crescent/cloud_social_auth_mac.mm" ]
 +    frameworks = [ "Carbon.framework", "Cocoa.framework", "CoreGraphics.framework", "CoreServices.framework", "ServiceManagement.framework" ]
@@ -8717,7 +8717,7 @@ diff --git a/chrome/browser/ui/views/tabs/common/tab_view.cc b/chrome/browser/ui
 index f1cb02ee40..1e84082f3d 100644
 --- a/chrome/browser/ui/views/tabs/common/tab_view.cc
 +++ b/chrome/browser/ui/views/tabs/common/tab_view.cc
-@@ -4,10 +4,24 @@
+@@ -4,10 +4,26 @@
  
  #include "chrome/browser/ui/views/tabs/common/tab_view.h"
  
@@ -8731,6 +8731,8 @@ index f1cb02ee40..1e84082f3d 100644
 +#include "crescent/split_close.h"
 +#include "crescent/split_handle.h"
 +#include "crescent/split_row.h"
++#include "crescent/row_rename.h"
++#include "crescent/row_rename_policy.h"
 +#include "crescent/workspace_commands.h"
 +
 +#include <algorithm>
@@ -8742,7 +8744,7 @@ index f1cb02ee40..1e84082f3d 100644
  #include "base/functional/callback_helpers.h"
  #include "base/memory/raw_ref.h"
  #include "base/metrics/histogram_functions.h"
-@@ -62,6 +76,7 @@
+@@ -62,6 +78,7 @@
  #include "chrome/grit/theme_resources.h"
  #include "components/contextual_tasks/public/features.h"
  #include "components/tab_groups/tab_group_id.h"
@@ -8750,7 +8752,7 @@ index f1cb02ee40..1e84082f3d 100644
  #include "components/tabs/public/tab_alert.h"
  #include "components/tabs/public/tab_collection_types.h"
  #include "components/tabs/public/tab_interface.h"
-@@ -75,16 +90,25 @@
+@@ -75,16 +92,25 @@
  #include "ui/base/models/list_selection_model.h"
  #include "ui/base/theme_provider.h"
  #include "ui/base/ui_base_features.h"
@@ -8776,7 +8778,7 @@ index f1cb02ee40..1e84082f3d 100644
  #include "ui/views/accessibility/view_accessibility.h"
  #include "ui/views/background.h"
  #include "ui/views/border.h"
-@@ -144,6 +168,13 @@ std::unique_ptr<TabView::LayoutManager> CreateTabViewLayout(
+@@ -144,6 +170,13 @@ std::unique_ptr<TabView::LayoutManager> CreateTabViewLayout(
    }
    return std::make_unique<TabViewHorizontalLayout>();
  }
@@ -8790,7 +8792,7 @@ index f1cb02ee40..1e84082f3d 100644
  }  // namespace
  
  class TabStyleViewDelegateImpl : public TabStyleViewDelegate {
-@@ -208,7 +239,8 @@ class TabStyleViewDelegateImpl : public TabStyleViewDelegate {
+@@ -208,7 +241,8 @@ class TabStyleViewDelegateImpl : public TabStyleViewDelegate {
      const auto* split_view =
          views::AsViewClass<SplitTabView>(tab_view_->parent());
      if (!split_view || !split_view->collection_node()) {
@@ -8800,7 +8802,7 @@ index f1cb02ee40..1e84082f3d 100644
      }
      const auto children = split_view->collection_node()->GetDirectChildren();
      if (children.size() < 2) {
-@@ -225,7 +257,8 @@ class TabStyleViewDelegateImpl : public TabStyleViewDelegate {
+@@ -225,7 +259,8 @@ class TabStyleViewDelegateImpl : public TabStyleViewDelegate {
      const auto* split_view =
          views::AsViewClass<SplitTabView>(tab_view_->parent());
      if (!split_view || !split_view->collection_node()) {
@@ -8810,7 +8812,7 @@ index f1cb02ee40..1e84082f3d 100644
      }
      const auto children = split_view->collection_node()->GetDirectChildren();
      if (children.size() < 2) {
-@@ -279,7 +312,12 @@ class TabStyleViewDelegateImpl : public TabStyleViewDelegate {
+@@ -279,7 +314,12 @@ class TabStyleViewDelegateImpl : public TabStyleViewDelegate {
    bool IsPinned() const override { return tab_view_->pinned_; }
  
    bool ShouldPaintTabBackgroundColor() const override {
@@ -8824,7 +8826,41 @@ index f1cb02ee40..1e84082f3d 100644
    }
  
    int GetStrokeThickness() const override {
-@@ -358,6 +396,8 @@ TabView::TabView(TabCollectionNode* collection_node)
+@@ -291,6 +331,33 @@ class TabStyleViewDelegateImpl : public TabStyleViewDelegate {
+   const raw_ref<const TabStripCollectionController> controller_;
+ };
+ 
++// Crescent: what the sidebar's rename code (crescent/row_rename.h) asks of this row.
++class TabView::CrescentRenameRow : public crescent::RenameRow {
++ public:
++  explicit CrescentRenameRow(TabView* tab_view) : tab_view_(tab_view) {}
++  ~CrescentRenameRow() { crescent::RenameRowRemoved(this); }
++  views::View* RenameView() override { return tab_view_; }
++  views::Label* RenameLabel() override { return tab_view_->title_; }
++  tabs::TabInterface* RenameTab() override {
++    // Not a Favorites tile (it has no title), a page of a split view, a tab on top, or a row that is closing.
++    if (tab_view_->orientation_ != TabStripOrientation::kVertical || tab_view_->IsCrescentFavorite() || tab_view_->split_ ||
++        tab_view_->collapsed_ || tab_view_->IsClosing()) {
++      return nullptr;
++    }
++    return const_cast<tabs::TabInterface*>(tab_view_->GetTabInterface());
++  }
++  gfx::Rect RenameArea() override {
++    return tab_view_->title_->GetVisible() ? tab_view_->title_->bounds() : gfx::Rect();
++  }
++  void SetRenamePrefix(std::optional<std::u16string> prefix) override {
++    tab_view_->crescent_rename_prefix_ = std::move(prefix);
++    tab_view_->UpdateTitle(tab_view_->tab_data_.title, tab_view_->tab_data_.should_render_loading_title);
++  }
++
++ private:
++  const raw_ptr<TabView> tab_view_;
++};
++
+ TabView::TabView(TabCollectionNode* collection_node)
+     : HoverCardAnchorTarget(this),
+       collection_node_(collection_node),
+@@ -358,6 +425,8 @@ TabView::TabView(TabCollectionNode* collection_node)
    set_context_menu_controller(this);
  
    // Add accessibility and focus ring
@@ -8833,7 +8869,7 @@ index f1cb02ee40..1e84082f3d 100644
    SetFocusBehavior(FocusBehavior::ACCESSIBLE_ONLY);
    views::FocusRing::Install(this);
    auto* focus_ring = views::FocusRing::Get(this);
-@@ -397,6 +437,21 @@ TabView::TabView(TabCollectionNode* collection_node)
+@@ -397,6 +466,24 @@ TabView::TabView(TabCollectionNode* collection_node)
              &TabView::OnCollapseStateChanged, base::Unretained(this)));
    }
    close_button_observation_.Observe(close_button_);
@@ -8852,10 +8888,13 @@ index f1cb02ee40..1e84082f3d 100644
 +            view->UpdateHoverCard(nullptr, HoverCardUpdateType::kEvent);
 +          },
 +          base::Unretained(this)));
++  // Crescent: a double click on the row renames its tab in place (crescent/row_rename.h).
++  crescent_rename_row_ = std::make_unique<CrescentRenameRow>(this);
++  crescent::RenameRowAdded(crescent_rename_row_.get());
  }
  
  TabView::~TabView() = default;
-@@ -542,7 +597,7 @@ bool TabView::IsHoverAnimationActive() const {
+@@ -542,7 +629,7 @@ bool TabView::IsHoverAnimationActive() const {
  
  std::optional<SkColor> TabView::GetBackgroundColor() {
    if (active_ || IsHoverAnimationActive() ||
@@ -8864,7 +8903,7 @@ index f1cb02ee40..1e84082f3d 100644
      return tab_styling()->CalculateTargetColors().background_color;
    }
    return std::nullopt;
-@@ -577,9 +632,13 @@ bool TabView::OnKeyPressed(const ui::KeyEvent& event) {
+@@ -577,9 +664,13 @@ bool TabView::OnKeyPressed(const ui::KeyEvent& event) {
        orientation_ == TabStripOrientation::kVertical
            ? views::LayoutOrientation::kVertical
            : views::LayoutOrientation::kHorizontal;
@@ -8879,7 +8918,7 @@ index f1cb02ee40..1e84082f3d 100644
      switch (*direction) {
        case event_utils::ExtendSelectionDirection::kPrevious:
          collection_node_->GetController()->ExtendSelectionPrevious(
-@@ -593,7 +652,10 @@ bool TabView::OnKeyPressed(const ui::KeyEvent& event) {
+@@ -593,7 +684,10 @@ bool TabView::OnKeyPressed(const ui::KeyEvent& event) {
      return true;
    }
  
@@ -8891,7 +8930,7 @@ index f1cb02ee40..1e84082f3d 100644
      collection_node_->GetController()->SelectTab(GetTabInterface(),
                                                   GetGestureDetail(event));
      return true;
-@@ -631,7 +693,7 @@ bool TabView::OnKeyPressed(const ui::KeyEvent& event) {
+@@ -631,7 +725,7 @@ bool TabView::OnKeyPressed(const ui::KeyEvent& event) {
  bool TabView::OnKeyReleased(const ui::KeyEvent& event) {
    CHECK(collection_node_);
  
@@ -8900,7 +8939,24 @@ index f1cb02ee40..1e84082f3d 100644
      collection_node_->GetController()->SelectTab(GetTabInterface(),
                                                   GetGestureDetail(event));
      return true;
-@@ -696,7 +758,16 @@ void TabView::OnMouseReleased(const ui::MouseEvent& event) {
+@@ -644,5 +738,16 @@ bool TabView::OnKeyReleased(const ui::KeyEvent& event) {
+   auto* controller = collection_node_->GetController();
+   shift_pressed_on_mouse_down_ = event.IsShiftDown();
++  // Crescent: the second click of a double click on a row renames its tab in place, when the release follows
++  // (crescent/row_rename_policy.h). The first click selects the tab as always.
++  crescent_rename_press_ = false;
++  if (crescent_rename_row_ && crescent_rename_row_->RenameTab()) {
++    crescent::RowPress press;
++    press.left_only = event.IsOnlyLeftMouseButton();
++    press.click_count = event.GetClickCount();
++    press.modifier = event.IsShiftDown() || event.IsControlDown() || event.IsAltDown() || event.IsCommandDown();
++    crescent_rename_press_ = crescent::PressStartsRename(press);
++    crescent_rename_press_point_ = event.location();
++  }
+   RecordMousePressedInTab();
+   UpdateHoverCard(nullptr, HoverCardUpdateType::kEvent);
+ 
+@@ -696,7 +801,16 @@ void TabView::OnMouseReleased(const ui::MouseEvent& event) {
    auto* controller = collection_node_->GetController();
    base::WeakPtr<TabView> self = weak_ptr_factory_.GetWeakPtr();
    if (event.IsOnlyMiddleMouseButton()) {
@@ -8918,7 +8974,16 @@ index f1cb02ee40..1e84082f3d 100644
        controller->CloseTab(GetTabInterface(), CloseTabSource::kFromMouse);
      }
    } else if (event.IsOnlyLeftMouseButton() &&
-@@ -715,6 +786,9 @@ void TabView::OnMouseReleased(const ui::MouseEvent& event) {
+@@ -711,10 +825,18 @@ void TabView::OnMouseReleased(const ui::MouseEvent& event) {
+   if (!self) {
+     return;
+   }
+   shift_pressed_on_mouse_down_ = false;
++  // Crescent: the release of a double click on the row: the tab is renamed in place, a moment from now (crescent/row_rename.h).
++  if (std::exchange(crescent_rename_press_, false) && crescent_rename_row_ && HitTestPoint(event.location()) &&
++      !views::View::ExceededDragThreshold(event.location() - crescent_rename_press_point_)) {
++    crescent::RequestRowRename(crescent_rename_row_.get());
++  }
  }
  
  void TabView::OnMouseMoved(const ui::MouseEvent& event) {
@@ -8928,7 +8993,7 @@ index f1cb02ee40..1e84082f3d 100644
    // Hover state is handled by the parent if it is split.
    if (split_) {
      return;
-@@ -731,7 +805,10 @@ void TabView::OnMouseMoved(const ui::MouseEvent& event) {
+@@ -731,7 +853,10 @@ void TabView::OnMouseMoved(const ui::MouseEvent& event) {
  
  void TabView::OnMouseEntered(const ui::MouseEvent& event) {
    CHECK(collection_node_);
@@ -8939,7 +9004,7 @@ index f1cb02ee40..1e84082f3d 100644
  
    // Hover state is handled by the parent if it is split.
    if (split_) {
-@@ -748,6 +825,17 @@ void TabView::OnMouseEntered(const ui::MouseEvent& event) {
+@@ -748,6 +873,17 @@ void TabView::OnMouseEntered(const ui::MouseEvent& event) {
  
  void TabView::OnMouseExited(const ui::MouseEvent& event) {
    CHECK(collection_node_);
@@ -8957,7 +9022,7 @@ index f1cb02ee40..1e84082f3d 100644
  
    // Hover state is handled by the parent if it is split.
    if (split_) {
-@@ -859,13 +947,58 @@ void TabView::PaintChildren(const views::PaintInfo& info) {
+@@ -859,13 +995,58 @@ void TabView::PaintChildren(const views::PaintInfo& info) {
  void TabView::OnPaint(gfx::Canvas* canvas) {
    // Split pinned tabs have a merged background that is rendered in
    // `SplitTabView`.
@@ -9017,7 +9082,7 @@ index f1cb02ee40..1e84082f3d 100644
  }
  
  void TabView::AddedToWidget() {
-@@ -913,6 +1046,7 @@ void TabView::OnFocus() {
+@@ -913,6 +1094,7 @@ void TabView::OnFocus() {
    }
    UpdateHoverCard(this, HoverCardUpdateType::kFocus);
    InvalidateLayout();
@@ -9025,7 +9090,7 @@ index f1cb02ee40..1e84082f3d 100644
  }
  
  void TabView::OnBlur() {
-@@ -930,6 +1064,7 @@ void TabView::OnBlur() {
+@@ -930,6 +1112,7 @@ void TabView::OnBlur() {
      }
    }
    InvalidateLayout();
@@ -9033,7 +9098,7 @@ index f1cb02ee40..1e84082f3d 100644
  }
  
  gfx::Size TabView::GetMinimumSize() const {
-@@ -938,6 +1073,11 @@ gfx::Size TabView::GetMinimumSize() const {
+@@ -938,6 +1121,11 @@ gfx::Size TabView::GetMinimumSize() const {
        return gfx::Size(tab_styling()->tab_style()->GetPinnedWidth(split_),
                         tab_styling()->tab_style()->GetStandardHeight());
      }
@@ -9045,7 +9110,7 @@ index f1cb02ee40..1e84082f3d 100644
      const int min_width =
          active_ ? tab_styling()->tab_style()->GetMinimumActiveWidth(split_)
                  : tab_styling()->tab_style()->GetMinimumInactiveWidth();
-@@ -950,6 +1090,13 @@ gfx::Size TabView::GetMinimumSize() const {
+@@ -950,6 +1138,13 @@ gfx::Size TabView::GetMinimumSize() const {
  void TabView::OnBoundsChanged(const gfx::Rect& previous_bounds) {
    if (orientation_ == TabStripOrientation::kVertical) {
      SetClipPath(GetPath());
@@ -9059,7 +9124,7 @@ index f1cb02ee40..1e84082f3d 100644
    }
  }
  
-@@ -963,12 +1110,14 @@ void TabView::UpdateParentLayer() {
+@@ -963,12 +1158,14 @@ void TabView::UpdateParentLayer() {
  void TabView::OnViewFocused(views::View* observed_view) {
    if (observed_view == close_button_) {
      InvalidateLayout();
@@ -9074,7 +9139,7 @@ index f1cb02ee40..1e84082f3d 100644
    }
  }
  
-@@ -1066,7 +1215,9 @@ views::BubbleBorder::Arrow TabView::GetAnchorPosition() const {
+@@ -1066,7 +1263,9 @@ views::BubbleBorder::Arrow TabView::GetAnchorPosition() const {
    if (orientation_ == TabStripOrientation::kHorizontal) {
      return views::BubbleBorder::Arrow::TOP_LEFT;
    }
@@ -9085,7 +9150,7 @@ index f1cb02ee40..1e84082f3d 100644
      return views::BubbleBorder::Arrow::TOP_LEFT;
    }
    return views::BubbleBorder::Arrow::LEFT_TOP;
-@@ -1173,6 +1324,17 @@ void TabView::OnTabStateChanged() {
+@@ -1173,6 +1372,17 @@ void TabView::OnTabStateChanged() {
    alert_indicator_->UpdateEnabledForMuteToggle();
    UpdateZOrder();
    InvalidateLayout();
@@ -9103,7 +9168,7 @@ index f1cb02ee40..1e84082f3d 100644
  }
  
  void TabView::UpdateZOrder() {
-@@ -1214,6 +1376,15 @@ void TabView::OnTabDataChanged(TabChangeType change_type,
+@@ -1214,6 +1424,15 @@ void TabView::OnTabDataChanged(TabChangeType change_type,
      layout_manager()->OnShouldDisplayFaviconChanged();
    }
    UpdateTabData(data);
@@ -9119,7 +9184,7 @@ index f1cb02ee40..1e84082f3d 100644
  }
  
  void TabView::SetSelection(bool selected) {
-@@ -1244,8 +1415,15 @@ void TabView::UpdateTabData(const tabs::TabData& data) {
+@@ -1244,8 +1463,15 @@ void TabView::UpdateTabData(const tabs::TabData& data) {
                        !tab->IsActivated() && tab->IsBlocked());
    icon_->SetAttention(TabIcon::AttentionType::kTabWantsAttentionStatus,
                        tab_data_.needs_attention);
@@ -9136,7 +9201,17 @@ index f1cb02ee40..1e84082f3d 100644
    SetHoverCardDataFrom(tab_data_);
  }
  
-@@ -1271,7 +1449,14 @@ void TabView::UpdateBorder() {
+@@ -1262,7 +1488,8 @@ void TabView::UpdateTitle(std::u16string title,
+   } else {
+     title = WindowMetadataController::FormatTitleForDisplay(title);
+   }
+-  title_->SetText(title);
++  // Crescent: a name field is on the row: it keeps the start of the title only (crescent/row_rename.h).
++  title_->SetText(crescent_rename_prefix_ ? *crescent_rename_prefix_ : title);
+ }
+ 
+ void TabView::UpdateBorder() {
+@@ -1271,7 +1498,14 @@ void TabView::UpdateBorder() {
      return;
    }
  
@@ -9152,7 +9227,7 @@ index f1cb02ee40..1e84082f3d 100644
      if (split_) {
        // Insets for border handled by the `SplitTabView`.
        SetBorder(views::CreateEmptyBorder(gfx::Insets(GetLayoutConstant(
-@@ -1295,14 +1480,49 @@ void TabView::UpdateColors() {
+@@ -1295,14 +1529,49 @@ void TabView::UpdateColors() {
          ThemeProperties::SHOULD_FILL_BACKGROUND_TAB_COLOR);
    }
    TabStyle::TabColors colors = tab_styling()->CalculateTargetColors();
@@ -9203,7 +9278,7 @@ index f1cb02ee40..1e84082f3d 100644
  }
  
  void TabView::UpdateContrastRatioValues() {
-@@ -1314,8 +1534,138 @@ void TabView::UpdateContrastRatioValues() {
+@@ -1314,8 +1583,138 @@ void TabView::UpdateContrastRatioValues() {
    radial_highlight_opacity_ = radial_highlight_opacity;
  }
  
@@ -9342,7 +9417,7 @@ index f1cb02ee40..1e84082f3d 100644
  
    if (active_) {
      base::RecordAction(base::UserMetricsAction("CloseTab_Active"));
-@@ -1430,6 +1780,79 @@ bool TabView::IsInExpandOnHover(int width) const {
+@@ -1430,6 +1829,79 @@ bool TabView::IsInExpandOnHover(int width) const {
    return collapsed_ && width > CollapsedWidth();
  }
  
@@ -9422,7 +9497,7 @@ index f1cb02ee40..1e84082f3d 100644
  const tabs::TabInterface* TabView::GetTabInterface() const {
    if (!collection_node_) {
      return nullptr;
-@@ -1444,6 +1867,19 @@ void TabView::UpdateHoverCard(HoverCardAnchorTarget* target,
+@@ -1444,6 +1916,19 @@ void TabView::UpdateHoverCard(HoverCardAnchorTarget* target,
      return;
    }
  
@@ -9484,7 +9559,7 @@ index 32e63b5b49..543aedc87d 100644
  
    GlowHoverController* GetHoverControllerForTesting() {
      return hover_controller_.get();
-@@ -188,6 +207,29 @@ class TabView : public views::View,
+@@ -188,6 +207,36 @@ class TabView : public views::View,
    void UpdateTitle(std::u16string title, bool should_render_loading_title);
    void UpdateBorder();
    void UpdateColors();
@@ -9501,6 +9576,13 @@ index 32e63b5b49..543aedc87d 100644
 +  void CrescentSyncPinRowButton();
 +  uint8_t crescent_pin_button_ = 0;
 +  bool crescent_unloaded_described_ = false;
++  // Crescent: renaming this tab in place (crescent/row_rename.h): what the rename code asks of this row, the start of the title it keeps
++  // while a name field is on the row, and the press that is down when it is the second click of a double click.
++  class CrescentRenameRow;
++  std::unique_ptr<CrescentRenameRow> crescent_rename_row_;
++  std::optional<std::u16string> crescent_rename_prefix_;
++  bool crescent_rename_press_ = false;
++  gfx::Point crescent_rename_press_point_;
 +  // Crescent: the close button's own accessible name, for a page on its own.
 +  std::u16string crescent_close_name_;
 +  // Crescent: whether Return and Space show something; for a part of the split
@@ -9514,7 +9596,7 @@ index 32e63b5b49..543aedc87d 100644
    void UpdateContrastRatioValues();
  
    void CloseButtonPressed(const ui::Event& event);
-@@ -237,10 +279,18 @@ class TabView : public views::View,
+@@ -237,10 +286,18 @@ class TabView : public views::View,
    base::CallbackListSubscription paint_as_active_subscription_;
    base::CallbackListSubscription ax_name_changed_subscription_;
    base::CallbackListSubscription tab_data_changed_subscription_;
