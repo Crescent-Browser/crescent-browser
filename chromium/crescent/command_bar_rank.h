@@ -7,6 +7,7 @@
 #include <numeric>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "base/i18n/case_conversion.h"
@@ -28,6 +29,7 @@ inline constexpr int kCommandBarActionPrefixScore = 1240;  // < verbatim search 
 // A page deep in a site, found only by the site's name: below the verbatim
 // search (1300), as are all of them. Ten pinned videos for "youtube" had every
 // row, and neither youtube.com nor the search had one.
+inline constexpr int kCommandBarSearchScore = 1300;  // as the omnibox scores it
 inline constexpr int kCommandBarSitePageScore = 1200;
 // The site itself ("youtube" -> youtube.com): first when its name was typed
 // whole, right under the search while it is being typed.
@@ -95,9 +97,9 @@ inline int CommandBarPageScore(std::u16string_view query,
 }
 
 // The site `query` names, of a page the person has (a pin, an open tab, a page of the history): its host without "www.", when the query is the beginning of it; "" otherwise. Not for an address
-// with a path, for words, for less than three letters, or for a computer's number (127.0.0.1).
+// with a path, for words, for less than three letters, for a computer's number (127.0.0.1), or for a port of its own (example.com:8080 is another site).
 inline std::string CommandBarSite(std::u16string_view query, const GURL& url) {
-  if (query.size() < 3 || !url.is_valid() || !url.SchemeIsHTTPOrHTTPS() || url.HostIsIPAddress() || query.find_first_of(u" /") != std::u16string_view::npos) return std::string();
+  if (query.size() < 3 || !url.is_valid() || !url.SchemeIsHTTPOrHTTPS() || url.HostIsIPAddress() || url.has_port() || query.find_first_of(u" /") != std::u16string_view::npos) return std::string();
   std::string host(url.host());
   if (host.starts_with("www.")) host = host.substr(4);
   return host.find('.') != std::string::npos && base::UTF8ToUTF16(host).starts_with(query) ? host : std::string();
@@ -109,9 +111,29 @@ inline int CommandBarSiteScore(std::u16string_view query, const std::string& sit
   return name == query || name.substr(0, name.find(u'.')) == query ? kCommandBarSiteScore : kCommandBarSitePartScore;
 }
 
+// The site to offer for `query`, of those the person has pages of (host -> how many), and its score: the best match, of equal ones the one with the most pages. Two that are as good as each other
+// (docs.google.com and docs.example.com for "docs") say nothing about which is meant: then the search stays first. {"", 0} for none.
+inline std::pair<std::string, int> CommandBarBestSite(std::u16string_view query, const std::map<std::string, int>& pages) {
+  std::string best;
+  int score = 0, count = 0;
+  bool tie = false;
+  for (const auto& [site, found] : pages) {
+    const int its = CommandBarSiteScore(query, site);
+    if (its > score || (its == score && found > count)) {
+      best = site;
+      score = its;
+      count = found;
+      tie = false;
+    } else if (its == score && found == count) {
+      tie = true;
+    }
+  }
+  return {best, tie ? std::min(score, kCommandBarSitePartScore) : score};
+}
+
 // Whether `url` is the first page of `site`.
 inline bool CommandBarIsSitePage(const GURL& url, const std::string& site) {
-  return url.is_valid() && url.SchemeIsHTTPOrHTTPS() && CommandBarURLText(url) == base::UTF8ToUTF16(site) && !url.has_query();
+  return url.is_valid() && url.SchemeIsHTTPOrHTTPS() && CommandBarURLText(url) == base::UTF8ToUTF16(site) && !url.has_query() && !url.has_ref() && !url.has_port();
 }
 
 // The pages of one site do not fill the list: of those in `sites` (each candidate's CommandBarSite, "" for one that is none), the best kCommandBarPagesPerSite keep their score. The others are still

@@ -79,6 +79,12 @@ int main() {
     CHECK(CommandBarSiteScore(u"youtube", "youtube.com") > kCommandBarNameStartScore && CommandBarSiteScore(u"youtube.com", "youtube.com") > kCommandBarNameStartScore);
     CHECK_LT(CommandBarSiteScore(u"youtu", "youtube.com"), 1300);  // still being typed: Return searches
     CHECK(CommandBarIsSitePage(GURL("https://www.youtube.com/"), "youtube.com") && !CommandBarIsSitePage(video, "youtube.com") && !CommandBarIsSitePage(GURL("https://youtube.com/?x=1"), "youtube.com"));
+    CHECK(CommandBarSite(u"example", GURL("https://example.com:8443/a")).empty() && !CommandBarIsSitePage(GURL("https://youtube.com/#/a"), "youtube.com"));
+    // Of several sites the one that fits best, then the one with the most pages; two that are as good as each other leave the search first.
+    using crescent::CommandBarBestSite;
+    CHECK(CommandBarBestSite(u"docs", {{"docs.google.com", 4}, {"docs.example.com", 1}, {"docsend.com", 9}}) == std::make_pair(std::string("docs.google.com"), crescent::kCommandBarSiteScore));
+    CHECK_LT(CommandBarBestSite(u"docs", {{"docs.google.com", 2}, {"docs.example.com", 2}}).second, 1300);
+    CHECK(CommandBarBestSite(u"docs", {}).first.empty());
     std::vector<int> found;
     std::vector<std::string> on;
     for (int i = 0; i < 10; ++i) {
