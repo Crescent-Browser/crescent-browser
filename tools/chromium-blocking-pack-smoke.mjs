@@ -209,6 +209,7 @@ try {
     assert.ok(later().slice(1, 4).every((at, i) => at - later()[i] < 4500), 'soon again after a good check');
     ok('A_CHECK_WITHOUT_A_NETWORK_IS_MADE_AGAIN_SOON', {gaps});
     await stop(browser);
+    serve(v1, 1);
   }
 
   const profile = await newProfile('main');
