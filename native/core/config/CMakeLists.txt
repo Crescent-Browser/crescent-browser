@@ -214,6 +214,12 @@ target_link_libraries(crescent_config_program_check_test PRIVATE crescent_config
 target_compile_options(crescent_config_program_check_test PRIVATE ${CRESCENT_STRICT} ${CRESCENT_NO_EXCEPTIONS})
 add_test(NAME crescent_config_program_check COMMAND crescent_config_program_check_test)
 
+# The crash note (v0.2 step 8, row 8.12): the whole text, each fact that is missing, its bounds, and that nothing private put into any fact comes out.
+add_executable(crescent_config_crash_note_test ${CMAKE_CURRENT_SOURCE_DIR}/test/crash_note_test.cc)
+target_link_libraries(crescent_config_crash_note_test PRIVATE crescent_config_core)
+target_compile_options(crescent_config_crash_note_test PRIVATE ${CRESCENT_STRICT} ${CRESCENT_NO_EXCEPTIONS})
+add_test(NAME crescent_config_crash_note COMMAND crescent_config_crash_note_test)
+
 # live-folders.toml and what a person's program prints for a Live Folder (v0.2 step 3, PR 3.8): the entry's keys and their limits, both JSON shapes, every kind of bad item, the
 # empty list against a failure, the retry and failure-mark rules, what an answer changes in a folder, and the liveFolders part of config-status.json. The argument is the
 # shipped default file, which the test parses.

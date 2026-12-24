@@ -98,7 +98,7 @@ A name is lowercase letters, digits, `-` and `_`, starting with a letter or digi
 
 ## If Crescent will not start
 
-If Crescent will not start, tell the person to start it in safe mode. Do not edit the config folder to guess at a fix until Crescent is open.
+If Crescent will not start, tell the person to start it in safe mode. Do not edit the config folder to guess at a fix until Crescent is open. To find out why it stopped, use the `crescent-diagnose-crash` skill.
 
 On macOS they can hold the Option key while Crescent opens. On every system they can quit and start it with `--crescent-safe-mode`, or set `CRESCENT_SAFE_MODE=1` for that start. Crescent does not read the config folder for that run. Extensions stay on. Profiles, tabs and passwords are unchanged, and so are the files. A dialog names the reason and lists what was not loaded, without opening the files.
 

@@ -167,30 +167,30 @@ A later version could draw a page with its network off.
 
 1. After a crash, the bubble "Crescent didn't shut down correctly" has a second button, **Crash note…**, beside **Restore**. Restore stays where it is.
 2. The same note is at Settings > Advanced > **Crash note…**, also in safe mode, when the bubble was closed.
-3. A dialog shows the whole text, with **Copy**, **Save…** and **Show crash files**.
+3. A dialog shows the whole text, with **Copy**, **Save…** and **Show crash files**. The last one opens the folder in the system's file manager, when the person presses it. "Starts nothing" is about agents and tools.
 4. The person gives it to whatever they like: an agent, a friend, an issue. Crescent does not know what happens next.
 
 ```
-Crescent stopped unexpectedly.
+Crescent stopped unexpectedly. A session is still to be restored.
 Version 0.2.0 (build 9), Chromium 160.0.8171.0, macOS 27.0, arm64
 Crash files: 23 Dec 09:14, 23 Dec 09:02. Early stops in a row: 2. Safe mode: off.
 Config problems: rules.toml line 12, column 3.
-On: 2 mods (example.tidy, example.reader), 3 SuperBoosts, 1 hook. Run my programs: on.
+On: 2 mods, 3 SuperBoosts, 1 hook. Run my programs: on.
 Changed before it:
-  23 Dec 08:58  a file edit   rules.toml, 1 mod
-System report: ~/Library/Logs/DiagnosticReports/Crescent-….ips
-Crash files are in: ~/Library/Application Support/…/Crashpad
+  23 Dec 08:58  a file edit  rules.toml, 1 mod
+System report, if there is one: in ~/Library/Logs/DiagnosticReports
+Crash files are in: ~/Library/Application Support/Crescent/Crashpad
 A crash file holds parts of Crescent's memory: addresses, text, maybe passwords.
 Do not send one to anybody you would not show those.
 To let an agent look: the skill crescent-diagnose-crash says how.
 ```
 
-**Never in it:** addresses, titles, names of Profiles, Spaces or SuperBoosts (counts only), the text of a config file or of its error message, the user's name (the home folder is `~`). The crash file and the system report are named. They are not read, copied or attached.
+**Never in it:** addresses, titles, names of Profiles, Spaces, SuperBoosts or mods (counts only), the text of a config file or of its error message, the user's name (the home folder is `~`). The note has the times of the crash files, and the names of the two folders where the crash files and the system's reports are. It names no single file. None of them is read, copied or attached.
 
 ### What exists
 
 - Crash files are written on this computer without consent, which only governs uploading. The upload address is empty in our builds, so none is sent (pristine `components/crash/core/app/crashpad.cc`) **(F)**.
-- `CreateCrashUploadList` gives an id and a time for each, not the process and not the path. The folder is `chrome::DIR_CRASH_DUMPS`, always under the default data folder, also with `--user-data-dir` **(F)**.
+- `CreateCrashUploadList` gives an id and a time for each, not the process and not the path. On macOS and Linux the folder is `chrome::DIR_CRASH_DUMPS`, always under the default data folder, also with `--user-data-dir`. On Windows `--user-data-dir`, a policy or `BREAKPAD_DUMP_LOCATION` can put it elsewhere. `crash_reporter::GetCrashpadDatabasePath()` gives the one in use on each **(F)**.
 - On macOS the browser process's crash also reaches the system's reporter, which writes a readable report **(F for the call, U for the file's name)**.
 - The bubble is a `ui::DialogModel` that stays open when it loses focus, and the builder has `AddExtraButton` (pristine `session_crashed_bubble_view.cc`, `dialog_model.h:318`) **(F)**.
 - The count of early stops is in `crescent-start-state` (`config/safe_mode.h`) **(F)**. Config problems are in the config service's status **(F)**.
@@ -206,7 +206,10 @@ To let an agent look: the skill crescent-diagnose-crash says how.
 
 | Case | What happens |
 | --- | --- |
-| The bubble shows after a forced quit, with no crash file | The note says "No crash file was written. Crescent may have been stopped from outside" |
+| The bubble shows after a forced quit, with no crash file | The note says "No crash files found. Crescent may have been stopped from outside" |
+| A part of the crash folder cannot be looked at, or it holds 5,000 entries or more | The note says "The list is not complete", and nothing about the files' age or the cause |
+| Chromium has no readable record of the last run (the first run, or a lost file) | The note says "It is not known how Crescent stopped the last time" |
+| The bubble of an earlier stop is not answered, and the last run ended normally | The note says "Crescent closed normally the last time. A session is still to be restored" |
 | No history yet, or it cannot be read | The line "Changed before it" says "not known" |
 | Crescent stops again before the bubble | After two early stops the next start is in safe mode, as today **(F)**. The note is in Settings there |
 | A tab crashed, not Crescent | No button. Its crash file is in the list of times, and the note cannot tell the process |

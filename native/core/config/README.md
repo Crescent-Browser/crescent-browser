@@ -51,6 +51,8 @@ Chromium (the browser's `config_service` does the reading, watching and writing)
 | `commands_edit.h`, `commands_edit.cc` | `SetCommandEntry` and `RemoveCommandEntry`: one entry of `commands.jsonc` changed in its text (see "One entry of commands.jsonc" below). |
 | `provider_rows.h`, `provider_rows.cc` | `ParseProviderRows`: a provider program's output into rows, with every limit of the output table (see "Live results" in the commands.jsonc section below). Nothing is started here. |
 | `provider_cache.h`, `provider_cache.cc` | `ProviderCache`: a provider's answers kept for `cache_seconds`, at most 32 queries per provider, time given as an argument. |
+| `crash_note.h`, `crash_note.cc` | The crash note: facts about the last stop in, one text out (see "The crash note" below). |
+| `crash_note_presses.h` | Which windows wait for the crash note: one scan at a time, one note, in the last window that is still open. |
 | `program_check.h`, `program_check.cc` | Whether following a menu entry or a rule can start a program on this computer (see "Can it start a program?" below). Nothing calls it yet. |
 | `menus_map.h`, `menus_map.cc` | `menus.toml`'s nodes (overrides, rows, groups), limits, order and the two-file rule (see "menus.toml" below). |
 | `live_folders_map.h`, `live_folders_map.cc` | `live-folders.toml`'s entries, what a program prints, the retry and mark rules, the failure sentence and what an answer does to a folder (see "live-folders.toml" below). |
@@ -427,6 +429,18 @@ The person's own menus and the names they give Crescent's commands (v0.2 step 3,
 * **The registry's commands** are listed one by one. A new one is "not known" until it is written in `program_check.cc`, and the test fails until then.
 * **Not counted:** what this computer does by itself at an event, such as the person's hooks or a SuperBoost that is on for a page that opens. Almost any command can set one off.
 * The answer is for the entries it was given. Ask again at each use.
+
+## The crash note (`crash_note.h`)
+
+`CrashNoteText(facts)` makes the text that the browser shows after a stop (v0.2 step 8, row 8.12). It is pure: the browser gathers the facts (`chromium/crescent/crash_note.cc`), and nothing here reads a file.
+
+* **Every fact is optional.** One that is missing is "not known", and the note always comes out whole.
+* **What may come out is a list, not what may not.** A file is named only when it is one of `kKnownFiles`, its `local/` overlay or `local/themed.toml`; any other is "another file", or counted by its kind. Mods, SuperBoosts and hooks are numbers: a mod's id can be the name of a person or a company. A version must look like one. The system is one of three names and the numbers of its version. A folder is shown only below the home folder, written `~`, and only when each name in it is Crescent's, Chromium's or the system's.
+* **A config problem** is its file, line and column. `CrashNoteProblem` has no field for the message, because a message can quote the file.
+* **At most 8 KiB:** 5 crash files, 10 problems and 10 changes, each with a count of the rest.
+* **How it stopped** (`stopped_unexpectedly`) is about the last run alone. `session_to_restore` is a sentence of its own, because it can come from an earlier one.
+* **A list of crash files that is not complete** says so, and nothing about the age of the files.
+* **`changes`** is for the history of the config folder (row 8.10). Until then the browser gives none.
 
 ## live-folders.toml (`live_folders_map.h`)
 
@@ -1009,6 +1023,8 @@ the status line (including a broken shipped default), and what a write does to a
 `test/settings_map_test.cc`: the map itself (every path, preference, scope and word; words are lowercase letters and underscores; the map's numbers are the ones the browser stores), each key in words to the preference's value and back,
 every wrong value (type, word, number, a list, a table, a date) refused on its own, warnings word for word (cut strings, escapes, characters not cut in the middle, the 20-warning limit, unknown sections and keys,
 a section that is not a table), and the shipped default file (given as the test's argument): it parses, sets nothing, documents every key and word, and every documented line is valid and equals today's default when un-commented.
+
+`test/crash_note_test.cc`: the whole text, each fact missing on its own, no crash file and an old one, folders on three systems, every bound with the size of the largest note, and that twelve private texts put into every fact never come out.
 
 `test/program_check_test.cc`: every kind of entry and step, chains of 300, circles, unknown ids, a name that means something else after an edit, two entries with one id, the way that is told, every command of the registry, overrides and groups, each action of a rule, entries and nodes as the files' readers give them, and a tangle of 4,000 chains in bounded time.
 

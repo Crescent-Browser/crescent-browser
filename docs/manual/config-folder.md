@@ -325,7 +325,7 @@ A target's name is lowercase letters, digits, `-` and `_`. `template` is the out
 
 ## When something is wrong
 
-A mistake never stops the browser. If a file cannot be read, Crescent keeps the values from the last time it could (after a restart, its own defaults) until you fix it. A single wrong entry is ignored and the rest still apply.
+A mistake never stops the browser. If a file cannot be read, Crescent keeps the values from the last time it could (after a restart, its own defaults) until you fix it. A single wrong entry is ignored and the rest still apply. If Crescent itself stopped, see [When Crescent stops unexpectedly](crash-note.md).
 
 ### Safe mode
 

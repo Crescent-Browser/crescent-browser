@@ -1,6 +1,48 @@
 # Implementation status — 2026-11-13
 
+## The crash note (2026-12-23, `docs/plans/v0.2/step-8.md` section 4 and row 8.12, branch `v0.2/crash-note`)
+
+**Built and run since (2026-12-24).** Everything below compiles in the strict Chromium build. `crash_note_smoke`, `safe_mode_smoke` and `tools/chromium-crash-note-live-smoke.mjs` pass. The checks by hand below are still to do.
+
+**What was built.**
+- **`native/core/config/crash_note.{h,cc}`**: facts in, one text out, at most 8 KiB. Every fact may be missing ("not known"). What may come out is a list: names of files that Crescent knows, numbers, versions, times, and folders with only Crescent's and the system's own names in them.
+- **`chromium/crescent/crash_note.{h,cc}`**: the facts, and the dialog with **Copy**, **Save…** and **Show crash files**. The disk is read on another thread. If it does not answer within 3 seconds, the note opens without what it would have said.
+- **`chromium/crescent/crash_note_files.{h,cc}`**: the times of the crash files, from the folder's entries alone.
+- **The bubble** "Crescent didn't shut down correctly" has a second button (`0027-crash-note.patch`). **Settings > Advanced** has the same under "If Crescent stops", in every window and in safe mode.
+- **`SafeModeSession::early_exits`**: the count that this start read. None for a copy with `--user-data-dir`, and when the marker cannot be read.
+- **The skill `crescent-diagnose-crash`**, and the manual page `docs/manual/crash-note.md`.
+
+**The bubble stays usable.** Read in Chromium's source: an extra button only runs its callback, and the bubble does not close when it loses the focus. The note opens over the window behind the bubble, so closing it leaves the bubble as it was. Nothing else is opened, because a new tab or window can count as the answer to the bubble and end Restore. The live test checks it.
+
+**Decisions and departures from the plan.**
+- **Chromium's list of crash uploads is not asked** (`CreateCrashUploadList`). On macOS it opens each crash file to lock it. The times come from the names and dates in the folder instead.
+- **How it stopped** is Chromium's app-wide mark. Chromium takes a run without a readable record for a clean one, so "closed normally" is said only when the record was read. Whether it was is only in Chromium's own count of that (`Variations.ExtendedSafeMode.BeaconFileStateAtStartup`), which is read in this process, once at the start (`SafeModeSession::last_run_on_record`), because Chromium moves its counts on another thread later. Nothing of Chromium is changed for it. A Profile whose bubble is still unanswered is a sentence of its own, "A session is still to be restored", because its mark can be from an earlier stop.
+- **An old crash file is not taken for this stop.** If the newest is from more than a day before this start, the note says so and gives the times as older ones. It does not claim that none was written, because a person can come back days later.
+- **The system report** is only a folder, with "if there is one". The plan's example had the start of a file name, which was not verified, and the folder is not listed: it holds other apps' reports.
+- **The crash folder** is the one that the crash reporter itself uses (`crash_reporter::GetCrashpadDatabasePath()`), on every system. It is shown only at its usual place. Elsewhere the note says that it is not named, and the button opens it.
+- **Mods** are only counted. An id can be the name of a person or a company. The number is "not known" until every loaded Profile that can have mods has read them, and when the last reading failed in one.
+- **A link is not followed:** when the crash folder or a part of it is one, the crash files are "not known", and a crash file that is one is not counted. A link higher up is an ordinary setup. A part or an entry that cannot be looked at makes the list "not complete", and then nothing is said about age or cause. So does the 5,000th entry: at most 5,000 are read, in all parts together.
+- **Only the parts that Crashpad has on this system** are looked into: `reports` on Windows, `new`, `pending` and `completed` on macOS and Linux.
+- **Presses** that come while the disk is read join it: one scan at a time, one note, in the last window that is still open (`crash_note_presses.h`). A window that is closing does not count, and once Crescent quits the presses are dropped.
+- **The build** on macOS is `CrescentUpdateBuild`, read as the updater does. A development build has neither its own version nor a build: both are "not known".
+- **In safe mode** config problems, mods, SuperBoosts and hooks are "not known", because none of them is read.
+- **Cut:** warnings of config files (only errors are listed), the messages and names of themes with a problem (a number), and Crescent's own version and build on Linux and Windows ("not known"), because nothing in the program holds them there.
+
+**Checks.** The core test `crescent_config_crash_note`, also with the address and undefined-behaviour checks. `safe_mode_smoke` has five new checks for the count and four for the record of the last run; it needs Chromium's build and was not run. `crash_note_smoke` was run against a small stand-in for `base`, not Chromium's, once with the half for macOS and Linux and once with the half for Windows. `tests/crash_note_wiring.test.mjs` guards the sources. That was before the build named above.
+
+**Live checks.** `tools/chromium-crash-note-live-smoke.mjs` (headless): kill, start again, open the note from the bubble, no private word in it, Copy, Done, Restore, the same in safe mode, and the note after a normal end with the bubble still unanswered. By hand:
+1. The bubble on macOS and Linux: **Crash note…** beside **Restore**, which stays where it is and is the default button. With a bubble that also has a button for the startup pages, all three fit.
+2. **Save…**: the panel opens over the note, the file is readable by its owner only, Cancel says nothing (on Linux: and nothing crashes), and a folder that cannot be written says so.
+3. **Show crash files** opens the folder in Finder, with no question from the system.
+4. Settings > Advanced in an ordinary, a private and a Guest window and in safe mode: the same note. Pressing the button twice opens one, also when that one is closed at once.
+5. A real crash (`chrome://inducebrowsercrashforrealz`): the crash file's time is in the note after the next start. Then two early stops: the count, and the bubble together with the safe mode dialog.
+6. VoiceOver reads the text, "Copied" and "Saved". The arrow keys scroll the text.
+
+**For row 8.10.** `ChangesBeforeThisStart()` in `chromium/crescent/crash_note.cc` is the one place to join. It gives none now. Fill it from the history: `config::CrashNoteChange` has the time, the source and the paths, and the core makes the line and leaves out private names. The history is on the disk, so read it in `ReadDisk`. Then change the line about it in `docs/manual/crash-note.md` and in the skill, where step 2 can name `crescent config history` once row 8.9 is in.
+
 ## Menus of this computer, and "can it start a program?" (2026-12-23, `docs/plans/v0.2/entry-sync.md` 5.2 and row 6, branch `v0.2/local-menus`)
+
+**Built and run since (2026-12-24).** Everything below compiles in the strict Chromium build. `config_service_smoke`, `menus_file_smoke` and `command_bar_smoke` pass. The command bar was not tried in a window.
 
 **What was built.**
 - **The browser reads `local/menus.toml`** and lays it over `menus.toml`, as it does with `local/layout.toml` and `local/rules.toml`. The rule for who wins, the order, the limit of 500 and which file a problem belongs to were in the core already (`CombineMenuFiles`), and `crescent config check` used them. Now the browser does too. The file has its own line in the status and its own last good menus. An edit is seen at once, also behind a linked `local/`. A change of `commands.jsonc` reads both again. Safe mode reads neither.
@@ -43,6 +85,8 @@
 **Row 6** must ask `MayStartProgram(CheckMenuNode(node, entries))` for the node of the shared file, not of the two together: a local row can replace one that arrived. `CheckRule` always says no today. It stops compiling when a rule gets a new field.
 
 ## Entry sync, after the third review (2026-12-23, `docs/plans/v0.2/entry-sync.md` rows 1 and 4, branch `v0.2/entry-sync-core`)
+
+**Built and run since (2026-12-24).** Everything below compiles in the strict Chromium build. `sync_entry_smoke`, `sync_entry_files_smoke`, `config_entries_smoke` and `config_sync_files_smoke` pass. This holds for the three sections below too. Nothing is sent yet.
 
 **What changed.** Still nothing calls entry sync, and a person sees nothing of it. Where this section and the three below differ, this one is right.
 - **A config folder that is not there** keeps the intent, and nothing is planned (`settled` is false). The intent names its folder. Notes that are bound to another folder are not used for this one. `BindEntryNotes` drops the intents of another folder and gives the paths of the files that may have been left there.
@@ -137,6 +181,8 @@
 
 ## Opening a finished download (2026-12-23, v0.2 step 5, row 5.5, branch `v0.2/open-with`)
 
+**Built and run since (2026-12-24).** Everything below compiles in the strict Chromium build. `download_rules_smoke` and `tools/chromium-download-rules-live-smoke.mjs` pass, with a file that stands for the opener. In a private window Chromium always asks where to save, so there the live test only sees that no rule looks at the file. macOS opening a file in an app was not tried.
+
 `open_with` of `downloads.toml` works on macOS: a file a rule matched is opened once, when its download completes. This is the part cut earlier ("Cut: `open_with`" in the section on the browser side of `downloads.toml`). **No real app has been seen opening a file yet, and this is not built with Chromium yet.** The tests use a stand-in for the opener.
 
 **The two problems of the cut.**
@@ -191,7 +237,9 @@
 
 ## Held modifiers (2026-12-23, v0.2 PR 5.14, branch `v0.2/hold-keys`)
 
-Row 5.14 and open question 12 of [the plan](plans/v0.2/files-and-rules.md), item (j). macOS only, no Chromium patch. The Chromium side has not been built, and nobody has tried it with a keyboard yet. The plan says to drop `hold:` from v0.2 if it misfires; the list below is for that decision.
+**Built and run since (2026-12-24).** Everything below compiles in the strict Chromium build. `key_hold_smoke` and the others pass. Not tried yet with a real keyboard.
+
+Row 5.14 and open question 12 of [the plan](plans/v0.2/files-and-rules.md), item (j). macOS only, no Chromium patch. Nobody has tried it with a keyboard yet. The plan says to drop `hold:` from v0.2 if it misfires; the list below is for that decision.
 
 **What was built.** A line such as `"hold:Alt" = "sidebar.toggle"` runs once when that modifier is held alone for 0.4 s ([manual](manual/keybindings.md)).
 - `KeyHoldTracker` (core, `key_hold.h`) is the rule, with the time and the state of the keyboard given to it. One modifier must go down when all were up. Anything else ends the wait, and nothing starts again until every modifier is up.
@@ -243,6 +291,8 @@ Row 5.14 and open question 12 of [the plan](plans/v0.2/files-and-rules.md), item
 **For later rows.** Something new that opens in front of the browser's window without taking the keyboard from it, or inside it as a Peek does, must be added to `BrowserHoldDelegate::Window` in `settings_platform_mac.mm`.
 
 ## Tabs that a script's click opens, and the last window on Linux (2026-12-23, v0.2 step 4, branch `v0.2/session-tabs`)
+
+**Built and run since (2026-12-24).** Everything below compiles in the strict Chromium build. `control_smoke` and the live tests of page verbs and throwaway sessions pass on macOS. The Linux part was not run.
 
 Section 4.7 of [the plan](plans/v0.2/cli-and-agents.md) ("pop-ups open as session tabs"), for the person's own Profile. The Chromium side has not been compiled or run. No new patch.
 

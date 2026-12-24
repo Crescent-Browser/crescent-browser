@@ -15,6 +15,9 @@
 #include "base/files/file_util.h"
 #include "base/functional/bind.h"
 #include "base/logging.h"
+#include "base/metrics/histogram_base.h"
+#include "base/metrics/histogram_samples.h"
+#include "base/metrics/statistics_recorder.h"
 #include "base/no_destructor.h"
 #include "base/strings/cstring_view.h"
 #include "base/strings/string_number_conversions.h"
@@ -221,6 +224,12 @@ void ListFolder(const base::FilePath& folder, std::vector<std::string>* names, c
   *names = config::ChooseSkippedNames(std::move(found), config::kSafeModeNameLimit, not_collected);
 }
 
+// The count is made once, before this, in this process and with or without consent. Nothing is sent for it.
+bool LastRunIsOnRecord() {
+  const base::HistogramBase* const found = base::StatisticsRecorder::FindHistogram(kLastRunRecordHistogram);
+  return found && found->SnapshotSamples()->GetCount(kLastRunRecordRead) > 0;
+}
+
 // 60 seconds in: the start did not end early. The write is flushed to disk, so it is done on the thread pool; a quit before it runs still resets the count itself,
 // and a task that is running when the process exits is waited for.
 void OnResetTimer() {
@@ -286,6 +295,7 @@ void BeginSafeMode(const base::FilePath& user_data_dir, const base::FilePath& co
   // testing switch brings the count back, for a test.
   const bool marker_used = !user_data_dir.empty() && (!has_user_data_dir || forced);
   int early_exits = 0;
+  std::optional<int> known_early_exits;
   MarkerPath().clear();
   if (marker_used) {
     base::CreateDirectory(user_data_dir);
@@ -293,10 +303,12 @@ void BeginSafeMode(const base::FilePath& user_data_dir, const base::FilePath& co
   }
   if (forced) {
     early_exits = forced_count;
+    known_early_exits = forced_count;
   } else if (marker_used) {
     const config::StartMarker marker = config::ReadStartMarker(MarkerPath());
     if (marker.ok) {
       early_exits = marker.early_exits;
+      known_early_exits = marker.early_exits;
     } else {
       LOG(WARNING) << "Crescent safe mode: " << config::kStartStateFileName << " could not be read; the early-exit count starts again";
     }
@@ -325,6 +337,8 @@ void BeginSafeMode(const base::FilePath& user_data_dir, const base::FilePath& co
   session.on = decision.on;
   session.reason = decision.reason;
   session.sentence = config::SafeModeReasonSentence(decision.reason);
+  session.early_exits = known_early_exits;
+  session.last_run_on_record = LastRunIsOnRecord();
   if (decision.on) {
     std::vector<std::string> names;
     config::SkippedCounts counts;

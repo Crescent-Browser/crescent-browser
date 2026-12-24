@@ -283,6 +283,15 @@ Not covered: `windows.onFocusChanged` can tell an extension that is allowed in p
 - `sb_local_database_manager.*`: the answer from the local list that Chromium keeps for the addresses of downloads. Crescent's own server has no such list and gives its general malware list under that name (`packages/safe-browsing/src/proxy.mjs`), so the answer is about addresses on that list, and says nothing about the file. A proof only when every address is valid, the list is there and has not changed since the search began, its state is the one in the server's last answer that had it, that answer is not older than two hours by `RealTicks` (it cannot be set and goes on in sleep), it is not the empty list Crescent's own server gives for a list it does not have (`packages/safe-browsing/src/proxy.mjs`), and no address has a hash that starts as an entry does. Nothing is asked on the network. `V4UpdateRequestCompleted` keeps the state and the time, and gives each new state a new number; with the newer list protocol (V5) nothing keeps them, so there is no proof.
 - `download_item.*`, `download_item_impl.*`: `CrescentMayBeFromServiceWorker` reads what the item already keeps (`fetched_via_service_worker`). An item that does not know says yes.
 - `chrome/browser/ui/views/frame/BUILD.gn`: what `chromium/crescent/download_rules.cc` includes of Safe Browsing.
+
+## The crash note (0027, hand-written)
+
+`0027-crash-note.patch` is made against the stack through `0026`. It only adds lines.
+
+- `chrome/browser/ui/views/session_crashed_bubble_view.cc`: the bubble "Crescent didn't shut down correctly" gets an extra button, **Crash note…**, that calls `crescent::OpenCrashNote` with a weak pointer to its window. The bubble does not close for it: an extra button of a dialog model only runs its callback, and this bubble stays when it loses the focus. **Restore** stays where it is.
+- `chrome/browser/ui/views/BUILD.gn`: the header of that call (`//crescent:crash_note_public`, declarations only).
+- `chrome/browser/ui/views/frame/BUILD.gn`: compiles `chromium/crescent/crash_note.cc`, with what it includes (`//components/metrics` for how the last run ended, `//components/crash/core/app` for the folder of the crash files, `//base/version_info`).
+
 ## Blocking pack (0028)
 
 `0028-blocking-pack.patch` (2026-12-23) is written by hand, on top of the whole stack: one external-extension provider for the pack's CRX file, the pack's id left out of
