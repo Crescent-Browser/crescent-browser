@@ -16,6 +16,7 @@
 #include "native/core/control/page_rules.h"
 #include "native/core/control/page_session.h"
 #include "native/core/control/protocol.h"
+#include "native/core/control/script_opening.h"
 #include "native/core/sync/json.h"
 
 using namespace crescent::control;
@@ -1113,6 +1114,152 @@ void Finishing() {
   Check(closed.ok && Flag(closed.data, "tabClosed"), "one that closed the tab");
 }
 
+// ---- Whose click opened a page ----
+
+// One page whose activations last five seconds, a script and a person in it.
+struct Pressed {
+  ScriptOpening opening{5000};
+  // A click as an act sends it, heard at once; the page's activation comes `slow` later.
+  void Script(int64_t at, int64_t slow = 5) {
+    opening.ScriptSends("Input.dispatchMouseEvent", J(R"({"type":"mouseMoved"})"), at);
+    opening.ScriptSends("Input.dispatchMouseEvent", J(R"({"type":"mousePressed","button":"left","clickCount":1})"), at);
+    opening.InputHeard(true, at + 1);
+    opening.Activated(at + slow);
+    opening.ScriptSends("Input.dispatchMouseEvent", J(R"({"type":"mouseReleased","button":"left"})"), at + slow);
+  }
+  void Person(int64_t at) {
+    opening.InputHeard(false, at);
+    opening.Activated(at + 5);
+  }
+};
+
+void Openings() {
+  g_section = "openings";
+  const auto opens = [](auto&& before, int64_t at) {
+    Pressed page;
+    before(page);
+    return page.opening.OpensForScript(at);
+  };
+  Check(opens([](Pressed& p) { p.Script(1000); }, 1020), "a script's click opens a page");
+  Check(opens([](Pressed& p) { p.Script(1000); }, 6005), "as long as the page has the activation");
+  Check(!opens([](Pressed& p) { p.Script(1000); }, 6006), "and no longer");
+  Check(!opens([](Pressed&) {}, 1000), "nobody's is not the script's");
+  Check(!opens([](Pressed& p) { p.Person(1000); }, 1020), "the person's click");
+
+  // The person and the script at about the same time: never the script's.
+  Check(!opens([](Pressed& p) { p.Script(1000); p.Person(1010); }, 1020), "the person's after the script's");
+  Check(!opens([](Pressed& p) { p.Person(990); p.Script(1000); }, 1020), "the person's before the script's");
+  Check(!opens([](Pressed& p) { p.Person(1000); p.Script(5900); }, 5990), "still while the person's activation could last");
+  Check(!opens([](Pressed& p) { p.Person(1000); p.Script(3000); }, 6005), "to its last moment");
+  Check(opens([](Pressed& p) { p.Person(1000); p.Script(5900); }, 6006), "and not after it");
+  Check(!opens([](Pressed& p) { p.Script(1000); p.opening.InputHeard(false, 1500); }, 1600), "a click of theirs that gave no activation counts");
+  Check(!opens([](Pressed& p) { p.Script(1000); p.opening.PersonActed(1200); p.opening.PersonActed(300); }, 6005), "a button they hold, and an older time does not undo it");
+  {
+    // Both presses are heard before the page gives either activation: which is whose cannot be told.
+    Pressed page;
+    page.opening.InputHeard(false, 999);
+    page.opening.ScriptSends("Input.dispatchMouseEvent", J(R"({"type":"mousePressed","clickCount":1})"), 1000);
+    page.opening.InputHeard(true, 1001);
+    page.opening.Activated(1005);
+    page.opening.Activated(1006);
+    Check(!page.opening.OpensForScript(1010), "mixed");
+  }
+  {
+    // The person's press comes after the script's was sent, and its activation is taken for that one's. Hearing the press says whose it was.
+    Pressed page;
+    page.opening.ScriptSends("Input.dispatchMouseEvent", J(R"({"type":"mousePressed","clickCount":1})"), 1000);
+    page.opening.InputHeard(false, 1001);
+    page.opening.Activated(1002);
+    Check(!page.opening.OpensForScript(1010), "the person's press between the script's and what the page hears of it");
+  }
+
+  // An activation with no input that is heard: a screen reader's press, a bookmark that runs a script.
+  Check(!opens([](Pressed& p) { p.opening.Activated(1000); }, 1010), "an activation from nothing that was sent");
+  Check(!opens([](Pressed& p) { p.Script(1000); p.opening.Activated(1010); }, 1020), "also right after the script's");
+  // Another client of the protocol, such as the developer tools: only as many as this script sent are its.
+  Check(!opens([](Pressed& p) { p.opening.InputHeard(true, 1000); p.opening.Activated(1001); }, 1010), "another client's press");
+  Check(!opens([](Pressed& p) { p.Script(1000); p.opening.InputHeard(true, 1010); }, 1020), "one more than was sent");
+
+  // What is late is not taken for the script's.
+  Check(opens([](Pressed& p) { p.Script(1000, kScriptInputMs); }, 3100), "a slow page");
+  Check(!opens([](Pressed& p) { p.Script(1000, kScriptInputMs + 1); }, 3100), "a page that is too slow");
+  // Each by its own time: a press that nothing came of is not kept by the keys after it.
+  const auto typing = [](int64_t to_ms, bool heard) {
+    return [to_ms, heard](Pressed& p) {
+      p.opening.ScriptSends("Input.dispatchMouseEvent", J(R"({"type":"mousePressed","clickCount":1})"), 1000);
+      if (heard) p.opening.InputHeard(true, 1001);
+      for (int64_t at = 1500; at <= to_ms; at += 500) {
+        p.opening.ScriptSends("Input.dispatchKeyEvent", J(R"({"type":"rawKeyDown","key":"a"})"), at);
+        p.opening.InputHeard(true, at + 1);
+        p.opening.Activated(at + 2);
+      }
+    };
+  };
+  Check(opens(typing(4000, true), 4020), "a press that gave no activation, and typing");
+  Check(!opens([&](Pressed& p) { typing(4000, true)(p); p.opening.Activated(4010); }, 4020), "an activation in a long typing is not that press's");
+  Check(!opens([&](Pressed& p) { typing(4000, false)(p); p.opening.InputHeard(true, 4010); }, 4020), "nor is another client's press");
+
+  // Keys, and text that is put in.
+  const auto key = [](const char* name, const char* type = "rawKeyDown") {
+    return [name, type](Pressed& p) {
+      p.opening.ScriptSends("Input.dispatchKeyEvent", J(std::string(R"({"type":")") + type + R"(","key":")" + name + "\"}"), 1000);
+      p.opening.InputHeard(true, 1001);
+      p.opening.Activated(1005);
+    };
+  };
+  Check(opens(key("Enter"), 1010), "a key");
+  Check(!opens(key("Escape"), 1010) && !opens(key("Shift"), 1010), "a key that gives none: the activation is somebody else's");
+  Check(!opens(key("Enter", "keyUp"), 1010) && !opens(key("a", "char"), 1010), "a key that is let go, or its character, gives none");
+  Check(opens([](Pressed& p) { p.opening.ScriptSends("Input.insertText", J(R"({"text":"x"})"), 1000); p.opening.Activated(1002); }, 1010), "text put in");
+  // A press outside the window that only lets the button go gives the page an activation too. It is nobody's click.
+  const auto let_go = [](Pressed& p, int64_t at) {
+    p.opening.ScriptSends("Input.dispatchMouseEvent", J(R"({"type":"mousePressed","button":"left","clickCount":0,"x":-1,"y":-1})"), at);
+    p.opening.InputHeard(true, at + 1);
+    p.opening.Activated(at + 5);
+  };
+  Check(!opens([&](Pressed& p) { let_go(p, 1000); }, 1010), "a press that only lets the button go opens nothing for the script");
+  Check(opens([&](Pressed& p) { let_go(p, 1000); p.Script(1500); }, 1510), "nor is it the person's: the script's next click counts");
+  Check(opens([&](Pressed& p) { p.Script(1000); let_go(p, 1100); }, 1200), "and so does its click before");
+  Check(!opens([&](Pressed& p) { p.Script(1000); let_go(p, 4000); }, 6006), "but for no longer than without it");
+  Check(!opens([&](Pressed& p) { p.Script(1000); p.opening.OpensForScript(1010); let_go(p, 1100); }, 1200), "a click that has opened a page opens no second one with it");
+  Check(!opens([](Pressed& p) { p.opening.ScriptSends("DOM.focus", J("{}"), 1000); p.opening.Activated(1002); }, 1010), "what gives no activation");
+  Check(!opens([](Pressed& p) { p.opening.ScriptSends("Input.dispatchMouseEvent", Json(), 1000); p.opening.Activated(1002); }, 1010), "no parameters");
+
+  {
+    Pressed page;
+    page.Script(1000);
+    Check(page.opening.OpensForScript(1010) && !page.opening.OpensForScript(1011), "one click opens one page");
+    page.Script(2000);
+    Check(page.opening.OpensForScript(2010), "the next click another");
+    page.Script(3000);
+    page.opening.NewDocument();
+    Check(!page.opening.OpensForScript(3010), "another document has none of it");
+    page.opening.ScriptSends("Input.dispatchMouseEvent", J(R"({"type":"mousePressed","clickCount":1})"), 4000);
+    page.opening.NewDocument();
+    page.opening.Activated(4005);
+    Check(!page.opening.OpensForScript(4010), "nor what was on its way to the last one");
+    page.Script(5000);
+    Check(!page.opening.OpensForScript(5010), "and the person's is remembered across documents");
+  }
+  Check(!opens([](Pressed& p) { p.Person(1000); p.opening.NewDocument(); p.Script(2000); }, 2010), "also when it was heard before the new one came");
+  {
+    Pressed page;
+    page.Person(1000);
+    page.Script(3000);
+    Check(!page.opening.OpensForScript(5990) && !page.opening.OpensForScript(6010), "the script's is spent by a page that opened for the person");
+  }
+  {
+    Pressed page;
+    page.opening.ScriptSends("Input.dispatchMouseEvent", J(R"({"type":"mousePressed","clickCount":1})"), 1000);
+    page.opening.NewDocument();
+    page.opening.InputHeard(true, 1001);
+    page.Script(1010);
+    Check(!page.opening.OpensForScript(1020), "a press that another client sends to the next document is not the one sent to the last");
+    page.Script(9100);
+    Check(page.opening.OpensForScript(9110), "until it is over");
+  }
+}
+
 }  // namespace
 
 int main() {
@@ -1127,6 +1274,7 @@ int main() {
   Twice();
   Confirmed();
   Finishing();
+  Openings();
   std::fprintf(stderr, "%d checks, %d failures\n", g_checks, g_failures);
   return g_failures ? 1 : 0;
 }

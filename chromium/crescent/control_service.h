@@ -114,6 +114,9 @@ class ControlService {
   void NewDocument(const std::string& live);
   // The tabs or the windows of a throwaway session changed (ControlDispatcher::ThrowawayChanged).
   void ThrowawayChanged(const std::string& place, bool open);
+  // A page that a script's act opened from a held tab (ControlDispatcher::MayTakeOpened and TakeOpened).
+  bool MayTakeOpened(const std::string& from) const;
+  bool TakeOpened(const std::string& from, const std::string& live, const std::string& identity);
   // A private or Guest browser was added: a question on screen about handing over a tab goes away (`private_window`).
   void PrivateWindowAdded();
 

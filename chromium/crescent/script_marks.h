@@ -8,6 +8,7 @@
 
 #include <stddef.h>
 
+#include <memory>
 #include <string>
 
 #include "base/callback_list.h"
@@ -17,6 +18,8 @@ namespace content {
 class BrowserContext;
 class WebContents;
 }
+
+class GURL;
 
 namespace crescent {
 
@@ -42,6 +45,12 @@ base::CallbackListSubscription AddScriptMarksChanged(base::RepeatingClosure chan
 // The person's Stop on a page, and Stop all scripts. Nothing without a control channel.
 void StopScriptPage(content::WebContents* page);
 void StopAllScripts();
+// ---- For the pages a page opens (crescent/peek.cc) ----
+
+// A tab opens `page`, not in a window yet, in a new tab in front, with an activation of its own that this spends. True when a script's click or key gave it that:
+// the page is then a tab of the script's session, behind what the person looks at, and `page` is null. False, with nothing changed, for everything else and
+// wherever it is not certain. Without a control channel, always false.
+bool TakePageForScript(content::WebContents* opener, std::unique_ptr<content::WebContents>& page, const GURL& address);
 
 // ---- For the control channel ----
 
@@ -65,6 +74,9 @@ struct ScriptStops {
   base::RepeatingClosure all;
 };
 void SetScriptStops(ScriptStops stops);
+// What answers TakePageForScript.
+using ScriptPageTaker = base::RepeatingCallback<bool(content::WebContents* opener, std::unique_ptr<content::WebContents>& page, const GURL& address)>;
+void SetScriptPageTaker(ScriptPageTaker taker);
 
 }  // namespace crescent
 

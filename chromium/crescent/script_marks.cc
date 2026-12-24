@@ -43,6 +43,7 @@ struct Marks {
   size_t sessions = 0;
   base::RepeatingClosureList changed;
   ScriptStops stops;
+  ScriptPageTaker taker;
 };
 
 Marks& TheMarks() {
@@ -81,6 +82,11 @@ void StopAllScripts() {
   if (stop) stop.Run();
 }
 
+bool TakePageForScript(content::WebContents* opener, std::unique_ptr<content::WebContents>& page, const GURL& address) {
+  const ScriptPageTaker taker = TheMarks().taker;
+  return taker && opener && page && taker.Run(opener, page, address);
+}
+
 void SetScriptPage(content::WebContents* page, bool held) {
   if (!page || IsScriptPage(page) == held) return;
   if (held) {
@@ -115,5 +121,7 @@ std::string ScriptContextPlace(content::BrowserContext* context) {
 }
 
 void SetScriptStops(ScriptStops stops) { TheMarks().stops = std::move(stops); }
+
+void SetScriptPageTaker(ScriptPageTaker taker) { TheMarks().taker = std::move(taker); }
 
 }  // namespace crescent

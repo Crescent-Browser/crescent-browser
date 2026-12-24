@@ -24,6 +24,7 @@
 #include "content/public/browser/global_routing_id.h"
 #include "content/public/browser/web_contents_observer.h"
 #include "native/core/control/page_reader.h"
+#include "native/core/control/script_opening.h"
 #include "ui/gfx/geometry/size.h"
 
 class GURL;
@@ -32,8 +33,13 @@ namespace content {
 class DevToolsAgentHost;
 class NavigationHandle;
 class Page;
+class RenderFrameHost;
 class WebContents;
 }  // namespace content
+
+namespace blink {
+class WebInputEvent;
+}
 
 namespace crescent {
 
@@ -70,6 +76,9 @@ class PageDevToolsClient : public content::DevToolsAgentHostClient, public conte
   // page has opened so far.
   bool navigating() const { return !navigations_.empty(); }
   uint64_t opened() const { return opened_; }
+  // The page opens a tab, with the activation it has now, which this spends. True when what this client sent gave it that, and the person did nothing in the page
+  // while it lasted (control::ScriptOpening).
+  bool OpensForScript();
 
   // content::DevToolsAgentHostClient:
   void DispatchProtocolMessage(content::DevToolsAgentHost* host, base::span<const uint8_t> message) override;
@@ -84,6 +93,8 @@ class PageDevToolsClient : public content::DevToolsAgentHostClient, public conte
   void DidStartNavigation(content::NavigationHandle* navigation) override;
   void DidFinishNavigation(content::NavigationHandle* navigation) override;
   void PrimaryPageChanged(content::Page& page) override;
+  void DidGetUserInteraction(const blink::WebInputEvent& event) override;
+  void FrameReceivedUserActivation(content::RenderFrameHost* frame) override;
   void DidOpenRequestedURL(content::WebContents* new_contents,
                            content::RenderFrameHost* source_render_frame_host,
                            const GURL& url,
@@ -97,6 +108,8 @@ class PageDevToolsClient : public content::DevToolsAgentHostClient, public conte
   void Attach();
   // Writes one message of the fixed list. Its id, or 0 when the method is not on the list.
   int Message(std::string_view method, const control::Json& params, std::string* message);
+  // Notes input that is about to be sent.
+  void InputSent(std::string_view method, const control::Json& params);
   // Everything that waits for an answer gets "the tab is gone".
   void AnswerAllGone();
   // Notes the picture being taken, and that it was answered: Chromium gives the page its size back as it answers.
@@ -126,6 +139,7 @@ class PageDevToolsClient : public content::DevToolsAgentHostClient, public conte
   std::set<int64_t> navigations_;        // the navigations to another document that began in the primary main frame and have not ended
   uint64_t last_read_ = 0;
   uint64_t opened_ = 0;                  // the tabs and windows the page opened
+  control::ScriptOpening opening_;       // whose click opens the next one
   std::map<uint64_t, uint64_t> reads_;   // the open reads, and the document each is bound to
   base::RepeatingClosure new_document_;
   base::WeakPtrFactory<PageDevToolsClient> weak_{this};

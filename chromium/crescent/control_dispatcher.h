@@ -151,6 +151,10 @@ class ControlDispatcher {
   // The tabs or the windows of the throwaway session in this place changed. A tab that came is the session's. With no window of it left (`open` false) the
   // session ends, as it does with its last tab. Nothing for a place no session is in.
   void ThrowawayChanged(const std::string& place, bool open);
+  // A page that a script's act opened from the tab `from`, in the person's own Profile: whether the session that holds that tab may take it
+  // (control::PageSessions::MayAddOpened), and, once it is a tab, that it does. The session's active tab stays. A tab gives no right to its site.
+  bool MayTakeOpened(const std::string& from) const;
+  bool TakeOpened(const std::string& from, const std::string& live, const std::string& identity);
   // A private or Guest browser was added, in any Profile: a question about handing over a tab, on screen or waiting, is taken away and answered
   // `private_window`. Nothing for a window that is restored from the Dock later.
   void PrivateWindowAdded();

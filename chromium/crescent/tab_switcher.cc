@@ -67,6 +67,10 @@
 #include "ui/views/widget/widget_observer.h"
 #include "url/gurl.h"
 
+#if !BUILDFLAG(IS_MAC)
+#include "ui/aura/env.h"
+#endif
+
 namespace crescent {
 
 #if !BUILDFLAG(IS_MAC)
@@ -75,6 +79,9 @@ bool IsControlKeyHeld() {
 }
 bool IsCommandKeyHeld() {
   return false;
+}
+bool IsPointerHeld() {
+  return aura::Env::HasInstance() && (aura::Env::GetInstance()->IsMouseButtonDown() || aura::Env::GetInstance()->is_touch_down());
 }
 #endif
 

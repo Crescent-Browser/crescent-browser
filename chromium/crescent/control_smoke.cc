@@ -4605,6 +4605,96 @@ void ACallWhoseTabMovedBeforeItRan() {
         "what they allow is for that site and that tab: " + moved->Outcome());
 }
 
+// ---- A page that a script's click opened ----
+
+// What the browser does with one (BrowserControlHost::TakePage), from the first look on: the tab is there, and the service is told.
+void OpenedByAScript() {
+  World world;
+  world.host.real_tabs = true;
+  world.host.browsing = {{"Default", PageBrowsing()}};
+  world.host.windows = {{"Default", true, false, "7"}};
+  world.host.cdp_answer = base::BindLambdaForTesting([](const std::string& live, const std::string& method, const Json& params) { return AnswerAct(false, method, params); });
+  Check(world.Listen(), "listening");
+  Check(Until([&] { return world.service->grants().loaded(); }), "the grants are read");
+  auto caller = std::make_unique<Raw>(world.SocketFile());
+  Check(!caller->Greet(world.Token()).empty(), "hello");
+  const auto reply = [&caller](const control::Request& request) { return ReplyBytes(*caller, request); };
+  // The page makes a tab, as Chromium does before it says so.
+  const auto page_opens = [&world](const std::string& id, const std::string& url) {
+    control::TabFacts tab;
+    tab.id = id;
+    tab.live = "live-" + id;
+    tab.url = url;
+    tab.title = "Secret title";
+    for (control::WindowTabs& window : world.host.browsing["Default"].windows) {
+      if (window.id == "7") window.tabs.push_back(tab);
+    }
+    return tab.live;
+  };
+  const auto holds = [&world](const std::string& live) { return std::ranges::count(world.host.held, live) == 1; };
+
+  Check(!world.service->MayTakeOpened("live-page-1"), "with no session, nothing is taken");
+  std::string line = reply(PageRequest("open", Args("url", Json("https://a.example/one"))));
+  Check(Has(line, "\"sessionKey\":\"secret-1\""), "a session with a tab: " + line);
+  const std::string key = "secret-1";
+  const std::string from = "live-page-" + base::NumberToString(world.host.pages_made);
+  std::shared_ptr<Asking> asking = AskFor(world, PageRequest("click", Args("selector", Json("#go")), key));
+  Check(Until([&] { return world.host.prompt.has_value(); }), "the person is asked for the site");
+  if (!world.host.prompt) return;
+  world.host.Press(control::PromptChoice::kUntilQuit, control::SiteAccess::kAct);
+  Check(asking->Outcome().empty(), "click: " + asking->Outcome());
+
+  Check(world.service->MayTakeOpened(from) && !world.service->MayTakeOpened("live-elsewhere"), "from the session's tab, and from no other");
+  const std::string opened = page_opens("opened", "https://b.example/private?q=1");
+  Check(!world.service->TakeOpened("live-elsewhere", opened, "opened") && !holds(opened), "not from a tab no session holds");
+  Check(world.service->TakeOpened(from, opened, "opened") && holds(opened) && holds(from), "it is held at once, with the tab it came from");
+  Check(!world.service->TakeOpened(from, opened, "opened"), "and once");
+  line = reply(PageRequest("tab.list", Json::MakeObject(), key));
+  Check(Has(line, "\"t2\"") && Has(line, "a.example"), "it has a number, beside a tab whose site was allowed: " + line);
+  Check(!Has(line, "b.example") && !Has(line, "Secret title"), "and shows neither address nor title of a site that was not: " + line);
+  Check(Has(reply(PageRequest("get.url", Json::MakeObject(), key)), "a.example"), "the active tab is the same");
+
+  // Its own site is asked about.
+  Check(Has(reply(PageRequest("tab.select", Args("tab", Json("t2")), key)), "\"ok\":true"), "it can be made the active one");
+  const size_t sent = world.host.cdp_sent.size();
+  asking = AskFor(world, PageRequest("click", Args("selector", Json("#go")), key));
+  Check(Until([&] { return world.host.prompt.has_value(); }), "an act there is asked for");
+  Check(world.host.prompt && Has(world.host.prompt->text.title, "https://b.example") && world.host.cdp_sent.size() == sent, "for its own site, and nothing is sent before");
+  if (world.host.prompt) world.host.Press(control::PromptChoice::kNotNow);
+  Check(!asking->Outcome().empty() && world.host.cdp_sent.size() == sent, "refused: nothing is sent: " + asking->Outcome());
+
+  // Stop on it takes it back alone, and nothing is taken from it any more.
+  const std::string second = page_opens("second", "https://c.example/");
+  Check(world.service->TakeOpened(opened, second, "second") && holds(second), "it may open one too");
+  world.service->StopTab(second, "https://c.example");
+  Check(!holds(second) && holds(opened) && holds(from) && !world.service->MayTakeOpened(second), "Stop takes that tab back");
+
+  // Up to the bound, and past it the page is the person's.
+  size_t made = 0;
+  while (made < 2 * control::kMaxTabsToJoin && world.service->MayTakeOpened(from)) {
+    const std::string id = "more-" + base::NumberToString(++made);
+    const std::string live = page_opens(id, "https://b.example/" + id);
+    Check(world.service->TakeOpened(from, live, id), "one more");
+  }
+  Check(world.host.held.size() == control::kMaxTabsToJoin, "as many as may join");
+  const std::string past = page_opens("past", "https://b.example/past");
+  Check(!world.service->TakeOpened(from, past, "past") && !holds(past), "and not one more");
+
+  // `close --tabs` closes them with the ones the session opened, and leaves what it does not hold.
+  line = reply(PageRequest("close", Args("tabs", Json(true)), key));
+  Check(Has(line, "\"ok\":true") && world.host.held.empty() && !world.host.Live(from) && !world.host.Live(opened), "close: " + line);
+  Check(world.host.Live(second) && world.host.Live(past), "a tab that was taken back, and one that never was the session's, stay");
+  Check(!world.service->MayTakeOpened(from), "with the session over, nothing is taken");
+
+  // A throwaway session's are found by their place, not told of here.
+  Json isolated = Args("url", Json("https://t.example/"));
+  isolated.Set("isolated", true);
+  reply(PageRequest("open", isolated, std::string(), "check"));
+  const std::string throwaway = "live-page-" + base::NumberToString(world.host.pages_made);
+  Check(holds(throwaway) && !world.service->MayTakeOpened(throwaway), "not in a throwaway session");
+  world.service->StopAllScripts();
+}
+
 // ---- Throwaway sessions ----
 
 // What a page of the throwaway sessions says to a script of the caller's.
@@ -4815,6 +4905,7 @@ int main(int argc, char** argv) {
   PageSessionVerbs();
   PageReadVerbs();
   PageActVerbs();
+  OpenedByAScript();
   ThrowawaySessions();
   CallsThatWaitForGrants();
   AnAllowThatEndsBeforeTheCallRuns();

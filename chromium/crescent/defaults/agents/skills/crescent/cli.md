@@ -58,7 +58,7 @@ CRESCENT_SESSION_KEY="$key" crescent snapshot -i --session work
 
 1. **Look.** `snapshot -i` lists what can be acted on, each with a ref such as `@e3`; use the refs of your own last snapshot. `snapshot` gives the whole page. `get text <selector>` gives one part of it. None of these reads inside a frame or shows what is typed in a field. A picture (`screenshot`) shows all that is visible, frames and typed text included.
 2. **Act** by ref, once: `click`, `fill`, `type`, `press`, `select`, `check`, `uncheck`, `hover`, `scroll`. `fill` replaces what a field holds; `type` adds to it. A field of one line refuses a line break (`malformed_value`). A field that has no name in the snapshot is found by its label: `crescent find label "Email" fill "me@example.com" --session work`.
-3. **Look again** before the next act that depends on it. A new snapshot, a new page and a reload all end the old refs. `navigated` in the reply means that the page changed.
+3. **Look again** before the next act that depends on it. A new snapshot, a new page and a reload all end the old refs. `navigated` in the reply means that the page changed. `newTab` means that the page opened a tab or a window: `crescent tab --session work` lists it if it is the session's, and `crescent tab t2 --session work` makes it the active one. Its site needs its own permission. If it is not listed, it is the person's: leave it.
 
 End with `crescent close --session work`. The tabs stay open; `--tabs` closes the ones you opened.
 

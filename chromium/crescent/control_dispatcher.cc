@@ -1088,6 +1088,18 @@ void ControlDispatcher::ThrowawayChanged(const std::string& place, bool open) {
   ShowNext();
 }
 
+bool ControlDispatcher::MayTakeOpened(const std::string& from) const {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  return pages_.MayAddOpened(from);
+}
+
+bool ControlDispatcher::TakeOpened(const std::string& from, const std::string& live, const std::string& identity) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  if (pages_.AddOpened(from, live, identity) == 0) return false;
+  ShowSessions();
+  return true;
+}
+
 void ControlDispatcher::CancelSession(const std::string& profile_dir, const std::string& name) {
   const auto of_it = [&](const Pending& pending) { return pending.profile_dir == profile_dir && pending.of_session == name; };
   // All are taken out before any is answered.

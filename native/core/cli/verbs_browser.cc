@@ -1119,7 +1119,7 @@ void PrintActed(const Json& data, Context& context) {
   }
   if (Set(data, "navigating")) context.out << "A page is still loading.\n";
   if (Set(data, "tabClosed")) context.out << "The tab closed.\n";
-  if (Set(data, "newTab")) context.out << "The page opened a new tab or window. It is not the script's: `crescent tab adopt` asks for it.\n";
+  if (Set(data, "newTab")) context.out << "The page opened a new tab or window. `crescent tab` lists it if it is the session's.\n";
   if (Set(data, "dialog")) context.out << "A dialog is open. It is yours to answer.\n";
   if (const Json* download = data.is_object() ? data.Get("download") : nullptr; download && download->is_object()) {
     context.out << "A download started: " << fs::ShownName(Member(*download, "name")) << "\n";
