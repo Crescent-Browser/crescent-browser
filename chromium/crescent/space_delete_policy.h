@@ -26,41 +26,6 @@ inline constexpr bool SpaceHasPins(const SpaceHoldings& holdings) {
   return holdings.pinned_tabs > 0 || holdings.folders_with_pins > 0 || holdings.tabless_pins > 0 || holdings.unjoined_splits > 0;
 }
 
-// What a Space or folder that has to be empty (the Hub has it in the Trash with its own mark) is looked at for, gathered straight from the browser by the host (phone_sync_apply.cc: ContainerHoldsAnything).
-// Only what is shared and not deleted keeps it: pins, folders, imported pages, what cannot be read. This computer's own Today pages do not: they go to the Archive and are closed with the Space (SyncMayDeleteSpace), and one opened
-// between the look and the removal goes the same way.
-struct ContainerFacts {
-  struct Folder { std::string id, space, parent; };       // every folder of the Profile ("" parent: at the top of its Space)
-  struct Pin { std::string space, folder; };               // a pin that is not a Favorite: one the Profile keeps, or a pinned tab of any window of the Profile, whatever state it is in
-  struct Imported { std::string space, parent; };          // an imported page not opened yet (not removed, not made a pin)
-  std::vector<Folder> folders;
-  std::vector<Pin> pins;
-  std::vector<Imported> imported;
-  bool unreadable = false;  // a list that is there and cannot be read: nothing can be said, so it is not empty
-};
-// Whether the Space (`container_is_space`) or folder `container` holds anything, at any depth. In doubt it does.
-inline bool ContainerHoldsAnything(const ContainerFacts& facts, const std::string& container, bool container_is_space) {
-  if (facts.unreadable) return true;
-  // Whether the folder `at` is `container` or is inside it (a Space's folders carry the Space's id).
-  const auto in_container = [&](std::string at) {
-    for (size_t depth = 0; !at.empty() && depth <= 64; ++depth) {
-      if (!container_is_space && at == container) return true;
-      const auto record = std::find_if(facts.folders.begin(), facts.folders.end(), [&](const ContainerFacts::Folder& folder) { return folder.id == at; });
-      if (record == facts.folders.end()) return false;
-      if (container_is_space && record->space == container) return true;
-      at = record->parent;
-    }
-    return false;
-  };
-  for (const ContainerFacts::Folder& folder : facts.folders)
-    if (folder.id != container && in_container(folder.id)) return true;
-  for (const ContainerFacts::Pin& pin : facts.pins)
-    if ((container_is_space && pin.space == container) || (!pin.folder.empty() && in_container(pin.folder))) return true;
-  for (const ContainerFacts::Imported& page : facts.imported)
-    if ((container_is_space && page.space == container) || (!page.parent.empty() && in_container(page.parent))) return true;
-  return false;
-}
-
 // A Profile's other Spaces are not the only ones that count: the last Space of a Profile may go while another Profile on this computer has one (owner decision 2026-12-13, as Arc). A draft being made is not one of the Profile's Spaces.
 inline constexpr bool CanDeleteSpace(size_t spaces_not_draft) { return spaces_not_draft >= 2; }
 
