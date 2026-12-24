@@ -1856,10 +1856,100 @@ void DisplacedAndStandIn() {
   Check(Find(off, hub("pin-lost")) != nullptr, "with no record asked for, the snapshot is what it was");
 }
 
+// Finding 5 of the browser-side review: lost ids are recovered by the id the browser adopted the Hub's thing with, and by nothing else. A name, an address or being the only Space left says nothing about
+// a thing the person made since, and two different things are never joined into one.
+void LostIdsAreMatchedByIdAlone() {
+  const std::string hub_space = "hub-space-0001", hub_pin = "hub-pin-0001";
+  crescent::sync::Published record;
+  {
+    crescent::sync::Published::Entry space;
+    space.type = "space";
+    space.parent = kProfile;
+    space.owner = kProfile;
+    space.meta = "{\"name\":\"Reading\"}";
+    record.entries[hub_space] = space;
+    crescent::sync::Published::Entry pin;
+    pin.type = "pin";
+    pin.parent = hub_space;
+    pin.owner = kProfile;
+    pin.content = "{\"url\":\"https://example.com/a\"}";
+    record.entries[hub_pin] = pin;
+  }
+  const std::string record_text = record.Serialize();
+  std::map<std::string, crescent::sync::HubNode> hub;
+  crescent::sync::HubNode hub_space_node, hub_pin_node;
+  hub_space_node.type = "space";
+  hub_space_node.parent = kProfile;
+  hub_pin_node.type = "pin";
+  hub_pin_node.parent = hub_space;
+  hub[hub_space] = hub_space_node;
+  hub[hub_pin] = hub_pin_node;
+  const std::set<std::string> profiles = {kProfile};
+  const auto trace = [](base::DictValue) {};
+  const auto snapshot_with = [&](std::vector<PublishNode> nodes) {
+    PublishSnapshot s;
+    s.covered.insert(kProfile);
+    PublishNode profile;
+    profile.id = kProfile;
+    profile.type = "profile";
+    profile.parent = "root";
+    profile.name = "Personal";
+    s.nodes.push_back(profile);
+    for (PublishNode& node : nodes) s.nodes.push_back(std::move(node));
+    return s;
+  };
+  const auto node = [&](const std::string& raw, const std::string& type, const std::string& parent, const std::string& name, const std::string& url) {
+    PublishNode n;
+    n.id = std::string(kProfile) + "_" + raw;
+    n.type = type;
+    n.parent = parent;
+    n.name = name;
+    n.url = url;
+    return n;
+  };
+  // The browser has the thing under the id it adopted it with: its raw id is the Hub's id. It is bound.
+  {
+    NodeIds ids;
+    const PublishSnapshot s = snapshot_with({node(hub_space, "space", kProfile, "Reading", ""), node(hub_pin, "pin", std::string(kProfile) + "_" + hub_space, "A", "https://example.com/a")});
+    Check(RecoverLostIds(s, profiles, ids, hub, record_text, trace) && ids.HubId(kProfile, hub_space) == hub_space && ids.HubId(kProfile, hub_pin) == hub_pin, "the thing the browser adopted from the Hub is bound to it by its id");
+  }
+  // The same name and the only Space on either side, but another id: a Space the person made since. Not bound; nor is a pin with the same address.
+  {
+    NodeIds ids;
+    const PublishSnapshot s = snapshot_with({node("made-since", "space", kProfile, "Reading", ""), node("pin-since", "pin", std::string(kProfile) + "_made-since", "A", "https://example.com/a")});
+    Check(!RecoverLostIds(s, profiles, ids, hub, record_text, trace), "a Space with the same name that is the only one left is not taken for the lost one; nor is a pin with the same address");
+    Check(!ids.IsBound(kProfile, "made-since") && !ids.IsBound(kProfile, "pin-since") && ids.empty(), "and nothing is bound");
+  }
+  // A pin with the same address in another folder of the Profile: the same.
+  {
+    NodeIds ids;
+    const PublishSnapshot s = snapshot_with({node("other-folder-pin", "pin", kProfile, "A", "https://example.com/a")});
+    Check(!RecoverLostIds(s, profiles, ids, hub, record_text, trace) && ids.empty(), "a new pin with a lost pin's address, elsewhere, stays a new pin");
+  }
+  // A stand-in is no Space of the person's: even under the adopted id it is matched with nothing.
+  {
+    NodeIds ids;
+    PublishSnapshot s = snapshot_with({node(hub_space, "space", kProfile, "Home", "")});
+    s.stand_in_spaces.insert(std::string(kProfile) + "_" + hub_space);
+    Check(!RecoverLostIds(s, profiles, ids, hub, record_text, trace) && ids.empty(), "a stand-in is matched with nothing");
+  }
+  // What the person deleted (a marker) is not looked for, and a Profile that is not read is not either.
+  {
+    NodeIds ids;
+    PublishSnapshot s = snapshot_with({node(hub_space, "space", kProfile, "Reading", "")});
+    s.removals[hub_space] = {.marker = "m1", .profile = kProfile};
+    Check(!RecoverLostIds(s, profiles, ids, hub, record_text, trace), "a Space the person deleted is not recovered");
+    PublishSnapshot unread = snapshot_with({node(hub_space, "space", kProfile, "Reading", "")});
+    unread.covered.clear();
+    Check(!RecoverLostIds(unread, profiles, ids, hub, record_text, trace), "a Profile that was not read is not looked at");
+  }
+}
+
 int main(int argc, char** argv) {
   base::AtExitManager at_exit;
   base::CommandLine::Init(argc, argv);
   Mapping();
+  LostIdsAreMatchedByIdAlone();
   LocalWelcome();
   Fallbacks();
   ImportedPins();

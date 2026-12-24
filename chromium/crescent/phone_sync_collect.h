@@ -19,6 +19,7 @@
 #include <native/core/sync/apply.h>
 #include <native/core/sync/publisher.h>
 
+#include "base/functional/function_ref.h"
 #include "base/json/json_reader.h"
 #include "base/values.h"
 
@@ -335,6 +336,17 @@ std::set<std::string> RecordProfileIds(const std::string& record_text);
 inline bool IsRealSpace(const crescent::sync::PublishSnapshot& snapshot, const crescent::sync::PublishNode& node) {
   return node.type == "space" && !snapshot.made_up_spaces.contains(node.id) && !snapshot.stand_in_spaces.contains(node.id);
 }
+
+// ids.json says which of this browser's things is which on the Hub, where the two differ (NodeIds). When it is lost, or a day old, a thing the record says this computer has on the Hub (live, its own, no mark
+// that the person deleted it) is one the browser has no node for, and the browser has a node the Hub has not: the same thing under the id it adopted it with. They are matched by that id and by nothing else (the
+// id the browser gave it when it adopted the Hub's: the Hub's own when that is a UUID, else the one made from it: AdoptedRawId). A name, an address or being the only one left says nothing about a thing the person
+// may have made since: such a node stays separate (it is sent as a new thing, and the Hub's own comes back here as at a first join; at worst a second copy, never two things taken for one). A round in which the
+// ids were not lost matches nothing, since no node of the browser has the id of a thing the Hub has. Nothing is changed in the browser, nothing is sent: the caller saves `ids` and ends the round
+// (docs/plans/removals-without-questions.md, 7.8). `snapshot` is the browser as it reads now (covered Profiles only), `profiles` the Hub Profiles this computer speaks for. True when `ids` changed.
+bool RecoverLostIds(const crescent::sync::PublishSnapshot& snapshot, const std::set<std::string>& profiles, NodeIds& ids, const std::map<std::string, crescent::sync::HubNode>& hub, const std::string& record,
+                    base::FunctionRef<void(base::DictValue)> trace);
+// Whether a record that has things of the Profiles this computer speaks for, with no ids.json to say which is which: the ids are then taken for lost, and nothing is sent until RecoverLostIds has looked.
+bool RecordHasThings(const std::string& record);
 
 // Each node of the snapshot -> the Profile it is in (walking up through folders and Favorites lists), for telling whose a node was.
 std::map<std::string, std::string> ProfilesOfNodes(const crescent::sync::PublishSnapshot& snapshot);
