@@ -104,6 +104,7 @@ const asked = (since, path) => waitFor(() => hits.some(h => h.at >= since && h.p
 
 const {port: PORT, hits, close} = await H.startServer((host, url) => {
   if (files.has(url.pathname)) return {type: 'application/octet-stream', body: files.get(url.pathname)};
+  if (url.pathname === '/pack-manifest.json') return {status: 503};
   if (url.pathname === '/page.html') return {type: 'text/html', body: `<!doctype html><title>page</title><p>page</p>${AD_HOSTS.map(h => `<img src="http://${h}:${PORT}/a.gif">`).join('')}<img src="http://control.test:${PORT}/a.gif">`};
   return null;
 });
@@ -201,6 +202,11 @@ try {
     assert.ok(gaps.slice(0, 3).every(g => g < 4500) && gaps[3] >= 4500, `the time between checks: ${gaps}`);
     serve(v1, 1);
     await handedOver(browser);
+    // after a good check the next failure is a first one again
+    files.delete('/pack-manifest.json');
+    const again = Date.now(), later = () => asks().filter(at => at > again);
+    await waitFor(() => later().length >= 4, {timeout: 40000, step: 200, what: 'four more checks'});
+    assert.ok(later().slice(1, 4).every((at, i) => at - later()[i] < 4500), 'soon again after a good check');
     ok('A_CHECK_WITHOUT_A_NETWORK_IS_MADE_AGAIN_SOON', {gaps});
     await stop(browser);
   }

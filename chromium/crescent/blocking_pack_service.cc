@@ -133,8 +133,9 @@ OnDisk LookOnDisk(const base::FilePath& directory) {
   return found;
 }
 
-bool WriteRecordFile(const base::FilePath& directory, const blocking_pack::Record& record) {
-  return base::CreateDirectory(directory) && base::ImportantFileWriter::WriteFileAtomically(directory.AppendASCII(kBlockingPackStateFile), blocking_pack::WriteRecord(record));
+BlockingPackWritten WriteRecordFile(const base::FilePath& directory, const blocking_pack::Record& record) {
+  const bool done = base::CreateDirectory(directory) && base::ImportantFileWriter::WriteFileAtomically(directory.AppendASCII(kBlockingPackStateFile), blocking_pack::WriteRecord(record));
+  return done ? BlockingPackWritten::kYes : BlockingPackWritten::kNotNow;
 }
 
 // Files no Profile can be told to install any more. The one before the current one stays until the next change: a Profile may be installing it at this moment.
@@ -148,17 +149,17 @@ void DeletePacksExcept(const base::FilePath& directory, const std::string& curre
 
 // The file is checked as Chromium will check it, takes a name of its own next to the one in use, and becomes the pack by the one write of the record: a stop before that leaves
 // everything as it was, a stop after it leaves everything done, the sequence included.
-bool UsePack(const base::FilePath& directory, const base::FilePath& download, const blocking_pack::Manifest& manifest, const std::string& before) {
+BlockingPackWritten UsePack(const base::FilePath& directory, const base::FilePath& download, const blocking_pack::Manifest& manifest, const std::string& before) {
   const blocking_pack::Record record = blocking_pack::RecordFor(manifest);
   const base::FilePath crx = directory.AppendASCII(record.file);
   const bool good = base::GetFileSize(download) == manifest.pack->size && DigestOf(download) == manifest.pack->sha256 && IsUsableBlockingPack(download, manifest.pack->version);
   if (!good || !base::ReplaceFile(download, crx, nullptr)) {
     base::DeleteFile(download);
-    return false;
+    return good ? BlockingPackWritten::kNotNow : BlockingPackWritten::kNotTheOne;
   }
-  if (!WriteRecordFile(directory, record)) return false;
-  DeletePacksExcept(directory, record.file, before);
-  return true;
+  const BlockingPackWritten written = WriteRecordFile(directory, record);
+  if (written == BlockingPackWritten::kYes) DeletePacksExcept(directory, record.file, before);
+  return written;
 }
 
 }  // namespace
@@ -218,6 +219,7 @@ void BlockingPackService::FinishUnreached(const char* outcome) {
 void BlockingPackService::SwitchChanged() {
   fetching_.InvalidateWeakPtrs();
   loader_.reset();
+  unreached_ = 0;
   if (!writing_) ScheduleNext(test_server_ ? base::Seconds(1) : base::Seconds(10));
 }
 
@@ -314,11 +316,11 @@ void BlockingPackService::OnDownloaded(blocking_pack::Manifest manifest, blockin
                                                base::BindOnce(&BlockingPackService::OnWritten, weak_factory_.GetWeakPtr(), sequence));
 }
 
-void BlockingPackService::OnWritten(int64_t sequence, bool written) {
+void BlockingPackService::OnWritten(int64_t sequence, BlockingPackWritten written) {
   writing_ = false;
-  if (!written) {
+  if (written != BlockingPackWritten::kYes) {
     LOG(WARNING) << "Crescent: the blocking pack was not changed; what was in use stays.";
-    return Finish("not changed");
+    return written == BlockingPackWritten::kNotNow ? FinishUnreached("the disk would not") : Finish("not the file described");
   }
   g_browser_process->local_state()->SetInt64(kBlockingPackSequencePref, sequence);
   NotifyBlockingPackChanged();  // always: what a Profile has may differ from what a damaged file said it had
