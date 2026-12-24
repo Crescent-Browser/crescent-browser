@@ -4035,7 +4035,7 @@ static std::u16string StartRowMove(BrowserWindowInterface* from, bool is_folder,
     }
     // A pin is open in every window of its Profile.
     if (!pins_here.empty())
-      for (auto& copy : PinCopies(source, pins_here)) closing.push_back(std::move(copy));
+      for (auto& open_copy : PinCopies(source, pins_here)) closing.push_back(std::move(open_copy));
   } else {
     if (!FolderSubtreeFitsUnder(source_folders, folder, list, target_folders)) return u"Folders can't nest that deep";
     auto contents = CollectFolder(source, folder);
