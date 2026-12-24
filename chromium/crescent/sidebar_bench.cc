@@ -694,6 +694,26 @@ class SidebarBench {
     steps_.push_back(command("hidden:show", kToggleSidebarCommand));
     steps_.push_back(command("second:new_window", IDC_NEW_WINDOW));
     steps_.push_back(toggle("second:pin_toggle", 2, true));
+    // A page that is not the one in front (what the menu's Pin / Unpin does to any row): an unloaded Today page, pinned and unpinned.
+    steps_.push_back({"inactive:pin_toggle", 4,
+        base::BindRepeating([](SidebarBench* b, int i) {
+          if (i % 2 == 1) return true;
+          b->target_ = TodayToken(0, 4 + i / 2);
+          return b->ActivateToken(TodayToken(0, 2)) || (b->Hover("TabView", TodayToken(0, 2)) && b->Click("TabView", TodayToken(0, 2)));
+        }, self),
+        base::BindRepeating([](SidebarBench* b, int i) {
+          if (!b->window_) return false;
+          auto* model = b->window_->GetTabStripModel();
+          // The page is found by its title when it has one, else by the order Today was made in (token index among the unpinned tabs).
+          const std::string token = b->target_;
+          for (int index = 0; index < model->count(); ++index)
+            if (base::UTF16ToUTF8(model->GetWebContentsAt(index)->GetTitle()).find(token) != std::string::npos) {
+              model->SetTabPinned(index, !model->IsTabPinned(index));
+              return true;
+            }
+          return false;
+        }, self),
+        true});
     // Three Today pages selected, pinned together.
     steps_.push_back({"selected:pin_toggle", 4,
         base::BindRepeating([](SidebarBench* b, int i) {

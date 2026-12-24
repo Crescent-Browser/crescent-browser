@@ -1,7 +1,7 @@
 // Copyright 2026 Crescent Authors. MIT License.
 // A row that glides between the pinned rows and Today (Cmd+D, Pin / Unpin: root_tab_collection_node.cc keeps its view and the strip's layout animation moves it)
 // passes over other rows, and over the edge of the list it leaves. For the length of the movement:
-//  - it has the sidebar's own backdrop behind it (what the Favorites kept on top of the list use), so no text shows through it from the rows it passes;
+//  - it has the sidebar's own backdrop behind all of it (TabView::CrescentSetGlideBackdrop: painted before the row's own fill, which keeps its highlight and hover), so no text shows through it from the rows it passes;
 //  - the layers that clip at the edges of the two lists (they are as tall as their rows, so only a row gliding out of its list meets that clip) do not clip;
 //    the sidebar's list around them still does, so the row never runs over the Space title or the footer;
 //  - gliding up into the pins, the pinned list is drawn above Today's (TabStripView::CrescentRaisePinnedForGlide).

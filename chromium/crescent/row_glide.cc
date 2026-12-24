@@ -7,21 +7,11 @@
 
 #include "base/functional/bind.h"
 #include "base/time/time.h"
-#include "crescent/prism_views.h"
+#include "chrome/browser/ui/views/tabs/common/tab_view.h"
 #include "ui/compositor/layer.h"
-#include "ui/gfx/canvas.h"
-#include "ui/views/background.h"
+#include "ui/views/view_utils.h"
 
 namespace crescent {
-namespace {
-
-// The sidebar's backdrop under the row, painted again as it moves (the backdrop is not the same everywhere in the list).
-class Wash : public views::Background {
- public:
-  void Paint(gfx::Canvas* canvas, views::View* view) const override { PaintSidebarWashUnder(view, canvas); }
-};
-
-}  // namespace
 
 // static
 RowGlide& RowGlide::Get() {
@@ -44,7 +34,7 @@ void RowGlide::Begin(views::View* row, views::View* strip, bool raise_pinned, Ra
   if (std::ranges::find(rows_, row) == rows_.end()) {
     Watch(row);
     rows_.push_back(row);
-    row->SetBackground(std::make_unique<Wash>());
+    if (auto* tab = views::AsViewClass<TabView>(row)) tab->CrescentSetGlideBackdrop(true);
   }
   if (raise_pinned) {
     strip_.SetView(strip);
@@ -62,7 +52,8 @@ void RowGlide::Watch(views::View* view) {
 }
 
 void RowGlide::End() {
-  for (views::View* row : rows_) row->SetBackground(nullptr);
+  for (views::View* row : rows_)
+    if (auto* tab = views::AsViewClass<TabView>(row)) tab->CrescentSetGlideBackdrop(false);
   for (views::View* view : unmasked_)
     if (view->layer()) view->layer()->SetMasksToBounds(true);
   if (raised_ && strip_.view()) raise_.Run(strip_.view(), false);

@@ -8825,16 +8825,17 @@ index c2e402b..c269f36 100644
  
  #endif  // CHROME_BROWSER_UI_VIEWS_TABS_COMMON_TAB_STRIP_VIEW_LAYOUT_H_
 diff --git a/chrome/browser/ui/views/tabs/common/tab_view.cc b/chrome/browser/ui/views/tabs/common/tab_view.cc
-index f1cb02ee40..1e84082f3d 100644
+index f1cb02e..4e9447e 100644
 --- a/chrome/browser/ui/views/tabs/common/tab_view.cc
 +++ b/chrome/browser/ui/views/tabs/common/tab_view.cc
-@@ -4,10 +4,24 @@
+@@ -4,10 +4,25 @@
  
  #include "chrome/browser/ui/views/tabs/common/tab_view.h"
  
 +#include "chrome/browser/profiles/profile.h"
 +#include "chrome/browser/ui/tabs/crescent_stash.h"
 +#include "crescent/attention_dot.h"
++#include "crescent/prism_views.h"
 +#include "crescent/shortcut_tooltip.h"
 +#include "crescent/sidebar_hover_cards.h"
 +#include "crescent/sidebar_keys.h"
@@ -8853,7 +8854,7 @@ index f1cb02ee40..1e84082f3d 100644
  #include "base/functional/callback_helpers.h"
  #include "base/memory/raw_ref.h"
  #include "base/metrics/histogram_functions.h"
-@@ -62,6 +76,7 @@
+@@ -62,6 +77,7 @@
  #include "chrome/grit/theme_resources.h"
  #include "components/contextual_tasks/public/features.h"
  #include "components/tab_groups/tab_group_id.h"
@@ -8861,7 +8862,7 @@ index f1cb02ee40..1e84082f3d 100644
  #include "components/tabs/public/tab_alert.h"
  #include "components/tabs/public/tab_collection_types.h"
  #include "components/tabs/public/tab_interface.h"
-@@ -75,16 +90,25 @@
+@@ -75,16 +91,25 @@
  #include "ui/base/models/list_selection_model.h"
  #include "ui/base/theme_provider.h"
  #include "ui/base/ui_base_features.h"
@@ -8887,7 +8888,7 @@ index f1cb02ee40..1e84082f3d 100644
  #include "ui/views/accessibility/view_accessibility.h"
  #include "ui/views/background.h"
  #include "ui/views/border.h"
-@@ -144,6 +168,13 @@ std::unique_ptr<TabView::LayoutManager> CreateTabViewLayout(
+@@ -144,6 +169,13 @@ std::unique_ptr<TabView::LayoutManager> CreateTabViewLayout(
    }
    return std::make_unique<TabViewHorizontalLayout>();
  }
@@ -8901,7 +8902,7 @@ index f1cb02ee40..1e84082f3d 100644
  }  // namespace
  
  class TabStyleViewDelegateImpl : public TabStyleViewDelegate {
-@@ -208,7 +239,8 @@ class TabStyleViewDelegateImpl : public TabStyleViewDelegate {
+@@ -208,7 +240,8 @@ class TabStyleViewDelegateImpl : public TabStyleViewDelegate {
      const auto* split_view =
          views::AsViewClass<SplitTabView>(tab_view_->parent());
      if (!split_view || !split_view->collection_node()) {
@@ -8911,7 +8912,7 @@ index f1cb02ee40..1e84082f3d 100644
      }
      const auto children = split_view->collection_node()->GetDirectChildren();
      if (children.size() < 2) {
-@@ -225,7 +257,8 @@ class TabStyleViewDelegateImpl : public TabStyleViewDelegate {
+@@ -225,7 +258,8 @@ class TabStyleViewDelegateImpl : public TabStyleViewDelegate {
      const auto* split_view =
          views::AsViewClass<SplitTabView>(tab_view_->parent());
      if (!split_view || !split_view->collection_node()) {
@@ -8921,7 +8922,7 @@ index f1cb02ee40..1e84082f3d 100644
      }
      const auto children = split_view->collection_node()->GetDirectChildren();
      if (children.size() < 2) {
-@@ -279,7 +312,12 @@ class TabStyleViewDelegateImpl : public TabStyleViewDelegate {
+@@ -279,7 +313,12 @@ class TabStyleViewDelegateImpl : public TabStyleViewDelegate {
    bool IsPinned() const override { return tab_view_->pinned_; }
  
    bool ShouldPaintTabBackgroundColor() const override {
@@ -8935,7 +8936,7 @@ index f1cb02ee40..1e84082f3d 100644
    }
  
    int GetStrokeThickness() const override {
-@@ -358,6 +396,8 @@ TabView::TabView(TabCollectionNode* collection_node)
+@@ -358,6 +397,8 @@ TabView::TabView(TabCollectionNode* collection_node)
    set_context_menu_controller(this);
  
    // Add accessibility and focus ring
@@ -8944,7 +8945,7 @@ index f1cb02ee40..1e84082f3d 100644
    SetFocusBehavior(FocusBehavior::ACCESSIBLE_ONLY);
    views::FocusRing::Install(this);
    auto* focus_ring = views::FocusRing::Get(this);
-@@ -397,6 +437,21 @@ TabView::TabView(TabCollectionNode* collection_node)
+@@ -397,6 +438,21 @@ TabView::TabView(TabCollectionNode* collection_node)
              &TabView::OnCollapseStateChanged, base::Unretained(this)));
    }
    close_button_observation_.Observe(close_button_);
@@ -8966,7 +8967,7 @@ index f1cb02ee40..1e84082f3d 100644
  }
  
  TabView::~TabView() = default;
-@@ -542,7 +597,7 @@ bool TabView::IsHoverAnimationActive() const {
+@@ -542,7 +598,7 @@ bool TabView::IsHoverAnimationActive() const {
  
  std::optional<SkColor> TabView::GetBackgroundColor() {
    if (active_ || IsHoverAnimationActive() ||
@@ -8975,7 +8976,7 @@ index f1cb02ee40..1e84082f3d 100644
      return tab_styling()->CalculateTargetColors().background_color;
    }
    return std::nullopt;
-@@ -577,9 +632,13 @@ bool TabView::OnKeyPressed(const ui::KeyEvent& event) {
+@@ -577,9 +633,13 @@ bool TabView::OnKeyPressed(const ui::KeyEvent& event) {
        orientation_ == TabStripOrientation::kVertical
            ? views::LayoutOrientation::kVertical
            : views::LayoutOrientation::kHorizontal;
@@ -8990,7 +8991,7 @@ index f1cb02ee40..1e84082f3d 100644
      switch (*direction) {
        case event_utils::ExtendSelectionDirection::kPrevious:
          collection_node_->GetController()->ExtendSelectionPrevious(
-@@ -593,7 +652,10 @@ bool TabView::OnKeyPressed(const ui::KeyEvent& event) {
+@@ -593,7 +653,10 @@ bool TabView::OnKeyPressed(const ui::KeyEvent& event) {
      return true;
    }
  
@@ -9002,7 +9003,7 @@ index f1cb02ee40..1e84082f3d 100644
      collection_node_->GetController()->SelectTab(GetTabInterface(),
                                                   GetGestureDetail(event));
      return true;
-@@ -631,7 +693,7 @@ bool TabView::OnKeyPressed(const ui::KeyEvent& event) {
+@@ -631,7 +694,7 @@ bool TabView::OnKeyPressed(const ui::KeyEvent& event) {
  bool TabView::OnKeyReleased(const ui::KeyEvent& event) {
    CHECK(collection_node_);
  
@@ -9011,7 +9012,7 @@ index f1cb02ee40..1e84082f3d 100644
      collection_node_->GetController()->SelectTab(GetTabInterface(),
                                                   GetGestureDetail(event));
      return true;
-@@ -696,7 +758,16 @@ void TabView::OnMouseReleased(const ui::MouseEvent& event) {
+@@ -696,7 +759,16 @@ void TabView::OnMouseReleased(const ui::MouseEvent& event) {
    auto* controller = collection_node_->GetController();
    base::WeakPtr<TabView> self = weak_ptr_factory_.GetWeakPtr();
    if (event.IsOnlyMiddleMouseButton()) {
@@ -9029,7 +9030,7 @@ index f1cb02ee40..1e84082f3d 100644
        controller->CloseTab(GetTabInterface(), CloseTabSource::kFromMouse);
      }
    } else if (event.IsOnlyLeftMouseButton() &&
-@@ -715,6 +786,9 @@ void TabView::OnMouseReleased(const ui::MouseEvent& event) {
+@@ -715,6 +787,9 @@ void TabView::OnMouseReleased(const ui::MouseEvent& event) {
  }
  
  void TabView::OnMouseMoved(const ui::MouseEvent& event) {
@@ -9039,7 +9040,7 @@ index f1cb02ee40..1e84082f3d 100644
    // Hover state is handled by the parent if it is split.
    if (split_) {
      return;
-@@ -731,7 +805,10 @@ void TabView::OnMouseMoved(const ui::MouseEvent& event) {
+@@ -731,7 +806,10 @@ void TabView::OnMouseMoved(const ui::MouseEvent& event) {
  
  void TabView::OnMouseEntered(const ui::MouseEvent& event) {
    CHECK(collection_node_);
@@ -9050,7 +9051,7 @@ index f1cb02ee40..1e84082f3d 100644
  
    // Hover state is handled by the parent if it is split.
    if (split_) {
-@@ -748,6 +825,17 @@ void TabView::OnMouseEntered(const ui::MouseEvent& event) {
+@@ -748,6 +826,17 @@ void TabView::OnMouseEntered(const ui::MouseEvent& event) {
  
  void TabView::OnMouseExited(const ui::MouseEvent& event) {
    CHECK(collection_node_);
@@ -9068,7 +9069,7 @@ index f1cb02ee40..1e84082f3d 100644
  
    // Hover state is handled by the parent if it is split.
    if (split_) {
-@@ -859,13 +947,58 @@ void TabView::PaintChildren(const views::PaintInfo& info) {
+@@ -859,13 +948,63 @@ void TabView::PaintChildren(const views::PaintInfo& info) {
  void TabView::OnPaint(gfx::Canvas* canvas) {
    // Split pinned tabs have a merged background that is rendered in
    // `SplitTabView`.
@@ -9084,6 +9085,11 @@ index f1cb02ee40..1e84082f3d 100644
      return;
    }
  
++  // Crescent: a row gliding past other rows has the sidebar's backdrop under
++  // all of it, its own fill included, undimmed (crescent/row_glide.h).
++  if (crescent_glide_backdrop_) {
++    crescent::PaintSidebarWashUnder(this, canvas);
++  }
 +  if (crescent_alpha_ != 255) {
 +    canvas->SaveLayerAlpha(crescent_alpha_);
 +  }
@@ -9128,7 +9134,7 @@ index f1cb02ee40..1e84082f3d 100644
  }
  
  void TabView::AddedToWidget() {
-@@ -913,6 +1046,7 @@ void TabView::OnFocus() {
+@@ -913,6 +1052,7 @@ void TabView::OnFocus() {
    }
    UpdateHoverCard(this, HoverCardUpdateType::kFocus);
    InvalidateLayout();
@@ -9136,7 +9142,7 @@ index f1cb02ee40..1e84082f3d 100644
  }
  
  void TabView::OnBlur() {
-@@ -930,6 +1064,7 @@ void TabView::OnBlur() {
+@@ -930,6 +1070,7 @@ void TabView::OnBlur() {
      }
    }
    InvalidateLayout();
@@ -9144,7 +9150,7 @@ index f1cb02ee40..1e84082f3d 100644
  }
  
  gfx::Size TabView::GetMinimumSize() const {
-@@ -938,6 +1073,11 @@ gfx::Size TabView::GetMinimumSize() const {
+@@ -938,6 +1079,11 @@ gfx::Size TabView::GetMinimumSize() const {
        return gfx::Size(tab_styling()->tab_style()->GetPinnedWidth(split_),
                         tab_styling()->tab_style()->GetStandardHeight());
      }
@@ -9156,7 +9162,7 @@ index f1cb02ee40..1e84082f3d 100644
      const int min_width =
          active_ ? tab_styling()->tab_style()->GetMinimumActiveWidth(split_)
                  : tab_styling()->tab_style()->GetMinimumInactiveWidth();
-@@ -950,6 +1090,13 @@ gfx::Size TabView::GetMinimumSize() const {
+@@ -950,6 +1096,13 @@ gfx::Size TabView::GetMinimumSize() const {
  void TabView::OnBoundsChanged(const gfx::Rect& previous_bounds) {
    if (orientation_ == TabStripOrientation::kVertical) {
      SetClipPath(GetPath());
@@ -9170,7 +9176,7 @@ index f1cb02ee40..1e84082f3d 100644
    }
  }
  
-@@ -963,12 +1110,14 @@ void TabView::UpdateParentLayer() {
+@@ -963,12 +1116,14 @@ void TabView::UpdateParentLayer() {
  void TabView::OnViewFocused(views::View* observed_view) {
    if (observed_view == close_button_) {
      InvalidateLayout();
@@ -9185,7 +9191,7 @@ index f1cb02ee40..1e84082f3d 100644
    }
  }
  
-@@ -1066,7 +1215,9 @@ views::BubbleBorder::Arrow TabView::GetAnchorPosition() const {
+@@ -1066,7 +1221,9 @@ views::BubbleBorder::Arrow TabView::GetAnchorPosition() const {
    if (orientation_ == TabStripOrientation::kHorizontal) {
      return views::BubbleBorder::Arrow::TOP_LEFT;
    }
@@ -9196,7 +9202,7 @@ index f1cb02ee40..1e84082f3d 100644
      return views::BubbleBorder::Arrow::TOP_LEFT;
    }
    return views::BubbleBorder::Arrow::LEFT_TOP;
-@@ -1173,6 +1324,17 @@ void TabView::OnTabStateChanged() {
+@@ -1173,6 +1330,17 @@ void TabView::OnTabStateChanged() {
    alert_indicator_->UpdateEnabledForMuteToggle();
    UpdateZOrder();
    InvalidateLayout();
@@ -9214,7 +9220,7 @@ index f1cb02ee40..1e84082f3d 100644
  }
  
  void TabView::UpdateZOrder() {
-@@ -1214,6 +1376,15 @@ void TabView::OnTabDataChanged(TabChangeType change_type,
+@@ -1214,6 +1382,15 @@ void TabView::OnTabDataChanged(TabChangeType change_type,
      layout_manager()->OnShouldDisplayFaviconChanged();
    }
    UpdateTabData(data);
@@ -9230,7 +9236,7 @@ index f1cb02ee40..1e84082f3d 100644
  }
  
  void TabView::SetSelection(bool selected) {
-@@ -1244,8 +1415,15 @@ void TabView::UpdateTabData(const tabs::TabData& data) {
+@@ -1244,8 +1421,15 @@ void TabView::UpdateTabData(const tabs::TabData& data) {
                        !tab->IsActivated() && tab->IsBlocked());
    icon_->SetAttention(TabIcon::AttentionType::kTabWantsAttentionStatus,
                        tab_data_.needs_attention);
@@ -9247,7 +9253,7 @@ index f1cb02ee40..1e84082f3d 100644
    SetHoverCardDataFrom(tab_data_);
  }
  
-@@ -1271,7 +1449,14 @@ void TabView::UpdateBorder() {
+@@ -1271,7 +1455,14 @@ void TabView::UpdateBorder() {
      return;
    }
  
@@ -9263,7 +9269,7 @@ index f1cb02ee40..1e84082f3d 100644
      if (split_) {
        // Insets for border handled by the `SplitTabView`.
        SetBorder(views::CreateEmptyBorder(gfx::Insets(GetLayoutConstant(
-@@ -1295,14 +1480,49 @@ void TabView::UpdateColors() {
+@@ -1295,14 +1486,49 @@ void TabView::UpdateColors() {
          ThemeProperties::SHOULD_FILL_BACKGROUND_TAB_COLOR);
    }
    TabStyle::TabColors colors = tab_styling()->CalculateTargetColors();
@@ -9314,7 +9320,7 @@ index f1cb02ee40..1e84082f3d 100644
  }
  
  void TabView::UpdateContrastRatioValues() {
-@@ -1314,8 +1534,138 @@ void TabView::UpdateContrastRatioValues() {
+@@ -1314,8 +1540,138 @@ void TabView::UpdateContrastRatioValues() {
    radial_highlight_opacity_ = radial_highlight_opacity;
  }
  
@@ -9453,7 +9459,7 @@ index f1cb02ee40..1e84082f3d 100644
  
    if (active_) {
      base::RecordAction(base::UserMetricsAction("CloseTab_Active"));
-@@ -1430,6 +1780,79 @@ bool TabView::IsInExpandOnHover(int width) const {
+@@ -1430,6 +1786,79 @@ bool TabView::IsInExpandOnHover(int width) const {
    return collapsed_ && width > CollapsedWidth();
  }
  
@@ -9533,7 +9539,7 @@ index f1cb02ee40..1e84082f3d 100644
  const tabs::TabInterface* TabView::GetTabInterface() const {
    if (!collection_node_) {
      return nullptr;
-@@ -1444,6 +1867,19 @@ void TabView::UpdateHoverCard(HoverCardAnchorTarget* target,
+@@ -1444,6 +1873,19 @@ void TabView::UpdateHoverCard(HoverCardAnchorTarget* target,
      return;
    }
  
@@ -9554,7 +9560,7 @@ index f1cb02ee40..1e84082f3d 100644
            collection_node_->GetController()->GetHoverCardController()) {
      hover_card_controller->UpdateHoverCard(target, hover_card_update_type);
 diff --git a/chrome/browser/ui/views/tabs/common/tab_view.h b/chrome/browser/ui/views/tabs/common/tab_view.h
-index 32e63b5b49..543aedc87d 100644
+index 32e63b5..c8139d3 100644
 --- a/chrome/browser/ui/views/tabs/common/tab_view.h
 +++ b/chrome/browser/ui/views/tabs/common/tab_view.h
 @@ -12,6 +12,7 @@
@@ -9565,7 +9571,7 @@ index 32e63b5b49..543aedc87d 100644
  #include "chrome/browser/ui/tabs/tab_data.h"
  #include "chrome/browser/ui/tabs/tab_style.h"
  #include "chrome/browser/ui/tabs/vertical_tab_strip_state_controller.h"
-@@ -107,11 +108,29 @@ class TabView : public views::View,
+@@ -107,11 +108,36 @@ class TabView : public views::View,
    float radial_highlight_opacity() { return radial_highlight_opacity_; }
    const tabs::TabData& data() const { return tab_data_; }
    bool IsActive() const { return active_; }
@@ -9589,18 +9595,26 @@ index 32e63b5b49..543aedc87d 100644
 +  bool CrescentCloseHighlighted() const;
 +  // Crescent: the opacity this tab is drawn at (crescent/tab_appearance.h).
 +  uint8_t CrescentAlpha() const { return crescent_alpha_; }
++  // The sidebar's backdrop behind the row while it glides (crescent/row_glide.h).
++  void CrescentSetGlideBackdrop(bool on) {
++    if (crescent_glide_backdrop_ != on) {
++      crescent_glide_backdrop_ = on;
++      SchedulePaint();
++    }
++  }
 +  // Crescent: a pin on its own has a button at the right end of its row, "−" or "×"
 +  // (crescent/split_row.h PinRowButton).
 +  bool CrescentHasPinRowButton() const;
  
    GlowHoverController* GetHoverControllerForTesting() {
      return hover_controller_.get();
-@@ -188,6 +207,29 @@ class TabView : public views::View,
+@@ -188,6 +214,30 @@ class TabView : public views::View,
    void UpdateTitle(std::u16string title, bool should_render_loading_title);
    void UpdateBorder();
    void UpdateColors();
 +  // Crescent: the opacity this tab is drawn at (crescent/tab_appearance.h).
 +  uint8_t crescent_alpha_ = 255;
++  bool crescent_glide_backdrop_ = false;
 +  // Crescent: closes this page's split view row as one, from its close button
 +  // when the window does not show it, and from a middle click
 +  // (crescent/split_close.h); and keeps the row current.
@@ -9625,7 +9639,7 @@ index 32e63b5b49..543aedc87d 100644
    void UpdateContrastRatioValues();
  
    void CloseButtonPressed(const ui::Event& event);
-@@ -237,10 +279,18 @@ class TabView : public views::View,
+@@ -237,10 +287,18 @@ class TabView : public views::View,
    base::CallbackListSubscription paint_as_active_subscription_;
    base::CallbackListSubscription ax_name_changed_subscription_;
    base::CallbackListSubscription tab_data_changed_subscription_;
