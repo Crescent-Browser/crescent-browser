@@ -1791,9 +1791,9 @@ void ProfileIdFile() {
   Check(crescent::ParseProfileId(crescent::SerializeProfileId(id)) == id, "the id is written as a line and read back");
   Check(!crescent::ParseProfileId("not an id\n") && !crescent::ParseProfileId("") && !crescent::ParseProfileId(std::string(kProfile) + " x"), "text that is not one id alone is no id");
   Check(!crescent::ParseProfileId("11111111-1111-4111-8111-11111111111G"), "and not a damaged one");
-  Check(crescent::MayTakeProfileId(id, {}), "a Profile that lost its id takes the file's when nobody else has it");
-  Check(!crescent::MayTakeProfileId(id, {id}), "not when another Profile of this browser holds it (a folder that was copied has the same file)");
-  Check(!crescent::MayTakeProfileId(std::nullopt, {}), "and nothing from a file that is missing or unreadable");
+  { crescent::IdFacts own; own.from_file = id; Check(crescent::ChooseProfileId(own) == crescent::IdChoice::kTakeFile, "a Profile that lost its id takes the file's when nobody else has it");
+    own.used_by_others = {id}; Check(crescent::ChooseProfileId(own) == crescent::IdChoice::kMake, "not when another Profile of this browser holds it (a folder that was copied has the same file)");
+    crescent::IdFacts none; Check(crescent::ChooseProfileId(none) == crescent::IdChoice::kMake, "and nothing from a file that is missing or unreadable"); }
   Check(crescent::ProfileIdFileNeedsWriting(std::nullopt, id) && crescent::ProfileIdFileNeedsWriting(std::string("other"), id) && !crescent::ProfileIdFileNeedsWriting(id, id), "the file is written when it is missing or says another id, not when it agrees");
 
   // What a Profile with no id gets (ChooseProfileId): the file's, the link's, or a new one, in that order; and when to wait for the links.
@@ -1822,6 +1822,11 @@ void ProfileIdFile() {
   facts.pairing_on_disk = false;
   Check(crescent::ChooseProfileId(facts) == crescent::IdChoice::kMake, "or else gets a new id");
 
+  // Review 2, point 5: of two loaded Profiles with one id, the linked one keeps it, else the older folder; each answers the opposite of the other.
+  Check(crescent::YieldsItsId(false, true, 5, 9, "Profile 1", "Default") && !crescent::YieldsItsId(true, false, 9, 5, "Default", "Profile 1"), "the Profile linked to a Hub Profile keeps the id, whatever the folders' ages");
+  Check(crescent::YieldsItsId(false, false, 9, 5, "Default", "Profile 1") && !crescent::YieldsItsId(false, false, 5, 9, "Profile 1", "Default"), "else the older folder keeps it");
+  Check(crescent::YieldsItsId(false, false, 0, 0, "Profile 2", "Profile 1") != crescent::YieldsItsId(false, false, 0, 0, "Profile 1", "Profile 2"), "ages unknown or equal: the folder names decide, and the two never both give way (nor both keep it)");
+
   // Finding 12: the reservation marker says "reserved" only until the link is made; and what cannot be read of the other folders counts as "may hold it".
   crescent::IdFacts reserved;
   reserved.marker = true;
@@ -1842,7 +1847,7 @@ void ProfileIdFile() {
   crescent::IdFacts unread;
   unread.from_file = id;
   unread.others_unreadable = true;
-  Check(crescent::ChooseProfileId(unread) == crescent::IdChoice::kRetry && !crescent::MayTakeProfileId(id, {}, /*others_unreadable=*/true), "a folder that cannot be read may hold the id: it is not taken, and the Profile looks again");
+  Check(crescent::ChooseProfileId(unread) == crescent::IdChoice::kRetry, "a folder that cannot be read may hold the id: it is not taken, and the Profile looks again");
   unread.others_unreadable = false;
   Check(crescent::ChooseProfileId(unread) == crescent::IdChoice::kTakeFile, "and is taken once every folder can be read");
 }
@@ -1858,6 +1863,7 @@ void IdsAreKeptTwice() {
   Check(ChooseIdsText(std::string("{not ids"), whole) == whole, "or is damaged");
   Check(ChooseIdsText(whole, std::string("{not ids")) == whole, "and a damaged second copy is never taken over a whole first");
   Check(ChooseIdsText(std::string(), std::string()) == std::string(), "with neither there, nothing is kept yet");
+  Check(ChooseIdsText(std::string(), std::string("{not ids")) == std::nullopt && ChooseIdsText(std::string(), std::nullopt) == std::nullopt, "a first copy that is not there with a second that is damaged or cannot be read is lost, not 'nothing yet'");
   Check(ChooseIdsText(std::string("{not ids"), std::string("{also not")) == std::string("{not ids"), "with neither whole, the first as it was read");
   Check(ChooseIdsText(std::nullopt, std::nullopt) == std::nullopt, "and an unreadable one stays unreadable");
 }
@@ -2010,7 +2016,7 @@ void LostIdsAreMatchedByIdAlone() {
     const std::map<std::string, std::set<std::string>> marked = {{kProfile, {hub_pin}}};
     Check(RecoverLostIds(s, profiles, ids, hub, record_text, marked, trace) && ids.HubId(kProfile, hub_pin) == hub_pin, "a deleted pin is bound to its Hub id by the marker that names it");
     NodeIds none;
-    Check(!RecoverLostIds(s, profiles, none, hub, record_text, {{kProfile, {"another-thing"}}}, trace) && none.empty(), "a marker that names something else binds nothing");
+    Check(!RecoverLostIds(snapshot_with({}), profiles, none, hub, record_text, {{kProfile, {"another-thing"}}}, trace) && none.empty(), "a marker that names something else binds nothing");  // (a snapshot with no node of its own: the Space `s` has is bound by its id, which is another check)
   }
   // The same name and the only Space on either side, but another id: a Space the person made since. Not bound; nor is a pin with the same address.
   {

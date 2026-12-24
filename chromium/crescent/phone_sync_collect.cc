@@ -956,6 +956,9 @@ std::optional<std::string> ChooseIdsText(const std::optional<std::string>& first
   const auto whole = [](const std::optional<std::string>& text) { return text && !text->empty() && NodeIds::Read(*text).has_value(); };
   if (whole(first)) return first;
   if (whole(second)) return second;
+  // A first copy that is not there, with a second that is there and is not whole (or cannot be read): the ids are not "none yet", they are lost and the evidence of them is damaged. Unreadable, so that the
+  // caller (with the record that has things) treats them as lost and sends nothing until they are made again.
+  if (first && first->empty() && (!second || !second->empty())) return std::nullopt;
   return first;
 }
 

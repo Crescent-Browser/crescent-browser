@@ -5,6 +5,7 @@
 #ifndef CRESCENT_PROFILE_ID_FILE_H_
 #define CRESCENT_PROFILE_ID_FILE_H_
 
+#include <cstdint>
 #include <optional>
 #include <set>
 #include <string>
@@ -27,13 +28,16 @@ inline std::optional<std::string> ParseProfileId(std::string_view text) {
   const std::string id(text);
   return base::Uuid::ParseLowercase(id).is_valid() ? std::optional<std::string>(id) : std::nullopt;
 }
-// Whether the Profile whose preference lacks its id takes `from_file`: it is one, and no other Profile of this browser holds it (`used_by_others`: the ids the other loaded Profiles have and the other folders claim).
-// `others_unreadable`: a folder's Preferences or id file is there and cannot be read (or is not whole): it may hold the id, so it is not taken until that can be read.
-inline bool MayTakeProfileId(const std::optional<std::string>& from_file, const std::set<std::string>& used_by_others, bool others_unreadable = false) {
-  return from_file && !others_unreadable && !used_by_others.contains(*from_file);
-}
 // Whether the file has to be written for a Profile whose id is `id`: it is missing, unreadable, or says another.
 inline bool ProfileIdFileNeedsWriting(const std::optional<std::string>& on_disk, const std::string& id) { return !on_disk || *on_disk != id; }
+
+// Two loaded Profiles hold one id (a folder copied by hand together with its preference): one of them gets an id of its own. The Profile that a pairing links to a Hub Profile keeps it; else the one whose folder is
+// older (`*_created`, milliseconds, 0 when it cannot be told); else the one whose folder name sorts first. True when THIS Profile is the one that gives way. Asked by both, it answers the opposite for each.
+inline bool YieldsItsId(bool this_linked, bool other_linked, int64_t this_created, int64_t other_created, const std::string& this_folder, const std::string& other_folder) {
+  if (this_linked != other_linked) return !this_linked;
+  if (this_created != 0 && other_created != 0 && this_created != other_created) return this_created > other_created;
+  return this_folder > other_folder;
+}
 
 // What the one place that settles a Profile's id (profile_id_service.cc) knows when it looks at a Profile that has none.
 struct IdFacts {

@@ -1984,7 +1984,7 @@ std::string GiveProfileItsFirstSpace(Profile* profile, std::string_view why, std
   if (!prefs->GetDict(kWorkspaceRegistryPref).empty()) return ResolveSpaceID(prefs->GetDict(kWorkspaceRegistryPref), "");  // it has its Spaces
   // The decision below needs the Profile's id, which the id service settles when the Profile is loaded (a file or a link may give it back): the first window waits for it, but not for long (a Profile that is
   // waiting for the links of a pairing gets its Home all the same, as a Profile with no history).
-  if (!stand_in && why == "window" && prefs->GetString(kProfileSyncIdPref).empty() && !profile->IsNewProfile()) {
+  if (!stand_in && why == "window" && prefs->GetString(kProfileSyncIdPref).empty() && (!profile->IsNewProfile() || phone_sync::ProfileHadIdFile(profile))) {
     const auto again = [](base::WeakPtr<Profile> weak, std::string_view why) { if (weak) GiveProfileItsFirstSpace(weak.get(), why); };
     phone_sync::WhenProfileHasId(profile, base::BindOnce([](base::WeakPtr<Profile> weak, bool ok) { if (ok && weak) GiveProfileItsFirstSpace(weak.get(), "after-id"); }, profile->GetWeakPtr()));
     base::SingleThreadTaskRunner::GetCurrentDefault()->PostDelayedTask(FROM_HERE, base::BindOnce(again, profile->GetWeakPtr(), "no-id-in-time"), base::Seconds(5));
@@ -1998,7 +1998,7 @@ std::string GiveProfileItsFirstSpace(Profile* profile, std::string_view why, std
   // A Profile that has been read for the Hub before (it has its sync id) and has lost its Spaces (not deleted: no mark says so) gets a stand-in Home: not sent while it is untouched, and bound to the first Space
   // the Hub has for the Profile (stand_in_binding: phone_sync_collector.cc BindStandIns), so that it is not made a second Home on every computer (docs/plans/removals-without-questions.md, 7.9).
   // A caller that knows better (a Profile that is being linked) says so with `stand_in`.
-  const bool has_sync_id = !prefs->GetString(kProfileSyncIdPref).empty() && !profile->IsNewProfile();  // (an id made for a Profile that is new now is no history; one made for an older Profile that never had a window or Spaces is taken for history here, so its first Home is a stand-in until the person touches it or it is bound: harmless, but to be told apart when the id service says whether it made the id)
+  const bool has_sync_id = !prefs->GetString(kProfileSyncIdPref).empty() && (!profile->IsNewProfile() || phone_sync::ProfileHadIdFile(profile));  // (an id made for a Profile that is new now is no history; one made for an older Profile that never had a window or Spaces is taken for history here, so its first Home is a stand-in until the person touches it or it is bound: harmless, but to be told apart when the id service says whether it made the id)
   const bool removed_on_purpose = prefs->GetBoolean(kProfileSpacesRemovedPref);
   if (stand_in) {
     if (*stand_in) registry.FindList("spaces")->front().GetDict().Set(kSpaceStandInKey, true);

@@ -2779,7 +2779,7 @@ class CreateSpacePanel : public views::View,
     done_ = true;
     if (editor_view_) editor_view_->Discard();
     if (how == CreatePanelExit::kBackToPrevious && !previous_.empty()) SwitchSpace(window_.get(), previous_);
-    RemoveSpaceNow(window_.get(), space_, removals::Why::kDraft);
+    RemoveSpaceNow(window_.get(), space_, removals::Why::kDraft, /*only_if_empty=*/false);
     Close();
     // The removal above can be refused (no Archive in the window, ...): the draft then goes with the sweep, after the panel has left.
     SweepOrphanDraftsSoon(owner_);
@@ -3260,7 +3260,7 @@ void SweepOrphanDrafts(Profile* profile) {
     }
   }
   for (const auto& id : orphans) {
-    if (window) RemoveSpaceNow(window, id, removals::Why::kDraft);
+    if (window) RemoveSpaceNow(window, id, removals::Why::kDraft, /*only_if_empty=*/false);
     if (SpaceRecord(prefs, id)) RemoveDraftRecord(profile, id);
   }
 }

@@ -93,7 +93,7 @@ const ONLY = `${P}_${rawOnly}`;
 async function startBrowser() {
   await rm(join(profile, 'DevToolsActivePort'), {force: true});
   browser = launchTestBrowser(binary, profile, null, 'Default', [
-    '--crescent-join-hub-qa', '--crescent-join-hub-qa-pair=' + files.code, '--crescent-mac-sync-qa=' + files.trace, '--crescent-mac-sync-qa-edits=' + files.edits,
+    '--crescent-join-hub-qa', '--crescent-join-hub-qa-pair=' + files.code, '--crescent-mac-sync-qa=' + files.trace, '--crescent-mac-sync-qa-edits=' + files.edits, '--crescent-check-removals',
     ...(headed ? [] : ['--headless=new']), '--disable-features=SystemNotifications,MacAppCodeSignClone',
     // Page-level test: the choice is answered through Welcome's own message from a tab. The app never opens Welcome as a tab (it moves one out); this switch only turns that guard off.
     '--crescent-allow-welcome-tab',
@@ -573,13 +573,17 @@ try {
     assert.ok(!sends.some(e => e.error || e.refused > 0 || (e.undeclared ?? 0) > undeclaredBefore), 'and no send was refused or failed, and nothing left a list without a marker saying why: ' + JSON.stringify(sends.filter(e => e.error || e.refused > 0 || (e.undeclared ?? 0) > undeclaredBefore))); }
   assert.ok((await hubTree()).get(wave2[49].id)?.parent === home, 'the page that was not deleted is still on the Hub');
   // What the Hub brings in with the mark of a deletion a person made (removals.h: MakeRemovalPos) goes at once too, of any size; the same removal with no mark waited above.
-  // The mark of a deletion (removals.h: MakeRemovalPos): "rmark", the id's bytes in hex (at least 10 bytes, NUL padded), 16 hex digits of the SHA-256 of the Profile's Hub id, "z". Without the Profile's tag the core does not read it as a mark.
+  // The mark of a deletion (native/core/sync/removals.cc: MakeRemovalPos): "rmark", the deletion's id as hex digits (padded with NULs to 10 bytes), the first 16 hex digits of the SHA-256 of the Profile's Hub id, "z".
   const markPos = deletion => 'rmark' + Buffer.from(deletion.padEnd(10, '\0'), 'latin1').toString('hex') + createHash('sha256').update(P).digest('hex').slice(0, 16) + 'z';
+  // The same reading the core makes (IsRemovalPos / ReadRemovalPos / RemovalPosProfileTag): asserted before the mark's effect is tested, so that an unmarked removal can never stand in for a marked one.
+  const readsAsMark = pos => /^rmark((?:[0-9a-f]{2}){10,40})([0-9a-f]{16})z$/.test(pos) && RegExp.$2 === createHash('sha256').update(P).digest('hex').slice(0, 16);
   const wave4 = bulkPins(home, 70, 'four');
   command(wave4.map(w => ({...w.op, id: w.id})));
   await until(() => inState(n => wave4.every(w => n.has(w.id))), 'the next 70 pages reached the browser', 90000);
   const markedAt = (await trace()).length;
-  command(wave4.slice(0, 50).map((w, i) => ({op: 'node.trash', id: w.id, pos: markPos('qa-m' + i)})));  // (one deletion id for each page, as the browser's own markers are)
+  const marks = wave4.slice(0, 50).map((w, i) => markPos('qa-marked-' + i));  // (a distinct deletion for each page)
+  assert.ok(marks.every(readsAsMark) && new Set(marks).size === 50, 'the marks the test makes are marks the core reads, for this Profile, one for each page');
+  command(wave4.slice(0, 50).map((w, i) => ({op: 'node.trash', id: w.id, pos: marks[i]})));
   await until(() => inState(n => wave4.slice(0, 50).every(w => !n.has(w.id)) && wave4.slice(50).every(w => n.has(w.id))), 'a removal of 50 pages that carries the mark of a deletion went at once', 90000);
   assert.ok(!(await trace()).slice(markedAt).some(e => e.event === 'applied' && e.held >= 1), 'with no question');
 

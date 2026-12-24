@@ -63,7 +63,7 @@ if (!flag('--scenario')) {
   console.log('| row | trashed on the Hub | moved | doubled | everything back (s, max 120) | error left |');
   console.log('|---|---|---|---|---|---|');
   for (const r of results) console.log(`| ${r.label} | ${cell(r.trashed, v => v !== 0)} | ${cell(r.moved, v => v !== 0)} | ${cell(r.doubled, v => v !== 0)} | ${r.back === null ? 'NOT BACK !' : cell(r.back, () => false)} | ${r.error ? r.error + ' !' : 'none'} |`);
-  process.exit(results.some(r => r.failed) ? 1 : 0);
+  process.exit(results.length === 0 || results.some(r => r.failed) ? 1 : 0);  // (an empty selection is a failure)
 }
 const headed = process.argv.includes('--headed');
 // --empty-registry: the starter Profile has no Space at all (the sidebar gives it one only when something needs it): linking gives it its first Space, which becomes the Hub's first.
@@ -127,7 +127,7 @@ const ONLY = `${P}_${rawOnly}`;
 async function startBrowser(folder = 'Default') {
   await rm(join(profile, 'DevToolsActivePort'), {force: true});
   browser = launchTestBrowser(binary, profile, null, folder, [
-    '--crescent-join-hub-qa', '--crescent-join-hub-qa-pair=' + files.code, '--crescent-mac-sync-qa=' + files.trace, '--crescent-mac-sync-qa-edits=' + files.edits,
+    '--crescent-join-hub-qa', '--crescent-join-hub-qa-pair=' + files.code, '--crescent-mac-sync-qa=' + files.trace, '--crescent-mac-sync-qa-edits=' + files.edits, '--crescent-check-removals',
     ...(headed ? [] : ['--headless=new']), '--disable-features=SystemNotifications,MacAppCodeSignClone',
     // Page-level test: the choice is answered through Welcome's own message from a tab. The app never opens Welcome as a tab (it moves one out); this switch only turns that guard off.
     '--crescent-allow-welcome-tab',
@@ -290,11 +290,11 @@ try {
     const deleted = [...pins, NF, NS, KS, KP];
     await editDone(pins.slice(0, 26).map(p => ({op: 'remove', type: 'pin', id: p})));  // 26 pins: more than the old limit
     if (!offline) { report('26 pins deleted at once reached the Trash', !!await waited(() => trashed(pins.slice(0, 26)), 120000)); }
-    await editDone(pins.slice(26, 28).map(p => ({op: 'remove', type: 'pin', id: p}))); await editDone([{op: 'remove', type: 'folder', id: NF}]);  // (what the browser does for a folder with pages: each page, then the folder)
+    await editDone([{op: 'remove', type: 'folder', id: NF}]);  // (the folder with its pages in it: its own executor takes the pages, nothing is deleted by hand before it)
     if (!offline) report('a folder with pages deleted here reached the Trash', !!await waited(() => trashed([NF]), 120000));
-    await editDone(pins.slice(28).map(p => ({op: 'remove', type: 'pin', id: p}))); await editDone([{op: 'remove', type: 'space', id: NS}]);
+    await editDone([{op: 'remove', type: 'space', id: NS}]);  // (the Space with the pages that are in it)
     if (!offline) report('a Space deleted here reached the Trash', !!await waited(() => trashed([NS]), 120000));
-    await editDone([{op: 'remove', type: 'pin', id: KP}]); await editDone([{op: 'remove', type: 'space', id: KS}]);
+    await editDone([{op: 'remove', type: 'space', id: KS}]);
     await pause(1000);
     await browser.kill();  // killed a second after the last deletion
     if (offline) { startHub(); await until(() => readFile(files.code, 'utf8').catch(() => ''), 'the Hub is back', 20000); }

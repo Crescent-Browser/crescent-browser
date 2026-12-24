@@ -469,15 +469,6 @@ std::u16string BehindNote() {
          u"delete it again after phone sync has sent successfully. Phone sync sends again as soon as it can. Nothing else is at risk.";
 }
 
-std::string ResolveDeletedProfileId(const std::string& folder, const std::string& loaded_id, const std::map<std::string, std::string>& known_folders, const std::string& preferences_id) {
-  const auto valid = [](const std::string& id) { return base::Uuid::ParseLowercase(id).is_valid(); };
-  if (valid(loaded_id)) return loaded_id;
-  for (const auto& [id, known] : known_folders) {
-    if (known == folder && valid(id)) return id;
-  }
-  return valid(preferences_id) ? preferences_id : std::string();
-}
-
 DeletedList UnlistedNukedProfiles(const std::vector<std::string>& chromium_folders, const std::map<std::string, std::string>& known_folders, const DeletedList& listed) {
   DeletedList out;
   for (const std::string& folder : chromium_folders) {
@@ -672,66 +663,41 @@ std::string SerializeAsked(const std::vector<AskedDeletion>& asked) {
 std::vector<AskedDeletion> ParseAsked(std::string_view text) {
   std::vector<AskedDeletion> out;
   const std::optional<base::DictValue> parsed = base::JSONReader::ReadDict(text, base::JSON_PARSE_RFC);
-  if (!parsed) return out;
-  const auto add = [&](std::string id, const std::string& folder) {
-    if (!IsPlainFolderName(folder) || (!id.empty() && !base::Uuid::ParseLowercase(id).is_valid())) return;
-    AskedDeletion one{std::move(id), folder};
+  const base::ListValue* list = parsed ? parsed->FindList("deletions") : nullptr;
+  if (!list) return out;
+  for (const base::Value& value : *list) {
+    const base::DictValue* entry = value.GetIfDict();
+    const std::string* id = entry ? entry->FindString("id") : nullptr;
+    const std::string* folder = entry ? entry->FindString("folder") : nullptr;
+    if (!id || !folder || !base::Uuid::ParseLowercase(*id).is_valid() || !IsPlainFolderName(*folder)) continue;
+    AskedDeletion one{*id, *folder};
     if (std::find(out.begin(), out.end(), one) == out.end()) out.push_back(std::move(one));
-  };
-  if (const base::ListValue* list = parsed->FindList("deletions")) {
-    for (const base::Value& value : *list) {
-      const base::DictValue* entry = value.GetIfDict();
-      const std::string* id = entry ? entry->FindString("id") : nullptr;
-      const std::string* folder = entry ? entry->FindString("folder") : nullptr;
-      if (id && folder) add(*id, *folder);
-    }
-  }
-  if (const base::ListValue* list = parsed->FindList("folders")) {  // (the file of an earlier build)
-    for (const base::Value& value : *list) {
-      if (value.is_string()) add(std::string(), value.GetString());
-    }
   }
   return out;
 }
 
-std::vector<std::string> ProfilesInFolder(const std::map<std::string, std::string>& known_folders, const std::string& folder) {
-  std::vector<std::string> ids;
-  for (const auto& [id, known] : known_folders) {
-    if (known == folder) ids.push_back(id);
+std::string VerifiedProfileId(const std::string& loaded, const std::string& preferences_file, const std::string& id_file) {
+  std::string id;
+  for (const std::string* source : {&loaded, &preferences_file, &id_file}) {
+    if (!base::Uuid::ParseLowercase(*source).is_valid()) continue;
+    if (!id.empty() && id != *source) return std::string();
+    id = *source;
   }
-  return ids;
+  return id;
 }
 
-std::optional<AskedDeletion> AskedEntryFor(const std::vector<AskedDeletion>& asked, const std::string& id, const std::string& folder, const std::map<std::string, std::string>& known_folders) {
-  if (id.empty()) return std::nullopt;
+std::optional<AskedDeletion> AskedEntryFor(const std::vector<AskedDeletion>& asked, const std::string& id, const std::string& folder) {
   for (const AskedDeletion& one : asked) {
-    if (one.folder != folder) continue;
-    if (one.id == id) return one;
-    if (one.id.empty()) {
-      const std::vector<std::string> candidates = ProfilesInFolder(known_folders, folder);
-      if (candidates.size() == 1 && candidates.front() == id) return one;
-    }
+    if (!id.empty() && one.id == id && one.folder == folder) return one;
   }
   return std::nullopt;
 }
 
-std::string AskedIdAtPress(const std::string& loaded_id, const std::string& folder, const std::map<std::string, std::string>& known_folders) {
-  if (base::Uuid::ParseLowercase(loaded_id).is_valid()) return loaded_id;
-  const std::vector<std::string> candidates = ProfilesInFolder(known_folders, folder);
-  return candidates.size() == 1 ? candidates.front() : std::string();
-}
-
-bool AskedEntryIsSettled(const AskedDeletion& entry, bool folder_is_a_profile_now, bool folder_on_disk, bool record_readable, const std::map<std::string, std::string>& known_folders, const DeletedList& listed) {
-  {
-    const std::vector<std::string> in_folder = ProfilesInFolder(known_folders, entry.folder);
-    const std::string id = !entry.id.empty() ? entry.id : in_folder.size() == 1 ? in_folder.front() : std::string();
-    if (!id.empty() && std::any_of(listed.begin(), listed.end(), [&](const DeletedProfile& profile) { return profile.id == id; })) return true;
-  }
-  if (folder_is_a_profile_now) return true;  // it exists: the deletion did not start, or was called off
+bool AskedEntryIsSettled(const AskedDeletion& entry, bool folder_is_this_profile_now, bool folder_on_disk, bool record_readable, const std::map<std::string, std::string>& known_folders, const DeletedList& acknowledged) {
+  if (std::any_of(acknowledged.begin(), acknowledged.end(), [&](const DeletedProfile& profile) { return profile.id == entry.id && !profile.waiting; })) return true;
+  if (folder_is_this_profile_now) return true;
   if (!record_readable || folder_on_disk) return false;
-  const std::vector<std::string> candidates = ProfilesInFolder(known_folders, entry.folder);
-  if (!entry.id.empty()) return !known_folders.contains(entry.id);  // a Profile the host never read: nothing of it was sent
-  return candidates.empty() || candidates.size() > 1;  // none: nothing was sent; several and no id: nobody is deleted on it
+  return !known_folders.contains(entry.id);
 }
 
 std::string SerializeDeletedList(const DeletedList& list) {
