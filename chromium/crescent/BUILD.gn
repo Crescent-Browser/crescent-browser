@@ -1195,11 +1195,16 @@ portable_cpp("sync_core") {
     "native/core/sync/json.h", "native/core/sync/kit.h", "native/core/sync/locate_budget.h", "native/core/sync/look_sync.h", "native/core/sync/membership.h", "native/core/sync/model.h",
     "native/core/sync/pairing.h", "native/core/sync/pos.h", "native/core/sync/publisher.h", "native/core/sync/record_host.h", "native/core/sync/record_sync.h", "native/core/sync/replica.h",
     "native/core/sync/store.h", "native/core/sync/sweep_report.h", "native/core/sync/theme_host.h", "native/core/sync/theme_sync.h", "native/core/sync/transport.h",
+    "native/core/sync/entry_adapter.h", "native/core/sync/entry_sync.h",
   ]
   deps = [ ":config_core" ]  # theme_sync.cc checks theme folders with it
   public_deps = [ ":sync_json" ]
   if (is_mac) {
     sources += [ "native/core/sync/desktop_transport.cc", "native/core/sync/desktop_transport.h" ]
+  }
+  if (!is_win) {
+    sources += [ "native/core/sync/entry_files.cc", "native/core/sync/entry_files.h" ]
+    public_deps += [ ":fs_core" ]
   }
   public_configs = [ ":sync_include" ]
 }
@@ -1579,6 +1584,11 @@ source_set("config_service") {
     deps += [ ":fs_core" ]
     public_deps += [ ":code_trust" ]  # the browser's views reach the approval path through the service they already depend on
     public_deps += [ ":secrets" ]     # and Settings, the startup wiring and the pages reach the secrets
+
+    # Entry sync's files (docs/plans/v0.2/entry-sync.md, section 3). Whoever passes notes and steps sees the sync core's types.
+    sources += [ "config_entries.cc", "config_entries.h" ]
+    deps += [ ":config_sync_files", ":sync_crypto" ]
+    public_deps += [ ":sync_core" ]
   }
   if (is_mac) {
     sources += [ "command_path_mac.h", "command_path_mac.mm", "safe_mode_mac.mm" ]
@@ -1590,6 +1600,14 @@ executable("safe_mode_smoke") {
   sources = [ "safe_mode_smoke.cc" ]
   deps = [ ":config_service", ":content_blocking_prefs", ":theme_test_support", ":workspace_prefs", "//base", "//base/test:test_support", "//components/prefs", "//components/prefs:test_support" ]
 }
+# Entry sync's reads and writes through the config service, and that none of its settings runs a hook or a template.
+if (!is_win) {
+  executable("config_entries_smoke") {
+    testonly = true
+    sources = [ "config_entries_smoke.cc" ]
+    deps = [ ":config_service", ":mode_pref", ":sync_core", ":sync_crypto", ":theme_test_support", ":workspace_prefs", "//base", "//base/test:test_support", "//components/prefs", "//components/prefs:test_support" ]
+  }
+}
 executable("config_reset_smoke") {
   testonly = true
   sources = [ "config_reset_smoke.cc" ]
@@ -1599,6 +1617,9 @@ executable("themed_smoke") {
   testonly = true
   sources = [ "themed_smoke.cc" ]
   deps = [ ":config_service", "//base", "//base/test:test_support", "//crypto" ]
+  if (!is_win) {
+    deps += [ ":fs_core" ]  # it makes calls of the file layer fail
+  }
 }
 executable("script_runner_smoke") {
   testonly = true
@@ -2540,6 +2561,22 @@ portable_cpp("sync_record_smoke") {
   sources = [ "native/core/sync/test/record_sync_test.cc" ]
   deps = [ ":sync_crypto" ]
 }
+# Entry sync, the pure half (docs/plans/v0.2/entry-sync.md): the rows, the plan, the notes, and a simulation of two and three computers.
+portable_cpp("sync_entry_smoke") {
+  kind = "executable"
+  testonly = true
+  sources = [ "native/core/sync/test/entry_sync_test.cc" ]
+  deps = [ ":sync_crypto" ]
+}
+# Its files: the settings adapter, and reads and writes of real files that are stopped and made to fail at every call (the fault hook of fs_core; an official build has none).
+if (!is_win) {
+  portable_cpp("sync_entry_files_smoke") {
+    kind = "executable"
+    testonly = true
+    sources = [ "native/core/sync/test/entry_files_test.cc" ]
+    deps = [ ":fs_core", ":sync_crypto" ]
+  }
+}
 # Whose vault this computer's config folder syncs with: the judgement and the adoption (docs/plans/v0.2/sync-phase-1.md sections 4.1 and 4.2).
 portable_cpp("sync_config_link_smoke") {
   kind = "executable"
@@ -2790,6 +2827,7 @@ group("sync_core_smokes") {
     ":sync_observer_smoke",
     ":sync_theme_smoke",
     ":sync_record_smoke",
+    ":sync_entry_smoke",
     ":sync_config_link_smoke",
     ":sync_dev_record_smoke",
     ":config_link_smoke",
@@ -2838,6 +2876,8 @@ group("sync_core_smokes") {
     deps += [
       ":fs_smoke",
       ":config_sync_files_smoke",
+      ":config_entries_smoke",
+      ":sync_entry_files_smoke",
       ":sync_hub_service_smoke",
       ":sync_e2e_smoke",
       ":sync_host_e2e_smoke",

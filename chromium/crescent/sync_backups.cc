@@ -144,13 +144,18 @@ base::FilePath NewBackupPath(const base::FilePath& backups, base::Time now) {
   return {};
 }
 
-void DropOldBackups(const base::FilePath& backups, const base::FilePath& made, size_t kept) {
+void DropOldBackups(const base::FilePath& backups, const base::FilePath& made, size_t kept, const std::string& holds, std::optional<base::Time> before) {
   const std::optional<std::vector<BackupName>> listed = ListBackups(backups);
   if (!listed) return;
-  const std::vector<BackupName>& names = *listed;
+  std::vector<BackupName> names;
+  for (const BackupName& name : *listed) {
+    const Is is = holds.empty() ? Is::kFolder : Look(backups.AppendASCII(name.text()).AppendASCII(holds)).is;
+    if (is == Is::kUnknown) return;
+    if (is != Is::kAbsent) names.push_back(name);
+  }
   size_t over = names.size() > kept ? names.size() - kept : 0;
   for (const BackupName& name : names) {
-    if (!over) break;
+    if (!over || (before && name.time >= Stamp(*before))) break;  // the oldest is first
     const base::FilePath path = backups.AppendASCII(name.text());
     if (path == made) continue;
     base::DeletePathRecursively(path);

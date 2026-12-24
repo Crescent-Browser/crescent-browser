@@ -72,6 +72,7 @@ struct TestHooks {
 constexpr size_t kMaxFolderEntries = 1024;
 constexpr size_t kMaxTargetsFileBytes = 64 * 1024;
 constexpr size_t kMaxRecordBytes = 1024 * 1024;
+constexpr size_t kMaxSecondNames = 64;
 
 struct Warn {
   raw_ptr<std::vector<std::string>> list;
@@ -127,6 +128,15 @@ class Records {
     std::string text;
     if (file_.empty() || ReadRegularFile(file_, kMaxRecordBytes, &text) != ReadOutcome::kOk) return;
     const std::optional<base::DictValue> root = base::JSONReader::ReadDict(text, base::JSON_PARSE_RFC);
+    if (const base::ListValue* seconds = root ? root->FindList("second_names") : nullptr) {
+      for (const base::Value& item : *seconds) {
+        const base::DictValue* entry = item.GetIfDict();
+        const std::string* folder = entry ? entry->FindString("folder") : nullptr;
+        const std::string* name = entry ? entry->FindString("name") : nullptr;
+        const std::string* second = entry ? entry->FindString("second") : nullptr;
+        if (folder && name && second && seconds_.size() < kMaxSecondNames) seconds_.push_back({*folder, *name, *second});
+      }
+    }
     const base::DictValue* targets = root ? root->FindDict("targets") : nullptr;
     if (!targets) return;
     for (const auto [key, value] : *targets) {
@@ -159,6 +169,21 @@ class Records {
     entry.left = seen;
     Put(name, std::move(entry));
   }
+  // The file `name` that was just written in `folder` still has the name `second` too.
+  void AddSecondName(const base::FilePath& folder, const std::string& name, const std::string& second) {
+    if (seconds_.size() >= kMaxSecondNames) seconds_.erase(seconds_.begin());
+    seconds_.push_back({folder.AsUTF8Unsafe(), name, second});
+    dirty_ = true;
+  }
+  // Takes the second names away that an earlier pass left. One that cannot be removed now, or whose folder cannot be opened, waits for the next pass.
+  void DropSecondNames() {
+    const size_t gone = std::erase_if(seconds_, [](const SecondName& item) {
+      ThemedOpenFailure failure = ThemedOpenFailure::kNone;
+      const ThemedFolder folder = ThemedFolder::Open(base::FilePath::FromUTF8Unsafe(item.folder), &failure);
+      return folder.ok() && folder.DropSecondName(item.name, item.second);
+    });
+    if (gone > 0) dirty_ = true;
+  }
   // Forgets the targets that local/themed.toml no longer has.
   void Keep(const std::set<std::string>& names) {
     for (auto it = items_.begin(); it != items_.end();) {
@@ -181,7 +206,15 @@ class Records {
       if (!entry.left.empty()) value.Set("left", entry.left);
       targets.Set(name, std::move(value));
     }
-    const std::optional<std::string> text = base::WriteJson(base::DictValue().Set("v", 1).Set("targets", std::move(targets)));
+    base::DictValue root;
+    root.Set("v", 1);
+    root.Set("targets", std::move(targets));
+    if (!seconds_.empty()) {
+      base::ListValue seconds;
+      for (const SecondName& item : seconds_) seconds.Append(base::DictValue().Set("folder", item.folder).Set("name", item.name).Set("second", item.second));
+      root.Set("second_names", std::move(seconds));
+    }
+    const std::optional<std::string> text = base::WriteJson(root);
     if (!text) return false;
     base::CreateDirectory(file_.DirName());
     if (!base::ImportantFileWriter::WriteFileAtomically(file_, *text)) return false;
@@ -195,6 +228,11 @@ class Records {
     std::string sha;
     std::string left;
     bool operator==(const Entry&) const = default;
+  };
+  struct SecondName {
+    std::string folder;
+    std::string name;
+    std::string second;
   };
   const Entry* Find(const std::string& name, const std::string& path, const ThemedFileLook& look) const {
     const auto found = items_.find(name);
@@ -213,6 +251,7 @@ class Records {
 
   base::FilePath file_;
   std::map<std::string, Entry> items_;
+  std::vector<SecondName> seconds_;
   bool dirty_ = false;
 };
 
@@ -617,6 +656,7 @@ void WriteTarget(const ThemedRunRequest& request, const TestHooks& hooks, Record
       status->state = config::ThemedState::kWritten;
       status->message = outcome.backed_up ? "the old file was kept as " + target->entry + config::kThemedBackupSuffix : std::string();
       records->Set(status->name, resolved, output_hash);
+      if (outcome.second_name) records->AddSecondName(target->parent.path(), target->entry, outcome.leftover);
       save();
       if (!outcome.leftover.empty()) {
         // The write stands. A file that should not be there is: say so; the next pass accepts the target all the same.
@@ -629,6 +669,7 @@ void WriteTarget(const ThemedRunRequest& request, const TestHooks& hooks, Record
       status->state = config::ThemedState::kLeft;
       status->reason = config::ThemedReason::kTargetChanged;
       status->message = "the file changed while it was being written, so Crescent left it alone";
+      if (!outcome.leftover.empty()) status->message += ": " + outcome.detail;  // two saves at the last moment: the one that is not in place is still in the folder
       status->asking = true;
       break;
     case ThemedWriteVerdict::kLink: refuse(config::ThemedReason::kTargetLink); break;
@@ -654,6 +695,8 @@ config::ThemedStatus ThemedEngine::Run(const ThemedRunRequest& request) {
     return status;
   }
   if (Cancelled(request)) return status;
+  Records records(request.record_file);
+  if (request.write) records.DropSecondNames();  // before anything is looked at: a file with two names is refused
 
   config::PlaceInputs places = request.places;
   if (request.fill_places) request.fill_places.Run(&places);
@@ -774,6 +817,11 @@ config::ThemedStatus ThemedEngine::Run(const ThemedRunRequest& request) {
       if (outcome.verdict == ThemedWriteVerdict::kWritten) {
         entry.state = config::ThemedState::kWritten;
         ++status.files_written;
+        if (outcome.second_name) {
+          records.AddSecondName(out.folder.path(), item.output, outcome.leftover);
+          if (!records.Save()) status.record_failed = true;
+          warn.Add(entry.path + " was written, but " + outcome.leftover + " was left in its folder: " + outcome.detail);
+        }
       } else if (outcome.verdict == ThemedWriteVerdict::kLink || outcome.verdict == ThemedWriteVerdict::kUnsafe) {
         entry.state = config::ThemedState::kRefused;
         entry.reason = outcome.verdict == ThemedWriteVerdict::kLink ? config::ThemedReason::kTargetLink : config::ThemedReason::kTargetUnsafe;
@@ -784,7 +832,6 @@ config::ThemedStatus ThemedEngine::Run(const ThemedRunRequest& request) {
     }
   }
 
-  Records records(request.record_file);
   TestHooks hooks;
   hooks.before_rename = before_rename_;
   hooks.before_publish = before_publish_;

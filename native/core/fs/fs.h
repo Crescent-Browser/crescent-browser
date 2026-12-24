@@ -208,15 +208,19 @@ class Folder {
   // Makes the new name `to` for the file `from` (linkat; a link at `from` is not followed). EEXIST when anything is at `to`: nothing is ever overwritten.
   int LinkEntry(const std::string& from, const std::string& to) const;
   // Renames `from` to `to` only when nothing is at `to` (renameatx_np with RENAME_EXCL on macOS, renameat2 with RENAME_NOREPLACE on Linux; where the system or the file
-  // system has neither, a link and then removing `from`). EEXIST, with `from` as it was, when something is at `to`. Returns 0 or the errno.
-  int RenameEntryNoReplace(const std::string& from, const std::string& to) const;
+  // system has neither, a link and then removing `from`). EEXIST, with `from` as it was, when something is at `to`. Returns 0 or the errno. *both (when given): `to` is there and
+  // `from` could not be removed, so the file has both names; the answer is then 0. Without `both` it is the errno of that removal, and `to` is there all the same. The fault hook sees
+  // "rename" with the path of `from`, and after an ENOTSUP "link" and "unlink" with it.
+  int RenameEntryNoReplace(const std::string& from, const std::string& to, bool* both = nullptr) const;
+  // The same in the one step or not at all: ENOTSUP, with nothing done, where the system or the file system has no such rename. The fault hook sees "rename".
+  int RenameEntryExclusive(const std::string& from, const std::string& to) const;
   // Swaps the entries `a` and `b` of this folder in one step (renameatx_np with RENAME_SWAP on macOS, renameat2 with RENAME_EXCHANGE on Linux): afterwards `a` is what `b`
   // was and `b` is what `a` was, and no moment has either name missing. Both must exist. Returns 0 or the errno; ENOTSUP when this system or file system cannot (no
   // fallback is made: the only other way to do it is two renames, which can lose a file). The fault hook sees "exchange" with the path of `a`.
   int ExchangeEntries(const std::string& a, const std::string& b) const;
   // fs::WriteNewFile for an entry of this folder, with exactly `mode` (07777; the umask does not apply) set on the descriptor after the bytes are written and before the
-  // flush, so the file is flushed with the bits it will keep. The fault hook sees "open", "write", "chmod" and "fsync".
-  int WriteNewFileWithMode(const std::string& name, unsigned mode, const std::string& text, bool* made = nullptr) const;
+  // flush, so the file is flushed with the bits it will keep. With `to_drive` the flush goes as far as Flush's. The fault hook sees "open", "write", "chmod" and "fsync".
+  int WriteNewFileWithMode(const std::string& name, unsigned mode, const std::string& text, bool* made = nullptr, bool to_drive = false) const;
   // Copies the ACL and the extended attributes of the file `from` to the file `to`, both entries of this folder, where this system can in one call (macOS: fcopyfile
   // with COPYFILE_ACL | COPYFILE_XATTR). *copied says whether it did; Linux copies nothing (no one call does both). Returns 0 or the errno of the copy; a failure leaves
   // `to` as written, and the caller decides whether it matters.
@@ -224,11 +228,18 @@ class Folder {
   // The identity of this very folder (fstat of the descriptor), then of its parent, and its parent's, to the root, each found by opening ".." from the one before: no
   // name is looked up, so what a link or a case does to a path does not matter. At most 512. False, with the errno in *error, when a step failed.
   bool Lineage(std::vector<Identity>* chain, int* error = nullptr) const;
+  // The identity of this very folder alone; none when it could not be asked. The fault hook sees "fstat".
+  std::optional<Identity> Id() const;
   // Each returns 0 or the errno. Symlink refuses to replace anything: it fails with EEXIST.
   int Symlink(const std::string& target, const std::string& name) const;
   // Sets the permission bits of a link itself (not of what it points to). Where the system has no such thing (Linux), that is not an error: 0.
   int SetLinkMode(const std::string& name, unsigned mode) const;
   int Unlink(const std::string& name) const;
+  // Flushes this very folder, so that the names in it (a rename or an exchange made before) are on the disk. Returns 0 or the errno; ENOTSUP when this file system cannot flush a
+  // folder, whatever it calls that: nothing is known of the names then, and the caller decides what that means. On macOS the drive too is asked to write what it holds (F_FULLFSYNC,
+  // which costs milliseconds): with fsync alone it may write a later change first. Where that is not supported it is fsync. The fault hook sees "fsync" with the folder's path, and on
+  // macOS then "fullfsync".
+  int Flush() const;
   // Removes the empty folder `name` of this folder (unlinkat with AT_REMOVEDIR); a link or a file there is not removed (ENOTDIR). The fault hook sees "rmdir".
   int RemoveFolder(const std::string& name) const;
   // Sets the permission bits (07777) of the file or folder `name` of this folder, never of a link (the entry is opened with O_NOFOLLOW: a link fails with ELOOP). Returns 0 or

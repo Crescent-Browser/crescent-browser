@@ -386,6 +386,139 @@ void TestExchange(const std::string& root) {
     result = PublishFile(folder, stuck);
   }
   Check(result.verdict == PublishVerdict::kFailed && result.cleanup_failed && !result.leftover.empty() && Read(dir + "/" + result.leftover) == "edited\n", "if the file cannot be put back it stays under the temporary name, and the result names it");
+
+  // One save right before the exchange and another right before it is taken back: neither is lost, whichever way the second is made.
+  for (const char* way : {"written over", "renamed over", "a longer text", "a link"}) {
+    const std::string name = std::string("two ") + way;
+    Write(dir + "/z.css", "old\n");
+    int exchanges = 0;
+    FaultHook saves = [&](const std::string& op, const std::string&) {
+      if (op != "exchange") return 0;
+      ++exchanges;
+      if (exchanges == 1) Write(dir + "/z.css", "first\n");
+      if (exchanges != 2) return 0;
+      if (way == std::string("written over")) Write(dir + "/z.css", "later\n");
+      if (way == std::string("a longer text")) Write(dir + "/z.css", std::string(500, 'x'));
+      if (way == std::string("renamed over") || way == std::string("a link")) {
+        if (way == std::string("a link")) {
+          symlink("elsewhere", (dir + "/z.new").c_str());
+        } else {
+          Write(dir + "/z.new", "ours\n");  // even the bytes the new file has: it is another file
+        }
+        rename((dir + "/z.new").c_str(), (dir + "/z.css").c_str());
+      }
+      return 0;
+    };
+    {
+      ScopedFaults faults(&saves);
+      result = PublishFile(folder, Replace("z.css", "ours\n", "old\n"));
+    }
+    const std::string kept = dir + "/" + result.leftover;
+    struct stat other;
+    Check(result.verdict == PublishVerdict::kChanged && result.cleanup_failed && !result.leftover.empty() && !result.detail.empty(), name + ": changed, and the other one is named");
+    if (way == std::string("a link")) {
+      Check(Read(dir + "/z.css") == "first\n" && lstat(kept.c_str(), &other) == 0 && S_ISLNK(other.st_mode), name + ": both are there");
+    } else {
+      const std::string later = way == std::string("written over") ? "later\n" : way == std::string("renamed over") ? "ours\n" : std::string(500, 'x');
+      Check(Read(dir + "/z.css") == later && Read(kept) == "first\n", name + ": the later one has the name, the first is kept");
+    }
+    unlink(kept.c_str());
+  }
+  // A look at the new file that fails when it comes back removes nothing.
+  Write(dir + "/z.css", "old\n");
+  int swapped = 0;
+  FaultHook blind = [&](const std::string& op, const std::string& path) {
+    if (op == "exchange" && ++swapped == 1) Write(dir + "/z.css", "first\n");
+    return op == "lstat" && swapped == 2 && path.find(".crescent-tmp-") != std::string::npos ? EIO : 0;
+  };
+  {
+    ScopedFaults faults(&blind);
+    result = PublishFile(folder, Replace("z.css", "ours\n", "old\n"));
+  }
+  Check(result.verdict == PublishVerdict::kChanged && result.cleanup_failed && Read(dir + "/z.css") == "first\n" && Read(dir + "/" + result.leftover) == "ours\n" && swapped == 2, "a file that cannot be looked at is not removed, and nothing is swapped again");
+}
+
+// A file system without a rename that does not replace: a link, and then the first name goes.
+void TestByLink(const std::string& root) {
+  if (!FaultsAvailable()) return;
+  const std::string dir = root + "/by-link";
+  mkdir(dir.c_str(), 0755);
+  Folder folder = OpenOrDie(dir);
+  int stuck = 0;
+  FaultHook hook = [&](const std::string& op, const std::string&) { return op == "rename" ? ENOTSUP : op == "unlink" && stuck > 0 ? EIO : 0; };
+  ScopedFaults faults(&hook);
+  PublishResult result = PublishFile(folder, Create("a", "new\n"));
+  Check(result.verdict == PublishVerdict::kWritten && !result.second_name && LinksOf(dir + "/a") == 1 && Names(dir) == std::vector<std::string>{"a"}, "by a link: one name in the end");
+  Check(PublishFile(folder, Create("a", "x\n")).verdict == PublishVerdict::kChanged && Read(dir + "/a") == "new\n", "and never over a file");
+  stuck = 1;
+  result = PublishFile(folder, Create("b", "new\n"));
+  Check(result.verdict == PublishVerdict::kWritten && result.second_name && result.cleanup_failed && InodeOf(dir + "/" + result.leftover) == InodeOf(dir + "/b") && Read(dir + "/b") == "new\n",
+        "the first name cannot be removed: the file is there, and its other name is told");
+  Write(dir + "/c", "old\n");
+  PublishRequest kept = Replace("c", "new\n", "old\n");
+  kept.back_up = true;
+  kept.backup_name = "c.bak";
+  result = PublishFile(folder, kept);
+  Check(result.verdict == PublishVerdict::kWritten && result.backed_up && result.cleanup_failed && !result.second_name && Read(dir + "/c") == "new\n" && Read(dir + "/c.bak") == "old\n", "the same for a backup");
+  Write(dir + "/d", "d\n");
+  bool both = false;
+  Check(folder.RenameEntryNoReplace("d", "e") == EIO && folder.RenameEntryNoReplace("d", "f", &both) == 0 && both, "RenameEntryNoReplace says so");
+
+  // The second name goes later, and nothing else does.
+  const std::string beside = result.leftover;
+  Check(!DropSecondName(folder, "c.bak", beside) && Read(dir + "/" + beside) == "old\n", "while it cannot be removed it is still there");
+  stuck = 0;
+  Check(DropSecondName(folder, "c", beside) && DropSecondName(folder, "gone", beside) && Read(dir + "/" + beside) == "old\n", "another file's name is left alone");
+  Check(DropSecondName(folder, "d", "f") && LinksOf(dir + "/d") == 3, "and a name that PublishFile does not give");
+  Check(DropSecondName(folder, "c.bak", beside) && LinksOf(dir + "/c.bak") == 1 && Read(dir + "/c.bak") == "old\n" && DropSecondName(folder, "c.bak", beside), "its own second name goes, once");
+
+  PublishRequest strict = Create("s", "new\n");
+  strict.may_link = false;
+  const size_t before = Names(dir).size();
+  result = PublishFile(folder, strict);
+  Check(result.verdict == PublishVerdict::kNoExchange && result.error == ENOTSUP && Names(dir).size() == before, "without a link nothing is written there");
+}
+
+// The file that was there is the caller's, and so is the new one after it had the name.
+void TestKeepDisplaced(const std::string& root) {
+  const std::string dir = root + "/keep";
+  mkdir(dir.c_str(), 0755);
+  Folder folder = OpenOrDie(dir);
+  Write(dir + "/k", "old\n");
+  const unsigned long long inode = InodeOf(dir + "/k");
+  PublishRequest request = Replace("k", "new\n", "old\n");
+  request.keep_displaced = true;
+  PublishResult result = PublishFile(folder, request);
+  Check(result.verdict == PublishVerdict::kWritten && result.displaced && !result.cleanup_failed && InodeOf(dir + "/" + result.leftover) == inode && Read(dir + "/k") == "new\n", "the old file is left, the very one");
+  Write(dir + "/m", "old\n");
+  request.name = "m";
+  request.before_publish = [&](const std::string&) {
+    Write(dir + "/m", "saved\n");
+    return true;
+  };
+  result = PublishFile(folder, request);
+  Check(result.verdict == PublishVerdict::kChanged && result.displaced && Read(dir + "/m") == "saved\n" && Read(dir + "/" + result.leftover) == "new\n", "put back, and the new file is left too");
+  request.before_publish = [](const std::string&) { return false; };
+  const size_t before = Names(dir).size();
+  request.expects = [](const std::string&) { return true; };
+  result = PublishFile(folder, request);
+  Check(result.verdict == PublishVerdict::kFailed && !result.displaced && Names(dir).size() == before, "what never had the name is removed");
+}
+
+void TestReadOnly(const std::string& root) {
+  const std::string dir = root + "/read-only";
+  mkdir(dir.c_str(), 0755);
+  Folder folder = OpenOrDie(dir);
+  Write(dir + "/t", "old\n");
+  PublishRequest request = Replace("t", "new\n", "old\n");
+  request.refuse_read_only = true;
+  request.before_rename = [&](const std::string&) { return chmod((dir + "/t").c_str(), 0400) == 0; };
+  for (int time = 0; time < 2; ++time) {  // between the two looks, and before the first
+    const PublishResult result = PublishFile(folder, request);
+    Check(result.verdict == PublishVerdict::kRefused && result.why == PublishWhy::kReadOnly && Read(dir + "/t") == "old\n" && ModeOf(dir + "/t") == 0400 && Names(dir).size() == 1, "a file its owner may not write to is left alone");
+  }
+  request.refuse_read_only = false;
+  Check(PublishFile(folder, request).verdict == PublishVerdict::kWritten && ModeOf(dir + "/t") == 0400, "it is replaced where that was not asked for");
 }
 
 void TestFailures(const std::string& root) {
@@ -403,6 +536,73 @@ void TestFailures(const std::string& root) {
     Check(Read(dir + "/t.css") == "old\n", std::string("the old file is as it was after a failed ") + op);
     Check(Names(dir) == std::vector<std::string>{"t.css"}, std::string("and no temporary file after a failed ") + op);
   }
+
+  // An exchange that is said to have failed and was made (a file system over a network can say so), with a save just before it: the save is under the temporary name, and stays.
+  for (const bool gone : {false, true}) {
+    Write(dir + "/m.css", "old\n");
+    std::string temp;
+    FaultHook hook = [&](const std::string& what, const std::string& path) {
+      if (what != "exchange") return 0;
+      temp = path;
+      Write(dir + "/m.css", "saved\n");
+      rename((dir + "/m.css").c_str(), (dir + "/m.away").c_str());
+      rename(path.c_str(), (dir + "/m.css").c_str());
+      rename((dir + "/m.away").c_str(), path.c_str());
+      return gone ? ENOENT : EIO;
+    };
+    PublishResult result;
+    {
+      ScopedFaults faults(&hook);
+      result = PublishFile(folder, Replace("m.css", "new\n", "old\n"));
+    }
+    Check(result.verdict == (gone ? PublishVerdict::kChanged : PublishVerdict::kFailed) && Read(temp) == "saved\n", "what is under the temporary name after a failed exchange is not removed when it is not the new file");
+    Check(result.cleanup_failed && !result.leftover.empty() && dir + "/" + result.leftover == temp && result.detail.find(result.leftover) != std::string::npos, "and it is named");
+    unlink(temp.c_str());
+    unlink((dir + "/m.css").c_str());
+  }
+  // The same where the second look says that the file changed.
+  {
+    std::string temp;
+    PublishRequest request = Replace("t.css", "new\n", "old\n");
+    request.before_rename = [&](const std::string& name) {
+      temp = name;
+      Write(dir + "/other", "somebody's\n");
+      rename((dir + "/other").c_str(), (dir + "/" + name).c_str());
+      Write(dir + "/t.css", "edited\n");
+      return true;
+    };
+    const PublishResult result = PublishFile(folder, request);
+    Check(result.verdict == PublishVerdict::kChanged && result.leftover == temp && Read(dir + "/" + temp) == "somebody's\n", "another file that took the temporary name is not removed");
+    unlink((dir + "/" + temp).c_str());
+    Write(dir + "/t.css", "old\n");
+  }
+
+  // How far the flush of the new file goes is the caller's to say.
+  for (const bool to_drive : {false, true}) {
+    int full = 0, usual = 0;
+    FaultHook hook = [&](const std::string& what, const std::string&) {
+      full += what == "fullfsync";
+      usual += what == "fsync";
+      return what == "fullfsync" ? ENOTSUP : 0;  // a file system that does not know it: a usual flush does
+    };
+    ScopedFaults faults(&hook);
+    PublishRequest request = Replace("t.css", "old\n", "old\n");
+    request.flush_to_drive = to_drive;
+    Check(PublishFile(folder, request).verdict == PublishVerdict::kWritten && usual == 1, "the new file is flushed");
+#if defined(__APPLE__)
+    Check(full == (to_drive ? 1 : 0), "past the drive's own cache only where that is asked for");
+    Check(folder.Flush() == 0 && full == (to_drive ? 2 : 1), "and a folder always");
+#endif
+  }
+#if defined(__APPLE__)
+  {
+    FaultHook hook = [](const std::string& what, const std::string&) { return what == "fullfsync" ? EIO : 0; };
+    ScopedFaults faults(&hook);
+    PublishRequest request = Replace("t.css", "new\n", "old\n");
+    request.flush_to_drive = true;
+    Check(PublishFile(folder, request).error == EIO && Read(dir + "/t.css") == "old\n" && folder.Flush() == EIO, "an error of it is an error");
+  }
+#endif
 
   // A failed exchange with a backup asked for: nothing is left, nothing is kept.
   {
@@ -498,6 +698,9 @@ int main() {
   TestBackup(root);
   TestExchange(root);
   TestFailures(root);
+  TestByLink(root);
+  TestKeepDisplaced(root);
+  TestReadOnly(root);
   TestIdentity(root);
   TestAttributes(root);
   std::printf("publish_test: %d checks, %d failures\n", g_checks, g_failures);

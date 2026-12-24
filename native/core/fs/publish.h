@@ -14,11 +14,15 @@
 //      that appeared meanwhile is kept and reported as `kChanged`. A file of Crescent's own (`exchange` false) is replaced by a rename.
 //   6. A person's file is **exchanged** with the temporary file (renameatx_np RENAME_SWAP, renameat2 RENAME_EXCHANGE): both names are always there, and the file that was
 //      there is now under the temporary name. It is looked at: its type, identity (device and inode), owner, permission bits and bytes must be what step 4 saw. If not, the
-//      two are exchanged back, the person's file is as it was (bytes, mode, inode) and the answer is `kChanged`. Only then it is removed, or with `back_up` renamed to
+//      two are exchanged back, the person's file is as it was (bytes, mode, inode) and the answer is `kChanged`. What comes back is looked at too: if it is not the new file, a
+//      program saved once more in between. Then neither is removed: the later save has the name, and `leftover` names the other one. When all is as expected the old file is removed, or with `back_up` renamed to
 //      `backup_name` without replacing (an existing backup was refused in step 1; one that appeared meanwhile puts everything back: `kBackupExists`). Where the system or
 //      the file system cannot exchange, the answer is `kNoExchange`: nothing is written, and a plain rename is never tried.
-//   Any failure removes the temporary file, and leaves the entry as it was. A clean-up that fails (the old file cannot be removed) is not a failure of the write: the new
-//   file is in place, and `cleanup_failed` and `leftover` say what is left over.
+//      With `keep_displaced` nothing is removed once the two were exchanged: an editor may have opened either file while it had the name, and write into it later. `displaced` says
+//      that the file under the temporary name is the caller's to put somewhere.
+//   Any failure removes the temporary file, and leaves the entry as it was. It is removed only while its name still has the very file that was written (device and inode): what else has
+//   the name by then is somebody's, stays, and is named in `leftover`. A clean-up that fails (the old file cannot be removed) is not a failure of the write: the new file is in place,
+//   and `cleanup_failed` and `leftover` say what is left over.
 //
 // The window that is left: a program that changes the file after the last look and before the exchange is seen when the displaced file is looked at (a change of its
 // bytes, bits or identity, a swap for a link), and put back. What is not seen is a change that leaves bytes, bits and identity alone. For a moment (the exchange to
@@ -49,6 +53,7 @@ enum class PublishWhy {
   kUnknownType, // the entry could not be looked at
   kOtherOwner,
   kSpecialBits,  // setuid, setgid or sticky
+  kReadOnly,     // its owner may not write to it, and `refuse_read_only` is set
 };
 
 struct PublishRequest {
@@ -63,6 +68,7 @@ struct PublishRequest {
   std::string text;   // what it is to hold
   unsigned new_mode = 0644;
   bool keep_mode = true;  // an existing file keeps its permission bits (0777); false: `new_mode` for it too
+  bool refuse_read_only = false;  // an existing file without the owner's write bit is refused, at both looks (steps 2 and 4)
   bool expect_absent = false;
   // For an entry that is there: whether its bytes are what the caller judged. Called with them, twice (steps 2 and 4).
   std::function<bool(const std::string& bytes)> expects;
@@ -73,9 +79,13 @@ struct PublishRequest {
   bool exchange = true;
   bool back_up = false;
   std::string backup_name;
+  bool keep_displaced = false;  // with `exchange` and without `back_up`: see step 6
+  bool flush_to_drive = false;  // the new file is flushed as far as Folder::Flush goes, for a caller to whom the order on the disk matters
+  bool may_link = true;         // step 5 may link and unlink where there is no rename that does not replace. false: `kNoExchange`, and nothing is written
   // Tests only: runs after the last look and just before the exchange, rename or no-replace rename, with the temporary file's name. False makes the call fail there.
   std::function<bool(const std::string& temp_name)> before_publish;
-  // Tests only: runs after the temporary file is written, with its name, before step 4. False makes the call fail there (`kFailed`, the entry as it was).
+  // Runs after the temporary file is written, with its name, before step 4. False makes the call fail there (`kFailed`, the entry as it was). For a caller that must have on
+  // record what is about to happen, and under which name (native/core/sync/entry_files.cc), and for tests.
   std::function<bool(const std::string& temp_name)> before_rename;
 };
 
@@ -93,11 +103,17 @@ struct PublishResult {
   bool backed_up = false;          // the old file was kept as `backup_name`
   bool cleanup_failed = false;     // a file is left that should not be: `leftover` names it (in the folder); the verdict is still the answer for the target
   std::string leftover;
+  bool displaced = false;          // `keep_displaced`: the two were exchanged, and the file that has the name `leftover` now was left there
+  bool second_name = false;        // kWritten, and `leftover` is another name of the new file itself: it was put in place by a link, and the first name could not be removed
   bool attributes_copied = false;  // the ACL and extended attributes of the old file are on the new one (macOS)
   std::string detail;              // the step that failed, for a message
 };
 
 PublishResult PublishFile(const Folder& folder, const PublishRequest& request);
+
+// Takes `second` away when it is a name PublishFile gives and another name of the very file `name` (PublishResult::second_name), and does nothing else. False: it is there and could not
+// be removed, or that could not be told.
+bool DropSecondName(const Folder& folder, const std::string& name, const std::string& second);
 
 // What a file, or its absence, is, as steps 1 and 2 judge it. For the caller that wants the facts before it decides (and for tests).
 struct Existing {

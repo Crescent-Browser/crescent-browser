@@ -14,3 +14,5 @@ icon_sync.cc
 config_link.cc
 dev_record.cc
 look_sync.cc
+entry_sync.cc
+entry_adapter.cc

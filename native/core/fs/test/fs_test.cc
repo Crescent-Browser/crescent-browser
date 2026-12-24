@@ -362,6 +362,28 @@ int main() {
       const ScopedFaults faults(&fail);
       Check(folder.RenameEntry("to-a", "to-b") == EXDEV && KindOf(held + "/to-a") == PathKind::kFile, "RenameEntry: the fault hook sees rename");
     }
+    // Flush: the names of the folder that is open.
+    {
+      Check(folder.Flush() == 0, "Flush: a folder");
+      std::string seen;
+      int answer = EIO;
+      const FaultHook fail = [&](const std::string& op, const std::string& path) {
+        if (op != "fsync") return 0;
+        seen = path;
+        return answer;
+      };
+      const ScopedFaults faults(&fail);
+      Check(folder.Flush() == EIO && seen == held, "Flush: a failure is an errno, and the fault hook sees fsync with the folder's path");
+      for (const int cannot : {EINVAL, EOPNOTSUPP, ENOTSUP}) {
+        answer = cannot;
+        Check(folder.Flush() == ENOTSUP, "Flush: a file system that cannot is told apart, and is no success");
+      }
+      const FaultHook blind = [](const std::string& op, const std::string&) { return op == "fstat" ? EIO : 0; };
+      std::vector<Identity> chain;
+      Check(folder.Lineage(&chain) && folder.Id() == chain.front(), "Id: the folder's own");
+      const ScopedFaults none(&blind);
+      Check(!folder.Id(), "Id: not known is none");
+    }
     // StatOfEntry: what a fingerprint is made of.
     {
       Write(held + "/stat-file", "abcd");

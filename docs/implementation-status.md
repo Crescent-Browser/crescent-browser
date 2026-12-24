@@ -1,5 +1,98 @@
 # Implementation status — 2026-11-13
 
+## Entry sync, after the third review (2026-12-23, `docs/plans/v0.2/entry-sync.md` rows 1 and 4, branch `v0.2/entry-sync-core`)
+
+**What changed.** Still nothing calls entry sync, and a person sees nothing of it. Where this section and the three below differ, this one is right.
+- **A config folder that is not there** keeps the intent, and nothing is planned (`settled` is false). The intent names its folder. Notes that are bound to another folder are not used for this one. `BindEntryNotes` drops the intents of another folder and gives the paths of the files that may have been left there.
+- **The old text saved once more** right before an exchange is taken back is a save, although its text is the old one. The intent has the number and the time of the old and the new file, and a file beside with either text that is another file is set aside in `saves/`, with every entry unsure.
+- **Unsure stays unsure.** `DistrustEntryFile` also clears the entries of the intent. A stop between the move and the last save could make them certain again.
+- **A backup folder that cannot be flushed** after the move: the file is renamed back, the folder goes, and the write is not settled.
+- **On macOS** the flushes that the order depends on are `F_FULLFSYNC`, or `fsync` where that is not supported: the new text, the notes, the config folder and the folders of the backups. `Folder::Flush` always does it (only entry sync calls it). For files the caller asks: `PublishRequest::flush_to_drive`, and a parameter of `WriteNewFileWithMode`. Theme templates do not ask.
+- **Empty `<time>` folders** in `replaced/`, left by a stop, do not count as kept files.
+- **`fs::PublishFile` removes its temporary file** only while the name still has the very file it wrote. An exchange that is reported as failed may have been made. This is so for theme templates too.
+
+**Limits.**
+- The 30 days of `replaced/` follow the clock at the move.
+- A theme template that was stopped between the link and the removal of the first name stays refused until a person removes the other name.
+- A config folder that is itself a mount point looks like an emptied folder while its disk is away: the write is settled there as one whose files are gone.
+- When the notes are lost, a save that was beside the file stays there under its `.crescent-tmp-` name, and nobody is told.
+- The simulation has no power failure, no flushes, no removal of old backups, and only one config folder. Tests of their own have the missing folder, the failed flushes and the removal of old ones; nothing has a real power failure.
+
+**Checks.** The simulation now keeps a list of every text a person saved. Each must be in the file, beside it with notes that name it, in `saves/`, or replaced by the person's own later save. What two texts have in common with the vault comes from what was done, not from the notes. `config_entries_smoke` (the folder away and back, another folder) and `config_sync_files_smoke` (the failed flush, the empty folders) were compiled for their types only and were not run: no Chromium build.
+
+**Row 5** binds the notes (`ChangeEntryNotes` with `BindEntryNotes`) before it plans, and shows what `left_behind` names before the notes are saved. `settled` is false until then, and while the folder of an intent is away.
+
+## Entry sync, after the review (2026-12-23, `docs/plans/v0.2/entry-sync.md` rows 1 and 4, branch `v0.2/entry-sync-core`)
+
+**What changed.** Still nothing calls entry sync, and a person sees nothing of it. Where this section and the two below differ, this one is right.
+- **No file that had the name is removed.** The old file of an exchange moves into `config-backups/replaced/`, the same file, so what an editor still writes into it is kept. The newest 10 stay, and every one younger than 30 days. A save of the person's that is not in place moves into `config-backups/saves/`, and Crescent never removes it.
+- **Two saves in the last moment.** `fs::PublishFile` lost the second one. It now looks at what comes back when it takes its exchange back, and gives the later save the name. After a stop in the middle nothing tells which is the later. Both are kept, every entry of the file is asked, and a sentence says where the other save is.
+- **A new file in entry sync** gets its name by a rename that does not replace, or not at all: a volume without one is refused. **Theme templates** may still use a link. If the first name cannot be removed, the record of the templates remembers it, and the next pass takes it away before it looks at the files.
+- **The folder is flushed** before the notes forget a write, whatever came of it. `Folder::Flush` answers `ENOTSUP` where a folder cannot be flushed, and entry sync writes nothing there.
+- **A folder that was replaced** by another at the same path is not written to with the old plan.
+- **An entry that is here is noted** also when no row of it exists. Taking it out later is a removal, and is asked.
+- **Each command is an attempt with its own name.** A late answer to an older one changes nothing.
+- **Lost or old notes** are told by a checkpoint that the caller keeps elsewhere. Every entry that differs is then asked.
+- **A file that became read-only** after it was read is not replaced (`PublishRequest::refuse_read_only`; only entry sync sets it).
+- **The planner** asks in more cases: a command that is not known to have been made, an entry that was held at its first look, an answer from before the row was written again, and a record whose `waiting` or `unseen` was not filled in. With an unknown `waiting` it notes, as "unsure", that the two were the same. The long simulation found this: an old value that was put back later was replaced without a question.
+- **The size.** A row that does not grow may always be written. The sum over one pass is gone: `entryCommand` checks each command with the state of its moment.
+- **The notes** are read and written by the core (`ReadEntryNotesFile`, `SaveEntryNotesFile`) on the config folder's file sequence. `ReadEntries`, `WriteEntries` and the new `ChangeEntryNotes` take the path of the file; no caller hands in notes or a function that saves them.
+
+**Limits.**
+- A swap by another program of the same user between the last look and the exchange is not covered.
+- What an editor writes into the replaced file later is kept, but nobody is told.
+- The sentence about a save that was set aside can be lost in a crash. The file cannot.
+- Notes that are older by only the last moment before a crash pass as the newest. Notes and preferences that are put back together from one backup are not noticed. An entry without a row that is taken out between a loss of the notes and the next look is not known any more.
+- A stop between the link and the removal of the first name in a theme write leaves a target with two names, and no record of it. It is refused until a person removes the other name.
+
+**Checks.** `crescent_fs_publish`, `crescent_sync_entry` (its simulation keeps every command that was made across restarts, takes nothing for agreement that was only planned, compares the journal numbers of the rows, lets the state grow until it is full, lets rows go back to an old value under a new number, loses the notes, and gives answers late, twice or never) and `crescent_sync_entry_files`, also under both sanitizers. `config_entries_smoke` has a real reload with a mode on, with real hooks and the real template service; `config_sync_files_smoke` has the moves into `replaced/` and `saves/`; `themed_smoke` has the second name. They were compiled for their types only and were not run: no Chromium build. `config_entries_smoke` is now part of `sync_core_smokes`.
+
+**Row 3** must fill `seq` (never 0 for a loaded row), `waiting` and `unseen`, and give a record for a key that was sent and has no row. It keeps the name of the attempt with the command, and `waiting` is that name. **Row 5:** the order is `ReadEntries`, the plan, `WriteEntries` (it saves the plan's notes itself), then `ChangeEntryNotes` with `NoteEntrySend` before each command and `NoteEntrySent` after it. After each answer it keeps the id and the count of the notes in the preferences, and gives them to the next call with the keys of the rows and of the waiting commands. A take is dropped, and the file planned again, when the row's journal number is not the one of the plan any more (`EntryStep::record_seq`). `set_aside` is a sentence to show, and the card lists `config-backups/saves/`.
+
+## Entry sync, the files (2026-12-23, `docs/plans/v0.2/entry-sync.md` row 4, branch `v0.2/entry-sync-core`)
+
+**What was built.** `native/core/sync/entry_adapter.{h,cc}` (the settings adapter, nine keys) and `entry_files.{h,cc}` (read, write through `PublishFile`, settle). `ConfigService::ReadEntries` and `WriteEntries` run them on the config folder's file sequence, with a copy in `config-backups/` first, and read the file again at once. Nothing calls the two, nothing is sent, and a person sees nothing of it. The manual does not change.
+
+**Added to shared code.** `fs::Folder::Flush`, and `EditResult::rewrote_table` in the TOML editor.
+
+**Departures and cuts.**
+- The folder is flushed before the notes say that a write is done or settled.
+- A key inside an inline table is held as "cannot be changed": the editor would write the whole table again. A key that is taken out leaves the comment of its line.
+- A read-only file is refused, although the folder would let it be replaced.
+- Refused as for a reset in Settings: a linked file, a hard link, a linked config folder, another user's file. Also a run with a data folder of its own, and a safe-mode start.
+- The quiet time after an edit is not here. It is the caller's.
+- Not on Windows.
+
+**Limits.**
+- For a moment `settings.toml` holds the new text before a save made in between is put back.
+- An editor that keeps the old file open and writes into it after the exchange writes into a file that is gone.
+- A stop between putting such a save back and saving the notes leads to a question. Nothing is lost.
+
+**Checks.** `crescent_sync_entry_files`, also under AddressSanitizer and UBSan: real files, with a stop and a failure at every file call and every save. One-line mutations each fail a named check. `config_entries_smoke` (the real service, and that none of the nine settings runs the theme-changed hook or changes the templates' look) and `sync_entry_files_smoke` are written and were not run: no Chromium build.
+
+**For a person to try, no smoke reaches it.** Nothing until row 5 calls it. Then: a save from an editor while a change arrives, and a config folder on a volume that cannot exchange two files.
+
+**Later rows.** Row 5: the order for one file is `ReadEntries` (it settles first), the plan, `NoteEntryPlan` and a save, `WriteEntries`. `save` runs on the file sequence, must write whole and flush, and the notes must have one writer. When `settled` is false, nothing may be planned for that file. `held` has the entries to show as "cannot be changed". Row 6 adds its adapters in `ConfigEntryAdapter`.
+
+## Entry sync, the pure half (2026-12-23, `docs/plans/v0.2/entry-sync.md` row 1, branch `v0.2/entry-sync-core`)
+
+**What was built.** `native/core/sync/entry_sync.{h,cc}`: the rows, their sizes and the cap, the check for the guard, the planner, and the notes with the intent. Nothing calls it, nothing is sent, and a person sees nothing of it. The manual does not change.
+
+**Departures from the design, all corrected there.**
+- The base has a fourth state, "unsure": the entry was here, and what it had in common with the vault is not known. Any difference is then asked.
+- The notes remember a command before it is made. The rows, not the answer, say what became of it. Without this a lost answer let the vault overwrite an edit.
+- A version that a command replaced without its writer having seen it is asked about (`EntryRecord::unseen`). Without this the third computer lost it silently.
+- When it is not known whether a file was written, the entries of that write become unsure and do not keep their old base.
+- An answer is kept in the notes until it is carried out.
+
+**Limits.**
+- An entry whose command a full vault dropped is held until it is edited, or until the vault holds less than the most it has held since.
+- A crash between writing the file beside and saving the intent leaves that file for good.
+
+**Checks.** `crescent_sync_entry`, also under AddressSanitizer and UBSan: the table of every here, base and record, and 1,500 seeded simulations (40,000 were run once). One-line mutations of the rules each fail a named check. `sync_entry_smoke` is the same test in the Chromium build, which was not run.
+
+**Later rows.** Row 3 must give each `EntryRecord` its `seq`, `waiting` and `unseen`, and keep the first and the last across restarts. Row 6 sets `kEntryHoldsSecret` from the scanner's answer in its adapters: `EntryHere::problem` is the place.
+
 ## Opening a finished download (2026-12-23, v0.2 step 5, row 5.5, branch `v0.2/open-with`)
 
 `open_with` of `downloads.toml` works on macOS: a file a rule matched is opened once, when its download completes. This is the part cut earlier ("Cut: `open_with`" in the section on the browser side of `downloads.toml`). **No real app has been seen opening a file yet, and this is not built with Chromium yet.** The tests use a stand-in for the opener.

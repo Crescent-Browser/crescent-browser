@@ -349,6 +349,15 @@
     "commands_file_smoke.cc": {
       "provenance": "crescent"
     },
+    "config_entries.cc": {
+      "provenance": "crescent"
+    },
+    "config_entries.h": {
+      "provenance": "crescent"
+    },
+    "config_entries_smoke.cc": {
+      "provenance": "crescent"
+    },
     "config_link_prefs.h": {
       "provenance": "crescent"
     },

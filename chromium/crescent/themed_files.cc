@@ -295,6 +295,7 @@ ThemedWriteOutcome ThemedFolder::Write(const ThemedWriteSpec& spec) const {
   if (result.error != 0) outcome.detail += (outcome.detail.empty() ? "" : ": ") + fs::ErrnoText(result.error);
   outcome.backed_up = result.backed_up;
   if (result.cleanup_failed) outcome.leftover = result.leftover;
+  outcome.second_name = result.second_name;
   switch (result.verdict) {
     case fs::PublishVerdict::kWritten: outcome.verdict = ThemedWriteVerdict::kWritten; break;
     case fs::PublishVerdict::kChanged: outcome.verdict = ThemedWriteVerdict::kChanged; break;
@@ -308,7 +309,15 @@ ThemedWriteOutcome ThemedFolder::Write(const ThemedWriteSpec& spec) const {
   return outcome;
 }
 
+bool ThemedFolder::DropSecondName(const std::string& name, const std::string& second) const {
+  return fs::DropSecondName(folder_, name, second);
+}
+
 #else  // Windows: Crescent's own outputs only
+
+bool ThemedFolder::DropSecondName(const std::string& name, const std::string& second) const {
+  return true;
+}
 
 ThemedWriteOutcome ThemedFolder::Write(const ThemedWriteSpec& spec) const {
   ThemedWriteOutcome outcome;

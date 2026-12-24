@@ -1,0 +1,1547 @@
+// Copyright 2026 Crescent Authors. MIT License.
+// Entry sync, the pure half (entry_sync.h; docs/plans/v0.2/entry-sync.md):
+//  1. rows: the keys, the two shapes to the byte, the sizes, and the one command the guard lets through;
+//  2. the plan: every combination of what is here, in the vault and in the base, and what becomes of a command and of an answer;
+//  3. the notes: to the byte, and every damaged form of them;
+//  4. the settling of a write that was cut short;
+//  5. a seeded simulation: two or three computers, one of an older build, a Hub that is away, refuses or drops, commands that wait and cross, crashes at every step, and people who
+//     edit, put back, remove and answer. A referee that knows the truth (what each file and row really had in common) checks each write and each command.
+#include <algorithm>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <functional>
+#include <iterator>
+#include <map>
+#include <optional>
+#include <random>
+#include <set>
+#include <string>
+#include <tuple>
+#include <utility>
+#include <vector>
+
+#include "native/core/config/settings_map.h"
+#include "native/core/sync/entry_sync.h"
+#include "native/core/sync/providers/openssl_crypto.h"
+
+using namespace crescent::sync;
+using crescent::sync::providers::OpenSslCrypto;
+
+namespace {
+
+int g_failures = 0, g_checks = 0;
+std::string g_section;
+void Check(bool ok, const std::string& what) {
+  ++g_checks;
+  if (ok) return;
+  ++g_failures;
+  if (g_failures <= 40) std::fprintf(stderr, "FAIL [%s] %s\n", g_section.c_str(), what.c_str());
+}
+
+using Action = EntryStep::Action;
+using Question = EntryStep::Question;
+using Kind = EntryRecord::Kind;
+
+const OpenSslCrypto& Provider() {
+  static const OpenSslCrypto* const provider = new OpenSslCrypto();
+  return *provider;
+}
+std::string Hash(const std::string& value) { return EntryVersion(Crypto(Provider().table()), value); }
+Json Parse(const std::string& text) {
+  ParseOptions options;
+  options.strict_keys = false;
+  return ParseJson(text, options);
+}
+EntryRecord Read(const std::string& key, const std::string& row, const std::string& scope = "all") { return ReadEntryRow(Crypto(Provider().table()), key, Parse(row), scope); }
+
+// ============================================================================
+// 1. Rows
+// ============================================================================
+
+void TestRows() {
+  g_section = "rows";
+  for (const char* good : {"cfg.set.appearance.tab_size", "cfg.set.peek.dim", "cfg.rule.figma", "cfg.rule.0-a_b", "cfg.menu.tab.my_entry", "cfg.panel.notes", "cfg.widget.clock", "cfg.mode.focus"}) {
+    const std::optional<EntryKey> key = ParseEntryKey(good);
+    Check(key && FormatEntryKey(*key) == good, std::string("a key: ") + good);
+  }
+  for (const char* bad : {"", "cfg.", "cfg.set", "cfg.set.", "cfg.set.tab_size", "cfg.set.appearance.mode", "cfg.set.appearance.tab_size.x", "cfg.set.scripts.control", "cfg.set.sync.themes",
+                          "cfg.set.search.suggestions", "cfg.rule.", "cfg.rule.Figma", "cfg.rule.a.b", "cfg.rule.a:0", "cfg.menu.a-b", "cfg.menu.a.b.c.d.e", "cfg.mode.off", "cfg.other.a", "dev.x",
+                          "cfgx.rule.a", " cfg.rule.a"}) {
+    Check(!ParseEntryKey(bad), std::string("no key: ") + bad);
+  }
+  const std::string longest(48, 'x');
+  Check(ParseEntryKey("cfg.widget." + longest) && KeyAllowed("cfg.widget." + longest), "the longest id fits in a key");
+  Check(!ParseEntryKey("cfg.widget." + longest + "x"), "a longer one is none");
+  Check(SyncedSettings().size() == 9, "nine settings sync");
+  for (const std::string& path : SyncedSettings()) {
+    const size_t dot = path.find('.');
+    Check(crescent::config::FindSetting(path.substr(0, dot), path.substr(dot + 1)) != nullptr, path + " is a setting");
+  }
+
+  const std::string rule = R"({"site":"figma.com","space":"Design"})";
+  Check(Hash("\"compact\"") == "886faf3fbc9f853264de745e42584714338cc21178976b45aa9c67f19d42c2c1", "a version is the SHA-256 of the canonical text");
+  Check(CanonicalJson(*EntryRow("\"compact\"")) == R"({"v":1,"value":"compact"})", "the live row of a setting, to the byte");
+  Check(CanonicalJson(*EntryRow(rule)) == R"({"v":1,"value":{"site":"figma.com","space":"Design"}})", "of a rule");
+  const std::string h = Hash(rule);
+  Check(CanonicalJson(*EntryDeletionRow(h)) == R"({"deleted":true,"hash":")" + h + R"(","v":1})", "a deletion, to the byte");
+  Check(!EntryDeletionRow("") && !EntryDeletionRow(kEntryDeleted) && !EntryDeletionRow(h.substr(1)), "a deletion names a version");
+  for (const char* bad : {"", "{", "1.5", "null", R"({"a":null})", R"([null])", R"({"b":1,"a":2})", " 1", R"({"a":1,"a":2})"}) Check(!EntryRow(bad), std::string("no value: ") + bad);
+
+  EntryRecord live = Read("cfg.rule.figma", R"({"value":{"space":"Design","site":"figma.com"},"v":1})");
+  Check(live.kind == Kind::kLive && live.value == rule && live.version == h, "a live row is read, in canonical form");
+  Check(live.bytes == static_cast<int64_t>(std::string("cfg.rule.figma").size() + std::string(R"({"v":1,"value":{"site":"figma.com","space":"Design"}})").size() + 3 + 32), "and its size");
+  EntryRecord gone = Read("cfg.rule.figma", R"({"v":1,"deleted":true,"hash":")" + h + "\"}");
+  Check(gone.kind == Kind::kDeleted && gone.version == kEntryDeleted && gone.value.empty(), "a deletion is read");
+  Check(gone.bytes > 130 && gone.bytes < 180, "a deletion counts about 160 bytes");
+  for (const std::string& bad : {std::string(R"({"v":2,"value":{"a":1}})"), std::string(R"({"v":"1","value":{"a":1}})"), std::string(R"({"value":{"a":1}})"), std::string(R"({"v":1})"),
+                                 std::string(R"({"v":1,"value":{"a":1},"x":1})"), std::string(R"({"v":1,"value":3})"), std::string(R"({"v":1,"value":{"a":null}})"), std::string("3"),
+                                 std::string(R"({"v":1,"deleted":false,"hash":")") + h + "\"}", std::string(R"({"v":1,"deleted":true})"), std::string(R"({"v":1,"deleted":true,"hash":"ab"})"),
+                                 std::string(R"({"v":1,"deleted":true,"value":{"a":1},"hash":")") + h + "\"}"}) {
+    const EntryRecord record = Read("cfg.rule.figma", bad);
+    Check(record.kind == Kind::kUnsupported && record.version.empty() && record.bytes > 0, "not one of the shapes: " + bad);
+  }
+  Check(Read("cfg.rule.figma", R"({"v":1,"value":{"a":1}})", "phones").kind == Kind::kUnsupported, "another scope");
+  Check(Read("cfg.set.peek.dim", R"({"v":1,"value":{"a":1}})").kind == Kind::kUnsupported, "a setting is one plain value");
+  Check(Read("cfg.set.peek.dim", R"({"v":1,"value":["a"]})").kind == Kind::kUnsupported, "and no list");
+
+  auto ops = [](const std::string& key, const std::string& row) {
+    return *EntryCommand(key, Parse(row)).Get("ops");
+  };
+  const std::string put = R"({"v":1,"value":{"a":1}})";
+  Check(CanonicalJson(EntryCommand("cfg.rule.a", Parse(put))) ==
+            R"({"actor":{"name":"entry-sync","type":"user"},"ops":[{"collection":"settings","key":"cfg.rule.a","op":"collection.put","scope":"all","value":{"v":1,"value":{"a":1}}}]})",
+        "the command, to the byte");
+  const Json good = ops("cfg.rule.a", put);
+  Check(EntryOpsAllowed(good), "one put is allowed");
+  Check(EntryOpsAllowed(ops("cfg.rule.a", CanonicalJson(*EntryDeletionRow(h)))), "a deletion too");
+  Check(EntryOpsAllowed(ops("cfg.set.sidebar.side", R"({"v":1,"value":"left"})")), "and a setting");
+  Check(!EntryOpsAllowed(Json::MakeArray()) && !EntryOpsAllowed(Json()) && !EntryOpsAllowed(good.items().front()), "no op, no list");
+  Json two = good;
+  two.Push(ops("cfg.rule.b", put).items().front());
+  Check(!EntryOpsAllowed(two), "two ops");
+  auto changed = [&](const char* member, Json value) {
+    Json copy = good;
+    copy.items().front().Set(member, std::move(value));
+    return copy;
+  };
+  Check(!EntryOpsAllowed(changed("op", "collection.delete")) && !EntryOpsAllowed(changed("op", "node.create")), "another op");
+  Check(!EntryOpsAllowed(changed("collection", "routes")) && !EntryOpsAllowed(changed("scope", "phones")) && !EntryOpsAllowed(changed("extra", 1)), "another collection or scope, a member more");
+  for (const char* key : {"theme.a", "look.a", "dev.a", "cfg.other.a", "cfg.set.scripts.control", "cfg.set.appearance.mode", "cfg.rule.A"}) {
+    Check(!EntryOpsAllowed(changed("key", key)), std::string("the key ") + key);
+  }
+  Json no_scope = good;
+  no_scope.items().front().Erase("scope");
+  Check(!EntryOpsAllowed(no_scope), "no scope");
+  Json deletion = Json::MakeArray();
+  Json op = Json::MakeObject();
+  op.Set("op", "collection.delete");
+  op.Set("collection", "settings");
+  op.Set("key", "cfg.rule.a");
+  deletion.Push(op);
+  Check(!EntryOpsAllowed(deletion), "a collection.delete");
+  for (const char* row : {R"({"v":2,"value":{"a":1}})", R"({"v":1,"value":{"a":1},"x":1})", R"({"v":1,"value":1})", R"({"v":1})", "1"}) Check(!EntryOpsAllowed(ops("cfg.rule.a", row)), std::string("the row ") + row);
+
+  // The size, wrapper included: `{"v":1,"value":{"a":".."}}` is 24 bytes around the text.
+  auto sized = [](size_t bytes) { return R"({"a":")" + std::string(bytes - 24, 'x') + "\"}"; };
+  Check(CanonicalJson(*EntryRow(sized(kMaxEntryRowBytes))).size() == kMaxEntryRowBytes && EntryOpsAllowed(ops("cfg.rule.a", CanonicalJson(*EntryRow(sized(kMaxEntryRowBytes))))), "4096 bytes fit");
+  Check(!EntryOpsAllowed(ops("cfg.rule.a", CanonicalJson(*EntryRow(sized(kMaxEntryRowBytes + 1))))), "4097 do not");
+  std::string deep = "1";
+  for (int i = 0; i < 61; ++i) deep = "[" + deep + "]";
+  Check(!EntryOpsAllowed(ops("cfg.rule.a", R"({"v":1,"value":{"a":)" + deep + "}}")), "nesting the reducer refuses");
+
+  const Json small = Parse(put);
+  const std::string key = "cfg.rule.a";
+  const int64_t bytes = EntryRowBytes(key, small);
+  const Json tomb = *EntryDeletionRow(h);
+  Check(EntryFits({kMaxEntryVaultBytes - bytes, 0, kStateBudget}, 0, key, small) && !EntryFits({kMaxEntryVaultBytes - bytes + 1, 0, kStateBudget}, 0, key, small), "the cap, to the byte");
+  Check(EntryFits({kMaxEntryVaultBytes, 0, kStateBudget}, bytes, key, small), "a row of the same size at the cap");
+  Check(EntryFits({kMaxEntryVaultBytes + 5, 0, kStateBudget}, bytes, key, small) && !EntryFits({kMaxEntryVaultBytes + 5, 0, kStateBudget}, bytes - 1, key, small), "past the cap nothing may grow");
+  Check(EntryFits({kMaxEntryVaultBytes + 5, 0, kStateBudget}, bytes, key, tomb), "but a deletion is");
+  Check(!EntryFits({0, kStateBudget, kStateBudget}, 0, key, small) && !EntryFits({0, kStateBudget, kStateBudget}, bytes, key, tomb), "the state's budget holds for both");
+  Check(EntryFits({0, kStateBudget + 9, kStateBudget}, bytes, key, small), "and not for what makes nothing bigger");
+}
+
+// ============================================================================
+// 2. The plan
+// ============================================================================
+
+const char kA[] = R"({"a":1})";
+const char kB[] = R"({"a":2})";
+const char kC[] = R"({"a":3})";
+const char kKey[] = "cfg.rule.x";
+const char kTry[] = "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee.1";  // the name of an attempt
+
+EntryRecord RecordOf(char what) {
+  switch (what) {
+    case 'A': return Read(kKey, CanonicalJson(*EntryRow(kA)));
+    case 'B': return Read(kKey, CanonicalJson(*EntryRow(kB)));
+    case 'd': return Read(kKey, CanonicalJson(*EntryDeletionRow(Hash(kC))));
+    case '?': return Read(kKey, R"({"v":9})");
+    default: return EntryRecord();
+  }
+}
+std::string VersionOf(char what) {
+  switch (what) {
+    case 'A': return Hash(kA);
+    case 'B': return Hash(kB);
+    case 'C': return Hash(kC);
+    case 'd': return kEntryDeleted;
+    case 'u': return kEntryUnsure;
+    default: return std::string();
+  }
+}
+
+struct Scene {
+  EntryPlanInput input;
+  Scene(char here, char base, char record) {
+    input.usable = true;
+    if (here != '-') input.here[kKey] = EntryHere{here == 'A' ? kA : here == 'B' ? kB : kC, ""};
+    if (base != '-') input.notes[kKey].base = VersionOf(base);
+    if (record != '-') input.records[kKey] = RecordOf(record);
+    if (record != '-') input.records[kKey].seq = 7;
+    if (record != '-') Known(&input.records[kKey]);
+  }
+  // As the replica fills it in: no command waits, and nothing was replaced unseen.
+  static void Known(EntryRecord* record) {
+    record->waiting.emplace();
+    record->unseen.emplace();
+  }
+  EntryStep Step() const {
+    const std::vector<EntryStep> steps = PlanEntries(Provider().table(), input);
+    if (steps.empty()) return EntryStep();
+    Check(steps.size() == 1 && steps[0].key == kKey, "one step");
+    return steps[0];
+  }
+  EntryRecord& record() { return input.records[kKey]; }
+  EntryNote& note() { return input.notes[kKey]; }
+};
+
+void TestTable() {
+  g_section = "table";
+  // here, base, record -> what is done: `=` in step, `.` nothing to do, `s` sent, `t` taken, `r` removed here, `?` asked "different", `g` asked "gone", `u` unsupported.
+  // Here is nothing or A; the record nothing, A, B, deleted or unusable; the base nothing, A, B, a third version, deleted or unsure. With names swapped these are all there are.
+  struct Row {
+    char here, record;
+    const char* by_base;  // for the bases - A B C d u(nsure)
+  };
+  const Row rows[] = {
+      {'A', '-', "ssssss"}, {'A', 'A', "======"}, {'A', 'B', "?ts???"}, {'A', 'd', "?r??s?"}, {'A', '?', "uuuuuu"},
+      {'-', '-', "......"}, {'-', 'A', "tgggtg"}, {'-', 'B', "tgggtg"}, {'-', 'd', "......"}, {'-', '?', "uuuuuu"},
+  };
+  const char bases[] = {'-', 'A', 'B', 'C', 'd', 'u'};
+  for (const Row& row : rows) {
+    for (size_t i = 0; i < 6; ++i) {
+      const Scene scene(row.here, bases[i], row.record);
+      const EntryStep step = scene.Step();
+      const std::string name = std::string("here ") + row.here + ", base " + bases[i] + ", record " + row.record;
+      const char want = row.by_base[i];
+      if (row.here == '-' && row.record == '-' && bases[i] == '-') {
+        Check(PlanEntries(Provider().table(), scene.input).empty(), name + ": nothing to plan");
+        continue;
+      }
+      const Action action = want == 's' ? Action::kSend : want == 't' ? Action::kTake : want == 'r' ? Action::kRemove : Action::kNone;
+      const Question question = want == '?' ? Question::kDiffers : want == 'g' ? Question::kGone : Question::kNone;
+      Check(step.action == action, name + ": the action");
+      Check(step.question == question, name + ": the question");
+      Check(step.synced == (want == '='), name + ": synced");
+      Check(step.reason == (want == 'u' ? kEntryNewerRecord : ""), name + ": the reason");
+      Check(step.here == VersionOf(row.here) && step.record == (row.record == '?' ? "" : VersionOf(row.record)), name + ": the versions");
+      Check(step.value == (want == 's' ? kA : want == 't' ? (row.record == 'A' ? kA : kB) : ""), name + ": the value");
+      const bool in_step = want == '=' || (row.here == '-' && row.record == 'd');
+      const bool was_here = row.here != '-' && bases[i] == '-';  // from now on it was here, also without a row: taking it out is a removal
+      Check(step.note == EntryNote{in_step ? VersionOf(row.record) : was_here ? std::string(kEntryUnsure) : VersionOf(bases[i])}, name + ": the base after it");
+      // The person answers what was asked.
+      if (question != Question::kNone) {
+        for (const bool use_here : {false, true}) {
+          Scene answered = scene;
+          answered.note().answer = EntryAnswer{step.here, step.record, 7, use_here};
+          const EntryStep done = answered.Step();
+          const Action wanted = use_here ? (row.here == '-' ? Action::kSendDeletion : Action::kSend) : (row.record == 'd' ? Action::kRemove : Action::kTake);
+          Check(done.action == wanted && done.question == Question::kNone && done.note.answer, name + ": the answer is carried out, and kept until it is done");
+          answered.note().answer->here = VersionOf(row.here == 'A' ? 'B' : 'A');
+          Check(answered.Step().question == question && !answered.Step().note.answer, name + ": an answer for another version here is asked again");
+          answered.note().answer = EntryAnswer{step.here, VersionOf('C'), 7, use_here};
+          Check(answered.Step().question == question && !answered.Step().note.answer, name + ": and for another record");
+          answered.note().answer = EntryAnswer{step.here, step.record, 6, use_here};
+          Check(answered.Step().question == question && !answered.Step().note.answer, name + ": and for the same version that was written again since");
+          answered.note().answer = EntryAnswer{step.here, step.record, 0, use_here};
+          answered.record().seq = 0;
+          Check(answered.Step().question == question && !answered.Step().note.answer, name + ": and while the row's number is not known");
+        }
+      }
+      // While the file cannot be used nothing is planned, and with a command on its way nothing is done.
+      Scene unusable = scene;
+      unusable.input.usable = false;
+      Check(PlanEntries(Provider().table(), unusable.input).empty(), name + ": an unusable file");
+      if (row.record != '-') {
+        Scene waiting = scene;
+        waiting.record().waiting = kTry;
+        const EntryStep held = waiting.Step();
+        Scene noted = waiting;
+        noted.note().sent = EntrySent{kTry, VersionOf('A'), step.record, 7, 0, false};
+        if (row.record != '?') Check(noted.Step().note.sent && noted.Step().note.sent->queued, name + ": a command that is seen waiting was made");
+        for (const char* other : {"eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee.2", "?"}) {
+          noted.record().waiting = other;
+          Check(noted.Step().note.sent && !noted.Step().note.sent->queued && noted.Step().reason == held.reason && noted.Step().action == Action::kNone, name + ": another command that waits says nothing of it");
+        }
+        Check(held.action == Action::kNone && held.question == Question::kNone && held.reason == (want == 'u' ? kEntryNewerRecord : kEntryOnItsWay) && held.note.base == (was_here ? std::string(kEntryUnsure) : VersionOf(bases[i])),
+              name + ": a command waits");
+        // What the caller did not fill in is not known, and is never "none".
+        Scene vague = scene;
+        vague.record().waiting.reset();
+        const EntryStep unknown = vague.Step();
+        const bool same = row.here == row.record || (row.here == '-' && row.record == 'd');
+        Check(unknown.action == Action::kNone && unknown.question == (want == 'u' || same ? Question::kNone : row.here == '-' ? Question::kGone : Question::kDiffers) && !unknown.synced,
+              name + ": whether a command waits is not known: asked");
+        vague.note().sent = EntrySent{kTry, VersionOf('A'), step.record, 7, 0, false};
+        vague.note().answer = EntryAnswer{step.here, step.record, 7, true};
+        Check(vague.Step().action == Action::kNone && vague.Step().note.sent == vague.note().sent && vague.Step().note.answer == vague.note().answer, name + ": and nothing is concluded");
+        if (want != 'u' && same && row.record != '-') {
+          const std::string was = vague.note().base;
+          Check(vague.Step().note.base == (was == step.record || (was.empty() && row.here == '-') ? was : std::string(kEntryUnsure)), name + ": but that the two were the same is noted");
+        }
+        vague = scene;
+        vague.record().unseen.reset();
+        const bool over_base = want == 'r' || (want == 't' && bases[i] != '-');  // what would replace, or bring back, a version that may have been lost
+        Check(vague.Step().action == (over_base ? Action::kNone : action) && vague.Step().question == (over_base ? (row.here == '-' ? Question::kGone : Question::kDiffers) : question),
+              name + ": whether it was replaced unseen is not known: asked");
+      }
+    }
+  }
+}
+
+void TestPlanMore() {
+  g_section = "plan";
+  {  // An entry that is there and has no value.
+    for (const char record : {'-', 'A', 'd'}) {
+      for (const char base : {'-', 'A', 'd'}) {
+        Scene scene('A', base, record);
+        scene.input.here[kKey] = EntryHere{};
+        const EntryStep step = scene.Step();
+        Check(step.action == Action::kNone && step.question == Question::kNone && step.reason == kEntryHasMistake && step.note.base == (base == '-' ? kEntryUnsure : VersionOf(base)), "it is held, and is not gone");
+      }
+    }
+  }
+  {  // One the reader refuses: it is not sent, and a record can still replace it.
+    Scene scene('A', 'B', 'B');
+    scene.input.here[kKey].problem = kEntryHoldsSecret;
+    Check(scene.Step().action == Action::kNone && scene.Step().reason == kEntryHoldsSecret, "not sent, with its reason");
+    Scene both('A', 'C', 'B');
+    both.input.here[kKey].problem = kEntryHasMistake;
+    Check(both.Step().question == Question::kDiffers, "both changed: asked");
+    both.note().answer = EntryAnswer{Hash(kA), Hash(kB), 7, true};
+    Check(both.Step().action == Action::kNone && both.Step().reason == kEntryHasMistake, "this computer's cannot be used");
+    both.note().answer->use_here = false;
+    Check(both.Step().action == Action::kTake, "the others' can");
+  }
+  {  // The size and the cap.
+    Scene scene('A', '-', '-');
+    scene.input.here[kKey].value = R"({"a":")" + std::string(4100, 'x') + "\"}";
+    Check(scene.Step().action == Action::kNone && scene.Step().reason == kEntryTooLarge, "too large");
+    Scene full('A', '-', '-');
+    full.input.size.entry_bytes = kMaxEntryVaultBytes - 10;
+    Check(full.Step().action == Action::kNone && full.Step().reason == kEntryVaultFull && full.Step().value.empty(), "past the cap");
+    Scene removal('-', 'B', 'B');
+    removal.input.size.entry_bytes = kMaxEntryVaultBytes + 10;
+    removal.note().answer = EntryAnswer{"", Hash(kB), 7, true};
+    Check(removal.Step().action == Action::kSendDeletion, "a deletion goes past the cap");
+    Scene smaller('A', 'B', 'B');
+    smaller.input.size.entry_bytes = kMaxEntryVaultBytes + 5000;
+    smaller.input.size.state_bytes = kStateBudget + 5000;
+    smaller.record().bytes = EntryRowBytes(kKey, *EntryRow(kA)) + 1;
+    Check(smaller.Step().action == Action::kSend, "what makes a row smaller goes past the cap and the budget");
+    smaller.record().bytes -= 2;
+    Check(smaller.Step().action == Action::kNone && smaller.Step().reason == kEntryVaultFull, "what makes it larger does not");
+  }
+  {  // A version another command replaced without having seen it is asked for, not lost.
+    Scene lost('A', 'A', 'B');
+    lost.record().unseen = std::set<std::string>{Hash(kA)};
+    Check(lost.Step().question == Question::kDiffers, "an edit that was replaced unseen is asked about");
+    lost.record().unseen = std::set<std::string>{Hash(kC)};
+    Check(lost.Step().action == Action::kTake, "another version's is not this computer's");
+    Scene back('-', 'd', 'B');
+    back.record().unseen = std::set<std::string>{kEntryDeleted};
+    Check(back.Step().question == Question::kGone, "a deletion that was replaced unseen is not undone");
+  }
+
+  // What became of a command.
+  auto sent = [](Scene scene, char version, char over, bool confirmed, int64_t over_seq = 7) {
+    scene.note().sent = EntrySent{kTry, VersionOf(version), VersionOf(over), over_seq, 100, confirmed};
+    scene.input.size.state_bytes = 100;
+    return scene;
+  };
+  {
+    EntryStep step = sent(Scene('A', 'B', 'A'), 'A', 'B', false).Step();
+    Check(step.synced && step.note == EntryNote{Hash(kA)}, "it is there: in step");
+    step = sent(Scene('B', 'B', 'A'), 'A', 'B', true).Step();
+    Check(step.action == Action::kSend && step.value == kB && step.note == EntryNote{Hash(kA)}, "the answer was lost and the edit was put back since: that is an edit, and it is sent");
+    step = sent(Scene('B', 'B', 'A'), 'A', 'B', false).Step();
+    Check(step.question == Question::kDiffers && step.note == EntryNote{kEntryUnsure}, "it is not known that the command was made: the record may be another computer's, and is asked about");
+    step = sent(Scene('-', 'B', 'A'), 'A', 'B', false).Step();
+    Check(step.question == Question::kGone, "the same for one that is gone here");
+    step = sent(Scene('A', 'B', 'B'), 'A', 'B', false).Step();
+    Check(step.action == Action::kSend && !step.note.sent, "it never went: sent again");
+    step = sent(Scene('A', 'B', 'B'), 'A', 'B', true).Step();
+    Check(step.action == Action::kNone && step.reason == kEntryVaultFull && step.note.sent, "it arrived and was dropped: not sent again");
+    Scene room = sent(Scene('A', 'B', 'B'), 'A', 'B', true);
+    room.input.size.state_bytes = 99;
+    Check(room.Step().action == Action::kSend, "until there is room");
+    room.input.size.state_bytes = 120;
+    room.note() = room.Step().note;
+    room.input.size.state_bytes = 119;
+    Check(room.Step().action == Action::kSend, "room is less than the most the state has held since");
+    step = sent(Scene('A', 'B', 'B'), 'C', 'B', true).Step();
+    Check(step.action == Action::kSend && !step.note.sent, "or an edit");
+    Scene fresh('A', '-', '-');
+    fresh.record() = EntryRecord();
+    step = sent(fresh, 'A', '-', true, 0).Step();
+    Check(step.action == Action::kNone && step.reason == kEntryOnItsWay && step.note.sent, "sent, no row, and nothing said of a command: it may be on its way");
+    Check(sent(Scene('A', '-', '-'), 'A', '-', false, 0).Step().reason == kEntryOnItsWay, "also with no record at all");
+    Scene::Known(&fresh.record());
+    step = sent(fresh, 'A', '-', true, 0).Step();
+    Check(step.action == Action::kNone && step.reason == kEntryVaultFull, "the same for one that was new");
+    Scene removal = sent(Scene('-', 'B', 'B'), 'd', 'B', true);
+    removal.note().answer = EntryAnswer{"", Hash(kB), 7, true};
+    Check(removal.Step().action == Action::kNone && removal.Step().reason == kEntryVaultFull && removal.Step().note.answer, "and for a deletion");
+    for (const int64_t seq : {int64_t{0}, int64_t{8}}) {
+      step = sent(Scene('A', 'B', 'B'), 'A', 'B', true, seq).Step();
+      Check(step.question == Question::kDiffers && step.note == EntryNote{kEntryUnsure}, "the record is the one from before, and may have been written again: asked");
+    }
+    Scene loaded = sent(Scene('A', 'B', 'B'), 'A', 'B', true, 0);
+    loaded.record().seq = 0;
+    Check(loaded.Step().question == Question::kDiffers, "two numbers that are not known are not the same number");
+    step = sent(Scene('A', 'B', 'd'), 'A', 'B', false).Step();
+    Check(step.question == Question::kDiffers, "another version came: asked");
+    step = sent(Scene('-', 'B', 'A'), 'd', 'B', false).Step();
+    Check(step.question == Question::kGone, "the same after a deletion: still gone, and asked");
+    step = sent(Scene('-', '-', 'B'), 'A', '-', false).Step();
+    Check(step.question == Question::kGone, "one that was sent and then removed here is not brought back");
+    step = sent(Scene('A', 'B', '?'), 'A', 'B', false).Step();
+    Check(step.reason == kEntryNewerRecord && step.note.sent, "a record of a newer build says nothing about it");
+  }
+  {
+    Scene asked('A', '-', 'B');
+    const EntryNote after = asked.Step().note;
+    asked = Scene('-', '-', 'B');
+    asked.note() = after;
+    Check(asked.Step().question == Question::kGone, "taken out while the question was open: the record is not put in its place");
+    // The same while something held it: a record of a newer build, a command on its way, a mistake here.
+    for (const char* hold : {"newer", "waiting", "mistake", "no row, and the vault is full"}) {
+      Scene held('A', '-', hold == std::string("newer") ? '?' : hold[0] == 'n' ? '-' : 'B');
+      if (hold == std::string("waiting")) held.record().waiting = "?";
+      if (hold[0] == 'n') held.input.size.entry_bytes = kMaxEntryVaultBytes;
+      if (hold == std::string("mistake")) held.input.here[kKey] = EntryHere{};
+      const EntryStep first = held.Step();
+      Check(first.action == Action::kNone && first.question == Question::kNone && !first.reason.empty(), std::string("held: ") + hold);
+      Scene later('-', '-', 'B');
+      later.note() = first.note;
+      Check(later.Step().question == Question::kGone, std::string("taken out while it was held, it does not come back: ") + hold);
+    }
+  }
+  Check(PlanEntries(nullptr, Scene('A', '-', '-').input).empty(), "a failure plans nothing");
+}
+
+// ============================================================================
+// 3. The notes
+// ============================================================================
+
+EntryNotes Sample() {
+  EntryNotes notes;
+  notes.id = std::string(32, 'e');
+  notes.count = 7;
+  notes.attempts = 1;
+  notes.vault = "vault-1";
+  notes.device = "device-1";
+  notes.config_folder = "/config";
+  notes.marker = RecordMarker{std::string(32, 'a'), 4};
+  notes.entries["cfg.set.peek.dim"].base = Hash("\"off\"");
+  notes.entries["cfg.rule.gone"].base = kEntryDeleted;
+  EntryNote& busy = notes.entries["cfg.rule.busy"];
+  busy.sent = EntrySent{kTry, Hash(kA), Hash(kB), 12, 345, true};
+  busy.answer = EntryAnswer{Hash(kA), kEntryDeleted, 12, true};
+  notes.intents["layout.toml"] = EntryIntent{"", Hash("new"), ".crescent-tmp-0123456789abcdef", {{"cfg.panel.focus", Hash(kA)}, {"cfg.widget.other", kEntryDeleted}}, "", "13.35", "/config"};
+  return notes;
+}
+
+void TestNotes() {
+  g_section = "notes";
+  const EntryNotes notes = Sample();
+  const std::string text = WriteEntryNotes(notes);
+  const std::string a = Hash(kA), b = Hash(kB);
+  Check(text == R"({"attempts":1,"configFolder":"/config","count":7,"device":"device-1","entries":{"cfg.rule.busy":{"answer":{"here":")" + a + R"(","record":"deleted","recordSeq":12,"useHere":true},"base":"","sent":{"attempt":")" + kTry + R"(","over":")" + b +
+                    R"(","overSeq":12,"queued":true,"stateBytes":345,"version":")" + a + R"("}},"cfg.rule.gone":{"base":"deleted"},"cfg.set.peek.dim":{"base":")" + Hash("\"off\"") +
+                    R"("}},"id":")" + std::string(32, 'e') + R"(","intents":[{"entries":{"cfg.panel.focus":")" + a + R"(","cfg.widget.other":"deleted"},"file":"layout.toml","folder":"/config","from":"","fromFile":"","temp":".crescent-tmp-0123456789abcdef","to":")" + Hash("new") +
+                    R"(","toFile":"13.35"}],"marker":{"folder":")" + std::string(32, 'a') + R"(","generation":4},"v":1,"vault":"vault-1"})",
+        "the file, to the byte");
+  EntryNotes back;
+  Check(ReadEntryNotes(text, &back) == EntryNotesRead::kOk && back == notes, "read back as it was");
+  EntryNotes empty;
+  Check(ReadEntryNotes(WriteEntryNotes(empty), &back) == EntryNotesRead::kOk && back == empty, "empty notes too");
+
+  // Every text cut short, and every member taken out, given another type or doubled up with an unknown one, is damaged: never notes, and never empty ones.
+  for (size_t length = 0; length < text.size(); ++length) {
+    back = notes;
+    if (ReadEntryNotes(text.substr(0, length), &back) != EntryNotesRead::kDamaged || !(back == EntryNotes())) Check(false, "cut short at " + std::to_string(length));
+  }
+  int damaged = 0;
+  std::function<void(Json*, const Json*)> each = [&](Json* at, const Json* root) {
+    if (at->is_object()) {
+      const Json whole = *at;
+      const bool by_key = !whole.members().empty() && whole.members().front().first.compare(0, 4, "cfg.") == 0;  // a map from keys: fewer of them are other notes, not damaged ones
+      for (const Json::Member& member : whole.members()) {
+        const bool optional = member.first == "sent" || member.first == "answer";
+        if (!by_key && !optional) {
+          at->Erase(member.first);
+          Check(ReadEntryNotes(CanonicalJson(*root), &back) == EntryNotesRead::kDamaged, "without " + member.first);
+          *at = whole;
+        }
+        at->Set(member.first, Json::MakeArray());
+        const bool list = member.first == "intents";  // an empty list is one
+        Check(ReadEntryNotes(CanonicalJson(*root), &back) == (list ? EntryNotesRead::kOk : EntryNotesRead::kDamaged), "another type of " + member.first);
+        *at = whole;
+        each(at->Get(member.first), root);
+        *at = whole;
+        damaged += 2;
+      }
+      at->Set("unknown", 1);
+      Check(ReadEntryNotes(CanonicalJson(*root), &back) == EntryNotesRead::kDamaged, "an unknown member");
+      *at = whole;
+    } else if (at->is_array()) {
+      for (Json& item : at->items()) each(&item, root);
+    }
+  };
+  Json root = ParseJson(text);
+  each(&root, &root);
+  Check(damaged > 40, "every member was tried");
+  Json twice = root;
+  twice.Get("intents")->Push(twice.Get("intents")->items().front());
+  Check(ReadEntryNotes(CanonicalJson(twice), &back) == EntryNotesRead::kDamaged, "two intents for one file");
+  for (const char* base : {"DELETED", "ab", " "}) {
+    Json bad = root;
+    bad.Get("entries")->Get("cfg.rule.gone")->Set("base", base);
+    Check(ReadEntryNotes(CanonicalJson(bad), &back) == EntryNotesRead::kDamaged, "a base that is no version");
+  }
+  Json strange = root;
+  strange.Get("entries")->Set("theme.x", *strange.Get("entries")->Get("cfg.rule.gone"));
+  Check(ReadEntryNotes(CanonicalJson(strange), &back) == EntryNotesRead::kDamaged, "a key of another kind of row");
+  Json later = root;
+  later.Get("entries")->Set("cfg.later.x", *later.Get("entries")->Get("cfg.rule.gone"));
+  Check(ReadEntryNotes(CanonicalJson(later), &back) == EntryNotesRead::kOk && back.entries.count("cfg.later.x"), "a kind of a later build is kept");
+  // Numbers count something, a file beside has a name Crescent gives, and an intent holds the entries of its own file.
+  for (const char* number : {"overSeq", "stateBytes"}) {
+    Json bad = root;
+    bad.Get("entries")->Get("cfg.rule.busy")->Get("sent")->Set(number, -1);
+    Check(ReadEntryNotes(CanonicalJson(bad), &back) == EntryNotesRead::kDamaged, std::string("below 0: ") + number);
+  }
+  Json below = root;
+  below.Get("entries")->Get("cfg.rule.busy")->Get("answer")->Set("recordSeq", -1);
+  Check(ReadEntryNotes(CanonicalJson(below), &back) == EntryNotesRead::kDamaged, "below 0: recordSeq");
+  for (const char* number : {"count", "attempts"}) {
+    below = root;
+    below.Set(number, -1);
+    Check(ReadEntryNotes(CanonicalJson(below), &back) == EntryNotesRead::kDamaged, std::string("below 0: ") + number);
+  }
+  for (const std::string& id : {std::string("x"), std::string(32, 'E'), std::string(33, 'e')}) {
+    below = root;
+    below.Set("id", id);
+    Check(ReadEntryNotes(CanonicalJson(below), &back) == EntryNotesRead::kDamaged, "no id: " + id);
+  }
+  below = root;
+  below.Get("entries")->Get("cfg.rule.busy")->Get("sent")->Set("attempt", "");
+  Check(ReadEntryNotes(CanonicalJson(below), &back) == EntryNotesRead::kDamaged, "a command without a name");
+  below = root;
+  below.Get("marker")->Set("generation", -1);
+  Check(ReadEntryNotes(CanonicalJson(below), &back) == EntryNotesRead::kDamaged, "below 0: generation");
+  for (const char* temp : {"", "settings.toml", "../x", ".crescent-tmp-1", ".crescent-tmp-0123456789ABCDEF", ".crescent-tmp-0123456789abcdef0", "/.crescent-tmp-0123456789abcdef"}) {
+    Json bad = root;
+    bad.Get("intents")->items().front().Set("temp", temp);
+    Check(!IsEntryTempName(temp) && ReadEntryNotes(CanonicalJson(bad), &back) == EntryNotesRead::kDamaged, std::string("no name of a file beside: ") + temp);
+  }
+  for (const char* key : {"cfg.set.peek.dim", "cfg.rule.x", "cfg.menu.x", "cfg.mode.x"}) {
+    Json bad = root;
+    bad.Get("intents")->items().front().Get("entries")->Set(key, "deleted");
+    Check(ReadEntryNotes(CanonicalJson(bad), &back) == EntryNotesRead::kDamaged, std::string("an entry of another file: ") + key);
+  }
+  Json own = root;
+  own.Get("intents")->items().front().Get("entries")->Set("cfg.later.x", "deleted");
+  Check(ReadEntryNotes(CanonicalJson(own), &back) == EntryNotesRead::kOk, "of a kind of a later build nothing is known");
+  Check(EntryFileName({EntryKind::kSetting, "peek.dim"}) == "settings.toml" && EntryFileName({EntryKind::kRule, "a"}) == "rules.toml" && EntryFileName({EntryKind::kMenu, "a"}) == "menus.toml" &&
+            EntryFileName({EntryKind::kMode, "focus"}) == "modes/focus.toml",
+        "the file of each kind");
+  // The size is looked at before anything is parsed: a text that would be read back is refused for its length alone.
+  Check(ReadEntryNotes(text + std::string(kMaxEntryNotesBytes - text.size(), ' '), &back) == EntryNotesRead::kOk, "as long as notes may be");
+  Check(ReadEntryNotes(text + std::string(kMaxEntryNotesBytes - text.size() + 1, ' '), &back) == EntryNotesRead::kDamaged && back == EntryNotes(), "a byte more");
+  Json newer = root;
+  newer.Set("v", 2);
+  newer.Set("more", true);
+  back = notes;
+  Check(ReadEntryNotes(CanonicalJson(newer), &back) == EntryNotesRead::kNewer && back == EntryNotes(), "a later format is told apart, and gives nothing");
+  newer.Set("v", 0);
+  Check(ReadEntryNotes(CanonicalJson(newer), &back) == EntryNotesRead::kDamaged, "there was no earlier one");
+  EntryNotes unwritable = notes;
+  unwritable.config_folder = "\xff";
+  Check(WriteEntryNotes(unwritable).empty(), "text that is not UTF-8 is not written");
+  unwritable = notes;
+  unwritable.entries["cfg.rule.gone"].base = "x";
+  Check(WriteEntryNotes(unwritable).empty(), "and nothing that would not be read back");
+
+  // Another place.
+  EntryNotes bound = notes;
+  std::vector<std::string> left;
+  Check(!BindEntryNotes(&bound, "vault-1", "device-1", "/config", &left) && bound == notes, "the same place changes nothing");
+  Check(BindEntryNotes(&bound, "vault-2", "device-1", "/config", &left) && bound.entries.empty() && bound.vault == "vault-2", "another vault forgets every base");
+  Check(bound.intents.size() == 1 && bound.intents.begin()->second.entries.empty() && !bound.intents.begin()->second.temp.empty(), "the write that was cut short is still to be put right");
+  bound = notes;
+  Check(BindEntryNotes(&bound, "vault-1", "device-2", "/config", &left) && bound.entries.empty(), "another device too");
+  Check(left.empty(), "and there is nothing to tell");
+  bound = notes;
+  Check(BindEntryNotes(&bound, "vault-1", "device-1", "/other", &left) && bound.entries.empty() && bound.intents.empty() && bound.marker.empty(), "another folder has no such write");
+  Check(left == std::vector<std::string>{"/config/.crescent-tmp-0123456789abcdef"}, "and the person can be told where its file may be");
+  Check(!EntryFolderChanged(notes, notes.marker) && !EntryFolderChanged(notes, RecordMarker{notes.marker.folder, 5}), "the folder's own marker");
+  Check(EntryFolderChanged(notes, std::nullopt) && EntryFolderChanged(notes, RecordMarker{notes.marker.folder, 3}) && EntryFolderChanged(notes, RecordMarker{std::string(32, 'b'), 4}),
+        "a folder without one, with an older one or another's");
+  Check(!EntryFolderChanged(empty, std::nullopt), "nothing to forget");
+
+  // Notes that are missing or old, against what is kept elsewhere.
+  const std::string fresh_id(32, 'f');
+  const std::vector<std::string> rows = {"cfg.rule.only_a_row", "cfg.set.peek.dim", "theme.x"};
+  auto check = [&](const EntryNotes& from, const std::optional<EntryCheckpoint>& checkpoint, bool known) {
+    EntryNotes now = from;
+    const EntryNotesCheck answer = CheckEntryNotes(checkpoint, known ? std::optional(rows) : std::nullopt, fresh_id, &now);
+    return std::pair(answer, now);
+  };
+  const EntryCheckpoint newest{notes.id, 7};
+  for (const int64_t count : {5, 7}) Check(check(notes, EntryCheckpoint{notes.id, count}, false) == std::pair(EntryNotesCheck::kGood, notes), "the notes are as new as the checkpoint, or newer: a stop came between the two");
+  EntryNotes first = empty;
+  first.id = fresh_id;
+  Check(check(empty, std::nullopt, false) == std::pair(EntryNotesCheck::kFirstUse, first), "no notes and no checkpoint: the first use");
+  for (const auto& [name, from, checkpoint] : {std::tuple(std::string("missing"), empty, std::optional(newest)), std::tuple(std::string("older"), notes, std::optional(EntryCheckpoint{notes.id, 8})),
+                                               std::tuple(std::string("others"), notes, std::optional(EntryCheckpoint{std::string(32, 'a'), 1})), std::tuple(std::string("not known elsewhere"), notes, std::optional<EntryCheckpoint>())}) {
+    Check(check(from, checkpoint, false) == std::pair(EntryNotesCheck::kNotYet, from), name + ": without the rows nothing can be said");
+    auto [answer, lost] = check(from, checkpoint, true);
+    Check(answer == EntryNotesCheck::kLost && lost.id == fresh_id && lost.vault.empty() && lost.marker.empty() && lost.entries.count("theme.x") == 0, name + ": lost");
+    Check(lost.entries.count("cfg.rule.only_a_row") == 1 && lost.entries.size() == (from == empty ? 2u : 4u) && lost.intents.size() == from.intents.size(), name + ": what there is a row or a note of");
+    for (const auto& [key, note] : lost.entries) Check(note == EntryNote{kEntryUnsure}, name + ": " + key + " is unsure");
+    for (const auto& [file, intent] : lost.intents) Check(intent.entries.empty() && !intent.temp.empty(), name + ": the write is still to be put right");
+    const EntryNoteMap unsure = lost.entries;
+    EntryNotes elsewhere = lost;
+    left.clear();
+    Check(BindEntryNotes(&elsewhere, "vault-1", "device-1", "/other", &left) && elsewhere.intents.empty() && elsewhere.entries == unsure && left.size() == from.intents.size(), name + ": they know which folder the write was in");
+    left.clear();
+    Check(BindEntryNotes(&lost, "vault-1", "device-1", "/config", &left) && left.empty() && lost.intents.size() == from.intents.size() && lost.vault == "vault-1" && lost.entries == unsure && !EntryFolderChanged(lost, std::nullopt), name + ": and taking a place forgets nothing");
+  }
+  {  // What the person took out while there were notes is asked about after they are lost, and does not come back.
+    Scene scene('-', '-', 'B');
+    EntryNotes lost;
+    CheckEntryNotes(newest, std::vector<std::string>{kKey}, fresh_id, &lost);
+    scene.input.notes = lost.entries;
+    Check(scene.Step().question == Question::kGone, "gone here, and the notes are lost: asked");
+  }
+
+  // A command's outcomes.
+  EntryNotes sends;
+  sends.id = std::string(32, 'e');
+  EntryStep step = Scene('A', 'B', 'B').Step();
+  NoteEntryPlan({step}, &sends);
+  Check(NoteEntrySend(step, 50, &sends) == kTry && sends.entries[kKey] == EntryNote{Hash(kB), EntrySent{kTry, Hash(kA), Hash(kB), 7, 50, false}}, "a command is noted before it is made");
+  NoteEntrySent(step, kTry, true, &sends);
+  Check(sends.entries[kKey].sent->queued && sends.entries[kKey].base == Hash(kB), "it was made: the base still waits for the row");
+  const EntryNotes made = sends;
+  NoteEntrySent(step, kTry, true, &sends);
+  NoteEntrySent(step, kTry, false, &sends);
+  Check(sends == made, "said twice, and then otherwise: it was made");
+  const std::string second = NoteEntrySend(step, 50, &sends);
+  Check(second != kTry && !sends.entries[kKey].sent->queued, "another attempt has another name");
+  const EntryNotes waits = sends;
+  for (const bool queued : {false, true}) NoteEntrySent(step, kTry, queued, &sends);
+  Check(sends == waits, "a late answer to the first says nothing of the second");
+  NoteEntrySent(step, second, false, &sends);
+  Check(!sends.entries[kKey].sent, "refused: nothing was queued");
+  step.note.sent = EntrySent{kTry, Hash(kA), Hash(kB), 7, 90, true};  // one that was dropped, and is sent again now that there is room
+  NoteEntrySent(step, NoteEntrySend(step, 50, &sends), false, &sends);
+  Check(sends.entries[kKey].sent == step.note.sent, "a second try that was refused leaves what is known of the first");
+  Check(NoteEntrySend(Scene('A', 'A', 'B').Step(), 50, &sends).empty(), "a step that sends nothing is no attempt");
+  step = Scene('A', '-', '-').Step();
+  EntryNotes fresh;
+  NoteEntryPlan({step}, &fresh);
+  Check(fresh.entries == EntryNoteMap{{kKey, EntryNote{kEntryUnsure}}}, "that it is here is noted before anything is sent");
+}
+
+// ============================================================================
+// 4. A write that was cut short
+// ============================================================================
+
+void TestSettle() {
+  g_section = "settle";
+  const std::string from = Hash("old text"), to = Hash("new text"), other = Hash("other text");
+  EntryNotes notes;
+  notes.entries["cfg.rule.x"].base = Hash(kB);
+  notes.entries["cfg.rule.y"].base = Hash(kB);
+  notes.entries["cfg.rule.z"].base = Hash(kC);
+  notes.intents["rules.toml"] = EntryIntent{from, to, "t", {{"cfg.rule.x", Hash(kA)}, {"cfg.rule.y", kEntryDeleted}}};
+  notes.entries["cfg.menu.m"].base = Hash(kC);
+  auto settle = [&](const std::string& text, EntryCut cut, const std::map<std::string, std::string>& here) {
+    EntryNotes copy = notes;
+    SettleEntryIntent("rules.toml", text, cut, here, &copy);
+    Check(copy.intents.empty() && copy.entries["cfg.menu.m"].base == Hash(kC), "the intent is dropped, and another file's entries stay");
+    Check(copy.entries["cfg.rule.z"].base == (cut == EntryCut::kAskAll ? kEntryUnsure : Hash(kC)), "an entry it does not name is left alone, unless all are asked");
+    return copy;
+  };
+  using enum EntryCut;
+  EntryNotes done = settle(to, kNotKnown, {});
+  Check(done.entries["cfg.rule.x"].base == Hash(kA) && done.entries["cfg.rule.y"].base == kEntryDeleted, "the new text is there: its entries are the base");
+  done = settle(from, kNotMade, {{"cfg.rule.x", Hash(kB)}, {"cfg.rule.y", Hash(kB)}});
+  Check(done.entries["cfg.rule.x"].base == Hash(kB) && done.entries["cfg.rule.y"].base == Hash(kB), "the exchange was not made: the old bases stay");
+  done = settle(other, kNotMade, {{"cfg.rule.x", Hash(kC)}});
+  Check(done.entries["cfg.rule.x"].base == Hash(kB), "also under a file that was saved meanwhile");
+  done = settle(from, kNotKnown, {{"cfg.rule.x", Hash(kB)}, {"cfg.rule.y", Hash(kB)}});
+  Check(done.entries["cfg.rule.x"].base == kEntryUnsure && done.entries["cfg.rule.y"].base == kEntryUnsure, "the old text again, and it is not known whether by a person: asked");
+  done = settle(other, kNotKnown, {{"cfg.rule.x", Hash(kA)}, {"cfg.rule.y", ""}});
+  Check(done.entries["cfg.rule.x"].base == Hash(kA) && done.entries["cfg.rule.y"].base == kEntryUnsure, "another text: what is as it was written is the base, and one with no version is not gone");
+  done = settle("", kNotKnown, {});
+  Check(done.entries["cfg.rule.x"].base == kEntryUnsure && done.entries["cfg.rule.y"].base == kEntryDeleted, "the file is gone: the person is asked about what may have been in it");
+  for (const std::string& text : {to, from, other}) {
+    done = settle(text, kAskAll, {{"cfg.rule.x", Hash(kA)}, {"cfg.rule.new", Hash(kA)}});
+    for (const char* key : {"cfg.rule.x", "cfg.rule.y", "cfg.rule.new"}) Check(done.entries[key].base == kEntryUnsure, "two saves: every entry of the file is asked if it differs");
+  }
+  // Unsure once, and unsure whatever is found of the write afterwards.
+  EntryNotes copy = notes;
+  DistrustEntryFile("rules.toml", {"cfg.rule.new"}, &copy);
+  Check(copy.intents.at("rules.toml").temp == "t" && copy.entries["cfg.rule.new"].base == kEntryUnsure && copy.entries["cfg.menu.m"].base == Hash(kC), "the file beside is still to be put right");
+  for (const std::string& text : {to, from, other}) {
+    EntryNotes later = copy;
+    SettleEntryIntent("rules.toml", text, kNotKnown, {{"cfg.rule.x", Hash(kA)}}, &later);
+    Check(later.intents.empty() && later.entries == copy.entries, "what is unsure stays unsure");
+  }
+  copy = notes;
+  SettleEntryIntent("settings.toml", to, kNotKnown, {}, &copy);
+  Check(copy == notes, "another file's intent is not touched");
+}
+
+// ============================================================================
+// 5. The simulation
+// ============================================================================
+
+using Texts = std::map<std::string, std::string>;  // a file: row key -> canonical value
+
+struct Crash {};
+const char kFile[] = "layout.toml", kFolder[] = "/config";
+
+struct HubEntry {
+  int device = 0;
+  int64_t base_seq = 0;
+  std::string key, version, attempt;  // kEntryDeleted for a deletion
+  Json row;
+  bool dropped = false;  // the state was full: every computer drops it
+};
+struct Row {
+  Json value;
+  std::string version;
+  int64_t seq = 0;
+  int device = 0;
+  std::set<std::string> unseen;
+};
+
+// One file: its entries, and what the referee knows of it.
+struct Paper : Texts {
+  int id = 0;                                // which file it is: every save makes another one (a program that writes into the same file changes its time)
+  int save = 0;                              // the last of the person's saves that it holds, with what arrived since; 0: none
+  std::map<std::string, std::string> truth;  // while it is beside: what Computer::truth is when it has the name
+  bool stray = false;                        // no notes ever named it
+};
+std::string FileId(const Paper& paper) { return std::to_string(paper.id) + ".0"; }
+
+std::string TextOf(const Texts& file) {
+  std::string text = "file\n";
+  for (const auto& [key, value] : file) text += key + "=" + value + "\n";
+  return text;
+}
+std::string HashOf(const std::optional<Texts>& file) { return file ? Hash(TextOf(*file)) : std::string(); }
+
+const std::vector<std::string>& Keys() {
+  static const std::vector<std::string>* const keys = new std::vector<std::string>{"cfg.panel.a", "cfg.panel.b", "cfg.panel.c", "cfg.widget.d"};
+  return *keys;
+}
+// An older build does not know the field "b", nor widgets. A value with "!" is a mistake for every build.
+bool Knows(int build, const std::string& key) { return build > 0 || key.compare(0, 11, "cfg.widget.") != 0; }
+bool Reads(int build, const std::string& value) { return value.find('!') == std::string::npos && (build > 0 || value.find("\"b\"") == std::string::npos); }
+
+const char kHere[] = "here";
+constexpr int kStranger = 99;  // the device of a computer that is not simulated, only its commands
+
+// What a row counts for (SPEC 6.8), written out a second time.
+int64_t BytesOf(const std::string& key, const Json& row) { return static_cast<int64_t>(key.size() + CanonicalJson(row).size() + 3 + 32); }
+
+struct Computer {
+  int id = 0, build = 1;
+  // On the disk.
+  std::optional<Paper> file;            // the config file; none: it is not there
+  std::map<std::string, Paper> beside;  // the files beside it, by name
+  std::optional<std::string> notes_file;
+  std::vector<std::string> old_notes;         // what a copy of the disk from before would bring back
+  std::optional<EntryCheckpoint> checkpoint;  // in another file
+  std::vector<HubEntry> queue;
+  std::map<std::string, Row> rows;
+  int64_t cursor = 0;
+  std::map<std::string, int64_t> numbers;  // rows whose number was not kept at a restart: the one of the state they were loaded with, or 0, until they are written again
+  // In memory.
+  bool running = false;
+  EntryNotes notes;
+  std::string saved;
+  struct Mail {
+    EntryStep step;
+    std::string attempt;
+    bool queued;
+  };
+  std::vector<Mail> mail;  // answers to commands that were not read yet
+  // The referee's: what this computer's file and the vault really had in common last, whatever the notes say; kHere when only that both had the entry. A plan to send is no agreement:
+  // only a command that was made (`made`) counts, and that history outlives a restart.
+  std::map<std::string, std::string> truth;
+  // Every save of the person's that they have not replaced themselves. Each must be in the file, beside it with notes that name it, or in saves/ (`set_aside`), whatever stops and fails.
+  std::set<int> saves, set_aside;
+  std::set<std::string> orphans;  // files beside whose notes were lost
+  std::set<std::string> doubt;    // entries that differ between two saves of which nobody knows the later: they stay unsure until the person or the vault says
+  struct Said {
+    EntryAnswer answer;
+    int64_t seq;  // the number the row really had when the person looked at it
+  };
+  std::map<std::string, Said> answers;
+  std::map<std::string, int> edits;                // counts what the person did to an entry
+  struct Made {
+    std::string attempt, version, over;
+    int64_t over_seq, noted_seq;  // the row's, and what the notes were given for it
+    int edits;
+    int64_t bytes;  // the most the state has held since
+    bool told;      // the notes on the disk say that it was made. Without that, also for a second try that was noted and not made, it may be sent once more
+  };
+  std::map<std::string, Made> made;  // the last command
+};
+
+class World {
+ public:
+  World(unsigned seed, int computers, bool old_build) : random_(seed), seed_(seed) {
+    for (int i = 0; i < computers; ++i) {
+      Computer computer;
+      computer.id = i;
+      computer.build = old_build && i == 0 ? 0 : 1;
+      computers_.push_back(std::move(computer));
+    }
+  }
+
+  void Run() {
+    for (int turn = 0; turn < 160; ++turn) {
+      Computer& computer = computers_[Pick(computers_.size())];
+      switch (Pick(15)) {
+        case 12:
+          Stranger();
+          break;
+        case 13:
+          ReadMail(computer);
+          break;
+        case 14:
+          if (Chance(15)) LoseNotes(computer);
+          break;
+        case 0: case 1: case 2:
+          PersonEdits(computer);
+          break;
+        case 3:
+          PersonAnswers(computer);
+          break;
+        case 4:
+          if (Chance(30)) away_ = !away_;
+          if (Chance(20)) refuses_ = !refuses_;
+          Fill();
+          break;
+        case 5:
+          Deliver(computer);
+          break;
+        case 6:
+          if (Chance(30)) Restart(computer);
+          break;
+        default:
+          crash_in_ = Chance(35) ? static_cast<int>(Pick(14)) : -1;
+          vague_ = Chance(20);
+          TryPass(computer);
+          crash_in_ = -1;
+          vague_ = false;
+          break;
+      }
+      FindSaves(computer);
+    }
+    Rest();
+  }
+
+  int commands = 0, writes = 0, questions = 0, crashes = 0, lates = 0, drops = 0, put_backs = 0, settles = 0, unproven = 0, held_first = 0, rewrites = 0, losses = 0, late_answers = 0, both_kept = 0, too_full = 0;
+
+ private:
+  size_t Pick(size_t n) { return static_cast<size_t>(random_() % n); }
+  bool Chance(unsigned percent) { return random_() % 100 < percent; }
+  void Say(bool ok, const Computer& computer, const std::string& key, const std::string& what) {
+    ++g_checks;
+    if (!ok) {
+      --g_checks;
+      Check(false, "seed " + std::to_string(seed_) + ", computer " + std::to_string(computer.id) + ", " + key + ": " + what);
+    }
+  }
+  // With CRESCENT_TRACE set, what happened, for a run with one seed.
+  static void Trace(const std::string& what, const Computer& computer, const std::string& more) {
+    static const bool on = std::getenv("CRESCENT_TRACE") != nullptr;
+    if (!on) return;
+    std::fprintf(stderr, "%d %s %s | file %s", computer.id, what.c_str(), more.c_str(), computer.file ? "" : "none ");
+    for (const auto& [key, value] : computer.file.value_or(Paper())) std::fprintf(stderr, "%s=%.6s ", key.c_str(), Hash(value).c_str());
+    std::fprintf(stderr, "| rows ");
+    for (const auto& [key, row] : computer.rows) std::fprintf(stderr, "%s=%.6s#%d ", key.c_str(), row.version.c_str(), static_cast<int>(row.seq));
+    std::fprintf(stderr, "| ");
+    for (const auto& [key, note] : computer.notes.entries) std::fprintf(stderr, "%s:%.6s%s ", key.c_str(), note.base.c_str(), note.sent ? "+sent" : "");
+    std::fprintf(stderr, "| true ");
+    for (const auto& [key, version] : computer.truth) std::fprintf(stderr, "%s:%.6s ", key.c_str(), version.c_str());
+    std::fprintf(stderr, "\n");
+  }
+  void Tick() {
+    if (crash_in_ < 0) return;
+    if (crash_in_-- == 0) throw Crash();
+  }
+
+  static std::string VersionIn(const std::optional<Texts>& file, const std::string& key) {
+    if (!file) return std::string();
+    const auto found = file->find(key);
+    return found == file->end() ? std::string() : Hash(found->second);
+  }
+  static std::string RowVersion(const std::map<std::string, Row>& rows, const std::string& key) {
+    const auto found = rows.find(key);
+    return found == rows.end() ? std::string() : found->second.version;
+  }
+  // The row's number, as this computer knows it. 0 when there is no row, or it is not known.
+  static int64_t NumberOf(const Computer& computer, const std::string& key) {
+    const auto row = computer.rows.find(key);
+    const auto number = computer.numbers.find(key);
+    return row == computer.rows.end() ? 0 : number == computer.numbers.end() ? row->second.seq : number->second;
+  }
+  static bool SameState(const std::string& a, const std::string& b) { return a == b || ((a.empty() || a == kEntryDeleted) && (b.empty() || b == kEntryDeleted)); }
+
+  // ---- The size ----
+  // The vault holds other things too, and mostly there is room for them all. Now and then there is almost none, of the state or of what entries may take.
+  void Fill() {
+    other_ = 1000000;
+    elsewhere_ = 0;
+    if (Chance(35)) other_ = kStateBudget - Total(hub_rows_) - static_cast<int64_t>(Pick(400));
+    if (Chance(25)) elsewhere_ = kMaxEntryVaultBytes - Total(hub_rows_) - static_cast<int64_t>(Pick(400)), other_ = std::min(other_, kStateBudget - 2 * kMaxEntryVaultBytes);
+  }
+  static int64_t Total(const std::map<std::string, Row>& rows) {
+    int64_t bytes = 0;
+    for (const auto& [key, row] : rows) bytes += BytesOf(key, row.value);
+    return bytes;
+  }
+  int64_t Growth(const std::map<std::string, Row>& rows, const std::string& key, const Json& row) const {
+    const auto now = rows.find(key);
+    return BytesOf(key, row) - (now == rows.end() ? 0 : BytesOf(key, now->second.value));
+  }
+  bool Fits(const std::map<std::string, Row>& rows, const std::string& key, const Json& row) const {
+    const int64_t growth = Growth(rows, key, row), entries = elsewhere_ + Total(rows);
+    return growth <= 0 || (other_ + entries + growth <= kStateBudget && (row.Has("deleted") || entries + growth <= kMaxEntryVaultBytes));
+  }
+
+  // ---- The people ----
+  // Whatever had the name is replaced by this file, and the person knows it.
+  void Replace(Computer& computer, std::optional<Paper> file) {
+    if (computer.file) computer.saves.erase(computer.file->save);
+    computer.file = std::move(file);
+    if (!computer.file) return;
+    computer.file->id = computer.file->save = ++papers_;
+    computer.saves.insert(papers_);
+  }
+  // The person saves an old text once more.
+  void SaysAgain(Computer& computer, const std::optional<Paper>& text) {
+    if (!text) return;
+    for (const std::string& key : Keys()) computer.edits[key] += VersionIn(computer.file, key) != VersionIn(text, key);
+    Replace(computer, text);
+  }
+  // No save of the person's is lost, or hidden: beside the file it counts only while the notes on the disk name it. (Where the notes were lost it stays in the folder, and nobody is told.)
+  void FindSaves(const Computer& computer) {
+    std::set<int> found = computer.set_aside;
+    if (computer.file) found.insert(computer.file->save);
+    EntryNotes notes;
+    if (!computer.beside.empty() && computer.notes_file) ReadEntryNotes(*computer.notes_file, &notes);
+    for (const auto& [name, paper] : computer.beside) {
+      const auto intent = notes.intents.find(kFile);
+      if (computer.orphans.count(name) || (intent != notes.intents.end() && intent->second.temp == name)) found.insert(paper.save);
+    }
+    for (const int save : computer.saves) Say(found.count(save) != 0, computer, "", "a save of the person's is gone, or hidden");
+  }
+  void PersonEdits(Computer& computer) {
+    if (computer.file && Chance(2)) {  // the whole file goes
+      for (const std::string& key : Keys()) ++computer.edits[key];
+      return Replace(computer, std::nullopt);
+    }
+    const std::string key = Keys()[Pick(Keys().size())];
+    if (!Knows(computer.build, key)) return;
+    Replace(computer, computer.file.value_or(Paper()));
+    ++computer.edits[key];
+    Trace("edits", computer, key);
+    if (Chance(20)) {
+      computer.file->erase(key);
+      return;
+    }
+    // A few values, so that people put old ones back and two computers make the same one.
+    std::string value = "{\"a\":" + std::to_string(Pick(5));
+    if (computer.build > 0 && Chance(20)) value += ",\"b\":1";
+    if (Chance(5)) value += ",\"c\":\"!\"";
+    if (Chance(25)) value += ",\"d\":\"" + std::string(100 * Pick(3), 'x') + "\"";
+    (*computer.file)[key] = value + "}";
+  }
+  void PersonAnswers(Computer& computer, unsigned percent = 60) {
+    if (!computer.running) return;
+    const std::vector<EntryStep> steps = PlanEntries(Provider().table(), InputOf(computer));
+    for (const EntryStep& step : steps) {
+      if (step.question == Question::kNone || !Chance(percent)) continue;
+      const EntryAnswer answer{step.here, step.record, step.record_seq, Chance(50)};
+      computer.notes.entries[step.key].answer = answer;
+      computer.answers[step.key] = {answer, computer.rows.count(step.key) ? computer.rows[step.key].seq : 0};
+      ++computer.edits[step.key];
+      ++questions;
+    }
+    Save(computer);
+  }
+
+  // Whether the person said this, for the write of the row that is there.
+  static bool SaidSo(const Computer& computer, const EntryStep& step, const std::string& here, bool use_here) {
+    const auto said = computer.answers.find(step.key);
+    const auto row = computer.rows.find(step.key);
+    return said != computer.answers.end() && row != computer.rows.end() && said->second.answer.here == here && said->second.answer.record == step.record && said->second.answer.use_here == use_here &&
+           said->second.seq == row->second.seq;
+  }
+
+  // ---- The Hub ----
+  void Append(HubEntry entry) {
+    entry.dropped = Growth(hub_rows_, entry.key, entry.row) > 0 && other_ + elsewhere_ + Total(hub_rows_) + Growth(hub_rows_, entry.key, entry.row) > kStateBudget;
+    drops += entry.dropped;
+    journal_.push_back(entry);
+    Land(entry, static_cast<int64_t>(journal_.size()), &hub_rows_);
+  }
+  // Another computer of the person's, one that sees every row: it writes another value and then the one from before, so the row is as it was under a new number. Or it writes a new row.
+  void Stranger() {
+    const std::string key = Keys()[Pick(Keys().size())];
+    const auto now = hub_rows_.find(key);
+    std::vector<std::string> values = {"{\"a\":" + std::to_string(Pick(5)) + "}"};
+    if (now != hub_rows_.end()) {
+      const Json* old = now->second.value.Get("value");
+      if (!old) return;
+      values.push_back(CanonicalJson(*old));
+      ++rewrites;
+    } else if (Chance(50)) {
+      return;
+    }
+    for (const std::string& value : values) {
+      HubEntry entry;
+      entry.device = kStranger;
+      entry.base_seq = static_cast<int64_t>(journal_.size());
+      entry.key = key;
+      entry.version = Hash(value);
+      entry.row = *EntryRow(value);
+      Append(std::move(entry));
+    }
+  }
+  static void Land(const HubEntry& entry, int64_t seq, std::map<std::string, Row>* rows) {
+    if (entry.dropped) return;
+    Row& row = (*rows)[entry.key];
+    if (row.seq > entry.base_seq && row.device != entry.device) row.unseen.insert(row.version);
+    row.unseen.erase(entry.version);
+    row.value = entry.row;
+    row.version = entry.version;
+    row.seq = seq;
+    row.device = entry.device;
+  }
+  // The commands of a computer that it has not seen in the journal: those that did not leave, and those that arrived since it looked.
+  std::vector<HubEntry> Pending(const Computer& computer) const {
+    std::vector<HubEntry> pending = computer.queue;
+    for (size_t i = static_cast<size_t>(computer.cursor); i < journal_.size(); ++i) {
+      if (journal_[i].device == computer.id) pending.push_back(journal_[i]);
+    }
+    return pending;
+  }
+  bool Pull(Computer& computer) {
+    if (away_) return false;
+    for (; computer.cursor < static_cast<int64_t>(journal_.size()); ++computer.cursor) {
+      const HubEntry& entry = journal_[static_cast<size_t>(computer.cursor)];
+      Land(entry, computer.cursor + 1, &computer.rows);
+      if (!entry.dropped) computer.numbers.erase(entry.key);
+    }
+    return true;
+  }
+  bool Deliver(Computer& computer) {
+    if (away_ || refuses_) return false;
+    for (; !computer.queue.empty(); computer.queue.erase(computer.queue.begin())) {
+      const HubEntry entry = computer.queue.front();
+      const auto row = hub_rows_.find(entry.key);
+      if (row != hub_rows_.end() && row->second.seq > entry.base_seq && row->second.device != entry.device) ++lates;
+      Append(entry);
+      const bool dropped = journal_.back().dropped;
+      if (!dropped) {
+        computer.truth[entry.key] = entry.version;
+        for (auto& [name, paper] : computer.beside) paper.truth[entry.key] = entry.version;
+      }
+      Trace(dropped ? "dropped" : "landed", computer, entry.key + " " + entry.version.substr(0, 6));
+    }
+    return true;
+  }
+
+  // ---- The computer ----
+  void Save(Computer& computer, const std::function<void()>& on_disk = [] {}) {
+    if (WriteEntryNotes(computer.notes) == computer.saved) return on_disk();
+    ++computer.notes.count;
+    const std::string text = WriteEntryNotes(computer.notes);
+    if (text.empty()) Check(false, "the notes can be written");
+    Tick();
+    computer.old_notes.push_back(text);
+    computer.notes_file = text;
+    computer.saved = text;
+    on_disk();
+    Tick();
+    computer.checkpoint = EntryCheckpoint{computer.notes.id, computer.notes.count};
+  }
+  void ReadMail(Computer& computer) {
+    if (!computer.running || computer.mail.empty()) return;
+    const size_t at = Pick(computer.mail.size());
+    const Computer::Mail mail = computer.mail[at];
+    if (!Chance(30)) computer.mail.erase(computer.mail.begin() + static_cast<std::ptrdiff_t>(at));  // else it comes once more
+    const EntryNotes before = computer.notes;
+    NoteEntrySent(mail.step, mail.attempt, mail.queued, &computer.notes);
+    late_answers += before == computer.notes;
+    Save(computer);
+  }
+  // The notes are gone, or are the ones of some time ago; or what is kept elsewhere is gone.
+  void LoseNotes(Computer& computer) {
+    if (!computer.checkpoint || !computer.notes_file) return;
+    ++losses;
+    Trace("loses the notes of", computer, "");
+    Restart(computer);
+    EntryNotes left;
+    const size_t way = Pick(3);
+    if (way == 0) {
+      computer.notes_file.reset();
+    } else if (way == 1) {
+      ReadEntryNotes(computer.old_notes[Pick(computer.old_notes.size())], &left);
+      if (left.id == computer.checkpoint->id && left.count >= computer.checkpoint->count) return;
+      computer.notes_file = WriteEntryNotes(left);
+    } else {
+      ReadEntryNotes(*computer.notes_file, &left);
+      computer.checkpoint.reset();
+    }
+    for (const auto& [name, paper] : computer.beside) {
+      if (left.intents.empty() || left.intents.begin()->second.temp != name) computer.orphans.insert(name);  // no notes name it any more: it stays on the disk for good
+    }
+    computer.doubt.clear();  // what there is a row or a note of is unsure all the same
+    for (auto& [key, made] : computer.made) made.told = false;
+    // That an entry was here which never had a row, only the notes knew. The next look notes it again if it is still here.
+    const std::vector<HubEntry> pending = Pending(computer);
+    auto forget = [&](std::map<std::string, std::string>* truth) {
+      for (auto entry = truth->begin(); entry != truth->end();) {
+        const bool sent = std::any_of(pending.begin(), pending.end(), [&entry](const HubEntry& one) { return one.key == entry->first; });
+        const bool known = sent || computer.rows.count(entry->first) || left.entries.count(entry->first);
+        entry = known ? std::next(entry) : truth->erase(entry);
+      }
+    };
+    forget(&computer.truth);
+    for (auto& [name, paper] : computer.beside) forget(&paper.truth);
+  }
+  void Restart(Computer& computer) {
+    computer.running = false;
+    computer.notes = EntryNotes();
+    computer.saved.clear();
+    computer.mail.clear();
+    // The numbers are kept beside the state, or the rows get the one of the state they were loaded with, or a careless caller has none.
+    const size_t way = Pick(3);
+    if (way == 0) return;
+    for (const auto& [key, row] : computer.rows) computer.numbers[key] = way == 1 ? computer.cursor : 0;
+  }
+  EntryPlanInput InputOf(const Computer& computer) const {
+    EntryPlanInput input;
+    input.usable = true;
+    if (computer.file) {
+      for (const auto& [key, value] : *computer.file) {
+        if (Knows(computer.build, key)) input.here[key] = EntryHere{value, Reads(computer.build, value) ? "" : kEntryHasMistake};
+      }
+    }
+    input.size.entry_bytes = elsewhere_ + Total(computer.rows);
+    input.size.state_bytes = other_ + input.size.entry_bytes;
+    for (const auto& [key, row] : computer.rows) {
+      if (!Knows(computer.build, key)) continue;
+      EntryRecord record = ReadEntryRow(Crypto(Provider().table()), key, row.value, "all");
+      if (record.kind == Kind::kLive && !Reads(computer.build, record.value)) record.kind = Kind::kUnsupported;
+      if (record.kind == Kind::kUnsupported) record.version.clear();
+      record.seq = NumberOf(computer, key);
+      if (!vague_) record.unseen = row.unseen;
+      input.records[key] = std::move(record);
+    }
+    if (!vague_) {
+      for (const auto& [key, note] : computer.notes.entries) {
+        if (Knows(computer.build, key)) input.records[key];  // also one that has no row
+      }
+      for (auto& [key, record] : input.records) record.waiting.emplace();
+      for (const HubEntry& entry : Pending(computer)) input.records[entry.key].waiting = entry.attempt;
+    }
+    for (const auto& [key, note] : computer.notes.entries) {
+      if (Knows(computer.build, key)) input.notes[key] = note;
+    }
+    return input;
+  }
+
+  // What entry_files.cc does, over maps.
+  static bool IsFile(const Paper& paper, const std::string& hash, const std::string& file) { return HashOf(paper) == hash && FileId(paper) == file; }
+  // The two change names, and with the text goes what it has in common with the vault.
+  static void Exchange(Computer& computer, const std::string& temp) {
+    Paper& other = computer.beside.at(temp);
+    std::swap(*computer.file, other);
+    other.truth = std::exchange(computer.truth, computer.file->truth);
+  }
+  void Settle(Computer& computer) {
+    const auto found = computer.notes.intents.find(kFile);
+    if (found == computer.notes.intents.end()) return;
+    ++settles;
+    const EntryIntent intent = found->second;
+    const auto beside = computer.beside.find(intent.temp);
+    const bool there = beside != computer.beside.end();
+    auto is_new = [&intent](const Paper& paper) { return IsFile(paper, intent.to, intent.to_file); };
+    auto is_save = [&] { return there && !is_new(beside->second) && !IsFile(beside->second, intent.from, intent.from_file); };
+    if (is_save() && computer.file && is_new(*computer.file)) {
+      Exchange(computer, intent.temp);  // a save that was displaced and not put back
+      ++put_backs;
+      Tick();
+    }
+    const EntryCut cut = there && is_new(beside->second) ? EntryCut::kNotMade : is_save() ? EntryCut::kAskAll : EntryCut::kNotKnown;
+    std::map<std::string, std::string> here;
+    if (computer.file) {
+      for (const auto& [key, value] : *computer.file) here[key] = Hash(value);
+    }
+    if (cut == EntryCut::kAskAll) {  // two saves: both are kept
+      ++both_kept;
+      for (auto& [key, made] : computer.made) made.told = false;  // the notes forget the commands too, so each may be sent once more
+      std::set<std::string> keys;
+      for (const auto& [key, version] : here) keys.insert(key);
+      for (const auto& [key, value] : beside->second) keys.insert(key);
+      DistrustEntryFile(kFile, keys, &computer.notes);
+      Save(computer);
+    }
+    if (there) {
+      const Paper moved = beside->second;
+      computer.beside.erase(beside);
+      const bool known = computer.orphans.erase(intent.temp) == 0;  // else notes from long ago came back
+      if (cut == EntryCut::kAskAll) {
+        Say(!known || !computer.saves.count(moved.save) || !computer.file || computer.saves.count(computer.file->save), computer, "", "a save was set aside, and there is no other one for it");
+        for (const std::string& key : Keys()) {
+          if (VersionIn(computer.file, key) != VersionIn(moved, key)) computer.doubt.insert(key);
+        }
+        computer.set_aside.insert(moved.save);
+      }
+      Tick();
+    }
+    SettleEntryIntent(kFile, HashOf(computer.file), cut, here, &computer.notes);
+    Save(computer, [&] {
+      for (const auto& [key, version] : intent.entries) {
+        const auto note = computer.notes.entries.find(key);
+        if (note == computer.notes.entries.end() || note->second.base != version) continue;
+        const bool has = SameState(VersionIn(computer.file, key), version);  // also when the person typed what was about to come
+        Say(has || computer.truth[key] == version, computer, key, "the notes are certain of what never was");
+        if (has) computer.truth[key] = version;
+      }
+    });
+  }
+
+  void WriteFile(Computer& computer, const std::optional<Paper>& seen, const std::vector<EntryStep>& steps) {
+    Paper next = seen.value_or(Paper());
+    next.truth = computer.truth;
+    EntryIntent intent;
+    for (const EntryStep& step : steps) {
+      if (step.action == Action::kTake) {
+        next[step.key] = step.value;
+        intent.entries[step.key] = Hash(step.value);
+      } else if (step.action == Action::kRemove) {
+        next.erase(step.key);
+        intent.entries[step.key] = kEntryDeleted;
+      }
+    }
+    if (intent.entries.empty()) return;
+    for (const auto& [key, version] : intent.entries) next.truth[key] = version;
+    if (!resting_ && Chance(10)) PersonEdits(computer);  // a save between the look and the write
+    if (!resting_ && Chance(3)) SaysAgain(computer, seen);
+    char temp[40];
+    std::snprintf(temp, sizeof(temp), ".crescent-tmp-%016x", static_cast<unsigned>(++papers_));
+    next.id = papers_;
+    next.stray = true;
+    computer.beside[temp] = next;
+    intent.from = HashOf(seen);
+    intent.to = HashOf(next);
+    intent.temp = temp;
+    intent.from_file = computer.file ? FileId(*computer.file) : std::string();
+    intent.to_file = FileId(next);
+    intent.folder = kFolder;
+    computer.notes.intents[kFile] = intent;
+    // A stop before the notes name it: it stays on the disk, and nothing ever looks at it (a known limit: no file is removed for its name).
+    Save(computer, [&] { computer.beside[temp].stray = false; });
+    auto give_up = [&] {
+      computer.beside.erase(temp);
+      Tick();
+      computer.notes.intents.erase(kFile);
+      Save(computer);
+    };
+    if (!resting_ && Chance(3)) SaysAgain(computer, seen);
+    if (HashOf(computer.file) != intent.from) return give_up();
+    const int judged = computer.file ? computer.file->id : 0;
+    computer.beside[temp].save = computer.file ? computer.file->save : 0;  // it has that text, but for what arrived
+    if (!resting_ && Chance(10)) PersonEdits(computer);  // and one after the last look
+    if (!resting_ && Chance(3)) SaysAgain(computer, seen);
+    if (computer.file.has_value() != seen.has_value()) return give_up();  // it is gone, or one appeared: a new one never replaces it
+    const bool as_judged = !computer.file || computer.file->id == judged;
+    if (as_judged) {
+      for (const EntryStep& step : steps) {
+        if (step.action != Action::kTake && step.action != Action::kRemove) continue;
+        const std::string was = VersionIn(computer.file, step.key);
+        const bool said = SaidSo(computer, step, was, false);
+        const auto row = computer.rows.find(step.key);
+        const bool lost = row->second.unseen.count(was.empty() ? std::string(kEntryDeleted) : was) != 0 && computer.truth[step.key] != "";
+        Say(said || (SameState(was, computer.truth[step.key]) && !lost), computer, step.key, "a change of the person's was replaced without a question");
+      }
+    }
+    if (computer.file) {
+      Exchange(computer, temp);
+    } else {
+      computer.file = computer.beside[temp];
+      computer.truth = computer.file->truth;
+      computer.beside.erase(temp);
+    }
+    Tick();
+    if (!as_judged) {
+      auto stop = [&] {  // here more often than elsewhere: a save is beside the file, or two are there
+        if (!resting_ && Chance(20)) throw Crash();
+      };
+      stop();
+      if (!resting_ && Chance(30)) PersonEdits(computer);  // one more, over the new text
+      if (!resting_ && Chance(30)) SaysAgain(computer, Chance(70) ? seen : std::optional<Paper>(next));
+      if (!computer.file) return Settle(computer);
+      Exchange(computer, temp);
+      stop();
+      if (computer.beside[temp].id != next.id) Exchange(computer, temp);  // the later save keeps the name
+      Tick();
+      return Settle(computer);
+    }
+    computer.beside.erase(temp);
+    ++writes;
+    Trace("wrote", computer, "");
+    Tick();
+    FinishEntryIntent(kFile, &computer.notes);
+    Save(computer);
+  }
+
+  // The `entryCommand` of docs 1.4.
+  bool Command(Computer& computer, const EntryPlanInput& input, const EntryStep& step, const std::string& attempt) {
+    if (!Pull(computer)) return false;
+    if (!Pending(computer).empty()) return false;
+    const Row* row = computer.rows.count(step.key) ? &computer.rows[step.key] : nullptr;
+    if (RowVersion(computer.rows, step.key) != step.record || NumberOf(computer, step.key) != step.record_seq) return false;
+    HubEntry entry;
+    entry.device = computer.id;
+    entry.base_seq = computer.cursor;
+    entry.key = step.key;
+    entry.attempt = attempt;
+    entry.row = step.action == Action::kSend ? *EntryRow(step.value) : *EntryDeletionRow(step.record);
+    entry.version = step.action == Action::kSend ? step.here : std::string(kEntryDeleted);
+    Say(EntryOpsAllowed(*EntryCommand(entry.key, entry.row).Get("ops")), computer, step.key, "the guard lets it through");
+    if (!Fits(computer.rows, entry.key, entry.row)) return false;
+    Tick();
+    const bool said = SaidSo(computer, step, step.here, true);
+    Say(said || (step.action == Action::kSend && (step.record.empty() || SameState(step.record, computer.truth[step.key]))), computer, step.key,
+        "a change of the others' was replaced, or an entry deleted, without a question");
+    const int64_t seq = row ? row->seq : 0;
+    const auto made = computer.made.find(step.key);
+    Say(made == computer.made.end() || !made->second.told || made->second.version != entry.version || made->second.over != step.record || made->second.over_seq != seq || made->second.edits != computer.edits[step.key] ||
+            input.size.state_bytes < made->second.bytes,
+        computer, step.key, "sent twice without a change");
+    computer.made[step.key] = Computer::Made{attempt, entry.version, step.record, seq, step.record_seq, computer.edits[step.key], input.size.state_bytes, false};
+    computer.queue.push_back(std::move(entry));
+    ++commands;
+    Tick();
+    const int64_t other = other_, elsewhere = elsewhere_;
+    if (!resting_ && Chance(15)) Fill();
+    if (Chance(15)) {  // another computer is faster, or the connection drops
+      Deliver(computers_[Pick(computers_.size())]);
+      if (Chance(50)) return true;
+    }
+    if (Deliver(computer)) Pull(computer);
+    if (!journal_.empty() && journal_.back().dropped && Chance(50)) other_ = other, elsewhere_ = elsewhere;  // there is room again before anybody saw that there was none
+    Tick();
+    return true;
+  }
+
+  void Pass(Computer& computer) {
+    if (!computer.running) {
+      computer.notes = EntryNotes();
+      if (computer.notes_file) Say(ReadEntryNotes(*computer.notes_file, &computer.notes) == EntryNotesRead::kOk, computer, "", "the notes are read back");
+      computer.saved = computer.notes_file.value_or("");
+      std::vector<std::string> row_keys;
+      for (const auto& [key, row] : computer.rows) row_keys.push_back(key);
+      for (const HubEntry& entry : Pending(computer)) row_keys.push_back(entry.key);
+      std::string fresh_id;
+      std::vector<std::string> left_behind;
+      while (fresh_id.size() < 32) fresh_id += "0123456789abcdef"[Pick(16)];
+      if (CheckEntryNotes(computer.checkpoint, row_keys, fresh_id, &computer.notes) != EntryNotesCheck::kGood) Save(computer);
+      if (BindEntryNotes(&computer.notes, "vault", "device", kFolder, &left_behind)) Save(computer);
+      Say(left_behind.empty(), computer, "", "the folder is the same one");
+      computer.running = true;
+    }
+    Settle(computer);
+    for (const std::string& key : computer.doubt) Say(computer.notes.entries.count(key) && computer.notes.entries[key].base == kEntryUnsure, computer, key, "two saves, and one of them is taken for the later");
+    Pull(computer);
+    const std::optional<Paper> seen = computer.file;
+    const EntryPlanInput input = InputOf(computer);
+    Trace("pass", computer, "");
+    for (auto& [key, made] : computer.made) {  // what the notes say before this pass changes them. Notes that forgot the command change nothing here
+      const auto note = input.notes.find(key);
+      if (note != input.notes.end() && note->second.sent) made.told = note->second.sent->attempt == made.attempt && note->second.sent->queued;
+    }
+    const std::vector<EntryStep> steps = PlanEntries(Provider().table(), input);
+    for (const EntryStep& step : steps) {
+      if (step.action == Action::kSend) Say(Fits(computer.rows, step.key, *EntryRow(step.value)), computer, step.key, "a command that does not fit");
+      if (step.action == Action::kSendDeletion) Say(Fits(computer.rows, step.key, *EntryDeletionRow(step.record)), computer, step.key, "a deletion that does not fit");
+      too_full += step.reason == kEntryVaultFull;
+    }
+    for (auto& [key, made] : computer.made) made.bytes = std::max(made.bytes, input.size.state_bytes);
+    NoteEntryPlan(steps, &computer.notes);
+    for (const EntryStep& step : steps) {
+      if (step.action != Action::kNone || step.note.base != kEntryUnsure) computer.doubt.erase(step.key);  // it was answered, or is as in the vault
+    }
+    // What was found to be in step is known from the moment it is on the disk.
+    Save(computer, [&] {
+      for (const EntryStep& step : steps) {
+        const Row* row = computer.rows.count(step.key) ? &computer.rows[step.key] : nullptr;
+        if (row && !step.record.empty() && SameState(step.here, step.record)) computer.truth[step.key] = row->version;  // also when the planner could conclude nothing
+        // Another computer wrote the very version this one had sent: it was here then, so the two had it in common.
+        const auto note = input.notes.find(step.key);
+        const auto made = computer.made.find(step.key);
+        if (row && note != input.notes.end() && note->second.sent && note->second.sent->version == step.record && !step.note.sent) {
+          const EntrySent& sent = *note->second.sent;
+          if (made != computer.made.end() && made->second.version == sent.version && made->second.over == sent.over && made->second.noted_seq == sent.over_seq) {
+            computer.truth[step.key] = step.record;
+          } else {
+            ++unproven;
+          }
+        }
+        if (input.here.count(step.key) && computer.truth[step.key].empty()) {  // also when nobody has a row of it yet
+          computer.truth[step.key] = kHere;
+          held_first += !step.reason.empty();
+        }
+      }
+    });
+    WriteFile(computer, seen, steps);
+    for (const EntryStep& step : steps) {
+      if (step.action != Action::kSend && step.action != Action::kSendDeletion) continue;
+      const std::string attempt = NoteEntrySend(step, input.size.state_bytes, &computer.notes);
+      Save(computer);
+      const bool queued = Command(computer, input, step, attempt);
+      if (Chance(50)) {
+        NoteEntrySent(step, attempt, queued, &computer.notes);
+        Save(computer);
+      } else if (Chance(80)) {  // else it never comes
+        computer.mail.push_back({step, attempt, queued});
+      }
+    }
+  }
+  void TryPass(Computer& computer) {
+    try {
+      Pass(computer);
+    } catch (const Crash&) {
+      ++crashes;
+      Trace("crash", computer, "");
+      Restart(computer);
+    }
+  }
+
+  // No more edits, a Hub that answers, and a vault that is smaller than it ever was: what was dropped is sent again only then, or after an edit. People answer what is asked, and the computers come to rest.
+  void Rest() {
+    away_ = refuses_ = false;
+    other_ = elsewhere_ = 0;
+    resting_ = true;
+    for (Computer& computer : computers_) {
+      for (auto& [key, number] : computer.numbers) number = number == 0 ? computer.cursor : number;
+    }
+    int quiet = 0, rounds = 0;
+    for (; quiet < 3 && rounds < 60; ++rounds) {
+      const int before = commands + writes + questions;
+      for (Computer& computer : computers_) {
+        Deliver(computer);
+        TryPass(computer);
+        PersonAnswers(computer, 100);
+      }
+      quiet = commands + writes + questions == before ? quiet + 1 : 0;
+    }
+    Say(quiet == 3, computers_[0], "", "the computers did not come to rest");
+    for (Computer& computer : computers_) {
+      FindSaves(computer);
+      const bool left = std::any_of(computer.beside.begin(), computer.beside.end(), [&](const auto& one) { return !one.second.stray && !computer.orphans.count(one.first); });
+      Say(Pending(computer).empty() && computer.notes.intents.empty() && !left, computer, "", "nothing is left under way");
+      for (const EntryStep& step : PlanEntries(Provider().table(), InputOf(computer))) {
+        const Row* row = hub_rows_.count(step.key) ? &hub_rows_[step.key] : nullptr;
+        if (step.reason == kEntryNewerRecord || step.reason == kEntryHasMistake) continue;
+        Say(step.action == Action::kNone && step.question == Question::kNone && step.reason.empty(), computer, step.key, "at rest nothing is left to do: " + step.reason);
+        Say(SameState(VersionIn(computer.file, step.key), row ? row->version : std::string()), computer, step.key, "at rest the file has what the vault has");
+      }
+    }
+  }
+
+  std::mt19937 random_;
+  unsigned seed_;
+  std::vector<Computer> computers_;
+  std::vector<HubEntry> journal_;
+  std::map<std::string, Row> hub_rows_;
+  bool away_ = false, refuses_ = false;
+  int64_t other_ = 1000000, elsewhere_ = 0;  // what the vault holds beside these rows: of other kinds, and entries of other files
+  bool resting_ = false;
+  bool vague_ = false;  // the caller of this pass filled in neither `waiting` nor `unseen`
+  int crash_in_ = -1;
+  int papers_ = 0;  // the files made so far, of every computer
+};
+
+void TestSimulation(unsigned runs) {
+  g_section = "simulation";
+  long commands = 0, writes = 0, questions = 0, crashes = 0, lates = 0, drops = 0, put_backs = 0, settles = 0, unproven = 0, held_first = 0, rewrites = 0, losses = 0, late_answers = 0, both_kept = 0, too_full = 0;
+  for (unsigned seed = 1; seed <= runs; ++seed) {
+    World world(seed, seed % 2 ? 2 : 3, seed % 3 == 0);
+    world.Run();
+    commands += world.commands;
+    writes += world.writes;
+    questions += world.questions;
+    crashes += world.crashes;
+    lates += world.lates;
+    drops += world.drops;
+    put_backs += world.put_backs;
+    settles += world.settles;
+    unproven += world.unproven;
+    held_first += world.held_first;
+    rewrites += world.rewrites;
+    losses += world.losses;
+    late_answers += world.late_answers;
+    both_kept += world.both_kept;
+    too_full += world.too_full;
+  }
+  std::printf("simulation: %u runs, %ld commands, %ld writes, %ld answers, %ld crashes, %ld late commands, %ld dropped, %ld writes settled, %ld saves put back, %ld rows like a command that was never made, %ld entries held at the first look, %ld rows written again as they were, %ld notes lost, %ld answers too late, %ld times two saves, %ld entries held for the size\n", runs, commands, writes, questions,
+              crashes, lates, drops, settles, put_backs, unproven, held_first, rewrites, losses, late_answers, both_kept, too_full);
+  if (runs >= 500) Check(commands > 1000 && writes > 1000 && questions > 500 && crashes > 500 && lates > 20 && drops > 50 && settles > 50 && put_backs > 50 && unproven > 0 && held_first > 20 && rewrites > 500 && losses > 100 && late_answers > 100 && both_kept > 100 && too_full > 100, "the simulation met every case");
+}
+
+}  // namespace
+
+int main(int argc, char** argv) {
+  if (argc > 2) {  // one seed
+    const unsigned seed = static_cast<unsigned>(std::atoi(argv[2]));
+    World(seed, seed % 2 ? 2 : 3, seed % 3 == 0).Run();
+    return g_failures == 0 ? 0 : 1;
+  }
+  TestRows();
+  TestTable();
+  TestPlanMore();
+  TestNotes();
+  TestSettle();
+  TestSimulation(argc > 1 ? static_cast<unsigned>(std::atoi(argv[1])) : 1500);
+  std::printf("%d checks, %d failures\n", g_checks, g_failures);
+  return g_failures == 0 ? 0 : 1;
+}

@@ -11,7 +11,8 @@
 //   * The file of each target of local/themed.toml, only when the hash rule allows (themed.h, DecideThemedTarget), and a `<file>.crescent-bak` beside it when the person
 //     chose Replace. The parent folder must exist: no folder outside the config folder is ever made.
 //   * The record of what it wrote (`record_file`, in the browser's data folder), by name of target: the path and the SHA-256 of the bytes, and the bytes the person chose
-//     Leave for.
+//     Leave for. Also a second name a new file was left with (a file system without a rename that does not replace, and the first name could not be removed): the next pass
+//     takes it away before it looks at anything, because a file with two names is refused.
 // A check (`write` false) makes, changes and removes nothing: no folder, output, target, backup or record.
 // Every file is written the same way (crescent/themed_files.h): the folder it goes in is opened once and everything is done through it; a temporary file is made
 // exclusively there and written and flushed through its handle; the entry is looked at again just before the rename, and the write gives up with TARGET_CHANGED when it is

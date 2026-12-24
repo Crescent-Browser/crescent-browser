@@ -2,6 +2,7 @@
 #include "crescent/config_sync_files.h"
 
 #include <algorithm>
+#include <cerrno>
 #include <cstdint>
 #include <limits>
 #include <string_view>
@@ -18,6 +19,7 @@
 #if BUILDFLAG(IS_POSIX)
 #include <sys/stat.h>
 #include <sys/types.h>
+#include <unistd.h>
 
 #include <native/core/fs/fs.h>
 
@@ -121,8 +123,12 @@ bool WriteTree(const base::FilePath& dest, const Tree& tree) {
   return true;
 }
 
+// The two places of MoveToConfigBackups in config-backups/.
+constexpr char kReplacedFolder[] = "replaced";
+constexpr char kSavesFolder[] = "saves";
+
 // The names of an item, or none when `item` is not one: one or two names of ASCII letters, digits, `.`, `_` and `-`, none empty or starting with a dot (so never `.` or `..`),
-// and the first not `config-backups`.
+// and the first not `config-backups` or one of the places above.
 std::optional<std::vector<std::string>> ParseItem(const std::string& item) {
   std::vector<std::string> names;
   size_t start = 0;
@@ -137,7 +143,7 @@ std::optional<std::vector<std::string>> ParseItem(const std::string& item) {
     if (name.empty() || name.size() > 255 || name.front() == '.') return std::nullopt;
     if (!std::all_of(name.begin(), name.end(), [](char c) { return base::IsAsciiAlphaNumeric(c) || c == '.' || c == '_' || c == '-'; })) return std::nullopt;
   }
-  if (names.front() == sync::kConfigBackupsFolderName) return std::nullopt;
+  if (names.front() == sync::kConfigBackupsFolderName || names.front() == kReplacedFolder || names.front() == kSavesFolder) return std::nullopt;
   return names;
 }
 
@@ -150,6 +156,15 @@ base::FilePath BackupsOf(const base::FilePath& config_folder, const std::vector<
     if (is != Is::kAbsent && is != Is::kFolder) return {};
   }
   return base::CreateDirectory(path) ? path : base::FilePath();
+}
+
+// The names in `folder` are on the disk. A file system that cannot say so is no failure here: entry sync does not write on one.
+bool FlushFolder(const base::FilePath& folder) {
+  fs::OpenResult opened = fs::OpenResult::kFailed;
+  const fs::Folder open = fs::Folder::Open(folder.value(), &opened);
+  if (!open.ok()) return false;
+  const int error = open.Flush();
+  return error == 0 || error == ENOTSUP;
 }
 
 }  // namespace
@@ -315,6 +330,45 @@ ConfigCopy KeepConfigCopy(const base::FilePath& config_folder, const std::string
   (void)now;
 #endif
   return result;
+}
+
+std::string MoveToConfigBackups(const base::FilePath& config_folder, const std::string& name, const std::string& item, ConfigMoved what, base::Time now) {
+#if BUILDFLAG(IS_POSIX)
+  std::optional<std::vector<std::string>> names = ParseItem(item);
+  if (!names || name.empty() || name == "." || name == ".." || name.find('/') != std::string::npos || !UsableConfigFolder(config_folder)) return {};
+  const base::FilePath source = config_folder.AppendASCII(name);
+  if (const Is is = Look(source).is; is == Is::kAbsent || is == Is::kUnknown) return {};
+  names->insert(names->begin(), what == ConfigMoved::kReplaced ? kReplacedFolder : kSavesFolder);
+  const base::FilePath backups = BackupsOf(config_folder, *names);
+  if (backups.empty()) return {};
+  const base::FilePath path = sync_files::NewBackupPath(backups, now);
+  // The folder is made new, so nothing is in the way of the rename. If that fails the folder is empty, and rmdir removes no other.
+  if (path.empty() || mkdir(path.value().c_str(), 0700) != 0) return {};
+  bool flushed = true;
+  base::FilePath above = backups;
+  for (size_t level = 0; flushed && level <= names->size(); ++level, above = above.DirName()) flushed = FlushFolder(above);  // down to config-backups/
+  const std::string moved = path.AppendASCII(names->back()).value();
+  if (!flushed || fs::Rename(source.value(), moved) != 0) {
+    rmdir(path.value().c_str());
+    return {};
+  }
+  if (!FlushFolder(path)) {
+    // The caller flushes the config folder next, and the disk would then have the file nowhere for certain. (`name` was free since the rename: Crescent alone gives such names.)
+    if (fs::Rename(moved, source.value()) == 0) rmdir(path.value().c_str());
+    return {};
+  }
+  if (what == ConfigMoved::kReplaced) sync_files::DropOldBackups(backups, path, kConfigReplacedKept, names->back(), now - base::Days(kConfigReplacedDays));
+  std::string below = sync::kConfigBackupsFolderName;
+  for (const std::string& part : *names) below += "/" + part;
+  return below + "/" + path.BaseName().AsUTF8Unsafe() + "/" + names->back();
+#else
+  (void)config_folder;
+  (void)name;
+  (void)item;
+  (void)what;
+  (void)now;
+  return {};
+#endif
 }
 
 }  // namespace crescent

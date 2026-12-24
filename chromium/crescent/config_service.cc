@@ -88,6 +88,7 @@
 
 #include "base/files/scoped_file.h"
 #include "base/posix/eintr_wrapper.h"
+#include "crescent/config_entries.h"
 #endif
 
 #if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS)
@@ -1605,6 +1606,47 @@ class ConfigService::Worker {
     }
     return {};
   }
+
+#if !BUILDFLAG(IS_WIN)
+  // Why entry sync leaves `file` alone; empty when it may go on.
+  std::string EntriesProblem(const std::string& file) const {
+    if (!options_.may_save_themes) return "This run does not change your config folder";
+    if (options_.config_folder.empty()) return "There is no config folder: " + options_.folder_error;
+    if (!ConfigEntryAdapter(file)) return file + " has no entries that sync";
+    // A second name that a crash left on the file would read as a hard link.
+    RemoveOwnLeftovers();
+    return LinkProblem(file, MakeFingerprint(UserPath(file)));
+  }
+
+  ConfigEntriesRead ReadEntries(std::string file, base::FilePath notes_file, ConfigEntriesKnown known) {
+    DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+    if (std::string problem = EntriesProblem(file); !problem.empty()) {
+      ConfigEntriesRead refused;
+      refused.problem = std::move(problem);
+      return refused;
+    }
+    ConfigEntriesRead read = ReadConfigEntries(options_.config_folder, file, notes_file, known);
+    if (FileChanged(file)) ReloadAfterChange(file);  // settling can put a save of the person's back
+    return read;
+  }
+
+  ConfigEntriesWritten WriteEntries(std::string file, base::FilePath notes_file, ConfigEntriesRead read, std::vector<sync::EntryStep> steps) {
+    DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+    if (std::string problem = EntriesProblem(file); !problem.empty()) {
+      ConfigEntriesWritten refused;
+      refused.problem = std::move(problem);
+      return refused;
+    }
+    ConfigEntriesWritten written = WriteConfigEntries(options_.config_folder, file, notes_file, read, steps);
+    if (FileChanged(file)) ReloadAfterChange(file);
+    return written;
+  }
+
+  ConfigEntryNotes ChangeEntryNotes(base::FilePath notes_file, std::optional<sync::EntryCheckpoint> checkpoint, base::OnceCallback<void(sync::EntryNotes*)> change) {
+    DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+    return ChangeConfigEntryNotes(notes_file, checkpoint, std::move(change));
+  }
+#endif
 
   ConfigExampleResult CopyExample(std::string file) {
     DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
@@ -3887,6 +3929,30 @@ void ConfigService::RemoveValue(const std::string& file, config::Path path, Conf
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   worker_.AsyncCall(&Worker::Write).WithArgs(file, std::move(path), std::optional<config::Value>()).Then(std::move(callback));
 }
+
+#if !BUILDFLAG(IS_WIN)
+void ConfigService::ReadEntries(const std::string& file, const base::FilePath& notes_file, ConfigEntriesKnown known, base::OnceCallback<void(ConfigEntriesRead)> callback) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  worker_.AsyncCall(&Worker::ReadEntries).WithArgs(file, notes_file, std::move(known)).Then(std::move(callback));
+}
+
+void ConfigService::WriteEntries(const std::string& file,
+                                 const base::FilePath& notes_file,
+                                 ConfigEntriesRead read,
+                                 std::vector<sync::EntryStep> steps,
+                                 base::OnceCallback<void(ConfigEntriesWritten)> callback) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  worker_.AsyncCall(&Worker::WriteEntries).WithArgs(file, notes_file, std::move(read), std::move(steps)).Then(std::move(callback));
+}
+
+void ConfigService::ChangeEntryNotes(const base::FilePath& notes_file,
+                                     const std::optional<sync::EntryCheckpoint>& checkpoint,
+                                     base::OnceCallback<void(sync::EntryNotes*)> change,
+                                     base::OnceCallback<void(ConfigEntryNotes)> callback) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  worker_.AsyncCall(&Worker::ChangeEntryNotes).WithArgs(notes_file, checkpoint, std::move(change)).Then(std::move(callback));
+}
+#endif
 
 void ConfigService::WriteBoostValue(const std::string& id, config::Path path, config::Value value, const std::string& seen, ConfigWriteCallback callback) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
