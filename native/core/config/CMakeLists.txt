@@ -390,6 +390,15 @@ if(NOT WIN32)
   endforeach()
 endif()
 
+# What Settings shows of that history (v0.2 step 8, row 8.10): rows, diffs, and an undo in which code is shown whole or left. POSIX only.
+if(NOT WIN32)
+  add_executable(crescent_config_history_page_test ${CMAKE_CURRENT_SOURCE_DIR}/test/history_page_test.cc)
+  target_link_libraries(crescent_config_history_page_test PRIVATE crescent_config_core)
+  target_sources(crescent_config_history_page_test PRIVATE $<TARGET_OBJECTS:crescent_fs_faults>)  # with the fault hook
+  target_compile_options(crescent_config_history_page_test PRIVATE ${CRESCENT_STRICT} ${CRESCENT_NO_EXCEPTIONS})
+  add_test(NAME crescent_config_history_page COMMAND crescent_config_history_page_test)
+endif()
+
 # Settings > Mods and `mods add` (v0.2 step 7, PR 14): the rows and the turn-on prompt, the addresses that are cloned, and the `mods` section of the status. POSIX only.
 if(NOT WIN32)
   add_executable(crescent_config_mods_page_test ${CMAKE_CURRENT_SOURCE_DIR}/test/mods_page_test.cc)

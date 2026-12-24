@@ -22,6 +22,7 @@
 
 #if BUILDFLAG(IS_POSIX)
 #include <native/core/fs/fs.h>
+#include "crescent/config_history.h"
 #endif
 
 namespace crescent {
@@ -415,10 +416,35 @@ bool BeforeTheChange(ThemeSyncPass* pass, const std::string& id, const std::opti
   return false;
 }
 
+// For the history of the config folder (crescent/config_history.h), in which the change is then listed as sync's: the files of the theme as the step is about to make them. Another
+// file that a theme folder has stays where it is in a download and in a take, and goes with the folder in a removal. Gives what DropThemeNotes takes back when nothing was changed.
+std::vector<std::string> NoteThemeStep([[maybe_unused]] const sync::ThemeStep& step) {
+#if BUILDFLAG(IS_POSIX)
+  const std::string folder = std::string(config::kThemesFolderName) + "/" + step.id;
+  if (step.action == sync::ThemeStep::Action::kRemove) return NoteConfigReplace(folder, {}, config::HistorySource::kSync);
+  std::vector<std::string> noted;
+  const auto note = [&](const char* name, const std::optional<std::string>& bytes) {
+    for (std::string& path : NoteConfigWrite(folder + "/" + name, bytes, config::HistorySource::kSync)) noted.push_back(std::move(path));
+  };
+  note(config::kThemePaletteFileName, step.content.colors);
+  note(config::kThemeFileName, step.content.toml);
+  note(config::kLightModeFileName, step.content.light ? std::optional<std::string>(std::string()) : std::nullopt);
+  return noted;
+#else
+  return {};
+#endif
+}
+void DropThemeNotes([[maybe_unused]] const std::vector<std::string>& noted) {
+#if BUILDFLAG(IS_POSIX)
+  DropConfigNotes(noted);
+#endif
+}
+
 // A step that changes files here.
 ThemeWrite WriteStep(ThemeSyncPass* pass, const sync::Crypto& crypto, const sync::ThemeStep& step) {
   ThemeWrite outcome = ThemeWrite::kFailed;
   if (Cancelled(*pass)) return outcome;
+  std::vector<std::string> noted;
   switch (step.action) {
     case sync::ThemeStep::Action::kDownload: {
       // A theme that was in step before (it has a base and is missing here) is recorded as a take is: from the base's version to the one that is downloaded, with no copy (nothing is
@@ -426,6 +452,7 @@ ThemeWrite WriteStep(ThemeSyncPass* pass, const sync::Crypto& crypto, const sync
       // it an edit. A first download (no base) has no record: there is nothing to move.
       std::optional<sync::ThemeTaking> recorded;
       if (const auto entry = pass->memory.base.find(step.id); entry != pass->memory.base.end()) recorded = sync::ThemeTaking{entry->second.hash, step.hash, std::string()};
+      noted = NoteThemeStep(step);
       outcome = DownloadTheme(pass->config_folder, step.id, step.content, [pass, &step, &recorded]() { return BeforeTheChange(pass, step.id, recorded); });
       if (recorded) pass->memory.taking.erase(step.id);
       if (outcome == ThemeWrite::kDone) pass->quiet.Wrote(step.id, step.content, pass->now_ms);
@@ -433,6 +460,7 @@ ThemeWrite WriteStep(ThemeSyncPass* pass, const sync::Crypto& crypto, const sync
     }
     case sync::ThemeStep::Action::kTake:
       // The take is saved before any file is replaced, so a crash in the middle of it is finished at the next look.
+      noted = NoteThemeStep(step);
       outcome = TakeTheme(pass->config_folder, crypto, step.id, step.expected, step.content, base::Time::Now(), [pass, &step](const std::string& backup) {
         return BeforeTheChange(pass, step.id, sync::ThemeTaking{step.expected, step.hash, backup});
       });
@@ -440,6 +468,7 @@ ThemeWrite WriteStep(ThemeSyncPass* pass, const sync::Crypto& crypto, const sync
       if (outcome == ThemeWrite::kDone) pass->quiet.Wrote(step.id, step.content, pass->now_ms);
       break;
     case sync::ThemeStep::Action::kRemove:
+      noted = NoteThemeStep(step);
       outcome = RemoveTheme(pass->config_folder, crypto, step.id, step.expected, base::Time::Now(), pass->cancel ? &pass->cancel->data : nullptr,
                             [pass, &step]() { return BeforeTheChange(pass, step.id, std::nullopt); });
       if (outcome == ThemeWrite::kDone) pass->quiet.Removed(step.id);
@@ -449,6 +478,7 @@ ThemeWrite WriteStep(ThemeSyncPass* pass, const sync::Crypto& crypto, const sync
     case sync::ThemeStep::Action::kTombstone:
       break;
   }
+  if (outcome != ThemeWrite::kDone) DropThemeNotes(noted);
   return outcome;
 }
 

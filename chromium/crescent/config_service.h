@@ -29,7 +29,7 @@
 // that stops loading keeps its last good version (crescent/theme_files.h, LoadThemes).
 //
 // The user's folder is never written by anything except WriteValue/RemoveValue, ChangeKeybindings, CopyExample, ResetFile and SaveTheme (each asked for by the
-// person), WriteEntries (what arrives from the vault; nothing calls it yet) and the ReadEntries that settles one that was cut short, MoveShortcuts (the one-time move of the shortcuts Settings saved before), the removal of temporary files its own writes left, the
+// person), WriteEntries (what arrives from the vault; nothing calls it yet) and the ReadEntries that settles one that was cut short, MoveShortcuts (the one-time move of the shortcuts Settings saved before), CarryOutUndo (which the person agreed to), the removal of temporary files its own writes left, the
 // migrations of a new version (native/core/config/migrations.h, by their rules) and OpenFolder's creation of the empty folder: not by the loader, not by the
 // installation of an update (which replaces only the shipped defaults folder, read-only here).
 #ifndef CRESCENT_CONFIG_SERVICE_H_
@@ -40,6 +40,7 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "base/callback_list.h"
@@ -87,6 +88,11 @@ struct ConfigEntriesKnown;    // crescent/config_entries.h
 struct ConfigEntriesRead;     // crescent/config_entries.h
 struct ConfigEntriesWritten;  // crescent/config_entries.h
 struct ConfigEntryNotes;      // crescent/config_entries.h
+#if !BUILDFLAG(IS_WIN)
+struct ConfigHistoryState;  // crescent/config_history.h
+struct ConfigUndo;
+struct ConfigUndoResult;
+#endif
 
 // The command-line switch and the environment variable that move the folder (test copies use them): an absolute path. An empty value, the root of the file
 // system and the home folder itself are refused like a relative one (there is then no folder; nothing is read or written).
@@ -124,6 +130,8 @@ struct ConfigWriteResult {
   bool ok() const { return status == config::WriteStatus::kOk || status == config::WriteStatus::kUnchanged; }
 };
 using ConfigWriteCallback = base::OnceCallback<void(ConfigWriteResult)>;
+// Who a write is for, as the history of the config folder lists it (crescent/config_history.h): the person in Settings, or a step that a new version makes by itself.
+enum class ConfigWriter { kSettings, kUpdate };
 
 // ---- SuperBoost's boost.toml (v0.2 step 6, PR 6) ----
 // Why superboosts/<id>/boost.toml of `config_folder` cannot be written, as the switch and Settings show it: the config folder, superboosts/ or the boost's folder is a link,
@@ -218,6 +226,14 @@ struct ConfigServiceOptions {
   base::FilePath home_folder;
   // Where the migration markers are kept (the user data directory's kConfigMigrationMarkersName); empty: no migration runs.
   base::FilePath migration_markers;
+  // The data folder that the history of the config folder is kept in (crescent/config_history.h); empty: none is. Not used without `may_save_themes`, nor on Windows, nor where that
+  // folder is in the config folder: the service makes it empty then.
+  base::FilePath history_data_folder;
+  // In a run with a data folder of its own, the config folder of the person's own browser, which no history is kept of here. Asked again while the browser runs. Else empty.
+  base::FilePath persons_folder;
+  // The files that this start's migrations changed (RunMigrations), by name, each with its text from before the first of them and from after the last. The history lists the two apart.
+  std::map<std::string, std::pair<std::string, std::string>> migrated_texts;
+  std::string migrated_folder;  // which folder that was, by volume and number (fs::FolderIdentity)
   // What this start's migrations did (RunMigrations), for config-status.json and Settings.
   std::vector<config::MigrationResult> migrations;
   // The themes as this start read them, shipped and the person's own (crescent/theme_files.h), for config-status.json and Settings.
@@ -321,7 +337,9 @@ class ConfigService {
 
   // The shipped migrations that have not run for this data directory, applied to the person's files at once, on the calling thread (which may block): startup
   // calls it before anything is read. Does nothing without `migration_markers`, a config folder or a shipped migrations folder. Returns what each one did.
-  static std::vector<config::MigrationResult> RunMigrations(const ConfigServiceOptions& options);
+  // Nothing is recorded in the history here: `migrated_texts` and `migrated_folder` (both or none) are what these options are to be, and the service records it on its file sequence.
+  static std::vector<config::MigrationResult> RunMigrations(const ConfigServiceOptions& options, std::map<std::string, std::pair<std::string, std::string>>* migrated_texts = nullptr,
+                                                            std::string* migrated_folder = nullptr);
 
   // Startup only, on the thread that creates the first Profile: modes/<id>.toml of `options`' folder, read once as every later load reads it; none when there
   // is no such mode to read.
@@ -412,7 +430,7 @@ class ConfigService {
   // the name. Nothing else ever renames over or away from the target, and nothing is taken back. A missing file is created by one rename that replaces nothing;
   // on a volume that cannot do that, it is not created. A save that lands between the last look and the rename is overwritten (as between any two editors). A
   // temporary file that a crash left (for one of the config files or their backups, in a plain folder of this user's) is removed at the next start or write.
-  void WriteValue(const std::string& file, config::Path path, config::Value value, ConfigWriteCallback callback);
+  void WriteValue(const std::string& file, config::Path path, config::Value value, ConfigWriteCallback callback, ConfigWriter writer = ConfigWriter::kSettings);
   void RemoveValue(const std::string& file, config::Path path, ConfigWriteCallback callback);
   // Writes one key of superboosts/<id>/boost.toml (the SuperBoost's switch; native/core/config/boost_write.h), making the file with a header when there is none. Refused,
   // with the reason: a run that may not change the person's files (may_change_files()), an id that is not a boost's folder name or has no folder, what CheckBoostWrite
@@ -442,6 +460,31 @@ class ConfigService {
   // Reads the notes, runs `change` on them on the file sequence, and saves them. Not when they are missing or older than the checkpoint.
   void ChangeEntryNotes(const base::FilePath& notes_file, const std::optional<sync::EntryCheckpoint>& checkpoint, base::OnceCallback<void(sync::EntryNotes*)> change,
                         base::OnceCallback<void(ConfigEntryNotes)> callback);
+#endif
+
+#if !BUILDFLAG(IS_WIN)
+  // ---- The history of the config folder, and undo (crescent/config_history.h; Settings > Advanced > Changes) ----
+  // Whether this run records what changes in the config folder: not in safe mode, nor where it may not change the person's files. Decided once, when the service is made.
+  bool keeps_history() const { return !options_.history_data_folder.empty(); }
+  // The folder that ReadConfigHistoryRows and ReadConfigHistoryChange read.
+  const base::FilePath& history_data_folder() const { return options_.history_data_folder; }
+  // How the recording goes. Null before its first answer.
+  const ConfigHistoryState* history_state() const { return history_state_.get(); }
+  // `callback` runs when that is another one, or the list is.
+  base::CallbackListSubscription SubscribeToHistory(base::RepeatingClosure callback);
+  // The name of a damaged history that was put aside, for the one who asks first; then empty.
+  std::string TakeDamagedHistoryName();
+  // Records what is there now and says what an undo of change `n` would do. Nothing is changed. The reply runs on the UI thread, and may come after the service is gone.
+  void PlanUndo(uint64_t n, bool back_to_before, base::OnceCallback<void(std::unique_ptr<ConfigUndo>)> callback);
+  // Carries out that very plan, which the person has seen and agreed to, and reads the files again. The reply as above; the undo itself is finished also when the service goes.
+  void CarryOutUndo(std::unique_ptr<ConfigUndo> undo, base::OnceCallback<void(ConfigUndoResult)> callback);
+  // Removes every kept version and starts again. The reply is empty, or says why some of it is still there. The subscribers hear of it before anything is removed: what they show of an
+  // older history is to go, and an undo that was planned in it changes nothing any more.
+  void ForgetHistory(base::OnceCallback<void(std::string)> callback);
+  // How often that was asked for. What was read or planned at another count is of an older history.
+  int history_forgets() const { return history_forgets_; }
+  // Until the last one is answered. No page shows or offers anything of the history then; the subscribers hear of the end too, before the reply.
+  bool history_forgetting() const { return history_forgetting_ > 0; }
 #endif
 
   // ---- Settings > Shortcuts (native/core/config/keybindings_edit.h) ----
@@ -599,6 +642,10 @@ class ConfigService {
   void ApplyThemes(LoadedThemes themes);
   void OnUpdates(UpdateBatch batch);
   void OnThemeSaved(ConfigThemeCallback callback, ThemeSaved saved);
+#if !BUILDFLAG(IS_WIN)
+  void OnHistory(ConfigHistoryState state);
+  void OnHistoryForgotten(base::OnceCallback<void(std::string)> callback, std::string why);
+#endif
   void OnKeybindingsChanged(ConfigKeybindingsCallback callback, config::KeybindingsSaved result);
   static void BoostZapWritten(base::WeakPtr<ConfigService> service, const std::string& id, BoostZapCallback callback, BoostZapResult result);
   static void BoostWritten(base::WeakPtr<ConfigService> service, const std::string& id, ConfigWriteCallback callback, ConfigWriteResult result);
@@ -639,6 +686,13 @@ class ConfigService {
   base::RepeatingClosureList pages_subscribers_;
   base::RepeatingClosureList themed_subscribers_;
   std::set<std::string> boost_writes_;  // the boosts whose switch is being written
+#if !BUILDFLAG(IS_WIN)
+  std::unique_ptr<ConfigHistoryState> history_state_;
+  std::string history_damaged_taken_;  // the name TakeDamagedHistoryName has given
+  int history_forgets_ = 0;
+  int history_forgetting_ = 0;
+  base::RepeatingClosureList history_subscribers_;
+#endif
   SEQUENCE_CHECKER(sequence_checker_);
   base::WeakPtrFactory<ConfigService> weak_factory_{this};
 };

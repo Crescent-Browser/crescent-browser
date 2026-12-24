@@ -64,7 +64,7 @@ Two names Crescent keeps for itself.
 
 `config-backups/` holds what was there before Crescent replaced or removed it. Times are in UTC.
 
-* `config-backups/replaced/<file>/<date and time>/`: your file from before an [undo](#changes-and-how-to-undo-one). The newest 10 of each file stay; an older one goes after 30 days, counted from the last time that it was saved.
+* `config-backups/replaced/<file>/<date and time>/`: your file from before an [undo](changes.md). The newest 10 of each file stay; an older one goes after 30 days, counted from the last time that it was saved.
 * `config-backups/saves/`: a file that you or your editor saved at the very moment of an undo, when it could not keep its own place. You are told when that happens.
 * `config-backups/<file or folder>/<date and time>/`: a mod, a SuperBoost or a script from before you [approved another version](code-from-elsewhere.md) of it, the newest 10 of each. Sync of more than your themes will keep its copies here too; it is not in this version.
 

@@ -25,7 +25,7 @@ No note yet? Ask for it: the button **Crash note…** in the bubble that says Cr
 * **Early stops in a row**: Crescent stopped within its first minute that many times. Two or more point at something that is loaded at the start: a mod, a SuperBoost, a config file. `not known` is normal for a copy started with `--user-data-dir`.
 * **Config problems** names a file and a line. A mistake in a file does not stop Crescent, but it says what was edited last.
 * **On** counts the mods, SuperBoosts and hooks, and names none. `crescent mods list` names the mods and says which are on, while Crescent runs. A mod is somebody's own code, so look at the mods first.
-* **Changed before it** says `not known` in versions that keep no history of the config folder.
+* **Changed before it** lists what changed in the config folder before this start, the newest first: when, how (`a file edit`, `Settings`, `while Crescent was closed`, `sync`, `approval`, `update`, `undo`) and which files. Crescent cannot tell the person's editor from an agent's: both are `a file edit`. It is `not known` on Windows, and where no history is kept.
 * **`not known`** anywhere means that Crescent could not read that fact. Do not guess it.
 
 ## 2. Look at the config folder
@@ -41,7 +41,7 @@ crescent config history --days 7
 crescent config diff 12
 ```
 
-A file under "Not recorded yet" was changed after the last record. If there is no history, use the files' own times and the `.bak` copies beside them. Ask the person what they, or an agent, changed.
+A file under "Not recorded yet" was changed after the last record. The person sees the same list in **Settings > Advanced > Changes** (macOS and Linux). If there is no history, use the files' own times and the `.bak` copies beside them. Ask the person what they, or an agent, changed.
 
 ## 3. Try safe mode
 

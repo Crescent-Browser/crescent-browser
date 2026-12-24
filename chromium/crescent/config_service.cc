@@ -13,6 +13,7 @@
 #include <utility>
 #include <vector>
 
+#include "base/auto_reset.h"
 #include "base/command_line.h"
 #include "base/containers/span.h"
 #include "base/environment.h"
@@ -44,6 +45,10 @@
 #include "base/values.h"
 #include "build/build_config.h"
 #include "crescent/command_file_entries.h"
+#if !BUILDFLAG(IS_WIN)
+#include "crescent/config_history.h"
+#include <native/core/fs/fs.h>
+#endif
 #include "crescent/live_folder_file_entries.h"
 #include "crescent/menu_file_entries.h"
 #include "crescent/rules_file.h"
@@ -1074,6 +1079,39 @@ class ConfigService::Worker {
   Worker& operator=(const Worker&) = delete;
   ~Worker() { DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_); }
 
+#if !BUILDFLAG(IS_WIN)
+  // The history of the config folder (crescent/config_history.h). The first call of the service's own Worker: writers elsewhere on this sequence find it from here on.
+  void KeepHistory(base::RepeatingCallback<void(ConfigHistoryState)> tell) {
+    DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+    history_ = std::make_unique<ConfigHistory>(options_.history_data_folder, options_.config_folder, options_.persons_folder, std::move(tell));
+    history_->ServeThisSequence();
+  }
+
+  std::unique_ptr<ConfigUndo> PlanUndo(uint64_t n, bool back_to_before) {
+    DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+    auto undo = std::make_unique<ConfigUndo>();
+    if (history_) {
+      *undo = history_->Plan(n, back_to_before ? config::UndoKind::kBackToBefore : config::UndoKind::kThisChange);
+    } else {
+      undo->problem = "Changes are not recorded in this run.";
+    }
+    return undo;
+  }
+
+  ConfigUndoResult CarryOutUndo(std::unique_ptr<ConfigUndo> undo) {
+    DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+    if (!history_) return ConfigUndoResult();
+    ConfigUndoResult result = history_->CarryOut(*undo);
+    Reload(/*only_changed=*/true);  // as after any edit, and records it
+    return result;
+  }
+
+  std::string ForgetHistory() {
+    DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+    return history_ ? history_->Forget() : std::string("changes are not recorded in this run");
+  }
+#endif
+
   void Start() {
     DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
     // Before anything is read: a second name a crash left on a file would read as a hard link, and Settings would not save.
@@ -1105,6 +1143,11 @@ class ConfigService::Worker {
     recheck_timer_.Start(FROM_HERE, kStartupRecheck, base::BindOnce(&Worker::RetryWatching, base::Unretained(this)));
 #if BUILDFLAG(IS_MAC)
     if (!options_.config_folder.empty()) look_timer_.Start(FROM_HERE, kLook, base::BindRepeating(&Worker::OnLook, base::Unretained(this)));
+#endif
+#if !BUILDFLAG(IS_WIN)
+    // Last, when everything that was read is on its way to the windows. No task that writes ran on this sequence before this one, so what differs from the last run was changed while
+    // Crescent was closed. What the migrations of this start changed since is another change, theirs: it is on the disk already, so its texts from before come with it.
+    if (history_) history_->Start(options_.migrated_texts, options_.migrated_folder);
 #endif
   }
 
@@ -1293,8 +1336,9 @@ class ConfigService::Worker {
   // Tests only: one look at a linked local/, now, whatever HoldBackLocalLookForTesting says.
   void LookAtLocalNow() { LookAtLocal(); }
 
-  ConfigWriteResult Write(std::string file, config::Path path, std::optional<config::Value> value) {
+  ConfigWriteResult Write(std::string file, config::Path path, std::optional<config::Value> value, ConfigWriter writer) {
     DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+    const base::AutoReset<ConfigWriter> writes(&writer_, writer);
     return ReplaceUserFile(
         file, [&](const std::optional<std::string>& existing) { return config::PrepareWrite(file, existing, path, value); },
         [&](const std::string& back) {
@@ -1398,7 +1442,9 @@ class ConfigService::Worker {
       if (!made_folder) return;
       if (change.http_toml) {
         std::string now;
-        if (ReadRegularFile(toml_path, config::kMaxBoostFileBytes + 1, &now) == ReadOutcome::kOk && now == toml) base::DeleteFile(toml_path);
+        if (ReadRegularFile(toml_path, config::kMaxBoostFileBytes + 1, &now) == ReadOutcome::kOk && now == toml) {
+          if (base::DeleteFile(toml_path)) NoteWrite(shown + config::kBoostFileName, std::nullopt);
+        }
       }
       base::DeleteFile(folder);  // only when it is empty
     };
@@ -1531,6 +1577,7 @@ class ConfigService::Worker {
   config::KeybindingsSaved MoveShortcuts(config::KeybindingsChange change) {
     DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
     if (!options_.may_save_themes) return ChangeKeybindings(std::move(change), std::string(), /*plan_only=*/false);  // refused, with why
+    const base::AutoReset<ConfigWriter> writes(&writer_, ConfigWriter::kUpdate);
     class Steps final : public config::ShortcutsMoveSteps {
       STACK_ALLOCATED();
 
@@ -1690,6 +1737,7 @@ class ConfigService::Worker {
     if (!base::CreateDirectory(options_.config_folder)) return Answer(Status::kFailed, "The config folder could not be created");
     StagedFile staged;
     const Placed made = staged.Create(user_path, *example, 0600) ? PlaceNew(staged, user_path) : Placed::kFailed;
+    if (made == Placed::kPlaced) NoteWrite(file, *example);
     ReloadAfterChange(file);
     if (made == Placed::kExists) return Answer(Status::kExists, exists);
     if (made == Placed::kUnsupported) return Answer(Status::kFailed, CannotCreate(file));
@@ -1721,6 +1769,10 @@ class ConfigService::Worker {
     return result;
   }
 
+  std::map<std::string, std::pair<std::string, std::string>> TakeMigratedTexts(std::string* folder) {
+    *folder = migrated_folder_;
+    return std::move(migrated_texts_);
+  }
   std::vector<config::MigrationResult> RunMigrations() {
     DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
     using Outcome = config::MigrationResult::Outcome;
@@ -1967,6 +2019,7 @@ class ConfigService::Worker {
       return refuse(config::WriteStatus::kIoError, unwritable);
     }
     result.replaced = true;
+    NoteWrite(file, prepared.text);
 
     // Read it back and check it holds what was asked (and nothing the editor should not have changed was lost: the portable self-check did that on the text).
     std::string back;
@@ -1983,6 +2036,26 @@ class ConfigService::Worker {
     }
     result.status = config::WriteStatus::kOk;
     return result;
+  }
+
+  // For the history: `file` (below the config folder) holds `bytes` now, or is gone. Right after the one call that did it, with the very bytes, and before anything is read again: the text is
+  // searched and hashed here, and between the last look at a file and its rename that would be time in which an editor's save is lost.
+  void NoteWrite([[maybe_unused]] const std::string& file, [[maybe_unused]] const std::optional<std::string>& bytes) {
+#if !BUILDFLAG(IS_WIN)
+    if (history_) history_->NoteWrite(file, bytes, writer_ == ConfigWriter::kUpdate ? config::HistorySource::kUpdate : config::HistorySource::kSettings);
+#endif
+  }
+  // It was taken away again.
+  void DropNote([[maybe_unused]] const std::string& file) {
+#if !BUILDFLAG(IS_WIN)
+    if (history_) history_->DropNote(file);
+#endif
+  }
+  // At the end of every read of the files, when what was read is on its way to the windows.
+  void RecordChanges() {
+#if !BUILDFLAG(IS_WIN)
+    if (history_) history_->Record();
+#endif
   }
 
   // RemoveLeftovers, only in a plain folder of this user's.
@@ -2114,6 +2187,7 @@ class ConfigService::Worker {
     WriteMovedKeyLines();
     TellKeysText();
     EnsureWatchers();
+    RecordChanges();
   }
 
   ThemeSaved WriteNewTheme(config::SavedTheme theme) {
@@ -2161,12 +2235,17 @@ class ConfigService::Worker {
     std::vector<base::FilePath> written;
     auto write = [&](const char* name, const std::string& text) {
       const base::FilePath path = folder.AppendASCII(name);
+      const std::string shown = std::string(config::kThemesFolderName) + "/" + id + "/" + name;
       if (CreateNewFile(path, text, 0600) != config::CreateOutcome::kCreated) return false;
+      NoteWrite(shown, text);
       written.push_back(path);
       return true;
     };
     auto undo = [&] {
-      for (const base::FilePath& path : written) base::DeleteFile(path);
+      for (const base::FilePath& path : written) {
+        DropNote(std::string(config::kThemesFolderName) + "/" + id + "/" + path.BaseName().MaybeAsASCII());
+        base::DeleteFile(path);
+      }
       base::DeleteFile(folder);  // only when it is empty
     };
     // The palette first: a crescent.toml of palette rules is nothing without it.
@@ -2243,6 +2322,7 @@ class ConfigService::Worker {
       *error = file + " could not be written (is the folder read-only?)";
       return false;
     }
+    NoteWrite(file, text);
     std::string back;
     if (ReadRegularFile(user_path, config::kMaxUserFileBytes + 1, &back) != ReadOutcome::kOk || back != text) {
       *error = file + " read back is not what was written" + (backup ? "; the previous file is " + *backup : std::string());
@@ -2324,7 +2404,12 @@ class ConfigService::Worker {
         if (!ReplaceUserFile(file, before, state.text, plan.text, plan.action == Action::kEdit ? &result.backup : nullptr, &error)) {
           result.outcome = Outcome::kFailed;
           result.detail = std::move(error);
+          break;
         }
+        migrated_texts_.try_emplace(file, state.text, std::string()).first->second.second = plan.text;
+#if !BUILDFLAG(IS_WIN)
+        migrated_folder_ = fs::FolderIdentity(options_.config_folder.value());
+#endif
         break;
       }
     }
@@ -2742,6 +2827,7 @@ class ConfigService::Worker {
     WriteMovedKeyLines();
     TellKeysText();
     EnsureWatchers();
+    RecordChanges();
   }
 
   const ShippedThemes& Shipped() const { return options_.shipped_themes->data; }
@@ -3838,6 +3924,12 @@ class ConfigService::Worker {
   base::RepeatingTimer look_timer_;  // kLook
   int look_put_offs_ = 0;            // of OnLook, since the files last matched or a read was asked for
 #endif
+  ConfigWriter writer_ = ConfigWriter::kSettings;  // who the write that is under way is for
+  std::map<std::string, std::pair<std::string, std::string>> migrated_texts_;  // of RunMigrations (ConfigServiceOptions::migrated_texts)
+  std::string migrated_folder_;
+#if !BUILDFLAG(IS_WIN)
+  std::unique_ptr<ConfigHistory> history_;  // none in a run that keeps no history
+#endif
   base::TimeTicks first_event_;
   bool watcher_asked_ = false;  // the folder's watcher is among those that asked for the read that is coming
   SEQUENCE_CHECKER(sequence_checker_);
@@ -3850,8 +3942,18 @@ ConfigService::ConfigService(ConfigServiceOptions options)
       worker_() {
   if (!options_.shipped_themes) options_.shipped_themes = base::MakeRefCounted<base::RefCountedData<ShippedThemes>>(ReadShippedThemes(options_.defaults_folder));
   active_mode_ = options_.active_mode;
+#if !BUILDFLAG(IS_WIN)
+  // Asked here, once, at the start (which may block), and again on the file sequence before every use of the store.
+  if (!options_.may_save_themes || ConfigHistory::WhyNone(options_.history_data_folder, options_.config_folder, options_.persons_folder)) options_.history_data_folder.clear();
+#endif
   keys_text_subscribers_.set_removal_callback(base::BindRepeating(&ConfigService::KeysTextSubscriberGone, base::Unretained(this)));
   worker_.emplace(file_runner_, options_, base::BindPostTaskToCurrentDefault(base::BindRepeating(&ConfigService::OnUpdates, weak_factory_.GetWeakPtr())));
+  options_.migrated_texts.clear();  // the worker has them
+#if !BUILDFLAG(IS_WIN)
+  if (keeps_history()) {
+    worker_.AsyncCall(&Worker::KeepHistory).WithArgs(base::BindPostTaskToCurrentDefault(base::BindRepeating(&ConfigService::OnHistory, weak_factory_.GetWeakPtr())));
+  }
+#endif
 }
 
 ConfigService::~ConfigService() {
@@ -3860,6 +3962,51 @@ ConfigService::~ConfigService() {
   // that was asked for before this finishes first. The sequence blocks the browser's shutdown for those tasks; its delayed tasks (the debounce and retry timers)
   // do not (the thread pool treats a delayed task of a BLOCK_SHUTDOWN sequence as skip-on-shutdown), so a quit never waits for a timer.
 }
+
+#if !BUILDFLAG(IS_WIN)
+void ConfigService::OnHistory(ConfigHistoryState state) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  history_state_ = std::make_unique<ConfigHistoryState>(std::move(state));
+  history_subscribers_.Notify();
+}
+
+base::CallbackListSubscription ConfigService::SubscribeToHistory(base::RepeatingClosure callback) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  return history_subscribers_.Add(std::move(callback));
+}
+
+std::string ConfigService::TakeDamagedHistoryName() {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  if (!history_state_ || history_state_->damaged == history_damaged_taken_) return std::string();
+  history_damaged_taken_ = history_state_->damaged;
+  return history_damaged_taken_;
+}
+
+void ConfigService::PlanUndo(uint64_t n, bool back_to_before, base::OnceCallback<void(std::unique_ptr<ConfigUndo>)> callback) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  worker_.AsyncCall(&Worker::PlanUndo).WithArgs(n, back_to_before).Then(std::move(callback));
+}
+
+void ConfigService::CarryOutUndo(std::unique_ptr<ConfigUndo> undo, base::OnceCallback<void(ConfigUndoResult)> callback) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  worker_.AsyncCall(&Worker::CarryOutUndo).WithArgs(std::move(undo)).Then(std::move(callback));
+}
+
+void ConfigService::ForgetHistory(base::OnceCallback<void(std::string)> callback) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  ++history_forgets_;
+  ++history_forgetting_;
+  worker_.AsyncCall(&Worker::ForgetHistory).Then(base::BindOnce(&ConfigService::OnHistoryForgotten, weak_factory_.GetWeakPtr(), std::move(callback)));
+  history_subscribers_.Notify();
+}
+
+void ConfigService::OnHistoryForgotten(base::OnceCallback<void(std::string)> callback, std::string why) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  --history_forgetting_;
+  history_subscribers_.Notify();
+  std::move(callback).Run(std::move(why));
+}
+#endif
 
 void ConfigService::Start() {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
@@ -4033,14 +4180,14 @@ void ConfigService::EnsureFolderExists(base::OnceCallback<void(bool)> callback) 
   worker_.AsyncCall(&Worker::EnsureFolder).Then(std::move(callback));
 }
 
-void ConfigService::WriteValue(const std::string& file, config::Path path, config::Value value, ConfigWriteCallback callback) {
+void ConfigService::WriteValue(const std::string& file, config::Path path, config::Value value, ConfigWriteCallback callback, ConfigWriter writer) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
-  worker_.AsyncCall(&Worker::Write).WithArgs(file, std::move(path), std::optional<config::Value>(std::move(value))).Then(std::move(callback));
+  worker_.AsyncCall(&Worker::Write).WithArgs(file, std::move(path), std::optional<config::Value>(std::move(value)), writer).Then(std::move(callback));
 }
 
 void ConfigService::RemoveValue(const std::string& file, config::Path path, ConfigWriteCallback callback) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
-  worker_.AsyncCall(&Worker::Write).WithArgs(file, std::move(path), std::optional<config::Value>()).Then(std::move(callback));
+  worker_.AsyncCall(&Worker::Write).WithArgs(file, std::move(path), std::optional<config::Value>(), ConfigWriter::kSettings).Then(std::move(callback));
 }
 
 #if !BUILDFLAG(IS_WIN)
@@ -4259,9 +4406,12 @@ int ConfigService::LocalWatchEventsForTesting() { return g_local_watch_events.lo
 int ConfigService::ThemeWatchEventsForTesting() { return g_theme_watch_events.load(); }
 
 // static
-std::vector<config::MigrationResult> ConfigService::RunMigrations(const ConfigServiceOptions& options) {
+std::vector<config::MigrationResult> ConfigService::RunMigrations(const ConfigServiceOptions& options, std::map<std::string, std::pair<std::string, std::string>>* migrated_texts,
+                                                                    std::string* migrated_folder) {
   Worker worker(options, base::DoNothing());
-  return worker.RunMigrations();
+  std::vector<config::MigrationResult> results = worker.RunMigrations();
+  if (migrated_texts && migrated_folder) *migrated_texts = worker.TakeMigratedTexts(migrated_folder);
+  return results;
 }
 
 // static
@@ -4411,8 +4561,9 @@ std::unique_ptr<ConfigService>& BrowserService() {
 }
 }  // namespace
 
-// static
-config::FolderResult ConfigService::ResolveFolderFromProcess() {
+namespace {
+// What names the config folder: the switch, the environment, and the person's home.
+config::FolderInputs FolderInputsFromProcess() {
   config::FolderInputs inputs;
   inputs.os = CurrentOs();
   const base::CommandLine* command_line = base::CommandLine::ForCurrentProcess();
@@ -4426,8 +4577,24 @@ config::FolderResult ConfigService::ResolveFolderFromProcess() {
   inputs.xdg_config_home = environment->GetVar("XDG_CONFIG_HOME");
   inputs.home = environment->GetVar("HOME");
   inputs.appdata = environment->GetVar("APPDATA");
-  return config::ResolveConfigFolder(inputs);
+  return inputs;
 }
+
+#if !BUILDFLAG(IS_WIN)
+// The config folder that the person's own browser uses, in a run that has a data folder of its own: that run keeps no history of it, by whatever name or link it comes there. Else empty.
+base::FilePath PersonsFolderElsewhere() {
+  if (!base::CommandLine::ForCurrentProcess()->HasSwitch("user-data-dir")) return base::FilePath();  // switches::kUserDataDir
+  config::FolderInputs inputs = FolderInputsFromProcess();
+  inputs.switch_dir.reset();
+  inputs.env_dir.reset();
+  const config::FolderResult own = config::ResolveConfigFolder(inputs);
+  return own.ok ? base::FilePath::FromUTF8Unsafe(own.path) : base::FilePath();
+}
+#endif
+}  // namespace
+
+// static
+config::FolderResult ConfigService::ResolveFolderFromProcess() { return config::ResolveConfigFolder(FolderInputsFromProcess()); }
 
 // static
 base::FilePath ConfigService::DefaultsFolderForApp() {
@@ -4528,7 +4695,11 @@ void ConfigService::StartBrowserService(const base::FilePath& user_data_dir) {
   options.may_save_themes = may_change_files;
   // Migrations come first, so that everything read below is the migrated text.
   if (may_change_files && !user_data_dir.empty()) options.migration_markers = user_data_dir.AppendASCII(kConfigMigrationMarkersName);
-  options.migrations = RunMigrations(options);
+#if !BUILDFLAG(IS_WIN)
+  if (may_change_files) options.history_data_folder = user_data_dir;
+  options.persons_folder = PersonsFolderElsewhere();
+#endif
+  options.migrations = RunMigrations(options, &options.migrated_texts, &options.migrated_folder);
   // settings.toml is read here, once and at once, before any Profile's preferences are made: the first windows are then built from the values every Profile
   // shows from now on, and do not change when the service's own (off-thread) first load arrives. A file of at most 1 MiB; the UI thread may block in startup
   // (the same as Chromium's own reads of Local State).

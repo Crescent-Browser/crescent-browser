@@ -485,7 +485,7 @@ void FileSettings::WriteUpgradeKeys(std::vector<UpgradeKey> keys, size_t index, 
   // The same write as Settings makes (comments kept, a backup of the file first, an editor's save in the middle is tried once more).
   // The value is taken out first: a call's arguments are made in any order (last to first on Windows), and one of them takes the keys away.
   config::PrefValue value = keys[index].value;
-  Write(spec->pref, std::move(value),
+  WriteOnce(ProfilePrefsGetter(), spec->pref, std::move(value), /*retried=*/false, ConfigWriter::kUpdate,
         base::BindOnce(
             [](base::WeakPtr<FileSettings> self, std::vector<UpgradeKey> keys, size_t index, UpgradeResult result, UpgradeCallback done, std::u16string error) {
               if (!self) return;
@@ -578,7 +578,7 @@ FileSettings::RowState FileSettings::Row(std::string_view pref, const PrefServic
 
 void FileSettings::Write(std::string_view pref, config::PrefValue value, base::OnceCallback<void(std::u16string)> done) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
-  WriteOnce(ProfilePrefsGetter(), pref, std::move(value), /*retried=*/false, std::move(done));
+  WriteOnce(ProfilePrefsGetter(), pref, std::move(value), /*retried=*/false, ConfigWriter::kSettings, std::move(done));
 }
 
 void FileSettings::Change(PrefService* profile_prefs, std::string_view pref, config::PrefValue value, base::OnceCallback<void(std::u16string)> done) {
@@ -604,7 +604,7 @@ void FileSettings::ChangeOnce(ProfilePrefsGetter profile_prefs, std::string_view
   }
   const config::SettingSpec* spec = config::FindSettingByPref(pref);
   if (Sets(pref) || (spec && spec->scope == config::SettingScope::kLocalState)) {
-    WriteOnce(std::move(profile_prefs), pref, std::move(value), retried, std::move(done));
+    WriteOnce(std::move(profile_prefs), pref, std::move(value), retried, ConfigWriter::kSettings, std::move(done));
     return;
   }
   if (!preference || !preference->IsUserModifiable()) {
@@ -626,7 +626,8 @@ void FileSettings::ChangeOnce(ProfilePrefsGetter profile_prefs, std::string_view
   std::move(done).Run(std::u16string());
 }
 
-void FileSettings::WriteOnce(ProfilePrefsGetter profile_prefs, std::string_view pref, config::PrefValue value, bool retried, base::OnceCallback<void(std::u16string)> done) {
+void FileSettings::WriteOnce(ProfilePrefsGetter profile_prefs, std::string_view pref, config::PrefValue value, bool retried, ConfigWriter writer,
+                             base::OnceCallback<void(std::u16string)> done) {
   const config::SettingSpec* spec = config::FindSettingByPref(pref);
   std::optional<config::Value> file_value = spec ? config::PrefToFile(*spec, value) : std::nullopt;
   if (!spec || !file_value) {
@@ -641,7 +642,7 @@ void FileSettings::WriteOnce(ProfilePrefsGetter profile_prefs, std::string_view 
   service_->WriteValue(
       config::kSettingsFileName, {spec->section, spec->key}, std::move(*file_value),
       base::BindOnce(
-          [](base::WeakPtr<FileSettings> self, ProfilePrefsGetter profile_prefs, std::string pref, config::PrefValue value, bool retried,
+          [](base::WeakPtr<FileSettings> self, ProfilePrefsGetter profile_prefs, std::string pref, config::PrefValue value, bool retried, ConfigWriter writer,
              base::OnceCallback<void(std::u16string)> done, ConfigWriteResult result) {
             if (result.ok()) {
               std::move(done).Run(std::u16string());
@@ -653,13 +654,14 @@ void FileSettings::WriteOnce(ProfilePrefsGetter profile_prefs, std::string_view 
               if (profile_prefs) {
                 self->ChangeOnce(std::move(profile_prefs), pref, std::move(value), /*retried=*/true, std::move(done));
               } else {
-                self->WriteOnce(ProfilePrefsGetter(), pref, std::move(value), /*retried=*/true, std::move(done));
+                self->WriteOnce(ProfilePrefsGetter(), pref, std::move(value), /*retried=*/true, writer, std::move(done));
               }
               return;
             }
             std::move(done).Run(base::UTF8ToUTF16(result.message.empty() ? std::string(config::WriteStatusMessage(result.status)) : result.message));
           },
-          weak_factory_.GetWeakPtr(), std::move(profile_prefs), std::string(pref), std::move(value), retried, std::move(done)));
+          weak_factory_.GetWeakPtr(), std::move(profile_prefs), std::string(pref), std::move(value), retried, writer, std::move(done)),
+      writer);
 }
 
 }  // namespace crescent

@@ -4,7 +4,7 @@
 //
 //   bubbleHasBoth        after a kill the bubble has Restore and Crash note….
 //   noteOpens            Crash note… opens the dialog, and the bubble stays.
-//   noteSaysWhatIsKnown  how it stopped, the versions, the config problem by file and line, the SuperBoost as a number, "not known" for the changes before it.
+//   noteSaysWhatIsKnown  how it stopped, the versions, the config problem by file and line, the SuperBoost as a number, and the change of a file before the stop.
 //   nothingPrivate       no address, title, name of a Profile, a SuperBoost or a file, no text of a config file, no home path and no user name, though each was there.
 //   copied               Copy puts exactly the text that is shown on the clipboard (headless mode has a clipboard of its own, so the computer's is not touched).
 //   restoreStillWorks    after Done the bubble is still there, and Restore opens the page again.
@@ -183,6 +183,7 @@ async function killedWorld(name, extra = []) {
   const first = start(world, [page], extra);
   try {
     await waitFor(async () => (await addresses(world)).includes(page), 'The page did not open');
+    await writeFile(resolve(world.config, 'superboosts', 'zebraboost.example', 'style.css'), 'body { color: blue; }\n');
     await sleep(5000);  // the session is written a few seconds after a change
     // That a run has begun and not ended is written with the other preferences, some ten seconds after the start. Before that a kill leaves no mark.
     await waitFor(async () => JSON.parse(await readFile(resolve(world.data, 'Default', 'Preferences'), 'utf8')).profile?.exit_type === 'Crashed', 'The running mark was not written', 60000);
@@ -211,7 +212,7 @@ try {
           assert.match(note, /\. Early stops in a row: not known\. Safe mode: off\.\n/, 'a copy with its own data folder is not counted');
           assert.match(note, /\nConfig problems: rules\.toml line 2, column \d+\.\n/);
           assert.match(note, /\nOn: (no mods|mods not known), 1 SuperBoost, no hooks\. Run my programs: off\.\n/);
-          assert.match(note, /\nChanged before it: not known\n/);
+          assert.match(note, /\nChanged before it:\n  \d+ [A-Z][a-z]+ \d\d:\d\d  a file edit  1 SuperBoost\n/);
           assert.match(note, /\nCrash files are in: ~\/Library\/Application Support\/Crescent Dev\/Crashpad\n/);
           return note;
         });

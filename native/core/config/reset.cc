@@ -155,10 +155,11 @@ std::string Range(size_t before_it, size_t count) {
 
 }  // namespace
 
-LineDiff DiffLines(std::string_view before, std::string_view after, std::string_view before_name, std::string_view after_name, size_t max_lines) {
+LineDiff DiffLines(std::string_view before, std::string_view after, std::string_view before_name, std::string_view after_name, size_t max_lines, bool whole) {
   LineDiff diff;
   if (before == after) return diff;
   const std::vector<Op> ops = Script(Lines(before), Lines(after));
+  const size_t context = whole ? ops.size() : kContext;
   for (const Op& op : ops) {
     diff.removed += op.kind == '-';
     diff.added += op.kind == '+';
@@ -192,12 +193,12 @@ LineDiff DiffLines(std::string_view before, std::string_view after, std::string_
       continue;
     }
     // A hunk: from three lines before this change to three after the last change that is no more than six unchanged lines from the one before it.
-    const size_t first = i - std::min(i, kContext);
+    const size_t first = i - std::min(i, context);
     size_t last = i;
-    for (size_t j = i + 1; j < ops.size() && j - last <= 2 * kContext + 1; ++j) {
+    for (size_t j = i + 1; j < ops.size() && j - last <= 2 * context + 1; ++j) {
       if (ops[j].kind != ' ') last = j;
     }
-    const size_t end = std::min(ops.size(), last + 1 + kContext);
+    const size_t end = std::min(ops.size(), last + 1 + context);
     size_t a_count = 0, b_count = 0;
     for (size_t j = first; j < end; ++j) {
       a_count += ops[j].kind != '+';

@@ -200,6 +200,35 @@ void TestRecord() {
   Check(recorder.Record(HistoryMoment::kReload, Now() + 1002).changes == std::vector<uint64_t>({10}), "restart: a recorder reads an index that it did not write");
   CheckWhole(place, "restart");
 
+  // The migrations ran before the first look: what they read counts for the start, and what is there now is a change of its own. Of a file without one the text of now counts.
+  for (const bool fresh : {false, true}) {
+    const Place late;
+    late.Put("rules.toml", "r1");
+    late.Put("menus.toml", "m1");
+    late.Put("links.toml", "l1");
+    if (!fresh) HistoryRecorder(late.data, late.config).Record(HistoryMoment::kStart, Now());
+    // While Crescent was closed two files were edited, and then a migration changed one of these, and one that was not.
+    late.Put("rules.toml", "r3");
+    late.Put("menus.toml", "m2");
+    late.Put("links.toml", "l2");
+    HistoryRecorder start(late.data, late.config);
+    const HistoryTexts were = {{"rules.toml", "r2"}, {"links.toml", "l1"}, {"notes.txt", "no file of the history"}};
+    Check(start.Record(HistoryMoment::kStart, Now() + 1, were).recorded, "migrated: recorded as it was");
+    Check(!There(late.store + "/objects/" + Hash("r3")) && !There(late.store + "/objects/" + Hash("l2")), "migrated: no version is kept that nothing names yet");
+    start.NoteWrite("rules.toml", std::string("r3"), HistorySource::kUpdate);
+    start.NoteWrite("links.toml", std::string("l2"), HistorySource::kUpdate);
+    Check(start.Record(HistoryMoment::kReload, Now() + 1).recorded, "migrated: and as it is");
+    const HistoryRead then = ReadHistory(late.data);
+    std::string lines;
+    for (const HistoryLine& line : then.index.lines()) lines += ShowLine(&line) + "|";
+    const std::string base = "base links.toml:-/kept menus.toml:-/kept rules.toml:-/kept|", update = "update links.toml:kept/kept rules.toml:kept/kept|";
+    Equal(lines, fresh ? base + update : base + "closed menus.toml:kept/kept rules.toml:kept/kept|" + update, "migrated: the changes and who made them");
+    const uint64_t last = then.index.last_n();
+    Check(Texts(late, *then.index.StateAfter(last - 1)) == std::map<std::string, std::string>({{"links.toml", "l1"}, {"menus.toml", "m2"}, {"rules.toml", "r2"}}), "migrated: the state before the update");
+    Check(*then.index.StateAfter(last) == LookAtConfigFolder(late.config).files, "migrated: the last is the folder as it is");
+    CheckWhole(late, "migrated");
+  }
+
   // The state after each number.
   read = ReadHistory(place.data);
   Check(Texts(place, *read.index.StateAfter(1)) == std::map<std::string, std::string>({{"settings.toml", "one"}, {"themes/a/crescent.toml", "a1"}}), "state: after the base");

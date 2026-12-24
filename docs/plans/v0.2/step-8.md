@@ -155,6 +155,19 @@ Files that can run something are written last. Each file is whole, but the set i
 
 **The CLI** plans with the same function. It restores a file, and never removes one: "There was no such file then. Delete it yourself." For `hooks/`, `scripts/`, a SuperBoost's script and anything in `mods/` it prints the old text and says to use Settings, and exits 1. `commands.jsonc` is a data file here: whoever runs the CLI can already write it, and its programs still need **Run my programs**. If the store's config folder is not the one the CLI would use, it refuses.
 
+**Is an undone file judged again? Yes, like any other edit (row 8.10, read in the source).** An undo approves nothing and needs no rule of its own.
+- **A SuperBoost's script** runs only while the Profile's record names the key of its `boost.toml` and the SHA-256 of the very bytes of `script.js`. When the engine reads other bytes, `DropOutdatedApprovals` takes the record away. So a script whose old bytes come back stays off until the person turns it on. One boost that was deleted and comes back whole, with nothing else read there in between, keeps its record: the bytes are those that the person approved, as when the folder is copied back by hand.
+- **Code from elsewhere** has a record with a hash too (`CodeTrust::StateOf`). Other bytes are "local", and nothing is on by that.
+- **A hook or a script file** that comes back gets 0644 and does not run. One that is there and may run keeps its bits, and the next event runs the older bytes, as with any edit. That is why the dialog shows such a file whole, or the undo leaves it.
+- **Programs in `commands.jsonc`** still need **Run my programs**. Mods are not undone.
+
+**What a person agreed to is what is done (row 8.10).**
+- A file that can run something is shown as its complete text, with the changed lines marked. The bound counts that text.
+- The plan keeps the state of the two command files that it judged by, also that one could not be read. If one differs right before a file is put in place, the undo stops there.
+- Right before the write the browser asks again whether the store is the same, the change is still in it, and a record can be made. **Forget history** closes open dialogs in every window, and no plan from before it is carried out, also when nothing could be forgotten.
+- The browser and the CLI name the config folder by its real path, asked of the open folder (`Folder::PathNow`). Another spelling of the path is the same folder. A link that leads elsewhere later is another folder.
+- **One program at a time** works on a store. The browser and `crescent config restore` both take the lock of the data folder first (`fs::Folder::TryLock`). The browser keeps it while it runs and never waits for it.
+
 ### Tabs, pins, folders and Spaces: not in v0.2.0
 
 - Tabs that a script closes go to the Archive **(F)**, so they come back from there.
@@ -361,7 +374,7 @@ Notes for the builders:
 - No new command id and no new setting, so `command_registry_smoke`, `all_snoozed_smoke` and `settings_map_test` do not change.
 - The new skill goes in `BUILD.gn` and in the CLI test's list of skills. The CLI test parses each code block of the manual and the skills.
 - The store and the undo are not built on Windows, like the file layer. Settings hides the cards there.
-- `docs/manual/config-folder.md` says that nothing writes `config-backups/` in this version. Approvals of code do **(F)**. Row 8.10 puts that right.
+- `docs/manual/config-folder.md` said that nothing writes `config-backups/`. Approvals of code do, and an undo does. Row 8.10 put that right.
 
 ## 8. Questions for the owner
 
@@ -383,7 +396,6 @@ Work goes on with the recommendation.
 - Where crash files lie inside the crash folder, and how long they are kept without uploading.
 - That adding CSS through `eval` works on a site with a strict content policy.
 - That themes, SuperBoosts and their watchers skip a hidden folder name, which section 5 uses while writing.
-- Whether a restored SuperBoost or hook that once came from elsewhere is judged again by code trust. 8.10 must check this first. If it is not, such an item is not restored.
 - Whether the drawing code of `BuildThemePreview` takes sample text without a window.
 - How long the first recording of a large config folder takes. It is on the file sequence, not on the UI thread.
 - Every number of lines, and the bounds in section 1.

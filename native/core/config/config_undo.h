@@ -1,6 +1,6 @@
 // Copyright 2026 Crescent Authors. MIT License.
 // Undo for the config folder (v0.2 step 8, row 8.8): what putting back an older version would do, and doing it. Design: docs/plans/v0.2/step-8.md, section 2. The history it is
-// made from is in config_history.h. NOTHING CALLS THIS YET.
+// made from is in config_history.h. In the browser chromium/crescent/config_history.h calls this.
 //
 // WHAT A CALLER DOES (Settings, row 8.10; `crescent config restore`, row 8.9)
 //   1. HistoryRecorder::Record, so that what is there now is in the history: an edit that was made while Crescent was closed is then the newest change, and can be undone itself. If
@@ -15,6 +15,8 @@
 //   * Everything is done through the handle of the config folder it is given, and each part of a path is opened below the one before without following a link. The folder must be the
 //     one the plan was made from (volume and number), and config-backups in it must be the open folder that the copies go to, and no link: else nothing at all is done. Just before a file
 //     goes in place, its path is opened again and must lead to the same folder.
+//   * What the plan said a file can run is still so. What a command id does is in commands.jsonc and local/commands.jsonc: both are read again before each step, and when one is neither
+//     what the plan saw nor what this undo made of it, nothing more is done.
 //   * A file is written or taken away only while it is, byte for byte, what the plan saw. What was displaced is looked at again; if it is something else (a save at the last moment),
 //     it is put back, and never over a file that has the name by then. The older version had the name for that moment, and a program may have opened it: so it is not deleted, but goes to
 //     config-backups/saves/, and what that program saves later is there.
@@ -39,6 +41,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <map>
 #include <optional>
 #include <string>
 #include <vector>
@@ -105,6 +108,9 @@ struct UndoPlan {
   std::string why;                       // when not ok, a sentence: there are no steps then
   std::optional<fs::Identity> identity;  // the config folder that was looked at
   std::vector<UndoStep> steps;           // what runs nothing, then what names a program, then code; by path in each
+  // The other files that `runs` was judged by, as they were: commands.jsonc and local/commands.jsonc say what a command id does. None: it could not be looked at, and then, as for one that is
+  // held, every id was taken for one that runs something. CarryOutUndo does nothing more once the state of one of these files is another, also when it can be read by then.
+  std::map<std::string, std::optional<HistoryVersion>, std::less<>> judged_by;
 };
 
 // What an undo of change `n` would do to the files that `look` saw. Every file of the change is a step (kThisChange), or every file that is not as it was, or of which that cannot

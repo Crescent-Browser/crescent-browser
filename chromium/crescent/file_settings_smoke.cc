@@ -65,6 +65,8 @@
 #if BUILDFLAG(IS_POSIX)
 #include <sys/stat.h>
 #include <unistd.h>
+
+#include "crescent/config_history.h"
 #endif
 
 namespace {
@@ -1460,6 +1462,33 @@ void UpgradeKeepsAnExistingFile() {
   Check(WaitUntil([&] { return local.Saved(kBlockAds) == "(none)"; }) && local.Saved(kBlockBanners) == "false", "the moved key is cleared; the one the file already set is left as it was");
 }
 
+#if BUILDFLAG(IS_POSIX)
+// The history of the config folder lists the upgrade's write as an update, also when an editor's save makes it a second try, and what Settings writes as Settings.
+void UpgradeIsAnUpdateInTheHistory() {
+  for (const bool twice : {false, true}) {
+    World w;
+    PrepareUserData(w);
+    LocalState local;
+    local.user->SetValue(kBlockAds, base::Value(false), 0);
+    Write(w.Settings(), "# mine\n");
+    const base::FilePath settings = w.Settings();
+    auto edits = std::make_shared<std::atomic<int>>(twice ? 1 : 0);
+    ConfigServiceOptions options = w.Options();
+    options.history_data_folder = w.UserData();
+    options.before_replace_for_testing = base::BindLambdaForTesting([edits, settings](int phase) {
+      if (phase == 1 && edits->fetch_sub(1) > 0) base::WriteFile(settings, "# mine, saved again\n");
+    });
+    Attached attached(std::move(options));
+    local.Open();
+    Check(Upgrade(w.UserData()).outcome == Outcome::kWritten, "the key is moved");
+    const crescent::ConfigHistoryRows read = crescent::ReadConfigHistoryRows(w.UserData(), 9);
+    std::string sources;
+    for (const config::HistoryRow& row : read.rows) sources += row.source + ", ";
+    Check(sources == (twice ? "update, a file edit, " : "update, "), std::string("the history says ") + (twice ? "at the second try: " : "at the first try: ") + sources + read.problem);
+  }
+}
+#endif
+
 void UpgradeOfANewInstallWritesNothing() {
   {
   World w;
@@ -1833,6 +1862,9 @@ int main(int argc, char** argv) {
   UpgradeMovesOnlyChangedPrefs();
   UpgradeStartsFromTheFirstLoad();
   UpgradeKeepsAnExistingFile();
+#if BUILDFLAG(IS_POSIX)
+  UpgradeIsAnUpdateInTheHistory();
+#endif
   UpgradeOfANewInstallWritesNothing();
   UpgradeNeverWritesAFileThatCannotBeChanged();
   UpgradeStopsWhenItCannotRecordItself();

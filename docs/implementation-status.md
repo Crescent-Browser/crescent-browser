@@ -1,5 +1,58 @@
 # Implementation status — 2026-11-13
 
+## History and undo in the browser (2026-12-24, `docs/plans/v0.2/step-8.md` 1 and 2, row 8.10, branch `v0.2/history-browser`)
+
+**What was built.**
+- **Settings > Advanced > Changes** (macOS and Linux): the changes of the config files by day, a change with its lines, **Undo this change…**, **Go back to before this…** and **Forget history…**. Each undo is shown first, and the plan that was shown is the plan that is carried out.
+- **Recording** in the config service, on its file sequence: at the start and after every read of the files, when the windows have been told. The migrations of a start hand over the text from before and after, and are a change of their own. `chromium/crescent/config_history.{h,cc}` holds the one recorder.
+- **Who made a change.** The service notes the very bytes right after its write, before it reads the files again. Theme sync and an approval note them right before. What nobody noted is "a file edit".
+- **`native/core/config/history_page.{h,cc}`** makes every text of the page, so it is tested in the core: plain characters, bounds, and what is said of a cut.
+- **The crash note** says what changed before the stop. It is read from the disk with the crash files, so it is there in safe mode too.
+- **The manual** has the page [`changes.md`](manual/changes.md), and says now what writes `config-backups/`.
+- **Beside it:** the "Safe mode" pill in the sidebar drew subpixel text on a layer that is not opaque, which stops a debug build. It no longer does.
+
+**Is an undone file judged again by code trust? Yes, like any other edit.** Read in the source before anything was built; `step-8.md` section 2 has the details. A SuperBoost's script runs only when the Profile's record names the very bytes. A hook or a script that was gone comes back without the right to run. **A hook that is there and may run keeps that right with its older text**, as with any edit. So a file that can run something is shown whole, or the undo leaves it.
+
+**How it leaves the rest alone.** The history is made only where the service may change the person's files: not in safe mode, and not in a test run on the person's own folder. It is of the folder and not of a window, so a private window adds nothing, and Settings has no card in a private or Guest window. Every failure is a sentence in Settings and a line in the log. The config folder is only read, but for the undo that a person agreed to.
+
+**Departures and cuts.**
+- **The first look comes after the first read** of the files, not before it. Nothing that writes runs in between but the migrations, which hand over their texts. If the browser stops between a migration and that look, the next start lists the change as made while Crescent was closed.
+- **An answer to a write in Settings waits for the record** that follows it, some milliseconds.
+- **Entry sync's writes are not noted**, because nothing calls them yet. Their first caller has to.
+- **A theme or an approval that a stop cut short** and that is ended later is "a file edit". So is what is noted and written more than five minutes later.
+- **An undo is for at most 200 files.** The rest is left and can be taken back in a second one.
+- **"Cannot be shown"** has no reason of its own in `UndoWhy`; the sentence says it.
+- **No diff of a mod**, as planned: only that it changed.
+
+**After the review (2026-12-24).**
+- **Code is shown whole.** For a file that can run something, the dialog shows the complete text that would be put back, with the changed lines marked. Tabs, a carriage return and a missing last line end are visible. That text is what the bound of 128 KiB counts, and not the diff.
+- **An undo is checked again right before it writes**, on the file sequence: the store is the one that the plan came from, the change is still in it, and a record can be made. If not, nothing is written and the window says why. **Forget history…** closes these dialogs in every window.
+- **What a command does may not change after the preview.** The plan keeps the versions of `commands.jsonc` and `local/commands.jsonc`, and `CarryOutUndo` refuses when one differs. This is in the core, so the CLI has it too.
+- **Folders are compared by what they are**, links resolved, up to the root. A store that would lie in the config folder is not made. A run with `--user-data-dir` on the person's own config folder keeps no history, however that folder was named. The history knows the config folder by where the open folder says it is (`Folder::PathNow`), as the CLI does. So another spelling of its path (case, a firmlink of macOS) is the same folder, and a link that leads elsewhere later is another folder, with a history of its own, and an older undo is refused.
+- **Nothing is searched or hashed between the last look at a file and its rename.** The older, short race with an editor's save stays: `PublishFile` with `expects` is POSIX only and would need a large change there.
+- **An update's write is listed as an update**, at the second try too.
+- **No scan on the UI thread** at an upgrade.
+- **One program at a time.** The browser takes the lock of its data folder (`fs::Folder::TryLock`) before the first record and keeps it. While `crescent config restore` has it, nothing is recorded, undone or forgotten, and no write waits. The browser tries 20 times in five seconds, then Settings says why, and each later read of the files tries again.
+- **The notes of theme sync and approvals** follow no link and list 5,000 names at most.
+- **Not covered:** a folder that is mounted at two places.
+
+**After the second review (2026-12-24).**
+- **While a history is forgotten**, every window shows "Forgetting…" and no row or button. An undo that was planned before the last **Forget history…** is refused, also when nothing could be forgotten.
+- **A command file that could not be read or is not kept** is part of what the plan was judged by. If that changes, the undo is refused. This is asked again when the new text is written beside each file.
+- **Two different texts of code never look the same** in the dialog: the arrow of a tab, `\u{…}` typed by somebody, and the sign for a missing last line end are told apart.
+- **The text from before a migration is kept** until it is written down, and is used only in the folder that the migration ran in.
+- **A run with another data folder** asks each time the config folder is resolved whether that is the person's own.
+- **A data folder that was replaced** while the browser runs is not used: nothing is recorded, undone or forgotten, and Settings says so.
+- **An undo that could not be written into the history** says so in its answer, with where the old files are. Free space is not asked for beforehand.
+
+**Checks.** `crescent_config_history_page` in the core. `config_history_smoke` (new) with a real service and real files: the sources, a write that is refused, migrations, undo, an edit after the plan, going back, Forget, a history that is gone when the person agrees, a locked data folder, a damaged history, and the runs that keep none, also through the browser's own start. `theme_sync_smoke`, `code_trust_smoke` and `file_settings_smoke` check the source after a real take, approval and upgrade. `tests/config_history_wiring.test.mjs`. **No smoke was built or run here, and nobody has seen the page.** `config_history.cc` alone was compiled against stand-ins for Chromium's types and did run: record, note, undo, go back, Forget, links, a stale plan, the lock.
+
+**To run in a browser.** `node tools/chromium-config-history-live-smoke.mjs <packaged binary>`, and `node tools/chromium-crash-note-live-smoke.mjs <packaged binary>` again, which now expects a change in the note.
+
+**To look at by hand.** The card with many changes, light and dark. A diff with long lines and one with direction marks. Tab, Enter and Escape in the four dialogs: Enter alone must change nothing. VoiceOver on a row and in a dialog. A damaged `index.jsonl`: said once. Quitting while a dialog is open. **Forget history…** in one window while another shows an undo: that dialog closes. A long hook in the dialog: all of it can be scrolled to. A start in safe mode with a debug build: the pill.
+
+**For later rows.** 8.14 notes its writes with `NoteConfigWrite(path, bytes, HistorySource::kSharedFile)` on the file sequence, next to each and before the files are read again. Row 8.9's request to a running browser needs one small method of the service that calls the Worker's `RecordChanges`.
+
 ## `crescent config history`, `diff` and `restore` (2026-12-24, `docs/plans/v0.2/step-8.md` 1, 2 and row 8.9, branch `v0.2/history-cli`)
 
 **What was built.** All of it is in the command-line tool. Nothing in the browser changed, and no verb was added.

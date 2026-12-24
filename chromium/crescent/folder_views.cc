@@ -3574,6 +3574,7 @@ std::unique_ptr<views::View> CreateSidebarFolderActions(BrowserWindowInterface* 
     pill->SetID(kSafeModePillViewID);
     pill->SetTooltipText(base::UTF8ToUTF16(SafeModeNow().sentence));
     pill->SetHorizontalAlignment(gfx::ALIGN_CENTER);
+    pill->SetTextSubpixelRenderingEnabled(false);  // the sidebar's layer is not opaque
     footer->AddChildView(std::move(pill));
   }
   footer->AddChildView(std::make_unique<ModePill>(browser));

@@ -217,7 +217,8 @@ class FileSettings : public ConfigObserver {
   // One try at the file. A try that finds the file changed under it is made once more: through Change() (so the key may now go to the Profile) when `profile_prefs`
   // is set, else as another write of the file.
   void ChangeOnce(ProfilePrefsGetter profile_prefs, std::string_view pref, config::PrefValue value, bool retried, base::OnceCallback<void(std::u16string)> done);
-  void WriteOnce(ProfilePrefsGetter profile_prefs, std::string_view pref, config::PrefValue value, bool retried, base::OnceCallback<void(std::u16string)> done);
+  // `writer` is who the history of the config folder names for it, at the second try too.
+  void WriteOnce(ProfilePrefsGetter profile_prefs, std::string_view pref, config::PrefValue value, bool retried, ConfigWriter writer, base::OnceCallback<void(std::u16string)> done);
 
   raw_ptr<ConfigService> service_ = nullptr;
   raw_ptr<PrefService> local_state_ = nullptr;

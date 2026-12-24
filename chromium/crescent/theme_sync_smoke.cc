@@ -48,6 +48,8 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include "base/functional/callback_helpers.h"
+#include "crescent/config_history.h"
 #include <native/core/fs/fs.h>
 #endif
 
@@ -5040,6 +5042,31 @@ void FullStateAndASwallowedWrite(base::test::TaskEnvironment& tasks, const base:
   hub.swallow = false;
 }
 
+#if BUILDFLAG(IS_POSIX)
+// The history of the config folder (config_history.h) lists what a pass writes as sync's, from the writer itself: a download, and a take that replaces a version.
+void InTheHistory(base::test::TaskEnvironment& tasks, const base::FilePath& root) {
+  const base::FilePath data = root.AppendASCII("data");
+  CHECK(base::CreateDirectory(data));
+  Pair p(root);
+  crescent::ConfigHistory history(data, p.b.config, base::FilePath(), base::DoNothing());
+  history.ServeThisSequence();  // where this computer's file tasks run
+  history.Start({}, std::string());
+  const auto newest = [&] {
+    history.Record();
+    const crescent::ConfigHistoryRows read = crescent::ReadConfigHistoryRows(data, 50);
+    return std::to_string(read.rows.size()) + ": " + (read.rows.empty() ? read.problem : read.rows.front().files + " by " + read.rows.front().source);
+  };
+  p.a.Save("harbor", "Harbor 1");
+  Settle(tasks);
+  Check(p.b.Is("harbor", "Harbor 1") && newest() == "1: 1 theme by sync", "a download is listed as sync's: " + newest());
+  p.a.Save("harbor", "Harbor 2");
+  Settle(tasks);
+  Check(p.b.Is("harbor", "Harbor 2") && newest() == "2: 1 theme by sync", "and so is a take: " + newest());
+  p.b.Save("harbor", "Harbor 3");
+  Check(newest() == "3: 1 theme by a file edit", "what the person saves is an edit: " + newest());
+}
+#endif
+
 int main(int argc, char** argv) {
   base::AtExitManager exit_manager;
   base::CommandLine::Init(argc, argv);
@@ -5049,6 +5076,9 @@ int main(int argc, char** argv) {
   base::ScopedTempDir temp;
   CHECK(temp.CreateUniqueTempDir());
   const base::FilePath root = base::MakeAbsoluteFilePath(temp.GetPath());
+#if BUILDFLAG(IS_POSIX)
+  InTheHistory(tasks, root.AppendASCII("history"));
+#endif
   BackupsAreCareful(root.AppendASCII("backups"));
   InterruptedTakes(tasks, root.AppendASCII("interrupted"));
   ReplacedDuringAPass(tasks, root.AppendASCII("replaced"));
