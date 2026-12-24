@@ -157,3 +157,17 @@ test('the policy header is built into the smoke and has provenance', () => {
   assert.match(read('sidebar_policy_smoke.cc'), /^  SpacesTodayCard\(\);$/m);
   assert.match(read('sidebar_outline_smoke.cc'), /^  TodayRows\(\);$/m);
 });
+
+test('review 3: a page moved to another Profile is made there under an identity of its own, and the take-back is no deletion', () => {
+  const menu = read('space_menu.cc');
+  const start = menu.slice(menu.indexOf('static std::u16string StartRowMove('), menu.indexOf('std::u16string MoveRowToOtherProfile('));
+  assert.doesNotMatch(start, /already in that Profile/, 'the same identity was refused; a new one cannot clash');
+  assert.match(start, /move->old_identities\.push_back\(spec\.identity\);\n    spec\.identity = base::Uuid::GenerateRandomV4\(\)\.AsLowercaseString\(\);/, 'every page made in the target has a new identity');
+  assert.ok(start.indexOf('old_identities.push_back') < start.indexOf('AddUnloadedSpaceTabs(to, specs, to_space)'), 'renamed before anything is made');
+  const take = menu.slice(menu.indexOf('void TakeBackRowCopies('), menu.indexOf('void AfterRowSessionWrittenNow('));
+  assert.match(take, /CloseTabs\(copies, removals::Why::kMoveTakenBack\)/);
+  assert.match(take, /ForgetRetainedPin\(target, identity, removals::Why::kMoveTakenBack\)/);
+  assert.doesNotMatch(take, /kPersonDeleted/, 'a take-back deletes nothing the person made: it writes no marker');
+  const panel = read('move_to_panel.cc');
+  assert.match(panel, /made_identities\[\*shown\]/, 'Move To shows the page by the identity it has in the other Profile');
+});
