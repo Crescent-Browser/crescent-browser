@@ -64,6 +64,11 @@ struct PublishSnapshot {
   // The Hub ids of Spaces the person deleted as their Profile's last Space (the host's kProfileTrashedSpacePref), whatever the Profile is now (covered, listed with no window, given a new Home). What the record holds in one of them is
   // trashed only if, on the Hub NOW, it is still in that Space (or is the Space): a phone may have moved it out since (a Favorite promoted from a pin). Harmless once the Space is in the Trash (its entries are gone), so the host leaves it set.
   std::map<std::string, std::string> removed_spaces;  // Space id → the id of the Profile it was the last Space of
+  // The host keeps each Profile's pins across restarts and says which were removed (crescent/kept_pins.h). Set, a pin is trashed only when `removed_pins` names it: one the record holds that
+  // the browser merely lacks was lost (a session restore that brought back part of the windows, a saved list that is damaged, one an older build never kept), which must not read as the person
+  // unpinning it. Such a pin is not trashed: the record lets go of it and apply.h brings it back.
+  bool pins_kept = false;
+  std::map<std::string, std::set<std::string>> removed_pins;  // by the Profile they were removed from (its node id): the Hub ids of the pins that were removed here (by the person, or a command made for them)
   // The "home-<profile>" ids that a real Space of the browser is (or was) bound to (the host's id binding: a starter Space a link bound to the Hub's Home, or a Home applied from the Hub). When such a Space is gone from the
   // snapshot, the person deleted it, and the Hub's node goes to the Trash as any Space does. An id not in here that the browser stops listing is just not claimed any more and is left on the Hub.
   std::set<std::string> bound_homes;
@@ -415,9 +420,24 @@ TabsResult ForgetThisDevice(const std::string& record_text, const HubCall& call,
 constexpr size_t kMassRemovalNodes = 25;
 inline bool IsMassRemoval(size_t removed, size_t of_total) { return removed > kMassRemovalNodes && removed * 4 > of_total; }
 
+// What the person has agreed to have removed: per Profile node id, the node ids their question was about.
+using ApprovedRemovals = std::map<std::string, std::set<std::string>>;
+// Whether that covers `removing`, what would now be removed from `profile`. One id more than the person saw and it does not: they are asked again. Fewer is covered (a removal made in batches, or
+// one that partly went through).
+template <typename Ids>
+bool RemovalApproved(const ApprovedRemovals& approved, const std::string& profile, const Ids& removing) {
+  const auto it = approved.find(profile);
+  if (it == approved.end()) return false;
+  for (const std::string& id : removing) {
+    if (!it->second.count(id)) return false;
+  }
+  return true;
+}
+
 struct DroppedCount {
   std::string profile;     // the Profile's node id
   size_t dropped = 0;      // nodes the record says the Hub was told of, live, that the browser (a Profile it speaks for) no longer has: a send would trash them
+  std::set<std::string> ids;  // those nodes
   size_t total = 0;        // what the record holds live in that Profile
   bool mass() const { return IsMassRemoval(dropped, total); }
 };

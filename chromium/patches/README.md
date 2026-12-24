@@ -283,3 +283,30 @@ Not covered: `windows.onFocusChanged` can tell an extension that is allowed in p
 - `sb_local_database_manager.*`: the answer from the local list that Chromium keeps for the addresses of downloads. Crescent's own server has no such list and gives its general malware list under that name (`packages/safe-browsing/src/proxy.mjs`), so the answer is about addresses on that list, and says nothing about the file. A proof only when every address is valid, the list is there and has not changed since the search began, its state is the one in the server's last answer that had it, that answer is not older than two hours by `RealTicks` (it cannot be set and goes on in sleep), it is not the empty list Crescent's own server gives for a list it does not have (`packages/safe-browsing/src/proxy.mjs`), and no address has a hash that starts as an entry does. Nothing is asked on the network. `V4UpdateRequestCompleted` keeps the state and the time, and gives each new state a new number; with the newer list protocol (V5) nothing keeps them, so there is no proof.
 - `download_item.*`, `download_item_impl.*`: `CrescentMayBeFromServiceWorker` reads what the item already keeps (`fetched_via_service_worker`). An item that does not know says yes.
 - `chrome/browser/ui/views/frame/BUILD.gn`: what `chromium/crescent/download_rules.cc` includes of Safe Browsing.
+## Blocking pack (0028)
+
+`0028-blocking-pack.patch` (2026-12-23) is written by hand, on top of the whole stack: one external-extension provider for the pack's CRX file, the pack's id left out of
+Chromium's extension updater and of the toolbar's buttons, the start and stop of `BlockingPackService` next to the updater's in `chrome_browser_main.cc`, and the build
+lines. All of it does nothing while no pack is pinned. The code is in `chromium/crescent/blocking_pack*`; see `docs/plans/blocking-pack.md`. As with `0012`, the exporter
+does not produce this file.
+
+## Windows (0090 and 0091)
+
+`0090-windows.patch` holds the Windows edits to upstream files, and `0091-windows-brand-assets.patch` the Windows icons
+(`node tools/render-prism-icons.mjs --windows`, which runs with any Chromium browser on any system). They are the last
+patches of the stack and are written by their own tool, so that Windows work and other work do not rewrite the same files:
+with the whole stack applied, edit the checkout and run `python3 tools/export-windows-patches.py`. It writes what the
+checkout holds beyond the patches numbered below 0090, only for the files these two patches already have: name a new one
+with `--add`, and one to take out with `--drop`.
+
+`0090` gives a development build its own Windows identity in `chrome/install_static/chromium_install_modes.h` (see
+`docs/identifiers.md`), so that it shares no data folder, taskbar group, file type or sandbox name with Chromium, and adds
+the Windows sources and the packaged `defaults` and `resources/crescent_blocking` folders to the build. The elevation and
+tracing service IDs are still Chromium's: they are tied to its `.idl` files and only an installer registers them, so they
+must change before a Windows installer ships.
+
+`tools/export-chromium-patches.py` keeps these two files. It takes them off in a temporary git index and exports
+the rest. Neither tool can tell whose a new edit is: the one you run takes the edits that are in no patch yet (the Windows one
+only in its own files), so export one kind before you start on the other. If `0090` or `0091` does not come off the checkout,
+`export-chromium-patches.py` writes nothing; after a move to another Chromium, `--fold-windows` puts the Windows edits into the
+area patches and removes the two files.

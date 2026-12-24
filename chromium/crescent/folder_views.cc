@@ -39,6 +39,7 @@
 #include "crescent/residency.h"
 #include "crescent/snooze_policy.h"
 #include "crescent/spaces_snoozed_policy.h"
+#include "crescent/spaces_board_policy.h"
 #include "crescent/snooze_icon.h"
 #include "crescent/all_snoozed_policy.h"
 #include "crescent/pinned_divider_policy.h"
@@ -248,6 +249,26 @@ class SidebarFolderGroup : public views::View {
  public:
   explicit SidebarFolderGroup(bool show_backdrop) : show_backdrop_(show_backdrop) {}
 
+  // The folder's rows (every child but its header) start `insets` in. In the
+  // collapsed sidebar, which is one icon wide, they do not: the indent would
+  // leave no room for their icons.
+  void SetRowInsets(const gfx::Insets& insets) {
+    row_insets_ = insets;
+    FitRows();
+  }
+  // What a row in a folder `width` wide, in a list at `depth`, is inset by.
+  static gfx::Insets RowInsetsAt(int width, size_t depth) {
+    return width <= kOneIconWidth ? gfx::Insets() : FolderChildRowInsets(depth);
+  }
+  void OnBoundsChanged(const gfx::Rect& previous_bounds) override {
+    views::View::OnBoundsChanged(previous_bounds);
+    const bool one_icon = width() > 0 && width() <= kOneIconWidth;
+    if (one_icon == one_icon_) return;
+    one_icon_ = one_icon;
+    FitRows();
+    InvalidateLayout();
+  }
+
   void OnPaintBackground(gfx::Canvas* canvas) override {
     const auto* colors = GetColorProvider();
     if (!show_backdrop_ || children().size() <= 1 || !colors) return;
@@ -269,7 +290,13 @@ class SidebarFolderGroup : public views::View {
   }
 
  private:
+  // A little over the collapsed sidebar's rows (and what is left for a deep
+  // folder in the narrowest open sidebar): room for an icon, not for an indent.
+  static constexpr int kOneIconWidth = 48;
+  void FitRows();  // after the rows' classes
   const bool show_backdrop_;
+  gfx::Insets row_insets_;
+  bool one_icon_ = false;
 };
 BEGIN_METADATA(SidebarFolderGroup)
 END_METADATA
@@ -817,6 +844,21 @@ class FolderSplitRow : public views::View {
     MarkSidebarTabRow(this);
   }
   void OnPaint(gfx::Canvas* canvas) override;
+  // In the collapsed sidebar: the first page's icon stands for the split.
+  void SetOneIcon(bool one_icon) {
+    static_cast<views::BoxLayout*>(GetLayoutManager())->set_inside_border_insets(gfx::Insets::TLBR(0, one_icon ? 0 : 12, 0, 0));
+    // What is about to hide gives the keyboard to the page that stays.
+    views::FocusManager* const focus = GetFocusManager();
+    const auto hides = [&](const views::View* view) { return one_icon && view && Contains(view) && !children().front()->Contains(view); };
+    if (focus && hides(focus->GetFocusedView())) children().front()->RequestFocus();
+    // In a window that is not in front it is only remembered, for when the window is in front again.
+    else if (focus && hides(focus->GetStoredFocusView())) focus->SetStoredFocusView(children().front());
+    for (views::View* page : children())
+      if (page != children().front() && page != button_) page->SetVisible(!one_icon);
+    one_icon_ = one_icon;
+    Update();
+    InvalidateLayout();
+  }
   // After the pages are added.
   views::View* AddRowButton(tabs::TabInterface* first) {
     // Rows in folders show no hover card.
@@ -831,7 +873,7 @@ class FolderSplitRow : public views::View {
     const views::FocusManager* focus = GetFocusManager();
     auto* strip = tabs::VerticalTabStripStateController::From(window_.get());
     UpdateSplitRowButton(button_, hovered_ || (focus && Contains(focus->GetFocusedView())),
-                         strip && strip->IsCollapsed());
+                         one_icon_ || (strip && strip->IsCollapsed()));
   }
   void OnMouseEntered(const ui::MouseEvent&) override { SetHovered(true); }
   // The row may be made again under a resting pointer: a move says so.
@@ -849,6 +891,7 @@ class FolderSplitRow : public views::View {
   base::WeakPtr<BrowserWindowInterface> window_;
   raw_ptr<views::View> button_ = nullptr;
   bool hovered_ = false;
+  bool one_icon_ = false;  // SetOneIcon
 };
 BEGIN_METADATA(FolderSplitRow)
 END_METADATA
@@ -1186,6 +1229,8 @@ class FolderPinButton : public views::LabelButton, public views::ContextMenuCont
     row_button_->set_focus_changed(base::BindRepeating([](FolderPinButton* row) { row->UpdateRowButton(); }, base::Unretained(this)));
     row_button_->SetHasInkDropActionOnClick(true);
     views::InkDrop::Get(row_button_.get())->SetMode(views::InkDropHost::InkDropMode::ON);
+    // Without a color of its own the hover circle is Chromium's placeholder: red.
+    views::InkDrop::Get(row_button_.get())->SetBaseColor(kColorTabForegroundInactiveFrameActive);  // the icon's
     views::InstallCircleHighlightPathGenerator(row_button_.get());
     // Laid out always, drawn and hit while the row shows it (PinRowButtonView).
     row_button_->GetViewAccessibility().SetIsIgnored(true);
@@ -1312,7 +1357,7 @@ class FolderPinButton : public views::LabelButton, public views::ContextMenuCont
       const int w = std::min(size.width(), end);
       const int h = std::min(size.height(), height());
       const gfx::Rect room(end - w, (height() - h) / 2, w, h);
-      layout.child_layouts.emplace_back(indicator_.get(), true, room);
+      layout.child_layouts.emplace_back(indicator_.get(), !one_icon_, room);
     }
     if (row_button_ && bounds.is_fully_bounded()) {
       const int end = std::max(0, width() - 6);
@@ -1324,6 +1369,13 @@ class FolderPinButton : public views::LabelButton, public views::ContextMenuCont
           if (child.child_view == label()) child.bounds.set_width(std::max(0, room.x() - 2 - child.bounds.x()));
     }
     return layout;
+  }
+  // In the collapsed sidebar: the icon alone, in the middle of a row 28 wide.
+  void SetOneIcon(bool one_icon) {
+    if (one_icon_ == one_icon) return;
+    one_icon_ = one_icon;
+    if (one_icon) open_insets_ = GetInsets();
+    SetBorder(views::CreateEmptyBorder(one_icon ? gfx::Insets::TLBR(0, 6, 0, 0) : open_insets_));
   }
   void RestoreSnoozedFocus(bool on_wake_button) {
     RequestFocus();
@@ -1436,6 +1488,8 @@ class FolderPinButton : public views::LabelButton, public views::ContextMenuCont
   RowDragGesture drag_;
   raw_ptr<SnoozeRowIndicator> indicator_ = nullptr;
   bool in_snoozed_ = false;
+  bool one_icon_ = false;     // SetOneIcon
+  gfx::Insets open_insets_;   // the row's own, while it is one icon
   std::u16string base_label_;
   // What the row showed last, so that a change is only a change.
   base::WeakPtr<PinRows> rows_;
@@ -1451,6 +1505,20 @@ class FolderPinButton : public views::LabelButton, public views::ContextMenuCont
 };
 BEGIN_METADATA(FolderPinButton)
 END_METADATA
+
+void SidebarFolderGroup::FitRows() {
+  for (views::View* row : children()) {
+    if (row == children().front()) {
+      // The header: its icon alone, without the "2 due" beside it (its name says it).
+      for (views::View* part : row->children())
+        if (views::IsViewClass<views::Label>(part)) part->SetVisible(!one_icon_);
+      continue;
+    }
+    row->SetProperty(views::kMarginsKey, one_icon_ ? gfx::Insets() : row_insets_);
+    if (auto* page = views::AsViewClass<FolderPinButton>(row)) page->SetOneIcon(one_icon_);
+    else if (auto* split = views::AsViewClass<FolderSplitRow>(row)) split->SetOneIcon(one_icon_);
+  }
+}
 
 void FolderSplitRow::OnPaint(gfx::Canvas* canvas) {
   views::View::OnPaint(canvas);
@@ -1933,10 +2001,29 @@ class SpaceRowScrollView : public views::ScrollView {
                                                                                  : event->y_offset();
     const float x = std::clamp(before.x() - delta, 0.f, limit);
     if (x == before.x()) return;
+    SpaceRowScrolledByHand(contents());
     ScrollToOffset(gfx::PointF(x, before.y()));
     event->SetHandled();
     event->StopPropagation();
   }
+  void OnGestureEvent(ui::GestureEvent* event) override {
+    const gfx::PointF before = CurrentOffset();
+    views::ScrollView::OnGestureEvent(event);
+    if (contents() && CurrentOffset() != before) SpaceRowScrolledByHand(contents());
+  }
+#if BUILDFLAG(IS_WIN)
+  // Windows sends wheels and touchpads as wheel messages, and a vertical wheel has to move this row too.
+  bool OnMouseWheel(const ui::MouseWheelEvent& event) override {
+    if (!contents()) return false;
+    const float limit = std::max(0, contents()->width() - GetVisibleRect().width());
+    const gfx::PointF before = CurrentOffset();
+    const float x = std::clamp(before.x() - SidewaysWheelDelta(event.x_offset(), event.y_offset()), 0.f, limit);
+    if (x == before.x()) return false;
+    SpaceRowScrolledByHand(contents());
+    ScrollToOffset(gfx::PointF(x, before.y()));
+    return true;
+  }
+#endif
 };
 BEGIN_METADATA(SpaceRowScrollView)
 END_METADATA
@@ -2036,6 +2123,9 @@ class SidebarFooter : public views::View {
   void OnScrollEvent(ui::ScrollEvent* event) override {
     if (row_) row_->OnScrollEvent(event);
   }
+#if BUILDFLAG(IS_WIN)
+  bool OnMouseWheel(const ui::MouseWheelEvent& event) override { return row_ && row_->OnMouseWheel(event); }
+#endif
  private:
   raw_ptr<SpaceRowScrollView> row_ = nullptr;
 };
@@ -3125,7 +3215,9 @@ class CrescentFolderPanel : public views::View, public views::ViewObserver, publ
       title->UseMediumWeight();
       title->KeepTextColor();
       title->set_collapsed(collapsed);
-      title->GetViewAccessibility().SetName((collapsed ? u"Expand folder: " : u"Collapse folder: ") + name);
+      const size_t due = DueInFolder(children, pins, id);
+      const std::u16string due_words = due ? u", " + base::NumberToString16(due) + (due == 1 ? u" tab due" : u" tabs due") : std::u16string();
+      title->GetViewAccessibility().SetName((collapsed ? u"Expand folder: " : u"Collapse folder: ") + name + due_words);
       if (collapsed) title->GetViewAccessibility().SetIsCollapsed();
       else title->GetViewAccessibility().SetIsExpanded();
       title->SetHorizontalAlignment(gfx::ALIGN_LEFT);
@@ -3149,7 +3241,7 @@ class CrescentFolderPanel : public views::View, public views::ViewObserver, publ
       } else if (!notice.tooltip.empty()) {
         title->SetTooltipText(name + u"\n" + notice.tooltip);
       }
-      if (const size_t due = DueInFolder(children, pins, id); due > 0) {
+      if (due > 0) {
         // Shown whether the folder is open or shut, so a folder that was closed still says.
         auto* pill = header->AddChildView(std::make_unique<views::Label>(base::NumberToString16(due) + u" due"));
         pill->SetFontList(gfx::FontList().DeriveWithSizeDelta(-2));
@@ -3160,7 +3252,7 @@ class CrescentFolderPanel : public views::View, public views::ViewObserver, publ
         pill->SetBackground(views::CreateRoundedRectBackground(ui::kColorSysPrimary, 9));
         // The header row is as tall as a tab row: the pill is a small label in it.
         pill->SetProperty(views::kMarginsKey, gfx::Insets::TLBR(8, 4, 8, 2));
-        pill->GetViewAccessibility().SetName(base::NumberToString16(due) + (due == 1 ? u" tab due" : u" tabs due"));
+        pill->GetViewAccessibility().SetIsIgnored(true);  // the folder's own name says it
       }
       // Arc keeps the tabs you were using visible under a collapsed folder.
       const std::set<int32_t>* filter = only;
@@ -3170,9 +3262,10 @@ class CrescentFolderPanel : public views::View, public views::ViewObserver, publ
         filter = &kept->second;
         const size_t shown = kept->second.size();
         title->GetViewAccessibility().SetName(u"Expand folder: " + name + u", " +
-            base::NumberToString16(shown) + (shown == 1 ? u" tab shown" : u" tabs shown"));
+            base::NumberToString16(shown) + (shown == 1 ? u" tab shown" : u" tabs shown") + due_words);
       }
       AppendList(group, browser, children, pins, kept_tabs, id, depth + 1, filter);
+      group->SetRowInsets(FolderChildRowInsets(depth + 1));
       return parent->AddChildView(std::move(owned_group));
     }
   }
@@ -3305,6 +3398,8 @@ class SidebarCreateButton : public views::ImageButton,
     GetViewAccessibility().SetName(u"Create new…");
     SetPreferredSize(gfx::Size(32, 32));
     views::ConfigureVectorImageButton(this);
+    // Without a color of its own the hover circle is Chromium's placeholder: red.
+    views::InkDrop::Get(this)->SetBaseColor(kColorToolbarButtonIcon);
     SetImageModel(views::Button::STATE_NORMAL, ui::ImageModel::FromVectorIcon(
         kAddIcon, kColorToolbarButtonIcon, 20));
     auto icon = [](const gfx::VectorIcon& v) {
@@ -5819,7 +5914,7 @@ RowDragTarget ResolveRowDragTarget(BrowserWindowInterface* browser, views::View*
           break;
         case RowDropKind::kFirstIn: {
           gfx::Rect child_row = rows.rows[drop.row].rect;
-          const gfx::Insets insets = FolderChildRowInsets(rows.rows[drop.row].depth + 1);
+          const gfx::Insets insets = SidebarFolderGroup::RowInsetsAt(child_row.width(), rows.rows[drop.row].depth + 1);
           child_row.Inset(base::i18n::IsRTL()
                               ? gfx::Insets::TLBR(0, insets.right(), 0, insets.left())
                               : insets);

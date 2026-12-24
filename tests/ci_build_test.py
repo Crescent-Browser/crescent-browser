@@ -27,7 +27,20 @@ sys.path.insert(0, str(ROOT / 'tools'))
 import ci_build  # noqa: E402
 import check_args_preset  # noqa: E402
 
-PRESET = (ROOT / 'tools/chromium-args.production.gn').read_text()
+PRESET = (ROOT / 'tools/chromium-args.production.gn').read_text(encoding='utf-8')
+
+
+def can_link():
+    """Windows lets only some users make symbolic links (Developer Mode or an elevated prompt)."""
+    with tempfile.TemporaryDirectory() as temp:
+        try:
+            os.symlink('target', Path(temp) / 'link')
+        except OSError:
+            return False
+    return True
+
+
+LINKS = can_link()
 
 
 class ReleaseArgs(unittest.TestCase):
@@ -68,6 +81,9 @@ class ReleaseArgs(unittest.TestCase):
     def test_a_preset_that_picks_the_cpu_is_refused(self):
         with self.assertRaises(ci_build.BuildError):
             ci_build.release_args('linux', preset_text=PRESET + 'target_cpu = "arm64"\n')
+
+    def test_windows_builds_with_the_installed_toolchain(self):
+        self.assertEqual(ci_build.build_env('windows')['DEPOT_TOOLS_WIN_TOOLCHAIN'], '0')
 
     def test_release_and_test_builds_have_different_settings_files(self):
         self.assertNotEqual(ci_build.release_args('macos', True), ci_build.release_args('macos', False))
@@ -275,9 +291,10 @@ class SourceTimes(unittest.TestCase):
             (root / '.git/HEAD').write_text('z')
             (root / 'out/Release').mkdir(parents=True)
             (root / 'out/Release/obj.o').write_text('o')
-            os.symlink('top.gn', root / 'link.gn')
+            if LINKS:
+                os.symlink('top.gn', root / 'link.gn')
             count = ci_build.normalize_times(root, exclude=[root / 'out'])
-            self.assertEqual(count, 3 if os.utime in os.supports_follow_symlinks else 2)
+            self.assertEqual(count, 3 if LINKS and os.utime in os.supports_follow_symlinks else 2)
             for name in ('a/b/file.cc', 'top.gn'):
                 self.assertEqual(os.stat(root / name).st_mtime, ci_build.SOURCE_TIME)
             self.assertNotEqual(os.stat(root / '.git/HEAD').st_mtime, ci_build.SOURCE_TIME)
@@ -304,9 +321,10 @@ class StateArchive(unittest.TestCase):
             path.write_bytes(data)
             ns = 1_732_000_000_123_456_789 + i * 1_000_001_000
             os.utime(path, ns=(ns, ns))
-            self.times[name] = ns
-        os.symlink('1', self.out / 'Crescent Browser.app/Contents/Frameworks/F.framework/Versions/Current')
-        os.symlink('../../../../args.gn', self.out / 'Crescent Browser.app/Contents/Frameworks/F.framework/link-to-file')
+            self.times[name] = path.stat().st_mtime_ns  # what this file system kept: NTFS counts in 100 ns
+        if LINKS:
+            os.symlink('1', self.out / 'Crescent Browser.app/Contents/Frameworks/F.framework/Versions/Current')
+            os.symlink('../../../../args.gn', self.out / 'Crescent Browser.app/Contents/Frameworks/F.framework/link-to-file')
         (self.out / 'empty').mkdir()
         self.manifest = ci_build.state_manifest('linux', 2, False, 'args', 'r' * 40, 'c' * 40)
         self.file = self.root / 'state/chromium-state.tar'
@@ -350,7 +368,7 @@ class StateArchive(unittest.TestCase):
     @FILTERS
     def test_round_trip_keeps_contents_times_and_links(self):
         count = ci_build.pack_state(self.out, self.file, self.manifest, consume=True)
-        self.assertEqual(count, len(self.files) + 1)  # and the link to a file; a link to a folder is a folder entry
+        self.assertEqual(count, len(self.files) + LINKS)  # and the link to a file; a link to a folder is a folder entry
         self.assertFalse((self.out / 'obj/base/a.o').exists())  # consumed: packing needs no extra disk
         self.assertEqual(ci_build.read_state_manifest(self.file), self.manifest)
         ci_build.unpack_state(self.file, self.restored(), self.manifest)
@@ -359,8 +377,9 @@ class StateArchive(unittest.TestCase):
             self.assertEqual(path.read_bytes(), data)
             self.assertEqual(path.stat().st_mtime_ns, self.times[name], name)
         current = self.restored() / 'Crescent Browser.app/Contents/Frameworks/F.framework/Versions/Current'
-        self.assertTrue(current.is_symlink())
-        self.assertEqual(os.readlink(current), '1')
+        if LINKS:
+            self.assertTrue(current.is_symlink())
+            self.assertEqual(os.readlink(current), '1')
         self.assertTrue((self.restored() / 'empty').is_dir())
 
     @FILTERS
@@ -401,6 +420,7 @@ class StateArchive(unittest.TestCase):
             ci_build.unpack_state(self.file, self.restored(), self.manifest)
 
     @FILTERS
+    @unittest.skipUnless(LINKS, 'cannot make symbolic links here')
     def test_the_sdk_links_are_kept_and_other_escaping_links_refused(self):
         (self.out / 'sdk/xcode_links').mkdir(parents=True)
         os.symlink(PLATFORM_LINK, self.out / 'sdk/xcode_links/MacOSX.platform')
@@ -754,7 +774,8 @@ class Xcode(unittest.TestCase):
             self.make(root, 'Xcode_27.1.app', '27.1')
             newest = self.make(root, 'Xcode_27.2.app', '27.2')
             self.make(root, 'Xcode_27.10.app', '27.10')
-            os.symlink(newest, root / 'Xcode.app')
+            if LINKS:
+                os.symlink(newest, root / 'Xcode.app')
             self.assertEqual(ci_build.select_xcode(root), root / 'Xcode_27.10.app/Contents/Developer')
 
     def test_never_a_prerelease(self):
@@ -821,7 +842,8 @@ class Product(unittest.TestCase):
     def app(self, identifier):
         contents = self.out / 'Crescent Browser.app/Contents'
         (contents / 'Frameworks/F.framework/Versions/157.0.8103.51').mkdir(parents=True)
-        os.symlink('157.0.8103.51', contents / 'Frameworks/F.framework/Versions/Current')
+        if LINKS:
+            os.symlink('157.0.8103.51', contents / 'Frameworks/F.framework/Versions/Current')
         (contents / 'Info.plist').write_bytes(plistlib.dumps({'CFBundleIdentifier': identifier,
                                                               'CFBundleShortVersionString': '157.0.8103.51'}))
 
@@ -832,7 +854,8 @@ class Product(unittest.TestCase):
         with tarfile.open(self.dest / 'crescent-macos-arm64-app.tar') as tar:
             info = plistlib.loads(tar.extractfile('Crescent Browser.app/Contents/Info.plist').read())
             self.assertEqual(info['CFBundleShortVersionString'], '0.1.0')
-            self.assertTrue(tar.getmember('Crescent Browser.app/Contents/Frameworks/F.framework/Versions/Current').issym())
+            if LINKS:
+                self.assertTrue(tar.getmember('Crescent Browser.app/Contents/Frameworks/F.framework/Versions/Current').issym())
 
     def test_macos_release_gets_its_update_build(self):
         self.app(ci_build.PRODUCTION_ID)

@@ -135,7 +135,7 @@ class MacSync : private net::NetworkChangeNotifier::NetworkChangeObserver, priva
   // would wait for ever; issue #274, found on two real Macs 2026-12-08).
   void AddHubProfile(const std::string& remote, base::WeakPtr<BrowserWindowInterface> window, bool own_window = false);
   // The answer to a held mass removal (mass_removal_policy.h); the next round uses it.
-  void AnswerHeld(mass_removal::Direction direction, const std::string& profile, bool remove);
+  void AnswerHeld(mass_removal::Held shown, bool remove);  // `shown`: the question the person answered
   void DismissNotice(const std::string& id);
   // Moving the Hub to this Mac (issue #274; crescent/hub_move.h): while paused no new round starts (the one under way finishes), so that the replica holds still while it is turned into a Hub's
   // stores. Not saved: a restart is not paused, and HubMove pauses again when it resumes a move.

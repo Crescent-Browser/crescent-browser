@@ -17,6 +17,7 @@
 #include "base/strings/string_util.h"
 #include "base/time/time.h"
 #include "base/values.h"
+#include "build/build_config.h"
 #include "ui/gfx/geometry/rect.h"
 
 namespace crescent {
@@ -127,8 +128,15 @@ inline QuickWindowHotkey QuickWindowHotkeyFromInt(int value) {
 // What a combination is called in Settings.
 inline std::u16string QuickWindowHotkeyLabel(QuickWindowHotkey key) {
   switch (key) {
+#if BUILDFLAG(IS_MAC)
     case QuickWindowHotkey::kControlOptionSpace: return u"⌃⌥Space";
     case QuickWindowHotkey::kControlOptionCommandSpace: return u"⌃⌥⌘Space";
+#else
+    // The keys settings.toml names (control_option_space). Ctrl+Alt is AltGr on some keyboards, so AltGr+Space opens it too while the person has it on.
+    // Shift stands in for Command: Windows keeps the combinations of its own key for itself.
+    case QuickWindowHotkey::kControlOptionSpace: return u"Ctrl+Alt+Space";
+    case QuickWindowHotkey::kControlOptionCommandSpace: return u"Ctrl+Alt+Shift+Space";
+#endif
     case QuickWindowHotkey::kOff: break;
   }
   return u"Off";

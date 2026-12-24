@@ -278,6 +278,17 @@ class HubView {
   std::map<std::string, std::string> moved_;
 };
 
+// Whether the pin was removed here, from the Profile the record has it in: the Profile it was moved out of notes a removal too, and the pin keeps its id in the other.
+bool RemovedHere(const PublishSnapshot& now, const std::string& id, const Published::Entry& e) {
+  const auto removed = now.removed_pins.find(e.owner);
+  return removed != now.removed_pins.end() && removed->second.count(id) > 0;
+}
+// Whether the browser's lacking the record's entry `id` says nothing of the person having removed it (publisher.h: PublishSnapshot::pins_kept): a pin of a Profile that is read, and
+// that nothing says was removed here.
+bool LostPin(const PublishSnapshot& now, const std::string& id, const Published::Entry& e) {
+  return now.pins_kept && e.type == "pin" && (now.covered.empty() || now.covered.count(e.owner)) && !RemovedHere(now, id, e);
+}
+
 }  // namespace
 
 std::optional<Json> PublishPinContent(const std::string& url, const std::string& title) {
@@ -1497,8 +1508,20 @@ PublishPlan PlanPublish(const PublishSnapshot& now, const Published& record, con
   std::set<std::string> retained;  // before-entries that stay as they are (the id came back as another type)
   std::vector<PublishNode> open_tab_nodes;  // this device's open tabs (publisher.h: PublishSnapshot::open_tabs): planned apart from the pins, folders and Spaces
   std::set<std::string> pin_ids;            // the pins the snapshot has
+  std::set<std::string> still_pinned;       // the pins an ordinary tab of the browser has the id of, without having been unpinned here
+  std::set<std::string> refused;            // what the browser has and the Hub cannot be given as it is
   for (const PublishNode& given : now.nodes) {
     if (now.open_tabs && given.type == "tab") {
+      // An ordinary tab with a pin's id is the pin unpinned (SPEC 6.10) only when it was unpinned here; else it is a tab of an older session, and the pin stays as the Hub has it.
+      const auto pin = before.entries.find(given.id);
+      // Nor does it unpin one of a Profile this snapshot does not speak for (one left out of the send).
+      const bool a_pin = pin != before.entries.end() && !pin->second.gone_at && pin->second.type == "pin";
+      const bool spoken_for = a_pin && (now.covered.empty() || now.covered.count(pin->second.owner));
+      if (a_pin && (!spoken_for || (now.pins_kept && !RemovedHere(now, given.id, pin->second)))) {
+        plan.skipped.push_back({given.id, "STILL_PINNED"});
+        still_pinned.insert(given.id);
+        continue;
+      }
       open_tab_nodes.push_back(given);
       continue;
     }
@@ -1516,6 +1539,7 @@ PublishPlan PlanPublish(const PublishSnapshot& now, const Published& record, con
     }
     if (!reason.empty()) {
       plan.skipped.push_back({given.id, reason});
+      if (given.type != "tab") refused.insert(given.id);  // (with sharing off an open tab is always refused, and a pin that became one was unpinned)
       continue;
     }
     // A pin with no title is one whose title is not known (an unloaded pin has not got its page's yet): it keeps the one the Hub was last given for the same address, and is called by its
@@ -1565,6 +1589,8 @@ PublishPlan PlanPublish(const PublishSnapshot& now, const Published& record, con
   Published after;
   after.generation = before.generation;
   after.owed = before.owed;
+  std::set<std::string> listed_profiles;
+  for (const PublishNode& n : now.nodes) if (n.type == "profile") listed_profiles.insert(n.id);
   std::map<std::string, std::vector<std::string>> record_kids;  // what the Hub was told is under each parent
   for (const auto& [id, e] : before.entries) record_kids[e.parent].push_back(id);
   for (const std::string& id : retained) after.entries[id] = before.entries.at(id);
@@ -1982,6 +2008,7 @@ PublishPlan PlanPublish(const PublishSnapshot& now, const Published& record, con
       at = items[up->second].node.parent;
     }
     plan.skipped.push_back({items[i].node.id, reason});
+    refused.insert(items[i].node.id);
   }
 
   // 4b. This device's open tabs and its label (publisher.h: PublishSnapshot::open_tabs), after the Spaces they are in, and before the pins the browser dropped are trashed: a pin that became
@@ -2019,6 +2046,7 @@ PublishPlan PlanPublish(const PublishSnapshot& now, const Published& record, con
     return known != before.entries.end() && !known->second.owner.empty() && now.covered.count(known->second.owner) > 0;
   };
   std::vector<std::string> dropped_now;
+  std::vector<std::string> in_place;  // what the browser does not have there and nobody removed: it stays where the Hub has it
   std::set<std::string> dropped_set;
   for (const auto& [id, e] : before.entries) {
     if (after.entries.count(id) || e.gone_at) continue;
@@ -2031,6 +2059,17 @@ PublishPlan PlanPublish(const PublishSnapshot& now, const Published& record, con
     }
     if (held.count(id) || own_held.count(id) || !in_scope(id)) {  // (an open tab, another computer's or this one's, is not the browser's to drop or trash)
       after.entries[id] = e;
+      continue;
+    }
+    // The browser has it (an address the Hub does not take, a folder that is not there): it was not removed, and the Hub keeps what it was last given.
+    if (refused.count(id) || still_pinned.count(id)) {
+      after.entries[id] = e;
+      in_place.push_back(id);
+      continue;
+    }
+    if (listed_profiles.count(e.owner) && LostPin(now, id, e)) {  // (a Profile that is not listed any more was deleted: it takes its pins)
+      plan.released.insert(id);
+      in_place.push_back(id);
       continue;
     }
     dropped_now.push_back(id);
@@ -2111,6 +2150,57 @@ PublishPlan PlanPublish(const PublishSnapshot& now, const Published& record, con
       }
     }
     for (const std::string& id : stopped) {
+      dropped_set.erase(id);
+      plan.released.insert(id);
+    }
+    std::erase_if(dropped_now, [&](const std::string& id) { return !dropped_set.count(id); });
+  }
+  // A folder the browser dropped may hold, on the Hub, what the browser never had in it: a page a phone added while this computer was offline (apply.cc does not make it: its folder is
+  // gone here), or one moved in there. To trash the folder would take that with it, unseen, and no answer to a question about a removal covered it. So such a folder stays, with the
+  // dropped folders above it, and apply.h brings it back with what is left in it: what the person did remove still goes, each on its own. A folder with no page in it keeps nothing, and a
+  // Space or a Profile the person deletes takes everything it has on the Hub (apply_test: a Profile's last Space deleted with a phone's pin).
+  if (view.known()) {
+    std::set<std::string> folders, staying;
+    // What holds one of those on the Hub stays too, a Space as well as a folder: to trash it would take the pin along. (The person's own deletion of a Space or folder names its pins as removed.)
+    for (const std::string& id : in_place) {
+      std::vector<std::string> above;
+      std::string at = id;
+      for (size_t step = 0; step <= hub_parents->size() + 1; ++step) {
+        std::string up;
+        if (!view.Parent(at, &up) || up == "trash") break;
+        if (up == "root") {
+          staying.insert(above.begin(), above.end());
+          break;
+        }
+        at = StripFav(up);
+        if (dropped_set.count(at)) above.push_back(at);
+      }
+    }
+    for (const std::string& id : dropped_now) {
+      if (before.entries.at(id).type == "folder") folders.insert(id);
+    }
+    if (!folders.empty()) {
+      for (const auto& [id, parent] : *hub_parents) {
+        if (dropped_set.count(id) || plan.opened.count(id)) continue;  // the person's own removal, or a pin that is this device's open tab now
+        if (hub) {
+          if (const auto node = hub->find(id); node != hub->end() && node->second.type == "folder") continue;
+        }
+        std::vector<std::string> above;  // the dropped folders it is in
+        std::string at = id;
+        for (size_t step = 0; step <= hub_parents->size() + 1; ++step) {
+          std::string up;
+          if (!view.Parent(at, &up) || up == "trash") break;
+          if (up == "root") {  // live
+            staying.insert(above.begin(), above.end());
+            break;
+          }
+          at = StripFav(up);
+          if (folders.count(at)) above.push_back(at);
+          else if (dropped_set.count(at)) break;  // in a Space or Profile that goes
+        }
+      }
+    }
+    for (const std::string& id : staying) {
       dropped_set.erase(id);
       plan.released.insert(id);
     }
@@ -2259,6 +2349,53 @@ std::set<std::string> Tombstones(const Json& tree) {
   return out;
 }
 
+std::string StringOf(const Json& o, const char* key);  // (defined with the purge's helpers)
+
+// Where a command the Hub has accepted put things: the tree read for a send, with the send's own earlier commands on it.
+void Follow(std::map<std::string, HubNode>* at, const Json& command) {
+  for (const Json& op : command.Get("ops")->items()) {
+    const std::string name = StringOf(op, "op"), id = StringOf(op, "id");
+    if (name == "node.create") {
+      (*at)[id].type = StringOf(op, "type");
+      (*at)[id].parent = StringOf(op, "parent");
+    } else if (name == "node.move") {
+      (*at)[id].parent = StringOf(op, "parent");
+    } else if (name == "node.trash") {
+      (*at)[id].parent = "trash";
+    } else if (name == "node.purge") {
+      at->erase(id);
+    }
+  }
+}
+
+// What a send gives the Hub with a command that trashes folders (DesktopHub "command": "foldersHold"): the ids that may be in them when it does, which are what `read` shows
+// there, the tree read for this send with its accepted commands followed. What the send has moved elsewhere is not among them: a phone may have moved it in since. Null when
+// the command trashes no folder.
+Json FoldersHold(const Json& command, const std::map<std::string, HubNode>& read) {
+  std::set<std::string> folders;
+  for (const Json& op : command.Get("ops")->items()) {
+    if (StringOf(op, "op") != "node.trash") continue;
+    if (const auto node = read.find(StringOf(op, "id")); node != read.end() && node->second.type == "folder") folders.insert(node->first);
+  }
+  if (folders.empty()) return Json();
+  std::set<std::string> held;
+  for (const auto& [id, node] : read) {
+    std::string at = node.parent;
+    for (size_t step = 0; step <= read.size(); ++step) {
+      if (folders.count(at)) {
+        held.insert(id);
+        break;
+      }
+      const auto up = read.find(at);
+      if (up == read.end()) break;
+      at = up->second.parent;
+    }
+  }
+  Json out = Json::MakeArray();
+  for (const std::string& id : held) out.Push(Json(id));
+  return out;
+}
+
 }  // namespace
 
 PublishResult PublishNow(const PublishSnapshot& given, const std::string& record_text, const std::string& pos_suffix, const HubCall& call, const PublishActor* actor, int64_t now_ms) {
@@ -2306,6 +2443,10 @@ PublishResult PublishNow(const PublishSnapshot& given, const std::string& record
       (profile ? result.purged_profiles : result.purged_ids).push_back(skip.id);
     }
     result.apply_owed = !plan.sent_content.empty() || !plan.sent_meta.empty() || !plan.released.empty() || OwesARound(plan.after);
+    // A phone's page that arrives in a folder between the reading of the tree and the Trash of the folder would go with it, unseen. So the Hub of this computer is told what
+    // the folders held, and refuses the command ("CHANGED") when one holds more: the next send reads the tree again and keeps that folder (PlanPublish). A computer whose Hub
+    // is elsewhere cannot ask this of it: the protocol has no such condition (docs/design/mac-to-mac-sync.md).
+    std::map<std::string, HubNode> followed = nodes;
     for (const Json& planned : plan.commands) {
       Json command = planned;
       if (actor) {
@@ -2316,6 +2457,7 @@ PublishResult PublishNow(const PublishSnapshot& given, const std::string& record
       }
       Json args = Json::MakeObject();
       args.Set("command", command);
+      if (Json held = FoldersHold(command, followed); !held.is_null()) args.Set("foldersHold", std::move(held));
       const std::string text = call("command", CanonicalJson(args));
       if (AnswerOf(text).is_null()) {
         std::string code = "UNKNOWN";
@@ -2329,6 +2471,7 @@ PublishResult PublishNow(const PublishSnapshot& given, const std::string& record
         break;
       }
       result.ops += command.Get("ops")->items().size();
+      Follow(&followed, command);
     }
     // The Hub delivers each change as it is made, and when it cannot (its store refuses) the change waits in its outbox for the next write, which may not come: a phone reads what the Hub
     // delivered, not what it holds. So what is left is delivered here, every pass (a pass with no ops too, which is how an earlier failure is retried), and a pass that could not is an
@@ -2369,6 +2512,8 @@ PublishResult PublishNow(const PublishSnapshot& given, const std::string& record
 PublishSnapshot SnapshotOfProfiles(const PublishSnapshot& snapshot, const std::set<std::string>& profiles) {
   PublishSnapshot out;
   out.keep_profile_places = snapshot.keep_profile_places;
+  out.pins_kept = snapshot.pins_kept;
+  out.removed_pins = snapshot.removed_pins;  // (ids of pins: only those of the Profiles this publish speaks for are looked at)
   out.open_tabs = snapshot.open_tabs;
   out.device_name = snapshot.device_name;
   out.device_platform = snapshot.device_platform;
@@ -2773,7 +2918,10 @@ std::vector<DroppedCount> CountDropped(const PublishSnapshot& now, const Publish
       DroppedCount& count = by_profile[e.owner];
       count.profile = e.owner;
       ++count.total;
-      if (!have.count(id) && !hub_hidden(id)) ++count.dropped;
+      if (!have.count(id) && !hub_hidden(id) && !LostPin(now, id, e)) {  // (a lost pin is brought back, not sent: nothing to ask about)
+        ++count.dropped;
+        count.ids.insert(id);
+      }
     }
     // A snapshot that names nobody covers every Profile it lists (publisher.h: covered): nothing it does not list is dropped.
     std::set<std::string> listed;

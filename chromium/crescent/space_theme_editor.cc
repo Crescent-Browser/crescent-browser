@@ -117,6 +117,7 @@
 #include "ui/views/controls/textfield/textfield.h"
 #include "ui/views/controls/textfield/textfield_controller.h"
 #include "ui/views/layout/box_layout.h"
+#include "ui/views/layout/layout_provider.h"
 #include "ui/views/view.h"
 #include "ui/views/view_class_properties.h"
 #include "ui/views/view_observer.h"
@@ -608,6 +609,7 @@ void ShowSaveThemeDialog(gfx::NativeWindow parent, const ThemeSettings& look,
   SaveThemeView* view = content.get();
   auto dialog = std::make_unique<SaveThemeDialog>(view->GetWeakPtr());
   dialog->SetTitle(u"Save as Theme");
+  dialog->set_margins(views::LayoutProvider::Get()->GetDialogInsetsForContentType(views::DialogContentType::kControl, views::DialogContentType::kControl));
   dialog->SetModalType(ui::mojom::ModalType::kWindow);
   dialog->SetButtons(static_cast<int>(ui::mojom::DialogButton::kOk) | static_cast<int>(ui::mojom::DialogButton::kCancel));
   dialog->SetButtonLabel(ui::mojom::DialogButton::kOk, u"Save");
@@ -1131,8 +1133,9 @@ class SpaceThemeEditorView : public LookHost, public views::View {
     auto* modes_layout = modes->SetLayoutManager(std::make_unique<views::BoxLayout>(
         views::BoxLayout::Orientation::kHorizontal, gfx::Insets(), popover_ ? 2 : 6));
     modes_layout->set_main_axis_alignment(views::BoxLayout::MainAxisAlignment::kCenter);
+    // U+FE0E: the sun as a plain sign, as the other two are; Windows draws a colour emoji without it.
     const std::pair<ThemeScheme, const char16_t*> kModes[] = {
-        {ThemeScheme::kAuto, u"✦"}, {ThemeScheme::kLight, u"☀"}, {ThemeScheme::kDark, u"☾"}};
+        {ThemeScheme::kAuto, u"✦"}, {ThemeScheme::kLight, u"☀\uFE0E"}, {ThemeScheme::kDark, u"☾"}};
     for (const auto& [scheme, glyph] : kModes) {
       auto* button = modes->AddChildView(std::make_unique<views::LabelButton>(
           base::BindRepeating(&SpaceThemeEditorView::SetScheme, base::Unretained(this), scheme), glyph));
@@ -2487,6 +2490,9 @@ class IconWell : public views::LabelButton {
     SetPreferredSize(gfx::Size(30, 30));
     SetHorizontalAlignment(gfx::ALIGN_CENTER);
     SetTextSubpixelRenderingEnabled(false);
+    // A button's own padding would leave a wide emoji (Windows') no room but for dots.
+    SetBorder(nullptr);
+    label()->SetElideBehavior(gfx::NO_ELIDE);
     GetViewAccessibility().SetName(u"Choose Space icon");
   }
   void set_ink(SkColor ink) { ink_ = ink; }

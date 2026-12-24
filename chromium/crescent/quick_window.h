@@ -34,6 +34,17 @@ namespace crescent {
 // before.
 bool MaybeOpenExternalLink(Profile* profile, const GURL& url, bool untrusted_launch);
 
+#if BUILDFLAG(IS_WIN)
+// Windows hands a link from another app over on a command line: a start's own, or a second start's passed to the running browser. StartupBrowserCreatorImpl calls
+// these so that it follows Settings > Links as MaybeOpenExternalLink does on macOS.
+// Whether Crescent opens this link, so the start leaves it out of its tabs.
+bool TakesCommandLineLink(Profile* profile, const GURL& url, bool untrusted_launch);
+// Opens a link it takes: after the current task, and once no session is being restored, beside the windows the start made.
+void OpenCommandLineLink(Profile* profile, const GURL& url);
+// A window of the Profile is open: a start that brought only links Crescent takes has none to make.
+bool HasMainWindow(Profile* profile);
+#endif
+
 // Tells links.toml's rules (link_file_routes.h) every Profile's name as Profiles shows it, so a rule whose `profile` names none can be reported. Called when a
 // window starts and whenever a Profile is added, renamed or removed.
 void PublishProfileNamesForLinkRoutes();
@@ -56,7 +67,7 @@ bool CanOpenQuickWindow(Profile* profile);
 bool IsQuickWindow(BrowserWindowInterface* browser);
 
 // The global hotkey (Settings › Links, kQuickWindowHotkeyPref): a key combination that works from any app and opens a
-// Quick Window on the Start Page, where typing opens the command bar. macOS only (quick_window_hotkey_mac.mm); one
+// Quick Window on the Start Page, where typing opens the command bar. macOS and Windows (quick_window_hotkey_mac.mm, quick_window_hotkey_win.cc); one
 // combination for the whole app, the one the Profile that set it last asked for. SyncQuickWindowHotkey registers
 // what `profile`'s setting says (or removes it when it is the one that holds it and now says Off); whether the
 // system accepted it (another app may own the combination) is QuickWindowHotkeyRegistered.

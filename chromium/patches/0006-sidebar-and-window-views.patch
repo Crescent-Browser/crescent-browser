@@ -3657,7 +3657,17 @@ index 6aab264..6c809c9 100644
    auto* const top_button_separator =
        content_area_view_->AddChildView(std::make_unique<FrameSeparator>());
    // The TopContainer handles the padding distance to the separator so that we
-@@ -193,6 +210,17 @@ VerticalTabStripRegionView::VerticalTabStripRegionView(
+@@ -172,6 +189,9 @@ VerticalTabStripRegionView::VerticalTabStripRegionView(
+   top_button_separator->SetColorId(kColorTabDividerFrameActive);
+   top_button_separator->SetInactiveColorId(kColorTabDividerFrameInactive);
+   top_button_separator_ = top_button_separator;
++  // Crescent: no line between the window buttons' row and the Favorites. The view
++  // stays, hidden: the tab list finds its place by it (AddTabStripView).
++  top_button_separator->SetVisible(false);
+ 
+   bottom_button_container_ = content_area_view_->AddChildView(
+       std::make_unique<VerticalTabStripBottomContainer>(
+@@ -193,6 +213,17 @@ VerticalTabStripRegionView::VerticalTabStripRegionView(
    gemini_button_ =
        content_area_view_->AddChildView(std::make_unique<views::View>());
  
@@ -3675,7 +3685,7 @@ index 6aab264..6c809c9 100644
    // Views that go into the content area above
    // --------------
  
-@@ -229,9 +257,19 @@ VerticalTabStripRegionView::VerticalTabStripRegionView(
+@@ -229,9 +260,19 @@ VerticalTabStripRegionView::VerticalTabStripRegionView(
    }
  
    SetNotifyEnterExitOnChild(true);
@@ -3695,7 +3705,7 @@ index 6aab264..6c809c9 100644
    for (const auto& lock : hover_locks_) {
      lock->ClearRegionViewOnDestruction();
    }
-@@ -314,15 +352,30 @@ bool VerticalTabStripRegionView::IsPositionInWindowCaption(
+@@ -314,15 +355,30 @@ bool VerticalTabStripRegionView::IsPositionInWindowCaption(
      return false;
    }
  
@@ -3729,7 +3739,7 @@ index 6aab264..6c809c9 100644
      gfx::Point point_in_child = point;
      views::View::ConvertPointToTarget(this, bottom_button_container_,
                                        &point_in_child);
-@@ -347,6 +400,8 @@ bool VerticalTabStripRegionView::IsPositionInWindowCaption(
+@@ -347,6 +403,8 @@ bool VerticalTabStripRegionView::IsPositionInWindowCaption(
      if (!child->GetVisible()) {
        continue;
      }
@@ -3738,7 +3748,7 @@ index 6aab264..6c809c9 100644
      if (child == content_area_view_) {
        for (views::View* grandchild : child->children()) {
          if (grandchild->GetVisible() && IsHitInView(grandchild, point)) {
-@@ -468,14 +523,14 @@ views::ProposedLayout VerticalTabStripRegionView::CalculateProposedLayout(
+@@ -468,14 +526,14 @@ views::ProposedLayout VerticalTabStripRegionView::CalculateProposedLayout(
    // Lay out the top button container.
    layout.child_layouts.push_back(
        {.child_view = top_button_container_.get(),
@@ -3755,7 +3765,7 @@ index 6aab264..6c809c9 100644
  
    // Just so that there's never a zero-size tabstrip.
    available.set_height(std::max(1, available.height()));
-@@ -487,8 +542,12 @@ views::ProposedLayout VerticalTabStripRegionView::CalculateProposedLayout(
+@@ -487,8 +545,12 @@ views::ProposedLayout VerticalTabStripRegionView::CalculateProposedLayout(
    }
    layout.child_layouts.push_back(
        {.child_view = content_area_view_.get(),
@@ -3769,7 +3779,7 @@ index 6aab264..6c809c9 100644
    if (organizer_panel_view_) {
      gfx::Rect organizer_bounds = available;
      constexpr int kOrganizerPanelSlideDistance = 24;
-@@ -509,7 +568,10 @@ void VerticalTabStripRegionView::Layout(PassKey) {
+@@ -509,7 +571,10 @@ void VerticalTabStripRegionView::Layout(PassKey) {
  
    // Manually position the resize area as it overlaps views handled by the flex
    // layout.
@@ -3781,7 +3791,7 @@ index 6aab264..6c809c9 100644
                                          0, resize_area_width_,
                                          bounds().height()));
    resize_area_->SetVisible(ShouldShowResizeArea());
-@@ -524,6 +586,11 @@ void VerticalTabStripRegionView::Layout(PassKey) {
+@@ -524,6 +589,11 @@ void VerticalTabStripRegionView::Layout(PassKey) {
  
  gfx::Size VerticalTabStripRegionView::GetMinimumSize() const {
    auto min_size = BaseTabStripRegionView::GetMinimumSize();
@@ -3793,7 +3803,7 @@ index 6aab264..6c809c9 100644
    min_size.set_width((state_controller_->IsCollapsed() || IsAnimatingSize())
                           ? tabs::kVerticalTabStripCollapsedWidth
                           : tabs::kVerticalTabStripUncollapsedMinWidth);
-@@ -533,6 +600,7 @@ gfx::Size VerticalTabStripRegionView::GetMinimumSize() const {
+@@ -533,6 +603,7 @@ gfx::Size VerticalTabStripRegionView::GetMinimumSize() const {
  gfx::Size VerticalTabStripRegionView::CalculatePreferredSize(
      const views::SizeBounds& available_size) const {
    auto size = BaseTabStripRegionView::CalculatePreferredSize(available_size);
@@ -3801,7 +3811,7 @@ index 6aab264..6c809c9 100644
    const auto* controller =
        BrowserAnimationController::From(browser_view()->browser());
    const auto motion =
-@@ -602,6 +670,17 @@ void VerticalTabStripRegionView::OnMouseExited(const ui::MouseEvent& event) {
+@@ -602,6 +673,17 @@ void VerticalTabStripRegionView::OnMouseExited(const ui::MouseEvent& event) {
    HandleMouseExited();
  }
  
@@ -3819,7 +3829,7 @@ index 6aab264..6c809c9 100644
  void VerticalTabStripRegionView::SetOrganizerPanelView(
      std::unique_ptr<views::View> panel_view) {
    CHECK(!organizer_panel_view_);
-@@ -740,6 +819,9 @@ void VerticalTabStripRegionView::OnResize(int resize_amount,
+@@ -740,6 +822,9 @@ void VerticalTabStripRegionView::OnResize(int resize_amount,
      state_controller_->SetIsResizing(true);
    }
    bool previously_collapsed = target_collapse_state_.collapsed;
@@ -3829,7 +3839,7 @@ index 6aab264..6c809c9 100644
    const int proposed_width = starting_width_on_resize_.value() + resize_amount;
    if (done_resizing) {
      starting_width_on_resize_ = std::nullopt;
-@@ -838,8 +920,12 @@ void VerticalTabStripRegionView::SetOrganizerPanelShowPercent(double percent) {
+@@ -838,8 +923,12 @@ void VerticalTabStripRegionView::SetOrganizerPanelShowPercent(double percent) {
  }
  
  void VerticalTabStripRegionView::UpdatePanelClipAndOpacity() {
@@ -3843,7 +3853,7 @@ index 6aab264..6c809c9 100644
      bg->ClipViewToBackground(organizer_panel_view_);
      organizer_panel_view_->layer()->SetOpacity(organizer_panel_show_percent_);
    }
-@@ -857,27 +943,109 @@ void VerticalTabStripRegionView::RegionViewFocusListener::OnDidChangeFocus(
+@@ -857,27 +946,108 @@ void VerticalTabStripRegionView::RegionViewFocusListener::OnDidChangeFocus(
        (focused_now && region_view_->Contains(focused_now))) {
      region_view_->UpdateExpandOnHoverState();
    }
@@ -3887,8 +3897,7 @@ index 6aab264..6c809c9 100644
 +  views::View* list_parent = content_parent->GetViewByID(
 +      crescent::kSidebarListScrollViewId);
 +  if (!list_parent) {
-+    auto list = std::make_unique<views::ScrollView>(
-+        views::ScrollView::ScrollWithLayers::kEnabled);
++    auto list = std::make_unique<crescent::SidebarListScroll>();
 +    list->SetID(crescent::kSidebarListScrollViewId);
 +    list->SetUseContentsPreferredSize(true);
 +    list->SetBackgroundColor(std::nullopt);
@@ -3965,7 +3974,7 @@ index 6aab264..6c809c9 100644
  
    // Pre-set the animation values to the appropriate state.
    auto* const animation_controller =
-@@ -903,6 +1071,7 @@ void VerticalTabStripRegionView::AddTabStripView(
+@@ -903,6 +1073,7 @@ void VerticalTabStripRegionView::AddTabStripView(
  
  std::unique_ptr<views::View> VerticalTabStripRegionView::RemoveTabStripView(
      views::View* view) {
@@ -3973,7 +3982,7 @@ index 6aab264..6c809c9 100644
    on_animation_update_subscription_.reset();
    expand_on_hover_enabled_changed_subscription_.reset();
    omnibox_tab_helper_observation_.Reset();
-@@ -959,13 +1128,28 @@ gfx::Rect VerticalTabStripRegionView::GetTabStripDraggableBounds() const {
+@@ -959,13 +1130,28 @@ gfx::Rect VerticalTabStripRegionView::GetTabStripDraggableBounds() const {
    // Tabs should be draggable from the top of the tab strip to the bottom of the
    // tab strip's max size, saving space for the bottom button container and
    // padding.
@@ -4003,7 +4012,7 @@ index 6aab264..6c809c9 100644
    return tab_strip_draggable_bounds;
  }
  
-@@ -1003,6 +1187,20 @@ void VerticalTabStripRegionView::HandlePaintAsActiveChanged() {
+@@ -1003,6 +1189,20 @@ void VerticalTabStripRegionView::HandlePaintAsActiveChanged() {
  
  void VerticalTabStripRegionView::UpdateExpandOnHoverState(
      std::optional<bool> hovered) {
@@ -4024,7 +4033,7 @@ index 6aab264..6c809c9 100644
    // If not collapsed, then we shouldn't be in or entering the expand on hover
    // state.
    if (!state_controller_->ShouldDisplayVerticalTabs() ||
-@@ -1234,6 +1432,16 @@ void VerticalTabStripRegionView::UnregisterExpandOnHoverLock(
+@@ -1234,6 +1434,16 @@ void VerticalTabStripRegionView::UnregisterExpandOnHoverLock(
    }
  }
  
@@ -5025,7 +5034,7 @@ index 30da598bc5..c97556cd5c 100644
  #include "content/public/browser/navigation_controller.h"
  #include "ui/base/metadata/metadata_impl_macros.h"
  #include "ui/gfx/geometry/rect.h"
-@@ -34,6 +62,42 @@ CreatePinnedTabContainerViewLayout(TabStripOrientation orientation) {
+@@ -34,6 +62,60 @@ CreatePinnedTabContainerViewLayout(TabStripOrientation orientation) {
    return std::make_unique<PinnedTabContainerViewHorizontalLayout>();
  }
  
@@ -5036,8 +5045,9 @@ index 30da598bc5..c97556cd5c 100644
 +// Crescent: behind the header kept on top of the list, the sidebar's backdrop as
 +// it is there, so the rows scrolling up under the header are hidden; and the
 +// Favorites' drop slots, which the container paints under its rows otherwise.
-+// Shown only while the header is kept on top; it then takes the pointer
-+// between the header's views, so a click there reaches no row under it.
++// A fine line along its bottom, as in Arc, says the rows go under it. Shown
++// only while the header is kept on top; it then takes the pointer between the
++// header's views, so a click there reaches no row under it.
 +class CrescentHeaderBackdrop : public views::View {
 +  METADATA_HEADER(CrescentHeaderBackdrop, views::View)
 +
@@ -5051,8 +5061,24 @@ index 30da598bc5..c97556cd5c 100644
 +        &CrescentHeaderBackdrop::WashRepainted, base::Unretained(this)));
 +  }
 +  void OnPaint(gfx::Canvas* canvas) override {
++    painted_wash_origin_ = crescent::SidebarWashOriginIn(this);
 +    crescent::PaintSidebarWashUnder(this, canvas);
 +    container_->CrescentPaintFavoriteSlots(canvas);
++    if (const ui::ColorProvider* colors = GetColorProvider()) {
++      // As wide as the Favorites, and as the line above them.
++      canvas->FillRect(
++          GetMirroredRect(gfx::Rect(
++              0, height() - 1, container_->CrescentFavoriteFullWidth(), 1)),
++          SkColorSetA(colors->GetColor(kColorToolbarButtonIcon), 30));
++    }
++  }
++  // Moved by a transform, which repaints nothing: the part of the sidebar's
++  // backdrop it is over is another one if it is at another place in the sidebar.
++  void Moved() {
++    if (GetVisible() &&
++        painted_wash_origin_ != crescent::SidebarWashOriginIn(this)) {
++      SchedulePaint();
++    }
 +  }
 +
 + private:
@@ -5060,6 +5086,7 @@ index 30da598bc5..c97556cd5c 100644
 +    if (GetVisible()) SchedulePaint();
 +  }
 +  const raw_ptr<const PinnedTabContainerView> container_;
++  std::optional<gfx::Point> painted_wash_origin_;
 +  base::CallbackListSubscription wash_repainted_;
 +};
 +BEGIN_METADATA(CrescentHeaderBackdrop)
@@ -5068,7 +5095,7 @@ index 30da598bc5..c97556cd5c 100644
  }  // namespace
  
  PinnedTabContainerView::PinnedTabContainerView(
-@@ -44,7 +108,7 @@ PinnedTabContainerView::PinnedTabContainerView(
+@@ -44,7 +126,7 @@ PinnedTabContainerView::PinnedTabContainerView(
            collection_node && collection_node->orientation() ==
                                   TabStripOrientation::kHorizontal
                ? DragAxes::kHorizontalOnly
@@ -5077,7 +5104,7 @@ index 30da598bc5..c97556cd5c 100644
            collection_node && collection_node->orientation() ==
                                   TabStripOrientation::kHorizontal
                ? DragLayout::kHorizontal
-@@ -61,6 +125,11 @@ PinnedTabContainerView::PinnedTabContainerView(
+@@ -61,6 +143,11 @@ PinnedTabContainerView::PinnedTabContainerView(
                : TabCollectionAnimatingLayoutManager::AnimationAxis::
                      kHorizontalWrappingVertically,
            /*animate_host_size=*/true))) {
@@ -5089,7 +5116,7 @@ index 30da598bc5..c97556cd5c 100644
    collection_node->set_remove_child_from_node(base::BindRepeating(
        &TabCollectionAnimatingLayoutManager::AnimateAndDestroyChildView,
        base::Unretained(base::to_address(layout_manager_))));
-@@ -73,6 +142,12 @@ PinnedTabContainerView::PinnedTabContainerView(
+@@ -73,6 +160,12 @@ PinnedTabContainerView::PinnedTabContainerView(
                       base::Unretained(this)));
  
    if (orientation_ == TabStripOrientation::kVertical) {
@@ -5102,7 +5129,7 @@ index 30da598bc5..c97556cd5c 100644
      auto* state_controller =
          collection_node_->GetController()->GetStateController();
      CHECK(state_controller);
-@@ -95,6 +170,282 @@ PinnedTabContainerView::LayoutManager::PinnedTabContainerView() const {
+@@ -95,6 +188,282 @@ PinnedTabContainerView::LayoutManager::PinnedTabContainerView() const {
    return static_cast<const class PinnedTabContainerView&>(*host_view());
  }
  
@@ -5385,7 +5412,7 @@ index 30da598bc5..c97556cd5c 100644
  bool PinnedTabContainerView::IsDragging() const {
    if (!collection_node_ || !collection_node_->GetController()) {
      return false;
-@@ -124,6 +475,24 @@ bool PinnedTabContainerView::ShouldSnapToTarget(
+@@ -124,6 +493,24 @@ bool PinnedTabContainerView::ShouldSnapToTarget(
    return views::IsViewClass<SplitTabView>(&child_view);
  }
  
@@ -5410,7 +5437,7 @@ index 30da598bc5..c97556cd5c 100644
  bool PinnedTabContainerView::ShouldAnimateLayout() {
    if (!collection_node_) {
      return false;
-@@ -258,7 +627,8 @@ PinnedTabContainerView::GetLinkDropIndexForCollapsed(
+@@ -258,7 +645,8 @@ PinnedTabContainerView::GetLinkDropIndexForCollapsed(
  std::optional<BrowserRootView::DropIndex>
  PinnedTabContainerView::GetLinkDropIndexForExpanded(
      const gfx::Point& loc_in_container) {
@@ -5420,7 +5447,7 @@ index 30da598bc5..c97556cd5c 100644
  }
  
  void PinnedTabContainerView::ResetCollectionNode() {
-@@ -270,16 +640,348 @@ void PinnedTabContainerView::OnCollapseStateChanged(
+@@ -270,16 +658,361 @@ void PinnedTabContainerView::OnCollapseStateChanged(
      tabs::VerticalTabStripCollapseState state) {
    // Collapsed state only exists for the vertical orientation.
    CHECK_EQ(orientation_, TabStripOrientation::kVertical);
@@ -5663,6 +5690,7 @@ index 30da598bc5..c97556cd5c 100644
 +          views::ScrollView::GradientDirection::kVertical);
 +    }
 +    crescent_list_scrolled_ = {};
++    crescent_list_laid_out_ = {};
 +    crescent_list_synchronizer_.reset();
 +    crescent_list_.SetView(list);
 +    if (list) {
@@ -5671,6 +5699,14 @@ index 30da598bc5..c97556cd5c 100644
 +          list->AddContentsScrolledCallback(base::BindRepeating(
 +              &PinnedTabContainerView::CrescentUpdateStickyHeader,
 +              base::Unretained(this)));
++      // A list laid out with less to scroll goes back without a scrolled
++      // callback, and this container may not be laid out with it.
++      if (auto* laid_out = views::AsViewClass<crescent::SidebarListScroll>(list)) {
++        crescent_list_laid_out_ =
++            laid_out->AddLaidOutCallback(base::BindRepeating(
++                &PinnedTabContainerView::CrescentUpdateStickyHeader,
++                base::Unretained(this)));
++      }
 +    }
 +  }
 +  // The pinned box: the strip's scroll view this container is the content of.
@@ -5749,6 +5785,10 @@ index 30da598bc5..c97556cd5c 100644
 +        strip->CrescentReorderLayers();
 +      }
 +    }
++  }
++  if (auto* backdrop =
++          views::AsViewClass<CrescentHeaderBackdrop>(crescent_header_backdrop_.get())) {
++    backdrop->Moved();
 +  }
 +  if (membership_changed) {
 +    ReorderLayers();
@@ -5849,7 +5889,7 @@ index 6dffe5ad70..97b5fc33bf 100644
    class LayoutManager : public views::LayoutManagerBase {
     protected:
      // views::LayoutManagerBase:
-@@ -43,6 +95,25 @@ class PinnedTabContainerView
+@@ -43,6 +95,27 @@ class PinnedTabContainerView
      const class PinnedTabContainerView& PinnedTabContainerView() const;
    };
  
@@ -5871,11 +5911,13 @@ index 6dffe5ad70..97b5fc33bf 100644
 +  // Favorites grid, painted in the container's coordinates (by the container,
 +  // or by the header's backdrop while the header is kept on top).
 +  void CrescentPaintFavoriteSlots(gfx::Canvas* canvas) const;
++  // The width the Favorites' tiles share (crescent/sidebar_header_policy.h).
++  int CrescentFavoriteFullWidth() const;
 +
    // TabCollectionAnimatingLayoutManager::Delegate:
    bool IsDragging() const override;
    bool IsViewDragging(const views::View& child_view) const override;
-@@ -58,6 +129,8 @@ class PinnedTabContainerView
+@@ -58,6 +131,8 @@ class PinnedTabContainerView
    friend class PinnedTabContainerViewVerticalLayout;
    friend class PinnedTabContainerViewHorizontalLayout;
  
@@ -5884,7 +5926,7 @@ index 6dffe5ad70..97b5fc33bf 100644
    static constexpr int kTabPadding = 4;
  
    // DraggedTabsContainer:
-@@ -82,9 +155,53 @@ class PinnedTabContainerView
+@@ -82,9 +157,52 @@ class PinnedTabContainerView
    std::optional<BrowserRootView::DropIndex> GetLinkDropIndexForExpanded(
        const gfx::Point& loc_in_container);
  
@@ -5898,8 +5940,6 @@ index 6dffe5ad70..97b5fc33bf 100644
 +  crescent::FavoritesArea CrescentFavoritesArea() const;
 +  // The Favorites shown in this Space.
 +  int CrescentFavoriteCount() const;
-+  // The width the Favorites' tiles share (crescent/sidebar_header_policy.h).
-+  int CrescentFavoriteFullWidth() const;
 +  // While the area has a drag: the tiles it brings that are not in the grid yet
 +  // (each a slot the grid has opened), and the place they take (-1: none).
 +  int CrescentNewFavoriteTiles() const;
@@ -5934,6 +5974,7 @@ index 6dffe5ad70..97b5fc33bf 100644
 +  std::unique_ptr<views::ScrollView::ScopedScrollSynchronizer>
 +      crescent_list_synchronizer_;
 +  base::CallbackListSubscription crescent_list_scrolled_;
++  base::CallbackListSubscription crescent_list_laid_out_;
 +  bool crescent_updating_sticky_ = false;
    const TabStripOrientation orientation_;
    raw_ptr<TabCollectionNode> collection_node_ = nullptr;

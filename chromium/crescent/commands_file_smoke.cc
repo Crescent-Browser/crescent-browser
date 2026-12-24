@@ -18,7 +18,10 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
-#include <unistd.h>
+#include "build/build_config.h"
+#if BUILDFLAG(IS_POSIX)
+#include <unistd.h>  // _exit
+#endif
 
 #include <algorithm>
 #include <chrono>
@@ -57,6 +60,7 @@
 #include "crescent/link_file_routes.h"
 #include "crescent/live_folder_file_entries.h"
 #include "crescent/script_runner.h"
+#include "crescent/smoke_files.h"
 #include "url/gurl.h"
 
 namespace {
@@ -667,11 +671,12 @@ void TheFileIsNeverWrittenByCrescent() {
 }
 
 void ASymbolicLinkIsRead() {
+  if (!crescent::SymbolicLinksAllowedForTesting("a linked commands.jsonc is read, noted and watched")) return;
   World w;
   const base::FilePath target = w.dir.GetPath().AppendASCII("dotfiles/commands.jsonc");
   Write(target, R"({"commands": [{"id": "user.link", "title": "Linked", "url": "https://link.example"}]})");
   base::CreateDirectory(w.Config());
-  Check(symlink(target.value().c_str(), w.Commands().value().c_str()) == 0, "made a link");
+  Check(crescent::MakeSymbolicLinkForTesting(target, w.Commands()), "made a link");
   Attached attached(w.Options());
   Check(attached.Status()->state == config::FileState::kSymlink && attached.Status()->symlink && Entries().size() == 1 && Entries()[0].id == "user.link", "a link is read and noted");
   Write(target, R"({"commands": [{"id": "user.link", "title": "Linked Again", "url": "https://link.example"}]})");

@@ -50,7 +50,7 @@ MovePage PageInAMove(bool pinned, bool is_web_page, bool is_pin_address) {
 bool CommitHeld(MoveStep committed, const MoveDisk& disk) {
   switch (committed) {
     case MoveStep::kJournalCommitted:
-      return disk.journal_present;
+      return disk.journal_present && disk.old_has_space;  // (an interrupted move is taken back to the old Profile's file: the Space is in it before the other takes anything)
     case MoveStep::kReceivingCommitted:
       return disk.journal_present && disk.receiving_has_adopted;
     case MoveStep::kOldCommitted:
@@ -62,6 +62,17 @@ bool CommitHeld(MoveStep committed, const MoveDisk& disk) {
     default:
       return true;
   }
+}
+
+std::optional<MoveDisk> MoveDiskFrom(const MoveJournalEntry& entry, const MoveFile& local_state, const MoveFile& receiving, const MoveFile& old_profile) {
+  const auto says = [](const MoveFile& file) { return file.text && IsJsonObjectText(*file.text); };
+  const bool receiving_new = receiving.missing && !receiving.text;
+  if (!says(local_state) || !says(old_profile) || (!receiving_new && !says(receiving))) return std::nullopt;
+  MoveDisk disk;
+  disk.journal_present = LocalStateHasEntry(*local_state.text, entry);
+  disk.receiving_has_adopted = !receiving_new && PreferencesHaveSpace(*receiving.text, entry.adopted);
+  disk.old_has_space = PreferencesHaveSpace(*old_profile.text, entry.space);
+  return disk;
 }
 
 std::vector<MoveStep> RecoveryAfterUnheldCommit(MoveStep failed) {

@@ -91,6 +91,16 @@ inline int CommandBarPageScore(std::u16string_view query,
   return std::max(title_score, url_score);
 }
 
+// Whether a suggested address is offered for what was typed. A file on this computer is offered only to someone typing a path or a file: address: history keeps
+// every one that was opened, and the numbers and letters in their paths matched anything ("8500 x 5" had a map preview in a temporary folder as its first row,
+// which Return would have opened). Files that are pinned or open have rows of their own, and a search of the history (@history) finds the others.
+inline bool CommandBarOffersAddress(std::u16string_view typed, const GURL& url) {
+  if (!url.SchemeIsFile()) return true;
+  const std::u16string query = CommandBarFold(typed);
+  if (query.starts_with(u"file:") || query.starts_with(u"/") || query.starts_with(u"~") || query.starts_with(u"\\\\")) return true;
+  return query.size() >= 3 && base::IsAsciiAlpha(query[0]) && query[1] == u':' && (query[2] == u'\\' || query[2] == u'/');  // C:\ on Windows
+}
+
 // First letters of a label's words ("Show / Hide Sidebar" -> "shs").
 inline std::u16string CommandBarInitials(std::u16string_view label) {
   std::u16string initials;

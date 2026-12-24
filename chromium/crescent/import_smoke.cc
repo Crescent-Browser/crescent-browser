@@ -25,8 +25,7 @@ int main(int argc, char** argv) {
     return 2;
   }
   std::string text;
-  if (!base::ReadFileToString(base::FilePath::FromUTF8Unsafe(arguments[0]),
-                              &text))
+  if (!base::ReadFileToString(base::FilePath(arguments[0]), &text))
     return 2;
   auto value = base::JSONReader::Read(text, base::JSON_PARSE_RFC);
   if (!value || !value->is_dict())

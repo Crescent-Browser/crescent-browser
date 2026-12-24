@@ -225,6 +225,8 @@ inline constexpr int kModePillViewID = 2202;  // The mode that is on, hidden whi
 inline constexpr int kModeSettingViewId = 2247;  // Settings > Advanced > Mode: the popup, found again to keep the focus.
 std::unique_ptr<views::View> CreateSpaceSwitcher(BrowserWindowInterface* browser);
 void RefreshSpaceSwitcher(BrowserWindowInterface* browser);
+// The person scrolled the row (its scroll area's contents): it no longer brings the shown Space's icon into view by itself.
+void SpaceRowScrolledByHand(views::View* row);
 void ShowSpaceIconPicker(BrowserWindowInterface* browser, std::string id);
 void ShowProfileIconPicker(BrowserWindowInterface* browser);
 void CloseLibrary(BrowserWindowInterface* browser);
