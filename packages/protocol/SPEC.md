@@ -271,7 +271,7 @@ design, what each client does, and the rejected options.
 - **Limits** (`OPEN_TABS_FULL`, checked before `STATE_FULL`): per device at most **200** held tabs in one Space, **500** in all, and **256 KiB** of their node sizes (6.8). An op that would
   take its device past one is a no-op; one that shrinks always applies. A device publishes its most recently used tabs first and stays under the limits itself.
 - **Device labels.** The collection `devices` holds `{name (1–64 bytes), platform? (^[a-z0-9]{1,32}$)}` under the device's own id, no `scope`; a `collection.put` under another device's id is
-  `NOT_OWNER`, any other shape `INVALID_OP`; any member may `collection.delete` one (cleanup after a revocation). The name is what the person calls the device ("Computer", "iPhone"; a computer's default is its kind, never its host name); it
+  `NOT_OWNER`, any other shape `INVALID_OP`; any member may `collection.delete` one (cleanup after a revocation). The name is what the person calls the device ("Study Mac mini", "iPhone"; a computer's default is the name its system has for it, else "Computer"); it
   travels only inside sealed commands and snapshots, like every node.
 - **Versioning.** A command that uses `hold`, `tab.close`, `tab.forget` or the `devices` collection MUST carry `minReaderVersion ≥ 4`; sealing raises it (as for captures, 6.9), and a snapshot
   of a state with a held tab, or with a `devices` collection (a device label, or the key alone with no label in it), says 4 (`BAD_SNAPSHOT` if it says less): what a version-3 reader

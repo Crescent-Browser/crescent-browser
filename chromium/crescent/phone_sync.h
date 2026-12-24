@@ -62,7 +62,12 @@ class ShareStore {
   // Starts reading the file, once.
   void EnsureLoaded();
   bool loaded() const { return state_.loaded(); }
-  ShareSettings settings() const { return state_.settings(); }
+  // (with the name the system has for this computer, as it was when the browser started)
+  ShareSettings settings() const {
+    ShareSettings out = state_.settings();
+    out.system_name = system_name_;
+    return out;
+  }
   // The last write failed: the choice holds until the browser quits, and Settings says it was not kept.
   bool write_failed() const { return state_.write_failed(); }
   void SetOpenTabs(bool share);
@@ -77,6 +82,7 @@ class ShareStore {
   void OnRead(std::optional<std::string> text);
   void OnWritten(uint64_t write, bool ok);
   ShareState state_;
+  std::string system_name_;
   bool loading_ = false;
   uint64_t writes_ = 0;
   scoped_refptr<base::SequencedTaskRunner> runner_;  // every read and write of the file, in the order they were asked

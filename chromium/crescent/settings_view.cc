@@ -7040,7 +7040,7 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
     auto* name_row = Row(card, u"This computer’s name");
     auto* field = name_row->AddChildView(std::make_unique<views::Textfield>());
     field->SetDefaultWidthInChars(18);
-    field->SetPlaceholderText(u"Computer");
+    field->SetPlaceholderText(base::UTF8ToUTF16(phone_sync::ShownComputerName("", share.system_name)));  // the name the others show while none is typed
     field->SetText(base::UTF8ToUTF16(share.name));
     field->SetEnabled(loaded);
     field->GetViewAccessibility().SetName(u"This computer’s name");
