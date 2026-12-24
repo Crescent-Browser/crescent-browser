@@ -108,7 +108,8 @@ try {
   await pause(1500);
   const markA = (await trace()).length;
   await startBrowser();
-  const PXhub = `${P}_${PX}`, PYhub = `${P}_${PY}`;
+  // (a page the browser makes from an edit that names a UUID is adopted under that id: the Hub's id of it is the UUID itself, not "<profile>_<uuid>")
+  const PXhub = PX, PYhub = PY;
   const rescued = await waited(async () => { const t = await hubTree(); return liveNode(t, PXhub) && t.get(PXhub).parent === S1 && liveNode(t, PYhub) && t.get(PYhub).parent === S1; }, 240000);
   check('(a) the pages added to the deleted Space are in the first Space of the Profile on the Hub', rescued !== null, rescued === null ? 'not within 240 s' : rescued + ' s');
   const treeA = await hubTree();
@@ -132,7 +133,7 @@ try {
   command([...trashOps([QP], Q), ...trashOps([QS], Q)]);
   await pause(1500);
   await startBrowser();
-  const QXhub = `${Q}_${QX}`;
+  const QXhub = QX;
   const homeOf = t => { const n = t.get(QXhub); const space = n && t.get(n.parent); return space && space.type === 'space' && space.parent === Q && space.meta?.name === 'Home' && !inTrash(t, space) ? space : null; };
   const madeHome = await waited(async () => homeOf(await hubTree()) !== null, 240000);
   check('(c) the page is in a Space called Home of that Profile on the Hub', madeHome !== null, madeHome === null ? 'not within 240 s' : madeHome + ' s');
