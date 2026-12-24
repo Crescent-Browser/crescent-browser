@@ -18,6 +18,8 @@
 #include "crescent/mac_sync_policy.h"
 #include "crescent/mass_removal_policy.h"
 #include "crescent/phone_sync_collect.h"
+#include "crescent/removal_markers.h"
+#include <native/core/sync/removals.h>
 #include "crescent/site_icon_sync_policy.h"
 #include "crescent/unplaced_policy.h"
 #include "crescent/welcome_window_policy.h"
@@ -638,6 +640,11 @@ void RealMacRun() {
   Check(!LeaveOut(&none_left, {"pa", "pb"}), "with every Profile left out nothing may be sent");
   Check(LeaveOut(&looked, {"pb"}) && looked.covered == std::set<std::string>{"pa"} && looked.removed_spaces.size() == 1 && looked.removed_spaces.count("s1") && looked.emptied.empty() && looked.nodes.size() == 5 && looked.nodes.back().id == "space-pb", "one that could not be written is left out, the other is sent");
   Check(looked.removals.size() == 1 && looked.removals.count("n1") && looked.removed_pins.size() == 1 && looked.removed_pins.count("pa") && looked.no_open_tabs == std::set<std::string>{"pa"}, "(finding 2) what the person deleted from a Profile that could not be written is not sent: its markers, pin notes and tab-less mark go with it, those of the other stay");
+  {
+    // Other correctness: the host's rule for a marker's id and the core's say the same (the host's cannot include the core's: the two are compared here), "-" and the length limit included.
+    for (const std::string id : {"", "-", "--", "a", "A_b-9", "abcdefghijklmnopqrst", "abcdefghijklmnopqrstu", "a b", "a/b", "caf\xc3\xa9", "0123456789ABCDEF"})
+      Check(crescent::removals::ValidMarkerId(id) == crescent::sync::ValidMarkerId(id), "the host and the core agree on the marker id \"" + id + "\"");
+  }
   {
     // Other correctness: a Space that went as an empty marked container (kRemoveEmpty) is told like one deleted as it was (SpacesGone::Add).
     crescent::sync::PublishSnapshot before;

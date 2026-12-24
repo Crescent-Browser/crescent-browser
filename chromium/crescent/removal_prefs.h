@@ -23,7 +23,9 @@ namespace crescent {
 // (kRemovalMarkersPref, in workspace_registry.h: the Profile's list of {"id","thing","type"[,"vault","hub"]}, the deletions the person made here that sync has not finished with.)
 // The markers as the Profile has them (an entry that is not whole is left out).
 std::vector<removals::Marker> ReadRemovalMarkers(PrefService* prefs);
-// Writes the list (no commit).
+// How many entries of the list were not whole when it was last read: they are kept as they are, not used, and told in the log. 0 when all were.
+size_t InvalidMarkerCount();
+// Writes the list (no commit). An entry of the stored list that is not a whole marker stays in it.
 void WriteRemovalMarkers(PrefService* prefs, const std::vector<removals::Marker>& markers);
 
 // A marker for a thing the person deleted (its id made now: a pin removed this moment gets its marker written with the next pass of the kept pins).

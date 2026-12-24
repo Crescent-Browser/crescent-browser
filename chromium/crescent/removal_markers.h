@@ -59,8 +59,9 @@ struct Marker {
   std::string vault, hub;
 };
 
+// (The sync core's own validator, native/core/sync/removals.h, is the rule; this one cannot include it and must say the same: mac_sync_smoke checks that both agree. "-" is reserved there: it never names a deletion.)
 inline bool ValidMarkerId(const std::string& id) {
-  if (id.empty() || id.size() > 20) return false;
+  if (id.empty() || id.size() > 20 || id == "-") return false;
   return std::all_of(id.begin(), id.end(), [](char c) { return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '-'; });
 }
 inline bool ValidMarkerType(const std::string& type) { return type == kPin || type == kFolder || type == kSpace; }

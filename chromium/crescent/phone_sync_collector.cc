@@ -1075,7 +1075,11 @@ RescueRun RescueOrphansNow(const crescent::sync::HubCall& call, const std::strin
     }
     ++run.commands;
   }
-  if (run.commands > 0) call("sync", "{}");
+  if (run.commands > 0) {
+    // The moves are only commands until the Hub has taken them: a sync that does not go through is told, and the round is tried again.
+    const std::optional<base::DictValue> synced = base::JSONReader::ReadDict(call("sync", "{}"), base::JSON_PARSE_RFC);
+    if (!synced || !synced->FindBool("ok").value_or(false)) run.error = "SYNC_FAILED";
+  }
   return run;
 }
 

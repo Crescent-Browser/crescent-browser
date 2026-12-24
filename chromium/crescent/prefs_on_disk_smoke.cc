@@ -181,6 +181,21 @@ void EveryThingGetsItsOwnMarker() {
     crescent::MarkDeleted(prefs.get(), "pin", {"i1", "i2"});  // (as before this block, for the check below)
   }
 
+  // Other correctness: an entry that is not a whole marker (an id the core refuses, "-" included, or one that is too long) is not used, is told, and stays in the list when the list is written again.
+  {
+    prefs->ClearPref(crescent::kRemovalMarkersPref);
+    base::ListValue stored;
+    stored.Append(base::DictValue().Set("id", "-").Set("thing", "bad1").Set("type", "pin"));
+    stored.Append(base::DictValue().Set("id", std::string(40, 'x')).Set("thing", "bad2").Set("type", "pin"));
+    stored.Append(base::DictValue().Set("id", "GOODONE").Set("thing", "good").Set("type", "pin"));
+    prefs->SetList(crescent::kRemovalMarkersPref, std::move(stored));
+    Check(crescent::ReadRemovalMarkers(prefs.get()).size() == 1 && crescent::InvalidMarkerCount() == 2, "the two entries that are not whole are not used, and are counted");
+    crescent::MarkDeleted(prefs.get(), "pin", {"another"});  // (writes the list again)
+    Check(prefs->GetList(crescent::kRemovalMarkersPref).size() == 4 && crescent::ReadRemovalMarkers(prefs.get()).size() == 2, "and the list written again still holds them");
+    prefs->ClearPref(crescent::kRemovalMarkersPref);
+    crescent::MarkDeleted(prefs.get(), "pin", {"i1", "i2"});  // (as before this block, for the check below)
+  }
+
   // A marker has a random id of at most 29 characters of A-Za-z0-9_-, and the same thing never has two.
   for (const crescent::removals::Marker& marker : crescent::ReadRemovalMarkers(prefs.get())) Check(crescent::removals::ValidMarkerId(marker.id), "a marker's id can be carried");
   crescent::MarkDeleted(prefs.get(), "pin", {"i1"});

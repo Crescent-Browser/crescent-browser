@@ -1355,7 +1355,7 @@ void MacSync::RescueAfterRound() {
             self->rescue_state_ = std::move(run.state);
             if (run.commands > 0) self->Qa(base::DictValue().Set("event", "orphans-moved").Set("count", static_cast<int>(run.commands)));
             if (!run.error.empty()) self->Qa(base::DictValue().Set("event", "orphans-refused").Set("error", run.error));
-            if (run.waiting > 0 || run.commands > 0) {
+            if (run.waiting > 0 || run.commands > 0 || !run.error.empty()) {  // (a refusal or a sync that did not go through is tried again: nothing else would ask)
               base::SequencedTaskRunner::GetCurrentDefault()->PostDelayedTask(FROM_HERE, base::BindOnce([](base::WeakPtr<MacSync> self) {
                 if (!self) return;
                 self->requested_ = true;  // look again: what moved is the browser's to take, and what is waiting is seen a minute

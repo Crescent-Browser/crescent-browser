@@ -114,25 +114,49 @@ void WriteList(PrefService* prefs, const char* key, base::DictValue value, remov
 
 }  // namespace
 
+namespace {
+// One entry of the list as a marker; false when it is not whole (an id that cannot be carried, a thing that is too long, a type that is none).
+bool MarkerOf(const base::Value& value, removals::Marker* marker) {
+  const base::DictValue* dict = value.GetIfDict();
+  if (!dict) return false;
+  marker->id = Text(*dict, "id");
+  marker->thing = Text(*dict, "thing");
+  marker->type = Text(*dict, "type");
+  marker->vault = Text(*dict, "vault");
+  marker->hub = Text(*dict, "hub");
+  return removals::MarkerIsWhole(*marker);
+}
+size_t g_invalid_markers = 0;
+}  // namespace
+
 std::vector<removals::Marker> ReadRemovalMarkers(PrefService* prefs) {
   std::vector<removals::Marker> out;
   if (!prefs->FindPreference(kRemovalMarkersPref)) return out;
+  size_t invalid = 0;
   for (const base::Value& value : prefs->GetList(kRemovalMarkersPref)) {
-    const base::DictValue* dict = value.GetIfDict();
-    if (!dict) continue;
     removals::Marker marker;
-    marker.id = Text(*dict, "id");
-    marker.thing = Text(*dict, "thing");
-    marker.type = Text(*dict, "type");
-    marker.vault = Text(*dict, "vault");
-    marker.hub = Text(*dict, "hub");
-    if (removals::MarkerIsWhole(marker)) out.push_back(std::move(marker));
+    if (MarkerOf(value, &marker)) out.push_back(std::move(marker));
+    else ++invalid;
   }
+  // An entry that is not whole is not used, and is not thrown away: it stays in the list (WriteRemovalMarkers) and is told, once for each change of how many there are.
+  if (invalid != g_invalid_markers) LOG(ERROR) << "removals: " << invalid << " deletion marker(s) in the preferences are not valid; they are kept and not used";
+  g_invalid_markers = invalid;
   return out;
+}
+
+size_t InvalidMarkerCount() {
+  return g_invalid_markers;
 }
 
 void WriteRemovalMarkers(PrefService* prefs, const std::vector<removals::Marker>& markers) {
   base::ListValue list;
+  // What the list holds that is not a whole marker stays as it is.
+  if (prefs->FindPreference(kRemovalMarkersPref)) {
+    for (const base::Value& value : prefs->GetList(kRemovalMarkersPref)) {
+      removals::Marker unused;
+      if (!MarkerOf(value, &unused)) list.Append(value.Clone());
+    }
+  }
   for (const removals::Marker& marker : markers) {
     base::DictValue dict;
     dict.Set("id", marker.id);
@@ -194,8 +218,13 @@ void SetSidebarFolders(PrefService* prefs, base::DictValue folders, removals::Wh
 bool CheckingRemovals() {
   static const bool on = [] {
     if (!base::CommandLine::InitializedForCurrentProcess()) return false;
+#if !defined(OFFICIAL_BUILD)
+    // A test's check: never in an official (release) build, and only with --use-mock-keychain, like the other QA switches.
     const base::CommandLine* line = base::CommandLine::ForCurrentProcess();
-    return line && (line->HasSwitch("crescent-check-removals") || line->HasSwitch("crescent-phone-sync-qa"));
+    return line && line->HasSwitch("use-mock-keychain") && (line->HasSwitch("crescent-check-removals") || line->HasSwitch("crescent-phone-sync-qa"));
+#else
+    return false;
+#endif
   }();
   return on;
 }
