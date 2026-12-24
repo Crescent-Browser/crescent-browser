@@ -1056,8 +1056,13 @@ Json DesktopHub::Call(const std::string& action, const Json& raw_args) {
     }
     if (action == "tree") {
       const std::string parent = StrOf(args, "parent");
-      return parent.empty() ? core_->ViewJson() : core_->ChildrenJson(parent);
+      if (!parent.empty()) return core_->ChildrenJson(parent);
+      Json view = core_->ViewJson();
+      // What the confirmed state shows of removals (removals.h): the host's apply round removes something only on this, never on its absence from the view alone.
+      if (IsOk(view) && core_->replica()) view.Set("evidence", core_->RemovalEvidenceJson());
+      return view;
     }
+    if (action == "confirmedTree") return core_->ConfirmedViewJson();  // what the Hub has accepted, without this computer's own commands still waiting (publisher.h: RepairRemovals)
     if (action == "themeRecords") {
       const Json status = core_->Status();
       const Json* blocked = status.Get("blocked");

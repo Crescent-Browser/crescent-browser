@@ -4832,6 +4832,21 @@ void WindowPinsSync() {
     CHECK(PinReportReplaces(PinChangeKind::kPinnedHere, true, PinChangeKind::kPin, false));
     CHECK(PinReportReplaces(PinChangeKind::kPinnedHere, true, PinChangeKind::kEdit, true));
   }
+  {
+    // Review 2: a cancelled close leaves nothing behind; the newest attempt's own pin and reason count, in both orders.
+    using crescent::removals::Why;
+    crescent::PinClosingState a;
+    a.Begin("pin-1", Why::kApplied);
+    a.Cancel();
+    CHECK(!a.Gone());
+    a.Begin("pin-2", Why::kPersonDeleted);  // the person's attempt after another computer's was cancelled
+    CHECK(a.Gone() && a.Gone()->first == "pin-2" && a.Gone()->second == Why::kPersonDeleted);
+    crescent::PinClosingState b;
+    b.Begin("pin-1", Why::kPersonDeleted);
+    b.Cancel();
+    b.Begin("pin-1", Why::kApplied);  // another computer's attempt after the person's was cancelled
+    CHECK(b.Gone() && b.Gone()->second == Why::kApplied && !crescent::removals::WritesMarker(b.Gone()->second));
+  }
   std::cout << "WINDOW_PINS_SYNC_PASS\n";
   // A split view's row (crescent/split_row.h).
   {
@@ -6563,7 +6578,8 @@ void SpaceDeletePolicy() {
     CHECK(!UnloadedPageShowsNothing(true, false, false));  // a saved data: document or extension page
     CHECK(!UnloadedPageShowsNothing(true, true, true) && !UnloadedPageShowsNothing(false, false, true));  // a page on its way in
     // Every refused deletion of a Space another computer made is asked for again, not only a Profile's last.
-    CHECK(SyncDeletionWaits(true, false) && !SyncDeletionWaits(true, true) && !SyncDeletionWaits(false, false));
+    CHECK(SyncDeletionWaits(true, false, false) && !SyncDeletionWaits(true, false, true) && !SyncDeletionWaits(false, false, false));
+    CHECK(SyncDeletionWaits(false, true, false) && !SyncDeletionWaits(false, true, true));  // (a marked Space or folder that has to be empty is asked for again too)
     // Sync asks for a Profile's last Space to go every round; the same Space is tried once in a few minutes (no repeated note, nothing worked out again), and again after a clock that went back.
     CHECK(MaySyncTryDeletion(0, 1000));
     CHECK(!MaySyncTryDeletion(1000, 1000 + 1) && !MaySyncTryDeletion(1000, 1000 + kSyncDeletionRetryMs - 1) && MaySyncTryDeletion(1000, 1000 + kSyncDeletionRetryMs) && MaySyncTryDeletion(5000, 1000));

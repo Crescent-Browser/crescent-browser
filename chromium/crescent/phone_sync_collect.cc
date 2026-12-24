@@ -6,7 +6,10 @@
 #include <set>
 #include <string_view>
 
+#include "base/files/file_util.h"
+#include "base/files/important_file_writer.h"
 #include "base/hash/hash.h"
+#include "crescent/phone_sync_files.h"
 #include "base/hash/sha1.h"
 #include "base/json/json_reader.h"
 #include "base/json/json_writer.h"
@@ -223,6 +226,14 @@ std::optional<std::string> NodeIds::RawId(const std::string& profile, const std:
   return key.substr(prefix.size());
 }
 
+// A SHA-1 of the text shaped as a UUID (as crescent/browser_import.cc's ImportUUID does): a made-up local id, not a security digest.
+std::string AdoptedRawId(const std::string& profile, const std::string& hub_id, int salt) {
+  std::string hex = base::ToLowerASCII(base::HexEncode(base::SHA1HashString("crescent/phone-sync/" + profile + "/" + hub_id + "#" + base::NumberToString(salt))));
+  hex[12] = '5';
+  hex[16] = '8';
+  return hex.substr(0, 8) + "-" + hex.substr(8, 4) + "-" + hex.substr(12, 4) + "-" + hex.substr(16, 4) + "-" + hex.substr(20, 12);
+}
+
 std::string NodeIds::Adopt(const std::string& profile, const std::string& hub_id, const std::function<bool(const std::string& raw)>& taken) {
   if (std::optional<std::string> raw = RawId(profile, hub_id); raw && base::Uuid::ParseLowercase(*raw).is_valid()) {
     return *raw;  // one the browser had (it comes back with its id), or one already made
@@ -232,13 +243,7 @@ std::string NodeIds::Adopt(const std::string& profile, const std::string& hub_id
     raw = uuid.AsLowercaseString();
   }
   // Anything else (or a UUID the Profile already uses for something else) gets one made from it: the same text always gives the same id, unless that one is taken too.
-  for (int salt = 0; raw.empty() || taken(raw) || hub_of_.contains(profile + "_" + raw); ++salt) {
-    // A SHA-1 of the text shaped as a UUID (as crescent/browser_import.cc's ImportUUID does): a made-up local id, not a security digest.
-    std::string hex = base::ToLowerASCII(base::HexEncode(base::SHA1HashString("crescent/phone-sync/" + profile + "/" + hub_id + "#" + base::NumberToString(salt))));
-    hex[12] = '5';
-    hex[16] = '8';
-    raw = hex.substr(0, 8) + "-" + hex.substr(8, 4) + "-" + hex.substr(12, 4) + "-" + hex.substr(16, 4) + "-" + hex.substr(20, 12);
-  }
+  for (int salt = 0; raw.empty() || taken(raw) || hub_of_.contains(profile + "_" + raw); ++salt) raw = AdoptedRawId(profile, hub_id, salt);
   if (profile + "_" + raw != hub_id) {
     Bind(profile + "_" + raw, hub_id);
   }
@@ -250,13 +255,13 @@ CollectedSpace CollectedSpaceOf(const base::DictValue& record) {
     const std::string* found = record.FindString(key);
     return found ? *found : std::string();
   };
-  return {text("id"), text("name"), text("icon"), record.FindBool(kSpaceStandInKey).value_or(false)};
+  return {text("id"), text("name"), text("icon"), record.FindBool(kSpaceStandInKey).value_or(false), StandInInheritedPins(record)};
 }
 
 bool StandInIsClaimed(const CollectedProfile& profile, const CollectedSpace& space) {
   const bool pin = std::any_of(profile.pins.begin(), profile.pins.end(), [&](const CollectedPin& one) {
     const std::string_view url = one.url;
-    return !one.favorite && one.space == space.id && url.substr(0, url.find_first_of("?#")) != kGuideURL;
+    return !one.favorite && one.space == space.id && !space.inherited_pins.contains(one.identity) && url.substr(0, url.find_first_of("?#")) != kGuideURL;
   });
   return pin || std::any_of(profile.folders.begin(), profile.folders.end(), [&](const CollectedFolder& folder) { return !folder.local_welcome && folder.space == space.id; });
 }
@@ -315,6 +320,23 @@ std::optional<CollectedProfile> ParseWindowlessProfile(std::string_view preferen
       for (const base::Value& entry : *removed)
         if (entry.is_string()) out->removed_pins.insert(entry.GetString());
     }
+    if (const base::ListValue* markers = crescent->FindList("removal_markers")) {
+      for (const base::Value& entry : *markers) {
+        const base::DictValue* dict = entry.GetIfDict();
+        if (!dict) continue;
+        const auto text = [dict](const char* key) {
+          const std::string* field = dict->FindString(key);
+          return field ? *field : std::string();
+        };
+        crescent::removals::Marker marker;
+        marker.id = text("id");
+        marker.thing = text("thing");
+        marker.type = text("type");
+        marker.vault = text("vault");
+        marker.hub = text("hub");
+        if (crescent::removals::MarkerIsWhole(marker)) out->markers.push_back(std::move(marker));
+      }
+    }
   }
   return out;
 }
@@ -333,7 +355,7 @@ std::string ParseProfileIdClaim(std::string_view preferences) {
   return ReadProfileIdClaim(preferences).value_or(std::string());
 }
 
-void AppendProfile(const CollectedProfile& read, crescent::sync::PublishSnapshot* snapshot, const NodeIds* ids, bool covered) {
+void AppendProfile(const CollectedProfile& read, crescent::sync::PublishSnapshot* snapshot, const NodeIds* ids, bool covered, crescent::removals::Noted* noted) {
   if (read.id.empty()) {
     return;
   }
@@ -372,6 +394,22 @@ void AppendProfile(const CollectedProfile& read, crescent::sync::PublishSnapshot
   // The browser keeps its pins across restarts and notes those removed (crescent/kept_pins.h), so that a pin lost at a start is told from one the person removed.
   snapshot->pins_kept = true;
   for (const std::string& identity : profile.removed_pins) snapshot->removed_pins[profile.id].insert(node_id(identity));
+  // The deletions the person made here (docs/plans/removals-without-questions.md, 7.1): a thing the browser lacks with no marker was lost, and is brought back. A Profile that is not read cannot say what
+  // is in its folders and pins, only its Spaces.
+  if (noted && noted->on) {
+    snapshot->removals_noted = true;
+    std::vector<crescent::removals::Marker> markers = read.markers;
+    crescent::removals::Present present;
+    for (const CollectedSpace& space : profile.spaces) present.spaces.insert(space.id);
+    for (const CollectedFolder& folder : profile.folders) present.folders.insert(folder.id);
+    for (const CollectedPin& pin : profile.pins) present.pins.insert(pin.identity);
+    crescent::removals::DropPresent(&markers, present, covered, covered, true, &noted->withdrawn);
+    const crescent::removals::Use use = crescent::removals::UseMarkers(markers, noted->vault, noted->file, [&](const std::string&, const std::string& thing) { return node_id(thing); });
+    for (const auto& [hub, marker] : use.removals) snapshot->removals[hub] = {.marker = marker, .profile = profile.id};  // (the Profile whose preferences hold the marker: the mark names it)
+    noted->use.finished.insert(use.finished.begin(), use.finished.end());
+    noted->use.other_vault.insert(use.other_vault.begin(), use.other_vault.end());
+    noted->use.contradicted.insert(use.contradicted.begin(), use.contradicted.end());
+  }
 
   std::set<std::string> space_ids;
   std::set<std::string> unclaimed_stand_ins;  // Spaces kept only as a place to open pages in: nothing of theirs is published, their open tabs included (a web tab opened there does not claim one)
@@ -384,7 +422,7 @@ void AppendProfile(const CollectedProfile& read, crescent::sync::PublishSnapshot
     // One that stands for a Space of the Hub (mac_sync.cc: BindStandIns, once the Hub's Profile got its first) is that Space.
     if (space.stand_in && !(ids && ids->IsBound(profile.id, space.id)) && !StandInIsClaimed(profile, space)) {
       unclaimed_stand_ins.insert(space.id);
-      continue;
+      snapshot->stand_in_spaces.insert(node_id(space.id));  // a node of the snapshot the publisher never sends (PublishSnapshot::stand_in_spaces); the Hub's Spaces are made all the same
     }
     if (!space_ids.insert(space.id).second) {
       continue;
@@ -421,6 +459,13 @@ void AppendProfile(const CollectedProfile& read, crescent::sync::PublishSnapshot
     }
     return folder_ids.contains(folder) ? folder : space_ids.contains(space) ? space : default_space;
   };
+  // Whether the place a pin or folder says it has is not here, so that it is shown somewhere else: the folder it names is gone (it shows at the top of its Space), or it names no folder and its Space is gone (it is put in the first
+  // Space). Either is not its place, and sending where it is shown would be a move the person never made. (The local welcome folder is a place: it syncs under its nearest shared parent.)
+  auto OwnPlaceMissing = [&](const std::string& folder, const std::string& space) {
+    if (default_space.empty()) return false;
+    if (!folder.empty()) return !folder_ids.contains(folder) && !local_folders.contains(folder);
+    return !space_ids.contains(space);
+  };
   const std::string favorites = "fav:" + profile.id;
   std::map<std::string, Under> under;  // by the parent's raw id (or the Favorites list's)
   std::set<std::string> seen_folders;
@@ -430,6 +475,7 @@ void AppendProfile(const CollectedProfile& read, crescent::sync::PublishSnapshot
       continue;
     }
     const std::string parent = shared_parent(folder.parent, folder.space);
+    if (noted && OwnPlaceMissing(folder.parent, folder.space)) snapshot->displaced.insert(node_id(folder.id));
     under[parent].folders.push_back(i);
   }
   std::set<std::string> pin_ids;
@@ -441,6 +487,8 @@ void AppendProfile(const CollectedProfile& read, crescent::sync::PublishSnapshot
       continue;
     }
     const std::string parent = pin.favorite ? favorites : shared_parent(pin.folder, pin.space);
+    // (a pin in a stand-in that is not the person's is one the browser put there because its own Space was lost)
+    if (noted && !pin.favorite && (OwnPlaceMissing(pin.folder, pin.space) || pin.put_elsewhere || unclaimed_stand_ins.contains(pin.space))) snapshot->displaced.insert(node_id(pin.identity));
     under[parent].pins.push_back(i);
   }
 
@@ -568,6 +616,13 @@ uint64_t SnapshotKey(const crescent::sync::PublishSnapshot& snapshot, bool with_
   }
   for (const auto& [id, owner] : snapshot.removed_spaces) {
     text += "R" + id + "\t" + owner + "\n";
+  }
+  // A new marker is something to send, though no node changed.
+  if (snapshot.removals_noted) {
+    text += "M\n";
+    for (const auto& [id, removal] : snapshot.removals) {
+      text += "M" + id + "\t" + removal.marker + "\t" + removal.profile + "\n";
+    }
   }
   for (const crescent::sync::PublishNode& n : snapshot.nodes) {
     if (n.type == "tab" && !snapshot.open_tabs) {
@@ -823,6 +878,132 @@ std::vector<bool> RunApplyActions(const crescent::sync::ApplyPlan& plan, const c
     done.push_back(run(action));
   }
   return done;
+}
+
+}  // namespace crescent::phone_sync
+
+namespace crescent::phone_sync {
+
+bool RecordHasThings(const std::string& record) {
+  const crescent::sync::Published published = crescent::sync::Published::Parse(record);
+  return std::ranges::any_of(published.entries, [](const auto& entry) { return entry.second.gone_at == 0 && (entry.second.type == "space" || entry.second.type == "folder" || entry.second.type == "pin"); });
+}
+
+bool RecoverLostIds(const crescent::sync::PublishSnapshot& snapshot, const std::set<std::string>& profiles, NodeIds& ids, const std::map<std::string, crescent::sync::HubNode>& hub, const std::string& record_text,
+                    const std::map<std::string, std::set<std::string>>& marked_things, base::FunctionRef<void(base::DictValue)> trace) {
+  const crescent::sync::Published record = crescent::sync::Published::Parse(record_text);
+  const std::map<std::string, std::string> profile_of = ProfilesOfNodes(snapshot);
+  std::set<std::string> have;
+  for (const crescent::sync::PublishNode& node : snapshot.nodes) have.insert(node.id);
+  const auto kind = [](const std::string& type) { return type == "space" || type == "folder" || type == "pin"; };
+  bool changed = false;
+  for (const std::string& profile : profiles) {
+    if (!snapshot.covered.contains(profile)) continue;
+    // The record's things the browser has no node for, that the Hub has live and nobody deleted.
+    std::vector<std::pair<std::string, const crescent::sync::Published::Entry*>> lost;
+    for (const auto& [id, entry] : record.entries) {
+      if (entry.gone_at != 0 || entry.owner != profile || !kind(entry.type) || have.contains(id)) continue;
+      const auto on_hub = hub.find(id);
+      if (on_hub == hub.end() || on_hub->second.parent == "trash" || snapshot.removals.contains(id) || snapshot.removed_spaces.contains(id)) continue;
+      const auto removed = snapshot.removed_pins.find(profile);
+      if (removed != snapshot.removed_pins.end() && removed->second.contains(id)) continue;
+      lost.emplace_back(id, &entry);
+    }
+    if (lost.empty()) continue;
+    // A thing the person deleted has no node here to match: an open marker names its browser id. Same rule as below, an id and nothing else.
+    if (const auto named = marked_things.find(profile); named != marked_things.end()) {
+      for (const auto& one : lost) {
+        for (const std::string& thing : named->second) {
+          bool same = thing == base::ToLowerASCII(one.first);
+          for (int salt = 0; salt < 3 && !same; ++salt) same = thing == AdoptedRawId(profile, one.first, salt);
+          if (!same || one.second->type != "pin") continue;
+          ids.Keep(profile, thing, one.first);
+          changed = true;
+          trace(base::DictValue().Set("event", "ids-recovered").Set("how", "marker").Set("type", "pin").Set("space", one.first));
+        }
+      }
+    }
+    // The browser's nodes the Hub and the record have nothing of: new here, or the same thing under another id. A stand-in is no Space of the person's: nothing is matched with it.
+    std::vector<std::pair<std::string, const crescent::sync::PublishNode*>> fresh;  // raw id, node
+    for (const crescent::sync::PublishNode& node : snapshot.nodes) {
+      if (!kind(node.type) || (node.type == "space" && !IsRealSpace(snapshot, node)) || record.entries.contains(node.id) || hub.contains(node.id)) continue;
+      const auto owner = profile_of.find(node.id);
+      if (owner == profile_of.end() || owner->second != profile) continue;
+      if (const std::optional<std::string> raw = ids.RawId(profile, node.id)) fresh.emplace_back(*raw, &node);
+    }
+    // Only an id says it is the same thing: the id the browser gave it when it adopted the Hub's (the Hub's own id when that is a UUID, else the one made from it: AdoptedRawId). Never an address, a name,
+    // or being the only one left: a thing the person made since, with the same name or address, or alone of its kind, is a new thing and stays separate; at worst it is a second copy (the record keeps the old
+    // entry, so the Hub's own comes back here, as at a first join), never two different things taken for one (docs/plans/removals-without-questions.md, 7.8).
+    std::set<std::string> taken;  // fresh nodes already matched
+    for (const auto& one : lost) {
+      for (size_t i = 0; i < fresh.size(); ++i) {
+        if (taken.contains(fresh[i].first) || fresh[i].second->type != one.second->type) continue;
+        bool same = fresh[i].first == base::ToLowerASCII(one.first);
+        for (int salt = 0; salt < 3 && !same; ++salt) same = fresh[i].first == AdoptedRawId(profile, one.first, salt);
+        if (!same) continue;
+        ids.Keep(profile, fresh[i].first, one.first);
+        taken.insert(fresh[i].first);
+        changed = true;
+        trace(base::DictValue().Set("event", "ids-recovered").Set("how", "id").Set("type", fresh[i].second->type).Set("space", one.first));
+        break;
+      }
+    }
+  }
+  return changed;
+}
+
+std::optional<std::string> ChooseIdsText(const std::optional<std::string>& first, const std::optional<std::string>& second) {
+  const auto whole = [](const std::optional<std::string>& text) { return text && !text->empty() && NodeIds::Read(*text).has_value(); };
+  if (whole(first)) return first;
+  if (whole(second)) return second;
+  // A first copy that is not there, with a second that is there and is not whole (or cannot be read): the ids are not "none yet", they are lost and the evidence of them is damaged. Unreadable, so that the
+  // caller (with the record that has things) treats them as lost and sends nothing until they are made again.
+  if (first && first->empty() && (!second || !second->empty())) return std::nullopt;
+  return first;
+}
+
+bool IdsFileHolds(const base::FilePath& file, const std::vector<MovedSpace>& moves) {
+  const std::optional<std::string> text = ReadIdsFile(file);
+  const std::optional<NodeIds> ids = text ? NodeIds::Read(*text) : std::nullopt;
+  if (!ids) return false;
+  for (const MovedSpace& moved : moves) {
+    if (!MovedSpaceHolds(moved, *ids)) return false;
+  }
+  return true;
+}
+
+bool KeepMovedSpacesInFile(const base::FilePath& file, const std::vector<MovedSpace>& moves) {
+  const std::optional<std::string> text = ReadIdsFile(file);
+  std::optional<NodeIds> ids = text ? NodeIds::Read(*text) : std::nullopt;
+  if (!ids) return false;  // unreadable ids are left as they are, and the move's entry stays
+  bool bound = false;
+  for (const MovedSpace& moved : moves) bound = KeepMovedSpace(moved, &*ids) || bound;
+  // Written when something was bound, and also when one copy is damaged or gone while the other holds the ids, so that both are whole again (a later failure of one must not bring back the other, older).
+  const auto whole = [](const std::optional<std::string>& copy) { return copy && !copy->empty() && NodeIds::Read(*copy).has_value(); };
+  const bool one_copy_lost = !text->empty() && !(whole(ReadSyncFile(file)) && whole(ReadSyncFile(file.AddExtensionASCII("backup"))));
+  if ((bound || one_copy_lost) && !WriteIdsFile(file, ids->Serialize())) return false;
+  return IdsFileHolds(file, moves);
+}
+
+bool CarrySyncFile(const base::FilePath& from_folder, const base::FilePath& to_folder, const char* name) {
+  const base::FilePath from = from_folder.AppendASCII(name);
+  if (!base::PathExists(from)) return true;
+  std::string text;
+  if (!base::ReadFileToString(from, &text) || text.empty()) return false;
+  const base::FilePath to = to_folder.AppendASCII(name);
+  base::CreateDirectory(to_folder);
+  std::string back;
+  return base::ImportantFileWriter::WriteFileAtomically(to, text, "CrescentSyncCarried") && base::ReadFileToString(to, &back) && back == text;
+}
+
+std::optional<std::string> ReadIdsFile(const base::FilePath& file) {
+  return ChooseIdsText(ReadSyncFile(file), ReadSyncFile(file.AddExtensionASCII("backup")));
+}
+
+bool WriteIdsFile(const base::FilePath& file, const std::string& text) {
+  base::CreateDirectory(file.DirName());
+  return base::ImportantFileWriter::WriteFileAtomically(file.AddExtensionASCII("backup"), text, "CrescentSyncIdsBackup") &&
+         base::ImportantFileWriter::WriteFileAtomically(file, text, "CrescentSyncIds");
 }
 
 }  // namespace crescent::phone_sync
