@@ -652,14 +652,25 @@ void RealMacRun() {
         return a;
       };
       using Kind = crescent::sync::ApplyAction::Kind;
-      std::vector<crescent::sync::ApplyAction> plan = {act(Kind::kRemove, "pin", "p1"), act(Kind::kRemove, "pin", "p2"), act(Kind::kCreate, "pin", "p3"), act(Kind::kRemoveEmpty, "folder", "f1"), act(Kind::kRemove, "pin", "p4")};
-      const std::vector<crescent::sync::ApplyAction> before = plan;
-      PutNotDoneLast(&plan, {});
-      Check(plan.size() == 5 && plan[0].id == "p1" && plan[4].id == "p4", "nothing was reported not done: the plan is as it was");
-      PutNotDoneLast(&plan, {ActionKey(before[0])});
-      std::string order;
-      for (const auto& a : plan) order += a.id + " ";
-      Check(order == "p2 p3 p4 f1 p1 ", "the action that could not be made goes last, the others keep their order, and the folder waits behind them: " + order);
+      const std::vector<crescent::sync::ApplyAction> plan = {act(Kind::kRemove, "pin", "p1"), act(Kind::kRemove, "pin", "p2"), act(Kind::kCreate, "pin", "p3"), act(Kind::kRemoveEmpty, "folder", "f1"), act(Kind::kRemove, "pin", "p4")};
+      const auto text = [&](const std::vector<size_t>& order) { std::string out; for (size_t i : order) out += plan[i].id + " "; return out; };
+      Check(text(ExecutionOrder(plan, {})) == "p1 p2 p3 f1 p4 ", "nothing was reported not done: the plan runs as it is");
+      Check(text(ExecutionOrder(plan, {ActionKey(plan[0])})) == "p2 p3 p4 f1 p1 ", "the action that was tried and could not be made goes last, the others keep their order, and the folder waits behind them: " + text(ExecutionOrder(plan, {ActionKey(plan[0])})));
+      // The plan itself is not reordered: a result by its run position is put back at the plan's own place.
+      const std::vector<size_t> order = ExecutionOrder(plan, {ActionKey(plan[0])});
+      std::vector<bool> made(plan.size(), false);
+      std::vector<bool> run = {true, true, true, true, false};  // p2 p3 p4 f1 made, p1 not
+      for (size_t i = 0; i < order.size(); ++i) made[order[i]] = run[i];
+      Check(!made[0] && made[1] && made[2] && made[3] && made[4], "what was made is recorded at the plan's own index (the plan's p1 was not made, the rest were)");
+      // 150 actions that cannot be made, then one deletion: the first round tries the 150 and fails them; the second round runs the deletion first.
+      std::vector<crescent::sync::ApplyAction> big;
+      for (int i = 0; i < 150; ++i) big.push_back(act(Kind::kCreate, "pin", ("x" + std::to_string(i)).c_str()));
+      big.push_back(act(Kind::kRemove, "pin", "gone"));
+      const std::vector<size_t> first = ExecutionOrder(big, {});
+      const std::set<std::string> failed = TriedAndFailed(big, first, std::vector<bool>(big.size(), false), kActionsAtOnce);
+      Check(failed.size() == 150 && !failed.count(ActionKey(big[150])), "only what was tried is put back: the deletion behind the 150 was never reached, and is not");
+      const std::vector<size_t> second = ExecutionOrder(big, failed);
+      Check(big[second[0]].id == "gone", "the second round runs the deletion first");
     }
     // Finding 15: a second read brings its own nodes AND its own evidence (one function takes both).
     std::map<std::string, crescent::sync::HubNode> hub;

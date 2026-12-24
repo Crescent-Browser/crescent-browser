@@ -2824,8 +2824,7 @@ void MacSync::ApplyStep(uint64_t id) {
   options.evidence = r.evidence;  // a node is removed here only on evidence in the confirmed state; one that is merely absent is kept and sent again (7.7)
   options.confirmed_removals = answers_.apply_remove;
   options.keep_profiles = answers_.apply_keep;
-  sync::ApplyPlan plan = sync::PlanApply(snapshot, record, r.hub, options);
-  mass_removal::PutNotDoneLast(&plan.actions, not_done_);  // (what the last round could not make does not hold up what is behind it)
+  const sync::ApplyPlan plan = sync::PlanApply(snapshot, record, r.hub, options);
   {
     std::vector<mass_removal::Held> fresh;
     for (const auto& held : plan.held) fresh.push_back(mass_removal::HeldApply(snapshot, held));
@@ -2841,12 +2840,19 @@ void MacSync::ApplyStep(uint64_t id) {
   {
     // Everything this makes in the browser is sync's (change_origin.h).
     ScopedChangeOrigin origin(ChangeActor::kSync, merge_actor_pending_ ? "mac-link" : "hub");
-    done = phone_sync::ApplyToBrowser(plan, snapshot, &r.ids, nullptr, &refused, &r.spaces_gone.archived, kActionsAtOnce, removals::Why::kApplied);
+    // The round runs the plan in an order of its own (what the last round tried and could not make goes last, so that what is behind it is reached); the plan and its indexes stay as they are, and what was made
+    // is put back at the plan's own places.
+    const std::vector<size_t> order = mass_removal::ExecutionOrder(plan.actions, not_done_);
+    sync::ApplyPlan run = plan;
+    run.actions.clear();
+    for (size_t index : order) run.actions.push_back(plan.actions[index]);
+    const std::vector<bool> made_in_run_order = phone_sync::ApplyToBrowser(run, snapshot, &r.ids, nullptr, &refused, &r.spaces_gone.archived, kActionsAtOnce, removals::Why::kApplied);
+    done.assign(plan.actions.size(), false);
+    for (size_t i = 0; i < order.size() && i < made_in_run_order.size(); ++i) done[order[i]] = made_in_run_order[i];
+    // Only what was TRIED and failed goes last next time, not what the limit left unreached.
+    not_done_ = mass_removal::TriedAndFailed(plan.actions, order, made_in_run_order, kActionsAtOnce);
   }
   const size_t made = static_cast<size_t>(std::count(done.begin(), done.end(), true));
-  not_done_.clear();
-  for (size_t i = 0; i < plan.actions.size() && i < done.size(); ++i)
-    if (!done[i]) not_done_.insert(mass_removal::ActionKey(plan.actions[i]));
   const bool changed_browser = made > 0;
   if (changed_browser) {
     FlushPinSync();

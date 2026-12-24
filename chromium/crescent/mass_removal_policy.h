@@ -194,17 +194,28 @@ inline bool LeaveOut(sync::PublishSnapshot* snapshot, const std::set<std::string
 
 // An action of a plan as the next round knows it again: its kind, type and id.
 inline std::string ActionKey(const sync::ApplyAction& action) { return std::to_string(static_cast<int>(action.kind)) + action.type + ":" + action.id; }
-// A round makes the first batch of its plan. What it could not make (`not_done`: the keys of the actions the last round ran and reported "not done") goes to the END of the next plan, so that the actions behind
-// them reach this computer too: the others keep their order. A container is removed after its contents, so every removal of a container goes behind them as well while any is put back.
-inline void PutNotDoneLast(std::vector<sync::ApplyAction>* actions, const std::set<std::string>& not_done) {
-  if (not_done.empty()) return;
+// A round makes the first batch of its plan, in an order of its own: what the last round TRIED and could not make (`not_done`: the keys of the actions it ran and reported "not done"; never those it did not reach)
+// goes to the END, so that the actions behind them reach this computer too. The others keep their order. A container is removed after its contents, so every removal of a container goes behind them as well
+// while any is put back. Returns the indexes of the plan's actions in the order they are run: the plan itself stays as it is (what was made is recorded by its own indexes).
+inline std::vector<size_t> ExecutionOrder(const std::vector<sync::ApplyAction>& actions, const std::set<std::string>& not_done) {
+  std::vector<size_t> order(actions.size());
+  for (size_t i = 0; i < order.size(); ++i) order[i] = i;
+  if (not_done.empty()) return order;
   const auto is_container_removal = [](const sync::ApplyAction& a) {
     return (a.kind == sync::ApplyAction::Kind::kRemoveEmpty || a.kind == sync::ApplyAction::Kind::kRemove) && (a.type == "space" || a.type == "folder");
   };
-  std::stable_partition(actions->begin(), actions->end(), [&](const sync::ApplyAction& a) { return !not_done.count(ActionKey(a)) && !is_container_removal(a); });
-  // (the partition above put the rest after the others in their order; those that were not done come last of all)
-  std::stable_partition(std::find_if(actions->begin(), actions->end(), [&](const sync::ApplyAction& a) { return not_done.count(ActionKey(a)) || is_container_removal(a); }), actions->end(),
-                        [&](const sync::ApplyAction& a) { return !not_done.count(ActionKey(a)); });
+  const auto put_back = [&](size_t i) { return not_done.count(ActionKey(actions[i])) > 0; };
+  std::stable_partition(order.begin(), order.end(), [&](size_t i) { return !put_back(i) && !is_container_removal(actions[i]); });
+  const auto rest = std::find_if(order.begin(), order.end(), [&](size_t i) { return put_back(i) || is_container_removal(actions[i]); });
+  std::stable_partition(rest, order.end(), [&](size_t i) { return !put_back(i); });
+  return order;
+}
+// The keys of the actions of a round that were TRIED and not made: the first `tried` of its run order whose result is false. `made_in_run_order[i]` is the result of the i-th action run.
+inline std::set<std::string> TriedAndFailed(const std::vector<sync::ApplyAction>& actions, const std::vector<size_t>& order, const std::vector<bool>& made_in_run_order, size_t tried) {
+  std::set<std::string> out;
+  for (size_t i = 0; i < order.size() && i < tried && i < made_in_run_order.size(); ++i)
+    if (!made_in_run_order[i]) out.insert(ActionKey(actions[order[i]]));
+  return out;
 }
 
 // The one way a round takes a tree it has read: the nodes and the removal evidence come from the same answer, so that a removal is never judged against the evidence of another tree.
