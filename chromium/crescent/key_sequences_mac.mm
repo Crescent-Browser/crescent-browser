@@ -26,12 +26,19 @@ bool IsRedispatch(NSEvent* event) {
   if (![window conformsToProtocol:@protocol(CommandDispatchingWindow)]) return false;
   return [[(id<CommandDispatchingWindow>)window commandDispatcher] isEventBeingRedispatched:event];
 }
-bool IsLocked(NSEvent* event) {
-  id responder = event.window.firstResponder;
+bool IsLocked(NSEvent* event) { return PageHoldsKey(event.window, event); }
+
+}  // namespace
+
+bool PageHoldsKey(NSWindow* window, NSEvent* event) {
+  id responder = window.firstResponder;
   return [responder respondsToSelector:@selector(isKeyLocked:)] && [(id<CommandDispatcherTarget>)responder isKeyLocked:event];
 }
 
-}  // namespace
+bool TextIsBeingComposed(NSWindow* window) {
+  id responder = window.firstResponder;
+  return [responder conformsToProtocol:@protocol(NSTextInputClient)] && [(id<NSTextInputClient>)responder hasMarkedText];
+}
 
 std::optional<config::KeyChord> ChordOfKeyEvent(NSEvent* event) {
   return ChordForAccelerator(ui::Accelerator(ui::KeyboardCodeFromNSEvent(event), ModifiersOf(event)));
@@ -40,7 +47,7 @@ std::optional<config::KeyChord> ChordOfKeyEvent(NSEvent* event) {
 bool KeyGoesToInputMethod(NSEvent* event, bool input_method_on) {
   id responder = event.window.firstResponder;
   if (![responder conformsToProtocol:@protocol(NSTextInputClient)]) return false;
-  if ([(id<NSTextInputClient>)responder hasMarkedText]) return true;
+  if (TextIsBeingComposed(event.window)) return true;
   if (event.modifierFlags & (NSEventModifierFlagCommand | NSEventModifierFlagControl)) return false;
   // A page or a view has an input context only while the focus is somewhere that takes text; a password field, which has none, turns secure input on.
   const bool takes_text = ([responder respondsToSelector:@selector(inputContext)] && [(NSView*)responder inputContext]) || IsSecureEventInputEnabled();
@@ -93,6 +100,8 @@ void KeySequenceMonitor::Install() {
                                                    handler:^NSEvent*(NSEvent* event) {
                                                      return weak ? weak->Handle(event) : event;
                                                    }];
+  no_monitor_ = !monitor_;
+  if (no_monitor_) return;
   observers_ = [NSMutableArray array];
   NSNotificationCenter* center = NSNotificationCenter.defaultCenter;
   const auto watch = [&](NSNotificationName name, void (^block)(NSNotification*)) {
@@ -151,6 +160,7 @@ bool KeySequenceMonitor::Start(NSEvent* event) {
   if (event.type != NSEventTypeKeyDown || !window || !session_.has_sequences() || session_.waiting() || !delegate_->Handles(window) || IsLocked(event)) {
     return false;
   }
+  if (no_monitor_ && event.isARepeat) return false;
   if (!Apply(window, StrokeOf(window, event))) return false;
   if (!event.isARepeat) taken_.insert(event.keyCode);
   Update();
@@ -189,7 +199,7 @@ NSEvent* KeySequenceMonitor::Handle(NSEvent* event) {
 
 bool KeySequenceMonitor::HandleSynthesized(NSWindow* window, const ui::Accelerator& key, bool repeat, bool release) {
   if (release) return synthesized_taken_.erase(key.key_code()) > 0;
-  if (!session_.has_sequences() || !window || !delegate_->Handles(window)) return false;
+  if (!session_.has_sequences() || !window || !delegate_->Handles(window) || (no_monitor_ && repeat)) return false;
   SequenceStroke stroke;
   stroke.chord = ChordForAccelerator(key);
   stroke.key_code = key.key_code();
@@ -217,6 +227,11 @@ bool KeySequenceMonitor::Apply(NSWindow* window, const SequenceStroke& stroke) {
     case SequenceVerdict::kSwallow:
       break;
     case SequenceVerdict::kWaiting:
+      Install();
+      if (no_monitor_) {  // the next key would not be seen, so this one is not taken
+        session_.Cancel();
+        return false;
+      }
       notice_window_ = window;
       delegate_->ShowNotice(window, session_.Notice());
       timer_.Start(FROM_HERE, base::Milliseconds(*session_.remaining_ms(stroke.now_ms)), base::BindOnce(&KeySequenceMonitor::OnTimer, base::Unretained(this)));

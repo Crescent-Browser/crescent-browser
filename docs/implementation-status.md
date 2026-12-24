@@ -1,5 +1,58 @@
 # Implementation status — 2026-11-13
 
+## Held modifiers (2026-12-23, v0.2 PR 5.14, branch `v0.2/hold-keys`)
+
+Row 5.14 and open question 12 of [the plan](plans/v0.2/files-and-rules.md), item (j). macOS only, no Chromium patch. The Chromium side has not been built, and nobody has tried it with a keyboard yet. The plan says to drop `hold:` from v0.2 if it misfires; the list below is for that decision.
+
+**What was built.** A line such as `"hold:Alt" = "sidebar.toggle"` runs once when that modifier is held alone for 0.4 s ([manual](manual/keybindings.md)).
+- `KeyHoldTracker` (core, `key_hold.h`) is the rule, with the time and the state of the keyboard given to it. One modifier must go down when all were up. Anything else ends the wait, and nothing starts again until every modifier is up.
+- `KeyHoldMonitor` (`key_hold_mac.mm`) gives it the events. With no `hold:` line it watches nothing. With one it sees the changes of the modifiers, and keys, clicks, scrolls and gestures only during a wait. It passes every event on, so the page still sees the modifier, and it writes nothing down.
+- At the start and at the end of the time the system is asked too: which modifiers are really down, whether another key or a button is, whether secure input or Sticky Keys is on, and whether any key, click or scroll came that the browser did not get, such as Control with an arrow.
+- The time counts from the event's own time, so a press that waited in the queue of a busy browser has less left, and one that waited 0.4 s starts nothing. The clock is read once for each answer and rounded last, so a line never runs early.
+- A press of a modifier with no line, a second modifier and a release ask nothing of the system or the window.
+- After a wait or a run it asks the system eight times, 0.25 s apart, whether all modifiers are up. It asks for the modifiers only, and not while another app is in front. A press after that runs nothing, and its release puts it right. The loop of "Hold ⌘Q to Quit" throws the release away, and without this the next hold did nothing.
+- The command runs at once from the timer. In a task of its own it could come after the file is read again, when its number may mean another entry.
+- It runs only in an ordinary browser window that has the keyboard, looked at when the modifier goes down and again at the end. Not with a sheet, a dialog, a menu, a Peek, a question for a permission, the command bar or a recorder of shortcuts in front, not while text is composed or a sequence waits, and not for a key the page holds with Keyboard Lock. A change of window or app, hiding, and sleep of the displays or the computer end a wait.
+- If AppKit gives no monitor, nothing is observed, and the next reading of the file tries again.
+- `KeyTriggerActs` is on for `hold:`. The Keybindings file tab says "adds a held key for ...", and for Command, Control and Shift that Option or Fn is the better choice; Settings > Shortcuts says "Hold Option", and the reference and the skill say how it works. Modes have no keys, so nothing changes there. Linux and Windows still refuse the line with the reason.
+
+**Also changed for sequences, side buttons and swipes.** Their commands run in a task of their own, a moment after the event. The task now checks that the number of the command still has the same entry behind it (`KeybindingTargetId`), and runs nothing otherwise. A side button also compares the entry between press and release. If AppKit gives no event monitor, the first key of a sequence is not taken: no wait begins, and nothing is observed. The browser's own lookup gets the key, and there it does nothing alone, as the file gives it to the sequence.
+
+**The limit of 200 entries.** The browser has 200 numbers for the entries of `commands.jsonc`, SuperBoost commands and mod panels that keys run. A line past them was dropped without a word, and a `hold:` line could take the last one from a side button further down. Now the core counts them (`kMaxKeybindingEntries`): keys first, then sequences, buttons and swipes, then held modifiers. Each line that gets none has a warning, in the Keybindings file tab too, and its trigger does what it did before. No kind of line said so until now.
+
+**Beside the other uses of a held modifier.** Crescent shows nothing by itself when a modifier is held alone. What looks at a held modifier also needs a key or a click: the tab switcher of Control-Tab, Command-click and Shift-click, Peek, and holding Command-Q to quit. That key or click ends the wait. If it comes after 0.4 s, the line has run and the other thing still happens.
+
+**Departures and cuts.**
+- With Sticky Keys on no `hold:` line runs. A modifier stays down there without being held.
+- None runs while any app has secure input on, not only for a password field of the browser.
+- The rest of a scroll that rolls on by itself ends a wait.
+- If the browser is too busy to answer within another 0.4 s, nothing runs.
+- `priority` changes nothing for these lines.
+- The limit of 200 entries is not checked for another system's section, and a SuperBoost's own default key that finds no number left is still left out without a word.
+- There are 32 numbers for modes, as many as modes can have a file. A mode with a file always gets one. A line for a mode that has no file may get none, and that is not said.
+- For a question for a permission, only the active tab and the tabs beside it in a split are looked at.
+- A release that a loop swallowed, with the next press before the system is asked again, or after the last of the eight questions: that hold does nothing.
+- A key that macOS keeps for itself (Control with an arrow), pressed and released while the press of the modifier still waited in the queue of a busy browser, is not seen. If the modifier stays down for the rest of the time, the line runs.
+- A release that the browser missed during a wait, with a new press of the same modifier inside the 0.4 s and nothing else, counts as one hold.
+- Keys that a script sends through DevTools neither start nor end a hold. They go to the page and never pass AppKit's queue.
+
+**Checks.** `crescent_config_key_hold`: a story for each way it may not run, the limits of the clock, and 200,000 random orders of events against a model that keeps no state. `keybindings_map` and `keybindings_lines` have the new notes. `key_hold_smoke` has real `NSEvent`s, also through the application's own queue, with a clock and a keyboard of its own. It was run only against small stand-ins for Chromium's base library. It has late events, a release that is swallowed, AppKit giving no monitor, how often the system is asked, a clock that loses time, and the file's keymap through `SequenceFeed`. `key_sequences_smoke` has a side button whose entry changed with the same number, AppKit giving no monitor, and the numbers for modes. `keybindings_map` has the limit of 200 entries. `file_keybindings_smoke` has the names in Settings. `tests/key_triggers_wiring.test.mjs` holds the window rules and the call that runs the command, which no smoke reaches: they need a browser. `tools/chromium-key-triggers-live-smoke.mjs` checks that Alt from a script runs nothing and still reaches the page. It cannot make a hold run, and passes without any of this: a native key would have to be down for the whole login session, and the browser the active app, as the system itself is asked.
+
+**hold: to try with a real keyboard.**
+1. Each of Option, Control, Shift, Command and Fn runs its line once after 0.4 s, and a tap runs nothing. For Fn (Globe), try each choice of "Press Globe key to" in System Settings.
+2. Left and right key of the same modifier, together and one after the other: nothing runs. The same with two different modifiers.
+3. Nothing runs with a key, a click, a drag, text selection, a scroll, a pinch or a swipe before the 0.4 s, or while the modifier stays down after it. Also Command-Tab away and back, Command-Space, Control with an arrow, a screenshot with Command-Shift-4, and the volume keys.
+4. Nothing runs in a password field, while Japanese or Chinese text is composed, or while a menu of the menu bar, a menu of a page or the sidebar, a sheet, a page's dialog, the command bar or the Shortcuts recorder is open. Nor with a Peek open (with the focus in it and in the sidebar), nor with a page's question for a permission, both opened before the key and during the hold. Nor while a sequence waits.
+5. Caps Lock, on and pressed. Sticky Keys on: nothing runs. A modifier remapped in System Settings: it runs once, by its new name. A second keyboard.
+6. The display sleeps or the app hides (Command-H) while the modifier is down: nothing runs, also not after waking. A page that keeps the browser busy.
+   With `hold:Cmd` and "Warn Before Quitting" on: Command, Q, let go of Command before Q. The next Command held alone runs its line.
+7. Two windows, a private window, a small window (no line runs there), full screen, and a page with Keyboard Lock, also one that takes it during the hold.
+8. `"hold:Ctrl"` with the tab switcher, and `"hold:Cmd"` with Command-click and Peek, used at a normal speed for some days. This is where a misfire would show.
+9. A page still gets keydown and keyup of the modifier. With the line removed from the file, holding does nothing.
+10. Settings > Shortcuts shows "Hold Option" on the command's row, and it fits.
+
+**For later rows.** Something new that opens in front of the browser's window without taking the keyboard from it, or inside it as a Peek does, must be added to `BrowserHoldDelegate::Window` in `settings_platform_mac.mm`.
+
 ## Tabs that a script's click opens, and the last window on Linux (2026-12-23, v0.2 step 4, branch `v0.2/session-tabs`)
 
 Section 4.7 of [the plan](plans/v0.2/cli-and-agents.md) ("pop-ups open as session tabs"), for the person's own Profile. The Chromium side has not been compiled or run. No new patch.

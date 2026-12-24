@@ -73,6 +73,9 @@ void MaybeAddPeekThrottle(content::NavigationThrottleRegistry& registry);
 bool PeekReservesCommand(BrowserWindowInterface* browser, int command_id);
 bool PeekHandlesCommand(BrowserWindowInterface* browser, int command_id);
 
+// Whether a Peek shows in the window now, with the keyboard or without.
+bool PeekShows(BrowserWindowInterface* browser);
+
 // Whether a Peek is open over this tab's page, shown or not. It closes when the page is replaced, as unloading the tab does.
 bool TabOwnsPeek(tabs::TabInterface* tab);
 

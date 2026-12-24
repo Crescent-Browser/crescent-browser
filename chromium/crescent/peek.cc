@@ -1086,6 +1086,10 @@ bool PeekReservesCommand(BrowserWindowInterface* browser, int command_id) {
   // The same key paths serve ⌘O in a Quick Window (crescent/quick_window.h).
   if (QuickWindowReservesCommand(browser, command_id)) return true;
   if (command_id != IDC_CLOSE_TAB && command_id != IDC_OPEN_FILE) return false;
+  return PeekShows(browser);
+}
+
+bool PeekShows(BrowserWindowInterface* browser) {
   PeekController* controller = PeekController::For(browser, false);
   return controller && controller->ShowingSource();
 }

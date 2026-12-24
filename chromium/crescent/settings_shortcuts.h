@@ -83,15 +83,15 @@ struct FileKey {
   bool kept = false;  // a shipped key that stays beside the command's new one
   bool operator==(const FileKey&) const = default;
 };
-// A line of keybindings.toml that is not one key: a sequence, a mouse button or a swipe (crescent/key_triggers.h runs them). Only kinds the browser acts on
-// (config::KeyTriggerActs) are here.
+// A line of keybindings.toml that is not one key: a sequence, a held modifier, a mouse button or a swipe (crescent/key_triggers.h and key_hold_mac.h run them).
+// Only kinds the browser acts on (config::KeyTriggerActs) are here.
 struct FileTrigger {
   FileTrigger();
   FileTrigger(const FileTrigger&);
   FileTrigger& operator=(const FileTrigger&);
   ~FileTrigger();
   config::KeyTrigger trigger;
-  std::string id;              // empty for a line that turns a button or swipe off
+  std::string id;              // empty for a line that turns a held modifier, button or swipe off
   std::optional<int> command;  // none: the button or swipe does nothing
   bool operator==(const FileTrigger&) const = default;
 };
@@ -99,7 +99,7 @@ struct FileKeymap {
   std::map<ui::Accelerator, FileKey> keys;
   std::map<int, std::optional<ui::Accelerator>> shown;  // the key in menus and labels, for commands whose key the file changed
   std::map<int, std::string> targets;                   // the id behind each number of IsKeybindingTargetId
-  std::vector<FileTrigger> triggers;                    // in the order of their lines
+  std::vector<FileTrigger> triggers;                    // in the order of their lines, held modifiers last
   std::set<int> taken;                                  // commands a sequence took a key from, for HasKey's fallback rule
   // What the file and its preset say of a sequence's first chord alone, for a window where none of its sequences runs. None: the shipped key.
   std::map<ui::Accelerator, FileKey> beneath;
@@ -114,6 +114,9 @@ void SetFileKeymap(FileKeymap keymap);
 // chord is free of the browser's shipped keys and of keybindings.toml, for the commands that have no key from the file. The page gets such a key first.
 void SetSuperBoostKeys(std::vector<std::pair<std::vector<std::string>, config::KeyChord>> keys);
 base::CallbackListSubscription SubscribeFileKeymap(base::RepeatingClosure callback);
+// The id behind a number of IsKeybindingTargetId now; empty for every other command, and for a number that nothing has. Reading the file again may give a number to
+// another id, so whoever keeps a number for later asks for its id at once, and again before it runs.
+std::string KeybindingTargetId(int command);
 // Told each time keybindings.toml is read again and is not the same but for its comments, also when no key is different for it.
 base::CallbackListSubscription SubscribeFileReread(base::RepeatingClosure callback);
 // Whether a sequence of the file starts with this key.
@@ -154,7 +157,7 @@ struct ShortcutKeyInEffect {
 std::vector<ShortcutKeyInEffect> ShortcutKeysOf(const ConfigService* service, PrefService* local_state, int command);
 // Why Settings cannot write keybindings.toml now, as one line; empty when it can.
 std::string KeybindingsCannotSave(const ConfigService* service);
-// The sequences, buttons and swipes that run `command`, as Settings shows them ("\u2318G A", "mouse:4"). Settings never changes them.
+// The sequences, held modifiers, buttons and swipes that run `command`, as Settings shows them ("\u2318G A", "Hold Option", "mouse:4"). Settings never changes them.
 std::vector<std::u16string> ShortcutTriggersOf(const ConfigService* service, int command);
 // What a command is called in Settings; an entry of commands.jsonc goes by its id.
 std::u16string CommandDisplayName(const std::string& id);
@@ -227,6 +230,7 @@ std::unique_ptr<ShortcutKeyCapture> CaptureMacShortcut(
 #if defined(__OBJC__)
 ShortcutResolution ResolveMacShortcut(NSEvent* event, int default_command);
 #endif
-// Desktop adapter, macOS: watches for the sequences of keybindings.toml from now on (crescent/key_sequences_mac.h). A second call does nothing.
+// Desktop adapter, macOS: watches for the sequences and held modifiers of keybindings.toml from now on (crescent/key_sequences_mac.h, crescent/key_hold_mac.h). A
+// second call does nothing.
 void StartKeySequences();
 }  // namespace crescent

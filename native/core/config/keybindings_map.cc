@@ -194,7 +194,7 @@ constexpr KeyHint kHoldHints[] = {{"option", "Alt"}, {"opt", "Alt"},     {"contr
                                   {"meta", "Cmd"},   {"super", "Cmd"},   {"win", "Cmd"},      {"mod", "Cmd"}};
 
 // The switch (KeyTriggerActs), in the order of KeyTriggerKind: chord, sequence, hold, mouse button, gesture. A version that runs a kind turns it on here.
-std::array<bool, 5> g_trigger_acts = {true, true, false, true, true};
+std::array<bool, 5> g_trigger_acts = {true, true, true, true, true};
 
 // What a chord the system keeps is told.
 std::string Kept(std::string_view written, std::string_view use, Os os) {
@@ -755,6 +755,32 @@ std::vector<KeyBinding> CheckTriggers(const std::map<KeyTrigger, KeyBinding>& fi
   return used;
 }
 
+// The lines in use that name an entry past kMaxKeybindingEntries: `file` has the chords, `others` the triggers that are not one.
+std::vector<KeyBinding> PastEntries(const std::map<KeyTrigger, KeyBinding>& file, const std::vector<KeyBinding>& others) {
+  std::vector<const KeyBinding*> in_turn;
+  for (const auto& [trigger, binding] : file) {
+    if (trigger.kind == KeyTriggerKind::kChord && binding.target == KeyTarget::kEntry) in_turn.push_back(&binding);
+  }
+  for (const KeyBinding& binding : others) {
+    if (KeyTriggerActs(binding.trigger.kind) && binding.target == KeyTarget::kEntry) in_turn.push_back(&binding);
+  }
+  std::ranges::stable_sort(in_turn, {}, [](const KeyBinding* binding) {
+    const KeyTriggerKind kind = binding->trigger.kind;
+    return std::pair(kind == KeyTriggerKind::kChord ? 0 : kind == KeyTriggerKind::kHold ? 2 : 1, binding->line);
+  });
+  std::set<std::string_view> entries;
+  std::vector<KeyBinding> past;
+  for (const KeyBinding* binding : in_turn) {
+    if (entries.contains(binding->id)) continue;
+    if (entries.size() < kMaxKeybindingEntries) {
+      entries.insert(binding->id);
+    } else {
+      past.push_back(*binding);
+    }
+  }
+  return past;
+}
+
 }  // namespace
 
 bool KeyTriggerActs(KeyTriggerKind kind) { return g_trigger_acts[static_cast<size_t>(kind)]; }
@@ -1056,7 +1082,27 @@ KeybindingsResolved Resolve(std::string_view text, Os os, std::span<const std::s
   // ---- Sequences, holds, buttons and gestures ----
   std::set<std::pair<size_t, KeyTrigger>> skipped;
   std::map<KeyChord, size_t> prefixes;  // the first chords sequences take, while they act -> the first such line
-  out.triggers = CheckTriggers(file, written, os, /*section_lines=*/{}, warnings, skipped, prefixes);
+  // What the lines were before some name an entry too many. Those go, and the rest is checked again without them: a sequence that is gone takes no key.
+  const std::map<KeyTrigger, KeyBinding> file_as_written = reading ? file : std::map<KeyTrigger, KeyBinding>();
+  std::set<std::pair<size_t, KeyTrigger>> past_entries;
+  for (;;) {
+    Warnings found;
+    skipped.clear();
+    prefixes.clear();
+    out.triggers = CheckTriggers(file, written, os, /*section_lines=*/{}, found, skipped, prefixes);
+    const std::vector<KeyBinding> over = PastEntries(file, out.triggers);
+    if (over.empty()) {
+      warnings.found.insert(warnings.found.end(), found.found.begin(), found.found.end());
+      break;
+    }
+    for (const KeyBinding& binding : over) {
+      warnings.Add(binding.line, Quoted(binding.written) + " is ignored: the file already has keys for " + std::to_string(kMaxKeybindingEntries) +
+                                     " entries, and there can be no more");
+      past_entries.emplace(binding.line, binding.trigger);
+      file.erase(binding.trigger);
+      std::erase(written, binding.trigger);
+    }
+  }
   for (const auto& row : waiting) {
     if (!skipped.contains(row)) out.notes.push_back({row.first, "not used yet; this version reads it but does not act on it, so nothing changes"});
   }
@@ -1064,11 +1110,11 @@ KeybindingsResolved Resolve(std::string_view text, Os os, std::span<const std::s
   if (reading) {
     for (KeybindingsRow& row : reading->rows) {
       const KeyBinding& binding = row.binding;
-      const KeyBinding& wins = file.at(binding.trigger);
+      const KeyBinding& wins = file_as_written.at(binding.trigger);
       if (wins.line != binding.line || wins.written != binding.written) {
         row.use = KeyRowUse::kOverridden;
         row.by = wins.line;
-      } else if (skipped.contains({binding.line, binding.trigger}) ||
+      } else if (skipped.contains({binding.line, binding.trigger}) || past_entries.contains({binding.line, binding.trigger}) ||
                  (binding.trigger.kind == KeyTriggerKind::kChord && binding.target != KeyTarget::kNone && prefixes.contains(binding.chord))) {
         row.use = KeyRowUse::kSkipped;
       } else if (!KeyTriggerActs(binding.trigger.kind)) {

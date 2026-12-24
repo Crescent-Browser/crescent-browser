@@ -1,6 +1,6 @@
 // Copyright 2026 Crescent Authors. MIT License.
-// What the lines of keybindings.toml that are not one key do in the browser: sequences ("Mod+G A"), the mouse's side buttons and three-finger swipes. No window
-// and no event source: the adapters (key_sequences_mac.h, key_trigger_hooks.h) turn what happens into calls here. Nothing is logged or stored.
+// What the lines of keybindings.toml that are not one key do in the browser: sequences ("Mod+G A"), the mouse's side buttons and three-finger swipes (a modifier
+// held alone is in key_hold_mac.h). No window and no event source: the adapters (key_sequences_mac.h, key_trigger_hooks.h) turn what happens into calls here. Nothing is logged or stored.
 #ifndef CRESCENT_KEY_TRIGGERS_H_
 #define CRESCENT_KEY_TRIGGERS_H_
 
@@ -108,7 +108,14 @@ class SequenceFeed {
 
 // What a side button ("4", "5") or swipe ("swipe3_left") does in place of its own meaning; none when no line says anything about it, so it does what it did.
 struct DeviceAction {
+  DeviceAction();
+  explicit DeviceAction(std::optional<int> run, std::string target = std::string());
+  DeviceAction(const DeviceAction&);
+  DeviceAction& operator=(const DeviceAction&);
+  ~DeviceAction();
+  bool operator==(const DeviceAction&) const = default;
   std::optional<int> command;  // none: it does nothing
+  std::string id;              // of the line: reading the file again may give the number to another entry
 };
 std::optional<DeviceAction> BoundDevice(const FileKeymap& keymap, config::KeyTriggerKind kind, std::string_view device,
                                         const base::RepeatingCallback<bool(const std::string&)>& absent);
@@ -116,6 +123,11 @@ std::optional<DeviceAction> BoundDevice(const FileKeymap& keymap, config::KeyTri
 // run only when the line still says so. `button` is 4 or 5; `page` is any number that changes when the page does.
 class SideButtons {
  public:
+  SideButtons();
+  SideButtons(const SideButtons&) = delete;
+  SideButtons& operator=(const SideButtons&) = delete;
+  ~SideButtons();
+
   struct Release {
     bool taken = false;
     std::optional<int> run;
@@ -127,7 +139,7 @@ class SideButtons {
  private:
   struct Held {
     uint64_t page = 0;
-    std::optional<int> command;
+    DeviceAction action;
   };
   std::array<std::optional<Held>, 2> held_;
 };

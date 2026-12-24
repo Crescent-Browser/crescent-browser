@@ -16,7 +16,7 @@
 //
 //   [macos]                           # more triggers than one chord (ParseKeyTrigger)
 //   "Mod+G A" = "space.previous"      # a sequence: Mod+G, then A (key_sequence.h)
-//   "hold:Alt" = "sidebar.toggle"     # one modifier held alone
+//   "hold:Alt" = "sidebar.toggle"     # one modifier held alone (key_hold.h)
 //   "mouse:4" = "tab.cycle_previous"  # the mouse's back button
 //   "gesture:swipe3_left" = "space.previous"
 //
@@ -25,10 +25,10 @@
 // this file (keybindings_edit.h). Choices it saved before it did so sit above all of these layers until they have moved into the file (the browser applies them;
 // KeybindingsClashWarnings reports where they meet the file).
 //
-// Triggers. The browser acts on chords, sequences, mouse buttons and swipes (KeyTriggerActs): a hold is read, checked and reported, changes nothing, and gets a
-// note that says so. Sequences past the limit are ignored, and of two where one is the start of the other the longer is skipped. A sequence also takes its
-// first chord: a line that binds that chord alone is skipped, and a default key there is off (a note, not a warning). A line that turns a key or a sequence
-// off ("") clashes with nothing.
+// Triggers. The browser acts on every kind (KeyTriggerActs); key_sequence.h and key_hold.h say when a sequence and a hold run. Sequences past the limit are
+// ignored, and of two where one is the start of the other the longer is skipped. A sequence also takes its first chord: a line that binds that chord alone is
+// skipped, and a default key there is off (a note, not a warning). A line that turns a key or a sequence off ("") clashes with nothing. A hold clashes with no
+// chord that has its modifier.
 // The chords are in KeybindingsResolved::keys; sequences, holds, mouse buttons and gestures are in ::triggers, so that code that only knows chords never binds
 // one by mistake.
 //
@@ -132,6 +132,9 @@ enum class KeyTriggerKind {
 inline constexpr size_t kMaxSequenceStrokes = 3;
 // Sequences in use; the ones past it are ignored with one warning.
 inline constexpr size_t kMaxKeySequences = 100;
+// The entries (KeyTarget::kEntry) that the lines in use may name together, as the browser has this many numbers for them. Keys come first, then sequences, buttons
+// and swipes, then held modifiers, each in the order of the lines. A line that names one more is ignored with a warning, and its trigger does what it did before.
+inline constexpr size_t kMaxKeybindingEntries = 200;
 
 // The names after "hold:", "mouse:" and "gesture:", as KeyTrigger::device holds them.
 std::span<const std::string_view> HoldModifierNames();  // Alt, Ctrl, Shift, Cmd, Fn
@@ -145,8 +148,7 @@ struct KeyTrigger {
   auto operator<=>(const KeyTrigger&) const = default;
 };
 
-// The one switch for what the browser acts on. A chord always. Another kind (all but hold, today) only once the browser has the code that runs it: until then its lines take no key
-// and change no key.
+// The one switch for what the browser acts on: every kind, today. A kind that is off is read, checked and reported, and its lines take no key and change no key.
 bool KeyTriggerActs(KeyTriggerKind kind);
 // For tests of what a later version will do: turns a kind on or off and returns what it was.
 bool SetKeyTriggerActsForTesting(KeyTriggerKind kind, bool acts);
@@ -251,7 +253,7 @@ enum class KeyRowUse {
   kUsed,        // what the key does here comes from this line. A sequence turned off that no other line names is used too, and changes nothing
   kNotActedOn,  // read, but of a kind this version does not run (KeyTriggerActs)
   kOverridden,  // this system's section says something else of the same trigger, on line `by`
-  kSkipped,     // past the sequences' limit, or beaten by a sequence
+  kSkipped,     // past the sequences' limit or the entries', or beaten by a sequence
 };
 // A good line of [all] or of this system's section.
 struct KeybindingsRow {

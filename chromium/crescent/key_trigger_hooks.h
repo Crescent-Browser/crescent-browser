@@ -31,7 +31,10 @@ namespace crescent {
 // the next key of a sequence.
 bool HandleBoundMouseEvent(BrowserWindowInterface* browser, content::WebContents* page, const blink::WebMouseEvent& event);
 // Runs `command` as a key would, soon: not inside the event that asked for it. Nothing happens if the window goes first.
+// Nor if the number has another entry of the file behind it by then (KeybindingTargetId).
 void RunTriggerCommand(BrowserWindowInterface* browser, int command);
+// The same at once, for a caller that is not inside an event.
+void RunTriggerCommandNow(BrowserWindowInterface* browser, int command);
 // A swipe on `browser`'s window. True when a line of the file has it, and Back or Forward does not happen.
 bool HandleBoundSwipe(BrowserWindowInterface* browser, const ui::GestureEvent& event);
 

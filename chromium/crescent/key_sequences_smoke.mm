@@ -3,6 +3,7 @@
 // releases taken with their presses, the clash with a key bound alone, and that a key in no sequence goes on as the very event it was. Then what a side button's
 // press and release, and a swipe, run. The windows are never shown and the clock is the test's. No browser and no user data.
 #import <Cocoa/Cocoa.h>
+#import <objc/runtime.h>
 
 #include <iostream>
 #include <string>
@@ -201,6 +202,45 @@ void NothingToWaitFor() {
   Check(h.Takes(Press(h.window, @"a", kA)) && h.monitor.installed(), "which stays while a key it took is down");
   Check(h.Takes(Release(h.window, @"a", kA)) && h.monitor.installed(), "the first key is still down");
   Check(h.Takes(Release(h.window, @"g", kG)) && !h.monitor.installed(), "and goes with the last of them");
+}
+
+// AppKit may give no monitor: the second key would not be seen, so the first is not taken.
+void NoMonitor() {
+  static int refused = 0;
+  Method method = class_getClassMethod([NSEvent class], @selector(addLocalMonitorForEventsMatchingMask:handler:));
+  const IMP give = method_getImplementation(method);
+  const IMP refuse = imp_implementationWithBlock(^id(id self, NSEventMask mask, NSEvent* (^handler)(NSEvent*)) {
+    ++refused;
+    return nil;
+  });
+  Harness h;
+  method_setImplementation(method, refuse);
+  Check(h.Passes(Press(h.window, @"g", kG, kCmd)) && refused == 1, "the first key of a sequence goes on");
+  Check(h.Over() && h.browser.hidden == 0, "nothing waits, and no notice was shown");
+  Check(!h.monitor.installed() && !h.monitor.observes(), "and nothing is observed");
+  Check(h.Passes(Press(h.window, @"g", kG, kCmd, /*repeat=*/true)) && h.Passes(Release(h.window, @"g", kG, kCmd)), "so do its repeats and its release");
+  Check(h.Passes(Press(h.window, @"a", kA)) && h.browser.ran.empty(), "and the next key is a letter");
+  const ui::Accelerator script(ui::VKEY_G, ui::EF_COMMAND_DOWN);
+  Check(!h.monitor.HandleSynthesized(h.window, script, false, false) && !h.monitor.HandleSynthesized(h.window, script, true, false), "a script's key goes on too");
+  method_setImplementation(method, give);
+  imp_removeBlock(refuse);
+  h.First();
+  Check(h.monitor.installed() && h.monitor.observes(), "the next press tries again");
+  Check(h.Takes(Press(h.window, @"a", kA)) && h.browser.ran.size() == 1, "and the sequence runs");
+  Check(h.Takes(Release(h.window, @"a", kA)) && h.Takes(Release(h.window, @"g", kG)) && !h.monitor.observes(), "after which nothing is observed");
+}
+
+// The numbers for modes are as many as modes can have a file. A held modifier takes none that another line needs.
+void HeldModifiersLast() {
+  std::string text = "[macos]\n\"hold:Alt\" = \"mode:held\"\n";
+  for (int i = 0; i < crescent::kLastModeKeyId - crescent::kFirstModeKeyId; ++i) {
+    text += "\"Mod+Alt+" + std::string(1, static_cast<char>('A' + i / 26)) + " " + std::string(1, static_cast<char>('A' + i % 26)) + "\" = \"mode:m" + std::to_string(i) + "\"\n";
+  }
+  text += "\"mouse:4\" = \"mode:back\"\n";
+  const crescent::FileKeymap keymap = Keymap(text.c_str());
+  const base::RepeatingCallback<bool(const std::string&)> everything_here;
+  Check(crescent::BoundDevice(keymap, config::KeyTriggerKind::kMouse, "4", everything_here).has_value(), "a side button has its number, with a held modifier on a line before it");
+  Check(!crescent::BoundDevice(keymap, config::KeyTriggerKind::kHold, "Alt", everything_here), "and the held modifier has none");
 }
 
 // The releases of the keys that were taken, and of no other.
@@ -547,7 +587,7 @@ void Devices() {
   Check(!crescent::SwipeDevice(ui::GestureEventDetails(ui::EventType::kGestureTap)), "a tap is no swipe");
 
   crescent::SideButtons buttons;
-  const std::optional<crescent::DeviceAction> new_tab = back, none, other = crescent::DeviceAction{IDC_FIND};
+  const std::optional<crescent::DeviceAction> new_tab = back, none, other = crescent::DeviceAction(IDC_FIND, "page.find");
   Check(!buttons.Down(4, 1, none) && !buttons.Up(4, 1, new_tab).taken, "a press with no line is Chromium's, and so is its release");
   Check(buttons.Down(4, 1, new_tab), "a bound press is taken");
   Check(!buttons.Up(5, 1, new_tab).taken, "the other button's release is not");
@@ -558,6 +598,18 @@ void Devices() {
   Check(buttons.Down(4, 1, new_tab), "a press");
   const auto changed = buttons.Up(4, 1, other);
   Check(changed.taken && !changed.run, "a line that changed in between runs nothing");
+  // The file is read again while the button is down, and the entry of the line gets the number that another had.
+  const auto entry = [&everything_here](const std::string& id) {
+    const std::string text = "[all]\n\"mouse:4\" = \"" + id + "\"\n";
+    return crescent::BoundDevice(crescent::BuildFileKeymap(config::ResolveKeybindings(text, config::Os::kMac, std::vector<std::string>{id})), KeyTriggerKind::kMouse, "4",
+                                 everything_here);
+  };
+  const auto one = entry("user.one"), two = entry("user.two");
+  Check(one && two && one->command && one->command == two->command, "two entries with the same number, one after the other");
+  Check(buttons.Down(4, 1, one), "a press for the one");
+  const auto renumbered = buttons.Up(4, 1, two);
+  Check(renumbered.taken && !renumbered.run, "does not run the other");
+  Check(buttons.Down(4, 1, one) && buttons.Up(4, 1, one).run == one->command, "and runs its own");
   Check(buttons.Down(4, 1, new_tab) && buttons.Down(5, 1, forward), "two buttons held");
   Check(buttons.Up(5, 1, forward).taken && buttons.Up(4, 1, new_tab).run.has_value(), "each with its own release");
 }
@@ -572,6 +624,8 @@ int main(int argc, char** argv) {
   @autoreleasepool {
     [NSApplication sharedApplication];
     NothingToWaitFor();
+    NoMonitor();
+    HeldModifiersLast();
     Runs(time);
     Releases();
     KeysInNoSequence();

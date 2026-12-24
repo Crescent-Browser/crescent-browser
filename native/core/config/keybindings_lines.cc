@@ -233,8 +233,14 @@ std::vector<KeyLineNote> DescribeKeybindingLines(std::string_view text, Os os, s
     if (!TriggerDefault(binding.trigger).empty()) {
       notes.Add(binding.line, KeyLineKind::kReplaces, std::string(), true);  // the reader's note says it
     } else {
-      // Both buttons do something by default; a swipe up or down does not.
-      notes.Add(binding.line, KeyLineKind::kAdds, "adds a swipe for " + Named(binding.id));
+      // Both buttons do something by default; a swipe up or down does not, and nor does a modifier held alone.
+      std::string text = (binding.trigger.kind == KeyTriggerKind::kHold ? "adds a held key for " : "adds a swipe for ") + Named(binding.id);
+      // These three go down before many clicks and shortcuts, and a person may wait a moment between the two.
+      const std::string& key = binding.trigger.device;
+      if (binding.trigger.kind == KeyTriggerKind::kHold && (key == "Cmd" || key == "Ctrl" || key == "Shift")) {
+        text += "; holding " + key + " for a moment before a click or a shortcut runs it too, so hold:Alt or hold:Fn is the better choice";
+      }
+      notes.Add(binding.line, KeyLineKind::kAdds, text);
     }
   }
   for (size_t line : reading.past_keys) {

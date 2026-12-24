@@ -960,7 +960,7 @@ source_set("shortcut_prefs") {
   deps = [ ":config_service" ]
 }
 
-# The triggers of keybindings.toml that are not one key: sequences, mouse buttons and swipes. key_trigger_hooks is what Chromium's window calls
+# The triggers of keybindings.toml that are not one key: sequences, held modifiers, mouse buttons and swipes. key_trigger_hooks is what Chromium's window calls
 # (0023-key-triggers.patch); its definitions are compiled into //chrome/browser/ui/views/frame:browser_view.
 source_set("key_trigger_hooks") {
   public = [ "key_trigger_hooks.h" ]
@@ -974,11 +974,26 @@ source_set("key_triggers") {
 }
 if (is_mac) {
   source_set("key_sequences_mac") {
-    # mac_fn_key.h is public: settings_platform_mac.mm in browser_view reads Fn with it too.
-    public = [ "key_sequences_mac.h", "mac_fn_key.h" ]
-    sources = [ "key_sequences_mac.mm" ]
-    public_deps = [ ":key_triggers", "//base", "//ui/base" ]
-    deps = [ "//ui/events", "//ui/events:events_base" ]
+    # mac_fn_key.h is public: settings_platform_mac.mm in browser_view reads Fn with it too. key_hold_mac: a modifier held alone.
+    public = [ "key_hold_mac.h", "key_sequences_mac.h", "mac_fn_key.h" ]
+    sources = [ "key_hold_mac.mm", "key_sequences_mac.mm" ]
+    public_deps = [ ":config_core", ":key_triggers", ":shortcut_prefs", "//base", "//ui/base" ]
+    deps = [ ":sidebar_commands", "//ui/events", "//ui/events:events_base" ]
+    frameworks = [ "ApplicationServices.framework", "Carbon.framework", "Cocoa.framework", "IOKit.framework" ]
+  }
+  # A modifier held alone with real NSEvents: what runs it, each way it ends, that every event goes on, and what is watched when.
+  executable("key_hold_smoke") {
+    testonly = true
+    sources = [ "key_hold_smoke.mm" ]
+    deps = [
+      ":config_core",
+      ":key_sequences_mac",
+      ":key_triggers",
+      ":shortcut_prefs",
+      ":sidebar_commands",
+      "//base",
+      "//base/test:test_support",
+    ]
     frameworks = [ "Carbon.framework", "Cocoa.framework" ]
   }
   # Sequences with real NSEvents: each way a wait ends, the clashes, and that a key in no sequence passes untouched.
@@ -1405,6 +1420,8 @@ portable_cpp("config_core") {
     "native/core/config/internal.h",
     "native/core/config/jsonc.cc",
     "native/core/config/jsonc.h",
+    "native/core/config/key_hold.cc",
+    "native/core/config/key_hold.h",
     "native/core/config/key_sequence.cc",
     "native/core/config/key_sequence.h",
     "native/core/config/keybindings_edit.cc",
