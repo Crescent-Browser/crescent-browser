@@ -12,9 +12,13 @@
 //                          shadow properties, a release outside the window that clicks nothing, and a key sent without its text with the text put in after.
 //   backgroundInput        the input messages reach a page that is not in front. (This goes through the debugger port, not the product's client: that the
 //                          product keeps such a tab drawing is checked only by the assisted run.)
+//   openedByAnother        a page that a click opens in a tab the script holds is no tab of the session when the script did not send the click. (The click is the
+//                          debugger port's: another client of the protocol, which counts as the person.)
 // The assisted run sends every verb through the tool, to a tab behind the person's, and checks each documented error, a page that moves an element, a page that
-// covers it, a frame, a password field, a new tab, a download, a site that changes under the act, the channel turned off in the middle of typing, and last a
-// dialog.
+// covers it, a frame, a password field, a download, a site that changes under the act, the channel turned off in the middle of typing, and last a dialog. Only it
+// reaches a page that a script's own click opens in the person's Profile (pagesAScriptOpens): that it is a tab of the session, behind, up to the bound, with no
+// address of a site that was not allowed, and that a window with a size of its own is not. Keep your hands off the test window's pages while it runs: a click
+// of yours in one keeps what opens there for five seconds out of the session, as it should. What it cannot check is in the status document.
 //
 // Rules of the run: HOME, the data folder and the config folder are made new in a temporary folder and removed at the end. The browser reaches this computer
 // only. Only the browser this run started is ended.
@@ -69,7 +73,9 @@ const FIXTURE = () => page(`
 <label id=upload>Upload<input type=file id=file style="display:none"></label>
 <iframe id=frame srcdoc="<button>inside</button>" style="width:200px;height:60px"></iframe>
 <div id=host></div><script>host.attachShadow({mode:'open'}).innerHTML='<button id=inner onclick="window.inner=(window.inner||0)+1">In a shadow</button>';</script>
-<button id=popup onclick="window.open('/plain')">New tab</button><a id=get href="/file">Download</a><a id=away href="${other}/plain">Away</a>
+<button id=popup onclick="window.open('/plain')">New tab</button><a id=link target=_blank href="/plain?link">Link</a>
+<a id=foreign target=_blank href="${other}/plain?foreign">Foreign</a><button id=sized onclick="window.open('/plain?sized','','width=300,height=200')">Sized</button>
+<button id=later onclick="setTimeout(() => window.open('/plain?later'), 800)">Later</button><a id=get href="/file">Download</a><a id=away href="${other}/plain">Away</a>
 <button id=swap onclick="this.outerHTML='<button id=swap>Swapped</button>'">Swap</button><button id=talk onclick="alert('hi')">Talk</button>
 <div style="height:3000px"></div><button id=low>Low</button>`);
 
@@ -92,7 +98,7 @@ const serve = (request, response) => {
     return response.end('x');
   }
   response.writeHead(200, {'content-type': 'text/html'});
-  response.end(request.url === '/plain' ? page('<p>plain</p>') : request.url === '/rules' ? RULES() : FIXTURE());
+  response.end(/^\/plain(\?|$)/.test(request.url) ? page('<p>plain</p>') : request.url === '/rules' ? RULES() : FIXTURE());
 };
 const server = createServer(serve);
 await new Promise(r => server.listen(0, '127.0.0.1', r));
@@ -164,6 +170,20 @@ try {
       const clicked = await crescent('click', '#go');
       assert.equal(clicked.exit, 4, JSON.stringify(clicked));
       assert.deepEqual(await run(session, 'log'), []);
+    });
+
+    if (!blink) await check('openedByAnother', async () => {
+      const {targetInfos} = await cdp.send('Target.getTargets');
+      const {targetId} = targetInfos.find(t => t.url === origin + '/');
+      const held = await attach(targetId);
+      // The session's tab is behind and has no size yet: a person who clicks in it has it in front.
+      await cdp.send('Target.activateTarget', {targetId});
+      await waitFor(() => run(held, 'innerWidth > 0 && innerHeight > 0'), 'the tab in front has a size');
+      const at = await run(held, '(r => ({x: Math.floor(r.x + r.width / 2), y: Math.floor(r.y + r.height / 2)}))((popup.scrollIntoView(), popup.getBoundingClientRect()))');
+      for (const type of ['mousePressed', 'mouseReleased']) await cdp.send('Input.dispatchMouseEvent', {type, ...at, button: 'left', clickCount: 1}, held);
+      await waitFor(async () => (await cdp.send('Target.getTargets')).targetInfos.some(t => t.url === origin + '/plain'), 'the click opens a page');
+      const listed = await crescent('tab');
+      assert.equal(listed.data.tabs.length, 1, 'it is not the session\'s: ' + JSON.stringify(listed));
     });
 
     const {targetId} = await cdp.send('Target.createTarget', {url: origin + '/', background: false});
@@ -490,14 +510,53 @@ try {
 
     await check('whatAnActCauses', async () => {
       await fresh();
-      assert.equal((await ok('click', '#popup')).newTab, true);
-      assert.equal((await ok('tab')).tabs.length, 1, 'the new tab is not the script\'s');
       const download = await ok('click', '#get');
       assert.equal(download.download?.name, 'fixture.bin', JSON.stringify(download));
       const away = await ok('click', '#away');
       assert.equal(away.navigated, true, JSON.stringify(away));
       assert.equal(away.site, 'http://localhost', JSON.stringify(away));
       await fresh();
+    });
+
+    // What a script's own click opens is a tab of the session.
+    await check('pagesAScriptOpens', async () => {
+      await fresh();
+      const tabs = async () => (await ok('tab')).tabs;
+      const count = async (n, why) => waitFor(async () => (await tabs()).length === n, why);
+      const opens = async (selector, path) => {
+        const before = (await tabs()).length;
+        assert.equal((await ok('click', selector)).newTab, true, selector);
+        await count(before + 1, selector + ' opens a tab of the session');
+        const newest = (await tabs()).at(-1);
+        assert.deepEqual([newest.opened, newest.active], [true, false], 'the session opened it, and it is not the active one: ' + JSON.stringify(newest));
+        const target = await waitFor(async () => (await cdp.send('Target.getTargets')).targetInfos.find(t => t.url.endsWith(path)), 'its page');
+        const page = await attach(target.targetId);
+        await waitFor(() => run(page, 'document.readyState === "complete"'), 'it loads');
+        assert.equal(await run(page, 'document.visibilityState'), 'hidden', 'behind');
+        return newest;
+      };
+      const first = await opens('#popup', '/plain');
+      assert.ok(first.url.endsWith('/plain'), 'a site that was allowed: ' + JSON.stringify(first));
+      await ok('tab', first.tab);
+      assert.ok((await ok('snapshot')).snapshot.includes('plain'), 'it is read as any other');
+      await ok('tab', 't1');
+      await opens('#link', '/plain?link');
+      await opens('#later', '/plain?later');
+      const foreign = await opens('#foreign', '/plain?foreign');
+      assert.ok(!('url' in foreign) && !('title' in foreign), 'nothing of a site that was not allowed: ' + JSON.stringify(foreign));
+
+      const before = (await tabs()).length;
+      assert.equal((await ok('click', '#sized')).newTab, true);
+      await waitFor(async () => (await cdp.send('Target.getTargets')).targetInfos.some(t => t.url.endsWith('/plain?sized')), 'a window with a size of its own');
+      assert.equal((await tabs()).length, before, 'is not the session\'s');
+      for (const target of (await cdp.send('Target.getTargets')).targetInfos.filter(t => t.url.endsWith('/plain?sized'))) await cdp.send('Target.closeTarget', {targetId: target.targetId});
+
+      for (let n = before; n < 20; ++n) await opens('#link', '/plain?link');
+      assert.equal((await ok('click', '#link')).newTab, true);
+      await sleep(1000);
+      assert.equal((await tabs()).length, 20, 'past the bound a page opens as it does for the person');
+      for (const tab of (await tabs()).slice(1)) await ok('tab', 'close', tab.tab);
+      assert.equal((await tabs()).length, 1, 'the session closes them with no question');
     });
 
     await check('channelOffWhileTyping', async () => {

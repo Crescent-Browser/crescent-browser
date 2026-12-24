@@ -1,5 +1,47 @@
 # Implementation status — 2026-11-13
 
+## Tabs that a script's click opens, and the last window on Linux (2026-12-23, v0.2 step 4, branch `v0.2/session-tabs`)
+
+Section 4.7 of [the plan](plans/v0.2/cli-and-agents.md) ("pop-ups open as session tabs"), for the person's own Profile. The Chromium side has not been compiled or run. No new patch.
+
+**What was built.**
+- In the person's Profile, a new tab that a page opens on a script's own click or key is a tab of the script's session. `MaybePeekNewContents` (`peek.cc`), which Chromium already asks first, hands the page to `TakePageForScript` (`script_marks.h`). `BrowserControlHost::TakePage` marks it, puts it in the window as `tab new` does (behind, first of the Today tabs, in the Space the window shows) and tells the service. The mark is on the page before it is in the window, so autofill is off from its first load. The border, **Stop** and the protocol client follow as for any held tab.
+- The session's active tab stays. The new tab is listed with its number, and with address and title only under the grants any tab needs. `tab close` and `close --tabs` treat it as one the session opened.
+- **Whose click it was.** `control::ScriptOpening` (portable, tested) goes by Chromium's user activation, which a page needs to open a tab. The tab's protocol client notes each press and key it sends, each press or key the page hears (Chromium marks those that came through the protocol), and each activation the page gets. The opening is the script's when the script gave the activation and nothing of the person's was heard in that page for as long as an activation lasts (5 seconds). It is the person's when anything does not add up: an activation from nothing that was sent (a screen reader's press), a press from another protocol client, a page that answers later than 2 seconds after that very press or key, a mouse button or finger that is down while the script sends input, or a click of the person's just before the script got the tab.
+- **A press that only lets a button go.** When an act ends while its mouse button is down, Crescent sends a press with a click count of 0 outside the window, and a release. Blink gives the page an activation for that press as for any other (`EventHandler::HandleMousePressEvent`). `ScriptOpening` expects it and counts it as nobody's click. A page that opens a tab with that activation alone opens it as for the person, in a Peek. A click of the script's before it counts for its own 5 seconds and no longer, and the script's next click counts at once, unless the page answered the let-go press later than 2 seconds: that activation counts as the person's, and the next 5 seconds with it.
+- **Linux.** A throwaway window whose session has ended waits, and looks again every 2 seconds, while it is the last window and downloads go on (`WouldEndDownloads` in `script_contexts.cc`). Chromium cancels every download when the last window closes, whatever keeps the browser alive (`Browser::~Browser`), so holding the process open is not enough. On macOS the first line of the function says no (`kBrowserAliveWithNoWindows`), so nothing changes there.
+- If the service does not take a page that is in the window already, which nothing known causes, the page loses its mark and comes to the front, as a tab of the person's.
+
+**What each other kind of page does.**
+- A pop-up (a window with a size of its own), Shift+Enter on a link and a new window: as for the person, and not the session's.
+- A link that becomes a download: the tab joins the session, Chromium closes it when the download starts, and it leaves the session. The reply to the act names a download only when the page itself began it.
+- A link to another app, and any address that is not `http`, `https` or blank: as for the person.
+- A page opened by an extension through its own calls: never the session's. A `window.open` by an extension's script inside the page, on the script's click, cannot be told from the page's own, and joins.
+- `window.open` that asks for a split view: a plain tab of the session, with no split.
+- Private and Guest windows: nothing of this is asked there. Throwaway sessions: unchanged.
+
+**Departures and cuts.**
+- The brief speaks of the bound on tabs per session. There was none. A page's tabs now join while the session has fewer than 20 (`kMaxTabsToJoin`); past that the page opens as it does for the person. `open`, `tab new` and `tab adopt` are not bounded.
+- One tab for one click. A second one from the same click opens as before.
+- Only clicks, keys and touches of the person's count, not pointer moves or scrolling. A page can use a script's activation for something the person did more than 5 seconds before.
+- Known limit: some activations come with no input that is heard: a screen reader's press, a drop, a choice in a native menu, dictated text. One that arrives between the script's send and the script's own activation is taken for the script's, and what the page opens with it joins. The script's own then counts as the person's. When a press of the script gives no activation at all (on a scroll bar, for example), this lasts for 2 seconds after that press.
+- The reply still says only `newTab`. The number of the tab is in `crescent tab`.
+- While a throwaway window waits on Linux, its page goes on, its border stays, and the bar's **Stop** does nothing more. When the downloads are over it closes by itself, and Crescent quits, as it does with any last window. A paused download is not over and keeps the window open. There was no Linux build to try this on.
+
+**GN.** `script_contexts.cc` includes `chrome/browser/defaults.h`, which `//chrome/browser:defaults` owns. The file is compiled into `browser_view` by patch 0024 and is in no target of `//crescent`, so `gn check` on `//crescent/*` does not look at it. The dependency would be a line in that patch: `deps += [ "//chrome/browser:defaults" ]` in `browser_view`, not on Windows. It makes no cycle: that target depends on one build flag header only. It is not added.
+
+**Checks.** `crescent_act` (`Openings`) and `crescent_control` (`OpenedPages`, and a listed tab of a site nobody allowed), also under AddressSanitizer and UBSan. `tests/session_tabs_wiring.test.mjs` holds the order of the steps no smoke sees. `control_smoke` has a new part, `OpenedByAScript`, not built yet.
+
+**Live checks.** `tools/chromium-page-act-live-smoke.mjs`: headless, `openedByAnother` (a click that another protocol client sends is not the script's). A grant in the person's Profile needs a person's click, so `pagesAScriptOpens` runs with `--assisted` only: a button, a link and a late `window.open` each give a tab of the session, behind; another site shows no address; a pop-up is not the session's; the bound; closing. Neither has been run. For a person to try, no smoke reaches it:
+- Click in the page of a script's tab, and let the script press a link that opens a tab within 5 seconds: it opens in a Peek. The same with the mouse button held in the page while the script presses, and with VoiceOver's press.
+- **Stop** in the new tab, and on the tab it came from just before the page opens another.
+- A saved password in a page that opened so: nothing is offered from its first load.
+- The new tab in a window with two Spaces, with a split view, and with pins; the focus stays where it is.
+- A link that becomes a download, and a `mailto:` link that opens a new tab.
+- On Linux: a download of the person's, their last window closed, then `crescent close` on a throwaway session. The window stays until the download is done, and then closes by itself. The same with the download paused: it stays.
+
+**For later rows.** A new way for a page to open a tab must go through `TakePageForScript` before anything else takes the page. A new protocol message that gives a page an activation is added to `ScriptOpening::ScriptSends`; without that, what it opens is the person's.
+
 ## Editing one entry of commands.jsonc (2026-12-23, v0.2 entry sync row 8, branch `v0.2/entry-editors`)
 
 **What was built.** `SetCommandEntry` and `RemoveCommandEntry` (`commands_edit.h`) change one entry of the person's `commands.jsonc`, found by its id. The parser can now say where the entries and commas are (`ParseJsoncWithLayout`, internal). Comments, blank lines, order and line ends stay; the rules are in the config core's README under "One entry of commands.jsonc". Nothing calls them yet, and `PrepareWrite` still refuses `.jsonc`.
@@ -168,11 +210,11 @@ Row 4.10 of [the plan](plans/v0.2/cli-and-agents.md), sections 4.3 to 4.7. The f
 - With autofill off, a page's own `<datalist>` shows no list either, for the person too. A sign-in form that loaded while a script held the tab is filled after a reload only, and what a page was filled with before it was handed over stays in it.
 - The question about a form is asked when Chromium hears that it was sent. A form a script filled in and the person sends after the script let go is theirs, and is taken as any other.
 - Downloads and closing windows, by reading: a throwaway window counts as a window, as a private one does. Quit asks about a throwaway download that goes on. Closing the window by hand loses its own downloads unasked, and asks about the person's when it is the last window. When the session ends, nothing is asked about downloads on any system. On macOS the person's go on without a window.
-- **To be looked at before the first Linux build:** there, `close` or **Stop** on a throwaway window that is the last one quits the browser, and the person's downloads end with it, unasked.
+- On Linux, `close` or **Stop** on a throwaway window that is the last one would quit the browser, and the person's downloads with it, unasked. Changed since: see "Tabs that a script's click opens".
 - A password form that a script typed into is not offered for saving after the script let go, until the page is loaded again.
 - A download policy that arrives during a session is not noticed: the session goes on as it began.
 - A page's "Leave site?" question can stay open, and its window with it, when the page has its developer tools in a window of their own: Chromium does not skip the question then.
-- In the person's Profile, a new tab that a script's click opens is shown in a Peek, as for the person's own click, and is no tab of the session.
+- In the person's Profile, a new tab that a script's click opened was shown in a Peek and was no tab of the session. Changed since: see "Tabs that a script's click opens".
 
 **Checks.** The core's tests (`crescent_control`, `crescent_read`, `crescent_cli`), also under AddressSanitizer. `control_smoke` has a new part, `ThrowawaySessions`. The patches apply in order with `git apply`.
 
@@ -2554,7 +2596,7 @@ PR 4.7 of [the plan](plans/v0.2/cli-and-agents.md). A script can now open and mo
 **Known limits.**
 - A session's name is not a secret: two scripts using the same name share that session's tabs. Every caller holding the control key is trusted at the `open` level. Adopted tabs and site control still need the grant kept for the session's key, or **Allow once** without it.
 - No smoke runs `control_browser.cc`, `page_devtools_client.cc`, `control_prompt.cc`, `script_marks.cc`, `script_row.cc`, `page_bar.cc` or patch 0014. The smoke's fake browser cannot replace a tab's page. Nothing automated covers how the browser hears a close, that the browser host leaves a tab alone that has joined a split view since the core looked, how the browser observes a private or Guest browser being added, what it keeps of a loading page, or the mark put right on a tab that comes into a window: a tab that was between windows when its last session ended. The live checks below cover these.
-- A pop-up or a link that opens a new tab from a session's tab is not the session's (4.9).
+- A pop-up or a link that opens a new tab from a session's tab is not the session's (4.9). Changed since for a tab: see "Tabs that a script's click opens".
 - `back`, `forward` and `reload` of a tab that is not loaded answer `navigation_failed`.
 - A page that asks before it is left shows its question to the person; a navigation waiting on it answers `navigation_failed` when the person stays, and "still loading" while the question is up.
 - **Stop** does not take that question away. It is the browser's own, and the person's answer still closes or keeps the tab: there is no handle that withdraws it.

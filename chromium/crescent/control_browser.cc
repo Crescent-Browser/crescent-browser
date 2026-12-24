@@ -15,6 +15,7 @@
 #include <utility>
 #include <vector>
 
+#include "base/auto_reset.h"
 #include "base/environment.h"
 #include "base/files/file_path.h"
 #include "base/functional/bind.h"
@@ -575,6 +576,11 @@ void RunTask(std::function<void()> task) {
 // A held tab has another document: what a session knows of its last snapshot ends.
 void TellNewDocument(std::string live) {
   if (ControlService* const service = ControlService::OfBrowser()) service->NewDocument(live);
+}
+
+// Whether a session's own page may be at this address: what `tab new` opens, and a page that is given its address or its text by the one that opened it.
+bool IsAddressOfATab(const GURL& address) {
+  return address.is_empty() || address.IsAboutBlank() || address.SchemeIsHTTPOrHTTPS();
 }
 
 class BrowserControlHost : public ControlHost, public TabStripModelObserver, public BrowserCollectionObserver {
@@ -1158,8 +1164,41 @@ class BrowserControlHost : public ControlHost, public TabStripModelObserver, pub
       tracker_->Init();
     }
     contexts_.Keep(places);
-    Mark();
+    // While a page is being opened nothing is attached: a task of its own does that (OnTabStripModelChanged).
+    if (!taking_) Mark();
     SetScriptSessionCount(sessions);
+  }
+
+  // TakePageForScript (script_marks.h).
+  bool TakePage(content::WebContents* opener, std::unique_ptr<content::WebContents>& page, const GURL& address) {
+    tabs::TabInterface* const from = tabs::TabInterface::MaybeGetFromContents(opener);
+    PageDevToolsClient* const client = from && IsHeld(from) ? ClientOf(opener) : nullptr;
+    // Asked first, whatever comes after: the activation is spent by any opening.
+    if (!client || !client->OpensForScript()) return false;
+    BrowserWindowInterface* const browser = from->GetBrowserWindowInterface();
+    ControlService* const service = ControlService::OfBrowser();
+    const std::string live = LiveOf(from);
+    if (!service || !browser || !IsOpenNormalWindow(browser) || !browser->GetProfile()->IsRegularProfile() || page->GetBrowserContext() != browser->GetProfile()) return false;
+    if (!IsAddressOfATab(address) || !service->MayTakeOpened(live)) return false;
+    // As OpenScriptTab adds one: in the Space the window shows, the first of the Today tabs, behind the one in front. Marked before it is in the window, so nothing
+    // the person saved is offered in it from its first load.
+    content::WebContents* const added = page.get();
+    if (CanUseSpaces(browser)) {
+      if (const std::string space = ActiveSpace(browser); !space.empty()) SetTabSpace(added, space);
+    }
+    SetScriptPage(added, true);
+    added->WasHidden();  // it was made to be shown
+    TabStripModel* const strip = browser->GetTabStripModel();
+    const base::AutoReset<bool> taking(&taking_, true);
+    strip->InsertWebContentsAt(strip->IndexOfFirstNonPinnedTab(), std::move(page), AddTabTypes::ADD_NONE);
+    tabs::TabInterface* const tab = tabs::TabInterface::MaybeGetFromContents(added);
+    if (!tab || !service->TakeOpened(live, LiveOf(tab), TabArchiveIdentity(added))) {
+      // No tab of the session after all: the person's, so in front.
+      SetScriptPage(added, false);
+      if (tab) strip->ActivateTabAt(strip->GetIndexOfTab(tab));
+    }
+    if (CanUseSpaces(browser)) RefreshSpaces(browser, false);
+    return true;
   }
 
   // BrowserCollectionObserver: a private or Guest browser added while a question about handing over a tab is up takes the question away. A window that is
@@ -1195,7 +1234,7 @@ class BrowserControlHost : public ControlHost, public TabStripModelObserver, pub
       TellNewDocument(LiveOf(replace->tab));
     } else if (change.type() == TabStripModelChange::kInserted) {
       for (const TabStripModelChange::ContentsWithIndex& inserted : change.GetInsert()->contents) {
-        if (inserted.tab) SetScriptPage(inserted.contents, IsHeld(inserted.tab));
+        if (inserted.tab) SetScriptPage(inserted.contents, IsHeld(inserted.tab) || (taking_ && IsScriptPage(inserted.contents)));
       }
     } else if (change.type() != TabStripModelChange::kRemoved) {
       return;
@@ -1312,6 +1351,7 @@ class BrowserControlHost : public ControlHost, public TabStripModelObserver, pub
   std::set<std::pair<std::string, std::string>> held_;  // Profile directory or place, and tab, of the sessions
   std::unique_ptr<BrowserTabStripTracker> tracker_;
   bool refresh_posted_ = false;
+  bool taking_ = false;  // TakePage is adding a page, which has its mark and is not held yet
   std::vector<std::unique_ptr<PageLoad>> loads_;
   std::vector<std::unique_ptr<PageDevToolsClient>> clients_;  // of the tabs the sessions hold that are loaded
   // The reads that are open: the page, and the client's own number for the read.
@@ -1390,7 +1430,10 @@ void StartControlService(const base::FilePath& user_data_dir) {
   options.local_state = g_browser_process->local_state();
   control::ControlPaths paths;
   paths.user_data_dir = user_data_dir.value();
-  options.host = std::make_unique<BrowserControlHost>(paths.ControlFolder());
+  auto host = std::make_unique<BrowserControlHost>(paths.ControlFolder());
+  // The host goes with the service, and StopControlService takes this back before that.
+  SetScriptPageTaker(base::BindRepeating(&BrowserControlHost::TakePage, base::Unretained(host.get())));
+  options.host = std::move(host);
   if (ConfigService* const config_service = ConfigService::Get()) options.config = config_service->AsWeakPtr();
   options.read_version = base::BindRepeating(&ConfigService::AppVersion);
 #if BUILDFLAG(IS_MAC)
@@ -1409,6 +1452,7 @@ void StartControlService(const base::FilePath& user_data_dir) {
 void StopControlService() {
   if (!BrowserControlService()) return;
   SetScriptStops(ScriptStops());
+  SetScriptPageTaker(ScriptPageTaker());
   ControlService::SetOfBrowser(nullptr);
   BrowserControlService()->Stop();
   BrowserControlService().reset();

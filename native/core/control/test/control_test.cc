@@ -4202,6 +4202,50 @@ void SessionState() {
   Check(sessions.EndAll().size() == 1 && sessions.size() == 0, "all end");
 }
 
+// A page that a script's act opened joins the session of the tab it came from.
+void OpenedPages() {
+  g_section = "pages that a script opened";
+  PageSessions sessions;
+  PageSession* const session = sessions.Start("Default", "default", "key-1", 1000);
+  PageSession* const other = sessions.Start("Default", "other", "key-2", 1000);
+  Check(session && other, "two sessions");
+  if (!session || !other) return;
+  sessions.Add(*session, "a", "A", "", false);
+  sessions.Add(*other, "o", "O", "", true);
+  Check(!sessions.MayAddOpened("nobody") && !sessions.MayAddOpened("") && sessions.AddOpened("nobody", "x", "X") == 0, "from a tab no session holds");
+  Check(sessions.MayAddOpened("a") && sessions.AddOpened("a", "b", "B") == 2, "it has the next number");
+  Check(session->ByLive("b") && session->ByLive("b")->opened && session->ByLive("b")->label.empty() && !session->ByLive("a")->opened, "as a tab the session opened, also from one that was handed over");
+  Check(session->active == "a" && other->tabs.size() == 1, "the active tab stays, and so does the other session");
+  Check(sessions.AddOpened("a", "o", "O") == 0 && sessions.HolderOf("o") == other, "never a tab another session holds");
+  Check(sessions.AddOpened("b", "c", "C") == 3, "also from a tab that was opened so");
+
+  session->ending = true;
+  Check(!sessions.MayAddOpened("a") && sessions.AddOpened("a", "d", "D") == 0 && session->ending, "not while the session is ending");
+  session->ending = false;
+  sessions.Remove("c", LetGo::kTakenBack);
+  Check(!sessions.MayAddOpened("c") && sessions.MayAddOpened("a"), "nor from a tab the person took back");
+
+  while (session->tabs.size() < kMaxTabsToJoin) {
+    const std::string live = "more-" + std::to_string(session->next);
+    const bool joined = sessions.AddOpened("a", live, live) != 0;
+    Check(joined, "up to the bound");
+    if (!joined) return;
+  }
+  Check(!sessions.MayAddOpened("a") && sessions.AddOpened("a", "past", "past") == 0 && !sessions.HolderOf("past"), "and none past it");
+  Check(sessions.MayAddOpened("o"), "which is each session's own");
+  Check(sessions.Add(*session, "own", "own", "", true) != 0, "what the script opens itself is not counted against it");
+  sessions.Remove("own");
+  sessions.Remove("b");
+  Check(sessions.MayAddOpened("a"), "a tab that closed makes room");
+
+  const std::string place = sessions.NextIsolatedPlace("Default");
+  PageSession* const throwaway = sessions.Start(place, "away", "key-3", 1000);
+  Check(throwaway && sessions.Add(*throwaway, "i", "I", "", true) == 1, "a throwaway session");
+  Check(!sessions.MayAddOpened("i") && sessions.AddOpened("i", "j", "J") == 0, "which finds its tabs by its place");
+  sessions.End("Default", "default");
+  Check(!sessions.MayAddOpened("a") && sessions.AddOpened("a", "k", "K") == 0, "a session that has ended takes none");
+}
+
 void SessionGrants() {
   g_section = "session grants";
   using Entry = GrantGate::Entry;
@@ -4585,6 +4629,23 @@ void PageVerbs() {
     CheckHas(listed, "\"label\":\"docs\"", "labels are listed");
     Check(!Has(listed, "url") && !Has(listed, "Title of"), "no address or title without the grant");
     CheckHas(Page(host, sessions, "tab.list", Json::MakeObject(), "", true).data(), "\"title\":\"Title of new-2\"", "with tabs.read, both");
+
+    {
+      // A page that a script's click opened, on a site nobody was asked about: listed as any other tab, and read or acted on under its own site's grant.
+      FakePages pages;
+      PageSessions held;
+      Page(pages, held, "open", Object({{"url", "https://example.com/"}}));
+      const OpenedTab made = pages.OpenTab("Default", "3", "", "https://other.example/private?q=1", true);
+      Check(held.AddOpened("3/new-1", made.live, made.id) == 2, "it joins");
+      const std::string after = Page(pages, held, "tab.list", Json::MakeObject()).data();
+      Check(Has(after, "\"t2\"") && !Has(after, "other.example") && !Has(after, "Title of"), "with its number, and neither its address nor its title");
+      CheckEq(Planned(pages, held, "click", Object({{"selector", "a"}})).capability, "page.act:https://example.com", "acts go to the active tab, as before");
+      Page(pages, held, "tab.select", Object({{"tab", "t2"}}));
+      CheckEq(Planned(pages, held, "snapshot", Json::MakeObject()).capability, "page.read:https://other.example", "a read of it needs its site");
+      CheckEq(Planned(pages, held, "click", Object({{"selector", "a"}})).capability, "page.act:https://other.example", "and so does an act");
+      const Paged ended = Page(pages, held, "close", Object({{"tabs", true}}));
+      Check(ended.code().empty() && !pages.Find("3/new-1") && !pages.Find("3/new-2") && held.size() == 0, "close --tabs closes it too");
+    }
 
     CheckHas(Page(host, sessions, "tab.select", Object({{"tab", "docs"}})).data(), "\"tab\":\"t2\"", "by label");
     CheckEq(sessions.Find("Default", "default")->active, "3/new-2", "is made active");
@@ -6134,6 +6195,7 @@ int main(int argc, char** argv) {
   PrivateReads();
   PageRuleTables();
   SessionState();
+  OpenedPages();
   SessionGrants();
   PageVerbs();
   ReadVerbs();

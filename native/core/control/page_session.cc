@@ -164,6 +164,18 @@ uint64_t PageSessions::Add(PageSession& session, const std::string& live, const 
   return number;
 }
 
+bool PageSessions::MayAddOpened(std::string_view from) const {
+  const PageSession* const session = HolderOf(from);
+  return session && !session->isolated() && !session->ending && session->tabs.size() < kMaxTabsToJoin;
+}
+
+uint64_t PageSessions::AddOpened(std::string_view from, const std::string& live, const std::string& identity) {
+  if (!MayAddOpened(from)) return 0;
+  const PageSession* const holder = HolderOf(from);
+  PageSession* const session = Find(holder->profile_dir, holder->name);
+  return session ? Add(*session, live, identity, std::string(), /*opened=*/true) : 0;
+}
+
 bool PageSessions::Activate(PageSession& session, std::string_view live) {
   if (!session.ByLive(live)) return false;
   session.active = std::string(live);

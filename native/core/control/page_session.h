@@ -26,6 +26,9 @@ namespace crescent::control {
 
 // Sessions of one Profile at once.
 inline constexpr size_t kMaxSessionsPerProfile = 4;
+// A page that a script's act opened joins its session while the session has fewer tabs than this (AddOpened), so that a page that opens another one each time it
+// is pressed does not fill the window with a script's tabs. What a script opens itself (`open`, `tab new`) is not counted against it.
+inline constexpr size_t kMaxTabsToJoin = 20;
 // A session that had no call for this long ends.
 inline constexpr int64_t kSessionIdleMs = int64_t{60} * 60 * 1000;
 inline constexpr size_t kMaxSessionName = 64;
@@ -136,6 +139,11 @@ class PageSessions {
   PageSession* Start(const std::string& profile_dir, const std::string& name, const std::string& key, int64_t now_ms);
   // The new tab's number; it is the active one when the session had none. 0 when a session holds the tab already.
   uint64_t Add(PageSession& session, const std::string& live, const std::string& identity, const std::string& label, bool opened);
+  // Whether a page that a script's act opened from this tab may join the session that holds it: one of a Profile that goes on, with fewer than kMaxTabsToJoin
+  // tabs. Not a throwaway one, whose tabs are found by their place.
+  bool MayAddOpened(std::string_view from) const;
+  // Adds that page's tab as one the session opened itself, and leaves the active tab as it is. Its number, or 0 when it did not join.
+  uint64_t AddOpened(std::string_view from, const std::string& live, const std::string& identity);
   // False when the session does not hold it.
   bool Activate(PageSession& session, std::string_view live);
   // Takes the tab out of the session that holds it. The active tab is then the newest left.

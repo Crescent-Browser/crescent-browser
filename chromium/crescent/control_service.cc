@@ -231,6 +231,16 @@ void ControlService::ThrowawayChanged(const std::string& place, bool open) {
   dispatcher_->ThrowawayChanged(place, open);
 }
 
+bool ControlService::MayTakeOpened(const std::string& from) const {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  return dispatcher_->MayTakeOpened(from);
+}
+
+bool ControlService::TakeOpened(const std::string& from, const std::string& live, const std::string& identity) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  return dispatcher_->TakeOpened(from, live, identity);
+}
+
 void ControlService::PrivateWindowAdded() {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   dispatcher_->PrivateWindowAdded();

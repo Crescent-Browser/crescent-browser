@@ -14,6 +14,7 @@
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/string_view_util.h"
 #include "base/task/sequenced_task_runner.h"
+#include "base/time/time.h"
 #include "base/values.h"
 #include "content/public/browser/devtools_agent_host.h"
 #include "content/public/browser/navigation_handle.h"
@@ -23,9 +24,12 @@
 #include "crescent/cloud_endpoints.h"
 #include "crescent/phone_sync.h"
 #include "crescent/script_marks.h"
+#include "crescent/tab_switcher.h"
 #include "native/core/control/capabilities.h"
 #include "native/core/control/page_read.h"
 #include "native/core/control/page_rules.h"
+#include "third_party/blink/public/common/frame/user_activation_state.h"
+#include "third_party/blink/public/common/input/web_input_event.h"
 #include "url/gurl.h"
 
 namespace crescent {
@@ -90,6 +94,8 @@ std::optional<int> LeadingId(std::string_view text) {
   return id;
 }
 
+int64_t InMs(base::TimeTicks time) { return (time - base::TimeTicks()).InMilliseconds(); }
+
 control::CdpReply GoneReply() {
   control::CdpReply reply;
   reply.gone = true;
@@ -119,7 +125,10 @@ bool MayScriptPage(const GURL& url, bool webui) {
 }
 
 PageDevToolsClient::PageDevToolsClient(content::WebContents* page, base::RepeatingClosure new_document)
-    : content::WebContentsObserver(page), new_document_(std::move(new_document)) {
+    : content::WebContentsObserver(page), opening_(blink::kActivationLifespan.InMilliseconds()), new_document_(std::move(new_document)) {
+  // What the person did here just before the script took the tab may still open something.
+  if (const base::TimeTicks last = page->GetLastInteractionTimeTicks(); !last.is_null()) opening_.PersonActed(InMs(last));
+  if (page->GetPrimaryMainFrame()->HasTransientUserActivation()) opening_.PersonActed(InMs(base::TimeTicks::Now()));
   Attach();
 }
 
@@ -182,6 +191,7 @@ void PageDevToolsClient::Send(uint64_t read, std::string_view method, const cont
   waiting_.emplace(id, std::make_pair(read, std::move(done)));
   if (method == kEvaluate) evaluating_.insert(id);
   if (method == kPicture) PictureSent(id, params);
+  InputSent(method, params);
   host_->DispatchProtocolMessage(this, base::as_byte_span(message));
 }
 
@@ -189,8 +199,19 @@ void PageDevToolsClient::LetGo(uint64_t read, std::string_view method, const con
   const auto open = reads_.find(read);
   if (open == reads_.end() || !host_ || open->second != document_) return;
   std::string message;
-  if (Message(method, params, &message) != 0) host_->DispatchProtocolMessage(this, base::as_byte_span(message));
+  if (Message(method, params, &message) == 0) return;
+  InputSent(method, params);
+  host_->DispatchProtocolMessage(this, base::as_byte_span(message));
 }
+
+void PageDevToolsClient::InputSent(std::string_view method, const control::Json& params) {
+  const int64_t now = InMs(base::TimeTicks::Now());
+  opening_.ScriptSends(method, params, now);
+  // A button the person holds may be let go in the page, with a click, long after it went down.
+  if (method.starts_with("Input.") && IsPointerHeld()) opening_.PersonActed(now);
+}
+
+bool PageDevToolsClient::OpensForScript() { return opening_.OpensForScript(InMs(base::TimeTicks::Now())); }
 
 int PageDevToolsClient::Message(std::string_view method, const control::Json& params, std::string* message) {
   std::string text;
@@ -327,9 +348,25 @@ void PageDevToolsClient::DidOpenRequestedURL(content::WebContents*, content::Ren
   ++opened_;
 }
 
+void PageDevToolsClient::DidGetUserInteraction(const blink::WebInputEvent& event) {
+  // A scroll gives no activation, and one that a script's own wheel made does not say so.
+  if (event.GetType() == blink::WebInputEvent::Type::kGestureScrollBegin) return;
+  opening_.InputHeard((event.GetModifiers() & blink::WebInputEvent::kFromDebugger) != 0, InMs(base::TimeTicks::Now()));
+}
+
+void PageDevToolsClient::FrameReceivedUserActivation(content::RenderFrameHost* frame) {
+  // Told for the frame and for each one it is in, so the main frame hears of every activation of the page once.
+  if (!frame->IsInPrimaryMainFrame()) return;
+  const int64_t now = InMs(base::TimeTicks::Now());
+  opening_.Activated(now);
+  // As in InputSent: a slow page can answer long after the input was sent, and the button is still the person's.
+  if (IsPointerHeld()) opening_.PersonActed(now);
+}
+
 void PageDevToolsClient::PrimaryPageChanged(content::Page&) {
   // Another document: what a read was bound to is gone, and what it still waits for is answered as moved.
   ++document_;
+  opening_.NewDocument();
   PictureLost();
   std::map<int, std::pair<uint64_t, Reply>> waiting;
   waiting.swap(waiting_);

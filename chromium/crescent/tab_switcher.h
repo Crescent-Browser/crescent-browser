@@ -19,5 +19,7 @@ bool HandleTabSwitcherCommand(BrowserWindowInterface* browser, bool forward);
 bool IsControlKeyHeld();
 // Whether ⌘ is held now (macOS; elsewhere false): a page a pin opens on its own goes to a tab, not a Peek (crescent/peek_policy.h).
 bool IsCommandKeyHeld();
+// Whether any button of the mouse, or a finger on a touch screen, is down now, anywhere (crescent/page_devtools_client.cc).
+bool IsPointerHeld();
 
 }  // namespace crescent

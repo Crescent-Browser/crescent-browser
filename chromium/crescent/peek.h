@@ -52,7 +52,9 @@ bool MaybeOpenPeek(BrowserWindowInterface* browser, content::WebContents* source
 // tab (a target=_blank link, window.open from a click), from any tab, opens in a
 // Peek, as Arc does (DecideNewTabPeek in peek_policy.h).
 // True when it did: `new_contents` was moved into the Peek, which shows it as it
-// loads, and the caller returns without adding a tab.
+// loads, and the caller returns without adding a tab. Also true for a page that a
+// script's own click opened: it is a tab of its session, added behind
+// (TakePageForScript in script_marks.h).
 bool MaybePeekNewContents(BrowserWindowInterface* browser, content::WebContents* source,
                           std::unique_ptr<content::WebContents>& new_contents, const GURL& target_url,
                           WindowOpenDisposition disposition, bool user_gesture);

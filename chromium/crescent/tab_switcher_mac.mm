@@ -13,4 +13,8 @@ bool IsCommandKeyHeld() {
   return (NSEvent.modifierFlags & NSEventModifierFlagCommand) != 0;
 }
 
+bool IsPointerHeld() {
+  return NSEvent.pressedMouseButtons != 0;
+}
+
 }  // namespace crescent

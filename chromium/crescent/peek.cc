@@ -1046,6 +1046,9 @@ bool MaybePeekNewContents(BrowserWindowInterface* browser, content::WebContents*
   if (!browser || browser->GetType() != BrowserWindowInterface::TYPE_NORMAL || !source || !new_contents) return false;
   tabs::TabInterface* tab = tabs::TabInterface::MaybeGetFromContents(source);
   if (!tab || tab->GetBrowserWindowInterface() != browser) return false;
+  // What a script's own click or key opens, in a tab its session holds, is a tab of that session: a Peek is none, and the script could not reach it. A window
+  // with a size of its own, a new window and a tab behind go on as they do for the person.
+  if (user_gesture && disposition == WindowOpenDisposition::kNewForegroundTab && TakePageForScript(source, new_contents, target_url)) return true;
   const PeekNewTabFacts facts{
       .foreground_tab = disposition == WindowOpenDisposition::kNewForegroundTab,
       .user_gesture = user_gesture,

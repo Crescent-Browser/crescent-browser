@@ -20,6 +20,8 @@
 #include "base/task/task_traits.h"
 #include "base/task/thread_pool.h"
 #include "base/time/time.h"
+#include "chrome/browser/defaults.h"
+#include "chrome/browser/download/download_core_service.h"
 #include "chrome/browser/download/download_prefs.h"
 #include "chrome/browser/lifetime/application_lifetime_desktop.h"
 #include "chrome/browser/profiles/profile_destroyer.h"
@@ -27,6 +29,7 @@
 #include "chrome/browser/ui/browser_window/public/browser_window_interface_iterator.h"
 #include "chrome/browser/ui/browser_window/public/create_browser_window.h"
 #include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
+#include "chrome/browser/ui/unload_controller.h"
 #include "chrome/common/pref_names.h"
 #include "components/download/public/common/download_item.h"
 #include "components/download/public/common/simple_download_manager.h"
@@ -56,10 +59,34 @@ void Destroy(base::WeakPtr<Profile> profile) {
   if (profile && !HasWindow(profile.get())) ProfileDestroyer::DestroyOTRProfileWhenAppropriateWithTimeout(profile.get(), kProcessesWait);
 }
 
+// How often it is looked whether the downloads a window waits for are over.
+constexpr base::TimeDelta kDownloadsLook = base::Seconds(2);
+
+// Whether closing this context's windows would end downloads of the person's. Never on macOS. Elsewhere the last window to close cancels every download and quits the
+// browser (Browser::~Browser), and closing without a question skips the one Chromium asks then. Windows that are on their way out do not count, as in Chromium's
+// own test (UnloadController::OkToCloseWithInProgressDownloads), and nor do those of other sessions that have ended, which go too. What this context downloaded
+// was cancelled as its session ended (Release).
+bool WouldEndDownloads(Profile* profile) {
+  if (browser_defaults::kBrowserAliveWithNoWindows) return false;
+  bool others = false;
+  ForEachCurrentBrowserWindowInterfaceOrderedByActivation([&others, profile](BrowserWindowInterface* browser) {
+    Profile* const of = browser->GetProfile();
+    const bool ended = IsScriptContext(of) && ScriptContextPlace(of).empty();
+    others = of != profile && !ended && !UnloadController::From(browser)->is_attempting_to_close_browser();
+    return !others;
+  });
+  return !others && DownloadCoreService::BlockingShutdownCountAllProfiles() > 0;
+}
+
 // Its windows, or, with none left, the context itself: with windows, the last to close does that (OnBrowserClosed).
 void Close(base::WeakPtr<Profile> profile) {
   if (!profile) return;
   if (HasWindow(profile.get())) {
+    if (WouldEndDownloads(profile.get())) {
+      // The window stays until they are over, or another is open. No script reaches it, and the person can close it, which asks about them.
+      base::SequencedTaskRunner::GetCurrentDefault()->PostDelayedTask(FROM_HERE, base::BindOnce(&Close, profile), kDownloadsLook);
+      return;
+    }
     // Asks nothing about downloads, on any system: it marks that question as answered (UnloadController::RunBeforeUnloadForShutdown).
     chrome::CloseAllBrowsersWithIncognitoProfile(profile.get());
   } else {

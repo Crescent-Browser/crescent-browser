@@ -183,6 +183,8 @@ References end when the page changes or when you take another snapshot.
 
 On a site in your own Profile, a script needs **Read and control** for all of this. A field of one line refuses a text with a line break.
 
+**A click can open a tab.** The new tab belongs to the session. `crescent tab --session form` lists it, and `crescent tab t2 --session form` makes it the active one. If it shows another site of your own Profile, Crescent asks you about that site first. See [Page sessions](agents.md#page-sessions) for the cases where a new tab stays yours.
+
 **An act is done once.** Sometimes Crescent has moved the pointer, pressed or typed, but cannot be sure what came of it. The command then ends with exit code 6. Look at the page before you run it again, or a form may be sent twice.
 
 ## Pictures
@@ -359,6 +361,7 @@ If you work with a coding agent, `crescent skills install` gives it that skill, 
 
 * A Profile has at most four sessions, throwaway ones included. A session ends after an hour in which no command used it.
 * A script reads and acts on the page in the session's active tab. `crescent tab` lists the session's tabs, and `crescent tab t2` makes another one active.
+* In your own Profile, tabs that a page opens join the session until it has 20 tabs.
 * `crescent` does not reach into frames, and it does not fill in date, time, colour and range fields.
 * `press` has no Command, Control or Option, and no function keys.
 * `crescent get html` and `crescent wait --load networkidle` are not there yet.
