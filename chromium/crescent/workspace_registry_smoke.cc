@@ -1191,7 +1191,7 @@ int main(int argc, char** argv) {
       auto made = m_folders.Clone();
       CHECK(crescent::FoldersWithOriginalsOf(made, m_folders, m_work).FindList("folders")->size() > made.FindList("folders")->size());
     }
-    // The Hub\'s id of a Space a link bound is kept in the Space's own record (ids.json lost must not double it): set once, the registry stays valid, and only that Space has it.
+    // The Hub's id of a Space a link bound is kept in the Space's own record (ids.json lost must not double it): set once, the registry stays valid, and only that Space has it.
     {
       auto bound = m_registry.Clone();
       CHECK(crescent::SetSpaceHubId(bound, m_work, "hub-work") && !crescent::SetSpaceHubId(bound, m_work, "hub-work") && !crescent::SetSpaceHubId(bound, "missing", "x"));
