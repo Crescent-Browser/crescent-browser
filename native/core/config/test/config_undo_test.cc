@@ -9,6 +9,7 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <array>
 #include <cerrno>
 #include <functional>
 #include <map>
@@ -706,6 +707,136 @@ void TestRaces() {
   }
 }
 
+// What a command id does is said in another file. When that one is another than the plan saw, nothing is done: a key that was shown as one for a page could start a program.
+void TestJudgedBy() {
+  const std::string page = R"({"commands":[{"id":"user.docs","title":"D","url":"https://example.com"}]})";
+  const std::string runs = R"({"commands":[{"id":"user.docs","title":"D","run":["scripts/a"]}]})";
+  const std::string key = "[all]\n\"mod+alt+shift+d\" = \"user.docs\"\n";
+  struct Row {
+    std::string file, was, is;  // empty: no such file
+  };
+  for (const Row& row : std::vector<Row>{{"commands.jsonc", page, runs}, {"local/commands.jsonc", page, runs}, {"commands.jsonc", page, ""}, {"local/commands.jsonc", "", runs}, {"commands.jsonc", "", runs}, {"commands.jsonc", page, "link"}}) {
+    const std::string what = "judged by: " + row.file + (row.was.empty() ? " that is new" : row.is.empty() ? " that is gone" : row.is == "link" ? " that is a link" : " that is another");
+    for (const bool changed : {false, true}) {
+      Undoing u;
+      if (!row.was.empty()) u.place.Put(row.file, row.was);
+      u.place.Put("keybindings.toml", key);
+      u.place.Put("rules.toml", "# one\n");
+      u.Record();
+      u.place.Put("keybindings.toml", "# none\n");
+      u.place.Put("rules.toml", "# two\n");
+      const UndoPlan plan = u.Plan(u.Record(), UndoKind::kThisChange);
+      Check(plan.steps.size() == 2 && (row.was.empty() || plan.steps[0].runs == UndoRuns::kNothing), what + ": the plan");
+      if (changed && row.is.empty()) u.place.Drop(row.file);
+      if (changed && row.is == "link") {
+        u.place.Drop(row.file);
+        Write(u.place.root + "/away.jsonc", page);
+        Check(symlink((u.place.root + "/away.jsonc").c_str(), (u.place.config + "/" + row.file).c_str()) == 0, "a link");
+      } else if (changed && !row.is.empty()) {
+        u.place.Put(row.file, row.is);
+      }
+      const std::vector<UndoDone> done = CarryOut(&u, plan, what, changed ? 2 : 0);
+      if (changed) {
+        Check(fs::ListEntries(u.place.config + "/config-backups").names.empty(), what + ": not even a place for copies is made");
+        for (const UndoDone& one : done) Check(Has(one.sentence, row.file + ", which says what a command does, was changed since this undo was shown"), what + ": " + one.sentence);
+      }
+      Check(Read(u.place.config + "/keybindings.toml") == (changed ? "# none\n" : key) && Read(u.place.config + "/rules.toml") == (changed ? "# two\n" : "# one\n"), what + (changed ? ": nothing is written" : ": as it was, it goes"));
+    }
+  }
+  // One that cannot be read, or that is not kept: every id was taken for one that runs something, and the undo goes as long as that is so. Once it can be read it is another state, whatever it says.
+  struct Unread {
+    std::string what, text;
+    unsigned mode;
+  };
+  for (const Unread& row : std::vector<Unread>{{"that cannot be read", page, 0}, {"that is too large", page + std::string(kMaxHistoryFileBytes, ' '), 0644}}) {
+    if (row.mode == 0 && geteuid() == 0) continue;
+    for (const char* file : {"commands.jsonc", "local/commands.jsonc"}) {
+      for (const bool changed : {false, true}) {
+        const std::string what = std::string("judged by: ") + file + " " + row.what;
+        Undoing u;
+        u.place.Put(file, row.text);
+        u.place.Put("rules.toml", "# one\n");
+        Check(chmod((u.place.config + "/" + file).c_str(), row.mode) == 0, what + ": mode");
+        u.Record();
+        u.place.Put("rules.toml", "# two\n");
+        const UndoPlan plan = u.Plan(u.Record(), UndoKind::kThisChange);
+        Check(plan.judged_by.size() == 2 && plan.judged_by.at(file) == (row.mode == 0 ? std::nullopt : std::optional<HistoryVersion>(HistoryVersion::Held(HistoryHeld::kSize))), what + ": the plan says so");
+        if (changed) {
+          Check(chmod((u.place.config + "/" + file).c_str(), 0644) == 0, what + ": it can be read");
+          u.place.Put(file, page);
+        }
+        const std::vector<UndoDone> done = CarryOut(&u, plan, what, changed ? 1 : 0);
+        Check(!changed || Has(done.at(0).sentence, std::string(file) + ", which says what a command does, was changed"), what + ": and later it can");
+        Check(Read(u.place.config + "/rules.toml") == (changed ? "# two\n" : "# one\n"), what + (changed ? ": nothing is written" : ": it does not stop an undo"));
+      }
+    }
+  }
+  // A link in the place of local/: held with everything in it, before and after.
+  {
+    Undoing u;
+    MakeDirs(u.place.root + "/away");
+    Check(symlink((u.place.root + "/away").c_str(), (u.place.config + "/local").c_str()) == 0, "a link");
+    u.place.Put("rules.toml", "# one\n");
+    u.Record();
+    u.place.Put("rules.toml", "# two\n");
+    const UndoPlan plan = u.Plan(u.Record(), UndoKind::kThisChange);
+    Check(plan.judged_by.at("local/commands.jsonc") == HistoryVersion::Held(HistoryHeld::kLink), "judged by: local/ is a link");
+    CarryOut(&u, plan, "judged by: local/ is a link", 0);
+  }
+  // At the last moment, when the new file is written beside and the place for the old one is made: a file that goes back, one that comes back and one that goes.
+  for (const auto& [was, is, op] : std::vector<std::array<std::string, 3>>{{"# one\n", "# two\n", "write"}, {"# one\n", "", "write"}, {"", "# two\n", "mkdir"}}) {
+    Undoing u;
+    u.place.Put("commands.jsonc", page);
+    if (!was.empty()) u.place.Put("rules.toml", was);
+    u.Record();
+    if (is.empty()) {
+      u.place.Drop("rules.toml");
+    } else {
+      u.place.Put("rules.toml", is);
+    }
+    const UndoPlan plan = u.Plan(u.Record(), UndoKind::kThisChange);
+    fs::OpenResult opened = fs::OpenResult::kFailed;
+    const fs::Folder root = fs::Folder::Open(u.place.config, &opened);
+    std::string why;
+    const fs::Folder backups = OpenConfigBackups(root, &why);
+    bool put = false;
+    const fs::FaultHook hook = [&, at = op](const std::string& call, const std::string&) {
+      if (call == at && !put) {
+        put = true;
+        u.place.Put("commands.jsonc", runs);
+      }
+      return Quick(call);
+    };
+    const fs::ScopedFaults faults(&hook);
+    const std::vector<UndoDone> done = CarryOutUndo(root, plan, backups, UndoBy::kPerson, NowMs());
+    Check(put && done.size() == 1 && done[0].what == UndoDone::What::kLeft && Has(done[0].sentence, "rules.toml is left as it is: commands.jsonc, which says what a command does, was changed"),
+          "judged by: at the last moment: " + (done.empty() ? "" : done[0].sentence));
+    Check(is.empty() ? !There(u.place.config + "/rules.toml") : Read(u.place.config + "/rules.toml") == is, "judged by: at the last moment nothing is written");
+  }
+  // The undo itself makes the file another one: that is what the plan said. And one that changes between two steps stops the rest.
+  for (const bool between : {false, true}) {
+    Undoing u;
+    u.place.Put("commands.jsonc", runs);
+    u.place.Put("keybindings.toml", key);
+    u.Record();
+    u.place.Put("commands.jsonc", page);
+    u.place.Put("keybindings.toml", key + "# more\n");
+    const UndoPlan plan = u.Plan(u.Record(), UndoKind::kThisChange);
+    Check(plan.steps.size() == 2 && plan.steps[0].path == "commands.jsonc" && plan.steps[1].path == "keybindings.toml", "judged by: the commands go first here");
+    bool put = false;
+    const fs::FaultHook hook = [&](const std::string& op, const std::string&) {
+      if (between && op == "exchange" && !put) {
+        put = true;
+        u.place.Put("local/commands.jsonc", runs);
+      }
+      return Quick(op);
+    };
+    const fs::ScopedFaults faults(&hook);
+    CarryOut(&u, plan, "judged by: the undo's own change", between ? 1 : 0);
+    Check(put == between && Read(u.place.config + "/commands.jsonc") == runs && Read(u.place.config + "/keybindings.toml") == (between ? key + "# more\n" : key), std::string("judged by: ") + (between ? "a change between two steps" : "its own change"));
+  }
+}
+
 void TestFailures() {
   // Each call fails, and then every one from there on that changes something. No text is lost, and each answer is true.
   for (const int error : {EIO, ENOSPC, ENOTSUP}) {
@@ -870,6 +1001,7 @@ int main() {
     Timed("spellings", TestSpellings);
     Timed("carry out", TestCarryOut);
     Timed("races", TestRaces);
+    Timed("judged by", TestJudgedBy);
     Timed("failures", TestFailures);
     Timed("copies", TestCopies);
   });

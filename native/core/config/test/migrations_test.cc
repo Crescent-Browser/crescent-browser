@@ -113,6 +113,8 @@ void TestDiff() {
   for (int i = 1; i <= 30; ++i) after += (i == 3 || i == 20 ? "x" : std::to_string(i)) + "\n";
   d = DiffLines(before, after, "o", "n");
   Check(Has(d.text, "@@ -1,6 +1,6 @@") && Has(d.text, "@@ -17,7 +17,7 @@"), "two hunks with their positions");
+  d = DiffLines("a\nb\nc\nd\ne\nf\ng\nh\ni\n", "a\nb\nc\nd\nX\nf\ng\nh\ni\n", "old", "new", kMaxDiffLines, /*whole=*/true);
+  Check(d.text == "--- old\n+++ new\n@@ -1,9 +1,9 @@\n a\n b\n c\n d\n-e\n+X\n f\n g\n h\n i\n", "a whole diff has every line");
   d = DiffLines("a\r\nb\r\n", "a\nb\n", "o", "n");
   Check(Has(d.text, "only the line endings") && d.added == 0 && d.removed == 0, "line endings alone are said, not shown as every line");
   d = DiffLines("a", "a\n", "o", "n");

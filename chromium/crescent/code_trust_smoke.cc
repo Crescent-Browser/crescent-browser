@@ -41,6 +41,7 @@
 #include "base/files/file_util.h"
 #include "base/files/scoped_temp_dir.h"
 #include "base/functional/bind.h"
+#include "base/functional/callback_helpers.h"
 #include "base/run_loop.h"
 #include "base/task/single_thread_task_runner.h"
 #include "base/task/thread_pool.h"
@@ -55,6 +56,7 @@
 #include "components/prefs/testing_pref_service.h"
 #include "crescent/code_trust.h"
 #include "crescent/keychain_test_encryptors.h"
+#include "crescent/config_history.h"
 #include "crescent/config_service.h"
 #include "crescent/mods_engine.h"
 #include "crescent/sync_sqlite_store.h"
@@ -431,6 +433,32 @@ void BoostAndScriptApproval() {
   const base::FilePath installed = w.config_folder.AppendASCII("scripts").AppendASCII("ci-status");
   Check(ReadText(installed) == "#!/bin/sh\necho ok\n" && ModeOf(installed) == 0755, "it is scripts/<id>, executable because its manifest said so");
   Check(w.trust->StateOf(config::CodeKind::kScript, "ci-status") == CodeTrust::State::kApproved, "and approved");
+}
+
+// The history of the config folder (config_history.h) lists what an approval puts in place as one, from the installer itself.
+void ApprovalsInTheHistory() {
+  World w;
+  CHECK(Write(w.config_folder.AppendASCII("superboosts").AppendASCII("mail.example.test").AppendASCII("zap.css"), "a { color: red }\n"));  // goes with the older version
+  crescent::ConfigHistory history(w.data, w.config_folder, base::FilePath(), base::DoNothing());
+  history.ServeThisSequence();
+  history.Start({}, std::string());
+  const auto changes = [&] {
+    history.Record();
+    std::string out;
+    for (const config::HistoryRow& row : crescent::ReadConfigHistoryRows(w.data, 50).rows) out += row.source + " ";
+    return out;
+  };
+  const base::FilePath boost = w.source.AppendASCII("boost");
+  CHECK(Write(boost.AppendASCII("boost.toml"), "name = \"Wide mail\"\nsites = [\"mail.example.test\"]\n"));
+  CHECK(Write(boost.AppendASCII("script.js"), "document.title = 'x';\n"));
+  const config::QuarantinePut put = w.Put(config::CodeKind::kBoost, "mail.example.test", boost);
+  Check(changes().empty(), "what waits is no change of the config folder");
+  Check(w.Approve(config::CodeKind::kBoost, "mail.example.test", put.hash).ok && changes() == "approval ", "an approved boost, with the file that went, is one change by an approval: " + changes());
+  CHECK(Write(w.source.AppendASCII("ci-status"), "#!/bin/sh\necho ok\n", 0755));
+  const config::QuarantinePut script = w.Put(config::CodeKind::kScript, "ci-status", w.source.AppendASCII("ci-status"));
+  Check(w.Approve(config::CodeKind::kScript, "ci-status", script.hash).ok && changes() == "approval approval ", "a script: " + changes());
+  const config::QuarantinePut mod = w.Put(config::CodeKind::kMod, "alex.pomodoro", w.MakeMod("pomodoro", "alex.pomodoro"));
+  Check(w.Approve(config::CodeKind::kMod, "alex.pomodoro", mod.hash).ok && changes() == "approval approval approval ", "a mod, which has no text there: " + changes());
 }
 
 // ---- What an approval does not do ----
@@ -902,6 +930,7 @@ int main(int argc, char** argv) {
   SealedStore();
   ApprovalCopiesExactly();
   BoostAndScriptApproval();
+  ApprovalsInTheHistory();
   ApprovedModIsOff();
   EditedApprovedItemIsLocal();
   NoSealingNoApproval();

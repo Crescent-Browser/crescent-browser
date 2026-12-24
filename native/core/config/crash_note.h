@@ -81,7 +81,7 @@ struct CrashNoteFacts {
   std::optional<int> hooks;
   std::optional<bool> programs;  // Run my programs
 
-  // The newest first. None until the history of the config folder exists (row 8.10).
+  // The newest first, from the history of the config folder (history_page.h, ChangesBeforeStart). None where none is kept.
   std::optional<std::vector<CrashNoteChange>> changes;
 
   std::optional<std::string> system_reports;  // the folder of the system's own reports; none where there is no such folder

@@ -213,6 +213,16 @@ std::set<std::string> WithFolders(const HistoryState& files) {
   return all;
 }
 
+// What `look` says of a file that others are judged by. None: it could not be looked at.
+std::optional<HistoryVersion> StateIn(const HistoryLook& look, const std::string& path) {
+  HistoryVersion version = VersionIn(look.files, path);
+  if (version.kind != Kind::kAbsent) return version;
+  if (look.WhyUnknown(path) != nullptr) return std::nullopt;
+  // Its folder is a link, or no folder: held, with everything in it.
+  if (const size_t slash = path.find('/'); slash != std::string::npos) return VersionIn(look.files, path.substr(0, slash));
+  return version;
+}
+
 }  // namespace
 
 UndoPlan PlanUndo(const HistoryIndex& index, uint64_t n, UndoKind kind, const std::string& config_folder, const HistoryLook& look, const HistoryTextReader& read, const std::string& only) {
@@ -353,7 +363,9 @@ UndoPlan PlanUndo(const HistoryIndex& index, uint64_t n, UndoKind kind, const st
   };
   CommandTexts commands;
   for (const char* file : {kCommandsFileName, "local/commands.jsonc"}) {
-    std::vector<std::optional<std::string>> texts = {text_now(file, VersionIn(look.files, file))};
+    const std::optional<HistoryVersion> judged = StateIn(look, file);
+    plan.judged_by.emplace(file, judged);
+    std::vector<std::optional<std::string>> texts = {judged ? text_now(file, *judged) : std::nullopt};
     for (const UndoStep& step : plan.steps) {
       if (step.path == file && step.action == UndoAction::kWrite) texts.push_back(step.text);
     }
@@ -611,9 +623,24 @@ std::string WhyNot(const fs::PublishResult& result) {
 
 class Carrier {
  public:
-  Carrier(const fs::Folder* root, const fs::Folder* backups, int64_t now_ms) : root_(root), backups_(backups), now_ms_(now_ms) {}
+  Carrier(const fs::Folder* root, const fs::Folder* backups, const UndoPlan& plan, int64_t now_ms) : root_(root), backups_(backups), judged_by_(plan.judged_by), now_ms_(now_ms) {}
+
+  // Why nothing more is done, because one of the files that the plan was judged by is another now, or empty.
+  std::string Changed() const {
+    for (const auto& [path, state] : judged_by_) {
+      if (StateIn(LookAtConfigFile(*root_, path), path) != state) return path + ", which says what a command does, was changed since this undo was shown";
+    }
+    return std::string();
+  }
 
   UndoDone Do(const UndoStep& step) {
+    UndoDone done = Put(step);
+    if (const auto judged = judged_by_.find(step.path); judged != judged_by_.end() && done.what != UndoDone::What::kLeft) judged->second = step.then;
+    return done;
+  }
+
+ private:
+  UndoDone Put(const UndoStep& step) {
     UndoDone done;
     done.path = step.path;
     std::vector<std::string> folders = Parts(step.path);
@@ -643,15 +670,17 @@ class Carrier {
       return left("its folder could not be opened or made: " + fs::ErrnoText(error));
     }
 
-    // Whether the path still leads to the folder that is open.
+    // The last question, when the new file is written beside: whether the path still leads to the folder that is open, and what a command does is what it was.
     bool moved = false;
+    std::string changed;
     const auto still_there = [&](const std::string&) {
       Chain again(root_);
       fs::OpenResult result = fs::OpenResult::kFailed;
       for (const std::string& folder : folders) moved = moved || again.Down(folder, std::nullopt, &result) != 0;
       const std::optional<fs::Identity> here = place.last().Id(), there = again.last().Id();
       moved = moved || !here || !there || !(*here == *there);
-      return !moved;
+      changed = Changed();
+      return !moved && changed.empty();
     };
 
     fs::PublishRequest request;
@@ -668,7 +697,7 @@ class Carrier {
       const fs::PublishResult put = fs::PublishFile(place.last(), request, *backups_);
       if (put.verdict != fs::PublishVerdict::kWritten) {
         place.Unmake();
-        return left(moved ? "its folder was moved at the last moment" : put.verdict == fs::PublishVerdict::kRefused || put.verdict == fs::PublishVerdict::kChanged ? "something has its name now" : WhyNot(put));
+        return left(moved ? "its folder was moved at the last moment" : !changed.empty() ? changed : put.verdict == fs::PublishVerdict::kRefused || put.verdict == fs::PublishVerdict::kChanged ? "something has its name now" : WhyNot(put));
       }
       done.what = UndoDone::What::kWritten;
       FlushPlace(place.made_any() ? place.Flush() : place.last().Flush(), &done);
@@ -689,7 +718,7 @@ class Carrier {
       copy.Prune(name, now_ms_);
       return done;
     }
-    left(moved ? "its folder was moved at the last moment" : WhyNot(put));
+    left(moved ? "its folder was moved at the last moment" : !changed.empty() ? changed : WhyNot(put));
     if (put.done_anyway) {
       done.what = write ? UndoDone::What::kWritten : UndoDone::What::kRemoved;
       done.sentence = done.path + (write ? " was put back" : " was removed") + ". What was there " + (put.verdict == fs::PublishVerdict::kChanged ? "was changed at the last moment, and " : "") + "is kept beside.";
@@ -712,13 +741,13 @@ class Carrier {
     return done;
   }
 
- private:
   static void FlushPlace(int error, UndoDone* done) {
     if (error != 0) done->sentence = done->path + " is as it was then, and the disk could not say that it is on it: " + fs::ErrnoText(error) + ".";
   }
 
   const fs::Folder* root_;
   const fs::Folder* backups_;
+  std::map<std::string, std::optional<HistoryVersion>, std::less<>> judged_by_;  // what the undo itself puts there counted in
   const int64_t now_ms_;
 };
 
@@ -752,8 +781,9 @@ std::vector<UndoDone> CarryOutUndo(const fs::Folder& root, const UndoPlan& plan,
       none = "config-backups is not the folder that was opened, so nothing can be kept there";
     }
   }
-  Carrier carrier(&root, &backups, now_ms);
+  Carrier carrier(&root, &backups, plan, now_ms);
   for (const UndoStep& step : plan.steps) {
+    if (step.action != UndoAction::kLeave && none.empty()) none = carrier.Changed();
     UndoDone done;
     done.path = step.path;
     if (step.action == UndoAction::kLeave) {

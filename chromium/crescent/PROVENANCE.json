@@ -391,6 +391,15 @@
     "config_entries_smoke.cc": {
       "provenance": "crescent"
     },
+    "config_history.cc": {
+      "provenance": "crescent"
+    },
+    "config_history.h": {
+      "provenance": "crescent"
+    },
+    "config_history_smoke.cc": {
+      "provenance": "crescent"
+    },
     "config_link_prefs.h": {
       "provenance": "crescent"
     },

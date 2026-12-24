@@ -574,6 +574,17 @@ class Looker {
     return std::move(look_);
   }
 
+  HistoryLook RunOne(const fs::Folder& root, const std::string& path) {
+    look_.folder = HistoryLook::Folder::kThere;
+    const size_t slash = path.find('/');
+    if (slash == std::string::npos) {
+      LookFile(root, path, path);
+    } else if (const fs::Folder folder = OpenFolder(root, path.substr(0, slash), path.substr(0, slash)); folder.ok()) {
+      LookFile(folder, path.substr(slash + 1), path);
+    }
+    return std::move(look_);
+  }
+
  private:
   void Unknown(const std::string& path, std::string why) { look_.unknown.emplace(path, std::move(why)); }
 
@@ -820,6 +831,12 @@ HistoryLook LookAtConfigFolder(const std::string& config_folder, const HistoryLi
       limits, [](const std::string&, const fs::EntryStat&) { return std::optional<HistoryVersion>(); },
       [](const std::string&, const fs::EntryStat&, const HistoryVersion&, uint64_t, const std::string*) { return true; });
   return looker.Run(config_folder);
+}
+
+HistoryLook LookAtConfigFile(const fs::Folder& root, const std::string& path) {
+  Looker looker(HistoryLimits(), [](const std::string&, const fs::EntryStat&) { return std::optional<HistoryVersion>(); },
+                [](const std::string&, const fs::EntryStat&, const HistoryVersion&, uint64_t, const std::string*) { return true; });
+  return looker.RunOne(root, path);
 }
 
 // ---- The index ----
@@ -1453,10 +1470,10 @@ std::string HistoryRecorder::Shorten(int64_t now) {
   return why;
 }
 
-HistoryRecorded HistoryRecorder::Record(HistoryMoment moment, int64_t now) {
+HistoryRecorded HistoryRecorder::Record(HistoryMoment moment, int64_t now, const HistoryTexts& were) {
   HistoryRecorded result;
   for (int attempt = 0; attempt < 5; ++attempt) {
-    const bool ended = RecordOnce(moment, std::clamp<int64_t>(now, 0, kMaxSeconds), &result);
+    const bool ended = RecordOnce(moment, std::clamp<int64_t>(now, 0, kMaxSeconds), were, &result);
     result.left_alone.assign(not_ours_.begin(), not_ours_.end());
     if (ended) return result;
     loaded_ = false;
@@ -1467,7 +1484,7 @@ HistoryRecorded HistoryRecorder::Record(HistoryMoment moment, int64_t now) {
 }
 
 // False: the index is not the one that was read any more, and nothing was written. All of it again.
-bool HistoryRecorder::RecordOnce(HistoryMoment moment, int64_t now, HistoryRecorded* result) {
+bool HistoryRecorder::RecordOnce(HistoryMoment moment, int64_t now, const HistoryTexts& were, HistoryRecorded* result) {
   std::string damaged = std::move(result->damaged);
   *result = HistoryRecorded();
   result->damaged = std::move(damaged);
@@ -1519,6 +1536,7 @@ bool HistoryRecorder::RecordOnce(HistoryMoment moment, int64_t now, HistoryRecor
     return version;
   };
   const auto saw = [&](const std::string& path, const fs::EntryStat& stat, const HistoryVersion& version, uint64_t size, const std::string* bytes) {
+    if (were.contains(path)) return true;
     seen[path] = {stat, version, size};
     if (version.kind == HistoryVersion::Kind::kKept) kept_sizes[version.id] = size;
     if (bytes == nullptr || (!whole && version == VersionIn(state_, path))) return true;
@@ -1526,6 +1544,16 @@ bool HistoryRecorder::RecordOnce(HistoryMoment moment, int64_t now, HistoryRecor
     return failed.empty();
   };
   HistoryLook look = Looker(limits_, known, saw).Run(config_folder_);
+  // A file that is another one by now: as it was, and with no times, so that the next look reads it.
+  for (const auto& [path, bytes] : were) {
+    if (look.folder != HistoryLook::Folder::kThere || !failed.empty() || !IsHistoryPath(path)) continue;
+    const HistoryVersion version = VersionOf(path, bytes);
+    look.files.insert_or_assign(path, version);
+    seen[path] = {fs::EntryStat(), version, bytes.size()};
+    if (version.kind != HistoryVersion::Kind::kKept) continue;
+    kept_sizes[version.id] = bytes.size();
+    if (whole || !(version == VersionIn(state_, path))) failed = PutObject(version.id, bytes, &made);
+  }
 
   // Nothing names what was written now: it goes again, so that a full disk does not get fuller at each try.
   const auto give_up = [&](std::string why) {

@@ -95,6 +95,8 @@
 #if !BUILDFLAG(IS_WIN)
 #include "crescent/mods_engine.h"
 #include "crescent/mods_service.h"
+#include "native/core/config/config_history.h"
+#include "native/core/config/history_page.h"
 #endif
 
 namespace crescent {
@@ -123,10 +125,17 @@ std::optional<config::CrashNoteTime> NoteTime(base::Time time) {
   return out;
 }
 
-// What changed in the config folder before the last stop, the newest first: at most config::kCrashNoteChanges, with their source and their files.
-// THE PLACE WHERE ROW 8.10 JOINS. The history of the config folder (docs/plans/v0.2/step-8.md, section 1) does not exist yet, so this is "not known". With it, give its
-// newest changes from before this start here; they are on the disk, so read them in ReadDisk. The note's text for them, and what may be in it, are made and tested already.
-std::optional<std::vector<config::CrashNoteChange>> ChangesBeforeThisStart() { return std::nullopt; }
+// What changed in the config folder before the last stop, the newest first: from the history of the config folder (crescent/config_history.h), which is on the disk and is only read here. So it
+// is there in safe mode too. "Not known" where none is kept: on Windows, and in a run on the person's own folder with a data folder of its own.
+std::optional<std::vector<config::CrashNoteChange>> ChangesBeforeThisStart(const base::FilePath& user_data, base::Time started) {
+#if BUILDFLAG(IS_WIN)
+  return std::nullopt;
+#else
+  if (user_data.empty() || started.is_null()) return std::nullopt;
+  return config::ChangesBeforeStart(config::ReadHistory(user_data.value()), static_cast<int64_t>(started.ToTimeT()),
+                                    [](int64_t at) { return NoteTime(base::Time::FromTimeT(static_cast<time_t>(at))).value_or(config::CrashNoteTime()); });
+#endif
+}
 
 // What the disk says. Read on a thread that may wait.
 struct DiskFacts {
@@ -137,6 +146,7 @@ struct DiskFacts {
   std::optional<std::vector<base::Time>> crash_times;
   bool crash_times_complete = true;
   base::Time started;  // null when the system does not say
+  std::optional<std::vector<config::CrashNoteChange>> changes;
 };
 DiskFacts::DiskFacts() = default;
 DiskFacts::DiskFacts(DiskFacts&&) = default;
@@ -147,10 +157,16 @@ DiskFacts::~DiskFacts() = default;
 // chrome::DIR_CRASH_DUMPS. Known since the start, so nothing is waited for. Empty when no crash reporter runs.
 base::FilePath CrashFolder() { return crash_reporter::GetCrashpadDatabasePath().value_or(base::FilePath()); }
 
-DiskFacts ReadDisk(const base::FilePath& crash_folder) {
+base::FilePath UserDataFolder() {
+  const ProfileManager* const manager = g_browser_process->profile_manager();
+  return manager ? manager->user_data_dir() : base::FilePath();
+}
+
+DiskFacts ReadDisk(const base::FilePath& crash_folder, const base::FilePath& user_data) {
   DiskFacts facts;
   facts.crash_times = CrashFileTimes(crash_folder, facts.crash_times_complete);
   facts.started = base::Process::Current().CreationTime();
+  facts.changes = ChangesBeforeThisStart(user_data, facts.started);
   return facts;
 }
 
@@ -269,7 +285,6 @@ config::CrashNoteFacts ReadBrowser() {
   AddConfigFacts(facts);
   AddProfileFacts(profiles, facts);
   if (const PrefService* const local_state = g_browser_process->local_state()) facts.programs = local_state->GetBoolean(kProgramsAllowedPref);
-  facts.changes = ChangesBeforeThisStart();
   const base::FilePath home = base::GetHomeDir();
   facts.home = home.AsUTF8Unsafe();
 #if BUILDFLAG(IS_MAC)
@@ -280,6 +295,7 @@ config::CrashNoteFacts ReadBrowser() {
 }
 
 void AddDiskFacts(const DiskFacts& disk, config::CrashNoteFacts& facts) {
+  facts.changes = disk.changes;
   if (!disk.crash_times) return;
   std::vector<config::CrashNoteTime> times;
   for (const base::Time time : *disk.crash_times) times.push_back(NoteTime(time).value_or(config::CrashNoteTime()));
@@ -529,7 +545,7 @@ class NoteOpener {
     if (!wait_.IsRunning()) wait_.Start(FROM_HERE, kDiskWait, base::BindOnce(&NoteOpener::Open, base::Unretained(this), DiskFacts()));
     if (!scan) return;
     base::ThreadPool::PostTaskAndReplyWithResult(FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_BLOCKING, base::TaskShutdownBehavior::CONTINUE_ON_SHUTDOWN},
-                                                 base::BindOnce(&ReadDisk, CrashFolder()), base::BindOnce(&NoteOpener::DiskRead, base::Unretained(this)));
+                                                 base::BindOnce(&ReadDisk, CrashFolder(), UserDataFolder()), base::BindOnce(&NoteOpener::DiskRead, base::Unretained(this)));
   }
 
  private:

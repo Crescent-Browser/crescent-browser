@@ -2,6 +2,7 @@
 #include "crescent/code_trust.h"
 
 #include <algorithm>
+#include <map>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -13,6 +14,7 @@
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/string_util.h"
 #include "components/os_crypt/async/common/encryptor.h"
+#include "crescent/config_history.h"
 #include "crescent/config_sync_files.h"
 #include "net/base/registry_controlled_domains/registry_controlled_domain.h"
 #include <native/core/fs/fs.h>
@@ -356,13 +358,24 @@ config::ApprovalOutcome CodeTrust::Install(PreparedApproval prepared, base::Time
     outcome.error = "The approval could not be written down, so nothing was approved. " + error;
     return outcome;
   }
+  // For the history of the config folder (config_history.h), in which the change is then listed as an approval: the files that are about to be there. A mod has no text in it, only a stamp of
+  // the folder that is there afterwards.
+  const bool is_mod = kind == config::CodeKind::kMod;
+  std::vector<std::string> noted;
+  if (const std::string destination = config::ConfigDestination(kind, id); !is_mod && !destination.empty()) {
+    std::map<std::string, std::string> files;
+    for (const config::ApprovalFileBytes& file : next.files) files[config::DestinationIsFolder(kind) ? destination + "/" + file.path : destination] = file.bytes;
+    noted = NoteConfigReplace(destination, files, config::HistorySource::kApproval);
+  }
   config::InstallPlan plan;
   plan.staged = transaction.staged;
   plan.parked = transaction.parked;
   const config::InstallResult install = config::InstallApprovedItem(config_folder_.AsUTF8Unsafe(), next, plan, [&](const std::string& name) {
     return KeepConfigCopy(config_folder_, name, now).Ok();
   });
+  if (install.ok && is_mod) NoteConfigMod(id, config::HistorySource::kApproval);
   if (!install.ok) {
+    DropConfigNotes(noted);
     // What the install did is undone by the same rules as after a crash; the record goes when that is done, and stays when it cannot be.
     outcome.error = install.error;
     std::string said;

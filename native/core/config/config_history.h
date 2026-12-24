@@ -1,6 +1,6 @@
 // Copyright 2026 Crescent Authors. MIT License.
 // The history of the config folder (v0.2 step 8, row 8.8): every version of its text files, kept on this computer. What an undo does is in config_undo.h.
-// Design: docs/plans/v0.2/step-8.md, sections 1 and 2. NOTHING CALLS THIS YET.
+// Design: docs/plans/v0.2/step-8.md, sections 1 and 2. In the browser chromium/crescent/config_history.h is the one caller that writes.
 //
 //   <data folder>/config-history/              0700
 //     objects/<sha256>                         0600, the bytes of one version of one file; the name is the hash, and is checked at every read
@@ -37,12 +37,14 @@
 //   process while the browser records and prunes. A version that was pruned in between is "not kept any more".
 //
 //   Writing: HistoryRecorder, and only the browser, on the config service's file sequence, in a run that is not in safe mode. One recorder at a time for a data folder; one after
-//   another is fine (the one of the start, then the service's).
-//     1. At a start, before the migrations: Record(kStart). After them, if one ran: Record(kAfterMigrations). With no migration to run, Record(kStart) can wait for the file
-//        sequence, as its first task, before the first read of the files. The very first look writes every file once: 0.4 s
-//        for 1,000 small files and 2 s for 5,000, measured on a laptop's SSD. A look at 1,000 files of which none changed takes 8 ms.
+//   another is fine. Who makes one holds the lock of the data folder first (fs::Folder::TryLock) and for as long as it lives.
+//     1. At a start: Record(kStart), as the first task of the file sequence, before the first read of the files. The migrations run before that, on another thread that cannot wait for a
+//        look: they hand over the texts of the files they changed, from before and after. The ones from before go with Record(kStart, now, texts), and the ones from after are noted
+//        (kUpdate) and recorded right after it. (Or Record(kStart) before the migrations and Record(kAfterMigrations) after them, where a wait does no harm.) The very first look writes
+//        every file once: 0.4 s for 1,000 small files and 2 s for 5,000, measured on a laptop's SSD. A look at 1,000 files of which none changed takes 8 ms.
 //     2. At the end of each Reload and ReloadAfterChange: Record(kReload), after what was read was published. Its answer must not hold anything back.
-//     3. Whoever writes a file of the config folder for the person calls NoteWrite with the very bytes, just before the write, on the file sequence. A writer elsewhere (the SuperBoost
+//     3. Whoever writes a file of the config folder for the person calls NoteWrite with the very bytes, on the file sequence: right after the write and before anything reloads, so that
+//        nothing is hashed between its last look at the file and its rename. A writer elsewhere (the SuperBoost
 //        switch, code trust) posts it there before it starts to write: tasks of one sequence run in order, so it is there before the reload that sees the write. The note is for that
 //        version and no other: an edit that comes in between or after is "a file edit". What nobody noted is one too. A note whose write was not made is taken back with DropNote. One
 //        that is forgotten ends by itself after kHistoryNoteSeconds.
@@ -148,6 +150,8 @@ struct HistoryLook {
 };
 // Reads the files as they are now and hashes them in memory. Writes nothing.
 HistoryLook LookAtConfigFolder(const std::string& config_folder, const HistoryLimits& limits = HistoryLimits());
+// The same for one file at the top of the open folder `root`, or in local/.
+HistoryLook LookAtConfigFile(const fs::Folder& root, const std::string& path);
 
 // ---- The changes ----
 
@@ -289,6 +293,9 @@ struct HistoryRecorded {
                                   // or there is no config folder. A store that has the mark and cannot be renamed is not written into: `recorded` is false then
 };
 
+// Texts of files by path, relative to the config folder.
+using HistoryTexts = std::map<std::string, std::string, std::less<>>;
+
 // Seconds that only go up, from any beginning.
 using HistoryClock = std::function<int64_t()>;
 
@@ -301,7 +308,8 @@ class HistoryRecorder {
   ~HistoryRecorder();
 
   // Looks at the config folder and adds what changed since the last line. `now` is in seconds since 1970. A config folder that is not there changes nothing.
-  HistoryRecorded Record(HistoryMoment moment, int64_t now);
+  // `were`: files that were changed already since the moment that is recorded, by path, with their texts of then. These count and not what is there now, which is for the next Record.
+  HistoryRecorded Record(HistoryMoment moment, int64_t now, const HistoryTexts& were = HistoryTexts());
 
   // `source` is about to write `bytes` to the file `path`, or to remove it (none). The change to exactly that is then its own, within kHistoryNoteSeconds, and no other change is.
   // (Of a text that is not kept, because of a secret say, there is no hash: there the reason and the size have to be the same.)
@@ -334,7 +342,7 @@ class HistoryRecorder {
   };
   using Cache = std::map<std::string, Seen, std::less<>>;
 
-  bool RecordOnce(HistoryMoment moment, int64_t now, HistoryRecorded* result);
+  bool RecordOnce(HistoryMoment moment, int64_t now, const HistoryTexts& were, HistoryRecorded* result);
   bool OpenStore(std::string* why);
   bool FlushNames(std::string* why);
   bool LoadIndex(int64_t now, HistoryRecorded* result);

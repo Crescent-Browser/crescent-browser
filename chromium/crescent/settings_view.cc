@@ -205,6 +205,7 @@
 #include <native/core/config/keybindings_page.h>
 #if !BUILDFLAG(IS_WIN)
 #include "crescent/code_trust_prompt.h"
+#include "crescent/config_history.h"
 #include "crescent/mods_engine.h"
 #include "crescent/start_pages.h"
 #include "crescent/start_pages_profile.h"
@@ -213,6 +214,7 @@
 #include "crescent/secret_field.h"
 #include "crescent/secrets_service.h"
 #include "crescent/start_slot.h"
+#include <native/core/config/code_item.h>
 #include <native/core/config/pages_map.h>
 #include <native/core/config/secret_uses.h>
 #include <native/core/config/secrets.h>
@@ -914,6 +916,9 @@ DEFINE_LOCAL_ELEMENT_IDENTIFIER_VALUE(kProfileNameField);
 DEFINE_LOCAL_ELEMENT_IDENTIFIER_VALUE(kDocumentURLField);
 DEFINE_LOCAL_ELEMENT_IDENTIFIER_VALUE(kDocumentURLError);
 DEFINE_LOCAL_ELEMENT_IDENTIFIER_VALUE(kResetChangesField);
+#if !BUILDFLAG(IS_WIN)
+DEFINE_LOCAL_ELEMENT_IDENTIFIER_VALUE(kConfigChangesField);
+#endif
 DEFINE_LOCAL_ELEMENT_IDENTIFIER_VALUE(kRouteMatchField);
 DEFINE_LOCAL_ELEMENT_IDENTIFIER_VALUE(kRoutePatternField);
 DEFINE_LOCAL_ELEMENT_IDENTIFIER_VALUE(kRouteSpaceField);
@@ -1442,7 +1447,21 @@ constexpr size_t kDiffPieceCharacters = 8000;
 constexpr int kDiffWidth = 560;
 constexpr int kDiffHeight = 300;
 
-// The unified diff in a box with Crescent's scroll bar: it scrolls with the wheel and, when focused, the arrow and page keys; its text can be selected.
+// `text` in a box with Crescent's scroll bar: it scrolls with the wheel and, when focused, the arrow and page keys.
+std::unique_ptr<views::ScrollView> DialogTextBox(std::unique_ptr<views::View> text) {
+  auto scroll = std::make_unique<views::ScrollView>();
+  crescent::UseSubtleScrollBars(scroll.get());
+  scroll->SetHorizontalScrollBarMode(views::ScrollView::ScrollBarMode::kDisabled);
+  scroll->SetContents(std::move(text));
+  scroll->SetBackgroundColor(kLine);  // a box set apart from the dialog, as the text field it replaced was
+  scroll->SetPreferredSize(gfx::Size(kDiffWidth, kDiffHeight));
+  scroll->SetFocusBehavior(views::View::FocusBehavior::ALWAYS);
+  views::FocusRing::Install(scroll.get());
+  scroll->GetViewAccessibility().SetName(u"Changes");
+  return scroll;
+}
+
+// The unified diff in such a box; its text can be selected.
 std::unique_ptr<views::ScrollView> DiffBox(const std::u16string& diff) {
   const gfx::FontList font(std::vector<std::string>(std::begin(kDiffFontFamilies), std::end(kDiffFontFamilies)), gfx::Font::NORMAL, 12,
                            gfx::Font::Weight::NORMAL);
@@ -1472,17 +1491,44 @@ std::unique_ptr<views::ScrollView> DiffBox(const std::u16string& diff) {
     label->SetVerticalAlignment(gfx::ALIGN_TOP);
     label->SetSelectable(true);
   }
-  auto scroll = std::make_unique<views::ScrollView>();
-  crescent::UseSubtleScrollBars(scroll.get());
-  scroll->SetHorizontalScrollBarMode(views::ScrollView::ScrollBarMode::kDisabled);
-  scroll->SetContents(std::move(text));
-  scroll->SetBackgroundColor(kLine);  // a box set apart from the dialog, as the text field it replaced was
-  scroll->SetPreferredSize(gfx::Size(kDiffWidth, kDiffHeight));
-  scroll->SetFocusBehavior(views::View::FocusBehavior::ALWAYS);
-  views::FocusRing::Install(scroll.get());
-  scroll->GetViewAccessibility().SetName(u"Changes");
-  return scroll;
+  return DialogTextBox(std::move(text));
 }
+
+#if !BUILDFLAG(IS_WIN)
+// Changes of the config folder in such a box (native/core/config/history_page.h): for each file its name, what is to know of it, and its lines. The texts are plain already: every
+// character that shows nothing is written out, and no piece is longer than a label draws. `running` stands apart, below a sentence of its own: what of an undo can run something.
+std::unique_ptr<views::ScrollView> ConfigChangesBox(const std::vector<config::HistoryBlock>& plain, const std::vector<config::HistoryBlock>& running) {
+  const gfx::FontList code(std::vector<std::string>(std::begin(kDiffFontFamilies), std::end(kDiffFontFamilies)), gfx::Font::NORMAL, 12, gfx::Font::Weight::NORMAL);
+  auto text = std::make_unique<views::View>();
+  text->SetLayoutManager(std::make_unique<views::BoxLayout>(views::BoxLayout::Orientation::kVertical, gfx::Insets::VH(6, 8)));
+  views::View* const lines = text.get();
+  const auto line = [&](const std::string& said, int above) {
+    auto* label = lines->AddChildView(std::make_unique<views::Label>(base::UTF8ToUTF16(said)));
+    label->SetMultiLine(true);
+    label->SetAllowCharacterBreak(true);
+    label->SetHorizontalAlignment(gfx::ALIGN_LEFT);
+    label->SetVerticalAlignment(gfx::ALIGN_TOP);
+    label->SetMaximumWidth(kDiffWidth - 48);  // as DiffBox
+    label->SetSelectable(true);
+    if (above > 0) label->SetBorder(views::CreateEmptyBorder(gfx::Insets::TLBR(above, 0, 0, 0)));
+    return label;
+  };
+  const auto strong = [&](const std::string& said, int above) {
+    auto* label = line(said, above);
+    label->SetFontList(label->font_list().DeriveWithWeight(gfx::Font::Weight::BOLD));
+  };
+  const auto block = [&](const config::HistoryBlock& file) {
+    if (!file.heading.empty()) strong(file.heading, 10);
+    if (!file.warning.empty()) line(file.warning, 2);
+    if (!file.note.empty()) line(file.note, 2);
+    for (size_t i = 0; i < file.pieces.size(); ++i) line(file.pieces[i], i == 0 ? 4 : 0)->SetFontList(code);
+  };
+  for (const config::HistoryBlock& file : plain) block(file);
+  if (!running.empty()) strong("These files can run something. Read them before you agree.", 18);
+  for (const config::HistoryBlock& file : running) block(file);
+  return DialogTextBox(std::move(text));
+}
+#endif
 
 // A section header above a group (less room above the first on a page), and a footnote under one.
 void StylePageHeader(views::Label* label, bool first) {
@@ -4579,6 +4625,9 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
     Action(Card(), u"Memory and energy use", u"Performance…", Page("performance"));
     ModeCard();
     ConfigFolderCard();
+#if !BUILDFLAG(IS_WIN)
+    ConfigChangesCard();
+#endif
     CrashNoteCard();
     ProgramsCard();
     SecretsCard();
@@ -4646,6 +4695,250 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
                                   if (view->section_ == kPageMods) view->QueueSelect(kPageMods);
                                 },
                                 weak_.GetWeakPtr()));
+  }
+  // Settings > Advanced > Changes (docs/plans/v0.2/step-8.md, sections 1 and 2): what changed in the config folder, by day, with an undo. Not in a private or Guest window, and not in a run
+  // that records nothing (safe mode among them).
+  void ConfigChangesCard() {
+    auto* service = ConfigService::Get();
+    if (!service || !service->keeps_history() || browser_->GetProfile()->IsGuestSession() || browser_->GetProfile()->IsOffTheRecord()) return;
+    if (!changes_subscription_) {
+      changes_subscription_ = service->SubscribeToHistory(base::BindRepeating(
+          [](base::WeakPtr<SettingsView> view) {
+            if (!view) return;
+            view->CloseForgottenChanges();
+            view->changes_stale_ = true;
+            view->FillConfigChanges();
+          },
+          weak_.GetWeakPtr()));
+      changes_forgets_ = service->history_forgets();
+    }
+    Header(u"Changes");
+    auto* card = Card();
+    Label(card,
+          u"Crescent keeps the older versions of the text files in your config folder, on this computer only, so that a change can be undone. It leaves out files that look like they hold "
+          u"a password or a key, but it can only know the usual ones.",
+          true);
+    changes_list_.SetView(card->AddChildView(std::make_unique<SettingsGroup>(/*filled=*/false)));
+    FillConfigChanges();
+  }
+  // The rows follow the folder while the page is open: only they are made again, so that a change elsewhere on the page keeps its focus.
+  void FillConfigChanges() {
+    views::View* const card = changes_list_.view();
+    auto* service = ConfigService::Get();
+    if (!card || !service) return;
+    if (changes_stale_ && !service->history_forgetting()) ReadConfigChanges();
+    card->RemoveAllChildViews();
+    AddConfigChangeRows(card, service);
+    card->InvalidateLayout();
+    if (body_) body_->InvalidateLayout();
+    InvalidateLayout();
+  }
+  void AddConfigChangeRows(views::View* card, ConfigService* service) {
+    const ConfigHistoryState* state = service->history_state();
+    if (state && !state->recorded) Note(card, base::UTF8ToUTF16("Changes are not being recorded: " + config::WholeCodeText(state->why)));
+    if (const std::string name = service->TakeDamagedHistoryName(); !name.empty()) changes_damaged_ = name;
+    if (!changes_damaged_.empty()) {
+      Note(card, base::UTF8ToUTF16("The list of changes was damaged, so a new one was begun. The old one is " + changes_damaged_ + " in Crescent’s data folder."));
+    }
+    if (state && !state->not_forgotten.empty()) Note(card, base::UTF8ToUTF16("Forget history is not finished. Crescent tries again: " + config::WholeCodeText(state->not_forgotten)));
+    for (const std::string& name : state ? state->left_alone : std::vector<std::string>()) {
+      Note(card, base::UTF8ToUTF16(config::WholeCodeText(name) + " in Crescent’s data folder is named like an old history, but Crescent did not mark it as its own. It stays: remove it yourself if you do not need it."));
+    }
+    if (state && !state->not_pruned.empty()) Note(card, base::UTF8ToUTF16("Old versions that should be gone are still there: " + config::WholeCodeText(state->not_pruned)));
+    if (state && state->names_left_out > 0) {
+      Note(card, base::NumberToString16(state->names_left_out) +
+                     (state->names_left_out == 1 ? u" file or folder is left out, because its name looks like it holds a password or a key."
+                                                 : u" files or folders are left out, because their names look like they hold a password or a key."));
+    }
+    if (state && state->not_looked_at_count > 0 && !state->not_looked_at.empty()) {
+      std::string text = "Not looked at: " + config::PrintableCodeText(state->not_looked_at.front());
+      if (state->not_looked_at_count > 1) text += ", and " + base::NumberToString(state->not_looked_at_count - 1) + " more";
+      Note(card, base::UTF8ToUTF16(text));
+    }
+    if (service->history_forgetting()) {
+      Note(card, u"Forgetting…");  // no row and no button until it is done, in any window
+      return;
+    }
+    if (!changes_result_.empty()) Note(card, base::UTF8ToUTF16(changes_result_));
+    if (!changes_read_) {
+      Note(card, u"Looking…");
+      return;
+    }
+    if (!changes_.problem.empty()) Note(card, base::UTF8ToUTF16("The list cannot be read: " + config::WholeCodeText(changes_.problem)));
+    if (changes_.rows.empty() && changes_.problem.empty()) Note(card, u"Nothing has changed since Crescent began to keep versions.");
+    base::Time day;
+    for (const config::HistoryRow& row : changes_.rows) {
+      const base::Time time = base::Time::FromTimeT(static_cast<time_t>(row.at));
+      if (const base::Time midnight = time.LocalMidnight(); midnight != day) {
+        day = midnight;
+        Note(card, base::TimeFormatFriendlyDate(time));
+      }
+      const std::u16string text = base::StrCat({base::TimeFormatTimeOfDay(time), u" · ", base::UTF8ToUTF16(row.files), u" · ", base::UTF8ToUTF16(row.source)});
+      Action(card, text, u"Show…", base::BindRepeating(&SettingsView::ShowConfigChange, weak_.GetWeakPtr(), row.n, text), base::StrCat({u"Show change: ", text}));
+    }
+    if (changes_.more) {
+      Action(card, u"There are older changes.", u"Show more", base::BindRepeating(&SettingsView::ShowMoreConfigChanges, weak_.GetWeakPtr()), u"Show more changes");
+    }
+    Action(card, u"Forget every version kept so far. Your files stay as they are.", u"Forget history…", base::BindRepeating(&SettingsView::ConfirmForgetHistory, weak_.GetWeakPtr()));
+  }
+  void ReadConfigChanges() {
+    auto* service = ConfigService::Get();
+    if (!service) return;
+    changes_stale_ = false;
+    base::ThreadPool::PostTaskAndReplyWithResult(FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_VISIBLE, base::TaskShutdownBehavior::CONTINUE_ON_SHUTDOWN},
+                                                 base::BindOnce(&ReadConfigHistoryRows, service->history_data_folder(), changes_shown_),
+                                                 base::BindOnce(&SettingsView::OnConfigChangesRead, weak_.GetWeakPtr(), ++changes_ask_));
+  }
+  void OnConfigChangesRead(int ask, ConfigHistoryRows rows) {
+    if (ask != changes_ask_) return;  // a later one is on its way
+    changes_ = std::move(rows);
+    changes_read_ = true;
+    FillConfigChanges();
+  }
+  void ShowMoreConfigChanges() {
+    changes_shown_ += kConfigChangesStep;
+    ReadConfigChanges();
+  }
+  // Whether a dialog of this window can open now. One that is being closed by the press that led here is no hindrance.
+  bool CanAskAboutChanges() const {
+    auto* service = ConfigService::Get();
+    return browser_ && GetWidget() && service && !service->history_forgetting() && (!config_dialog_ || config_dialog_->IsClosed());
+  }
+  void OpenChangesDialog(ui::DialogModel::Builder& builder) {
+    config_dialog_ = constrained_window::ShowBrowserModal(builder.Build(), GetWidget()->GetNativeWindow())->GetWeakPtr();
+    changes_dialog_ = config_dialog_;
+  }
+  // "Forget history" was pressed, here or in another window: the rows go, and so does a dialog that shows an older version, or asks to put one back.
+  void CloseForgottenChanges() {
+    auto* service = ConfigService::Get();
+    if (!service || service->history_forgets() == changes_forgets_) return;
+    changes_forgets_ = service->history_forgets();
+    changes_ = ConfigHistoryRows();
+    changes_read_ = false;
+    ++changes_ask_;  // a listing that is on its way is of before
+    if (changes_dialog_ && !changes_dialog_->IsClosed()) changes_dialog_->Close();
+  }
+  // Whether what was asked for at `forgets` is of a history that was forgotten since.
+  static bool IsForgotten(int forgets) {
+    auto* service = ConfigService::Get();
+    return !service || service->history_forgets() != forgets;
+  }
+  void ShowConfigChange(uint64_t n, std::u16string title) {
+    auto* service = ConfigService::Get();
+    if (!service || !CanAskAboutChanges()) return;
+    base::ThreadPool::PostTaskAndReplyWithResult(FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_BLOCKING, base::TaskShutdownBehavior::CONTINUE_ON_SHUTDOWN},
+                                                 base::BindOnce(&ReadConfigHistoryChange, service->history_data_folder(), n),
+                                                 base::BindOnce(&SettingsView::OnConfigChangeRead, weak_.GetWeakPtr(), n, std::move(title), service->history_forgets()));
+  }
+  void OnConfigChangeRead(uint64_t n, std::u16string title, int forgets, ConfigHistoryChange change) {
+    if (IsForgotten(forgets) || !CanAskAboutChanges()) return;
+    ui::DialogModel::Builder builder;
+    builder.SetTitle(std::move(title));
+    if (!change.problem.empty()) {
+      builder.AddParagraph(ui::DialogModelLabel(base::UTF8ToUTF16(config::WholeCodeText(change.problem)))).AddOkButton(base::DoNothing(), ui::DialogModel::Button::Params().SetLabel(u"Done"));
+      OpenChangesDialog(builder);
+      return;
+    }
+    // Neither button changes anything: each shows first what would be done.
+    builder.AddCustomField(std::make_unique<views::BubbleDialogModelHost::CustomView>(ConfigChangesBox(change.files, {}), views::BubbleDialogModelHost::FieldType::kControl),
+                           kConfigChangesField)
+        .SetInitiallyFocusedField(kConfigChangesField)
+        .AddOkButton(base::BindOnce(&SettingsView::PlanConfigUndo, weak_.GetWeakPtr(), n, /*back_to_before=*/false), ui::DialogModel::Button::Params().SetLabel(u"Undo this change…"))
+        .AddExtraButton(base::BindRepeating([](base::WeakPtr<SettingsView> view, uint64_t n, const ui::Event&) {
+                          if (!view) return;
+                          if (view->config_dialog_) view->config_dialog_->Close();
+                          view->PlanConfigUndo(n, /*back_to_before=*/true);
+                        }, weak_.GetWeakPtr(), n),
+                        ui::DialogModel::Button::Params().SetLabel(u"Go back to before this…"))
+        .AddCancelButton(base::DoNothing(), ui::DialogModel::Button::Params().SetLabel(u"Done"))
+        .OverrideDefaultButton(ui::mojom::DialogButton::kCancel);
+    OpenChangesDialog(builder);
+  }
+  void PlanConfigUndo(uint64_t n, bool back_to_before) {
+    auto* service = ConfigService::Get();
+    if (!service || service->history_forgetting()) return;
+    service->PlanUndo(n, back_to_before, base::BindOnce(&SettingsView::OnConfigUndoPlanned, weak_.GetWeakPtr(), back_to_before, service->history_forgets()));
+  }
+  // What the undo would do, whole. The plan that is shown goes into the button, and is what is carried out.
+  void OnConfigUndoPlanned(bool back_to_before, int forgets, std::unique_ptr<ConfigUndo> undo) {
+    if (IsForgotten(forgets) || !CanAskAboutChanges()) return;
+    const config::UndoView& view = undo->view;
+    ui::DialogModel::Builder builder;
+    if (!undo->problem.empty() || view.changes == 0) {
+      builder.SetTitle(u"Nothing can be undone")
+          .AddParagraph(ui::DialogModelLabel(!undo->problem.empty()  ? base::UTF8ToUTF16(config::WholeCodeText(undo->problem))
+                                             : view.plain.empty() ? std::u16string(u"Every file is as it was before.")
+                                                                  : std::u16string(u"No file would be changed.")));
+      if (!view.plain.empty()) {
+        builder.AddCustomField(std::make_unique<views::BubbleDialogModelHost::CustomView>(ConfigChangesBox(view.plain, {}), views::BubbleDialogModelHost::FieldType::kControl),
+                               kConfigChangesField);
+      }
+      builder.AddOkButton(base::DoNothing(), ui::DialogModel::Button::Params().SetLabel(u"Done"));
+      OpenChangesDialog(builder);
+      return;
+    }
+    std::u16string text = view.changes == 1 ? std::u16string(u"This changes 1 file.") : base::StrCat({u"This changes ", base::NumberToString16(view.changes), u" files."});
+    text += u" What is there now is kept in config-backups, in your config folder. Afterwards Crescent treats the files like any other edit of yours.";
+    if (view.marked > 0) text += u" Some of them can run something: they are at the end of the list.";
+    auto box = ConfigChangesBox(view.plain, view.running);
+    builder.SetTitle(back_to_before ? u"Go back to before this change?" : u"Undo this change?")
+        .AddParagraph(ui::DialogModelLabel(text))
+        .AddCustomField(std::make_unique<views::BubbleDialogModelHost::CustomView>(std::move(box), views::BubbleDialogModelHost::FieldType::kControl), kConfigChangesField)
+        .SetInitiallyFocusedField(kConfigChangesField)
+        .AddOkButton(base::BindOnce(&SettingsView::CarryOutConfigUndo, weak_.GetWeakPtr(), std::move(undo)),
+                     ui::DialogModel::Button::Params().SetLabel(back_to_before ? u"Go back" : u"Undo"))
+        .AddCancelButton(base::DoNothing())
+        .OverrideDefaultButton(ui::mojom::DialogButton::kCancel);  // Enter alone changes no file
+    OpenChangesDialog(builder);
+  }
+  void CarryOutConfigUndo(std::unique_ptr<ConfigUndo> undo) {
+    if (auto* service = ConfigService::Get()) service->CarryOutUndo(std::move(undo), base::BindOnce(&SettingsView::OnConfigUndone, weak_.GetWeakPtr()));
+  }
+  void OnConfigUndone(ConfigUndoResult result) {
+    const std::u16string summary = base::UTF8ToUTF16(config::WholeCodeText(result.summary));
+    GetViewAccessibility().AnnouncePolitely(summary);
+    changes_result_ = base::UTF16ToUTF8(summary);
+    FillConfigChanges();
+    if (!CanAskAboutChanges()) return;
+    std::vector<config::HistoryBlock> files;
+    for (std::string& line : result.lines) {
+      config::HistoryBlock file;
+      file.note = std::move(line);
+      files.push_back(std::move(file));
+    }
+    ui::DialogModel::Builder builder;
+    builder.SetTitle(summary);
+    if (!files.empty()) {
+      builder.AddCustomField(std::make_unique<views::BubbleDialogModelHost::CustomView>(ConfigChangesBox(files, {}), views::BubbleDialogModelHost::FieldType::kControl), kConfigChangesField)
+          .SetInitiallyFocusedField(kConfigChangesField);
+    }
+    builder.AddOkButton(base::DoNothing(), ui::DialogModel::Button::Params().SetLabel(u"Done"));
+    OpenChangesDialog(builder);
+  }
+  void ConfirmForgetHistory() {
+    if (!CanAskAboutChanges()) return;
+    ui::DialogModel::Builder builder;
+    builder.SetTitle(u"Forget history?")
+        .AddParagraph(ui::DialogModelLabel(u"Crescent removes every older version of your config files that it keeps, and begins again with the files as they are now. Your files, and the copies in "
+                                           u"config-backups, stay. A change from before this can no longer be undone here."))
+        .AddOkButton(base::BindOnce(&SettingsView::ForgetConfigHistory, weak_.GetWeakPtr()), ui::DialogModel::Button::Params().SetLabel(u"Forget"))
+        .AddCancelButton(base::DoNothing())
+        .OverrideDefaultButton(ui::mojom::DialogButton::kCancel);
+    OpenChangesDialog(builder);
+  }
+  void ForgetConfigHistory() {
+    auto* service = ConfigService::Get();
+    if (!service) return;
+    changes_dialog_.reset();  // the question that was just answered closes by itself
+    service->ForgetHistory(base::BindOnce(
+        [](base::WeakPtr<SettingsView> view, std::string why) {
+          if (!view) return;
+          view->changes_result_ = why.empty() ? "The history was forgotten." : "Not everything could be forgotten: " + config::WholeCodeText(why);
+          view->changes_damaged_.clear();
+          view->GetViewAccessibility().AnnouncePolitely(base::UTF8ToUTF16(view->changes_result_));
+          view->FillConfigChanges();
+        },
+        weak_.GetWeakPtr()));
   }
   // Settings > Advanced > Scripts (docs/plans/v0.2/cli-and-agents.md, sections 2.6, 2.7 and 2.10): the switch of the control channel, what scripts were allowed and
   // refused, and what they did. Remove and Allow change the grants with the person as the one acting, which no request of the channel is.
@@ -6892,6 +7185,19 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
   std::vector<control::LogGroup> script_log_;
   bool script_log_read_ = false;
   bool script_log_stale_ = true;
+  // Settings > Advanced > Changes.
+  static constexpr size_t kConfigChangesStep = 20;
+  base::CallbackListSubscription changes_subscription_;  // listed again when something was recorded
+  views::ViewTracker changes_list_;                      // the rows; gone when another page is on show
+  ConfigHistoryRows changes_;
+  size_t changes_shown_ = kConfigChangesStep;  // how many are asked for
+  int changes_ask_ = 0;                        // the listing that is waited for; an earlier one is not used
+  bool changes_stale_ = true;
+  base::WeakPtr<views::Widget> changes_dialog_;  // of config_dialog_ the one that the Changes card opened
+  int changes_forgets_ = 0;                      // ConfigService::history_forgets() when the page last looked
+  bool changes_read_ = false;
+  std::string changes_result_;   // what came of the last undo or Forget
+  std::string changes_damaged_;  // the name of a damaged history, said while this window is open
   config::WaitingVersions code_waiting_;  // Settings > Mods > Code from elsewhere
   base::CallbackListSubscription code_subscription_;  // listed again when what waits changes
   base::CallbackListSubscription pages_subscription_;  // Settings > Pages is drawn again when the schedule, the pages or the mods change

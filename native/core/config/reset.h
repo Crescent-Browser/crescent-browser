@@ -52,7 +52,8 @@ struct LineDiff {
   std::string text;
   size_t hidden_lines = 0;  // N of "… N more lines"
 };
-LineDiff DiffLines(std::string_view before, std::string_view after, std::string_view before_name, std::string_view after_name, size_t max_lines = kMaxDiffLines);
+// With `whole` every unchanged line is in it too.
+LineDiff DiffLines(std::string_view before, std::string_view after, std::string_view before_name, std::string_view after_name, size_t max_lines = kMaxDiffLines, bool whole = false);
 
 // "3 lines removed, 1 line added".
 std::string DiffSummary(const LineDiff& diff);

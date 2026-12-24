@@ -1643,6 +1643,8 @@ portable_cpp("config_core") {
       "native/core/config/config_history.h",
       "native/core/config/config_undo.cc",
       "native/core/config/config_undo.h",
+      "native/core/config/history_page.cc",
+      "native/core/config/history_page.h",
       "native/core/config/mod_folder_read.cc",
       "native/core/config/mod_folder_read.h",
       "native/core/config/mod_stage.cc",
@@ -1664,6 +1666,20 @@ portable_cpp("config_loader_core_smoke") {
   sources = [ "native/core/config/test/loader_test.cc" ]
   deps = [ ":config_core" ]
 }
+# The history of the config folder in the browser and its undo (docs/plans/v0.2/step-8.md, sections 1 and 2): the recorder on the service's file sequence, and the notes of those who
+# write files there. POSIX only, like the file layer.
+if (!is_win) {
+  source_set("config_history") {
+    sources = [ "config_history.cc", "config_history.h" ]
+    public_deps = [ ":config_core", ":fs_core", "//base" ]
+  }
+  # Recording, sources, undo, "Forget history", a data folder that another program has, and a run that keeps no history, with a real service on real files.
+  executable("config_history_smoke") {
+    testonly = true
+    sources = [ "config_history_smoke.cc" ]
+    deps = [ ":config_history", ":config_service", ":smoke_files", "//base", "//base/test:test_support" ]
+  }
+}
 # The service: one per browser, files read off the UI thread, a watcher, config-status.json, the write path.
 # It also holds settings.toml's layer above every Profile's preferences (file_settings.*), which listens to the service.
 # Hooks (hooks/ in the config folder, hook_*.{h,cc}) are here too: the service lists them, the runner starts them. So is the runner of the programs that commands,
@@ -1681,6 +1697,7 @@ source_set("config_service") {
   if (!is_win) {
     deps += [ ":fs_core" ]
     public_deps += [ ":code_trust" ]  # the browser's views reach the approval path through the service they already depend on
+    public_deps += [ ":config_history" ]  # and Settings and the crash note the history
     public_deps += [ ":secrets" ]     # and Settings, the startup wiring and the pages reach the secrets
 
     # Entry sync's files (docs/plans/v0.2/entry-sync.md, section 3). Whoever passes notes and steps sees the sync core's types.
@@ -1848,7 +1865,7 @@ if (!is_win) {
   source_set("code_trust") {
     sources = [ "code_trust.cc", "code_trust.h", "code_trust_store.cc", "code_trust_store.h", "mods_add.cc", "mods_add.h" ]
     public_deps = [ ":config_core", ":sync_sealed_store", ":sync_sqlite_store", "//base", "//components/os_crypt/async/common" ]
-    deps = [ ":config_sync_files", ":fs_core", ":sync_crypto", "//net" ]
+    deps = [ ":config_history", ":config_sync_files", ":fs_core", ":sync_crypto", "//net" ]  # what an approval puts in place is listed as one in the history
   }
   # The one function that makes an ApprovalClick without a button (code_trust.h, CodeTrustTestAccess). Only test targets depend on this, so the browser has none.
   source_set("code_trust_test_support") {
@@ -1863,6 +1880,7 @@ if (!is_win) {
     deps = [
       ":code_trust",
       ":code_trust_test_support",
+      ":config_history",
       ":keychain_test_encryptors",
       ":config_service",
       ":mods_engine",
@@ -2780,6 +2798,7 @@ source_set("theme_sync_host") {
   deps = [ ":read_regular_file", ":sync_crypto" ]
   if (!is_win) {
     public_deps += [ ":fs_core" ]  # every question to the file system goes through it (the smoke makes its calls fail through fs::ScopedFaults)
+    deps += [ ":config_history" ]  # what a step of sync writes is listed as sync's
   }
 }
 # What theme sync and config sync share (docs/plans/v0.2/sync-phase-1.md 3.3 and PR 5): the questions to the file system with three answers, and the folders of copies named by
@@ -2824,6 +2843,9 @@ executable("theme_sync_smoke") {
   testonly = true
   sources = [ "theme_sync_smoke.cc" ]
   deps = [ ":smoke_files", ":sync_crypto", ":theme_sync_host", ":theme_test_support", "//base", "//base/test:test_support" ]
+  if (!is_win) {
+    deps += [ ":config_history" ]
+  }
 }
 # The root marker and config-backups/ of config sync, on a real file system with the file layer's faults (docs/plans/v0.2/sync-phase-1.md 3.2 and 3.3). POSIX only, like the file
 # layer: elsewhere it would run no check.
@@ -3053,6 +3075,7 @@ group("sync_core_smokes") {
       ":fs_smoke",
       ":config_sync_files_smoke",
       ":config_entries_smoke",
+      ":config_history_smoke",
       ":sync_entry_files_smoke",
       ":sync_hub_service_smoke",
       ":sync_e2e_smoke",

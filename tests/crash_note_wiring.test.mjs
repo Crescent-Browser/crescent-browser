@@ -64,7 +64,7 @@ test('the disk is read off the UI thread, and a disk that does not answer does n
   const press = body(note, '  void Press(NoteWindow window) {', '\n  }\n');
   assert.match(press, /const bool scan = presses_\.Press\(std::move\(window\)\);/);
   assert.match(press, /if \(!wait_\.IsRunning\(\)\) wait_\.Start\(FROM_HERE, kDiskWait, base::BindOnce\(&NoteOpener::Open, base::Unretained\(this\), DiskFacts\(\)\)\);/);
-  assert.match(press, /if \(!scan\) return;\s*base::ThreadPool::PostTaskAndReplyWithResult\(FROM_HERE, \{base::MayBlock\(\)[^;]*base::BindOnce\(&ReadDisk, CrashFolder\(\)\), base::BindOnce\(&NoteOpener::DiskRead,/, 'one scan at a time');
+  assert.match(press, /if \(!scan\) return;\s*base::ThreadPool::PostTaskAndReplyWithResult\(FROM_HERE, \{base::MayBlock\(\)[^;]*base::BindOnce\(&ReadDisk, CrashFolder\(\), UserDataFolder\(\)\), base::BindOnce\(&NoteOpener::DiskRead,/, 'one scan at a time');
   assert.equal(note.match(/&ReadDisk\b/g).length, 1);
   assert.match(note, /presses_\.ScanEnded\(\);\s*Open\(std::move\(disk\)\);/);
   // A window that is closing takes no note, and none opens once the browser quits: the presses that wait are dropped (crash_note_presses.h).
@@ -109,14 +109,16 @@ test('how the last run stopped is what the whole app recorded, and a Profile\'s 
   assert.equal(note.match(/ExitTypeService::/g).length, 1);
 });
 
-test('the changes before the stop have one place, which row 8.10 fills', () => {
-  assert.match(note, /ChangesBeforeThisStart\(\) \{ return std::nullopt; \}/);
-  assert.equal(note.match(/facts\.changes/g).length, 1);
+test('the changes before the stop are read from the history, on the thread that may wait', () => {
+  assert.match(body(note, 'DiskFacts ReadDisk('), /facts\.changes = ChangesBeforeThisStart\(user_data, facts\.started\);/);
+  assert.equal(note.match(/ChangesBeforeThisStart\(/g).length, 2, 'made once, used once');
+  assert.match(body(note, 'void AddDiskFacts('), /facts\.changes = disk\.changes;\s*if \(!disk\.crash_times\) return;/, 'also when nothing is known of the crash files');
+  assert.doesNotMatch(note, /HistoryRecorder|ConfigHistory\b/, 'it is only read');
 });
 
 test('the row in Settings is there in every window and in safe mode', () => {
   const advanced = body(settings, '  void AdvancedPage() {', '\n  }\n');
-  assert.match(advanced, /ConfigFolderCard\(\);\s*CrashNoteCard\(\);\s*ProgramsCard\(\);/);
+  assert.match(advanced, /ConfigFolderCard\(\);\s*#if !BUILDFLAG\(IS_WIN\)\s*ConfigChangesCard\(\);\s*#endif\s*CrashNoteCard\(\);\s*ProgramsCard\(\);/);
   const card = body(settings, '  void CrashNoteCard() {', '\n  }\n');
   assert.doesNotMatch(card, /\bif\b|\breturn\b/, 'no window goes without it');
   assert.match(card, /u"Crash note…"/);
