@@ -34,7 +34,7 @@ if (!flag('--scenario')) {
     ['registry', ['--scenario', 'registry']], ['folders', ['--scenario', 'folders']], ['both', ['--scenario', 'both']], ['old (both a day old)', ['--scenario', 'old']],
     ['prefs-all', ['--scenario', 'prefs-all']], ['published.json', ['--scenario', 'none', '--drop-file', 'published.json']],
     ['ids.json (one copy)', ['--scenario', 'ids-one']], ['ids.json (both copies)', ['--scenario', 'ids-both']], ['ids.json (a day old)', ['--scenario', 'ids-old']],
-    ['removals.json', ['--scenario', 'none', '--ledger', 'drop']], ['markers', ['--scenario', 'markers-lost']], ['profile id', ['--scenario', 'profile-id']],
+    ['removals.json', ['--scenario', 'none', '--ledger', 'drop']], ['markers', ['--scenario', 'markers-lost']], ['profile id', ['--scenario', 'profile-id']], ['profile id and its file', ['--scenario', 'profile-id-both']], ['a copied folder', ['--scenario', 'copied-folder']], ['a new Profile', ['--scenario', 'new-profile']],
     ['Local State, one Profile out', ['--scenario', 'local-state']], ['session files', ['--scenario', 'session']],
     ['delete: 26 pins, folder, Space; killed 1 s after', ['--scenario', 'delete']], ['delete: the same offline', ['--scenario', 'delete-offline']],
   ];
@@ -118,9 +118,9 @@ const rawS1 = randomUUID(), rawOnly = randomUUID();
 const S1 = ownLibrary ? `${P}_${rawS1}` : id(), S2 = id(), F1 = id(), A = id(), B = id(), C = id(), FAV = id(), R1 = id();
 const ONLY = `${P}_${rawOnly}`;
 
-async function startBrowser() {
+async function startBrowser(folder = 'Default') {
   await rm(join(profile, 'DevToolsActivePort'), {force: true});
-  browser = launchTestBrowser(binary, profile, null, 'Default', [
+  browser = launchTestBrowser(binary, profile, null, folder, [
     '--crescent-join-hub-qa', '--crescent-join-hub-qa-pair=' + files.code, '--crescent-mac-sync-qa=' + files.trace, '--crescent-mac-sync-qa-edits=' + files.edits,
     ...(headed ? [] : ['--headless=new']), '--disable-features=SystemNotifications,MacAppCodeSignClone',
     // Page-level test: the choice is answered through Welcome's own message from a tab. The app never opens Welcome as a tab (it moves one out); this switch only turns that guard off.
@@ -265,7 +265,7 @@ try {
     return Math.max(0, b.space - a.space) + Math.max(0, b.folder - a.folder) + Math.max(0, b.pin - a.pin) + [...names.values()].filter(c => c > 1).length;
   };
   const lastError = async mark => (await trace()).slice(mark).filter(e => e.event === 'phase').at(-1)?.error ?? '';
-  const finish = async () => { await browser.stop(); hubSay('quit'); await pause(500); hub.kill('SIGTERM'); if (process.env.CRESCENT_QA_KEEP) console.error('kept ' + dir); else await rm(dir, {recursive: true, force: true}); process.exit(0); };
+  const finish = async () => { await browser.stop().catch(() => {}); hubSay('quit'); await pause(500); hub.kill('SIGTERM'); if (process.env.CRESCENT_QA_KEEP) console.error('kept ' + dir); else await rm(dir, {recursive: true, force: true}); process.exit(0); };
 
   if (scenario === 'delete' || scenario === 'delete-offline') {
     // What the person deletes goes to the other computer at once, with no question, of any size; also when the browser is killed a second after, and when the Hub cannot be reached meanwhile.
@@ -328,7 +328,7 @@ try {
     if (scenario === 'folders' || scenario === 'both') delete c.sidebar_folders;
     if (scenario === 'old') { c.workspace_registry = older.workspace_registry; if (older.sidebar_folders) c.sidebar_folders = older.sidebar_folders; else delete c.sidebar_folders; }
     if (scenario === 'markers-lost') { delete c.removal_markers; }
-    if (scenario === 'profile-id') delete c.profile_id;
+    if (scenario === 'profile-id' || scenario === 'profile-id-both') delete c.profile_id;
   });
   if (scenario === 'prefs-all') for (const f of ['Preferences', 'Secure Preferences']) await rm(join(profile, 'Default', f), {force: true});
   if (scenario === 'ids-one') await rm(join(clientDir, 'ids.json'), {force: true});
@@ -336,6 +336,20 @@ try {
   if (scenario === 'ids-old') for (const [f, text] of [['ids.json', older.ids.a], ['ids.json.backup', older.ids.b]]) text === null ? await rm(join(clientDir, f), {force: true}) : await writeFile(join(clientDir, f), text);
   if (scenario === 'local-state') { const f = join(profile, 'Local State'); const ls = JSON.parse(await readFile(f, 'utf8')); delete ls.profile?.info_cache?.['Profile 1']; await writeFile(f, JSON.stringify(ls)); }
   if (scenario === 'session') for (const d of ['Sessions', 'Sessions_Encrypted']) await rm(join(profile, 'Default', d), {recursive: true, force: true});
+  if (scenario === 'profile-id-both') await rm(join(profile, 'Default', 'crescent-profile-id.txt'), {force: true});  // (the id is in neither: the link of the folder gives it back)
+  const localStateFile = join(profile, 'Local State');
+  const editLocalState = async f => { const state = JSON.parse(await readFile(localStateFile, 'utf8')); f(state); await writeFile(localStateFile, JSON.stringify(state)); };
+  if (scenario === 'copied-folder') {
+    // The folder is copied (to another place on this computer) with its Preferences damaged: the copy carries the file with the original's id, and must not take it.
+    const {cp} = await import('node:fs/promises');
+    await cp(join(profile, 'Default'), join(profile, 'Profile 2'), {recursive: true});
+    const copied = JSON.parse(await readFile(join(profile, 'Profile 2', 'Preferences'), 'utf8')); delete copied.crescent.profile_id; await writeFile(join(profile, 'Profile 2', 'Preferences'), JSON.stringify(copied));
+    await editLocalState(state => { state.profile.info_cache['Profile 2'] = {...state.profile.info_cache.Default, name: 'A copy'}; });
+  }
+  if (scenario === 'new-profile') {
+    // A Profile made now (its folder does not exist): it gets its id within a moment, on a computer that has joined a Hub.
+    await editLocalState(state => { state.profile.info_cache['Profile 9'] = {name: 'Brand new'}; });
+  }
   if (flag('--ledger') === 'drop') await rm(join(clientDir, 'removals.json'), {force: true});
   for (const f of (flag('--drop-file') ?? '').split(',').filter(Boolean)) await rm(join(clientDir, f), {force: true});
   const mark = (await trace()).length; await startBrowser();
@@ -348,6 +362,25 @@ try {
   report(`nothing new in the Hub's Trash (${trashedBefore} -> ${trashedAfter})`, trashedAfter === trashedBefore);
   report(`the Hub still has them live (spaces ${liveBefore.space} -> ${liveAfter.space}, folders ${liveBefore.folder} -> ${liveAfter.folder}, pins ${liveBefore.pin} -> ${liveAfter.pin})`, wanted2.every(w => live(hubAfter).some(n => n.id === w)));
   report(`nothing moved on the Hub (${moved.length} moved: ${moved.slice(0, 5).join(',')})`, moved.length === 0);
+  { const pf = JSON.parse(await readFile(prefsFile, 'utf8')).crescent ?? {}; const idFile = await readFile(join(profile, 'Default', 'crescent-profile-id.txt'), 'utf8').catch(() => 'none'); console.log(`${label} | profile id now ${String(pf.profile_id).slice(0, 8)} (Hub's ${P.slice(0, 8)}), id file ${idFile.trim().slice(0, 8)}, state profile ${end?.nodes?.find(n => n.type === 'profile')?.id?.slice(0, 8)}`);
+    if (scenario.startsWith('profile-id') || scenario === 'copied-folder' || scenario === 'new-profile') report(`the Profile has the Hub's id again, and its file says it`, pf.profile_id === P && idFile.trim() === P && end?.nodes?.find(n => n.type === 'profile')?.id === P); }
+  if (scenario === 'copied-folder' || scenario === 'new-profile') {
+    await browser.stop(); await pause(1500);
+    // The browser is started again with the other Profile (the copy; the one made now) in front: Default is not loaded, so its id is what the Preferences file of its folder says.
+    const folder = scenario === 'copied-folder' ? 'Profile 2' : 'Profile 9';
+    const began = Date.now();
+    await startBrowser(folder);
+    const idInPrefs = async () => JSON.parse(await readFile(join(profile, folder, 'Preferences'), 'utf8')).crescent?.profile_id;
+    const settled = await until(async () => idInPrefs().catch(() => ''), `${folder} gets its id`, 90000).catch(() => '');
+    report(`${folder} got its id (${Date.now() - began} ms after the start, the browser's own start and the write of its Preferences included)`, !!settled);
+    await pause(5000);
+    await browser.stop(); await pause(1500);
+    const other = JSON.parse(await readFile(join(profile, folder, 'Preferences'), 'utf8').catch(() => '{}')).crescent ?? {};
+    const otherFile = (await readFile(join(profile, folder, 'crescent-profile-id.txt'), 'utf8').catch(() => '')).trim();
+    const valid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+    report(`${folder} has an id of its own (${String(other.profile_id).slice(0, 8)}), not the Hub's, and its file says it`, valid.test(other.profile_id ?? '') && other.profile_id !== P && otherFile === other.profile_id);
+    report('and the Hub got no second Profile of the Hub\'s id (the copy is not linked)', [...hubAfter.values()].filter(n => n.type === 'profile' && n.id === P).length === 1);
+  }
   report(`nothing made twice (${doubled})`, doubled === 0);
   console.log('EVENTS ' + (await trace()).slice(mark).filter(e => e.event !== 'look').map(e => JSON.stringify(e).slice(0, 160)).slice(0, 24).join('\n'));
   { const cr = JSON.parse(await readFile(prefsFile, 'utf8').catch(() => '{}')).crescent ?? {}; console.log(`${label} | registry spaces: ${(cr.workspace_registry?.spaces ?? []).map(sp => sp.name + (sp.standin ? '(standin)' : '')).join(', ')}`); }

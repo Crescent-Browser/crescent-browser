@@ -1776,6 +1776,32 @@ void ProfileIdFile() {
   Check(!crescent::MayTakeProfileId(id, {id}), "not when another Profile of this browser holds it (a folder that was copied has the same file)");
   Check(!crescent::MayTakeProfileId(std::nullopt, {}), "and nothing from a file that is missing or unreadable");
   Check(crescent::ProfileIdFileNeedsWriting(std::nullopt, id) && crescent::ProfileIdFileNeedsWriting(std::string("other"), id) && !crescent::ProfileIdFileNeedsWriting(id, id), "the file is written when it is missing or says another id, not when it agrees");
+
+  // What a Profile with no id gets (ChooseProfileId): the file's, the link's, or a new one, in that order; and when to wait for the links.
+  const std::string hub = "22222222-2222-4222-8222-222222222222";
+  crescent::IdFacts facts;
+  Check(crescent::ChooseProfileId(facts) == crescent::IdChoice::kMake, "a Profile with no id, no file and no pairing gets a new one");
+  facts.new_profile = true;
+  facts.pairing_on_disk = true;
+  Check(crescent::ChooseProfileId(facts) == crescent::IdChoice::kMake, "a Profile made a moment ago gets one at once, also on a computer that joined: it never had an id to lose");
+  facts.new_profile = false;
+  Check(crescent::ChooseProfileId(facts) == crescent::IdChoice::kWait, "a Profile that is not new, on a computer that joined, with no id and no file waits for the links");
+  facts.links_known = true;
+  Check(crescent::ChooseProfileId(facts) == crescent::IdChoice::kMake, "and gets a new one when its folder is not linked");
+  facts.linked_id = hub;
+  Check(crescent::ChooseProfileId(facts) == crescent::IdChoice::kTakeLink, "the Hub Profile's id when its folder is linked");
+  facts.used_by_others = {hub};
+  Check(crescent::ChooseProfileId(facts) == crescent::IdChoice::kMake, "unless another Profile here holds it");
+  facts.used_by_others.clear();
+  facts.linked_id = "not an id";
+  Check(crescent::ChooseProfileId(facts) == crescent::IdChoice::kMake, "and never an id that is none");
+  facts.linked_id = hub;
+  facts.from_file = id;
+  Check(crescent::ChooseProfileId(facts) == crescent::IdChoice::kTakeFile, "the file comes before the link");
+  facts.used_by_others = {id};
+  Check(crescent::ChooseProfileId(facts) == crescent::IdChoice::kTakeLink, "a copied folder (the file's id is held by the original) takes its own link, if it has one");
+  facts.pairing_on_disk = false;
+  Check(crescent::ChooseProfileId(facts) == crescent::IdChoice::kMake, "or else gets a new id");
 }
 
 // ids.json is kept twice, and the ids are read from the second copy when the first is missing, empty or not whole (phone_sync_collect.h: ChooseIdsText).

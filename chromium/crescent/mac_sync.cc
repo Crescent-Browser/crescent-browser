@@ -83,6 +83,8 @@
 #include "crescent/phone_sync_files.h"
 #include "crescent/phone_sync_qa.h"
 #include "crescent/profile_handoff.h"
+#include "crescent/profile_id_file.h"
+#include "crescent/profile_id_service.h"
 #include "crescent/quick_window.h"
 #include "crescent/sync_replica_service.h"
 #include "crescent/window_pins.h"
@@ -162,8 +164,7 @@ bool WriteWhole(const base::FilePath& file, const std::string& text) {
   return base::ImportantFileWriter::WriteFileAtomically(file, text, "CrescentMacSync");
 }
 
-// The marker a reserved Profile folder carries (first_pull_policy.h: ReservationMarker): written when the folder is claimed, read when a retry decides whether the folder is ours.
-constexpr char kReservationFile[] = ".crescent-first-pull";
+// The marker a reserved Profile folder carries (first_pull_policy.h: ReservationMarker, profile_id_file.h: kReservationFile): written when the folder is claimed, read when a retry decides whether the folder is ours.
 // Makes `path` and fails when it already exists: the directory is created by mkdir itself (EEXIST is the answer for one that is there), never by "check, then create", so that two claims of the same name (this
 // browser's other task, another install's) cannot both win.
 bool MakeNewDirectory(const base::FilePath& path) {
@@ -279,7 +280,7 @@ bool OtherProfileHoldsId(const std::string& id, const std::string& folder) {
   if (!manager) return true;  // (cannot tell: nothing is set)
   for (Profile* loaded : manager->GetLoadedProfiles()) {
     if (!loaded || loaded->IsOffTheRecord() || FolderOf(loaded) == folder) continue;
-    if (phone_sync::ProfileSyncIdIfAny(loaded->GetPrefs()) == id) return true;
+    if (phone_sync::ProfileSyncIdOf(loaded->GetPrefs()) == id) return true;
   }
   return false;
 }
@@ -289,7 +290,7 @@ bool OtherProfileHoldsId(const std::string& id, const std::string& folder) {
 // (ProfileReadable), and waits in the list of waiting Profiles (DoLinkStep) until that is settled (a later piece of work); that is logged, once for each folder, so that it does not wait unexplained.
 void GiveHubIdToPending(Profile* profile, const std::string& remote) {
   PrefService* prefs = profile->GetPrefs();
-  const std::string current = phone_sync::ProfileSyncIdIfAny(prefs);
+  const std::string current = phone_sync::ProfileSyncIdOf(prefs);
   const bool taken = current.empty() && IsStorableProfileId(remote) && OtherProfileHoldsId(remote, FolderOf(profile));
   if (const std::optional<std::string> id = IdForPendingProfile(current, remote, taken)) {
     prefs->SetString(kProfileSyncIdPref, *id);
@@ -1389,6 +1390,7 @@ void MacSync::OnRead(uint64_t id, ReadResult read) {
   live_hub_profiles_.clear();
   for (const sync::HubProfileInfo& info : sync::LiveHubProfiles(r.hub)) live_hub_profiles_.insert(info.id);
   links_ = read.links;
+  NoteLinksToIdService();
   view_.linked = !links_.empty();
   // The other computers' open tabs: kept as read, a read of another vault replaces them, and they are shown through the ids as they are now (the ones of the last round; a Space this round
   // adopts is mapped, and shown, when the round has installed its ids: SendStep).
@@ -1524,9 +1526,9 @@ bool MacSync::ProfileDeleted(const std::string& folder) const {
 }
 
 bool MacSync::ProfileReadable(Profile* profile) {
-  // The id is read as it is: a Profile with none is not readable yet, and no id is made up for it here, nor by the collector below (which makes one for a Profile it reads that has none): a Profile
-  // made for a Hub Profile holds that Profile's id from the moment it is made (OnNewProfile, DoLinkStep), and must never be given another.
-  const std::string id = phone_sync::ProfileSyncIdIfAny(profile->GetPrefs());
+  // The id is read as it is: a Profile with none is not readable yet, and no id is made up for it here, nor by the collector below: a Profile made for a Hub Profile holds that Profile's id from the
+  // moment it is made (OnNewProfile, DoLinkStep), and profile_id_service.h leaves it alone.
+  const std::string id = phone_sync::ProfileSyncIdOf(profile->GetPrefs());
   if (id.empty()) return false;
   const std::set<std::string> only = {FolderOf(profile)};
   const sync::PublishSnapshot dry = phone_sync::CollectPublishSnapshot(nullptr, nullptr, &only, nullptr);  // (this folder is named on purpose: it is the pending one that is being looked at)
@@ -1621,6 +1623,7 @@ void MacSync::OnReleased(uint64_t id, std::string folder, std::string remote, bo
   Qa(base::DictValue().Set("event", "released").Set("hubDeleted", hub_deleted));
   own_id_load_failures_.erase(folder);
   links_.erase(std::remove_if(links_.begin(), links_.end(), [&](const std::pair<std::string, std::string>& link) { return link.first == folder && link.second == remote; }), links_.end());
+  NoteLinksToIdService();
   view_.linked = !links_.empty();
   ProjectOtherComputers();  // an unlinked Profile shows no rows
   coverage_.Reset();
@@ -1994,6 +1997,10 @@ void MacSync::PauseForMove(bool pause) {
   Notify();
 }
 
+void MacSync::NoteLinksToIdService() {
+  phone_sync::NoteHubLinks(std::map<std::string, std::string>(links_.begin(), links_.end()));
+}
+
 void MacSync::PairingClosed() {
   library_working_ = false;
   library_decided_ = false;
@@ -2010,6 +2017,7 @@ void MacSync::PairingClosed() {
 void MacSync::PairingRetired() {
   PairingClosed();
   links_.clear();
+  phone_sync::NoteHubLinks(std::nullopt);  // (no pairing: what was linked is not known)
   ids_cache_ = phone_sync::NodeIds();
   other_feed_->Clear();
   other_vault_.clear();
@@ -2176,7 +2184,7 @@ void MacSync::DoLinkStep(uint64_t id) {
       for (const auto& [pair_folder, pair_remote] : r.relink_pairs) {
         if (pair_folder == folder) own_rejoin_remotes.insert(pair_remote);
       }
-      const SignedInTarget target = SignedInTargetOf(phone_sync::ProfileSyncIdIfAny(signed_in->GetPrefs()), r.hub_profile, live_hub_profiles_, taken_remotes, on_pending, own_rejoin_remotes);
+      const SignedInTarget target = SignedInTargetOf(phone_sync::ProfileSyncIdOf(signed_in->GetPrefs()), r.hub_profile, live_hub_profiles_, taken_remotes, on_pending, own_rejoin_remotes);
       if (target.kind != SignedInTarget::Kind::kWait) {
         profile = signed_in;
         remote = target.remote;
@@ -2258,6 +2266,14 @@ void MacSync::DoLinkStep(uint64_t id) {
   const std::set<std::string> only = {folder};
   PrefService* prefs = profile->GetPrefs();
   const std::string old_id = phone_sync::ProfileSyncIdOf(prefs);
+  if (old_id.empty()) {
+    // The Profile's id is not settled yet (profile_id_service.h): nothing is linked until it is, and the next round looks again.
+    SetPhase(View::Phase::kLinking);
+    EndRound(id, false);
+    requested_ = true;
+    not_before_ms_ = NowMs() + 1000;
+    return;
+  }
   {
     const sync::PublishSnapshot dry = phone_sync::CollectPublishSnapshot(nullptr, &r.ids, &only, nullptr);
     if (!dry.covered.contains(old_id)) {
@@ -2385,7 +2401,7 @@ void MacSync::RollBackLinkId() {
   if (!round_ || round_->link_folder.empty()) return;
   Profile* profile = ProfileOfFolder(round_->link_folder);
   // (A Profile that held the Hub Profile's id before the link, a pending one, keeps it: RestoresLinkId.)
-  if (profile && RestoresLinkId(phone_sync::ProfileSyncIdIfAny(profile->GetPrefs()), round_->link_old_id, round_->link_remote)) {
+  if (profile && RestoresLinkId(phone_sync::ProfileSyncIdOf(profile->GetPrefs()), round_->link_old_id, round_->link_remote)) {
     profile->GetPrefs()->SetString(kProfileSyncIdPref, round_->link_old_id);
   }
 }
@@ -2417,7 +2433,7 @@ void MacSync::OnLinkTaskDone(uint64_t id, bool made) {
   cut_links_.erase(cut);
   if (!RestoreIdAfterLinkTask(made)) return;
   Profile* profile = ProfileOfFolder(link.folder);
-  if (profile && RestoresLinkId(phone_sync::ProfileSyncIdIfAny(profile->GetPrefs()), link.old_id, link.remote)) profile->GetPrefs()->SetString(kProfileSyncIdPref, link.old_id);
+  if (profile && RestoresLinkId(phone_sync::ProfileSyncIdOf(profile->GetPrefs()), link.old_id, link.remote)) profile->GetPrefs()->SetString(kProfileSyncIdPref, link.old_id);
 }
 
 void MacSync::FinishLink(uint64_t id, bool ok) {
@@ -3365,7 +3381,7 @@ first_pull::CreationFacts MacSync::CreationFactsNow() {
   if (auto* manager = g_browser_process ? g_browser_process->profile_manager() : nullptr) {
     for (Profile* loaded : manager->GetLoadedProfiles()) {
       if (!loaded || loaded->IsOffTheRecord()) continue;
-      const std::string held = phone_sync::ProfileSyncIdIfAny(loaded->GetPrefs());
+      const std::string held = phone_sync::ProfileSyncIdOf(loaded->GetPrefs());
       if (held.empty()) facts.folder_profile_id.erase(FolderOf(loaded));
       else facts.folder_profile_id[FolderOf(loaded)] = held;
     }

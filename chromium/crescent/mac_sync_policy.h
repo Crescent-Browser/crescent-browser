@@ -202,7 +202,7 @@ inline SignedInTarget SignedInTargetOf(const std::string& own_id, const std::str
 // THE INVARIANT (2026-12-11; found on two real Macs when a Hub moved to a Mac that had joined as a client): A folder holding a Hub Profile id that is neither linked nor Hub-owned (a PENDING pair or a
 // REJOIN pair) is never collected, applied, deleted-to-Hub, or linked at demotion.
 // A Profile this Mac made for a Hub Profile (MacSync::OnNewProfile) is "pending" until it can be read and linked: once its pending note is on disk it holds the Hub Profile's id, so that nothing that
-// reads its id can make up another one (ProfileSyncIdOf mints one when the pref is empty). The pending pairs (pending-links.json) and the pairs a rejoin kept (relink-profiles.json) are lists of the
+// reads its id can make up another one (profile_id_service.h makes an id only for a folder with no reservation marker). The pending pairs (pending-links.json) and the pairs a rejoin kept (relink-profiles.json) are lists of the
 // pairing's client folder; when this Mac becomes the Hub they go with it into the Hub's own folder under the same names (hub_move.cc), and come back to the new client folder when it is demoted:
 // pending pairs as pending pairs, a rejoin's pairs as a rejoin's pairs (so that RelinkablePairs and JudgeRelinks judge them again, live and taken, and nothing is linked on a stale list). "Never
 // collected" is the folder exclusion of phone_sync::CollectPublishSnapshot; "never applied" is the same exclusion in the id -> Profile map of ApplyToBrowser; "never deleted-to-Hub" is the Hub's list of
