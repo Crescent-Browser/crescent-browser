@@ -127,7 +127,7 @@ const ONLY = `${P}_${rawOnly}`;
 async function startBrowser(folder = 'Default') {
   await rm(join(profile, 'DevToolsActivePort'), {force: true});
   browser = launchTestBrowser(binary, profile, null, folder, [
-    '--crescent-join-hub-qa', '--crescent-join-hub-qa-pair=' + files.code, '--crescent-mac-sync-qa=' + files.trace, '--crescent-mac-sync-qa-edits=' + files.edits,
+    '--crescent-join-hub-qa', '--crescent-join-hub-qa-pair=' + files.code, '--crescent-mac-sync-qa=' + files.trace, '--crescent-mac-sync-qa-edits=' + files.edits, '--crescent-check-removals',
     ...(headed ? [] : ['--headless=new']), '--disable-features=SystemNotifications,MacAppCodeSignClone',
     // Page-level test: the choice is answered through Welcome's own message from a tab. The app never opens Welcome as a tab (it moves one out); this switch only turns that guard off.
     '--crescent-allow-welcome-tab',
