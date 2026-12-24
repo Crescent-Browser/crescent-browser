@@ -93,7 +93,7 @@ const ONLY = `${P}_${rawOnly}`;
 async function startBrowser() {
   await rm(join(profile, 'DevToolsActivePort'), {force: true});
   browser = launchTestBrowser(binary, profile, null, 'Default', [
-    '--crescent-join-hub-qa', '--crescent-join-hub-qa-pair=' + files.code, '--crescent-mac-sync-qa=' + files.trace, '--crescent-mac-sync-qa-edits=' + files.edits, '--crescent-check-removals',
+    '--crescent-join-hub-qa', '--crescent-check-removals', '--crescent-join-hub-qa-pair=' + files.code, '--crescent-mac-sync-qa=' + files.trace, '--crescent-mac-sync-qa-edits=' + files.edits, '--crescent-check-removals',
     ...(headed ? [] : ['--headless=new']), '--disable-features=SystemNotifications,MacAppCodeSignClone',
     // Page-level test: the choice is answered through Welcome's own message from a tab. The app never opens Welcome as a tab (it moves one out); this switch only turns that guard off.
     '--crescent-allow-welcome-tab',
@@ -627,6 +627,8 @@ try {
   await pause(15000);
   assert.equal((await hubTree()).size, hubSizeBefore, 'reopening sent nothing');
   console.error('MAC_SYNC_QA_PHASE_B_PASS: Spaces follow the Trash both ways, a Profile\'s last one too and with no window brought forward, what the Hub removes with no mark waits (both answers), what it removes with a mark and what this Mac deletes goes at once, the Hub\'s other Profiles were made at the first join, Add, a Profile that is gone was let go of, long poll latency ' + latency + ' ms');
+  // The check of 7.1 runs in this run (--crescent-check-removals): no id left a list of the browser without a marker or a named reason, in the whole run.
+  { const undeclared = Math.max(0, ...(await trace()).filter(e => e.event === 'published').map(e => e.undeclared ?? 0)); assert.equal(undeclared, 0, `${undeclared} id(s) left a list with no marker and no named reason`); }
   console.log('MAC_SYNC_QA_PASS' + (ownLibrary ? ' (own library, merge)' : emptyRegistry ? ' (empty registry)' : '') + ': paired, a Profile linked to the Hub Mac\'s Profile (a starter Profile with no question), the Hub\'s library arrived (the starter Space is the Hub\'s first), the browser\'s own pin, folder and rename arrived in the Hub, the Hub\'s pin, rename and deletion arrived in the browser, reopened with nothing doubled or sent again');
 } catch (error) {
   console.error(hubLog.join('').slice(-3000));

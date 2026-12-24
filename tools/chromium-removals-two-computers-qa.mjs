@@ -58,7 +58,7 @@ const startHub = () => { hub = spawn(devHub, ['--state', join(dir, 'hub'), '--ho
 const stopHub = async () => { hubSay('quit'); await pause(500); hub.kill('SIGTERM'); await pause(1500); };
 const startBrowser = async () => {
   await rm(join(profile, 'DevToolsActivePort'), {force: true});
-  browser = launchTestBrowser(binary, profile, null, 'Default', ['--crescent-join-hub-qa', '--crescent-join-hub-qa-pair=' + files.code, '--crescent-mac-sync-qa=' + files.trace, '--crescent-mac-sync-qa-edits=' + files.edits, '--headless=new', '--disable-features=SystemNotifications,MacAppCodeSignClone']);
+  browser = launchTestBrowser(binary, profile, null, 'Default', ['--crescent-join-hub-qa', '--crescent-check-removals', '--crescent-join-hub-qa-pair=' + files.code, '--crescent-mac-sync-qa=' + files.trace, '--crescent-mac-sync-qa-edits=' + files.edits, '--headless=new', '--disable-features=SystemNotifications,MacAppCodeSignClone']);
 };
 const editDone = async edits => { const seen = (await trace()).filter(e => e.event === 'qa-edits').length; await writeFile(files.edits, JSON.stringify(edits)); await until(async () => (await trace()).filter(e => e.event === 'qa-edits').length > seen, 'the browser made the edit', 60000); };
 const stateHas = async (...ids) => { const st = await lastState(); return !!st && ids.every(i => st.nodes.some(n => n.id === i)); };
