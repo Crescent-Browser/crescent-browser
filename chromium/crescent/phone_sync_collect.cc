@@ -405,7 +405,7 @@ void AppendProfile(const CollectedProfile& read, crescent::sync::PublishSnapshot
     for (const CollectedPin& pin : profile.pins) present.pins.insert(pin.identity);
     crescent::removals::DropPresent(&markers, present, covered, covered, true, &noted->withdrawn);
     const crescent::removals::Use use = crescent::removals::UseMarkers(markers, noted->vault, noted->file, [&](const std::string&, const std::string& thing) { return node_id(thing); });
-    for (const auto& [hub, marker] : use.removals) snapshot->removals[hub] = marker;
+    for (const auto& [hub, marker] : use.removals) snapshot->removals[hub] = {marker, profile.id};  // (the Profile whose preferences hold the marker: the mark names it)
     noted->use.finished.insert(use.finished.begin(), use.finished.end());
     noted->use.other_vault.insert(use.other_vault.begin(), use.other_vault.end());
     noted->use.contradicted.insert(use.contradicted.begin(), use.contradicted.end());
@@ -422,7 +422,7 @@ void AppendProfile(const CollectedProfile& read, crescent::sync::PublishSnapshot
     // One that stands for a Space of the Hub (mac_sync.cc: BindStandIns, once the Hub's Profile got its first) is that Space.
     if (space.stand_in && !(ids && ids->IsBound(profile.id, space.id)) && !StandInIsClaimed(profile, space)) {
       unclaimed_stand_ins.insert(space.id);
-      continue;
+      snapshot->stand_in_spaces.insert(node_id(space.id));  // a node of the snapshot the publisher never sends (PublishSnapshot::stand_in_spaces); the Hub's Spaces are made all the same
     }
     if (!space_ids.insert(space.id).second) {
       continue;
@@ -461,9 +461,6 @@ void AppendProfile(const CollectedProfile& read, crescent::sync::PublishSnapshot
   };
   // Whether neither the folder nor the Space a pin or folder is in exists here: it is put in the first Space, which is not its place.
   auto OwnPlaceMissing = [&](const std::string& folder, const std::string& space) { return !folder_ids.contains(folder) && !space_ids.contains(space) && !default_space.empty(); };
-  if (noted) {
-    for (const std::string& raw : unclaimed_stand_ins) noted->stand_in_spaces.insert(node_id(raw));
-  }
   const std::string favorites = "fav:" + profile.id;
   std::map<std::string, Under> under;  // by the parent's raw id (or the Favorites list's)
   std::set<std::string> seen_folders;
@@ -473,7 +470,7 @@ void AppendProfile(const CollectedProfile& read, crescent::sync::PublishSnapshot
       continue;
     }
     const std::string parent = shared_parent(folder.parent, folder.space);
-    if (noted && OwnPlaceMissing(folder.parent, folder.space)) noted->displaced.insert(node_id(folder.id));
+    if (noted && OwnPlaceMissing(folder.parent, folder.space)) snapshot->displaced.insert(node_id(folder.id));
     under[parent].folders.push_back(i);
   }
   std::set<std::string> pin_ids;
@@ -485,7 +482,8 @@ void AppendProfile(const CollectedProfile& read, crescent::sync::PublishSnapshot
       continue;
     }
     const std::string parent = pin.favorite ? favorites : shared_parent(pin.folder, pin.space);
-    if (noted && !pin.favorite && OwnPlaceMissing(pin.folder, pin.space)) noted->displaced.insert(node_id(pin.identity));
+    // (a pin in a stand-in that is not the person's is one the browser put there because its own Space was lost)
+    if (noted && !pin.favorite && (OwnPlaceMissing(pin.folder, pin.space) || unclaimed_stand_ins.contains(pin.space))) snapshot->displaced.insert(node_id(pin.identity));
     under[parent].pins.push_back(i);
   }
 
@@ -617,8 +615,8 @@ uint64_t SnapshotKey(const crescent::sync::PublishSnapshot& snapshot, bool with_
   // A new marker is something to send, though no node changed.
   if (snapshot.removals_noted) {
     text += "M\n";
-    for (const auto& [id, marker] : snapshot.removals) {
-      text += "M" + id + "\t" + marker + "\n";
+    for (const auto& [id, removal] : snapshot.removals) {
+      text += "M" + id + "\t" + removal.marker + "\t" + removal.profile + "\n";
     }
   }
   for (const crescent::sync::PublishNode& n : snapshot.nodes) {

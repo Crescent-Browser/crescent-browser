@@ -318,7 +318,7 @@ void AStandInSpaceIsNotPublishedUntilClaimed() {
   p.spaces = {{space, "Home", "", /*stand_in=*/true}};
   PublishSnapshot unclaimed;
   AppendProfile(p, &unclaimed);
-  Check(Find(unclaimed, p.id) && unclaimed.nodes.size() == 1, "a stand-in with nothing in it is not published: the Profile is the Profile alone");
+  Check(Find(unclaimed, p.id) && unclaimed.nodes.size() == 2 && unclaimed.stand_in_spaces.count(Id(p, space)) == 1, "a stand-in with nothing in it is a node the snapshot names as a stand-in (the publisher never sends it)");
   // The Hub's Profile got its first Space: the stand-in is bound to it (mac_sync.cc: BindStandIns) and is that Space from then on, so that what the Hub has there can be brought in.
   {
     NodeIds ids;
@@ -340,7 +340,7 @@ void AStandInSpaceIsNotPublishedUntilClaimed() {
     Check(!StandInIsClaimed(back, back.spaces[0]), "a pin the browser carried into a stand-in does not claim it");
     PublishSnapshot carried;
     AppendProfile(back, &carried);
-    Check(!Find(carried, Id(back, space)) && !Find(carried, Id(back, "p1")), "and it is not published, nor is the pin");
+    Check(carried.stand_in_spaces.count(Id(back, space)) == 1 && carried.displaced.count(Id(back, "p1")) == 1, "and it stays a stand-in, and the pin in it is displaced (it is not where the Hub has it)");
     back.pins.push_back({"p2", "https://example.com/2", "Two", "", space, "", false});
     Check(StandInIsClaimed(back, back.spaces[0]), "a pin the person made in it does");
   }
@@ -354,7 +354,7 @@ void AStandInSpaceIsNotPublishedUntilClaimed() {
     PublishSnapshot with_tabs;
     with_tabs.open_tabs = true;
     AppendProfile(two, &with_tabs);
-    Check(!Find(with_tabs, Id(two, space)) && !Find(with_tabs, Id(two, "t1")), "a tab open in an unclaimed stand-in is not published, nor moved under another Space");
+    Check(with_tabs.stand_in_spaces.count(Id(two, space)) == 1 && !Find(with_tabs, Id(two, "t1")), "a tab open in an unclaimed stand-in is not published, nor moved under another Space");
     Check(Find(with_tabs, Id(two, "t2")) && Find(with_tabs, Id(two, "t2"))->parent == "today:" + Id(two, other_space), "a tab of a real Space is");
   }
   // Welcome's own guide pin and its folder are the browser's, not the person's: they do not promote a stand-in.
@@ -363,7 +363,7 @@ void AStandInSpaceIsNotPublishedUntilClaimed() {
   guide.folders = {{"wf", "Welcome", space, "", std::nullopt, std::nullopt, /*local_welcome=*/true}};
   PublishSnapshot with_guide;
   AppendProfile(guide, &with_guide);
-  Check(!Find(with_guide, Id(guide, space)) && !StandInIsClaimed(guide, guide.spaces[0]), "Welcome's guide pin and folder do not make a stand-in a Space");
+  Check(with_guide.stand_in_spaces.count(Id(guide, space)) == 1 && !StandInIsClaimed(guide, guide.spaces[0]), "Welcome's guide pin and folder do not make a stand-in a Space");
   Check(StandInIsClaimed(pinned_profile(p), p.spaces[0]), "a pin of the person's does (the one helper both the snapshot and the reader use)");
   // A folder too; a Favorite does not (it is the Profile's).
   CollectedProfile folder = p;
@@ -1712,7 +1712,7 @@ void DeletionsAreNoted() {
   PublishSnapshot on;
   AppendProfile(read, &on, nullptr, true, &noted);
   Check(on.removals_noted, "with it, the snapshot notes removals");
-  Check(on.removals.size() == 2 && on.removals.at(hub_id(gone_pin)) == "m1" && on.removals.at(hub_id(gone_folder)) == "m2", "a marker names the thing's Hub id, whatever its type");
+  Check(on.removals.size() == 2 && on.removals.at(hub_id(gone_pin)).marker == "m1" && on.removals.at(hub_id(gone_folder)).marker == "m2" && on.removals.at(hub_id(gone_pin)).profile == kProfile, "a marker names the thing's Hub id, whatever its type, and the Profile it hangs on");
   Check(noted.use.other_vault.count("m3") == 1 && !on.removals.count("x_y"), "a marker made for another vault does nothing");
   Check(noted.withdrawn == std::set<std::string>({"m4"}) && noted.use.finished.empty(), "a marker of a pin that is in the list again ends: the person has it");
   Check(!on.removals.count(hub_id("pin-1")), "and names nothing");
@@ -1829,14 +1829,14 @@ void DisplacedAndStandIn() {
   PublishSnapshot s;
   AppendProfile(p, &s, nullptr, true, &noted);
   const auto hub = [&](const std::string& raw) { return std::string(kProfile) + "_" + raw; };
-  Check(noted.displaced == std::set<std::string>({hub("pin-lost"), hub("f-lost")}), "a pin or folder whose Space and folder are both missing is displaced; one whose folder is here is not; nor one in a Space that is");
-  Check(noted.stand_in_spaces.empty(), "no stand-in, none told");
+  Check(s.displaced == std::set<std::string>({hub("pin-lost"), hub("f-lost")}), "a pin or folder whose Space and folder are both missing is displaced; one whose folder is here is not; nor one in a Space that is");
+  Check(s.stand_in_spaces.empty(), "no stand-in, none told");
   p.spaces.push_back({"aaaaaaaa-0000-4000-8000-0000000000aa", "Home", "", /*stand_in=*/true});
   crescent::removals::Noted with_stand_in;
   PublishSnapshot t;
   AppendProfile(p, &t, nullptr, true, &with_stand_in);
-  Check(with_stand_in.stand_in_spaces == std::set<std::string>({hub("aaaaaaaa-0000-4000-8000-0000000000aa")}), "an untouched stand-in Home is told, by its Hub id");
-  Check(!Find(t, hub("aaaaaaaa-0000-4000-8000-0000000000aa")), "and is not published");
+  Check(t.stand_in_spaces == std::set<std::string>({hub("aaaaaaaa-0000-4000-8000-0000000000aa")}), "an untouched stand-in Home is told, by its Hub id");
+  Check(Find(t, hub("aaaaaaaa-0000-4000-8000-0000000000aa")) != nullptr, "and is a node of the snapshot, which the publisher never sends");
   PublishSnapshot off;
   AppendProfile(p, &off);
   Check(Find(off, hub("pin-lost")) != nullptr, "with no record asked for, the snapshot is what it was");

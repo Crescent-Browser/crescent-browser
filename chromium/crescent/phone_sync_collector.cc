@@ -55,6 +55,8 @@
 #include "crescent/browser_import.h"
 #include "crescent/command_bar.h"
 #include "crescent/imported_state.h"
+#include <native/core/sync/apply.h>
+#include <native/core/sync/removals.h>
 #include "base/command_line.h"
 #include "crescent/mac_sync.h"
 #include "crescent/phone_sync.h"
@@ -860,14 +862,13 @@ bool HasLiveEntry(const crescent::sync::Published& published, const std::string&
 }
 
 std::string FirstHubSpace(const std::string& remote, const std::map<std::string, crescent::sync::HubNode>& hub, base::FunctionRef<bool(const std::string&)> held) {
-  std::string first;
-  std::pair<std::string, std::string> best;
-  for (const auto& [node_id, node] : hub) {
-    if (!crescent::sync::IsHubSpaceOf(node_id, remote, hub) || (!first.empty() && best < std::make_pair(node.pos, node_id)) || held(node_id)) continue;
-    first = node_id;
-    best = {node.pos, node_id};
+  // The core's rule (apply.h: FirstLiveSpaceOf) over the Hub without the Spaces another Profile here still has.
+  std::map<std::string, crescent::sync::HubNode> unheld;
+  for (const auto& [id, node] : hub) {
+    if (node.type == "space" && node.parent == remote && held(id)) continue;
+    unheld.emplace(id, node);
   }
-  return first;
+  return crescent::sync::FirstLiveSpaceOf(remote, unheld);
 }
 
 namespace {
@@ -1036,6 +1037,41 @@ bool RecoverLostIds(const crescent::sync::PublishSnapshot& snapshot, const std::
     }
   }
   return changed;
+}
+
+RescueRun RescueOrphansNow(const crescent::sync::HubCall& call, const std::string& record_text, const std::set<std::string>& profiles, crescent::sync::RescueState state) {
+  RescueRun run;
+  run.state = std::move(state);
+  if (profiles.empty() || !crescent::sync::Published::Readable(record_text)) return run;
+  const crescent::sync::Published record = crescent::sync::Published::Parse(record_text);
+  const std::string tree = call("tree", "{}");
+  const std::map<std::string, crescent::sync::HubNode> optimistic = crescent::sync::HubNodesOfAnswer(tree);
+  const std::map<std::string, crescent::sync::HubNode> confirmed = crescent::sync::HubNodesOfAnswer(call("confirmedTree", "{}"));
+  if (confirmed.empty()) return run;  // a tree that cannot be read asks for nothing
+  std::string device;
+  crescent::sync::OtherWritersOfStatus(call("status", "{}"), &device);
+  std::string suffix;
+  for (char c : device) {
+    if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+    if ((c >= '0' && c <= '9') || (c >= 'a' && c <= 'z')) suffix += c;
+    if (suffix.size() == 6) break;
+  }
+  while (suffix.size() < 4) suffix += '0';
+  const crescent::sync::RescueResult found = crescent::sync::RescueOrphans(confirmed, optimistic, record, profiles, base::Time::Now().InMillisecondsSinceUnixEpoch(), &run.state, crescent::sync::RemovalEvidenceOfAnswer(tree), suffix);
+  run.waiting = found.waiting;
+  for (const crescent::sync::Json& command : found.commands) {
+    crescent::sync::Json args = crescent::sync::Json::MakeObject();
+    args.Set("command", command);
+    const std::string text = call("command", crescent::sync::CanonicalJson(args));
+    const std::optional<base::DictValue> answer = base::JSONReader::ReadDict(text, base::JSON_PARSE_RFC);
+    if (!answer || !answer->FindBool("ok").value_or(false)) {
+      run.error = "COMMAND_REFUSED";
+      break;
+    }
+    ++run.commands;
+  }
+  if (run.commands > 0) call("sync", "{}");
+  return run;
 }
 
 }  // namespace crescent::phone_sync

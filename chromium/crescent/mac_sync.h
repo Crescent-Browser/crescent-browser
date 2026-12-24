@@ -313,6 +313,11 @@ class MacSync : private net::NetworkChangeNotifier::NetworkChangeObserver, priva
   void DoLinkStep(uint64_t round);
   void FinishLink(uint64_t round, bool ok);
   bool BindStandIns(Round& round);
+  // After a round: what is still under a container the Hub has in the Trash with a mark is moved to its live place (publisher.h: RescueOrphans), and a round comes again within a minute while there are some.
+  void RescueAfterRound();
+  crescent::sync::RescueState rescue_state_;  // when each orphan was first seen as one (in memory only)
+  bool rescue_running_ = false;
+  int64_t rescue_last_ms_ = 0;
   void SaveStandIns(uint64_t round);
   bool HeldByAnother(const phone_sync::NodeIds& ids, const std::string& folder, const std::string& space) const;
   first_pull::TargetFacts PullTarget(const std::string& remote) const;

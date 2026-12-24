@@ -64,6 +64,17 @@ bool RecoverLostIds(const crescent::sync::PublishSnapshot& snapshot, const std::
 // Whether a record that has things of the Profiles this computer speaks for, with no ids.json to say which is which: the ids are then taken for lost, and nothing is sent until RecoverLostIds has looked.
 bool RecordHasThings(const std::string& record);
 
+// After a round: the orphans of the Profiles `profiles` (what is still under a Space, folder or split that is in the Trash with a mark: docs/plans/removals-without-questions.md, 7.4 point 4) are moved to
+// their live place by the commands of RescueOrphans, which are made here through `call` (the Hub's "command" and "sync"), from the Hub's "tree" and "confirmedTree" and the record. `state` is what the
+// caller keeps between calls (in memory only) and gets back. `waiting` is the number of orphans seen now: the caller looks again within a minute while there are some. Blocks: not on the UI thread.
+struct RescueRun {
+  size_t waiting = 0;
+  size_t commands = 0;
+  std::string error;
+  crescent::sync::RescueState state;
+};
+RescueRun RescueOrphansNow(const crescent::sync::HubCall& call, const std::string& record_text, const std::set<std::string>& profiles, crescent::sync::RescueState state);
+
 // How many pins the Profile has (what the snapshot would list of it: the pins its windows hold, the ones it keeps and an import's not made yet) and how many of them are Favorites, for the
 // dialog that deletes it; nullopt for a Profile with no window open that the browser keeps no pins for (never opened since it started): not known, not 0.
 std::optional<PinCounts> CountProfilePins(Profile* profile);

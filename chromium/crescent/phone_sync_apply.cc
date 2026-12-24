@@ -137,8 +137,9 @@ class Executor {
         return a.type == "pin" && SetPinContent(*place, a);
       case Kind::kRemove:
         return a.type == "pin" ? RemovePin(*place, a) : a.type == "space" ? RemoveSpace(*place, a) : a.type == "folder" && RemoveFolder(*place, a);
-      case Kind::kRemoveEmpty:  // only for a host that passes ApplyOptions::evidence (stage 2): this one does not, so no plan has one; refused, which keeps what holds it
-        return false;
+      case Kind::kRemoveEmpty:  // a Space or folder the Hub has in the Trash with its own mark: removed only when, at this moment, nothing is left in it (the plan's word is not trusted); else "not done", and the next round plans it again
+        if (ContentsLeft(*place, a)) return false;
+        return a.type == "space" ? RemoveSpace(*place, a) : a.type == "folder" && RemoveFolder(*place, a);
       case Kind::kUnpin:
         return a.type == "pin" && UnpinPin(*place, a);
       case Kind::kOrder:
@@ -285,6 +286,27 @@ class Executor {
   // purged; when this pull also puts the Spaces in a new order, which is done after the removal, the first of that order: ArchiveSpaceOf)
   // and refuses to remove the Profile's last Space. The planner has already kept a Space this Mac changed, renamed, or put something in that the Hub was never told of. Any window of the Profile
   // that can use the Archive will do (the most recently used first); with none the Space is kept, never removed with its pages dropped.
+  // Whether anything of the person's is still in the Space or folder `a.id`, looked at now: a pin of any window of the Profile, a kept pin, a page an import has not opened yet, a folder, at any depth
+  // (the collector's snapshot has all of those).
+  bool ContentsLeft(const Place& place, const ApplyAction& a) {
+    const std::set<std::string> only = {place.profile->GetPath().BaseName().AsUTF8Unsafe()};
+    const crescent::sync::PublishSnapshot now = CollectPublishSnapshot(nullptr, ids_.get(), &only, nullptr);
+    std::map<std::string, std::string> parent_of;
+    for (const crescent::sync::PublishNode& n : now.nodes) {
+      if (n.type == "pin" || n.type == "folder") parent_of[n.id] = n.parent;
+    }
+    for (const auto& [id, parent] : parent_of) {
+      std::string at = parent;
+      for (size_t step = 0; step < 100 && !at.empty(); ++step) {
+        if (at == a.id) return true;
+        const auto up = parent_of.find(at);
+        if (up == parent_of.end()) break;
+        at = up->second;
+      }
+    }
+    return false;
+  }
+
   bool RemoveSpace(const Place& place, const ApplyAction& a) {
     const std::optional<std::string> raw = Raw(a, a.id);
     PrefService* prefs = place.profile->GetPrefs();

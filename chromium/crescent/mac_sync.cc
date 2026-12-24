@@ -360,6 +360,7 @@ struct MacSync::SendResult {
   bool sharing = false;  // the send spoke for this computer's open tabs
   bool apply_owed = false;
   std::vector<std::string> purged_profiles, purged_ids;
+  std::map<std::string, std::string> marker_refused;  // marker id -> why the plan left it (PublishResult::refused): it stays and is tried again; BAD_MARKER is a fault of ours
   std::set<std::string> carried_out;     // the markers this send's deletions came to (the Hub has the thing in the Trash or purged), and the ones the Hub kept: both end (crescent/removal_prefs.h)
   std::vector<std::pair<std::string, std::string>> refused;  // (Hub Profile id, name) of the Profiles whose own send was refused: they rest, the others went
 };
@@ -731,6 +732,7 @@ MacSync::SendResult SendTask(sync::PublishSnapshot snapshot, bool merge, SyncRep
   out.purged_ids = result.purged_ids;
   out.carried_out = result.carried_out;
   out.carried_out.insert(result.kept.begin(), result.kept.end());
+  out.marker_refused = result.refused;
   return out;
 }
 
@@ -1325,6 +1327,42 @@ void MacSync::StartRound(RoundReason kind) {
   }
 }
 
+void MacSync::RescueAfterRound() {
+  if (rescue_running_ || links_.empty() || NowMs() - rescue_last_ms_ < 10000) return;  // (not after every look: the orphans wait a minute anyway)
+  rescue_last_ms_ = NowMs();
+  std::set<std::string> profiles;
+  for (const auto& [folder, remote] : links_) profiles.insert(remote);
+  rescue_running_ = true;
+  const bool queued = DesktopSyncJoin::Get()->PostToReplica<phone_sync::RescueRun>(
+      base::BindOnce(
+          [](std::set<std::string> profiles, sync::RescueState state, SyncReplicaService* service, base::FilePath dir) {
+            phone_sync::RescueRun run;
+            run.state = std::move(state);
+            const std::optional<std::string> record = phone_sync::ReadSyncFile(dir.AppendASCII(kPublishedFile));
+            if (!service || !record) return run;
+            return phone_sync::RescueOrphansNow([service](const std::string& action, const std::string& args) { return service->CallText(action, args); }, *record, profiles, std::move(run.state));
+          },
+          std::move(profiles), rescue_state_),
+      base::BindOnce(
+          [](base::WeakPtr<MacSync> self, phone_sync::RescueRun run) {
+            if (!self) return;
+            self->rescue_running_ = false;
+            self->rescue_state_ = std::move(run.state);
+            if (run.commands > 0) self->Qa(base::DictValue().Set("event", "orphans-moved").Set("count", static_cast<int>(run.commands)));
+            if (!run.error.empty()) self->Qa(base::DictValue().Set("event", "orphans-refused").Set("error", run.error));
+            if (run.waiting > 0 || run.commands > 0) {
+              base::SequencedTaskRunner::GetCurrentDefault()->PostDelayedTask(FROM_HERE, base::BindOnce([](base::WeakPtr<MacSync> self) {
+                if (!self) return;
+                self->requested_ = true;  // look again: what moved is the browser's to take, and what is waiting is seen a minute
+                self->not_before_ms_ = 0;
+                self->Tick();
+              }, self), base::Seconds(run.commands > 0 ? 5 : 30));
+            }
+          },
+          weak_.GetWeakPtr()));
+  if (!queued) rescue_running_ = false;
+}
+
 void MacSync::EndRound(uint64_t id, bool failed) {
   if (!round_ || round_->id != id) return;
   if (round_->gate_pending) gate_.Done(/*failed=*/true, 0);  // the send this look asked for did not happen: the gate backs off and asks again
@@ -1336,6 +1374,7 @@ void MacSync::EndRound(uint64_t id, bool failed) {
   round_watchdog_.Stop();
   CutLinkShort();  // a link that never completed must not leave the Hub Profile's id on this Profile
   round_.reset();  // (this tells the Spaces the round removed: Round::spaces_gone)
+  if (!failed) RescueAfterRound();
   if (!failed && hosted_pull_pending_) QueueHostedTick();  // (something changed while the round ran)
   Notify();
 }
@@ -3170,6 +3209,10 @@ void MacSync::OnSent(uint64_t id, SendResult sent) {
     // What the markers came to (the file first, then the preferences; 7.2).
     RemovalLedger* ledger = RemovalLedger::Get();
     ledger->Ended(sent.carried_out);
+    for (const auto& [marker, why] : sent.marker_refused) {
+      Qa(base::DictValue().Set("event", "marker-refused").Set("reason", why));
+      if (why == "BAD_MARKER") LOG(ERROR) << "mac sync: a deletion marker is not valid (BAD_MARKER): it is kept";
+    }
   }
   if (!failed) {
     merge_actor_pending_ = false;

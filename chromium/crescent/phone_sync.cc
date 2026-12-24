@@ -170,6 +170,7 @@ struct PhoneSync::PublishOutcome {
   bool apply_owed = false;  // the Hub holds something the browser has not taken: an apply round now (PublishResult::apply_owed)
   std::vector<std::string> purged_profiles, purged_ids;  // nodes of what was sent whose ids the Hub has purged: they get new ids
   std::map<std::string, std::string> profile_of;         // each node of what was sent -> its Profile, for telling whose a purged one was
+  std::map<std::string, std::string> marker_refused;     // marker id -> why the plan left it (PublishResult::refused): it stays and is tried again; BAD_MARKER is a fault of ours
   std::set<std::string> carried_out;                     // the markers this send's deletions came to (the Hub has the thing in the Trash or purged), and the ones the Hub kept: both end (crescent/removal_prefs.h)
 };
 
@@ -1324,6 +1325,7 @@ void PhoneSync::SendCommitted(uint64_t hub_generation, crescent::sync::PublishSn
             outcome.purged_ids = result.purged_ids;
             outcome.carried_out = result.carried_out;
             outcome.carried_out.insert(result.kept.begin(), result.kept.end());
+            outcome.marker_refused = result.refused;
             return outcome;
           },
           holder_.get(), std::move(snapshot), file, std::move(profile_of)),
@@ -1370,6 +1372,10 @@ void PhoneSync::AfterSend(const PublishOutcome& outcome) {
          .Set("undeclared", UndeclaredDropCount())  // (ids that left a list with no marker and no named reason: always 0 when the check is off)
          .Set("error", outcome.error));
   NoteRecordReadable(outcome.error != "RECORD_UNREADABLE");
+  for (const auto& [marker, why] : outcome.marker_refused) {
+    Qa(base::DictValue().Set("event", "marker-refused").Set("reason", why));
+    if (why == "BAD_MARKER") LOG(ERROR) << "phone sync: a deletion marker is not valid (BAD_MARKER): it is kept";
+  }
   // What the markers came to (the file first, then the preferences; docs/plans/removals-without-questions.md, 7.2).
   RemovalLedger* ledger = RemovalLedger::Get();
   ledger->Ended(outcome.carried_out);
@@ -1467,9 +1473,50 @@ void PhoneSync::ApplyRound() {
       base::BindOnce(&PhoneSync::OnApplyRead, weak_factory_.GetWeakPtr()));
 }
 
+void PhoneSync::RescueRound() {
+  if (view_.kind != View::Kind::kOn || !holder_ || rescue_running_ || move_hold_ || !profile_folders_loaded_ || base::TimeTicks::Now() < rescue_next_) return;
+  rescue_next_ = base::TimeTicks::Now() + base::Seconds(10);  // (not after every look: the orphans wait a minute anyway)
+  std::set<std::string> profiles;
+  const std::set<std::string> kept_out = ExcludedFolders();
+  for (const auto& [id, folder] : profile_folders_) {
+    if (!kept_out.contains(folder)) profiles.insert(id);
+  }
+  if (profiles.empty()) return;
+  rescue_running_ = true;
+  runner_->PostTaskAndReplyWithResult(
+      FROM_HERE,
+      base::BindOnce(
+          [](Holder* holder, base::FilePath file, std::set<std::string> profiles, crescent::sync::RescueState state) {
+            RescueRun run;
+            run.state = std::move(state);
+            if (!holder || !holder->service) return run;
+            const std::optional<std::string> record = ReadSyncFile(file);
+            if (!record) return run;
+            SyncHubService* service = holder->service.get();
+            return RescueOrphansNow([service](const std::string& action, const std::string& args) { return service->Call(action, args); }, *record, profiles, std::move(run.state));
+          },
+          holder_.get(), Directory().AppendASCII(kPublishedFile), std::move(profiles), rescue_state_),
+      base::BindOnce(
+          [](base::WeakPtr<PhoneSync> self, RescueRun run) {
+            if (!self) return;
+            self->rescue_running_ = false;
+            self->rescue_state_ = std::move(run.state);
+            if (run.commands > 0) self->Qa(base::DictValue().Set("event", "orphans-moved").Set("count", static_cast<int>(run.commands)));
+            if (!run.error.empty()) self->Qa(base::DictValue().Set("event", "orphans-refused").Set("error", run.error));
+            if (run.commands > 0) self->apply_again_ = true;  // what moved is the browser's to take
+            if (run.waiting > 0 || run.commands > 0) {
+              base::SequencedTaskRunner::GetCurrentDefault()->PostDelayedTask(FROM_HERE, base::BindOnce([](base::WeakPtr<PhoneSync> self) {
+                if (self) self->ApplyRound();
+              }, self), base::Seconds(run.commands > 0 ? 5 : 30));
+            }
+          },
+          weak_factory_.GetWeakPtr()));
+}
+
 // The plan is made here, on the UI thread, from what the browser has at this moment: nothing can change between reading the browser and changing it.
 void PhoneSync::OnApplyRead(ApplyRead read) {
   applying_ = false;
+  base::ScopedClosureRunner rescue(base::BindOnce([](base::WeakPtr<PhoneSync> self) { if (self) self->RescueRound(); }, weak_factory_.GetWeakPtr()));  // (whichever way this round ends)
   // What waited for this round (an operation on the record, a send) goes on when the record's write below has been handed to the sequence, whatever way this ends.
   base::ScopedClosureRunner drain(base::BindOnce([](base::WeakPtr<PhoneSync> self) {
     if (self) base::SequencedTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE, base::BindOnce(&PhoneSync::DrainRecordOps, self));

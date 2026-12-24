@@ -280,6 +280,8 @@ class PhoneSync : private ProfileDeletionObserver {
   // The ids of what a phone made (ids.json): read at the start, and again at the next look while the file cannot be read.
   void LoadNodeIds();
   void OnNodeIdsRead(std::optional<std::string> text, bool record_has_things);
+  // After an apply round: what is still under a container the Hub has in the Trash with a mark is moved to its live place (publisher.h: RescueOrphans), and the round comes again within a minute while there are some.
+  void RescueRound();
   // Whether the record of what was sent, and the ids with it, can be read: while they can't, nothing is sent or brought in and the person is told why.
   void NoteRecordReadable(bool readable);
   // A phone's changes, brought into the browser (native/core/sync/apply.h): on the Hub's "changed" event, once at the start and when a Profile can be read again (ApplyCoverage),
@@ -468,6 +470,9 @@ class PhoneSync : private ProfileDeletionObserver {
   uint64_t hub_generation_ = 0;  // bumped each time a Hub service is opened (OnEncryptor): an apply read belongs to the one it was asked of
   // ids.json could not be read (or is not there) while the record has things: nothing is sent until RecoverLostIds has matched them with what the Hub has (docs/plans/removals-without-questions.md, 7.8).
   bool ids_lost_ = false;
+  crescent::sync::RescueState rescue_state_;  // when each orphan was first seen as one (in memory only: a restart waits a minute again)
+  bool rescue_running_ = false;
+  base::TimeTicks rescue_next_;
   std::map<std::string, std::string> qa_places_;  // QA only: where each live node of the Hub was at the last look (the trace says how many have moved since)
   bool node_ids_loaded_ = false;
   bool ledger_reading_ = false;  // removals.json is being read
