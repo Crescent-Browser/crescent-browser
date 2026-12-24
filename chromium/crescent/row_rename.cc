@@ -7,6 +7,11 @@
 #include <vector>
 
 #include "base/functional/bind.h"
+#include "cc/paint/paint_flags.h"
+#include "third_party/skia/include/core/SkColor.h"
+#include "ui/gfx/canvas.h"
+#include "ui/gfx/render_text.h"
+#include "ui/gfx/geometry/rect_f.h"
 #include "base/location.h"
 #include "base/memory/raw_ptr.h"
 #include "base/memory/weak_ptr.h"
@@ -52,6 +57,9 @@ constexpr int kMinFieldWidth = 40;
 constexpr base::TimeDelta kWaitForRow = base::Milliseconds(800);
 constexpr base::TimeDelta kRetryAttach = base::Milliseconds(40);
 constexpr int kAttachTries = 20;
+// How far the field's faint fill reaches beyond its text.
+constexpr int kPadX = 4;
+constexpr int kPadY = 3;
 
 std::vector<RenameRow*>& Rows() {
   static base::NoDestructor<std::vector<RenameRow*>> rows;
@@ -72,6 +80,16 @@ class RenameField : public views::Textfield {
 
  public:
   void set_blurred(base::RepeatingClosure blurred) { blurred_ = std::move(blurred); }
+  // The row's own text colour: the text, and the selection (the colour at about 30 % behind its text) are made from it, so they show on any row colour,
+  // theme, active or not. (The caret takes the text colour the field's colour id gives, which is the row's.)
+  void SetInk(SkColor ink) {
+    ink_ = ink;
+    ApplyLook();
+  }
+  void OnThemeChanged() override {
+    views::Textfield::OnThemeChanged();
+    ApplyLook();
+  }
   // Tab is the field's own key: it moves no focus.
   bool SkipDefaultKeyEventProcessing(const ui::KeyEvent& event) override {
     return event.key_code() == ui::VKEY_TAB || views::Textfield::SkipDefaultKeyEventProcessing(event);
@@ -82,7 +100,16 @@ class RenameField : public views::Textfield {
   }
 
  private:
+  void ApplyLook() {
+    if (ink_ == SK_ColorTRANSPARENT) return;
+    gfx::RenderText* text = GetRenderText();
+    text->SetColor(ink_);
+    text->set_selection_color(ink_);
+    text->set_selection_background_focused_color(SkColorSetA(ink_, 0x4D));
+    SchedulePaint();
+  }
   base::RepeatingClosure blurred_;
+  SkColor ink_ = SK_ColorTRANSPARENT;
 };
 BEGIN_METADATA(RenameField)
 END_METADATA
@@ -98,11 +125,25 @@ class RenameHost : public views::View {
     field_ = AddChildView(std::make_unique<RenameField>());
   }
   RenameField* field() { return field_; }
+  // A faint rounded fill from the row's text colour, so the field reads as part of the row and shows on every row colour.
+  void SetInk(SkColor ink) {
+    ink_ = ink;
+    field_->SetInk(ink);
+    SchedulePaint();
+  }
+  void OnPaint(gfx::Canvas* canvas) override {
+    if (ink_ == SK_ColorTRANSPARENT) return;
+    cc::PaintFlags flags;
+    flags.setAntiAlias(true);
+    flags.setColor(SkColorSetA(ink_, 0x24));
+    canvas->DrawRoundRect(gfx::RectF(GetLocalBounds()), 4.5f, flags);
+  }
   bool OnKeyPressed(const ui::KeyEvent& event) override { return true; }
   bool OnKeyReleased(const ui::KeyEvent& event) override { return true; }
 
  private:
   raw_ptr<RenameField> field_ = nullptr;
+  SkColor ink_ = SK_ColorTRANSPARENT;
 };
 BEGIN_METADATA(RenameHost)
 END_METADATA
@@ -149,9 +190,11 @@ class Session : public views::TextfieldController, public views::ViewObserver {
     field->SetFontList(label->font_list());
     field->SetTextColorId(tab->IsActivated() ? kColorTabForegroundActiveFrameActive : kColorTabForegroundInactiveFrameActive);
     field->SetBackgroundEnabled(false);
+    host->SetBorder(views::CreateEmptyBorder(gfx::Insets::VH(0, kPadX)));
     field->SetBorder(views::CreateEmptyBorder(gfx::Insets()));  // no frame and no focus ring: the row's own look
     field->GetViewAccessibility().SetName(u"Tab name");
     field->set_controller(this);
+    host->SetInk(label->GetEnabledColor());
     field->set_blurred(base::BindRepeating(&Session::Blurred, weak_.GetWeakPtr()));
     field->SetText(draft_);
     field->SetSelectedRange(selection_);
@@ -236,7 +279,9 @@ class Session : public views::TextfieldController, public views::ViewObserver {
     if (!row_ || !field) return;
     const gfx::Rect area = row_->RenameArea();
     const int start = left_ + gfx::GetStringWidth(prefix_, field->GetFontList());
-    Host()->SetBoundsRect(gfx::Rect(start, area.y(), std::max(0, area.right() - start), area.height()));
+    // The fill reaches a little beyond the text on every side; the text stays where the title's was.
+    const int height = std::min(area.height() + 2 * kPadY, field->GetFontList().GetHeight() + 2 * kPadY);
+    Host()->SetBoundsRect(gfx::Rect(start - kPadX, area.CenterPoint().y() - height / 2, std::max(0, area.right() - start) + 2 * kPadX, height));
   }
 
   void ForgetField() {
