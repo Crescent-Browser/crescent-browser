@@ -1720,13 +1720,23 @@ void ExportSpace(Window window, std::string id, std::string target) {
   auto registry = prefs->GetDict(kWorkspaceRegistryPref).Clone();
   auto folders = prefs->GetDict(kSidebarFoldersPref).Clone();
   const TablessPins retained = CollectTablessPins(profile, id, {}, {});  // (pins the Profile keeps that no window holds: they are made into pins first, so that they move into their folder's new id too)
+  const base::DictValue original_folders = folders.Clone();
   const auto exported = ExportSpaceIntoFolder(registry, folders, id, target);
   if (!exported) return;
+  {
+    // The new folders exist before any pin goes into one; the old ones stay until every page has arrived (as Delete Space with Move does), so that the Space is whole if a move fails.
+    auto staged = folders.Clone();
+    if (auto* records = staged.FindList("folders"))
+      for (const auto& value : *original_folders.FindList("folders"))
+        if (*value.GetDict().FindString("space_id") == id) records->Append(value.Clone());
+    if (IsValidSidebarFolders(staged, prefs->GetDict(kWorkspaceRegistryPref))) prefs->SetDict(kSidebarFoldersPref, std::move(staged));
+  }
   MakeTablessPins(window.get(), retained, id);
   MakeTablessPins(window.get(), pending, id);
   if (!created.empty()) {
+    // Only the pins that really are tabs now are marked as made (the others stay pending with the import).
     auto library = prefs->GetDict(kImportedLibraryPref).Clone();
-    if (MarkImportedMaterialized(library, created)) prefs->SetDict(kImportedLibraryPref, std::move(library));
+    if (MarkImportedMaterialized(library, ImportedPinsToMarkMade(created, OpenIdentities(profile)))) prefs->SetDict(kImportedLibraryPref, std::move(library));
   }
   for (auto* browser : ProfileWindows(profile)) {
     for (auto* tab : SpaceTabs(browser, id)) {
@@ -1738,6 +1748,21 @@ void ExportSpace(Window window, std::string id, std::string target) {
         SetTabFolder(tab->GetContents(), was_in.empty() ? exported->folder : renamed != exported->renamed.end() ? renamed->second : was_in);
       }
     }
+  }
+  // Committed only when every page has arrived, as Delete Space with Move: a page that was not made, or not moved, or a split view not joined, keeps the Space and its old folders.
+  size_t not_moved = 0;
+  {
+    const std::set<std::string> open = OpenIdentities(profile);
+    for (const SpaceTabSpec& spec : retained.specs) not_moved += open.contains(spec.identity) ? 0 : 1;
+    for (const SpaceTabSpec& spec : pending.specs) not_moved += open.contains(spec.identity) ? 0 : 1;
+    not_moved += SplitsNotJoinedNow(profile, retained) + SplitsNotJoinedNow(profile, pending);
+    for (auto* browser : ProfileWindows(profile)) not_moved += SpaceTabs(browser, id).size();
+  }
+  if (!MayRemoveSourceSpace(not_moved)) {
+    ShowProfileNote(window->GetWindow() ? window->GetWindow()->GetNativeWindow() : gfx::NativeWindow(), u"The Space was not exported",
+                    u"Some of its tabs could not be moved, so the Space was kept with what is left in it.");
+    RefreshAll();
+    return;
   }
   std::vector<BrowserWindowInterface*> showing;
   for (auto* browser : ProfileWindows(profile))
