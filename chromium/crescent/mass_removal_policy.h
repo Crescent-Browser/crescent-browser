@@ -192,6 +192,21 @@ inline bool LeaveOut(sync::PublishSnapshot* snapshot, const std::set<std::string
   return !snapshot->covered.empty();
 }
 
+// An action of a plan as the next round knows it again: its kind, type and id.
+inline std::string ActionKey(const sync::ApplyAction& action) { return std::to_string(static_cast<int>(action.kind)) + action.type + ":" + action.id; }
+// A round makes the first batch of its plan. What it could not make (`not_done`: the keys of the actions the last round ran and reported "not done") goes to the END of the next plan, so that the actions behind
+// them reach this computer too: the others keep their order. A container is removed after its contents, so every removal of a container goes behind them as well while any is put back.
+inline void PutNotDoneLast(std::vector<sync::ApplyAction>* actions, const std::set<std::string>& not_done) {
+  if (not_done.empty()) return;
+  const auto is_container_removal = [](const sync::ApplyAction& a) {
+    return (a.kind == sync::ApplyAction::Kind::kRemoveEmpty || a.kind == sync::ApplyAction::Kind::kRemove) && (a.type == "space" || a.type == "folder");
+  };
+  std::stable_partition(actions->begin(), actions->end(), [&](const sync::ApplyAction& a) { return !not_done.count(ActionKey(a)) && !is_container_removal(a); });
+  // (the partition above put the rest after the others in their order; those that were not done come last of all)
+  std::stable_partition(std::find_if(actions->begin(), actions->end(), [&](const sync::ApplyAction& a) { return not_done.count(ActionKey(a)) || is_container_removal(a); }), actions->end(),
+                        [&](const sync::ApplyAction& a) { return !not_done.count(ActionKey(a)); });
+}
+
 // The one way a round takes a tree it has read: the nodes and the removal evidence come from the same answer, so that a removal is never judged against the evidence of another tree.
 inline void TakeTree(std::map<std::string, sync::HubNode>* hub, sync::RemovalEvidence* evidence, const std::string& tree) {
   *hub = sync::HubNodesOfAnswer(tree);

@@ -642,6 +642,25 @@ void RealMacRun() {
   Check(LeaveOut(&looked, {"pb"}) && looked.covered == std::set<std::string>{"pa"} && looked.removed_spaces.size() == 1 && looked.removed_spaces.count("s1") && looked.emptied.empty() && looked.nodes.size() == 5 && looked.nodes.back().id == "space-pb", "one that could not be written is left out, the other is sent");
   Check(looked.removals.size() == 1 && looked.removals.count("n1") && looked.removed_pins.size() == 1 && looked.removed_pins.count("pa") && looked.no_open_tabs == std::set<std::string>{"pa"}, "(finding 2) what the person deleted from a Profile that could not be written is not sent: its markers, pin notes and tab-less mark go with it, those of the other stay");
   {
+    // A plan whose first actions cannot be made: what was reported "not done" goes to the end, the others keep their order, and a container removal waits behind its contents.
+    {
+      const auto act = [](crescent::sync::ApplyAction::Kind kind, const char* type, const char* id) {
+        crescent::sync::ApplyAction a;
+        a.kind = kind;
+        a.type = type;
+        a.id = id;
+        return a;
+      };
+      using Kind = crescent::sync::ApplyAction::Kind;
+      std::vector<crescent::sync::ApplyAction> plan = {act(Kind::kRemove, "pin", "p1"), act(Kind::kRemove, "pin", "p2"), act(Kind::kCreate, "pin", "p3"), act(Kind::kRemoveEmpty, "folder", "f1"), act(Kind::kRemove, "pin", "p4")};
+      const std::vector<crescent::sync::ApplyAction> before = plan;
+      PutNotDoneLast(&plan, {});
+      Check(plan.size() == 5 && plan[0].id == "p1" && plan[4].id == "p4", "nothing was reported not done: the plan is as it was");
+      PutNotDoneLast(&plan, {ActionKey(before[0])});
+      std::string order;
+      for (const auto& a : plan) order += a.id + " ";
+      Check(order == "p2 p3 p4 f1 p1 ", "the action that could not be made goes last, the others keep their order, and the folder waits behind them: " + order);
+    }
     // Finding 15: a second read brings its own nodes AND its own evidence (one function takes both).
     std::map<std::string, crescent::sync::HubNode> hub;
     crescent::sync::RemovalEvidence evidence;

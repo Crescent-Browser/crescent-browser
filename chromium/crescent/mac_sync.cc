@@ -2816,7 +2816,8 @@ void MacSync::ApplyStep(uint64_t id) {
   options.evidence = r.evidence;  // a node is removed here only on evidence in the confirmed state; one that is merely absent is kept and sent again (7.7)
   options.confirmed_removals = answers_.apply_remove;
   options.keep_profiles = answers_.apply_keep;
-  const sync::ApplyPlan plan = sync::PlanApply(snapshot, record, r.hub, options);
+  sync::ApplyPlan plan = sync::PlanApply(snapshot, record, r.hub, options);
+  mass_removal::PutNotDoneLast(&plan.actions, not_done_);  // (what the last round could not make does not hold up what is behind it)
   {
     std::vector<mass_removal::Held> fresh;
     for (const auto& held : plan.held) fresh.push_back(mass_removal::HeldApply(snapshot, held));
@@ -2835,6 +2836,9 @@ void MacSync::ApplyStep(uint64_t id) {
     done = phone_sync::ApplyToBrowser(plan, snapshot, &r.ids, nullptr, &refused, &r.spaces_gone.archived, kActionsAtOnce, removals::Why::kApplied);
   }
   const size_t made = static_cast<size_t>(std::count(done.begin(), done.end(), true));
+  not_done_.clear();
+  for (size_t i = 0; i < plan.actions.size() && i < done.size(); ++i)
+    if (!done[i]) not_done_.insert(mass_removal::ActionKey(plan.actions[i]));
   const bool changed_browser = made > 0;
   if (changed_browser) {
     FlushPinSync();
