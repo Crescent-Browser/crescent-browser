@@ -2393,7 +2393,10 @@ void MacSync::DoLinkStep(uint64_t id) {
       const sync::PublishSnapshot with_new_id = phone_sync::LookPublishSnapshot(nullptr, &r.ids, &only, nullptr);
       for (const sync::PublishNode& node : with_new_id.nodes) {
         if (node.type == "space" && node.parent == remote && node.id.rfind(remote + "_", 0) == 0) {
-          r.ids.Keep(remote, node.id.substr(remote.size() + 1), first_hub_space);
+          const std::string raw = node.id.substr(remote.size() + 1);
+          r.ids.Keep(remote, raw, first_hub_space);
+          base::DictValue stored = profile->GetPrefs()->GetDict(kWorkspaceRegistryPref).Clone();
+          if (SetSpaceHubId(stored, raw, first_hub_space)) profile->GetPrefs()->SetDict(kWorkspaceRegistryPref, std::move(stored));  // (kept in the Space's own record too: ids.json lost does not double it)
           break;
         }
       }
@@ -2797,7 +2800,8 @@ void MacSync::ApplyStep(uint64_t id) {
     return;
   }
   // Things the record says this computer has on the Hub, which the browser has under other ids (ids.json lost, or a day old): matched with the browser's own, the ids saved, and nothing sent in this round.
-  if (phone_sync::RecoverLostIds(snapshot, remotes, r.ids, r.hub, r.record, phone_sync::UnboundMarkedThings(), [this](base::DictValue event) { Qa(std::move(event)); })) {
+  const bool restored = r.ids.lost() && phone_sync::RestoreSpaceBindings(r.ids, r.hub);  // (a Space's own record names the Hub's Space it was bound to)
+  if (phone_sync::RecoverLostIds(snapshot, remotes, r.ids, r.hub, r.record, phone_sync::UnboundMarkedThings(), [this](base::DictValue event) { Qa(std::move(event)); }) || restored) {
     r.ids.set_lost(false);
     SaveStandIns(id);
     return;

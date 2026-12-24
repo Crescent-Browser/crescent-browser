@@ -1181,6 +1181,15 @@ int main(int argc, char** argv) {
           again->folder_ids.at(m_top));
     CHECK(crescent::IsValidSidebarFolders(target_folders, target_registry));
 
+    // The Hub's id of a Space a link bound is kept in the Space's own record (ids.json lost must not double it): set once, the registry stays valid, and only that Space has it.
+    {
+      auto bound = m_registry.Clone();
+      CHECK(crescent::SetSpaceHubId(bound, m_work, "hub-work") && !crescent::SetSpaceHubId(bound, m_work, "hub-work") && !crescent::SetSpaceHubId(bound, "missing", "x"));
+      CHECK(crescent::IsValidWorkspaceRegistry(bound));
+      size_t with_key = 0;
+      for (const auto& value : *bound.FindList("spaces")) with_key += value.GetDict().FindString(crescent::kSpaceHubIdKey) ? 1 : 0;
+      CHECK_EQ(with_key, 1u);
+    }
     // Export Work into a folder of Home: Work's m_folders nest under it.
     auto export_registry = m_registry.Clone();
     auto export_folders = m_folders.Clone();

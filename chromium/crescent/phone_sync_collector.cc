@@ -728,6 +728,29 @@ ProfileClaims ProfileIdClaims() {
   return out;
 }
 
+bool RestoreSpaceBindings(NodeIds& ids, const std::map<std::string, crescent::sync::HubNode>& hub) {
+  bool changed = false;
+  auto* manager = g_browser_process->profile_manager();
+  if (!manager) return false;
+  for (Profile* profile : manager->GetLoadedProfiles()) {
+    if (!profile->IsRegularProfile()) continue;
+    const std::string remote = profile->GetPrefs()->GetString(kProfileSyncIdPref);
+    const base::ListValue* spaces = profile->GetPrefs()->GetDict(kWorkspaceRegistryPref).FindList("spaces");
+    if (remote.empty() || !spaces) continue;
+    for (const base::Value& value : *spaces) {
+      const base::DictValue* record = value.GetIfDict();
+      const std::string* raw = record ? record->FindString("id") : nullptr;
+      const std::string* hub_id = record ? record->FindString(kSpaceHubIdKey) : nullptr;
+      if (!raw || !hub_id || ids.HubId(remote, *raw) == *hub_id) continue;
+      const auto node = hub.find(*hub_id);
+      if (node == hub.end() || node->second.type != "space" || node->second.parent != remote || ids.RawId(remote, *hub_id)) continue;  // the Hub's own Space of this Profile, and nothing else has it
+      ids.Keep(remote, *raw, *hub_id);
+      changed = true;
+    }
+  }
+  return changed;
+}
+
 std::map<std::string, std::set<std::string>> UnboundMarkedThings() {
   std::map<std::string, std::set<std::string>> out;
   auto* manager = g_browser_process->profile_manager();
@@ -978,6 +1001,10 @@ bool BindStandIns(const std::vector<StandInProfile>& profiles, NodeIds& ids, con
     if (before.removed_spaces.contains(space)) { skip("space-deleted-here"); continue; }
     if (std::ranges::any_of(before.nodes, [&](const crescent::sync::PublishNode& node) { return IsRealSpace(before, node) && node.id != now_id; })) { skip("home-is-the-persons"); continue; }
     ids.Keep(remote, *raw, space);
+    {
+      base::DictValue stored = profile->GetPrefs()->GetDict(kWorkspaceRegistryPref).Clone();
+      if (SetSpaceHubId(stored, *raw, space)) profile->GetPrefs()->SetDict(kWorkspaceRegistryPref, std::move(stored));  // (the binding is kept in the Space's own record too)
+    }
     crescent::sync::PublishSnapshot now = LookPublishSnapshot(nullptr, &ids, &only, nullptr);
     crescent::sync::MatchProfileText(&now, hub, {remote});
     const crescent::sync::LinkResult baseline = crescent::sync::LinkBaseline(record, remote, now, hub);

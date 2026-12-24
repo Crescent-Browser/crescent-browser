@@ -363,6 +363,9 @@ bool RecoverLostIds(const crescent::sync::PublishSnapshot& snapshot, const std::
 // The things (by Profile id, the browser's ids of pins) that an open deletion marker names and that are bound to no Hub id yet: a pin the person deleted has no node to match, so recovery matches these as well
 // (RecoverLostIds). From the loaded Profiles' preferences and the pin removals not yet written.
 std::map<std::string, std::set<std::string>> UnboundMarkedThings();
+// Ids lost: a Space whose own record names the Hub's Space it was bound to (workspace_registry.h: kSpaceHubIdKey) is bound to it again, when the Hub still has that Space live under the Profile and nothing else is bound to it.
+// Exact only. True when anything was bound.
+bool RestoreSpaceBindings(NodeIds& ids, const std::map<std::string, crescent::sync::HubNode>& hub);
 // Whether a record that has things of the Profiles this computer speaks for, with no ids.json to say which is which: the ids are then taken for lost, and nothing is sent until RecoverLostIds has looked.
 bool RecordHasThings(const std::string& record);
 
