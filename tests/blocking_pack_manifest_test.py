@@ -65,6 +65,7 @@ def build_vectors(ed25519):
         case('payload-not-json', 'invalid-field', envelope(raw=b'nothing')),
     ]
     cases.append(case('no-pack', 'accept', envelope(bpm.make_manifest(**{**BASE, 'pack': None})), version='', sequence=7))
+    cases.append(case('no-pack-for-an-old-app-too', 'accept', envelope(bpm.make_manifest(**{**BASE, 'pack': None})), {'appVersion': '0.1.9'}, version='', sequence=7))
     for name, change in {
             'unknown-field': {'note': 1}, 'other-type': {'type': 'crescent-filter-lists'}, 'other-schema': {'schemaVersion': 2},
             'sequence-zero': {'sequence': 0}, 'sequence-fraction': {'sequence': 1.5}, 'pack-id-short': {'packId': 'abc'},

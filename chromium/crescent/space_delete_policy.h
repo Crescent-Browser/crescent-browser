@@ -202,8 +202,9 @@ inline constexpr bool PageShowsNothing(bool is_space_filler, bool pinned, bool s
 inline constexpr bool UnloadedPageShowsNothing(bool has_saved_entry, bool saved_entry_empty_or_blank, bool pending) {
   return !pending && (!has_saved_entry || saved_entry_empty_or_blank);
 }
-// A Space another computer deleted that is still here is asked for again once a while later (not only a Profile's last one): closing the page that held it back lets it go on that round.
-inline constexpr bool SyncDeletionWaits(bool is_a_space_removal, bool done) { return is_a_space_removal && !done; }
+// A Space another computer deleted that is still here is asked for again once a while later (not only a Profile's last one): closing the page that held it back lets it go on that round. So is a Space or folder that is
+// to go only when it is empty (kRemoveEmpty, marked deletions), which stays while a page is in it and nothing else asks for another round.
+inline constexpr bool SyncDeletionWaits(bool is_a_space_removal, bool is_a_removal_when_empty, bool done) { return (is_a_space_removal || is_a_removal_when_empty) && !done; }
 
 // A Profile's last Space that sync deletes (another computer deleted it) is asked for in every sync round until it is gone, and the deletion can be refused for a while (no other Profile here has a Space to take the
 // window, a Space being made, the window that did not move) or take a moment (the window moves first). So the same Space is tried once in a few minutes, not once a round: no note is repeated, nothing is worked out again.

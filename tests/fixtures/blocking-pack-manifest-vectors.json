@@ -232,6 +232,18 @@
    "sequence": 7
   },
   {
+   "name": "no-pack-for-an-old-app-too",
+   "result": "accept",
+   "envelope": "{\"payload\": \"ewogInR5cGUiOiAiY3Jlc2NlbnQtYmxvY2tpbmctcGFjayIsCiAic2NoZW1hVmVyc2lvbiI6IDEsCiAic2VxdWVuY2UiOiA3LAogInBhY2tJZCI6ICJhYmNkZWZnaGlqa2xtbm9wYWJjZGVmZ2hpamtsbW5vcCIsCiAibWluQXBwVmVyc2lvbiI6ICIwLjIuMCIsCiAicGFjayI6IG51bGwKfQo=\", \"signatures\": [{\"keyId\": \"test-only-pack-1\", \"signature\": \"GcwhpieGVnRiKAWmfRU7ccPBTieCmvpW3w9LHA+y5b3fgZWBBJoTRAzBElfekvUTlcY9vSsAunsozLaqIg28Ag==\"}]}",
+   "device": {
+    "packId": "abcdefghijklmnopabcdefghijklmnop",
+    "appVersion": "0.1.9",
+    "lastSequence": 7
+   },
+   "version": "",
+   "sequence": 7
+  },
+  {
    "name": "unknown-field",
    "result": "invalid-field",
    "envelope": "{\"payload\": \"ewogInR5cGUiOiAiY3Jlc2NlbnQtYmxvY2tpbmctcGFjayIsCiAic2NoZW1hVmVyc2lvbiI6IDEsCiAic2VxdWVuY2UiOiA3LAogInBhY2tJZCI6ICJhYmNkZWZnaGlqa2xtbm9wYWJjZGVmZ2hpamtsbW5vcCIsCiAibWluQXBwVmVyc2lvbiI6ICIwLjIuMCIsCiAicGFjayI6IHsKICAidmVyc2lvbiI6ICIyMDI2LjEyMjMuMSIsCiAgInVybCI6ICJodHRwczovL2dpdGh1Yi5jb20vQ3Jlc2NlbnQtQnJvd3Nlci9jcmVzY2VudC1ibG9ja2luZy1wYWNrL3JlbGVhc2VzL2Rvd25sb2FkL3YxL3BhY2suY3J4IiwKICAic2l6ZSI6IDEwMDAsCiAgInNoYTI1NiI6ICJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiIgogfSwKICJub3RlIjogMQp9Cg==\", \"signatures\": [{\"keyId\": \"test-only-pack-1\", \"signature\": \"tHN/XSZstZVJZfAzTrgN0CGAPXOAlBR+rtTYPqg2Aq6xY9eGNunsM/tZnf96ROEoxuUH8VlEADOVlFEE3z/QCg==\"}]}",

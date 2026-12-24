@@ -21,7 +21,28 @@
 #include <utility>
 #include <vector>
 
+#include "crescent/removal_markers.h"
+
 namespace crescent {
+
+// A pinned tab being closed on purpose: the identity and the reason of the NEWEST attempt to close it. An attempt that was cancelled (the page asked whether to leave, and the answer was "stay") leaves nothing
+// behind: a later attempt, by the person or by another computer's deletion, is the one that counts when the page goes.
+struct PinClosingState {
+  std::string identity;
+  removals::Why why = removals::Why::kPersonDeleted;
+  bool closing = false;
+  void Begin(std::string pin, removals::Why reason) {
+    identity = std::move(pin);
+    why = reason;
+    closing = true;
+  }
+  void Cancel() { closing = false; }
+  // The page is gone: what the Profile forgets and why; nothing when the close was cancelled.
+  std::optional<std::pair<std::string, removals::Why>> Gone() const {
+    if (!closing) return std::nullopt;
+    return std::make_pair(identity, why);
+  }
+};
 
 // A pin to copy: its identity (shared by every window's copy, so exports
 // list it once and later parts can keep copies in step), its Space and, when

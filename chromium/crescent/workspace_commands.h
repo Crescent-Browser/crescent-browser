@@ -5,6 +5,7 @@
 #include "crescent/archive_export.h"
 #include "crescent/bulk_tabs.h"
 #include "crescent/last_tab_policy.h"
+#include "crescent/removal_markers.h"
 #include "crescent/sidebar_drop_resolver.h"
 #include "crescent/sidebar_hover_cards.h"
 #include <cstdint>
@@ -491,10 +492,10 @@ void KeepSplitAfterClose(BrowserWindowInterface* browser, const std::vector<tabs
 // A Space of `window`'s Profile being deleted, its tabs `tabs` in every window: closes those that go to the Archive of
 // Space `into` (each page once, a pin at its saved address and no longer a pin, a split view as one), and returns the
 // others, for the caller to close without a record: blank and browser pages, and other windows' copies of a pin. In a
-// window without an Archive every tab is returned.
+// window without an Archive every tab is returned. `why`, with no default: a pin that leaves the pins here is deleted by the person (kPersonDeleted) or by the apply round (kApplied: no marker).
 std::vector<base::WeakPtr<content::WebContents>> CloseTabsIntoArchive(
     BrowserWindowInterface* window, const std::vector<base::WeakPtr<content::WebContents>>& tabs,
-    const std::string& into);
+    const std::string& into, removals::Why why);
 // Whether `window` can put pages in the Archive now: its Profile has one and the restore service behind it is there (CloseTabsIntoArchive closes every tab without a record when it is not).
 bool ArchiveIsUsable(BrowserWindowInterface* window);
 // How many of `tabs` the Archive cannot list and that show something (data: documents, extension pages, internal pages that are not pins): CloseTabsIntoArchive closes those without a record.

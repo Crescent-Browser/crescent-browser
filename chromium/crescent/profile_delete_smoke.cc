@@ -1293,6 +1293,34 @@ void Favorites() {
   Check(SpacesHoldContent(1, 0, false) && SpacesHoldContent(0, 1, false) && SpacesHoldContent(0, 0, true) && SpacesHoldContent(std::nullopt, 0, false), "a pin, a folder, a page open, or pins not known: the Spaces hold content");
 }
 
+// Findings 6 and 13 and the second review's points 1 and 4: what the person asked to delete is kept with the Profile's id (read from the Profile itself) and its folder, and acts on nobody else.
+void AskedDeletions() {
+  constexpr char kC[] = "33333333-3333-4333-8333-333333333333";
+  const std::vector<AskedDeletion> both = {{kA, "Profile 2"}, {kC, "Profile 3"}};
+  Check(ParseAsked(SerializeAsked(both)) == both, "the intent keeps the id and the folder");
+  Check(ParseAsked("{\"folders\":[\"Profile 4\"]}").empty() && ParseAsked("not json").empty() && ParseAsked("{\"deletions\":[{\"id\":\"x\",\"folder\":\"Profile 2\"}]}").empty() && ParseAsked("{\"deletions\":[{\"id\":\"\",\"folder\":\"Profile 2\"}]}").empty() &&
+        ParseAsked("{\"deletions\":[{\"id\":\"" + std::string(kA) + "\",\"folder\":\"../x\"}]}").empty(), "text that is not whole, a folder with no id, an id that is none and a folder that is not plain ask for nothing");
+  // A folder two Profiles have lived in: the intent is for the id it was read with, and for nobody else.
+  const std::map<std::string, std::string> known = {{kA, "Profile 2"}, {kB, "Profile 2"}, {kC, "Profile 3"}};
+  Check(AskedEntryFor({{kA, "Profile 2"}}, kA, "Profile 2").has_value(), "the Profile the person asked about is the one deleted");
+  Check(!AskedEntryFor({{kA, "Profile 2"}}, kB, "Profile 2").has_value() && !AskedEntryFor({{kA, "Profile 2"}}, kA, "Profile 3").has_value() && !AskedEntryFor({{kA, "Profile 2"}}, "", "Profile 2").has_value(), "another Profile of that folder, another folder, or no id: nobody");
+  // When an intent may go (never on a guess, never for an entry that is only in memory).
+  const AskedDeletion asked_a{kA, "Profile 2"}, asked_new{"44444444-4444-4444-8444-444444444444", "Profile 8"};
+  const DeletedList on_disk = {{.id = kA, .folder = "Profile 2"}}, waiting_on_disk = {{.id = kA, .folder = "Profile 2", .waiting = true}};
+  Check(AskedEntryIsSettled(asked_a, false, false, true, known, on_disk), "the list has the Profile as a certain entry on disk");
+  Check(!AskedEntryIsSettled(asked_a, false, false, true, known, waiting_on_disk), "a waiting entry is not that: the deletion is not certain");
+  Check(!AskedEntryIsSettled(asked_a, false, false, true, known, {}), "an entry only in memory is not on disk: the list is not asked");
+  Check(AskedEntryIsSettled(asked_a, /*folder_is_this_profile_now=*/true, true, true, known, {}), "the Profile is still there: the deletion did not start, the intent goes");
+  Check(!AskedEntryIsSettled(asked_a, false, true, true, known, {}), "the folder is on disk and is not that Profile: left");
+  Check(!AskedEntryIsSettled(asked_new, false, false, /*record_readable=*/false, known, {}), "a record that could not be read decides nothing");
+  Check(AskedEntryIsSettled(asked_new, false, false, true, known, {}), "an id the host never read: nothing of it was sent");
+  // A start that finds the folder gone deletes only the Profile that was asked about.
+  const DeletedList nuked = UnlistedNukedProfiles({"Profile 2"}, known, {});
+  size_t asked_of_them = 0;
+  for (const DeletedProfile& profile : nuked) asked_of_them += AskedEntryFor({{kA, "Profile 2"}}, profile.id, profile.folder).has_value();
+  Check(nuked.size() == 2 && asked_of_them == 1, "a start that finds the folder gone deletes only the Profile that was asked about");
+}
+
 }  // namespace
 
 int main() {
@@ -1318,6 +1346,7 @@ int main() {
   RollbackKeepsWhatIsTheirs();
   TheFourthReviewsRules();
   TheFifthReviewsRules();
+  AskedDeletions();
   printf("%d checks, %d failures\n", g_checks, g_failures);
   return g_failures == 0 ? 0 : 1;
 }
