@@ -82,7 +82,8 @@
 namespace crescent {
 namespace {
 
-constexpr int kSpacesWidth = 190;
+// Wide enough for "Epsilon Space  —  Epsilon" (a Space of another Profile names its Profile).
+constexpr int kSpacesWidth = 240;
 constexpr int kPaneWidth = 320;
 constexpr int kRowHeight = 28;
 // The folder list is as tall as its rows, from one row up to this much.
