@@ -4577,11 +4577,12 @@ new file mode 100644
 index 0000000000..debb0831c4
 --- /dev/null
 +++ b/chrome/browser/ui/tabs/crescent_stash.cc
-@@ -0,0 +1,618 @@
+@@ -0,0 +1,620 @@
 +// Copyright 2026 Crescent Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
 +
++#include "base/trace_event/trace_event.h"
 +#include "crescent/workspace_prefs.h"
 +#include "crescent/imported_state.h"
 +#include "chrome/browser/ui/tabs/crescent_stash.h"
@@ -4868,6 +4869,7 @@ index 0000000000..debb0831c4
 +}
 +
 +void SetPinned(content::WebContents* contents, bool pinned) {
++  TRACE_EVENT0("views", "Crescent.SetPinned");
 +  auto* state = Data(contents);
 +  state->pinned_for_store=pinned;
 +  if (!pinned) {

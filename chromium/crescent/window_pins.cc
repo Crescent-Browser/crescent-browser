@@ -118,6 +118,7 @@ class CopiesWatch : public TabStripModelObserver {
   // TabStripModelObserver:
   void OnTabStripModelChanged(TabStripModel*, const TabStripModelChange& change,
                               const TabStripSelectionChange& selection) override {
+    TRACE_EVENT0("views", "Crescent.Obs.CopiesWatch");
     if (adding) return;
     if (change.type() != TabStripModelChange::kSelectionOnly || selection.active_tab_changed()) untouched_ = false;
   }
@@ -642,6 +643,7 @@ class SnapshotWatch : public TabStripModelObserver {
   void OnTabStripModelChanged(TabStripModel* model, const TabStripModelChange& change,
                               const TabStripSelectionChange&) override {
     if (change.type() == TabStripModelChange::kSelectionOnly) return;
+    TRACE_EVENT0("views", "Crescent.Obs.SnapshotWatch");
     ++g_generation;
     if (change.type() == TabStripModelChange::kRemoved) {
       ScheduleRows(profile_.get());
@@ -662,6 +664,7 @@ class SnapshotWatch : public TabStripModelObserver {
   void OnSplitTabChanged(const SplitTabChange&) override { ScheduleSnapshot(profile_.get()); }
   // Only a tab already here changes its pinned state: one put into the window as a pin never does.
   void OnTabPinnedStateChanged(tabs::TabHandle handle) override {
+    TRACE_EVENT0("views", "Crescent.Obs.SnapshotWatch.Pinned");
     if (tabs::TabInterface* tab = handle.Get(); tab && tab->IsPinned()) ReportPinnedHere(tab);
   }
   void OnTabStripModelDestroyed(TabStripModel*) override;
@@ -1765,6 +1768,7 @@ bool PinShownElsewhere(const tabs::TabInterface* tab) {
 }
 
 void FlushPinSync() {
+  TRACE_EVENT0("views", "Crescent.FlushPinSync");
   FlushNotes();  // (the task already posted for these finds nothing left to do)
   RefreshDueSnapshots();
   SaveDueKeptPins();
@@ -1782,6 +1786,7 @@ std::set<std::string> RemovedProfilePins(Profile* profile) {
 }
 
 void NotifyPinChanged(content::WebContents* contents, PinChangeKind kind) {
+  TRACE_EVENT0("views", "Crescent.NotifyPinChanged");
   if (!contents) return;
   Profile* profile = Profile::FromBrowserContext(contents->GetBrowserContext());
   if (!profile || profile->IsOffTheRecord()) return;

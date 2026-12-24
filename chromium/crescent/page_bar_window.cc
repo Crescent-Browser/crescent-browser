@@ -17,6 +17,7 @@
 #include <vector>
 
 #include "base/command_line.h"
+#include "base/trace_event/trace_event.h"
 #include "base/functional/bind.h"
 #include "base/location.h"
 #include "base/no_destructor.h"
@@ -201,6 +202,7 @@ class PageBarWindow : public ui::EventObserver, public TabStripModelObserver {
   // TabStripModelObserver: panes, the active page and pins change the bars.
   void OnTabStripModelChanged(TabStripModel*, const TabStripModelChange&,
                               const TabStripSelectionChange&) override {
+    TRACE_EVENT0("views", "Crescent.Obs.PageBarWindow");
     Later();
   }
   void OnTabPinnedStateChanged(tabs::TabHandle) override { Later(); }

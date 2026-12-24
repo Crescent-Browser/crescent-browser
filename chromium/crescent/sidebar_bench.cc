@@ -27,6 +27,7 @@
 #include "base/functional/bind.h"
 #include "base/functional/callback.h"
 #include "base/json/json_writer.h"
+#include "base/memory/raw_ptr.h"
 #include "base/memory/weak_ptr.h"
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/string_split.h"
@@ -38,7 +39,9 @@
 #include "base/time/time.h"
 #include "base/trace_event/trace_event.h"
 #include "base/values.h"
+#include "chrome/app/chrome_command_ids.h"
 #include "chrome/browser/profiles/profile.h"
+#include "chrome/browser/ui/browser_commands.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/browser/ui/views/frame/browser_view.h"
@@ -52,6 +55,9 @@
 #include "crescent/workspace_commands.h"
 #include "crescent/workspace_registry.h"
 #include "ui/compositor/compositor.h"
+#include "ui/compositor/compositor_observer.h"
+#include "ui/compositor/layer.h"
+#include "ui/gfx/presentation_feedback.h"
 #include "ui/events/event.h"
 #include "ui/events/event_constants.h"
 #include "ui/gfx/geometry/point.h"
@@ -118,6 +124,74 @@ std::string TokenIn(const std::string& name, std::string_view marker, size_t len
   return at == std::string::npos || at < length ? std::string() : name.substr(at - length, length);
 }
 
+// The tab rows the sidebar shows now, in tree order: name, place in the window, which container holds it ("P" pinned, "U" Today) and its
+// opacity when a layer animates it. Used to see a row glide (or jump) from frame to frame.
+void CollectTabs(views::View* view, base::ListValue& out) {
+  if (!view->GetVisible()) return;
+  if (std::string_view(view->GetClassName()) == "TabView") {
+    if (view->height() <= 0 || view->GetVisibleBounds().IsEmpty()) return;
+    gfx::Point origin;
+    views::View::ConvertPointToWidget(view, &origin);
+    base::DictValue row;
+    row.Set("n", NameOf(view).substr(0, 24));
+    row.Set("x", origin.x());
+    row.Set("y", origin.y());
+    row.Set("w", view->width());
+    row.Set("h", view->height());
+    const std::string_view parent = view->parent() ? view->parent()->GetClassName() : "";
+    row.Set("c", parent == "PinnedTabContainerView" ? "P" : parent == "UnpinnedTabContainerView" ? "U" : "?");
+    if (view->layer()) row.Set("o", static_cast<double>(view->layer()->opacity()));
+    out.Append(std::move(row));
+    return;
+  }
+  for (views::View* child : view->children()) CollectTabs(child, out);
+}
+
+// Watches a window's compositor from just before a measured action: the tab rows at the end of every main frame, when frames were
+// committed and started, and when each was presented (times in ms from the action).
+class FrameRecorder : public ui::CompositorObserver {
+ public:
+  FrameRecorder(ui::Compositor* compositor, base::TimeTicks t0, base::RepeatingCallback<base::ListValue()> snapshot)
+      : compositor_(compositor), t0_(t0), snapshot_(std::move(snapshot)) {
+    compositor_->AddObserver(this);
+    Snap("before");
+  }
+  ~FrameRecorder() override { Stop(); }
+  void Snap(const char* kind) {
+    base::DictValue frame;
+    frame.Set("kind", kind);
+    frame.Set("t", Ms(base::TimeTicks::Now() - t0_));
+    frame.Set("tabs", snapshot_.Run());
+    frames_.Append(std::move(frame));
+  }
+  void OnDidBeginMainFrame(ui::Compositor*) override { Snap("main"); }
+  void OnCompositingDidCommit(ui::Compositor*) override { committed_.Append(Ms(base::TimeTicks::Now() - t0_)); }
+  void OnCompositingStarted(ui::Compositor*, base::TimeTicks start) override { started_.Append(Ms(start - t0_)); }
+  void OnDidPresentCompositorFrame(ui::Compositor*, uint32_t, const gfx::PresentationFeedback& feedback) override {
+    presented_.Append(Ms((feedback.timestamp.is_null() ? base::TimeTicks::Now() : feedback.timestamp) - t0_));
+  }
+  void OnCompositingShuttingDown(ui::Compositor*) override { Stop(); }
+  base::DictValue Take() {
+    Stop();
+    base::DictValue out;
+    out.Set("frames", std::move(frames_));
+    out.Set("committed", std::move(committed_));
+    out.Set("started", std::move(started_));
+    out.Set("presented", std::move(presented_));
+    return out;
+  }
+
+ private:
+  void Stop() {
+    if (compositor_) compositor_->RemoveObserver(this);
+    compositor_ = nullptr;
+  }
+  raw_ptr<ui::Compositor> compositor_;
+  base::TimeTicks t0_;
+  base::RepeatingCallback<base::ListValue()> snapshot_;
+  base::ListValue frames_, committed_, started_, presented_;
+};
+
 class SidebarBench {
  public:
   SidebarBench(BrowserWindowInterface* browser, BenchSpec spec, base::FilePath out)
@@ -135,6 +209,9 @@ class SidebarBench {
     std::string scenario;
     base::TimeTicks t0, handled, present, idle, after_idle, last_busy;
     bool presented = false, idled = false, after_idle_done = false, finished = false;
+    int iteration = 0;
+    std::unique_ptr<FrameRecorder> frames;  // the rows frame by frame, for a step that asks (Step::frames)
+    bool frames_open = false;
     base::OnceClosure next;
   };
   struct Step {
@@ -142,6 +219,7 @@ class SidebarBench {
     int iterations = 1;
     base::RepeatingCallback<bool(int)> prepare;  // unmeasured, 250 ms before
     base::RepeatingCallback<bool(int)> action;   // measured
+    bool frames = false;                         // record the sidebar's rows at every frame for 900 ms (FrameRecorder)
   };
 
   BrowserView* View() { return window_ ? BrowserView::GetBrowserViewForBrowser(window_.get()) : nullptr; }
@@ -421,6 +499,31 @@ class SidebarBench {
           return b->Hover("FolderPreviewTitle", b->folder_target_);
         }, self),
         base::BindRepeating([](SidebarBench* b, int) { return b->Click("FolderPreviewTitle", b->folder_target_); }, self)});
+    // Cmd+D (IDC_WINDOW_PIN_TAB) on the page in front: a Today tab becomes a pin on even iterations and goes back to Today on odd ones. The rows are recorded frame by frame.
+    steps_.push_back({"pin_toggle_today", n,
+        base::BindRepeating([](SidebarBench* b, int i) {
+          if (i % 2 == 1) return true;  // the pin of the last iteration is still in front
+          const int today = std::max(1, b->spec_.today / static_cast<int>(std::max<size_t>(1, b->spaces_.size())));
+          b->target_ = TodayToken(0, std::min(today - 1, 2 + (i / 2) % std::max(1, today - 2)));
+          if (!b->Hover("TabView", b->target_)) return false;
+          return b->Click("TabView", b->target_);
+        }, self),
+        base::BindRepeating([](SidebarBench* b, int) {
+          return b->window_ && chrome::ExecuteCommand(b->window_.get(), IDC_WINDOW_PIN_TAB);
+        }, self),
+        /*frames=*/true});
+    // The same on a pin that lives in a folder (it goes to Today, without its folder).
+    steps_.push_back({"unpin_folder_pin", 2,
+        base::BindRepeating([](SidebarBench* b, int i) {
+          if (b->loaded_.size() < 3) return false;
+          b->target_ = b->loaded_[1 + i % 2];
+          if (!b->Hover("FolderPinButton", b->target_)) return false;
+          return b->Click("FolderPinButton", b->target_);
+        }, self),
+        base::BindRepeating([](SidebarBench* b, int) {
+          return b->window_ && chrome::ExecuteCommand(b->window_.get(), IDC_WINDOW_PIN_TAB);
+        }, self),
+        /*frames=*/true});
     // Today tabs: the first two opened (the first has the ticking title), then in turn.
     steps_.push_back({"click_unloaded_today", 2,
         base::BindRepeating([](SidebarBench* b, int i) {
@@ -480,7 +583,7 @@ class SidebarBench {
     // The idle step waits ten seconds before its (empty) action.
     const base::TimeDelta wait = s.scenario == "idle_wait" ? base::Seconds(10) : base::Milliseconds(250);
     base::SingleThreadTaskRunner::GetCurrentDefault()->PostDelayedTask(
-        FROM_HERE, base::BindOnce(&SidebarBench::Measure, weak_.GetWeakPtr(), s.scenario, s.action, iteration, std::move(next)),
+        FROM_HERE, base::BindOnce(&SidebarBench::Measure, weak_.GetWeakPtr(), s.scenario, s.action, iteration, s.frames, std::move(next)),
         wait);
   }
 
@@ -494,21 +597,34 @@ class SidebarBench {
     return *scenarios_.FindList(scenario);
   }
 
-  void Measure(std::string scenario, base::RepeatingCallback<bool(int)> action, int iteration, base::OnceClosure next) {
+  void Measure(std::string scenario, base::RepeatingCallback<bool(int)> action, int iteration, bool frames, base::OnceClosure next) {
     auto* widget = Widget();
     if (!widget) { Finish(); return; }
     auto p = std::make_shared<Pending>();
     p->scenario = scenario;
     p->next = std::move(next);
     TRACE_EVENT_INSTANT1("views", "Crescent.Bench.Sample", TRACE_EVENT_SCOPE_THREAD, "scenario", scenario);
+    p->iteration = iteration;
     p->t0 = base::TimeTicks::Now();
+    if (frames && widget->GetCompositor()) {
+      p->frames = std::make_unique<FrameRecorder>(
+          widget->GetCompositor(), p->t0,
+          base::BindRepeating([](base::WeakPtr<SidebarBench> bench) {
+            base::ListValue rows;
+            if (bench && bench->View()) CollectTabs(bench->View(), rows);
+            return rows;
+          }, weak_.GetWeakPtr()));
+      p->frames_open = true;
+    }
     bool ok;
     {
       TRACE_EVENT1("views", "Crescent.Bench.Action", "scenario", scenario);
       ok = action.Run(iteration);
     }
     p->handled = p->last_busy = base::TimeTicks::Now();
+    if (p->frames) p->frames->Snap("sync");
     if (!ok) {
+      p->frames.reset();
       Skip(scenario, "action");
       base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE, std::move(p->next));
       return;
@@ -530,6 +646,15 @@ class SidebarBench {
         FROM_HERE, base::BindOnce(&SidebarBench::Probe, weak_.GetWeakPtr(), p, base::TimeTicks::Now(), 0));
     base::SingleThreadTaskRunner::GetCurrentDefault()->PostDelayedTask(
         FROM_HERE, base::BindOnce(&SidebarBench::MaybeFinish, weak_.GetWeakPtr(), p, true), base::Seconds(3));
+    if (p->frames) {
+      base::SingleThreadTaskRunner::GetCurrentDefault()->PostDelayedTask(
+          FROM_HERE,
+          base::BindOnce([](base::WeakPtr<SidebarBench> bench, std::shared_ptr<Pending> p) {
+            p->frames_open = false;
+            if (bench) bench->MaybeFinish(p, false);
+          }, weak_.GetWeakPtr(), p),
+          base::Milliseconds(900));
+    }
   }
 
   // The main thread is idle once six posted hops in a row ran within 1.5 ms of being posted;
@@ -575,9 +700,11 @@ class SidebarBench {
 
   void MaybeFinish(std::shared_ptr<Pending> p, bool timeout) {
     if (p->finished) return;
-    if (!timeout && !(p->presented && p->idled && p->after_idle_done)) return;
+    if (!timeout && !(p->presented && p->idled && p->after_idle_done && !p->frames_open)) return;
     p->finished = true;
     base::DictValue sample;
+    sample.Set("iteration", p->iteration);
+    if (p->frames) sample.Set("recording", p->frames->Take());
     sample.Set("t0_us", static_cast<double>(Us(p->t0)));
     sample.Set("handled_ms", Ms(p->handled - p->t0));
     sample.Set("present_ms", p->presented && !p->present.is_null() ? Ms(p->present - p->t0) : -1.0);

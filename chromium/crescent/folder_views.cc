@@ -2181,6 +2181,7 @@ class CrescentFolderPanel : public views::View, public views::ViewObserver, publ
   // TabStripModelObserver: opening a snoozed or due pin wakes it, and a pin in a
   // folder remembers when it was last in front (the rule Recently opened).
   void OnTabStripModelChanged(TabStripModel*, const TabStripModelChange& change, const TabStripSelectionChange& selection) override {
+    TRACE_EVENT0("views", "Crescent.Obs.FolderPanel");
     // Only the front or selected rows change: each row says so for itself, the folders are not made again.
     if (change.type() == TabStripModelChange::kSelectionOnly &&
         (selection.active_tab_changed() || selection.selection_changed()))
