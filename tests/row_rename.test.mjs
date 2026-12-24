@@ -96,6 +96,10 @@ test('review fixes: a typed name is saved before a command, a window close or a 
   assert.match(tabs6, /OnWindowCloseRequested\(\) \{\n\+  \/\/ Crescent: a name being typed[^\n]*\n\+  crescent::CommitRowRename\(\);/);
 });
 
+test('review fixes: the saved name is flushed to the pin sync at once', () => {
+  assert.match(rename, /RefreshSpaces\(browser, \/\*follow_active=\*\/false\);[^}]*FlushPinSync\(\);/);
+});
+
 test('review fixes: the field leaves its session cleanly and a new row takes it at once', () => {
   assert.equal((rename.match(/set_controller\(nullptr\)/g) || []).length, 3, 'ForgetField, RemoveField, Orphan');
   const orphan = rename.slice(rename.indexOf('void Orphan() {'), rename.indexOf('void NoRow()'));

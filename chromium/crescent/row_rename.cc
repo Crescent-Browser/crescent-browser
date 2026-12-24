@@ -29,6 +29,7 @@
 #include "components/tabs/public/tab_interface.h"
 #include "content/public/browser/web_contents.h"
 #include "crescent/row_rename_policy.h"
+#include "crescent/window_pins.h"
 #include "crescent/workspace_commands.h"
 #include "ui/base/metadata/metadata_header_macros.h"
 #include "ui/base/metadata/metadata_impl_macros.h"
@@ -373,6 +374,8 @@ class Session : public views::TextfieldController, public views::ViewObserver {
     if (!browser) return;
     if (BrowserUiController* ui = BrowserUiController::From(browser)) ui->NotifyTabUIChanged(tab, TabChangeType::kAll);
     RefreshSpaces(browser, /*follow_active=*/false);
+    // The pin sync would bring the other windows and the Profile's kept pins in step a moment later: a window that closes or a quit right after would lose it.
+    FlushPinSync();
   }
 
   base::WeakPtr<tabs::TabInterface> tab_;
