@@ -27,11 +27,6 @@ inline std::optional<std::string> ParseProfileId(std::string_view text) {
   const std::string id(text);
   return base::Uuid::ParseLowercase(id).is_valid() ? std::optional<std::string>(id) : std::nullopt;
 }
-// Whether the Profile whose preference lacks its id takes `from_file`: it is one, and no other Profile of this browser holds it (`used_by_others`: the ids the other loaded Profiles have and the other folders claim).
-// `others_unreadable`: a folder's Preferences or id file is there and cannot be read (or is not whole): it may hold the id, so it is not taken until that can be read.
-inline bool MayTakeProfileId(const std::optional<std::string>& from_file, const std::set<std::string>& used_by_others, bool others_unreadable = false) {
-  return from_file && !others_unreadable && !used_by_others.contains(*from_file);
-}
 // Whether the file has to be written for a Profile whose id is `id`: it is missing, unreadable, or says another.
 inline bool ProfileIdFileNeedsWriting(const std::optional<std::string>& on_disk, const std::string& id) { return !on_disk || *on_disk != id; }
 
