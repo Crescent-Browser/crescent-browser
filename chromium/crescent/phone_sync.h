@@ -356,8 +356,8 @@ class PhoneSync : private ProfileDeletionObserver {
   void GoneAtStart(const DeletedProfile& profile);
   bool AskedFor(const std::string& id) const;
   void KeepAskedFolders();                 // writes asked-deletions.json (before anything is scheduled), or removes it when nothing is asked
-  void ForgetAsked(const std::string& folder);
-  base::OnceCallback<void(bool)> ForgetAskedWhenWritten(std::string folder);  // for NoteDeleted: the intent is dropped once the list of deleted Profiles has the Profile
+  void ForgetAsked(const AskedDeletion& entry);
+  base::OnceCallback<void(bool)> ForgetAskedWhenWritten(AskedDeletion entry);  // for NoteDeleted: the intent is dropped once the list of deleted Profiles is on disk with the Profile
   void RunQaDeletions();
   void ReleaseOp(std::string id);
   void OnForgot(std::string id, RecordOutcome outcome);
@@ -563,10 +563,10 @@ class PhoneSync : private ProfileDeletionObserver {
   int reconcile_ticks_ = 0;
   int reconcile_wait_ = 1, reconcile_countdown_ = 0;  // a walk that could not decide everything is tried again after a growing wait (looks of 2 s, at most half an hour)
   bool reconcile_logged_ = false;
-  std::set<base::FilePath> asked_deletions_;  // the Profiles whose deletion the person pressed (the picker, the settings page): noted before Chromium schedules it
-  // The folders whose deletion the person asked for and that is not on the list of deleted Profiles yet, kept in asked-deletions.json from before Chromium schedules the deletion until the list has it (or the
+  std::map<base::FilePath, AskedDeletion> asked_deletions_;  // the Profiles whose deletion the person pressed (the picker, the settings page), with their ids: noted when Chromium has scheduled it
+  // The deletions the person asked for (the Profile's id and its folder) that are not on the list of deleted Profiles yet, kept in asked-deletions.json from the moment Chromium has scheduled the deletion until the list is on disk with it (or the
   // deletion is called off): a crash or a kill between the press and the end of the deletion leaves a Profile gone that the start still knows the person asked to delete. `asked_at_start_` is what the file held then.
-  std::set<std::string> asked_folders_, asked_at_start_;
+  std::vector<AskedDeletion> asked_, asked_at_start_;
   base::RepeatingTimer qa_deletion_timer_;  // QA only (--crescent-profile-deletion-qa): presses the deletions a test file asks for
   std::set<std::string> released_;           // Profiles the record let go of at this start (LetGo)
   std::set<std::string> forgotten_;  // Profiles passed to ForgetDeletedProfile at this start: not again until a result asks for it

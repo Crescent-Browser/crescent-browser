@@ -951,18 +951,20 @@ index ebf99a645d..f8df54ef25 100644
 diff --git a/chrome/browser/profiles/delete_profile_helper.cc b/chrome/browser/profiles/delete_profile_helper.cc
 --- a/chrome/browser/profiles/delete_profile_helper.cc
 +++ b/chrome/browser/profiles/delete_profile_helper.cc
-@@ -110,6 +110,11 @@ void DeleteProfileHelper::MaybeScheduleProfileForDeletion(
+@@ -110,8 +110,13 @@ void DeleteProfileHelper::MaybeScheduleProfileForDeletion(
      const base::FilePath& profile_dir,
      ProfileLoadedCallback callback,
      ProfileMetrics::ProfileDelete deletion_source) {
-+  // Crescent: the person asked for this deletion when it comes from the profile picker or the settings page. Told before anything is scheduled, so that a deletion nobody asked for (a policy, a
-+  // failed sign-in) can be told apart from it.
+   if (!ScheduleProfileDirectoryForDeletion(profile_dir))
+     return;
++  // Crescent: the person asked for this deletion when it comes from the profile picker or the settings page. Told as soon as the deletion is really scheduled (one that was refused is no deletion,
++  // and its intent must not stay to be taken for a later one), and before anything else of it happens, so that a deletion nobody asked for (a policy, a failed sign-in) can be told apart from it.
 +  NoteProfileDeletionAsked(profile_dir, deletion_source == ProfileMetrics::DELETE_PROFILE_SETTINGS || deletion_source == ProfileMetrics::DELETE_PROFILE_USER_MANAGER ||
 +                                            deletion_source == ProfileMetrics::DELETE_PROFILE_SETTINGS_SHOW_WARNING ||
 +                                            deletion_source == ProfileMetrics::DELETE_PROFILE_USER_MANAGER_SHOW_WARNING);
-   if (!ScheduleProfileDirectoryForDeletion(profile_dir))
-     return;
  
+   ProfileAttributesStorage& storage =
+       profile_manager_->GetProfileAttributesStorage();
 diff --git a/chrome/browser/profiles/nuke_profile_directory_utils.cc b/chrome/browser/profiles/nuke_profile_directory_utils.cc
 index 4e57543269..d862233caf 100644
 --- a/chrome/browser/profiles/nuke_profile_directory_utils.cc
@@ -1035,7 +1037,7 @@ index 3719ad67a5..5b5a4d7ba9 100644
 +// one is called off (a page answered "Leave site?" with Stay). One observer.
 +class ProfileDeletionObserver {
 + public:
-+  // Crescent: told before a deletion is scheduled whether the person asked for it (the profile picker, the settings page); a deletion nobody asked for is let go of by the host, not purged.
++  // Crescent: told as soon as a deletion is scheduled whether the person asked for it (the profile picker, the settings page); a deletion nobody asked for is let go of by the host, not purged.
 +  virtual void OnProfileDeletionAsked(const base::FilePath& path, bool by_person) = 0;
 +  // Crescent: a deletion has just been scheduled, whoever asked (the person, an account policy, a failed sign-in): no Space may be moved into the Profile from here until it is called off or certain.
 +  virtual void OnProfileDeletionScheduled(const base::FilePath& path) = 0;
@@ -1046,7 +1048,7 @@ index 3719ad67a5..5b5a4d7ba9 100644
 +  ~ProfileDeletionObserver() = default;
 +};
 +void SetProfileDeletionObserver(ProfileDeletionObserver* observer);
-+// Crescent: told by DeleteProfileHelper before a deletion is scheduled, with whether the person asked for it.
++// Crescent: told by DeleteProfileHelper right after a deletion is scheduled, with whether the person asked for it.
 +void NoteProfileDeletionAsked(const base::FilePath& path, bool by_person);
 +
  #endif  // CHROME_BROWSER_PROFILES_NUKE_PROFILE_DIRECTORY_UTILS_H_

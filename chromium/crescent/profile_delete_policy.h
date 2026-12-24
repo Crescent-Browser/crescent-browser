@@ -468,6 +468,29 @@ std::string ResolveDeletedProfileId(const std::string& folder, const std::string
 // phone sync, so this is how the host learns of one it was not told of. Matched by folder with the Profiles the host has read (`known_folders`); one it never read has no text to scrub.
 DeletedList UnlistedNukedProfiles(const std::vector<std::string>& chromium_folders, const std::map<std::string, std::string>& known_folders, const DeletedList& listed);
 
+// ---- What the person asked to delete (asked-deletions.json) ----
+// The person pressed delete for a Profile: kept with the Profile's id and its folder, from before Chromium schedules the deletion until the list of deleted Profiles has it (or the deletion is called off), so that a
+// crash or a kill in between still leaves the host knowing who asked. `id` is "" when the Profile's id was not known at the press. An entry is about THIS Profile in this folder: a folder that is reused by
+// another Profile later is not it.
+struct AskedDeletion {
+  std::string id;
+  std::string folder;
+  bool operator==(const AskedDeletion&) const = default;
+};
+// {"v":1,"deletions":[{"id","folder"}]}; the older {"folders":[...]} reads as entries with no id. Text that is not whole is an empty list (an intent that cannot be read is not one to act on).
+std::string SerializeAsked(const std::vector<AskedDeletion>& asked);
+std::vector<AskedDeletion> ParseAsked(std::string_view text);
+// The Profile ids `known_folders` (Profile id -> folder) has for `folder`.
+std::vector<std::string> ProfilesInFolder(const std::map<std::string, std::string>& known_folders, const std::string& folder);
+// The entry of `asked` that says the person asked to delete the Profile `id` that lived in `folder`: one with this very id, or one with no id for the folder when this is the only Profile the host knows
+// there. A folder with more than one candidate and no id is nobody's: nobody is deleted on it.
+std::optional<AskedDeletion> AskedEntryFor(const std::vector<AskedDeletion>& asked, const std::string& id, const std::string& folder, const std::map<std::string, std::string>& known_folders);
+// What to note when the person presses delete: the id the loaded Profile holds (`loaded_id`, "" when none is valid), else the only Profile the host knows in the folder, else "".
+std::string AskedIdAtPress(const std::string& loaded_id, const std::string& folder, const std::map<std::string, std::string>& known_folders);
+// Whether the start can let go of an entry nothing was found for: its folder still exists as a Profile of the browser (the deletion did not start or was called off), or the folder is gone and the host knows
+// no Profile there (nothing of it was ever sent). False while the record could not be read (nothing is decided on a guess), and for a Profile the host knows that is gone (it is settled by the list's write).
+bool AskedEntryIsSettled(const AskedDeletion& entry, bool folder_is_a_profile_now, bool folder_on_disk, bool record_readable, const std::map<std::string, std::string>& known_folders);
+
 // The ids of the Profiles on the list that a snapshot covers as gone: the deletions that are certain, not the ones that are only waiting, and not the ones the Hub has purged.
 std::vector<std::string> CoverableDeletedIds(const DeletedList& list);
 
