@@ -308,7 +308,8 @@ void AStaleSnapshotOfAMovedSpace() {
     b->data = receiving_before;
     if (!recovered) b->exists = false;
     const PublishResult stale = h.Send("the stale send");
-    Check(!h.hub.Live(space), "the stale snapshot sends the Space to the Trash, as a Space closed");
+    // A Space that is only missing (nothing noted it as deleted, and its pins are still live) is lost, not removed: it stays on the Hub (the old rule trashed it "as a Space closed"). The deletion that IS the person's is 8b below.
+    Check(h.hub.Live(space) && h.hub.Live(pin1) && h.hub.Live(pin3) && h.hub.Live(fold), "the stale snapshot trashes nothing: a Space that is only missing is lost, not deleted");
     // The next send lists it under its new Profile.
     *b = stale_b;
     b->exists = true;
@@ -597,7 +598,7 @@ void AMoveTakenBackKeepsTheHubIds() {
     if (!moved_early) {
       Check(after.ops == 0 && h.hub.Live(phone_pin) && h.hub.Live(Hid(kA, kSpaceA, h)) && h.hub.Live(Hid(kA, "pin-a1", h)), "nothing is sent and the Space and its pins stay as they were");
     } else {
-      Check(!h.hub.Live(phone_pin) && after.ops > 0, "(the old order sent the pin again under another id and trashed the phone's: the test sees it)");
+      Check(h.hub.Live(phone_pin), "(the old order sent the pin again under another id; it can no longer trash the phone's, which is only missing: the first check above is what sees the old order)");
     }
   }
 }
@@ -1044,6 +1045,7 @@ void AProfilesLastSpaceDeletedWhileItsWindowIsOpen() {
     a->data.pins = {favorite};
     a->data.emptied_on_purpose = true;
     a->data.removed_space = kSpaceA;
+    a->data.removed_pins = {"pin-a1", "pin-a2", "pin-a3"};  // (ForgetRetainedPins: the pins that went with the Space are noted, as the host's Delete Space does)
     a->window = true;
     if (reopened_before_the_send) {
       a->data.emptied_on_purpose = false;  // FirstSpaceGuard made the Home and cleared this; the removed Space stays named
@@ -1070,6 +1072,7 @@ void AProfilesLastSpaceDeletedWhileItsWindowIsOpen() {
     const std::string added = Hid(kA, "pin-new", h);
     Check(h.hub.Live(added), "a pin added to the new Home is on the Hub");
     a->data.pins = {favorite};
+    a->data.removed_pins = {"pin-new"};  // (the person removed it: noted)
     h.Send("and removed");
     Check(!h.hub.Live(added), "and removing it sends it to the Trash: the named old Space does not hold later deletions back");
   }

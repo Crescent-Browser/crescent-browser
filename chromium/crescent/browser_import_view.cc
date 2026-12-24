@@ -830,7 +830,7 @@ void UndoInPlaceImport(Profile* profile,base::OnceCallback<void(std::u16string)>
                 return;
               }
               auto* prefs=profile->GetPrefs();
-              if(forget_library) prefs->ClearPref(kImportedLibraryPref);
+              if(forget_library) SetImportedLibrary(prefs,base::DictValue(),removals::Why::kPersonDeleted);  // (what it published unopened is deleted: a marker each)
               if(forget_journal) {auto jobs=prefs->GetDict(kJobs).Clone();jobs.Remove(token);prefs->SetDict(kJobs,std::move(jobs));}
               if(state_none) {prefs->ClearPref(kImportInPlacePref);prefs->ClearPref(kImportInPlaceUndoPref);}
               prefs->CommitPendingWrite();

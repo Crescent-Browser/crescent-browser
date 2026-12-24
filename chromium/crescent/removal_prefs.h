@@ -23,7 +23,9 @@ namespace crescent {
 // (kRemovalMarkersPref, in workspace_registry.h: the Profile's list of {"id","thing","type"[,"vault","hub"]}, the deletions the person made here that sync has not finished with.)
 // The markers as the Profile has them (an entry that is not whole is left out).
 std::vector<removals::Marker> ReadRemovalMarkers(PrefService* prefs);
-// Writes the list (no commit).
+// How many entries of the list were not whole when it was last read: they are kept as they are, not used, and told in the log. 0 when all were.
+size_t InvalidMarkerCount();
+// Writes the list (no commit). An entry of the stored list that is not a whole marker stays in it.
 void WriteRemovalMarkers(PrefService* prefs, const std::vector<removals::Marker>& markers);
 
 // A marker for a thing the person deleted (its id made now: a pin removed this moment gets its marker written with the next pass of the kept pins).
@@ -32,6 +34,10 @@ removals::Marker NewMarker(const char* type, const std::string& thing);
 void MarkDeleted(PrefService* prefs, const char* type, const std::set<std::string>& things);
 // Adds the markers (a thing that has one already gets no second); no commit: the caller commits with the list the things left.
 void AddMarkers(PrefService* prefs, const std::vector<removals::Marker>& markers);
+
+// The import's library (kImportedLibraryPref) written by a way that can delete pages, with the reason (an empty `library` clears it). The pages of the import that waited to become pins here (the Hub may have them as
+// pins) and are removed or gone in `library` get a marker each, in the same write, when `why` is the person's own deletion. A removal made by the apply round (kApplied) or a rollback (kImported) gets none.
+void SetImportedLibrary(PrefService* prefs, base::DictValue library, removals::Why why);
 
 // The lists that can drop an id, written with the reason. A marker is written for each id that left, when `why` is the person's own deletion; the markers of things that are in the new list are
 // dropped. The write is committed at once when a marker was written. There is no default for the reason.

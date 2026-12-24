@@ -134,10 +134,14 @@ struct SpacesGone {
   SpacesGone(const SpacesGone&) = delete;
   SpacesGone& operator=(const SpacesGone&) = delete;
   ~SpacesGone();
+  // Whether an action takes a Space away (a Space deleted as it is, or one that is removed when it is empty: both are told).
+  static bool IsSpaceRemoval(const sync::ApplyAction& action) {
+    return (action.kind == sync::ApplyAction::Kind::kRemove || action.kind == sync::ApplyAction::Kind::kRemoveEmpty) && action.type == "space";
+  }
   // What a batch removed: `done[i]` says whether action i of `plan` was made, and `snapshot` is what the browser had before it.
   void Add(const sync::ApplyPlan& plan, const std::vector<bool>& done, const sync::PublishSnapshot& snapshot) {
     for (size_t i = 0; i < plan.actions.size() && i < done.size(); ++i) {
-      if (!done[i] || plan.actions[i].kind != sync::ApplyAction::Kind::kRemove || plan.actions[i].type != "space") continue;
+      if (!done[i] || !IsSpaceRemoval(plan.actions[i])) continue;
       for (const sync::PublishNode& node : snapshot.nodes) {
         if (node.id == plan.actions[i].id) {
           names.push_back(node.name);
@@ -161,22 +165,59 @@ inline SpacesGone::~SpacesGone() {
   if (at_end && !names.empty()) at_end(*this);
 }
 
-// Leaves `profiles` out of what `snapshot` speaks for: nothing of theirs is taken for removed. They stay listed, so that a Space moved into one of them is seen to have moved. False when that is everything: nothing may be sent then (no name in `covered` would speak for every Profile).
-inline bool LeaveOut(sync::PublishSnapshot* snapshot, const std::set<std::string>& profiles) {
-  if (profiles.empty()) return true;
-  std::set<std::string> covered = SpokenFor(*snapshot);
+// Takes every deletion of `profiles` out of `snapshot`: what the person deleted from them is not told. This is the one place that lists what a snapshot holds of a Profile's deletions (the markers, the
+// pin and Space notes, the emptied and tab-less Profiles, their open tabs): whoever adds another such field adds it here, and mac_sync_smoke's LeaveOut check sets each one.
+// A marker is honoured by the planner for a Profile that is not covered too, so leaving the Profile out of `covered` alone would still send its markers.
+inline void DropDeletionsOf(sync::PublishSnapshot* snapshot, const std::set<std::string>& profiles) {
   for (const std::string& id : profiles) {
-    covered.erase(id);
     snapshot->emptied.erase(id);  // (a deleted last Space is told whether the Profile is covered or not)
     snapshot->no_open_tabs.erase(id);
+    snapshot->removed_pins.erase(id);
   }
   // Its open tabs go too, as those of a Profile that is not read: a pin that became one is unpinned by it, and what the Hub shows of its tabs stays as it is.
   std::set<std::string> spaces;
   for (const sync::PublishNode& node : snapshot->nodes) if (node.type == "space" && profiles.count(node.parent)) spaces.insert("today:" + node.id);
   std::erase_if(snapshot->nodes, [&](const sync::PublishNode& node) { return node.type == "tab" && spaces.count(node.parent) > 0; });
   std::erase_if(snapshot->removed_spaces, [&](const auto& removed) { return profiles.count(removed.second) > 0; });
+  std::erase_if(snapshot->removals, [&](const auto& removal) { return profiles.count(removal.second.profile) > 0; });
+}
+
+// Leaves `profiles` out of what `snapshot` speaks for: nothing of theirs is taken for removed. They stay listed, so that a Space moved into one of them is seen to have moved. False when that is everything: nothing may be sent then (no name in `covered` would speak for every Profile).
+inline bool LeaveOut(sync::PublishSnapshot* snapshot, const std::set<std::string>& profiles) {
+  if (profiles.empty()) return true;
+  std::set<std::string> covered = SpokenFor(*snapshot);
+  for (const std::string& id : profiles) covered.erase(id);
+  DropDeletionsOf(snapshot, profiles);
   snapshot->covered = std::move(covered);
   return !snapshot->covered.empty();
+}
+
+// The one way a round takes a tree it has read: the nodes and the removal evidence come from the same answer, so that a removal is never judged against the evidence of another tree.
+inline void TakeTree(std::map<std::string, sync::HubNode>* hub, sync::RemovalEvidence* evidence, const std::string& tree) {
+  *hub = sync::HubNodesOfAnswer(tree);
+  *evidence = sync::RemovalEvidenceOfAnswer(tree);
+}
+
+// Rescuing the orphans of a deleted container (docs/plans/removals-without-questions.md, 7.4): which Profiles it speaks for, when it may start, and when it asks again.
+struct LoadedProfile {
+  std::string id, folder;  // the id of a Profile that is loaded now, and its folder
+};
+// The Profiles this computer holds NOW: loaded, with the id the Hub knows them by (`known`: id -> the folder it was published from), in that folder, and not kept out. A Profile that was let go of or deleted
+// (`known` remembers them) is not one.
+inline std::set<std::string> RescueProfiles(const std::vector<LoadedProfile>& loaded, const std::map<std::string, std::string>& known, const std::set<std::string>& kept_out) {
+  std::set<std::string> out;
+  for (const LoadedProfile& profile : loaded) {
+    const auto found = known.find(profile.id);
+    if (found != known.end() && found->second == profile.folder && !kept_out.count(profile.folder)) out.insert(profile.id);
+  }
+  return out;
+}
+// Not while one is running, nor while an apply round's record waits for the Profiles' files: the rescue reads the record from disk and would read the one from before that round.
+inline bool RescueMayStart(bool running, bool record_commit_pending) { return !running && !record_commit_pending; }
+// Seconds until the next round after a rescue: 5 when it moved something, 30 when something waits or it failed (a refused command, a sync that did not go through: nothing else would ask), 0 for none.
+inline int RescueAgainInSeconds(size_t commands, size_t waiting, bool failed) {
+  if (commands > 0) return 5;
+  return waiting > 0 || failed ? 30 : 0;
 }
 
 inline std::string NameIn(const sync::PublishSnapshot& snapshot, const std::string& profile) {

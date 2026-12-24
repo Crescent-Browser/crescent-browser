@@ -6465,7 +6465,8 @@ void SpaceDeletePolicy() {
     CHECK(!UnloadedPageShowsNothing(true, false, false));  // a saved data: document or extension page
     CHECK(!UnloadedPageShowsNothing(true, true, true) && !UnloadedPageShowsNothing(false, false, true));  // a page on its way in
     // Every refused deletion of a Space another computer made is asked for again, not only a Profile's last.
-    CHECK(SyncDeletionWaits(true, false) && !SyncDeletionWaits(true, true) && !SyncDeletionWaits(false, false));
+    CHECK(SyncDeletionWaits(true, false, false) && !SyncDeletionWaits(true, false, true) && !SyncDeletionWaits(false, false, false));
+    CHECK(SyncDeletionWaits(false, true, false) && !SyncDeletionWaits(false, true, true));  // (a marked Space or folder that has to be empty is asked for again too)
     // Sync asks for a Profile's last Space to go every round; the same Space is tried once in a few minutes (no repeated note, nothing worked out again), and again after a clock that went back.
     CHECK(MaySyncTryDeletion(0, 1000));
     CHECK(!MaySyncTryDeletion(1000, 1000 + 1) && !MaySyncTryDeletion(1000, 1000 + kSyncDeletionRetryMs - 1) && MaySyncTryDeletion(1000, 1000 + kSyncDeletionRetryMs) && MaySyncTryDeletion(5000, 1000));

@@ -532,7 +532,7 @@ void ReorderedSpaces() {
   const auto sends = [&gate, &now](const PublishSnapshot& s) {
     for (int look = 0; look < 10; ++look, now += 5000) {
       if (gate.Observe(SnapshotKey(s), SnapshotKey(s, false), now) == PublishGate::Look::kSend) {
-        gate.Done(false, 0);
+        gate.Done(false, 0, false);
         return true;
       }
     }
@@ -1015,8 +1015,23 @@ void Gate() {
     Check(at(gate, A, TA, 10) == Look::kNothing, "one equal look is not enough (windows restore their pins in batches)");
     Check(at(gate, A, TA, 15) == Look::kSend, "the third look sends");
     Check(gate.in_flight() && at(gate, A, TA, 20) == Look::kNothing, "nothing is sent while a send is under way");
-    gate.Done(false, 0);
+    gate.Done(false, 0, false);
     Check(!gate.in_flight() && at(gate, A, TA, 25) == Look::kNothing && at(gate, A, TA, 30) == Look::kNothing, "a snapshot that was sent is not sent again");
+  }
+  {
+    // Other correctness: a send that ends with a deletion marker still open does not make the snapshot "sent": the same snapshot goes again after the wait, each wait twice the one before, until the marker ends.
+    PublishGate gate;
+    at(gate, A, TA, 5);
+    at(gate, A, TA, 10);
+    Check(at(gate, A, TA, 15) == Look::kSend, "sent, with a marker in it");
+    gate.Done(false, 0, /*markers_open=*/true);
+    Check(at(gate, A, TA, 20) == Look::kNothing, "it waits");
+    Check(at(gate, A, TA, 60) == Look::kSend, "and goes again after the wait, though it is the snapshot that was sent");
+    gate.Done(false, 0, true);
+    Check(at(gate, A, TA, 80) == Look::kNothing && at(gate, A, TA, 100) == Look::kNothing, "the second wait is twice as long");
+    Check(at(gate, A, TA, 130) == Look::kSend, "and then it goes");
+    gate.Done(false, 0, false);
+    Check(at(gate, A, TA, 400) == Look::kNothing, "once the marker has ended it is in step as before");
   }
   {
     // What the Hub changed in the browser, and the person then changed back: not "the snapshot that was sent".
@@ -1024,11 +1039,11 @@ void Gate() {
     at(gate, A, TA, 5);
     at(gate, A, TA, 10);
     Check(at(gate, A, TA, 15) == Look::kSend, "sent once");
-    gate.Done(false, 0);
+    gate.Done(false, 0, false);
     Check(at(gate, A, TA, 40) == Look::kNothing, "in step with what was sent");
     gate.Invalidate();
     Check(at(gate, A, TA, 45) == Look::kSend, "after an apply round changed the browser, the same snapshot is sent again: the Hub is not known to hold it");
-    gate.Done(false, 0);
+    gate.Done(false, 0, false);
     Check(at(gate, A, TA, 80) == Look::kNothing, "and once sent it is in step again");
   }
   {
@@ -1038,9 +1053,9 @@ void Gate() {
     at(gate, A, TA, 10);
     Check(at(gate, A, TA, 15) == Look::kSend, "sent");
     gate.Invalidate();
-    gate.Done(false, 0);
+    gate.Done(false, 0, false);
     Check(at(gate, A, TA, 40) == Look::kSend, "a send made while the browser was being changed by the Hub does not make its snapshot the one the Hub holds");
-    gate.Done(false, 0);
+    gate.Done(false, 0, false);
     Check(at(gate, A, TA, 70) == Look::kNothing, "and the next send that was not disturbed does");
   }
   {
@@ -1049,7 +1064,7 @@ void Gate() {
     at(gate, 1, TA, 5);
     at(gate, 2, TA, 10);
     Check(at(gate, 3, TA, 15) == Look::kSend, "titles that change at every look: the structure held, so it is sent");
-    gate.Done(false, 0);
+    gate.Done(false, 0, false);
     Check(at(gate, 4, TA, 20) == Look::kNothing && at(gate, 5, TA, 25) == Look::kNothing, "a title that changed waits for the gap");
     Check(at(gate, 6, TA, 30) == Look::kSend, "fifteen seconds after the last send, it is sent");
   }
@@ -1059,7 +1074,7 @@ void Gate() {
     at(gate, A, TA, 5);
     at(gate, A, TA, 6);
     Check(at(gate, A, TA, 15) == Look::kSend, "sent at 15 s");
-    gate.Done(false, 0);
+    gate.Done(false, 0, false);
     Check(at(gate, B, TB, 16) == Look::kNothing, "something new: its structure is noted");
     Check(at(gate, B, TB, 17) == Look::kNothing, "one equal look");
     Check(at(gate, B, TB, 18) == Look::kNothing, "two, but only 3 s since the last send");
@@ -1072,11 +1087,11 @@ void Gate() {
     at(gate, A, TA, 5);
     at(gate, A, TA, 10);
     Check(at(gate, A, TA, 15) == Look::kSend, "first pass");
-    gate.Done(false, 5);
+    gate.Done(false, 5, false);
     Check(at(gate, A, TA, 20) == Look::kSend, "ops were sent: another pass at the next look");
-    gate.Done(false, 2);
+    gate.Done(false, 2, false);
     Check(at(gate, A, TA, 25) == Look::kSend, "a third pass");
-    gate.Done(false, 1);
+    gate.Done(false, 1, false);
     Check(at(gate, A, TA, 30) == Look::kNothing && at(gate, A, TA, 35) == Look::kNothing, "after three passes that still had ops it is left");
     Check(at(gate, B, TA, 36) == Look::kNothing, "(and a change of title alone waits for the gap, 11 s since the last pass)");
   }
@@ -1086,12 +1101,12 @@ void Gate() {
     at(gate, A, TA, 5);
     at(gate, A, TA, 10);
     Check(at(gate, A, TA, 15) == Look::kSend, "sent");
-    gate.Done(true, 0);
+    gate.Done(true, 0, false);
     bool waited = true;
     for (int i = 1; i <= PublishGate::kBackoffLooks; ++i) waited = waited && at(gate, A, TA, 15 + 5 * i) == Look::kNothing;
     Check(waited, "six looks of back-off");
     Check(at(gate, A, TA, 50) == Look::kSend, "then the same snapshot is sent again");
-    gate.Done(true, 4);
+    gate.Done(true, 4, false);
     Check(at(gate, A, TA, 55) == Look::kNothing, "a failure that had counted ops is still a back-off, and starts no pass");
   }
   {
@@ -1100,12 +1115,12 @@ void Gate() {
     at(gate, A, TA, 5);
     at(gate, A, TA, 6);
     Check(at(gate, A, TA, 15) == Look::kSend, "A is sent");
-    gate.Done(false, 0);
+    gate.Done(false, 0, false);
     Check(at(gate, A, TA, 20) == Look::kNothing, "A is in step");
     at(gate, B, TB, 40);
     at(gate, B, TB, 41);
     Check(at(gate, B, TB, 42) == Look::kSend, "B is sent");
-    gate.Done(false, 3);  // its confirming pass is to come
+    gate.Done(false, 3, false);  // its confirming pass is to come
     Check(at(gate, A, TA, 43) == Look::kNothing, "the browser went back to A: noted");
     Check(at(gate, A, TA, 44) == Look::kNothing, "one equal look");
     Check(at(gate, A, TA, 45) == Look::kNothing, "A is not B's confirming pass: it waits for the gap like any change");
@@ -1118,7 +1133,7 @@ void Gate() {
     at(gate, 1, TA, 5);
     at(gate, 2, TA, 10);
     Check(at(gate, 3, TA, 15) == Look::kSend, "sent at 15 s");
-    gate.Done(false, 1);
+    gate.Done(false, 1, false);
     int sends = 0, last = 15;
     bool spaced = true;
     for (int s = 20; s <= 120; s += 5) {
@@ -1126,7 +1141,7 @@ void Gate() {
         spaced = spaced && s - last >= 15;
         last = s;
         ++sends;
-        gate.Done(false, 1);
+        gate.Done(false, 1, false);
       }
     }
     Check(spaced, "no send comes sooner than 15 s after the one before");
@@ -1137,7 +1152,7 @@ void Gate() {
     at(gate, A, TA, 5);
     at(gate, A, TA, 10);
     Check(at(gate, A, TA, 15) == Look::kSend, "sent");
-    gate.Done(false, 0);
+    gate.Done(false, 0, false);
     gate.Reset();
     at(gate, A, TA, 20);
     at(gate, A, TA, 21);
@@ -1672,12 +1687,14 @@ void APartialRestoreIsNotAnUnpin() {
   full.added_ms = 1'700'000'000'001;
   full.snooze_until_ms = 1'800'000'000'002;
   full.favorite = true;
+  full.own_space = "own-space";  // (finding 14: the place the pin belongs while its tab stands elsewhere is kept with it, so that it survives a restart)
+  full.own_folder = "own-folder";
   const std::vector<RetainedPin> read = crescent::DecodeKeptPins(crescent::EncodeKeptPins({full}));
   // Every member by name, so that a field added to RetainedPin stops this compiling until it is saved (or, as the split view, is not).
   const auto fields = [](const RetainedPin& pin) {
-    const auto& [identity, space, folder, url, title, name, emoji, added_ms, split, favorite, snooze_until_ms] = pin;
+    const auto& [identity, space, folder, url, title, name, emoji, added_ms, split, favorite, snooze_until_ms, own_space, own_folder] = pin;
     (void)split;
-    return std::make_tuple(identity, space, folder, url, title, name, emoji, added_ms, favorite, snooze_until_ms);
+    return std::make_tuple(identity, space, folder, url, title, name, emoji, added_ms, favorite, snooze_until_ms, own_space, own_folder);
   };
   Check(read.size() == 1 && fields(read[0]) == fields(full), "every field of a saved pin is read back");
 }
@@ -1891,11 +1908,17 @@ void DisplacedAndStandIn() {
   p.pins.push_back({"pin-lost", "https://example.com/l", "Lost", "", "aaaaaaaa-0000-4000-8000-0000000000ff", "", false});   // its Space is not here
   p.pins.push_back({"pin-in-folder", "https://example.com/m", "M", "", "aaaaaaaa-0000-4000-8000-0000000000ff", "f1", false});  // its Space is not here, its folder is
   p.folders.push_back({"f-lost", "Lost folder", "aaaaaaaa-0000-4000-8000-0000000000ff", "", std::nullopt, std::nullopt});
+  // Finding 14: its Space is here but its folder is gone: it is shown at the top of the Space, which is not its place either (a send would move it there).
+  p.pins.push_back({"pin-folder-lost", "https://example.com/n", "N", "", "aaaaaaaa-0000-4000-8000-000000000001", "f-gone", false});
+  p.folders.push_back({"f-sub", "Sub", "aaaaaaaa-0000-4000-8000-000000000001", "f-gone", std::nullopt, std::nullopt});
+  // Finding 14: a pin the start put back at the top of its Space (its folder was gone) stands where it was put, in a folder and a Space that are here: not where the Hub has it, so displaced.
+  p.pins.push_back({"pin-put-back", "https://example.com/o", "O", "", kHome, "", false});
+  p.pins.back().put_elsewhere = true;
   crescent::removals::Noted noted;
   PublishSnapshot s;
   AppendProfile(p, &s, nullptr, true, &noted);
   const auto hub = [&](const std::string& raw) { return std::string(kProfile) + "_" + raw; };
-  Check(s.displaced == std::set<std::string>({hub("pin-lost"), hub("f-lost")}), "a pin or folder whose Space and folder are both missing is displaced; one whose folder is here is not; nor one in a Space that is");
+  Check(s.displaced == std::set<std::string>({hub("pin-lost"), hub("f-lost"), hub("pin-folder-lost"), hub("f-sub"), hub("pin-put-back")}), "a pin or folder whose Space or folder is missing, or that the start put elsewhere, is displaced; one whose folder and Space are here is not");
   Check(s.stand_in_spaces.empty(), "no stand-in, none told");
   p.spaces.push_back({"aaaaaaaa-0000-4000-8000-0000000000aa", "Home", "", /*stand_in=*/true});
   crescent::removals::Noted with_stand_in;
@@ -1978,37 +2001,46 @@ void LostIdsAreMatchedByIdAlone() {
   {
     NodeIds ids;
     const PublishSnapshot s = snapshot_with({node(hub_space, "space", kProfile, "Reading", ""), node(hub_pin, "pin", std::string(kProfile) + "_" + hub_space, "A", "https://example.com/a")});
-    Check(RecoverLostIds(s, profiles, ids, hub, record_text, trace) && ids.HubId(kProfile, hub_space) == hub_space && ids.HubId(kProfile, hub_pin) == hub_pin, "the thing the browser adopted from the Hub is bound to it by its id");
+    Check(RecoverLostIds(s, profiles, ids, hub, record_text, {}, trace) && ids.HubId(kProfile, hub_space) == hub_space && ids.HubId(kProfile, hub_pin) == hub_pin, "the thing the browser adopted from the Hub is bound to it by its id");
+  }
+  // Review 2: a pin the person deleted has no node to match, but an open marker names its browser id: the id recovery binds it, so that the marker is sent under the pin's real Hub id and not under a guess.
+  {
+    NodeIds ids;
+    const PublishSnapshot s = snapshot_with({node(hub_space, "space", kProfile, "Reading", "")});
+    const std::map<std::string, std::set<std::string>> marked = {{kProfile, {hub_pin}}};
+    Check(RecoverLostIds(s, profiles, ids, hub, record_text, marked, trace) && ids.HubId(kProfile, hub_pin) == hub_pin, "a deleted pin is bound to its Hub id by the marker that names it");
+    NodeIds none;
+    Check(!RecoverLostIds(s, profiles, none, hub, record_text, {{kProfile, {"another-thing"}}}, trace) && none.empty(), "a marker that names something else binds nothing");
   }
   // The same name and the only Space on either side, but another id: a Space the person made since. Not bound; nor is a pin with the same address.
   {
     NodeIds ids;
     const PublishSnapshot s = snapshot_with({node("made-since", "space", kProfile, "Reading", ""), node("pin-since", "pin", std::string(kProfile) + "_made-since", "A", "https://example.com/a")});
-    Check(!RecoverLostIds(s, profiles, ids, hub, record_text, trace), "a Space with the same name that is the only one left is not taken for the lost one; nor is a pin with the same address");
+    Check(!RecoverLostIds(s, profiles, ids, hub, record_text, {}, trace), "a Space with the same name that is the only one left is not taken for the lost one; nor is a pin with the same address");
     Check(!ids.IsBound(kProfile, "made-since") && !ids.IsBound(kProfile, "pin-since") && ids.empty(), "and nothing is bound");
   }
   // A pin with the same address in another folder of the Profile: the same.
   {
     NodeIds ids;
     const PublishSnapshot s = snapshot_with({node("other-folder-pin", "pin", kProfile, "A", "https://example.com/a")});
-    Check(!RecoverLostIds(s, profiles, ids, hub, record_text, trace) && ids.empty(), "a new pin with a lost pin's address, elsewhere, stays a new pin");
+    Check(!RecoverLostIds(s, profiles, ids, hub, record_text, {}, trace) && ids.empty(), "a new pin with a lost pin's address, elsewhere, stays a new pin");
   }
   // A stand-in is no Space of the person's: even under the adopted id it is matched with nothing.
   {
     NodeIds ids;
     PublishSnapshot s = snapshot_with({node(hub_space, "space", kProfile, "Home", "")});
     s.stand_in_spaces.insert(std::string(kProfile) + "_" + hub_space);
-    Check(!RecoverLostIds(s, profiles, ids, hub, record_text, trace) && ids.empty(), "a stand-in is matched with nothing");
+    Check(!RecoverLostIds(s, profiles, ids, hub, record_text, {}, trace) && ids.empty(), "a stand-in is matched with nothing");
   }
   // What the person deleted (a marker) is not looked for, and a Profile that is not read is not either.
   {
     NodeIds ids;
     PublishSnapshot s = snapshot_with({node(hub_space, "space", kProfile, "Reading", "")});
     s.removals[hub_space] = {.marker = "m1", .profile = kProfile};
-    Check(!RecoverLostIds(s, profiles, ids, hub, record_text, trace), "a Space the person deleted is not recovered");
+    Check(!RecoverLostIds(s, profiles, ids, hub, record_text, {}, trace), "a Space the person deleted is not recovered");
     PublishSnapshot unread = snapshot_with({node(hub_space, "space", kProfile, "Reading", "")});
     unread.covered.clear();
-    Check(!RecoverLostIds(unread, profiles, ids, hub, record_text, trace), "a Profile that was not read is not looked at");
+    Check(!RecoverLostIds(unread, profiles, ids, hub, record_text, {}, trace), "a Profile that was not read is not looked at");
   }
 }
 

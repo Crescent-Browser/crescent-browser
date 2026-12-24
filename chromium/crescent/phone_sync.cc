@@ -171,6 +171,7 @@ struct PhoneSync::PublishOutcome {
   std::vector<std::string> purged_profiles, purged_ids;  // nodes of what was sent whose ids the Hub has purged: they get new ids
   std::map<std::string, std::string> profile_of;         // each node of what was sent -> its Profile, for telling whose a purged one was
   std::map<std::string, std::string> marker_refused;     // marker id -> why the plan left it (PublishResult::refused): it stays and is tried again; BAD_MARKER is a fault of ours
+  size_t markers_open = 0;                               // the markers of what was sent that have not ended (not carried out, not kept): the gate sends again, later
   std::set<std::string> carried_out;                     // the markers this send's deletions came to (the Hub has the thing in the Trash or purged), and the ones the Hub kept: both end (crescent/removal_prefs.h)
 };
 
@@ -263,6 +264,18 @@ base::FilePath PhoneSync::Directory() const {
   base::PathService::Get(chrome::DIR_USER_DATA, &user_data);
   return user_data.AppendASCII(kDirectoryName);
 }
+
+namespace {
+// What only a test does (the extra rounds that look at the Hub for the trace): never in an official (release) build, and only with --use-mock-keychain, like the other QA switches.
+bool QaBehaviourOn() {
+#if !defined(OFFICIAL_BUILD)
+  const base::CommandLine* command_line = base::CommandLine::ForCurrentProcess();
+  return command_line->HasSwitch(kQaSwitch) && command_line->HasSwitch("use-mock-keychain");
+#else
+  return false;
+#endif
+}
+}  // namespace
 
 void PhoneSync::Qa(base::DictValue event) {
   const base::CommandLine* command_line = base::CommandLine::ForCurrentProcess();
@@ -625,7 +638,7 @@ void PhoneSync::OnStarted(uint64_t start, StartResult result) {
   profile_folders_loading_ = false;
   LoadProfileFolders();
   node_ids_loaded_ = false;
-  ids_lost_ = false;
+  node_ids_.set_lost(false);
   node_ids_loading_ = false;
   compaction_looks_ = 0;
   compaction_ = CompactionClock();  // (the baselines are read again from the file and the Hub: a restart does not start the day over)
@@ -792,9 +805,10 @@ void PhoneSync::OnNodeIdsRead(std::optional<std::string> text, bool record_has_t
   std::optional<NodeIds> ids = text ? NodeIds::Read(*text) : std::nullopt;
   // Neither copy is there, or neither can be read, while the record has things: the ids are lost. They are made again from the Hub and the record (RecoverLostIds, in the first apply round) and nothing is sent
   // until then. A file that cannot be read with no record of things stays a wait, as before.
+  bool lost = false;
   if ((!ids || text->empty()) && record_has_things) {
     ids = NodeIds();
-    ids_lost_ = true;
+    lost = true;
     Qa(base::DictValue().Set("event", "ids-lost").Set("reason", text ? "empty" : "unreadable"));
   }
   if (!ids) {
@@ -802,6 +816,7 @@ void PhoneSync::OnNodeIdsRead(std::optional<std::string> text, bool record_has_t
     return;
   }
   node_ids_ = std::move(*ids);
+  node_ids_.set_lost(lost);
   node_ids_loaded_ = true;
   ApplyMovedSpaces();  // Spaces moved while these were not read keep their Hub ids
   ApplyRound();  // what a phone sent before the browser last quit, and was not brought in yet
@@ -1053,7 +1068,7 @@ void PhoneSync::PublishTick() {
   RefreshWindowless();
   NoteClaims(/*scan_finished=*/false);  // a Profile that was loaded, made or deleted since the last look changes who claims an id
   if (++hub_mac_looks_ % 12 == 1) PublishHubMac();  // at the first look, then about once a minute
-  if (hub_mac_looks_ % 6 == 3 && base::CommandLine::ForCurrentProcess()->HasSwitch(kQaSwitch)) apply_again_ = true;  // (QA only: the trace looks at the Hub about every half minute)
+  if (hub_mac_looks_ % 6 == 3 && QaBehaviourOn()) apply_again_ = true;  // (QA only: the trace looks at the Hub about every half minute)
   DrainRecordOps();  // what waited for a send, an apply round or a Space move
   if (publish_gate_.in_flight() || applying_ || link_running_ || RecordBusy() || !record_ops_.empty()) {
     return;
@@ -1073,7 +1088,7 @@ void PhoneSync::PublishTick() {
     return;
   }
   if (!EnsureRemovalLedger()) return;
-  if (ids_lost_) {  // nothing is sent while the ids are being made again: a round that looks at them comes first
+  if (node_ids_.lost()) {  // nothing is sent while the ids are being made again: a round that looks at them comes first
     apply_again_ = true;
     ApplyRound();
     return;
@@ -1375,6 +1390,7 @@ void PhoneSync::SendCommitted(uint64_t hub_generation, crescent::sync::PublishSn
             outcome.carried_out = result.carried_out;
             outcome.carried_out.insert(result.kept.begin(), result.kept.end());
             outcome.marker_refused = result.refused;
+            for (const auto& [thing, removal] : snapshot.removals) outcome.markers_open += outcome.carried_out.contains(removal.marker) ? 0 : 1;
             return outcome;
           },
           holder_.get(), std::move(snapshot), file, std::move(profile_of)),
@@ -1399,9 +1415,9 @@ void PhoneSync::SaveProfileFolders() {
 
 void PhoneSync::OnPublished(PublishOutcome outcome) {
   // Ops that were sent may not all have been taken: the next pass says (it has none when they were). The gate counts the passes, so one the Hub keeps refusing is not sent for ever.
-  publish_gate_.Done(!outcome.error.empty() || outcome.left_out, outcome.ops);
+  publish_gate_.Done(!outcome.error.empty() || outcome.left_out, outcome.ops, outcome.markers_open > 0);
   AfterSend(outcome);
-  if (outcome.ops > 0 && base::CommandLine::ForCurrentProcess()->HasSwitch(kQaSwitch)) apply_again_ = true;  // (QA only: a look at what the Hub holds after every send that sent something, for the trace)
+  if (outcome.ops > 0 && QaBehaviourOn()) apply_again_ = true;  // (QA only: a look at what the Hub holds after every send that sent something, for the trace)
   if (apply_again_) {
     ApplyRound();
   }
@@ -1523,13 +1539,17 @@ void PhoneSync::ApplyRound() {
 }
 
 void PhoneSync::RescueRound() {
-  if (view_.kind != View::Kind::kOn || !holder_ || rescue_running_ || move_hold_ || !profile_folders_loaded_ || base::TimeTicks::Now() < rescue_next_) return;
+  // Not while a round's record is waiting for the Profiles' files (record_commit_pending_): it would read the record from before that round (the commit asks again when it is written).
+  if (view_.kind != View::Kind::kOn || !holder_ || !mass_removal::RescueMayStart(rescue_running_, record_commit_pending_) || move_hold_ || !profile_folders_loaded_ || base::TimeTicks::Now() < rescue_next_) return;
   rescue_next_ = base::TimeTicks::Now() + base::Seconds(10);  // (not after every look: the orphans wait a minute anyway)
-  std::set<std::string> profiles;
-  const std::set<std::string> kept_out = ExcludedFolders();
-  for (const auto& [id, folder] : profile_folders_) {
-    if (!kept_out.contains(folder)) profiles.insert(id);
+  // The Profiles this computer holds NOW: loaded, with the id the Hub knows them by, in the folder it was published from. A Profile that was let go of or deleted (profile_folders_ remembers them) is not
+  // this computer's to rescue anything for.
+  std::vector<mass_removal::LoadedProfile> loaded;
+  if (auto* manager = g_browser_process->profile_manager()) {
+    for (Profile* profile : manager->GetLoadedProfiles())
+      if (profile->IsRegularProfile()) loaded.push_back({profile->GetPrefs()->GetString(kProfileSyncIdPref), profile->GetPath().BaseName().AsUTF8Unsafe()});
   }
+  const std::set<std::string> profiles = mass_removal::RescueProfiles(loaded, profile_folders_, ExcludedFolders());
   if (profiles.empty()) return;
   rescue_running_ = true;
   runner_->PostTaskAndReplyWithResult(
@@ -1553,10 +1573,10 @@ void PhoneSync::RescueRound() {
             if (run.commands > 0) self->Qa(base::DictValue().Set("event", "orphans-moved").Set("count", static_cast<int>(run.commands)));
             if (!run.error.empty()) self->Qa(base::DictValue().Set("event", "orphans-refused").Set("error", run.error));
             if (run.commands > 0) self->apply_again_ = true;  // what moved is the browser's to take
-            if (run.waiting > 0 || run.commands > 0) {
+            if (const int again = mass_removal::RescueAgainInSeconds(run.commands, run.waiting, !run.error.empty())) {  // (a refusal or a sync that did not go through is tried again: nothing else would ask)
               base::SequencedTaskRunner::GetCurrentDefault()->PostDelayedTask(FROM_HERE, base::BindOnce([](base::WeakPtr<PhoneSync> self) {
                 if (self) self->ApplyRound();
-              }, self), base::Seconds(run.commands > 0 ? 5 : 30));
+              }, self), base::Seconds(again));
             }
           },
           weak_factory_.GetWeakPtr()));
@@ -1614,7 +1634,7 @@ void PhoneSync::OnApplyRead(ApplyRead read) {
     return;  // the next look asks again, for the Profiles that are owed a round
   }
   // For the damage tests (QA only): what the Hub has, counted, and how many of its live nodes are somewhere else than at the last look. Nothing of it is a name or an address.
-  if (base::CommandLine::ForCurrentProcess()->HasSwitch(kQaSwitch)) {
+  if (QaBehaviourOn()) {
     int spaces = 0, folders = 0, pins = 0, trashed = 0, duplicates = 0, moved = 0;
     std::set<std::string> seen_spaces;
     std::map<std::string, std::string> places;
@@ -1665,14 +1685,14 @@ void PhoneSync::OnApplyRead(ApplyRead read) {
   if (!snapshot.covered.empty()) {
     std::set<std::string> speaks_for;
     for (const auto& [id, folder] : profile_folders_) speaks_for.insert(id);
-    if (RecoverLostIds(snapshot, speaks_for, node_ids_, read.hub, read.record, [this](base::DictValue event) { Qa(std::move(event)); })) {
-      ids_lost_ = false;
+    if (RecoverLostIds(snapshot, speaks_for, node_ids_, read.hub, read.record, UnboundMarkedThings(), [this](base::DictValue event) { Qa(std::move(event)); })) {
+      node_ids_.set_lost(false);
       SaveNodeIds();
       apply_again_ = true;
       publish_gate_.Invalidate();
       return;
     }
-    ids_lost_ = false;
+    node_ids_.set_lost(false);
   }
   // With no window open the browser read none of its Profiles (`covered` is empty, which the plan reads as "every Profile it lists"): no round is made. A page made in a Profile with no window
   // has nowhere to show, and a Profile that is owed a round is not reached by one that read nothing (the core keeps it owed). The window that opens covers a Profile that was not covered before
@@ -1751,7 +1771,7 @@ void PhoneSync::OnApplyRead(ApplyRead read) {
   {
     std::vector<std::string> gone, gone_by, ids;
     for (size_t i = 0; i < plan.actions.size() && i < done.size(); ++i) {
-      if (!done[i] || plan.actions[i].kind != crescent::sync::ApplyAction::Kind::kRemove || plan.actions[i].type != "space") continue;
+      if (!done[i] || !mass_removal::SpacesGone::IsSpaceRemoval(plan.actions[i])) continue;
       for (const crescent::sync::PublishNode& node : snapshot.nodes) {
         if (node.id != plan.actions[i].id) continue;
         gone.push_back(node.name);
@@ -1798,6 +1818,7 @@ void PhoneSync::OnApplyRead(ApplyRead read) {
             ++self->commit_generation_;  // (the watchdog of this commit has nothing left to do)
             self->record_commit_pending_ = false;
             base::SequencedTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE, base::BindOnce(&PhoneSync::DrainRecordOps, self));
+            base::SequencedTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE, base::BindOnce(&PhoneSync::RescueRound, self));  // (the record is written: the orphans are looked for against it)
             if (self->apply_again_) base::SequencedTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE, base::BindOnce(&PhoneSync::ApplyRound, self));
           }
         },
@@ -1810,6 +1831,7 @@ void PhoneSync::OnApplyRead(ApplyRead read) {
           ++self->commit_generation_;  // the commit's late answer is then dropped
           self->record_commit_pending_ = false;
           self->DrainRecordOps();
+          self->RescueRound();
           if (self->apply_again_) self->ApplyRound();
         }
       }, weak_factory_.GetWeakPtr(), generation), base::Seconds(20));
@@ -1839,7 +1861,8 @@ void PhoneSync::OnApplyRead(ApplyRead read) {
   // five minutes (space_delete_policy.h), and nothing else asks for another round, so one is scheduled for when the wait is over. Closing the page that held it back lets the deletion finish on that round.
   if (!last_space_retry_scheduled_) {
     for (size_t i = 0; i < plan.actions.size() && i < done.size(); ++i) {
-      if (!crescent::SyncDeletionWaits(plan.actions[i].kind == crescent::sync::ApplyAction::Kind::kRemove && plan.actions[i].type == "space", done[i])) continue;
+      const crescent::sync::ApplyAction& action = plan.actions[i];
+      if (!crescent::SyncDeletionWaits(action.kind == crescent::sync::ApplyAction::Kind::kRemove && action.type == "space", action.kind == crescent::sync::ApplyAction::Kind::kRemoveEmpty, done[i])) continue;
       last_space_retry_scheduled_ = true;
       base::SequencedTaskRunner::GetCurrentDefault()->PostDelayedTask(FROM_HERE, base::BindOnce([](base::WeakPtr<PhoneSync> self) {
         if (!self) return;

@@ -1,6 +1,7 @@
 // Copyright 2026 Crescent Authors. MIT License.
 // The commit that says whether the preferences reached the file (crescent/prefs_on_disk.h). A write is made to fail by a folder standing where the file belongs.
 #include <cstdio>
+#include <functional>
 #include <iostream>
 #include <optional>
 #include <set>
@@ -14,6 +15,7 @@
 #include "base/functional/bind.h"
 #include "base/run_loop.h"
 #include "base/task/single_thread_task_executor.h"
+#include "base/task/single_thread_task_runner.h"
 #include "base/task/thread_pool/thread_pool_instance.h"
 #include "base/time/time.h"
 #include "base/values.h"
@@ -21,9 +23,11 @@
 #include "components/prefs/pref_registry_simple.h"
 #include "components/prefs/pref_service.h"
 #include "components/prefs/pref_service_factory.h"
+#include "crescent/browser_import.h"
 #include "crescent/import_persistence.h"
 #include "components/prefs/in_memory_pref_store.h"
 #include "crescent/prefs_on_disk.h"
+#include "crescent/removal_ledger.h"
 #include "crescent/removal_prefs.h"
 #include "crescent/workspace_registry.h"
 #include "crescent/folder_registry.h"
@@ -94,6 +98,7 @@ void EveryThingGetsItsOwnMarker() {
   registry->RegisterDictionaryPref(crescent::kWorkspaceRegistryPref);
   registry->RegisterDictionaryPref(crescent::kSidebarFoldersPref);
   registry->RegisterListPref(crescent::kRemovalMarkersPref);
+  registry->RegisterDictionaryPref(crescent::kImportedLibraryPref);
   PrefServiceFactory factory;
   factory.set_user_prefs(base::MakeRefCounted<InMemoryPrefStore>());
   std::unique_ptr<PrefService> prefs = factory.Create(registry);
@@ -137,10 +142,118 @@ void EveryThingGetsItsOwnMarker() {
   crescent::MarkDeleted(prefs.get(), "pin", {"i1", "i2"});
   Check(Things(prefs.get(), "pin") == std::set<std::string>({"i1", "i2"}), "imported pages not opened yet have a marker each");
 
+  // Finding 3 and 9: the import's pages that wait to become pins (the Hub may have them as pins) get a marker when the PERSON removes them (Remove, a deleted Space, Undo import), and none when the apply round or a rollback does.
+  {
+    const auto uuid = [](int n) { return std::string("00000000-0000-4000-8000-0000000000") + (n < 10 ? "0" : "") + std::to_string(n); };
+    const auto library = [&](bool first_removed, bool second_made) {
+      base::ListValue nodes;
+      for (int n : {1, 2}) {
+        base::DictValue node = base::DictValue().Set("id", uuid(n)).Set("space_id", uuid(10)).Set("parent_id", "").Set("title", "t").Set("category", "saved").Set("source_key", "k" + std::to_string(n)).Set("kind", "tab").Set("url", "https://example.org/" + std::to_string(n)).Set("openable", true);
+        if (n == 1 && first_removed) node.Set("removed", true);
+        if (n == 2 && second_made) node.Set("materialized", true);
+        nodes.Append(std::move(node));
+      }
+      base::ListValue spaces;
+      spaces.Append(base::DictValue().Set("id", uuid(10)).Set("name", "s"));
+      return base::DictValue().Set("version", 1).Set("spaces", std::move(spaces)).Set("nodes", std::move(nodes));
+    };
+    Check(crescent::IsValidImportedLibrary(library(false, false)), "the import fixture is a library");
+    for (const Why why : {Why::kApplied, Why::kImported, Why::kSameIdElsewhere}) {
+      prefs->ClearPref(crescent::kRemovalMarkersPref);
+      prefs->SetDict(crescent::kImportedLibraryPref, library(false, false));
+      crescent::SetImportedLibrary(prefs.get(), library(true, false), why);
+      Check(crescent::ReadRemovalMarkers(prefs.get()).empty(), (std::string("an imported page removed for the reason ") + crescent::removals::WhyName(why) + " has no marker").c_str());
+    }
+    prefs->ClearPref(crescent::kRemovalMarkersPref);
+    prefs->SetDict(crescent::kImportedLibraryPref, library(false, false));
+    crescent::SetImportedLibrary(prefs.get(), library(true, false), Why::kPersonDeleted);
+    Check(Things(prefs.get(), "pin") == std::set<std::string>({uuid(1)}), "a page the person removed has its marker, the other none");
+    prefs->ClearPref(crescent::kRemovalMarkersPref);
+    prefs->SetDict(crescent::kImportedLibraryPref, library(false, false));
+    crescent::SetImportedLibrary(prefs.get(), base::DictValue(), Why::kPersonDeleted);
+    Check(Things(prefs.get(), "pin") == std::set<std::string>({uuid(1), uuid(2)}) && prefs->GetDict(crescent::kImportedLibraryPref).empty(), "Undo import: every page it published unopened is deleted, the library is gone");
+    prefs->ClearPref(crescent::kRemovalMarkersPref);
+    prefs->SetDict(crescent::kImportedLibraryPref, library(false, true));
+    crescent::SetImportedLibrary(prefs.get(), base::DictValue(), Why::kPersonDeleted);
+    Check(Things(prefs.get(), "pin") == std::set<std::string>({uuid(1)}), "a page already made a pin of the browser is not the import's to delete");
+    prefs->ClearPref(crescent::kImportedLibraryPref);
+    prefs->ClearPref(crescent::kRemovalMarkersPref);
+    crescent::MarkDeleted(prefs.get(), "pin", {"i1", "i2"});  // (as before this block, for the check below)
+  }
+
+  // Other correctness: an entry that is not a whole marker (an id the core refuses, "-" included, or one that is too long) is not used, is told, and stays in the list when the list is written again.
+  {
+    prefs->ClearPref(crescent::kRemovalMarkersPref);
+    base::ListValue stored;
+    stored.Append(base::DictValue().Set("id", "-").Set("thing", "bad1").Set("type", "pin"));
+    stored.Append(base::DictValue().Set("id", std::string(40, 'x')).Set("thing", "bad2").Set("type", "pin"));
+    stored.Append(base::DictValue().Set("id", "GOODONE").Set("thing", "good").Set("type", "pin"));
+    prefs->SetList(crescent::kRemovalMarkersPref, std::move(stored));
+    Check(crescent::ReadRemovalMarkers(prefs.get()).size() == 1 && crescent::InvalidMarkerCount() == 2, "the two entries that are not whole are not used, and are counted");
+    crescent::MarkDeleted(prefs.get(), "pin", {"another"});  // (writes the list again)
+    Check(prefs->GetList(crescent::kRemovalMarkersPref).size() == 4 && crescent::ReadRemovalMarkers(prefs.get()).size() == 2, "and the list written again still holds them");
+    prefs->ClearPref(crescent::kRemovalMarkersPref);
+    crescent::MarkDeleted(prefs.get(), "pin", {"i1", "i2"});  // (as before this block, for the check below)
+  }
+
   // A marker has a random id of at most 29 characters of A-Za-z0-9_-, and the same thing never has two.
   for (const crescent::removals::Marker& marker : crescent::ReadRemovalMarkers(prefs.get())) Check(crescent::removals::ValidMarkerId(marker.id), "a marker's id can be carried");
   crescent::MarkDeleted(prefs.get(), "pin", {"i1"});
   Check(crescent::ReadRemovalMarkers(prefs.get()).size() == 2, "one marker for a thing");
+}
+
+// Finding 7: "finished" is what is on disk. A marker whose write is going or failed stays in the preferences, and a thing deleted again after an undo gets a marker of its own.
+bool WaitFor(const std::function<bool()>& done, int rounds = 250) {
+  for (int i = 0; i < rounds && !done(); ++i) {
+    base::RunLoop loop;
+    base::SingleThreadTaskRunner::GetCurrentDefault()->PostDelayedTask(FROM_HERE, loop.QuitClosure(), base::Milliseconds(20));
+    loop.Run();
+  }
+  return done();
+}
+void TheLedgerSaysFinishedOnlyWhatIsOnDisk() {
+  using crescent::RemovalLedger;
+  base::ScopedTempDir dir;
+  Check(dir.CreateUniqueTempDir(), "a folder for the ledger");
+  const base::FilePath file = dir.GetPath().AppendASCII(crescent::kRemovalsFile);
+  auto registry = base::MakeRefCounted<PrefRegistrySimple>();
+  registry->RegisterListPref(crescent::kRemovalMarkersPref);
+  PrefServiceFactory factory;
+  factory.set_user_prefs(base::MakeRefCounted<InMemoryPrefStore>());
+  std::unique_ptr<PrefService> prefs = factory.Create(registry);
+  PrefService* raw_prefs = prefs.get();
+  RemovalLedger::SetLoadedPrefsSource(base::BindRepeating([](PrefService* prefs) { return std::vector<PrefService*>{prefs}; }, raw_prefs));
+  RemovalLedger* ledger = RemovalLedger::Get();
+  ledger->Bind(file, "vault");
+  Check(WaitFor([&] { return ledger->ready(); }), "the ledger is read");
+  const auto marker = [](const char* id, const char* thing) {
+    crescent::removals::Marker m;
+    m.id = id;
+    m.type = "pin";
+    m.thing = thing;
+    return m;
+  };
+  crescent::AddMarkers(prefs.get(), {marker("MARKERONE", "t1")});
+  // The file cannot be written (a folder stands in its place): the marker ended twice is still in the preferences, and is not finished.
+  Check(base::CreateDirectory(file), "the folder in the ledger file's place");
+  ledger->Ended({"MARKERONE"});
+  ledger->Ended({"MARKERONE"});
+  WaitFor([&] { return false; }, 15);  // (the writes had their time)
+  Check(crescent::ReadRemovalMarkers(prefs.get()).size() == 1 && !ledger->file().IsFinished("MARKERONE"), "a marker whose write failed is not dropped, however often it ended");
+  Check(ledger->IsEnded("MARKERONE"), "it is known to have ended");
+  // A thing deleted again meanwhile has a marker of its own.
+  crescent::AddMarkers(prefs.get(), {marker("MARKERTWO", "t1")});
+  Check(crescent::ReadRemovalMarkers(prefs.get()).size() == 1 && crescent::ReadRemovalMarkers(prefs.get())[0].id == "MARKERTWO", "a second deletion of the same thing is not lost to the first marker, which has ended");
+  // The place is free: the next look ends it, writes it, and only then it is dropped (the second marker is not).
+  Check(base::DeletePathRecursively(file), "the folder removed");
+  crescent::AddMarkers(prefs.get(), {marker("MARKERONE", "t9")});  // (back, to be dropped by its id)
+  ledger->Ended({"MARKERONE"});
+  Check(WaitFor([&] { return ledger->file().IsFinished("MARKERONE"); }), "the file says it is finished once it was written");
+  std::string text;
+  Check(base::ReadFileToString(file, &text) && text.find("MARKERONE") != std::string::npos, "and it is on disk");
+  Check(WaitFor([&] { return crescent::ReadRemovalMarkers(prefs.get()).size() == 1; }) && crescent::ReadRemovalMarkers(prefs.get())[0].id == "MARKERTWO", "the ended marker is dropped after its write, the new one stays");
+  ledger->Unbind();
+  RemovalLedger::SetLoadedPrefsSource(RemovalLedger::PrefsSource());
 }
 
 int main() {
@@ -212,6 +325,7 @@ int main() {
   other.reset();
   prefs.reset();
   EveryThingGetsItsOwnMarker();
+  TheLedgerSaysFinishedOnlyWhatIsOnDisk();
   base::ThreadPoolInstance::Get()->Shutdown();
   std::printf("%d checks, %d failures\n", g_checks, g_failures);
   return g_failures ? 1 : 0;

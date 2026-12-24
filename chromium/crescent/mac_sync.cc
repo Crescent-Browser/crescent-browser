@@ -352,6 +352,7 @@ struct MacSync::ReadResult {
 };
 
 struct MacSync::SendResult {
+  size_t markers_open = 0;  // the markers of what was sent that have not ended (not carried out, not kept): the gate sends again, later
   bool ran = false;
   bool left_out = false;  // a Profile whose files could not be written was not sent: another round, after the wait of a failed one
   std::string error;
@@ -375,10 +376,14 @@ struct MacSync::Round {
   bool gate_pending = false;  // this round holds the publish gate (it was started by a look that said send)
   std::map<std::string, sync::HubNode> hub;
   sync::RemovalEvidence evidence;  // what the confirmed state shows of removals (from the same tree)
+  // The one way the round takes a tree it has read: the nodes and the evidence come from the same answer, so that a removal is never judged against the evidence of another tree.
+  void TakeTree(const std::string& tree) {
+    mass_removal::TakeTree(&hub, &evidence, tree);
+  }
   std::string record;
   phone_sync::NodeIds ids;
   uint64_t ids_revision = 0;
-  bool ids_lost = false;  // ids.json could not be read (or is not there) while the record has things: nothing is sent until RecoverLostIds has matched them (docs/plans/removals-without-questions.md, 7.8)
+  // (ids.json could not be read, or is not there, while the record has things: ids.lost(). Nothing is sent until RecoverLostIds has matched them, docs/plans/removals-without-questions.md, 7.8.)
   std::string hub_profile, hub_name;
   std::string device;  // this computer's own device id on the Hub
   std::vector<std::pair<std::string, std::string>> pending;
@@ -733,6 +738,7 @@ MacSync::SendResult SendTask(sync::PublishSnapshot snapshot, bool merge, SyncRep
   out.carried_out = result.carried_out;
   out.carried_out.insert(result.kept.begin(), result.kept.end());
   out.marker_refused = result.refused;
+  for (const auto& [thing, removal] : snapshot.removals) out.markers_open += out.carried_out.contains(removal.marker) ? 0 : 1;
   return out;
 }
 
@@ -1225,7 +1231,7 @@ void MacSync::Tick() {
     const base::TimeTicks began = base::TimeTicks::Now();
     const std::set<std::string> folders = LinkedFolders();
     // (With the ids as the last round left them: the saved pages are keyed by the Hub's id of a row, and a tab whose id was remapped must be looked at under that id, as the send names it.)
-    sync::PublishSnapshot snapshot = phone_sync::CollectPublishSnapshot(nullptr, &ids_cache_, &folders, nullptr);
+    sync::PublishSnapshot snapshot = phone_sync::LookPublishSnapshot(nullptr, &ids_cache_, &folders, nullptr);
     if (phone_sync::ShareStore::Get()->loaded()) phone_sync::SetOpenTabFields(phone_sync::ShareStore::Get()->settings(), &snapshot, &open_tab_saved_);  // (this computer's tabs and name are part of what a look compares, a row's saved page in its size)
     coverage_due = coverage_.Due(snapshot.covered);
     const char* observed = "skipped";
@@ -1350,13 +1356,13 @@ void MacSync::RescueAfterRound() {
             self->rescue_state_ = std::move(run.state);
             if (run.commands > 0) self->Qa(base::DictValue().Set("event", "orphans-moved").Set("count", static_cast<int>(run.commands)));
             if (!run.error.empty()) self->Qa(base::DictValue().Set("event", "orphans-refused").Set("error", run.error));
-            if (run.waiting > 0 || run.commands > 0) {
+            if (const int again = mass_removal::RescueAgainInSeconds(run.commands, run.waiting, !run.error.empty())) {  // (a refusal or a sync that did not go through is tried again: nothing else would ask)
               base::SequencedTaskRunner::GetCurrentDefault()->PostDelayedTask(FROM_HERE, base::BindOnce([](base::WeakPtr<MacSync> self) {
                 if (!self) return;
                 self->requested_ = true;  // look again: what moved is the browser's to take, and what is waiting is seen a minute
                 self->not_before_ms_ = 0;
                 self->Tick();
-              }, self), base::Seconds(run.commands > 0 ? 5 : 30));
+              }, self), base::Seconds(again));
             }
           },
           weak_.GetWeakPtr()));
@@ -1365,7 +1371,7 @@ void MacSync::RescueAfterRound() {
 
 void MacSync::EndRound(uint64_t id, bool failed) {
   if (!round_ || round_->id != id) return;
-  if (round_->gate_pending) gate_.Done(/*failed=*/true, 0);  // the send this look asked for did not happen: the gate backs off and asks again
+  if (round_->gate_pending) gate_.Done(/*failed=*/true, 0, /*markers_open=*/false);  // the send this look asked for did not happen: the gate backs off and asks again
   if (failed) {
     ++failures_;
     not_before_ms_ = NowMs() + first_pull::PullBackoffMs(pull_.state, links_.empty(), failures_);
@@ -1422,8 +1428,7 @@ void MacSync::OnRead(uint64_t id, ReadResult read) {
   last_pull_ms_ = NowMs();
   view_.last_synced = base::Time::Now();
   if (view_.phase == View::Phase::kHubSilent || view_.phase == View::Phase::kWaiting || view_.phase == View::Phase::kError) SetPhase(View::Phase::kSyncing);
-  r.hub = sync::HubNodesOfAnswer(read.tree);
-  r.evidence = sync::RemovalEvidenceOfAnswer(read.tree);
+  r.TakeTree(read.tree);
   // removals.json, beside the sync data of this pairing, is read for the vault before anything is sent or applied (docs/plans/removals-without-questions.md, 7.2); the same call again changes nothing.
   if (!read.vault.empty()) RemovalLedger::Get()->Bind(read.dir.AppendASCII(kRemovalsFile), read.vault);
   live_hub_profiles_.clear();
@@ -1464,7 +1469,7 @@ void MacSync::OnRead(uint64_t id, ReadResult read) {
   // record of things there is nothing to lose, and a file that cannot be read stays an error.
   if ((!ids || read.ids->empty()) && phone_sync::RecordHasThings(*read.record)) {
     ids = phone_sync::NodeIds();
-    r.ids_lost = true;
+    ids->set_lost(true);
     Qa(base::DictValue().Set("event", "ids-lost").Set("unreadable", !read.ids || !phone_sync::NodeIds::Read(*read.ids)));
   }
   if (!ids) {
@@ -2314,7 +2319,7 @@ void MacSync::DoLinkStep(uint64_t id) {
     return;
   }
   {
-    const sync::PublishSnapshot dry = phone_sync::CollectPublishSnapshot(nullptr, &r.ids, &only, nullptr);
+    const sync::PublishSnapshot dry = phone_sync::LookPublishSnapshot(nullptr, &r.ids, &only, nullptr);
     if (!dry.covered.contains(old_id)) {
       SetPhase(View::Phase::kNeedsWindow);
       EndRound(id, false);
@@ -2382,7 +2387,7 @@ void MacSync::DoLinkStep(uint64_t id) {
     const sync::Published published = sync::Published::Parse(r.record);
     const std::string first_hub_space = phone_sync::FirstHubSpace(remote, r.hub, [&](const std::string& space) { return phone_sync::HasLiveEntry(published, space) || HeldByAnother(r.ids, FolderOf(profile), space); });
     if (!first_hub_space.empty()) {
-      const sync::PublishSnapshot with_new_id = phone_sync::CollectPublishSnapshot(nullptr, &r.ids, &only, nullptr);
+      const sync::PublishSnapshot with_new_id = phone_sync::LookPublishSnapshot(nullptr, &r.ids, &only, nullptr);
       for (const sync::PublishNode& node : with_new_id.nodes) {
         if (node.type == "space" && node.parent == remote && node.id.rfind(remote + "_", 0) == 0) {
           r.ids.Keep(remote, node.id.substr(remote.size() + 1), first_hub_space);
@@ -2391,7 +2396,7 @@ void MacSync::DoLinkStep(uint64_t id) {
       }
     }
   }
-  sync::PublishSnapshot snapshot = phone_sync::CollectPublishSnapshot(nullptr, &r.ids, &only, nullptr);
+  sync::PublishSnapshot snapshot = phone_sync::LookPublishSnapshot(nullptr, &r.ids, &only, nullptr);
   // What this Mac calls the Profile now, kept in the record: a rename made before the first round (an import into it) is then this Mac's own, and is sent (publisher.h: linked_name).
   std::string own_name;
   for (const sync::PublishNode& node : snapshot.nodes) if (node.type == "profile" && node.id == remote) own_name = node.name;
@@ -2789,12 +2794,12 @@ void MacSync::ApplyStep(uint64_t id) {
     return;
   }
   // Things the record says this computer has on the Hub, which the browser has under other ids (ids.json lost, or a day old): matched with the browser's own, the ids saved, and nothing sent in this round.
-  if (phone_sync::RecoverLostIds(snapshot, remotes, r.ids, r.hub, r.record, [this](base::DictValue event) { Qa(std::move(event)); })) {
-    r.ids_lost = false;
+  if (phone_sync::RecoverLostIds(snapshot, remotes, r.ids, r.hub, r.record, phone_sync::UnboundMarkedThings(), [this](base::DictValue event) { Qa(std::move(event)); })) {
+    r.ids.set_lost(false);
     SaveStandIns(id);
     return;
   }
-  r.ids_lost = false;
+  r.ids.set_lost(false);
   // A Space another device deleted goes from here too (Delete Space: its pages are in the Archive of the Profile's main Space), and the removal of most of a Profile waits for the person (mass_removal_policy.h).
   sync::ApplyOptions options;
   options.spaces_follow_trash = true;
@@ -3042,7 +3047,7 @@ void MacSync::CommitProfilesVerified(std::vector<Profile*> profiles, base::OnceC
 
 void MacSync::SendStep(uint64_t id) {
   Round& r = *round_;
-  if (r.ids_lost) {  // (a round that never looked at what the lost ids were: the next one does)
+  if (r.ids.lost()) {  // (a round that never looked at what the lost ids were: the next one does)
     requested_ = true;
     EndRound(id, false);
     return;
@@ -3064,7 +3069,7 @@ void MacSync::SendStep(uint64_t id) {
             self->EndRound(id, true);
             return;
           }
-          r.hub = sync::HubNodesOfAnswer(read.tree);
+          r.TakeTree(read.tree);
           r.record = *read.record;
           r.cursor = read.cursor;
           if (!r.hub.empty()) self->open_tab_saved_ = sync::OpenTabSavedRows(sync::Published::Parse(r.record), r.hub, read.device);
@@ -3128,6 +3133,7 @@ void MacSync::SendStep(uint64_t id) {
         return;
       }
       snapshot = sync::SnapshotOfProfiles(snapshot, speak);
+      mass_removal::DropDeletionsOf(&snapshot, resting);  // (the markers of a resting Profile are not told either: the planner honours them for a Profile that is not covered)
     }
   }
   SetPhase(View::Phase::kSyncing);
@@ -3179,7 +3185,7 @@ void MacSync::OnSent(uint64_t id, SendResult sent) {
   Round& r = *round_;
   const bool failed = !sent.ran || !sent.error.empty();
   if (r.gate_pending) {
-    gate_.Done(failed || sent.left_out, sent.ops);
+    gate_.Done(failed || sent.left_out, sent.ops, sent.markers_open > 0);
     r.gate_pending = false;
   } else if (!failed && sent.ops > 0) {
     // A send this look did not ask for: the browser may have more; the next look decides.
@@ -4278,7 +4284,7 @@ void MacSync::QaState(const phone_sync::NodeIds& ids) {
   if (!QaOn()) return;
   const std::set<std::string> folders = LinkedFolders();
   if (folders.empty()) return;
-  const sync::PublishSnapshot snapshot = phone_sync::CollectPublishSnapshot(nullptr, &ids, &folders, nullptr);
+  const sync::PublishSnapshot snapshot = phone_sync::LookPublishSnapshot(nullptr, &ids, &folders, nullptr);
   base::ListValue nodes;
   int tabs = 0;
   for (const sync::PublishNode& node : snapshot.nodes) {
@@ -4341,7 +4347,7 @@ void MacSync::ProcessQaEdits(std::string text) {
   const auto parsed = base::JSONReader::Read(text, base::JSON_PARSE_RFC);
   if (!parsed || !parsed->is_list()) return;
   const std::set<std::string> folders = LinkedFolders();
-  sync::PublishSnapshot snapshot = phone_sync::CollectPublishSnapshot(nullptr, &ids_cache_, &folders, nullptr);
+  sync::PublishSnapshot snapshot = phone_sync::LookPublishSnapshot(nullptr, &ids_cache_, &folders, nullptr);
   sync::ApplyPlan plan;
   const std::string profile = links_.empty() ? std::string() : links_.front().second;
   for (const base::Value& value : parsed->GetList()) {

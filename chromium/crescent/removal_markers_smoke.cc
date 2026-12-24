@@ -96,6 +96,15 @@ void Using() {
 }
 
 void Binding() {
+  // Finding 8: a marker that cannot be bound yet waits and is not used; the ones already bound are.
+  {
+    std::vector<Marker> held = {M("A1", "pin", "p1"), M("A2", "pin", "p2", "vault", "P_p2")};
+    const auto hub_of = [](const std::string&, const std::string& thing) { return "P_" + thing; };
+    std::vector<Marker> lost = held;
+    Check(crescent::removals::BindOrWait(&lost, /*can_bind=*/false, "vault", hub_of) == 1 && lost.size() == 1 && lost[0].id == "A2", "ids that are guesses: the unbound marker waits, the bound one is used");
+    Check(lost[0].hub == "P_p2", "and nothing was bound");
+    Check(crescent::removals::BindOrWait(&held, /*can_bind=*/true, "vault", hub_of) == 0 && held.size() == 2 && held[0].hub == "P_p1" && held[0].vault == "vault", "ids that can be trusted: bound first, then used");
+  }
   using namespace crescent::removals;
   std::vector<Marker> list = {M("a", kPin, "x"), M("b", kFolder, "f", "v", "p_f")};
   Check(BindMarkers(&list, "v", HubOf) == 1 && list[0].vault == "v" && list[0].hub == "p_x", "a marker gets the vault and the Hub id of the first round that reads it");

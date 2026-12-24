@@ -40,20 +40,26 @@ class RemovalLedger {
   // A file that was there and could not be read (it is then taken for an empty one, which loses nothing: a marker still in the preferences does what it did).
   bool unreadable() const { return unreadable_; }
 
-  // These markers have ended (carried out, or withdrawn). The file is written first; then the markers are dropped from the loaded Profiles' preferences. Asked before the ledger is ready, they wait.
+  // These markers have ended (carried out, or withdrawn). The file is written first; then the markers are dropped from the loaded Profiles' preferences, and only those whose id is on disk
+  // (a marker that was ended and whose write is still going or failed stays, and is ended again by the next look). Asked before the ledger is ready, they wait.
   void Ended(const std::set<std::string>& ids);
+  // Whether the marker has ended, written or not: it stands for nothing any more, so a new deletion of the same thing is a new marker, not this one (AddMarkers).
+  bool IsEnded(const std::string& id) const { return file_.IsFinished(id) || ending_.count(id) > 0; }
 
  private:
   friend class base::NoDestructor<RemovalLedger>;
   RemovalLedger();
   ~RemovalLedger();
   void OnRead(uint64_t generation, base::FilePath file, std::string vault, std::optional<std::string> text);
-  void Write(base::OnceClosure then);
+  void Write(removals::File content, base::OnceCallback<void(bool)> then);
+  void OnWritten(uint64_t generation, removals::File written, std::set<std::string> ids, bool ok);
   void DropEnded(const std::set<std::string>& ids);
 
   base::FilePath path_;
   std::string reading_vault_;
-  removals::File file_;
+  removals::File file_;               // what is ON DISK: a marker is finished here only once its write was made
+  std::set<std::string> ending_;      // ended and not on disk yet (being written, or the write failed)
+  std::set<std::string> writing_;     // of those, the ones in a write that is going
   bool ready_ = false, unreadable_ = false;
   uint64_t generation_ = 0;
   std::set<std::string> waiting_ended_;

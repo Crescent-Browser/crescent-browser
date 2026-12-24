@@ -35,6 +35,10 @@ namespace crescent::phone_sync {
 crescent::sync::PublishSnapshot CollectPublishSnapshot(std::map<std::string, std::string>* folders, const NodeIds* ids, const std::set<std::string>* only_folders,
                                                        const std::set<std::string>* excluded_folders);
 
+// The same for a look that decides something (what the gate keys on, a check before a deletion): it binds no marker and flushes nothing, so that only a send makes a binding.
+crescent::sync::PublishSnapshot LookPublishSnapshot(std::map<std::string, std::string>* folders, const NodeIds* ids, const std::set<std::string>* only_folders,
+                                                    const std::set<std::string>* excluded_folders);
+
 // A line for each QA trace that is switched on (the joined computer's, the Hub's); nothing, and no object made, when neither is.
 void TraceHomeEvent(base::DictValue line);
 

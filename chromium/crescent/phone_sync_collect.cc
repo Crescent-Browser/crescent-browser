@@ -459,8 +459,13 @@ void AppendProfile(const CollectedProfile& read, crescent::sync::PublishSnapshot
     }
     return folder_ids.contains(folder) ? folder : space_ids.contains(space) ? space : default_space;
   };
-  // Whether neither the folder nor the Space a pin or folder is in exists here: it is put in the first Space, which is not its place.
-  auto OwnPlaceMissing = [&](const std::string& folder, const std::string& space) { return !folder_ids.contains(folder) && !space_ids.contains(space) && !default_space.empty(); };
+  // Whether the place a pin or folder says it has is not here, so that it is shown somewhere else: the folder it names is gone (it shows at the top of its Space), or it names no folder and its Space is gone (it is put in the first
+  // Space). Either is not its place, and sending where it is shown would be a move the person never made. (The local welcome folder is a place: it syncs under its nearest shared parent.)
+  auto OwnPlaceMissing = [&](const std::string& folder, const std::string& space) {
+    if (default_space.empty()) return false;
+    if (!folder.empty()) return !folder_ids.contains(folder) && !local_folders.contains(folder);
+    return !space_ids.contains(space);
+  };
   const std::string favorites = "fav:" + profile.id;
   std::map<std::string, Under> under;  // by the parent's raw id (or the Favorites list's)
   std::set<std::string> seen_folders;
@@ -483,7 +488,7 @@ void AppendProfile(const CollectedProfile& read, crescent::sync::PublishSnapshot
     }
     const std::string parent = pin.favorite ? favorites : shared_parent(pin.folder, pin.space);
     // (a pin in a stand-in that is not the person's is one the browser put there because its own Space was lost)
-    if (noted && !pin.favorite && (OwnPlaceMissing(pin.folder, pin.space) || unclaimed_stand_ins.contains(pin.space))) snapshot->displaced.insert(node_id(pin.identity));
+    if (noted && !pin.favorite && (OwnPlaceMissing(pin.folder, pin.space) || pin.put_elsewhere || unclaimed_stand_ins.contains(pin.space))) snapshot->displaced.insert(node_id(pin.identity));
     under[parent].pins.push_back(i);
   }
 
@@ -885,7 +890,7 @@ bool RecordHasThings(const std::string& record) {
 }
 
 bool RecoverLostIds(const crescent::sync::PublishSnapshot& snapshot, const std::set<std::string>& profiles, NodeIds& ids, const std::map<std::string, crescent::sync::HubNode>& hub, const std::string& record_text,
-                    base::FunctionRef<void(base::DictValue)> trace) {
+                    const std::map<std::string, std::set<std::string>>& marked_things, base::FunctionRef<void(base::DictValue)> trace) {
   const crescent::sync::Published record = crescent::sync::Published::Parse(record_text);
   const std::map<std::string, std::string> profile_of = ProfilesOfNodes(snapshot);
   std::set<std::string> have;
@@ -905,6 +910,19 @@ bool RecoverLostIds(const crescent::sync::PublishSnapshot& snapshot, const std::
       lost.emplace_back(id, &entry);
     }
     if (lost.empty()) continue;
+    // A thing the person deleted has no node here to match: an open marker names its browser id. Same rule as below, an id and nothing else.
+    if (const auto named = marked_things.find(profile); named != marked_things.end()) {
+      for (const auto& one : lost) {
+        for (const std::string& thing : named->second) {
+          bool same = thing == base::ToLowerASCII(one.first);
+          for (int salt = 0; salt < 3 && !same; ++salt) same = thing == AdoptedRawId(profile, one.first, salt);
+          if (!same || one.second->type != "pin") continue;
+          ids.Keep(profile, thing, one.first);
+          changed = true;
+          trace(base::DictValue().Set("event", "ids-recovered").Set("how", "marker").Set("type", "pin").Set("space", one.first));
+        }
+      }
+    }
     // The browser's nodes the Hub and the record have nothing of: new here, or the same thing under another id. A stand-in is no Space of the person's: nothing is matched with it.
     std::vector<std::pair<std::string, const crescent::sync::PublishNode*>> fresh;  // raw id, node
     for (const crescent::sync::PublishNode& node : snapshot.nodes) {

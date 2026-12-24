@@ -150,10 +150,16 @@ inline bool RemoveLastSpace(base::DictValue& registry, base::DictValue& folders,
 
 // Arc's "Export Space into Folder": the Space becomes a folder (named after
 // it) at the top of `target`, holding its folders; then the Space is removed.
-// Returns the new folder's id. The caller moves the Space's tabs: Space to
-// `target`, and pins outside folders into the returned folder.
-inline std::optional<std::string> ExportSpaceIntoFolder(base::DictValue& registry, base::DictValue& folders,
-                                                        std::string_view source, std::string_view target) {
+// Each of the Space's folders gets a NEW id, as in MoveSpaceFoldersInto (a folder cannot change Space under its
+// id for another computer or a phone: the old one would stay in the Space that is gone), and `renamed` maps the
+// old ids to them. The caller moves the Space's tabs: Space to `target`, and a pin into its folder under the new id,
+// or, outside any folder, into `folder`; the old ids are deleted (SetSidebarFolders marks them).
+struct ExportedSpace {
+  std::string folder;                           // the new folder that stands for the Space
+  std::map<std::string, std::string> renamed;   // the Space's folders: old id -> new id
+};
+inline std::optional<ExportedSpace> ExportSpaceIntoFolder(base::DictValue& registry, base::DictValue& folders,
+                                                          std::string_view source, std::string_view target) {
   if (source == target || registry.empty() || !IsValidWorkspaceRegistry(registry) ||
       !HasSpaceID(registry, source) || !HasRealSpaceID(registry, target) ||
       !IsValidSidebarFolders(folders, registry)) {
@@ -165,11 +171,19 @@ inline std::optional<std::string> ExportSpaceIntoFolder(base::DictValue& registr
   auto draft = folders.Clone();
   const auto id = CreateSidebarFolder(draft, registry, target, name);
   if (!id) return std::nullopt;
+  ExportedSpace out{*id, {}};
+  for (const auto& value : *draft.FindList("folders")) {
+    const auto& record = value.GetDict();
+    if (*record.FindString("space_id") == source) out.renamed.emplace(*record.FindString("id"), base::Uuid::GenerateRandomV4().AsLowercaseString());
+  }
   for (auto& value : *draft.FindList("folders")) {
     auto& record = value.GetDict();
     if (*record.FindString("space_id") != source) continue;
+    const std::string parent = *record.FindString("parent_id");
+    record.Set("id", out.renamed.at(*record.FindString("id")));
     record.Set("space_id", target);
-    if (record.FindString("parent_id")->empty()) record.Set("parent_id", *id);
+    if (parent.empty()) record.Set("parent_id", *id);
+    else if (const auto it = out.renamed.find(parent); it != out.renamed.end()) record.Set("parent_id", it->second);
   }
   // A nesting one level deeper must still fit the folder depth limit.
   if (!IsValidSidebarFolders(draft, registry)) return std::nullopt;
@@ -177,7 +191,7 @@ inline std::optional<std::string> ExportSpaceIntoFolder(base::DictValue& registr
   if (!RemoveSpace(spaces, draft, source)) return std::nullopt;
   registry = std::move(spaces);
   folders = std::move(draft);
-  return id;
+  return out;
 }
 
 // Delete Space with "Move its tabs and folders to <Space>" (owner decision 2026-12-12): the Space's folders go to `target` as

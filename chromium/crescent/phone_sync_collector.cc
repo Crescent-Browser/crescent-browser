@@ -322,8 +322,7 @@ std::optional<CollectedProfile> ReadProfile(Profile* profile, const std::vector<
   out.markers = ReadRemovalMarkers(prefs);
   for (removals::Marker& pending : PendingPinMarkers(profile)) out.markers.push_back(std::move(pending));  // (a pin removed this moment: its marker is written with the next pass of the kept pins)
   CheckRemovals(prefs);
-  // A page of an import removed before it was ever a tab was no kept pin: the import says it is gone.
-  out.removed_pins.merge(ImportedPinsRemovedUnmade(library));
+  // (A page of an import removed before it was ever a tab has its own marker, written with the removal: SetImportedLibrary. A tombstone alone is not the person's word: the apply round and the moves make them too.)
   std::set<std::string> have;  // the identities of the pins collected so far
   if (std::optional<std::vector<RetainedPin>> retained = RetainedProfilePins(profile)) {
     for (const RetainedPin& kept : *retained) {
@@ -345,6 +344,7 @@ std::optional<CollectedProfile> ReadProfile(Profile* profile, const std::vector<
       pin.space = kept.space;
       pin.folder = kept.folder;
       pin.favorite = kept.favorite;
+      pin.put_elsewhere = !kept.own_space.empty() || !kept.own_folder.empty();  // (the kept pin remembers where it belongs: its tab only stands elsewhere)
       // What a tab holds is the snooze; with no tab, what the Profile kept for the pin (RetainedPin: always the wake time it was kept with).
       {
         const auto held = live_pins.find(kept.identity);
@@ -728,8 +728,37 @@ ProfileClaims ProfileIdClaims() {
   return out;
 }
 
+std::map<std::string, std::set<std::string>> UnboundMarkedThings() {
+  std::map<std::string, std::set<std::string>> out;
+  auto* manager = g_browser_process->profile_manager();
+  if (!manager) return out;
+  for (Profile* profile : manager->GetLoadedProfiles()) {
+    if (!profile->IsRegularProfile()) continue;
+    std::vector<removals::Marker> markers = ReadRemovalMarkers(profile->GetPrefs());
+    for (removals::Marker& pending : PendingPinMarkers(profile)) markers.push_back(std::move(pending));
+    for (const removals::Marker& marker : markers)
+      if (marker.type == removals::kPin && marker.hub.empty()) out[profile->GetPrefs()->GetString(kProfileSyncIdPref)].insert(marker.thing);
+  }
+  return out;
+}
+
+namespace {
+crescent::sync::PublishSnapshot CollectSnapshot(std::map<std::string, std::string>* folders, const NodeIds* ids, const std::set<std::string>* only_folders, const std::set<std::string>* excluded_folders, bool binds);
+}  // namespace
+
 crescent::sync::PublishSnapshot CollectPublishSnapshot(std::map<std::string, std::string>* folders, const NodeIds* ids, const std::set<std::string>* only_folders,
                                                        const std::set<std::string>* excluded_folders) {
+  if (ids) FlushPinSync();  // what the person did to the pins a moment ago is written first: its notes are in the preferences the snapshot is made from
+  return CollectSnapshot(folders, ids, only_folders, excluded_folders, /*binds=*/true);
+}
+
+crescent::sync::PublishSnapshot LookPublishSnapshot(std::map<std::string, std::string>* folders, const NodeIds* ids, const std::set<std::string>* only_folders,
+                                                    const std::set<std::string>* excluded_folders) {
+  return CollectSnapshot(folders, ids, only_folders, excluded_folders, /*binds=*/false);
+}
+
+namespace {
+crescent::sync::PublishSnapshot CollectSnapshot(std::map<std::string, std::string>* folders, const NodeIds* ids, const std::set<std::string>* only_folders, const std::set<std::string>* excluded_folders, bool binds) {
   static const bool source_set = [] {
     RemovalLedger::SetLoadedPrefsSource(base::BindRepeating([] {
       std::vector<PrefService*> out;
@@ -827,17 +856,24 @@ crescent::sync::PublishSnapshot CollectPublishSnapshot(std::map<std::string, std
     noted.vault = ledger->vault();
     noted.file = ledger->file();
   }
-  for (const Row& row : rows) {
+  for (Row& row : rows) {
+    // The ids first, then the binding, then the snapshot (docs/plans/removals-without-questions.md, 7.2): the first round that reads a marker adds the vault and the Hub's id of the thing, which never
+    // change after, and the preference is written before the snapshot uses the marker (the send's commit holds it). With ids that are being made again (their Hub ids are guesses), or a Profile whose
+    // preferences cannot be written here, an unbound marker is not bound and not sent: it waits for the round that can.
+    if (noted.on && ids) {
+      const std::string made_up = MadeUpHomeId(row.profile.id);
+      const auto hub_of = [&](const std::string&, const std::string& thing) { return thing == made_up ? thing : ids->HubId(row.profile.id, thing); };
+      // A look binds nothing. A send binds when the ids are sound, in the copy it sends (a Profile that is not loaded has no preferences to write: the binding goes out all the same, and the preference follows when it can).
+      const bool can_bind = binds && !ids->lost();
+      if (can_bind && row.prefs) {
+        std::vector<crescent::removals::Marker> held = ReadRemovalMarkers(row.prefs.get());
+        if (crescent::removals::BindMarkers(&held, noted.vault, hub_of) > 0) WriteRemovalMarkers(row.prefs.get(), held);
+      }
+      // What the snapshot is made of: the markers as bound now, the ones not written yet included (a pin removed this moment: its marker comes with the next pass of the kept pins, bound the same way); the rest waits.
+      crescent::removals::BindOrWait(&row.profile.markers, can_bind, noted.vault, hub_of);
+    }
     // (A Profile with no window whose last Space the person deleted is listed, not covered, and marked `emptied`: its Spaces go to the Trash, its Favorites stay: EmptiedOnPurpose.)
     AppendProfile(row.profile, &snapshot, ids, row.read, &noted);
-    // The first round that reads a marker adds the vault and the Hub's id of the thing, which never change after; written before any send (the send's commit holds the preference).
-    if (noted.on && row.prefs && ids) {
-      const std::string made_up = MadeUpHomeId(row.profile.id);
-      std::vector<crescent::removals::Marker> held = ReadRemovalMarkers(row.prefs.get());
-      if (crescent::removals::BindMarkers(&held, noted.vault, [&](const std::string&, const std::string& thing) { return thing == made_up ? thing : ids->HubId(row.profile.id, thing); }) > 0) {
-        WriteRemovalMarkers(row.prefs.get(), held);
-      }
-    }
   }
   if (noted.on) {
     // Markers that are finished, or whose thing is here again, end (the file first). Those made for another vault (an earlier pairing) do nothing, and are dropped; one the ids contradict is never used.
@@ -849,6 +885,7 @@ crescent::sync::PublishSnapshot CollectPublishSnapshot(std::map<std::string, std
   }
   return snapshot;
 }
+}  // namespace
 
 void TraceHomeEvent(base::DictValue line) {
   const auto* command_line = base::CommandLine::ForCurrentProcess();
@@ -935,13 +972,13 @@ bool BindStandIns(const std::vector<StandInProfile>& profiles, NodeIds& ids, con
       continue;
     }
     const std::set<std::string> only = {folder};
-    const crescent::sync::PublishSnapshot before = CollectPublishSnapshot(nullptr, &ids, &only, nullptr);
+    const crescent::sync::PublishSnapshot before = LookPublishSnapshot(nullptr, &ids, &only, nullptr);
     // Not one that cannot be read now, not one the person has put something in (it is theirs, and is sent), and never for a Space they deleted here.
     if (!before.covered.contains(remote)) { skip("not-read"); continue; }
     if (before.removed_spaces.contains(space)) { skip("space-deleted-here"); continue; }
     if (std::ranges::any_of(before.nodes, [&](const crescent::sync::PublishNode& node) { return IsRealSpace(before, node) && node.id != now_id; })) { skip("home-is-the-persons"); continue; }
     ids.Keep(remote, *raw, space);
-    crescent::sync::PublishSnapshot now = CollectPublishSnapshot(nullptr, &ids, &only, nullptr);
+    crescent::sync::PublishSnapshot now = LookPublishSnapshot(nullptr, &ids, &only, nullptr);
     crescent::sync::MatchProfileText(&now, hub, {remote});
     const crescent::sync::LinkResult baseline = crescent::sync::LinkBaseline(record, remote, now, hub);
     if (!baseline.error.empty()) { skip("record-unreadable"); continue; }  // (the round says so and writes nothing)
@@ -984,7 +1021,11 @@ RescueRun RescueOrphansNow(const crescent::sync::HubCall& call, const std::strin
     }
     ++run.commands;
   }
-  if (run.commands > 0) call("sync", "{}");
+  if (run.commands > 0) {
+    // The moves are only commands until the Hub has taken them: a sync that does not go through is told, and the round is tried again.
+    const std::optional<base::DictValue> synced = base::JSONReader::ReadDict(call("sync", "{}"), base::JSON_PARSE_RFC);
+    if (!synced || !synced->FindBool("ok").value_or(false)) run.error = "SYNC_FAILED";
+  }
   return run;
 }
 

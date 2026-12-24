@@ -59,6 +59,8 @@ struct CollectedPin {
   bool imported = false;  // an import brought it as a pin (MarkImportedPins)
   // Its snooze (phone_sync_snooze.h: PinSnooze): 0 awake, else the wake time in milliseconds since the Unix epoch (a due pin keeps its time); not set when the browser cannot read it.
   std::optional<int64_t> snooze;
+  // The start put it where it is because its own folder or Space was gone (window_pins.h: PinIsPutElsewhere): not where the Hub has it, and not a move the person made.
+  bool put_elsewhere = false;
 };
 // An open Today tab (docs/device-open-tabs.md): a page that is open in a window, not pinned. Its identity is the node id's source, as a pin's is, so a tab that is pinned (Cmd+D) is the same
 // node. Only what is shown to the other computers: the address, the title and the Space; `viewed_ms` (0 for not known) is when it was last in front, for the limits' sake.
@@ -165,6 +167,10 @@ class NodeIds {
   // step 2). Whatever `profile`'s `raw` was bound to is let go, and so is whatever `hub_id` was bound to: one Hub id, one node.
   void Keep(const std::string& profile, const std::string& raw, const std::string& hub_id);
 
+  // The ids could not be read and are being made again from the Hub and the record (RecoverLostIds): what they say of a thing is a guess until then. The collector binds no marker to a guessed id and sends none (finding 8).
+  bool lost() const { return lost_; }
+  void set_lost(bool lost) { lost_ = lost; }
+
   bool empty() const { return hub_of_.empty(); }
   size_t size() const { return hub_of_.size(); }
   uint64_t revision() const { return revision_; }  // changes whenever an id is added: the text is to be kept again
@@ -172,6 +178,7 @@ class NodeIds {
  private:
   void Bind(const std::string& key, const std::string& hub_id);
   uint64_t revision_ = 0;
+  bool lost_ = false;
   std::map<std::string, std::string> hub_of_;  // "<profile>_<raw>" -> the Hub's id, only where they differ
   std::map<std::string, std::string> key_of_;  // the other way
 };
@@ -352,7 +359,10 @@ inline bool IsRealSpace(const crescent::sync::PublishSnapshot& snapshot, const c
 // ids were not lost matches nothing, since no node of the browser has the id of a thing the Hub has. Nothing is changed in the browser, nothing is sent: the caller saves `ids` and ends the round
 // (docs/plans/removals-without-questions.md, 7.8). `snapshot` is the browser as it reads now (covered Profiles only), `profiles` the Hub Profiles this computer speaks for. True when `ids` changed.
 bool RecoverLostIds(const crescent::sync::PublishSnapshot& snapshot, const std::set<std::string>& profiles, NodeIds& ids, const std::map<std::string, crescent::sync::HubNode>& hub, const std::string& record,
-                    base::FunctionRef<void(base::DictValue)> trace);
+                    const std::map<std::string, std::set<std::string>>& marked_things, base::FunctionRef<void(base::DictValue)> trace);
+// The things (by Profile id, the browser's ids of pins) that an open deletion marker names and that are bound to no Hub id yet: a pin the person deleted has no node to match, so recovery matches these as well
+// (RecoverLostIds). From the loaded Profiles' preferences and the pin removals not yet written.
+std::map<std::string, std::set<std::string>> UnboundMarkedThings();
 // Whether a record that has things of the Profiles this computer speaks for, with no ids.json to say which is which: the ids are then taken for lost, and nothing is sent until RecoverLostIds has looked.
 bool RecordHasThings(const std::string& record);
 
