@@ -46,6 +46,9 @@ struct ApplyAction {
                   // whose Profile this plan also puts in an order (a kOrder), `order` is that order: its pages are kept under the first of it (ArchiveSpaceOf). Else it is empty.
     kUnpin,       // another computer made `id` (a pin this computer published, or a page this computer has open) its open tab (SPEC 6.10, owner decision 2026-12-09): the pin leaves Pinned and the page
                   // stays open in Today, in the same Space, as this computer's own open tab under an id of its own (the Hub's `id` is the other computer's row now, and never published again from here)
+    kRemoveEmpty, // `id` (a Space or folder) that the Hub has in the Trash WITH ITS OWN MARK (the person deleted it elsewhere, removals-own-mark.md): its contents were removed first, each on its own, and what an
+                  // orphan or a thing not sent was is moved out by the ordinary moves of this plan. The host removes it ONLY when, at that moment, it finds nothing in it any more: no window, no kept pin, no imported
+                  // page, no folder. Otherwise the action is not done, and the next round plans it again. Nothing in the plan is trusted for this: the executor looks. (A Space: as kRemove, through Delete Space.)
     kOrder,       // the list `parent` (a profile: its Spaces; a Space or folder: its folders and pins; "fav:<profile>": its Favorites) is to be in the order `order`. Members the
                   // browser has that `order` does not name (what cannot be published: an address that is not a web page) keep their place after the member before them.
   };
@@ -166,6 +169,8 @@ struct ApplyOptions {
 // A "home-<profile>" the Hub has that nobody has claimed: named Home, no icon or theme, and nothing in it, under it in Today or in its Archive (what an older build made up for a Profile with no Space). The one rule
 // of the applier (never made a Space), of a Mac that links (never a Space to bind a starter to) and of the Hub's count of live Spaces.
 bool IsPristineHome(const std::string& id, const std::map<std::string, HubNode>& hub);
+// The first live Space of `profile` on the Hub, in the Hub's order (IsHubSpaceOf: never a made-up or untouched Home), "" when it has none: the Space the host binds a stand-in Home to.
+std::string FirstLiveSpaceOf(const std::string& profile, const std::map<std::string, HubNode>& hub);
 // Whether the Hub node `id` is a Space of the Profile `profile` that counts: a live Space under it, a pristine "home-<profile>" excepted. What a Mac that links looks at to bind its starter Space.
 bool IsHubSpaceOf(const std::string& id, const std::string& profile, const std::map<std::string, HubNode>& hub);
 

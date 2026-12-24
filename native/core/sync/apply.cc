@@ -136,6 +136,18 @@ ApplyPlan Pass(const PublishSnapshot& now, const Published& record, const std::m
       ++unpublished_under[n.parent];
     }
   }
+  // What the host placed elsewhere because its own place is missing here (PublishSnapshot::displaced): the entry is the record's, with the place the browser really shows, so that the browser's place is not read as the
+  // person's change; once their own place is back, they are moved there by an ordinary action.
+  std::map<std::string, Published::Entry> shown_elsewhere;
+  for (const std::string& id : now.displaced) {
+    const auto b = browser.find(id);
+    const auto rec_entry = record.entries.find(id);
+    const auto at = std::find_if(now.nodes.begin(), now.nodes.end(), [&id](const PublishNode& n) { return n.id == id; });
+    if (b == browser.end() || rec_entry == record.entries.end() || rec_entry->second.gone_at || at == now.nodes.end()) continue;
+    Published::Entry shown = *b->second;
+    shown.parent = at->parent;
+    browser[id] = &(shown_elsewhere[id] = std::move(shown));
+  }
   std::set<std::string> open_tab_ids;  // this browser's open tabs (a snapshot with `open_tabs`)
   if (now.open_tabs) for (const PublishNode& n : now.nodes) if (n.type == "tab") open_tab_ids.insert(n.id);
   std::vector<std::string> unpin;      // the Hub's ids of what another computer made its open tab
@@ -181,10 +193,7 @@ ApplyPlan Pass(const PublishSnapshot& now, const Published& record, const std::m
     std::string at = id;
     for (size_t step = 0; step <= limit; ++step) {
       if (restored.count(at)) {
-        // What is under a node that comes back comes back with it, except under a deletion the person made (a mark, 7.10): that keeps only what the browser has that was not sent, and what is
-        // above it, and the rest of what went with the deletion is still removed.
-        const HubNode* root = hub_at(at);
-        if (!opted_in || at == id || !root || root->parent != "trash" || !IsRemovalPos(root->pos)) return false;
+        return false;
       }
       const HubNode* n = hub_at(at);
       if (!n) return false;
@@ -195,6 +204,24 @@ ApplyPlan Pass(const PublishSnapshot& now, const Published& record, const std::m
     return false;
   };
 
+  // With the host opted in (removals-own-mark.md): a thing the Hub has directly in the Trash with a mark is the person's own deletion of it; what is still under a container that is there is an orphan, which
+  // nobody deleted (another computer moves it out), and is neither removed nor brought back here.
+  const auto own_marked = [&](const std::string& id) {
+    const HubNode* h = opted_in ? hub_at(id) : nullptr;
+    return h && h->parent == "trash" && IsRemovalPos(h->pos);
+  };
+  // A container the Hub deleted: its own mark, or inside one that is.
+  const auto deleted_container = [&](const std::string& id) {
+    if (!opted_in || !hub_at(id)) return false;
+    if (own_marked(id)) return true;
+    if (!hub_hidden(id)) return false;
+    for (std::string at = id;;) {
+      const HubNode* n = hub_at(at);
+      if (!n) return false;
+      if (n->parent == "trash") return IsRemovalPos(n->pos);
+      at = Owner(n->parent);
+    }
+  };
   // 2. The browser's tree as it will be: its own places, then the Hub's for what is taken from it.
   std::map<std::string, std::pair<std::string, std::string>> target;  // id -> (parent, pos)
   std::map<std::string, std::string> type_of;
@@ -256,6 +283,9 @@ ApplyPlan Pass(const PublishSnapshot& now, const Published& record, const std::m
   auto lacks_a_space = [&](const std::string& profile) {
     for (const auto& [id, place] : target) {
       if (type_at(id) == "space" && !now.made_up_spaces.count(id) && target_profile(id) == profile) return false;
+    }
+    for (const PublishNode& n : now.nodes) {
+      if (n.type == "space" && now.stand_in_spaces.count(n.id) && n.parent == profile) return false;  // (a stand-in: the Hub's Spaces are made all the same)
     }
     return true;
   };
@@ -407,8 +437,19 @@ ApplyPlan Pass(const PublishSnapshot& now, const Published& record, const std::m
       continue;
     }
     if (b && rec) {
-      if (!restored.count(id) && (h.parent != rec->parent || h.pos != rec->pos)) {
-        if (b->parent != rec->parent || b->pos != rec->pos) {
+      // A thing the browser has in a container the Hub deleted, which the Hub put elsewhere (a move, or a page sent at the live place): it follows the Hub's place and is not sent back (removals-own-mark.md, point 6).
+      const bool leaving = opted_in && b->parent != h.parent && !hub_hidden(id) && [&] {
+        std::string up = StripFav(b->parent);
+        for (size_t step = 0; step <= target.size() && !hub_at(up); ++step) {
+          if (options.evidence->purged.count(up)) return true;  // a purged container: the Hub put it at a live place
+          if (!target.count(up)) break;
+          up = StripFav(target.at(up).first);
+        }
+        return deleted_container(up);
+      }();
+      const bool displaced_here = now.displaced.count(id) > 0;
+      if (!restored.count(id) && (leaving || (displaced_here && b->parent != h.parent) || h.parent != rec->parent || h.pos != rec->pos)) {
+        if (!leaving && !displaced_here && (b->parent != rec->parent || b->pos != rec->pos)) {
           skip(id, "BROWSER_CHANGED");
         } else if (const std::string why = why_not(id, b->type, h.parent, /*moving=*/true); !why.empty()) {
           skip(id, why.c_str());
@@ -555,13 +596,37 @@ ApplyPlan Pass(const PublishSnapshot& now, const Published& record, const std::m
     return hub_at(id) ? options.evidence->hidden.count(id) > 0 : options.evidence->purged.count(id) > 0 || options.evidence->closed.count(id) > 0;
   };
   std::vector<std::string> deleted, absent;
+  std::set<std::string> owned;
   for (const std::string& id : browser_order) {
-    if (!target.count(id) || !rec_live(id)) continue;
+    if (!target.count(id)) continue;
     const HubNode* h = hub_at(id);
+    // A thing the Hub has directly in the Trash with a mark is removed here also when the record has no entry for it at all (a lost record): the mark is the person's deletion. (An entry that says it was
+    // dropped is another matter: the person brought it back here.)
+    if (own_marked(id) && options.evidence->hidden.count(id)) {
+      // The mark on the node is the person's deletion of it. The record says this computer's own deletion of it was another one (a different marker id): the thing was brought back and deleted again elsewhere,
+      // and this browser has the old state: that deletion stands too. The same mark as this computer's own is the person's undo here, and is left.
+      const auto entry = record.entries.find(id);
+      const bool another_deletion = entry != record.entries.end() && entry->second.gone_at && !entry->second.mark.empty() && ReadRemovalPos(h->pos) != entry->second.mark;
+      if (rec_live(id) || entry == record.entries.end() || another_deletion) {
+        owned.insert(id);
+        continue;
+      }
+    }
+    if (!rec_live(id)) continue;
     // (A Profile the Hub lacks, on the computer that makes Profiles: the record lets go of it too, so that the publisher makes it first. A joined computer never makes one.)
     if (!h && !confirmed_removal(id) && (type_at(id) == "pin" || type_at(id) == "folder" || type_at(id) == "space" || (type_at(id) == "profile" && !now.keep_profile_places))) {
       absent.push_back(id);
       continue;
+    }
+    if (opted_in && h && hub_hidden(id)) {  // (under a container with a mark: an orphan, nobody's deletion)
+      std::string at = id;
+      bool orphan = false;
+      for (size_t step = 0; step <= limit && !orphan; ++step) {
+        const HubNode* n = hub_at(at);
+        if (!n || n->parent == "trash") { orphan = n && IsRemovalPos(n->pos) && at != id; break; }
+        at = Owner(n->parent);
+      }
+      if (orphan) continue;
     }
     if (!h || hub_hidden(id)) deleted.push_back(id);
   }
@@ -601,11 +666,14 @@ ApplyPlan Pass(const PublishSnapshot& now, const Published& record, const std::m
   };
   // The deletion this one went with was marked (7.10): the person made it, and the node that is the Trash's own carries the mark in its position.
   auto marked_removal = [&](const std::string& id) {
-    if (!opted_in) return false;
-    const HubNode* root = hub_at(removed_with(id));
-    return root && root->parent == "trash" && IsRemovalPos(root->pos);
+    return own_marked(id);
   };
   std::set<std::string> removing;
+  // A thing trashed with its own mark is removed here, also when it was moved or renamed here and not sent (point 6).
+  for (const std::string& id : owned) {
+    const Published::Entry* b = browser.at(id);
+    if (b->type == "pin" || b->type == "folder" || (options.spaces_follow_trash && b->type == "space")) removing.insert(id);
+  }
   for (const std::string& id : deleted) {
     const Published::Entry* b = browser.at(id);
     const Published::Entry* rec = rec_live(id);
@@ -614,6 +682,31 @@ ApplyPlan Pass(const PublishSnapshot& now, const Published& record, const std::m
     const bool changed_here = b->type == "space" && b->meta != rec->meta;
     // (A Space under a Profile that is in the Trash is never removed here: it "went with something that stays", the Profile, which the stabilising pass below keeps whole.)
     if (removable && !changed_here && b->parent == rec->parent && b->pos == rec->pos && !put_in_the_discarded(id)) removing.insert(id);
+  }
+  std::set<std::string> empty_unsent;
+  if (opted_in) {
+    std::map<std::string, std::vector<std::string>> in;  // what the browser has directly in each place, as the plan leaves it
+    for (const auto& [id, place] : target) in[StripFav(place.first)].push_back(id);
+    for (bool grew = true; grew;) {  // an unsent folder is empty when everything in it is an unsent folder that is empty
+      grew = false;
+      for (const std::string& id : browser_order) {
+        if (!target.count(id) || rec_live(id) || hub_at(id) || type_at(id) != "folder" || empty_unsent.count(id)) continue;
+        const std::vector<std::string>& kids = in[id];
+        if (!std::all_of(kids.begin(), kids.end(), [&](const std::string& kid) { return empty_unsent.count(kid) > 0; })) continue;
+        std::string up = StripFav(target.at(id).first);
+        for (size_t step = 0; step <= target.size() && !hub_at(up) && target.count(up); ++step) up = StripFav(target.at(up).first);
+        if (deleted_container(up) && (removing.count(up) || own_marked(up) || !rec_live(up))) { empty_unsent.insert(id); grew = true; }
+      }
+    }
+    for (const std::string& id : empty_unsent) removing.insert(id);
+  }
+  // A host that notes removals but cannot show the evidence plans no deletion of a container: it says so, and keeps them.
+  // No removal of any kind rests on absence without evidence: a pin the Hub lacks is not removed either. (What the Hub shows in its Trash is as it ever was for a pin.)
+  if (now.removals_noted && !opted_in) {
+    for (auto it = removing.begin(); it != removing.end();) {
+      if (type_at(*it) == "folder" || type_at(*it) == "space" || !hub_at(*it)) { skip(*it, "NO_EVIDENCE"); it = removing.erase(it); }
+      else ++it;
+    }
   }
   std::map<std::string, std::vector<std::string>> target_kids;
   for (const auto& [id, place] : target) target_kids[place.first].push_back(id);
@@ -626,8 +719,8 @@ ApplyPlan Pass(const PublishSnapshot& now, const Published& record, const std::m
       bool keep = unpublished_under.count(*it) > 0;
       for (const std::string& kid : target_kids[*it]) keep = keep || !removing.count(kid);
       const std::string root = removed_with(*it);
-      // What went with something that stays is kept whole, unless the person's own marked deletion took it: then only what the browser has that was not sent stays, and what is above it.
-      keep = keep || (root != *it && target.count(root) && !removing.count(root) && !marked_removal(*it));
+      // What went with something that stays is kept whole.
+      keep = keep || (root != *it && target.count(root) && !removing.count(root));
       // A Profile always keeps one Space: of those that would all go, the first (by id) stays, and the Hub gets it back.
       // That guards against losing a Space by accident (a Space the Hub just does not show). It does not stand in the way of a deletion the person made: when the Hub has the Profile with no live Space
       // at all, every Space of it is in the Trash or gone (a Profile's last Space deleted with Delete Space on another computer), and the browser's go too, the Profile being left with none
@@ -692,7 +785,14 @@ ApplyPlan Pass(const PublishSnapshot& now, const Published& record, const std::m
   }
   std::vector<std::string> kept = deleted;
   kept.insert(kept.end(), restored.begin(), restored.end());
+  for (const std::string& id : owned) {
+    if (!removing.count(id) && !held_ids.count(id)) skip(id, "WAITING");  // its own deletion stands; it goes when what is in it is gone (never brought back)
+  }
   for (const std::string& id : kept) {
+    if (now.removals_noted && !opted_in && browser.count(id) && (type_at(id) == "folder" || type_at(id) == "space" || !hub_at(id))) {  // no old behaviour: nothing is brought back, nothing is removed, and the plan says why
+      skip(id, "NO_EVIDENCE");
+      continue;
+    }
     if (removing.count(id) || held_ids.count(id) || !browser.count(id) || !rec_live(id)) continue;
     const Published::Entry* b = browser.at(id);
     const Published::Entry* rec = rec_live(id);
@@ -790,11 +890,24 @@ ApplyPlan Pass(const PublishSnapshot& now, const Published& record, const std::m
       }
     }
   }
+  // What goes, contents first. A thing with its own mark goes on its own, and a container with it only when the host finds it empty (kRemoveEmpty); anything else goes with the one above it.
   for (const char* type : {"pin", "folder", "space"}) {
-    for (const std::string& id : browser_order) {
-      if (!removing.count(id) || type_at(id) != type || removing.count(StripFav(target.at(id).first))) continue;  // what is in a folder or Space that goes, goes with it
+    std::vector<std::string> ids;
+    for (const std::string& id : browser_order) if (removing.count(id) && type_at(id) == type) ids.push_back(id);
+    if (std::string(type) == "folder") {  // deepest first
+      std::map<std::string, size_t> depth;
+      for (const std::string& id : ids) { size_t d = 0; for (std::string at = id; target.count(at) && d <= target.size(); ++d) at = StripFav(target.at(at).first); depth[id] = d; }
+      std::stable_sort(ids.begin(), ids.end(), [&](const std::string& x, const std::string& y) { return depth[x] > depth[y]; });
+    }
+    for (const std::string& id : ids) {
+      const bool own = opted_in && (own_marked(id) || empty_unsent.count(id));
+      // What is in a folder or Space that goes, goes with it: unless that one goes by kRemoveEmpty (its own mark), which takes nothing with it, so what is in it that the Hub has in the Trash (marked or not:
+      // the deletion of that thing itself) is removed on its own first.
+      const std::string above = StripFav(target.at(id).first);
+      const bool above_goes_empty = opted_in && (own_marked(above) || empty_unsent.count(above)) && type_at(above) != "pin";
+      if (!own && removing.count(above) && !above_goes_empty) continue;
       ApplyAction action;
-      action.kind = ApplyAction::Kind::kRemove;
+      action.kind = own && std::string(type) != "pin" ? ApplyAction::Kind::kRemoveEmpty : ApplyAction::Kind::kRemove;
       action.id = id;
       action.type = type;
       action.profile = profile_of(id);
@@ -922,6 +1035,14 @@ bool IsPristineHome(const std::string& id, const std::map<std::string, HubNode>&
     if (node.parent == id || node.parent == "today:" + id || node.parent == "archive:" + id) return false;
   }
   return true;
+}
+
+std::string FirstLiveSpaceOf(const std::string& profile, const std::map<std::string, HubNode>& hub) {
+  std::vector<std::pair<std::string, std::string>> spaces;  // (pos, id)
+  for (const auto& [id, node] : hub) {
+    if (node.type == "space" && node.parent == profile && IsHubSpaceOf(id, profile, hub)) spaces.push_back({node.pos, id});
+  }
+  return spaces.empty() ? std::string() : std::min_element(spaces.begin(), spaces.end())->second;
 }
 
 bool IsHubSpaceOf(const std::string& id, const std::string& profile, const std::map<std::string, HubNode>& hub) {

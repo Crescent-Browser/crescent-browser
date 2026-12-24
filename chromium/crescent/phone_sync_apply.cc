@@ -137,6 +137,8 @@ class Executor {
         return a.type == "pin" && SetPinContent(*place, a);
       case Kind::kRemove:
         return a.type == "pin" ? RemovePin(*place, a) : a.type == "space" ? RemoveSpace(*place, a) : a.type == "folder" && RemoveFolder(*place, a);
+      case Kind::kRemoveEmpty:  // only for a host that passes ApplyOptions::evidence (stage 2): this one does not, so no plan has one; refused, which keeps what holds it
+        return false;
       case Kind::kUnpin:
         return a.type == "pin" && UnpinPin(*place, a);
       case Kind::kOrder:
