@@ -277,12 +277,13 @@ class ContextMenuFixes(unittest.TestCase):
         self.assertIn('file.DeleteOnClose(true)', code)
         self.assertLess(code.index('base::ReplaceFile('), code.index('kReplaceRetries;'))  # the loop follows the first try
         self.assertIn('keeps an existing destination\'s access controls', saver)  # why the name-based replace is kept
-        # every Save panel in the browser writes through it: the capture, the export and the Recovery Kit
+        # every Save panel in the browser writes through it: the capture, the export and the Recovery Kit. A shared setup file is the core's to write: it replaces nothing that came
+        # after the panel closed (native/core/config/bundle_disk.h, SaveBundleFile).
         crescent_dir = root / 'chromium/crescent'
         users = [f for f in sorted(crescent_dir.glob('*.cc')) if 'SELECT_SAVEAS_FILE' in f.read_text(encoding='utf-8')]
-        self.assertEqual({f.name for f in users}, {'page_capture.cc', 'settings_view.cc', 'phone_sync.cc', 'crash_note.cc'})
+        self.assertEqual({f.name for f in users}, {'page_capture.cc', 'settings_view.cc', 'phone_sync.cc', 'crash_note.cc', 'shared_files_dialog.cc'})
         for f in users:
-            self.assertIn('SaveToUserPath(', f.read_text(encoding='utf-8'), f.name)
+            self.assertIn('SaveBundleFile(' if f.name == 'shared_files_dialog.cc' else 'SaveToUserPath(', f.read_text(encoding='utf-8'), f.name)
         writer = capture[capture.index('bool WriteCard('):capture.index('class CaptureSaver')]
         self.assertIn('SaveToUserPath(path,', writer)
         self.assertIn('UserFileMode::kKeepExisting', writer)  # the capture keeps a replaced file's permissions

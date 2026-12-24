@@ -1,6 +1,83 @@
 # Implementation status — 2026-11-13
 
+## Sharing a setup in the browser (2026-12-24, `docs/plans/v0.2/step-8.md` section 5, row 8.14, branch `v0.2/bundle-browser`)
+
+**Built and run since (2026-12-24).** Everything below compiles in the strict Chromium build. `shared_files_smoke` and `tools/chromium-bundle-live-smoke.mjs` pass on macOS. The checks by hand below are still to do.
+
+**What was built.**
+- **`native/core/config/bundle_disk.{h,cc}`**: reads a shared file once with its limit, fills `BundleHere` from the config folder, and makes each write after a fresh look and `BundleChangedSince`.
+- **`chromium/crescent/shared_files.{h,cc}`**: what only the browser knows: themes and keys in use, choices saved in Settings, the words of the search engines, the home folder; the way to the copies in `config-backups/` and to quarantine.
+- **`chromium/crescent/shared_files_dialog.{h,cc}`**: the two dialogs, the panels, and one Add at a time (`0030-shared-files.patch`).
+- **Settings > Advanced > Share your setup**: **Share my setup…** and **Open a shared file…**. Off with the reason in safe mode and in a run that does not change the config folder. Not there in a private or a Guest window. Not on Windows.
+- **The manual page** `docs/manual/share-setup.md`.
+
+**A stop half way.** A folder is written under a hidden name and gets its name in one step that never goes over anything. Right before that step the hidden name must still lead to the folder that was written, and that folder must hold exactly the files that were written, with the same bytes. A record in the data folder (`Shared File Writes`) names the folder and the config folder it is in, both by device and inode, and the files that Crescent writes, by their hashes. The next time a dialog is opened the folder is removed when all of that is so: in the config folder of this run, that very folder, and nothing in it but those files as they were written. Else nothing of it is touched, and the dialog names it until the person has removed it. A folder without a record stays, whatever it is called, and nothing is said.
+
+**After the review.**
+- **Saving** goes through the core (`SaveBundleFile`), not `SaveToUserPath`: a file that comes after the panel closed is not replaced, and one that the person agreed to replace is replaced only while it is still that one. A link is not replaced.
+- **The sites of the SuperBoosts** that a dialog spoke of have to be the same at the write: no new overlap, and none less. A SuperBoost here with a stylesheet that is refused makes sites and shortcuts "not known", as one with a wrong `boost.toml` does.
+- **The home folder** is `HOME`, what the config folder goes by, and the account's own from the system's list of users, each also by its real path. One that is not there is searched for as it is written. If one cannot be looked at, or none is there, nothing can be shared.
+- **Off** also in a run with a data folder of its own that was given the person's own config folder by a switch, whatever path or link leads there. That is the check of the history (row 8.10).
+- **The policies for file panels**, the browser's and the Profile's, are asked at each panel, also at **Save…**.
+- **A quit waits for no save.** The file has another name until it is whole.
+- **Old copies in `config-backups/` and `theme-backups/`:** only what was copied goes, and the folder when it is empty then. The copy of an item that is a folder (a mod) goes with all that is in it. A folder that holds no copy does not count any more.
+- **A reason said "was not written" twice** when something had changed. It says it once now.
+
+**After the second review.**
+- **Old copies** count by what they are. Each caller says whether it copies files or folders. A folder or a link that has the name of a file's copy stays with all that is in it, and pushes no copy out. A copy that is a folder is removed from the open folder of copies (`RemoveTreeOf`).
+- **A hidden folder that is not as it was written** does not get its name. Without its `boost.toml` a SuperBoost would have arrived switched on.
+- **The account's home folder that is not known** stops sharing, with a sentence under the buttons. `HOME` alone does not count. The system's list of users is asked in a task of its own that no quit waits for.
+- **The person's own config folder** in a run with a data folder of its own: the core compares the folder it has open, by device and inode, before it reads, writes or cleans up. So a link that leads there after the start is seen. The answer from the start is only for the buttons.
+- **A disk that does not confirm the new name** of a theme or a SuperBoost: the item is there and is said to be added, a note says that the disk did not confirm it, and the record stays for the next time.
+- **A save at the last moment that could not be put back:** the new file has the name, and the note says what the other one is called. This is so for the shared file and for `commands.jsonc` and `keybindings.toml`.
+- **The sentence about a site** that a SuperBoost here is for already says that Crescent *can* ask which one is meant. It asks only on a page that both are for.
+- **SuperBoosts that the browser does not read** (after the first 200 by name, or by a name that is none) do not make sites and shortcuts "not known" any more.
+
+**Decisions and departures from the plan.**
+- **Nothing is ticked in either dialog.** The plan says it only for saving.
+- **The shared file is read on a thread of its own**, not on the config service's file sequence: a server that does not answer would hold every save of a setting and the end of the browser. Everything in the config folder stays on that sequence.
+- **Each write is its own task**, with new facts from the browser before it. A quit stops before the next one.
+- **Closing the dialog does not stop an Add.** The line in Settings then says how it ended.
+- **Search words of a Profile that is not open** are "not known", because only the Profile opens that database. Then no command with an alias is added. The manual says to open a window of each Profile.
+- **A theme, a SuperBoost, a mode or `settings.toml` that cannot be read** makes the themes or the SuperBoosts here "not known", and what depends on them is refused.
+- **Links and hidden folders** in the config folder are not followed and not entered. A config file that is a link is neither shared nor changed.
+- **Limits of a window:** 6,000 labels and, when saving, 1,000 rows. An item that does not fit has no tick box and says so. More than 1,000 things are counted in a sentence. This is the one place where a list is not shown whole; what is not shown cannot be ticked. When opening, all items have their row (at most 200).
+- **Saved shortcuts that cannot be read one by one** are passed over, as the browser does.
+
+**Cut:** "tick all"; the history's source, which waits for row 8.10; removing what `Crescent Sync/fetch` holds after a crash, which is as with `crescent mods add`.
+
+**Known limits.**
+- Chromium has no public way to tell that a Profile's database of search engines failed to load. Such a Profile counts as one whose words are known, with those that come with Chromium.
+- A part of a file that a crash left in the hidden folder is not what the record says, so the folder stays and the dialog names it. The same when the disk has another device number after a restart.
+- A record of a config folder that is another one by now, or that this run does not use, stays. It is small and nothing is done with it.
+- A disk that cannot rename without replacing (some USB sticks and servers) takes a new shared file under its own name at once. A quit in that moment can leave a part of it. There no file is replaced: another name is needed.
+- On macOS a file that is replaced keeps its access list (ACL) and its tags. Its rights are 0600.
+- A file that appears at the chosen name between the answer of the save panel and Crescent's first look counts as the one that the person agreed to replace.
+- After a crash between adding an item and the history's next record, the item is listed as changed while Crescent was closed.
+- An old copy that was a folder stays when the item is a file by now, and the other way round. The same for a link that was moved to `config-backups/replaced/`.
+- The copy in `config-backups/` is made by the path of the config folder. Crescent looks before and after it that the path leads to the same folder, not in between.
+- A site that two SuperBoosts of one shared file have in common is not looked at again for the second one.
+- A disk that never answers keeps "still reading" or "still adding" until Crescent starts again. The check right before a write cannot see a change between the two; the write itself closes that for its own file only.
+
+**Checks.** The core tests `crescent_config_bundle_disk` (3,758 checks) and `crescent_config_bundle` (2,660), also in a Release build and with the address and undefined-behaviour checks. All 112 core tests pass in a normal and in a Release build. The Python tests (but for the known one of the ad-hoc release pipeline), the Node tests and the provenance check were run. `tests/shared_files_wiring.test.mjs` guards the sources of the browser's half.
+
+**The way in for the live test.** The system's panels cannot open in a headless browser. In a build that is no official one, `--crescent-test-share-to` and `--crescent-test-open-from` give the path instead, and only together with `--enable-ui-devtools`, which lets a program press every button of the browser's own windows anyway. The press in Settings and the button of the dialog are still needed.
+
+**Live checks.** `tools/chromium-bundle-live-smoke.mjs` (headless): save from one data folder, open in a second one, a theme and a SuperBoost arrive and the SuperBoost is off, a command and its key work, a mod waits in quarantine and does not run, the same file again, and a change between the dialog and Add. By hand:
+1. Both panels on macOS and Linux: the name and the ending that are proposed, Cancel, a folder that cannot be written, a file that is no shared file.
+2. Close Settings, the window or the Profile while a panel, the reading or a dialog is open, and quit while things are added.
+3. Press a button twice, and the other button while a dialog is open.
+4. Safe mode, and a run with a data folder of its own on the person's own folder, also when that is named with `--crescent-config-dir`: both buttons are off and say why. A private and a Guest window: no card.
+5. **Approve** a mod that came this way: the prompt says the file's name and "not signed", and the mod is still off afterwards.
+6. A second Profile without a window: a command with an alias is refused, and is added after its window was opened.
+7. `AllowFileSelectionDialogs` off, before a press and while the dialog is open: a sentence and no panel. Save over a file, over a link, and to a USB stick. A config folder and a shared file on a slow server: the browser stays usable.
+8. VoiceOver and the keyboard: the lists scroll, each box has a name, "Saved" and "Done" are read.
+
+**In the history** a file that came this way is listed as "shared file": `NoteSharedFileWrite` in `chromium/crescent/shared_files.cc` makes the note right after the file has its name, on the file sequence.
+
 ## History and undo in the browser (2026-12-24, `docs/plans/v0.2/step-8.md` 1 and 2, row 8.10, branch `v0.2/history-browser`)
+
+**Built and run since (2026-12-24).** Everything below compiles in the strict Chromium build. `config_history_smoke` and `tools/chromium-config-history-live-smoke.mjs` pass on macOS. The checks by hand below are still to do.
 
 **What was built.**
 - **Settings > Advanced > Changes** (macOS and Linux): the changes of the config files by day, a change with its lines, **Undo this change…**, **Go back to before this…** and **Forget history…**. Each undo is shown first, and the plan that was shown is the plan that is carried out.
@@ -54,6 +131,8 @@
 **For later rows.** 8.14 notes its writes with `NoteConfigWrite(path, bytes, HistorySource::kSharedFile)` on the file sequence, next to each and before the files are read again. Row 8.9's request to a running browser needs one small method of the service that calls the Worker's `RecordChanges`.
 
 ## `crescent config history`, `diff` and `restore` (2026-12-24, `docs/plans/v0.2/step-8.md` 1, 2 and row 8.9, branch `v0.2/history-cli`)
+
+**Built and run since (2026-12-24).** Everything below compiles in the strict Chromium build. With a packaged browser on macOS, `history` and `diff` answered while it was open, `restore` refused then and worked once it was closed, and the next start listed that undo.
 
 **What was built.** All of it is in the command-line tool. Nothing in the browser changed, and no verb was added.
 - **`crescent config history [--days <n>] [--json]`**: the changes, the newest first, with what was not kept and why. It also names the files with a change that is not recorded yet.
@@ -191,6 +270,8 @@
 - `PutFromSharedFile` takes a folder. Write the files of a `BundleReview` to a private one first.
 
 ## Theme look (2026-12-23, `docs/plans/v0.2/step-8.md` 3 and row 8.11, branch `v0.2/theme-look`)
+
+**Built and run since (2026-12-24).** Everything below compiles in the strict Chromium build. `control_smoke`, `theme_smoke`, `user_themes_smoke` and `tools/chromium-theme-look-live-smoke.mjs` pass on macOS. The pictures of the five themes that come with Crescent were looked at once: all words are there and can be read, and every check passes.
 
 **What was built.**
 - **`crescent theme look <id> [--out <folder>] [--json]`** draws a theme that need not be in use, light and dark, writes the pictures and prints the contrast checks. It ends with 1 when a check fails.

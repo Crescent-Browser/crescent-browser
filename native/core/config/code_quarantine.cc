@@ -427,7 +427,12 @@ bool RemoveQuarantined(const std::string& data_folder, CodeKind kind, const std:
 FetchFolder::FetchFolder() = default;
 
 FetchFolder::~FetchFolder() {
-  if (!path_.empty()) RemoveTreeOf(parent_, name_);
+  if (path_.empty()) return;
+  // The name must still lead to the folder that was made here. Another one that somebody put there is theirs.
+  const std::optional<fs::Identity> mine = folder_.Id();
+  fs::EntryStat now;
+  if (!mine || parent_.StatOfEntry(name_, &now) != fs::PathKind::kFolder || fs::Identity{now.device, now.inode} != *mine) return;
+  RemoveTreeOf(parent_, name_);
 }
 
 bool FetchFolder::Make(const std::string& data_folder, const std::string& name, std::string* why) {

@@ -299,6 +299,10 @@ Chromium's extension updater and of the toolbar's buttons, the start and stop of
 lines. All of it does nothing while no pack is pinned. The code is in `chromium/crescent/blocking_pack*`; see `docs/plans/blocking-pack.md`. As with `0012`, the exporter
 does not produce this file.
 
+## Shared files (0030, hand-written)
+
+`0030-shared-files.patch` is made against the stack through `0028`; no patch has the number 0029 here. It only adds lines, in one file: `chrome/browser/ui/views/frame/BUILD.gn` compiles `chromium/crescent/shared_files_dialog.cc`, with `//crescent:shared_files`, and not on Windows. Nothing of Chromium calls the dialogs: only Settings does.
+
 ## Windows (0090 and 0091)
 
 `0090-windows.patch` holds the Windows edits to upstream files, and `0091-windows-brand-assets.patch` the Windows icons

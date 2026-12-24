@@ -31,6 +31,7 @@ const inOrder = (text, ...parts) => {
 
 test('a history is kept only where the person\'s files may be changed, and never inside the config folder', () => {
   assert.match(service, /if \(may_change_files\) options\.history_data_folder = user_data_dir;\n  options\.persons_folder = PersonsFolderElsewhere\(\);/);
+  assert.match(service, /options\.persons_folder_elsewhere = may_change_files && !options\.persons_folder\.empty\(\) && ConfigHistory::SameFolder\(options\.config_folder, options\.persons_folder\);/, 'and so do the shared files');
   assert.equal(service.match(/options\.history_data_folder =/g).length, 1);
   inOrder(body(service, 'ConfigService::ConfigService(ConfigServiceOptions options)', '\n}\n'),
     'if (!options_.may_save_themes || ConfigHistory::WhyNone(options_.history_data_folder, options_.config_folder, options_.persons_folder)) options_.history_data_folder.clear();',

@@ -321,7 +321,7 @@ ConfigCopy KeepConfigCopy(const base::FilePath& config_folder, const std::string
     base::DeletePathRecursively(staging);  // this code's own folder, from the line above
     return result;
   }
-  if (sure) sync_files::DropOldBackups(backups, path, sync::kConfigBackupsKept);
+  if (sure) sync_files::DropOldBackups(backups, path, sync::kConfigBackupsKept, tree.front().folder ? Is::kFolder : Is::kFile, {names->back()});  // (the item itself is the first)
   result.kind = ConfigCopy::Kind::kMade;
   result.name = path.BaseName().AsUTF8Unsafe();
 #else
@@ -357,7 +357,7 @@ std::string MoveToConfigBackups(const base::FilePath& config_folder, const std::
     if (fs::Rename(moved, source.value()) == 0) rmdir(path.value().c_str());
     return {};
   }
-  if (what == ConfigMoved::kReplaced) sync_files::DropOldBackups(backups, path, kConfigReplacedKept, names->back(), now - base::Days(kConfigReplacedDays));
+  if (what == ConfigMoved::kReplaced) sync_files::DropOldBackups(backups, path, kConfigReplacedKept, Is::kFile, {names->back()}, now - base::Days(kConfigReplacedDays));
   std::string below = sync::kConfigBackupsFolderName;
   for (const std::string& part : *names) below += "/" + part;
   return below + "/" + path.BaseName().AsUTF8Unsafe() + "/" + names->back();

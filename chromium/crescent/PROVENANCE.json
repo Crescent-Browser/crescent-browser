@@ -2345,6 +2345,21 @@
     "settings_view.cc": {
       "provenance": "crescent"
     },
+    "shared_files.cc": {
+      "provenance": "crescent"
+    },
+    "shared_files.h": {
+      "provenance": "crescent"
+    },
+    "shared_files_dialog.cc": {
+      "provenance": "crescent"
+    },
+    "shared_files_dialog.h": {
+      "provenance": "crescent"
+    },
+    "shared_files_smoke.cc": {
+      "provenance": "crescent"
+    },
     "shared_quotes.cc": {
       "provenance": "crescent"
     },
@@ -3184,6 +3199,7 @@
       "0026-open-downloads.patch",
       "0027-crash-note.patch",
       "0028-blocking-pack.patch",
+      "0030-shared-files.patch",
       "0090-windows.patch",
       "0091-windows-brand-assets.patch"
     ]

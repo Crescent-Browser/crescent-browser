@@ -7,13 +7,13 @@
 #include <string_view>
 #include <utility>
 
-#include "base/files/file_util.h"
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/string_util.h"
 #include "base/strings/stringprintf.h"
 #include "build/build_config.h"
 
 #if BUILDFLAG(IS_POSIX)
+#include <native/core/config/mod_stage.h>  // RemoveTreeOf
 #include <native/core/fs/fs.h>
 #endif
 
@@ -144,23 +144,47 @@ base::FilePath NewBackupPath(const base::FilePath& backups, base::Time now) {
   return {};
 }
 
-void DropOldBackups(const base::FilePath& backups, const base::FilePath& made, size_t kept, const std::string& holds, std::optional<base::Time> before) {
+void DropOldBackups(const base::FilePath& backups, const base::FilePath& made, size_t kept, Is kind, const std::vector<std::string>& holds, std::optional<base::Time> before) {
+#if BUILDFLAG(IS_POSIX)
   const std::optional<std::vector<BackupName>> listed = ListBackups(backups);
   if (!listed) return;
   std::vector<BackupName> names;
   for (const BackupName& name : *listed) {
-    const Is is = holds.empty() ? Is::kFolder : Look(backups.AppendASCII(name.text()).AppendASCII(holds)).is;
-    if (is == Is::kUnknown) return;
-    if (is != Is::kAbsent) names.push_back(name);
+    bool copy = false;
+    for (const std::string& item : holds) {
+      const Is is = Look(backups.AppendASCII(name.text()).AppendASCII(item)).is;
+      if (is == Is::kUnknown) return;
+      copy = copy || is == kind;
+    }
+    if (copy) names.push_back(name);
   }
-  size_t over = names.size() > kept ? names.size() - kept : 0;
+  if (names.size() <= kept) return;
+  size_t over = names.size() - kept;
+  fs::OpenResult opened = fs::OpenResult::kFailed;
+  const fs::Folder all = fs::Folder::Open(backups.value(), &opened);
+  if (!all.ok()) return;
   for (const BackupName& name : names) {
     if (!over || (before && name.time >= Stamp(*before))) break;  // the oldest is first
     const base::FilePath path = backups.AppendASCII(name.text());
     if (path == made) continue;
-    base::DeletePathRecursively(path);
     --over;
+    const fs::Folder copy = all.OpenChild(name.text(), &opened);
+    if (!copy.ok()) continue;
+    for (const std::string& item : holds) {
+      const fs::PathKind now = copy.Kind(item);
+      if (kind == Is::kFolder && now == fs::PathKind::kFolder) config::RemoveTreeOf(copy, item);  // the copy of a folder is one thing
+      if (kind == Is::kFile && now == fs::PathKind::kFile) copy.Unlink(item);
+    }
+    all.RemoveFolder(name.text());  // stays while something is in it
   }
+#else
+  (void)backups;
+  (void)made;
+  (void)kept;
+  (void)kind;
+  (void)holds;
+  (void)before;
+#endif
 }
 
 }  // namespace crescent::sync_files

@@ -1,0 +1,22 @@
+diff --git a/chrome/browser/ui/views/frame/BUILD.gn b/chrome/browser/ui/views/frame/BUILD.gn
+index c60f126..f0177e4 100644
+--- a/chrome/browser/ui/views/frame/BUILD.gn
++++ b/chrome/browser/ui/views/frame/BUILD.gn
+@@ -792,6 +792,9 @@ source_set("browser_view") {
+   sources += [ "//crescent/mod_panels.cc" ]
+   sources += [ "//crescent/rules_browser.cc" ]  # rules.toml in a window: Cmd+D's place and the notes (crescent/rules_browser.h)
+   sources += [ "//crescent/crash_note.cc" ]  # the crash note (crescent/crash_note.h): its facts and its dialog
++  if (!is_win) {
++    sources += [ "//crescent/shared_files_dialog.cc" ]  # the two dialogs of a shared setup file (crescent/shared_files_dialog.h)
++  }
+   if (!is_mac) {
+     sources += [ "//crescent/change_origin.cc" ]  # macOS has it above, with the Hub client. Windows too: closes ask it who is acting
+   }
+@@ -1140,6 +1143,7 @@ source_set("browser_view") {
+     deps += [ "//crescent:mods_engine" ]
+     deps += [ "//crescent:mods_service" ]  # mod_panels.cc asks which mods' panels are on
+     deps += [ "//crescent:mod_history_prompt" ]
++    deps += [ "//crescent:shared_files" ]
+   }
+   if (use_aura) {
+     deps += [

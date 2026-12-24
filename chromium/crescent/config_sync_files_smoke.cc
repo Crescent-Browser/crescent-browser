@@ -781,6 +781,79 @@ void NewestCopyCannotBeCompared(const base::FilePath& root) {
   Check(crescent::KeepConfigCopy(config, "settings.toml", Start() + base::Seconds(51)).kind == Kind::kMade && Copies(config, "settings.toml").size() == 10, "compare: when it can be read again, ten are kept");
 }
 
+// What somebody put beside an old copy stays, in the folder of the copy, and that folder is no copy any more: of a copy that is dropped only what was copied goes.
+void RetentionLeavesWhatIsNotACopy(const base::FilePath& root) {
+  using crescent::ConfigMoved;
+  for (const std::string item : {"settings.toml", "mods/reader", "replaced/settings.toml"}) {
+    const std::string last = item.substr(item.rfind('/') + 1);
+    const base::FilePath config = Fresh(root, "retention-beside-" + last + (item.starts_with("replaced/") ? "-replaced" : ""));
+    const base::FilePath backups = BackupsOf(config, item);
+    const std::vector<std::string> twelve = TwelveCopies(config, item, last == "reader" ? "reader/a.js" : last);
+    const base::FilePath oldest = backups.AppendASCII(twelve[0]);
+    CHECK(Write(oldest.AppendASCII("notes.txt"), "mine"));
+    CHECK(Write(oldest.AppendASCII("more").AppendASCII("x"), "mine too"));
+    if (item.starts_with("replaced/")) {
+      CHECK(Write(config.AppendASCII("aside"), "a file"));
+      Check(!crescent::MoveToConfigBackups(config, "aside", last, ConfigMoved::kReplaced, Start() + base::Days(40)).empty(), "retention beside: moved");
+    } else {
+      CHECK(Write(last == "reader" ? config.AppendASCII("mods").AppendASCII("reader").AppendASCII("a.js") : config.AppendASCII(last), "new bytes\n"));
+      Check(crescent::KeepConfigCopy(config, item, Start() + base::Seconds(50)).kind == Kind::kMade, "retention beside: a copy is made");
+    }
+    Check(!Exists(oldest.AppendASCII(last)) && Read(oldest.AppendASCII("notes.txt")) == "mine" && Read(oldest.AppendASCII("more").AppendASCII("x")) == "mine too",
+          "retention beside: of the oldest the copy went, and what somebody put there stays: " + item);
+    Check(!Exists(backups.AppendASCII(twelve[1])) && !Exists(backups.AppendASCII(twelve[2])) && Exists(backups.AppendASCII(twelve[3]).AppendASCII(last)),
+          "retention beside: the others that are too many are gone with their folders, and ten are left: " + item);
+  }
+  // A theme's copy has its files in it, and no folder of its own.
+  const base::FilePath themes = Fresh(root, "retention-beside-theme");
+  for (const char* const name : {"20270101-000000-000", "20270102-000000-000", "20270103-000000-000"}) CHECK(Write(themes.AppendASCII(name).AppendASCII("crescent.toml"), name));
+  CHECK(Write(themes.AppendASCII("20270101-000000-000").AppendASCII("light.mode"), ""));
+  CHECK(Write(themes.AppendASCII("20270102-000000-000").AppendASCII("notes.txt"), "mine"));
+  crescent::sync_files::DropOldBackups(themes, themes.AppendASCII("20270103-000000-000"), 1, crescent::sync_files::Is::kFile, {"colors.toml", "crescent.toml", "light.mode"});
+  Check(!Exists(themes.AppendASCII("20270101-000000-000")) && Exists(themes.AppendASCII("20270103-000000-000").AppendASCII("crescent.toml")), "retention beside: a theme's files go with their folder");
+  Check(!Exists(themes.AppendASCII("20270102-000000-000").AppendASCII("crescent.toml")) && Read(themes.AppendASCII("20270102-000000-000").AppendASCII("notes.txt")) == "mine",
+        "retention beside: and a file that is none of them stays");
+}
+
+// What has the name of the copy but is something else (a folder called settings.toml, a link) is no copy: it stays with all that is in it, and pushes none out.
+void RetentionCountsItsOwnKind(const base::FilePath& root) {
+  for (const std::string item : {"settings.toml", "mods/reader"}) {
+    const bool folder = item == "mods/reader";
+    const std::string last = folder ? "reader" : "settings.toml";
+    const base::FilePath config = Fresh(root, "retention-kind-" + last);
+    const base::FilePath backups = BackupsOf(config, item);
+    const std::vector<std::string> twelve = TwelveCopies(config, item, folder ? "reader/a.js" : last);
+    CHECK(Write(root.AppendASCII("retention-kind-elsewhere").AppendASCII("a.js"), "elsewhere"));
+    // One of each before all the copies, and one between them.
+    std::vector<base::FilePath> others, links;
+    for (const base::Time when : {Start() - base::Days(1), Start() + base::Milliseconds(10500)}) {
+      others.push_back(backups.AppendASCII(crescent::sync_files::Stamp(when)).AppendASCII(last));
+      CHECK(Write(folder ? others.back() : others.back().AppendASCII("notes").AppendASCII("mine.txt"), "mine"));
+      links.push_back(backups.AppendASCII(crescent::sync_files::Stamp(when + base::Milliseconds(1))).AppendASCII(last));
+      CHECK(base::CreateDirectory(links.back().DirName()));
+      CHECK(base::CreateSymbolicLink(root.AppendASCII("retention-kind-elsewhere"), links.back()));
+    }
+    if (folder) CHECK(chmod(backups.AppendASCII(twelve[0]).AppendASCII(last).value().c_str(), 0500) == 0);
+    CHECK(Write(folder ? config.AppendASCII("mods").AppendASCII("reader").AppendASCII("a.js") : config.AppendASCII(last), "new bytes\n"));
+    Check(crescent::KeepConfigCopy(config, item, Start() + base::Seconds(50)).kind == Kind::kMade, "retention kind: a copy is made: " + item);
+    for (const base::FilePath& other : others) {
+      Check(Read(folder ? other : other.AppendASCII("notes").AppendASCII("mine.txt")) == "mine", "retention kind: what is no copy stays with all that is in it: " + item);
+    }
+    for (const base::FilePath& link : links) Check(base::IsLink(link), "retention kind: and so does a link: " + item);
+    Check(Read(root.AppendASCII("retention-kind-elsewhere").AppendASCII("a.js")) == "elsewhere", "retention kind: and what it leads to: " + item);
+    Check(Exists(backups.AppendASCII(twelve[3]).AppendASCII(last)), "retention kind: they are not counted, so they push no copy out: " + item);
+    Check(!Exists(backups.AppendASCII(twelve[2])) && !Exists(backups.AppendASCII(twelve[1])), "retention kind: and ten copies are left: " + item);
+    Check(!Exists(backups.AppendASCII(twelve[0])), "retention kind: also a folder that may not be written to goes, from the open folder: " + item);
+  }
+  // Of a theme's copy that goes, a folder with the name of one of its files stays.
+  const base::FilePath themes = Fresh(root, "retention-kind-theme");
+  for (const char* const name : {"20270101-000000-000", "20270102-000000-000"}) CHECK(Write(themes.AppendASCII(name).AppendASCII("crescent.toml"), name));
+  const base::FilePath odd = themes.AppendASCII("20270101-000000-000").AppendASCII("colors.toml").AppendASCII("mine.txt");
+  CHECK(Write(odd, "mine"));
+  crescent::sync_files::DropOldBackups(themes, themes.AppendASCII("20270102-000000-000"), 1, crescent::sync_files::Is::kFile, {"colors.toml", "crescent.toml", "light.mode"});
+  Check(Read(odd) == "mine" && !Exists(themes.AppendASCII("20270101-000000-000").AppendASCII("crescent.toml")), "retention kind: of a theme's copy the files go, and a folder called colors.toml stays");
+}
+
 // A copy that cannot be looked at when the retention lists: the list is not made, so no copy is removed for a count that is one short.
 void RetentionCannotLookAtACopy(const base::FilePath& root) {
   const base::FilePath config = Fresh(root, "retention-lstat");
@@ -807,7 +880,7 @@ void CopyDataCannotBeWritten(const base::FilePath& root) {
   const base::FilePath settings_backups = BackupsOf(config, "settings.toml");
   const base::FilePath reader_backups = BackupsOf(config, "mods/reader");
   TwelveCopies(config, "settings.toml", "settings.toml");
-  TwelveCopies(config, "mods/reader", "reader");
+  TwelveCopies(config, "mods/reader", "reader/a.txt");
   CHECK(Write(settings, "new bytes\n"));
   CHECK(Write(reader.AppendASCII("a.txt"), "first file"));
   CHECK(Write(reader.AppendASCII("b.txt"), "second file"));
@@ -954,7 +1027,7 @@ void MovedAside(const base::FilePath& root) {
     CHECK(Write(source, "a file"));
     Check(!crescent::MoveToConfigBackups(config, beside, item, ConfigMoved::kReplaced, later + base::Seconds(i)).empty(), "aside: moved: " + std::to_string(i));
   }
-  Check(Copies(config, "replaced/settings.toml").size() == 15, "aside: fifteen of one day all stay, and the old ones are gone");
+  Check(Copies(config, "replaced/settings.toml").size() == 16, "aside: fifteen of one day all stay, and of the old ones only the link, which is no copy of a file");
   {
     // A stop between the new folder and the rename leaves it empty. Twelve of those push nothing out.
     const base::FilePath stopped = Fresh(root, "aside-stopped");
@@ -1003,6 +1076,8 @@ int main(int argc, char** argv) {
   ListingFailsHalfWay(root);
   CopyCannotBeWritten(root);
   NewestCopyCannotBeCompared(root);
+  RetentionLeavesWhatIsNotACopy(root);
+  RetentionCountsItsOwnKind(root);
   RetentionCannotLookAtACopy(root);
   CopyDataCannotBeWritten(root);
   NamesAndNumbers(root);

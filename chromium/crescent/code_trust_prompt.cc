@@ -797,6 +797,8 @@ base::CallbackListSubscription AddQuarantineChangedCallback(base::RepeatingClosu
   return QuarantineListeners().Add(std::move(callback));
 }
 
+void NotifyQuarantineChanged() { QuarantineListeners().Notify(); }
+
 void ListCodeFromElsewhere(base::OnceCallback<void(config::WaitingVersions)> done) {
   keychain_retry::GetEncryptor(
       g_browser_process->os_crypt_async(), keychain_retry::Ask::kQuietly,

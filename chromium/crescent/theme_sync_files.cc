@@ -254,7 +254,7 @@ using sync_files::ListBackups;
 using sync_files::NewBackupPath;
 using sync_files::ParseBackupName;
 // Keeps the newest kThemeBackupsKept, and always `made`.
-void DropOldBackups(const base::FilePath& backups, const base::FilePath& made) { sync_files::DropOldBackups(backups, made, kThemeBackupsKept); }
+void DropOldBackups(const base::FilePath& backups, const base::FilePath& made) { sync_files::DropOldBackups(backups, made, kThemeBackupsKept, sync_files::Is::kFile, {kThemeFileNames.begin(), kThemeFileNames.end()}); }
 
 // <config folder>/theme-backups/<id>, made if need be; empty when it cannot be used.
 base::FilePath BackupsOf(const base::FilePath& config_folder, const std::string& id) {

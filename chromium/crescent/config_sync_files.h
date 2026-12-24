@@ -70,7 +70,8 @@ struct ConfigCopy {
 //
 // The copy is made whole in a folder that is no copy (`.keep-xxxxxx`) and given its name with one rename, so a copy that was cut short is never listed as one. Folders are made 0700
 // and files 0600. Afterwards the newest kConfigBackupsKept copies of the item are kept: only folders named exactly as these are, and the one just made, are counted or removed
-// (anything else a person put there stays), and nothing is removed when the folder could not be listed whole or when the newest copy could not be compared with the item.
+// (anything else a person put there stays), and of those only the ones that hold what the item is now, a file or a folder: an older copy of a folder where a file is now stays.
+// Nothing is removed when the folder could not be listed whole or when the newest copy could not be compared with the item.
 // A copy that fails leaves nothing of its own behind.
 ConfigCopy KeepConfigCopy(const base::FilePath& config_folder, const std::string& item, base::Time now);
 // Moves the entry `name` of the config folder (one name, of a file beside the item, whatever it is by now: a link is moved as a link) out of it, by one rename: it is the same file, and a
@@ -78,8 +79,9 @@ ConfigCopy KeepConfigCopy(const base::FilePath& config_folder, const std::string
 // folders are flushed before the rename, and the last of them after it. Returns its path below the config folder; empty when it was not moved, or when the disk could not say that it
 // has the new name. Then the entry is where it was; only if it could not be renamed back either it is where it was moved to, and that is still no answer.
 enum class ConfigMoved {
-  // In `replaced/`: it was replaced by a change that arrived. The newest kConfigReplacedKept stay (a folder that a stop left without the file is not one), and every one that is younger
-  // than kConfigReplacedDays days, by the clock at the move: one that was set forward for a time makes them older than they are.
+  // In `replaced/`: it was replaced by a change that arrived. The newest kConfigReplacedKept stay (a folder that a stop left without the file is not one; one with a link or a folder
+  // of that name is not one either, and stays), and every one that is younger than kConfigReplacedDays days, by the clock at the move: one that was set forward for a time makes them
+  // older than they are.
   kReplaced,
   kSave,      // in `saves/`: a save of the person's that is not in place. Crescent never removes one
 };

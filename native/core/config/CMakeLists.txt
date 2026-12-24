@@ -438,3 +438,14 @@ add_executable(crescent_config_bundle_test ${CMAKE_CURRENT_SOURCE_DIR}/test/bund
 target_link_libraries(crescent_config_bundle_test PRIVATE crescent_config_core)
 target_compile_options(crescent_config_bundle_test PRIVATE ${CRESCENT_STRICT} ${CRESCENT_NO_EXCEPTIONS})
 add_test(NAME crescent_config_bundle COMMAND crescent_config_bundle_test ${PROJECT_SOURCE_DIR}/chromium/crescent/defaults/themes)
+
+# Shared files on a disk (v0.2 step 8, row 8.14): what is here, each write and each refusal, a change between the look and the write, a stop after each step, a call of the file layer
+# that fails, and what a stop left. The argument is the folder of what ships with Crescent. POSIX only, like the file layer.
+if(NOT WIN32)
+  add_executable(crescent_config_bundle_disk_test ${CMAKE_CURRENT_SOURCE_DIR}/test/bundle_disk_test.cc)
+  target_link_libraries(crescent_config_bundle_disk_test PRIVATE crescent_config_core)
+  target_sources(crescent_config_bundle_disk_test PRIVATE $<TARGET_OBJECTS:crescent_fs_faults>)  # with the fault hook
+  target_compile_options(crescent_config_bundle_disk_test PRIVATE ${CRESCENT_STRICT} ${CRESCENT_NO_EXCEPTIONS})
+  add_test(NAME crescent_config_bundle_disk COMMAND crescent_config_bundle_disk_test ${PROJECT_SOURCE_DIR}/chromium/crescent/defaults)
+  set_tests_properties(crescent_config_bundle_disk PROPERTIES TIMEOUT 300)
+endif()
