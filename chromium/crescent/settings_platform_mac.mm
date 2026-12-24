@@ -1,11 +1,13 @@
 // Copyright 2026 Crescent Authors. MIT License.
 #import <Cocoa/Cocoa.h>
 #include <string_view>
+#include "crescent/key_hold_mac.h"
 #include "crescent/key_sequences_mac.h"
 #include "crescent/key_trigger_hooks.h"
 #include "crescent/key_triggers.h"
 #include "crescent/mac_fn_key.h"
 #include "crescent/notices.h"
+#include "crescent/peek.h"
 #include "crescent/plan_end_gate.h"
 #include "crescent/mod_panel_hooks.h"
 #include "crescent/native_menu_shortcuts_mac.h"
@@ -23,18 +25,25 @@
 #include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
 #include "ui/base/base_window.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+#include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "base/apple/owned_objc.h"
 #include "base/no_destructor.h"
 #include "chrome/browser/ui/toasts/api/toast_id.h"
 #include "chrome/browser/ui/toasts/toast_controller.h"
+#include "ui/views/controls/menu/menu_controller.h"
 #include "ui/views/focus/focus_manager.h"
 #include "components/input/native_web_keyboard_event.h"
+#include "components/permissions/permission_request_manager.h"
+#include "components/tabs/public/split_tab_data.h"
+#include "components/tabs/public/tab_interface.h"
 #include "ui/content_accelerators/accelerator_util.h"
 #include "ui/base/accelerators/platform_accelerator_cocoa.h"
 #include "ui/events/keycodes/keyboard_code_conversion_mac.h"
 #include "ui/gfx/native_ui_types.h"
 #include "ui/views/widget/widget.h"
+#include <algorithm>
 #include <map>
+#include <vector>
 #import "ui/base/cocoa/command_dispatcher.h"
 #include "ui/gfx/image/image_skia_util_mac.h"
 #include "ui/gfx/image/image_skia.h"
@@ -84,10 +93,17 @@ ui::Accelerator HiddenShortcut(const KeyboardShortcutData& entry) {
   return ui::Accelerator(ui::KeyboardCodeFromKeyCode(entry.vkey_code), flags);
 }
 
+// How many recorders of shortcuts are open. One takes the keys of the browser's window too, so no held modifier runs its line meanwhile.
+int& OpenRecorders() {
+  static int count = 0;
+  return count;
+}
+
 class MacShortcutKeyCapture final : public ShortcutKeyCapture {
  public:
   MacShortcutKeyCapture(const std::vector<views::Widget*>& windows,
       base::RepeatingCallback<void(std::optional<ui::Accelerator>)> callback) {
+    ++OpenRecorders();
     for (auto* widget : windows) {
       if (!widget) continue;
       auto native = widget->GetNativeWindow();
@@ -105,6 +121,7 @@ class MacShortcutKeyCapture final : public ShortcutKeyCapture {
     }
   }
   ~MacShortcutKeyCapture() override {
+    --OpenRecorders();
     for (auto& entry : entries_) {
       auto* window = entry->window.GetNativeNSWindow();
       if (!window) continue;
@@ -197,18 +214,25 @@ std::optional<ui::Accelerator> KeyBeingHandled() {
   if (ActiveFileKeymap().keys.empty() || event.type != NSEventTypeKeyDown) return std::nullopt;
   return AcceleratorWithHeldFn(EventAccelerator(event), event, ActiveFileKeymap());
 }
-// ---- Sequences of keys (crescent/key_sequences_mac.h) ----
+// ---- Sequences of keys and held modifiers (crescent/key_sequences_mac.h, crescent/key_hold_mac.h) ----
 namespace {
+BrowserWindowInterface* BrowserOf(NSWindow* window) {
+  auto* collection = g_browser_process && g_browser_process->GetFeatures() ? GlobalBrowserCollection::GetInstance() : nullptr;
+  return collection ? collection->FindBrowserWithWindow(gfx::NativeWindow(window)) : nullptr;
+}
+// Whether the file's keys run in this window now: an ordinary browser window.
+bool RunsFileKeys(NSWindow* window) {
+  if (plan_end::Blocked()) return false;
+  auto* browser = BrowserOf(window);
+  if (!browser || browser->GetType() != BrowserWindowInterface::TYPE_NORMAL) return false;
+  // A page that records shortcuts (chrome://extensions/shortcuts) has the keys to itself.
+  auto* widget = views::Widget::GetWidgetForNativeWindow(gfx::NativeWindow(window));
+  return !widget || !widget->GetFocusManager() || !widget->GetFocusManager()->shortcut_handling_suspended();
+}
+
 class BrowserSequenceDelegate final : public KeySequenceMonitor::Delegate {
  public:
-  bool Handles(NSWindow* window) override {
-    if (plan_end::Blocked()) return false;
-    auto* browser = BrowserOf(window);
-    if (!browser || browser->GetType() != BrowserWindowInterface::TYPE_NORMAL) return false;
-    // A page that records shortcuts (chrome://extensions/shortcuts) has the keys to itself.
-    auto* widget = views::Widget::GetWidgetForNativeWindow(gfx::NativeWindow(window));
-    return !widget || !widget->GetFocusManager() || !widget->GetFocusManager()->shortcut_handling_suspended();
-  }
+  bool Handles(NSWindow* window) override { return RunsFileKeys(window); }
   base::RepeatingCallback<bool(const std::string&)> AbsentIn(NSWindow* window) override {
     auto* browser = BrowserOf(window);
     return browser ? ModPanelKeyAbsentFor(browser) : base::RepeatingCallback<bool(const std::string&)>();
@@ -228,17 +252,55 @@ class BrowserSequenceDelegate final : public KeySequenceMonitor::Delegate {
     return browser && browser->GetWindow()->IsFullscreen();
   }
   bool InputMethodIsOn() override { return MacInputMethodIsOn(); }
-
- private:
-  static BrowserWindowInterface* BrowserOf(NSWindow* window) {
-    auto* collection = g_browser_process && g_browser_process->GetFeatures() ? GlobalBrowserCollection::GetInstance() : nullptr;
-    return collection ? collection->FindBrowserWithWindow(gfx::NativeWindow(window)) : nullptr;
-  }
 };
 
 KeySequenceMonitor& Sequences() {
   static base::NoDestructor<BrowserSequenceDelegate> delegate;
   static base::NoDestructor<KeySequenceMonitor> monitor(delegate.get());
+  return *monitor;
+}
+
+// Whether a page of the window shows its question for a permission. The bubble opens without the keyboard, which stays with the window. A quiet icon is none.
+bool PermissionQuestionShows(BrowserWindowInterface* browser) {
+  TabStripModel* model = browser->GetTabStripModel();
+  tabs::TabInterface* active = model->GetActiveTab();
+  if (!active) return false;
+  std::vector<tabs::TabInterface*> shown = {active};
+  if (const auto split = active->GetSplit()) shown = model->GetSplitData(*split)->ListTabs();
+  return std::ranges::any_of(shown, [](tabs::TabInterface* tab) {
+    const auto* requests = permissions::PermissionRequestManager::FromWebContents(tab->GetContents());
+    return requests && requests->GetPromptBubbleViewBoundsInScreen();
+  });
+}
+
+class BrowserHoldDelegate final : public KeyHoldMonitor::Delegate {
+ public:
+  // Asked as the modifier goes down and again at the end of the time.
+  NSWindow* Window() override {
+    // A child window (the command bar, a dialog of a page, a bubble) that has the keyboard is no browser window. A sheet, an app-modal dialog and Chromium's own
+    // menus leave it with the browser's.
+    NSWindow* window = NSApp.active ? NSApp.keyWindow : nil;
+    if (!window || window.attachedSheet || NSApp.modalWindow || views::MenuController::GetActiveInstance() || OpenRecorders() > 0 || Sequences().waiting()) return nil;
+    if (!RunsFileKeys(window)) return nil;
+    // These two are in the browser's own window, or leave the keyboard with it.
+    auto* browser = BrowserOf(window);
+    return PeekShows(browser) || PermissionQuestionShows(browser) ? nil : window;
+  }
+  base::RepeatingCallback<bool(const std::string&)> AbsentIn(NSWindow* window) override {
+    auto* browser = BrowserOf(window);
+    return browser ? ModPanelKeyAbsentFor(browser) : base::RepeatingCallback<bool(const std::string&)>();
+  }
+  void Run(NSWindow* window, int command) override {
+    // From the timer, outside any event.
+    if (auto* browser = BrowserOf(window)) RunTriggerCommandNow(browser, command);
+  }
+  config::KeyHoldNow Keyboard() override { return KeyboardNow(); }
+  uint8_t Modifiers() override { return HoldModifiersOf(NSEvent.modifierFlags); }
+};
+
+KeyHoldMonitor& Holds() {
+  static base::NoDestructor<BrowserHoldDelegate> delegate;
+  static base::NoDestructor<KeyHoldMonitor> monitor(delegate.get());
   return *monitor;
 }
 }  // namespace
@@ -253,9 +315,13 @@ void StartKeySequences() {
   held->terminating = browser_shutdown::AddAppTerminatingCallback(base::BindOnce([] {
     held->feed.reset();
     Sequences().Shutdown();
+    Holds().Shutdown();
   }));
   held->feed = std::make_unique<SequenceFeed>(g_browser_process->local_state(),
-                                              base::BindRepeating([](const FileKeymap& keymap) { Sequences().SetKeymap(keymap); }));
+                                              base::BindRepeating([](const FileKeymap& keymap) {
+                                                Sequences().SetKeymap(keymap);
+                                                Holds().SetHolds(keymap);
+                                              }));
 }
 
 bool StartKeySequence(NSEvent* event) { return Sequences().Start(event); }

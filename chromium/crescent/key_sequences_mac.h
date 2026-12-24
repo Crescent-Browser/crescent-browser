@@ -46,6 +46,7 @@ class KeySequenceMonitor {
   void SetKeymap(const FileKeymap& keymap);
   // Whether the system hands this monitor any event.
   bool installed() const { return monitor_ != nil; }
+  bool observes() const { return observers_ != nil; }  // for the smoke
   bool waiting() const { return session_.waiting(); }
   // A key press where the browser looks up its keys. True when it is taken: it started a sequence, or is a repeat of a key that would.
   bool Start(NSEvent* event);
@@ -63,7 +64,7 @@ class KeySequenceMonitor {
   bool Apply(NSWindow* window, const SequenceStroke& stroke);
   void Ended();
   void OnTimer();
-  // Puts the monitor in while there is a wait or a key it took is still down, and takes it out otherwise.
+  // Puts the monitor in while there is a wait or a key it took is still down, and takes it out otherwise. AppKit may give none: then no wait begins.
   void Update();
   void Install();
   void Uninstall();
@@ -74,6 +75,7 @@ class KeySequenceMonitor {
   std::set<unsigned short> taken_;  // key codes of the keys taken that have not come up
   std::set<int> synthesized_taken_;
   NSWindow* __weak notice_window_ = nil;
+  bool no_monitor_ = false;  // AppKit gave none for the last first key, which went on, and so do its repeats
   id __strong monitor_ = nil;
   NSMutableArray* __strong observers_ = nil;
   base::WeakPtrFactory<KeySequenceMonitor> weak_{this};
@@ -84,6 +86,9 @@ std::optional<config::KeyChord> ChordOfKeyEvent(NSEvent* event);
 // Whether a key press is the input method's: one is composing, or, where the focus takes text, the key is a dead key or (with an input method on) types a
 // character. Never a key with Command or Control, unless something is being composed.
 bool KeyGoesToInputMethod(NSEvent* event, bool input_method_on);
+// Whether an input method composes text in the window's focus, and whether the page there holds the key of `event` with Keyboard Lock.
+bool TextIsBeingComposed(NSWindow* window);
+bool PageHoldsKey(NSWindow* window, NSEvent* event);
 // Whether the keyboard's input source is an input method, not a plain layout.
 bool MacInputMethodIsOn();
 

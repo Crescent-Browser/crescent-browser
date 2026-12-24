@@ -941,6 +941,61 @@ void SequenceLimit() {
   Check(off.warnings.empty() && off.triggers.size() == 100, "turned off is not in use" + All(off));
 }
 
+// The browser has a number for 200 entries. Keys come first, then sequences, buttons and swipes, then held modifiers.
+void EntryLimit() {
+  const Acting acting;
+  std::vector<std::string> ids = {"user.hold", "user.back", "user.swipe", "user.more"};
+  for (int i = 0; i < 260; ++i) ids.push_back("user.e" + std::to_string(i));
+  // Chords of the file, none of them kept by the system.
+  std::vector<std::string> chords;
+  for (std::string_view modifiers : {"Mod+Alt+", "Mod+Ctrl+", "Mod+Ctrl+Alt+", "Mod+Alt+Shift+", "Mod+Ctrl+Shift+", "Ctrl+Alt+", "Ctrl+Alt+Shift+"}) {
+    for (char key = 'A'; key <= 'Z'; ++key) {
+      const std::string chord = std::string(modifiers) + key;
+      if (key != 'Z' && ParseKeyTrigger(chord, Os::kMac).trigger) chords.push_back(chord);
+    }
+  }
+  auto quoted = [](const std::string& left, const std::string& right) { return "\"" + left + "\" = \"" + right + "\"\n"; };
+  auto keys = [&](size_t count) {
+    std::string text;
+    for (size_t i = 0; i < count && i < 150; ++i) text += quoted(chords[i], "user.e" + std::to_string(i));
+    // The rest as sequences.
+    for (size_t i = 150; i < count; ++i) text += quoted("Mod+Alt+Z " + std::string(1, static_cast<char>('A' + (i - 150) % 26)) + " " + static_cast<char>('A' + (i - 150) / 26), "user.e" + std::to_string(i));
+    return text;
+  };
+  auto resolve = [&ids](const std::string& text) { return ResolveKeybindings(text, Os::kMac, ids); };
+  auto too_many = [](size_t line, const std::string& what) {
+    return "line " + std::to_string(line) + ": \"" + what + "\" is ignored: the file already has keys for 200 entries, and there can be no more";
+  };
+  Check(chords.size() >= 150, "enough chords");
+
+  const std::string hold = "[macos]\n" + quoted("hold:Alt", "user.hold");
+  const KeybindingsResolved full = resolve(hold + keys(199));
+  Check(full.warnings.empty() && Trigger(full, "hold:Alt"), "200 entries" + All(full));
+  const KeybindingsResolved over = resolve(hold + keys(199) + quoted("mouse:4", "user.back"));
+  Check(over.warnings == Lines{too_many(2, "hold:Alt")}, "the held modifier has none left, and says so" + All(over));
+  Check(Trigger(over, "mouse:4") && !Trigger(over, "hold:Alt"), "the side button, lines after it, has its own");
+  // Of buttons, swipes and sequences the later line; a key, wherever it stands, before them.
+  const KeybindingsResolved later = resolve("[macos]\n" + quoted("mouse:4", "user.back") + keys(199) + quoted("gesture:swipe3_left", "user.swipe"));
+  Check(later.warnings == Lines{too_many(202, "gesture:swipe3_left")} && !Trigger(later, "gesture:swipe3_left"), "a swipe past them says so" + All(later));
+  Check(later.notes.size() == 1, "and does not say that it replaces Forward or Back");
+  const KeybindingsResolved key_last = resolve("[macos]\n" + quoted("mouse:4", "user.back") + keys(199) + quoted(chords[150], "user.more"));
+  Check(key_last.Find(Chord(chords[150])) && key_last.warnings.size() == 1 && Trigger(key_last, "mouse:4"), "a key at the end of the file has its own" + All(key_last));
+  // One entry has one number, whatever runs it, and what is no entry needs none.
+  const KeybindingsResolved again = resolve(hold + keys(199) + quoted("mouse:4", "user.hold") + quoted("mouse:5", "tab.new") + quoted("gesture:swipe3_up", "user.e7"));
+  Check(again.warnings.empty() && Trigger(again, "hold:Alt") && Trigger(again, "mouse:4") && Trigger(again, "mouse:5") && Trigger(again, "gesture:swipe3_up"),
+        "the same entries again, and a command" + All(again));
+
+  // A key past them does what it did, and a sequence past them takes no key.
+  const KeybindingsResolved gone = resolve("[macos]\n" + keys(200) + quoted("Mod+G A", "user.more") + quoted("Mod+G", "tab.new"));
+  Check(gone.warnings == Lines{too_many(202, "Mod+G A")} && gone.triggers.size() == 50, "the sequence is ignored" + All(gone));
+  Check(gone.Find(Chord("Mod+G")) && gone.Find(Chord("Mod+G"))->id == "tab.new" && gone.beneath.empty(), "and its first key runs its own line");
+
+  // What became of each line.
+  const KeybindingsReading reading = ReadKeybindings("[all]\n" + quoted("hold:Alt", "tab.new") + hold + keys(199) + quoted("mouse:4", "user.back"), Os::kMac, ids);
+  Check(reading.rows.size() == 202 && reading.rows[0].use == KeyRowUse::kOverridden && reading.rows[1].use == KeyRowUse::kSkipped && reading.rows[201].use == KeyRowUse::kUsed,
+        "the rows say which line is skipped");
+}
+
 // Settings changes chords only: what it may rewrite, and what it is told about.
 void SettingsAndTriggers() {
   const Acting acting;
@@ -983,11 +1038,11 @@ std::vector<std::string> NotYet(std::initializer_list<int> lines) {
   return out;
 }
 
-// What the browser acts on today: everything but holding a key.
+// What the browser acts on today: everything.
 void SwitchAsNow() {
-  for (KeyTriggerKind kind : kAllKinds) Check(KeyTriggerActs(kind) == (kind != KeyTriggerKind::kHold), "all but hold act");
+  for (KeyTriggerKind kind : kAllKinds) Check(KeyTriggerActs(kind), "every kind acts");
   Exactly(Resolve("[macos]\n\"hold:Alt\" = \"tab.new\"\n\"mouse:4\" = \"tab.next\"\n\"gesture:swipe3_up\" = \"tab.new\"\n\"Mod+Alt+G A\" = \"space.next\"\n"), {},
-          {std::string("line 2: ") + kNotYet, "line 3: replaces Back on that button"}, "a hold has its note; a button says what it replaces");
+          {"line 3: replaces Back on that button"}, "a button says what it replaces, and a hold, which did nothing before, says nothing");
 }
 
 // What a sequence's first chord means without it is kept, for a window where none of its sequences can run.
@@ -1269,6 +1324,7 @@ int main(int argc, char** argv) {
   TriggerLines();
   ClashRules();
   SequenceLimit();
+  EntryLimit();
   SettingsAndTriggers();
   SwitchAsNow();
   Beneath();

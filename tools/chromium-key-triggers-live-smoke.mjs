@@ -15,9 +15,13 @@
 //   boundSideButtonRunsInstead    mouse:4 is bound: the back button opens a tab, the page does not go back and sees neither the press nor the release.
 //   unboundSideButtonAsBefore     mouse:5 is not: the forward button goes forward.
 //   clickEndsTheWait              Mod+G, a click in the page, B: the B is typed.
+//   scriptHoldsRunNothing         hold:Alt is bound and the page is sent Alt going down, and up a second later: no command runs and the page sees both. A script's
+//                                 keys never pass the application's queue, where the monitor of held modifiers (key_hold_mac.h) is, so nothing here can show that a
+//                                 hold runs. This holds the other half: a script cannot make one run, and the line takes nothing from the page.
 // Not reachable here, for a person to try: a person's own keys (with an extension's shortcut and Keyboard Lock beside the first one, and a function key as the
 // first), dead keys and an input method, Escape in full screen, a three-finger swipe on a trackpad, a real mouse's side buttons, and the notice that shows what
-// can follow (it is the browser's own toast, outside any page).
+// can follow (it is the browser's own toast, outside any page). For a held modifier everything but the last check: the list is under "hold:" in
+// docs/implementation-status.md.
 //
 // The browser is always --headless=new. HOME, the browser's data folder and the config folder are new temporary folders, removed at the end. The browser reaches
 // this computer only. Only the browser this run started is ended.
@@ -76,6 +80,8 @@ await writeFile(resolve(config, 'keybindings.toml'), `[all]
 "Mod+G S" = "tab.duplicate"
 "Mod+T" = "tab.duplicate"
 "mouse:4" = "tab.duplicate"
+[macos]
+"hold:Alt" = "tab.duplicate"
 `);
 
 const environment = {...process.env, HOME: home};
@@ -110,7 +116,7 @@ try {
   const META = 4;
   // macOS's key codes (Carbon's kVK_ names): with one, the browser makes an AppKit event of the key, as for the other live tests' keys.
   // KeyA's is 0, which the protocol takes for none: that key goes to the page alone, so no sequence here has it.
-  const NATIVE = {KeyA: 0, KeyS: 1, KeyB: 11, KeyG: 5, KeyT: 17, KeyX: 7, Space: 49, Escape: 53};
+  const NATIVE = {KeyA: 0, KeyS: 1, KeyB: 11, KeyG: 5, KeyT: 17, KeyX: 7, Space: 49, Escape: 53, AltLeft: 58};
   const key = async (type, {name, code, windows}, modifiers = 0, text = undefined) => {
     assert.ok(code in NATIVE, 'no key code for ' + code);
     await page('Input.dispatchKeyEvent', {type, modifiers, key: name, code, windowsVirtualKeyCode: windows, nativeVirtualKeyCode: NATIVE[code],
@@ -277,6 +283,17 @@ try {
     return after;
   });
   // ---- End of the side buttons ----
+  await check('scriptHoldsRunNothing', async () => {
+    const ALT = 1, alt = {name: 'Alt', code: 'AltLeft', windows: 18};
+    await key('rawKeyDown', alt, ALT);
+    await sleep(1000);
+    await key('keyUp', alt);
+    await sleep(500);
+    const after = await state();
+    assert.equal(after.tabs, 1, 'a command ran');
+    assert.deepEqual([after.keys, after.ups], [['Alt'], ['Alt']], 'the page did not see the modifier');
+    return after;
+  });
 } finally {
   try { await cdp?.close(); } catch {}
   await child?.stop();
@@ -287,4 +304,4 @@ try {
 await mkdir(dirname(report), {recursive: true});
 await writeFile(report, JSON.stringify({results, failures}, null, 2) + '\n');
 console.log(JSON.stringify({results, failures}, null, 2));
-process.exitCode = Object.keys(failures).length || Object.keys(results).length !== 10 ? 1 : 0;
+process.exitCode = Object.keys(failures).length || Object.keys(results).length !== 11 ? 1 : 0;

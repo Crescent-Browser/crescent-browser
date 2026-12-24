@@ -3,6 +3,7 @@
 #include "crescent/settings_shortcut_catalog.h"
 #include <algorithm>
 #include <set>
+#include <string_view>
 #include "base/files/file_path.h"
 #include "base/functional/bind.h"
 #include "base/logging.h"
@@ -329,12 +330,21 @@ FileTrigger::FileTrigger(const FileTrigger&) = default;
 FileTrigger& FileTrigger::operator=(const FileTrigger&) = default;
 FileTrigger::~FileTrigger() = default;
 
+static_assert(kLastEntryKeyId - kFirstEntryKeyId + 1 == static_cast<int>(config::kMaxKeybindingEntries));
+
 FileKeymap BuildFileKeymap(const config::KeybindingsResolved& resolved, const std::set<std::string>& present) {
   FileKeymap keymap;
+  // Held modifiers come last, so that none takes the last number from a key, a sequence, a button or a swipe. (Of entries the reader lets no more through than
+  // there are numbers, with a warning; of modes, those that have a file always get one.)
+  const std::vector<config::KeyBinding> triggers = [&resolved] {
+    std::vector<config::KeyBinding> in_turn = resolved.triggers;
+    std::ranges::stable_partition(in_turn, [](const config::KeyBinding& binding) { return binding.trigger.kind != config::KeyTriggerKind::kHold; });
+    return in_turn;
+  }();
   std::map<std::string, int> entries;
   std::map<std::string, int> modes;
   // The modes that have a file get their numbers first, so that lines for ones that do not crowd out nothing.
-  for (const auto* lines : {&resolved.keys, &resolved.triggers, &resolved.beneath}) {
+  for (const auto* lines : {&resolved.keys, &triggers, &resolved.beneath}) {
     for (const config::KeyBinding& binding : *lines) {
       if (binding.target != config::KeyTarget::kMode || !present.contains(binding.id.substr(std::string_view(config::kModeKeyPrefix).size()))) continue;
       const int next = kFirstModeKeyId + static_cast<int>(modes.size());
@@ -396,7 +406,7 @@ FileKeymap BuildFileKeymap(const config::KeybindingsResolved& resolved, const st
     if (!number_of(binding, &key.command)) continue;
     keymap.keys[*accelerator] = key;
   }
-  for (const config::KeyBinding& binding : resolved.triggers) {
+  for (const config::KeyBinding& binding : triggers) {
     if (!config::KeyTriggerActs(binding.trigger.kind)) continue;
     FileTrigger trigger;
     trigger.trigger = binding.trigger;
@@ -413,6 +423,11 @@ FileKeymap BuildFileKeymap(const config::KeybindingsResolved& resolved, const st
 }
 
 const FileKeymap& ActiveFileKeymap() { return MutableFileKeymap(); }
+
+std::string KeybindingTargetId(int command) {
+  const auto target = ActiveFileKeymap().targets.find(command);
+  return target == ActiveFileKeymap().targets.end() ? std::string() : target->second;
+}
 
 namespace {
 
@@ -685,6 +700,12 @@ std::u16string ChordText(const config::KeyChord& chord) {
   return accelerator ? accelerator->GetShortcutText() : base::UTF8ToUTF16(config::KeyChordText(chord, kKeySystem));
 }
 
+// "Hold Option", with the name on the key. Only macOS has these lines.
+std::u16string HoldText(std::string_view modifier) {
+  const std::string_view key = modifier == "Alt" ? "Option" : modifier == "Ctrl" ? "Control" : modifier == "Cmd" ? "Command" : modifier;
+  return u"Hold " + base::UTF8ToUTF16(key);
+}
+
 }  // namespace
 
 std::u16string CommandDisplayName(const std::string& id) {
@@ -700,6 +721,10 @@ std::vector<std::u16string> ShortcutTriggersOf(const ConfigService* service, int
   if (!read) return triggers;
   for (const config::KeyBinding& binding : read->triggers) {
     if (!config::KeyTriggerActs(binding.trigger.kind) || binding.target != config::KeyTarget::kCommand || CommandNumber(binding.id) != command) continue;
+    if (binding.trigger.kind == config::KeyTriggerKind::kHold) {
+      triggers.push_back(HoldText(binding.trigger.device));
+      continue;
+    }
     std::u16string text;
     for (const config::KeyChord& stroke : binding.trigger.strokes) text += (text.empty() ? u"" : u" ") + ChordText(stroke);
     triggers.push_back(binding.trigger.kind == config::KeyTriggerKind::kSequence ? text : base::UTF8ToUTF16(config::KeyTriggerText(binding.trigger, kKeySystem)));

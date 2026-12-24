@@ -1111,6 +1111,15 @@
     "keep_loaded.h": {
       "provenance": "crescent"
     },
+    "key_hold_mac.h": {
+      "provenance": "crescent"
+    },
+    "key_hold_mac.mm": {
+      "provenance": "crescent"
+    },
+    "key_hold_smoke.mm": {
+      "provenance": "crescent"
+    },
     "key_sequences_mac.h": {
       "provenance": "crescent"
     },

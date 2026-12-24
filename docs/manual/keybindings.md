@@ -124,14 +124,12 @@ Your system's own settings, or another program, may take other keys; Crescent ca
 
 A line can also name a sequence of keys, a modifier held alone, a side button of the mouse or a three-finger swipe. The value is what any line takes: a command, one of your own, `""`, or a table with `priority`.
 
-Sequences, side buttons and swipes run their commands. **This version reads and checks `hold:` lines, but does not act on them yet.**
-
 ```toml
 # keybindings.toml
 [macos]
 "Mod+G A" = "space.previous"               # Mod+G, then A
 "Mod+G S" = "space.next"                   # Mod+G, then S
-"hold:Alt" = "sidebar.toggle"              # hold Alt alone
+"hold:Alt" = "sidebar.toggle"              # hold Option alone
 "gesture:swipe3_left" = "space.previous"   # a three-finger swipe
 
 [all]
@@ -141,7 +139,7 @@ Sequences, side buttons and swipes run their commands. **This version reads and 
 | Trigger | Written | Rules |
 | --- | --- | --- |
 | Sequence | two or three keys with one space between them | The first key is written like any other (it needs `Mod`, `Ctrl` or `Alt`, unless it is a function key). Later keys may be plain. No key in it may be Escape or one the system keeps. Two words that read as one key's name, such as `F 1` or `Right Shift`, are a mistake in one key and never a sequence. At most 100 sequences. macOS only. |
-| Hold | `hold:Alt`, `hold:Ctrl`, `hold:Shift`, `hold:Cmd`, `hold:Fn` | One modifier alone. macOS only. |
+| Hold | `hold:Alt`, `hold:Ctrl`, `hold:Shift`, `hold:Cmd`, `hold:Fn` | One modifier held alone for 0.4 seconds. macOS only. |
 | Mouse | `mouse:4`, `mouse:5` | The back and forward side buttons. |
 | Swipe | `gesture:swipe3_left`, `gesture:swipe3_right`, `gesture:swipe3_up`, `gesture:swipe3_down` | Three fingers. macOS only. |
 
@@ -152,6 +150,7 @@ On Linux and Windows a line that cannot work there is skipped, with the reason. 
 - The same trigger twice in one section: the first counts.
 - One sequence that is the start of another (`Mod+G A` and `Mod+G A B`): the longer one. To switch off a sequence of `[all]` on one computer, write it with `""` in that computer's section.
 - `hold:` with anything but one modifier: `hold works with one modifier key for now`.
+- All lines together can run at most 200 different entries (your own commands, SuperBoost commands and mod panels). Keys count first, then sequences, buttons and swipes, then held modifiers. A line that names one more is skipped.
 
 **Sequences in the browser.** After the first key Crescent waits 1.5 seconds for the next, and shows what can follow (`⌘G:  A Previous Space   S Next Space`). After a second key of a three-key sequence it waits 1.5 seconds again.
 
@@ -166,9 +165,21 @@ On Linux and Windows a line that cannot work there is skipped, with the reason. 
 - Keys that are in no sequence are not held back or changed.
 - A sequence whose command is not there (a mod's panel in a Profile without that mod) is as if its line were not in the file: a line or default for its first key alone works there again.
 
+**Held modifiers in the browser.** Hold the modifier alone for 0.4 seconds and its line runs, once, however long you go on holding.
+
+- Anything else before that ends it: another key, another modifier, the other key of the same modifier, a click, a drag, a scroll (also one that is still rolling), a swipe or a pinch. It starts again only when every modifier is up.
+- It does not start with a modifier that was already down when the window came to the front, or that goes down while a key or a mouse button is down.
+- It works in an ordinary browser window that has the keyboard. It does not work while a menu, a sheet, a dialog, a Peek, a page's question for a permission, the command bar or a recorder of shortcuts is open, while a sequence waits for its next key, or while an input method composes text. A page that holds the key with Keyboard Lock keeps it.
+- It does not work in a password field, or while another app has secure input on (a terminal with Secure Keyboard Entry, for example): macOS may then not say which keys are down. It does not work while **Sticky Keys** is on, because a tap then looks like a hold.
+- Caps Lock is not a modifier here. A modifier you moved to another key in **System Settings > Keyboard > Modifier Keys** counts as what it became.
+- Nothing is taken away: the page sees the modifier go down and up as before, and every key with it does what it did. The page may act on the modifier too, and cannot stop the line, so `priority` does not apply. Only Keyboard Lock keeps the modifier for the page.
+- What Crescent does with a held modifier goes on beside it. Ctrl+Tab still shows your recent tabs until you let go of Ctrl, a click with Cmd or Shift still does what it does, and holding Cmd+Q still quits: the key or click ends the hold. But if you hold the modifier for 0.4 seconds first, its line runs, and then the key or click works too. Crescent shows no hints or numbers for a modifier held alone; a website may, and still does. Option held while Crescent *opens* is [safe mode](config-folder.md), and runs no line.
+- **`hold:Alt` or `hold:Fn` is the better choice.** With `hold:Cmd`, `hold:Ctrl` or `hold:Shift`, holding the key for a moment before a click or a shortcut runs the line too. The Keybindings file tab says so beside such a line. macOS has its own use for Fn (the globe key): choose **Do Nothing** in **System Settings > Keyboard > Press globe key to** if you bind `hold:Fn`.
+- With no `hold:` line, Crescent does not watch for any of this. With one, it watches which modifiers are down, and other keys, clicks and scrolls only during the 0.4 seconds. It keeps and logs no key.
+
 **Buttons and swipes in the browser.** A side button works over a page, in an ordinary window; the command runs as the button comes up over the page it went down on. A button or swipe with a line does that and no longer goes back or forward; with `""` it does nothing; without a line it does what it did. Only a three-finger swipe on a trackpad counts. macOS gives Crescent one only when the system does not use it itself: in **System Settings > Trackpad > More Gestures**, "Swipe between pages" needs three fingers, and Mission Control and the full-screen app swipes need another number. `priority` does not apply to sequences, buttons or swipes: they never go to the page first.
 
-**Notes.** `crescent config check` notes under `keybindings.toml` what a line takes over (`Mod+G no longer runs Find Next; it starts a sequence`, `replaces Back on that button`), and gives each `hold:` line `not used yet; this version reads it but does not act on it, so nothing changes`. Notes are not counted as warnings and do not show in **Settings > Advanced**. [The Keybindings file tab](#the-keybindings-file-tab) says the same things beside the lines.
+**Notes.** `crescent config check` notes under `keybindings.toml` what a line takes over (`Mod+G no longer runs Find Next; it starts a sequence`, `replaces Back on that button`). Notes are not counted as warnings and do not show in **Settings > Advanced**. [The Keybindings file tab](#the-keybindings-file-tab) says the same things beside the lines.
 
 ### Mistakes
 
@@ -184,7 +195,7 @@ Each row shows the command's keys and where each comes from: **Default** (Cresce
 
 - **Record a key** and it replaces the command's keys: one line for the new key, and a `""` line for each default or preset key it replaces. Other keys you had written for that command are removed. Who gets the key first is written on the same line, as `{ command = "…", priority = "…" }`, when you choose it.
 - **A key that is in use** is refused, whether a default, the preset or your file gives it, however your file spells it (`Mod+J`, `Cmd+J`). A default key your file turned off is free.
-- **Lines of a sequence or another [trigger](#more-ways-to-trigger)** show in the command's row (`⌘G A · File`), and are never written or removed by Settings. It refuses to record the first key of a sequence, or to set that key's priority.
+- **Lines of a sequence or another [trigger](#more-ways-to-trigger)** show in the command's row (`⌘G A · File`, `Hold Option · File`), and are never written or removed by Settings. It refuses to record the first key of a sequence, or to set that key's priority.
 - **Reset This Shortcut** gives the command its default and preset keys on this computer. It removes the lines of your own section that bind the command, and the `""` lines for its default and preset keys. It **never changes `[all]`**: where a line there would still change the command, it adds a line to your section that says otherwise (`""` for a key that `[all]` adds to the command), so other computers sharing the file keep theirs. If a line of yours gave one of its default keys to another command, that line stays and Settings says so.
 - **Reset All Shortcuts** does that for every command. Lines for your own commands (`user.`) and `preset` stay.
 
@@ -196,12 +207,11 @@ Settings writes only into this computer's own section (`[macos]`, `[linux]` or `
 
 | The note | What it means |
 | --- | --- |
-| `adds a key for Find in Page` | The key did nothing before. |
+| `adds a key for Find in Page` | The key did nothing before. A held modifier says `adds a held key for …`, and for Cmd, Ctrl and Shift also that `hold:Alt` or `hold:Fn` is the better choice. |
 | `was Downloads` | The key was Downloads by default (your preset counted in). |
 | `the same as the default` | The line changes nothing. |
 | `line 31 in [macos] wins` | Another line, or a choice saved in Settings, decides. |
 | `not used on this Mac` | The line is in the section of another system. |
-| `not used yet; …` | This version reads the line and does not act on it (`hold:`). |
 | a sentence with a warning sign | The line is skipped, or has a mistake, and why. What starts with `on macOS:` (or another system) is wrong there and not here. |
 
 - A bar marks a line that changes a default, and a sign marks a warning. **Only changes** hides every other line.

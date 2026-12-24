@@ -23,8 +23,8 @@ enum class KeyLineKind {
   kSame,         // what the key does by default anyway
   kOtherSystem,  // in a section of another system
   kOverridden,   // this system's section, or a choice saved by Settings, wins
-  kNotActedOn,   // read, but not used by this version (hold:)
-  kAdds,         // a key, sequence, button or swipe that did nothing by default
+  kNotActedOn,   // read, but of a kind this version does not run (none, today)
+  kAdds,         // a key, sequence, held modifier or swipe that did nothing by default
   kOmits,        // omit_defaults
   kPreset,       // preset
   kTurnsOff,     // ""

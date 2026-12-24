@@ -175,16 +175,25 @@ std::optional<DeviceAction> BoundDevice(const FileKeymap& keymap, config::KeyTri
   for (const FileTrigger& trigger : keymap.triggers) {
     if (trigger.trigger.kind != kind || trigger.trigger.device != device) continue;
     if (absent && trigger.command && IsKeybindingTargetId(*trigger.command) && absent.Run(trigger.id)) return std::nullopt;
-    return DeviceAction{trigger.command};
+    return DeviceAction(trigger.command, trigger.id);
   }
   return std::nullopt;
 }
+
+DeviceAction::DeviceAction() = default;
+DeviceAction::DeviceAction(std::optional<int> run, std::string target) : command(run), id(std::move(target)) {}
+DeviceAction::DeviceAction(const DeviceAction&) = default;
+DeviceAction& DeviceAction::operator=(const DeviceAction&) = default;
+DeviceAction::~DeviceAction() = default;
+
+SideButtons::SideButtons() = default;
+SideButtons::~SideButtons() = default;
 
 bool SideButtons::Down(int button, uint64_t page, const std::optional<DeviceAction>& bound) {
   std::optional<Held>& held = held_[button == 5 ? 1 : 0];
   held.reset();
   if (!bound) return false;
-  held = Held{page, bound->command};
+  held = Held{page, *bound};
   return true;
 }
 
@@ -194,7 +203,7 @@ SideButtons::Release SideButtons::Up(int button, uint64_t page, const std::optio
   Release release;
   if (!press || press->page != page) return release;
   release.taken = true;
-  if (bound && bound->command == press->command) release.run = press->command;
+  if (bound == press->action) release.run = press->action.command;
   return release;
 }
 

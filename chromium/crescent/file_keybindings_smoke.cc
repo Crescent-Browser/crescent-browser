@@ -545,6 +545,16 @@ void SettingsPage() {
   Check(!Has(Read(file), "command_bar.open") && !Has(Read(file), "Mod+T"), "its lines are gone");
   Check(WaitUntil([&] { return keys() == shipped; }), "the shipped key is back");
 
+#if BUILDFLAG(IS_MAC)
+  // ---- The lines that are not one key, as a command's row names them ----
+  world.Write("keybindings.toml",
+              "[macos]\n\"Mod+G A\" = \"page.find\"\n\"hold:Alt\" = \"page.find\"\n\"hold:Ctrl\" = \"page.find\"\n\"hold:Cmd\" = \"page.find\"\n\"hold:Shift\" = \"page.find\"\n"
+              "\"hold:Fn\" = \"tab.new\"\n\"mouse:4\" = \"page.find\"\n");
+  const std::vector<std::u16string> named = {u"\u2318G A", u"Hold Option", u"Hold Control", u"Hold Command", u"Hold Shift", u"mouse:4"};
+  Check(WaitUntil([&] { return crescent::ShortcutTriggersOf(service.get(), IDC_FIND) == named; }), "a command's sequences, held modifiers and buttons");
+  Check(crescent::ShortcutTriggersOf(service.get(), IDC_NEW_TAB) == std::vector<std::u16string>{u"Hold Fn"}, "each command has its own");
+#endif
+
   // ---- A file with a mistake is not touched ----
   before = "# mine\n[all]\n\"Mod+K\" = \n";
   world.Write("keybindings.toml", before);

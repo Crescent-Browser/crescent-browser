@@ -3791,7 +3791,7 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
         matches |= ShortcutSearchMatches(shortcut_query_, label, name);
         text += (text.empty() ? u"" : u",  ") + name + u" · " + std::u16string(ShortcutKeySourceName(key.source));
       }
-      // Its sequences, mouse buttons and swipes: lines of the file only, which Settings shows and never changes.
+      // Its sequences, held modifiers, mouse buttons and swipes: lines of the file only, which Settings shows and never changes.
       for (const std::u16string& name : ShortcutTriggersOf(ConfigService::Get(), entry.id)) {
         matches |= ShortcutSearchMatches(shortcut_query_, label, name);
         text += (text.empty() ? u"" : u",  ") + name + u" · File";
