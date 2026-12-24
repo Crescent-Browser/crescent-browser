@@ -173,7 +173,7 @@ Taken: step 2 redesigned; the choice of the account's Profile moved into step 1;
 
 Not taken as written:
 - *Today tabs of a Profile that was not open at quit may not come back.* Tried on a build: they do, by icon, by menu and from the command line. The Dock, with that Profile the last one used, was not tried and is in the scenarios.
-- *The rule `MAP * ~NOTFOUND`.* The tilde is read as a host name and may ask the network (`chromium-test-process.mjs`). It is `^NOTFOUND`.
+- *The rule with a tilde in place of the caret in the catch-all.* The tilde is read as a host name and may ask the network (`chromium-test-process.mjs`). It is the caret.
 
 **The second review** (steps 7 and 8 new, step 0 in detail): "pass with changes". Checked in the code and taken: the two kinds of removal careful mode missed, its trigger, and how the two directions differ; the open tabs of a Profile with no window; the hash, the answers, acting once, the exact match, and the pages that are never closed in step 8; *keep both* as the default in step 5; more scenarios.
 

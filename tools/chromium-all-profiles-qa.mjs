@@ -93,12 +93,13 @@ function startHub() {
   hub.stdout.on('data', d => hubOut.push(d.toString())); hub.stderr.on('data', d => hubOut.push(d.toString()));
 }
 const stopHub = async () => { hubSay('quit'); await pause(700); hub.kill('SIGTERM'); await pause(1500); };
-let launchedAt = 0;
+let launchedAt = 0, pendingFirst = null;
 async function startBrowser(extra = []) {
   await rm(join(profileDir, 'DevToolsActivePort'), {force: true});
   launchedAt = Date.now();
   browser = launchTestBrowser(binary, profileDir, null, 'Default', ['--crescent-join-hub-qa', '--crescent-check-removals', '--crescent-join-hub-qa-pair=' + files.code, '--crescent-mac-sync-qa=' + files.trace,
     '--crescent-mac-sync-qa-edits=' + files.edits, '--headless=new', '--disable-features=SystemNotifications,MacAppCodeSignClone', ...extra]);
+  pendingFirst = firstWindowMs();
 }
 const editsSeen = async () => (await trace()).filter(e => e.event === 'qa-edits').length;
 async function edit(list, ms = 90000) {
@@ -192,6 +193,41 @@ async function noStray(scenarioName) {
 }
 const descendants = (live, id) => { const out = [id]; for (let i = 0; i < out.length; i++) for (const n of live.values()) if (n.parent === out[i]) out.push(n.id); return out; };
 
+// ---- measurements ----
+// The time from the start of the process to the first page of a window, and the memory of every process of the browser (resident size, summed).
+async function firstWindowMs() {
+  const t0 = launchedAt;
+  for (let i = 0; i < 600; i++) {
+    try {
+      const [port] = (await readFile(join(profileDir, 'DevToolsActivePort'), 'utf8')).trim().split('\n');
+      const list = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json();
+      if (list.some(t => t.type === 'page')) return Date.now() - t0;
+    } catch {}
+    await pause(50);
+  }
+  return null;
+}
+function rssMb() {
+  try {
+    const out = execFileSync('ps', ['-axo', 'pgid=,rss=']).toString().split('\n').map(l => l.trim().split(/\s+/).map(Number));
+    return Math.round(out.filter(([pgid]) => pgid === browser.pid).reduce((sum, [, rss]) => sum + (rss || 0), 0) / 1024);
+  } catch { return null; }
+}
+const measures = {};
+// Two quiet minutes: what this computer looks at, applies and writes while nothing is done (the trace's events, and the files of the data folder that changed).
+async function quietMinutes(label, seconds = 120) {
+  const before = (await trace()).length;
+  const marker = join(dir, 'quiet-marker'); await writeFile(marker, '');
+  const t0 = Date.now();
+  await pause(seconds * 1000);
+  const events = (await trace()).slice(before);
+  const count = name => events.filter(e => e.event === name).length;
+  let changed = 0;
+  try { changed = Number(execFileSync('sh', ['-c', `find "${profileDir}" -type f -newer "${marker}" 2>/dev/null | grep -v -E "DevToolsActivePort|trace" | wc -l`]).toString().trim()); } catch {}
+  measures[label] = {seconds, looks: count('look'), pulls: count('pull'), applied: count('applied'), published: count('published'), eventsInAll: events.length, filesChanged: changed, rssMb: rssMb()};
+  log('quiet', label, JSON.stringify(measures[label]));
+}
+
 // ---- setup ----
 async function setup() {
   await mkdir(join(profileDir, 'Default'), {recursive: true, mode: 0o700});
@@ -206,6 +242,8 @@ async function setup() {
   // The first pull makes the Hub's other Profiles here, each with a window of its own, and brings in everything.
   await until(async () => { const s = await lastState(); return s && s.nodes.some(n => n.id === lib[3].pins.at(-1)) && s.nodes.some(n => n.id === lib[2].pins.at(-1)) && s.nodes.some(n => n.id === lib[1].pins.at(-1)) && s.nodes.some(n => n.id === lib[0].pins.at(-1)); }, 'the library arrived', 600000, 3000);
   await pause(5000);
+  measures.firstWindowMs = await pendingFirst;
+  measures.rssAfterSetupMb = rssMb();
   for (let k = 0; k < 4; k++) lib[k].local = await folderOf(k);
   log('folders', lib.map(l => l.local).join(', '));
 }
@@ -316,6 +354,11 @@ const scenarios = {
     const missing = made.filter(u => !urls.has(u));
     record('kills', 'every pin made before a kill that took effect is on the Hub, or was never made (no pin made twice)', [...hubNow.values()].filter(n => made.includes(urlOf(n))).length <= made.length, `${made.length - missing.length} of ${made.length} reached the Hub`);
   },
+  async quiet() { await quietMinutes('quiet-with-windows'); for (let k = 1; k < 4; k++) { closedProfiles.add(k); await opNoWait([{op: 'close-windows', profile: lib[k].local}]); await pause(1500); }
+    await pause(10000);
+    await quietMinutes('quiet-three-profiles-with-no-window');
+    for (let k = 1; k < 4; k++) { await opNoWait([{op: 'open-window', profile: lib[k].local}]); closedProfiles.delete(k); }
+    await pause(5000); },
   async 'split-pair'() {
     const before = (await hubTree());
     const pagesOf = (tree, s) => [...tree.values()].filter(n => n.parent === s && !inTrash(tree, n)).length;
@@ -351,8 +394,9 @@ try {
   results.push({scenario: 'setup', what: 'ran', ok: false, more: String(error.message ?? error)});
 } finally {
   const failed = results.filter(r => !r.ok);
+  console.log('MEASURES ' + JSON.stringify(measures));
   console.log(`\n${results.length - failed.length} of ${results.length} checks passed; data in ${dir}`);
-  if (outFile) await writeFile(outFile, JSON.stringify({scale, results}, null, 1));
+  if (outFile) await writeFile(outFile, JSON.stringify({scale, results, measures}, null, 1));
   try { await browser?.stop(); } catch {}
   try { hubSay('quit'); await pause(500); hub?.kill('SIGTERM'); } catch {}
   process.exit(failed.length ? 1 : 0);
