@@ -1,0 +1,178 @@
+# Every Profile, on every computer, whatever windows are open
+
+Status: plan, 2026-12-23. **Step 0 is done another way (2026-12-25, #167):** deletions carry their own marks (removals-without-questions.md), so there is no careful mode; read what follows about it as history. Step 7 is built (#135). Written against main 8f307aeb. Reviewed by Fable 5.2 against the code the same day ("go with changes"); its findings were checked and are in this version (section 8). A second review the same day passed it with changes, also in here, and let step 0 start.
+
+**The owner's decisions (2026-12-23).** Sync runs whenever Crescent runs, from launch on, with or without a window of the Profile the account is signed in on. Every Profile on the account syncs across the person's computers on one Crescent Cloud, not only the signed-in one. The person's tabs, pins, folders and Spaces must never be lost or changed by this work.
+
+## 1. What is true today
+
+Read in the code, and seen on a Mac with v0.1.5, a Crescent Cloud library and four Profiles with one Space each.
+
+- **All Profiles already sync,** except one managed by an organization and any other Profile that is itself signed in. `MacSync::KeepLibraryWhole` puts every Profile of the Mac that made a Cloud library into it, and makes the library's Profiles on the other Macs (mac-to-mac-sync.md section 19).
+- **One pull covers them all.** The replica on disk (`SyncReplicaService`) holds the whole library, whichever Profiles are loaded.
+- **The engine runs only while the signed-in Profile is loaded** (`MacSync::Eligible`). Since #132 it stays loaded after its last window closes, unless another loaded Profile is signed in too.
+- **A Profile is read, and written to, only through a window.** `CollectPublishSnapshot` lists a Profile with no window but does not cover it, so nothing of its pins is sent. A round with no linked Profile in a window ends as `kNeedsWindow` before anything is applied. What others changed waits in the replica until a window opens. Then it is applied in the same round, before anything is sent.
+- **A send goes through a queue on disk.** The round puts its commands in the replica's outbox, and `published.json` moves on once the replica has them, sent or not.
+- **Today tabs of a closed Profile come back** after a quit and a relaunch, opened by its Space icon, by the Profiles menu or from the command line (tried on a build of this main, two Profiles, 2026-12-23).
+
+## 2. The gaps
+
+| # | Gap | What the person sees |
+|---|---|---|
+| G1 | Nothing starts the account at launch but a window of the signed-in Profile (`settings_services.cc`: `ForProfile(browser->GetProfile())->StartLinking()`) | Crescent opens on Work only: nothing syncs, in any Profile, and nothing says so |
+| G2 | A pin change is sent after it has held still for two looks more (about 10 s, longer with a big library), and at least 15 s after the last send. A Profile whose last window closes first is no longer covered | Pin a page in Home, close Home: other computers get it only when Home is opened here again |
+| G3 | The names and icons of Spaces in a Profile with no window are not brought up to date | The Space row shows an old name |
+| G4 | Two Profiles signed in to the same account stop sync (`SignedInProfile` wants exactly one), and on a Hub neither can sign out | Sync is off with no reason given |
+| G5 | A computer that joined an existing library keeps its earlier Profiles to itself (`LibraryMemory::local_only`), found only in each Profile's own Settings | A Profile that never reaches the other computers |
+| G6 | A computer joined to a self-hosted Hub cannot add Profiles of its own (`CloudAccount::AddHostedProfile` is for Cloud) | The same, and with no button |
+| G7 | "Unreachable" stands for nearly any failed pull | As on 2026-12-23: a local fault read as a network one |
+
+**A danger that is there already.** After a start that restores only part of a Profile's pins, the missing ones read as unpinned and are sent as removals (#124, open, not yet built on a Mac). The limit that makes sync ask is more than 25 things **and** more than a quarter of the Profile, in both directions. In a Profile of 740 pins up to 185 can go without a question, and in one of 25 or fewer all of them can. Everything below makes more Profiles sync more of the time, so this is fixed first.
+
+## 3. Rules that hold throughout
+
+1. **A removal is sent only for something the person removed.** "Not seen" is never "removed".
+2. **A send never undoes what the replica holds and the Profile has not taken in yet.** With a window it is applied first. Without one, a change is compared with what was last published, so only what this computer changed is sent.
+3. **No window is made for a Profile that has saved tabs on disk** (`WantsNeverShownWindow`): it would stand where its tabs belong.
+4. Today tabs stay each computer's own. Other computers see them in the list of open tabs, as now. Only the computer that has a tab closes it; another may ask (step 8).
+5. Private windows, passwords, cookies and site data never sync, as now.
+6. A Profile managed by an organization, signed in to another account, ephemeral, or being deleted does not join by itself, as now.
+
+## 4. The work, in order
+
+Each step is its own pull request with its tests, and is useful alone.
+
+**Step 0. Safety.**
+- **#124.** Build and test it on a Mac, and merge it. It keeps each Profile's pin list on disk (`crescent.kept_pins`), and only a real unpin, a deleted Space or folder, or a move takes a pin off it. On the first start after that update, a pin the browser lacks is brought back until the Profile has been planned once. So a pin unpinned in the old version's last seconds may come back; none is lost.
+- **Careful mode** holds *every* removal for the person, in both directions, and shows the list. Built on #124, which changes the same lines.
+  - **What it holds.** The hold that exists counts pins, folders and Spaces and nothing else. Careful mode adds the two it misses: a pin another computer unpins (`kUnpin` in `apply.cc`, outside the set the hold counts), and the deletion of a whole Profile (`CountDropped` skips it).
+  - **On send,** the Profile with a removal in it waits whole, so one deliberate unpin stops everything that Profile sends until it is answered. So the question is shown in the window, not only in Settings, and names the pages. **On arrival,** only the removals wait, and the rest of the Profile is applied.
+  - **When.** A value in Local State, on when it is absent, read before the first round. It is on after an update that changes sync (a sync version number says which), until two starts have each had a round that reached every linked Profile. A crash loop does not use the two up. A switch in Settings > Account turns it on or off at any time.
+  - **How.** One field in `ApplyOptions` and one argument of `FilterSend`, used by the joined computer (`mac_sync.cc`) and by the one that hosts a Hub (`phone_sync.cc`).
+  - **A long wait** loses and doubles nothing, by reading: held things are neither removed nor sent back, and a larger set than the one answered is asked about again. One case to test: a thing purged from the vault while it waits stays on this computer only.
+- What a removal does at worst, as now: a pin removed elsewhere is unpinned here and its tab stays open; the pages of a deleted Space go to the Archive.
+
+**Step 1. The account starts with the browser (G1), one per browser (G4).**
+- **Which Profile.** One rule, as a pure policy: the one that hosts the Hub, else the one recorded for the pairing, else `Default`, else the lowest folder. `SignedInProfile` uses it instead of wanting exactly one, and the hold of #132 follows it. Other Profiles signed in to the same account sync as ordinary Profiles (`LibraryWorkNow` leaves every signed-in one out today) and may sign out at any time. Profiles signed in to different accounts stay a conflict.
+- **When.** At the end of startup, with a window or without one, once no Profile is restoring. If Local State has a saved pairing or a Hub, and the Profile the rule picks is not loaded, it is loaded with `LoadProfileByPath` under a keep-alive of the loader's own, and `StartLinking` is called. No window is made; `LoadForLibrary` does the same today.
+- **After the load** the account id of its session must be the pairing's. Then `HoldProfileForSync` takes over. Otherwise the Profile is let go.
+- A failed load rests 15 s, doubling to 10 min. Not while Welcome is open, and not for a Profile that is marked for deletion, ephemeral or gone.
+- The last-active Profiles in Local State and the windows that open at startup must be the same with and without this.
+- Cost: one more Profile in memory, with its extensions, which start with it. Limit: no slower first window, and under 150 MB more with the account Profile's own extensions.
+
+**Step 2. The last change is not left behind (G2).** A round may cover a linked Profile that is loaded with no window: its Spaces and folders come from its preferences, as they do now, and its pins from `crescent.kept_pins`. When its last window closes, the Profile is kept loaded until a round has put its changes in the outbox, or for at most 2 minutes. It is the same round and the same queue as today.
+- Covered only if the kept list exists and `FlushPinSync` has run.
+- **It speaks for pins, folders and Spaces only, never for open tabs.** A covered Profile that lists no tabs closes all its rows on the other computers (`publisher.cc`), and one with no window lists none.
+- **Split views.** The kept list drops them, so such a Profile must leave the splits the library has untouched. Otherwise they become loose pins on the other computers.
+- Not a snapshot in the moment the window closes, as this plan first had it. The page can still cancel the close, the collector leaves out a window that is going, and a second writer would race with a round for `published.json`.
+- A quit needs nothing: the next start restores the windows and sends the difference.
+
+**Step 3. A Profile with no window is up to date the moment it opens (G3).**
+- Names, emoji and icons of Spaces and Profiles come from the replica for Profiles with no window, for display in the Space row and the Spaces board. Preferences of a Profile that is not loaded are never written.
+- When a window opens, its waiting changes are applied before its first send, as today. New is only the goal: shown within 2 s for 1,000 pins.
+- Opening a window for every Profile in the background is **not** proposed (rule 3, and memory).
+
+**Step 4.** Moved into step 1, which does not hold without it: with two Profiles signed in, sync would start at launch and stop when the second one opens.
+
+**Step 5. All Profiles by default (G5, G6).**
+- **A Profile made after a computer joined** goes in by itself, as now.
+- **Profiles it had before it joined** are asked about once, in the join screen: a list with every one ticked, "These will be added to your library", and one button. What is unticked stays on that computer and keeps **Sync this Profile** in its Settings. One whose name matches a Profile of the library asks: merge, or keep both (owner rule of 2026-12-11). *Keep both* is chosen, as a merge cannot be undone. With more than 8, the first 8 are ticked and the list says why.
+- **A computer that joined with an earlier version** and still keeps Profiles to itself gets the same list once, in a card in the window. Nothing is uploaded before the button is pressed, and closing the card adds nothing.
+- **A self-hosted Hub, later:** a joined computer may add a Profile, as on Cloud. It has a publisher of its own (`phone_sync.cc`), so it is planned by itself. Needs a check of what the Hub accepts from a member (`HubServer`), and an older Hub must refuse it cleanly.
+- The limit of 8 Profiles made by themselves stays. The rest are **Add** rows.
+
+**Step 6. Settings says what is true (G7).** Its first half, the state of each Profile and the real reason of a failure, ships with step 1: without it nobody can see the gaps close. Settings > Account lists every Profile of this computer as *Synced*, *Waiting for a window*, *Only on this computer* (with **Add**) or *Not synced, because…*. "Unreachable" is said only when a request got no answer. Other failures say what failed.
+
+**Step 7. Rows of other computers' tabs (owner, layout A).** The section "On your other computers" stays under Today. The heading of each computer goes; each row has an icon of the device at its right end (a screen, or a phone), with the tooltip "Open on <name>" and the same in its accessible name. With the pointer or the keyboard on the row, the icon moves left and "×" takes the end. Rows stay in the order of the computers. A click opens the page here, as now. The "last updated" words of a silent device move to the tooltip.
+
+**Step 8. "×" archives the tab where it is open (owner).** This replaces rule 3 of `docs/device-open-tabs.md` ("no remote control of another device's tabs"), by the owner's decision, for this one act.
+- **Asking first.** "Archive “<title>” on <name>? It is open on <name>. Archiving it closes the page there too." Buttons *Archive* and *Cancel*; *Cancel* and Escape change nothing.
+- **A request, not a command.** The reducer goes on refusing one device's write to another's tab (`NOT_OWNER`). The asking computer puts a record in the `settings` collection, as icons and looks do (SPEC 6.11 to 6.13): `closetab.<32 hex>` = `{v:1, tab, holder, url_hash, asked_by, at}`, sealed as everything is. The hash is SHA-256, as an address may be longer than a record. It needs no new op, collection or reader version, so v0.1.5 and today's phones keep it and pass it on. A new op or a higher `minReaderVersion` would stop them at that command, and is ruled out.
+- **The holder acts, once.** Only the device named as `holder` does anything. It archives the tab with `CloseTabsIntoArchive` if exactly one tab has both that id and that address, and it is a Today tab of its own (never a pin, a Favorite or part of a split). The keys it has handled are kept on disk, so a tab taken back out of the Archive is not closed again by an old request.
+- **The answer.** The holder writes `done` or `refused:<why>` in the record. The asking computer then deletes it. "The record is gone" is never read as an answer.
+- **Pages with something to lose** are not closed: what tab discarding protects (typed text, sound, a capture, a call, a download), a page with a "Leave site?" question, and a tab used in the last few minutes. The asking computer says "<name> kept it open. It may have unsaved changes."
+- **A Profile with no window** on the holder: `CloseTabsIntoArchive` needs one, so the request waits.
+- **A holder that is away.** The row reads "Will be archived when <name> is online", with *Undo*, which deletes the record. A request older than 7 days is dropped by both (an hour is allowed for clocks that differ).
+- **A holder that cannot do it** (an older version, a phone until its app has it): the holder says that it can in a record of its own, `closetab.can.<device>`, with its version and a date. Without it, or when the device has been silent for 14 days, the row has no "×".
+- **Where it goes.** Into the Archive of the computer that had it, and, once it has answered `done`, an entry in the Archive here, so that the person who archived it finds it.
+- Limits: at most 100 open requests; a request made twice for a tab is one. Nothing is ever asked by a rule or a timer, only by a person's click.
+- SPEC gets a section 6.14 with vectors before any code. It adds the put and the delete of these keys to what a joined desktop may send.
+
+## 5. Tests
+
+**A. Rules** (`mac_sync_smoke`, `cloud_account_smoke`, `phone_sync_collect_smoke`, core tests): which Profile is started at launch; which is the account's; what a closing Profile may send; that no list, restore state or missing file ever yields a removal.
+
+**B. Two browsers on the Mac mini.** Two user data folders of one packaged build stand for two computers. No harness drives a browser against the sync Worker today, so `tools/chromium-all-profiles-qa.mjs` is real work, and comes before step 1.
+- The browser takes only the production and dev addresses for Cloud sync. The stand-in accounts service is served as `accounts-dev.crescentbrowser.com` and the real Worker under Miniflare as the sync-dev host, both on loopback with a certificate and host rules, as `chromium-hosted-lookup-qa.mjs` does for accounts. The rule for every other host is `MAP * ^NOTFOUND`.
+- Pinning, unpinning, closing the last window and reopening from the Dock or a menu are done as real input in a visible window. The QA edits of today go around them.
+- What was sent is read by a third member, a native-core replica in the same vault. The vault is encrypted, so the Worker cannot be asked.
+- A large library: four Profiles with one Space each, 600, 630, 740 and 10 pins, 135 folders, some split views, Favorites, the same address in two Profiles, and about 1,100 Today tabs. All synthetic.
+- Cloud only. The self-hosted Hub gets the tests it has (`chromium-mac-sync-qa.mjs`) and the no-window test of #132.
+
+After every scenario one checker compares, on A, on B and in the vault, the full list of pins, folders, Spaces, Favorites, order and names per Profile. It also reads every command the third member received and fails on any removal the scenario did not make, and compares Today tabs with those before.
+
+| Scenario | Passes when |
+|---|---|
+| Launch A with a window of Work only; change Work, and change Home on B | Both arrive; no window of the signed-in Profile was made |
+| Close each Profile's last window 1 s after a pin, a rename, a move and an unpin | B has all four changes without A opening that Profile |
+| The same, then quit at once; and then kill the process | They arrive now or after the next start; never lost, never doubled |
+| B edits all four Profiles while A has none open; then open each on A | Shown within 2 s, and A's first send undoes nothing |
+| Kill A at random moments, 50 times, during restore, close and send | The checker finds the same library every time |
+| Restore that brings back only part of the pins (#124) | No removal is sent; the missing pins come back |
+| Two Profiles signed in; sign one out; sign out the last | Sync goes on; then stops, with everything still on this computer |
+| B joins with Profiles of its own, one with a matching name | Asked once; nothing merged or uploaded without an answer |
+| Offline for an hour, both sides edited, back online | The union of both, no duplicates |
+| A new build on A and v0.1.5 on B | The same library; this is what the owner has while updating |
+| The phone's client edits during all of this | Nothing lost |
+| Two windows of one Profile; one closes | No change is sent that nobody made |
+| B deletes a Space, then a Profile, that has no window on A | A shows it on opening, and never sends it back |
+| "Leave site?" cancels the close of the last window | Nothing is sent as if it had closed |
+| The first start after #124, with no kept list; `published.json` damaged; the disk full | No removal is sent |
+| A split pair in a Profile, whose last window closes | Still a split on B |
+| A Profile closed, the app quit and started again, the Profile opened by icon, menu and Dock | Its Today tabs are back (icon and menu pass today) |
+| Archive a tab from B: A online; A asleep, then awake; A on v0.1.5; undone before A wakes | Closed on A once and in its Archive; the same later; no "×" offered; nothing closed |
+| The same where A's tab has moved to another page, was pinned, is in a split, has typed text, or was closed already | A keeps it (or has nothing to do), and B says so |
+| Two computers ask for the same tab; the request is replayed; the record is damaged or names another device | At most one close, of that tab only |
+| A tab archived from B is taken out of the Archive on A | It stays open |
+| Two tabs with one identity; a Profile with no window on the holder; the holder is a Hub Mac | Neither is closed; it waits; it works the same |
+| Careful mode on a Hub Mac, both directions; a hold across a restart; a pin another computer unpins; a deleted Profile; a thing purged while it waits | Each is held and listed |
+| A Profile's last window closes with its tabs shared | Its pins are sent; its rows on the other computers follow the rule of today, and no other row goes |
+| Every scenario with careful mode on | No removal passes without an answer |
+| 12 hours with edits every few minutes and Profiles opened and closed | Same library; memory and request counts level |
+
+Each run is also made on the build before the change, where the matching gap must show. A test that cannot fail proves nothing.
+
+**C. Two real Macs** (the mini and the MacBook) with a synthetic account on accounts-dev and sync-dev, in test folders: sleep and wake, a change of Wi-Fi, a day of use.
+
+**D. The owner's library, last.** Only after A to C pass, and with the owner's go-ahead:
+1. Careful mode is on by itself on each updated Mac. Leave it on until the owner turns it off.
+2. In the version in use, export every Profile to a file (the export Crescent has). A copy of files cannot take back a removal that has reached the vault; the export and the vault's Trash can. Write down the steps to restore from each, and try them on a test library first.
+3. With Crescent quit, copy its whole data folder and keep the copy closed. It has the same device identity and session as the original, so opened online it would sync as an old twin. If it must be opened, then only with every host blocked by rule (not by turning Wi-Fi off), and with the real Keychain, as a stand-in one cannot read it.
+4. Count tabs, pins, folders and Spaces per Profile.
+5. Update one Mac. The one still on v0.1.5 has no careful mode, so leave it closed meanwhile. Count again after 1 hour and after 24 hours, then update the second Mac. The export and the copy are kept until the owner says otherwise.
+
+## 6. Shipping
+
+1. **First:** #124 and careful mode. Then the harness of 5B, run on the build of today, where G1, G2 and G4 must show.
+2. **Release 1:** steps 1 and 2, with the first half of step 6.
+3. **Release 2:** step 3, step 7 and the rest of step 6, then step 8 behind a switch until C passes.
+4. **Release 3:** step 5 for Crescent Cloud, the only one that adds data to the library that was not there. The self-hosted Hub's part after it.
+
+Each can be taken back by an older version, as no step changes the format of what is stored in the vault. If one must, it is said in its pull request and needs SPEC changes and vectors first.
+
+## 7. The owner's answers (2026-12-23)
+
+1. A Profile made after a computer joined goes in by itself. The ones it had before are asked about once, with everything ticked.
+2. Today tabs stay on each computer and are listed on the others, in layout A (step 7).
+3. "×" on such a row asks, and then archives the tab and closes it on the computer that has it (step 8).
+4. Step 0 may start once this plan has passed its review.
+
+## 8. What the review changed
+
+Taken: step 2 redesigned; the choice of the account's Profile moved into step 1; careful mode in place of a file of would-be removals; the harness described as the switches allow it; more scenarios; the owner's steps with an export and an unopened copy; the first half of step 6 in release 1; the self-hosted part of step 5 put off; facts in sections 1 and 2 corrected.
+
+Not taken as written:
+- *Today tabs of a Profile that was not open at quit may not come back.* Tried on a build: they do, by icon, by menu and from the command line. The Dock, with that Profile the last one used, was not tried and is in the scenarios.
+- *The rule `MAP * ~NOTFOUND`.* The tilde is read as a host name and may ask the network (`chromium-test-process.mjs`). It is `^NOTFOUND`.
+
+**The second review** (steps 7 and 8 new, step 0 in detail): "pass with changes". Checked in the code and taken: the two kinds of removal careful mode missed, its trigger, and how the two directions differ; the open tabs of a Profile with no window; the hash, the answers, acting once, the exact match, and the pages that are never closed in step 8; *keep both* as the default in step 5; more scenarios.
