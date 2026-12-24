@@ -280,7 +280,7 @@ class ContextMenuFixes(unittest.TestCase):
         # every Save panel in the browser writes through it: the capture, the export and the Recovery Kit
         crescent_dir = root / 'chromium/crescent'
         users = [f for f in sorted(crescent_dir.glob('*.cc')) if 'SELECT_SAVEAS_FILE' in f.read_text(encoding='utf-8')]
-        self.assertEqual({f.name for f in users}, {'page_capture.cc', 'settings_view.cc', 'phone_sync.cc'})
+        self.assertEqual({f.name for f in users}, {'page_capture.cc', 'settings_view.cc', 'phone_sync.cc', 'crash_note.cc'})
         for f in users:
             self.assertIn('SaveToUserPath(', f.read_text(encoding='utf-8'), f.name)
         writer = capture[capture.index('bool WriteCard('):capture.index('class CaptureSaver')]

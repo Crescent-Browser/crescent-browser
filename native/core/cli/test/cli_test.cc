@@ -684,10 +684,11 @@ void Skills(const Sandbox& box) {
   const config::Value before = Json(status.out, "skills status");
   Check(At(before, {"agents"}) && At(before, {"agents"})->size() == 5, "all five agents are listed");
   CheckEq(before.GetString({"skillsFolder"}).value_or(""), source, "the shipped skills folder");
-  Check(At(before, {"skills"}) && At(before, {"skills"})->size() == 5 && At(before, {"skills"})->item(0).string_value() == "crescent" &&
-            At(before, {"skills"})->item(1).string_value() == "crescent-make-boost" && At(before, {"skills"})->item(2).string_value() == "crescent-make-mod" &&
-            At(before, {"skills"})->item(3).string_value() == "crescent-make-page" && At(before, {"skills"})->item(4).string_value() == "crescent-make-theme",
-        "the five skills that ship");
+  Check(At(before, {"skills"}) && At(before, {"skills"})->size() == 6 && At(before, {"skills"})->item(0).string_value() == "crescent" &&
+            At(before, {"skills"})->item(1).string_value() == "crescent-diagnose-crash" && At(before, {"skills"})->item(2).string_value() == "crescent-make-boost" &&
+            At(before, {"skills"})->item(3).string_value() == "crescent-make-mod" && At(before, {"skills"})->item(4).string_value() == "crescent-make-page" &&
+            At(before, {"skills"})->item(5).string_value() == "crescent-make-theme",
+        "the six skills that ship");
   CheckEq(StateOf(before, "claude", "crescent"), "missing", "not installed yet");
   Check(AgentNamed(before, "claude") && AgentNamed(before, "claude")->GetBool({"homeExists"}) == true, "Claude's folder is there");
   Check(AgentNamed(before, "pi") && AgentNamed(before, "pi")->GetBool({"homeExists"}) == false, "Pi's is not");
@@ -1216,7 +1217,7 @@ void Changes(const Sandbox& box) {
   fs::create_directory_symlink(box.root / "outside" / "crescent", app / "agents" / "skills" / "crescent");
   const config::Value listed = Json(RunApp(box, home, app, {"skills", "status", "--json"}).out, "listed");
   const config::Value* skills = listed.Get({"skills"});
-  Check(skills && skills->size() == 4 && skills->item(0).string_value() == "crescent-make-boost" && skills->item(3).string_value() == "crescent-make-theme",
+  Check(skills && skills->size() == 5 && skills->item(0).string_value() == "crescent-diagnose-crash" && skills->item(4).string_value() == "crescent-make-theme",
         "a skill that is a link out of the app does not ship");
   CheckCode(RunApp(box, home, app, {"skills", "install", "--agent", "claude"}).code, 0, "install from it");
   Check(fs::is_symlink(home / ".claude" / "skills" / "crescent-make-theme") && !fs::exists(home / ".claude" / "skills" / "crescent"), "links only the real one");
@@ -2783,11 +2784,11 @@ void Round5(const Sandbox& box) {
     }
     fs::path home = FreshHome(box, "r5-many");
     Result whole = RunFaulty(box, home, {"skills", "install", "--agent", "claude", "--json"}, nullptr, defaults.string());
-    CheckCode(whole.code, 0, "1: all 305 skills are installed when nothing fails");
-    CheckEq(std::to_string(LinksIn(home / ".claude" / "skills")), "305", "1: 305 links");
+    CheckCode(whole.code, 0, "1: all 306 skills are installed when nothing fails");
+    CheckEq(std::to_string(LinksIn(home / ".claude" / "skills")), "306", "1: 306 links");
     home = FreshHome(box, "r5-many");
     Result cut = RunFaulty(box, home, {"skills", "install", "--agent", "claude", "--json"}, FailNth("readdir", skills.string(), 49, EIO), defaults.string());
-    CheckCode(cut.code, 1, "1: a read that fails after 48 of 305 entries");
+    CheckCode(cut.code, 1, "1: a read that fails after 48 of 306 entries");
     CheckHas(cut.out, "all the way through", "1: says the list is not whole");
     Check(!fs::exists(home / ".claude" / "skills") || LinksIn(home / ".claude" / "skills") == 0, "1: nothing was linked");
     // The same for remove and status: no list, nothing classified.
@@ -2798,7 +2799,7 @@ void Round5(const Sandbox& box) {
       CheckCode(result.code, 1, std::string("1: ") + verb + " with a cut-short list of the shipped skills");
       CheckNo(result.out, "\"oldLinks\": [\n", std::string("1: ") + verb + " lists no old links");
     }
-    CheckEq(std::to_string(LinksIn(home / ".claude" / "skills")), "305", "1: remove left every link");
+    CheckEq(std::to_string(LinksIn(home / ".claude" / "skills")), "306", "1: remove left every link");
   }
 
   // 2. A SKILL.md that cannot be opened is no skill and no success.
@@ -2833,7 +2834,7 @@ void Round5(const Sandbox& box) {
     }
     CheckCode(RunFaulty(box, home, {"skills", "install", "--agent", "claude"}, nullptr, defaults.string()).code, 1, "3: install too");
     Allow(defaults / "agents");
-    CheckEq(std::to_string(LinksIn(home / ".claude" / "skills")), "5", "3: the links were left");
+    CheckEq(std::to_string(LinksIn(home / ".claude" / "skills")), "6", "3: the links were left");
     // And the same by a fault on the folder, for a system that cannot make one of those.
     Result faulty = RunFaulty(box, home, {"skills", "status", "--agent", "claude", "--json"}, FailNth("stat", "/agents/skills", 1, EACCES), defaults.string());
     CheckCode(faulty.code, 1, "3: a stat of defaults/agents/skills that fails");
@@ -2854,7 +2855,7 @@ void Round5(const Sandbox& box) {
       CheckHas(result.out, "could not be looked at", std::string("4: ") + verb + " says so");
     }
     Allow(skills);
-    CheckEq(std::to_string(LinksIn(skills)), "5", "4: the links were left");
+    CheckEq(std::to_string(LinksIn(skills)), "6", "4: the links were left");
     // A folder with nothing in it, closed the same way: the names are not listed, and are not absent either.
     home = FreshHome(box, "r5-closed-empty");
     fs::create_directories(home / ".claude" / "skills");
@@ -3136,7 +3137,7 @@ void Round6(const Sandbox& box) {
       CheckNo(result.out, "\"state\": \"yours\"", std::string("4: ") + verb + " has no yours");
     }
     Allow(skills);
-    CheckEq(std::to_string(LinksIn(skills)), "5", "4: the links were left");
+    CheckEq(std::to_string(LinksIn(skills)), "6", "4: the links were left");
   }
 
   // 5. A file-system problem shows in the text and in the summary, and whether the folder exists can be unknown.
@@ -3474,7 +3475,7 @@ void SyncNames(const Sandbox& box) {
 void ShippedSkills(const Sandbox& box) {
   g_section = "shipped skills";
   const fs::path skills = box.defaults / "agents" / "skills";
-  for (const char* name : {"crescent", "crescent-make-boost", "crescent-make-mod", "crescent-make-page", "crescent-make-theme"}) {
+  for (const char* name : {"crescent", "crescent-diagnose-crash", "crescent-make-boost", "crescent-make-mod", "crescent-make-page", "crescent-make-theme"}) {
     const fs::path folder = skills / name;
     const std::string text = Read(folder / "SKILL.md");
     Check(!text.empty(), std::string(name) + " has a SKILL.md");

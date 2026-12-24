@@ -1,7 +1,7 @@
 <!-- Copyright 2026 Crescent Authors. MIT License. -->
 # Crescent and your coding agents
 
-Crescent comes with a small command-line tool, `crescent`, and five skills that teach a coding agent (Claude Code, Codex, Pi, Gemini CLI) how to change Crescent for you. You say "make my links open in the right Space" or "make me a dark green theme", and the agent edits the plain-text files in [your config folder](config-folder.md). Nothing here is needed to use Crescent; it only helps people who already work with an agent.
+Crescent comes with a small command-line tool, `crescent`, and six skills that teach a coding agent (Claude Code, Codex, Pi, Gemini CLI) how to change Crescent for you. You say "make my links open in the right Space" or "make me a dark green theme", and the agent edits the plain-text files in [your config folder](config-folder.md). Nothing here is needed to use Crescent; it only helps people who already work with an agent.
 
 ## Where the tool is
 
@@ -520,13 +520,14 @@ Set `CRESCENT_CAUSE` to give several runs one id in the browser's script log (at
 
 ## Skills for agents
 
-A skill is a folder with a `SKILL.md` that an agent reads when your request matches it. Crescent ships five:
+A skill is a folder with a `SKILL.md` that an agent reads when your request matches it. Crescent ships six:
 
 * `crescent` is the guide to your config folder, and to [the command line](cli.md) of the running browser, with whole scripts to start from. It lists every setting, link rule, command, shortcut and theme key that exists, the hard rules (the agent never edits the app, never touches your Profiles, cookies, passwords or sync keys, backs a file up before changing it, and runs `crescent config check` after every edit), and example requests with the exact edits.
 * `crescent-make-theme` makes a theme from a description, keeps the text readable (contrast 7:1 for text on its background, 3:1 for accents) and checks the result.
 * `crescent-make-boost` makes a [SuperBoost](superboost.md) for a site. You turn its script on yourself.
 * `crescent-make-mod` makes a [mod](mods.md) from `crescent mods new`. You turn it on yourself.
 * `crescent-make-page` makes a [page of your own](pages.md) and says when it opens. You allow what it loads.
+* `crescent-diagnose-crash` looks for the cause when Crescent stopped, from the [crash note](crash-note.md) you give it. It asks before it opens a report, sends nothing, and drafts an issue that you read and send yourself.
 
 Link them into your agents with:
 

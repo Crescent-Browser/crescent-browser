@@ -39,6 +39,11 @@ inline constexpr int kSafeModePillViewID = 2201;
 // Whether CRESCENT_SAFE_MODE=1 is set, in either spelling. Read only.
 bool SafeModeEnvironmentRequested(base::Environment* environment);
 
+// Chromium's count of what it found of its record of the last run (CleanExitBeacon), and the value for "it was there and could be read" (metrics::BeaconFileState::kReadable;
+// crash_note.cc checks that it is the same).
+inline constexpr char kLastRunRecordHistogram[] = "Variations.ExtendedSafeMode.BeaconFileStateAtStartup";
+inline constexpr int kLastRunRecordRead = 0;
+
 // What this run decided. Empty, and on false, until BeginSafeMode.
 struct SafeModeSession {
   bool on = false;
@@ -47,6 +52,11 @@ struct SafeModeSession {
   std::string listing;
   std::vector<std::string> skipped;
   base::FilePath revealed_folder;  // the folder that was not read; empty when none could be chosen
+  // The starts in a row that ended early before this one, for the crash note (crash_note.h). None when they are not counted (--user-data-dir) or could not be read.
+  std::optional<int> early_exits;
+  // Whether Chromium could read its record of the last run, for the crash note: without one it takes that run for a clean one. Read once, here at the start: later Chromium
+  // moves its counts from one place to another on a thread of its own, and one can be missing for a moment.
+  bool last_run_on_record = false;
 };
 const SafeModeSession& SafeModeNow();
 

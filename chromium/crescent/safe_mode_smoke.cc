@@ -20,6 +20,7 @@
 #include "base/files/file_util.h"
 #include "base/files/scoped_temp_dir.h"
 #include "base/json/json_reader.h"
+#include "base/metrics/histogram_functions.h"
 #include "base/no_destructor.h"
 #include "base/run_loop.h"
 #include "base/task/single_thread_task_runner.h"
@@ -222,6 +223,7 @@ void MarkerLife() {
   Start(world, flags);
   CheckEq(Read(world.Marker()), "{\"earlyExits\": 1}\n", "a first start writes 1 and flushes it");
   Check(!crescent::SafeModeNow().on && SettingApplied(), "one early exit still reads the folder");
+  Check(crescent::SafeModeNow().early_exits == 0, "the crash note's count: no early stop before a first start");
   Stop();
   CheckEq(Read(world.Marker()), "{\"earlyExits\": 0}\n", "a clean quit resets the count");
 
@@ -229,8 +231,26 @@ void MarkerLife() {
   Start(world, flags);
   CheckEq(Read(world.Marker()), "{\"earlyExits\": 2}\n", "the next start writes 2");
   Check(!crescent::SafeModeNow().on, "a count of 1 did not start safe mode");
+  Check(crescent::SafeModeNow().early_exits == 1, "the crash note's count is what was read, and not what was written");
   Stop();
   CheckEq(Read(world.Marker()), "{\"earlyExits\": 0}\n", "that quit resets it too");
+}
+
+// What Chromium counted about its record of the last run, for the crash note: read at the start, and kept.
+void LastRunRecord() {
+  World world;
+  Start(world, Flags());
+  Check(!crescent::SafeModeNow().last_run_on_record, "no count: the last run is not on record");
+  Stop();
+  base::UmaHistogramExactLinear(crescent::kLastRunRecordHistogram, crescent::kLastRunRecordRead + 1, 5);
+  Start(world, Flags());
+  Check(!crescent::SafeModeNow().last_run_on_record, "a record that could not be read is none");
+  base::UmaHistogramExactLinear(crescent::kLastRunRecordHistogram, crescent::kLastRunRecordRead, 5);
+  Check(!crescent::SafeModeNow().last_run_on_record, "the answer of the start is kept");
+  Stop();
+  Start(world, Flags());
+  Check(crescent::SafeModeNow().last_run_on_record, "a record that was read");
+  Stop();
 }
 
 // A copy of the browser started with --user-data-dir neither reads nor writes the marker: its starts are not counted against the folder, and a count that folder
@@ -244,6 +264,7 @@ void UserDataDirNeverTouchesTheMarker() {
   Start(world, copy);
   Check(!crescent::SafeModeNow().on && ConfigService::Get()->config_folder() == world.Config(), "--user-data-dir alone does not start safe mode");
   Check(SettingApplied(), "the folder is still read");
+  Check(!crescent::SafeModeNow().early_exits, "a copy's early stops are not counted, so the crash note does not know them");
   CheckEq(Read(world.Marker()), "{\"earlyExits\": 2}\n", "the copy did not read the count and did not write one");
   CheckEq(Read(world.Config().AppendASCII("settings.toml")), kSettings, "the file is unchanged");
   Stop();
@@ -280,6 +301,7 @@ void TwoEarlyExits() {
   flags.user_data_dir = false;
   Start(world, flags);
   Check(crescent::SafeModeNow().on && crescent::SafeModeNow().reason == config::SafeModeReason::kEarlyExits, "reading 2 without --user-data-dir starts safe mode");
+  Check(crescent::SafeModeNow().early_exits == 2, "the crash note's count in safe mode");
   Check(ConfigService::Get()->config_folder().empty(), "the folder is not used");
   CheckEq(ConfigService::Get()->folder_error(), std::string(config::kSafeModeFolderError), "the folder error");
   Check(!SettingApplied(), "the file's setting is not applied");
@@ -487,6 +509,7 @@ void MarkerThatIsAPipe() {
   flags.user_data_dir = false;
   Start(world, flags);
   Check(!crescent::SafeModeNow().on && SettingApplied(), "a pipe is not a count, and the start did not wait for it");
+  Check(!crescent::SafeModeNow().early_exits, "a marker that cannot be read is not a count of 0 for the crash note");
   CheckEq(Read(world.Marker()), "{\"earlyExits\": 1}\n", "the pipe is replaced by a real marker");
   Stop();
 }
@@ -1074,6 +1097,7 @@ int main(int argc, char** argv) {
   // The shipped defaults the app carries (themes above all): a start reads them from here, as it reads its own app folder in the browser.
   ConfigService::SetDefaultsFolderForTesting(crescent::ShippedDefaultsForTesting());
   MarkerLife();
+  LastRunRecord();
   UserDataDirNeverTouchesTheMarker();
   TwoEarlyExits();
   ForcedCount();

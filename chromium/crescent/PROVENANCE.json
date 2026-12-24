@@ -573,6 +573,21 @@
     "control_window_mac.mm": {
       "provenance": "crescent"
     },
+    "crash_note.cc": {
+      "provenance": "crescent"
+    },
+    "crash_note.h": {
+      "provenance": "crescent"
+    },
+    "crash_note_files.cc": {
+      "provenance": "crescent"
+    },
+    "crash_note_files.h": {
+      "provenance": "crescent"
+    },
+    "crash_note_smoke.cc": {
+      "provenance": "crescent"
+    },
     "crash_recovery.cc": {
       "provenance": "crescent"
     },
@@ -622,6 +637,9 @@
       "provenance": "crescent"
     },
     "default_keys_mac.mm": {
+      "provenance": "crescent"
+    },
+    "defaults/agents/skills/crescent-diagnose-crash/SKILL.md": {
       "provenance": "crescent"
     },
     "defaults/agents/skills/crescent-make-boost/SKILL.md": {
@@ -3152,6 +3170,7 @@
       "0023-key-triggers.patch",
       "0024-page-isolated.patch",
       "0026-open-downloads.patch",
+      "0027-crash-note.patch",
       "0028-blocking-pack.patch",
       "0090-windows.patch",
       "0091-windows-brand-assets.patch"

@@ -29,6 +29,7 @@
 #include "crescent/command_actions.h"
 #include "crescent/command_registry.h"
 #include "crescent/config_service.h"
+#include "crescent/crash_note.h"
 #include "crescent/themed_service.h"
 #include "crescent/menu_file_entries.h"
 #include "crescent/safe_mode.h"
@@ -4578,6 +4579,7 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
     Action(Card(), u"Memory and energy use", u"Performance…", Page("performance"));
     ModeCard();
     ConfigFolderCard();
+    CrashNoteCard();
     ProgramsCard();
     SecretsCard();
 #if !BUILDFLAG(IS_WIN)
@@ -4945,6 +4947,15 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
           u"A mode from your config folder’s modes/ lays its settings, link rules and sidebar widgets over yours while it is on. Turning it off gives yours back. A mode "
           u"cannot set blocking, the colour mode or the Little Crescent shortcut.",
           true);
+  }
+  // The crash note (crescent/crash_note.h), for whoever closed the bubble that offers it. It is about the app, so the row is the same in every window and in safe mode.
+  void CrashNoteCard() {
+    Header(u"If Crescent stops");
+    auto* card = Card();
+    Action(card, u"What Crescent knows about the last stop, as text. It is sent to nobody.", u"Crash note…", base::BindRepeating(&SettingsView::ShowCrashNote, weak_.GetWeakPtr()));
+  }
+  void ShowCrashNote() {
+    if (browser_ && GetWidget()) crescent::OpenCrashNoteOver(browser_, GetWidget()->GetWeakPtr());
   }
   // Settings > Advanced: the config folder (crescent/config_service.h): where Crescent's plain-text settings files live, a button that opens it, what state
   // they are in, and for each file with a shipped example a row with "Copy example" or "Reset…". The lines and rows follow the files while this page is open:

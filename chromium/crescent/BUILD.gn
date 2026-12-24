@@ -261,6 +261,24 @@ executable("download_rules_smoke") {
   sources = [ "download_rules_smoke.cc" ]
   deps = [ ":config_core", ":download_rules_files", "//base", "//base/test:test_support", "//crypto" ]
 }
+# The crash note (docs/plans/v0.2/step-8.md, section 4): what Chromium's bubble and Settings call. The definitions (crash_note.cc) are compiled into
+# //chrome/browser/ui/views/frame:browser_view by 0027-crash-note.patch.
+source_set("crash_note_public") {
+  public = [ "crash_note.h" ]
+  public_deps = [ "//base" ]
+}
+source_set("crash_note_files") {
+  sources = [ "crash_note_files.cc", "crash_note_files.h" ]
+  public_deps = [ "//base" ]
+  if (!is_win) {
+    deps = [ ":fs_core" ]
+  }
+}
+executable("crash_note_smoke") {
+  testonly = true
+  sources = [ "crash_note_smoke.cc" ]
+  deps = [ ":crash_note_files", "//base" ]
+}
 # Declarations of Crescent notice and "Use Both" functions; the definitions
 # are compiled into //chrome/browser/ui/views/frame:browser_view.
 source_set("notices_public") {
@@ -1480,6 +1498,9 @@ portable_cpp("config_core") {
     "native/core/config/commands_edit.h",
     "native/core/config/commands_map.cc",
     "native/core/config/commands_map.h",
+    "native/core/config/crash_note.cc",
+    "native/core/config/crash_note.h",
+    "native/core/config/crash_note_presses.h",
     "native/core/config/default_ignorable_table.h",
     "native/core/config/downloads_map.cc",
     "native/core/config/downloads_map.h",
@@ -2260,6 +2281,7 @@ if (is_mac) {
       ":crescent_default_modes",
       ":crescent_default_scripts",
       ":crescent_default_skill_crescent",
+      ":crescent_default_skill_diagnose_crash",
       ":crescent_default_skill_make_boost",
       ":crescent_default_skill_make_mod",
       ":crescent_default_skill_make_page",
@@ -2335,6 +2357,10 @@ if (is_mac) {
       "defaults/agents/skills/crescent/themes.md",
     ]
     outputs = [ "{{bundle_resources_dir}}/defaults/agents/skills/crescent/{{source_file_part}}" ]
+  }
+  bundle_data("crescent_default_skill_diagnose_crash") {
+    sources = [ "defaults/agents/skills/crescent-diagnose-crash/SKILL.md" ]
+    outputs = [ "{{bundle_resources_dir}}/defaults/agents/skills/crescent-diagnose-crash/{{source_file_part}}" ]
   }
   bundle_data("crescent_default_skill_make_boost") {
     sources = [ "defaults/agents/skills/crescent-make-boost/SKILL.md" ]
