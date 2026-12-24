@@ -1032,6 +1032,7 @@ class CommandBar : public AutocompleteController::Observer,
   void AppendZeroStateRows(std::vector<Row>* rows);
   void AppendTypedRows(std::vector<Row>* rows);
   Row MatchRow(const AutocompleteMatch& match) const;
+  AutocompleteMatch SiteMatch(const GURL& page, const std::string& site) const;
   Row TabRow(tabs::TabInterface* tab, bool zero_state) const;
   std::vector<Row> ActionRows(std::u16string_view query, size_t limit,
                               std::vector<int>* scores) const;
@@ -1452,6 +1453,19 @@ void CommandBar::OnResultChanged(AutocompleteController* controller, bool) {
   MaybeInlineAutocomplete();
 }
 
+// The site itself, when the person has pages of it and none is its first page: "youtube" with pinned videos only. Opened from here it is typed, so from then on the history offers it.
+AutocompleteMatch CommandBar::SiteMatch(const GURL& page, const std::string& site) const {
+  AutocompleteMatch match;
+  match.type = AutocompleteMatch::Type::kHistoryUrl;
+  match.destination_url = page.GetWithEmptyPath();
+  match.contents = base::UTF8ToUTF16(site);
+  match.contents_class.emplace_back(0, ACMatchClassification::URL);
+  match.fill_into_edit = match.contents;
+  match.transition = ui::PAGE_TRANSITION_TYPED;
+  if (match.contents.starts_with(base::i18n::ToLower(user_text_))) match.inline_autocompletion = match.contents.substr(user_text_.size());
+  return match;
+}
+
 Row CommandBar::MatchRow(const AutocompleteMatch& match) const {
   Row row;
   row.kind = RowKind::kMatch;
@@ -1484,6 +1498,8 @@ Row CommandBar::TabRow(tabs::TabInterface* tab, bool zero_state) const {
   if (tab->IsPinned()) {
     const bool stashed = IsStashed(tab->GetContents()) || IsPinUnloaded(tab);
     row.detail = stashed ? Joined(u"Stashed", space) : (space.empty() ? HostLabel(PageURL(tab)) : space);
+    // Found by typing: its site too, which may be all that matched ("youtube" finds a video with a name of its own).
+    if (!zero_state && (stashed || !space.empty())) row.detail = Joined(HostLabel(PageURL(tab)), row.detail);
     row.hint = stashed ? kOpenHint : kSwitchHint;
   } else {
     row.detail = zero_state ? Joined(space, Ago(tab->GetContents()->GetLastActiveTime()))
@@ -1750,6 +1766,13 @@ void CommandBar::AppendTypedRows(std::vector<Row>* rows) {
   auto* model = browser_->GetTabStripModel();
   std::vector<Row> candidates;
   std::vector<int> scores;
+  // The sites that what was typed is the beginning of: how many pages of each there are here, and one of them.
+  std::map<std::string, std::pair<int, GURL>> sites;
+  const auto note_site = [&](const GURL& url) {
+    const std::string site = scoped ? std::string() : CommandBarSite(query, url);
+    if (!site.empty()) ++sites.try_emplace(site, 0, url).first->second.first;
+    return site;
+  };
   std::map<const tabs::TabInterface*, size_t> by_tab;
   auto add_tab = [&](tabs::TabInterface* tab, int score) {
     // Either page of a split view is that split view: one result, scored by its best page.
@@ -1823,6 +1846,7 @@ void CommandBar::AppendTypedRows(std::vector<Row>* rows) {
   // "Switch to Tab" for that tab instead of a duplicate "Open" row.
   auto* service = TemplateURLServiceFactory::GetForProfile(browser_->GetProfile());
   bool first = true;
+  std::optional<size_t> search;  // the row that searches for what was typed
   auto scope_row = [](const KeywordChoice& choice) {
     Row row;
     row.kind = RowKind::kScope;
@@ -1891,8 +1915,39 @@ void CommandBar::AppendTypedRows(std::vector<Row>* rows) {
     }
     // A typed address of a page of a split view not made yet gives that split view (above), not also a plain row that would open the page alone.
     if (std::ranges::any_of(pending_split_urls, [&](const std::string& url) { return SameURL(match.destination_url, GURL(url)); })) continue;
+    if (!scoped && match.type == AutocompleteMatch::Type::kSearchWhatYouTyped && input_.type() != metrics::OmniboxInputType::URL) search = candidates.size();
+    if (!AutocompleteMatch::IsSearchType(match.type)) note_site(match.destination_url);
     candidates.push_back(MatchRow(match));
     scores.push_back(score);
+  }
+  // The site whose name was typed has a row of its own, and its other pages do not fill the list (command_bar_rank.h).
+  {
+    std::vector<std::string> pages(candidates.size());
+    for (size_t i = 0; i < candidates.size(); ++i)
+      if (const Row& row = candidates[i]; (row.kind == RowKind::kPin || row.kind == RowKind::kTab) && row.tab) pages[i] = note_site(PageURL(row.tab.get()));
+    const auto site = std::max_element(sites.begin(), sites.end(), [&](const auto& a, const auto& b) {
+      const int x = CommandBarSiteScore(query, a.first), y = CommandBarSiteScore(query, b.first);
+      return x != y ? x < y : a.second.first < b.second.first;
+    });
+    if (site != sites.end()) {
+      const int score = CommandBarSiteScore(query, site->first);
+      bool listed = false;
+      for (size_t i = 0; i < candidates.size(); ++i) {
+        const Row& row = candidates[i];
+        const bool page = row.kind == RowKind::kPin || row.kind == RowKind::kTab;
+        if (!page && (row.kind != RowKind::kMatch || AutocompleteMatch::IsSearchType(row.match.type))) continue;
+        if (!CommandBarIsSitePage(page ? PageURL(row.tab.get()) : row.match.destination_url, site->first)) continue;
+        scores[i] = std::max(scores[i], score);
+        pages[i].clear();
+        listed = true;
+      }
+      if (!listed) {
+        candidates.push_back(MatchRow(SiteMatch(site->second.second, site->first)));
+        scores.push_back(score);
+        pages.emplace_back();
+      }
+    }
+    CommandBarThinSites(&scores, pages);
   }
   // Crescent's own @ scopes, offered as "@" is typed.
   if (!scoped && user_text_.starts_with(u"@"))
@@ -1905,6 +1960,7 @@ void CommandBar::AppendTypedRows(std::vector<Row>* rows) {
   // Actions only when the typed text matches them. The best action and the
   // best Space or folder always keep a row (they come first in their lists).
   std::vector<size_t> reserved;
+  if (search) reserved.push_back(*search);
   std::vector<int> action_scores;
   auto actions = scoped ? std::vector<Row>() : ActionRows(query, 3, &action_scores);
   if (!actions.empty()) reserved.push_back(candidates.size());
@@ -1920,8 +1976,9 @@ void CommandBar::AppendTypedRows(std::vector<Row>* rows) {
     candidates.push_back(std::move(places[i]));
     scores.push_back(place_scores[i]);
   }
-  for (size_t index : CommandBarMergeOrderKeeping(scores, max_rows_, reserved))
-    rows->push_back(std::move(candidates[index]));
+  std::vector<size_t> order = CommandBarMergeOrderKeeping(scores, max_rows_, reserved);
+  if (search) CommandBarKeepSearchNear(&order, *search);
+  for (size_t index : order) rows->push_back(std::move(candidates[index]));
 }
 
 void CommandBar::BuildRows() {
@@ -2011,6 +2068,8 @@ void CommandBar::MaybeInlineAutocomplete() {
     const auto* match = autocomplete_->result().default_match();
     if (match && match->destination_url == rows_[0].match.destination_url)
       completion = match->inline_autocompletion;
+    else if (!rows_[0].match.provider)  // the bar's own row for a site (SiteMatch)
+      completion = rows_[0].match.inline_autocompletion;
   }
   if (!shown.empty() && field_->GetText() == user_text_ + shown) {
     if (shown == completion) {
