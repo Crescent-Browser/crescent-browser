@@ -378,8 +378,7 @@ struct MacSync::Round {
   sync::RemovalEvidence evidence;  // what the confirmed state shows of removals (from the same tree)
   // The one way the round takes a tree it has read: the nodes and the evidence come from the same answer, so that a removal is never judged against the evidence of another tree.
   void TakeTree(const std::string& tree) {
-    hub = sync::HubNodesOfAnswer(tree);
-    evidence = sync::RemovalEvidenceOfAnswer(tree);
+    mass_removal::TakeTree(&hub, &evidence, tree);
   }
   std::string record;
   phone_sync::NodeIds ids;
@@ -1357,13 +1356,13 @@ void MacSync::RescueAfterRound() {
             self->rescue_state_ = std::move(run.state);
             if (run.commands > 0) self->Qa(base::DictValue().Set("event", "orphans-moved").Set("count", static_cast<int>(run.commands)));
             if (!run.error.empty()) self->Qa(base::DictValue().Set("event", "orphans-refused").Set("error", run.error));
-            if (run.waiting > 0 || run.commands > 0 || !run.error.empty()) {  // (a refusal or a sync that did not go through is tried again: nothing else would ask)
+            if (const int again = mass_removal::RescueAgainInSeconds(run.commands, run.waiting, !run.error.empty())) {  // (a refusal or a sync that did not go through is tried again: nothing else would ask)
               base::SequencedTaskRunner::GetCurrentDefault()->PostDelayedTask(FROM_HERE, base::BindOnce([](base::WeakPtr<MacSync> self) {
                 if (!self) return;
                 self->requested_ = true;  // look again: what moved is the browser's to take, and what is waiting is seen a minute
                 self->not_before_ms_ = 0;
                 self->Tick();
-              }, self), base::Seconds(run.commands > 0 ? 5 : 30));
+              }, self), base::Seconds(again));
             }
           },
           weak_.GetWeakPtr()));

@@ -192,6 +192,34 @@ inline bool LeaveOut(sync::PublishSnapshot* snapshot, const std::set<std::string
   return !snapshot->covered.empty();
 }
 
+// The one way a round takes a tree it has read: the nodes and the removal evidence come from the same answer, so that a removal is never judged against the evidence of another tree.
+inline void TakeTree(std::map<std::string, sync::HubNode>* hub, sync::RemovalEvidence* evidence, const std::string& tree) {
+  *hub = sync::HubNodesOfAnswer(tree);
+  *evidence = sync::RemovalEvidenceOfAnswer(tree);
+}
+
+// Rescuing the orphans of a deleted container (docs/plans/removals-without-questions.md, 7.4): which Profiles it speaks for, when it may start, and when it asks again.
+struct LoadedProfile {
+  std::string id, folder;  // the id of a Profile that is loaded now, and its folder
+};
+// The Profiles this computer holds NOW: loaded, with the id the Hub knows them by (`known`: id -> the folder it was published from), in that folder, and not kept out. A Profile that was let go of or deleted
+// (`known` remembers them) is not one.
+inline std::set<std::string> RescueProfiles(const std::vector<LoadedProfile>& loaded, const std::map<std::string, std::string>& known, const std::set<std::string>& kept_out) {
+  std::set<std::string> out;
+  for (const LoadedProfile& profile : loaded) {
+    const auto found = known.find(profile.id);
+    if (found != known.end() && found->second == profile.folder && !kept_out.count(profile.folder)) out.insert(profile.id);
+  }
+  return out;
+}
+// Not while one is running, nor while an apply round's record waits for the Profiles' files: the rescue reads the record from disk and would read the one from before that round.
+inline bool RescueMayStart(bool running, bool record_commit_pending) { return !running && !record_commit_pending; }
+// Seconds until the next round after a rescue: 5 when it moved something, 30 when something waits or it failed (a refused command, a sync that did not go through: nothing else would ask), 0 for none.
+inline int RescueAgainInSeconds(size_t commands, size_t waiting, bool failed) {
+  if (commands > 0) return 5;
+  return waiting > 0 || failed ? 30 : 0;
+}
+
 inline std::string NameIn(const sync::PublishSnapshot& snapshot, const std::string& profile) {
   for (const sync::PublishNode& node : snapshot.nodes) {
     if (node.type == "profile" && node.id == profile) return node.name;

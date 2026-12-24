@@ -641,6 +641,24 @@ void RealMacRun() {
   Check(LeaveOut(&looked, {"pb"}) && looked.covered == std::set<std::string>{"pa"} && looked.removed_spaces.size() == 1 && looked.removed_spaces.count("s1") && looked.emptied.empty() && looked.nodes.size() == 5 && looked.nodes.back().id == "space-pb", "one that could not be written is left out, the other is sent");
   Check(looked.removals.size() == 1 && looked.removals.count("n1") && looked.removed_pins.size() == 1 && looked.removed_pins.count("pa") && looked.no_open_tabs == std::set<std::string>{"pa"}, "(finding 2) what the person deleted from a Profile that could not be written is not sent: its markers, pin notes and tab-less mark go with it, those of the other stay");
   {
+    // Finding 15: a second read brings its own nodes AND its own evidence (one function takes both).
+    std::map<std::string, crescent::sync::HubNode> hub;
+    crescent::sync::RemovalEvidence evidence;
+    TakeTree(&hub, &evidence, "{\"ok\":true,\"evidence\":{\"hidden\":[\"a\"],\"purged\":[],\"closed\":[]}}");
+    Check(evidence.known && evidence.hidden.count("a") == 1, "the first read's evidence");
+    TakeTree(&hub, &evidence, "{\"ok\":true,\"evidence\":{\"hidden\":[\"b\"],\"purged\":[],\"closed\":[]}}");
+    Check(evidence.hidden == std::set<std::string>{"b"}, "the second read's evidence replaces the first's, it is not kept");
+    TakeTree(&hub, &evidence, "not a tree");
+    Check(!evidence.known && evidence.hidden.empty() && hub.empty(), "a tree that cannot be read leaves no evidence of an earlier one");
+    // The rescue: which Profiles, when it may start, when it asks again.
+    const std::map<std::string, std::string> known = {{"pa", "Default"}, {"pb", "Profile 2"}, {"pc", "Profile 3"}};
+    const std::vector<LoadedProfile> loaded = {{"pa", "Default"}, {"pb", "Profile 9"}, {"pd", "Profile 4"}};
+    Check(RescueProfiles(loaded, known, {}) == std::set<std::string>{"pa"}, "only a Profile that is loaded, known, and in the folder it was published from (pc is let go of, pb moved folders, pd is not known)");
+    Check(RescueProfiles(loaded, known, {"Default"}).empty(), "and not one that is kept out");
+    Check(RescueMayStart(false, false) && !RescueMayStart(true, false) && !RescueMayStart(false, true), "it starts only when none runs and no round's record waits to be written");
+    Check(RescueAgainInSeconds(2, 0, false) == 5 && RescueAgainInSeconds(0, 1, false) == 30 && RescueAgainInSeconds(0, 0, true) == 30 && RescueAgainInSeconds(0, 0, false) == 0, "it asks again after a move, a wait, or a failure, and not otherwise");
+  }
+  {
     // Other correctness: the host's rule for a marker's id and the core's say the same (the host's cannot include the core's: the two are compared here), "-" and the length limit included.
     for (const std::string id : {"", "-", "--", "a", "A_b-9", "abcdefghijklmnopqrst", "abcdefghijklmnopqrstu", "a b", "a/b", "caf\xc3\xa9", "0123456789ABCDEF"})
       Check(crescent::removals::ValidMarkerId(id) == crescent::sync::ValidMarkerId(id), "the host and the core agree on the marker id \"" + id + "\"");

@@ -1491,20 +1491,16 @@ void PhoneSync::ApplyRound() {
 
 void PhoneSync::RescueRound() {
   // Not while a round's record is waiting for the Profiles' files (record_commit_pending_): it would read the record from before that round (the commit asks again when it is written).
-  if (view_.kind != View::Kind::kOn || !holder_ || rescue_running_ || move_hold_ || record_commit_pending_ || !profile_folders_loaded_ || base::TimeTicks::Now() < rescue_next_) return;
+  if (view_.kind != View::Kind::kOn || !holder_ || !mass_removal::RescueMayStart(rescue_running_, record_commit_pending_) || move_hold_ || !profile_folders_loaded_ || base::TimeTicks::Now() < rescue_next_) return;
   rescue_next_ = base::TimeTicks::Now() + base::Seconds(10);  // (not after every look: the orphans wait a minute anyway)
   // The Profiles this computer holds NOW: loaded, with the id the Hub knows them by, in the folder it was published from. A Profile that was let go of or deleted (profile_folders_ remembers them) is not
   // this computer's to rescue anything for.
-  std::set<std::string> profiles;
-  const std::set<std::string> kept_out = ExcludedFolders();
+  std::vector<mass_removal::LoadedProfile> loaded;
   if (auto* manager = g_browser_process->profile_manager()) {
-    for (Profile* profile : manager->GetLoadedProfiles()) {
-      if (!profile->IsRegularProfile()) continue;
-      const std::string id = profile->GetPrefs()->GetString(kProfileSyncIdPref);
-      const auto known = profile_folders_.find(id);
-      if (known != profile_folders_.end() && known->second == profile->GetPath().BaseName().AsUTF8Unsafe() && !kept_out.contains(known->second)) profiles.insert(id);
-    }
+    for (Profile* profile : manager->GetLoadedProfiles())
+      if (profile->IsRegularProfile()) loaded.push_back({profile->GetPrefs()->GetString(kProfileSyncIdPref), profile->GetPath().BaseName().AsUTF8Unsafe()});
   }
+  const std::set<std::string> profiles = mass_removal::RescueProfiles(loaded, profile_folders_, ExcludedFolders());
   if (profiles.empty()) return;
   rescue_running_ = true;
   runner_->PostTaskAndReplyWithResult(
@@ -1528,10 +1524,10 @@ void PhoneSync::RescueRound() {
             if (run.commands > 0) self->Qa(base::DictValue().Set("event", "orphans-moved").Set("count", static_cast<int>(run.commands)));
             if (!run.error.empty()) self->Qa(base::DictValue().Set("event", "orphans-refused").Set("error", run.error));
             if (run.commands > 0) self->apply_again_ = true;  // what moved is the browser's to take
-            if (run.waiting > 0 || run.commands > 0 || !run.error.empty()) {  // (a refusal or a sync that did not go through is tried again: nothing else would ask)
+            if (const int again = mass_removal::RescueAgainInSeconds(run.commands, run.waiting, !run.error.empty())) {  // (a refusal or a sync that did not go through is tried again: nothing else would ask)
               base::SequencedTaskRunner::GetCurrentDefault()->PostDelayedTask(FROM_HERE, base::BindOnce([](base::WeakPtr<PhoneSync> self) {
                 if (self) self->ApplyRound();
-              }, self), base::Seconds(run.commands > 0 ? 5 : 30));
+              }, self), base::Seconds(again));
             }
           },
           weak_factory_.GetWeakPtr()));
