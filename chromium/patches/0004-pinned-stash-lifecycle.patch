@@ -10270,3 +10270,24 @@ index 9e16b140a9..c5b778b84a 100644
        <!-- Those strings are not localized because they only
        appear in chrome://flags, which is not localized. -->
        <span id="channel-promo-beta"
+diff --git a/chrome/browser/lifetime/application_lifetime_desktop.cc b/chrome/browser/lifetime/application_lifetime_desktop.cc
+--- a/chrome/browser/lifetime/application_lifetime_desktop.cc
++++ b/chrome/browser/lifetime/application_lifetime_desktop.cc
+@@ -3,6 +3,7 @@
+ // found in the LICENSE file.
+ 
+ #include "chrome/browser/lifetime/application_lifetime_desktop.h"
++#include "crescent/row_rename.h"
+ 
+ #include <optional>
+ 
+@@ -376,6 +377,9 @@ void CloseAllBrowsersAndQuit() {
+ }
+ 
+ void CloseAllBrowsers() {
++  // Crescent: quitting: a name being typed in a sidebar row is saved before any window is asked to close, and before
++  // the session is written (crescent/row_rename.h).
++  crescent::CommitRowRename();
+   // If there are no browsers and closing the last browser would quit the
+   // application, send the APP_TERMINATING action here. Otherwise, it will be
+   // sent by RemoveBrowser() when the last browser has closed.
