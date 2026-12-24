@@ -686,10 +686,10 @@ void RealMacRun() {
       pass = ExecutionOrder(many, remembered);
       Check(many[pass[0]].id == "gone", "round 3 makes the deletion first: it did not wait behind 300 for ever");
       // The parent of an ordering names its list.
-      crescent::sync::ApplyAction one = act(Kind::kOrder, "pin", ""), two = one;
-      one.parent = "list-a";
-      two.parent = "list-b";
-      Check(ActionKey(one) != ActionKey(two), "two orderings of two lists are two actions");
+      crescent::sync::ApplyAction list_a = act(Kind::kOrder, "pin", ""), list_b = list_a;
+      list_a.parent = "list-a";
+      list_b.parent = "list-b";
+      Check(ActionKey(list_a) != ActionKey(list_b), "list_b orderings of list_b lists are list_b actions");
     }
     // Finding 15: a second read brings its own nodes AND its own evidence (one function takes both).
     std::map<std::string, crescent::sync::HubNode> hub;
