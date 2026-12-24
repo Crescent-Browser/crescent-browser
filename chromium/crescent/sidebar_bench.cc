@@ -28,6 +28,7 @@
 #include "base/functional/callback.h"
 #include "base/json/json_writer.h"
 #include "base/memory/raw_ptr.h"
+#include "base/memory/ref_counted_memory.h"
 #include "base/memory/weak_ptr.h"
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/string_split.h"
@@ -58,6 +59,7 @@
 #include "ui/compositor/compositor_observer.h"
 #include "ui/compositor/layer.h"
 #include "ui/gfx/presentation_feedback.h"
+#include "ui/snapshot/snapshot.h"
 #include "ui/events/event.h"
 #include "ui/events/event_constants.h"
 #include "ui/gfx/geometry/point.h"
@@ -129,7 +131,10 @@ std::string TokenIn(const std::string& name, std::string_view marker, size_t len
 void CollectTabs(views::View* view, const std::string& target, base::ListValue& out) {
   if (!view->GetVisible()) return;
   if (std::string_view(view->GetClassName()) == "TabView") {
-    if (view->height() <= 0 || view->GetVisibleBounds().IsEmpty()) return;
+    // A row the view tree clips away still shows when a layer (not the tree) is what clips it, so the target is kept whatever the tree says ("t": the tree clips it).
+    const bool is_target = !target.empty() && NameOf(view).find(target) != std::string::npos;
+    const bool tree_clipped = view->GetVisibleBounds().IsEmpty();
+    if (view->height() <= 0 || (tree_clipped && !is_target)) return;
     gfx::Point origin;
     views::View::ConvertPointToWidget(view, &origin);
     base::DictValue row;
@@ -141,7 +146,8 @@ void CollectTabs(views::View* view, const std::string& target, base::ListValue& 
     const std::string_view parent = view->parent() ? view->parent()->GetClassName() : "";
     row.Set("c", parent == "PinnedTabContainerView" ? "P" : parent == "UnpinnedTabContainerView" ? "U" : "?");
     if (view->layer()) row.Set("o", static_cast<double>(view->layer()->opacity()));
-    if (!target.empty() && NameOf(view).find(target) != std::string::npos) {
+    if (is_target) {
+      row.Set("t", tree_clipped);
       // Where the row sits in the tree: class, layer (L) and whether the layer clips (M), place and size in its parent.
       base::ListValue chain;
       for (views::View* up = view; up && chain.size() < 14; up = up->parent())
@@ -173,7 +179,12 @@ class FrameRecorder : public ui::CompositorObserver {
     frame.Set("tabs", snapshot_.Run());
     frames_.Append(std::move(frame));
   }
-  void OnDidBeginMainFrame(ui::Compositor*) override { Snap("main"); }
+  void OnDidBeginMainFrame(ui::Compositor*) override {
+    Snap("main");
+    if (grab_) grab_.Run(Ms(base::TimeTicks::Now() - t0_));
+  }
+  // QA pictures (--crescent-sidebar-bench-frames): asked for at each main frame, with the time from the action.
+  void SetGrab(base::RepeatingCallback<void(double)> grab) { grab_ = std::move(grab); }
   void OnCompositingDidCommit(ui::Compositor*) override { committed_.Append(Ms(base::TimeTicks::Now() - t0_)); }
   void OnCompositingStarted(ui::Compositor*, base::TimeTicks start) override { started_.Append(Ms(start - t0_)); }
   void OnDidPresentCompositorFrame(ui::Compositor*, uint32_t, const gfx::PresentationFeedback& feedback) override {
@@ -198,6 +209,7 @@ class FrameRecorder : public ui::CompositorObserver {
   raw_ptr<ui::Compositor> compositor_;
   base::TimeTicks t0_;
   base::RepeatingCallback<base::ListValue()> snapshot_;
+  base::RepeatingCallback<void(double)> grab_;
   base::ListValue frames_, committed_, started_, presented_;
 };
 
@@ -625,6 +637,10 @@ class SidebarBench {
             return rows;
           }, weak_.GetWeakPtr()));
       p->frames_open = true;
+      const auto frames_dir = base::CommandLine::ForCurrentProcess()->GetSwitchValuePath("crescent-sidebar-bench-frames");
+      if (!frames_dir.empty())
+        p->frames->SetGrab(base::BindRepeating(&SidebarBench::GrabFrame, weak_.GetWeakPtr(), frames_dir,
+                                               scenario + "-" + base::NumberToString(iteration)));
     }
     bool ok;
     {
@@ -666,6 +682,24 @@ class SidebarBench {
           }, weak_.GetWeakPtr(), p),
           base::Milliseconds(900));
     }
+  }
+
+  // A picture of the sidebar (this window only) as of this frame, written under `dir` with the time from the action in its name.
+  void GrabFrame(base::FilePath dir, std::string name, double t_ms) {
+    auto* widget = Widget();
+    if (!widget) return;
+    const base::FilePath path = dir.AppendASCII(base::StringPrintf("%s-%04d.png", name.c_str(), static_cast<int>(t_ms)));
+    ui::GrabWindowSnapshotAsPNG(
+        widget->GetNativeWindow(), gfx::Rect(0, 0, 300, 900),
+        base::BindOnce(
+            [](base::FilePath path, scoped_refptr<base::RefCountedMemory> data) {
+              if (!data) return;
+              base::ThreadPool::PostTask(FROM_HERE, {base::MayBlock()},
+                                         base::BindOnce([](base::FilePath path, scoped_refptr<base::RefCountedMemory> data) {
+                                           base::WriteFile(path, base::span<const uint8_t>(data->data(), data->size()));
+                                         }, std::move(path), std::move(data)));
+            },
+            path));
   }
 
   // The main thread is idle once six posted hops in a row ran within 1.5 ms of being posted;

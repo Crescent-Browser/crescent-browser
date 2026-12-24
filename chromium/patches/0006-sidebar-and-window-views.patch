@@ -6531,15 +6531,14 @@ index 10b51f8..6a3cf28 100644
  
  #endif  // CHROME_BROWSER_UI_VIEWS_TABS_COMMON_PINNED_TAB_CONTAINER_VIEW_VERTICAL_LAYOUT_H_
 diff --git a/chrome/browser/ui/views/tabs/common/root_tab_collection_node.cc b/chrome/browser/ui/views/tabs/common/root_tab_collection_node.cc
-index 720fe92..b74bcf4 100644
+index 720fe92..b659cb0 100644
 --- a/chrome/browser/ui/views/tabs/common/root_tab_collection_node.cc
 +++ b/chrome/browser/ui/views/tabs/common/root_tab_collection_node.cc
-@@ -2,12 +2,20 @@
+@@ -2,12 +2,18 @@
  // Use of this source code is governed by a BSD-style license that can be
  // found in the LICENSE file.
  
 +#include "crescent/pin_motion.h"
-+#include "crescent/sidebar_list_scroll.h"
 +#include "crescent/sidebar_reveal_policy.h"
 +#include "crescent/workspace_commands.h"
 +#include "chrome/browser/ui/tabs/tab_strip_model_delegate.h"
@@ -6548,14 +6547,13 @@ index 720fe92..b74bcf4 100644
  #include <utility>
  
 +#include "base/auto_reset.h"
-+#include "base/command_line.h"
  #include "base/functional/bind.h"
  #include "base/stl_util.h"
 +#include "base/trace_event/trace_event.h"
  #include "chrome/browser/ui/tabs/tab_group_model.h"
  #include "chrome/browser/ui/tabs/tab_strip_model.h"
  #include "chrome/browser/ui/ui_features.h"
-@@ -21,6 +29,7 @@
+@@ -21,6 +27,7 @@
  #include "components/tabs/public/tab_group.h"
  #include "components/tabs/public/tab_interface.h"
  #include "content/public/browser/navigation_controller.h"
@@ -6563,7 +6561,7 @@ index 720fe92..b74bcf4 100644
  
  namespace {
  
-@@ -61,9 +70,11 @@ void RootTabCollectionNode::Init() {
+@@ -61,9 +68,11 @@ void RootTabCollectionNode::Init() {
    RegisterSubtree(this);
    add_node_view_to_parent_.Run(std::move(view));
    UpdateAccessibleTabIndices();
@@ -6575,7 +6573,7 @@ index 720fe92..b74bcf4 100644
    tab_strip_model_->Root()->RemoveObserver(this);
    tab_strip_model_->RemoveObserver(this);
    Deinitialize();
-@@ -187,6 +198,7 @@ void RootTabCollectionNode::OnChildrenRemoved(
+@@ -187,6 +196,7 @@ void RootTabCollectionNode::OnChildrenRemoved(
  void RootTabCollectionNode::OnChildMoved(
      const tabs::TabCollection::Position& to_position,
      const tabs::TabCollectionObserver::NodeData& node_data) {
@@ -6583,7 +6581,7 @@ index 720fe92..b74bcf4 100644
    const tabs::TabCollection::Position& from_position = node_data.position;
    const tabs::TabCollection::NodeHandle& moved_node_handle = node_data.handle;
  
-@@ -205,7 +217,20 @@ void RootTabCollectionNode::OnChildMoved(
+@@ -205,7 +215,20 @@ void RootTabCollectionNode::OnChildMoved(
  
    auto animate_layout = GetController()->ScopedAnimateLayout();
  
@@ -6593,7 +6591,7 @@ index 720fe92..b74bcf4 100644
 +  // into a group), instead of one row fading out and another growing in. A drag,
 +  // a split view and tabs on top keep Chromium's way.
 +  // (--crescent-legacy-pin-motion gives Chromium's back, for comparing: QA
-+  // only. --crescent-pin-unclip is an experiment.)
++  // only.)
 +  const bool keep_row =
 +      pin_state_changed && !crescent::LegacyPinMotion() &&
 +      orientation() == TabStripOrientation::kVertical &&
@@ -6605,19 +6603,22 @@ index 720fe92..b74bcf4 100644
      // Pin state change is treated as a remove and add instead of an attach and
      // detach since we have separate concurrent animations in each container.
      // The index follows: the old node leaves it, the new one enters it.
-@@ -234,7 +259,25 @@ void RootTabCollectionNode::OnChildMoved(
+@@ -234,7 +257,28 @@ void RootTabCollectionNode::OnChildMoved(
    }
  
    TabCollectionNode* final_moved_node = GetNodeForHandle(moved_node_handle);
-+  if (keep_row && base::CommandLine::ForCurrentProcess()->HasSwitch("crescent-pin-unclip") &&
-+      final_moved_node->view()) {
-+    // QA: what clips the row on its way (the two scroll views of the strip
-+    // are as tall as their rows, so nothing needs their clip).
-+    for (views::View* up = final_moved_node->view()->parent();
-+         up && up->GetID() != crescent::kSidebarListScrollViewId;
++  if (keep_row && final_moved_node->view()) {
++    // The row is painted above both lists on its way: the layers of the two
++    // scroll views and of the strip would cut it off where its old list ends
++    // (they are as tall as their rows, so nothing else needs their clip). The
++    // sidebar's own list around the strip still clips it.
++    for (views::View* up = final_moved_node->view()->parent(); up;
 +         up = up->parent()) {
 +      if (up->layer()) {
 +        up->layer()->SetMasksToBounds(false);
++      }
++      if (up == view()) {
++        break;
 +      }
 +    }
 +  }
@@ -6631,7 +6632,7 @@ index 720fe92..b74bcf4 100644
    on_child_moved_callback_list_.Notify(final_moved_node);
  }
  
-@@ -256,6 +299,16 @@ void RootTabCollectionNode::OnTabStripModelChanged(
+@@ -256,6 +300,16 @@ void RootTabCollectionNode::OnTabStripModelChanged(
      if (selection.new_tab) {
        changed_tabs.insert(selection.new_tab);
      }
@@ -6648,7 +6649,7 @@ index 720fe92..b74bcf4 100644
      on_active_tab_changed_callback_list_.Notify(selection.new_tab);
    }
  
-@@ -280,6 +333,18 @@ void RootTabCollectionNode::OnTabStripModelChanged(
+@@ -280,6 +334,18 @@ void RootTabCollectionNode::OnTabStripModelChanged(
    }
  
    NotifyTabSelectionChanged(changed_tabs);

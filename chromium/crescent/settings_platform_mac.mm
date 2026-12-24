@@ -1,6 +1,8 @@
 // Copyright 2026 Crescent Authors. MIT License.
 #import <Cocoa/Cocoa.h>
 #include <string_view>
+#include "base/functional/bind.h"
+#include "base/task/thread_pool.h"
 #include "crescent/mac_fn_key.h"
 #include "crescent/native_menu_shortcuts_mac.h"
 #include "crescent/settings_icons.h"
@@ -222,7 +224,14 @@ void PlayMacInteractionFeedback(bool sound, bool haptic) {
   if (!NSApp || ![NSThread isMainThread]) return;
   // Standard macOS feedback; no Arc sound assets are copied. Unsupported
   // haptic hardware silently ignores the request through the native API.
-  if (sound) [[NSSound soundNamed:@"Pop"] play];
+  // The first play loads the sound and opens the audio output (hundreds of ms on the main thread, measured): a pin's first frame must
+  // not wait for it, so it plays from a thread of its own.
+  if (sound)
+    base::ThreadPool::PostTask(FROM_HERE, {base::MayBlock()}, base::BindOnce([] {
+      @autoreleasepool {
+        [[NSSound soundNamed:@"Pop"] play];
+      }
+    }));
   if (haptic) [[NSHapticFeedbackManager defaultPerformer]
       performFeedbackPattern:NSHapticFeedbackPatternAlignment
              performanceTime:NSHapticFeedbackPerformanceTimeNow];
