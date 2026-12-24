@@ -73,6 +73,19 @@ struct ConfigCopy {
 // (anything else a person put there stays), and nothing is removed when the folder could not be listed whole or when the newest copy could not be compared with the item.
 // A copy that fails leaves nothing of its own behind.
 ConfigCopy KeepConfigCopy(const base::FilePath& config_folder, const std::string& item, base::Time now);
+// Moves the entry `name` of the config folder (one name, of a file beside the item, whatever it is by now: a link is moved as a link) out of it, by one rename: it is the same file, and a
+// program that has it open still writes into it. It becomes `config-backups/<place>/<item>/<UTC time>[-n]/<last name of the item>`, and is not one of the copies counted above. The new
+// folders are flushed before the rename, and the last of them after it. Returns its path below the config folder; empty when it was not moved, or when the disk could not say that it
+// has the new name. Then the entry is where it was; only if it could not be renamed back either it is where it was moved to, and that is still no answer.
+enum class ConfigMoved {
+  // In `replaced/`: it was replaced by a change that arrived. The newest kConfigReplacedKept stay (a folder that a stop left without the file is not one), and every one that is younger
+  // than kConfigReplacedDays days, by the clock at the move: one that was set forward for a time makes them older than they are.
+  kReplaced,
+  kSave,      // in `saves/`: a save of the person's that is not in place. Crescent never removes one
+};
+inline constexpr size_t kConfigReplacedKept = 10;
+inline constexpr int kConfigReplacedDays = 30;
+std::string MoveToConfigBackups(const base::FilePath& config_folder, const std::string& name, const std::string& item, ConfigMoved what, base::Time now);
 
 }  // namespace crescent
 

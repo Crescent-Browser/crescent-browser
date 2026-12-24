@@ -117,6 +117,7 @@ the result is `kParseError` with the position. Everything the editor does is one
 - **Remove:** exactly that key's line(s) are deleted (a multi-line value is one key), nothing else, comments and the section header included.
   A key that is not there is not an error (`changed = false`).
 - **Inside an inline table** (`bind = { command = "x", priority = "both" }`): the whole inline table value is rewritten in the library's one-line form.
+  `EditResult::rewrote_table` says so, for a caller that may change nothing but the key (entry sync).
 - **Line endings and the byte order mark:** a file's line-ending style (the first line end decides: LF or CRLF) and a leading BOM are kept; new lines use
   the file's style. A file with only a byte order mark, or a mark and a blank line, counts as empty: a first section gets no blank line (or no second one) above it.
 - **Refused (`kUnsupported`, with a message), never guessed:** any key inside `[[arrays of tables]]` or any other array; setting a name that is a table

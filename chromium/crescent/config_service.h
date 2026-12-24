@@ -29,7 +29,7 @@
 // that stops loading keeps its last good version (crescent/theme_files.h, LoadThemes).
 //
 // The user's folder is never written by anything except WriteValue/RemoveValue, ChangeKeybindings, CopyExample, ResetFile and SaveTheme (each asked for by the
-// person), MoveShortcuts (the one-time move of the shortcuts Settings saved before), the removal of temporary files its own writes left, the
+// person), WriteEntries (what arrives from the vault; nothing calls it yet) and the ReadEntries that settles one that was cut short, MoveShortcuts (the one-time move of the shortcuts Settings saved before), the removal of temporary files its own writes left, the
 // migrations of a new version (native/core/config/migrations.h, by their rules) and OpenFolder's creation of the empty folder: not by the loader, not by the
 // installation of an update (which replaces only the shipped defaults folder, read-only here).
 #ifndef CRESCENT_CONFIG_SERVICE_H_
@@ -52,6 +52,7 @@
 #include "base/task/sequenced_task_runner.h"
 #include "base/threading/sequence_bound.h"
 #include "base/time/time.h"
+#include "build/build_config.h"
 #include "crescent/theme_files.h"
 #include <native/core/config/commands_map.h>
 #include <native/core/config/hooks.h>
@@ -73,6 +74,16 @@
 class PrefService;
 
 namespace crescent {
+
+namespace sync {
+struct EntryCheckpoint;
+struct EntryNotes;
+struct EntryStep;
+}  // namespace sync
+struct ConfigEntriesKnown;    // crescent/config_entries.h
+struct ConfigEntriesRead;     // crescent/config_entries.h
+struct ConfigEntriesWritten;  // crescent/config_entries.h
+struct ConfigEntryNotes;      // crescent/config_entries.h
 
 // The command-line switch and the environment variable that move the folder (test copies use them): an absolute path. An empty value, the root of the file
 // system and the home folder itself are refused like a relative one (there is then no folder; nothing is read or written).
@@ -405,6 +416,24 @@ class ConfigService {
   // one write at a time for a boost, and every subscriber of SubscribeToSuperBoosts told. With `create` the folder (and superboosts/ and the config folder) is made
   // first, and taken away again, with what was put in it, when the Zap cannot be written.
   void WriteBoostZap(BoostZapChange change, BoostZapCallback callback);
+
+#if !BUILDFLAG(IS_WIN)
+  // ---- Entry sync (crescent/config_entries.h; docs/plans/v0.2/entry-sync.md). Nothing calls these yet. ----
+  // They run on the file sequence and reply on the UI thread. `notes_file` holds the notes: each call reads them there, so one that is asked for before the answer to another arrived has
+  // what that one left. ReadEntries and WriteEntries are refused, with the reason in `problem`: a run that may not change the person's files (may_change_files()), a safe-mode
+  // start, a file whose entries do not sync, and what ResetFile calls a link: a linked file, a hard link, a linked config folder, a file or folder of another user.
+  // Checks the notes against what the caller knows, settles a write of `file` that was cut short, and reads the file. After each answer the caller keeps `id` and `count` of its notes as the
+  // checkpoint for the next call.
+  void ReadEntries(const std::string& file, const base::FilePath& notes_file, ConfigEntriesKnown known, base::OnceCallback<void(ConfigEntriesRead)> callback);
+  // Takes over the notes of the plan that was made from `read`, and writes what it takes (sync::WriteEntryFile): a copy in config-backups/ first, then the exchange that keeps a save made in the meantime. "<file>.bak" is not
+  // touched. The file is read again at once, as after a write of Settings'. The caller drops a take whose row has another journal number by now than the step (sync::EntryStep::record_seq),
+  // and plans the file again.
+  void WriteEntries(const std::string& file, const base::FilePath& notes_file, ConfigEntriesRead read, std::vector<sync::EntryStep> steps,
+                    base::OnceCallback<void(ConfigEntriesWritten)> callback);
+  // Reads the notes, runs `change` on them on the file sequence, and saves them. Not when they are missing or older than the checkpoint.
+  void ChangeEntryNotes(const base::FilePath& notes_file, const std::optional<sync::EntryCheckpoint>& checkpoint, base::OnceCallback<void(sync::EntryNotes*)> change,
+                        base::OnceCallback<void(ConfigEntryNotes)> callback);
+#endif
 
   // ---- Settings > Shortcuts (native/core/config/keybindings_edit.h) ----
   // Reads keybindings.toml, makes the change on its text and writes it as WriteValue does (the same refusals, backup, check for an editor's save in the middle

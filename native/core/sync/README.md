@@ -239,6 +239,25 @@ signatures as thin calls into it (`ThemeRecordKind()` is the theme kind); a seco
 (absent, another folder, an older generation; an unreadable marker plans nothing and forgets nothing), and holds `test/theme-memory.golden.json`, the bytes `WriteThemeMemory` has always written. (PR 4 compared the theme
 names with a copy of the code from before the lift on 20,000 seeded inputs; PR 5 deleted the copy and the comparison.)
 
+`entry_sync.h` (also in `desktop_sources.txt`) is the pure half of entry sync (design: `docs/plans/v0.2/entry-sync.md`): one setting, rule or menu node travels as one row, `cfg.<kind>.<id>` in `settings`. It holds the
+two shapes of a row and their sizes (`EntryRow`, `EntryDeletionRow`, `EntryFits`), the keys that are known (`ParseEntryKey`; of the settings only the nine of `SyncedSettings`), the one command a joined computer may send
+(`EntryOpsAllowed`: exactly one put), a planner of its own (`PlanEntries`) and the notes a computer keeps (`WriteEntryNotes`, `ReadEntryNotes`: a later format and damaged notes are told apart and never taken for empty
+ones). The planner decides nothing by the clock: two different edits, an edit against a deletion, and an entry that is gone from its file are questions, and an answer holds for exactly the two versions and the write of the row it was given for.
+What became of a command is read from the rows (`EntrySent`), since its answer can be lost and a full vault drops it. Each command is an attempt with a name of its own (`NoteEntrySend` gives it), and an answer or a `waiting` counts
+only for that one. The notes have an id and a count; the caller keeps both elsewhere (`EntryCheckpoint`), and `CheckEntryNotes` takes missing or older notes for lost ones: every difference is then asked. **Nothing calls any of this yet**: no action answers or sends entry rows, and the guard does not let
+them through. Whoever makes the `EntryRecord`s must fill `seq`, `waiting` and `unseen`, and keep the first and the last beside the state across restarts; what is not filled in is unknown, and is asked. `test/entry_sync_test.cc` (`crescent_sync_entry`,
+`sync_entry_smoke`) runs the table of every here, base and record, the notes, and a seeded simulation: two or three computers, one of an older build, with a Hub that is away, refuses or drops, a state that grows and is full, commands that cross, rows that go back
+to an old value with a new number, answers that are late, come twice or never, notes that are lost or old, and a crash at every step. It keeps a list of every text a person saved: each has to be in the file, beside it with notes that name it, set aside, or replaced by the person. Not in it: a
+power failure, the flushes, how long copies are kept, and which folder it is. It takes the number of runs, and then one seed; `CRESCENT_TRACE=1` prints what a seed does.
+
+`entry_adapter.h` (in `desktop_sources.txt`) is what one kind of entry adds: which entries a file's text holds, which values its reader takes, and how one entry is changed and no other byte. `MakeSettingsAdapter` is the only
+one: `settings.toml` with the nine settings. `entry_files.h` (POSIX, it links `native/core/fs`) reads such a file, writes what a plan takes through `fs::PublishFile`, and settles a write that was cut short. Before the
+exchange the notes hold the intent, with the name of the file beside; `SettleEntryFile` acts on that record alone, and only in the config folder the record names: while that is not there, or another one is, the intent stays. The caller's order is settle, read, plan, note and save, write, all on the config folder's file sequence.
+`EntryWriteResult::settled == false` means that `SettleEntryFile` has to run before the next plan. No file that had the name is removed: the old one, and a save of the person's that is not in place, go to the caller's `set_aside`, which
+moves them. A folder that cannot be flushed, or a volume that can neither exchange nor rename without replacing, is not written to. `ReadEntryNotesFile` and
+`SaveEntryNotesFile` keep the notes. In the browser `ConfigService::ReadEntries`, `WriteEntries` and `ChangeEntryNotes` (`chromium/crescent/config_entries.h`) call it, and read the notes from the disk each time. **Nothing calls
+those yet.** `test/entry_files_test.cc` (`crescent_sync_entry_files`, `sync_entry_files_smoke`) works on real files in a temporary folder: a stop and a failure at every file call and every save.
+
 `config_link.h` (also in `desktop_sources.txt`) says whose vault a computer's config folder syncs with: `JudgeConfigLink(owner, party)` (same, same account on a new vault, another account or Hub, unreadable link),
 `AdoptedOwner` (the first account in use while theme sync is on, from what the theme memory says), and `PinToVault`. `DesktopHub` and `DesktopReplica` take an optional `"vault"` in the arguments of `command` and
 `themeRecords` and answer `WRONG_VAULT` to another vault's, before anything is queued or answered, so a pass planned for one vault never writes to another after the pairing changed. `test/config_link_test.cc`

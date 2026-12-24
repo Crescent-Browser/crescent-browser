@@ -90,6 +90,11 @@ std::string TempName() {
   return buffer;
 }
 
+bool IsTempName(const std::string& name) {
+  const std::string start = ".crescent-tmp-";
+  return name.size() == start.size() + 16 && name.compare(0, start.size(), start) == 0 && name.find_first_not_of("0123456789abcdef", start.size()) == std::string::npos;
+}
+
 // Steps 1 and 2: `ok` is true when the entry is as the caller judged it; else the result says why not.
 bool Judge(const Existing& found, const PublishRequest& request, PublishResult* result) {
   if (found.present && found.why != PublishWhy::kNone) {
@@ -115,6 +120,11 @@ bool Judge(const Existing& found, const PublishRequest& request, PublishResult* 
     result->detail = "the file is not what was judged";
     return false;
   }
+  if (request.refuse_read_only && (found.mode & S_IWUSR) == 0) {
+    result->verdict = PublishVerdict::kRefused;
+    result->why = PublishWhy::kReadOnly;
+    return false;
+  }
   return true;
 }
 
@@ -138,7 +148,7 @@ PublishResult PublishFile(const Folder& folder, const PublishRequest& request) {
   int why = EEXIST;
   for (int attempt = 0; attempt < 8 && why == EEXIST; ++attempt) {
     temp = TempName();
-    why = folder.WriteNewFileWithMode(temp, mode, request.text, &made);
+    why = folder.WriteNewFileWithMode(temp, mode, request.text, &made, request.flush_to_drive);
   }
   if (why != 0) {
     if (made) folder.Unlink(temp);
@@ -147,11 +157,24 @@ PublishResult PublishFile(const Folder& folder, const PublishRequest& request) {
     result.detail = "the temporary file could not be written";
     return result;
   }
+  EntryStat made_stat;
+  const bool known = folder.StatOfEntry(temp, &made_stat) == PathKind::kFile;
+  const Identity ours{made_stat.device, made_stat.inode};
+  // Takes the new file away again. Only that one: a call that failed may still have been made, and then a person's file has the name.
+  auto remove_new = [&](PublishResult* answer) {  // `detail` is set before
+    EntryStat stat;
+    const PathKind there = folder.StatOfEntry(temp, &stat);
+    if (there == PathKind::kAbsent) return;
+    if (known && there == PathKind::kFile && Identity{stat.device, stat.inode} == ours && folder.Unlink(temp) == 0) return;
+    answer->cleanup_failed = true;
+    answer->leftover = temp;
+    answer->detail += ", and " + temp + " is left in the same folder";
+  };
   auto fail = [&](PublishVerdict verdict, int error, const char* detail) {
-    folder.Unlink(temp);
     result.verdict = verdict;
     result.error = error;
     result.detail = detail;
+    if (!result.displaced) remove_new(&result);
     return result;
   };
   if (before.present) {
@@ -165,7 +188,7 @@ PublishResult PublishFile(const Folder& folder, const PublishRequest& request) {
   const Existing now = LookAtEntry(folder, request.name, request.max_old_bytes);
   PublishResult judged;
   if (!Judge(now, request, &judged)) {
-    folder.Unlink(temp);
+    remove_new(&judged);
     judged.attributes_copied = false;
     return judged;
   }
@@ -174,10 +197,17 @@ PublishResult PublishFile(const Folder& folder, const PublishRequest& request) {
   if (!now.present) {
     // Nothing there: put the file in its place only if nothing is there still.
     if (request.before_publish && !request.before_publish(temp)) return fail(PublishVerdict::kFailed, 0, "stopped before the publish");
-    const int moved = folder.RenameEntryNoReplace(temp, request.name);
+    bool both = false;
+    const int moved = request.may_link ? folder.RenameEntryNoReplace(temp, request.name, &both) : folder.RenameEntryExclusive(temp, request.name);
+    if (!request.may_link && moved == ENOTSUP) return fail(PublishVerdict::kNoExchange, ENOTSUP, "this file system cannot rename a file without replacing another");
     if (moved == EEXIST) return fail(PublishVerdict::kChanged, EEXIST, "a file appeared");
     if (moved != 0) return fail(PublishVerdict::kFailed, moved, "the file could not be put in place");
     result.verdict = PublishVerdict::kWritten;
+    if (both) {
+      result.second_name = result.cleanup_failed = true;
+      result.leftover = temp;
+      result.detail = "the new file is in place, and still has the name " + temp + " too";
+    }
     return result;
   }
   if (!request.exchange) {
@@ -195,6 +225,10 @@ PublishResult PublishFile(const Folder& folder, const PublishRequest& request) {
   if (swapped == ENOTSUP) return fail(PublishVerdict::kNoExchange, ENOTSUP, "this file system cannot swap two files at once");
   if (swapped == ENOENT) return fail(PublishVerdict::kChanged, ENOENT, "the file is gone");
   if (swapped != 0) return fail(PublishVerdict::kFailed, swapped, "the file could not be put in place");
+  if (request.keep_displaced) {
+    result.displaced = true;
+    result.leftover = temp;
+  }
   // `temp` is now the file that was there. It must be the one that was judged: the same file, the same bits, the same bytes.
   const Existing displaced = LookAtEntry(folder, temp, request.max_old_bytes);
   const bool as_judged = displaced.present && displaced.why == PublishWhy::kNone && displaced.readable && displaced.identity == now.identity && displaced.mode == now.mode &&
@@ -209,15 +243,30 @@ PublishResult PublishFile(const Folder& folder, const PublishRequest& request) {
       result.detail = "the file that was there is kept as " + temp + " in the same folder and could not be put back";
       return result;
     }
-    return fail(verdict, error, detail);
+    // What comes back under `temp` has to be the new file. If it is not, a program saved once more while the new file had the name: that save is a person's too, and is not removed.
+    const Existing back = LookAtEntry(folder, temp, request.text.size());
+    if (!back.present || (back.why == PublishWhy::kNone && back.readable && back.bytes == request.text && (!known || back.identity == ours))) return fail(verdict, error, detail);
+    if (back.why == PublishWhy::kNone && (back.readable || back.too_large)) folder.ExchangeEntries(temp, request.name);  // the later save keeps the name, and the one before it is kept beside
+    result.verdict = verdict;
+    result.error = error;
+    result.cleanup_failed = true;
+    result.leftover = temp;
+    result.detail = "the file was saved twice at the last moment, so the other one is kept as " + temp + " in the same folder";
+    return result;
   };
   if (!as_judged) return put_back(PublishVerdict::kChanged, 0, "the file changed at the last moment, so it was put back");
   if (request.back_up) {
-    const int kept = folder.RenameEntryNoReplace(temp, request.backup_name);
+    bool both = false;
+    const int kept = folder.RenameEntryNoReplace(temp, request.backup_name, &both);
     if (kept == EEXIST) return put_back(PublishVerdict::kBackupExists, EEXIST, "a backup is there already");
     if (kept != 0) return put_back(PublishVerdict::kFailed, kept, "the old file could not be kept");
     result.backed_up = true;
-  } else if (const int removed = folder.Unlink(temp); removed != 0) {
+    if (both) {
+      result.cleanup_failed = true;
+      result.leftover = temp;
+      result.detail = "the backup still has the name " + temp + " too";
+    }
+  } else if (const int removed = request.keep_displaced ? 0 : folder.Unlink(temp); removed != 0) {
     result.cleanup_failed = true;
     result.leftover = temp;
     result.error = removed;
@@ -225,6 +274,18 @@ PublishResult PublishFile(const Folder& folder, const PublishRequest& request) {
   }
   result.verdict = PublishVerdict::kWritten;
   return result;
+}
+
+bool DropSecondName(const Folder& folder, const std::string& name, const std::string& second) {
+  if (!IsTempName(second)) return true;
+  EntryStat named, beside;
+  const PathKind there = folder.StatOfEntry(second, &beside);
+  if (there == PathKind::kInaccessible) return false;
+  if (there != PathKind::kFile) return true;
+  const PathKind file = folder.StatOfEntry(name, &named);
+  if (file == PathKind::kInaccessible) return false;
+  if (file != PathKind::kFile || named.device != beside.device || named.inode != beside.inode) return true;
+  return folder.Unlink(second) == 0;
 }
 
 }  // namespace crescent::fs

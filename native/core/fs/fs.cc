@@ -322,8 +322,26 @@ int Rename(const std::string& from, const std::string& to) {
 
 namespace {
 
+// Flushes `fd`, with `to_drive` past the drive's own cache (see Folder::Flush); `path` only names it for the fault hook. 0 or the errno.
+int FlushFd(int fd, const std::string& path, bool to_drive) {
+  if (const int injected = Injected("fsync", path)) return injected;
+#if defined(__APPLE__)
+  if (to_drive) {
+    int why = Injected("fullfsync", path);
+    if (why == 0) {
+      if (fcntl(fd, F_FULLFSYNC) != -1) return 0;
+      why = errno;
+    }
+    if (why != ENOTSUP && why != EOPNOTSUPP && why != ENOTTY && why != EINVAL) return why;
+  }
+#else
+  (void)to_drive;  // fsync does that
+#endif
+  return fsync(fd) == 0 ? 0 : errno;
+}
+
 // `name` is the file's name in the folder `folder` (AT_FDCWD: a path); `path` only names it for the fault hook.
-int WriteNew(int folder, const char* name, const std::string& path, unsigned mode, const std::string& text, bool* made, bool exact = false) {
+int WriteNew(int folder, const char* name, const std::string& path, unsigned mode, const std::string& text, bool* made, bool exact = false, bool to_drive = false) {
   if (made) *made = false;
   if (const int injected = Injected("open", path)) return injected;
   const int fd = openat(folder, name, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, static_cast<mode_t>(mode));
@@ -352,13 +370,7 @@ int WriteNew(int folder, const char* name, const std::string& path, unsigned mod
       result = errno;
     }
   }
-  if (result == 0) {
-    if (const int injected = Injected("fsync", path)) {
-      result = injected;
-    } else if (fsync(fd) != 0) {
-      result = errno;
-    }
-  }
+  if (result == 0) result = FlushFd(fd, path, to_drive);
   if (close(fd) != 0 && result == 0) result = errno;
   return result;
 }
@@ -800,8 +812,8 @@ int Folder::MakeFolder(const std::string& name, unsigned mode) const {
 
 int Folder::WriteNewFile(const std::string& name, unsigned mode, const std::string& text, bool* made) const { return WriteNew(fd_, name.c_str(), Entry(name), mode, text, made); }
 
-int Folder::WriteNewFileWithMode(const std::string& name, unsigned mode, const std::string& text, bool* made) const {
-  return WriteNew(fd_, name.c_str(), Entry(name), mode, text, made, /*exact=*/true);
+int Folder::WriteNewFileWithMode(const std::string& name, unsigned mode, const std::string& text, bool* made, bool to_drive) const {
+  return WriteNew(fd_, name.c_str(), Entry(name), mode, text, made, /*exact=*/true, to_drive);
 }
 
 ReadOutcome Folder::ReadEntryOwned(const std::string& name, size_t max_bytes, std::string* out, int* error, unsigned long* hard_links, unsigned long long* size,
@@ -834,23 +846,32 @@ int Folder::ExchangeEntries(const std::string& a, const std::string& b) const {
   return why;
 }
 
-int Folder::RenameEntryNoReplace(const std::string& from, const std::string& to) const {
-  if (const int injected = Injected("rename", Entry(from))) return injected;
-  int why = 0;
+int Folder::RenameEntryExclusive(const std::string& from, const std::string& to) const {
+  int why = Injected("rename", Entry(from));
+  if (why == 0) {
 #if defined(__APPLE__)
-  if (renameatx_np(fd_, from.c_str(), fd_, to.c_str(), RENAME_EXCL) == 0) return 0;
-  why = errno;
+    if (renameatx_np(fd_, from.c_str(), fd_, to.c_str(), RENAME_EXCL) == 0) return 0;
+    why = errno;
 #elif defined(__linux__) && defined(SYS_renameat2)
-  if (syscall(SYS_renameat2, fd_, from.c_str(), fd_, to.c_str(), 1u /* RENAME_NOREPLACE */) == 0) return 0;
-  why = errno;
+    if (syscall(SYS_renameat2, fd_, from.c_str(), fd_, to.c_str(), 1u /* RENAME_NOREPLACE */) == 0) return 0;
+    why = errno;
 #else
-  why = ENOSYS;
+    why = ENOSYS;
 #endif
+  }
+  return why == ENOSYS || why == EINVAL || why == EOPNOTSUPP ? ENOTSUP : why;
+}
+
+int Folder::RenameEntryNoReplace(const std::string& from, const std::string& to, bool* both) const {
+  if (both) *both = false;
+  const int why = RenameEntryExclusive(from, to);
   // The system or the file system cannot do it in one step: a link fails when the name is taken, and then `from` goes.
-  if (why == ENOSYS || why == EINVAL || why == ENOTSUP || why == EOPNOTSUPP) {
-    if (linkat(fd_, from.c_str(), fd_, to.c_str(), 0) != 0) return errno;
-    if (unlinkat(fd_, from.c_str(), 0) != 0) return errno;
-    return 0;
+  if (why == ENOTSUP) {
+    if (const int refused = LinkEntry(from, to)) return refused;
+    const int left = Unlink(from);
+    if (left == 0) return 0;
+    if (both) *both = true;
+    return both ? 0 : left;
   }
   return why;
 }
@@ -921,6 +942,12 @@ bool Folder::Lineage(std::vector<Identity>* chain, int* error) const {
   return ok;
 }
 
+std::optional<Identity> Folder::Id() const {
+  struct stat info;
+  if (Injected("fstat", path_) != 0 || fstat(fd_, &info) != 0) return std::nullopt;
+  return Identity{static_cast<unsigned long long>(info.st_dev), static_cast<unsigned long long>(info.st_ino)};
+}
+
 ReadOutcome Folder::ReadEntry(const std::string& name, size_t max_bytes, std::string* out, int* error, unsigned long* hard_links, unsigned long long* size) const {
   *hard_links = 0;
   *size = 0;
@@ -942,6 +969,11 @@ int Folder::SetLinkMode(const std::string& name, unsigned mode) const {
 int Folder::Unlink(const std::string& name) const {
   if (const int injected = Injected("unlink", Entry(name))) return injected;
   return unlinkat(fd_, name.c_str(), 0) == 0 ? 0 : errno;
+}
+
+int Folder::Flush() const {
+  const int why = FlushFd(fd_, path_, /*to_drive=*/true);
+  return why == EINVAL || why == EOPNOTSUPP ? ENOTSUP : why;
 }
 
 int Folder::RemoveFolder(const std::string& name) const {

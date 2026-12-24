@@ -65,8 +65,11 @@
 #include <native/core/config/themed_status.h>
 
 #if BUILDFLAG(IS_POSIX)
+#include <errno.h>
 #include <sys/stat.h>
 #include <unistd.h>
+
+#include <native/core/fs/fs.h>
 #endif
 
 namespace {
@@ -917,6 +920,35 @@ void RecordFailure() {
   Check(status.record_failed && config::ThemedHasProblem(status), "and the status says it could not be recorded");
 }
 
+// A volume without a rename that does not replace: a new file is linked into place, and its first name could not be removed. It is written, and the next pass takes the
+// name away before it looks at the files, so neither the output nor the target is refused as a file with two names.
+void SecondNames() {
+  if (!crescent::fs::FaultsAvailable()) return;
+  World w;
+  CHECK(Write(w.User("a.txt.tpl"), kFrameTemplate));
+  w.WriteTargets({{"t", "a.txt", w.HomeText("Notes/a.txt")}});
+  const base::FilePath out = w.config_folder.AppendASCII("themed").AppendASCII("out");
+  bool faulty = true;
+  const crescent::fs::FaultHook hook = [&](const std::string& op, const std::string& path) {
+    if (!faulty || path.find("/.crescent-tmp-") == std::string::npos) return 0;
+    return op == "rename" ? ENOTSUP : op == "unlink" ? EIO : 0;
+  };
+  const crescent::fs::ScopedFaults faults(&hook);
+  const config::ThemedStatus first = ThemedEngine().Run(w.Request(Dark()));
+  Check(StateOf(TargetOf(first, "t")) == "written" && first.files_written == 2, "both new files are written by a link");
+  Check(Names(out).size() == 2 && Names(w.InHome("Notes")).size() == 2, "and each still has the temporary name too");
+  Check(first.warnings.size() == 2, "which the status says for each");
+  const config::ThemedStatus again = ThemedEngine().Run(w.Request(Bright()));
+  Check(StateOf(TargetOf(again, "t")) == "refused" && ReasonOf(TargetOf(again, "t")) == "TARGET_LINK", "while the name cannot be removed the target is refused");
+  faulty = false;
+  Check(ThemedEngine().Run(w.Request(Bright(), false)).checked && Names(w.InHome("Notes")).size() == 2, "a check takes no name away");
+  const config::ThemedStatus mended = ThemedEngine().Run(w.Request(Bright()));
+  Check(OnlyThese(out, {"a.txt"}) && OnlyThese(w.InHome("Notes"), {"a.txt"}), "the next pass takes the second names away");
+  Check(StateOf(TargetOf(mended, "t")) == "written" && ReadText(w.InHome("Notes/a.txt")) == Expected(kFrameTemplate, Bright()), "and then writes the target");
+  Check(ReadText(w.Out("a.txt")) == Expected(kFrameTemplate, Bright()), "and the output");
+  Check(ReadText(w.record).find("second_names") == std::string::npos, "and forgets the names");
+}
+
 // Between the last look at a target and the exchange, the person edits it, changes its mode, or swaps it for a link: each is kept, and the pass says it was changed.
 void LastMoment() {
   enum class Change { kEdit, kMode, kLink };
@@ -1434,6 +1466,7 @@ int main(int argc, char** argv) {
   Links();
   TemplateErrors();
   Atomic();
+  SecondNames();
   StaleChecks();
   LastMoment();
   FileKinds();

@@ -175,6 +175,7 @@ enum class EditReason {
 struct EditResult {
   EditStatus status = EditStatus::kOk;
   bool changed = false;  // false when the text is returned as it came in
+  bool rewrote_table = false;  // the key is in an inline table, which was written again whole: bytes that are not the key's may have changed
   std::string text;      // the new text (the input, when !changed); empty unless status == kOk
   std::string message;   // why, when status != kOk
   Error parse_error;     // for kParseError

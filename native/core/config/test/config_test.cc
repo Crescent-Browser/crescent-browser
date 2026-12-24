@@ -1207,8 +1207,10 @@ void TestEditorSequences() {
   EditResult r = SetValue(kKeybindingsToml, {"all", "Mod+Alt+N", "priority"}, Str("both"));
   Check(r.status == EditStatus::kOk && r.text.find("\"Mod+Alt+N\" = { command = \"space.create\", priority = \"both\" }\n") != std::string::npos && r.text.find("# unbind") != std::string::npos &&
         r.text.find("# only inside Crescent") != std::string::npos, "keybindings: change a priority");
+  Check(r.rewrote_table && RemoveValue(kKeybindingsToml, {"all", "Mod+Alt+N", "priority"}).rewrote_table, "a change inside an inline table says that the table was written again");
   Case();
   r = SetValue(kKeybindingsToml, {"all", "Mod+Shift+K"}, Str("tab.close_others"));
+  Check(!r.rewrote_table, "and a change of a line of its own does not");
   Check(r.status == EditStatus::kOk && r.text.find("\"Mod+D\" = \"\"                      # unbind\n\"Mod+Shift+K\" = \"tab.close_others\"\n\n[macos]\n") != std::string::npos, "keybindings: a new binding goes at the end of [all]");
   Case();
   r = RemoveValue(kKeybindingsToml, {"all", "Mod+D"});

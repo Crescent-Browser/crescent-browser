@@ -105,6 +105,8 @@ struct ThemedWriteOutcome {
   // The write stands but a file is left over that should not be (the old file could not be removed; or, when the person's file could not be put back, it is the one
   // under that name): its name in the folder. The status says so; the next pass accepts the target all the same.
   std::string leftover;
+  // `leftover` is a second name of the new file itself, which a pass would refuse as a file with two names: the caller remembers it, and takes it away with DropSecondName.
+  bool second_name = false;
 };
 
 enum class ThemedOpenFailure { kNone, kMissing, kNotFolder, kLink, kFailed };
@@ -131,6 +133,8 @@ class ThemedFolder {
   bool Lineage(std::vector<ThemedFileId>* chain) const;
   ThemedFileLook Look(const std::string& name, size_t max_bytes) const;
   ThemedWriteOutcome Write(const ThemedWriteSpec& spec) const;
+  // Takes the second name of the file `name` away (ThemedWriteOutcome::second_name), when it is one still. False: it is there and could not be removed. (Windows: there is none.)
+  bool DropSecondName(const std::string& name, const std::string& second) const;
 
  private:
   bool ok_ = false;

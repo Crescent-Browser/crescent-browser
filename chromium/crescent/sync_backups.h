@@ -55,8 +55,9 @@ std::optional<std::vector<BackupName>> ListBackups(const base::FilePath& backups
 // A path in `backups` for a copy made at `now`, named above every copy there; empty when the folder could not be listed whole or no free name was found.
 base::FilePath NewBackupPath(const base::FilePath& backups, base::Time now);
 // Keeps the newest `kept`, and always `made`. Only folders named as backups are looked at; anything else a person put there stays. A folder that could not be listed whole drops
-// nothing.
-void DropOldBackups(const base::FilePath& backups, const base::FilePath& made, size_t kept);
+// nothing. With `holds`, only folders with an entry of that name count, and only they are dropped: one that a stop left empty is no copy. If that cannot be told of one, nothing is
+// dropped. With `before`, one made at that time or later stays too, however many there are.
+void DropOldBackups(const base::FilePath& backups, const base::FilePath& made, size_t kept, const std::string& holds = std::string(), std::optional<base::Time> before = std::nullopt);
 
 }  // namespace crescent::sync_files
 

@@ -2,7 +2,7 @@
 // The files of config sync (config_sync_files.h; docs/plans/v0.2/sync-phase-1.md 3.2 and 3.3, PR 5), on a real file system in a temporary folder, with the file layer's faults
 // (fs::ScopedFaults, native/core/fs): the root marker (a round trip, its four answers, a write that fails) and the copies in config-backups/ (ten of each item kept, a person's
 // own folder left alone, no second copy of the same bytes, folder items, nothing copied through a link, a listing that fails half-way removes nothing, a copy that cannot be
-// written changes nothing). Synthetic data only; no network, browser or Profile.
+// written changes nothing; a file that lost its place is moved there whole). Synthetic data only; no network, browser or Profile.
 #include <stdio.h>
 
 #include <algorithm>
@@ -11,11 +11,14 @@
 #include <limits>
 #include <map>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
 #include "base/at_exit.h"
 #include "base/command_line.h"
+#include "base/containers/span.h"
+#include "base/files/file.h"
 #include "base/files/file_enumerator.h"
 #include "base/files/file_path.h"
 #include "base/files/file_util.h"
@@ -901,6 +904,85 @@ void NamesAndNumbers(const base::FilePath& root) {
   }
 }
 
+// A file of the person's that lost its place, or one that was replaced, is moved out of the config folder by one rename.
+void MovedAside(const base::FilePath& root) {
+  using crescent::ConfigMoved;
+  const base::FilePath config = Fresh(root, "aside");
+  const std::string beside = ".crescent-tmp-0123456789abcdef";
+  const std::string item = "settings.toml";
+  const base::FilePath source = config.AppendASCII(beside);
+  MakeCopy(config, item, crescent::sync_files::Stamp(Start()), item, "a copy");
+  for (const auto& [what, place] : {std::make_pair(ConfigMoved::kReplaced, std::string("replaced/settings.toml")), std::make_pair(ConfigMoved::kSave, std::string("saves/settings.toml"))}) {
+    // Twelve that are forty days old, and two that are ten.
+    const base::Time now = Start() + base::Days(40);
+    for (int i = 0; i < 12; ++i) MakeCopy(config, place, crescent::sync_files::Stamp(Start() + base::Seconds(i)), item, "old " + std::to_string(i));
+    for (int i = 0; i < 2; ++i) MakeCopy(config, place, crescent::sync_files::Stamp(Start() + base::Days(30) + base::Seconds(i)), item, "young " + std::to_string(i));
+    CHECK(Write(source, "a file"));
+    {
+      Fault rename{"rename", PathIs(source)};
+      crescent::fs::FaultHook hook = std::ref(rename);
+      const crescent::fs::ScopedFaults faults(&hook);
+      Check(crescent::MoveToConfigBackups(config, beside, item, what, now).empty() && rename.fired == 1, "aside: a rename that fails is not a move: " + place);
+    }
+    Check(Read(source) == "a file" && Copies(config, place).size() == 14, "aside: the file is where it was, no folder is left, and nothing went for it: " + place);
+    {
+      // The folder it was moved into cannot be flushed: it comes back, and the write is not over.
+      Fault flush{"fsync", PathIs(BackupsOf(config, place).AppendASCII(crescent::sync_files::Stamp(now)))};
+      crescent::fs::FaultHook hook = std::ref(flush);
+      const crescent::fs::ScopedFaults faults(&hook);
+      Check(crescent::MoveToConfigBackups(config, beside, item, what, now).empty() && flush.fired == 1, "aside: a new name that may not be on the disk is not a move: " + place);
+    }
+    Check(Read(source) == "a file" && Copies(config, place).size() == 14, "aside: the file was renamed back, no folder is left, and nothing went for it: " + place);
+    base::File open(source, base::File::FLAG_OPEN | base::File::FLAG_APPEND);
+    const std::string moved = crescent::MoveToConfigBackups(config, beside, item, what, now);
+    Check(moved == "config-backups/" + place + "/" + crescent::sync_files::Stamp(now) + "/settings.toml" && !Exists(source), "aside: moved, and the path is said: " + moved);
+    Check(open.IsValid() && open.WriteAtCurrentPosAndCheck(base::as_byte_span(std::string_view(", and more"))) && Read(config.Append(moved)) == "a file, and more",
+          "aside: it is the same file: what a program that had it open writes is in it");
+    Check(Copies(config, place).size() == (what == ConfigMoved::kReplaced ? 10u : 15u), "aside: of the replaced files the newest ten stay, of the saves every one: " + place);
+    CHECK(Write(source, "a file"));
+    const std::string back = crescent::MoveToConfigBackups(config, beside, item, what, Start());  // a clock that was set back
+    Check(!back.empty() && Read(config.Append(back)) == "a file" && back.ends_with("/" + Copies(config, place).back() + "/settings.toml"), "aside: with a clock that was set back it is the newest still: " + place);
+    CHECK(base::CreateSymbolicLink(base::FilePath("nowhere"), source));
+    const std::string link = crescent::MoveToConfigBackups(config, beside, item, what, now + base::Minutes(2));
+    Check(!link.empty() && !Exists(source) && base::IsLink(config.Append(link)), "aside: a link is moved as a link: " + place);
+    Check(crescent::MoveToConfigBackups(config, beside, item, what, now).empty(), "aside: nothing there is nothing moved: " + place);
+  }
+  Check(Copies(config, item).size() == 1, "aside: the copies a change keeps are not counted with them");
+  // Younger than thirty days, all stay, whatever their number.
+  const base::Time later = Start() + base::Days(100);
+  for (int i = 0; i < 15; ++i) {
+    CHECK(Write(source, "a file"));
+    Check(!crescent::MoveToConfigBackups(config, beside, item, ConfigMoved::kReplaced, later + base::Seconds(i)).empty(), "aside: moved: " + std::to_string(i));
+  }
+  Check(Copies(config, "replaced/settings.toml").size() == 15, "aside: fifteen of one day all stay, and the old ones are gone");
+  {
+    // A stop between the new folder and the rename leaves it empty. Twelve of those push nothing out.
+    const base::FilePath stopped = Fresh(root, "aside-stopped");
+    const std::string place = "replaced/settings.toml";
+    for (int i = 0; i < 3; ++i) MakeCopy(stopped, place, crescent::sync_files::Stamp(Start() + base::Seconds(i)), item, "old " + std::to_string(i));
+    for (int i = 0; i < 12; ++i) CHECK(base::CreateDirectory(BackupsOf(stopped, place).AppendASCII(crescent::sync_files::Stamp(Start() + base::Days(1) + base::Seconds(i)))));
+    CHECK(Write(stopped.AppendASCII(beside), "a file"));
+    Check(!crescent::MoveToConfigBackups(stopped, beside, item, ConfigMoved::kReplaced, later).empty() && Copies(stopped, place).size() == 16, "aside: an empty folder is no copy, and three old ones stay");
+    for (int i = 0; i < 7; ++i) {
+      CHECK(Write(stopped.AppendASCII(beside), "a file"));
+      Check(!crescent::MoveToConfigBackups(stopped, beside, item, ConfigMoved::kReplaced, later + base::Seconds(i + 1)).empty(), "aside: moved after a stop: " + std::to_string(i));
+    }
+    Check(!Exists(BackupsOf(stopped, place).AppendASCII(crescent::sync_files::Stamp(Start()))) && Exists(BackupsOf(stopped, place).AppendASCII(crescent::sync_files::Stamp(Start() + base::Seconds(1)))),
+          "aside: with eleven that hold the file the oldest of them goes");
+  }
+  CHECK(Write(source, "a file"));
+  for (const char* name : {"", ".", "..", "../x", "config-backups/settings.toml"}) {
+    Check(crescent::MoveToConfigBackups(config, name, item, ConfigMoved::kSave, Start()).empty(), std::string("aside: not a name: ") + name);
+  }
+  for (const char* name : {"../settings.toml", "replaced/x", "saves/x", "saves"}) {
+    Check(crescent::MoveToConfigBackups(config, beside, name, ConfigMoved::kSave, Start()).empty() && Read(source) == "a file", std::string("aside: not an item: ") + name);
+    Check(crescent::KeepConfigCopy(config, name, Start()).kind == Kind::kFailed, std::string("aside: and no copy is kept of it: ") + name);
+  }
+  const base::FilePath linked = root.AppendASCII("aside-link");
+  CHECK(base::CreateSymbolicLink(config, linked));
+  Check(crescent::MoveToConfigBackups(linked, beside, item, ConfigMoved::kSave, Start()).empty() && Read(source) == "a file", "aside: not through a linked folder");
+}
+
 #endif  // BUILDFLAG(IS_POSIX)
 
 }  // namespace
@@ -924,6 +1006,7 @@ int main(int argc, char** argv) {
   RetentionCannotLookAtACopy(root);
   CopyDataCannotBeWritten(root);
   NamesAndNumbers(root);
+  MovedAside(root);
 #endif
   printf("%d checks, %d failures\n", g_checks, g_failures);
   return g_failures == 0 ? 0 : 1;

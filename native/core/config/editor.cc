@@ -261,7 +261,9 @@ EditResult RewriteInline(std::string_view text, const ParseResult& parsed, const
   Value expected = parsed.value;
   if (set_value) TreeSet(&expected, path, 0, *set_value);
   else TreeRemove(&expected, path, 0);
-  return Verify(expected, Replace(text, parent.value_begin, parent.value_end, literal), !set_value, true);
+  EditResult result = Verify(expected, Replace(text, parent.value_begin, parent.value_end, literal), !set_value, true);
+  result.rewrote_table = true;
+  return result;
 }
 
 }  // namespace

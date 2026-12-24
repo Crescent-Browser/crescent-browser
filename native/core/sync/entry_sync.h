@@ -1,0 +1,275 @@
+// Copyright 2026 Crescent Authors. MIT License.
+// Entry sync, the pure half (docs/plans/v0.2/entry-sync.md): one entry of a config file (one setting, one rule, one menu node) travels as one row of the vault's `settings`
+// collection. This file holds the two shapes of a row and their sizes, the one command a computer may send, the plan that brings a file's entries and the vault's rows together,
+// and the notes a computer keeps between runs. No file I/O, no clock, no command is made here.
+//
+// Nothing is decided by a guess: two different edits, an edit against a deletion, and an entry that is gone from its file are questions for the person (EntryStep::question).
+// record_sync.h, the engine of theme records, decides those by itself and is not used; its quiet time, its waits after a failure and the folder's marker are
+// (record_host.h: RecordQuietTime with the file's name as the id and its text as the payload, RecordRetries, RecordMarker).
+#pragma once
+
+#include <cstddef>
+#include <cstdint>
+#include <map>
+#include <optional>
+#include <set>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include "native/core/sync/crypto.h"
+#include "native/core/sync/json.h"
+#include "native/core/sync/model.h"
+#include "native/core/sync/record_host.h"
+
+namespace crescent::sync {
+
+// ---- Rows ----
+
+inline constexpr char kEntryPrefix[] = "cfg.";
+inline constexpr char kEntryActorName[] = "entry-sync";
+inline constexpr int64_t kEntryRowVersion = 1;
+inline constexpr size_t kMaxEntryRowBytes = 4096;               // the canonical value of a row, wrapper included
+inline constexpr int64_t kMaxEntryVaultBytes = 1024 * 1024;     // every `cfg.` row together, deletions and rows of unknown kinds included
+inline constexpr size_t kEntriesSentPerPass = 20;               // for the caller: at most this many commands, then it looks again
+inline constexpr size_t kMaxEntryNotesBytes = 8 * 1024 * 1024;  // the notes of a full vault are smaller; more is not read, and not written
+
+enum class EntryKind { kSetting, kRule, kMenu, kPanel, kWidget, kMode };
+struct EntryKey {
+  EntryKind kind = EntryKind::kSetting;
+  std::string id;
+  bool operator==(const EntryKey&) const = default;
+};
+// "cfg.set.appearance.tab_size" and its siblings; none for any other key: another kind, an id that is not one, and a setting that does not sync. Used for what is sent and for
+// what arrives, so a row of a key this build does not know is ignored at both ends.
+std::optional<EntryKey> ParseEntryKey(std::string_view key);
+std::string FormatEntryKey(const EntryKey& key);
+// The config file an entry is in, below the config folder: "settings.toml", "modes/focus.toml".
+std::string EntryFileName(const EntryKey& key);
+// "appearance.tab_size": the settings that sync, and no others. All of them only change how Crescent looks. A key added to the settings map does not sync until it is added here.
+const std::vector<std::string>& SyncedSettings();
+
+// The version of an entry: the hex SHA-256 of the canonical JSON of its value, kEntryDeleted for a deletion, empty for "not there".
+inline constexpr char kEntryDeleted[] = "deleted";
+// Only as a base: the entry was here and was synced, and which version the two sides last had in common is not known (an answer or a write was cut short). Any difference is asked, and so is
+// an entry that is gone; with no base at all it would be taken from the vault again.
+inline constexpr char kEntryUnsure[] = "unsure";
+std::string EntryVersion(const Crypto& crypto, std::string_view canonical_value);
+
+// {"v":1,"value":..}. `canonical_value` is canonical JSON. None when it is not, or holds a null.
+std::optional<Json> EntryRow(std::string_view canonical_value);
+// {"v":1,"deleted":true,"hash":..}. `version`: the version that is deleted, a hash.
+std::optional<Json> EntryDeletionRow(const std::string& version);
+// What a row counts for in the synced state (SPEC 6.8), with scope "all".
+int64_t EntryRowBytes(const std::string& key, const Json& row);
+
+struct EntryRecord {
+  enum class Kind {
+    kNone,         // no row
+    kLive,
+    kDeleted,
+    kUnsupported,  // a later `v`, another shape, another scope, an unknown field; the reader of the file sets it too, for a value it would refuse (docs 4.4)
+  };
+  Kind kind = Kind::kNone;
+  std::string version;  // kLive: of `value`; kDeleted: kEntryDeleted
+  std::string value;    // kLive: canonical JSON
+  int64_t bytes = 0;    // what the row counts for
+  // The rest is not in the row; the replica knows it (row 3 of the plan). What is not filled in is not known, and is never taken for "none": the plan then asks, or holds.
+  int64_t seq = 0;              // the journal number of the row's last write, or of the state it was loaded with; 0: not known. An answer is not carried out then
+  // The command of this computer's for it that has not come back from the Hub, by the name of its attempt (EntrySent::attempt, which the replica keeps with the command); empty: none waits.
+  // One that waits and whose name was not kept is any other text ("?"). A key that was sent and has no row needs a record too (kNone), to say this.
+  std::optional<std::string> waiting;
+  // Versions of this row that a command replaced whose writer had not seen them (its baseSeq is below their seq, and it is another device's): a command that waited in a queue, or two
+  // that crossed. A version leaves the set when it is written again. A computer that still holds one is asked instead of losing it.
+  std::optional<std::set<std::string>> unseen;
+};
+// One row. Never throws: what is not one of the two shapes is kUnsupported. `scope`: the row's.
+EntryRecord ReadEntryRow(const Crypto& crypto, const std::string& key, const Json& value, std::string_view scope);
+
+// ---- The command ----
+
+// {"actor":..,"ops":[one put]}.
+Json EntryCommand(const std::string& key, Json row);
+// What a joined computer may send of entry rows: exactly one op, a put on `settings` with a key ParseEntryKey knows, scope "all" and one of the two shapes, within the size. A mixture, a
+// second op and a collection.delete are refused whole. Nothing calls it yet; the guard of DesktopReplica will (row 3).
+bool EntryOpsAllowed(const Json& ops);
+
+struct EntryVaultSize {
+  int64_t entry_bytes = 0;  // every `cfg.` row
+  int64_t state_bytes = 0;  // the whole state
+  int64_t state_budget = kStateBudget;
+};
+// Whether `row` may be written over one that counts `bytes_now` (0: none). What does not grow always may. A deletion is not held by the entries' cap, or a full list could never shrink;
+// the state's budget holds for both, since past it the op would be accepted and then dropped. The plan asks this of each entry alone, with the sizes it was given; `entryCommand` asks it
+// again with the state of its moment, so what a pass sends together is not summed up here.
+bool EntryFits(const EntryVaultSize& size, int64_t bytes_now, const std::string& key, const Json& row);
+
+// ---- What is remembered of one entry ----
+
+// A command for the entry, saved before it is made. Its answer can be lost, and the command can be dropped by a full vault, so the rows say what became of it, not the answer.
+struct EntrySent {
+  std::string attempt;      // which command it is: the id of the notes and a number, never given twice. An answer, and a command that is seen waiting, count only for the same one
+  std::string version;      // what was sent
+  std::string over;         // the row's version then
+  int64_t over_seq = 0;     // and its EntryRecord::seq
+  int64_t state_bytes = 0;  // the whole state then, or the largest it has been seen at since
+  bool queued = false;      // the command was made (`entryCommand` said so, or it was seen waiting): once it waits no more, a row that is as it was says that it was dropped. Without it a
+                            // row that has `version` proves nothing: another computer may have written the same
+  bool operator==(const EntrySent&) const = default;
+};
+// What the person said, for exactly these two versions and this write of the row. It stays until it is carried out or one of them changed: the same version that was written again since is
+// another question. (The same version here again is not: it is what the person was shown.)
+struct EntryAnswer {
+  std::string here, record;
+  int64_t record_seq = 0;  // the row's EntryRecord::seq. 0 is not known, and never the same number
+  bool use_here = false;  // "Use this computer's" and "Remove on all computers"; else "Use the others'" and "Put them back"
+  bool operator==(const EntryAnswer&) const = default;
+};
+struct EntryNote {
+  std::string base;  // the version the file and the row last had in common, or kEntryUnsure; empty: none, and as far as is known the entry never was in the file
+  std::optional<EntrySent> sent{};
+  std::optional<EntryAnswer> answer{};
+  bool operator==(const EntryNote&) const = default;
+};
+using EntryNoteMap = std::map<std::string, EntryNote>;  // by row key
+
+// ---- The plan ----
+
+// One entry of the file. An entry the reader refuses is there too: one that is missing from the map is gone.
+struct EntryHere {
+  std::string value;    // canonical JSON; empty: it has none that can travel, and then nothing at all is done with it
+  std::string problem;  // why it is not sent (below), or empty. It can still be replaced by a record.
+};
+// The words for `problem` and EntryStep::reason. Settings has the sentences (docs 6.2).
+inline constexpr char kEntryHasMistake[] = "HAS_MISTAKE";        // the reader refuses it, or canonical JSON cannot hold it
+inline constexpr char kEntryNamesProgram[] = "NAMES_PROGRAM";    // for rules and menus (row 6)
+inline constexpr char kEntryHoldsSecret[] = "HOLDS_SECRET";      // for the scanner's answer (row 6): the adapter sets it when LooksLikeSecret is true of a string of the entry
+inline constexpr char kEntryTooLarge[] = "TOO_LARGE";
+inline constexpr char kEntryVaultFull[] = "VAULT_FULL";          // past the cap, or a command that did not take
+inline constexpr char kEntryNewerRecord[] = "NEWER_RECORD";      // the record is kUnsupported
+inline constexpr char kEntryOnItsWay[] = "ON_ITS_WAY";           // a command of this computer's for it waits
+inline constexpr char kEntryNotEditable[] = "NOT_EDITABLE";      // written in a way Crescent does not change (entry_files.h)
+
+struct EntryPlanInput {
+  // False: the file does not parse, is a link, cannot be read, or changed less than the quiet time ago. There are no steps then: nothing is sent, taken, asked or remembered. A file that
+  // is not there, or is empty, is usable and has no entries.
+  bool usable = false;
+  std::map<std::string, EntryHere> here;       // by row key, only keys of this file
+  std::map<std::string, EntryRecord> records;  // the same
+  EntryNoteMap notes;                          // the same
+  EntryVaultSize size;
+};
+
+struct EntryStep {
+  enum class Action {
+    kNone,
+    kSend,          // `value`
+    kSendDeletion,  // of the version `record`; only ever after an answer
+    kTake,          // write `value` into the file
+    kRemove,        // take the entry out of the file
+  };
+  enum class Question {
+    kNone,
+    kDiffers,  // "different on this computer and on your others"
+    kGone,     // "gone from the file here"
+  };
+  std::string key;
+  Action action = Action::kNone;
+  Question question = Question::kNone;  // with kNone only
+  bool synced = false;                  // in step, and there
+  std::string reason;                   // why nothing is done; empty when it is in step, asked or acted on
+  std::string value;                    // kSend, kTake: canonical JSON
+  std::string here, record;             // the versions the step was made from; the command is refused when the row is not `record` with this number any more, and an answer is bound to all three
+  int64_t record_seq = 0;
+  EntryNote note;                       // what is remembered from now on, before the step is done
+};
+// One step for every key there is an entry, a row or a note of. Never throws: a failure gives no steps.
+std::vector<EntryStep> PlanEntries(const crescent_crypto* crypto, const EntryPlanInput& input);
+
+// ---- The notes ----
+
+// A write of a file that has begun, saved after the new text is whole in a file beside it and before the two are exchanged.
+struct EntryIntent {
+  std::string from;  // SHA-256 of the old text, empty when there was no file
+  std::string to;    // SHA-256 of the new text
+  std::string temp;  // the name of the file beside it: it holds the new text until the exchange, and the old text from then until it is removed
+  std::map<std::string, std::string> entries;  // the entries that change, by row key, with their new versions
+  // Which file is which (entry_files.cc): a file with the old or the new text that is not the very file is a later save of that text. Empty: not known, or there was no file.
+  std::string from_file = {}, to_file = {};
+  std::string folder = {};  // the config folder it was begun in, by its path: what is in another one says nothing of it
+  bool operator==(const EntryIntent&) const = default;
+};
+struct EntryNotes {
+  std::string id;           // 32 lower-case hex digits, given at the first use (CheckEntryNotes); empty: these are no notes yet
+  int64_t count = 0;        // raised by every save (SaveEntryNotesFile)
+  int64_t attempts = 0;     // the number of the last attempt
+  std::string vault, device, config_folder;  // where they were made; all empty: nowhere yet
+  RecordMarker marker;
+  EntryNoteMap entries;
+  std::map<std::string, EntryIntent> intents;  // by file name: at most one each
+  bool operator==(const EntryNotes&) const = default;
+};
+// The names fs::PublishFile gives a file beside. The notes hold no other, and only a file with such a name is ever looked at, moved or removed.
+bool IsEntryTempName(std::string_view name);
+// Canonical JSON. Empty when they cannot be written.
+std::string WriteEntryNotes(const EntryNotes& notes);
+enum class EntryNotesRead {
+  kOk,
+  kNewer,    // a later format
+  kDamaged,  // anything else that is not whole notes: an empty file, one past kMaxEntryNotesBytes, a number below 0, an intent with the entry of another file
+  kUnreadable,  // the file system failed, or it is not a plain file (ReadEntryNotesFile, entry_files.h)
+};
+// With all but kOk `notes` is empty and must not be used: entry sync does not run. They are never taken for no notes, which would bring back what the person removed. A file that is
+// not there is the caller's to tell apart, and is the only thing that means empty notes.
+EntryNotesRead ReadEntryNotes(std::string_view text, EntryNotes* notes);
+
+// What the browser keeps of the notes in another place (the Profile's preferences), taken from them after every save that was done. It never goes back for the same id. A crash can lose the
+// last few of its writes: notes that are older by only those pass for the newest.
+struct EntryCheckpoint {
+  std::string id;
+  int64_t count = 0;
+  bool operator==(const EntryCheckpoint&) const = default;
+};
+enum class EntryNotesCheck {
+  kGood,
+  kFirstUse,  // no notes and no checkpoint. The notes have their id now: save them
+  kLost,      // the notes are missing, older than the checkpoint or others, or there is no checkpoint for them. All they knew is unsure now, so every difference is asked: save them
+  kNotYet,    // they are lost, and which rows there are was not said: nothing may be done
+};
+// Before anything else is done with notes that were read. `row_keys`: of every `cfg.` row the vault has here, and of every command of this computer's for one that waits; none: not known yet.
+// Rows never vanish, so an entry with neither was never shared. (One that was never sent, and is taken out before the first plan after the notes were lost, is not known any more.)
+// `fresh_id`: 32 random lower-case hex digits.
+EntryNotesCheck CheckEntryNotes(const std::optional<EntryCheckpoint>& checkpoint, const std::optional<std::vector<std::string>>& row_keys, const std::string& fresh_id, EntryNotes* notes);
+
+// Every base, command and answer is forgotten. An intent stays, without its entries: the file beside is still to be put right.
+void ForgetEntries(EntryNotes* notes);
+// Brings the notes to this computer's place, before anything else. Another vault or device, or another config folder, forgets the entries. An intent of another config folder is dropped too:
+// `left_behind` gets the path of each file such a write may have left there, which can be a save of the person's. Tell them BEFORE the notes are saved: nothing knows of it afterwards.
+// True when the notes changed. Notes that are of no place yet take this one, with what they hold.
+bool BindEntryNotes(EntryNotes* notes, const std::string& vault, const std::string& device, const std::string& config_folder, std::vector<std::string>* left_behind);
+// The folder is not the one the notes were made with (RecordFolderChanged): call ForgetEntries, and renew the marker. Without a marker in the notes there is nothing to compare, so the marker
+// is renewed before the first plan.
+bool EntryFolderChanged(const EntryNotes& notes, const std::optional<RecordMarker>& found);
+
+// The notes of the steps, taken over. Do it, and save them, before the first step is carried out.
+void NoteEntryPlan(const std::vector<EntryStep>& steps, EntryNotes* notes);
+// A kSend or kSendDeletion is about to be made. Save the notes before the command is. Returns the attempt's name, for the command and for its answer; empty for another step.
+std::string NoteEntrySend(const EntryStep& step, int64_t state_bytes, EntryNotes* notes);
+// The answer to that attempt; one to any other than the last is ignored, however late it comes. `queued`: the command was made, whether or not it has arrived; else it was refused, and what
+// was remembered before it is again. With no answer at all call nothing: the rows say what became of it.
+void NoteEntrySent(const EntryStep& step, const std::string& attempt, bool queued, EntryNotes* notes);
+
+// The replacement of `file` is done: the entries of its intent have their new versions in common with the vault, and the intent is dropped.
+void FinishEntryIntent(const std::string& file, EntryNotes* notes);
+// The same when it is not known whether it was done: at the next start, or after a failure.
+enum class EntryCut {
+  kNotMade,   // the file beside it still holds the new text, so the exchange was not made or was taken back: the bases stay
+  kNotKnown,  // nothing is beside it, or the old text is
+  kAskAll,    // two texts of the person's and no way to tell which is the later, or the disk could not say that it has the names: every entry of the file is unsure
+};
+// `text_hash`: of the file now, empty when there is none. `here`: the versions of the entries that are in the file now; one that has none is there with an empty version.
+void SettleEntryIntent(const std::string& file, const std::string& text_hash, EntryCut cut, const std::map<std::string, std::string>& here, EntryNotes* notes);
+// Every entry of `file`, and each of `keys`, is unsure. The intent stays, without its entries: whatever becomes of the write now, they stay unsure.
+void DistrustEntryFile(const std::string& file, const std::set<std::string>& keys, EntryNotes* notes);
+
+}  // namespace crescent::sync

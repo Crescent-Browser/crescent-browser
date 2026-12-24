@@ -1,0 +1,346 @@
+// Copyright 2026 Crescent Authors. MIT License.
+// Entry sync's files (see entry_files.h).
+#include "native/core/sync/entry_files.h"
+
+#include <algorithm>
+#include <cerrno>
+#include <optional>
+#include <set>
+#include <utility>
+
+#include "native/core/config/loader.h"
+#include "native/core/fs/publish.h"
+
+namespace crescent::sync {
+
+namespace {
+
+constexpr unsigned kNewFileMode = 0600;
+constexpr unsigned kOwnerWrites = 0200;
+
+// Whether nothing is known of the entry but that it is there. The file layer cannot say whose a file is that could not be opened, so its word on that does not count then.
+bool Unknown(const fs::Existing& found) {
+  return found.why == fs::PublishWhy::kUnknownType || (!found.readable && !found.too_large && found.why != fs::PublishWhy::kNotRegular);
+}
+
+// Which file it is, for as long as it is in this folder: an exchange changes neither number. The time is there because a file system may give the number of a file that is gone to the next
+// one, and because a program may write into the same file again. (Not the device: it can be another one after a restart.) Empty when it is no file, or cannot be told.
+std::string FileId(const fs::Folder& folder, const std::string& name) {
+  fs::EntryStat stat;
+  if (folder.StatOfEntry(name, &stat) != fs::PathKind::kFile) return std::string();
+  return std::to_string(stat.inode) + "." + std::to_string(stat.modified_ns);
+}
+
+// What a name holds, for settling: nothing, a plain file with this hash, something else, or it cannot be told.
+struct Held {
+  enum class Kind { kNothing, kText, kOther, kUnknown } kind = Kind::kUnknown;
+  std::string text, hash, id;
+  // The very file with this hash, where it is known which that was.
+  bool Is(const std::string& wanted, const std::string& file) const { return kind == Kind::kText && hash == wanted && (file.empty() || id == file); }
+};
+Held LookAt(const fs::Folder& folder, const Crypto& crypto, const std::string& name) {
+  Held held;
+  fs::Existing found = fs::LookAtEntry(folder, name, config::kMaxUserFileBytes);
+  if (!found.present) {
+    held.kind = Held::Kind::kNothing;
+  } else if (Unknown(found)) {
+    held.kind = Held::Kind::kUnknown;
+  } else if (found.why != fs::PublishWhy::kNone || found.too_large) {
+    held.kind = Held::Kind::kOther;
+  } else {
+    held.id = FileId(folder, name);
+    held.kind = held.id.empty() ? Held::Kind::kUnknown : Held::Kind::kText;
+    held.hash = EntryVersion(crypto, found.bytes);
+    held.text = std::move(found.bytes);
+  }
+  return held;
+}
+
+// The versions of a listing's entries; empty for one that has no value.
+std::map<std::string, std::string> VersionsOf(const Crypto& crypto, const EntryListing& listing) {
+  std::map<std::string, std::string> versions;
+  for (const auto& [key, entry] : listing.here) versions[key] = entry.value.empty() ? std::string() : EntryVersion(crypto, entry.value);
+  return versions;
+}
+
+// Whether `after` is `before` with exactly `changes` made, as the reader of the file sees it.
+bool OnlyThese(const Crypto& crypto, const EntryListing& before, const EntryListing& after, const std::map<std::string, std::string>& changes) {
+  if (after.warnings > before.warnings) return false;
+  std::map<std::string, std::string> expected = VersionsOf(crypto, before);
+  for (const auto& [key, version] : changes) {
+    if (version == kEntryDeleted) {
+      expected.erase(key);
+      continue;
+    }
+    expected[key] = version;
+    const auto entry = after.here.find(key);
+    if (entry == after.here.end() || !entry->second.problem.empty()) return false;
+  }
+  return VersionsOf(crypto, after) == expected;
+}
+
+EntryWrite OutcomeOf(const fs::PublishResult& published) {
+  switch (published.verdict) {
+    case fs::PublishVerdict::kWritten:
+      return EntryWrite::kWritten;
+    case fs::PublishVerdict::kChanged:
+      return EntryWrite::kChanged;
+    case fs::PublishVerdict::kRefused:
+      return published.why == fs::PublishWhy::kReadOnly ? EntryWrite::kReadOnly : EntryWrite::kNotPlain;
+    case fs::PublishVerdict::kNoExchange:
+      return EntryWrite::kNoExchange;
+    case fs::PublishVerdict::kBackupExists:  // no backup is asked for
+    case fs::PublishVerdict::kFailed:
+      return EntryWrite::kFailed;
+  }
+  return EntryWrite::kFailed;
+}
+
+// The new text and the intent for it, without the name of the file beside; none when no step can be made.
+struct Candidate {
+  std::string text;
+  EntryIntent intent;
+};
+std::optional<Candidate> CandidateFor(const Crypto& crypto, const EntryAdapter& adapter, const EntryFile& seen, const std::vector<EntryStep>& steps, std::map<std::string, std::string>* held) {
+  const bool present = seen.state == EntryFileState::kReady;
+  Candidate made;
+  made.text = present ? seen.text : config::NewFileHeader(adapter.FileName());
+  for (const EntryStep& step : steps) {
+    const bool take = step.action == EntryStep::Action::kTake;
+    if (!take && step.action != EntryStep::Action::kRemove) continue;
+    const std::optional<EntryKey> key = ParseEntryKey(step.key);
+    if (!key || !adapter.Owns(*key)) continue;
+    std::optional<std::string> text = adapter.Edit(made.text, *key, take ? std::optional<std::string>(step.value) : std::nullopt);
+    if (!text) {
+      (*held)[step.key] = kEntryNotEditable;
+      continue;
+    }
+    made.text = std::move(*text);
+    made.intent.entries[step.key] = take ? EntryVersion(crypto, step.value) : std::string(kEntryDeleted);
+  }
+  if (made.intent.entries.empty()) return std::nullopt;
+  const std::optional<EntryListing> after = adapter.List(made.text);
+  if (!after || made.text == seen.text || !OnlyThese(crypto, seen.listing, *after, made.intent.entries)) {
+    for (const auto& [key, version] : made.intent.entries) (*held)[key] = kEntryNotEditable;
+    return std::nullopt;
+  }
+  made.intent.from = present ? EntryVersion(crypto, seen.text) : std::string();
+  made.intent.to = EntryVersion(crypto, made.text);
+  return made;
+}
+
+}  // namespace
+
+EntryFile ReadEntryFile(const fs::Folder& folder, const EntryAdapter& adapter) {
+  EntryFile file;
+  file.folder = folder.Id();
+  if (!file.folder) return file;
+  fs::Existing found = fs::LookAtEntry(folder, adapter.FileName(), config::kMaxUserFileBytes);
+  if (!found.present) {
+    file.state = EntryFileState::kNotThere;
+  } else if (Unknown(found)) {
+    file.state = EntryFileState::kUnreadable;
+  } else if (found.why != fs::PublishWhy::kNone) {
+    file.state = EntryFileState::kNotPlain;
+  } else if (found.too_large) {
+    file.state = EntryFileState::kTooLarge;
+  } else if (std::optional<EntryListing> listing = adapter.List(found.bytes)) {
+    file.state = EntryFileState::kReady;
+    file.listing = std::move(*listing);
+    file.text = std::move(found.bytes);
+    file.writable = (found.mode & kOwnerWrites) != 0;
+  } else {
+    file.state = EntryFileState::kDoesNotParse;
+  }
+  return file;
+}
+
+EntryWriteResult WriteEntryFile(const fs::Folder& folder, const std::string& config_folder, const crescent_crypto* table, const EntryAdapter& adapter, const EntryFile& seen, const std::vector<EntryStep>& steps,
+                                const std::function<bool()>& keep_copy, const SetEntryAside& set_aside, const SaveEntryNotes& save_notes, EntryNotes* notes) {
+  EntryWriteResult result;
+  auto end = [&result](EntryWrite outcome, std::string detail = std::string()) {
+    result.outcome = outcome;
+    result.detail = std::move(detail);
+    return result;
+  };
+  auto save = [&](EntryNotes next) {
+    if (!save_notes(&next)) return false;
+    *notes = std::move(next);
+    return true;
+  };
+  try {
+    const std::string name = adapter.FileName();
+    if (notes->intents.count(name) != 0) {
+      result.settled = false;
+      return end(EntryWrite::kUnsettled);
+    }
+    if (std::none_of(steps.begin(), steps.end(), [](const EntryStep& step) { return step.action == EntryStep::Action::kTake || step.action == EntryStep::Action::kRemove; })) {
+      return end(EntryWrite::kNothing);
+    }
+    if (!seen.Usable()) return end(EntryWrite::kNotPlain, "the file was not usable when it was read");
+    if (seen.folder && folder.Id() != seen.folder) return end(EntryWrite::kChanged, "another folder has the place of the one that was read");
+    const std::optional<Candidate> candidate = CandidateFor(Crypto(table), adapter, seen, steps, &result.held);
+    if (!candidate) return end(EntryWrite::kNothing);
+    if (!seen.writable) return end(EntryWrite::kReadOnly);
+    if (const int error = folder.Flush(); error != 0) return end(error == ENOTSUP ? EntryWrite::kNoFlush : EntryWrite::kFailed, "the folder could not be flushed");
+    if (!keep_copy()) return end(EntryWrite::kNoCopy);
+
+    std::string beside;
+    bool noted = false;
+    fs::PublishRequest request;
+    request.name = name;
+    request.text = candidate->text;
+    request.new_mode = kNewFileMode;
+    request.max_old_bytes = config::kMaxUserFileBytes;
+    request.refuse_read_only = true;
+    request.keep_displaced = true;
+    request.flush_to_drive = true;
+    request.may_link = false;
+    request.expect_absent = seen.state == EntryFileState::kNotThere;
+    request.expects = [&seen](const std::string& bytes) { return bytes == seen.text; };
+    request.before_rename = [&](const std::string& temp) {
+      EntryNotes next = *notes;
+      EntryIntent intent = candidate->intent;
+      intent.temp = temp;
+      intent.from_file = FileId(folder, name);
+      intent.to_file = FileId(folder, temp);
+      intent.folder = config_folder;
+      if (intent.to_file.empty() || intent.from_file.empty() != intent.from.empty()) return false;  // the file came or went, or it cannot be looked at
+      beside = temp;
+      next.intents[name] = std::move(intent);
+      noted = save(std::move(next));
+      return noted;
+    };
+    const fs::PublishResult published = fs::PublishFile(folder, request);
+    if (!noted) {
+      result.settled = beside.empty();  // a save that failed may have left the intent on the disk
+      return end(beside.empty() ? OutcomeOf(published) : EntryWrite::kNotNoted, published.detail);
+    }
+
+    const bool written = published.verdict == fs::PublishVerdict::kWritten;
+    if (published.displaced && !written) {  // exchanged, and taken back or not: what is there now decides
+      result.settled = SettleEntryFile(folder, config_folder, table, adapter, set_aside, save_notes, notes);
+      return end(OutcomeOf(published), published.detail);
+    }
+    // The intent goes only when nothing of the write is left, and when the names are on the disk: after a power failure the old text would else look like an edit, and be sent. Else it
+    // stays, and SettleEntryFile looks again.
+    if (published.displaced) set_aside(beside, EntryAside::kReplaced);  // whether it is gone from there is looked at below
+    EntryNotes next = *notes;
+    if (written) {
+      FinishEntryIntent(name, &next);
+    } else {
+      next.intents.erase(name);
+    }
+    result.settled = folder.Kind(beside) == fs::PathKind::kAbsent && folder.Flush() == 0 && save(std::move(next));
+    return end(OutcomeOf(published), published.detail);
+  } catch (...) {
+    result.settled = notes->intents.count(adapter.FileName()) == 0;
+    return end(EntryWrite::kFailed, "the new text could not be made");
+  }
+}
+
+EntryNotesRead ReadEntryNotesFile(const fs::Folder& folder, const std::string& name, EntryNotes* notes) {
+  *notes = EntryNotes();
+  if (!folder.ok()) return EntryNotesRead::kUnreadable;
+  std::string text;
+  int error = 0;
+  unsigned long names = 0;
+  unsigned long long size = 0;
+  switch (folder.ReadEntry(name, kMaxEntryNotesBytes, &text, &error, &names, &size)) {
+    case fs::ReadOutcome::kOk:
+      return ReadEntryNotes(text, notes);
+    case fs::ReadOutcome::kAbsent:
+      return EntryNotesRead::kOk;
+    case fs::ReadOutcome::kTooLarge:
+      return EntryNotesRead::kDamaged;
+    case fs::ReadOutcome::kNotRegular:
+    case fs::ReadOutcome::kFailed:
+      break;
+  }
+  return EntryNotesRead::kUnreadable;
+}
+
+bool SaveEntryNotesFile(const fs::Folder& folder, const std::string& name, EntryNotes* notes) {
+  EntryNotes next = *notes;
+  ++next.count;
+  const std::string text = WriteEntryNotes(next);
+  if (text.empty() || !folder.ok()) return false;
+  const std::string fresh = name + ".new";  // this file's own: what a stop left there was never the notes
+  if (folder.Kind(fresh) != fs::PathKind::kAbsent && folder.Unlink(fresh) != 0) return false;
+  bool made = false;
+  if (folder.WriteNewFileWithMode(fresh, kNewFileMode, text, &made, /*to_drive=*/true) != 0 || folder.RenameEntry(fresh, name) != 0) {
+    if (made) folder.Unlink(fresh);
+    return false;
+  }
+  if (folder.Flush() != 0) return false;
+  *notes = std::move(next);
+  return true;
+}
+
+bool SettleEntryFile(const fs::Folder& folder, const std::string& config_folder, const crescent_crypto* table, const EntryAdapter& adapter, const SetEntryAside& set_aside,
+                     const SaveEntryNotes& save_notes, EntryNotes* notes) {
+  const std::string name = adapter.FileName();
+  const auto found = notes->intents.find(name);
+  if (found == notes->intents.end()) return true;
+  if (!folder.ok() || config_folder != found->second.folder) return false;  // a disk that is not there now, or another folder: neither says what became of the write
+  auto save = [&](EntryNotes next) {
+    if (!save_notes(&next)) return false;
+    *notes = std::move(next);
+    return true;
+  };
+  try {
+    const Crypto crypto(table);
+    const EntryIntent intent = found->second;
+    Held file = LookAt(folder, crypto, name);
+    Held beside;
+    beside.kind = Held::Kind::kNothing;
+    if (IsEntryTempName(intent.temp)) beside = LookAt(folder, crypto, intent.temp);
+    if (file.kind == Held::Kind::kUnknown || beside.kind == Held::Kind::kUnknown) return false;
+
+    // What is beside and is neither the old file nor the new one came there by an exchange, and is a save of the person's that is not in place.
+    auto is_new = [&intent](const Held& held) { return held.Is(intent.to, intent.to_file); };
+    auto is_save = [&] { return beside.kind != Held::Kind::kNothing && !is_new(beside) && !beside.Is(intent.from, intent.from_file); };
+    if (is_save() && is_new(file)) {
+      // The new text has the name, so nothing was put back yet. If yet another save came in between, all is swapped back, and the next look decides.
+      if (folder.ExchangeEntries(intent.temp, name) != 0) return false;
+      file = LookAt(folder, crypto, name);
+      beside = LookAt(folder, crypto, intent.temp);
+      if (!is_new(beside)) {
+        folder.ExchangeEntries(intent.temp, name);
+        return false;
+      }
+    }
+
+    EntryCut cut = is_new(beside) ? EntryCut::kNotMade : is_save() ? EntryCut::kAskAll : EntryCut::kNotKnown;
+    std::map<std::string, std::string> here;
+    if ((cut == EntryCut::kAskAll || (cut == EntryCut::kNotKnown && file.hash != intent.to)) && file.kind != Held::Kind::kNothing) {
+      const std::optional<EntryListing> listing = file.kind == Held::Kind::kText ? adapter.List(file.text) : std::nullopt;
+      if (!listing) return false;  // what became of the entries can only be said once the file can be read again
+      here = VersionsOf(crypto, *listing);
+    }
+    if (cut == EntryCut::kAskAll) {
+      // Two saves, and nothing says which is the later. That is in the notes before the one beside goes: a stop after the move leaves no sign of it.
+      std::set<std::string> keys;
+      for (const auto& [key, version] : here) keys.insert(key);
+      if (beside.kind == Held::Kind::kText) {
+        const std::optional<EntryListing> other = adapter.List(beside.text);
+        for (const auto& [key, entry] : other ? other->here : std::map<std::string, EntryHere>()) keys.insert(key);
+      }
+      EntryNotes next = *notes;
+      DistrustEntryFile(name, keys, &next);
+      if (!(next == *notes) && !save(std::move(next))) return false;
+    }
+    if (beside.kind != Held::Kind::kNothing && !set_aside(intent.temp, cut == EntryCut::kAskAll ? EntryAside::kSave : EntryAside::kReplaced)) return false;
+    // Where a folder cannot be flushed no write is begun, but the folder can have been moved there since. The intent does not stay for ever, and nothing is taken for certain.
+    const int flushed = folder.Flush();
+    if (flushed != 0 && flushed != ENOTSUP) return false;
+    if (flushed == ENOTSUP) cut = EntryCut::kAskAll;
+    EntryNotes next = *notes;
+    SettleEntryIntent(name, file.hash, cut, here, &next);
+    return save(std::move(next));
+  } catch (...) {
+    return false;
+  }
+}
+
+}  // namespace crescent::sync
