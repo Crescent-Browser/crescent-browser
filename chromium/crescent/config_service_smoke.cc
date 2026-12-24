@@ -6,7 +6,7 @@
 // It also covers what a real disk does that a tidy test does not: pipes where files should be (never opened, so never a hang), a config folder that is
 // unreadable or a link to nowhere (the last good values stay), overrides that are empty or point at the root or home, an editor that saves in the middle of
 // a write (the write stops, the editor's bytes survive), a failing watcher on a link's target, the count of notifications one write makes, and on macOS the
-// edits that are seen with every folder event dropped. And layout.toml's widgets: resolved with local/layout.toml and local/paths.toml, read again when a file they
+// edits that are seen with every folder event dropped. And menus.toml with local/menus.toml laid over it; and layout.toml's widgets: resolved with local/layout.toml and local/paths.toml, read again when a file they
 // name changes, and listed under `programs`.
 // Everything lives in temporary folders; nothing of the person's is read.
 #include <stdint.h>
@@ -1273,6 +1273,8 @@ void LateOrLostFolderEvents() {
   Check(WaitUntil([&] { return StatusOf(service, "local/paths.toml")->state == config::FileState::kOk; }, soon), "a new file is seen, under local/ too");
   Write(w.Config().AppendASCII("local/layout.toml"), "[widget.mine]\nslot = \"sidebar.top\"\nexec = [\"scripts/mine\"]\n");
   Check(WaitUntil([&] { return StatusOf(service, "local/layout.toml") != nullptr; }, soon), "local/layout.toml is looked at too");
+  Write(w.Config().AppendASCII("local/menus.toml"), "[menu.home]\ntitle = \"Home\"\n");
+  Check(WaitUntil([&] { return StatusOf(service, "local/menus.toml") != nullptr; }, soon), "and local/menus.toml");
 
   // An editor that is writing a file in place: half of it is there, and it goes on being written for longer than the looks are apart.
   Write(settings, "[appearance]\nscale = 7\n");
@@ -1808,6 +1810,162 @@ std::string ListedFiles(const World& w) {
   return out;
 }
 
+// The menus in force, as "id=title" in their order. A row or a rename with no title of its own is "id=", and a hidden one ends in "!".
+std::string MenuLines(const ConfigService& service) {
+  std::string out;
+  if (const config::MenusResolved* menus = service.menus_resolved()) {
+    for (const config::MenuNode& node : menus->nodes) out += node.id + "=" + node.title + (node.hidden ? "! " : " ");
+  }
+  return out;
+}
+
+// What this computer adds to the menus: local/menus.toml is laid over menus.toml, with a status and last good values of its own.
+void MenusOfThisComputer() {
+  World w;
+  Write(w.Defaults().AppendASCII("settings.toml"), "[appearance]\nmode = \"spectrum\"\n");
+  Write(w.Defaults().AppendASCII("menus.toml"), "# no menus\n");
+  const std::string shared = "[menu.work]\ntitle = \"Work\"\n[menu.work.done]\ncommand = \"tab.archive\"\n[menu.tab.duplicate]\nhidden = true\n";
+  // The menus with the shared file's three tables in force and `own` after its group. What is renamed or hidden comes last.
+  const auto with = [](const std::string& own) { return "work=Work work.done= " + own + "tab.duplicate=! "; };
+  const std::string shared_lines = with("");
+  const base::FilePath shared_file = w.Config().AppendASCII("menus.toml");
+  const base::FilePath local_file = w.Config().AppendASCII("local/menus.toml");
+  Write(shared_file, shared);
+  ConfigService service(w.Options());
+  Recorder recorder;
+  Start(&service, &recorder);
+  Check(MenuLines(service) == shared_lines, "the shared menus: " + MenuLines(service));
+  Check(!StatusOf(service, "local/menus.toml") && recorder.Count("local/menus.toml") == 0, "without local/menus.toml nothing is said of it");
+  Check(ListedFiles(w).find("local/menus.toml") == std::string::npos, "nor in config-status.json: " + ListedFiles(w));
+
+  // It appears: a shared group gets another title, a shared hide is undone, and a group of this computer's own comes after the shared ones.
+  const std::string over = "[menu.work]\ntitle = \"Office\"\n[menu.tab.duplicate]\nhidden = false\n";
+  const std::string own = "[menu.home]\ntitle = \"Home\"\n";
+  const std::string both_lines = "work=Office work.done= home=Home tab.duplicate= ";
+  const int shared_told = recorder.Count("menus.toml");
+  Write(local_file, over + own);
+  ReadNow(service);
+  Check(WaitUntil([&] { return MenuLines(service) == both_lines; }), "local/menus.toml is laid over the shared file: " + MenuLines(service));
+  const config::FileStatus* local = StatusOf(service, "local/menus.toml");
+  Check(local && local->state == config::FileState::kOk && local->warnings.empty() && recorder.Count("local/menus.toml") == 1, "local/menus.toml has its own status");
+  Check(recorder.Count("menus.toml") == shared_told + 1, "and who follows menus.toml is told once: the menus are read from that file's news");
+  Check(ListedFiles(w).find(" menus.toml local/menus.toml ") != std::string::npos, "listed after its shared file: " + ListedFiles(w));
+  std::string told;
+  for (const config::FileStatus& status : service.statuses()) told += status.name + " ";
+  Check(told.find(" menus.toml local/menus.toml ") != std::string::npos, "and after it in statuses(): " + told);
+
+  // What is wrong with it is said as its own, in the status document too, although nothing of the shared file changed.
+  const std::string warning = "menu.bad: needs a title";
+  Write(local_file, over + own + "[menu.bad]\naliases = [\"b\"]\n");
+  ReadNow(service);
+  Check(WaitUntil([&] { return service.status_line().text == "local/menus.toml: " + warning; }), "its warning is its own: " + service.status_line().text);
+  Check(StatusOf(service, "menus.toml") && StatusOf(service, "menus.toml")->warnings.empty(), "and not the shared file's");
+  Check(WaitUntil([&] { return Read(w.StatusFile()).find(warning) != std::string::npos; }), "and config-status.json has it");
+  Check(MenuLines(service) == both_lines, "the other tables still apply: " + MenuLines(service));
+
+  // Two groups of one `order` come in the file's order, so swapping them is a change of that file.
+  const std::string alpha = "[menu.alpha]\ntitle = \"A\"\n";
+  const std::string beta = "[menu.beta]\ntitle = \"B\"\n";
+  Write(local_file, alpha + beta);
+  ReadNow(service);
+  Check(WaitUntil([&] { return MenuLines(service) == with("alpha=A beta=B "); }), "two groups of this computer: " + MenuLines(service));
+  Write(local_file, beta + alpha);
+  ReadNow(service);
+  Check(WaitUntil([&] { return MenuLines(service) == with("beta=B alpha=A "); }), "swapped: " + MenuLines(service));
+
+  // A row for an entry of commands.jsonc that is not there yet, and then is: both files are read again for it, and the warning goes.
+  Write(local_file, own + "[menu.home.board]\ncommand = \"user.board\"\n");
+  ReadNow(service);
+  auto local_warnings = [&service] {
+    const config::FileStatus* status = StatusOf(service, "local/menus.toml");
+    return status ? status->warnings.size() : size_t{99};
+  };
+  Check(WaitUntil([&] { return local_warnings() == 1; }), "a row for an entry that is not there is refused, by the local file");
+  Write(w.Config().AppendASCII("commands.jsonc"), "{\"commands\": [{\"id\": \"user.board\", \"title\": \"Board\", \"url\": \"https://example.com/\"}]}");
+  ReadNow(service);
+  Check(WaitUntil([&] { return MenuLines(service) == with("home=Home home.board= "); }), "the entry brings the local row: " + MenuLines(service));
+  Check(WaitUntil([&] { return local_warnings() == 0; }), "and the local file has no warning left");
+  Check(WaitUntil([&] { return Read(w.StatusFile()).find("menu.home.board") == std::string::npos; }), "nor has config-status.json");
+
+  // A file that does not parse keeps its own last good menus and leaves the other in force, both ways round.
+  const std::string last_good = with("home=Home home.board= ");
+  Write(local_file, "[menu.home\n");
+  ReadNow(service);
+  auto state = [&service](const char* name) {
+    const config::FileStatus* status = StatusOf(service, name);
+    return status ? status->state : config::FileState::kMissing;
+  };
+  Check(WaitUntil([&] { return state("local/menus.toml") == config::FileState::kError; }), "a broken local/menus.toml is an error");
+  Check(state("menus.toml") == config::FileState::kOk && MenuLines(service) == last_good, "its last good menus stay, and the shared ones: " + MenuLines(service));
+  Write(shared_file, "[menu.work]\ntitle = \"Work\"\n");
+  ReadNow(service);
+  Check(WaitUntil([&] { return MenuLines(service) == "work=Work home=Home home.board= "; }), "the shared file still changes: " + MenuLines(service));
+  Write(shared_file, "[menu.work\n");
+  Write(local_file, own);
+  ReadNow(service);
+  Check(WaitUntil([&] { return state("menus.toml") == config::FileState::kError && state("local/menus.toml") == config::FileState::kOk; }), "now the shared file is broken");
+  Check(MenuLines(service) == "work=Work home=Home ", "its last good menus stay, and the local file still changes: " + MenuLines(service));
+
+  // Gone: the menus are as the shared file says, and nothing is said of the local one.
+  Write(shared_file, shared);
+  Check(base::DeleteFile(local_file), "delete local/menus.toml");
+  ReadNow(service);
+  Check(WaitUntil([&] { return MenuLines(service) == shared_lines; }), "the shared menus are back: " + MenuLines(service));
+  Check(!StatusOf(service, "local/menus.toml"), "and local/menus.toml has no status");
+  Check(ListedFiles(w).find("local/menus.toml") == std::string::npos, "nor a line in config-status.json: " + ListedFiles(w));
+}
+
+// local/rules.toml has a status of its own too: a warning in it alone reaches config-status.json.
+void ALocalRuleWarningIsWritten() {
+  World w;
+  Write(w.Defaults().AppendASCII("settings.toml"), "[appearance]\nmode = \"spectrum\"\n");
+  Write(w.Defaults().AppendASCII("rules.toml"), "# no rules\n");
+  Write(w.Config().AppendASCII("local/rules.toml"), "[rule.mine]\nsite = \"example.com\"\npeek = true\n");
+  ConfigService service(w.Options());
+  Recorder recorder;
+  Start(&service, &recorder);
+  Write(w.Config().AppendASCII("local/rules.toml"), "[rule.mine]\nsite = \"example.com\"\npeek = true\n[rule.other]\nsite = \"example.com\"\n");
+  ReadNow(service);
+  const auto status = [&service] { return StatusOf(service, "local/rules.toml"); };
+  Check(WaitUntil([&] { return status() && status()->warnings.size() == 1; }), "a rule with no action is a warning of local/rules.toml");
+  Check(WaitUntil([&] { return Read(w.StatusFile()).find("rule other") != std::string::npos; }), "and config-status.json has it");
+}
+
+// local/menus.toml behind a local/ that leads nowhere, and behind one that a look alone sees change.
+void LocalMenusBehindALink() {
+  NoLooks no_looks;
+  World w;
+  Write(w.Defaults().AppendASCII("settings.toml"), "[appearance]\nmode = \"spectrum\"\n");
+  Write(w.Defaults().AppendASCII("menus.toml"), "# no menus\n");
+  const base::FilePath volume = w.Root().AppendASCII("volume");
+  const base::FilePath away = w.Root().AppendASCII("volume-away");
+  base::CreateDirectory(w.Config());
+  Check(LinkFolder(volume, w.Config().AppendASCII("local")), "local/ points at a volume that is not there");
+  ConfigService service(w.Options());
+  Recorder recorder;
+  Start(&service, &recorder);
+  Check(!StatusOf(service, "local/menus.toml") && recorder.Count("local/menus.toml") == 0, "local/menus.toml, never seen, does not say so");
+  WaitUntil([] { return ConfigService::AllWatchersHeardForTesting(); }, base::Seconds(30));
+  Settle(base::Milliseconds(1500));
+  Write(volume.AppendASCII("menus.toml"), "[menu.home]\ntitle = \"Home\"\n");
+  Check(WaitUntil([&] { return MenuLines(service) == "home=Home "; }), "the volume that appears is read: " + MenuLines(service));
+  {
+    // Nobody but the look at local/ says so.
+    if (!WatchersSettled("LocalMenusBehindALink")) return;
+    NoWatchers no_watchers;
+    Write(volume.AppendASCII("menus.toml"), "[menu.home]\ntitle = \"House\"\n");
+    Check(WaitUntil([&] { return MenuLines(service) == "home=House "; }, base::Seconds(10)), "an edit there is seen by the look: " + MenuLines(service));
+  }
+  Check(base::Move(volume, away), "the volume is renamed away");
+  ReadNow(service);
+  Check(WaitUntil([&] {
+          const config::FileStatus* local = StatusOf(service, "local/menus.toml");
+          return local && local->state == config::FileState::kUnreadable;
+        }),
+        "a local/menus.toml that was seen is unreadable, not missing");
+  Check(MenuLines(service) == "home=House ", "and its menus stay: " + MenuLines(service));
+}
+
 // What this computer adds to the widgets: local/paths.toml names the place of a program, and local/layout.toml hides a shared widget and declares its own.
 void WidgetsOfThisComputer() {
   World w;
@@ -1967,6 +2125,7 @@ void LoopingLocalFolder() {
   const config::FileStatus* paths = StatusOf(service, "local/paths.toml");
   Check(paths && paths->state == config::FileState::kUnreadable, "local/paths.toml says the looping folder cannot be read");
   Check(!StatusOf(service, "local/layout.toml") && recorder.Count("local/layout.toml") == 0, "a local/ that loops is said by local/paths.toml alone");
+  Check(!StatusOf(service, "local/menus.toml") && recorder.Count("local/menus.toml") == 0, "local/menus.toml does not say it again");
 #endif
 }
 
@@ -2235,6 +2394,7 @@ struct LinkedLocal {
   LinkedLocal(const char* test, base::TimeDelta debounce) {
     Write(w.Defaults().AppendASCII("settings.toml"), "[appearance]\nmode = \"spectrum\"\n");
     Write(w.Defaults().AppendASCII("layout.toml"), "# no widgets\n");
+    Write(w.Defaults().AppendASCII("menus.toml"), "# no menus\n");
     release = w.Root().AppendASCII("release");
     layout = release.AppendASCII("layout.toml");
     paths = release.AppendASCII("paths.toml");
@@ -2516,6 +2676,32 @@ void LookSeesAFolderGoneAfterTheReads() {
   Check(WaitUntil([&] { return c.LayoutIs(config::FileState::kUnreadable); }), "and the status says the layout cannot be read");
   Check(WidgetIds(*c.service) == "one ", "while the last good widgets stay: " + WidgetIds(*c.service));
   Check(c.QuietLooks(3), "a folder that stays gone asks for nothing at every look");
+}
+
+// local/ itself is a link no more right after the files were read through it. No look comes after that, and here no watcher speaks: the service must ask for one more
+// read by itself. No test makes a look here.
+void ALinkGoneAfterTheReads(bool plain_folder) {
+  LinkedLocal c("ALinkGoneAfterTheReads");
+  if (!c.ready) return;
+  Write(c.release.AppendASCII("menus.toml"), "[menu.home]\ntitle = \"Home\"\n");
+  Check(LookNow(*c.service), "a look is made");
+  Check(WaitUntil([&] { return MenuLines(*c.service) == "home=Home "; }), "the menus behind the link are read: " + MenuLines(*c.service));
+  const base::FilePath local = c.w.Config().AppendASCII("local");
+  ConfigService::AfterNextReadsForTesting(base::BindLambdaForTesting([local, plain_folder] {
+    static_cast<void>(base::DeleteFile(local));
+    if (plain_folder) static_cast<void>(Write(local.AppendASCII("menus.toml"), "[menu.home]\ntitle = \"House\"\n"));
+  }));
+  Write(c.w.Config().AppendASCII("commands.jsonc"), "{ \"commands\": [] }");
+  ReadNow(*c.service);
+  Check(!base::IsLink(local) && base::PathExists(c.release), "the link went after the reads, and what it led to is still there");
+  const std::string want = plain_folder ? "home=House " : "";
+  Check(WaitUntil([&] { return MenuLines(*c.service) == want; }),
+        std::string(plain_folder ? "a plain folder in the link's place" : "a local/ that is gone") + " is read with no event and no look: " + MenuLines(*c.service));
+  Check(WaitUntil([&] { return WidgetIds(*c.service).empty(); }), "and the widgets behind the link have gone: " + WidgetIds(*c.service));
+  Settle(base::Seconds(1));
+  const int reloads = ConfigService::ReloadsForTesting();
+  Settle(base::Seconds(2));
+  Check(ConfigService::ReloadsForTesting() == reloads, "and that is one more read, not one after the other");
 }
 
 // ---- keybindings.toml as Settings shows it ----
@@ -2883,6 +3069,9 @@ int main(int argc, char** argv) {
   DownloadRulePlacesAreWarnings();
   LocalFolderComesAndGoes();
   WidgetsAreDeclared();
+  MenusOfThisComputer();
+  ALocalRuleWarningIsWritten();
+  LocalMenusBehindALink();
   WidgetsOfThisComputer();
   LocalLayoutBehindAMissingFolder();
   LoopingLocalFolder();
@@ -2907,6 +3096,8 @@ int main(int argc, char** argv) {
   LookSeesAFolderInPlaceOfAFile();
   LookSeesALinkToTheSameText();
   LookSeesAFolderGoneAfterTheReads();
+  ALinkGoneAfterTheReads(/*plain_folder=*/true);
+  ALinkGoneAfterTheReads(/*plain_folder=*/false);
   printf("config service: %d checks, %d failures\n", g_checks, g_failures);
   return g_failures == 0 ? 0 : 1;
 }

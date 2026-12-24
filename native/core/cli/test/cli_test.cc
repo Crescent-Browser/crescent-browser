@@ -4564,6 +4564,7 @@ void LayoutFiles(const Sandbox& box) {
   const config::Value* paths = FileNamed(unmounted, "local/paths.toml");
   Check(paths && paths->GetString({"state"}) == "unreadable", "said by local/paths.toml");
   Check(FileNamed(unmounted, "local/layout.toml") == nullptr, "and not again by local/layout.toml");
+  Check(FileNamed(unmounted, "local/menus.toml") == nullptr && FileNamed(unmounted, "local/rules.toml") == nullptr, "nor by local/menus.toml and local/rules.toml");
 
   // A local/ that links to itself leads nowhere too, although the lookup fails in another way.
   fs::remove(folder / "local");
@@ -4574,6 +4575,7 @@ void LayoutFiles(const Sandbox& box) {
   const config::Value* loop_paths = FileNamed(looped, "local/paths.toml");
   Check(loop_paths && loop_paths->GetString({"state"}) == "unreadable", "said by local/paths.toml, for a loop as well");
   Check(FileNamed(looped, "local/layout.toml") == nullptr, "a loop is not said again by local/layout.toml");
+  Check(FileNamed(looped, "local/menus.toml") == nullptr && FileNamed(looped, "local/rules.toml") == nullptr, "nor by local/menus.toml and local/rules.toml");
 
   // A local/ that cannot be searched is there and leads where it says: nothing is known of either file, and both are listed, as the browser lists them.
   if (geteuid() != 0) {  // a root user is not kept out by permissions

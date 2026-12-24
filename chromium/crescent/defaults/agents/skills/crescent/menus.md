@@ -55,7 +55,7 @@ Typing `@actions` lists the groups first. Return or Tab on a group goes in, and 
 4. A row's `command` must be a command's id, or an entry that is in `commands.jsonc`. A row that names a `provider` is kept and left out of the bar, and the check says so: a provider runs only after its alias. A `[menu.…]` table may still rename, hide or give an alias to a provider entry.
 5. At most 500 tables, 4 levels (`menu.a.b.c.d`) and 20 warnings. An id is at most 48 bytes.
 6. A table that is wrong is ignored on its own, with one warning ("menu.work: needs a title"), and so is everything under it. Every other table still applies. A mistake in the writing of the file itself (a bracket that is not closed) makes the whole file unreadable until it is fixed, and Crescent keeps the last menus that read cleanly.
-7. `local/menus.toml` is laid over this file by table and is read by `crescent config check`. The running browser does not apply it yet, so do not put a menu only there.
+7. `local/menus.toml` holds menus for this computer only: a table there replaces the shared table with the same id as a whole, and the tables under it stay. With the same `order`, the tables the local file writes come after the shared ones it leaves alone. The browser and `crescent config check` both read it.
 8. Settings never writes `menus.toml`. In safe mode the browser does not read it, but `crescent config check` always reads the folder, with or without `CRESCENT_SAFE_MODE`, so use it to look for a problem in the file.
 
 Give the person the way back: the backup's name, as for every file.

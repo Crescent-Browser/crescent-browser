@@ -1075,7 +1075,7 @@ source_set("command_bar_rank") {
 # members Chromium's style check wants out of line. The nodes come from the portable core.
 source_set("menu_bar") {
   sources = [ "menu_bar.cc" ]
-  public = [ "menu_bar.h" ]
+  public = [ "command_bar_selection.h", "menu_bar.h" ]
   public_deps = [ ":command_bar_rank", ":config_core", "//base", "//base:i18n" ]
 }
 executable("command_bar_placement_smoke") {
@@ -1489,6 +1489,8 @@ portable_cpp("config_core") {
     "native/core/config/pages_schedule.h",
     "native/core/config/places.cc",
     "native/core/config/places.h",
+    "native/core/config/program_check.cc",
+    "native/core/config/program_check.h",
     "native/core/config/program_queue.cc",
     "native/core/config/program_queue.h",
     "native/core/config/program_rules.cc",

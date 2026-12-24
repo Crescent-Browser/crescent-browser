@@ -50,7 +50,7 @@ class BoundEntryLeadsTheListTest(unittest.TestCase):
         self.assertRegex(actions, r"return BestRows\(std::move\(rows\), std::move\(found\),")
         self.assertNotRegex(actions, r"found\[[^\]]*\]\s*=[^=]|found\.at\(|std::min\(found|std::max\(found", "ActionRows changes a score after the rows are found")
         best = body_of(self.bar, "BestRows")
-        self.assertIn("for (size_t index : CommandBarMergeOrder(found, limit))", best)
+        self.assertIn("for (size_t index : BarOrderKeeping(CommandBarMergeOrder(found, limit), limit, kept))", best)
         self.assertIn("scores->push_back(found[index]);", best)
 
     def test_the_merge_with_the_autocomplete_matches_is_by_score_and_changes_none(self):
@@ -67,13 +67,13 @@ class BoundEntryLeadsTheListTest(unittest.TestCase):
 
     def test_the_arrow_keys_choice_is_kept_and_the_first_row_is_selected_otherwise(self):
         build = body_of(self.bar, "CommandBar::BuildRows")
-        self.assertIn("const int previous = user_moved_ ? selected_ : -1;", build)
-        self.assertIn("int selected = rows_.empty() ? -1 : 0;", build)
-        self.assertRegex(build, r"if \(previous >= 0 && previous < static_cast<int>\(rows_\.size\(\)\)\) selected = previous;")
+        # Which row that is, is decided by what it is (command_bar_selection_test.py), and the first row is number 0 but for the page's own address.
+        self.assertIn("const int first = rows_.empty() || (IsZeroState() && !prefill_.empty()) ? -1 : 0;", build)
+        self.assertIn("BarSelectionAfter(why, before, shown, identities, first, deleted_)", build)
         move = body_of(self.bar, "CommandBar::Move")
-        self.assertLess(move.index("user_moved_ = true;"), move.index("Select(index"))
+        self.assertLess(move.index("ChooseRow(index"), move.index("ScrollViewToVisible"))
         changed = body_of(self.bar, "CommandBar::ContentsChanged")
-        self.assertIn("user_moved_ = false;", changed)
+        self.assertIn("ResetSelection();", changed)
 
 
 class SmokeCallsEverythingTest(unittest.TestCase):

@@ -11,6 +11,7 @@
 #include "base/logging.h"
 #include "base/strings/utf_string_conversions.h"
 #include "base/task/sequenced_task_runner.h"
+#include "crescent/command_bar_selection.h"
 #include "crescent/command_file_entries.h"
 #include "crescent/config_service.h"
 #include "crescent/secret_source.h"
@@ -210,7 +211,9 @@ void ProviderSession::Update(const config::CommandEntry* entry, const std::u16st
     Reset();
     return;
   }
-  const std::string content = config::ProviderCacheContent(*entry);
+  // With where the places it names are now: an answer of a program in another place is not this one's.
+  std::string content = config::ProviderCacheContent(*entry);
+  if (context.places) content += BarNamedPlaces(content, context.places.Run());
   title_ = title;
   if (entry->id == id_ && content == content_ && query == query_) return;
   Reset();

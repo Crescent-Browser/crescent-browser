@@ -36,8 +36,7 @@
 # A plain key (title = "Work") is a field and a table ([menu.work.title]) is a table inside work, whatever it is called. A table that is wrong is ignored, with one
 # line in the list of problems, and so is everything under it (under a word that belongs to Crescent, each table is looked at by itself).
 #
-# A local/menus.toml in the config folder is laid over this file by table, for the lines that belong to one computer. Crescent reads it today in `crescent config check`;
-# the browser itself does not read local/ files yet.
+# local/menus.toml holds menus for this computer only: a table there replaces the one here with the same id, and the tables under it stay.
 #
 # Each line below is a comment that shows what a menu looks like.
 

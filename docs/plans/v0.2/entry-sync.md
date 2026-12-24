@@ -354,6 +354,12 @@ Most of these settings belong to a Profile until the person writes them into the
 
 Not plain are `run`, `provider`, an `open` with a path, and a chain that has or names one. `CommandRunsProgram` (`config/commands_map.cc:1906`) is close but does not count an `open` with a path, so this is a new check beside it.
 
+**The check is built** (`config/program_check.h`, called by nothing yet). It answers "no program", "a program" with the way there, or "not known", which counts as a program. It holds back four of Crescent's own commands that the list above lets through: `superboost.toggle_site` (a SuperBoost may hold a script), `url.email` (opens the mail app), `page.go_home` (the Home page is a setting or a launch flag, and can be a file) and `mode.off` (what a mode brings is not looked at, as for a `mode` step). A mod's panel is held back too. It does not count what this computer does by itself at an event, such as the person's own hooks: a rule that moves a page to another Space can set off `space-switched`, as a click can.
+
+**What "a program" means here (decided 2026-12-23).** It is the person's: a command line, a script of the config folder, a hook, an app, a mod's or a SuperBoost's own code. Crescent's own page code is part of the browser and does not count, such as the picker of `superboost.zap` and the reader of `snapshot.take`.
+
+**Known limit: a web address is "no program".** A site can redirect to an address of an app, and the app starts if the person has allowed that site to open it always. Any link does the same, so this is not held back.
+
 It is asked three times:
 
 1. **When sending.** A row that names another command is held: "Names a program on this computer".
@@ -364,7 +370,7 @@ For the third, the notes remember the version sync wrote. While the entry still 
 
 **Panels.** `open_at_start` is taken out before the hash is made, ignored in a record, and kept as it is here. It is the one field that is not raw. **Widgets** travel only with `source = "mod:…"` or `hidden`; one with `exec` is held at both ends. **Modes** travel only if every setting in them is on the list of 5.1 and every widget passes this rule. Which mode is on never travels.
 
-`local/` files never sync. `local/menus.toml` is not read by the browser today (`browser/config_service.cc:1984`). Row 6 adds it.
+`local/` files never sync. The browser reads `local/menus.toml` and lays it over `menus.toml` (built for row 6). So a menu entry that arrived is beneath this computer's own, and a row that is run may be of either file: only one of `menus.toml` can have arrived.
 
 ### 5.3 A bad computer of the same account
 
@@ -424,7 +430,7 @@ Lines include tests and are guesses **(U)**.
 | **3** | Core: `entryRecords`, `entryCommand`, the line in the guard, for replica and Hub. `entryRecords` gives each row its journal number, whether a command of this computer's for it is not back yet, and the versions replaced unseen (2.1). The first and the last are kept beside the state: a stored state has neither. All three must be filled in; what is left out is unknown and is asked. A row that was loaded gets the number of the state it was loaded with, never 0. A key that was sent and has no row gets a record too, or nobody says whether its command waits. `entryCommand` takes the name of the attempt (1.4) and keeps it with the command, and `waiting` is that name: "" when nothing waits, "?" for a command of ours whose name is not known | 500 | 1, 2 | build, **not merge**: it opens the guard |
 | **4** | Files: the config service's write through `PublishFile`, backups, settling an intent, the settings adapter with its list | 700 | 1 | **build and merge** |
 | **5** | Browser: the entry sync object, the change in the theme host, the switch, the card, the questions, the computer record. It keeps the checkpoint in the preferences after every answer, and never lets it go back for one id. It names the keys of the rows, and of the commands that wait. It renews the marker before the first plan. It drops a take when the row's journal number is another one than in the plan (`EntryStep::record_seq`), and plans the file again. The card lists `config-backups/saves/` | 1,100 | 3, 4 | build, **not merge.** With it settings sync: **the first useful step** |
-| **6** | Rules and menus: two adapters, the plain check in three places, the scanner, `local/menus.toml`, the Remove button | 1,000 | 5, the two editors, the scanner | only the check and `local/menus.toml` |
+| **6** | Rules and menus: two adapters, the plain check in three places, the scanner, the Remove button. The check itself and `local/menus.toml` are built | 1,000 | 5, the two editors, the scanner | only the check and `local/menus.toml` |
 | **7** | Panels, mod widgets, modes | 700 | 6 | no |
 
 Rows 1 and 4 can be merged at once, and nothing calls them. If time runs out, stop after 5 or after 6.

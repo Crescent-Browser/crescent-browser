@@ -1307,11 +1307,12 @@ int RunConfigCheck(const Invocation& invocation, Context& context) {
       LoadedFile loaded = name == kPathsFileName ? std::move(paths_loaded) : LoadFile(name, document.folder, report.defaults_folder, env.os, key_ids, nullptr, commands);
       if (!loaded.fs_problem.empty()) fs_problems.push_back(loaded.fs_problem);
       if (HasLocalOverlay(name)) {
-        // No shipped default. A missing local file is not listed, so a folder without one reads as it did before. Nor is local/layout.toml behind a local/ that
-        // cannot be reached and that local/paths.toml has said: the browser keeps a status of its own for local/layout.toml only once it has seen it.
+        // No shipped default. A missing local file is not listed, so a folder without one reads as it did before. Nor is one that the browser reads, behind a
+        // local/ that cannot be reached and that local/paths.toml has said: the browser keeps a status of its own for such a file only once it has seen it.
         const std::vector<std::string>* shipped = name == kCommandsFileName ? &loaded.shipped_command_ids : nullptr;
         LoadedFile local = LoadFile(LocalFileName(name), document.folder, "", env.os, {}, shipped, commands);
-        const bool said_already = name == kLayoutFileName && local.folder_unreachable && local_folder_said;
+        const bool browser_reads = name == kLayoutFileName || name == kMenusFileName || name == kRulesFileName;
+        const bool said_already = browser_reads && local.folder_unreachable && local_folder_said;
         if (local.status.state != FileState::kMissing && !said_already) {
           if (!local.fs_problem.empty()) fs_problems.push_back(local.fs_problem);
           if (name == kCommandsFileName) CombineCommands(&loaded, &local, &key_ids, commands);

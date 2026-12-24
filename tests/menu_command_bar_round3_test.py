@@ -60,14 +60,14 @@ class MenuChangeWiringTest(unittest.TestCase):
         cls.bar = strip_comments((CRESCENT / "command_bar.cc").read_text())
 
     def test_a_shorter_path_forgets_the_selected_row_and_a_rename_keeps_it(self):
-        changed = body_of(self.bar, "CommandBar::OnMenusChanged")
+        changed = body_of(self.bar, "CommandBar::RefreshNow")
         self.assertIn("const bool trimmed = menu_path_.Trim(MenuFileEntries::Get().resolved());", changed)
-        self.assertRegex(changed, r"if \(trimmed && menu_path_\.empty\(\)\)\s*\{\s*LeaveMenuGroup\(\s*true\);\s*return;\s*\}")
-        self.assertRegex(changed, r"if \(trimmed\) ResetSelection\(\);\s*ShowMenuLabels\(\);\s*BuildRows\(\);")
-        # The reset is for the shorter path only: it is the one ResetSelection of the scope that the menu is in, and a rename (no trim) never reaches it.
+        self.assertRegex(changed, r"if \(trimmed && menu_path_\.empty\(\)\)\s*\{\s*LeaveMenuGroup\(\s*true\);\s*LoseSelection\(\);\s*return;\s*\}")
+        self.assertRegex(changed, r"if \(trimmed\) LoseSelection\(\);\s*ShowMenuLabels\(\);\s*BuildRows\(BarRefresh::kElsewhere\);")
+        # The selection is lost for a shorter path only, with the bar still in a group or back in the ordinary list: a rename (no trim) reaches neither.
         menu_part = changed[:changed.index("UpdateKeywordHint()")]
-        self.assertEqual(menu_part.count("ResetSelection()"), 1)
-        self.assertIn("if (trimmed) ResetSelection();", menu_part)
+        self.assertEqual(menu_part.count("LoseSelection()"), 2)
+        self.assertNotIn("ResetSelection()", menu_part)
 
 
 class BuildGraphTest(unittest.TestCase):

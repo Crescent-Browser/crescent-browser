@@ -1,0 +1,78 @@
+"""The config service reads local/menus.toml everywhere it reads the other local/ overlays (v0.2, entry sync row 6).
+
+config_service.cc cannot run without Chromium, so config_service_smoke and menus_file_smoke say what it does. This reads the source (comments removed) and checks,
+function by function, that local/menus.toml has not been left out of one of them: the list of files that are read, the pairing with menus.toml, the load that lays one
+over the other, the look at a linked local/, and the news to the rest of the browser. It also checks that a change of an overlay alone writes config-status.json.
+"""
+from pathlib import Path
+import re
+import sys
+import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import menu_command_bar_wiring_test as source  # noqa: E402  the readers of a C++ source
+
+ROOT = Path(__file__).resolve().parents[1]
+OVERLAYS = ("kLocalMenusFileName", "kLocalLayoutFileName", "kLocalRulesFileName")
+
+
+def flat(text):
+    return re.sub(r"\s+", " ", text)
+
+
+class LocalMenusWiringTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.service = source.strip_comments((ROOT / "chromium/crescent/config_service.cc").read_text())
+
+    def body(self, name):
+        return flat(source.body_of(self.service, name))
+
+    def test_every_list_of_the_overlays_has_all_three(self):
+        for name in ("FilesRead", "LocalOverlayOf", "IsLocalOverlayFile", "LookAtLocal", "LoadOne", "ConfigService::OnUpdates"):
+            body = self.body(name)
+            for overlay in OVERLAYS:
+                self.assertIn("config::" + overlay, body, f"{name} leaves out {overlay}")
+
+    def test_menus_are_paired_with_their_own_overlay(self):
+        self.assertIn("if (name == config::kMenusFileName) return config::kLocalMenusFileName;", self.body("LocalOverlayOf"))
+        self.assertIn("update.name == config::kLocalMenusFileName ? config::kMenusFileName", self.body("ConfigService::OnUpdates"))
+
+    def test_the_load_lays_one_over_the_other(self):
+        body = self.body("LoadOne")
+        self.assertIn("overlay = ReadOne(config::kLocalMenusFileName, &entries_[config::kLocalMenusFileName]);", body)
+        self.assertIn("config::CombineMenuFiles(output.merged, overlay->output.merged, key_ids.runs, key_ids.waits)", body)
+        self.assertNotIn("config::ResolveMenus(", self.service, "menus.toml read alone would leave local/menus.toml out")
+
+    def test_the_look_uses_what_it_found(self):
+        body = self.body("LookAtLocal")
+        self.assertIn("const bool menus_differ = LocalFileDiffers(config::kLocalMenusFileName);", body)
+        self.assertIn("!menus_differ &&", body)
+
+    def test_a_look_that_found_something_asks_for_a_read(self):
+        self.assertTrue(self.body("LookAtLocal").rstrip("} ").endswith("!moved) return; ++g_local_look_reloads; ScheduleReload();"), "the look finds a change and does not ask for a read")
+        self.assertTrue(self.body("OnLocalLook").rstrip("} ").endswith("if (g_hold_back_local_look) return; LookAtLocal();"), "the timer's look does not look")
+        self.assertIn("local_look_timer_.Start(FROM_HERE, kLocalLook, base::BindRepeating(&Worker::OnLocalLook,", self.body("UpdateLocalFolderWatcher"))
+
+    def test_a_link_that_went_after_the_reads_gets_one_more_look(self):
+        self.assertIn("local_linked_ = found.linked;", self.body("NoteFollowedFolder"), "what the reads went through is not noted")
+        self.assertIn("if (!linked) { local_look_timer_.Stop(); if (std::exchange(local_linked_, false)) LookAtLocal(); }", self.body("UpdateLocalFolderWatcher"))
+        self.assertIn("UpdateLocalFolderWatcher();", self.body("EnsureWatchers"), "nothing looks at local/ after the reads")
+        reload = self.body("Reload")
+        self.assertLess(reload.index("NoteFollowedFolder();"), reload.index("LoadOne(name)"))
+        self.assertLess(reload.index("RunAfterReadsHook();"), reload.index("EnsureWatchers();"))
+
+    def test_the_manual_says_where_a_replaced_table_goes(self):
+        for page in ("commands.md", "config-folder.md"):
+            text = (ROOT / "docs/manual" / page).read_text()
+            self.assertIn("a local table that replaces a shared one takes its place in the local file, not the shared one's place", text, page)
+
+    def test_a_change_of_an_overlay_alone_is_told_and_written(self):
+        after_change = self.body("ReloadAfterChange")
+        self.assertIn("if (menus_changed) AddUpdate(&batch, config::kMenusFileName);", after_change)
+        self.assertIn("!LocalOverlayOf(file).empty() || layout_changed || menus_changed", after_change)
+        self.assertIn("status_changed = status_changed || entry.status != before || !overlay.empty();", self.body("Reload"))
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -39,13 +39,13 @@ inline constexpr char kPathsFileName[] = "local/paths.toml";
 
 // The files Crescent knows about, in the order Settings and config-status.json list them. A file that is not here is never read or written.
 // local/paths.toml is read and checked, and nothing in the browser acts on it until a later step uses a place.
-// menus.toml (menus_map.h) holds the person's own menus and the titles they give Crescent's commands; the browser reads it, and local/menus.toml is laid over it by
-// `crescent config check` and the core only (the browser does not read a local/ overlay yet, as it does not for local/commands.jsonc).
-// live-folders.toml (live_folders_map.h) declares the Live Folders a person's own program fills; it is read the same way, and local/live-folders.toml likewise.
+// menus.toml (menus_map.h) holds the person's own menus and the titles they give Crescent's commands; the browser reads it with local/menus.toml laid over
+// it, as `crescent config check` does (the browser does not read local/commands.jsonc yet).
+// live-folders.toml (live_folders_map.h) declares the Live Folders a person's own program fills; the browser reads it, and local/live-folders.toml is read by `crescent config check` only.
 // rules.toml (rules_map.h) is read and checked, with local/rules.toml, by `crescent config check`, the core and the browser, which applies it (crescent/rules_file.h).
 // downloads.toml (downloads_map.h) holds the person's rules for downloads; it is read the same way, local/downloads.toml likewise, and nothing in the browser acts on a
 // rule until a later step.
-// layout.toml (layout_map.h) declares widget slots; the browser reads and checks it with local/layout.toml (a local/ overlay it reads, with local/rules.toml), and nothing draws a widget
+// layout.toml (layout_map.h) declares widget slots; the browser reads and checks it with local/layout.toml (a local/ overlay it reads, as local/menus.toml and local/rules.toml), and nothing draws a widget
 // or runs its program until a later step.
 inline constexpr const char* kKnownFiles[] = {"settings.toml", "keybindings.toml", "links.toml", "commands.jsonc", "menus.toml", "live-folders.toml", "rules.toml", "downloads.toml", "layout.toml", kPathsFileName};
 inline constexpr size_t kKnownFileCount = sizeof(kKnownFiles) / sizeof(kKnownFiles[0]);
@@ -143,7 +143,7 @@ struct FileStatus {
   bool hard_linked = false;           // the user file has a second name (a link count over 1; the browser's half sets it): Reset and migrations leave it
   bool foreign_owner = false;         // the user file or the config folder belongs to another user (the browser's half sets it; Settings > Shortcuts does not write)
   std::vector<std::string> notes;     // what is worth knowing about lines that are no mistake (keybindings_map.h, KeyNote): not problems, and not in the status line
-  bool folder_unreachable = false;    // with kUnreadable: the folder the file is in leads nowhere (the browser's half sets it, for local/layout.toml)
+  bool folder_unreachable = false;    // with kUnreadable: the folder the file is in leads nowhere (the browser's half sets it, for the local/ overlays it reads)
 };
 bool operator==(const FileStatus& a, const FileStatus& b);
 inline bool operator!=(const FileStatus& a, const FileStatus& b) { return !(a == b); }
