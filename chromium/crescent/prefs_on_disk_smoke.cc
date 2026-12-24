@@ -73,6 +73,14 @@ bool Commit(PrefService* prefs, const base::FilePath& file) { return Missing({{p
 }  // namespace
 
 
+// (A deletion's markers made by hand, for the checks below: the production writers are the lists' own, SetImportedLibrary and the kept pins.)
+void MarkDeleted(PrefService* prefs, const char* type, const std::set<std::string>& things) {
+  std::vector<crescent::removals::Marker> added;
+  for (const std::string& thing : things) added.push_back(crescent::NewMarker(type, thing));
+  crescent::AddMarkers(prefs, added);
+  prefs->CommitPendingWrite();
+}
+
 // Every delete writes a marker for every single thing it removes, not only for the container (docs/plans/removals-without-questions.md, 7.1), and any other reason writes none.
 base::DictValue Records(const char* list, const std::vector<std::pair<std::string, std::string>>& ids_and_spaces) {
   base::ListValue records;
@@ -139,7 +147,7 @@ void EveryThingGetsItsOwnMarker() {
   Check(crescent::ReadRemovalMarkers(prefs.get()).empty(), "a draft is no deletion");
 
   // Imported pages never opened: a marker each.
-  crescent::MarkDeleted(prefs.get(), "pin", {"i1", "i2"});
+  MarkDeleted(prefs.get(), "pin", {"i1", "i2"});
   Check(Things(prefs.get(), "pin") == std::set<std::string>({"i1", "i2"}), "imported pages not opened yet have a marker each");
 
   // Finding 3 and 9: the import's pages that wait to become pins (the Hub may have them as pins) get a marker when the PERSON removes them (Remove, a deleted Space, Undo import), and none when the apply round or a rollback does.
@@ -178,7 +186,7 @@ void EveryThingGetsItsOwnMarker() {
     Check(Things(prefs.get(), "pin") == std::set<std::string>({uuid(1)}), "a page already made a pin of the browser is not the import's to delete");
     prefs->ClearPref(crescent::kImportedLibraryPref);
     prefs->ClearPref(crescent::kRemovalMarkersPref);
-    crescent::MarkDeleted(prefs.get(), "pin", {"i1", "i2"});  // (as before this block, for the check below)
+    MarkDeleted(prefs.get(), "pin", {"i1", "i2"});  // (as before this block, for the check below)
   }
 
   // Other correctness: an entry that is not a whole marker (an id the core refuses, "-" included, or one that is too long) is not used, is told, and stays in the list when the list is written again.
@@ -190,15 +198,15 @@ void EveryThingGetsItsOwnMarker() {
     stored.Append(base::DictValue().Set("id", "GOODONE").Set("thing", "good").Set("type", "pin"));
     prefs->SetList(crescent::kRemovalMarkersPref, std::move(stored));
     Check(crescent::ReadRemovalMarkers(prefs.get()).size() == 1 && crescent::InvalidMarkerCount() == 2, "the two entries that are not whole are not used, and are counted");
-    crescent::MarkDeleted(prefs.get(), "pin", {"another"});  // (writes the list again)
+    MarkDeleted(prefs.get(), "pin", {"another"});  // (writes the list again)
     Check(prefs->GetList(crescent::kRemovalMarkersPref).size() == 4 && crescent::ReadRemovalMarkers(prefs.get()).size() == 2, "and the list written again still holds them");
     prefs->ClearPref(crescent::kRemovalMarkersPref);
-    crescent::MarkDeleted(prefs.get(), "pin", {"i1", "i2"});  // (as before this block, for the check below)
+    MarkDeleted(prefs.get(), "pin", {"i1", "i2"});  // (as before this block, for the check below)
   }
 
   // A marker has a random id of at most 29 characters of A-Za-z0-9_-, and the same thing never has two.
   for (const crescent::removals::Marker& marker : crescent::ReadRemovalMarkers(prefs.get())) Check(crescent::removals::ValidMarkerId(marker.id), "a marker's id can be carried");
-  crescent::MarkDeleted(prefs.get(), "pin", {"i1"});
+  MarkDeleted(prefs.get(), "pin", {"i1"});
   Check(crescent::ReadRemovalMarkers(prefs.get()).size() == 2, "one marker for a thing");
 }
 

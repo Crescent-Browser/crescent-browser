@@ -154,6 +154,16 @@ inline bool RemoveLastSpace(base::DictValue& registry, base::DictValue& folders,
 // id for another computer or a phone: the old one would stay in the Space that is gone), and `renamed` maps the
 // old ids to them. The caller moves the Space's tabs: Space to `target`, and a pin into its folder under the new id,
 // or, outside any folder, into `folder`; the old ids are deleted (SetSidebarFolders marks them).
+// The new id of each folder of Space `source`, by its old one: how a folder that changes Space is made again (a folder cannot change Space under its id for another computer).
+inline std::map<std::string, std::string> NewIdsOfFoldersIn(const base::DictValue& folders, std::string_view source) {
+  std::map<std::string, std::string> out;
+  if (const auto* records = folders.FindList("folders"))
+    for (const auto& value : *records) {
+      const auto& record = value.GetDict();
+      if (*record.FindString("space_id") == source) out.emplace(*record.FindString("id"), base::Uuid::GenerateRandomV4().AsLowercaseString());
+    }
+  return out;
+}
 struct ExportedSpace {
   std::string folder;                           // the new folder that stands for the Space
   std::map<std::string, std::string> renamed;   // the Space's folders: old id -> new id
@@ -171,11 +181,7 @@ inline std::optional<ExportedSpace> ExportSpaceIntoFolder(base::DictValue& regis
   auto draft = folders.Clone();
   const auto id = CreateSidebarFolder(draft, registry, target, name);
   if (!id) return std::nullopt;
-  ExportedSpace out{*id, {}};
-  for (const auto& value : *draft.FindList("folders")) {
-    const auto& record = value.GetDict();
-    if (*record.FindString("space_id") == source) out.renamed.emplace(*record.FindString("id"), base::Uuid::GenerateRandomV4().AsLowercaseString());
-  }
+  ExportedSpace out{*id, NewIdsOfFoldersIn(draft, source)};
   for (auto& value : *draft.FindList("folders")) {
     auto& record = value.GetDict();
     if (*record.FindString("space_id") != source) continue;
@@ -214,13 +220,8 @@ inline std::optional<std::map<std::string, std::string>> MoveSpaceFoldersInto(ba
     return std::nullopt;
   }
   auto draft = folders.Clone();
-  std::map<std::string, std::string> renamed;
+  std::map<std::string, std::string> renamed = NewIdsOfFoldersIn(draft, source);
   if (auto* records = draft.FindList("folders")) {
-    for (const auto& value : *records) {
-      const auto& record = value.GetDict();
-      if (*record.FindString("space_id") == source)
-        renamed.emplace(*record.FindString("id"), base::Uuid::GenerateRandomV4().AsLowercaseString());
-    }
     for (auto& value : *records) {
       auto& record = value.GetDict();
       if (*record.FindString("space_id") != source) continue;
