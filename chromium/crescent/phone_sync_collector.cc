@@ -562,6 +562,40 @@ std::optional<CollectedProfile> ReadLoadedWithoutWindow(Profile* profile, const 
   return listed;
 }
 
+// What a Preferences file's kept list gave (ParseWindowlessProfile), as the pins ReadProfile makes of a loaded Profile's kept list: the address as it is published, the title it is known by, its snooze.
+void FinishKeptPins(CollectedProfile* profile) {
+  for (const KeptPinRead& kept : profile->kept_read) {
+    const std::string address = DisplaySpec(GURL(kept.url));
+    if (address.empty()) continue;  // (an address that is not published is no pin of the snapshot, as in ReadProfile)
+    CollectedPin pin;
+    pin.identity = kept.identity;
+    pin.url = address;
+    pin.title = RealTitle(kept.title, GURL(kept.url));
+    pin.name = kept.name;
+    pin.space = kept.space;
+    pin.folder = kept.folder;
+    pin.favorite = kept.favorite;
+    pin.put_elsewhere = kept.put_elsewhere;
+    pin.snooze = PinSnooze(std::nullopt, kept.snooze_until_ms);
+    profile->pins.push_back(std::move(pin));
+  }
+  profile->kept_read.clear();
+}
+
+// A loaded Profile with no window that has its pins kept (a window of it was open in this run, or its list was read from the disk): its Spaces, folders and pins as the preferences have them, for a send
+// to speak for (PublishSnapshot::windowless). Not one whose session is being put back (its pins are not all back), whose Space the person deleted last, or whose registry cannot be read: those are
+// listed as before.
+std::optional<CollectedProfile> ReadLoadedWithoutWindowForSend(Profile* profile) {
+  PrefService* prefs = profile->GetPrefs();
+  if (crescent::ProfileIsRestoring(profile) || prefs->GetBoolean(kProfileSpacesRemovedPref) || !RetainedProfilePins(profile)) return std::nullopt;
+  std::optional<CollectedProfile> read = ReadProfile(profile, {}, /*with_tabs=*/false);
+  if (!read || read->spaces.empty() || read->unfinished_first) return std::nullopt;
+  const bool quitting = browser_shutdown::HasShutdownStarted() || browser_shutdown::IsTryingToQuit();
+  read->windowless_read = true;
+  read->closed_all_windows = ProfilesThatHadAWindow().contains(read->id) && !quitting;
+  return read;
+}
+
 // In an order that does not move with which window was used last: the Profiles are nodes under the root, and their order is part of what is sent.
 bool FolderBefore(const std::string& x, const std::string& y) {
   const bool first_x = x == "Default", first_y = y == "Default";
@@ -661,6 +695,7 @@ void RefreshWindowlessProfiles(base::OnceClosure done) {
       base::BindOnce(
           [](base::OnceClosure done, std::vector<Result> results) {
             for (Result& result : results) {
+              if (result.read.profile && result.read.profile->windowless_read) FinishKeptPins(&*result.read.profile);
               DiskReads()[result.path] = std::move(result.read);
             }
             std::move(done).Run();
@@ -772,22 +807,22 @@ std::map<std::string, std::set<std::string>> UnboundMarkedThings() {
 }
 
 namespace {
-crescent::sync::PublishSnapshot CollectSnapshot(std::map<std::string, std::string>* folders, const NodeIds* ids, const std::set<std::string>* only_folders, const std::set<std::string>* excluded_folders, bool binds);
+crescent::sync::PublishSnapshot CollectSnapshot(std::map<std::string, std::string>* folders, const NodeIds* ids, const std::set<std::string>* only_folders, const std::set<std::string>* excluded_folders, bool binds, bool windowless);
 }  // namespace
 
 crescent::sync::PublishSnapshot CollectPublishSnapshot(std::map<std::string, std::string>* folders, const NodeIds* ids, const std::set<std::string>* only_folders,
-                                                       const std::set<std::string>* excluded_folders) {
+                                                       const std::set<std::string>* excluded_folders, bool windowless) {
   if (ids) FlushPinSync();  // what the person did to the pins a moment ago is written first: its notes are in the preferences the snapshot is made from
-  return CollectSnapshot(folders, ids, only_folders, excluded_folders, /*binds=*/true);
+  return CollectSnapshot(folders, ids, only_folders, excluded_folders, /*binds=*/true, windowless);
 }
 
 crescent::sync::PublishSnapshot LookPublishSnapshot(std::map<std::string, std::string>* folders, const NodeIds* ids, const std::set<std::string>* only_folders,
-                                                    const std::set<std::string>* excluded_folders) {
-  return CollectSnapshot(folders, ids, only_folders, excluded_folders, /*binds=*/false);
+                                                    const std::set<std::string>* excluded_folders, bool windowless) {
+  return CollectSnapshot(folders, ids, only_folders, excluded_folders, /*binds=*/false, windowless);
 }
 
 namespace {
-crescent::sync::PublishSnapshot CollectSnapshot(std::map<std::string, std::string>* folders, const NodeIds* ids, const std::set<std::string>* only_folders, const std::set<std::string>* excluded_folders, bool binds) {
+crescent::sync::PublishSnapshot CollectSnapshot(std::map<std::string, std::string>* folders, const NodeIds* ids, const std::set<std::string>* only_folders, const std::set<std::string>* excluded_folders, bool binds, bool windowless) {
   static const bool source_set = [] {
     RemovalLedger::SetLoadedPrefsSource(base::BindRepeating([] {
       std::vector<PrefService*> out;
@@ -862,7 +897,8 @@ crescent::sync::PublishSnapshot CollectSnapshot(std::map<std::string, std::strin
       PrefService* listed_prefs = nullptr;
       if (Profile* loaded = manager->GetProfileByPath(path)) {
         if (!loaded->IsRegularProfile()) continue;
-        listed = ReadLoadedWithoutWindow(loaded, ProfileName(loaded));
+        if (windowless) listed = ReadLoadedWithoutWindowForSend(loaded);
+        if (!listed) listed = ReadLoadedWithoutWindow(loaded, ProfileName(loaded));
         listed_prefs = loaded->GetPrefs();
       } else if (const auto cached = DiskReads().find(path); cached != DiskReads().end() && cached->second.profile) {
         listed = *cached->second.profile;
@@ -902,7 +938,7 @@ crescent::sync::PublishSnapshot CollectSnapshot(std::map<std::string, std::strin
       crescent::removals::BindOrWait(&row.profile.markers, can_bind, noted.vault, hub_of);
     }
     // (A Profile with no window whose last Space the person deleted is listed, not covered, and marked `emptied`: its Spaces go to the Trash, its Favorites stay: EmptiedOnPurpose.)
-    AppendProfile(row.profile, &snapshot, ids, row.read, &noted);
+    AppendProfile(row.profile, &snapshot, ids, row.read || (windowless && row.profile.windowless_read), &noted);
   }
   if (noted.on) {
     // Markers that are finished, or whose thing is here again, end (the file first). Those made for another vault (an earlier pairing) do nothing, and are dropped; one the ids contradict is never used.

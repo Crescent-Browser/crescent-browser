@@ -337,7 +337,7 @@ class PhoneSync : private ProfileDeletionObserver {
   void FinishRecordOp();
   // The snapshot every send takes: what the browser has, with the Profiles that were deleted covered (nothing in them).
   // `read_any`, when given, is whether the browser read any Profile (before the Profiles that are gone or deleted are covered with nothing in them).
-  crescent::sync::PublishSnapshot BuildSnapshot(std::map<std::string, std::string>* seen, const NodeIds* ids = nullptr, bool* read_any = nullptr);
+  crescent::sync::PublishSnapshot BuildSnapshot(std::map<std::string, std::string>* seen, const NodeIds* ids = nullptr, bool* read_any = nullptr, bool windowless = false);
   void AddGoneAndDeleted(crescent::sync::PublishSnapshot* snapshot, const std::map<std::string, std::string>& seen);
   void PostSend(crescent::sync::PublishSnapshot snapshot, base::OnceCallback<void(PublishOutcome)> done);
   void SendCommitted(uint64_t hub_generation, crescent::sync::PublishSnapshot snapshot, base::OnceCallback<void(PublishOutcome)> done, std::set<std::string> unwritten_profiles);  // PostSend, its Profiles written

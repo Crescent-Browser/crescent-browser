@@ -1393,6 +1393,55 @@ void HeldFoldersAreNotCollected() {
   Check(FolderMayBeRead(nullptr, &held, "default") && FolderMayBeRead(nullptr, &held, "Profile 11"), "the exclusion is by the folder's whole name");
 }
 
+// A Profile with no window that has its pins kept is read from its Preferences file with its folders and pins, and a send speaks for it (PublishSnapshot::windowless).
+void WindowlessProfilesThatKeepPins() {
+  const std::string work = "33333333-3333-4333-8333-333333333333";
+  const std::string folder = "bbbbbbbb-0000-4000-8000-000000000001";
+  const std::string registry = std::string("\"workspace_registry\":{\"version\":1,\"spaces\":[{\"id\":\"") + kHome + "\",\"name\":\"Home\"}]},";
+  const std::string folders = std::string("\"sidebar_folders\":{\"version\":1,\"folders\":[{\"id\":\"") + folder + "\",\"name\":\"Reading\",\"space_id\":\"" + kHome + "\",\"parent_id\":\"\"}]},";
+  const std::string kept = "\"kept_pins\":[{\"id\":\"p1\",\"url\":\"https://example.com/a\",\"space\":\"" + std::string(kHome) + "\",\"title\":\"A\",\"name\":\"Mine\",\"snooze\":\"1700000000000\"},"
+      "{\"id\":\"p2\",\"url\":\"https://example.com/b\",\"space\":\"" + kHome + "\",\"folder\":\"" + folder + "\",\"favorite\":true},{\"id\":\"p1\",\"url\":\"https://example.com/dup\"},{\"id\":\"\",\"url\":\"x\"},7]";
+  const std::string head = std::string("{\"crescent\":{\"profile_id\":\"") + work + "\",";
+  const std::optional<CollectedProfile> read = ParseWindowlessProfile(head + registry + folders + kept + "}}", "Work");
+  Check(read && read->windowless_read && read->kept_read.size() == 2 && read->folders.size() == 1 && read->folders[0].id == folder && read->folders[0].name == "Reading",
+        "a file with a kept list gives the folders and the kept pins, one of an id, the ones with no id or address left out");
+  Check(read && read->kept_read[0].identity == "p1" && read->kept_read[0].name == "Mine" && read->kept_read[0].snooze_until_ms == 1700000000000 && read->kept_read[1].folder == folder && read->kept_read[1].favorite,
+        "with name, folder, favorite and snooze as the kept list has them");
+  Check(!ParseWindowlessProfile(head + registry + folders + "\"kept_pins\":null}}", "x")->windowless_read && !ParseWindowlessProfile(head + registry + "}}", "x")->windowless_read,
+        "a Profile that kept no list says nothing of its pins (listed as before)");
+  Check(!ParseWindowlessProfile(head + "\"spaces_removed\":true," + registry + kept + "}}", "x")->windowless_read, "one whose last Space was deleted on purpose is listed as before");
+  Check(!ParseWindowlessProfile(head + registry + "\"imported_library\":{\"version\":1,\"tabs\":[]}," + kept + "}}", "x")->windowless_read, "one with an import not finished is not read without a window: its pages are not tabs yet");
+  Check(!ParseWindowlessProfile(head + registry + "\"sidebar_folders\":{\"version\":1,\"folders\":[{\"id\":\"" + folder + "\",\"name\":\"X\",\"space_id\":\"nowhere\",\"parent_id\":\"\"}]}," + kept + "}}", "x")->windowless_read,
+        "a folder list that does not fit the registry cannot be read as it is: not covered");
+  if (!read) return;
+  CollectedProfile profile = *read;
+  for (const KeptPinRead& one : profile.kept_read) {
+    CollectedPin pin;
+    pin.identity = one.identity;
+    pin.url = one.url;
+    pin.space = one.space;
+    pin.folder = one.folder;
+    pin.favorite = one.favorite;
+    profile.pins.push_back(pin);
+  }
+  crescent::sync::PublishSnapshot snapshot;
+  AppendProfile(profile, &snapshot, nullptr, /*covered=*/true);
+  Check(snapshot.covered.count(work) == 1 && snapshot.windowless.count(work) == 1 && snapshot.no_open_tabs.empty(), "a send speaks for it, and says nothing of its open tabs");
+  Check(Find(snapshot, work + "_p1") != nullptr && Find(snapshot, work + "_" + folder) != nullptr, "its pins and folders are in the snapshot");
+  profile.closed_all_windows = true;
+  crescent::sync::PublishSnapshot closed;
+  AppendProfile(profile, &closed, nullptr, /*covered=*/true);
+  Check(closed.windowless.count(work) == 1 && closed.no_open_tabs.count(work) == 1, "one whose last window closed in this run says it has no open tabs");
+  crescent::sync::PublishSnapshot listed;
+  AppendProfile(profile, &listed, nullptr, /*covered=*/false);
+  Check(listed.covered.empty() && listed.windowless.empty() && Find(listed, work + "_p1") == nullptr, "an apply round, which asks for no windowless read, lists it as before: its Spaces only");
+  CollectedProfile with_window = profile;
+  with_window.windowless_read = false;
+  crescent::sync::PublishSnapshot windowed;
+  AppendProfile(with_window, &windowed, nullptr, /*covered=*/true);
+  Check(windowed.covered.count(work) == 1 && windowed.windowless.empty(), "a Profile with a window is covered and is not named windowless");
+}
+
 // A Profile with no window is listed with its Spaces and not covered (docs/plans/profile-delete-and-snooze-integration.md, step 1).
 void WindowlessProfiles() {
   const std::string work = "33333333-3333-4333-8333-333333333333";
@@ -2065,6 +2114,7 @@ int main(int argc, char** argv) {
   AStandInSpaceIsNotPublishedUntilClaimed();
   HeldFoldersAreNotCollected();
   WindowlessProfiles();
+  WindowlessProfilesThatKeepPins();
   MovedSpaces();
   DeletedCover();
   TwoProfiles();

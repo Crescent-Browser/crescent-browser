@@ -6949,6 +6949,59 @@ void OpenTabsProfileWithNoWindow() {
   Check(r.error.empty() && HeldBy(&host, device).size() == 2, "a Profile with tabs read keeps them whatever the set says");
 }
 
+void WindowlessProfileSpeaksForPinsNotTabs() {
+  g_scenario = "a Profile with no window that is read from its preferences";
+  Host host;
+  const std::string device = DeviceOf(&host);
+  const HubCall call = CallOn(&host);
+  PublishSnapshot both = SharingSnapshot();
+  both.nodes.push_back(Group("prof2", "profile", "root", "Other"));
+  both.nodes.push_back(Group("home2", "space", "prof2", "Home"));
+  both.nodes.push_back(OpenTab("t1", "home", "https://example.com/1"));
+  both.nodes.push_back(OpenTab("t2", "home2", "https://example.com/2"));
+  PublishResult r = PublishNow(both, "", "", call, nullptr, 1'800'000'000'000);
+  Check(r.error.empty() && HeldBy(&host, device).size() == 2, "both Profiles' tabs are published: " + r.error);
+  // The second Profile has no window now; its kept pins are read, and one of them is new. Its tab row is not the read's to say.
+  PublishSnapshot one = SharingSnapshot();
+  one.nodes.push_back(Group("prof2", "profile", "root", "Other"));
+  one.nodes.push_back(Group("home2", "space", "prof2", "Home"));
+  one.nodes.push_back(OpenTab("t1", "home", "https://example.com/1"));
+  PublishNode pin;
+  pin.id = "p9";
+  pin.type = "pin";
+  pin.parent = "home2";
+  pin.url = "https://example.com/pinned";
+  pin.title = "Pinned";
+  one.nodes.push_back(pin);
+  one.covered = {"prof", "prof2"};
+  one.windowless = {"prof2"};
+  one.pins_kept = true;
+  r = PublishNow(one, r.record, "", call, nullptr, 1'800'000'000'100);
+  const std::map<std::string, HubNode> tree = HubNodes(host.hub->Call("tree", Json::MakeObject()));
+  Check(r.error.empty() && tree.count("p9") && tree.at("p9").parent == "home2", "its pin reaches the Hub though it has no window: " + r.error);
+  Check(HeldBy(&host, device).count("t2") == 1, "and its open tab's row is left as it was");
+  // The same read without the mark would close that row (a covered Profile that lists no tabs): the mark is what stops it.
+  PublishSnapshot unmarked = one;
+  unmarked.windowless.clear();
+  const PublishPlan closes = PlanPublish(Dev(unmarked), Published::Parse(r.record), "br0wser1");
+  Check(closes.closed.count("t2") == 1, "without the mark the row would be closed");
+  // Closing its last window in this run says its tabs are none: then the row goes, as for a Profile that was not read.
+  PublishSnapshot gone = one;
+  gone.no_open_tabs = {"prof2"};
+  const PublishPlan closed = PlanPublish(Dev(gone), Published::Parse(r.record), "br0wser1");
+  Check(closed.closed.count("t2") == 1, "a last window closed while the browser went on closes its rows");
+  // A pin the person removed there is trashed; one that is only missing from the read is let go and never trashed.
+  PublishSnapshot removed = one;
+  std::erase_if(removed.nodes, [](const PublishNode& n) { return n.id == "p9"; });
+  PublishPlan lost = PlanPublish(Dev(removed), Published::Parse(r.record), "br0wser1");
+  Check(Count(lost, "node.trash") == 0 && lost.released.count("p9") == 1, "a pin the read lacks, with no note of its removal, is lost and not trashed");
+  removed.removed_pins = {{"prof2", {"p9"}}};
+  PublishPlan unpinned = PlanPublish(Dev(removed), Published::Parse(r.record), "br0wser1");
+  Check(Count(unpinned, "node.trash") == 1, "one the person unpinned goes");
+  // SnapshotOfProfiles keeps the mark for the Profiles it keeps.
+  Check(SnapshotOfProfiles(one, {"prof2"}).windowless == std::set<std::string>{"prof2"} && SnapshotOfProfiles(one, {"prof"}).windowless.empty(), "a send for one Profile keeps its mark");
+}
+
 void CompactionCadence() {
   g_scenario = "the Hub's snapshot cadence";
   Check(!CompactionDue(1000, 1000, 10 * kCompactAfterSeconds), "nothing changed: never, however long it has been");
@@ -9785,6 +9838,7 @@ int main() {
     OpenTabsPublishAndClose();
     OpenTabsSkipsWhatItShould();
     OpenTabsProfileWithNoWindow();
+    WindowlessProfileSpeaksForPinsNotTabs();
     OpenTabsLimits();
     OpenTabsLimitCountsSavedPages();
     OpenTabsGateCountsSavedPages();
@@ -9942,6 +9996,7 @@ int main() {
   OpenTabsPublishAndClose();
   OpenTabsSkipsWhatItShould();
   OpenTabsProfileWithNoWindow();
+  WindowlessProfileSpeaksForPinsNotTabs();
   CompactionCadence();
   OpenTabsLimits();
   OpenTabsLimitCountsSavedPages();

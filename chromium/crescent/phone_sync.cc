@@ -1109,11 +1109,12 @@ void PhoneSync::PublishTick() {
   std::map<std::string, std::string> seen;
   const std::set<std::string> excluded = ExcludedFolders();
   PrepareLibraryWindow(excluded);
-  crescent::sync::PublishSnapshot snapshot = CollectPublishSnapshot(&seen, &node_ids_, nullptr, &excluded);
+  crescent::sync::PublishSnapshot snapshot = CollectPublishSnapshot(&seen, &node_ids_, nullptr, &excluded, /*windowless=*/true);
   SetOpenTabFields(ShareStore::Get()->settings(), &snapshot, &open_tab_saved_);  // (a look counts a row's saved title and page in its size, as the plan does)
   NoteProfilesSeen(seen);
-  // A Profile that was closed (or being restored) when a phone's change arrived gets it when it can be read, before anything of its is sent.
-  if (apply_coverage_.Due(snapshot.covered)) {
+  // A Profile that was closed (or being restored) when a phone's change arrived gets it when it can be read, before anything of its is sent. (One read from its preferences with no window is not
+  // read for this: it is applied to when a window opens.)
+  if (apply_coverage_.Due(WindowedCovered(snapshot))) {
     ApplyRound();
     return;
   }
@@ -1270,10 +1271,10 @@ void PhoneSync::AddGoneAndDeleted(crescent::sync::PublishSnapshot* snapshot, con
   }
 }
 
-crescent::sync::PublishSnapshot PhoneSync::BuildSnapshot(std::map<std::string, std::string>* seen_out, const NodeIds* ids, bool* read_any) {
+crescent::sync::PublishSnapshot PhoneSync::BuildSnapshot(std::map<std::string, std::string>* seen_out, const NodeIds* ids, bool* read_any, bool windowless) {
   std::map<std::string, std::string> seen;
   const std::set<std::string> excluded = ExcludedFolders();
-  crescent::sync::PublishSnapshot snapshot = CollectPublishSnapshot(&seen, ids ? ids : &node_ids_, nullptr, &excluded);
+  crescent::sync::PublishSnapshot snapshot = CollectPublishSnapshot(&seen, ids ? ids : &node_ids_, nullptr, &excluded, windowless);
   if (read_any) *read_any = SomethingWasRead(snapshot);  // before the gone and deleted Profiles are covered with nothing in them
   NoteProfilesSeen(seen);
   AddGoneAndDeleted(&snapshot, seen);
@@ -2960,7 +2961,7 @@ void PhoneSync::SendOp(int tries, int pass, SendDone done) {
     return;
   }
   bool read_any = false;
-  crescent::sync::PublishSnapshot snapshot = BuildSnapshot(nullptr, nullptr, &read_any);
+  crescent::sync::PublishSnapshot snapshot = BuildSnapshot(nullptr, nullptr, &read_any, /*windowless=*/true);
   if (!read_any) {
     // No Profile was read (no window open; a Profile that is gone is covered with nothing in it, which reads nothing): nothing is known, so nothing can be sent. That is not a send that went through: the step before a delete is one that failed (the person is told phone sync is behind),
     // and a send that was owed stays owed until one really happens.

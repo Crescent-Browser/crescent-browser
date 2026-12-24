@@ -59,6 +59,11 @@ struct PublishSnapshot {
   // still LISTED: its node, and its Spaces as its registry on disk tells them, in `nodes` and not in `covered`. A Space that "Move its Spaces" took to it is then seen to have moved;
   // left out, it is a Space the person closed, as far as anything can tell, and is trashed and in time purged with the Profile it was in (publisher_test: AMovedSpaceAnd...).
   std::set<std::string> covered;
+  // The profiles in `covered` that have no window: the host read their Spaces, folders and pins from their preferences (the kept pins), not from a window's tabs. A send speaks for them (what was
+  // pinned, renamed, moved or removed there reaches the Hub though the window is closed), with three limits: it never says anything of their open tabs (their rows on the Hub stay as they are,
+  // unless `no_open_tabs` says the last window was closed), a thing the record has and the read lacks is lost and never trashed (as for any lost pin), and an apply round reads `covered` of a
+  // snapshot made for it, which does not have them: nothing is brought into a Profile that cannot show it.
+  std::set<std::string> windowless;
   // The profiles (their ids) whose last Space the person deleted (the host's kProfileSpacesRemovedPref) and that have no window to read: listed, with the made-up Home, NOT covered. The Spaces the record
   // knows of such a Profile, and everything in them (their folders, pins and Today rows), were the person's to delete and go to the Trash; whatever else the record holds under the Profile that is not in a Space
   // (its Favorites: they belong to the Profile, not to the Space) is not spoken for and stays live, as for any Profile that is listed and not covered. Only read while some other Profile is covered.

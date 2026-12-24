@@ -1203,7 +1203,7 @@ bool PlanOpenTabs(const PublishSnapshot& now, const Published& before, const std
   };
   auto covered = [&](const std::string& profile) { return now.covered.empty() || now.covered.count(profile) > 0; };
   // (For the open tabs only: a Profile whose last window was closed has none open.)
-  auto tabs_covered = [&](const std::string& profile) { return covered(profile) || now.no_open_tabs.count(profile) > 0; };
+  auto tabs_covered = [&](const std::string& profile) { return (covered(profile) && now.windowless.count(profile) == 0) || now.no_open_tabs.count(profile) > 0; };
   // The Space `space` as this plan has it: its Profile when it is a live Space of the snapshot.
   auto space_owner = [&](const std::string& space) -> std::string {
     const auto in_plan = after->entries.find(space);
@@ -2871,6 +2871,7 @@ PublishSnapshot SnapshotOfProfiles(const PublishSnapshot& snapshot, const std::s
   out.device = snapshot.device;
   out.now_ms = snapshot.now_ms;
   for (const std::string& id : snapshot.no_open_tabs) if (profiles.count(id)) out.no_open_tabs.insert(id);
+  for (const std::string& id : snapshot.windowless) if (profiles.count(id)) out.windowless.insert(id);
   for (const std::string& id : snapshot.emptied) if (profiles.count(id)) out.emptied.insert(id);
   // Only the deletions of the Profiles this publish speaks for: another Profile's deletion is that Profile's to send (it may be held back), and the planner reads the whole record.
   for (const auto& [space, owner] : snapshot.removed_spaces)

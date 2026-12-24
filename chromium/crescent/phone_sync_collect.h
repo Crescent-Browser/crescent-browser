@@ -78,6 +78,13 @@ inline std::string TitleUnlessAddress(const std::string& held_title, const std::
   if (held_title.empty() || held_title == shown_address) return std::string();
   return held_title;
 }
+// A pin of a Profile's kept list as its Preferences file has it (crescent/kept_pins.h), before the browser turns it into a CollectedPin (its address as published, its title, its snooze).
+struct KeptPinRead {
+  std::string identity, url, title, name, space, folder;
+  bool favorite = false;
+  bool put_elsewhere = false;  // the kept pin remembers a Space or folder it belongs in (own_space, own_folder)
+  int64_t snooze_until_ms = 0;
+};
 struct CollectedProfile {
   std::string id;     // the Profile's stable id (a pref of its own)
   std::string name;   // the Profile's name
@@ -100,6 +107,10 @@ struct CollectedProfile {
   std::set<std::string> removed_pins;
   // The deletions the person made here that sync has not finished with (crescent/removal_markers.h), those of pins not yet written included. Read for a Profile with a window or not.
   std::vector<crescent::removals::Marker> markers;
+  // Read from the Profile's preferences with no window open (the folders and the kept pins), so that a send may speak for it (PublishSnapshot::windowless). Set only for a Profile with a Space, whose kept list
+  // is there; `kept_read` is what a Preferences file gave, which the browser turns into `pins` (the loaded read fills `pins` itself).
+  bool windowless_read = false;
+  std::vector<KeptPinRead> kept_read;
 };
 
 // A registry record of a Space as the collector reads it (both readers, the open window's and the Preferences file's, use this one): its id, name, icon and whether it is a stand-in.
@@ -415,6 +426,16 @@ std::set<std::string> DeletedToCover(const std::vector<std::string>& deleted, co
 // empty, which the core's plan reads as "every Profile listed" (what a first send uses): the plan may then name actions, but `reached` stays empty and nothing owed is cleared. So the host makes
 // no round at all while no window is open (a page made in a Profile with no window has nowhere to show and would be reported as made), and never runs an action in a Profile that is not in `covered`.
 bool ApplyRoundMayRun(const crescent::sync::PublishSnapshot& snapshot);
+
+// The Profiles of a snapshot made for a send that have a window: what an apply round may look at and bring things into. The ones read from their preferences with no window
+// (PublishSnapshot::windowless) are covered for the send only.
+inline std::set<std::string> WindowedCovered(const crescent::sync::PublishSnapshot& snapshot) {
+  std::set<std::string> windowed;
+  for (const std::string& id : snapshot.covered) {
+    if (!snapshot.windowless.contains(id)) windowed.insert(id);
+  }
+  return windowed;
+}
 
 // Runs the plan's actions in order with `run`, which makes one in the browser and says whether it did. `done[i]` is whether action i was made. An action whose Profile the round did not read
 // (not in `snapshot.covered`, or no Profile at all is covered) is refused: not run, not done, and counted in `*refused` (an action that is not done is planned again by the next round).

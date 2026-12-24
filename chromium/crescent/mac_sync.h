@@ -374,6 +374,8 @@ class MacSync : private net::NetworkChangeNotifier::NetworkChangeObserver, priva
   std::string other_vault_;  // the vault the rows were read from
   void ProjectOtherComputers();
   void TakeOtherMembers(uint64_t asked_under, ReadResult& read);
+  bool refreshing_windowless_ = false;  // the Preferences files of the linked Profiles that are not loaded are being read (RefreshWindowlessLinked)
+  void RefreshWindowlessLinked();
   bool qa_edits_pending_ = false;
   std::string qa_edits_text_;  // edits read from the QA file, made when no round is under way
   phone_sync::PublishGate gate_;

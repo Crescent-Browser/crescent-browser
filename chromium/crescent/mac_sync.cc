@@ -1216,6 +1216,21 @@ bool MacSync::Eligible(Profile** candidate) const {
 
 // ---------------------------------------------------------------- looking at the browser --
 
+// The linked Profiles that are not loaded are read from their Preferences files (a stamp is checked first, a file read only when it changed), so that what was changed in one before its last window closed is
+// sent without a window. The host does the same at every look (PhoneSync::RefreshWindowless).
+void MacSync::RefreshWindowlessLinked() {
+  if (refreshing_windowless_ || links_.empty()) return;
+  auto* manager = g_browser_process ? g_browser_process->profile_manager() : nullptr;
+  if (!manager) return;
+  bool any_unloaded = false;
+  for (const auto& [folder, remote] : links_) any_unloaded = any_unloaded || !ProfileOfFolder(folder);
+  if (!any_unloaded) return;
+  refreshing_windowless_ = true;
+  phone_sync::RefreshWindowlessProfiles(base::BindOnce([](base::WeakPtr<MacSync> self) {
+    if (self) self->refreshing_windowless_ = false;
+  }, weak_.GetWeakPtr()));
+}
+
 void MacSync::Tick() {
   DeliverWaiting();  // (requests that named a Profile with no prepared window at the reveal)
   ReleaseOrphanedPull();
@@ -1245,10 +1260,11 @@ void MacSync::Tick() {
   if (!links_.empty() && now >= not_before_ms_ && now >= next_look_ms_) {
     const base::TimeTicks began = base::TimeTicks::Now();
     const std::set<std::string> folders = LinkedFolders();
+    RefreshWindowlessLinked();
     // (With the ids as the last round left them: the saved pages are keyed by the Hub's id of a row, and a tab whose id was remapped must be looked at under that id, as the send names it.)
-    sync::PublishSnapshot snapshot = phone_sync::LookPublishSnapshot(nullptr, &ids_cache_, &folders, nullptr);
+    sync::PublishSnapshot snapshot = phone_sync::LookPublishSnapshot(nullptr, &ids_cache_, &folders, nullptr, /*windowless=*/true);
     if (phone_sync::ShareStore::Get()->loaded()) phone_sync::SetOpenTabFields(phone_sync::ShareStore::Get()->settings(), &snapshot, &open_tab_saved_);  // (this computer's tabs and name are part of what a look compares, a row's saved page in its size)
-    coverage_due = coverage_.Due(snapshot.covered);
+    coverage_due = coverage_.Due(phone_sync::WindowedCovered(snapshot));  // (a Profile read with no window is sent for; what arrives is applied when a window opens, which is a new coverage then)
     const char* observed = "skipped";
     uint64_t look_key = 0;
     if (!requested_ && !local_change_ready_ && !gate_.in_flight() && !snapshot.covered.empty()) {
@@ -2816,8 +2832,14 @@ void MacSync::ApplyStep(uint64_t id) {
   sync::MatchProfileText(&snapshot, r.hub, remotes, &record);
   coverage_.Done(snapshot.covered);
   if (!phone_sync::ApplyRoundMayRun(snapshot)) {
-    // No window of a linked Profile is open: nothing can be brought in (a page made in a Profile with no window has nowhere to show). The window that opens is a new look.
+    // No window of a linked Profile is open: nothing can be brought in (a page made in a Profile with no window has nowhere to show; what arrives waits, and is applied before the first send of a Profile
+    // that has a window again). A Profile read from its preferences is sent for all the same. The window that opens is a new look.
     SetPhase(View::Phase::kNeedsWindow);
+    RefreshWindowlessLinked();
+    if (!phone_sync::LookPublishSnapshot(nullptr, &r.ids, &folders, nullptr, /*windowless=*/true).windowless.empty()) {
+      SendStep(id);
+      return;
+    }
     EndRound(id, false);
     return;
   }
@@ -3165,7 +3187,8 @@ void MacSync::SendStep(uint64_t id) {
     EndRound(id, false);
     return;
   }
-  sync::PublishSnapshot snapshot = phone_sync::CollectPublishSnapshot(nullptr, &r.ids, &folders, nullptr);
+  RefreshWindowlessLinked();
+  sync::PublishSnapshot snapshot = phone_sync::CollectPublishSnapshot(nullptr, &r.ids, &folders, nullptr, /*windowless=*/true);
   phone_sync::SetOpenTabFields(phone_sync::ShareStore::Get()->settings(), &snapshot);
   const sync::Published sent_record = sync::Published::Parse(r.record);
   sync::MatchProfileText(&snapshot, r.hub, remotes, &sent_record);

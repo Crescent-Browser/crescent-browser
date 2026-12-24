@@ -21,6 +21,7 @@
 #include "crescent/onboarding.h"
 #include "crescent/workspace_registry.h"
 #include "crescent/sidebar_outline.h"
+#include "crescent/folder_registry.h"
 
 namespace crescent::phone_sync {
 namespace {
@@ -338,6 +339,51 @@ std::optional<CollectedProfile> ParseWindowlessProfile(std::string_view preferen
       }
     }
   }
+  // The folders and the kept pins, for a send that speaks for a Profile with no window. Only when everything needed to say what the Profile has is there and valid: a Space, a registry and folder list that
+  // read, and a kept list (a Profile that never kept one says nothing of its pins). A Profile whose last Space was deleted on purpose is listed as before.
+  const base::Value* imported = crescent->Find("imported_library");
+  const bool no_import_under_way = !imported || (imported->is_dict() && imported->GetDict().empty());  // (its pages not made yet are the Profile's too, and only a window reads them)
+  if (out && !out->emptied_on_purpose && !out->spaces.empty() && !out->unfinished_first && no_import_under_way) {
+    const base::ListValue* kept = crescent->FindList("kept_pins");
+    const base::DictValue* registry_dict = registry && registry->is_dict() ? &registry->GetDict() : nullptr;
+    const base::Value* folders_value = crescent->Find("sidebar_folders");
+    const bool folders_ok = !folders_value || (folders_value->is_dict() && (folders_value->GetDict().empty() || (registry_dict && IsValidSidebarFolders(folders_value->GetDict(), *registry_dict))));
+    if (kept && registry_dict && IsValidWorkspaceRegistry(*registry_dict) && folders_ok) {
+      const auto text = [](const base::DictValue& record, const char* key) {
+        const std::string* field = record.FindString(key);
+        return field ? *field : std::string();
+      };
+      if (folders_value && !folders_value->GetDict().empty()) {
+        for (const base::Value& value : *folders_value->GetDict().FindList("folders")) {
+          if (const base::DictValue* folder = value.GetIfDict()) {
+            const OutlinePlacement placement = ReadOutlinePlacement(*folder);
+            out->folders.push_back({text(*folder, "id"), text(*folder, "name"), text(*folder, "space_id"), text(*folder, "parent_id"), placement.before_pin, placement.slot,
+                                    folder->FindBool(kLocalWelcomeFolderKey).value_or(false)});
+          }
+        }
+      }
+      std::set<std::string> seen;
+      for (const base::Value& entry : *kept) {
+        const base::DictValue* record = entry.GetIfDict();
+        if (!record) continue;
+        KeptPinRead pin;
+        pin.identity = text(*record, "id");
+        pin.url = text(*record, "url");
+        if (pin.identity.empty() || pin.url.empty() || !seen.insert(pin.identity).second) continue;  // (as DecodeKeptPins reads the list)
+        pin.title = text(*record, "title");
+        pin.name = text(*record, "name");
+        pin.space = text(*record, "space");
+        pin.folder = text(*record, "folder");
+        pin.put_elsewhere = !text(*record, "own_space").empty() || !text(*record, "own_folder").empty();
+        pin.favorite = record->FindBool("favorite").value_or(false);
+        int64_t snooze = 0;
+        if (!base::StringToInt64(text(*record, "snooze"), &snooze)) snooze = 0;
+        pin.snooze_until_ms = snooze;
+        out->kept_read.push_back(std::move(pin));
+      }
+      out->windowless_read = true;
+    }
+  }
   return out;
 }
 
@@ -360,7 +406,11 @@ void AppendProfile(const CollectedProfile& read, crescent::sync::PublishSnapshot
     return;
   }
   CollectedProfile trimmed;  // a Profile that is not read: its node and Spaces, no folders and no pins
-  if (!covered) {
+  if (covered && read.windowless_read) {
+    snapshot->covered.insert(read.id);
+    snapshot->windowless.insert(read.id);  // (read from its preferences: nothing is said of its open tabs, unless its last window was closed in this run)
+    if (read.closed_all_windows) snapshot->no_open_tabs.insert(read.id);
+  } else if (!covered) {
     trimmed.id = read.id;
     trimmed.name = read.name;
     trimmed.emoji = read.emoji;
