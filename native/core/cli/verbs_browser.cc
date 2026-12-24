@@ -10,16 +10,20 @@
 #include <initializer_list>
 #include <ostream>
 #include <random>
+#include <set>
 #include <string_view>
+#include <utility>
 
 #include "native/core/cli/commands.h"
 #include "native/core/cli/control_client.h"
+#include "native/core/config/theme_files.h"
 #include "native/core/control/actions.h"
 #include "native/core/control/listing.h"
 #include "native/core/control/page_act.h"
 #include "native/core/control/page_read.h"
 #include "native/core/control/page_verbs.h"
 #include "native/core/control/script_log.h"
+#include "native/core/control/server.h"
 #include "native/core/fs/fs.h"
 #include "native/core/fs/publish.h"
 
@@ -985,17 +989,20 @@ struct PictureSize {
   int64_t width = 0;
   int64_t height = 0;
 };
+
+// The four bytes at `at` as one number, the highest first.
+int64_t BigEndian32(std::string_view bytes, size_t at) {
+  int64_t value = 0;
+  for (const char c : bytes.substr(at, 4)) value = value << 8 | static_cast<unsigned char>(c);
+  return value;
+}
+
 // The size a PNG says it has, or nothing when these bytes do not start as one.
 std::optional<PictureSize> PngSize(std::string_view bytes) {
   using std::string_view_literals::operator""sv;
   constexpr std::string_view kStart = "\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR"sv;
   if (!bytes.starts_with(kStart) || bytes.size() < kStart.size() + 8) return std::nullopt;
-  const auto number = [&bytes](size_t at) {
-    int64_t value = 0;
-    for (const char c : bytes.substr(at, 4)) value = value << 8 | static_cast<unsigned char>(c);
-    return value;
-  };
-  return PictureSize{number(kStart.size()), number(kStart.size() + 4)};
+  return PictureSize{BigEndian32(bytes, kStart.size()), BigEndian32(bytes, kStart.size() + 4)};
 }
 
 // The folder and the name a picture goes to.
@@ -1005,6 +1012,26 @@ struct PicturePlace {
   std::string name;
 };
 
+// Opens the folder a person named, once: a link to it is followed then, and whatever is written goes in the folder that was opened. Says what is wrong otherwise.
+std::optional<std::string> OpenChosen(const std::string& folder, PicturePlace* place) {
+  fs::OpenResult opened = fs::OpenResult::kFailed;
+  int error = 0;
+  place->folder = fs::Folder::Open(folder, &opened, &error, /*follow_link=*/true);
+  if (!place->folder.ok()) return "The folder " + fs::ShownName(folder) + " cannot be used: " + (opened == fs::OpenResult::kMissing ? "it is not there" : fs::ErrnoText(error)) + ".";
+  place->path = place->folder.PathNow();
+  if (place->path.empty()) place->path = folder;
+  return std::nullopt;
+}
+
+// Whether nothing has this name in the folder; `shown` is what the person is told of. Says what is wrong otherwise.
+std::optional<std::string> NameTaken(const fs::Folder& folder, const std::string& name, const std::string& shown) {
+  int error = 0;
+  const fs::PathKind there = folder.Kind(name, &error);
+  if (there == fs::PathKind::kInaccessible) return fs::ShownName(shown) + " cannot be looked at: " + fs::ErrnoText(error) + ".";
+  if (there != fs::PathKind::kAbsent) return "There is something at " + fs::ShownName(shown) + " already. A picture is written to a new file only.";
+  return std::nullopt;
+}
+
 // The place a person named: an entry that is not there, of a folder that is. Says what is wrong otherwise.
 std::optional<std::string> PlaceFor(const std::string& word, PicturePlace* place) {
   if (word.empty() || word.find('\0') != std::string::npos || !fs::ValidUtf8(word)) return "That is no path for a picture.";
@@ -1012,31 +1039,47 @@ std::optional<std::string> PlaceFor(const std::string& word, PicturePlace* place
   const std::string folder = slash == std::string::npos ? "." : slash == 0 ? "/" : word.substr(0, slash);
   place->name = slash == std::string::npos ? word : word.substr(slash + 1);
   if (place->name.empty() || place->name == "." || place->name == "..") return "Name a file for the picture, not a folder.";
-  fs::OpenResult opened = fs::OpenResult::kFailed;
-  int error = 0;
-  // The folder is the person's choice: a link to it is followed once, and what is written then goes in the folder that was opened.
-  place->folder = fs::Folder::Open(folder, &opened, &error, /*follow_link=*/true);
-  if (!place->folder.ok()) return "The folder " + fs::ShownName(folder) + " cannot be used: " + (opened == fs::OpenResult::kMissing ? "it is not there" : fs::ErrnoText(error)) + ".";
-  place->path = fs::Canonical(folder, &error);
-  if (place->path.empty()) place->path = folder;
-  const fs::PathKind there = place->folder.Kind(place->name, &error);
-  if (there == fs::PathKind::kInaccessible) return fs::ShownName(word) + " cannot be looked at: " + fs::ErrnoText(error) + ".";
-  if (there != fs::PathKind::kAbsent) return "There is something at " + fs::ShownName(word) + " already. A picture is written to a new file only.";
-  return std::nullopt;
+  if (std::optional<std::string> wrong = OpenChosen(folder, place)) return wrong;
+  return NameTaken(place->folder, place->name, word);
 }
 
-// A new folder of this picture's own in the user's temporary folder, which only the user may look in.
-std::optional<std::string> TemporaryPlace(const Context& context, PicturePlace* place) {
+// A new folder of this picture's own in the user's temporary folder, which only the user may look in. `folder` is the start of its name.
+std::optional<std::string> TemporaryPlace(const Context& context, const std::string& folder, const std::string& name, PicturePlace* place) {
   const std::string temp = !context.env.darwin_temp_dir.empty() ? context.env.darwin_temp_dir : context.env.Var("TMPDIR").value_or("/tmp");
-  std::string made = fs::Join(temp.empty() || temp[0] != '/' ? "/tmp" : temp, "crescent-screenshot-XXXXXX");
+  std::string made = fs::Join(temp.empty() || temp[0] != '/' ? "/tmp" : temp, folder + "-XXXXXX");
   if (!mkdtemp(made.data())) return "A folder for the picture could not be made: " + fs::ErrnoText(errno) + ".";
   fs::OpenResult opened = fs::OpenResult::kFailed;
   int error = 0;
   place->folder = fs::Folder::Open(made, &opened, &error);
   place->path = made;
-  place->name = "screenshot.png";
+  place->name = name;
   if (!place->folder.ok()) return "The folder made for the picture could not be opened: " + fs::ErrnoText(error) + ".";
   return std::nullopt;
+}
+
+// What to say of a picture that PublishFile did not write.
+std::string NotWritten(const std::string& path, const fs::PublishResult& result) {
+  if (result.verdict == fs::PublishVerdict::kFailed) return "The picture could not be written to " + fs::ShownName(path) + ": " + fs::ErrnoText(result.error) + ".";
+  // Refused and changed are both a thing that came to the name since it was looked at.
+  return "Something came to " + fs::ShownName(path) + " meanwhile. It was left as it is, and the picture was not written.";
+}
+
+fs::PublishRequest NewPicture(const std::string& name, std::string bytes) {
+  fs::PublishRequest file;
+  file.text = std::move(bytes);
+  file.name = name;
+  file.new_mode = 0600;
+  file.expect_absent = true;
+  return file;
+}
+
+// Writes the picture as a new file for the user alone, never over one that is there. Says what went wrong otherwise.
+std::optional<std::string> WritePicture(const PicturePlace& place, std::string bytes, Context& context) {
+  const std::string path = fs::Join(place.path, place.name);
+  if (context.before_change) context.before_change(path);
+  const fs::PublishResult written = fs::PublishFile(place.folder, NewPicture(place.name, std::move(bytes)));
+  if (written.verdict == fs::PublishVerdict::kWritten) return std::nullopt;
+  return NotWritten(path, written);
 }
 
 }  // namespace
@@ -1056,29 +1099,17 @@ int RunScreenshot(const Invocation& invocation, Context& context) {
   CallResult call;
   if (const std::optional<int> failed = Page("screenshot", request, invocation, context, call)) return *failed;
   const Json* png = call.data.is_object() ? call.data.Get("png") : nullptr;
-  fs::PublishRequest file;
-  std::optional<PictureSize> size;
-  if (png && png->is_string()) {
-    if (std::optional<std::string> bytes = DecodeBase64(png->as_string())) {
-      size = PngSize(*bytes);
-      file.text = std::move(*bytes);
-    }
-  }
+  std::optional<std::string> bytes;
+  if (png && png->is_string()) bytes = DecodeBase64(png->as_string());
+  const std::optional<PictureSize> size = bytes ? PngSize(*bytes) : std::nullopt;
   if (!size) return fail(ErrorCode::kInternal, "The browser's reply holds no picture.");
   if (!named) {
-    if (const std::optional<std::string> wrong = TemporaryPlace(context, &place)) return fail(ErrorCode::kInternal, *wrong);
+    if (const std::optional<std::string> wrong = TemporaryPlace(context, "crescent-screenshot", "screenshot.png", &place)) return fail(ErrorCode::kInternal, *wrong);
   }
   const std::string path = fs::Join(place.path, place.name);
-  if (context.before_change) context.before_change(path);
-  file.name = place.name;
-  file.new_mode = 0600;
-  file.expect_absent = true;
-  const fs::PublishResult written = fs::PublishFile(place.folder, file);
-  if (written.verdict != fs::PublishVerdict::kWritten) {
+  if (const std::optional<std::string> wrong = WritePicture(place, std::move(*bytes), context)) {
     if (!named) rmdir(place.path.c_str());
-    // Refused and changed are both a thing that came to the name since it was looked at.
-    return fail(ErrorCode::kInternal, written.verdict == fs::PublishVerdict::kFailed ? "The picture could not be written to " + fs::ShownName(path) + ": " + fs::ErrnoText(written.error) + "."
-                                                                                    : "Something came to " + fs::ShownName(path) + " meanwhile. It was left as it is, and the picture was not written.");
+    return fail(ErrorCode::kInternal, *wrong);
   }
   const bool cut = Set(call.data, "cut");
   if (invocation.Flag("json")) {
@@ -1366,6 +1397,259 @@ int RunThemeRender(const Invocation& invocation, Context& context) {
     context.out << written << (written == "1" ? " file written" : " files written") << (follow.empty() ? "" : " (following the " + fs::ShownName(follow) + "'s theme)") << ".\n";
   }
   return fine ? kExitOk : kExitProblem;
+}
+
+// ---- A theme that need not be in use, drawn ----
+
+namespace {
+
+// The names of the two pictures, in the order they are written.
+constexpr auto kLookModes = std::to_array<const char*>({"light", "dark"});
+std::string LookFile(const std::string& theme, const std::string& mode) { return theme + "-" + mode + ".png"; }
+
+// The folder a person named for the pictures: one that is there, with neither name in it.
+std::optional<std::string> LookFolder(const std::string& word, const std::string& theme, PicturePlace* place) {
+  if (word.empty() || word.find('\0') != std::string::npos || !fs::ValidUtf8(word)) return "--out needs a folder.";
+  if (std::optional<std::string> wrong = OpenChosen(word, place)) return wrong;
+  for (const char* mode : kLookModes) {
+    const std::string name = LookFile(theme, mode);
+    if (std::optional<std::string> wrong = NameTaken(place->folder, name, fs::Join(place->path, name))) return wrong;
+  }
+  return std::nullopt;
+}
+
+struct LookPicture {
+  std::string mode;
+  std::string bytes;
+  PictureSize size;
+};
+
+// The CRC-32 of a PNG's chunk, over its type and its bytes.
+uint32_t PngChecksum(std::string_view bytes) {
+  static constexpr auto kTable = [] {
+    std::array<uint32_t, 256> table = {};
+    for (uint32_t at = 0; at < table.size(); ++at) {
+      uint32_t value = at;
+      for (int bit = 0; bit < 8; ++bit) value = value & 1 ? 0xEDB88320u ^ value >> 1 : value >> 1;
+      table[at] = value;
+    }
+    return table;
+  }();
+  uint32_t sum = 0xFFFFFFFFu;
+  for (const char c : bytes) sum = kTable[(sum ^ static_cast<unsigned char>(c)) & 0xFF] ^ sum >> 8;
+  return sum ^ 0xFFFFFFFFu;
+}
+
+// The size of a PNG that is whole, by its chunks: the signature, IHDR first and once, at least one IDAT with bytes in it, IEND last, nothing after it,
+// and each with its own checksum. What the chunks hold is not decoded.
+std::optional<PictureSize> WholePng(std::string_view bytes) {
+  using std::string_view_literals::operator""sv;
+  constexpr std::string_view kSignature = "\x89PNG\r\n\x1a\n"sv;
+  constexpr size_t kAround = 12;  // of each chunk: its length, its type and its checksum
+  if (!bytes.starts_with(kSignature)) return std::nullopt;
+  std::optional<PictureSize> size;
+  bool drawn = false;
+  for (size_t at = kSignature.size(); bytes.size() - at >= kAround;) {
+    const size_t length = static_cast<size_t>(BigEndian32(bytes, at));
+    if (length > bytes.size() - at - kAround) return std::nullopt;
+    if (BigEndian32(bytes, at + 8 + length) != PngChecksum(bytes.substr(at + 4, 4 + length))) return std::nullopt;
+    const std::string_view type = bytes.substr(at + 4, 4);
+    if (!size.has_value()) {
+      if (type != "IHDR" || length != 13) return std::nullopt;
+      size = PictureSize{BigEndian32(bytes, at + 8), BigEndian32(bytes, at + 12)};
+      if (size->width == 0 || size->height == 0) return std::nullopt;
+    } else if (type == "IHDR") {
+      return std::nullopt;
+    } else if (type == "IDAT") {
+      drawn = drawn || length > 0;
+    }
+    at += kAround + length;
+    if (type == "IEND") return length == 0 && drawn && at == bytes.size() ? size : std::nullopt;
+  }
+  return std::nullopt;
+}
+
+// Whether `item` has a whole number `key` that is `value`.
+bool Counts(const Json& item, const char* key, int64_t value) {
+  const Json* number = item.is_object() ? item.Get(key) : nullptr;
+  return number && number->is_int() && number->as_int() == value;
+}
+
+// The pictures of the reply, in its order; nothing when it is no look at `theme`: another theme's, anything but one or two whole PNGs of different modes and of the
+// size it names, checks that are not whole or not for those modes, or a verdict that its own numbers do not bear out. Asked before any file is made.
+std::optional<std::vector<LookPicture>> LookPictures(const Json& data, const std::string& theme) {
+  if (Member(data, "id") != theme) return std::nullopt;
+  const Json* list = data.is_object() ? data.Get("pictures") : nullptr;
+  if (!list || !list->is_array() || list->items().empty() || list->items().size() > kLookModes.size()) return std::nullopt;
+  std::vector<LookPicture> pictures;
+  for (const Json& item : list->items()) {
+    LookPicture picture;
+    picture.mode = Member(item, "mode");
+    // The mode becomes a part of a file's name.
+    if (std::ranges::find(kLookModes, picture.mode) == kLookModes.end()) return std::nullopt;
+    if (std::ranges::any_of(pictures, [&](const LookPicture& other) { return other.mode == picture.mode; })) return std::nullopt;
+    const Json* png = item.is_object() ? item.Get("png") : nullptr;
+    // Not decoded when it is too long to be a picture of this size.
+    if (!png || !png->is_string() || png->as_string().size() > (control::kMaxThemeLookPictureBytes + 2) / 3 * 4) return std::nullopt;
+    std::optional<std::string> bytes = DecodeBase64(png->as_string());
+    if (!bytes || bytes->size() > control::kMaxThemeLookPictureBytes) return std::nullopt;
+    const std::optional<PictureSize> size = WholePng(*bytes);
+    if (!size || !Counts(item, "width", size->width) || !Counts(item, "height", size->height)) return std::nullopt;
+    picture.bytes = std::move(*bytes);
+    picture.size = *size;
+    pictures.push_back(std::move(picture));
+  }
+
+  const Json* passed = data.Get("passed");
+  const Json* checks = data.Get("checks");
+  if (!passed || !passed->is_bool() || !checks || !checks->is_array()) return std::nullopt;
+  std::set<std::pair<std::string, std::string>> seen;  // mode and name
+  std::set<std::string> checked;                       // the modes
+  bool all = true;
+  for (const Json& check : checks->items()) {
+    const Json* one = check.is_object() ? check.Get("passed") : nullptr;
+    const std::string mode = Member(check, "mode"), name = Member(check, "name");
+    const std::optional<int64_t> ratio = control::ContrastHundredths(Member(check, "ratio")), needed = control::ContrastHundredths(Member(check, "needed"));
+    if (!one || !one->is_bool() || name.empty() || !ratio || !needed || one->as_bool() != (*ratio >= *needed)) return std::nullopt;
+    all = all && one->as_bool();
+    if (std::ranges::none_of(pictures, [&mode](const LookPicture& picture) { return picture.mode == mode; }) || !seen.emplace(mode, name).second) return std::nullopt;
+    checked.insert(mode);
+  }
+  if (checked.size() != pictures.size() || passed->as_bool() != all) return std::nullopt;
+  return pictures;
+}
+
+// What became of the pictures of one look.
+struct LookFiles {
+  std::vector<std::string> written;  // the names that have their picture, in order
+  std::vector<std::string> left;     // private names that could not be removed
+};
+
+// Writes the first `count` pictures as new files for the user alone, never over one that is there. All of them are whole under private names before the first gets its own: the last is
+// written, and before it is published those ahead of it are written and published in the same way. So nearly all that can go wrong does before anything is there to see. A
+// picture that has its name stays, whatever comes after: by then the name could be somebody else's. Says what went wrong otherwise.
+std::optional<std::string> WriteLook(const PicturePlace& place, const std::string& theme, std::vector<LookPicture>& pictures, size_t count, Context& context, LookFiles* files) {
+  if (count == 0) {
+    // All are written, and none has its name yet: the last look at the names before the first is taken.
+    if (context.before_change) context.before_change(place.path);
+    for (const LookPicture& picture : pictures) {
+      const std::string name = LookFile(theme, picture.mode);
+      if (std::optional<std::string> wrong = NameTaken(place.folder, name, fs::Join(place.path, name))) return wrong;
+    }
+    return std::nullopt;
+  }
+  LookPicture& last = pictures[count - 1];
+  const std::string name = LookFile(theme, last.mode);
+  const std::string path = fs::Join(place.path, name);
+  std::optional<std::string> wrong;
+  fs::PublishRequest file = NewPicture(name, std::move(last.bytes));
+  file.before_rename = [&](const std::string&) {
+    wrong = WriteLook(place, theme, pictures, count - 1, context, files);
+    if (wrong) return false;
+    if (context.before_change) context.before_change(path);
+    return true;
+  };
+  const fs::PublishResult result = fs::PublishFile(place.folder, file);
+  const bool there = result.verdict == fs::PublishVerdict::kWritten;
+  if (!result.leftover.empty() && !(there && fs::DropSecondName(place.folder, name, result.leftover))) files->left.push_back(result.leftover);
+  if (wrong) return wrong;
+  if (!there) return NotWritten(path, result);
+  files->written.push_back(name);
+  return std::nullopt;
+}
+
+}  // namespace
+
+int RunThemeLook(const Invocation& invocation, Context& context) {
+  const std::string route = "theme look";
+  const auto fail = [&](ErrorCode code, const std::string& message) { return Fail(route, control::MakeError(code, message), nullptr, invocation, context); };
+  const std::string& theme = invocation.positionals.front();
+  // Looked at before the browser is asked: the name becomes a part of two file names, and the folder is never sent.
+  if (!config::IsThemeId(theme)) return fail(ErrorCode::kBadArgs, "A theme is named by its folder in themes/: lowercase letters, digits and hyphens.");
+  const std::optional<std::string> out = invocation.Option("out");
+  PicturePlace place;
+  if (out) {
+    if (const std::optional<std::string> wrong = LookFolder(*out, theme, &place)) return fail(ErrorCode::kBadArgs, *wrong);
+  }
+  control::Request request;
+  request.verb = "theme.look";
+  request.args = Json::MakeObject();
+  request.args.Set("theme", theme);
+  Browser browser;
+  CallResult call;
+  if (const std::optional<int> failed = Ask(route, request, invocation, context, browser, call)) return *failed;
+
+  std::optional<std::vector<LookPicture>> pictures = LookPictures(call.data, theme);
+  if (!pictures) return fail(ErrorCode::kInternal, "The browser's reply holds no look at the theme.");
+  const Json* checks = call.data.Get("checks");
+  if (!out) {
+    if (const std::optional<std::string> wrong = TemporaryPlace(context, "crescent-theme-look", std::string(), &place)) return fail(ErrorCode::kInternal, *wrong);
+  }
+  LookFiles files;
+  std::optional<std::string> wrong = WriteLook(place, theme, *pictures, pictures->size(), context, &files);
+  // The folder that was opened, where it is by now.
+  if (const std::string now = out ? place.folder.PathNow() : std::string(); !now.empty()) place.path = now;
+  std::string left;
+  for (const std::string& name : files.left) left += " " + fs::ShownName(fs::Join(place.path, name)) + " could not be removed.";
+  if (wrong) {
+    if (files.written.empty()) {
+      *wrong += " No picture was written.";
+      if (!out) rmdir(place.path.c_str());  // only when it is empty
+    }
+    for (const std::string& name : files.written) *wrong += " The other one was written: " + fs::ShownName(fs::Join(place.path, name)) + ".";
+    return fail(ErrorCode::kInternal, *wrong + left);
+  }
+  if (!left.empty()) context.err << "warning:" << left << "\n";
+  std::vector<std::string> written;
+  for (const std::string& name : files.written) written.push_back(fs::Join(place.path, name));
+
+  const auto failing = [](const Json& check) { return !Set(check, "passed"); };
+  const auto bad = std::ranges::count_if(checks->items(), failing);
+  const bool passed = Set(call.data, "passed");  // as its checks have it (LookPictures)
+  const Json* warnings = call.data.Get("warnings");
+  if (invocation.Flag("json")) {
+    Json data = Json::MakeObject();
+    data.Set("id", theme);
+    if (const std::string name = Member(call.data, "name"); !name.empty()) data.Set("name", name);
+    data.Set("passed", passed);
+    Json shown = Json::MakeArray();
+    for (size_t at = 0; at < pictures->size(); ++at) {
+      Json file = Json::MakeObject();
+      file.Set("mode", (*pictures)[at].mode);
+      file.Set("path", fs::DisplayName(written[at]));
+      file.Set("width", (*pictures)[at].size.width);
+      file.Set("height", (*pictures)[at].size.height);
+      shown.Push(std::move(file));
+    }
+    data.Set("pictures", std::move(shown));
+    data.Set("checks", *checks);
+    data.Set("warnings", warnings ? *warnings : Json::MakeArray());
+    if (const Json* more = call.data.Get("moreWarnings")) data.Set("moreWarnings", *more);
+    Succeed(std::move(data), context);
+    return passed ? kExitOk : kExitProblem;
+  }
+  for (const std::string& path : written) context.out << fs::ShownName(path) << "\n";
+  context.out << (written.size() == 1 ? "A drawing with sample words, not your window. This theme has one mode only.\n" : "Drawings with sample words, not your window.\n");
+  // What failed comes first.
+  for (const bool failed : {true, false}) {
+    for (const Json& check : checks->items()) {
+      if (failing(check) != failed) continue;
+      context.out << (failed ? "failed  " : "passed  ") << Cell(Member(check, "name")) << " " << Cell(Member(check, "ratio")) << ", needs " << Cell(Member(check, "needed")) << " ("
+                  << Cell(Member(check, "mode")) << ")\n";
+    }
+  }
+  if (passed) {
+    context.out << "Every contrast check passed.\n";
+  } else {
+    context.out << bad << " of " << checks->items().size() << " contrast checks failed. The theme can be chosen all the same.\n";
+  }
+  if (warnings && warnings->is_array()) {
+    for (const Json& warning : warnings->items()) {
+      if (warning.is_string()) context.err << "warning: " << fs::ShownName(warning.as_string()) << "\n";
+    }
+  }
+  if (const std::string more = Member(call.data, "moreWarnings"); !more.empty()) context.err << more << " more warnings are not shown.\n";
+  return passed ? kExitOk : kExitProblem;
 }
 
 // ---- Mods ----

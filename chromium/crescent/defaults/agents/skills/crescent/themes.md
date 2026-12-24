@@ -20,7 +20,7 @@ secondary = "#2B3A4C"
 accent = "#5B8FD6"
 ```
 
-Check it with `crescent config check`: each theme is listed with its errors and warnings.
+Check it with `crescent config check`: each theme is listed with its errors and warnings. Then look at it with `crescent theme look <id>`: the running browser draws it without using it, and the command prints where the pictures are and what each contrast check gave. Exit 1 means that a check failed or that there is no picture, and it says which.
 
 ## themed/ and local/themed.toml
 

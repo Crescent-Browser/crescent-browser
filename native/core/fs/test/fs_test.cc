@@ -284,12 +284,20 @@ int main() {
       OpenResult linked = OpenResult::kOk;
       Check(!Folder::Open(via, &linked, &error).ok() && linked == OpenResult::kLink, "Open: a link at the end is not followed");
       Folder followed = Folder::Open(via, &linked, &error, /*follow_link=*/true);
+      Check(followed.PathNow() == Canonical(held), "PathNow: the folder itself, not the link it was opened by: " + followed.PathNow());
       Check(followed.ok() && linked == OpenResult::kOk && followed.Kind("f1") == PathKind::kFile, "Open: with follow_link it is, and the folder is the one it led to");
       Check(unlink(via.c_str()) == 0 && symlink(other.c_str(), via.c_str()) == 0, "held: the link now leads elsewhere");
       Check(followed.Kind("f1") == PathKind::kFile, "Open: what is held is still the first folder");
       Check(unlink(via.c_str()) == 0 && symlink((root + "/code-nowhere").c_str(), via.c_str()) == 0, "held: a link to nowhere");
       Check(!Folder::Open(via, &linked, &error, true).ok() && linked == OpenResult::kMissing, "Open: a link to nowhere is missing");
       unlink(via.c_str());
+      const std::string gone = root + "/code-gone";
+      Check(mkdir(gone.c_str(), 0755) == 0, "held: a folder to remove");
+      const Folder removed = Folder::Open(gone, &linked, &error);
+      Check(removed.PathNow() == Canonical(gone), "PathNow: it is there");
+      Check(rmdir(gone.c_str()) == 0 && removed.PathNow().empty(), "PathNow: none for a folder that was removed: " + removed.PathNow());
+      Check(mkdir(gone.c_str(), 0755) == 0 && removed.PathNow().empty(), "PathNow: and another folder of its name is not it: " + removed.PathNow());
+      rmdir(gone.c_str());
     }
     bool cut = false;
     std::vector<std::string> some = folder.NamesUpTo(4, &cut, &error);

@@ -59,6 +59,7 @@
 #include "crescent/space_picture_policy.h"
 #include "crescent/sidebar_commands.h"
 #include "crescent/tab_appearance.h"
+#include "crescent/theme_checks.h"
 #include "crescent/themes.h"
 #include "third_party/skia/include/core/SkBitmap.h"
 #include "ui/views/view_utils.h"
@@ -146,8 +147,8 @@ const gfx::ImageSkia& GrainImage(int alpha) {
 void PaintGradientWash(gfx::Canvas* canvas, const gfx::RectF& bounds, const ThemeTokens& t) {
     cc::PaintFlags flags;
     flags.setAntiAlias(true);
-    const SkPoint points[2] = {SkPoint::Make(0, 0),
-                               SkPoint::Make(bounds.width() * 0.25f, bounds.height())};
+    const SidebarWash wash = SidebarWashIn(bounds.width(), bounds.height());
+    const SkPoint points[2] = {SkPoint::Make(0, 0), SkPoint::Make(static_cast<float>(wash.end_x), static_cast<float>(wash.end_y))};
     // Two stops, or three where the look has a middle colour.
     const bool three = themecolor::A(t.sidebar_middle) != 0;
     const SkColor4f colors[3] = {SkColor4f::FromColor(SkColor(t.sidebar_top)),
@@ -160,10 +161,10 @@ void PaintGradientWash(gfx::Canvas* canvas, const gfx::RectF& bounds, const Them
     const SkScalar positions[2] = {0, 1};
     // The afterglow: an elliptical horizon glow rising from the bottom edge.
     if (themecolor::A(t.glow) > 0) {
-      const SkScalar radius = bounds.width() * 0.72f;
-      const SkPoint center = SkPoint::Make(bounds.width() / 2, bounds.height() + radius * 0.25f);
+      const SkScalar radius = static_cast<float>(wash.glow_radius);
+      const SkPoint center = SkPoint::Make(static_cast<float>(wash.glow_x), static_cast<float>(wash.glow_y));
       SkMatrix local;
-      local.setScale(1.0f, std::max(1.0f, bounds.height() * 0.42f / radius), center.x(), center.y());
+      local.setScale(1.0f, static_cast<float>(wash.glow_stretch), center.x(), center.y());
       const SkColor4f glow[2] = {SkColor4f::FromColor(SkColor(t.glow)),
                                  SkColor4f::FromColor(SkColor(themecolor::WithAlpha(t.glow, 0)))};
       cc::PaintFlags glow_flags;
@@ -210,7 +211,7 @@ void PaintSidebarBackdrop(gfx::Canvas* canvas, const gfx::RectF& bounds, const T
   gfx::ScopedCanvas scoped(canvas);
   canvas->Translate(gfx::ToRoundedVector2d(bounds.OffsetFromOrigin()));
   const gfx::RectF local(bounds.size());
-  if (tokens.sidebar_fill == SidebarFill::kFacets && tokens.theme == Theme::kPrism) {
+  if (SidebarIsFlat(tokens)) {
     FillPrismRect(canvas, local, SkColor(tokens.sidebar_top));
     const bool mono = prism_mode == AppearanceMode::kMono;
     PaintFacetField(canvas, local, mono ? SkColorSetRGB(0x3A, 0x41, 0x50) : SkColor(prism::kSpectrumAccent),
@@ -922,6 +923,103 @@ gfx::ImageSkia BuildThemePreview(const ThemeSettings& settings, bool system_dark
   }
   canvas.Restore();
   return gfx::ImageSkia::CreateFromBitmap(canvas.GetBitmap(), scale);
+}
+
+SkBitmap BuildThemeLook(const ThemeTokens& t) {
+  constexpr int kSidebar = kThemeLookSidebar, kRow = 32, kBar = 40, kPageBar = 36;
+  const ThemeSurfaces on = ThemeSurfacesOf(t);
+  gfx::Canvas canvas(gfx::Size(kThemeLookWidth, kThemeLookHeight), 1.f, /*is_opaque=*/true);
+  const gfx::FontList usual;
+  const gfx::FontList font = usual.DeriveWithSizeDelta(13 - usual.GetFontSize());
+  const auto write = [&canvas, &font](std::u16string_view words, PrismColor color, const gfx::Rect& place) {
+    canvas.DrawStringRectWithFlags(words, font, SkColor(color), place, gfx::Canvas::TEXT_ALIGN_LEFT | gfx::Canvas::NO_SUBPIXEL_RENDERING);
+  };
+  const auto plate = [&canvas](const gfx::RectF& place, float radius, PrismColor color) {
+    cc::PaintFlags fill;
+    fill.setAntiAlias(true);
+    fill.setColor(SkColor(color));
+    canvas.DrawRoundRect(place, radius, fill);
+  };
+  const auto outline = [&canvas](const gfx::RectF& place, float radius, PrismColor color) {
+    cc::PaintFlags line;
+    line.setAntiAlias(true);
+    line.setStyle(cc::PaintFlags::kStroke_Style);
+    line.setStrokeWidth(1.5f);
+    line.setColor(SkColor(color));
+    canvas.DrawRoundRect(place, radius, line);
+  };
+
+  // The window's frame, then the sidebar. Every flat surface is drawn opaque, as ThemeSurfacesOf works it out; what lies on the sidebar is drawn over it.
+  FillPrismRect(&canvas, gfx::RectF(0, 0, kThemeLookWidth, kThemeLookHeight), SkColor(on.frame));
+  const gfx::RectF sidebar(0, 0, kSidebar, kThemeLookHeight);
+  {
+    gfx::ScopedCanvas clip(&canvas);
+    canvas.ClipRect(sidebar);
+    PaintSidebarBackdrop(&canvas, sidebar, t, AppearanceMode::kSpectrum);
+  }
+
+  // The sidebar's rows: a plain one near the top, one under the pointer, the selected one, quiet words, and a plain one at the bottom.
+  const auto row = [&](int y, std::u16string_view words, PrismColor color, PrismColor icon) {
+    outline(gfx::RectF(22, y + 10, 12, 12), 3, icon);
+    write(words, color, gfx::Rect(44, y, kSidebar - 60, kRow));
+  };
+  write(u"A Space", t.text, gfx::Rect(20, 84, kSidebar - 32, kRow));
+  row(120, u"A tab", t.tab_text, t.icon);
+  plate(gfx::RectF(10, 156, kSidebar - 20, kRow), 8, t.tab_hover);
+  row(156, u"A tab under the pointer", t.tab_text, t.tab_text);
+  plate(gfx::RectF(10, 192, kSidebar - 20, kRow), 8, t.tab_selected);
+  row(192, u"The selected tab", t.tab_selected_text, t.tab_selected_text);
+  canvas.FillRect(gfx::Rect(16, 238, kSidebar - 32, 1), SkColor(t.separator));
+  write(u"Quiet words", t.text_dim, gfx::Rect(20, 246, kSidebar - 32, kRow));
+  row(kThemeLookHeight - 80, u"The lowest tab", t.tab_text, t.icon);
+  write(u"More quiet words", t.text_dim, gfx::Rect(20, kThemeLookHeight - 44, kSidebar - 32, kRow));
+
+  // The page's card with its bar, which is where a normal window has the address.
+  const int card_top = t.content_inset;
+  const gfx::RectF card(kSidebar, card_top, kThemeLookWidth - kSidebar - t.content_inset, kThemeLookHeight - 2 * card_top);
+  const float radius = static_cast<float>(t.content_radius);
+  plate(card, radius, on.page);
+  {
+    gfx::ScopedCanvas clip(&canvas);
+    canvas.ClipRect(gfx::RectF(card.x(), card.y(), card.width(), kPageBar));
+    plate(card, radius, on.page_bar);
+  }
+  const int bar_x = kSidebar + 20;
+  write(u"example.com", t.page_bar_text, gfx::Rect(bar_x, card_top, 110, kPageBar));
+  write(u"A quiet note", t.page_bar_dim, gfx::Rect(bar_x + 120, card_top, 110, kPageBar));
+  write(u"Dangerous", t.page_bar_danger, gfx::Rect(bar_x + 240, card_top, 90, kPageBar));
+  plate(gfx::RectF(bar_x + 340, card_top + 4, 160, kPageBar - 8), 6, on.page_bar_hover);
+  write(u"A hovered button", t.page_bar_text, gfx::Rect(bar_x + 352, card_top, 140, kPageBar));
+
+  // The command bar over the page.
+  const gfx::Rect panel(kSidebar + 100, 180, 520, 252);
+  plate(gfx::RectF(panel), static_cast<float>(t.panel_radius), on.panel);
+  outline(gfx::RectF(panel), static_cast<float>(t.panel_radius), t.panel_line);
+  const int panel_x = panel.x() + 24;
+  write(u"What was typed", t.panel_text, gfx::Rect(panel_x, panel.y() + 12, 300, kBar));
+  canvas.FillRect(gfx::Rect(panel.x() + 12, panel.y() + 58, panel.width() - 24, 1), SkColor(t.panel_line));
+  plate(gfx::RectF(panel.x() + 12, panel.y() + 68, panel.width() - 24, kBar), 8, on.panel_selected);
+  write(u"The selected answer", t.panel_selected_text, gfx::Rect(panel_x, panel.y() + 68, 300, kBar));
+  write(u"Another answer", t.panel_text, gfx::Rect(panel_x, panel.y() + 114, 200, kBar));
+  write(u"with quiet words beside it", t.panel_dim, gfx::Rect(panel_x + 200, panel.y() + 114, 260, kBar));
+  plate(gfx::RectF(panel_x, panel.y() + 192, 110, kRow), 8, on.panel_button);
+  write(u"A button", t.panel_text, gfx::Rect(panel_x + 22, panel.y() + 192, 84, kRow));
+  plate(gfx::RectF(panel_x + 126, panel.y() + 192, 110, kRow), 8, on.accent);
+
+  // A small window (a pop-up), the only kind with a toolbar.
+  const gfx::Rect popup(kSidebar + 100, 456, 520, 112);
+  plate(gfx::RectF(popup), 10, on.page);
+  {
+    gfx::ScopedCanvas clip(&canvas);
+    canvas.ClipRect(gfx::RectF(popup.x(), popup.y(), popup.width(), kBar));
+    plate(gfx::RectF(popup), 10, on.toolbar);
+  }
+  outline(gfx::RectF(popup), 10, t.separator);
+  outline(gfx::RectF(popup.x() + 14, popup.y() + 13, 14, 14), 7, t.icon);
+  write(u"A pop-up", t.text, gfx::Rect(popup.x() + 40, popup.y(), 80, kBar));
+  plate(gfx::RectF(popup.x() + 130, popup.y() + 6, 376, kBar - 12), 8, on.omnibox);
+  write(u"example.com/harbor", t.text, gfx::Rect(popup.x() + 142, popup.y() + 6, 352, kBar - 12));
+  return canvas.GetBitmap();
 }
 
 void RepaintSidebarBackdrop(BrowserWindowInterface* browser) {

@@ -80,10 +80,22 @@ PY
 
 Run `crescent config check`. Your theme is listed under "Your themes" with its errors and warnings, in the same words Settings uses. Exit 0 and no warning for the theme means it loaded as written. Exit 1 naming your theme means it did not load: a theme with no `name`, no colours it can use, or an unknown `base` does not. A warning means one line was left out: fix it.
 
-There is no tool yet that shows you how the theme looks; a look tool comes later. Until then the colours and the measurements are what you have, so say so, and ask the person to look.
+Then look at it:
+
+```sh
+crescent theme look harbor
+```
+
+It draws the theme, without using it, and prints the paths of the pictures: a light and a dark one, or one when the theme has one mode only. Open both. They are drawings of a window with sample words. The page in them is plain paper, and nothing of the person's is in them. Under the paths stands each contrast check: what was measured, the ratio and what it needs. A line that begins with `failed` (exit 1) names something that is hard to read or to tell apart: change that colour, save, and look again. The list measures the colours as they are drawn, so it is worth more than the script above.
+
+`--json` gives the same as `data.pictures` and `data.checks`. `--out <folder>` writes `harbor-light.png` and `harbor-dark.png` to a folder that is there, and never over a file.
+
+The theme is drawn with its default shade. To look at another shade, name it in `default_shade`, look, and put the line back.
+
+The command needs a running Crescent that lets programs talk to it. With exit 3, ask the person to open Crescent and to turn on **Let programs talk to this browser** in **Settings › Advanced › Scripts**. If they would rather not, the measurements of section 3 are what you have: say so, and ask them to look.
 
 ## 5. Apply it
 
-You do not apply it: the theme appears as a card in **Settings > Profiles**, on the Profile's page under **Theme**, within a second of saving, and the person chooses it there. Tell them its name and where to click. Editing the files again repaints the windows that use it.
+You do not apply it: the theme appears as a card in **Settings > Profiles**, on the Profile's page under **Theme**, within a second of saving, and the person chooses it there. Tell them its name and where to click. A failed check does not stop them from choosing it, so tell them what is hard to read, if something is. Editing the files again repaints the windows that use it.
 
 The full manual page is `docs/manual/themes.md` in Crescent's source.

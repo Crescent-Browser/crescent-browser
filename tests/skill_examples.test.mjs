@@ -226,3 +226,53 @@ test('the manual\'s script keeps the key of its session', {skip: process.platfor
   const off = runExample('manual.sh', [], [['open', {exit: 3, out: '{"success":false,"error":"No.","code":"not_running"}\n'}]], text);
   assert.deepEqual([off.exit, off.verbs], [3, ['open']]);
 });
+
+test('the look at a SuperBoost puts the very CSS on the page', posix, () => {
+  const [text] = shellBlocks(read(`${skills}/crescent-make-boost/SKILL.md`), '4. Check it');
+  const css = 'a::before { content: "$HOME `x` \\201C"; }\n/* é \' */\n';
+  const folder = mkdtempSync(join(tmpdir(), 'crescent-boost-look-'));
+  try {
+    writeFileSync(join(folder, 'style.css'), css);
+    // The person goes to a window of another Profile after the first question.
+    const profiles = active => JSON.stringify({success: true, data: {profiles: ['Default', 'Profile 1', 'Profile 2'].map(dir => ({dir, name: dir, active: dir === active}))}}) + '\n';
+    const status = ['status', [{out: profiles('Profile 1')}, {out: profiles('Default')}]];
+    const look = (answers = [], after = '') => runExample('look.sh', [], [...answers, status], `cd '${folder}'\n${text}${after}`);
+    assert.doesNotMatch(text, /\b(status|path|argv)=/, 'zsh, which people paste it into, keeps these names for itself');
+    const ran = look();
+    assert.equal(ran.exit, 0, ran.err);
+    assert.deepEqual(ran.verbs, ['status', 'open', 'screenshot', 'eval', 'screenshot', 'close']);
+    assert.ok(ran.calls[1].includes('--isolated'), 'never in the person\'s own Profile');
+    // One session, of a name that is new each time: a name in use would take over another's session, and close it. And one Profile, the same in every command.
+    const sessions = run => new Set(run.calls.slice(1).map(call => call.includes('--session') ? call[call.indexOf('--session') + 1] : ''));
+    const inOneProfile = run => run.calls.slice(1).every(call => call.filter(word => word.startsWith('--profile')).join(' ') === '--profile=Profile 1');
+    const again = look();
+    for (const run of [ran, again]) assert.match([...sessions(run)].join(' '), /^boost-look-[0-9a-f]{16}$/);
+    assert.notDeepEqual(sessions(ran), sessions(again));
+    assert.ok(inOneProfile(ran), JSON.stringify(ran.calls));
+    // A step that fails is the last, but for the close of that same session, and its exit code is the block's. The shell it is pasted into goes on.
+    for (const [failing, verbs] of [['open', ['open', 'close']], ['screenshot', ['open', 'screenshot', 'close']], ['eval', ['open', 'screenshot', 'eval', 'close']]]) {
+      const failed = look([[failing, {exit: 3}]], '\necho "code $?"');
+      assert.deepEqual([failed.verbs, sessions(failed).size, failed.exit], [['status', ...verbs], 1, 0], failing + failed.err);
+      assert.ok(inOneProfile(failed), JSON.stringify(failed.calls));
+      assert.ok(failed.out.endsWith('\ncode 3\n'), failed.out);
+    }
+    // Without a browser, or a Profile in use, nothing is opened.
+    const off = look([['status', {exit: 3, out: '{"success":false,"error":"No.","code":"not_running"}\n'}]]);
+    assert.deepEqual([off.exit, off.verbs], [3, ['status']]);
+    const none = look([['status', {out: profiles('')}]]);
+    assert.deepEqual([none.exit !== 0, none.verbs], [true, ['status']]);
+    const empty = mkdtempSync(join(tmpdir(), 'crescent-boost-none-'));
+    try {
+      assert.deepEqual(runExample('look.sh', [], [], `cd '${empty}'\n${text}`).verbs, [], 'without a style.css nothing is opened');
+    } finally {
+      rmSync(empty, {recursive: true, force: true});
+    }
+    // The page's own sheets stay, and the boost's comes after them.
+    class CSSStyleSheet { replaceSync(value) { this.text = value; } }
+    const document = {adoptedStyleSheets: [{text: 'its own'}]};
+    vm.runInNewContext(ran.calls[3][1], {CSSStyleSheet, document});
+    assert.deepEqual(Array.from(document.adoptedStyleSheets, sheet => sheet.text), ['its own', css]);
+  } finally {
+    rmSync(folder, {recursive: true, force: true});
+  }
+});

@@ -247,6 +247,11 @@ struct UserThemeResult {
 std::vector<UserThemeResult> ResolveUserThemes(const std::vector<ThemeSource>& own, const std::map<std::string, ThemeFile, std::less<>>& shipped,
                                               const std::vector<std::string>& over = {});
 
+// The sources that ResolveUserThemes needs for the theme `id` alone: its own, then its base's, that one's base's, and so on. `read` gives the source of a theme, or none when there is
+// none (or the caller wants no more). It is asked for no other theme, for none twice, and for at most kMaxThemeBaseDepth bases; never for a theme that comes with Crescent.
+// The first result of ResolveUserThemes for these is the one it would have among all the themes. Empty when there is no `id`.
+std::vector<ThemeSource> ReadThemeChain(const std::string& id, const std::function<std::optional<ThemeSource>(const std::string&)>& read);
+
 // ---- Follow Omarchy ----
 
 // How Omarchy's colors.toml was read: the browser (chromium/crescent/theme_files.cc) and the command-line tool each read the file and say which of these happened.

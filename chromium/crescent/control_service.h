@@ -58,6 +58,7 @@ struct ControlOptions {
   std::optional<uid_t> own_user_for_testing;      // tests: who the listener lets in
   base::TimeDelta prompt_hold = base::Milliseconds(control::kPromptHoldMs);  // tests give a shorter one
   size_t reply_limit = control::kMaxReplyLine;                              // tests give a shorter one
+  base::TimeDelta look_limit = base::Seconds(10);                           // of a `theme look`; tests give a shorter one
 };
 
 // Why the files could not be prepared (empty when the socket may be made), and the browser's version.

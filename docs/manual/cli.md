@@ -198,6 +198,8 @@ The command prints where the picture is. Without a name it goes to a new folder 
 
 `--full` takes the whole page and not only the part in view. A very long page is cut at the bottom, and the command says so. With `--json`, `path` is the exact path of the file, and `cut` is true when the page was cut. More is in [Taking a picture of a page](agents.md#taking-a-picture-of-a-page).
 
+To see how a theme looks before you choose it, there is `crescent theme look <id>`. See [Look at a theme before you use it](themes.md#look-at-a-theme-before-you-use-it).
+
 ## When you are done
 
 End your sessions:

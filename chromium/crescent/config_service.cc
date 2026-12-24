@@ -2744,11 +2744,7 @@ class ConfigService::Worker {
     EnsureWatchers();
   }
 
-  // The themes that come with Crescent, read once: the defaults folder does not change.
-  const ShippedThemes& Shipped() {
-    if (!shipped_) shipped_ = ReadShippedThemes(options_.defaults_folder);
-    return *shipped_;
-  }
+  const ShippedThemes& Shipped() const { return options_.shipped_themes->data; }
 
   // The person's themes and Follow Omarchy as they are now. True when that differs from before.
   bool LookAtThemes(bool wait_for_swap) {
@@ -3760,7 +3756,6 @@ class ConfigService::Worker {
   const base::RepeatingCallback<void(UpdateBatch)> deliver_;
   LoadedThemes themes_;  // the person's themes and Follow Omarchy, as last read
   std::vector<config::ThemeStatus> shipped_statuses_;  // for config-status.json, as startup read them
-  std::optional<ShippedThemes> shipped_;
   std::map<base::FilePath, std::unique_ptr<HeardWatcher>> theme_watchers_;
 #if BUILDFLAG(IS_WIN)
   std::map<base::FilePath, FolderId> linked_folders_;  // the folders that themes/ and the themes in it link to, by the link, as they were at the last reload
@@ -3853,6 +3848,7 @@ ConfigService::ConfigService(ConfigServiceOptions options)
       file_runner_(base::ThreadPool::CreateSequencedTaskRunner(
           {base::MayBlock(), base::TaskPriority::USER_VISIBLE, base::TaskShutdownBehavior::BLOCK_SHUTDOWN})),
       worker_() {
+  if (!options_.shipped_themes) options_.shipped_themes = base::MakeRefCounted<base::RefCountedData<ShippedThemes>>(ReadShippedThemes(options_.defaults_folder));
   active_mode_ = options_.active_mode;
   keys_text_subscribers_.set_removal_callback(base::BindRepeating(&ConfigService::KeysTextSubscriberGone, base::Unretained(this)));
   worker_.emplace(file_runner_, options_, base::BindPostTaskToCurrentDefault(base::BindRepeating(&ConfigService::OnUpdates, weak_factory_.GetWeakPtr())));
@@ -4164,6 +4160,22 @@ void ConfigService::SaveTheme(config::SavedTheme theme, ConfigThemeCallback call
   worker_.AsyncCall(&Worker::SaveTheme)
       .WithArgs(std::move(theme))
       .Then(base::BindOnce(&ConfigService::OnThemeSaved, weak_factory_.GetWeakPtr(), std::move(callback)));
+}
+
+void ConfigService::ReadThemeNow(const std::string& id, scoped_refptr<base::RefCountedData<base::AtomicFlag>> stop, ConfigReadThemeCallback callback) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  // Nothing of the worker's is touched. CONTINUE_ON_SHUTDOWN: the read has only values of its own, and the shipped themes, which it keeps alive and nobody changes.
+  base::ThreadPool::PostTaskAndReplyWithResult(
+      FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_VISIBLE, base::TaskShutdownBehavior::CONTINUE_ON_SHUTDOWN},
+      base::BindOnce(
+          [](const base::FilePath& config_folder, const base::FilePath& omarchy_folder,
+             const scoped_refptr<const base::RefCountedData<ShippedThemes>>& shipped, const std::string& theme,
+             const scoped_refptr<base::RefCountedData<base::AtomicFlag>>& mark) {
+            return ReadOneTheme(config_folder, omarchy_folder, shipped->data.files, theme,
+                                [&mark](const base::FilePath&) { return !mark->data.IsSet(); });
+          },
+          options_.config_folder, options_.omarchy_folder, options_.shipped_themes, id, std::move(stop)),
+      std::move(callback));
 }
 
 // The statuses first: whoever hears of the themes may ask what is wrong with one.
@@ -4486,12 +4498,13 @@ void ConfigService::StartBrowserService(const base::FilePath& user_data_dir) {
   // The themes, read here, once and at once, before any window or Profile: every surface draws from these catalogs (crescent/themes.h). The shipped ones, then
   // the person's own from the config folder and Follow Omarchy, which the service reads again whenever they change.
   {
-    ShippedThemes themes = ReadShippedThemes(options.defaults_folder);
+    options.shipped_themes = base::MakeRefCounted<base::RefCountedData<ShippedThemes>>(ReadShippedThemes(options.defaults_folder));
+    const ShippedThemes& themes = options.shipped_themes->data;
     LoadedThemes own = LoadThemes(options.config_folder, options.omarchy_folder, themes.files, LoadedThemes(), /*wait_for_swap=*/false);
-    SetThemeCatalog(std::move(themes.catalog));
+    SetThemeCatalog(themes.catalog);
     SetUserThemes(own.themes);
     options.user_themes = std::move(own.themes);
-    options.themes = std::move(themes.statuses);
+    options.themes = themes.statuses;
     for (const config::ThemeStatus& theme : options.themes) {
       LOG_IF(ERROR, !theme.error.empty()) << "Crescent themes: " << theme.id << ": " << theme.error;
     }

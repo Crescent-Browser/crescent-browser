@@ -1,5 +1,54 @@
 # Implementation status — 2026-11-13
 
+## Theme look (2026-12-23, `docs/plans/v0.2/step-8.md` 3 and row 8.11, branch `v0.2/theme-look`)
+
+**What was built.**
+- **`crescent theme look <id> [--out <folder>] [--json]`** draws a theme that need not be in use, light and dark, writes the pictures and prints the contrast checks. It ends with 1 when a check fails.
+- **`chromium/crescent/theme_checks.h`** is the one list of contrast rules. `theme_smoke` holds the shipped themes to it, and the look uses it for a person's theme.
+- **`BuildThemeLook`** (`prism_views.cc`) draws a made-up window of 960 by 600 with fixed words. No tab, Space, name or setting of anybody's goes in.
+- **The verb `theme.look`** needs `status`, as `theme check` does. The browser is told no path; the tool writes the pictures as `screenshot` does.
+- **The recipe for a SuperBoost** is in the skill `crescent-make-boost`: a throwaway session, `eval` that adds the CSS, and two pictures. The theme skill now looks at its theme too.
+
+**How it leaves the rest alone.** The theme is read from its files, worked out and thrown away. `ResolveThemeWith` works out a look from a definition that is handed to it, so nothing goes in the catalogs. `ReadOneTheme` reads the folders with no last good version, no status and no watcher. No window, event or hook hears of it. The control channel writes its usual log line.
+
+**Bounds.** One look at a time in the whole browser (`busy`), a rest of 250 ms after each, and ten seconds for one. Each drawing is a task of its own on the UI thread; the PNG is made on the thread pool. A picture is at most 2 MiB, else `too_large`.
+
+**After the review (2026-12-23).**
+- **A look that is stuck no longer blocks the next.** The theme is read on a thread of its own that does not hold up the shutdown, not on the config service's file sequence. Each look has a mark that says "stop". It is set when the caller goes, when the ten seconds are over, at **Stop all scripts** and at quit. It is asked after the read, before each drawing and before each PNG. A late answer is thrown away. At most two looks are under way in the browser, then `busy`.
+- **The contrast is that of the picture.** `ThemeSurfacesOf` and `SidebarWashIn` say what lies over what and where the gradient runs. `BuildThemeLook` draws with them and `ThemeChecks` measures them. In the sidebar the lowest contrast anywhere counts, the glow included. New rules: the row under the pointer, icons, the command bar's button and the page bar's hovered button.
+- **The picture follows a real window.** Its address is in the page bar. The toolbar is in a small pop-up window, the only kind that has one. The accent is a plate without words.
+- **The tool checks the whole reply before it makes a file**.
+- **The 2 MiB are counted on the PNG**, not on its Base64.
+- **"Writes nothing" has one exception, now written down:** the control channel's usual line in the script log.
+- **The SuperBoost recipe** makes a session name that is new each time, stops at the first step that fails, and closes only its own session.
+
+**After the second review (2026-12-24).**
+- **Nothing is removed under a public name.** The tool writes both pictures under private names and then publishes each without replacing anything. If the second name is taken at the last moment, the first picture stays, and the message says which one is there.
+- **A look opens only its theme and the themes that is based on** (`ReadThemeChain`, a pure function with a test in the core). It asks whether to stop before each file, the `light.mode` marker and Omarchy's files too. A stuck theme no longer holds up a look at another.
+- **`Folder::PathNow`** gives the path of a folder that is open, from the system. `theme look --out` and `screenshot` print it. The folder is opened once.
+- **The tool checks more of a reply:** the checksum of each chunk of a PNG, and that each verdict is what its ratio says. The browser takes the verdict from the ratios as they are written, so the two cannot differ.
+- **The selected tab of Lumen is measured too.** Every shipped shade passes. A very pale picked accent is lost in the sidebar, and the check says so.
+- **The SuperBoost recipe asks for the Profile once** and names it in every command.
+- **The app's own themes are read once, at startup** (`ConfigServiceOptions::shipped_themes`). The service and every look share them, so a theme based on one that comes with Crescent gets the same tokens in a look as in use.
+
+**Found on the way, not changed.** With a colour that a person picks, the quiet words of the sidebar can fall to 2.81 at one place (Afterglow, light), under the 3 that the shipped shades keep everywhere. `theme_smoke` holds picked colours to 2.8 there. Words in `accent_ink` on the accent have 2.97 in Afterglow's default shade, and less with some picked colours; no rule covers that pair, and the picture has no such words.
+
+**Departures and cuts.**
+- **Safe mode ends with exit code 3**, not with a sentence about safe mode: the channel is off there. The browser has the sentence too, as a second guard.
+- **Texture, facets and grain are not in the numbers:** they are a pattern, not a surface. What a real window paints behind its page bar was taken from the notes of the tokens and not followed to the end.
+- **Only the default shade** is drawn, as nobody has customized it. Prism is drawn as Spectrum.
+- **Reduce transparency and Increase contrast are left out**, and so are the fine line and the cut corners of a panel.
+- **The page is plain paper.** No page of a site is drawn.
+- **`--out` is refused when either name is taken**, also for a theme with one mode: the tool does not know the modes before it asks.
+- **The errors in a page's console** (use case 23) are cut for SuperBoosts, as the plan says: no verb reads them.
+- **The limit of 64 theme folders** counts only real folders in `themes/` for a look. Links are left out, because telling whether a link is a folder means asking the volume it leads to. On a disk that does not say what an entry is, the entry itself is looked at, and no link is followed (`IsFolderItself`). So a theme that startup leaves out for the limit can still be drawn when links stand before it.
+
+**Checks.** `crescent_control` and `crescent_cli` in the core, and `tests/skill_examples.test.mjs` for the recipe. New tests in `control_smoke`, `theme_smoke` and `user_themes_smoke`. The smokes were not built or run here. The colour rules and the reading of one theme were compiled against stand-ins for Chromium's types and did run: every shipped theme and shade passes. **Nothing here has drawn a picture yet.** That text can be drawn with no window was read in Chromium's source and not tried.
+
+**To run in a browser.** `node tools/chromium-theme-look-live-smoke.mjs <packaged binary>`: a good and a bad theme, a theme with one mode, pictures that are not blank and have words in them, the refusals, many calls at once, a browser that quits meanwhile, and that the theme in use, the settings, the windows and the files are the same after. Then look at the pictures of the five shipped themes once by eye. Follow Omarchy (`crescent theme look omarchy`) has no live test.
+
+**For later rows.** A new contrast rule goes in `ThemeChecks`, and both users have it. A theme that is not installed can be worked out with `ResolveThemeWith` and `ThemeLookModes`.
+
 ## The core of history and undo (2026-12-23, `docs/plans/v0.2/step-8.md` row 8.8, branch `v0.2/history-core`)
 
 **What was built.** Nothing calls it, and a person sees nothing of it.

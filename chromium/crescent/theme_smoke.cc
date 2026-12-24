@@ -2,9 +2,13 @@
 // Theme invariants: every theme, preset and light/dark state keeps readable
 // contrast; settings round-trip through prefs and refuse managed prefs; seeds
 // are unique per colour identity; imports preselect the right theme.
+#include <algorithm>
 #include <array>
 #include <iostream>
 #include <set>
+#include <string>
+#include <string_view>
+#include <vector>
 
 #include "crescent/theme_test_support.h"
 #include "crescent/look_history.h"
@@ -18,9 +22,11 @@
 #include "base/at_exit.h"
 #include "base/check.h"
 #include "base/check_op.h"
+#include "base/functional/bind.h"
 #include "components/prefs/in_memory_pref_store.h"
 #include "components/prefs/pref_registry_simple.h"
 #include "components/prefs/pref_service_factory.h"
+#include "crescent/theme_checks.h"
 #include "crescent/theme_mixer.h"
 #include "crescent/themes.h"
 
@@ -59,7 +65,6 @@ using IndicatorMinima = std::array<std::array<MinimumContrast, 2>, 2>;  // Light
 void CheckTokens(const ThemeSettings& s, bool system_dark, IndicatorMinima& indicator_minimum) {
   const auto t = crescent::ResolveTheme(s, system_dark);
   const std::string l = Label(s, t.dark);
-  const auto mid = crescent::themecolor::Mix(t.sidebar_top, t.sidebar_bottom, 0.5);
   for (bool increased : {false, true}) {
     ui::ColorProviderKey key;
     key.user_color = crescent::RegisterThemeSeed(s);
@@ -91,26 +96,22 @@ void CheckTokens(const ThemeSettings& s, bool system_dark, IndicatorMinima& indi
       minimum.hovered_label = l;
     }
   }
-  // Sidebar text over both ends of the gradient (Prism's facets sit over void).
-  Require(Contrast(t.tab_text, t.sidebar_top) >= 4.5, l + " tab text on sidebar top");
-  Require(Contrast(t.tab_text, t.sidebar_bottom) >= 4.5, l + " tab text on sidebar bottom");
-  Require(Contrast(t.tab_selected_text, t.tab_selected) >= 4.5, l + " selected tab text");
-  Require(Contrast(t.text, t.toolbar) >= 4.5, l + " toolbar text");
-  Require(Contrast(t.text, t.omnibox) >= 4.5, l + " omnibox text");
-  Require(Contrast(t.text_dim, mid) >= 3.0, l + " dim text on sidebar");
-  Require(Contrast(t.icon, t.toolbar) >= 3.0, l + " icons on toolbar");
-  Require(Contrast(t.panel_text, t.panel) >= 7.0, l + " command bar text");
-  Require(Contrast(t.panel_dim, t.panel) >= 3.0, l + " command bar secondary text");
-  Require(Contrast(t.panel_selected_text, t.panel_selected) >= 4.5, l + " command bar selected row");
-  // The page bars: address, quieter text, warnings and the hover plate.
-  Require(Contrast(t.page_bar_text, t.page_bar) >= 7.0, l + " page bar address");
-  Require(Contrast(t.page_bar_dim, t.page_bar) >= 4.5, l + " page bar quiet text");
-  Require(Contrast(t.page_bar_danger, t.page_bar) >= 4.5, l + " page bar danger warning");
-  Require(Contrast(t.page_bar_text, t.page_bar_hover) >= 4.5, l + " page bar hovered button");
-  Require(Contrast(t.page_bar, t.frame) >= 1.03, l + " page bar stands out from the frame");
+  // The contrast rules, which `crescent theme look` tells a person of too.
+  const auto contrast = crescent::ThemeChecks(t);
+  Require(contrast.size() == 19, l + " has its contrast rules");
+  for (const crescent::ThemeCheck& check : contrast) {
+    // Lumen fills the selected tab with its accent. Every shipped shade stands out. A pale colour that a person picks or Shuffle gives can be lost in the sidebar, and the rule is
+    // there to say so: it has to for the palest one here.
+    if (s.theme.rules == Theme::kLumen && s.custom1 && check.name == "selected tab stands out") {
+      if (s.custom1 == 0xFFF0F0F0u) Require(!check.passed(), l + " a selected tab that is lost in the sidebar is told of");
+      continue;
+    }
+    // A colour the person picks can bring the quiet words just under 3 somewhere along the sidebar: they are held to 3 half way down, and to 2.8 everywhere.
+    const bool picked = s.custom1 && check.name == "dim text on sidebar";
+    Require(picked ? check.ratio >= 2.8 : check.passed(), l + " " + std::string(check.name));
+  }
+  Require(Contrast(t.text_dim, crescent::themecolor::Mix(t.sidebar_top, t.sidebar_bottom, 0.5)) >= 3.0, l + " dim text half way down the sidebar");
   Require(crescent::themecolor::A(t.page_bar) == 0xFF && t.page_bar_line == 0, l + " opaque page bar, no line");
-  // The selected tab must be distinguishable from the sidebar around it.
-  Require(Contrast(t.tab_selected, mid) >= 1.08 || t.theme == Theme::kLumen, l + " selected tab stands out");
   Require(t.dark == (crescent::themecolor::Luminance(t.frame) < 0.2), l + " frame matches light/dark");
   Require(crescent::themecolor::A(t.frame) == 0xFF && crescent::themecolor::A(t.panel) == 0xFF,
           l + " opaque frame and panel");
@@ -120,6 +121,158 @@ void CheckTokens(const ThemeSettings& s, bool system_dark, IndicatorMinima& indi
   Require(t.content_inset > 0 && t.content_radius >= 10, l + " content shown as a rounded card");
   Require(t.content_radius <= t.content_inset + 6, l + " card radius stays close to the window curve");
   Require(!t.panel_chamfer && t.panel_radius >= 10, l + " floating panels are rounded (Prism too)");
+}
+
+double RatioOf(const std::vector<crescent::ThemeCheck>& rules, std::string_view name) {
+  for (const crescent::ThemeCheck& check : rules)
+    if (check.name == name) return check.ratio;
+  return 0;
+}
+
+// The contrast rules hold for the picture: for the whole of the sidebar, and for each surface as it comes out over what is under it.
+void LookSurfaces() {
+  using crescent::OpaqueOver;
+  using crescent::PrismColor;
+  using crescent::ThemeChecks;
+  using crescent::ThemeSurfacesOf;
+  crescent::ThemeTokens t;
+  t.theme = Theme::kAfterglow;
+  t.sidebar_fill = crescent::SidebarFill::kGradient;
+  t.dark = true;
+  t.sidebar_top = 0xFF000000u;
+  t.sidebar_middle = 0;
+  t.sidebar_bottom = 0xFFFFFFFFu;
+  t.glow = 0;
+  t.tab_text = 0xFF757575u;
+  const double at_ends = std::min(Contrast(t.tab_text, t.sidebar_top), Contrast(t.tab_text, t.sidebar_bottom));
+  Require(at_ends >= 4.5 && RatioOf(ThemeChecks(t), "tab text on sidebar") < 1.02, "grey words pass on black and on white, and vanish between them");
+
+  // The lowest over a closer grid of places: the rules look closely enough. For two stops and three, with and without a glow, for stops that let the frame through, and
+  // for a sidebar that is dark to its end, where the middle of the glow is the worst place.
+  const auto lowest = [](const crescent::ThemeTokens& tokens, PrismColor color) {
+    const crescent::SidebarWash wash = crescent::SidebarWashIn(crescent::kThemeLookSidebar, crescent::kThemeLookHeight);
+    double least = 21;
+    for (int y = 0; y <= crescent::kThemeLookHeight * 4; ++y) {
+      for (int x = 0; x <= crescent::kThemeLookSidebar; x += 4)
+        least = std::min(least, Contrast(color, crescent::SidebarColorAt(tokens, wash, ThemeSurfacesOf(tokens).frame, x, y / 4.0)));
+    }
+    return least;
+  };
+  for (const PrismColor middle : {0u, 0xFFC02040u}) {
+    for (const PrismColor glow : {0u, 0xC0FFE040u}) {
+      for (const PrismColor top : {0xFF000000u, 0x60203040u}) {
+        for (const PrismColor bottom : {0xFFFFFFFFu, 0xFF000000u}) {
+          for (const PrismColor words : {0xFF757575u, 0xFFB08040u}) {
+            t.sidebar_top = top;
+            t.sidebar_middle = middle;
+            t.sidebar_bottom = bottom;
+            t.glow = glow;
+            t.tab_text = words;
+            const double closely = lowest(t, words), told = RatioOf(ThemeChecks(t), "tab text on sidebar");
+            Require(told >= closely && told - closely < 0.03, "the lowest contrast in the sidebar: " + std::to_string(told) + ", looked at closely " + std::to_string(closely));
+          }
+        }
+      }
+    }
+  }
+
+  // The gradient is mixed in the colours' own bytes, as Skia does, and three stops are half each.
+  t = crescent::ThemeTokens();
+  t.theme = Theme::kAfterglow;
+  t.sidebar_fill = crescent::SidebarFill::kGradient;
+  t.sidebar_top = 0xFF000000u;
+  t.sidebar_bottom = 0xFFFFFFFFu;
+  crescent::SidebarWash down;
+  down.end_y = 100;
+  down.glow_x = 50;
+  down.glow_y = 100;
+  down.glow_radius = 40;
+  const PrismColor frame = 0xFF0000FFu;
+  Require(crescent::SidebarColorAt(t, down, frame, 7, 50) == 0xFF808080u, "half way from black to white is the middle grey");
+  t.sidebar_middle = 0xFFFF0000u;
+  Require(crescent::SidebarColorAt(t, down, frame, 0, 50) == 0xFFFF0000u && crescent::SidebarColorAt(t, down, frame, 0, 25) == 0xFF800000u &&
+              crescent::SidebarColorAt(t, down, frame, 0, 75) == 0xFFFF8080u, "the third stop is in the middle");
+  t.sidebar_middle = 0;
+  t.sidebar_top = 0x00000000u;
+  t.sidebar_bottom = 0x00FFFFFFu;
+  Require(crescent::SidebarColorAt(t, down, frame, 0, 50) == frame, "what is see-through shows the frame");
+  t.glow = 0x80FFFF00u;
+  Require(crescent::SidebarColorAt(t, down, frame, 50, 100) == OpaqueOver(frame, t.glow) && crescent::SidebarColorAt(t, down, frame, 50, 60) == frame &&
+              crescent::SidebarColorAt(t, down, frame, 90, 100) == frame, "the glow is strongest in its middle and gone at its edge");
+
+  // A see-through command bar lies over the page, and a page bar and a toolbar over the frame.
+  t = crescent::ThemeTokens();
+  t.dark = false;
+  t.frame = 0xFF000000u;
+  t.panel = 0x80FFFFFFu;
+  t.panel_text = 0xFF000000u;
+  t.panel_selected = 0x40000000u;
+  t.panel_selected_text = 0xFF000000u;
+  t.toolbar = 0x80FFFFFFu;
+  t.omnibox = 0x80FFFFFFu;
+  t.page_bar = 0x80FFFFFFu;
+  t.page_bar_hover = 0x80FFFFFFu;
+  t.page_bar_text = 0xFFFFFFFFu;
+  const crescent::ThemeSurfaces on = ThemeSurfacesOf(t);
+  const auto rules = ThemeChecks(t);
+  Require(on.page == 0xFFFFFFFFu && on.panel == 0xFFFFFFFFu && RatioOf(rules, "command bar text") == Contrast(t.panel_text, on.panel), "the command bar is over the page");
+  Require(on.panel_selected == OpaqueOver(on.panel, t.panel_selected) && RatioOf(rules, "command bar selected row") == Contrast(t.panel_selected_text, on.panel_selected),
+          "and its selected row over that");
+  Require(on.toolbar == OpaqueOver(t.frame, t.toolbar) && on.omnibox == OpaqueOver(on.toolbar, t.omnibox), "a toolbar is over the frame, and the address over that");
+  Require(on.page_bar == OpaqueOver(t.frame, t.page_bar) && on.page_bar_hover == OpaqueOver(on.page_bar, t.page_bar_hover) &&
+              RatioOf(rules, "page bar hovered button") == Contrast(t.page_bar_text, on.page_bar_hover), "and so is a page bar, with its hovered button over that");
+  // The row under the pointer.
+  t.sidebar_top = t.sidebar_bottom = 0xFF000000u;
+  t.tab_text = 0xFFFFFFFFu;
+  t.tab_hover = 0xE0FFFFFFu;
+  Require(RatioOf(ThemeChecks(t), "tab text on sidebar") == 21 && RatioOf(ThemeChecks(t), "tab text under the pointer") < 1.5, "words that are lost under the pointer are told of");
+}
+
+// What `crescent theme look` works out: the modes of a theme that is in no catalog, and what its colours come to.
+void Looks() {
+  using crescent::ThemeChecks;
+  using crescent::ThemeLookModes;
+  using crescent::UserTheme;
+  int told = 0;
+  const base::CallbackListSubscription heard = crescent::SubscribeUserThemes(base::BindRepeating([](int* count) { ++*count; }, &told));
+  for (Theme theme : crescent::kAllThemes) {
+    const std::string id = crescent::ThemeId(theme);
+    const auto modes = ThemeLookModes(UserTheme{id, theme, crescent::ThemeData(theme)});
+    // Prism and Eclipse are always dark, and Lumen is always light.
+    const bool both = crescent::ThemeHasScheme(theme);
+    Require(modes.size() == (both ? 2u : 1u), id + " has a look for each of its modes");
+    if (both && modes.size() == 2) Require(!modes[0].dark && modes[1].dark, id + " light, then dark");
+    if (!both && modes.size() == 1) Require(modes[0].dark == (theme != Theme::kLumen), id + " in its one mode");
+    for (const auto& tokens : modes) {
+      ThemeSettings plain;
+      plain.theme = theme;
+      if (both) plain.chosen_scheme = tokens.dark ? crescent::ThemeScheme::kDark : crescent::ThemeScheme::kLight;
+      Require(tokens == crescent::ResolveTheme(plain, tokens.dark), id + " looks as it does when it is chosen");
+    }
+  }
+  // A theme of the person's own that nobody installed: drawn from its own data, not from the catalog's theme of its rules.
+  UserTheme dim{"dim", Theme::kAfterglow, crescent::ThemeData(Theme::kAfterglow)};
+  crescent::config::TokenValue quiet;
+  quiet.name = "text_dim";
+  quiet.kind = crescent::config::TokenKind::kColor;
+  quiet.color = 0xFF333333u;
+  dim.data.dark_tokens = {quiet};
+  const auto modes = ThemeLookModes(dim);
+  Require(modes.size() == 2, "a theme of one's own has both modes of its rules");
+  if (modes.size() == 2) {
+    Require(modes[1].text_dim == 0xFF333333u && modes[0].text_dim != 0xFF333333u, "its own token shows, in its mode");
+    Require(RatioOf(ThemeChecks(modes[1]), "dim text on sidebar") < 3.0 && RatioOf(ThemeChecks(modes[0]), "dim text on sidebar") >= 3.0, "and is what fails");
+    // A colour that is half see-through is measured as it is drawn.
+    auto faint = modes[0];
+    const double full = RatioOf(ThemeChecks(faint), "toolbar text");
+    faint.text = crescent::themecolor::WithAlpha(faint.text, 0x40);
+    Require(RatioOf(ThemeChecks(faint), "toolbar text") < full / 2, "faint text is not measured as if it were solid");
+    // A third stop counts too.
+    auto three = modes[1];
+    three.sidebar_middle = three.tab_text;
+    Require(RatioOf(ThemeChecks(three), "tab text on sidebar") < 1.05 && RatioOf(ThemeChecks(modes[1]), "tab text on sidebar") >= 4.5, "the middle of the sidebar counts where there is one");
+  }
+  Require(told == 0 && !crescent::FindUserTheme("dim"), "and it is still in no catalog, and nobody was told of it");
 }
 }  // namespace
 
@@ -164,6 +317,8 @@ int main() {
                 << (increased ? "on " : "off ") << minimum.ratio << ":1, hovered " << minimum.hovered_label << " " << minimum.hovered_ratio << ":1, Due " << minimum.due_ratio << ":1\n";
     }
   }
+  LookSurfaces();
+  Looks();
   // Prism's own surface: the colour wash, whatever the scheme or the computer's appearance, with no facets, glow or grain.
   {
     using crescent::SidebarFill;

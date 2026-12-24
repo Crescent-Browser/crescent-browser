@@ -1025,6 +1025,21 @@ std::vector<UserThemeResult> ResolveUserThemes(const std::vector<ThemeSource>& o
   return results;
 }
 
+std::vector<ThemeSource> ReadThemeChain(const std::string& id, const std::function<std::optional<ThemeSource>(const std::string&)>& read) {
+  std::vector<ThemeSource> chain;
+  std::string next = id;
+  while (!next.empty() && !IsShippedThemeId(next) && chain.size() <= kMaxThemeBaseDepth &&
+         std::none_of(chain.begin(), chain.end(), [&](const ThemeSource& had) { return had.id == next; })) {
+    std::optional<ThemeSource> source = read(next);
+    if (!source) break;
+    OwnTheme theme{&*source, std::nullopt};
+    const ThemeFile file = ReadOwnLayer(theme, {});
+    next = file.ok && file.base_error.empty() ? file.base : std::string();
+    chain.push_back(std::move(*source));
+  }
+  return chain;
+}
+
 UserThemeResult ResolveOmarchyTheme(OmarchyPaletteRead read, std::string colors, bool light_mode_file, const std::map<std::string, ThemeFile, std::less<>>& shipped) {
   UserThemeResult result;
   if (read == OmarchyPaletteRead::kAbsent) {

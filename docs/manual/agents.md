@@ -55,6 +55,7 @@ crescent status               # is it running, its version and protocol, and its
 crescent instances            # every running Crescent: process id, channel and data folder
 crescent commands run tab.new # run one of Crescent's commands by its id
 crescent theme render --check # what the theme templates would write; also theme render
+crescent theme look harbor    # draw a theme that need not be in use, and check its contrast
 crescent tabs list            # the tabs; also spaces list, pins list and folders list
 crescent tabs open https://example.com/   # also tabs close, archive and mute
 crescent spaces switch Work   # also spaces new
@@ -83,6 +84,7 @@ With it on, a program of your own user can ask the browser these things:
 | `status` | Gives its version, the protocol versions it speaks and its Profiles: each one's folder name and name, whether it is open, and whether it is the active one. |
 | `config reload` | Reads the config folder again now, and then answers with each file's state and its problems. `ok` is true when no file has a problem. |
 | `theme check`, `theme render` | Says what the [theme templates](themes.md#theme-templates) would write, or renders them now, with the theme the browser shows. `theme check` writes nothing. `ok` is false when a template does not render, `local/themed.toml` does not read, a target was refused or could not be written, the note of what was written could not be saved, or the `themed-written` hook is paused. A target left alone because you changed it is not a failure, and no request through here can replace such a file: only **Replace** in Settings > Appearance does. `theme check` and `--check` make and change nothing (the control channel still logs the request). |
+| `theme look` | Draws one theme with sample words, light and dark, and measures its contrast. The theme need not be in use, and nothing in the browser changes. As for every verb, the [script log](#the-script-log) gets its line. See [Look at a theme before you use it](themes.md#look-at-a-theme-before-you-use-it). |
 | `commands list` | Gives every browser command: its id, its name and its class (`safe`, `ask` or `never`), which says what `commands run` needs for it. |
 | `commands run` | Runs one command by its id, in the front window of the Profile (or the window named with `--window`). |
 | `tabs list`, `spaces list`, `pins list`, `folders list` | Lists the Profile's tabs, Spaces, pins or folders. See [Listing what you have](#listing-what-you-have). |
@@ -586,6 +588,12 @@ Every command ends with one of these codes. A command that does not exist ends w
 | `theme render` | 3 | No browser got the request: none is running for that data folder, its files or its socket are not safe to use, or it closed the connection first. |
 | `theme render` | 4 | The browser refused: a grant is missing or was denied. |
 | `theme render` | 5 | The tool and the running browser speak different versions of the protocol. |
+| `theme look` | 0 | The pictures were written, and every contrast check passed. |
+| `theme look` | 1 | The pictures were written and a contrast check failed; or there is no such theme, it has a mistake and does not load, a picture could not be written, another look is being drawn, the browser answered with an error, its reply could not be used, or it did not answer in time. |
+| `theme look` | 2 | The command was used wrongly (no folder can have that name, --out is no folder that is there, or it holds a file with the name of one of the pictures), or CRESCENT_USER_DATA_DIR, CRESCENT_CONTROL_ENDPOINT or CRESCENT_CAUSE holds something that cannot be used. |
+| `theme look` | 3 | No browser got the request: none is running for that data folder, its files or its socket are not safe to use, or it closed the connection first. |
+| `theme look` | 4 | The browser refused: a grant is missing or was denied. |
+| `theme look` | 5 | The tool and the running browser speak different versions of the protocol. |
 | `status` | 0 | The browser answered. |
 | `status` | 1 | The browser answered with an error, its reply could not be used, it did not answer in time, or it closed the connection after it got the request, so it may have acted. |
 | `status` | 2 | The command was used wrongly, or CRESCENT_USER_DATA_DIR, CRESCENT_CONTROL_ENDPOINT or CRESCENT_CAUSE holds something that cannot be used. |

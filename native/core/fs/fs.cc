@@ -6,6 +6,7 @@
 #include <fcntl.h>
 #include <limits.h>
 #include <stdlib.h>
+#include <sys/param.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -682,6 +683,23 @@ Folder Folder::Open(const std::string& path, OpenResult* result, int* error, boo
     *result = OpenResult::kDenied;
   }
   return Folder();
+}
+
+std::string Folder::PathNow() const {
+  std::string path;
+#if defined(__APPLE__)
+  char buffer[MAXPATHLEN];
+  if (fcntl(fd_, F_GETPATH, buffer) == 0) path = buffer;
+#elif defined(__linux__)
+  char buffer[PATH_MAX];
+  const ssize_t length = readlink(("/proc/self/fd/" + std::to_string(fd_)).c_str(), buffer, sizeof(buffer));
+  if (length > 0 && static_cast<size_t>(length) < sizeof(buffer)) path.assign(buffer, static_cast<size_t>(length));
+#endif
+  // A removed folder still has an answer.
+  Identity there;
+  const std::optional<Identity> own = Id();
+  if (path.empty() || !own || !IdentityOf(path, &there) || there != *own) return std::string();
+  return path;
 }
 
 bool Folder::Own(Ownership* ownership, int* error) const {

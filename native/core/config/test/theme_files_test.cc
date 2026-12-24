@@ -507,6 +507,34 @@ void TestBase(const std::filesystem::path& folder) {
   const std::vector<UserThemeResult> capped =
       ResolveUserThemes({Folder("a", "name = \"A\"\nbase = \"zz\"\n"), Folder("b", "name = \"B\"\nbase = \"a\"\n")}, shipped, {"zz"});
   Check(capped[0].status.error == past && capped[1].status.error == past, "a base past the cap: " + capped[0].status.error);
+
+  // One theme alone: only its chain is asked for, each once, and it comes to what it is among all of them.
+  std::vector<ThemeSource> all = chain;
+  for (ThemeSource& more : std::vector<ThemeSource>{Folder("a", "name = \"A\"\nrules = \"lumen\"\nbase = \"b\"\n"), Folder("b", "name = \"B\"\nbase = \"c\"\n"),
+                                                    Folder("c", "name = \"C\"\nbase = \"b\"\n"), Folder("lost", "name = \"L\"\nbase = \"gone\"\n"),
+                                                    Folder("late", "name = \"L\"\nbase = \"zz\"\n"), Folder("odd", "name = \n"), Folder("on-odd", "name = \"O\"\nbase = \"odd\"\n"),
+                                                    Folder("t6", "name = \"6\"\nbase = \"t5\"\n"), Folder("plain", "name = \"P\"\nrules = \"lumen\"\n")}) {
+    all.push_back(std::move(more));
+  }
+  const std::vector<UserThemeResult> among = ResolveUserThemes(all, shipped, {"zz"});
+  const std::map<std::string, std::vector<std::string>> asked_for = {
+      {"t1", {"t1"}}, {"t3", {"t3", "t2", "t1"}}, {"t5", {"t5", "t4", "t3", "t2", "t1"}}, {"t6", {"t6", "t5", "t4", "t3", "t2"}}, {"a", {"a", "b", "c"}}, {"b", {"b", "c"}},
+      {"lost", {"lost", "gone"}}, {"late", {"late", "zz"}}, {"odd", {"odd"}}, {"on-odd", {"on-odd", "odd"}}, {"plain", {"plain"}}};
+  for (size_t at = 0; at < all.size(); ++at) {
+    std::vector<std::string> asked;
+    const std::vector<ThemeSource> alone = ReadThemeChain(all[at].id, [&](const std::string& id) -> std::optional<ThemeSource> {
+      asked.push_back(id);
+      for (const ThemeSource& source : all) {
+        if (source.id == id) return source;
+      }
+      return std::nullopt;
+    });
+    if (const auto expected = asked_for.find(all[at].id); expected != asked_for.end()) Check(asked == expected->second, all[at].id + ": only its chain is read");
+    const UserThemeResult result = ResolveUserThemes(alone, shipped, {"zz"}).front();
+    Check(result.status == among[at].status && result.theme.rules == among[at].theme.rules && ShadeIds(result.theme) == ShadeIds(among[at].theme),
+          all[at].id + ": as it is among the others: " + result.status.error + " / " + among[at].status.error);
+  }
+  Check(ReadThemeChain("gone", [](const std::string&) { return std::optional<ThemeSource>(); }).empty(), "a theme that is not there has no chain");
   Check(one("name = \"Mine\"\nbase = \"My Theme\"\n").status.error.find("base must be a theme's folder name") == 0, "an unusable base");
   const std::vector<UserThemeResult> broken = ResolveUserThemes({Folder("broken", "name = \n"), {"unread", std::string(), "its file cannot be read"},
                                                                  Folder("nameless", "rules = \"lumen\"\n"), Folder("neon", "name = \"N\"\nrules = \"neon\"\n"),

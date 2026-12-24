@@ -13,7 +13,8 @@
 class BrowserView;
 class BrowserWindowInterface;
 class Profile;
-namespace gfx { class Canvas; class ImageSkia; class RectF; struct VectorIcon; }
+class SkBitmap;
+namespace gfx { class Canvas; class ImageSkia; class Point; class RectF; struct VectorIcon; }
 namespace views { class View; }
 namespace crescent {
 struct ThemeSettings;
@@ -22,6 +23,10 @@ enum class AppearanceMode;
 // A miniature window in the theme (sidebar, content card) for Settings, `width` by `height` drawn at `scale` pixels a point.
 gfx::ImageSkia BuildThemePreview(const ThemeSettings& settings, bool system_dark, int width,
                                  int height, float scale = 1.f);
+// The larger drawing that `crescent theme look` writes: a made-up window in these colours, kThemeLookWidth by kThemeLookHeight (theme_checks.h) at one pixel a
+// point. Every word in it is fixed: no tab, Space, name or setting of anybody's is in it. Needs no window and changes nothing; the UI thread, as
+// every text drawn with gfx::FontList.
+SkBitmap BuildThemeLook(const ThemeTokens& tokens);
 inline constexpr int kSidebarFacetWashViewId = 2188;
 inline constexpr int kCreateSpacePanelViewId = 2184;  // space_theme_editor.cc
 // A paint-only, event-transparent, layout-ignored backdrop for the vertical

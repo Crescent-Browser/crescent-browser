@@ -24,6 +24,8 @@ CRESCENT_VERB("config.reload", "config reload", kWrite, "config.reload", "", "",
 CRESCENT_VERB("theme.check", "theme check", kRead, "status", "", "", "Say what the theme templates would write, and write nothing", Args(May("template", kString)))
 CRESCENT_VERB("theme.render", "theme render", kWrite, "config.reload", "", "", "Render the theme templates now, to themed/out/ and to the files local/themed.toml names",
               Args(May("template", kString)))
+// A read, like `theme check`: it changes nothing and writes only the usual line in the script log, and the pictures hold only the theme's colours and fixed words. The caller writes the files.
+CRESCENT_VERB("theme.look", "theme look", kRead, "status", "", "", "Draw a theme that need not be in use, and check its contrast", Args(Need("theme", kString)))
 CRESCENT_VERB("mods.list", "mods list", kRead, "status", "", "", "Say which mods are on in the Profile", Args())
 // Code from elsewhere goes to quarantine and nowhere else: a person reviews it in Crescent's own window, and no verb approves it or turns it on.
 CRESCENT_VERB("mods.add", "mods add", kWrite, "mods.add", "", "", "Put a mod from a folder or a git address where a person reviews it", Args(Need("source", kString)))

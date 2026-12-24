@@ -3,7 +3,8 @@
 // the grant (control_grants.h) with the browser's own prompt where one is missing, the verb's handler, and one line of the script log, written before the reply
 // goes. UI thread only.
 //
-// The verbs so far: status, config reload, commands list, commands run, the four lists (tabs, spaces, pins and folders: native/core/control/listing.h), log,
+// The verbs so far: status, config reload, theme check, render and look, commands list, commands run, the four lists (tabs, spaces, pins and folders:
+// native/core/control/listing.h), log,
 // and the actions on tabs, Spaces, pins and folders (tabs open, close, archive, mute and move, spaces new and switch, pins add and move, pin, folders new and
 // move: native/core/control/actions.h), the page sessions (open, back, forward, reload, close and tab: native/core/control/page_verbs.h) and the reads of a page
 // (snapshot, get, is and wait: native/core/control/page_read.h and page_reader.h). Another verb of
@@ -27,8 +28,11 @@
 #include "base/callback_list.h"
 #include "base/functional/callback.h"
 #include "base/memory/raw_ptr.h"
+#include "base/memory/ref_counted.h"
+#include "base/memory/scoped_refptr.h"
 #include "base/memory/weak_ptr.h"
 #include "base/sequence_checker.h"
+#include "base/synchronization/atomic_flag.h"
 #include "base/time/tick_clock.h"
 #include "base/time/time.h"
 #include "base/timer/timer.h"
@@ -96,6 +100,13 @@ class ControlHost : public control::ActionHost, public control::PageHost, public
   // runs once, later, with what the pass did, or with none when this browser has no theme templates running yet. Nothing else is asked of the pass: a Replace or a Leave
   // is the person's, from Settings (crescent/themed_service.h, Answer), and no verb carries one.
   virtual void RenderThemes(bool check, const std::string& only, base::OnceCallback<void(std::optional<config::ThemedStatus>)> done) = 0;
+  // Set, on the UI thread, once nobody wants a look any more: its caller went, its time is over, or the scripts were stopped. Any thread may ask.
+  using LookStop = base::RefCountedData<base::AtomicFlag>;
+  // `theme look`: draws the theme with this id (config::IsThemeId), which need not be in use, and works out its checks. `done` runs once, later or during the call,
+  // with why not or with the look, also when `stop` was set meanwhile: the dispatcher counts the looks that have not answered. `stop` is asked before each step, and a
+  // stopped look goes no further. A look does not hold up the browser's shutdown. Nothing the person sees or has set changes: no theme is installed, and no window,
+  // event or hook hears of it. Nothing is written but the control channel's usual line in the script log, which is not the host's. A host that cannot says so.
+  virtual void LookAtTheme(const std::string& id, scoped_refptr<LookStop> stop, base::OnceCallback<void(std::optional<control::Error>, control::ThemeLook)> done);
   // `mods add` (`source`) and `mods update` (`update_id`): puts a version where a person reviews it (crescent/mods_add.h), and never approves or turns on. `done` has why
   // not, or nothing and the version. A host that cannot says so.
   virtual void AddMod(const std::string& source, const std::string& update_id, base::OnceCallback<void(std::string, control::ModAdded)> done);
@@ -125,6 +136,8 @@ class ControlDispatcher {
   // What `log` reads, and how long a reply's line may be (tests give a shorter one).
   void SetLogReader(ReadLog read_log) { read_log_ = std::move(read_log); }
   void SetReplyLimit(size_t limit) { reply_limit_ = limit; }
+  // How long a `theme look` may take (tests give a shorter one).
+  void SetLookLimit(base::TimeDelta limit) { look_limit_ = limit; }
 
   // The browser's version, as the hello and `status` give it.
   void SetVersion(std::string version) { version_ = std::move(version); }
@@ -279,6 +292,15 @@ class ControlDispatcher {
   void Reloaded(Pending pending);
   void ThemeRendered(Pending pending, std::optional<config::ThemedStatus> status);
   void ModAddDone(Pending pending, std::string error, control::ModAdded added);
+  // ---- `theme look` ----
+  // One look at a time, whoever asks, and a rest after each, so that a program that asks again and again leaves the UI thread to the person: another caller gets
+  // `busy`. A look that takes longer than look_limit_ is answered `timeout`, told to stop, and makes room for the next; what it still answers is thrown away. The host may
+  // be stuck in it (a theme on a volume that does not answer), so at most kMostLooks are at the host at once: beyond that it is `busy` too.
+  void StartLook(Pending pending);
+  void BeginLook();
+  void LookDone(uint64_t number, std::optional<control::Error> error, control::ThemeLook look);
+  // The caller that waits for a look, if there is one, gets this instead, and the look is told to stop.
+  void EndLook(control::Error error);
   void LogRead(Pending pending, std::vector<std::string> lines);
   // What a list or `log` may show this request's caller.
   control::ListContext ListContextFor(const Pending& pending) const;
@@ -321,6 +343,15 @@ class ControlDispatcher {
   std::map<uint64_t, Reading> reading_;
   control::PageSessions pages_;
   base::RepeatingTimer sweep_;
+
+  std::optional<Pending> look_;        // who waits for a look
+  scoped_refptr<ControlHost::LookStop> look_stop_;  // of the look the host is at for them; null before it is asked
+  uint64_t look_number_ = 0;           // of that look
+  size_t looks_out_ = 0;               // the looks the host has not answered: that one, and those that were given up
+  base::TimeTicks look_ended_;         // when the last one was answered or given up
+  base::OneShotTimer look_rest_;       // until the next look may begin
+  base::OneShotTimer look_timer_;      // until the caller is told that it takes too long
+  base::TimeDelta look_limit_ = base::Seconds(10);
 
   SEQUENCE_CHECKER(sequence_checker_);
   base::WeakPtrFactory<ControlDispatcher> weak_{this};

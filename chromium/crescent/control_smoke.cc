@@ -236,6 +236,14 @@ struct HostState {
   // For the theme verbs: each time the host was asked to render the theme templates ("check" or "render", then the template, or "*"), and what it answers.
   std::vector<std::string> themes;
   bool themes_running = true;
+  // `theme look`: what was asked for and when, what is answered, and the answers held back.
+  std::vector<std::string> looks;
+  std::vector<base::TimeTicks> looks_at;
+  std::optional<control::Error> look_error;
+  control::ThemeLook look;
+  bool hold_looks = false;
+  std::vector<base::OnceClosure> held_looks;
+  std::vector<scoped_refptr<crescent::ControlHost::LookStop>> look_stops;  // of each look, in order
 
   // The listed tab with this id in the window with this number, in any Profile's facts.
   control::TabFacts* Listed(const std::string& window, const std::string& id) {
@@ -496,6 +504,18 @@ class FakeHost : public crescent::ControlHost {
     config::ThemedStatus status;
     status.checked = check;
     std::move(done).Run(std::move(status));
+  }
+  void LookAtTheme(const std::string& id, scoped_refptr<LookStop> stop,
+                   base::OnceCallback<void(std::optional<control::Error>, control::ThemeLook)> done) override {
+    state_->looks.push_back(id);
+    state_->look_stops.push_back(std::move(stop));
+    state_->looks_at.push_back(base::TimeTicks::Now());
+    base::OnceClosure answer = base::BindOnce(std::move(done), state_->look_error, state_->look);
+    if (state_->hold_looks) {
+      state_->held_looks.push_back(std::move(answer));
+      return;
+    }
+    base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE, std::move(answer));
   }
   void ShowSessions(const std::vector<control::HeldTab>& tabs, size_t sessions, const std::vector<std::string>& places) override {
     state_->held.clear();
@@ -785,6 +805,7 @@ struct World {
     }
     options.prompt_hold = hold;
     options.reply_limit = reply_limit;
+    options.look_limit = look_limit;
     options.config = config_service->AsWeakPtr();
     options.read_version = base::BindRepeating([] { return std::string("9.9.9-smoke"); });
     options.clock = &clock;
@@ -845,6 +866,7 @@ struct World {
   const scoped_refptr<FakeKeys> keys = base::MakeRefCounted<FakeKeys>();
   base::TimeDelta hold = base::Seconds(30);
   size_t reply_limit = control::kMaxReplyLine;
+  base::TimeDelta look_limit = base::Seconds(10);
   base::TimeDelta retry_every = base::Hours(1);  // so that only what a check does makes a save try again
   bool plain_grants = false;
   bool memory_only = false;
@@ -1193,6 +1215,141 @@ void ThemeVerbs() {
   world.host.themes_running = false;
   const cli::CallResult none = Call(world, "theme.render");
   Check(Code(none) == "internal" && none.error->message.find("no theme templates running") != std::string::npos, "with no theme templates running it says so: " + Code(none));
+}
+
+control::ThemeLook GoodLook() {
+  control::ThemeLook look;
+  look.id = "harbor";
+  look.name = "Harbor";
+  look.pictures = {{"light", 960, 600, 3, "AAAA"}, {"dark", 960, 600, 3, "BBBB"}};
+  look.checks = {{"dark", "dim text on sidebar", 2.6, 3.0}};
+  return look;
+}
+
+std::string LookLine(const std::string& id) { return "{\"v\":1,\"id\":\"" + id + "\",\"verb\":\"theme.look\",\"args\":{\"theme\":\"harbor\"}}\n"; }
+
+// `theme look`: nobody is asked, the host hears the name alone, one look is drawn at a time with a rest between two, and none holds the channel up: one that nobody
+// waits for any more is told to stop and makes room for the next.
+void ThemeLooks() {
+  const auto stopped = [](const World& world, size_t at) { return at < world.host.look_stops.size() && world.host.look_stops[at]->data.IsSet(); };
+  Json harbor = Json::MakeObject();
+  harbor.Set("theme", Json(std::string("harbor")));
+  {
+    World world;
+    world.host.look = GoodLook();
+    Check(world.Listen(), "listening");
+    const cli::CallResult drawn = Call(world, "theme.look", harbor);
+    Check(!drawn.error && Text(drawn.data, "id") == "harbor" && Member(drawn.data, "passed") && !Truth(drawn.data, "passed"), "theme look answers: " + Written(drawn.data));
+    const Json* const pictures = Member(drawn.data, "pictures");
+    Check(pictures && pictures->is_array() && pictures->items().size() == 2 && Text(pictures->items()[1], "png") == "BBBB", "with both pictures");
+    Check(world.host.looks == std::vector<std::string>({"harbor"}) && world.host.shown == 0 && !world.host.prompt, "the host heard the name, and nobody was asked");
+    for (const char* odd : {"", "..", "../harbor", "Harbor", "har bor"}) {
+      Json named = Json::MakeObject();
+      named.Set("theme", Json(std::string(odd)));
+      Check(Code(Call(world, "theme.look", named)) == "bad_args", std::string("no theme's name: ") + odd);
+    }
+    Json with_path = Json::MakeObject();
+    with_path.Set("theme", Json(std::string("harbor")));
+    with_path.Set("out", Json(std::string("/tmp")));
+    Check(Code(Call(world, "theme.look", with_path)) == "bad_args", "a path is not taken");
+    Check(Code(Call(world, "theme.look")) == "bad_args", "nor a look at nothing");
+    Check(world.host.looks.size() == 1, "the host did not hear of them");
+
+    // The second waits its rest, however fast it is asked for.
+    Check(!Call(world, "theme.look", harbor).error && !Call(world, "theme.look", harbor).error, "one after the other");
+    Check(world.host.looks_at.size() == 3 && world.host.looks_at[2] - world.host.looks_at[1] >= base::Milliseconds(250), "with a rest between them");
+
+    world.host.look_error = control::MakeError(control::ErrorCode::kNotFound, "There is no theme of that name.");
+    Check(Code(Call(world, "theme.look", harbor)) == "not_found", "the host's reason is the answer");
+    world.host.look_error.reset();
+    // By the picture's own size: its text is as long as that of one of just 2 MiB.
+    world.host.look.pictures[1].bytes = control::kMaxThemeLookPictureBytes + 1;
+    world.host.look.pictures[1].png.assign((control::kMaxThemeLookPictureBytes + 2) / 3 * 4, 'A');
+    Check(Code(Call(world, "theme.look", harbor)) == "too_large", "a picture over 2 MiB is not sent");
+    world.host.look.pictures.clear();
+    Check(Code(Call(world, "theme.look", harbor)) == "internal", "nor a look without one");
+    Check(world.host.look_stops.size() == world.host.looks.size() && !stopped(world, 0) && !stopped(world, 1), "none that was waited for is told to stop");
+  }
+  {
+    // One at a time, whoever asks. The rest of the channel goes on.
+    World world;
+    world.host.look = GoodLook();
+    world.host.hold_looks = true;
+    Check(world.Listen(), "listening");
+    Raw first(world.SocketFile());
+    Check(!first.Greet(world.Token()).empty() && first.Write(LookLine("1")) && Until([&world] { return world.host.held_looks.size() == 1; }), "a look is being drawn");
+    Check(Code(Call(world, "theme.look", harbor)) == "busy" && world.host.looks.size() == 1, "another caller is told, and the host is not asked again");
+    Check(!Call(world, "status").error, "other verbs are answered");
+    std::move(world.host.held_looks[0]).Run();
+    const std::optional<control::Reply> reply = first.Reply();
+    Check(reply && reply->ok && reply->id == "1", "the first has its answer");
+
+    // Who asked goes away: the look is told to stop, and the next caller has theirs drawn while the host is still at the first.
+    world.host.held_looks.clear();
+    auto gone = std::make_unique<Raw>(world.SocketFile());
+    Check(!gone->Greet(world.Token()).empty() && gone->Write(LookLine("2")) && Until([&world] { return world.host.held_looks.size() == 1; }), "another look");
+    gone.reset();
+    Check(Until([&world] { return Read(world.LogFile()).find("connection_lost") != std::string::npos; }), "its caller went away, and the log says so");
+    Check(!stopped(world, 0) && stopped(world, 1), "the look nobody waits for is told to stop");
+    world.host.look.name = "The next";
+    Raw next(world.SocketFile());
+    Check(!next.Greet(world.Token()).empty() && next.Write(LookLine("4")) && Until([&world] { return world.host.held_looks.size() == 2; }), "the place is free");
+    std::move(world.host.held_looks[0]).Run();
+    Settle();
+    Check(!stopped(world, 2), "the late answer ends nothing of the next look");
+    std::move(world.host.held_looks[1]).Run();
+    const std::optional<control::Reply> named = next.Reply();
+    Check(named && named->ok && named->id == "4" && Text(named->data, "name") == "The next", "whose caller gets their own look, not the late one");
+  }
+  {
+    // Stop all scripts.
+    World world;
+    world.host.look = GoodLook();
+    world.host.hold_looks = true;
+    Check(world.Listen(), "listening");
+    Raw caller(world.SocketFile());
+    Check(!caller.Greet(world.Token()).empty() && caller.Write(LookLine("5")) && Until([&world] { return world.host.held_looks.size() == 1; }), "a look is being drawn");
+    world.service->StopAllScripts();
+    Check(stopped(world, 0), "Stop all tells it to stop, at once");
+    world.host.hold_looks = false;
+    Check(!Call(world, "theme.look", harbor).error, "and the place is free");
+  }
+  {
+    // One that takes too long.
+    World world;
+    world.host.look = GoodLook();
+    world.host.hold_looks = true;
+    world.look_limit = base::Milliseconds(100);
+    Check(world.Listen(), "listening");
+    Check(Code(Call(world, "theme.look", harbor)) == "timeout", "a look that is not done in time");
+    Check(stopped(world, 0), "is told to stop");
+    // The place is free again, though the host is stuck in the first (a theme on a volume that does not answer).
+    world.host.hold_looks = false;
+    Check(!Call(world, "theme.look", harbor).error && world.host.looks.size() == 2, "and the next is drawn");
+    // Two that are stuck are the most there are.
+    world.host.hold_looks = true;
+    Check(Code(Call(world, "theme.look", harbor)) == "timeout" && stopped(world, 2), "a second that is stuck");
+    const cli::CallResult full = Call(world, "theme.look", harbor);
+    Check(Code(full) == "busy" && full.error->message.find("still waits") != std::string::npos && world.host.looks.size() == 3, "and there is no third: " + Code(full));
+    Check(!Call(world, "status").error, "other verbs are answered");
+    std::move(world.host.held_looks[0]).Run();
+    world.host.hold_looks = false;
+    Check(!Call(world, "theme.look", harbor).error && world.host.looks.size() == 4, "one of them ends, however late, and there is room");
+  }
+  {
+    // A browser that quits while a theme is drawn.
+    World world;
+    world.host.look = GoodLook();
+    world.host.hold_looks = true;
+    Check(world.Listen(), "listening");
+    Raw caller(world.SocketFile());
+    Check(!caller.Greet(world.Token()).empty() && caller.Write(LookLine("3")) && Until([&world] { return world.host.held_looks.size() == 1; }), "a look is being drawn");
+    world.service.reset();
+    Check(stopped(world, 0), "which is told to stop");
+    std::move(world.host.held_looks[0]).Run();
+    Settle();
+    Check(caller.ReadToEnd().has_value(), "the connection ends, and the drawing that comes late is dropped");
+  }
 }
 
 void Refusals() {
@@ -4879,6 +5036,7 @@ int main(int argc, char** argv) {
   TheSwitchAndTheFiles();
   HappyPath();
   ThemeVerbs();
+  ThemeLooks();
   Refusals();
   WrongTokens();
   EightConnections();

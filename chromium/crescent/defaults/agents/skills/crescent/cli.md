@@ -1,7 +1,7 @@
 <!-- Copyright 2026 Crescent Authors. MIT License. -->
 # Use the running browser
 
-`crescent` also talks to the Crescent that is running: it lists and moves tabs, and opens, reads and acts on pages. This is for work in the browser. To change how Crescent looks or behaves, edit its files instead (the other guides).
+`crescent` also talks to the Crescent that is running: it lists and moves tabs, and opens, reads and acts on pages. This is for work in the browser. To change how Crescent looks or behaves, edit its files instead (the other guides). To see a theme that you made, use `crescent theme look <id>` ([themes.md](themes.md)).
 
 ## Before you start
 
