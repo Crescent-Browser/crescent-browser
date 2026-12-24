@@ -13,7 +13,7 @@ Code from elsewhere waits in the folder `Crescent Sync/incoming/` inside Crescen
 * At most five versions of one item are kept, and 64 MiB in all. A version you approved is never the one that is dropped to make room.
 * Nothing that loads or runs code looks there: not the mods, not the SuperBoosts, not your scripts and hooks, not the file watcher. They look in your config folder only.
 
-A mod comes in with `crescent mods add <folder | https git address>`, and a newer version with `crescent mods update <id>` ([mods](mods.md#adding-a-mod-from-a-folder-or-a-git-repository)). Both only put it here. There is no command yet for a SuperBoost or a script. Records from other computers and bundles come later. Hooks are not taken from elsewhere at all.
+A mod comes in with `crescent mods add <folder | https git address>`, and a newer version with `crescent mods update <id>` ([mods](mods.md#adding-a-mod-from-a-folder-or-a-git-repository)). Both only put it here. A [shared file](share-setup.md) can bring in a mod, or a SuperBoost with code in it: what you tick there comes here too. Records from other computers come later. Hooks are not taken from elsewhere at all.
 
 ## Looking at it
 

@@ -90,6 +90,7 @@ BundleRestsOn SavedKeysRest(const BundleHere& here) {
 constexpr char kThemesInUse[] = "the themes in use";
 constexpr char kWordsInUse[] = "the words of the search engines";
 constexpr char kKeysInUse[] = "the keys in use";
+constexpr char kSitesInUse[] = "the sites of the SuperBoosts";
 // Only the names a write brings: what a write before it adds to the list is no reason to stop. A theme that is written puts its base in use.
 BundleRestsOn NotInUse(std::string list, std::vector<std::string> names) {
   BundleRestsOn rests;
@@ -97,6 +98,12 @@ BundleRestsOn NotInUse(std::string list, std::vector<std::string> names) {
   rests.path = std::move(list);
   rests.names = std::move(names);
   return rests;
+}
+// As bundle_rules.cc writes a site: "*.example.com" is with its subdomains.
+std::vector<BoostSite> SitesOf(const std::vector<std::string>& texts) {
+  std::vector<BoostSite> sites;
+  for (const std::string& text : texts) sites.push_back(text.starts_with("*.") ? BoostSite{text.substr(2), true} : BoostSite{text, false});
+  return sites;
 }
 bool SameName(const std::string& a, const std::string& b) {
   if (a == b) return true;
@@ -113,7 +120,12 @@ bool IsNotInUse(const BundleHere& here, const BundleRestsOn& rests) {
   if (rests.path == kThemesInUse) return none(here.themes_in_use, SameName);
   if (rests.path == kWordsInUse) return none(here.search_keywords, [](const std::string& word, const std::string& name) { return FoldName(word) == name; });
   if (rests.path == kKeysInUse) return none(here.keys_in_use, [&](const KeyChord& chord, const std::string& name) { return KeyChordText(chord, here.os) == name; });
+  if (rests.path == kSitesInUse) return here.boost_sites && SitesInBoth(SitesOf(rests.names), *here.boost_sites).empty();
   return false;
+}
+// Whether the list is known and has every one of the names. Only the sites are asked for in this way: that a SuperBoost is there already is said beside the item.
+bool IsInUse(const BundleHere& here, const BundleRestsOn& rests) {
+  return rests.path == kSitesInUse && here.boost_sites && SitesInBoth(SitesOf(rests.names), *here.boost_sites).size() == rests.names.size();
 }
 
 struct NamedText {
@@ -296,8 +308,27 @@ class Judge {
     }
   }
 
+  // What was said of the sites of a SuperBoost: which of them one here is for already, and that no other is. A site that only a SuperBoost of this file is for (`added`: those that
+  // are written before) is in neither list, as that one may not have been written.
+  std::vector<BundleRestsOn> SitesRest(const std::vector<BoostSite>& sites, const std::vector<BoostSite>& added) const {
+    std::vector<std::string> taken, free;
+    for (const BoostSite& site : sites) {
+      const std::string text = (site.subdomains ? "*." : "") + site.host;
+      if (!SitesInBoth({site}, *here_.boost_sites).empty()) taken.push_back(text);
+      else if (SitesInBoth({site}, added).empty()) free.push_back(text);
+    }
+    std::vector<BundleRestsOn> rests = {NotInUse(kSitesInUse, std::move(free))};  // also with no name in it: the sites here still have to be known
+    if (!taken.empty()) {
+      rests.push_back(NotInUse(kSitesInUse, std::move(taken)));
+      rests.back().state = BundleRestsOn::State::kInUse;
+    }
+    return rests;
+  }
+
   void Boosts() {
     std::vector<std::string> names = here_.boost_names.names, written = names;  // `written`: without those that go to quarantine
+    std::vector<BoostSite> added;                                               // the sites of those that are written
+    std::vector<std::vector<BoostSite>> review_sites;                           // of each review
     for (const size_t i : Of(BundleKind::kBoost)) {
       const std::string& id = items_[i].id;
       BoostJudged judged = JudgeBoost(id, items_[i].files, here_.os);
@@ -325,17 +356,26 @@ class Judge {
       }
       plan_[i].view = ViewOfBoost(id, judged);
       for (const std::string& site : judged.boost ? SitesInBoth(judged.boost->sites, *here_.boost_sites) : std::vector<std::string>()) {
-        plan_[i].view.facts.push_back("A SuperBoost here is for " + Exact(site) + " already. The command \"SuperBoost on This Site\" asks which one you mean from then on");
+        plan_[i].view.facts.push_back("A SuperBoost here is for " + Exact(site) + " already. The command \"SuperBoost on This Site\" can ask which one you mean from then on");
       }
+      std::vector<BoostSite> sites = judged.boost ? judged.boost->sites : std::vector<BoostSite>();
       if (judged.code) {
+        review_sites.push_back(std::move(sites));
         ReviewFolder(i, CodeKind::kBoost, std::move(judged.files), std::move(judged.trust.hash), {});
       } else {
-        AddFolder(i, std::move(judged.files), {NoOther(BundleKind::kBoost, written)});
+        std::vector<BundleRestsOn> rests_on = SitesRest(sites, added);
+        rests_on.insert(rests_on.begin(), NoOther(BundleKind::kBoost, written));
+        AddFolder(i, std::move(judged.files), std::move(rests_on));
         written.push_back(id);
+        added.insert(added.end(), sites.begin(), sites.end());
       }
       names.push_back(id);
     }
-    for (BundleReview& review : writes_.review) review.rests_on = {NoOther(BundleKind::kBoost, written)};  // reviews come after every folder
+    for (size_t i = 0; i < writes_.review.size(); ++i) {  // reviews come after every folder
+      std::vector<BundleRestsOn>& rests_on = writes_.review[i].rests_on;
+      rests_on = SitesRest(review_sites[i], added);
+      rests_on.insert(rests_on.begin(), NoOther(BundleKind::kBoost, written));
+    }
   }
 
   void Mods() {
@@ -894,6 +934,7 @@ bool IsStillSo(const BundleRestsOn& rests, const BundleHere& now) {
       }
       return false;
     case BundleRestsOn::State::kNotInUse: return IsNotInUse(now, rests);
+    case BundleRestsOn::State::kInUse: return IsInUse(now, rests);
     case BundleRestsOn::State::kFact: return !rests.hash.empty() && (rests == CommandContextRest(now) || rests == SavedKeysRest(now));
   }
   return false;
@@ -905,7 +946,7 @@ std::string BundleChangedSince(const std::vector<BundleRestsOn>& rests_on, const
   if (rests_on.empty()) return "was not written: nothing says what it rests on";
   for (const BundleRestsOn& rests : rests_on) {
     if (IsStillSo(rests, now)) continue;
-    return "was not written: " + rests.path + (rests.state == BundleRestsOn::State::kFact || rests.state == BundleRestsOn::State::kNotInUse ? " have" : " has") + " changed since";
+    return "was not written: " + rests.path + (rests.state == BundleRestsOn::State::kFact || rests.state == BundleRestsOn::State::kNotInUse || rests.state == BundleRestsOn::State::kInUse ? " have" : " has") + " changed since";
   }
   return std::string();
 }

@@ -231,6 +231,8 @@ struct ConfigServiceOptions {
   base::FilePath history_data_folder;
   // In a run with a data folder of its own, the config folder of the person's own browser, which no history is kept of here. Asked again while the browser runs. Else empty.
   base::FilePath persons_folder;
+  // This run has a data folder of its own, and yet the config folder that the person's own browser uses. It keeps no history and neither saves nor adds shared files.
+  bool persons_folder_elsewhere = false;
   // The files that this start's migrations changed (RunMigrations), by name, each with its text from before the first of them and from after the last. The history lists the two apart.
   std::map<std::string, std::pair<std::string, std::string>> migrated_texts;
   std::string migrated_folder;  // which folder that was, by volume and number (fs::FolderIdentity)
@@ -393,6 +395,9 @@ class ConfigService {
   bool may_save_themes() const { return options_.may_save_themes; }
   // The same rule, for keybindings.toml.
   bool may_change_files() const { return options_.may_save_themes; }
+  // ConfigServiceOptions::persons_folder_elsewhere: told by which folder it is, whatever name or link it was given.
+  bool persons_folder_elsewhere() const { return options_.persons_folder_elsewhere; }
+  const base::FilePath& persons_folder() const { return options_.persons_folder; }
   // The sequence everything that reads or writes the config folder runs on: theme sync's files too (crescent/theme_sync_host.h).
   scoped_refptr<base::SequencedTaskRunner> file_runner() const { return file_runner_; }
   // What config-status.json says of theme sync; none while it is off.

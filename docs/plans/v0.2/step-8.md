@@ -368,6 +368,8 @@ Lines include tests and are guesses **(U)**. Numbers start after those of the ag
 
 **If time runs out:** stop after 8.10 and 8.12. Those two answer "undo what my agent did" and "why did it crash".
 
+**8.14 is built** on `v0.2/bundle-browser` (2026-12-24), not yet compiled in Chromium. The history lists such a change as "shared file". What is different from section 5 is in `docs/implementation-status.md`.
+
 Notes for the builders:
 
 - `theme.look` is a new verb: append it to `verbs.lock`, and update the control and CLI tests that count verbs.

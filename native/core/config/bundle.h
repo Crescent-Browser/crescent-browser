@@ -35,7 +35,7 @@
 //     2. ListShareable for the rows of the dialog. Nothing is ticked.
 //     3. MakeBundle with what the person ticked, each time the ticks change: `left_out` is what stands below the list, and each of `warnings` stands beside its item, before
 //        Save… can be pressed.
-//     4. After the Save panel, write MadeBundle::text as it is. Do not build it again: it would be of another moment than the one that was shown.
+//     4. After the Save panel, write MadeBundle::text as it is, with SaveBundleFile. Do not build it again: it would be of another moment than the one that was shown.
 //   To open:
 //     1. Read the file once, at most kMaxBundleBytes + 1 bytes, and keep nothing but the Bundle that ReadBundle gives.
 //     2. Fill a BundleHere. Of the folders only Bundle::FoldersToRead() are needed: ask the file system for no other name, and never for one taken from the file by hand.
@@ -46,7 +46,7 @@
 //        fill a BundleHere once more and call BundleChangedSince with the write's own `rests_on`. An answer that is not empty: do not write it, and name it and the answer in the
 //        result. This also stops what needed a write that failed: a theme whose base is not there, the keys when the commands were not written. So go on to the next one.
 //     6. A folder: open the config folder and themes/ or superboosts/ as themselves (fs::Folder, no link followed), make a NEW folder there under a hidden name nothing has, write
-//        each file into it through its open descriptor (WriteNewFile), then put it in place in one step with RenameEntryExclusive. That never goes over anything: when the name is
+//        each file into it through its open descriptor (WriteNewFile), look that it holds exactly these, then put it in place in one step with RenameEntryExclusive. That never goes over anything: when the name is
 //        taken, or the system has no such rename, remove the hidden folder and name the item in the result. A text file: KeepConfigCopy, then PublishFile with `expects`.
 //     7. For `review`: write the files (0600) into a new private folder in the same way, and call CodeTrust::PutFromSharedFile with `hash` and the shared file's name. It compares the
 //        hash before it changes anything, and it is refused when a version that waits would have to go. Nothing of it goes to the config folder. Only the approval prompt does that.
@@ -137,6 +137,7 @@ struct BundleHereFolder {
 
 struct BundleHere {
   Os os = Os::kMac;
+  std::string problem;            // why this config folder is not used at all, as a sentence, or empty. Then everything below is not known
   BundleHereText commands;        // commands.jsonc
   BundleHereText local_commands;  // local/commands.jsonc, also where the browser does not use it yet: an entry of it counts
   BundleHereText keybindings;     // keybindings.toml
@@ -160,10 +161,11 @@ struct BundleHere {
   // The choices that Settings still holds (SettingsKeysForFile), which stand above keybindings.toml. That function gives an empty list for choices it cannot read: ask
   // ReadShortcutOverrides first, and leave this unset then.
   std::optional<std::vector<SettingsKey>> saved_keys;
-  // The sites (BoostFile::sites) of every SuperBoost that is here, on or off: "SuperBoost on This Site" asks which one is meant where there are two.
+  // The sites (BoostFile::sites) of every SuperBoost that is here, on or off: "SuperBoost on This Site" asks which one is meant where two are for the page.
+  // Of those that the browser reads (SelectBoostFolders). Not known when one of these does not load as it is on the disk: the browser then goes on with the last version that did.
   std::optional<std::vector<BoostSite>> boost_sites;
   SiteNormalizer site_normalizer;  // the browser's, or none
-  // To save only: every full path of the home folder (as $HOME says it, and with its links followed). Without one, nothing may leave.
+  // To save only: every full path of the home folder (as $HOME and the account say it, and with its links followed). Empty when one of them is not known: then nothing may leave.
   std::vector<std::string> homes;
 };
 
@@ -246,6 +248,7 @@ struct BundleRestsOn {
     kFolder,    // the folder `path` holds the theme with `hash`
     kNoOther,   // the folder `path` has no name but `names` (some may be gone) and hidden ones
     kNotInUse,  // the list `path` of BundleHere ("the themes in use") is known and has none of `names`. Others may have come to it: a theme that is written puts its base in use
+    kInUse,     // the list `path` is known and has all of `names`: the sites that a SuperBoost here is for already, as the item says
     kFact,      // `path` says what it is in words ("the shortcuts saved in Settings"): something of BundleHere that is no file, as `hash` has it
   };
   State state = State::kNotThere;

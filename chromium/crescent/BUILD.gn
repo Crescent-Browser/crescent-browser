@@ -1636,6 +1636,8 @@ portable_cpp("config_core") {
   if (!is_win) {
     deps = [ ":fs_core" ]  # the safe-mode marker (safe_mode.cc) is read through the file layer, which is POSIX only
     # A mod's folder read once, staged from what was read, and the scan of mods/ (v0.2 step 7, PR 13); the history of the config folder (step 8): the same file layer, so POSIX only.
+    # What shared files do on a disk (step 8, row 8.14) too.
+    sources += [ "native/core/config/bundle_disk.cc", "native/core/config/bundle_disk.h" ]
     sources += [
       "native/core/config/code_quarantine.cc",
       "native/core/config/code_quarantine.h",
@@ -1891,6 +1893,52 @@ if (!is_win) {
       "//components/os_crypt/async/common",
       "//components/prefs",
       "//components/prefs:test_support",
+    ]
+  }
+}
+# Shared setup files (v0.2 step 8, row 8.14): what only the browser knows of a BundleHere, and what a write asks of it (shared_files.h). The files and the writes are the core's
+# (native/core/config/bundle_disk.h). The dialogs (shared_files_dialog.cc) are compiled into //chrome/browser/ui/views/frame:browser_view by 0030-shared-files.patch.
+if (!is_win) {
+  source_set("shared_files") {
+    sources = [ "shared_files.cc", "shared_files.h" ]
+    public_deps = [ ":config_core", "//base" ]
+    deps = [
+      ":code_trust",
+      ":config_history",
+      ":config_service",
+      ":config_sync_files",
+      ":fs_core",
+      ":shortcut_prefs",
+      ":sidebar_commands",
+      ":superboost_read",
+      ":theme_files",
+      ":themes",
+      ":workspace_registry",
+      "//components/os_crypt/async/common",
+      "//components/prefs",
+      "//ui/base",
+      "//ui/events:events_base",
+    ]
+  }
+  executable("shared_files_smoke") {
+    testonly = true
+    sources = [ "shared_files_smoke.cc" ]
+    deps = [
+      ":config_core",
+      ":shared_files",
+      ":shortcut_prefs",
+      ":theme_test_support",
+      ":themes",
+      ":workspace_registry",
+      "//base",
+      "//base/test:test_support",
+      "//chrome/app:command_ids",
+      "//components/os_crypt/async/browser:test_support",
+      "//components/os_crypt/async/common",
+      "//components/prefs",
+      "//components/prefs:test_support",
+      "//ui/base",
+      "//ui/events:events_base",
     ]
   }
 }
@@ -2807,6 +2855,7 @@ source_set("sync_backups") {
   sources = [ "sync_backups.cc", "sync_backups.h" ]
   public_deps = [ "//base" ]
   if (!is_win) {
+    deps = [ ":config_core" ]  # mod_stage.h: RemoveTreeOf
     public_deps += [ ":fs_core" ]
   }
 }

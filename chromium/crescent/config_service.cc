@@ -4698,6 +4698,7 @@ void ConfigService::StartBrowserService(const base::FilePath& user_data_dir) {
 #if !BUILDFLAG(IS_WIN)
   if (may_change_files) options.history_data_folder = user_data_dir;
   options.persons_folder = PersonsFolderElsewhere();
+  options.persons_folder_elsewhere = may_change_files && !options.persons_folder.empty() && ConfigHistory::SameFolder(options.config_folder, options.persons_folder);
 #endif
   options.migrations = RunMigrations(options, &options.migrated_texts, &options.migrated_folder);
   // settings.toml is read here, once and at once, before any Profile's preferences are made: the first windows are then built from the values every Profile

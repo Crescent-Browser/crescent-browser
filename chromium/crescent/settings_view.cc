@@ -204,6 +204,7 @@
 #include <native/core/config/command_registry.h>
 #include <native/core/config/keybindings_page.h>
 #if !BUILDFLAG(IS_WIN)
+#include "crescent/shared_files_dialog.h"
 #include "crescent/code_trust_prompt.h"
 #include "crescent/config_history.h"
 #include "crescent/mods_engine.h"
@@ -4633,9 +4634,38 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
     SecretsCard();
 #if !BUILDFLAG(IS_WIN)
     ScriptsCard();
+    SharedFilesCard();
 #endif
   }
 #if !BUILDFLAG(IS_WIN)
+  // Settings > Advanced > Share your setup (docs/plans/v0.2/step-8.md, section 5; crescent/shared_files_dialog.h): the one place that opens the two dialogs.
+  void SharedFilesCard() {
+    if (browser_->GetProfile()->IsGuestSession() || browser_->GetProfile()->IsOffTheRecord()) return;
+    Header(u"Share your setup");
+    auto* card = Card();
+    const std::u16string off = crescent::SharedFilesOff();
+    auto* share = Action(card, u"Put themes, SuperBoosts, mods, commands and keys of yours in one file.", u"Share my setup…",
+                         base::BindRepeating(&SettingsView::ShareMySetup, weak_.GetWeakPtr()));
+    auto* open = Action(card, u"Look at a file somebody gave you, and add what you want from it.", u"Open a shared file…",
+                        base::BindRepeating(&SettingsView::OpenASharedFile, weak_.GetWeakPtr()));
+    share->SetEnabled(off.empty());
+    open->SetEnabled(off.empty());
+    shared_files_said_.SetView(Label(card, off.empty() ? kSharedFilesLine : off, true));
+  }
+  static constexpr char16_t kSharedFilesLine[] = u"Crescent sends nothing. Code from a shared file waits for your review and does not run before it.";
+  void ShareMySetup() {
+    if (browser_ && GetWidget()) crescent::ShareSetup(browser_, GetWidget()->GetWeakPtr(), base::BindRepeating(&SettingsView::SharedFilesSay, weak_.GetWeakPtr()));
+  }
+  void OpenASharedFile() {
+    if (browser_ && GetWidget()) crescent::OpenSharedFile(browser_, GetWidget()->GetWeakPtr(), base::BindRepeating(&SettingsView::SharedFilesSay, weak_.GetWeakPtr()));
+  }
+  // In place: a new page would lose where the person is. The line is gone when another page is shown.
+  void SharedFilesSay(const std::u16string& text) {
+    auto* line = views::AsViewClass<views::Label>(shared_files_said_.view());
+    if (!line) return;
+    line->SetText(text.empty() ? std::u16string(kSharedFilesLine) : text);
+    if (!text.empty()) GetViewAccessibility().AnnouncePolitely(text);
+  }
   // Settings > Mods > Code from elsewhere (docs/plans/v0.2/themes-boosts-mods.md, B5): what waits in quarantine, and the one way out of it, the Review dialog with its Approve.
   // It is the only way for a boost's script and a script too.
   void CodeFromElsewhereCard() {
@@ -7199,6 +7229,7 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
   std::string changes_result_;   // what came of the last undo or Forget
   std::string changes_damaged_;  // the name of a damaged history, said while this window is open
   config::WaitingVersions code_waiting_;  // Settings > Mods > Code from elsewhere
+  views::ViewTracker shared_files_said_;  // Settings > Advanced > Share your setup: what the last press said
   base::CallbackListSubscription code_subscription_;  // listed again when what waits changes
   base::CallbackListSubscription pages_subscription_;  // Settings > Pages is drawn again when the schedule, the pages or the mods change
 #if !BUILDFLAG(IS_WIN)

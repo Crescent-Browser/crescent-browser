@@ -62,7 +62,7 @@ Made by [theme sync](themes.md#sync-your-themes): what a theme's folder held bef
 
 Two names Crescent keeps for itself.
 
-`config-backups/` holds what was there before Crescent replaced or removed it. Times are in UTC.
+`config-backups/` holds what was there before Crescent replaced or removed it. Times are in UTC. When an old copy goes, only the copy goes: something else that you put beside it stays, in its folder. A link, or a folder where the copy of a file would be, is no copy. It stays and does not count.
 
 * `config-backups/replaced/<file>/<date and time>/`: your file from before an [undo](changes.md). The newest 10 of each file stay; an older one goes after 30 days, counted from the last time that it was saved.
 * `config-backups/saves/`: a file that you or your editor saved at the very moment of an undo, when it could not keep its own place. You are told when that happens.

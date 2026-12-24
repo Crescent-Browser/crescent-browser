@@ -5,7 +5,8 @@
 //
 // Moved out of theme_sync_files.cc unchanged, so that both call the same code. The rules did not change: a listing that cannot be made whole, or an entry of it that cannot be looked
 // at, is no list at all (a shorter one would make a copy that is there look missing); only a folder named exactly as these functions name them is a copy or is removed; the
-// copy just made is never dropped. Every function may block, and answers "cannot tell" where there is no file layer (not POSIX; the Windows half comes later, design question 6).
+// copy just made is never dropped. Newer: an entry is a copy only when it is what the caller copies, a file or a folder, and of an old copy only that goes, and its folder only when nothing
+// else is in it. Every function may block, and answers "cannot tell" where there is no file layer (not POSIX; the Windows half comes later, design question 6).
 #ifndef CRESCENT_SYNC_BACKUPS_H_
 #define CRESCENT_SYNC_BACKUPS_H_
 
@@ -55,9 +56,13 @@ std::optional<std::vector<BackupName>> ListBackups(const base::FilePath& backups
 // A path in `backups` for a copy made at `now`, named above every copy there; empty when the folder could not be listed whole or no free name was found.
 base::FilePath NewBackupPath(const base::FilePath& backups, base::Time now);
 // Keeps the newest `kept`, and always `made`. Only folders named as backups are looked at; anything else a person put there stays. A folder that could not be listed whole drops
-// nothing. With `holds`, only folders with an entry of that name count, and only they are dropped: one that a stop left empty is no copy. If that cannot be told of one, nothing is
-// dropped. With `before`, one made at that time or later stays too, however many there are.
-void DropOldBackups(const base::FilePath& backups, const base::FilePath& made, size_t kept, const std::string& holds = std::string(), std::optional<base::Time> before = std::nullopt);
+// nothing. `holds` are the names that a copy can have in it: the item's own, or a theme's files. `kind` is what the caller copies under them, Is::kFile or Is::kFolder. Only a folder
+// with one of them of that kind counts, and only such a one is dropped: one that a stop left empty is no copy, and neither is a folder or a link called settings.toml. If that cannot
+// be told of one, nothing is dropped. With `before`, one made at that time or later stays too, however many there are.
+// Of a copy that is dropped only those entries are removed (of an item that is a folder, that folder with all that is in it), and then its own folder when it is empty. What else
+// is there stays, in the folder it is in. All of it goes from the open folder of copies, so no link is followed on the way.
+void DropOldBackups(const base::FilePath& backups, const base::FilePath& made, size_t kept, Is kind, const std::vector<std::string>& holds,
+                    std::optional<base::Time> before = std::nullopt);
 
 }  // namespace crescent::sync_files
 

@@ -57,7 +57,8 @@ QuarantinePut PutFolderInQuarantine(const std::string& data_folder, CodeKind kin
 std::string ModIdOfFolder(const std::string& source, std::string* why);
 
 // The scratch folder a `mods add` clones into: <data>/Crescent Sync/fetch/<name>, mode 0700. The parents are opened one from the other without following a link, the folder
-// itself has to be new, and only it is ever removed, from the parent that was opened. Removed when this goes (a crash or a quit in the middle leaves it).
+// itself has to be new, and only it is ever removed, from the parent that was opened, while its name still leads to it. Removed when this goes (a crash or a quit in the middle
+// leaves it).
 class FetchFolder {
  public:
   FetchFolder();

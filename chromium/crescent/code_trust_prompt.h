@@ -35,6 +35,8 @@ void ListCodeFromElsewhere(base::OnceCallback<void(config::WaitingVersions)> don
 
 // `callback` runs on the UI thread after what waits may have changed (a `mods add`, an approval), until the subscription is dropped.
 base::CallbackListSubscription AddQuarantineChangedCallback(base::RepeatingClosure callback);
+// Tells them. For whoever puts something in quarantine without going through this file (shared_files_dialog.cc). UI thread.
+void NotifyQuarantineChanged();
 
 // Reads one waiting version, shows the dialog and, on Approve, approves it (off the UI thread). `finished` says in a sentence what came of it (also for Not now: "Nothing was changed.").
 // One review is open at a time; another is refused with a sentence. The review belongs to whoever asked: `still_wanted` is asked before the dialog opens (after the keys came and

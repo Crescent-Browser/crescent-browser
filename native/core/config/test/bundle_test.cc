@@ -1252,6 +1252,9 @@ std::string NotWritten(const BundleWrites& writes, BundleHere now, const std::se
     Put(&now, folder.folder.starts_with("themes/") ? BundleKind::kTheme : BundleKind::kBoost, id, folder.files);
     for (const BundleFile& file : folder.files) {
       if (file.path == kThemeFileName && now.themes_in_use) now.themes_in_use->push_back(ReadThemeFile(file.bytes).base);
+      if (file.path != kBoostFileName || !now.boost_sites) continue;
+      const BoostFile boost = ReadBoostFile(id, file.bytes, Os::kMac, nullptr);
+      now.boost_sites->insert(now.boost_sites->end(), boost.sites.begin(), boost.sites.end());
     }
   }
   if (writes.commands && may("commands", writes.commands->rests_on)) SetText(&now.commands, writes.commands->text);
@@ -1359,6 +1362,37 @@ void RestsOn() {
   now.themes_in_use->push_back("harbor");
   if (writes.commands) Equal(BundleChangedSince(writes.commands->rests_on, now), "was not written: commands.jsonc has changed since", "a file");
   Equal(BundleChangedSince(writes.folders.at(0).rests_on, now), "was not written: the themes in use have changed since", "a fact");
+}
+
+// What is said beside a SuperBoost of the sites that another one here is for has to be so when it is written: no more of them, and no fewer.
+void RestsOnSites() {
+  const auto boost = [](const std::string& id, const std::string& sites, const std::string& file) {
+    return Folder("boost", id, TextFile("boost.toml", "sites = [" + sites + "]\n") + "," + TextFile(file, file == "script.js" ? "1" : kCss));
+  };
+  const std::vector<std::string> items = {boost("one.example", "\"mail.example.com\", \"*.free.example.com\"", "style.css"), boost("two.example", "\"a.free.example.com\"", "style.css"),
+                                          boost("three.example", "\"free.example.com\", \"mail.example.com\", \"code.example.net\"", "script.js")};
+  BundleHere here = Empty();
+  here.boost_sites = {{{"mail.example.com", false}, {"never.example", true}}};
+  const Planned plan = Plan(items, here, "three SuperBoosts, two of them for one site");
+  const BundleWrites writes = plan.Choose(All(plan), here);
+  Check(writes.folders.size() == 2 && writes.review.size() == 1, "two to write and one to review");
+  Equal(NotWritten(writes, here), "", "as it was, and one of the file does not stop the next");
+  const auto with = [&](std::vector<BoostSite> sites) {
+    BundleHere now = here;
+    now.boost_sites = std::move(sites);
+    return NotWritten(writes, now);
+  };
+  Equal(with({{"mail.example.com", false}, {"elsewhere.example", true}}), "", "a SuperBoost for another site");
+  Equal(with({{"example.com", true}}), "one.example", "one for all of these sites: the others are said to be free");
+  Equal(with({{"mail.example.com", false}, {"b.free.example.com", false}}), "one.example", "a site of here that it would share by now");
+  Equal(with({{"mail.example.com", false}, {"code.example.net", false}}), "three.example", "nor code for such a site");
+  Equal(with({}), "one.example three.example", "one that was for the site is not any more");
+  BundleHere now = here;
+  now.boost_sites.reset();
+  Equal(NotWritten(writes, now), "one.example two.example three.example", "nobody can say any more");
+  if (!writes.folders.empty()) Equal(BundleChangedSince(writes.folders[0].rests_on, now), "was not written: the sites of the SuperBoosts have changed since", "and the words");
+  const BundleWrites plain = Plan({Folder("boost", "new.example", TextFile("style.css", kCss))}, here, "a site of its own").Choose({0}, here);
+  Equal(NotWritten(plain, now), "new.example", "nor one that shares nothing");
 }
 
 // A pretend computer: files by their paths, and what is in no file. Every look at it starts from nothing, as the browser's does.
@@ -1505,7 +1539,10 @@ void SameSite() {
     std::string out;
     const Planned plan = Plan({boost(sites)}, here, sites);
     for (const std::string& fact : plan.items()[0].view.facts) {
-      if (Has(fact, "A SuperBoost here is for")) out += fact.substr(25, fact.find(" already") - 25) + ";";
+      if (!Has(fact, "A SuperBoost here is for")) continue;
+      out += fact.substr(25, fact.find(" already") - 25) + ";";
+      // Two of them can be for different pages of the site, and then nothing asks.
+      Check(fact.ends_with("already. The command \"SuperBoost on This Site\" can ask which one you mean from then on"), "no question is promised: " + fact);
     }
     return out;
   };
@@ -2070,6 +2107,7 @@ int main(int argc, char** argv) {
   Aliases();
   OnlyInsertions();
   RestsOn();
+  RestsOnSites();
   AllOfItIsWritten();
   Order();
   NotShownInFull();
