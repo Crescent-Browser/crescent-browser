@@ -325,7 +325,7 @@ class Executor {
             if (!profile) return false;
             if (must_be_empty && SpaceHoldsSharedContent(profile.get(), raw)) return false;
             const std::set<std::string> only = {profile->GetPath().BaseName().AsUTF8Unsafe()};
-            return crescent::sync::SpaceHoldsOnlyWhatThePlanKnew(CollectPublishSnapshot(nullptr, &ids, &only, nullptr), hub_profile, space, name, icon, known);
+            return crescent::sync::SpaceHoldsOnlyWhatThePlanKnew(LookPublishSnapshot(nullptr, &ids, &only, nullptr), hub_profile, space, name, icon, known);
           },
           place.profile->GetWeakPtr(), *ids_, std::set<std::string>(a.covers.begin(), a.covers.end()), a.profile, a.id, a.name, a.icon, *raw, must_be_empty);
       return RemoveLastSpaceNow(*from, *raw, why_, must_be_empty, std::move(unchanged));

@@ -2001,37 +2001,46 @@ void LostIdsAreMatchedByIdAlone() {
   {
     NodeIds ids;
     const PublishSnapshot s = snapshot_with({node(hub_space, "space", kProfile, "Reading", ""), node(hub_pin, "pin", std::string(kProfile) + "_" + hub_space, "A", "https://example.com/a")});
-    Check(RecoverLostIds(s, profiles, ids, hub, record_text, trace) && ids.HubId(kProfile, hub_space) == hub_space && ids.HubId(kProfile, hub_pin) == hub_pin, "the thing the browser adopted from the Hub is bound to it by its id");
+    Check(RecoverLostIds(s, profiles, ids, hub, record_text, {}, trace) && ids.HubId(kProfile, hub_space) == hub_space && ids.HubId(kProfile, hub_pin) == hub_pin, "the thing the browser adopted from the Hub is bound to it by its id");
+  }
+  // Review 2: a pin the person deleted has no node to match, but an open marker names its browser id: the id recovery binds it, so that the marker is sent under the pin's real Hub id and not under a guess.
+  {
+    NodeIds ids;
+    const PublishSnapshot s = snapshot_with({node(hub_space, "space", kProfile, "Reading", "")});
+    const std::map<std::string, std::set<std::string>> marked = {{kProfile, {hub_pin}}};
+    Check(RecoverLostIds(s, profiles, ids, hub, record_text, marked, trace) && ids.HubId(kProfile, hub_pin) == hub_pin, "a deleted pin is bound to its Hub id by the marker that names it");
+    NodeIds none;
+    Check(!RecoverLostIds(s, profiles, none, hub, record_text, {{kProfile, {"another-thing"}}}, trace) && none.empty(), "a marker that names something else binds nothing");
   }
   // The same name and the only Space on either side, but another id: a Space the person made since. Not bound; nor is a pin with the same address.
   {
     NodeIds ids;
     const PublishSnapshot s = snapshot_with({node("made-since", "space", kProfile, "Reading", ""), node("pin-since", "pin", std::string(kProfile) + "_made-since", "A", "https://example.com/a")});
-    Check(!RecoverLostIds(s, profiles, ids, hub, record_text, trace), "a Space with the same name that is the only one left is not taken for the lost one; nor is a pin with the same address");
+    Check(!RecoverLostIds(s, profiles, ids, hub, record_text, {}, trace), "a Space with the same name that is the only one left is not taken for the lost one; nor is a pin with the same address");
     Check(!ids.IsBound(kProfile, "made-since") && !ids.IsBound(kProfile, "pin-since") && ids.empty(), "and nothing is bound");
   }
   // A pin with the same address in another folder of the Profile: the same.
   {
     NodeIds ids;
     const PublishSnapshot s = snapshot_with({node("other-folder-pin", "pin", kProfile, "A", "https://example.com/a")});
-    Check(!RecoverLostIds(s, profiles, ids, hub, record_text, trace) && ids.empty(), "a new pin with a lost pin's address, elsewhere, stays a new pin");
+    Check(!RecoverLostIds(s, profiles, ids, hub, record_text, {}, trace) && ids.empty(), "a new pin with a lost pin's address, elsewhere, stays a new pin");
   }
   // A stand-in is no Space of the person's: even under the adopted id it is matched with nothing.
   {
     NodeIds ids;
     PublishSnapshot s = snapshot_with({node(hub_space, "space", kProfile, "Home", "")});
     s.stand_in_spaces.insert(std::string(kProfile) + "_" + hub_space);
-    Check(!RecoverLostIds(s, profiles, ids, hub, record_text, trace) && ids.empty(), "a stand-in is matched with nothing");
+    Check(!RecoverLostIds(s, profiles, ids, hub, record_text, {}, trace) && ids.empty(), "a stand-in is matched with nothing");
   }
   // What the person deleted (a marker) is not looked for, and a Profile that is not read is not either.
   {
     NodeIds ids;
     PublishSnapshot s = snapshot_with({node(hub_space, "space", kProfile, "Reading", "")});
     s.removals[hub_space] = {.marker = "m1", .profile = kProfile};
-    Check(!RecoverLostIds(s, profiles, ids, hub, record_text, trace), "a Space the person deleted is not recovered");
+    Check(!RecoverLostIds(s, profiles, ids, hub, record_text, {}, trace), "a Space the person deleted is not recovered");
     PublishSnapshot unread = snapshot_with({node(hub_space, "space", kProfile, "Reading", "")});
     unread.covered.clear();
-    Check(!RecoverLostIds(unread, profiles, ids, hub, record_text, trace), "a Profile that was not read is not looked at");
+    Check(!RecoverLostIds(unread, profiles, ids, hub, record_text, {}, trace), "a Profile that was not read is not looked at");
   }
 }
 

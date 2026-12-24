@@ -890,7 +890,7 @@ bool RecordHasThings(const std::string& record) {
 }
 
 bool RecoverLostIds(const crescent::sync::PublishSnapshot& snapshot, const std::set<std::string>& profiles, NodeIds& ids, const std::map<std::string, crescent::sync::HubNode>& hub, const std::string& record_text,
-                    base::FunctionRef<void(base::DictValue)> trace) {
+                    const std::map<std::string, std::set<std::string>>& marked_things, base::FunctionRef<void(base::DictValue)> trace) {
   const crescent::sync::Published record = crescent::sync::Published::Parse(record_text);
   const std::map<std::string, std::string> profile_of = ProfilesOfNodes(snapshot);
   std::set<std::string> have;
@@ -910,6 +910,19 @@ bool RecoverLostIds(const crescent::sync::PublishSnapshot& snapshot, const std::
       lost.emplace_back(id, &entry);
     }
     if (lost.empty()) continue;
+    // A thing the person deleted has no node here to match: an open marker names its browser id. Same rule as below, an id and nothing else.
+    if (const auto named = marked_things.find(profile); named != marked_things.end()) {
+      for (const auto& one : lost) {
+        for (const std::string& thing : named->second) {
+          bool same = thing == base::ToLowerASCII(one.first);
+          for (int salt = 0; salt < 3 && !same; ++salt) same = thing == AdoptedRawId(profile, one.first, salt);
+          if (!same || one.second->type != "pin") continue;
+          ids.Keep(profile, thing, one.first);
+          changed = true;
+          trace(base::DictValue().Set("event", "ids-recovered").Set("how", "marker").Set("type", "pin").Set("space", one.first));
+        }
+      }
+    }
     // The browser's nodes the Hub and the record have nothing of: new here, or the same thing under another id. A stand-in is no Space of the person's: nothing is matched with it.
     std::vector<std::pair<std::string, const crescent::sync::PublishNode*>> fresh;  // raw id, node
     for (const crescent::sync::PublishNode& node : snapshot.nodes) {

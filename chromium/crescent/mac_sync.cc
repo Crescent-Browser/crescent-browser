@@ -1231,7 +1231,7 @@ void MacSync::Tick() {
     const base::TimeTicks began = base::TimeTicks::Now();
     const std::set<std::string> folders = LinkedFolders();
     // (With the ids as the last round left them: the saved pages are keyed by the Hub's id of a row, and a tab whose id was remapped must be looked at under that id, as the send names it.)
-    sync::PublishSnapshot snapshot = phone_sync::CollectPublishSnapshot(nullptr, &ids_cache_, &folders, nullptr);
+    sync::PublishSnapshot snapshot = phone_sync::LookPublishSnapshot(nullptr, &ids_cache_, &folders, nullptr);
     if (phone_sync::ShareStore::Get()->loaded()) phone_sync::SetOpenTabFields(phone_sync::ShareStore::Get()->settings(), &snapshot, &open_tab_saved_);  // (this computer's tabs and name are part of what a look compares, a row's saved page in its size)
     coverage_due = coverage_.Due(snapshot.covered);
     const char* observed = "skipped";
@@ -2319,7 +2319,7 @@ void MacSync::DoLinkStep(uint64_t id) {
     return;
   }
   {
-    const sync::PublishSnapshot dry = phone_sync::CollectPublishSnapshot(nullptr, &r.ids, &only, nullptr);
+    const sync::PublishSnapshot dry = phone_sync::LookPublishSnapshot(nullptr, &r.ids, &only, nullptr);
     if (!dry.covered.contains(old_id)) {
       SetPhase(View::Phase::kNeedsWindow);
       EndRound(id, false);
@@ -2387,7 +2387,7 @@ void MacSync::DoLinkStep(uint64_t id) {
     const sync::Published published = sync::Published::Parse(r.record);
     const std::string first_hub_space = phone_sync::FirstHubSpace(remote, r.hub, [&](const std::string& space) { return phone_sync::HasLiveEntry(published, space) || HeldByAnother(r.ids, FolderOf(profile), space); });
     if (!first_hub_space.empty()) {
-      const sync::PublishSnapshot with_new_id = phone_sync::CollectPublishSnapshot(nullptr, &r.ids, &only, nullptr);
+      const sync::PublishSnapshot with_new_id = phone_sync::LookPublishSnapshot(nullptr, &r.ids, &only, nullptr);
       for (const sync::PublishNode& node : with_new_id.nodes) {
         if (node.type == "space" && node.parent == remote && node.id.rfind(remote + "_", 0) == 0) {
           r.ids.Keep(remote, node.id.substr(remote.size() + 1), first_hub_space);
@@ -2396,7 +2396,7 @@ void MacSync::DoLinkStep(uint64_t id) {
       }
     }
   }
-  sync::PublishSnapshot snapshot = phone_sync::CollectPublishSnapshot(nullptr, &r.ids, &only, nullptr);
+  sync::PublishSnapshot snapshot = phone_sync::LookPublishSnapshot(nullptr, &r.ids, &only, nullptr);
   // What this Mac calls the Profile now, kept in the record: a rename made before the first round (an import into it) is then this Mac's own, and is sent (publisher.h: linked_name).
   std::string own_name;
   for (const sync::PublishNode& node : snapshot.nodes) if (node.type == "profile" && node.id == remote) own_name = node.name;
@@ -2794,7 +2794,7 @@ void MacSync::ApplyStep(uint64_t id) {
     return;
   }
   // Things the record says this computer has on the Hub, which the browser has under other ids (ids.json lost, or a day old): matched with the browser's own, the ids saved, and nothing sent in this round.
-  if (phone_sync::RecoverLostIds(snapshot, remotes, r.ids, r.hub, r.record, [this](base::DictValue event) { Qa(std::move(event)); })) {
+  if (phone_sync::RecoverLostIds(snapshot, remotes, r.ids, r.hub, r.record, phone_sync::UnboundMarkedThings(), [this](base::DictValue event) { Qa(std::move(event)); })) {
     r.ids.set_lost(false);
     SaveStandIns(id);
     return;
@@ -4284,7 +4284,7 @@ void MacSync::QaState(const phone_sync::NodeIds& ids) {
   if (!QaOn()) return;
   const std::set<std::string> folders = LinkedFolders();
   if (folders.empty()) return;
-  const sync::PublishSnapshot snapshot = phone_sync::CollectPublishSnapshot(nullptr, &ids, &folders, nullptr);
+  const sync::PublishSnapshot snapshot = phone_sync::LookPublishSnapshot(nullptr, &ids, &folders, nullptr);
   base::ListValue nodes;
   int tabs = 0;
   for (const sync::PublishNode& node : snapshot.nodes) {
@@ -4347,7 +4347,7 @@ void MacSync::ProcessQaEdits(std::string text) {
   const auto parsed = base::JSONReader::Read(text, base::JSON_PARSE_RFC);
   if (!parsed || !parsed->is_list()) return;
   const std::set<std::string> folders = LinkedFolders();
-  sync::PublishSnapshot snapshot = phone_sync::CollectPublishSnapshot(nullptr, &ids_cache_, &folders, nullptr);
+  sync::PublishSnapshot snapshot = phone_sync::LookPublishSnapshot(nullptr, &ids_cache_, &folders, nullptr);
   sync::ApplyPlan plan;
   const std::string profile = links_.empty() ? std::string() : links_.front().second;
   for (const base::Value& value : parsed->GetList()) {

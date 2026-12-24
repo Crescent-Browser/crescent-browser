@@ -728,8 +728,37 @@ ProfileClaims ProfileIdClaims() {
   return out;
 }
 
+std::map<std::string, std::set<std::string>> UnboundMarkedThings() {
+  std::map<std::string, std::set<std::string>> out;
+  auto* manager = g_browser_process->profile_manager();
+  if (!manager) return out;
+  for (Profile* profile : manager->GetLoadedProfiles()) {
+    if (!profile->IsRegularProfile()) continue;
+    std::vector<removals::Marker> markers = ReadRemovalMarkers(profile->GetPrefs());
+    for (removals::Marker& pending : PendingPinMarkers(profile)) markers.push_back(std::move(pending));
+    for (const removals::Marker& marker : markers)
+      if (marker.type == removals::kPin && marker.hub.empty()) out[profile->GetPrefs()->GetString(kProfileSyncIdPref)].insert(marker.thing);
+  }
+  return out;
+}
+
+namespace {
+crescent::sync::PublishSnapshot CollectSnapshot(std::map<std::string, std::string>* folders, const NodeIds* ids, const std::set<std::string>* only_folders, const std::set<std::string>* excluded_folders, bool binds);
+}  // namespace
+
 crescent::sync::PublishSnapshot CollectPublishSnapshot(std::map<std::string, std::string>* folders, const NodeIds* ids, const std::set<std::string>* only_folders,
                                                        const std::set<std::string>* excluded_folders) {
+  if (ids) FlushPinSync();  // what the person did to the pins a moment ago is written first: its notes are in the preferences the snapshot is made from
+  return CollectSnapshot(folders, ids, only_folders, excluded_folders, /*binds=*/true);
+}
+
+crescent::sync::PublishSnapshot LookPublishSnapshot(std::map<std::string, std::string>* folders, const NodeIds* ids, const std::set<std::string>* only_folders,
+                                                    const std::set<std::string>* excluded_folders) {
+  return CollectSnapshot(folders, ids, only_folders, excluded_folders, /*binds=*/false);
+}
+
+namespace {
+crescent::sync::PublishSnapshot CollectSnapshot(std::map<std::string, std::string>* folders, const NodeIds* ids, const std::set<std::string>* only_folders, const std::set<std::string>* excluded_folders, bool binds) {
   static const bool source_set = [] {
     RemovalLedger::SetLoadedPrefsSource(base::BindRepeating([] {
       std::vector<PrefService*> out;
@@ -834,8 +863,9 @@ crescent::sync::PublishSnapshot CollectPublishSnapshot(std::map<std::string, std
     if (noted.on && ids) {
       const std::string made_up = MadeUpHomeId(row.profile.id);
       const auto hub_of = [&](const std::string&, const std::string& thing) { return thing == made_up ? thing : ids->HubId(row.profile.id, thing); };
-      const bool can_bind = !ids->lost() && row.prefs;
-      if (can_bind) {
+      // A look binds nothing. A send binds when the ids are sound, in the copy it sends (a Profile that is not loaded has no preferences to write: the binding goes out all the same, and the preference follows when it can).
+      const bool can_bind = binds && !ids->lost();
+      if (can_bind && row.prefs) {
         std::vector<crescent::removals::Marker> held = ReadRemovalMarkers(row.prefs.get());
         if (crescent::removals::BindMarkers(&held, noted.vault, hub_of) > 0) WriteRemovalMarkers(row.prefs.get(), held);
       }
@@ -855,6 +885,7 @@ crescent::sync::PublishSnapshot CollectPublishSnapshot(std::map<std::string, std
   }
   return snapshot;
 }
+}  // namespace
 
 void TraceHomeEvent(base::DictValue line) {
   const auto* command_line = base::CommandLine::ForCurrentProcess();
@@ -941,13 +972,13 @@ bool BindStandIns(const std::vector<StandInProfile>& profiles, NodeIds& ids, con
       continue;
     }
     const std::set<std::string> only = {folder};
-    const crescent::sync::PublishSnapshot before = CollectPublishSnapshot(nullptr, &ids, &only, nullptr);
+    const crescent::sync::PublishSnapshot before = LookPublishSnapshot(nullptr, &ids, &only, nullptr);
     // Not one that cannot be read now, not one the person has put something in (it is theirs, and is sent), and never for a Space they deleted here.
     if (!before.covered.contains(remote)) { skip("not-read"); continue; }
     if (before.removed_spaces.contains(space)) { skip("space-deleted-here"); continue; }
     if (std::ranges::any_of(before.nodes, [&](const crescent::sync::PublishNode& node) { return IsRealSpace(before, node) && node.id != now_id; })) { skip("home-is-the-persons"); continue; }
     ids.Keep(remote, *raw, space);
-    crescent::sync::PublishSnapshot now = CollectPublishSnapshot(nullptr, &ids, &only, nullptr);
+    crescent::sync::PublishSnapshot now = LookPublishSnapshot(nullptr, &ids, &only, nullptr);
     crescent::sync::MatchProfileText(&now, hub, {remote});
     const crescent::sync::LinkResult baseline = crescent::sync::LinkBaseline(record, remote, now, hub);
     if (!baseline.error.empty()) { skip("record-unreadable"); continue; }  // (the round says so and writes nothing)

@@ -359,7 +359,10 @@ inline bool IsRealSpace(const crescent::sync::PublishSnapshot& snapshot, const c
 // ids were not lost matches nothing, since no node of the browser has the id of a thing the Hub has. Nothing is changed in the browser, nothing is sent: the caller saves `ids` and ends the round
 // (docs/plans/removals-without-questions.md, 7.8). `snapshot` is the browser as it reads now (covered Profiles only), `profiles` the Hub Profiles this computer speaks for. True when `ids` changed.
 bool RecoverLostIds(const crescent::sync::PublishSnapshot& snapshot, const std::set<std::string>& profiles, NodeIds& ids, const std::map<std::string, crescent::sync::HubNode>& hub, const std::string& record,
-                    base::FunctionRef<void(base::DictValue)> trace);
+                    const std::map<std::string, std::set<std::string>>& marked_things, base::FunctionRef<void(base::DictValue)> trace);
+// The things (by Profile id, the browser's ids of pins) that an open deletion marker names and that are bound to no Hub id yet: a pin the person deleted has no node to match, so recovery matches these as well
+// (RecoverLostIds). From the loaded Profiles' preferences and the pin removals not yet written.
+std::map<std::string, std::set<std::string>> UnboundMarkedThings();
 // Whether a record that has things of the Profiles this computer speaks for, with no ids.json to say which is which: the ids are then taken for lost, and nothing is sent until RecoverLostIds has looked.
 bool RecordHasThings(const std::string& record);
 

@@ -1685,7 +1685,7 @@ void PhoneSync::OnApplyRead(ApplyRead read) {
   if (!snapshot.covered.empty()) {
     std::set<std::string> speaks_for;
     for (const auto& [id, folder] : profile_folders_) speaks_for.insert(id);
-    if (RecoverLostIds(snapshot, speaks_for, node_ids_, read.hub, read.record, [this](base::DictValue event) { Qa(std::move(event)); })) {
+    if (RecoverLostIds(snapshot, speaks_for, node_ids_, read.hub, read.record, UnboundMarkedThings(), [this](base::DictValue event) { Qa(std::move(event)); })) {
       node_ids_.set_lost(false);
       SaveNodeIds();
       apply_again_ = true;
