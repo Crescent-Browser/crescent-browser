@@ -44,6 +44,9 @@ struct RemovalEvidence {
   std::map<std::string, std::string> trashed_in;
   bool Removed(const std::string& id) const { return hidden.count(id) > 0 || purged.count(id) > 0 || closed.count(id) > 0; }
 };
+// RemovalEvidence::trashed_in as JSON: a list of {id, profile} (a node's id can be longer than a key of an object may be).
+Json TrashedInToJson(const std::map<std::string, std::string>& trashed_in);
+std::map<std::string, std::string> TrashedInOf(const Json& list);
 // The evidence in the answer of "tree" (DesktopHub and DesktopReplica add it). known false when the answer has none. Never throws.
 RemovalEvidence RemovalEvidenceOfAnswer(const std::string& tree_answer);
 RemovalEvidence RemovalEvidenceOf(const Json& tree);

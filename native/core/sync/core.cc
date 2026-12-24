@@ -161,9 +161,7 @@ void DeviceCore::Load() {
   if (const std::optional<Json> noted = store_.GetJson("core.removed", "list"); noted && noted->is_array()) {
     for (const Json& id : noted->items()) if (id.is_string()) removed_noted_.push_back(id.as_string());
   }
-  if (const std::optional<Json> noted = store_.GetJson("core.removed", "in"); noted && noted->is_object()) {
-    for (const auto& [id, profile] : noted->members()) if (profile.is_string()) trashed_in_[id] = profile.as_string();
-  }
+  if (const std::optional<Json> noted = store_.GetJson("core.removed", "in"); noted) trashed_in_ = TrashedInOf(*noted);
   for (const auto& kv : store_.Scan("core.pending")) {
     const Json e = ParseStored(kv.second);
     const int64_t seq = std::stoll(kv.first, nullptr, 16);
@@ -206,9 +204,7 @@ void DeviceCore::Save(const CaptureReceipt* receipt, const std::vector<CaptureRe
       Json list = Json::MakeArray();
       for (const std::string& id : removed_noted_) list.Push(Json(id));
       store_.PutJson("core.removed", "list", list);
-      Json in = Json::MakeObject();
-      for (const auto& [id, profile] : trashed_in_) in.Set(id, profile);
-      store_.PutJson("core.removed", "in", in);
+      store_.PutJson("core.removed", "in", TrashedInToJson(trashed_in_));
     }
     if (joiners_dirty_) {
       for (const std::string& id : saved_joiners_) if (!StoredJoiner(id)) store_.Del("core.pairings", id);
@@ -977,9 +973,7 @@ Json DeviceCore::RemovalEvidenceJson() const {
   r.Set("hidden", std::move(hidden));
   r.Set("purged", std::move(purged));
   r.Set("closed", std::move(closed));
-  Json in = Json::MakeObject();
-  for (const auto& [id, profile] : trashed_in_) if (const auto node = confirmed.nodes.find(id); node != confirmed.nodes.end() && node->second.parent == "trash") in.Set(id, profile);
-  r.Set("in", std::move(in));
+  r.Set("in", TrashedInToJson(trashed_in_));
   return r;
 }
 Json DeviceCore::NodeJson(const std::string& id) const {

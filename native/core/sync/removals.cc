@@ -138,6 +138,28 @@ std::optional<std::string> RemovalPosProfileTag(const std::string& pos) {
   return tag;
 }
 
+Json TrashedInToJson(const std::map<std::string, std::string>& trashed_in) {
+  Json out = Json::MakeArray();
+  for (const auto& [id, profile] : trashed_in) {
+    Json one = Json::MakeObject();
+    one.Set("id", id);
+    one.Set("profile", profile);
+    out.Push(std::move(one));
+  }
+  return out;
+}
+
+std::map<std::string, std::string> TrashedInOf(const Json& list) {
+  std::map<std::string, std::string> out;
+  if (!list.is_array()) return out;
+  for (const Json& one : list.items()) {
+    const Json* id = one.is_object() ? one.Get("id") : nullptr;
+    const Json* profile = one.is_object() ? one.Get("profile") : nullptr;
+    if (id && id->is_string() && profile && profile->is_string()) out[id->as_string()] = profile->as_string();
+  }
+  return out;
+}
+
 RemovalEvidence RemovalEvidenceOf(const Json& tree) {
   RemovalEvidence out;
   try {
@@ -146,9 +168,7 @@ RemovalEvidence RemovalEvidenceOf(const Json& tree) {
     out.hidden = IdsOf(*evidence, "hidden");
     out.purged = IdsOf(*evidence, "purged");
     out.closed = IdsOf(*evidence, "closed");
-    if (const Json* in = evidence->Get("in"); in && in->is_object()) {
-      for (const auto& [id, profile] : in->members()) if (profile.is_string()) out.trashed_in[id] = profile.as_string();
-    }
+    if (const Json* in = evidence->Get("in")) out.trashed_in = TrashedInOf(*in);
     out.known = true;
   } catch (...) {
     out = RemovalEvidence();
