@@ -245,8 +245,12 @@ try {
   const editPrefs = async f => { const p = JSON.parse(await readFile(prefsFile, 'utf8')); f(p.crescent ?? (p.crescent = {})); await writeFile(prefsFile, JSON.stringify(p)); };
   const scenario = flag('--scenario') ?? 'registry';
   const liveKinds = tree => { const out = {space: 0, folder: 0, pin: 0}; for (const n of live(tree)) if (n.type in out) out[n.type]++; return out; };
-  const trashedCount = tree => [...tree.values()].filter(n => n.parent === 'trash').length;
+  // In the Trash itself, or under something that is (the Hub keeps what was under a deleted folder where it was).
+  const inTrash = (tree, n) => { for (let i = 0; n && i < 100; i++) { if (n.parent === 'trash') return true; if (n.parent === 'root') return false; n = tree.get(n.parent.replace(/^fav:/, '')); } return false; };
+  const trashedCount = tree => [...tree.values()].filter(n => inTrash(tree, n)).length;
   const edit = async edits => writeFile(files.edits, JSON.stringify(edits));
+  // An edit the browser has made (its "qa-edits" line): the edits file is read now and then, and a browser killed before it was read would be killed before it did anything.
+  const editDone = async edits => { const seen = (await trace()).filter(e => e.event === 'qa-edits').length; await edit(edits); await until(async () => (await trace()).filter(e => e.event === 'qa-edits').length > seen, 'the browser made the edit', 60000); };
   const label = flag('--label') ?? scenario;
   const report = (what, ok) => console.log(`${label} | ${what} | ${ok ? 'OK' : 'FAIL'}`);
   const row = extra => console.log('ROW ' + JSON.stringify({label, ...extra}));
@@ -275,18 +279,15 @@ try {
     const before = await hubTree(), trashedBefore = trashedCount(before), placesBefore = placesOf(before);
     const mark = (await trace()).length;
     if (offline) { hubSay('quit'); await pause(500); hub.kill('SIGTERM'); await pause(1500); }
-    const trashed = async ids => { const t = await hubTree(); return ids.every(i => t.get(i)?.parent === 'trash'); };
+    const trashed = async ids => { const t = await hubTree(); return ids.every(i => inTrash(t, t.get(i))); };
     const deleted = [...pins, NF, NS, KS, KP];
-    await edit(pins.slice(0, 26).map(p => ({op: 'remove', type: 'pin', id: p})));  // 26 pins: more than the old limit
+    await editDone(pins.slice(0, 26).map(p => ({op: 'remove', type: 'pin', id: p})));  // 26 pins: more than the old limit
     if (!offline) { report('26 pins deleted at once reached the Trash', !!await waited(() => trashed(pins.slice(0, 26)), 120000)); }
-    await pause(offline ? 2000 : 0);
-    await edit([{op: 'remove', type: 'folder', id: NF}]);
+    await editDone(pins.slice(26, 28).map(p => ({op: 'remove', type: 'pin', id: p}))); await editDone([{op: 'remove', type: 'folder', id: NF}]);  // (what the browser does for a folder with pages: each page, then the folder)
     if (!offline) report('a folder with pages deleted here reached the Trash', !!await waited(() => trashed([NF]), 120000));
-    await pause(offline ? 2000 : 0);
-    await edit([{op: 'remove', type: 'space', id: NS}]);
+    await editDone(pins.slice(28).map(p => ({op: 'remove', type: 'pin', id: p}))); await editDone([{op: 'remove', type: 'space', id: NS}]);
     if (!offline) report('a Space deleted here reached the Trash', !!await waited(() => trashed([NS]), 120000));
-    await pause(offline ? 2000 : 0);
-    await edit([{op: 'remove', type: 'space', id: KS}]);
+    await editDone([{op: 'remove', type: 'pin', id: KP}]); await editDone([{op: 'remove', type: 'space', id: KS}]);
     await pause(1000);
     await browser.kill();  // killed a second after the last deletion
     if (offline) { startHub(); await until(() => readFile(files.code, 'utf8').catch(() => ''), 'the Hub is back', 20000); }
@@ -297,7 +298,9 @@ try {
     const after = await hubTree();
     const extra = trashedCount(after) - trashedBefore - deleted.length;  // trashed beyond what the person deleted
     const moved = movedBetween(placesBefore, after).filter(k => !deleted.some(d => d.endsWith(k)));
-    report(`everything deleted is in the Trash (${deleted.length}) and stayed`, back !== null && deleted.every(d => after.get(d)?.parent === 'trash'));
+    const notTrashed = deleted.filter(d => !inTrash(after, after.get(d)));
+    console.log(`${label} | not in the Trash: ${notTrashed.length} ${[...new Set(notTrashed.map(d => (after.get(d)?.type ?? 'gone') + ' under ' + (after.get(d)?.parent === NS ? 'the Space' : after.get(d)?.parent === NF ? 'the folder' : after.get(d)?.parent === KS ? 'the killed Space' : String(after.get(d)?.parent).slice(-6))))].join(', ')}`);
+    report(`everything deleted is in the Trash (${deleted.length}) and stayed`, back !== null && notTrashed.length === 0);
     report('no question was asked', !(await trace()).slice(mark).some(e => e.held));
     row({trashed: extra, moved: moved.length, doubled: doubledBetween(before, after), back, error: await lastError(mark)});
     await finish();

@@ -940,6 +940,7 @@ void PhoneSync::PublishTick() {
   RefreshWindowless();
   NoteClaims(/*scan_finished=*/false);  // a Profile that was loaded, made or deleted since the last look changes who claims an id
   if (++hub_mac_looks_ % 12 == 1) PublishHubMac();  // at the first look, then about once a minute
+  if (hub_mac_looks_ % 6 == 3 && base::CommandLine::ForCurrentProcess()->HasSwitch(kQaSwitch)) apply_again_ = true;  // (QA only: the trace looks at the Hub about every half minute)
   DrainRecordOps();  // what waited for a send, an apply round or a Space move
   if (publish_gate_.in_flight() || applying_ || link_running_ || RecordBusy() || !record_ops_.empty()) {
     return;
@@ -1284,6 +1285,7 @@ void PhoneSync::OnPublished(PublishOutcome outcome) {
   // Ops that were sent may not all have been taken: the next pass says (it has none when they were). The gate counts the passes, so one the Hub keeps refusing is not sent for ever.
   publish_gate_.Done(!outcome.error.empty() || outcome.left_out, outcome.ops);
   AfterSend(outcome);
+  if (outcome.ops > 0 && base::CommandLine::ForCurrentProcess()->HasSwitch(kQaSwitch)) apply_again_ = true;  // (QA only: a look at what the Hub holds after every send that sent something, for the trace)
   if (apply_again_) {
     ApplyRound();
   }
