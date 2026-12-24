@@ -43,7 +43,10 @@ struct Browser {
   std::optional<control::Error> error;
   std::string user_data_dir;                  // empty when the target was an endpoint file, or nothing was chosen
 };
-// `user_data_dir` is --user-data-dir.
+// Which browser is meant, and its data folder, by the rules of control::ChooseTarget and this environment. Nothing is looked at but the app this program is in. `user_data_dir` is
+// --user-data-dir.
+control::Target ChooseBrowserTarget(const std::optional<std::string>& user_data_dir, const Environment& env);
+// The same, and whether it runs and answers.
 Browser FindBrowser(const std::optional<std::string>& user_data_dir, const Environment& env);
 
 struct CallResult {

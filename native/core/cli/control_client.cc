@@ -189,7 +189,7 @@ std::string RunDirFor(const Environment& env) {
   return control::RunDirPath(inputs);
 }
 
-Browser FindBrowser(const std::optional<std::string>& user_data_dir, const Environment& env) {
+control::Target ChooseBrowserTarget(const std::optional<std::string>& user_data_dir, const Environment& env) {
   control::TargetInputs inputs;
   inputs.option_user_data_dir = user_data_dir;
   inputs.env_user_data_dir = env.Var("CRESCENT_USER_DATA_DIR");
@@ -198,7 +198,11 @@ Browser FindBrowser(const std::optional<std::string>& user_data_dir, const Envir
   const BundleNames bundle = NamesOfBundle(env);
   inputs.bundle_product_dir = bundle.product_dir;
   inputs.bundle_id = bundle.bundle_id;
-  const control::Target target = control::ChooseTarget(inputs);
+  return control::ChooseTarget(inputs);
+}
+
+Browser FindBrowser(const std::optional<std::string>& user_data_dir, const Environment& env) {
+  const control::Target target = ChooseBrowserTarget(user_data_dir, env);
 
   Browser browser;
   browser.user_data_dir = target.user_data_dir;

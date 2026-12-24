@@ -1,7 +1,7 @@
 <!-- Copyright 2026 Crescent Authors. MIT License. -->
 # v0.2.0 design: look tools, crash note, history, undo and sharing (step 8)
 
-Design for step 8 of `docs/plans/customization-v0.2.md` without the agent chats (use case 27), which come after v0.2.0 and are designed in `cli-and-agents.md`. This covers use cases 23, 24 and 25, and phase 6 of sync. Row 8.8, the core of history and undo, is built and is called by nothing. The rest is not built.
+Design for step 8 of `docs/plans/customization-v0.2.md` without the agent chats (use case 27), which come after v0.2.0 and are designed in `cli-and-agents.md`. This covers use cases 23, 24 and 25, and phase 6 of sync. Row 8.8, the core of history and undo, is built. So are the commands of row 8.9, which use it.
 
 - **(F)** marks a claim about existing code that was read in the source. It was not run.
 - **(U)** marks a guess, or something that was not checked.
@@ -11,7 +11,7 @@ Design for step 8 of `docs/plans/customization-v0.2.md` without the agent chats 
 ## 0. One page
 
 1. **History.** Crescent keeps every version of the config folder's text files on this computer, in its data folder. Settings lists the changes, with who made them as far as Crescent can tell.
-2. **Undo.** Settings can undo one change, or put everything back to before a change. A file that was edited since is left alone by the first and named. The CLI can list, show and restore one file, also in safe mode and with the browser closed.
+2. **Undo.** Settings can undo one change, or put everything back to before a change. A file that was edited since is left alone by the first and named. The CLI can list and show changes at any time, and restore one file while Crescent is closed.
 3. **Look tool.** `crescent theme look <id>` draws a theme that is in `themes/` but not in use, writes a light and a dark picture, checks contrast, and exits 1 when a check fails. For a SuperBoost, a throwaway session already does the job: a recipe in the skill, no code. For pages and mods: nothing new.
 4. **Crash note.** After a crash, a button opens a short text that a person can read, copy, save, and hand to any tool. Crescent sends nothing and starts nothing.
 5. **Sharing.** A person picks items in Settings and saves one `.crescent-bundle` file. Opening one adds only what is new and cannot run. Mods and scripts of SuperBoosts go through the quarantine and approval that exist.
@@ -56,7 +56,7 @@ index.jsonl          one line for each change, only ever added to
 - `before` or `after` is `null` where there was no file. `n` only grows, and is what the CLI takes.
 - The first line is a **base**: `"source":"base"`, the config folder's path, and every file as it is. The state at any `n` is the base and the lines after it. Another config folder starts with a new base.
 - Objects are written and flushed before the line that names them. A torn last line is ignored, and cut off at the next write.
-- **One writer:** the config service's file sequence. The CLI only reads, but for `config restore` when no browser runs (section 2). A run with its own `--user-data-dir` has its own store.
+- **One writer:** the config service's file sequence. The CLI only reads, but for `config restore`, which works only while Crescent is closed (section 2). Both take the lock of the data folder (`Folder::TryLock`): the browser for as long as its recorder lives. A run with its own `--user-data-dir` has its own store.
 
 **As built (row 8.8).** `config_history.h` is right where this section differs.
 - A held version is written on its side of the change, `"before":{"held":"secret"}`, because the other side can be kept. A mod is `{"mod":"<stamp>"}`.
@@ -118,7 +118,7 @@ In a change's dialog in Settings:
 - Both show, apart from the rest, the files that can run something: `hooks/`, `scripts/`, the script of a SuperBoost, and `commands.jsonc` when it holds a `run` or a `provider`.
 - An undo is a change like any other, with the source `undo`, so it can be undone.
 
-In a terminal: `crescent config restore <file> --before <n>`. It writes one data file, keeps the old one in `config-backups/replaced/`, and prints both names. It works in safe mode, when Settings cannot write.
+In a terminal: `crescent config restore <file> --before <n>`. It writes one data file, keeps the old one in `config-backups/replaced/`, and prints both names. It works only while Crescent is closed ("The CLI records first", below).
 
 ### What exists
 
@@ -145,7 +145,7 @@ Files that can run something are written last. Each file is whole, but the set i
 - What was exchanged is looked at again. A save of the last moment goes back, never over a later one. If it cannot, it is in `config-backups/saves/` and the answer says so.
 - When a save goes back like that, the older version had the name for a moment, and an editor may have it open. It goes to `config-backups/saves/` and is not deleted.
 - **What is there now has to be in the history.** A file that was changed since the last look is left and named, also by "Go back to before this…". Nothing is forced over a state that is not recorded.
-- **The CLI records first** (row 8.9). When no browser runs with this data folder, `config restore` is the only recorder, and calls `Record(kStart)` itself. An edit made while Crescent was closed is then the newest change, and can be undone too. When a browser runs in safe mode, where it records nothing, the command asks it to do the same. If that is not possible, it refuses and gives that reason.
+- **The CLI records first** (row 8.9). **Decided after the review of row 8.9: `config restore` works only while Crescent is closed.** It is then the only recorder, and calls `Record(kStart)` itself. An edit made while Crescent was closed is then the newest change, and can be undone too. When `SingletonLock` is there and is not surely stale, or the lock of the data folder is taken, it refuses, in safe mode too. It says what to do instead: **Settings > Advanced > Changes**, or read the old text with `config diff` and edit the file. The browser takes the same lock before its first record, so one that starts meanwhile waits. Both name the config folder in the store by its real path (`Folder::PathNow`).
 - `config-backups` has to be the folder that was opened, and no link, when the undo begins. If somebody moves it after that, the copies go where it is then.
 - An old copy goes after 30 days, counted from the last save into it. An editor that still has it open starts the days anew. Only our file goes, and its folder when nothing else is in it.
 - The command line writes no code and removes no file.
@@ -344,7 +344,7 @@ Lines include tests and are guesses **(U)**. Numbers start after those of the ag
 | PR | Branch | What | Lines | Needs | Tests |
 | --- | --- | --- | --- | --- | --- |
 | **8.8** | `v0.2/history-core` | `config_history`: store, index, bounds, held files, state at `n`. `config_undo`: `PlanUndo`, `CarryOutUndo` | 1,100 | – | Core: each line of the tables in 1 and 2, a stop after every step of a write, a torn and a damaged index, pruning, a secret leaves no bytes and no hash |
-| **8.9** | `v0.2/history-cli` | `config history`, `config diff`, `config restore`, which records first (section 2) | 600 | 8.8 | Core CLI tests: no store, another config folder, code refused, an edit while Crescent was closed, a browser in safe mode, a file changed in between, the copy in `config-backups/` |
+| **8.9** | `v0.2/history-cli` | `config history`, `config diff`, `config restore`, which records first (section 2) | 600 | 8.8 | Core CLI tests: no store, another config folder, code refused, an edit while Crescent was closed, an open browser, a folder or a file changed in between, the copy in `config-backups/` |
 | **8.10** | `v0.2/history-browser` | Recording, sources, the **Changes** list, the two undo buttons, **Forget history** | 1,300 | 8.8 | A smoke for the worker. `tools/chromium-config-history-live-smoke.mjs`: edit, Settings, a restart with an edit in between, undo, go back, safe mode |
 | **8.11** | `v0.2/theme-look` | `theme_checks.h`, `BuildThemeLook`, the verb, the CLI command, the recipe for SuperBoosts in the skills | 900 | – | `theme_smoke` on the shared list, control and CLI tests, `tools/chromium-theme-look-live-smoke.mjs`: a good and a bad theme, the pictures are not blank, the theme in use is the same after |
 | **8.12** | `v0.2/crash-note` | `crash_note` core and browser, the bubble's button, the Settings row, the skill | 900 | – (the line "Changed before it" says "not known" until 8.10 is in; whoever merges second joins them) | Core: the text, and that an address, a title and a home path put into every fact never come out. `tools/chromium-crash-note-live-smoke.mjs`: kill, start again, open, copy |

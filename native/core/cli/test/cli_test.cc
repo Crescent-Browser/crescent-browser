@@ -15,6 +15,7 @@
 #include <atomic>
 #include <cstdio>
 #include <cstdlib>
+#include <ctime>
 #include <filesystem>
 #include <fstream>
 #include <functional>
@@ -39,10 +40,13 @@
 #include "native/core/cli/control_client.h"
 #include "native/core/fs/fs.h"
 #include "native/core/config/commands_map.h"
+#include "native/core/config/config_history.h"
+#include "native/core/config/config_undo.h"
 #include "native/core/config/boost_files.h"
 #include "native/core/config/pages_map.h"
 #include "native/core/config/pages_schedule.h"
 #include "native/core/config/zap_css.h"
+#include "native/core/config/migrations.h"
 #include "native/core/config/mod_manifest.h"
 #include "native/core/config/downloads_map.h"
 #include "native/core/config/hooks.h"
@@ -7100,7 +7104,7 @@ std::string PlaceholderValue(const std::string& name) {
       {"url", "https://example.com/"}, {"id", "1a2b3c4d"}, {"id|active", "active"}, {"tN", "t1"}, {"tN|label", "t1"}, {"what", "h1"}, {"selector", "h1"},
       {"key", "Enter"}, {"action", "click"}, {"ms", "500"}, {"script", "1"}, {"folder", "word"}, {"folder | https git address", "word"},
       {"folder | https git url", "word"},
-      {"name", "title"}, {"text", "word"}, {"value", "word"}, {"space", "Work"}, {"tab", "active"},
+      {"name", "title"}, {"text", "word"}, {"value", "word"}, {"space", "Work"}, {"tab", "active"}, {"n", "12"}, {"file", "rules.toml"},
   };
   const auto found = kValues.find(name);
   Check(found != kValues.end(), "a placeholder this test knows: <" + name + ">");
@@ -7235,6 +7239,772 @@ std::set<std::string> CheckExitTable(const std::string& text, size_t codes_colum
     }
   }
   return named;
+}
+
+// ---- config history, config diff and config restore ----
+
+// A config folder, a data folder and the variables that name them. Every history here is made by the recorder itself.
+struct HistoryPlace {
+  explicit HistoryPlace(const Sandbox& box, const std::string& name) : sandbox(&box), root(box.root / "history" / name), config(root / "config"), data(root / "data") {
+    fs::create_directories(config);
+    fs::create_directories(data);
+  }
+  std::vector<uint64_t> Record(config::HistoryMoment moment, int64_t at) {
+    config::HistoryRecorder recorder(data.string(), config.string());
+    const config::HistoryRecorded result = recorder.Record(moment, at);
+    Check(result.recorded, "the test's history was recorded: " + result.why);
+    return result.changes;
+  }
+  std::vector<uint64_t> Edit(const std::string& file, const std::string& text, int64_t at) {
+    Write(config / file, text);
+    return Record(config::HistoryMoment::kReload, at);
+  }
+  Result Run(const std::vector<std::string>& args, std::function<void(const std::string&)> before_change = nullptr, crescent::fs::FaultHook fault = nullptr) const {
+    return RunWith(*sandbox, args, {{"HOME", (root / "home").string()}, {"CRESCENT_CONFIG_DIR", config.string()}, {"CRESCENT_USER_DATA_DIR", data.string()}}, sandbox->defaults.string(), std::move(before_change),
+                   std::move(fault));
+  }
+  std::string Index() const { return Read(data / "config-history" / "index.jsonl"); }
+  void Lock(const std::string& target) const {
+    std::error_code ec;
+    fs::remove(data / "SingletonLock", ec);
+    fs::create_symlink(target, data / "SingletonLock", ec);
+    Check(!ec, "the test's lock was made");
+  }
+
+  const Sandbox* sandbox;
+  fs::path root, config, data;
+};
+
+std::string HostName() {
+  std::string host(256, '\0');
+  if (gethostname(host.data(), host.size() - 1) != 0) return "";
+  return host.c_str();
+}
+
+// The id of a process that is gone.
+std::string GoneProcess() {
+  const pid_t child = fork();
+  if (child == 0) _exit(0);
+  int status = 0;
+  waitpid(child, &status, 0);
+  return std::to_string(child);
+}
+
+// What was typed comes back in a message with nothing in it that a terminal obeys, and as JSON that can be read, also when it is not UTF-8.
+void TypedWords(const Sandbox& box) {
+  g_section = "what was typed";
+  const std::string bad = "a\x1b[2J\x07\xff\u202e", shown = "a\\x1b[2J\\x07\\xff\\xe2\\x80\\xae";
+  const std::vector<std::vector<std::string>> all = {{bad},           {bad, "x"},          {"config", bad}, {"--" + bad}, {"config", "history", "--" + bad}, {"config", "history", bad}, {"config", "history", "--json=" + bad},
+                                                     {"tabs", "list", "--" + bad}, {"tabs", "list", bad}, {"-" + bad}};
+  for (std::vector<std::string> args : all) {
+    const Result text = RunWith(box, args, {}, box.defaults.string());
+    Check(text.code == 2 || text.code == 127, "a usage error");
+    CheckNo(text.err + text.out, "\x1b", "no escape sequence comes back");
+    CheckNo(text.err + text.out, "\x07", "no bell comes back");
+    CheckNo(text.err + text.out, "\xff", "no byte that is no text comes back");
+    CheckNo(text.err + text.out, "\u202e", "no mark that turns the text comes back");
+    if (!Has(args.back(), "=")) CheckHas(text.err, shown, "the word is shown");
+    args.push_back("--json");
+    const Result json = RunWith(box, args, {}, box.defaults.string());
+    Check(json.code == 2 || json.code == 127, "a usage error, as JSON");
+    for (const char* raw : {"\x1b", "\x07", "\xff", "\u202e"}) CheckNo(json.err + json.out, raw, "nothing raw in the JSON");
+    Check(crescent::fs::ValidUtf8(json.out), "the JSON is UTF-8");
+    Json(json.out, "a usage error");
+  }
+}
+
+void ConfigHistoryStores(const Sandbox& box) {
+  g_section = "config history: the store";
+  const std::vector<std::vector<std::string>> all = {{"config", "history"}, {"config", "diff", "2"}, {"config", "restore", "rules.toml", "--before", "2"}};
+  // Each answer with its own sentence, the same from all three commands, in text and in JSON, and nothing is written.
+  const auto refused = [&](const HistoryPlace& place, const std::string& sentence, const std::string& what, int code = 1) {
+    const auto before = Snapshot(place.root);
+    for (const std::vector<std::string>& args : all) {
+      const Result text = place.Run(args);
+      CheckCode(text.code, code, what + ": " + args[1]);
+      CheckHas(text.err, sentence, what + ": " + args[1]);
+      CheckEq(text.out, "", what + ": nothing on the normal output");
+      std::vector<std::string> with = args;
+      with.push_back("--json");
+      const Result json = place.Run(with);
+      const config::Value document = Json(json.out, what);
+      Check(document.GetBool({"ok"}) == false && document.GetInteger({"exitCode"}) == code && document.GetInteger({"version"}) == 1 && document.GetString({"command"}) == "config " + args[1], what + ": the shape of the JSON");
+      CheckHas(document.GetString({"error"}).value_or(""), sentence, what + ": the JSON of " + args[1]);
+    }
+    Check(Snapshot(place.root) == before, what + ": nothing was written");
+  };
+
+  HistoryPlace none(box, "none");
+  Write(none.config / "rules.toml", "# now\n");
+  refused(none, "There is no history in " + none.data.string() + " yet.", "no store");
+  fs::create_directories(none.data / "config-history" / "objects");
+  refused(none, "is empty: nothing was recorded in it yet.", "a store without an index");
+
+  HistoryPlace place(box, "stores");
+  Write(place.config / "rules.toml", "# one\n");
+  place.Record(config::HistoryMoment::kStart, 1790000000);
+  Result bare = place.Run({"config", "history"});
+  CheckCode(bare.code, 0, "a history with no change");
+  CheckHas(bare.out, "None yet.", "it says so");
+  CheckHas(bare.out, "The history begins 2026-09-2", "and since when it is there");
+  CheckHas(place.Run({"config", "diff", "1"}).err, "Number 1 is where the history begins, and not a change.", "the first line is no change");
+  CheckHas(place.Run({"config", "restore", "rules.toml", "--before", "1"}).err, "is where the history begins", "nor for restore");
+  place.Edit("rules.toml", "# two\n", 1790000100);
+  for (const std::vector<std::string>& args : {std::vector<std::string>{"config", "diff", "3"}, {"config", "restore", "rules.toml", "--before", "3"}}) {
+    CheckCode(place.Run(args).code, 1, "a number that is not there");
+    CheckHas(place.Run(args).err, "There is no change 3.", "a number that is not there");
+  }
+  for (const std::string bad : {"0", "x", "1x", "-", "99999999999999999999", "9007199254740991", ""}) {
+    CheckCode(place.Run({"config", "diff", "--", bad}).code, 2, "no number: " + bad);
+    CheckCode(place.Run({"config", "restore", "rules.toml", "--before=" + bad}).code, 2, "no number: " + bad);
+    if (bad != "9007199254740991") CheckCode(place.Run({"config", "history", "--days=" + bad}).code, 2, "no days: " + bad);
+  }
+  CheckCode(place.Run({"config", "restore", "rules.toml"}).code, 2, "--before is needed");
+  CheckCode(place.Run({"config", "restore", "/etc/hosts", "--before", "2"}).code, 2, "a file elsewhere");
+
+  // Another config folder, of the same store.
+  const std::string index = place.Index();
+  const fs::path other = place.root / "other";
+  Write(other / "rules.toml", "# other\n");
+  for (const std::vector<std::string>& args : all) {
+    const Result result = RunWith(box, args, {{"HOME", place.root.string()}, {"CRESCENT_CONFIG_DIR", other.string()}, {"CRESCENT_USER_DATA_DIR", place.data.string()}}, box.defaults.string());
+    CheckCode(result.code, 1, "another config folder: " + args[1]);
+    CheckHas(result.err, "is of another config folder, " + place.config.string() + ", and not of " + other.string(), "another config folder: " + args[1]);
+  }
+  CheckEq(place.Index(), index, "and no new history was begun for it");
+  // The browser went to another folder: the changes of the first one are counted, and are not for this one.
+  {
+    HistoryPlace moved(box, "moved");
+    Write(moved.config / "rules.toml", "# one\n");
+    moved.Record(config::HistoryMoment::kStart, 1790000000);
+    moved.Edit("rules.toml", "# two\n", 1790000100);  // 2
+    moved.config = moved.root / "config2";
+    Write(moved.config / "rules.toml", "# three\n");
+    moved.Record(config::HistoryMoment::kStart, 1790000200);  // 3 is where it begins
+    moved.Edit("rules.toml", "# four\n", 1790000300);  // 4
+    const Result list = moved.Run({"config", "history"});
+    CheckHas(list.out, "\n4  ", "its own change");
+    CheckNo(list.out, "\n2  ", "not the one of the other folder");
+    CheckHas(list.out, "1 change is from before that, when the history was of another config folder", "which is counted");
+    for (const std::vector<std::string>& args : {std::vector<std::string>{"config", "diff", "2"}, {"config", "restore", "rules.toml", "--before", "2"}}) {
+      CheckCode(moved.Run(args).code, 1, "a change of another folder");
+      CheckHas(moved.Run(args).err, "Change 2 is from before the history began for this config folder", "a change of another folder");
+    }
+    CheckEq(Read(moved.config / "rules.toml"), "# four\n", "nothing was put back from another folder");
+  }
+  CheckEq(Read(other / "rules.toml"), "# other\n", "and its file is as it was");
+
+  // Where the data folder is from.
+  const std::map<std::string, std::string> vars = {{"HOME", place.root.string()}, {"CRESCENT_CONFIG_DIR", place.config.string()}};
+  const Result nowhere = RunWith(box, {"config", "history"}, vars, box.defaults.string());
+  CheckCode(nowhere.code, 3, "no data folder");
+  CheckHas(nowhere.err, "has no data folder of its own", "no data folder");
+  CheckCode(RunWith(box, {"config", "history", "--user-data-dir", place.data.string()}, vars, box.defaults.string()).code, 0, "--user-data-dir");
+  CheckCode(RunWith(box, {"config", "history", "--user-data-dir", "data"}, vars, box.defaults.string()).code, 2, "a data folder that is no full path");
+  std::map<std::string, std::string> endpoint = vars;
+  endpoint["CRESCENT_CONTROL_ENDPOINT"] = place.data.string() + "/Crescent Control/endpoint.json";
+  CheckCode(RunWith(box, {"config", "history"}, endpoint, box.defaults.string()).code, 0, "the data folder of an endpoint file");
+  endpoint["CRESCENT_CONTROL_ENDPOINT"] = place.data.string() + "/elsewhere.json";
+  CheckCode(RunWith(box, {"config", "history"}, endpoint, box.defaults.string()).code, 2, "an endpoint file that is in no data folder");
+  CheckCode(RunWith(box, {"config", "history", "--user-data-dir", place.data.string()}, {}, box.defaults.string()).code, 3, "no config folder");
+
+  // The config folder is a link, as a dotfile manager makes one: the store has the real folder. When it leads elsewhere, that is another folder.
+  {
+    const fs::path link = place.root / "link";
+    fs::create_directory_symlink(place.config, link);
+    const std::map<std::string, std::string> by_link = {{"HOME", place.root.string()}, {"CRESCENT_CONFIG_DIR", link.string()}, {"CRESCENT_USER_DATA_DIR", place.data.string()}};
+    const Result list = RunWith(box, {"config", "history"}, by_link, box.defaults.string());
+    CheckCode(list.code, 0, "a config folder that is a link");
+    CheckHas(list.out, "Changes of " + place.config.string() + ", the newest first\n", "is the folder that it leads to");
+    fs::remove(link);
+    fs::create_directory_symlink(other, link);
+    for (const std::vector<std::string>& args : all) {
+      const Result result = RunWith(box, args, by_link, box.defaults.string());
+      CheckCode(result.code, 1, "a link that leads elsewhere now: " + args[1]);
+      CheckHas(result.err, "is of another config folder, " + place.config.string() + ", and not of " + other.string(), "a link that leads elsewhere now: " + args[1]);
+    }
+    CheckEq(place.Index(), index, "a link that leads elsewhere now: nothing was recorded");
+  }
+
+  // The config folder is gone: which one it was cannot be told.
+  fs::rename(place.config, place.root / "away");
+  for (const std::vector<std::string>& args : all) {
+    const Result gone = place.Run(args);
+    CheckCode(gone.code, 3, "no config folder there: " + args[1]);
+    CheckHas(gone.err, "does not exist. Its history can be read when the folder is there again, also an empty one.", "no config folder there: " + args[1]);
+  }
+  fs::create_directories(place.config);
+  CheckCode(place.Run({"config", "history"}).code, 0, "an empty one is enough");
+  fs::remove(place.config);
+  fs::rename(place.root / "away", place.config);
+
+  // Damaged, of a later version, and a link in the place of the store.
+  Write(place.data / "config-history" / "index.jsonl", "{\"v\":1,\"n\":1\n" + index);
+  refused(place, "is damaged (", "a damaged store");
+  Write(place.data / "config-history" / "index.jsonl", "");
+  refused(place, "is damaged (", "an index with nothing in it");
+  std::string newer = index;
+  newer.replace(newer.rfind("\"v\":1"), 5, "\"v\":2");
+  Write(place.data / "config-history" / "index.jsonl", newer);
+  refused(place, "was written by a later version of Crescent.", "a later version");
+  Write(place.data / "config-history" / "index.jsonl", index);
+  fs::rename(place.data / "config-history", place.root / "store");
+  fs::create_symlink(place.root / "store", place.data / "config-history");
+  refused(place, "could not be read: the folder of the history is a link, which is not followed.", "a link in the place of the store");
+}
+
+void ConfigHistoryShown(const Sandbox& box) {
+  g_section = "config history: what is shown";
+  const int64_t now = static_cast<int64_t>(std::time(nullptr));
+  HistoryPlace place(box, "shown");
+  const std::string password = "[[rule]]\npassword = \"hunter2\"\n";
+  Write(place.config / "rules.toml", "# one\na\nb\nc\n");
+  Write(place.config / "links.toml", "# links\n");
+  place.Record(config::HistoryMoment::kStart, now - 10 * 86400);
+  place.Edit("rules.toml", "# one\na\nB\x1b[31m\tx\nc\n", now - 5 * 86400);  // 2
+  place.Edit("themes/har\u202ebor/crescent.toml", "name = \"\u202e\"\n", now - 3600);  // 3
+  place.Edit("links.toml", password, now - 1800);  // 4
+  fs::remove(place.config / "rules.toml");
+  Write(place.config / "mods" / "example.tidy" / "manifest.json", "{}");
+  place.Record(config::HistoryMoment::kStart, now - 900);  // 5
+
+  const auto before = Snapshot(place.root);
+  const Result list = place.Run({"config", "history"});
+  CheckCode(list.code, 0, "the list");
+  const std::vector<std::string> lines = Lines(list.out);
+  Check(lines.size() > 9 && lines[1].starts_with("5  ") && lines[1].ends_with("  while Crescent was closed"), "the newest first, with its source: " + list.out);
+  CheckHas(list.out, "      added  mods/example.tidy (a mod: its files are not kept)\n      removed  rules.toml\n4  ", "the files of a change");
+  CheckHas(list.out, "a file edit\n      changed  links.toml (the new version is not kept: it looks like it holds a secret)\n3  ", "a held version, in words");
+  CheckHas(list.out, "added  themes/har\\xe2\\x80\\xaebor/crescent.toml\n", "a name with an escape sequence is harmless");
+  CheckNo(list.out, "\x1b", "no escape in the list");
+  CheckNo(list.out, "hunter2", "nor the secret");
+  CheckHas(list.out, "The history begins ", "where it begins");
+  CheckNo(list.out, "Not recorded yet", "all is recorded");
+
+  const config::Value document = Json(place.Run({"config", "history", "--json"}).out, "the list");
+  const config::Value* changes = document.Get({"changes"});
+  Check(document.GetBool({"ok"}) == true && changes && changes->size() == 4, "every change, and no beginning, in the JSON");
+  if (changes && changes->size() == 4) {
+    Check(changes->item(0).GetInteger({"n"}) == 5 && changes->item(3).GetInteger({"n"}) == 2 && changes->item(0).GetString({"source"}) == "closed" && changes->item(0).GetInteger({"at"}) == now - 900, "numbers, sources, times");
+    const config::Value& secret = changes->item(1).Get({"files"})->item(0);
+    Check(secret.GetString({"path"}) == "links.toml" && secret.GetString({"change"}) == "changed" && secret.GetString({"before", "state"}) == "kept" && secret.GetString({"after", "state"}) == "held" &&
+              secret.GetString({"after", "why"}) == "secret",
+          "a held version in the JSON");
+    CheckEq(changes->item(2).Get({"files"})->item(0).GetString({"path"}).value_or(""), "themes/har\u202ebor/crescent.toml", "a name in the JSON is the real one");
+  }
+  Check(document.GetInteger({"begins", "n"}) == 1 && document.GetInteger({"begins", "files"}) == 2, "where it begins, in the JSON");
+
+  const Result days = place.Run({"config", "history", "--days", "2"});
+  CheckNo(days.out, "\n2  ", "--days leaves the older ones out");
+  CheckHas(days.out, "\n3  ", "and has the others");
+  CheckHas(days.out, "1 older change is not listed.", "and says so");
+  Check(Json(place.Run({"config", "history", "--days", "2", "--json"}).out, "days").GetInteger({"olderChanges"}) == 1, "also in the JSON");
+
+  const Result diff = place.Run({"config", "diff", "2"});
+  CheckCode(diff.code, 0, "a diff");
+  CheckHas(diff.out, "Change 2, ", "its first line");
+  CheckHas(diff.out, "changed  rules.toml\n--- a/rules.toml\n+++ b/rules.toml\n@@ -1,4 +1,4 @@\n # one\n a\n-b\n+B\\x1b[31m\tx\n c\n", "a unified diff, with an escape sequence made harmless and a tab as it is");
+  const config::Value diff_json = Json(place.Run({"config", "diff", "2", "--json"}).out, "a diff");
+  const config::Value* files = diff_json.Get({"files"});
+  Check(files && files->size() == 1 && files->item(0).GetInteger({"linesAdded"}) == 1 && files->item(0).GetInteger({"linesRemoved"}) == 1, "the counts in the JSON");
+  if (files && files->size() == 1) CheckHas(files->item(0).GetString({"diff"}).value_or(""), "+B\x1b[31m\tx\n", "the JSON has the text as it is");
+  const Result added = place.Run({"config", "diff", "3"});
+  CheckHas(added.out, "added  themes/har\\xe2\\x80\\xaebor/crescent.toml\n--- /dev/null\n+++ b/themes/har\\xe2\\x80\\xaebor/crescent.toml\n@@ -0,0 +1 @@\n+name = \"\\xe2\\x80\\xae\"\n", "a new file, its name and a mark that turns text around");
+  const Result held = place.Run({"config", "diff", "4"});
+  CheckCode(held.code, 0, "a version that was held");
+  CheckHas(held.out, "changed  links.toml\n  not shown: the new version is not kept: it looks like it holds a secret\n", "is named");
+  CheckNo(held.out, "hunter2", "and not shown");
+  const Result both = place.Run({"config", "diff", "5"});
+  CheckHas(both.out, "added  mods/example.tidy\n  not shown: a mod: its files are not kept\n", "a mod in a diff");
+  CheckHas(both.out, "removed  rules.toml\n--- a/rules.toml\n+++ /dev/null\n", "a removed file in a diff");
+  Check(Snapshot(place.root) == before, "history and diff write nothing");
+
+  // The ends of lines, and an empty file.
+  {
+    HistoryPlace ends(box, "ends");
+    Write(ends.config / "rules.toml", "a\nb\n");
+    ends.Record(config::HistoryMoment::kStart, now - 5000);
+    const auto shown = [&ends](const char* n) {
+      const std::string text = ends.Run({"config", "diff", n}).out;
+      const config::Value value = Json(ends.Run({"config", "diff", n, "--json"}).out, "ends");
+      const config::Value* one = value.Get({"files"});
+      return std::pair(text.substr(std::min(text.find("\n--- "), text.size())), one && one->size() == 1 ? one->item(0).GetString({"diff"}).value_or("none") : std::string("none"));
+    };
+    ends.Edit("rules.toml", "a\nb", now - 4000);  // 2
+    CheckEq(shown("2").first, "\n--- a/rules.toml\n+++ b/rules.toml\n@@ -1,2 +1,2 @@\n a\n-b\n+b\n\\ No newline at end of file\n", "a last line that lost its end");
+    CheckEq(shown("2").second, "--- a/rules.toml\n+++ b/rules.toml\n@@ -1,2 +1,2 @@\n a\n-b\n+b\n\\ No newline at end of file\n", "a last line that lost its end, in the JSON");
+    ends.Edit("rules.toml", "a\r\nb", now - 3000);  // 3
+    CheckEq(shown("3").first, "\n--- a/rules.toml\n+++ b/rules.toml\n@@ -1,2 +1,2 @@\n-a\n+a\\x0d\n b\n\\ No newline at end of file\n", "a CRLF");
+    CheckEq(shown("3").second, "--- a/rules.toml\n+++ b/rules.toml\n@@ -1,2 +1,2 @@\n-a\n+a\r\n b\n\\ No newline at end of file\n", "a CRLF, in the JSON");
+    ends.Edit("menus.toml", "", now - 2000);  // 4
+    CheckEq(shown("4").first, "\n--- /dev/null\n+++ b/menus.toml\n  an empty file\n", "an empty file that is new");
+    CheckEq(shown("4").second, "--- /dev/null\n+++ b/menus.toml\n", "an empty file that is new, in the JSON");
+    CheckHas(ends.Run({"config", "diff", "4", "--json"}).out, "\"emptyFile\": true", "an empty file is said");
+    fs::remove(ends.config / "menus.toml");
+    ends.Record(config::HistoryMoment::kReload, now - 1000);  // 5
+    CheckEq(shown("5").first, "\n--- a/menus.toml\n+++ /dev/null\n  an empty file\n", "an empty file that is gone");
+  }
+
+  // What is not in the history: an edit since, a file that is gone, a folder that cannot be read, a name with a secret.
+  Write(place.config / "menus.toml", "# new\n");
+  fs::remove_all(place.config / "themes");
+  Write(place.config / "scripts" / "ghp_0123456789abcdefghijklmnopqrstuvwxyzAB.sh", "x\n");
+  Write(place.config / "pages" / "a\x1b[2Jb.toml", "x\n");
+  const Result more = place.Run({"config", "history"});
+  CheckHas(more.out, "Could not be looked at: pages/a\\x1b[2Jb.toml: a path like this cannot be kept.", "a name with an escape sequence");
+  CheckNo(more.out, "\x1b", "no escape sequence comes out");
+  CheckHas(more.out, "Not recorded yet: menus.toml, themes/har\\xe2\\x80\\xaebor/crescent.toml.", "what is not recorded yet");
+  CheckHas(more.out, "1 file or folder is never recorded, because the name looks like it holds a secret.", "a name that is left out is counted");
+  CheckNo(more.out, "ghp_", "and not shown");
+
+  // A version that is not kept any more, and one that cannot be read: two answers.
+  const auto object = [&place](const std::string& text) { return place.data / "config-history" / "objects" / config::Sha256Hex(text); };
+  const std::string first = "# one\na\nb\nc\n";
+  fs::rename(object(first), place.root / "object");
+  const Result pruned = place.Run({"config", "diff", "2"});
+  CheckCode(pruned.code, 0, "a version that is not kept any more");
+  CheckHas(pruned.out, "not shown: the version before: this version is not kept any more", "is said");
+  fs::rename(place.root / "object", object(first));
+  const std::string path = object(first).string();
+  const Result unread = place.Run({"config", "diff", "2", "--json"}, nullptr, [&path](const std::string&, const std::string& at) { return at == path ? EIO : 0; });
+  CheckCode(unread.code, 1, "a version that cannot be read is no success");
+  Check(Json(unread.out, "unread").GetBool({"ok"}) == false, "nor in the JSON");
+}
+
+void ConfigRestore(const Sandbox& box) {
+  g_section = "config restore";
+  const int64_t now = static_cast<int64_t>(std::time(nullptr));
+  const std::string one = "# one\n", two = "# two\n", three = "# three\n";
+  const std::vector<std::string> before2 = {"config", "restore", "rules.toml", "--before", "2"};
+  const auto fresh = [&](const std::string& name) {
+    HistoryPlace place(box, name);
+    Write(place.config / "rules.toml", one);
+    place.Record(config::HistoryMoment::kStart, now - 5000);
+    place.Edit("rules.toml", two, now - 4000);  // 2
+    return place;
+  };
+  // Every text that is in config-backups/.
+  const auto kept = [](const HistoryPlace& place) {
+    std::set<std::string> texts;
+    for (const auto& [name, text] : Snapshot(place.config / "config-backups")) texts.insert(text);
+    return texts;
+  };
+  const auto last = [](const HistoryPlace& place) { return config::ReadHistory(place.data.string()).index.lines().back(); };
+
+  // No browser, and an edit that was made while Crescent was closed: it is recorded first, and can be undone itself.
+  {
+    HistoryPlace place = fresh("closed");
+    Write(place.config / "rules.toml", three);
+    const Result result = place.Run(before2);
+    CheckCode(result.code, 0, "put back: " + result.err);
+    CheckEq(Read(place.config / "rules.toml"), one, "the file is as it was");
+    CheckHas(result.out, "Recorded first, what was changed while Crescent was closed: change 3.\nrules.toml is as it was before change 2.\nThe file that was there is now " + place.config.string() +
+                             "/config-backups/replaced/rules.toml/",
+             "what is said");
+    const std::string mark = "The file that was there is now ";
+    const size_t at = result.out.find(mark) + mark.size();
+    CheckEq(Read(result.out.substr(at, result.out.find(".\n", at) - at)), three, "the old file is where it says");
+    CheckHas(result.out, "This is change 4. To take it back: CRESCENT_CONFIG_DIR=" + place.config.string() + " crescent config restore rules.toml --before 4 --user-data-dir " + place.data.string() + "\n", "how to take it back");
+    const config::HistoryRead read = config::ReadHistory(place.data.string());
+    Check(read.index.Change(3) && read.index.Change(3)->source == config::HistorySource::kWhileClosed && read.index.Change(4) && read.index.Change(4)->source == config::HistorySource::kUndo, "both changes, with their sources");
+    const Result back = place.Run({"config", "restore", (place.config / "rules.toml").string(), "--before", "4", "--json"});
+    CheckCode(back.code, 0, "and back, by the whole path");
+    CheckEq(Read(place.config / "rules.toml"), three, "the edit of the time in between is there again");
+    const config::Value document = Json(back.out, "restore");
+    Check(document.GetString({"result"}) == "restored" && document.GetString({"file"}) == "rules.toml" && document.GetInteger({"before"}) == 4 && document.GetInteger({"change"}) == 5 && document.Get({"recorded"}) &&
+              document.Get({"recorded"})->size() == 0,
+          "its JSON: " + back.out);
+    CheckEq(Read(document.GetString({"keptAs"}).value_or("")), one, "with the place of the old file");
+    const std::string index = place.Index();
+    const Result again = place.Run({"config", "restore", "rules.toml", "--before", "4"});
+    CheckCode(again.code, 0, "as it was already");
+    CheckEq(again.out, "rules.toml is already as it was before change 4.\n", "as it was already");
+    CheckEq(place.Index(), index, "as it was already: nothing is recorded");
+    // A name that the history does not take is in no answer: it can be a secret itself.
+    const std::string token = "ghp_0123456789abcdefghijklmnopqrstuvwxyzAB";
+    for (const std::string& name : {std::string("ruels.toml"), std::string("notes.txt"), "scripts/" + token + ".sh", token, "mods/" + token, "/" + token, (place.config / "hooks" / token).string(), std::string("themes/a\x1b[2J/x.toml")}) {
+      for (const bool json : {false, true}) {
+        std::vector<std::string> args = {"config", "restore", name, "--before", "2"};
+        if (json) args.push_back("--json");
+        const Result refused = place.Run(args);
+        CheckCode(refused.code, name == "/" + token ? 2 : 1, "a name that is not kept");
+        CheckNo(refused.out + refused.err, name.substr(name.rfind('/') + 1), "a name that is not kept is not said back");
+        CheckNo(refused.out + refused.err, "ghp_", "nor a part of it");
+      }
+    }
+    CheckHas(place.Run({"config", "restore", "ruels.toml", "--before", "2"}).err, "That is not a file that the history keeps.", "a name that is written wrong");
+    CheckNo(place.Run({"config", "restore", "rules.toml", "--before", token}).err + place.Run({"config", "diff", token}).err + place.Run({"config", "history", "--days", token}).err, "ghp_", "nor what is given for a number");
+    CheckHas(place.Run({"config", "restore", "links.toml", "--before", "2"}).err, "There is no file links.toml, and there was none before change 2.", "a file that never was");
+  }
+
+  // What is never written, and what is never removed.
+  {
+    HistoryPlace place(box, "code");
+    const std::string script = "#!/bin/sh\necho \x1b[31mold\n";
+    for (const char* file : {"hooks/tab-opened", "scripts/a.sh", "superboosts/x/script.js"}) Write(place.config / file, script);
+    Write(place.config / "superboosts/x/boost.toml", "match = [\"https://example.com/*\"]\n");
+    Write(place.config / "commands.jsonc", "{\"user.go\": {\"title\": \"Go\", \"run\": [\"/bin/echo\"]}}\n");
+    place.Record(config::HistoryMoment::kStart, now - 5000);
+    for (const char* file : {"hooks/tab-opened", "scripts/a.sh", "superboosts/x/script.js", "scripts/new.sh"}) Write(place.config / file, "new\n");
+    Write(place.config / "commands.jsonc", "{}\n");
+    Write(place.config / "menus.toml", "# new\n");
+    Write(place.config / "mods/example.tidy/manifest.json", "{}");
+    place.Record(config::HistoryMoment::kReload, now - 4000);  // 2
+    const auto before = Snapshot(place.config);
+    for (const char* file : {"hooks/tab-opened", "scripts/a.sh", "superboosts/x/script.js"}) {
+      const Result result = place.Run({"config", "restore", file, "--before", "2"});
+      CheckCode(result.code, 1, std::string("code: ") + file);
+      CheckHas(result.err, "is code, which is put back in Settings only", std::string("code: ") + file);
+      CheckEq(result.out, "#!/bin/sh\necho \\x1b[31mold\n", std::string("code: its old text is printed, harmless: ") + file);
+      const config::Value document = Json(place.Run({"config", "restore", file, "--before", "2", "--json"}).out, "code");
+      Check(document.GetBool({"ok"}) == false && document.GetString({"result"}) == "left" && document.GetString({"oldText"}) == script, std::string("code, as JSON: ") + file);
+    }
+    for (const char* file : {"menus.toml", "scripts/new.sh"}) {
+      const Result result = place.Run({"config", "restore", file, "--before", "2"});
+      CheckCode(result.code, 1, std::string("no such file then: ") + file);
+      CheckHas(result.err, "There was no such file before change 2: delete it yourself.", std::string("no such file then: ") + file);
+    }
+    for (const char* file : {"mods/example.tidy", "mods/example.tidy/manifest.json"}) {
+      const Result result = place.Run({"config", "restore", file, "--before", "2"});
+      CheckCode(result.code, 1, std::string("a mod: ") + file);
+      CheckHas(result.err, "belongs to the mods.", std::string("a mod: ") + file);
+    }
+    Check(Snapshot(place.config) == before, "none of these changed anything in the config folder, or made one in it");
+    const Result commands = place.Run({"config", "restore", "commands.jsonc", "--before", "2"});
+    CheckCode(commands.code, 0, "commands.jsonc is data here");
+    CheckHas(commands.out, "It can name a program, a mod or a script", "and it is said that it can name a program");
+  }
+
+  // Crescent is open: nothing is recorded or put back, whatever it runs as, and it is said what to do.
+  {
+    HistoryPlace place = fresh("running");
+    const std::string index = place.Index(), process = std::to_string(getpid());
+    for (const std::string& text : {two, three}) {
+      Write(place.config / "rules.toml", text);
+      for (const std::string& lock : {HostName() + "-" + process, "other-name.local-" + process}) {  // the name of the computer can change while the process is there
+        place.Lock(lock);
+        const auto before = Snapshot(place.root);
+        const Result open = place.Run(before2);
+        CheckCode(open.code, 1, "Crescent is open");
+        CheckEq(open.err,
+                "crescent config restore: Crescent is open with this data folder (process " + process + "), and this works only while it is closed. rules.toml was not put back. Quit Crescent and run this again, or put "
+                "rules.toml back in Settings > Advanced > Changes, or read the old text with \"crescent config diff 2\" and edit the file. If that process is not Crescent, open Crescent and quit it once.\n",
+                "Crescent is open: what to do");
+        CheckEq(open.out, "", "Crescent is open: nothing else");
+        Check(Snapshot(place.root) == before, "Crescent is open: nothing is recorded or written");
+      }
+    }
+    CheckEq(place.Index(), index, "Crescent is open: its index is as it was");
+    CheckHas(place.Run({"config", "restore", "menus.toml", "--before", "2"}).err, "or put menus.toml back in Settings > Advanced > Changes. If", "no change has that file: no diff is named");
+    CheckCode(place.Run({"config", "history"}).code, 0, "the list works while Crescent is open");
+    CheckCode(place.Run({"config", "diff", "2"}).code, 0, "a diff works while Crescent is open");
+  }
+
+  // The lock that a crash left, and what says nothing.
+  {
+    HistoryPlace place = fresh("locks");
+    const std::string gone = GoneProcess(), index = place.Index();
+    Write(place.config / "rules.toml", three);
+    if (geteuid() != 0) {
+      place.Lock(HostName() + "-1");
+      const Result other_user = place.Run(before2);
+      CheckCode(other_user.code, 1, "a process of another user");
+      CheckHas(other_user.err, "It cannot be told that Crescent is closed: SingletonLock names process 1, which is another user's", "a process of another user");
+    }
+    for (const std::string& lock : {"other-name.local-" + gone, std::string("nothing"), HostName() + "-0", HostName() + "-12x", HostName() + "-99999999999"}) {
+      place.Lock(lock);
+      const Result result = place.Run(before2);
+      CheckCode(result.code, 1, "a lock that does not say: " + lock);
+      CheckHas(result.err, "It cannot be told that Crescent is closed: SingletonLock ", "a lock that does not say: " + lock);
+      CheckHas(result.err, "Open Crescent, quit it and run this again, or put rules.toml back in Settings > Advanced > Changes", "a lock that does not say: what to do");
+    }
+    fs::remove(place.data / "SingletonLock");
+    Write(place.data / "SingletonLock", "x");
+    CheckHas(place.Run(before2).err, "SingletonLock is not a link", "a lock that is a file");
+    fs::remove(place.data / "SingletonLock");
+    const std::string at = (place.data / "SingletonLock").string();
+    CheckHas(place.Run(before2, nullptr, [&at](const std::string&, const std::string& path) { return path == at ? EACCES : 0; }).err, "SingletonLock could not be read", "a lock that cannot be looked at");
+    for (const int error : {ENOTSUP, ENOLCK, EBADF}) {
+      const Result no_lock = place.Run(before2, nullptr, [error](const std::string& op, const std::string&) { return op == "flock" ? error : 0; });
+      CheckCode(no_lock.code, 1, "a disk without locks");
+      CheckHas(no_lock.err, "cannot lock a folder (", "a disk without locks");
+      CheckHas(no_lock.err, "as some network disks cannot. So it cannot be made sure that nothing else works on the history", "a disk without locks");
+    }
+    CheckEq(place.Index(), index, "none of these recorded");
+    CheckEq(Read(place.config / "rules.toml"), three, "nor wrote");
+    place.Lock(HostName() + "-" + gone);
+    CheckCode(place.Run(before2).code, 0, "a lock of a browser that is gone");
+    CheckEq(Read(place.config / "rules.toml"), one, "a lock of a browser that is gone: put back");
+    CheckEq(fs::read_symlink(place.data / "SingletonLock").string(), HostName() + "-" + gone, "the lock is never touched");
+  }
+
+  // Something starts in between.
+  {
+    HistoryPlace place = fresh("meanwhile");
+    Write(place.config / "rules.toml", three);
+    const std::string index = place.Index();
+    const std::string lock = (place.data / "SingletonLock").string(), file = (place.config / "rules.toml").string();
+    int called = 0;
+    const auto start_at = [&](const std::string& where) {
+      return [&, where](const std::string& at) {
+        if (at != where) return;
+        ++called;
+        place.Lock(HostName() + "-" + std::to_string(getpid()));
+      };
+    };
+    const Result early = place.Run(before2, start_at(lock));
+    CheckCode(early.code, 1, "a browser that starts before the record");
+    CheckHas(early.err, "Crescent was started meanwhile", "a browser that starts before the record");
+    CheckEq(place.Index(), index, "and nothing was recorded beside it");
+    fs::remove(place.data / "SingletonLock");
+    const Result late = place.Run(before2, start_at(file));
+    CheckCode(late.code, 1, "a browser that starts after the record");
+    CheckHas(late.err, "Crescent was started meanwhile", "a browser that starts after the record");
+    CheckEq(late.out, "Recorded first, what was changed while Crescent was closed: change 3.\n", "what was recorded is said after a refusal too");
+    Check(called == 2, "both moments were there");
+    CheckEq(Read(place.config / "rules.toml"), three, "nothing was put back");
+    CheckEq(std::to_string(last(place).n), "3", "and only the edit was recorded");
+    Check(!fs::exists(place.config / "config-backups"), "nor any folder made");
+    fs::remove(place.data / "SingletonLock");
+
+    // The file changes between the look and the write.
+    const Result changed = place.Run(before2, [&](const std::string& at) {
+      if (at == file) Write(file, "# last moment\n");
+    });
+    CheckCode(changed.code, 1, "a save at the last moment");
+    CheckHas(changed.err, "it was changed at the last moment", "a save at the last moment");
+    CheckEq(Read(file), "# last moment\n", "stays");
+  }
+
+  // One of the two folders is moved away, and another one is in its place. The lock and the write are of the folders that were opened, so nothing goes on.
+  for (const bool data : {true, false}) {
+    for (const bool late : {true, false}) {
+      const std::string what = std::string(data ? "the data folder" : "the config folder") + (late ? " is moved after the record" : " is moved before the record");
+      HistoryPlace place = fresh(std::string("moved-") + (data ? "data" : "config") + (late ? "-late" : "-early"));
+      Write(place.config / "rules.toml", three);
+      const fs::path which = data ? place.data : place.config, away = place.root / "away";
+      const std::string when = late ? (place.config / "rules.toml").string() : (place.data / "SingletonLock").string();
+      std::map<std::string, std::string> before;
+      std::vector<std::string> args = before2;
+      args.push_back("--json");
+      const Result result = place.Run(args, [&](const std::string& at) {
+        if (at != when) return;
+        fs::rename(which, away);
+        fs::copy(away, which, fs::copy_options::recursive);
+        for (const auto& [name, text] : Snapshot(place.root)) before[name] = text;
+      });
+      CheckCode(result.code, 1, what);
+      const config::Value document = Json(result.out, what);
+      CheckHas(document.GetString({"error"}).value_or(""), "The config folder or the data folder is not where it was any more. rules.toml was not put back", what);
+      Check(document.GetString({"result"}) == "left" && document.Get({"recorded"}) && document.Get({"recorded"})->size() == (late ? 1u : 0u), what + ": and what was recorded");
+      std::map<std::string, std::string> now_there;
+      for (const auto& [name, text] : Snapshot(place.root)) now_there[name] = text;
+      Check(now_there == before, what + ": nothing was written in either");
+    }
+  }
+  // A link that is turned elsewhere meanwhile.
+  {
+    HistoryPlace place = fresh("turned");
+    Write(place.config / "rules.toml", three);
+    const fs::path link = place.root / "link", other = place.root / "other";
+    fs::create_directory_symlink(place.config, link);
+    fs::create_directories(other);
+    const std::string file = (place.config / "rules.toml").string();
+    const auto run = [&](std::function<void(const std::string&)> hook) {
+      return RunWith(box, before2, {{"HOME", place.root.string()}, {"CRESCENT_CONFIG_DIR", link.string()}, {"CRESCENT_USER_DATA_DIR", place.data.string()}}, box.defaults.string(), std::move(hook));
+    };
+    const Result turned = run([&](const std::string& at) {
+      if (at != file) return;
+      fs::remove(link);
+      fs::create_directory_symlink(other, link);
+    });
+    CheckHas(turned.err, "is not where it was any more", "a link that is turned meanwhile");
+    CheckEq(Read(file), three, "a link that is turned meanwhile: nothing is written");
+    fs::remove(link);
+    fs::create_directory_symlink(place.config, link);
+    CheckCode(run(nullptr).code, 0, "a config folder that is a link");
+    CheckEq(Read(file), one, "a config folder that is a link: put back");
+    Check(fs::is_symlink(link), "and the link is there still");
+  }
+
+  // The printed command does it, word for word, in a shell that knows nothing else; and none is printed when a terminal would not show it as it is.
+  if (!g_binary.empty()) {
+    for (const std::string& name : {std::string("plain"), std::string("it's $HOME `id` \"x\" \\ !! *;&")}) {
+      HistoryPlace place(box, name);
+      const std::string file = name == "plain" ? "rules.toml" : "themes/a 'b' $(id) \"c\"/crescent.toml";
+      Write(place.config / file, one);
+      place.Record(config::HistoryMoment::kStart, now - 5000);
+      place.Edit(file, two, now - 4000);  // 2
+      const Result result = place.Run({"config", "restore", file, "--before", "2"});
+      const std::string mark = "To take it back: ";
+      const size_t at = result.out.find(mark);
+      Check(at != std::string::npos, "a command is printed for " + name + ": " + result.out + result.err);
+      if (at == std::string::npos) continue;
+      CheckEq(Read(place.config / file), one, "put back: " + name);
+      Write(place.root / "back.sh", result.out.substr(at + mark.size()));
+      fs::create_directories(place.root / "bin");
+      fs::create_symlink(g_binary, place.root / "bin" / "crescent");
+      const pid_t child = fork();
+      if (child == 0) {
+        const std::string path = "PATH=" + (place.root / "bin").string(), script = (place.root / "back.sh").string();
+        const int null = open("/dev/null", O_WRONLY);
+        dup2(null, 1);
+        execl("/usr/bin/env", "env", "-i", path.c_str(), "HOME=/nowhere", "/bin/sh", script.c_str(), static_cast<char*>(nullptr));
+        _exit(99);
+      }
+      int status = 0;
+      waitpid(child, &status, 0);
+      Check(WIFEXITED(status) && WEXITSTATUS(status) == 0, "the printed command works: " + result.out.substr(at));
+      CheckEq(Read(place.config / file), two, "the printed command takes it back: " + name);
+    }
+  }
+  {
+    HistoryPlace place(box, "hidden");
+    const std::string file = "themes/har\u202ebor/crescent.toml";
+    Write(place.config / file, one);
+    place.Record(config::HistoryMoment::kStart, now - 5000);
+    place.Edit(file, two, now - 4000);  // 2
+    const Result result = place.Run({"config", "restore", file, "--before", "2"});
+    CheckHas(result.out, "This is change 3.\n", "a name that a terminal does not show: the number alone");
+    CheckNo(result.out, "To take it back", "a name that a terminal does not show: no command");
+  }
+
+  // Somebody saves the file between the write and the record: what is recorded is no undo, so no number is given for one.
+  {
+    HistoryPlace place = fresh("saved-after");
+    const std::string file = (place.config / "rules.toml").string(), data = place.data.string();
+    bool written = false, saved = false;
+    const Result result = place.Run(before2, nullptr, [&](const std::string& op, const std::string& path) {
+      if (op == "exchange") written = true;
+      if (written && !saved && path.starts_with(data)) {
+        saved = true;
+        Write(file, "# after\n");
+      }
+      return 0;
+    });
+    CheckCode(result.code, 0, "a save after the write");
+    Check(saved, "a save after the write: it was made");
+    CheckHas(result.out, "The history does not have this as an undo yet", "a save after the write");
+    CheckNo(result.out, "This is change", "a save after the write: no number");
+  }
+
+  // Another program records another config folder just before the lock is taken: what was read before does not count any more.
+  {
+    HistoryPlace place = fresh("other-meanwhile");
+    Write(place.config / "rules.toml", three);
+    const std::string lock = (place.data / "SingletonLock").string();
+    const fs::path other = place.root / "other-config";
+    fs::create_directories(other);
+    std::string index;
+    const Result result = place.Run(before2, [&](const std::string& at) {
+      if (at != lock) return;
+      config::HistoryRecorder recorder(place.data.string(), other.string());
+      Check(recorder.Record(config::HistoryMoment::kStart, 1790001000).recorded, "the other folder was recorded");
+      index = place.Index();
+    });
+    CheckCode(result.code, 1, "the history became that of another folder");
+    CheckHas(result.err, "is of another config folder", "the history became that of another folder");
+    CheckEq(place.Index(), index, "and it stays the history of that folder");
+    CheckEq(Read(place.config / "rules.toml"), three, "nothing was put back in this one");
+  }
+
+  // What is there now cannot be recorded: nothing goes on without that.
+  {
+    HistoryPlace place = fresh("no-record");
+    Write(place.config / "rules.toml", three);
+    const std::string index = place.Index(), objects = (place.data / "config-history" / "objects").string();
+    bool locked = false;
+    const Result result = place.Run(before2, nullptr, [&](const std::string& op, const std::string& path) {
+      if (op == "flock") locked = true;
+      return locked && path.starts_with(objects) ? ENOSPC : 0;
+    });
+    CheckCode(result.code, 1, "a record that fails");
+    CheckHas(result.err, "What the files are now could not be recorded, so rules.toml was not put back", "a record that fails");
+    CheckEq(place.Index(), index, "a record that fails leaves the index");
+    CheckEq(Read(place.config / "rules.toml"), three, "a record that fails: the file stays");
+  }
+
+  // Two at once: one works, the other is told. One that comes just after reads what the first wrote.
+  {
+    HistoryPlace place = fresh("two");
+    Write(place.config / "rules.toml", three);
+    const std::string lock = (place.data / "SingletonLock").string(), index = place.Index();
+    crescent::fs::Folder other;
+    const Result busy = place.Run(before2, [&](const std::string& at) {
+      crescent::fs::OpenResult opened;
+      if (at != lock) return;
+      other = crescent::fs::Folder::Open(place.data.string(), &opened);
+      Check(other.TryLock() == 0, "the other one has the lock");
+    });
+    CheckCode(busy.code, 1, "a second one at once");
+    CheckHas(busy.err, "is in use, by Crescent or by another \"crescent config restore\". rules.toml was not put back. Quit Crescent and run this again", "a second one at once");
+    CheckEq(place.Index(), index, "a second one at once records nothing");
+    CheckEq(Read(place.config / "rules.toml"), three, "a second one at once writes nothing");
+
+    HistoryPlace turn = fresh("turn");
+    Write(turn.config / "rules.toml", three);
+    const std::string turn_lock = (turn.data / "SingletonLock").string();
+    bool inside = false;
+    const Result second = turn.Run(before2, [&](const std::string& at) {
+      if (at != turn_lock || inside) return;
+      inside = true;
+      CheckCode(turn.Run(before2).code, 0, "one that ran in between");
+      Write(turn.config / "rules.toml", "# four\n");
+    });
+    CheckCode(second.code, 0, "the one after it");
+    CheckEq(Read(turn.config / "rules.toml"), one, "the one after it: put back");
+    Check(kept(turn).contains(three) && kept(turn).contains("# four\n"), "and both old files are kept");
+    CheckEq(std::to_string(last(turn).n), "6", "every change has its own number");
+  }
+  if (!g_binary.empty()) {
+    HistoryPlace place = fresh("race");
+    Write(place.config / "rules.toml", three);
+    std::vector<pid_t> children;
+    for (int i = 0; i < 8; ++i) {
+      const pid_t child = fork();
+      if (child == 0) {
+        setenv("CRESCENT_CONFIG_DIR", place.config.c_str(), 1);
+        setenv("CRESCENT_USER_DATA_DIR", place.data.c_str(), 1);
+        const int null = open("/dev/null", O_WRONLY);
+        dup2(null, 1);
+        dup2(null, 2);
+        execl(g_binary.c_str(), "crescent", "config", "restore", "rules.toml", "--before", "2", static_cast<char*>(nullptr));
+        _exit(99);
+      }
+      children.push_back(child);
+    }
+    int good = 0, told = 0;
+    for (const pid_t child : children) {
+      int status = 0;
+      waitpid(child, &status, 0);
+      good += WIFEXITED(status) && WEXITSTATUS(status) == 0;
+      told += WIFEXITED(status) && WEXITSTATUS(status) == 1;
+    }
+    Check(good >= 1 && good + told == 8, "eight at once: " + std::to_string(good) + " worked, " + std::to_string(told) + " were told");
+    CheckEq(Read(place.config / "rules.toml"), one, "eight at once: the file");
+    const config::HistoryRead read = config::ReadHistory(place.data.string());
+    Check(read.status == config::HistoryRead::Status::kOk && read.index.last_n() == 4, "eight at once: a whole index, with the edit and one undo: " + read.why);
+  }
+
+  // Any call of the file system fails: no version is lost, and a success is one.
+  {
+    int good = 0, bad = 0;
+    for (int nth = 1; nth < 2000; ++nth) {
+      HistoryPlace place = fresh("fault" + std::to_string(nth));
+      Write(place.config / "rules.toml", three);
+      int calls = 0;
+      const Result result = place.Run(before2, nullptr, [&](const std::string&, const std::string&) { return ++calls == nth ? EIO : 0; });
+      const std::string there = Read(place.config / "rules.toml"), what = "call " + std::to_string(nth) + " fails: ";
+      Check(there == one || there == three, what + "the file is one or the other: " + there);
+      Check(there == three || kept(place).contains(three), what + "the version of the person is kept");
+      Check(result.code == 0 ? there == one : result.code != 0 && !result.err.empty(), what + "the exit code is true: " + result.out + result.err);
+      (result.code == 0 ? good : bad)++;
+      std::error_code ec;
+      fs::remove_all(place.root, ec);
+      if (calls < nth) break;
+    }
+    Check(bad > 20 && good > 0, "the calls were made to fail: " + std::to_string(bad) + " refusals, " + std::to_string(good) + " successes");
+  }
 }
 
 void CommandLines(const Sandbox& box) {
@@ -7469,6 +8239,10 @@ int main(int argc, char** argv) {
   ControlThemeLook();
   ControlInstances();
   ControlBundle();
+  TypedWords(box);
+  ConfigHistoryStores(box);
+  ConfigHistoryShown(box);
+  ConfigRestore(box);
   CommandLines(box);
   std::error_code ec;
   std::filesystem::remove_all(box.root, ec);

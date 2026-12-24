@@ -126,7 +126,7 @@ test('the row in Settings is there in every window and in safe mode', () => {
 test('the skill has no command that sends, and says that the person does', () => {
   const skill = read('chromium/crescent/defaults/agents/skills/crescent-diagnose-crash/SKILL.md');
   const commands = [...skill.matchAll(/^```sh\n([\s\S]*?)^```$/gm)].flatMap(match => match[1].trim().split('\n'));
-  assert.deepEqual(commands, ['crescent config check']);
+  assert.deepEqual(commands, ['crescent config check', 'crescent config history --days 7', 'crescent config diff 12'], 'all of them only read');
   assert.match(skill, /\*\*Send nothing\.\*\*/);
   assert.match(skill, /Never open, read, copy or list a crash file\*\*[^\n]*unless the person tells you to/);
   assert.match(skill, /Ask before you open the system report/);

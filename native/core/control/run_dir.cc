@@ -283,10 +283,15 @@ std::string SerializeInstance(const Instance& instance) {
   return out;
 }
 
-bool ProcessAlive(long pid) {
-  // Signal 0 only asks. EPERM is a process of another user, which is not the browser that wrote the person's file.
-  return pid > 0 && pid <= std::numeric_limits<int>::max() && kill(static_cast<pid_t>(pid), 0) == 0;
+ProcessState StateOfProcess(long pid) {
+  if (pid <= 0 || pid > std::numeric_limits<int>::max()) return ProcessState::kGone;
+  // Signal 0 only asks.
+  if (kill(static_cast<pid_t>(pid), 0) == 0) return ProcessState::kThere;
+  return errno == ESRCH ? ProcessState::kGone : ProcessState::kNotKnown;
 }
+
+// EPERM is a process of another user, which is not the browser that wrote the person's file.
+bool ProcessAlive(long pid) { return StateOfProcess(pid) == ProcessState::kThere; }
 
 bool SameFolder(const std::string& a, const std::string& b) {
   if (!FullPath(a) || !FullPath(b)) return false;

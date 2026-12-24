@@ -1,5 +1,38 @@
 # Implementation status — 2026-11-13
 
+## `crescent config history`, `diff` and `restore` (2026-12-24, `docs/plans/v0.2/step-8.md` 1, 2 and row 8.9, branch `v0.2/history-cli`)
+
+**What was built.** All of it is in the command-line tool. Nothing in the browser changed, and no verb was added.
+- **`crescent config history [--days <n>] [--json]`**: the changes, the newest first, with what was not kept and why. It also names the files with a change that is not recorded yet.
+- **`crescent config diff <n> [--json]`**: a unified diff for each file of a change. In a terminal every control character of a file is written `\xNN`.
+- **`crescent config restore <file> --before <n> [--json]`**: one data file back, through `PlanUndo` and `CarryOutUndo`. It prints where the file is now that was there, and the command that takes the step back. It writes no code and removes no file: it prints the old text, or says to delete the file, and ends with 1.
+- **`native/core/cli/history.cc`** has all three. `Folder::TryLock` is new in the file layer: the lock of a folder, which leaves no file.
+
+**`restore` works only while Crescent is closed.** It is then the one recorder, and first records what was changed since. It refuses when `SingletonLock` is there and is not surely left by a crash, and when the lock of the data folder is taken. It says what to do instead: **Settings > Advanced > Changes**, or `crescent config diff` and an editor. `history` and `diff` work with Crescent open. The steps are in `native/core/cli/README.md`.
+
+**After the review (2026-12-24).**
+- **The branch for a running browser is gone**, and with it the look at `config-status.json`. That closes the races with a browser that starts and with Forget, as the browser takes the same lock (row 8.10).
+- **The store's config folder is always the real path** (`Folder::PathNow`). Both folders are opened once, and their paths are checked before the record and before the write.
+- **The printed command to take a step back** has both folders in it and is quoted for a shell. Where a terminal would not show it as it is, only the number is printed. The number is given only when the history has the undo of this file.
+- **A file name that the history does not take is in no message**, and no other wrong word is said back either by these commands. The router escapes the words that it repeats.
+- **`diff` shows line ends:** a CRLF, a last line without an end, and an empty file.
+- **A refusal says what was recorded before it.**
+- **The tool and its tests are compiled with `-Wall -Wextra -Werror`** now. They were not. One loop in a new test had to change.
+
+**Departures and cuts.**
+- **`history` and `diff` refuse a store of another config folder too**, not only `restore`. They need the config folder to be there: without it nobody can say which one it really is. An empty one is enough.
+- **No `--dir`.** The three commands use the folder that Crescent uses, or `CRESCENT_CONFIG_DIR`. A `crescent` outside the app needs `--user-data-dir`.
+- **A process id that was used again after a crash** counts as an open Crescent. The message says to open Crescent and quit it once.
+- **No `restore` on a disk that cannot lock a folder**, such as some network disks.
+- **A diff has no limit** on its lines. A version is at most 512 KiB.
+- **To record first can take away an old change:** when the change is over 90 days old, the record may prune it, and the command then says that it is not kept any more.
+
+**What row 8.10 has to hold to.** The browser takes `Folder::TryLock` of its data folder before its first record and keeps the folder open for as long as the recorder lives. It gives its recorder the path that `PathNow` says of the open config folder. If either is missing, `restore` and the browser can write the store at the same time, or each takes the other's history for one of another folder.
+
+**Checks.** `crescent_cli`, `crescent_fs` and `crescent_control`: each sentence for a store that is missing, empty, damaged, newer, unreadable or of another folder; a config folder that is a link, also one that is turned meanwhile; a folder that is moved before or after the record; numbers that are no change; held, pruned and unreadable versions; names and texts with escape sequences, and names that are secrets; an edit while closed; Crescent open, and locks that name nothing; a browser that starts before or after the record; saves just before and just after the write; the printed command, run by `sh`; two at once, also as eight real processes; and each call of the file layer failing once.
+
+**To try in a browser.** With Crescent open, edit `rules.toml`, see it in `crescent config history`, and see `restore` refuse. Quit, restore, and start again: the change is an undo, and is not recorded twice. Start Crescent while a `restore` runs.
+
 ## The core of shared files, after the third review (2026-12-24, `docs/plans/v0.2/step-8.md` section 5, row 8.13, branch `v0.2/bundle-core`)
 
 **What changed.** Nothing that a person sees yet. Each time the smaller rule that refuses was taken.

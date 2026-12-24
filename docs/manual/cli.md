@@ -284,6 +284,30 @@ crescent log
 
 It prints the last 200 things that scripts asked for, also those that were refused: when, which program, what, and whether it was allowed. **Settings › Advanced › Scripts** shows them too. The log holds no typed text, no page text and no full address. More is in [The script log](agents.md#the-script-log).
 
+## Changes to your config folder
+
+Crescent records the changes of your [config folder](config-folder.md#changes-and-how-to-undo-one) on this computer. These commands read that history. They need no permission and no switch. `history` and `diff` work whether Crescent is open or closed. `restore` works only while it is closed:
+
+```sh
+crescent config history --days 2
+crescent config diff 12
+crescent config restore rules.toml --before 12
+```
+
+* `history` lists the changes, the newest first: the number, the time, who made it as far as Crescent can tell, and the files. It says when a version was not kept, and why.
+* `diff` shows what the change with that number did to each file. A line that ends in `\x0d` has a Windows line end.
+* `restore` puts one file back as it was before that change. The file that was there is not lost: the command prints where it is now, and the command that takes the step back.
+
+`restore` never writes a hook, a script or a script of a SuperBoost. It prints the old text, and you put it back in Settings. It removes no file either, and mods cannot be put back.
+
+`restore` first records what you changed since, so that can be undone too.
+
+**While Crescent is open, `restore` changes nothing** and says so, also in safe mode. Put the file back in **Settings > Advanced > Changes**, or read the old text with `crescent config diff` and edit the file. Or quit Crescent and run `restore` again. If Crescent stopped badly and `restore` cannot tell that it is closed, open it and quit it once.
+
+If Crescent's data folder is on a disk that cannot lock a folder, as some network disks cannot, `restore` does not work there.
+
+A `crescent` that is not inside the app has to be told where Crescent's data folder is, with `--user-data-dir`.
+
 ## JSON and exit codes
 
 With `--json`, a command about the running browser prints one line:

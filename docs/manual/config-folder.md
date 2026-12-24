@@ -60,7 +60,15 @@ Made by [theme sync](themes.md#sync-your-themes): what a theme's folder held bef
 
 ### config-backups/ and .sync-marker
 
-Two names Crescent keeps for itself, for syncing more of this folder than your themes. Nothing writes them in this version. `config-backups/<file or folder>/<date and time>/` will hold a copy of a file or an entry of `mods/` or `scripts/` before sync replaces or removes it (times are in UTC, the newest 10 of each). `.sync-marker` is a small file with a random id that says which folder this is, so that a copy of the folder restored from a backup is not mistaken for the one that was synced. Neither is a config file: Crescent never reads them as settings, never syncs them, and `crescent config check` does not report them. While `.sync-marker` is being written, Crescent makes a file named `.sync-marker.new-` and sixteen letters and digits beside it; a crash can leave one behind, and it is safe to delete. If you keep this folder in a dotfiles repository, you can leave both out of it.
+Two names Crescent keeps for itself.
+
+`config-backups/` holds what was there before Crescent replaced or removed it. Times are in UTC.
+
+* `config-backups/replaced/<file>/<date and time>/`: your file from before an [undo](#changes-and-how-to-undo-one). The newest 10 of each file stay; an older one goes after 30 days, counted from the last time that it was saved.
+* `config-backups/saves/`: a file that you or your editor saved at the very moment of an undo, when it could not keep its own place. You are told when that happens.
+* `config-backups/<file or folder>/<date and time>/`: a mod, a SuperBoost or a script from before you [approved another version](code-from-elsewhere.md) of it, the newest 10 of each. Sync of more than your themes will keep its copies here too; it is not in this version.
+
+`.sync-marker` is for syncing more of this folder than your themes. Nothing writes it in this version. It is a small file with a random id that says which folder this is, so that a copy of the folder restored from a backup is not mistaken for the one that was synced. Neither is a config file: Crescent never reads them as settings, never syncs them, and `crescent config check` does not report them. While `.sync-marker` is being written, Crescent makes a file named `.sync-marker.new-` and sixteen letters and digits beside it; a crash can leave one behind, and it is safe to delete. If you keep this folder in a dotfiles repository, you can leave both out of it.
 
 ### Which account this folder syncs with
 
@@ -228,6 +236,31 @@ If you had changed a content-blocking switch before `settings.toml` could hold i
 **Reset** keeps your old file in the same folder first, as `<file>.bak.<time>` (for example `settings.toml.bak.1790000000`; a number such as `-1` is added rather than replacing an older backup). It then shows the lines that changed. If your file was already the example, nothing happens and no backup is made.
 
 To get your old file back, rename the backup to the file's name. Crescent never deletes these backups; remove them when you like. A backup holds everything that was written in the file. The new file does not keep extended attributes, access lists or Finder tags you had put on the old one.
+
+## Changes, and how to undo one
+
+Crescent keeps the older versions of the text files in this folder: the files above, the same names in `local/`, and what is in `themes/`, `themed/` (not `out/`), `modes/`, `pages/`, `superboosts/`, `hooks/` and `scripts/`. They stay on this computer, in Crescent's data folder, and only you can read them. Changes older than 90 days go, but the newest 20 stay longer.
+
+```sh
+crescent config history
+crescent config diff 12
+crescent config restore rules.toml --before 12
+```
+
+`crescent config history` lists the changes with their numbers, `crescent config diff <n>` shows one, and `crescent config restore <file> --before <n>` puts one file back as it was before a change, while Crescent is closed. More is in [The command line](cli.md#changes-to-your-config-folder).
+
+**Who made a change.** The list says `Settings`, `sync`, `approval`, `update`, `undo`, `shared file`, `while Crescent was closed`, or `a file edit`. Crescent cannot tell your editor from a program or an agent that edits a file: both are a file edit.
+
+**What is not kept.** A file that looks like it holds a secret, one that is no text, one over 512 KiB, and a link are named in the list, and nothing of them is kept. Such a version cannot be put back. Of a mod the list says only that it changed. A file whose *name* looks like it holds a secret is not listed at all; the list says how many there are. Crescent knows secrets by their shape: a password that looks like any other text, under a name that says nothing, is kept like any other text.
+
+**What `restore` does with the file that was there.** It moves it to [`config-backups/`](#config-backups-and-sync-marker) in this folder, and prints the place. If you save the file at that very moment, your save stays and nothing is put back.
+
+**What `restore` leaves alone:**
+
+* Code: `hooks/`, `scripts/`, and in a SuperBoost all but `boost.toml` and stylesheets that load nothing. It prints the old text.
+* A file that was not there before the change. It says so, and you delete it yourself.
+* Everything, while Crescent is open. Put the file back in **Settings > Advanced > Changes**, or edit it yourself after a look at `crescent config diff`.
+* Everything, when the history is of another config folder. Set `CRESCENT_CONFIG_DIR` to that folder first. If this folder is a link, what counts is the folder that it leads to.
 
 ## Updates
 

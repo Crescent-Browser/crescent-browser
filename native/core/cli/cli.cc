@@ -80,10 +80,13 @@ std::string ArgKindName(Arg::Kind kind) {
 
 // ---- Routing ----
 
+// A message can have words of the command line in it, which need not be UTF-8 and can hold what a terminal obeys: escaped in text (ShownName) and in JSON.
+std::string QuoteTyped(const std::string& message) { return fs::EscapeJsonFormatChars(Quote(fs::DisplayName(message))); }
+
 // A mistake in the command line, answered as JSON when --json was given (decided before anything is validated).
 int JsonError(const std::string& route, int code, const std::string& message, Context& context) {
   context.out << "{\n  \"version\": 1,\n  \"command\": " << (route.empty() ? std::string("null") : Quote(route)) << ",\n  \"ok\": false,\n  \"exitCode\": " << code
-              << ",\n  \"error\": " << Quote(message) << "\n}\n";
+              << ",\n  \"error\": " << QuoteTyped(message) << "\n}\n";
   return code;
 }
 
@@ -96,11 +99,11 @@ int ShowHelp(const std::string& text, bool asked, Context& context) {
 
 int UsageError(const Command& command, const std::string& message, Context& context) {
   if (context.json_errors && command.envelope) {
-    context.out << "{\"success\":false,\"error\":" << Quote(message) << ",\"code\":\"bad_args\"}\n";
+    context.out << "{\"success\":false,\"error\":" << QuoteTyped(message) << ",\"code\":\"bad_args\"}\n";
     return kExitUsage;
   }
   if (context.json_errors) return JsonError(command.route, kExitUsage, message, context);
-  context.err << kProgram << " " << command.route << ": " << message << "\n\n" << CommandHelp(command);
+  context.err << kProgram << " " << command.route << ": " << fs::ShownName(message) << "\n\n" << CommandHelp(command);
   return kExitUsage;
 }
 
@@ -121,7 +124,7 @@ int UnknownCommand(const CommandTable& table, const std::vector<std::string>& wo
   std::string message = "unknown command \"" + typed + "\".";
   if (!guess.empty()) message += " Did you mean \"" + guess + "\"?";
   if (context.json_errors) return JsonError(std::string(), kExitUnknownCommand, message, context);
-  context.err << kProgram << ": " << message << "\nRun \"" << kProgram << " --help\" to see the commands.\n";
+  context.err << kProgram << ": " << fs::ShownName(message) << "\nRun \"" << kProgram << " --help\" to see the commands.\n";
   return kExitUnknownCommand;
 }
 
@@ -325,7 +328,7 @@ int Run(const std::vector<std::string>& args, const CommandTable& table, Context
     if (words.empty()) {
       if (!help && !args.empty() && args[0] != "--") {
         if (context.json_errors) return JsonError(std::string(), kExitUsage, "unknown option \"" + args[0] + "\"", context);
-        context.err << kProgram << ": unknown option \"" << args[0] << "\"\n\n";
+        context.err << kProgram << ": unknown option \"" << fs::ShownName(args[0]) << "\"\n\n";
       }
       return ShowHelp(TopHelp(table), help, context);
     }
@@ -511,6 +514,43 @@ CommandTable DefaultCommands() {
               {2, "The command was used wrongly."},
               {3, "There is no config folder: none could be chosen, or the chosen one does not exist or cannot be read."}},
              RunConfigCheck});
+  const Arg history_json = {"json", Arg::Kind::kFlag, "", "Print the result as JSON, for a program to read."};
+  const Arg history_data = {"user-data-dir", Arg::Kind::kOption, "path", "Use the history in this data folder (a full path)."};
+  const ExitMeaning history_usage = {2, "The command was used wrongly, or CRESCENT_USER_DATA_DIR or CRESCENT_CONTROL_ENDPOINT holds something that cannot be used."};
+  const ExitMeaning history_folder = {3, "There is no config folder or no data folder: none could be chosen."};
+  table.Add({"config history",
+             "List the changes of the config folder that Crescent recorded, the newest first",
+             {{"days", Arg::Kind::kOption, "n", "Only the changes of the last n days."}, history_json, history_data},
+             {{"crescent config history", "Every change that is kept: its number, when, who made it as far as Crescent can tell, the files, and what of them was not kept."},
+              {"crescent config history --days 2 --json", "The changes of the last two days, as JSON."}},
+             {{0, "The list was printed; it may be empty."},
+              {1, "There is no history yet, it is damaged or cannot be read, a later version of Crescent wrote it, or it is of another config folder."},
+              history_usage,
+              history_folder},
+             RunConfigHistory});
+  table.Add({"config diff",
+             "Show what one change did to each of its files",
+             {{"n", Arg::Kind::kPositional, "", "The number of the change, as config history lists it.", /*required=*/true}, history_json, history_data},
+             {{"crescent config diff 12", "The files of change 12, each with a unified diff. Control characters are written \\xNN."},
+              {"crescent config diff 12 --json", "The same as JSON, with the texts as they are."}},
+             {{0, "The change was shown. A version that was not kept, or not any more, is named with the reason."},
+              {1, "There is no such change, a version could not be read, or the history cannot be used (see config history)."},
+              history_usage,
+              history_folder},
+             RunConfigDiff});
+  table.Add({"config restore",
+             "Put one data file of the config folder back as it was before a change, while Crescent is closed",
+             {{"file", Arg::Kind::kPositional, "", "The file, by its path in the config folder, such as rules.toml.", /*required=*/true},
+              {"before", Arg::Kind::kOption, "n", "The number of the change, as config history lists it.", /*required=*/true},
+              history_json,
+              history_data},
+             {{"crescent config restore rules.toml --before 12", "Put rules.toml back as it was before change 12, and say where the file that was there is now."}},
+             {{0, "The file is as it was then, or was already."},
+              {1, "The file was left as it is, with the reason: it is code (its old text is printed) or a mod, there was no such file then, that version was not kept, what is there now could not be recorded, "
+                  "Crescent is open or it cannot be told that it is not, there is no such change, or the history cannot be used (see config history)."},
+              history_usage,
+              {3, "There is no config folder or no data folder: none could be chosen, or the config folder does not exist or cannot be read."}},
+             RunConfigRestore});
   table.Add({"mods validate",
              "Check a mod's folder the way Crescent checks it, without writing anything",
              {{"folder", Arg::Kind::kPositional, "", "The mod's folder.", /*required=*/true},

@@ -53,7 +53,30 @@ Decide what kind of change it is, then read the guide for that file.
 2. Read the file you will change. It may not exist yet; that is normal, and you may make the folder (`mkdir -p`) and the file. Only make a folder that the check named; if it says the folder was refused, stop and tell the person why.
 3. Back it up (rule 4), then make the smallest edit that does what was asked. Keep the person's comments and layout. Do not copy Crescent's whole example file in.
 4. Run `crescent config check`. Exit 0 means every file loaded, and any warnings are listed: a warning means one line was ignored, so fix it. Exit 1 means something did not load.
-5. Tell the person what you changed, in which file, and how to undo it (the backup's name).
+5. Tell the person what you changed, in which file, and how to undo it (the backup's name, or [the history](#undo-a-change)).
+
+## Undo a change
+
+Crescent records the changes of the config folder. To see and undo one:
+
+```sh
+crescent config history --days 2 --json
+crescent config diff 12 --json
+```
+
+`history` and `diff` work whether Crescent is open or closed. While it is open, take a change back by editing the file: read its old text in the diff, and follow the hard rules above. Or ask the person to use **Settings > Advanced > Changes**. While Crescent is closed, there is a command for one file:
+
+```sh
+crescent config restore rules.toml --before 12 --json
+```
+
+* `history` gives each change a number `n`, its `source` and its files. `edit` is any program or editor, you included. `notRecorded` lists the files with a change that is not in the history yet.
+* `diff <n>` gives the text of a unified diff for each file, or `notShown` with the reason: a version that looks like it holds a secret is never kept.
+* `restore` puts **one data file** back as it was **before** change `n`, and gives the place of the file that was there in `keptAs`. Show the person the diff and ask before you run it: it also takes back what they changed in that file since.
+* `restore` refuses while Crescent is open, also in safe mode. Do not quit Crescent for it without asking the person.
+* Exit 1 with `"result": "left"`: the file was not put back, and `error` says why and what to do. `recorded` has the numbers of the changes that were put in the history before that. For a hook, a script or a SuperBoost's script the old text is in `oldText`. Do not write it yourself: the person puts it back in **Settings > Advanced > Changes**.
+* It never removes a file, and it cannot put a mod back.
+* Never read or change the history's own files. They are in Crescent's data folder.
 
 ## Example requests, as exact edits
 

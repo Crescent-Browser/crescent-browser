@@ -257,6 +257,9 @@ class Folder {
   // which costs milliseconds): with fsync alone it may write a later change first. Where that is not supported it is fsync. The fault hook sees "fsync" with the folder's path, and on
   // macOS then "fullfsync".
   int Flush() const;
+  // Takes the lock of this very folder (flock on its descriptor), for one process at a time, without waiting: EWOULDBLOCK when another one has it. It is let go when this object goes, or
+  // the process ends however it ends, so there is no stale one. It keeps out only those who ask for it, and nothing is written. Returns 0 or the errno. The fault hook sees "flock".
+  int TryLock() const;
   // Removes the empty folder `name` of this folder (unlinkat with AT_REMOVEDIR); a link or a file there is not removed (ENOTDIR). The fault hook sees "rmdir".
   int RemoveFolder(const std::string& name) const;
   // Sets the permission bits (07777) of the file or folder `name` of this folder, never of a link (the entry is opened with O_NOFOLLOW: a link fails with ELOOP). Returns 0 or

@@ -15,6 +15,18 @@ int RunCommands(const Invocation& invocation, Context& context);
 // `crescent config check [--json] [--dir <folder>]` (config_check.cc).
 int RunConfigCheck(const Invocation& invocation, Context& context);
 
+// The config folder as `config check` finds it, opened once. A link at its end is followed (a dotfile manager's, and the person's own choice of folder), once:
+// everything that is asked of the folder after this is asked of the descriptor that was opened here, so a folder put in its place afterwards is never the one read
+// or written. What is below it (mods/ and each mod) is never reached through a link. An empty (not ok) folder with `why`
+// and exit 3 when it cannot be opened.
+// *folder is where it is, also when it cannot be opened, and empty when none could be chosen.
+fs::Folder OpenConfigFolder(const Invocation& invocation, const Environment& env, std::string* folder, std::string* why);
+
+// `crescent config history [--days <n>]`, `config diff <n>` and `config restore <file> --before <n>`, each with [--json] [--user-data-dir <path>] (history.cc).
+int RunConfigHistory(const Invocation& invocation, Context& context);
+int RunConfigDiff(const Invocation& invocation, Context& context);
+int RunConfigRestore(const Invocation& invocation, Context& context);
+
 // `crescent mods validate <folder> [--json]`, `mods list [--json] [--dir <folder>]` and `mods new <id> [--kind <kind>] [--json] [--dir <folder>]` (mods.cc).
 int RunModsValidate(const Invocation& invocation, Context& context);
 int RunModsList(const Invocation& invocation, Context& context);
