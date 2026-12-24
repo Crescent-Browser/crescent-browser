@@ -1,7 +1,9 @@
 # Copyright 2026 Crescent Authors. MIT License.
 # The `crescent` command-line tool (issue #280): C++20, standard library and the config core only. Built and tested from the repository root with the other cores
 # (the config core's library is added first, in native/core/config). chromium/crescent/BUILD.gn builds the same sources into the app (crescent_cli).
-set(CRESCENT_CLI_SOURCES cli.cc config_check.cc mods.cc skills.cc control_client.cc verbs_browser.cc)
+set(CRESCENT_STRICT $<$<CXX_COMPILER_ID:GNU,Clang,AppleClang>:-Wall$<SEMICOLON>-Wextra$<SEMICOLON>-Werror>$<$<CXX_COMPILER_ID:MSVC>:/W3>)
+set(CRESCENT_NO_EXCEPTIONS $<$<CXX_COMPILER_ID:GNU,Clang,AppleClang>:-fno-exceptions>)
+set(CRESCENT_CLI_SOURCES cli.cc config_check.cc history.cc mods.cc skills.cc control_client.cc verbs_browser.cc)
 list(TRANSFORM CRESCENT_CLI_SOURCES PREPEND ${CMAKE_CURRENT_SOURCE_DIR}/)
 add_library(crescent_cli_core STATIC ${CRESCENT_CLI_SOURCES})
 target_link_libraries(crescent_cli_core PUBLIC crescent_config_core crescent_fs_core crescent_control_core)

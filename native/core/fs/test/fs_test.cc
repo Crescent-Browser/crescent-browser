@@ -555,6 +555,24 @@ int main() {
     }
   }
 
+  // The lock of a folder: one at a time, and gone with the object that has it.
+  {
+    const std::string dir = root + "/locked";
+    Check(mkdir(dir.c_str(), 0755) == 0, "lock: a folder");
+    OpenResult result = OpenResult::kFailed;
+    const Folder other = Folder::Open(dir, &result);
+    {
+      const Folder first = Folder::Open(dir, &result);
+      Check(first.TryLock() == 0 && first.TryLock() == 0, "lock: taken, and again by who has it");
+      Check(other.TryLock() == EWOULDBLOCK, "lock: not by a second one");
+    }
+    Check(other.TryLock() == 0, "lock: free when the first is gone");
+    Check(other.Names(&error).empty() && error == 0, "lock: nothing is written");
+    const FaultHook hook = [](const std::string& call, const std::string&) { return call == "flock" ? ENOTSUP : 0; };
+    const ScopedFaults faults(&hook);
+    Check(other.TryLock() == ENOTSUP, "lock: a failure is its errno");
+  }
+
   const std::string command = "rm -rf '" + root + "'";
   if (std::system(command.c_str()) != 0) std::fprintf(stderr, "the test folder %s was not removed\n", root.c_str());
   // The last line is the one tools/chromium-sync-core-smoke.py reads, as the other suites' are.

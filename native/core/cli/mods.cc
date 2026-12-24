@@ -24,6 +24,43 @@ namespace crescent::cli {
 
 using namespace crescent::fs;
 
+// ---- The config folder ----
+
+Folder OpenConfigFolder(const Invocation& invocation, const Environment& env, std::string* folder, std::string* why) {
+  config::FolderInputs inputs;
+  inputs.os = env.os;
+  inputs.switch_dir = invocation.Option("dir");
+  inputs.env_dir = env.Var("CRESCENT_CONFIG_DIR");
+  inputs.xdg_config_home = env.Var("XDG_CONFIG_HOME");
+  inputs.home = env.Var("HOME");
+  inputs.appdata = env.Var("APPDATA");
+  const config::FolderResult found = config::ResolveConfigFolder(inputs);
+  if (!found.ok) {
+    *why = found.error;
+    return Folder();
+  }
+  *folder = found.path;
+  OpenResult opened = OpenResult::kFailed;
+  int error = 0;
+  Folder root = Folder::Open(found.path, &opened, &error, /*follow_link=*/true);
+  if (!root.ok()) {
+    switch (opened) {
+      case OpenResult::kMissing: *why = "The config folder " + found.path + " does not exist."; break;
+      case OpenResult::kNotFolder: *why = "The config folder " + found.path + " is not a folder."; break;
+      case OpenResult::kLink: *why = "The config folder " + found.path + " cannot be opened (it is a link that does not lead to a folder)."; break;
+      case OpenResult::kDenied: *why = "The config folder " + found.path + " cannot be read (permission denied)."; break;
+      case OpenResult::kFailed:
+      case OpenResult::kOk: *why = "The config folder " + found.path + " cannot be read (" + ErrnoText(error) + ")."; break;
+    }
+    return Folder();
+  }
+  if (const int denied = root.Access(); denied != 0) {
+    *why = "The config folder " + found.path + " cannot be read (" + (denied == EACCES || denied == EPERM ? std::string("permission denied") : ErrnoText(denied)) + ").";
+    return Folder();
+  }
+  return root;
+}
+
 namespace {
 
 using namespace crescent::config;
@@ -73,47 +110,6 @@ std::string ProblemLine(const ModProblem& problem) { return std::string(problem.
 const char* StateName(const ModReading& reading, bool file_system_failed) { return file_system_failed ? "problem" : reading.needs_newer ? "needs_newer" : reading.ok ? "ok" : "problem"; }
 
 std::string CountText(size_t count, const char* one, const char* many) { return std::to_string(count) + " " + (count == 1 ? one : many); }
-
-// ---- The config folder ----
-
-// The config folder as `config check` finds it, opened once. A link at its end is followed (a dotfile manager's, and the person's own choice of folder), once:
-// everything that is asked of the folder after this is asked of the descriptor that was opened here, so a folder put in its place afterwards is never the one read
-// or written. What is below it (mods/ and each mod) is never reached through a link. An empty (not ok) folder with `why`
-// and exit 3 when it cannot be opened.
-Folder OpenConfigFolder(const Invocation& invocation, const Environment& env, std::string* folder, std::string* why) {
-  FolderInputs inputs;
-  inputs.os = env.os;
-  inputs.switch_dir = invocation.Option("dir");
-  inputs.env_dir = env.Var("CRESCENT_CONFIG_DIR");
-  inputs.xdg_config_home = env.Var("XDG_CONFIG_HOME");
-  inputs.home = env.Var("HOME");
-  inputs.appdata = env.Var("APPDATA");
-  const FolderResult found = ResolveConfigFolder(inputs);
-  if (!found.ok) {
-    *why = found.error;
-    return Folder();
-  }
-  *folder = found.path;
-  OpenResult opened = OpenResult::kFailed;
-  int error = 0;
-  Folder root = Folder::Open(found.path, &opened, &error, /*follow_link=*/true);
-  if (!root.ok()) {
-    switch (opened) {
-      case OpenResult::kMissing: *why = "The config folder " + found.path + " does not exist."; break;
-      case OpenResult::kNotFolder: *why = "The config folder " + found.path + " is not a folder."; break;
-      case OpenResult::kLink: *why = "The config folder " + found.path + " cannot be opened (it is a link that does not lead to a folder)."; break;
-      case OpenResult::kDenied: *why = "The config folder " + found.path + " cannot be read (permission denied)."; break;
-      case OpenResult::kFailed:
-      case OpenResult::kOk: *why = "The config folder " + found.path + " cannot be read (" + ErrnoText(error) + ")."; break;
-    }
-    return Folder();
-  }
-  if (const int denied = root.Access(); denied != 0) {
-    *why = "The config folder " + found.path + " cannot be read (" + (denied == EACCES || denied == EPERM ? std::string("permission denied") : ErrnoText(denied)) + ").";
-    return Folder();
-  }
-  return root;
-}
 
 std::string JsonFailure(const char* route, int code, const std::string& error) {
   return std::string("{\n  \"version\": 1,\n  \"command\": \"") + route + "\",\n  \"ok\": false,\n  \"exitCode\": " + std::to_string(code) + ",\n  \"error\": " + JsonString(error) + "\n}\n";

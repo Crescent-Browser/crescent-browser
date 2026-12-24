@@ -34,7 +34,14 @@ No note yet? Ask for it: the button **Crash note…** in the bubble that says Cr
 crescent config check
 ```
 
-It reads the folder as it is now, also when Crescent is in safe mode. Then look at which files are newest, and ask the person what they, or an agent, changed before the stop. If `crescent config` has a `history` command in this version (`crescent config --help` lists what there is), its list says when each file changed. If it has none, use the files' own times and the `.bak` copies beside them.
+It reads the folder as it is now, also when Crescent is in safe mode. Then see what changed before the stop, and what one of those changes did:
+
+```sh
+crescent config history --days 7
+crescent config diff 12
+```
+
+A file under "Not recorded yet" was changed after the last record. If there is no history, use the files' own times and the `.bak` copies beside them. Ask the person what they, or an agent, changed.
 
 ## 3. Try safe mode
 
@@ -48,7 +55,7 @@ Safe mode starts Crescent without the config folder, and changes nothing in it. 
 One change, one start, one answer. Two changes at once tell you nothing.
 
 1. Begin with what changed last, then what the note says is on: ask the person to turn the mods off in **Settings > Mods**, one after the other. If Crescent stops before they can, ask whether you may move the folder `mods/<id>` out of the config folder, and put it back afterwards.
-2. For a file, copy it first (`cp rules.toml rules.toml.$(date +%s).bak`), then put back the older copy, or take out the part that is new. Tell the person which file it is.
+2. For a file, copy it first (`cp rules.toml rules.toml.$(date +%s).bak`), then put back the older copy, or take out the part that is new. With a history and Crescent closed, `crescent config restore rules.toml --before 12` does both: it keeps the file that was there and prints its place. It refuses while Crescent is open, also in safe mode: then the person puts the file back in **Settings > Advanced > Changes**, or you edit it with the old text from `crescent config diff 12`. It never writes code: a hook or a script goes back in Settings only. Tell the person which file it is.
 3. Ask them to start Crescent normally (**Restart Normally** in the safe mode dialog does that) and to do again what they did when it stopped.
 4. When it stops again, put that file back as it was and go to the next one. When it does not, you have the cause: say which file and which part.
 

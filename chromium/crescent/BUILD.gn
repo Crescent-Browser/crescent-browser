@@ -2255,6 +2255,7 @@ if (!is_win) {
       "native/core/cli/config_check.cc",
       "native/core/cli/control_client.cc",
       "native/core/cli/control_client.h",
+      "native/core/cli/history.cc",
       "native/core/cli/mods.cc",
       "native/core/cli/skills.cc",
       "native/core/cli/verbs_browser.cc",

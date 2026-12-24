@@ -1189,6 +1189,8 @@ void EndpointFiles() {
   stale.pid = DeadPid();
   Write(path, SerializeEndpoint(stale));
   Check(!ProcessAlive(stale.pid) && ProcessAlive(getpid()) && !ProcessAlive(0) && !ProcessAlive(-1), "which processes are alive");
+  Check(StateOfProcess(getpid()) == ProcessState::kThere && StateOfProcess(stale.pid) == ProcessState::kGone && StateOfProcess(0) == ProcessState::kGone, "what is known of a process");
+  if (geteuid() != 0) Check(StateOfProcess(1) == ProcessState::kNotKnown && !ProcessAlive(1), "a process of another user is not gone, and is not one of ours");
   Check(read().outcome == EndpointOutcome::kNotRunning, "a stale endpoint: its process is gone");
 
   Write(path, SerializeEndpoint(endpoint));

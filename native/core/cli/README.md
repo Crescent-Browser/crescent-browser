@@ -6,6 +6,7 @@ Portable C++20 (no Chromium, no third-party code) that CMake builds and tests on
 
 * `cli.h`, `cli.cc`: the router. A `CommandTable` holds each command's route, summary, arguments, examples and exit-code meanings; `Run` reads the arguments, answers `--help` (stops everything else, except after `--`), prints help and exits 2 for a missing argument, and exits 127 with "did you mean" for a name it does not know. `crescent commands --json` is generated from the same table, so help and JSON cannot disagree. A later command is one more entry in `DefaultCommands()`.
 * `config_check.cc`: `config check`. It uses the config core's own loader, parsers and validators (`ResolveConfigFolder`, `LoadLayer`, `ResolveSettings`, `ResolveLinks`, `ResolveCommands`, `ResolveKeybindings`, `ResolveRules` and the other files' own, theme reading) and `BuildStatusJson`/`SummarizeStatus`, and never writes.
+* `history.cc`: `config history`, `config diff` and `config restore`. The history and the undo are the config core's (`config_history.h`, `config_undo.h`). What is here is which store is meant, the words, and who records (next section).
 * `skills.cc`: `skills install|status|remove`. See the table of harness folders at the top of the file; every path other than Claude Code's is marked UNVERIFIED there.
 * `verbs_browser.cc`: `status`, `instances`, `commands run`, `tabs list`, `spaces list`, `pins list`, `folders list`, `log`, `tabs open|close|archive|mute|move`, `spaces new|switch`, `pins add|move`, `pin`, `folders new|move` `theme look` and the page session commands (`open`, `back`, `forward`, `reload`, `close`, `tab …`), the commands about a running browser. `screenshot` and `theme look` write their pictures with the same `WritePicture`: a new private file, never over one that is there. A session's secret comes from `CRESCENT_SESSION_KEY` and is never an argument; the reply that starts a session prints the `export` line.
 * `control_client.h`, `control_client.cc`: the tool's end of the control channel: which browser a call is for, and one hello and one request over its Unix socket. The wire format and the rules about folders and files are in `../control` ([its README](../control/README.md)).
@@ -24,12 +25,33 @@ Waits: 10 seconds for the hello and 75 for the reply (`ControlTimeouts`). A requ
 
 `CRESCENT_CAUSE` sets the request's `cause`; without it each run makes a random one.
 
+## The history of the config folder
+
+The data folder is chosen as the browser's is (`ChooseBrowserTarget`, above), and the config folder as `config check` does, without `--dir`. An index of another config folder is refused by all three commands, before anything is recorded: a recorder would begin a new history for it.
+
+**Which folders.** Each of the two folders is opened once. The store's name for its config folder is `Folder::PathNow` of the open folder, here as in the browser: where it really is, with no link in it. So a link that leads elsewhere now is another folder. The core opens the folders by those paths. Before a record and before the write, the path that was chosen and the real one must both lead to the open folder still.
+
+`history` and `diff` write nothing, and work with the browser open. **`config restore` works only while Crescent is closed**, and is then the one recorder:
+
+1. **`SingletonLock`** in the data folder is a link to `<computer>-<process id>` that a browser makes before anything else. No link, or a process of this computer that is surely gone (`ESRCH`): no browser. A process that is there counts whatever the name of the computer, because that name can change. All else is refused too: another computer's, another user's process (`EPERM`), no link, no number, or one that cannot be read. The link is only read: Chromium removes a lock that no browser holds, so one of ours would keep nobody out.
+2. **The lock** of the data folder, `Folder::TryLock`: `flock` on the open folder itself. It leaves no file and ends with the process. The browser holds the same lock for as long as its recorder lives. If it is taken, or if the disk has no such lock, `restore` refuses.
+3. With the lock: `SingletonLock` again, `Record(kStart)`, `PlanUndo`, `SingletonLock` once more, `CarryOutUndo`. A browser that starts after that last look waits for the lock before it records.
+4. `NoteUndo` before the write and `Record(kReload)` after it, so the change is an `undo`. Its number is printed only if the history then says just that: this file, from what was there to what was put back.
+
+Each refusal says what can be done instead, and which changes were recorded before it.
+
+**What is typed is not said back** until `IsHistoryPath` took it: the name of a file can be a secret itself. The router escapes the words that it repeats, in text and in JSON.
+
+**The diff** is `DiffLines` of the config core, which leaves line ends out. `WholeDiff` puts what matters of them into the line first: a CR before a line end, and `\ No newline at end of file`.
+
+`--json` is this tool's own document, as for `config check`. `config history`: `configFolder`, `changes` (`n`, `at`, `time`, `source`, `files` with `path`, `change`, `before`, `after`), `begins`, `olderChanges` (left out by `--days`), `earlierChanges` (of another config folder), `notRecorded`, `notLookedAt`, `namesLeftOut`. A version is `{"state": "absent" | "kept" | "held" | "mod"}`, with `why` (`secret`, `binary`, `size`, `link`) when it is held. `config diff`: `n`, `at`, `time`, `source`, and `files` with also `diff` (or null and `notShown`), `linesRemoved`, `linesAdded` and `emptyFile` (new or gone, with no line to show). Its `ok` and `exitCode` come last: the files are written one by one. `config restore`: `file`, `before`, `recorded`, `result` (`restored`, `unchanged`, `left`), `keptAs`, `setAside`, `change`, `namesProgram`, `note`, and `oldText` for code; `error` when it was left. A mistake in the command, or a history that cannot be used, has `error` alone.
+
 ## Two JSON shapes
 
 The tool prints two shapes until the output of the older commands is settled against a real agent-browser:
 
 * The commands about a running browser print one line in agent-browser's envelope: `{"success":true,"data":…}`, or `{"success":false,"error":"…","code":"…"}` with `grant`, `prompt`, `site` or `candidates` where the refusal has them. A command that asks a browser adds `instances` to a `not_running` failure. A usage error of any of them is the same envelope with `code` `bad_args`.
-* `commands`, `config check` and `skills` print their own documents, described below and under "Usage errors as JSON".
+* `commands`, the `config` commands and `skills` print their own documents, described below and under "Usage errors as JSON".
 
 `status`'s `data` has `pid`, `userDataDir` (not when the browser was named by its endpoint file), `browser`, `protocol`, `profiles` and `status`, the data of the `status` verb as the browser sent it. `instances`'s `data` has `instances` (`pid`, `userDataDir`, `bundleId`, `channel`) and, when a file was not believed, `skipped` (`path`, `reason`).
 

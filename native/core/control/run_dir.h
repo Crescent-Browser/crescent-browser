@@ -93,6 +93,9 @@ std::string SerializeInstance(const Instance& instance);
 
 // ---- Whether it is still there ----
 
+// What is known of the process with this id: it is there; there is none (ESRCH, or no id that a process can have); or it could not be asked, because it is another user's (EPERM) say.
+enum class ProcessState { kThere, kGone, kNotKnown };
+ProcessState StateOfProcess(long pid);
 // Whether a process of this user has this id.
 bool ProcessAlive(long pid);
 // Whether two full paths name one folder: written the same, or the same folder on the disk (through a link, or spelled another way).

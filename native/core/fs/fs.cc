@@ -6,6 +6,7 @@
 #include <fcntl.h>
 #include <limits.h>
 #include <stdlib.h>
+#include <sys/file.h>
 #include <sys/param.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -1061,6 +1062,14 @@ int Folder::Unlink(const std::string& name) const {
 int Folder::Flush() const {
   const int why = FlushFd(fd_, path_, /*to_drive=*/true);
   return why == EINVAL || why == EOPNOTSUPP ? ENOTSUP : why;
+}
+
+int Folder::TryLock() const {
+  if (const int injected = Injected("flock", path_)) return injected;
+  while (flock(fd_, LOCK_EX | LOCK_NB) != 0) {
+    if (errno != EINTR) return errno;
+  }
+  return 0;
 }
 
 int Folder::RemoveFolder(const std::string& name) const {

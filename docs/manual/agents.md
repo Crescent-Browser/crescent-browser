@@ -40,6 +40,8 @@ With `--json` the output has these top-level members: `version`, `command`, `ok`
 
 Two things the tool cannot check, because only the running browser knows them: whether a link rule's site pattern is one the browser accepts, and whether a shortcut clashes with one you set in Settings. The browser still reports those in `config-status.json`. Hooks are not checked by the tool either.
 
+To see what changed in the folder, and to put one file back, use `crescent config history`, `crescent config diff <n>` and `crescent config restore <file> --before <n>`. They are in [The command line](cli.md#changes-to-your-config-folder).
+
 ## Mods
 
 A mod is a small Chrome extension in your config folder that can put a side panel, a line in the sidebar or a start page into Crescent. `crescent mods new`, `validate`, `list`, `add` and `update` work on its files, and none of them turns a mod on. Everything about mods is in [Mods](mods.md), including [`chrome.crescent`](mods.md#what-a-mod-can-call-chromecrescent).
@@ -972,6 +974,18 @@ Every command ends with one of these codes. A command that does not exist ends w
 | `config check` | 1 | A file, a theme (your own, or the one Follow Omarchy offers), a page or `pages.toml` has an error, something in the config folder could not be looked at, or Crescent's shipped defaults were not found or could not be looked at. |
 | `config check` | 2 | The command was used wrongly. |
 | `config check` | 3 | There is no config folder: none could be chosen, or the chosen one does not exist or cannot be read. |
+| `config history` | 0 | The list was printed; it may be empty. |
+| `config history` | 1 | There is no history yet, it is damaged or cannot be read, a later version of Crescent wrote it, or it is of another config folder. |
+| `config history` | 2 | The command was used wrongly, or CRESCENT_USER_DATA_DIR or CRESCENT_CONTROL_ENDPOINT holds something that cannot be used. |
+| `config history` | 3 | There is no config folder or no data folder: none could be chosen. |
+| `config diff` | 0 | The change was shown. A version that was not kept, or not any more, is named with the reason. |
+| `config diff` | 1 | There is no such change, a version could not be read, or the history cannot be used (see config history). |
+| `config diff` | 2 | The command was used wrongly, or CRESCENT_USER_DATA_DIR or CRESCENT_CONTROL_ENDPOINT holds something that cannot be used. |
+| `config diff` | 3 | There is no config folder or no data folder: none could be chosen. |
+| `config restore` | 0 | The file is as it was then, or was already. |
+| `config restore` | 1 | The file was left as it is, with the reason: it is code (its old text is printed) or a mod, there was no such file then, that version was not kept, what is there now could not be recorded, Crescent is open or it cannot be told that it is not, there is no such change, or the history cannot be used (see config history). |
+| `config restore` | 2 | The command was used wrongly, or CRESCENT_USER_DATA_DIR or CRESCENT_CONTROL_ENDPOINT holds something that cannot be used. |
+| `config restore` | 3 | There is no config folder or no data folder: none could be chosen, or the config folder does not exist or cannot be read. |
 | `mods validate` | 0 | The mod passes every check. Warnings are listed but do not change the code. |
 | `mods validate` | 1 | The mod has an error, needs a newer Crescent, or its folder could not be read. |
 | `mods validate` | 2 | The command was used wrongly. |
