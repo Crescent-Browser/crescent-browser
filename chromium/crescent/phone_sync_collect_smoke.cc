@@ -2016,7 +2016,7 @@ void LostIdsAreMatchedByIdAlone() {
     const std::map<std::string, std::set<std::string>> marked = {{kProfile, {hub_pin}}};
     Check(RecoverLostIds(s, profiles, ids, hub, record_text, marked, trace) && ids.HubId(kProfile, hub_pin) == hub_pin, "a deleted pin is bound to its Hub id by the marker that names it");
     NodeIds none;
-    Check(!RecoverLostIds(s, profiles, none, hub, record_text, {{kProfile, {"another-thing"}}}, trace) && none.empty(), "a marker that names something else binds nothing");
+    Check(!RecoverLostIds(snapshot_with({}), profiles, none, hub, record_text, {{kProfile, {"another-thing"}}}, trace) && none.empty(), "a marker that names something else binds nothing");  // (a snapshot with no node of its own: the Space `s` has is bound by its id, which is another check)
   }
   // The same name and the only Space on either side, but another id: a Space the person made since. Not bound; nor is a pin with the same address.
   {
