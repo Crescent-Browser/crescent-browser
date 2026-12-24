@@ -171,6 +171,7 @@ struct PhoneSync::PublishOutcome {
   std::vector<std::string> purged_profiles, purged_ids;  // nodes of what was sent whose ids the Hub has purged: they get new ids
   std::map<std::string, std::string> profile_of;         // each node of what was sent -> its Profile, for telling whose a purged one was
   std::map<std::string, std::string> marker_refused;     // marker id -> why the plan left it (PublishResult::refused): it stays and is tried again; BAD_MARKER is a fault of ours
+  size_t markers_open = 0;                               // the markers of what was sent that have not ended (not carried out, not kept): the gate sends again, later
   std::set<std::string> carried_out;                     // the markers this send's deletions came to (the Hub has the thing in the Trash or purged), and the ones the Hub kept: both end (crescent/removal_prefs.h)
 };
 
@@ -1328,6 +1329,7 @@ void PhoneSync::SendCommitted(uint64_t hub_generation, crescent::sync::PublishSn
             outcome.carried_out = result.carried_out;
             outcome.carried_out.insert(result.kept.begin(), result.kept.end());
             outcome.marker_refused = result.refused;
+            for (const auto& [thing, removal] : snapshot.removals) outcome.markers_open += outcome.carried_out.contains(removal.marker) ? 0 : 1;
             return outcome;
           },
           holder_.get(), std::move(snapshot), file, std::move(profile_of)),
@@ -1352,7 +1354,7 @@ void PhoneSync::SaveProfileFolders() {
 
 void PhoneSync::OnPublished(PublishOutcome outcome) {
   // Ops that were sent may not all have been taken: the next pass says (it has none when they were). The gate counts the passes, so one the Hub keeps refusing is not sent for ever.
-  publish_gate_.Done(!outcome.error.empty() || outcome.left_out, outcome.ops);
+  publish_gate_.Done(!outcome.error.empty() || outcome.left_out, outcome.ops, outcome.markers_open > 0);
   AfterSend(outcome);
   if (outcome.ops > 0 && base::CommandLine::ForCurrentProcess()->HasSwitch(kQaSwitch)) apply_again_ = true;  // (QA only: a look at what the Hub holds after every send that sent something, for the trace)
   if (apply_again_) {
