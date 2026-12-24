@@ -152,12 +152,12 @@ void EveryThingGetsItsOwnMarker() {
 
   // Review 3, point 7: a Profile that was never read for the Hub (no id) keeps no markers, one that has an id does, and one that cannot say does.
   {
-    auto registry = base::MakeRefCounted<PrefRegistrySimple>();
-    registry->RegisterListPref(crescent::kRemovalMarkersPref);
-    registry->RegisterStringPref(crescent::kProfileSyncIdPref, "");
-    PrefServiceFactory factory;
-    factory.set_user_prefs(base::MakeRefCounted<InMemoryPrefStore>());
-    std::unique_ptr<PrefService> never = factory.Create(registry);
+    auto id_registry = base::MakeRefCounted<PrefRegistrySimple>();
+    id_registry->RegisterListPref(crescent::kRemovalMarkersPref);
+    id_registry->RegisterStringPref(crescent::kProfileSyncIdPref, "");
+    PrefServiceFactory id_factory;
+    id_factory.set_user_prefs(base::MakeRefCounted<InMemoryPrefStore>());
+    std::unique_ptr<PrefService> never = id_factory.Create(id_registry);
     crescent::AddMarkers(never.get(), {crescent::NewMarker("pin", "t1")});
     Check(crescent::ReadRemovalMarkers(never.get()).empty(), "a Profile that was never read for the Hub keeps no marker");
     never->SetString(crescent::kProfileSyncIdPref, "11111111-1111-4111-8111-111111111111");
