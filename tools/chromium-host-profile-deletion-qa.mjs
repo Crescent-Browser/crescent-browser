@@ -7,8 +7,12 @@
 //      list) and is trashed on the Hub (the record holds it as gone);
 //   b. a Profile that went without the person (a policy that forbids the account, a Profile made and abandoned, a folder and its Local State entry removed while the browser is closed, only its Local State
 //      entry removed, an id that changed) is on no list, is not trashed and not purged: the record lets go of it and the Hub keeps it;
-//   c. the browser killed right after the person's press, started again: a deletion that happened still counts as theirs (the intent is on disk before anything is scheduled), and one that did not leaves nothing;
-//   d. a deletion the person asked for is scrubbed as before.
+//   c. the browser killed right after the person's press, started again: a deletion that happened still counts as theirs (the intent, with the Profile's id and folder, is on disk as soon as Chromium has scheduled
+//      the deletion), and one that did not leaves nothing; each press is made by the browser itself and each kill is the press's own (nothing is written into the intent file by this tool);
+//   d. a deletion the person asked for is scrubbed as before;
+//   e. a folder the host holds (a pending pair: it holds a Hub Profile's id and is not linked) deleted through Crescent's dialog puts nothing on the list and trashes nothing: the Hub Profile of that id is not its to delete.
+// A deletion nobody asked for is checked against the Hub too: the Profile is really gone from the browser (its folder, its entry in Local State) and still live in the shared library (the Hub's own counts, from its trace).
+// A check that does not hold ends the tool with an error (exit status 1).
 // The deletions are pressed by --crescent-profile-deletion-qa=<file> (phone_sync.cc: the same functions the buttons call; never in an official build, and only with --use-mock-keychain).
 import {spawn, execFileSync} from 'node:child_process';
 import {randomUUID} from 'node:crypto';
@@ -50,7 +54,7 @@ const targets = async () => (await cdp.send('Target.getTargets')).targetInfos.fi
 const page = async e => { const r = await cdp.send('Runtime.evaluate', {expression: e, returnByValue: true, awaitPromise: true, userGesture: true}, sid); if (r.exceptionDetails) throw Error('page'); return r.result.value; };
 const step = () => page('window.crescentWelcome?.step'); const click = id => page(`document.getElementById('${id}').click()`);
 const start = async () => { await rm(join(profile, 'DevToolsActivePort'), {force: true}); child = spawn('/usr/bin/env', ['-i', 'HOME=' + homedir(), 'USER=' + process.env.USER, 'PATH=/usr/bin:/bin', 'TMPDIR=' + tmpdir(), 'LANG=en_US.UTF-8', binary, ...args(false)], {stdio: 'ignore'}); await connect(); await until(async () => (await targets()).length, 'a window'); };
-const stop = async () => { const gone = new Promise(ok => child.once('exit', ok)); cdp.send('Browser.close').catch(() => {}); await gone; child = null; try { cdp.close(); } catch {} await pause(1500); };
+const stop = async () => { const gone = new Promise(ok => child.once('exit', ok)); cdp.send('Browser.close').catch(() => {}); const timer = setTimeout(() => { try { process.kill(child.pid, 'SIGKILL'); } catch {} }, 60000); await gone; clearTimeout(timer); child = null; try { cdp.close(); } catch {} await pause(1500); };
 const kill = async () => { const gone = new Promise(ok => child.once('exit', ok)); process.kill(child.pid, 'SIGKILL'); await gone; child = null; try { cdp.close(); } catch {} await pause(500); };
 const localStateFile = join(profile, 'Local State');
 const editLocalState = async f => { const state = JSON.parse(await readFile(localStateFile, 'utf8')); f(state); await writeFile(localStateFile, JSON.stringify(state)); };
@@ -76,6 +80,10 @@ async function addProfile(name, folder) {
 // A Profile taken out of Local State by hand is taken out of the browser's list of the Profiles it opens at the start as well (else Chromium makes a new, empty one in its folder).
 const forgetInLocalState = (state, folder) => { delete state.profile.info_cache[folder]; state.profile.last_active_profiles = (state.profile.last_active_profiles ?? []).filter(f => f !== folder); if (state.profile.last_used === folder) state.profile.last_used = 'Default'; };
 const listedInLocalState = async folder => !!(await read(localStateFile, {})).profile?.info_cache?.[folder];
+// The Hub's own counts, from the trace of its looks ("hub-look": live Spaces, nodes in the Trash): the library the other computers share.
+const looks = async () => (await readFile(trace, 'utf8').catch(() => '')).split('\n').filter(Boolean).flatMap(l => { try { const e = JSON.parse(l); return e.event === 'hub-look' ? [e] : []; } catch { return []; } });
+// The counts of a look made after this moment (one look is skipped: it may have begun before), so that what an earlier deletion trashed is counted already.
+const hubNow = async () => { const all = await looks(); if (!all.length) return null; const n = all.length; const last = await until(async () => { const now = await looks(); return now.length > n + 1 && now.at(-1); }, 'a look of the Hub', 3000).catch(() => null); return last ? {spaces: last.hubSpaces, trashed: last.hubTrashed} : null; };
 const sees = id => until(async () => (await recordOf(id)) === 'live', 'the record lists ' + id, 1800).then(() => true, () => false);
 try {
   await mkdir(join(dir, 'sources'), {recursive: true}); await mkdir(join(dir, 'downloads')); await mkdir(join(profile, 'Default'), {recursive: true});
@@ -92,7 +100,7 @@ try {
   const pf = join(profile, 'Default/Preferences'); const defaults = JSON.parse(await readFile(pf, 'utf8')); defaults.crescent ??= {}; defaults.crescent.onboarding = {...defaults.crescent.onboarding, completed: true}; await writeFile(pf, JSON.stringify(defaults));
 
   // Profiles for the deletions the person asks for, and for the ones nobody asked for, and a control that nothing touches.
-  const names = {control: 'Profile 1', dialog: 'Profile 2', settings: 'Profile 3', manager: 'Profile 4', policy: 'Profile 5', creating: 'Profile 6', lostfolder: 'Profile 7', lostentry: 'Profile 8', changedid: 'Profile 9', killed: 'Profile 10', killedgone: 'Profile 11'};
+  const names = {control: 'Profile 1', dialog: 'Profile 2', settings: 'Profile 3', manager: 'Profile 4', policy: 'Profile 5', creating: 'Profile 6', lostfolder: 'Profile 7', lostentry: 'Profile 8', changedid: 'Profile 9', killed: 'Profile 10', killedgone: 'Profile 11', held: 'Profile 12'};
   for (const [name, folder] of Object.entries(names)) await addProfile(name, folder);
   await start();
   const listed = await Promise.all(Object.keys(names).map(async name => [name, await sees(folders[name].id)]));
@@ -100,6 +108,9 @@ try {
   if (!listed.every(([, ok]) => ok)) console.log(label, 'not listed:', listed.filter(([, ok]) => !ok).map(([n]) => n).join(','), JSON.stringify((await record()).slice(0, 6)));
   const idOf = name => folders[name].id;
 
+  const onlyC = process.argv.includes('--only-c');  // (just the crashes of c: the rest is skipped)
+  if (onlyC) await stop();
+  else {
   // a. the person's deletions
   for (const how of ['dialog', 'settings', 'manager']) {
     await press(names[how], how);
@@ -110,10 +121,16 @@ try {
   }
   // b. nobody asked
   for (const how of ['policy', 'creating']) {
+    const before = await hubNow();
     await press(names[how], how);
+    // Really deleted: its folder or its entry in Local State is gone from the browser (a check that waits for nothing would pass when the press did nothing).
+    const removed = await until(async () => !(await exists(join(profile, names[how]))) || !(await listedInLocalState(names[how])), `${how}: the browser deleted the Profile`, 300).then(() => true, () => false);
     await until(async () => (await recordOf(idOf(how))) === 'none', `${how}: the record let go of it`, 300).catch(() => {});
     await pause(4000);
+    const after = await hubNow();
+    report(`b. deleted by "${how}": the Profile is really gone from the browser`, removed);
     report(`b. deleted by "${how}": on no list, not trashed (the record lets go of it: ${await recordOf(idOf(how))}, listed: ${await inList(idOf(how))})`, !(await inList(idOf(how))) && (await recordOf(idOf(how))) !== 'gone');
+    report(`b. deleted by "${how}": still live in the shared library (the Hub's Spaces ${before?.spaces} -> ${after?.spaces}, in its Trash ${before?.trashed} -> ${after?.trashed})`, !!before && !!after && after.spaces === before.spaces && after.trashed === before.trashed);
   }
   report('the control Profile is untouched (live, on no list)', (await recordOf(idOf('control'))) === 'live' && !(await inList(idOf('control'))));
   await stop();
@@ -122,37 +139,55 @@ try {
   await rm(join(profile, names.lostfolder), {recursive: true, force: true});
   await editLocalState(state => { forgetInLocalState(state, names.lostfolder); forgetInLocalState(state, names.lostentry); });
   const changed = JSON.parse(await readFile(prefsOf(names.changedid), 'utf8')); changed.crescent.profile_id = randomUUID(); await writeFile(prefsOf(names.changedid), JSON.stringify(changed)); await rm(join(profile, names.changedid, 'crescent-profile-id.txt'), {force: true});
+  // The held folder: a pending pair of this Hub (pending-links.json: the folder holds the Hub Profile's id and is not linked), written while the browser is closed; it is read at the start.
+  await writeFile(join(hubDir, 'pending-links.json'), JSON.stringify({links: [{folder: names.held, remote: idOf('held')}]}));
   await start(); await pause(30000);
   for (const [what, name] of [['a folder and its Local State entry removed', 'lostfolder'], ['only its Local State entry removed', 'lostentry'], ['the id changed', 'changedid']]) {
     report(`b. ${what}: on no list, not trashed (record: ${await recordOf(idOf(name))}, listed: ${await inList(idOf(name))})`, !(await inList(idOf(name))) && (await recordOf(idOf(name))) !== 'gone');
   }
   report('the control Profile is still untouched', (await recordOf(idOf('control'))) === 'live' && !(await inList(idOf('control'))));
-  await stop();
 
-  // c. killed right after the person's press
-  await start(); await pause(6000);
-  const died = new Promise(ok => child.once('exit', ok));
-  if (process.argv.includes('--poll-kill')) {
-    // (A build without the "settings-and-die" press: the press, and a SIGKILL the moment its intent is on disk.)
-    await press(names.killed, 'settings');
-    for (let i = 0; i < 3000 && !(await exists(join(hubDir, 'asked-deletions.json'))); i++) await pause(5);
-    process.kill(child.pid, 'SIGKILL');
-  } else {
-    await press(names.killed, 'settings-and-die');
+  // e. a held folder (a pending pair: it holds a Hub Profile's id, is not linked): deleted through Crescent's dialog it puts nothing on the list and trashes nothing.
+  { const held = idOf('held'), before = await hubNow();
+    await press(names.held, 'dialog');
+    const removed = await until(async () => !(await exists(join(profile, names.held))) || !(await listedInLocalState(names.held)), 'the held folder was deleted', 300).then(() => true, () => false);
+    await pause(8000);
+    const after = await hubNow();
+    report('e. the held folder was really deleted by the dialog', removed);
+    report(`e. its Hub Profile is on no list of deleted Profiles and is not trashed (record: ${await recordOf(held)}, listed: ${await inList(held)})`, !(await inList(held)) && (await recordOf(held)) !== 'gone');
+    report(`e. and is still live in the shared library (the Hub's Spaces ${before?.spaces} -> ${after?.spaces}, in its Trash ${before?.trashed} -> ${after?.trashed})`, !!before && !!after && after.spaces === before.spaces && after.trashed === before.trashed); }
+  await stop();
   }
-  await Promise.race([died, pause(30000)]); child = null; try { cdp.close(); } catch {}
-  const intent = await read(join(hubDir, 'asked-deletions.json'), null);
-  report('c. the browser was killed by the press, and the intent is on disk (' + JSON.stringify(intent?.folders) + ')', !!intent?.folders?.includes(names.killed));
+
+  // c. killed right after the person's press, twice: the press itself kills the browser (settings-and-die), so the intent on disk is what the browser wrote and nothing is put there by this tool.
+  const askedFile = join(hubDir, 'asked-deletions.json');
+  const askedNow = async () => ((await read(askedFile, {deletions: []})).deletions ?? []);
+  const killedByPress = async folder => {
+    await start(); await pause(6000);
+    const died = new Promise(ok => child.once('exit', ok));
+    await press(folder, 'settings-and-die');
+    await Promise.race([died, pause(30000)]); child = null; try { cdp.close(); } catch {}
+    await rm(qaFile, {force: true});
+  };
+  // c1. the deletion happened (Chromium's own cleanup removes the folder and its entry at the next start; done here by hand, as the browser that would have done it is dead).
+  await killedByPress(names.killedgone);
+  { const intent = await askedNow();
+    report('c. the browser was killed by the press, and the intent is on disk with the Profile\'s id and its folder (' + JSON.stringify(intent.map(e => e.folder)) + ')', intent.some(e => e.folder === names.killedgone && e.id === idOf('killedgone'))); }
+  await rm(join(profile, names.killedgone), {recursive: true, force: true}); await editLocalState(state => { forgetInLocalState(state, names.killedgone); });
+  await start(); await pause(15000);
+  await until(async () => (await recordOf(idOf('killedgone'))) === 'gone', 'the record forgot it', 1200).catch(() => {});
+  report(`c. killed after the press, the folder gone: still the person's (listed: ${await inList(idOf('killedgone'))}, record: ${await recordOf(idOf('killedgone'))})`, (await inList(idOf('killedgone'))) && (await recordOf(idOf('killedgone'))) === 'gone');
+  report('c. and its intent is gone from the file once the list holds it', !(await askedNow()).some(e => e.folder === names.killedgone));
+  await stop();
+  // c2. the deletion did not happen (the kill came before Chromium recorded it) or did (it is then the same as c1): either way nothing is left to trip over.
+  await killedByPress(names.killed);
+  { const intent = await askedNow();
+    report('c. a second press: the intent is on disk with the Profile\'s id and its folder', intent.some(e => e.folder === names.killed && e.id === idOf('killed'))); }
   const survived = await exists(join(profile, names.killed)) && await listedInLocalState(names.killed);
   console.log(label, '| c. the deletion had', survived ? 'not' : '', 'reached Chromium\'s own record when the kill came');
-  await rm(qaFile, {force: true});
-  // (What OnProfileDeletionAsked writes for the second one, put by hand: the browser that would have written it is dead; its folder and entry are gone as Chromium's own cleanup leaves them.)
-  await writeFile(join(hubDir, 'asked-deletions.json'), JSON.stringify({folders: [names.killed, names.killedgone]}));
-  await rm(join(profile, names.killedgone), {recursive: true, force: true}); await editLocalState(state => { forgetInLocalState(state, names.killedgone); });
   await start(); await pause(30000);
-  report(`c. killed after the press, the folder gone: still the person's (listed: ${await inList(idOf('killedgone'))}, record: ${await recordOf(idOf('killedgone'))})`, (await inList(idOf('killedgone'))) && (await recordOf(idOf('killedgone'))) === 'gone');
   report(`c. killed after the press, the deletion did not happen: nothing trashed (exists: ${await exists(join(profile, names.killed))}, listed: ${await inList(idOf('killed'))})`, survived ? !(await inList(idOf('killed'))) && (await recordOf(idOf('killed'))) !== 'gone' : await inList(idOf('killed')));
-  report('c. the intent file is cleared', !(await exists(join(hubDir, 'asked-deletions.json'))));
+  report('c. the intent file is cleared', !(await exists(askedFile)));
   report('the control Profile is still untouched at the end', (await recordOf(idOf('control'))) === 'live' && !(await inList(idOf('control'))));
   await stop();
   console.log(label, 'list at the end:', JSON.stringify((await deletedList()).map(p => p.folder)));

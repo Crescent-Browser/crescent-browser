@@ -565,7 +565,11 @@ try {
   const sentBefore = (await trace()).length;
   await edit(wave2.slice(0, 49).map(w => ({op: 'remove', type: 'pin', id: w.id})));
   await until(async () => { const t = await hubTree(); return wave2.slice(0, 49).every(w => t.get(w.id)?.parent === 'trash'); }, 'the 49 pages this Mac deleted went to the Hub\'s Trash at once, with no question', 90000);
-  assert.ok(!(await trace()).slice(sentBefore).some(e => e.event === 'published' && e.held), 'and nothing was held');
+  // (The trace of a send says ops, error, refused and undeclared; "held" is no field of it any more, so nothing is asked of that. What must hold: no send of these was refused, none failed, and no marker left a list unexplained.)
+  { const all = await trace(), undeclaredBefore = Math.max(0, ...all.slice(0, sentBefore).filter(e => e.event === 'published').map(e => e.undeclared ?? 0));
+    const sends = all.slice(sentBefore).filter(e => e.event === 'published');
+    assert.ok(sends.some(e => e.ops > 0), 'the deletion was sent');
+    assert.ok(!sends.some(e => e.error || e.refused > 0 || (e.undeclared ?? 0) > undeclaredBefore), 'and no send was refused or failed, and nothing left a list without a marker saying why: ' + JSON.stringify(sends.filter(e => e.error || e.refused > 0 || (e.undeclared ?? 0) > undeclaredBefore))); }
   assert.ok((await hubTree()).get(wave2[49].id)?.parent === home, 'the page that was not deleted is still on the Hub');
   // What the Hub brings in with the mark of a deletion a person made (removals.h: MakeRemovalPos) goes at once too, of any size; the same removal with no mark waited above.
   const markPos = deletion => 'rmark' + Buffer.from(deletion.padEnd(10, '\0'), 'latin1').toString('hex') + 'z';

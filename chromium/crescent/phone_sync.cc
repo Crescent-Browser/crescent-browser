@@ -113,7 +113,7 @@ constexpr char kVaultFile[] = "hub.sqlite";  // the Hub's vault: a Hub that has 
 constexpr char kPublishedFile[] = "published.json";  // what the Hub was last told about the browser (native/core/sync/publisher.h: Published)
 constexpr char kProfilesFile[] = "profiles.json";    // {"profiles": {Profile id: its folder's name}}: every Profile read for the Hub (phone_sync_collect.h)
 constexpr char kDeletedFile[] = "deleted-profiles.json";  // the host's list of the Profiles the person deleted, apart from published.json (profile_delete_policy.h)
-constexpr char kAskedFile[] = "asked-deletions.json";  // {"folders": [...]}: the Profiles the person asked to delete, until the host's list of deleted Profiles has them (PhoneSync::OnProfileDeletionAsked)
+constexpr char kAskedFile[] = "asked-deletions.json";  // {"deletions": [{"id","folder"}]}: the Profiles the person asked to delete, until the host's list of deleted Profiles has them (PhoneSync::OnProfileDeletionAsked)
 constexpr char kIdsFile[] = "ids.json";              // the Hub's ids of what a phone made (phone_sync_collect.h: NodeIds)
 constexpr char kCompactionFile[] = "compaction.json";  // {"checkpoint": unix seconds of the last compaction that worked}: the age the schedule starts from after a restart (CompactionClock)
 constexpr char kPortFile[] = "port";  // the port the phones were last given: a restart tries it first, so a phone that finds this Mac by address (a tailnet) still does
@@ -243,13 +243,8 @@ PhoneSync::PhoneSync()
     // What the person asked to delete before the last quit or kill (a small file, read once).
     std::string text;
     if (base::ReadFileToStringWithMaxSize(Directory().AppendASCII(kAskedFile), &text, 1 << 20)) {
-      const std::optional<base::DictValue> parsed = base::JSONReader::ReadDict(text, base::JSON_PARSE_RFC);
-      if (const base::ListValue* list = parsed ? parsed->FindList("folders") : nullptr) {
-        for (const base::Value& folder : *list) {
-          if (folder.is_string() && IsPlainFolderName(folder.GetString())) asked_at_start_.insert(folder.GetString());
-        }
-      }
-      asked_folders_ = asked_at_start_;
+      asked_at_start_ = ParseAsked(text);
+      asked_ = asked_at_start_;
     }
   }
   // Chromium completes a deletion that survived a crash at the next start and then forgets it; what it names now is the only word the host gets of one it was not told of.
@@ -321,7 +316,61 @@ std::optional<base::FilePath> QaDeletionFile() {
 }
 }  // namespace
 
+namespace {
+// Tests cannot press what deletes a Space, a folder or a pin, and must not write the notes of a deletion into the files themselves (that would test nothing of the code that writes them):
+// --crescent-host-qa-edits=<file> names a file of lines {"op":"remove","type":"space"|"folder"|"pin","raw":"<the browser's own id of it>"}, read and removed once a second, and each is deleted by the browser's
+// own executor of removals (phone_sync_apply.cc: the code a deletion runs, with the person's reason, so the markers and notes are the ones a click leaves). Like the other QA switches, never in an official
+// (release) build, and only with --use-mock-keychain.
+std::optional<base::FilePath> QaEditsFile() {
+#if !defined(OFFICIAL_BUILD)
+  const base::CommandLine& command = *base::CommandLine::ForCurrentProcess();
+  if (command.HasSwitch("use-mock-keychain") && command.HasSwitch("crescent-host-qa-edits")) return command.GetSwitchValuePath("crescent-host-qa-edits");
+#endif
+  return std::nullopt;
+}
+}  // namespace
+
+void PhoneSync::RunQaEdits() {
+  const std::optional<base::FilePath> file = QaEditsFile();
+  if (!file || !node_ids_loaded_ || !base::PathExists(*file)) return;  // (the ids are read first: the file waits)
+  std::string text;
+  if (!base::ReadFileToStringWithMaxSize(*file, &text, 1 << 20)) return;
+  base::DeleteFile(*file);
+  const std::set<std::string> excluded = ExcludedFolders();
+  const crescent::sync::PublishSnapshot snapshot = CollectPublishSnapshot(nullptr, &node_ids_, nullptr, &excluded);
+  const std::map<std::string, std::string> profile_of = ProfilesOfNodes(snapshot);
+  crescent::sync::ApplyPlan plan;
+  for (const std::string_view line : base::SplitStringPiece(text, "\n", base::TRIM_WHITESPACE, base::SPLIT_WANT_NONEMPTY)) {
+    const std::optional<base::DictValue> edit = base::JSONReader::ReadDict(line, base::JSON_PARSE_RFC);
+    const std::string* type = edit ? edit->FindString("type") : nullptr;
+    const std::string* raw = edit ? edit->FindString("raw") : nullptr;
+    const std::string* op = edit ? edit->FindString("op") : nullptr;
+    if (!op || *op != "remove" || !type || !raw) continue;
+    for (const crescent::sync::PublishNode& node : snapshot.nodes) {
+      const auto owner = profile_of.find(node.id);
+      if (node.type != *type || owner == profile_of.end() || node_ids_.RawId(owner->second, node.id) != std::optional<std::string>(*raw)) continue;
+      crescent::sync::ApplyAction action;
+      action.kind = crescent::sync::ApplyAction::Kind::kRemove;
+      action.id = node.id;
+      action.type = node.type;
+      action.profile = owner->second;
+      plan.actions.push_back(std::move(action));
+      break;
+    }
+  }
+  const uint64_t ids_before = node_ids_.revision();
+  size_t refused = 0;
+  const std::vector<bool> done = ApplyToBrowser(plan, snapshot, &node_ids_, &excluded, &refused, nullptr, static_cast<size_t>(-1), removals::Why::kPersonDeleted);
+  if (node_ids_.revision() != ids_before) SaveNodeIds();
+  if (std::find(done.begin(), done.end(), true) != done.end()) {
+    FlushPinSync();
+    publish_gate_.Invalidate();
+  }
+  Qa(base::DictValue().Set("event", "qa-edits").Set("edits", static_cast<int>(plan.actions.size())).Set("made", static_cast<int>(std::count(done.begin(), done.end(), true))));
+}
+
 void PhoneSync::RunQaDeletions() {
+  RunQaEdits();
   const std::optional<base::FilePath> file = QaDeletionFile();
   auto* manager = g_browser_process ? g_browser_process->profile_manager() : nullptr;
   if (!file || !manager) return;
@@ -387,7 +436,7 @@ void PhoneSync::StartIfEnabled() {
         // Ordinary host directories also reconcile local Profile deletions while hosting is off.
         self->reconcile_timer_.Start(FROM_HERE, base::Seconds(2),
             base::BindRepeating(&PhoneSync::ReconcileTick, self));
-        if (QaDeletionFile()) self->qa_deletion_timer_.Start(FROM_HERE, base::Seconds(1), base::BindRepeating(&PhoneSync::RunQaDeletions, self));
+        if (QaDeletionFile() || QaEditsFile()) self->qa_deletion_timer_.Start(FROM_HERE, base::Seconds(1), base::BindRepeating(&PhoneSync::RunQaDeletions, self));
         // A resumed Hub writes its mark again (the same as a Turn On), so that the next start does not depend on the owner record.
         if (*start != Start::kOff) self->Begin(/*turned_on_by_person=*/*start == Start::kResume, keychain_retry::Ask::kQuietly);
       }, weak_factory_.GetWeakPtr()));
@@ -1989,7 +2038,7 @@ void PhoneSync::ResolveMovedSpace(MovedSpace moved, base::OnceCallback<void(Move
       FROM_HERE,
       base::BindOnce(
           [](base::FilePath file, MovedSpace moved) {
-            const std::optional<std::string> text = ReadSyncFile(file);
+            const std::optional<std::string> text = ReadIdsFile(file);  // (both copies)
             if (const std::optional<NodeIds> ids = text ? NodeIds::Read(*text) : std::nullopt) ResolveMovedHubs(&moved, *ids);
             return moved;
           },
@@ -1998,16 +2047,6 @@ void PhoneSync::ResolveMovedSpace(MovedSpace moved, base::OnceCallback<void(Move
 }
 
 namespace {
-// Whether the ids file, read back, holds every move: the answer a move's entry waits for before it is cleared.
-bool IdsFileHolds(const base::FilePath& file, const std::vector<MovedSpace>& moves) {
-  const std::optional<std::string> text = ReadSyncFile(file);
-  const std::optional<NodeIds> ids = text ? NodeIds::Read(*text) : std::nullopt;
-  if (!ids) return false;
-  for (const MovedSpace& moved : moves) {
-    if (!MovedSpaceHolds(moved, *ids)) return false;
-  }
-  return true;
-}
 void RunAll(std::vector<base::OnceCallback<void(bool)>> dones, bool ok) {
   for (base::OnceCallback<void(bool)>& done : dones) {
     if (done) std::move(done).Run(ok);
@@ -2043,26 +2082,7 @@ void PhoneSync::ApplyMovedSpaces() {
     pending_moves_.clear();
     runner_->PostTaskAndReplyWithResult(
         FROM_HERE,
-        base::BindOnce(
-            [](base::FilePath file, std::vector<MovedSpace> moves) {
-              const std::optional<std::string> text = ReadSyncFile(file);
-              std::optional<NodeIds> ids = text ? NodeIds::Read(*text) : std::nullopt;
-              if (!ids) {
-                return false;  // unreadable ids are left as they are, and the move's entry stays
-              }
-              bool bound = false;
-              for (const MovedSpace& moved : moves) {
-                bound = KeepMovedSpace(moved, &*ids) || bound;
-              }
-              if (bound) {
-                base::CreateDirectory(file.DirName());
-                if (!base::ImportantFileWriter::WriteFileAtomically(file, ids->Serialize(), "CrescentSyncIds")) {
-                  return false;
-                }
-              }
-              return IdsFileHolds(file, moves);
-            },
-            Directory().AppendASCII(kIdsFile), moves),
+        base::BindOnce(&KeepMovedSpacesInFile, Directory().AppendASCII(kIdsFile), moves),
         base::BindOnce(&RunAll, std::move(dones)));
   }
   // Else the ids are being read (phone sync is starting): OnNodeIdsRead binds them.
@@ -2170,10 +2190,13 @@ bool MarkPurgedOnDisk(const base::FilePath& file, const std::vector<std::string>
 void PhoneSync::ExpectDeletion(Deletion deletion, base::OnceCallback<void(bool)> outcome) {
   // A held folder's id is never sent to the Hub's list of deleted Profiles (mac_sync_policy.h: the invariant). Whether this one is held was decided, once, before the delete was started
   // (NoteDeletionBeforeIt); that decision is used here and not made again.
-  const bool held = held_deletions_.erase(deletion.path) > 0;
-  if (held) deletion.id.clear();
+  // (The decision stays in held_deletions_ until the deletion is judged or called off: it is kept in one place only, and no copy of it is made that could be filled in wrong.)
+  if (held_deletions_.contains(deletion.path)) deletion.id.clear();
   const base::FilePath path = deletion.path;
-  pending_deletions_[path] = {std::move(deletion), std::move(outcome), held};
+  Pending pending;
+  pending.deletion = std::move(deletion);
+  pending.outcome = std::move(outcome);
+  pending_deletions_[path] = std::move(pending);
 }
 
 // Puts the Profile on the host's list of deleted ones, on disk (on this sequence, merged with what the file holds), and runs `then` when it is there. The UI thread does not wait for the disk: what
@@ -2246,44 +2269,58 @@ void PhoneSync::AbandonDeletion(const Deletion& deletion) {
 
 void PhoneSync::OnProfileDeletionAsked(const base::FilePath& path, bool by_person) {
   if (!by_person) return;
-  asked_deletions_.insert(path);
+  AskedDeletion entry;
+  entry.folder = path.BaseName().AsUTF8Unsafe();
+  {
+    // Whose it is: the Profile the browser has loaded there, else the only Profile this host knows in the folder. Written with the intent, so that a folder another Profile uses later is not it.
+    auto* manager = g_browser_process ? g_browser_process->profile_manager() : nullptr;
+    Profile* loaded = manager ? manager->GetProfileByPath(path) : nullptr;
+    entry.id = AskedIdAtPress(loaded ? loaded->GetPrefs()->GetString(kProfileSyncIdPref) : std::string(), entry.folder, profile_folders_);
+  }
+  asked_deletions_[path] = entry;
   // On disk before Chromium schedules anything (this is called first): if the browser is killed from here, the next start still knows the person asked.
-  if (asked_folders_.insert(path.BaseName().AsUTF8Unsafe()).second) KeepAskedFolders();
+  if (std::find(asked_.begin(), asked_.end(), entry) == asked_.end()) {
+    asked_.push_back(std::move(entry));
+    KeepAskedFolders();
+  }
 }
 
 void PhoneSync::KeepAskedFolders() {
   const base::FilePath directory = Directory();
   // (A few bytes, written on this thread: it must be on disk before the deletion begins.)
   const base::FilePath file = directory.AppendASCII(kAskedFile);
-  if (asked_folders_.empty()) {
+  if (asked_.empty()) {
     base::DeleteFile(file);
     return;
   }
   if (!base::DirectoryExists(directory)) return;  // no Hub is kept here: nothing of a deleted Profile could be trashed
-  base::ListValue list;
-  for (const std::string& folder : asked_folders_) list.Append(folder);
-  base::ImportantFileWriter::WriteFileAtomically(file, Json(base::DictValue().Set("folders", std::move(list))), "CrescentSyncAsked");
+  base::ImportantFileWriter::WriteFileAtomically(file, SerializeAsked(asked_), "CrescentSyncAsked");
 }
 
-void PhoneSync::ForgetAsked(const std::string& folder) {
-  if (asked_folders_.erase(folder) > 0) KeepAskedFolders();
+void PhoneSync::ForgetAsked(const AskedDeletion& entry) {
+  const size_t before = asked_.size();
+  std::erase(asked_, entry);
+  std::erase(asked_at_start_, entry);
+  if (asked_.size() != before) KeepAskedFolders();
 }
 
-base::OnceCallback<void(bool)> PhoneSync::ForgetAskedWhenWritten(std::string folder) {
-  return base::BindOnce([](base::WeakPtr<PhoneSync> self, std::string folder, bool written) {
-    if (self && written) self->ForgetAsked(folder);
-  }, weak_factory_.GetWeakPtr(), std::move(folder));
+base::OnceCallback<void(bool)> PhoneSync::ForgetAskedWhenWritten(AskedDeletion entry) {
+  return base::BindOnce([](base::WeakPtr<PhoneSync> self, AskedDeletion entry, bool written) {
+    if (self && written) self->ForgetAsked(entry);  // (only once the list of deleted Profiles is on disk with the Profile)
+  }, weak_factory_.GetWeakPtr(), std::move(entry));
 }
 
 // A Profile found gone at the start. When the person had asked to delete its folder (asked-deletions.json) it is theirs: on the list of deleted Profiles and forgotten in the record, as the deletion would have
 // done had the browser not been killed. Otherwise nobody is known to have asked for it, and the Hub keeps it (7.5).
 void PhoneSync::GoneAtStart(const DeletedProfile& profile) {
-  if (!asked_at_start_.contains(profile.folder)) {
+  // The person asked for THIS Profile (its id and its folder, or its folder when it is the only Profile the host knows there): not any other Profile a folder of that name held.
+  const std::optional<AskedDeletion> asked = AskedEntryFor(asked_at_start_, profile.id, profile.folder, profile_folders_);
+  if (!asked) {
     LetGo(profile.id);
     return;
   }
   AddDeleted(&deleted_, profile);
-  SaveDeletedList();
+  NoteDeleted(profile, ForgetAskedWhenWritten(*asked));  // the intent goes when the list is on disk, not before
   if (forgotten_.insert(profile.id).second) RunRecordOp(base::BindOnce(&PhoneSync::ForgetOp, weak_factory_.GetWeakPtr(), profile.id));
 }
 
@@ -2293,7 +2330,7 @@ bool PhoneSync::AskedFor(const std::string& id) const {
   if (!deleted_loaded_) return true;
   if (std::any_of(deleted_.begin(), deleted_.end(), [&](const DeletedProfile& profile) { return profile.id == id; })) return true;
   const auto folder = profile_folders_.find(id);
-  return folder != profile_folders_.end() && asked_folders_.contains(folder->second);
+  return folder != profile_folders_.end() && AskedEntryFor(asked_, id, folder->second, profile_folders_).has_value();
 }
 
 void PhoneSync::LetGo(const std::string& id) {
@@ -2361,13 +2398,19 @@ void PhoneSync::JudgeDeletionCertain(const base::FilePath& path) {
   }
   // Only a deletion the person asked for is theirs: Crescent's dialog, or the press of Chromium's own delete button (OnProfileDeletionAsked). Any other (a policy that forbids the signed-in account, a failed sign-in,
   // Chromium itself) lets go of the Profile: its text leaves the record, nothing is marked deleted, nothing is purged, and the Hub keeps it.
-  const bool asked = asked_deletions_.erase(path) > 0;
+  std::optional<AskedDeletion> asked;
+  if (const auto it = asked_deletions_.find(path); it != asked_deletions_.end()) {
+    asked = it->second;
+    asked_deletions_.erase(it);
+  }
   pending.let_go = !from_dialog && !asked;
   // The dialog's deletion was judged once, before it started (NoteDeletionBeforeIt); that answer stands and is not asked again. Any other deletion is judged here.
-  if (from_dialog ? pending.held : IsHeldFolder(pending.deletion.folder)) {
+  const bool decided_held = held_deletions_.erase(path) > 0;
+  if (from_dialog ? decided_held : IsHeldFolder(pending.deletion.folder)) {
     // A folder that holds a Hub Profile's id and is neither linked nor Hub-owned (a pending or rejoin pair, or a guarded kept-apart folder): its id is never put on the list of deleted Profiles and nothing is forgotten in the record for it,
     // whoever decided the deletion. The Hub's Profile of that id is not this folder's to delete (mac_sync_policy.h: the invariant).
     pending.deletion.id.clear();
+    if (asked) ForgetAsked(*asked);  // (the deletion is done and nothing is listed for it)
     base::SequencedTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE, base::BindOnce(&PhoneSync::OnDeletionCertain, weak_factory_.GetWeakPtr(), std::move(pending)));
     return;
   }
@@ -2390,25 +2433,30 @@ void PhoneSync::JudgeDeletionCertain(const base::FilePath& path) {
             },
             path),
         base::BindOnce(
-            [](base::WeakPtr<PhoneSync> self, Pending pending, std::string from_file) {
+            [](base::WeakPtr<PhoneSync> self, Pending pending, std::optional<AskedDeletion> asked, std::string from_file) {
               if (!self) return;
               pending.deletion.id = ResolveDeletedProfileId(pending.deletion.folder, std::string(), self->profile_folders_, from_file);
-              if (!pending.deletion.id.empty() && !pending.let_go) self->NoteDeleted({pending.deletion.id, pending.deletion.folder}, self->ForgetAskedWhenWritten(pending.deletion.folder));
+              if (!pending.deletion.id.empty() && !pending.let_go) self->NoteDeleted({.id = pending.deletion.id, .folder = pending.deletion.folder}, asked ? self->ForgetAskedWhenWritten(*asked) : base::OnceCallback<void(bool)>());
+              else if (asked) self->ForgetAsked(*asked);  // (a Profile the host never read: nothing of it was sent, so there is nothing to list)
               base::SequencedTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE, base::BindOnce(&PhoneSync::OnDeletionCertain, self->weak_factory_.GetWeakPtr(), std::move(pending)));
             },
-            weak_factory_.GetWeakPtr(), std::move(pending)));
+            weak_factory_.GetWeakPtr(), std::move(pending), asked));
     return;
   }
   // Posted from the first line of Chromium's hook (it records the deletion in Local State right after this returns): a person's own deletion was put on the list before it started.
-  if (!pending.let_go) NoteDeleted({pending.deletion.id, pending.deletion.folder}, ForgetAskedWhenWritten(pending.deletion.folder));
+  if (!pending.let_go) NoteDeleted({.id = pending.deletion.id, .folder = pending.deletion.folder}, asked ? ForgetAskedWhenWritten(*asked) : base::OnceCallback<void(bool)>());
   // The rest is not inside Chromium's deletion: after it, on this sequence.
   base::SequencedTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE, base::BindOnce(&PhoneSync::OnDeletionCertain, weak_factory_.GetWeakPtr(), std::move(pending)));
 }
 
 void PhoneSync::OnProfileDeletionCalledOff(const base::FilePath& path) {
   NoteChromiumDeletionEnded(path);
-  asked_deletions_.erase(path);
-  ForgetAsked(path.BaseName().AsUTF8Unsafe());  // (the deletion did not happen)
+  held_deletions_.erase(path);  // (what NoteDeletionBeforeIt decided for a deletion that did not happen)
+  if (const auto it = asked_deletions_.find(path); it != asked_deletions_.end()) {
+    const AskedDeletion entry = it->second;
+    asked_deletions_.erase(it);
+    ForgetAsked(entry);  // (the deletion did not happen: certain, Chromium called it off)
+  }
   const auto found = pending_deletions_.find(path);
   if (found == pending_deletions_.end()) {
     return;
@@ -2626,16 +2674,24 @@ void PhoneSync::CoverLostProfiles() {
     std::set<std::string> record_profiles;
     std::set<std::string> folders_missing_on_disk;
     std::set<std::string> folders_on_disk;
+    bool record_readable = false;
+    std::map<std::string, std::optional<std::string>> asked_ids;  // for each asked folder that is on disk: the id its Preferences hold (nullopt: cannot be read)
   };
   base::FilePath user_data_dir;
   if (auto* manager = g_browser_process->profile_manager()) user_data_dir = manager->user_data_dir();
   runner_->PostTaskAndReplyWithResult(
       FROM_HERE,
       base::BindOnce(
-          [](base::FilePath record_file, base::FilePath user_data_dir, std::map<std::string, std::string> folders) {
+          [](base::FilePath record_file, base::FilePath user_data_dir, std::map<std::string, std::string> folders, std::vector<AskedDeletion> asked) {
             Absent out;
             if (const std::optional<std::string> text = ReadRecordText(record_file)) {
               out.record_profiles = RecordProfileIds(*text);
+              out.record_readable = true;
+            }
+            for (const AskedDeletion& one : asked) {
+              if (user_data_dir.empty() || !base::DirectoryExists(user_data_dir.AppendASCII(one.folder))) continue;
+              std::string text;
+              out.asked_ids[one.folder] = base::ReadFileToStringWithMaxSize(user_data_dir.AppendASCII(one.folder).AppendASCII("Preferences"), &text, 16 * 1024 * 1024) ? ParseProfileSyncId(text) : std::nullopt;
             }
             for (const auto& [id, folder] : folders) {
               if (user_data_dir.empty() || !IsPlainFolderName(folder)) continue;
@@ -2643,7 +2699,7 @@ void PhoneSync::CoverLostProfiles() {
             }
             return out;
           },
-          Directory().AppendASCII(kPublishedFile), user_data_dir, profile_folders_),
+          Directory().AppendASCII(kPublishedFile), user_data_dir, profile_folders_, asked_at_start_),
       base::BindOnce(
           [](base::WeakPtr<PhoneSync> self, base::FilePath user_data_dir, Absent absent) {
             if (!self || user_data_dir.empty()) return;
@@ -2661,13 +2717,17 @@ void PhoneSync::CoverLostProfiles() {
               return absent.folders_missing_on_disk.count(folder) > 0 && !manager->GetProfileAttributesStorage().GetProfileAttributesWithPath(user_data_dir.AppendASCII(folder));
             });
             for (const DeletedProfile& profile : lost) self->GoneAtStart(profile);
-            // Every deletion the person asked for before the last quit has been told to the list now (or did not happen: its folder is still there): the file of what was asked is cleared.
-            const std::set<std::string> settled = std::move(self->asked_at_start_);
-            self->asked_at_start_.clear();
-            if (!settled.empty()) {
-              for (const std::string& folder : settled) self->asked_folders_.erase(folder);
-              self->KeepAskedFolders();
+            // An intent that GoneAtStart took goes when the list of deleted Profiles is on disk with the Profile (ForgetAskedWhenWritten). An intent nothing was found for goes only when it is settled for certain: its
+            // Profile is still there (the deletion did not start), or the host never knew such a Profile there. Any other stays in the file for the next start (never cleared on a guess, nor while the record could not be read).
+            for (const AskedDeletion& entry : std::vector<AskedDeletion>(self->asked_at_start_)) {
+              const base::FilePath path = user_data_dir.AppendASCII(entry.folder);
+              const auto on_disk = absent.asked_ids.find(entry.folder);
+              const bool still_a_profile = on_disk != absent.asked_ids.end() && manager->GetProfileAttributesStorage().GetProfileAttributesWithPath(path) && !IsProfileDirectoryMarkedForDeletion(path) &&
+                                           std::ranges::find(self->chromium_deleted_at_start_, entry.folder) == self->chromium_deleted_at_start_.end() &&
+                                           on_disk->second.has_value() && (entry.id.empty() || *on_disk->second == entry.id);
+              if (AskedEntryIsSettled(entry, still_a_profile, on_disk != absent.asked_ids.end(), absent.record_readable, self->profile_folders_, self->deleted_)) self->ForgetAsked(entry);
             }
+            self->asked_at_start_.clear();  // (what is left is looked at again at the next start, from the file)
           },
           weak_factory_.GetWeakPtr(), user_data_dir));
 }

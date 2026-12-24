@@ -2,12 +2,15 @@
 // macOS only. The damage matrix of docs/plans/removals-without-questions.md ("Proof") for the computer that HOSTS the Hub: the real browser against a fixture accounts service on loopback, on throwaway data.
 //   node tools/chromium-damage-matrix-host.mjs <browser binary> [--only registry,ids-both] [--keep]
 // The browser is set up as a Hub (Welcome, Free plan), stopped, given a library through its Preferences (three Spaces, two folders, 24 pins), started, and left to tell its own Hub; that state is kept. Each row then
-// restores it, damages one thing, starts the browser again, and looks, by the trace the browser writes (--crescent-phone-sync-qa: "hub-look", counts of what its Hub has, never a name or an address):
+// restores it, damages one thing, starts the browser again, and looks, by the trace the browser writes (--crescent-phone-sync-qa: "hub-look", counts of what its Hub has, never a name or an address). A row that does not
+// hold ends the tool with an error (exit status 1); the table is printed first.
 //   trashed: the Hub's Trash holds more than before; moved: live nodes of the Hub are somewhere else than at the previous look; doubled: more live Spaces, folders or pins than before, or two live Spaces alike;
 //   back: seconds until the browser's own Preferences hold what they held before (Spaces, folders, pins), at most 120; error: the last error of the trace.
 // Rows: registry, folders, both, old (both a day old), prefs-all, published (published.json), ids-one, ids-both, ids-old (a day old; this Hub has no phone, so it holds no binding to lose: the row shows that nothing is
 // done to a Hub with nothing to recover), markers, local-state (Local State without the Profile's entry), session, delete (22 pins, a folder with pages and a Space, deleted as the browser notes a deletion: markers and
-// lists, then the browser is killed a second later), delete-offline (the same, with the Hub's own service not running for the deletion: the browser is killed before it ever looked).
+// the browser's own executor of removals, a second before the browser is killed), delete-fast (the same, killed at once, before the browser ever looked).
+// The deletions are made BY THE BROWSER, not by writing their notes into its files: --crescent-host-qa-edits=<file> (phone_sync.cc: PhoneSync::RunQaEdits) runs each named Space, folder and pin through the code a deletion
+// runs, with the person's reason, so the markers, the notes and the kept lists are what a deletion makes (never in a release build, and only with --use-mock-keychain).
 import {spawn} from 'node:child_process';
 import {randomUUID} from 'node:crypto';
 import {createServer} from 'node:http';
@@ -41,10 +44,10 @@ const server = createServer(async (q, s) => {
 });
 await new Promise(ok => server.listen(0, '127.0.0.1', ok));
 const origin = 'http://127.0.0.1:' + server.address().port;
-const dir = await mkdtemp(join(tmpdir(), 'crescent-host-matrix-')), profile = join(dir, 'profile'), snapshot = join(dir, 'snapshot'), traceFile = join(dir, 'phone-sync.jsonl');
+const dir = await mkdtemp(join(tmpdir(), 'crescent-host-matrix-')), profile = join(dir, 'profile'), snapshot = join(dir, 'snapshot'), traceFile = join(dir, 'phone-sync.jsonl'), editsFile = join(dir, 'qa-edits.jsonl');
 let cdp, sid, child;
 const args = first => ['--user-data-dir=' + profile, '--remote-debugging-port=0', '--remote-debugging-address=127.0.0.1', '--no-default-browser-check', '--use-mock-keychain', '--disable-features=SystemNotifications,MacAppCodeSignClone',
-  '--disable-background-networking', ONLY_LOCAL_HOSTS, '--crescent-import-source-root=' + join(dir, 'sources'), '--crescent-accounts-origin=' + origin, '--crescent-phone-sync-qa=' + traceFile,
+  '--disable-background-networking', ONLY_LOCAL_HOSTS, '--crescent-import-source-root=' + join(dir, 'sources'), '--crescent-accounts-origin=' + origin, '--crescent-phone-sync-qa=' + traceFile, '--crescent-host-qa-edits=' + editsFile,
   ...(first ? ['--headless=new', '--force-first-run'] : ['--no-first-run', '--headless=new'])];
 const until = async (f, what, n = 600) => { for (let i = 0; i < n; i++) { const v = await Promise.resolve().then(f).catch(() => 0); if (v) return v; await pause(100); } throw Error('timed out: ' + what); };
 const connect = async () => { const [port, path] = (await until(() => readFile(join(profile, 'DevToolsActivePort'), 'utf8'), 'port')).trim().split('\n'); cdp = await connectCDP('ws://127.0.0.1:' + port + path); };
@@ -125,32 +128,27 @@ try {
       await rm(profile, {recursive: true, force: true}); await cp(snapshot, profile, {recursive: true});
       for (const f of ['SingletonLock', 'SingletonSocket', 'SingletonCookie']) await rm(join(profile, f), {force: true});
       const deleting = typeof damage === 'string';
-      let expected = new Set();
+      let expected = new Set(), edits = [];
       if (deleting) {
-        // What the person deleted, as the browser notes a deletion (markers and lists): 26 of the pins one by one, the folder Docs with what is in it, the Work Space with what is in it.
-        await editPrefs(c => {
-          const gone = [], markers = [];
-          const mark = (type, thing) => markers.push({id: 'm' + markers.length + randomUUID().slice(0, 6), thing, type});
-          const pins = c.kept_pins;
-          const inFolder = id => pins.filter(p => p.folder === id).map(p => p.id);
-          const workPins = pins.filter(p => p.space === work).map(p => p.id);
-          const doomed = new Set([...pins.slice(0, 20).map(p => p.id), ...inFolder(docs), ...workPins]);
-          for (const id of doomed) mark('pin', id);
-          mark('folder', docs); mark('space', work);
-          c.kept_pins = pins.filter(p => !doomed.has(p.id));
-          c.removed_pins = [...doomed];
-          c.sidebar_folders.folders = c.sidebar_folders.folders.filter(f => f.id !== docs);
-          c.workspace_registry.spaces = c.workspace_registry.spaces.filter(s => s.id !== work);
-          c.removal_markers = markers;
-          expected = new Set(markers.map(m => m.thing));
-        });
-        await noSession();  // (the pages are closed with the deletion: no session holds them)
+        // What the person deletes: 20 of the pins one by one, the folder Docs with what is in it, the Work Space with what is in it. What the Hub must have in its Trash after: every one of them.
+        const pins = (await readPrefs()).kept_pins;
+        const doomed = new Set([...pins.slice(0, 20).map(p => p.id), ...pins.filter(p => p.folder === docs).map(p => p.id), ...pins.filter(p => p.space === work).map(p => p.id)]);
+        edits = [...pins.slice(0, 20).map(p => ({op: 'remove', type: 'pin', raw: p.id})), {op: 'remove', type: 'folder', raw: docs}, {op: 'remove', type: 'space', raw: work}];
+        expected = new Set([...doomed, docs, work]);
+        await noSession();
       } else {
         await damage();
       }
       const mark = (await trace()).length;
       await start();
-      if (deleting) { if (damage === 'delete') await pause(1000); await kill(); await start(); }  // killed a second after (or at once), and started again
+      if (deleting) {
+        // The browser deletes them itself (one line each, in this order), and is killed a second after the last (or at once), and started again.
+        await writeFile(editsFile, edits.map(e => JSON.stringify(e)).join('\n') + '\n');
+        const made = await until(async () => (await trace()).slice(mark).find(e => e.event === 'qa-edits'), 'the browser made the deletions', 1200);
+        if (made.made !== edits.length) throw Error(`the browser made ${made.made} of ${edits.length} deletions`);
+        if (damage === 'delete') await pause(1000);
+        await kill(); await start();
+      }
       const back = deleting ? await waited(async () => { const r = await recordOf(); return r && countsOf(r).trashed >= baseline.trashed + expected.size; }, 120000)
         : await waited(async () => summary(await readPrefs()) === seededSummary, 120000);
       await pause(back === null ? 5000 : Math.max(30000, 75000 - back * 1000));  // (a late send, trashing or move would show in this time)
@@ -180,4 +178,5 @@ const cell = (v, bad) => v === undefined || v === null ? '?' : bad(v) ? v + ' !'
 console.log('| row (the computer that hosts the Hub) | trashed on the Hub | moved | doubled | everything back (s, max 120) | error left |');
 console.log('|---|---|---|---|---|---|');
 for (const r of results) console.log(`| ${r.label} | ${cell(r.trashed, v => v !== 0)} | ${cell(r.moved, v => v !== 0)} | ${cell(r.doubled, v => v !== 0)} | ${r.back === null ? 'NOT BACK !' : cell(r.back, () => false)} | ${r.error ? r.error + ' !' : 'none'} |`);
-process.exit(0);
+// A row that did not hold (anything moved, trashed or made twice, not everything back, an error, or a row that could not be run) is a failed run, and the tool says so by its exit status.
+process.exit(results.length === 0 || results.some(r => r.error || r.trashed !== 0 || r.moved !== 0 || r.doubled !== 0 || r.back === null || r.back === undefined) ? 1 : 0);

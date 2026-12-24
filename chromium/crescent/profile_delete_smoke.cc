@@ -1293,6 +1293,45 @@ void Favorites() {
   Check(SpacesHoldContent(1, 0, false) && SpacesHoldContent(0, 1, false) && SpacesHoldContent(0, 0, true) && SpacesHoldContent(std::nullopt, 0, false), "a pin, a folder, a page open, or pins not known: the Spaces hold content");
 }
 
+// Findings 6 and 13 of the browser-side review: what the person asked to delete is kept with the Profile's id and its folder, and acts on nobody else.
+void AskedDeletions() {
+  constexpr char kC[] = "33333333-3333-4333-8333-333333333333";
+  // Written and read back; the older file ({"folders"}) reads as entries with no id; text that is not whole asks for nothing.
+  const std::vector<AskedDeletion> both = {{kA, "Profile 2"}, {"", "Profile 3"}};
+  Check(ParseAsked(SerializeAsked(both)) == both, "the intent keeps the id and the folder");
+  Check(ParseAsked("{\"folders\":[\"Profile 4\"]}") == std::vector<AskedDeletion>({{"", "Profile 4"}}), "the file of an earlier build asks for its folders, with no id");
+  Check(ParseAsked("not json").empty() && ParseAsked("{\"deletions\":[{\"id\":\"x\",\"folder\":\"Profile 2\"}]}").empty() && ParseAsked("{\"deletions\":[{\"id\":\"\",\"folder\":\"../x\"}]}").empty(),
+        "text that is not whole, an id that is none and a folder that is not plain ask for nothing");
+  // A folder two Profiles have lived in: the intent is for the id it was noted with, and for nobody else.
+  const std::map<std::string, std::string> known = {{kA, "Profile 2"}, {kB, "Profile 2"}, {kC, "Profile 3"}};
+  Check(AskedEntryFor({{kA, "Profile 2"}}, kA, "Profile 2", known).has_value(), "the Profile the person asked about is the one deleted");
+  Check(!AskedEntryFor({{kA, "Profile 2"}}, kB, "Profile 2", known).has_value(), "another Profile that had the same folder is not deleted on the strength of its name");
+  Check(!AskedEntryFor({{"", "Profile 2"}}, kA, "Profile 2", known).has_value() && !AskedEntryFor({{"", "Profile 2"}}, kB, "Profile 2", known).has_value(), "no id and two candidates for the folder: nobody is deleted");
+  Check(AskedEntryFor({{"", "Profile 3"}}, kC, "Profile 3", known).has_value() && !AskedEntryFor({{"", "Profile 3"}}, kA, "Profile 3", known).has_value(), "no id and one candidate: that Profile");
+  Check(!AskedEntryFor({{kA, "Profile 2"}}, "", "Profile 2", known).has_value() && !AskedEntryFor({}, kA, "Profile 2", known).has_value(), "no id, or nothing asked: nobody");
+  // What is noted at the press.
+  Check(AskedIdAtPress(kB, "Profile 2", known) == kB, "the loaded Profile's id is noted");
+  Check(AskedIdAtPress("", "Profile 3", known) == kC && AskedIdAtPress("", "Profile 2", known).empty() && AskedIdAtPress("not an id", "Profile 9", known).empty(), "else the only Profile known in the folder; with several, or none, no id");
+  // When an intent nothing was found for may go (finding 13: never on a guess).
+  AskedDeletion asked_a{kA, "Profile 2"}, asked_none{"", "Profile 9"}, asked_many{"", "Profile 2"};
+  Check(AskedEntryIsSettled(asked_a, /*folder_is_a_profile_now=*/true, true, true, known, {}), "the Profile is still there: the deletion did not start, the intent goes");
+  Check(!AskedEntryIsSettled(asked_a, false, false, true, known, {}), "the Profile is known and its folder is gone: the list's write settles it, not this");
+  Check(!AskedEntryIsSettled(asked_a, false, true, true, known, {}), "the folder is on disk and is not that Profile: left");
+  Check(!AskedEntryIsSettled(asked_none, false, false, /*record_readable=*/false, known, {}), "a record that could not be read decides nothing");
+  Check(AskedEntryIsSettled(asked_none, false, false, true, known, {}), "a folder the host never knew a Profile in: nothing of it was sent");
+  Check(AskedEntryIsSettled(asked_many, false, false, true, known, {}), "no id and several candidates: nobody is deleted, the intent goes");
+  // The press itself reached the list before the kill: the list has the Profile, so the intent is settled (nobody else clears it: no start finds the Profile "lost" that the list already has).
+  Check(AskedEntryIsSettled(asked_a, false, false, true, known, {{kA, "Profile 2"}}) && AskedEntryIsSettled({"", "Profile 3"}, false, false, true, known, {{kC, "Profile 3"}}) && !AskedEntryIsSettled(asked_a, false, false, true, known, {{kB, "Profile 2"}}),
+        "a Profile the list has already settles its intent; another Profile of the same folder does not");
+  Check(AskedEntryIsSettled({"44444444-4444-4444-8444-444444444444", "Profile 8"}, false, false, true, known, {}), "an id the host never read: nothing of it was sent");
+  // The folders' list for the deleted Profiles of a start: the person's intent matches one of the two Profiles that had the folder.
+  DeletedList none;
+  const DeletedList nuked = UnlistedNukedProfiles({"Profile 2"}, known, none);
+  size_t asked_of_them = 0;
+  for (const DeletedProfile& profile : nuked) asked_of_them += AskedEntryFor({{kA, "Profile 2"}}, profile.id, profile.folder, known).has_value();
+  Check(nuked.size() == 2 && asked_of_them == 1, "a start that finds the folder gone deletes only the Profile that was asked about");
+}
+
 }  // namespace
 
 int main() {
@@ -1318,6 +1357,7 @@ int main() {
   RollbackKeepsWhatIsTheirs();
   TheFourthReviewsRules();
   TheFifthReviewsRules();
+  AskedDeletions();
   printf("%d checks, %d failures\n", g_checks, g_failures);
   return g_failures == 0 ? 0 : 1;
 }

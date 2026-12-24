@@ -19,6 +19,7 @@
 #include <native/core/sync/apply.h>
 #include <native/core/sync/publisher.h>
 
+#include "base/functional/function_ref.h"
 #include "base/json/json_reader.h"
 #include "base/values.h"
 
@@ -327,6 +328,14 @@ void ResolveMovedHubs(MovedSpace* moved, const NodeIds& ids);
 bool KeepMovedSpace(const MovedSpace& moved, NodeIds* ids);
 // Whether `ids` already holds everything `moved` would bind: applying it again changes nothing (the ids file, read back, holds the move).
 bool MovedSpaceHolds(const MovedSpace& moved, const NodeIds& ids);
+// ids.json as it is on disk, through its two copies only (ReadIdsFile, WriteIdsFile): whether it holds every one of `moves` (read back, so that a move's entry is cleared only when it is there), and the
+// moves put into it when phone sync is off (what is read of the two copies, with the moves added, written to both). False when the file cannot be read, or the moves are not in it after. Blocks.
+bool IdsFileHolds(const base::FilePath& file, const std::vector<MovedSpace>& moves);
+bool KeepMovedSpacesInFile(const base::FilePath& file, const std::vector<MovedSpace>& moves);
+// A small file of the sync data (removals.json: what has come of the person's deletions) goes with the Hub when it moves from one computer to another within the same vault: the whole file, kept as it is. True
+// when `from_folder` has none, or it was written to `to_folder` and reads back the same; false when it is there and cannot be read or written (the move waits). A file of another vault does no harm (the ledger
+// ignores it). Blocks.
+bool CarrySyncFile(const base::FilePath& from_folder, const base::FilePath& to_folder, const char* name);
 // The same as text, for the journal of a move (Local State): the ids go with the Space only when the move is final, and a crash right after must not lose them.
 std::string MovedSpaceToJson(const MovedSpace& moved);
 std::optional<MovedSpace> MovedSpaceFromJson(std::string_view text);
@@ -335,6 +344,24 @@ std::optional<MovedSpace> MovedSpaceFromJson(std::string_view text);
 // removed without the host being told. A Profile the record already shows dropped or trashed was deleted before this feature shipped and is left alone, in the Hub's Trash, never purged (owner's
 // decision: "Profiles deleted before shipping: leave them").
 std::set<std::string> RecordProfileIds(const std::string& record_text);
+
+// Whether `node` is a real Space of the browser: not the Home the host made up, and not a stand-in (an untouched starter Space of a Profile that lost its Spaces, which is a node of the snapshot the
+// publisher never sends). The one question every reader of the snapshot asks, so that a stand-in counts as no Space everywhere: when a Profile has a real Space, when a Hub Space may be bound to the stand-in,
+// when something is a node the Hub does not have.
+inline bool IsRealSpace(const crescent::sync::PublishSnapshot& snapshot, const crescent::sync::PublishNode& node) {
+  return node.type == "space" && !snapshot.made_up_spaces.contains(node.id) && !snapshot.stand_in_spaces.contains(node.id);
+}
+
+// ids.json says which of this browser's things is which on the Hub, where the two differ (NodeIds). When it is lost, or a day old, a thing the record says this computer has on the Hub (live, its own, no mark
+// that the person deleted it) is one the browser has no node for, and the browser has a node the Hub has not: the same thing under the id it adopted it with. They are matched by that id and by nothing else (the
+// id the browser gave it when it adopted the Hub's: the Hub's own when that is a UUID, else the one made from it: AdoptedRawId). A name, an address or being the only one left says nothing about a thing the person
+// may have made since: such a node stays separate (it is sent as a new thing, and the Hub's own comes back here as at a first join; at worst a second copy, never two things taken for one). A round in which the
+// ids were not lost matches nothing, since no node of the browser has the id of a thing the Hub has. Nothing is changed in the browser, nothing is sent: the caller saves `ids` and ends the round
+// (docs/plans/removals-without-questions.md, 7.8). `snapshot` is the browser as it reads now (covered Profiles only), `profiles` the Hub Profiles this computer speaks for. True when `ids` changed.
+bool RecoverLostIds(const crescent::sync::PublishSnapshot& snapshot, const std::set<std::string>& profiles, NodeIds& ids, const std::map<std::string, crescent::sync::HubNode>& hub, const std::string& record,
+                    base::FunctionRef<void(base::DictValue)> trace);
+// Whether a record that has things of the Profiles this computer speaks for, with no ids.json to say which is which: the ids are then taken for lost, and nothing is sent until RecoverLostIds has looked.
+bool RecordHasThings(const std::string& record);
 
 // Each node of the snapshot -> the Profile it is in (walking up through folders and Favorites lists), for telling whose a node was.
 std::map<std::string, std::string> ProfilesOfNodes(const crescent::sync::PublishSnapshot& snapshot);

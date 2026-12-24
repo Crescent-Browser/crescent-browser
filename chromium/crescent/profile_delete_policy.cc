@@ -663,6 +663,77 @@ bool IsPlainFolderName(std::string_view folder) {
   return true;
 }
 
+std::string SerializeAsked(const std::vector<AskedDeletion>& asked) {
+  base::ListValue list;
+  for (const AskedDeletion& one : asked) list.Append(base::DictValue().Set("id", one.id).Set("folder", one.folder));
+  return base::WriteJson(base::DictValue().Set("v", 1).Set("deletions", std::move(list))).value_or(std::string());
+}
+
+std::vector<AskedDeletion> ParseAsked(std::string_view text) {
+  std::vector<AskedDeletion> out;
+  const std::optional<base::DictValue> parsed = base::JSONReader::ReadDict(text, base::JSON_PARSE_RFC);
+  if (!parsed) return out;
+  const auto add = [&](std::string id, const std::string& folder) {
+    if (!IsPlainFolderName(folder) || (!id.empty() && !base::Uuid::ParseLowercase(id).is_valid())) return;
+    AskedDeletion one{std::move(id), folder};
+    if (std::find(out.begin(), out.end(), one) == out.end()) out.push_back(std::move(one));
+  };
+  if (const base::ListValue* list = parsed->FindList("deletions")) {
+    for (const base::Value& value : *list) {
+      const base::DictValue* entry = value.GetIfDict();
+      const std::string* id = entry ? entry->FindString("id") : nullptr;
+      const std::string* folder = entry ? entry->FindString("folder") : nullptr;
+      if (id && folder) add(*id, *folder);
+    }
+  }
+  if (const base::ListValue* list = parsed->FindList("folders")) {  // (the file of an earlier build)
+    for (const base::Value& value : *list) {
+      if (value.is_string()) add(std::string(), value.GetString());
+    }
+  }
+  return out;
+}
+
+std::vector<std::string> ProfilesInFolder(const std::map<std::string, std::string>& known_folders, const std::string& folder) {
+  std::vector<std::string> ids;
+  for (const auto& [id, known] : known_folders) {
+    if (known == folder) ids.push_back(id);
+  }
+  return ids;
+}
+
+std::optional<AskedDeletion> AskedEntryFor(const std::vector<AskedDeletion>& asked, const std::string& id, const std::string& folder, const std::map<std::string, std::string>& known_folders) {
+  if (id.empty()) return std::nullopt;
+  for (const AskedDeletion& one : asked) {
+    if (one.folder != folder) continue;
+    if (one.id == id) return one;
+    if (one.id.empty()) {
+      const std::vector<std::string> candidates = ProfilesInFolder(known_folders, folder);
+      if (candidates.size() == 1 && candidates.front() == id) return one;
+    }
+  }
+  return std::nullopt;
+}
+
+std::string AskedIdAtPress(const std::string& loaded_id, const std::string& folder, const std::map<std::string, std::string>& known_folders) {
+  if (base::Uuid::ParseLowercase(loaded_id).is_valid()) return loaded_id;
+  const std::vector<std::string> candidates = ProfilesInFolder(known_folders, folder);
+  return candidates.size() == 1 ? candidates.front() : std::string();
+}
+
+bool AskedEntryIsSettled(const AskedDeletion& entry, bool folder_is_a_profile_now, bool folder_on_disk, bool record_readable, const std::map<std::string, std::string>& known_folders, const DeletedList& listed) {
+  {
+    const std::vector<std::string> in_folder = ProfilesInFolder(known_folders, entry.folder);
+    const std::string id = !entry.id.empty() ? entry.id : in_folder.size() == 1 ? in_folder.front() : std::string();
+    if (!id.empty() && std::any_of(listed.begin(), listed.end(), [&](const DeletedProfile& profile) { return profile.id == id; })) return true;
+  }
+  if (folder_is_a_profile_now) return true;  // it exists: the deletion did not start, or was called off
+  if (!record_readable || folder_on_disk) return false;
+  const std::vector<std::string> candidates = ProfilesInFolder(known_folders, entry.folder);
+  if (!entry.id.empty()) return !known_folders.contains(entry.id);  // a Profile the host never read: nothing of it was sent
+  return candidates.empty() || candidates.size() > 1;  // none: nothing was sent; several and no id: nobody is deleted on it
+}
+
 std::string SerializeDeletedList(const DeletedList& list) {
   base::ListValue profiles;
   for (const DeletedProfile& p : list) {
@@ -691,7 +762,7 @@ std::optional<DeletedList> ParseDeletedList(std::string_view text) {
     if (!id || !folder || !base::Uuid::ParseLowercase(*id).is_valid() || !IsPlainFolderName(*folder)) {
       return std::nullopt;
     }
-    AddDeleted(&out, {*id, *folder, entry->FindBool("p").value_or(false), entry->FindBool("w").value_or(false)});
+    AddDeleted(&out, {.id = *id, .folder = *folder, .purged = entry->FindBool("p").value_or(false), .waiting = entry->FindBool("w").value_or(false)});
   }
   return out;
 }

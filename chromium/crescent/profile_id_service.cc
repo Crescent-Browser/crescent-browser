@@ -44,9 +44,10 @@ bool IsId(const std::string& id) { return base::Uuid::ParseLowercase(id).is_vali
 // What is on disk about a Profile that has no id. Read off the UI thread.
 struct Seen {
   std::optional<std::string> file_id;
-  bool marker = false;   // the folder was reserved for a Hub Profile (mac_sync.cc): that Profile's id is given by the join, never made here
+  bool marker = false;   // the folder was reserved for a Hub Profile (mac_sync.cc): that Profile's id is given by the join, never made here, until the link is made
   bool pairing = false;  // this computer has a client folder: it joined a Hub
-  std::set<std::string> others;  // the ids the Preferences files of the other folders hold
+  std::set<std::string> others;  // the ids the Preferences files and the id files of the other folders hold
+  bool others_unreadable = false;  // one of those files is there and cannot be read, or is not whole: it may hold any id
 };
 
 Seen Inspect(base::FilePath folder, base::FilePath user_data, std::vector<base::FilePath> other_folders) {
@@ -59,8 +60,25 @@ Seen Inspect(base::FilePath folder, base::FilePath user_data, std::vector<base::
     if (crescent::cloud::IsClientFolderName(path.BaseName().AsUTF8Unsafe())) seen.pairing = true;
   }
   for (const base::FilePath& other : other_folders) {
-    if (!base::ReadFileToStringWithMaxSize(other.AppendASCII("Preferences"), &text, 16 * 1024 * 1024)) continue;
-    if (const std::optional<std::string> id = ParseProfileSyncId(text); id && !id->empty()) seen.others.insert(*id);
+    // A folder's claim is in its Preferences and in its id file; what is there and cannot be read may hold the id, so it counts as holding it (nothing is taken until it can be read).
+    if (base::PathExists(other.AppendASCII("Preferences"))) {
+      if (!base::ReadFileToStringWithMaxSize(other.AppendASCII("Preferences"), &text, 16 * 1024 * 1024)) {
+        seen.others_unreadable = true;
+      } else if (const std::optional<std::string> id = ParseProfileSyncId(text)) {
+        if (!id->empty()) seen.others.insert(*id);
+      } else {
+        seen.others_unreadable = true;
+      }
+    }
+    if (base::PathExists(other.AppendASCII(kProfileIdFile))) {
+      if (!base::ReadFileToStringWithMaxSize(other.AppendASCII(kProfileIdFile), &text, 4096)) {
+        seen.others_unreadable = true;
+      } else if (const std::optional<std::string> id = ParseProfileId(text)) {
+        seen.others.insert(*id);
+      } else {
+        seen.others_unreadable = true;
+      }
+    }
   }
   return seen;
 }
@@ -199,11 +217,12 @@ class ProfileIds : public ProfileManagerObserver {
       Settled(profile);  // (given an id while the folder was read: the join's, or a link's)
       return;
     }
-    if (seen.marker) return;
     const std::string folder = path.BaseName().AsUTF8Unsafe();
     IdFacts facts;
     facts.from_file = seen.file_id;
     facts.used_by_others = std::move(seen.others);
+    facts.others_unreadable = seen.others_unreadable;
+    facts.marker = seen.marker;
     if (auto* manager = g_browser_process->profile_manager()) {
       for (Profile* other : manager->GetLoadedProfiles()) {
         if (other != profile) facts.used_by_others.insert(other->GetPrefs()->GetString(kProfileSyncIdPref));
@@ -226,7 +245,10 @@ class ProfileIds : public ProfileManagerObserver {
         prefs->SetString(kProfileSyncIdPref, *facts.linked_id);
         break;
       case IdChoice::kWait:
-        waiting_links_[path] = weak;
+        waiting_links_[path] = weak;  // (looked at again when the links are read)
+        break;
+      case IdChoice::kRetry:
+        base::SingleThreadTaskRunner::GetCurrentDefault()->PostDelayedTask(FROM_HERE, base::BindOnce(&ProfileIds::LookLater, weak_.GetWeakPtr(), weak), base::Seconds(30));
         break;
       case IdChoice::kMake:
         prefs->SetString(kProfileSyncIdPref, base::Uuid::GenerateRandomV4().AsLowercaseString());

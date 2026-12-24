@@ -339,7 +339,7 @@ void AStandInSpaceIsNotPublishedUntilClaimed() {
     back.spaces[0].inherited_pins = {"p1"};
     Check(!StandInIsClaimed(back, back.spaces[0]), "a pin the browser carried into a stand-in does not claim it");
     PublishSnapshot carried;
-    crescent::removals::Noted carried_noted;  // (displaced is told by a collection that notes removals, AppendProfile's `noted`)
+    crescent::removals::Noted carried_noted;  // (displacement is told only when the deletions are noted: AppendProfile's `noted`)
     AppendProfile(back, &carried, nullptr, true, &carried_noted);
     Check(carried.stand_in_spaces.count(Id(back, space)) == 1 && carried.displaced.count(Id(back, "p1")) == 1, "and it stays a stand-in, and the pin in it is displaced (it is not where the Hub has it)");
     back.pins.push_back({"p2", "https://example.com/2", "Two", "", space, "", false});
@@ -377,8 +377,8 @@ void AStandInSpaceIsNotPublishedUntilClaimed() {
   favorite.pins = {{"f1", "https://example.com/f", "Fav", "", "", "", true}};
   PublishSnapshot with_favorite;
   AppendProfile(favorite, &with_favorite);
-  // (the stand-in is a node of the snapshot, named in stand_in_spaces, which the publisher never sends; it is no Space of the Profile's)
-  Check(with_favorite.stand_in_spaces.count(Id(favorite, space)) == 1 && Find(with_favorite, Id(favorite, "f1")), "a Favorite does not: the stand-in stays a stand-in, the Favorite is the Profile's");
+  Check(with_favorite.stand_in_spaces.count(Id(favorite, space)) == 1 && !IsRealSpace(with_favorite, *Find(with_favorite, Id(favorite, space))) && Find(with_favorite, Id(favorite, "f1")),
+        "a Favorite does not: the stand-in stays a stand-in (a node the publisher never sends, and no real Space), the Favorite is the Profile's");
   // Both readers (the open window's and the Preferences file's) read a registry record with this one function, so the live path does not publish the untouched starter either.
   {
     base::DictValue record;
@@ -1821,6 +1821,30 @@ void ProfileIdFile() {
   Check(crescent::ChooseProfileId(facts) == crescent::IdChoice::kTakeLink, "a copied folder (the file's id is held by the original) takes its own link, if it has one");
   facts.pairing_on_disk = false;
   Check(crescent::ChooseProfileId(facts) == crescent::IdChoice::kMake, "or else gets a new id");
+
+  // Finding 12: the reservation marker says "reserved" only until the link is made; and what cannot be read of the other folders counts as "may hold it".
+  crescent::IdFacts reserved;
+  reserved.marker = true;
+  reserved.pairing_on_disk = true;
+  reserved.from_file = id;
+  Check(crescent::ChooseProfileId(reserved) == crescent::IdChoice::kWait, "a folder reserved for a join waits while the links are not read");
+  reserved.links_known = true;
+  Check(crescent::ChooseProfileId(reserved) == crescent::IdChoice::kWait, "and while the links do not name it");
+  reserved.linked_id = hub;
+  Check(crescent::ChooseProfileId(reserved) == crescent::IdChoice::kTakeFile, "once the link is made the marker reserves nothing: the Profile that lost its id takes it back from its file");
+  reserved.from_file = std::nullopt;
+  Check(crescent::ChooseProfileId(reserved) == crescent::IdChoice::kTakeLink, "or from the link");
+  crescent::IdFacts no_join = reserved;
+  no_join.pairing_on_disk = false;
+  no_join.linked_id = std::nullopt;
+  no_join.links_known = false;
+  Check(crescent::ChooseProfileId(no_join) == crescent::IdChoice::kMake, "a marker with no pairing on this computer reserves nothing (the join is gone)");
+  crescent::IdFacts unread;
+  unread.from_file = id;
+  unread.others_unreadable = true;
+  Check(crescent::ChooseProfileId(unread) == crescent::IdChoice::kRetry && !crescent::MayTakeProfileId(id, {}, /*others_unreadable=*/true), "a folder that cannot be read may hold the id: it is not taken, and the Profile looks again");
+  unread.others_unreadable = false;
+  Check(crescent::ChooseProfileId(unread) == crescent::IdChoice::kTakeFile, "and is taken once every folder can be read");
 }
 
 // ids.json is kept twice, and the ids are read from the second copy when the first is missing, empty or not whole (phone_sync_collect.h: ChooseIdsText).
@@ -1836,6 +1860,46 @@ void IdsAreKeptTwice() {
   Check(ChooseIdsText(std::string(), std::string()) == std::string(), "with neither there, nothing is kept yet");
   Check(ChooseIdsText(std::string("{not ids"), std::string("{also not")) == std::string("{not ids"), "with neither whole, the first as it was read");
   Check(ChooseIdsText(std::nullopt, std::nullopt) == std::nullopt, "and an unreadable one stays unreadable");
+}
+
+// Finding 16: ids.json is read and written through its two copies only, in a move of a Space while phone sync is off, and removals.json goes with the Hub when it moves.
+void TheTwoCopiesAndTheCarriedFile() {
+  base::ScopedTempDir dir;
+  Check(dir.CreateUniqueTempDir(), "a folder to work in");
+  const base::FilePath file = dir.GetPath().AppendASCII("ids.json");
+  const std::string from = "11111111-1111-4111-8111-111111111111", to = "22222222-2222-4222-8222-222222222222";
+  NodeIds unrelated;
+  unrelated.Keep(kProfile, "pin-x", "phone-made-x");
+  Check(WriteIdsFile(file, unrelated.Serialize()) && base::PathExists(file.AddExtensionASCII("backup")), "both copies are written");
+  MovedSpace moved;
+  moved.from_profile = from;
+  moved.to_profile = to;
+  moved.space_from = kHome;
+  moved.space_to = kHome;
+  moved.pins = {"pin-1"};
+  const std::vector<MovedSpace> moves = {moved};
+  // The first copy is gone, the second holds what the Hub knows: the move starts from that, and does not overwrite unrelated mappings with an empty start.
+  Check(base::DeleteFile(file), "the first copy is lost");
+  Check(KeepMovedSpacesInFile(file, moves), "a move with phone sync off is put into the ids");
+  const std::optional<std::string> text = ReadIdsFile(file);
+  const std::optional<NodeIds> after = text ? NodeIds::Read(*text) : std::nullopt;
+  Check(after && after->HubId(kProfile, "pin-x") == "phone-made-x" && after->HubId(to, "pin-1") == from + "_pin-1", "what the second copy held is kept, and the move is in");
+  Check(base::PathExists(file) && base::PathExists(file.AddExtensionASCII("backup")) && IdsFileHolds(file, moves), "both copies are there again and hold the move");
+  // The first copy is damaged afterwards: the read-back still finds the move (in the second), and a later write puts both right.
+  Check(base::WriteFile(file, "{not ids"), "the first copy is damaged");
+  Check(IdsFileHolds(file, moves), "the second copy answers");
+  Check(KeepMovedSpacesInFile(file, moves) && ChooseIdsText(ReadSyncFile(file), ReadSyncFile(file.AddExtensionASCII("backup"))) == ReadSyncFile(file), "writing the same move again makes the first copy whole");
+  // Neither copy can be read: left as it is, the entry stays.
+  const base::FilePath none = dir.GetPath().AppendASCII("none").AppendASCII("ids.json");
+  Check(base::CreateDirectory(none.DirName()) && base::WriteFile(none, "{not ids") && base::WriteFile(none.AddExtensionASCII("backup"), "{nor this") && !KeepMovedSpacesInFile(none, moves), "ids that cannot be read are left as they are");
+  // removals.json goes with the Hub: none is nothing to carry, one is carried whole.
+  const base::FilePath old_hub = dir.GetPath().AppendASCII("old"), new_hub = dir.GetPath().AppendASCII("new");
+  Check(base::CreateDirectory(old_hub) && CarrySyncFile(old_hub, new_hub, "removals.json") && !base::PathExists(new_hub.AppendASCII("removals.json")), "no removals.json: nothing is carried");
+  const std::string ledger = "{\"v\":1,\"vault\":\"v1\",\"finished\":[\"m1\"]}";
+  Check(base::WriteFile(old_hub.AppendASCII("removals.json"), ledger) && CarrySyncFile(old_hub, new_hub, "removals.json"), "removals.json is carried");
+  std::string carried;
+  Check(base::ReadFileToString(new_hub.AppendASCII("removals.json"), &carried) && carried == ledger, "whole, as it was");
+  Check(base::WriteFile(old_hub.AppendASCII("removals.json"), "") && !CarrySyncFile(old_hub, new_hub, "removals.json"), "one that is there and empty is not carried as nothing: the move waits");
 }
 
 // What the publisher is told for 7.6 and 7.9: the pins and folders put in the first Space only because their own place is missing here, and the untouched stand-in Homes (Hub ids).
@@ -1862,15 +1926,120 @@ void DisplacedAndStandIn() {
   AppendProfile(p, &t, nullptr, true, &with_stand_in);
   Check(t.stand_in_spaces == std::set<std::string>({hub("aaaaaaaa-0000-4000-8000-0000000000aa")}), "an untouched stand-in Home is told, by its Hub id");
   Check(Find(t, hub("aaaaaaaa-0000-4000-8000-0000000000aa")) != nullptr, "and is a node of the snapshot, which the publisher never sends");
+  // Finding 11: the stand-in counts as no real Space wherever the question is asked, the Profile's own Spaces do.
+  Check(!IsRealSpace(t, *Find(t, hub("aaaaaaaa-0000-4000-8000-0000000000aa"))), "a stand-in is no real Space");
+  size_t real = 0;
+  for (const PublishNode& node : t.nodes) real += IsRealSpace(t, node);
+  Check(real == p.spaces.size() - 1 && real >= 1, "every other Space of the Profile is one, and the Profile node and pins are not");
+  PublishSnapshot only_stand_in;
+  CollectedProfile alone = p;
+  alone.pins.clear();
+  alone.folders.clear();
+  alone.spaces = {{"aaaaaaaa-0000-4000-8000-0000000000aa", "Home", "", /*stand_in=*/true}};
+  AppendProfile(alone, &only_stand_in, nullptr, true, &with_stand_in);
+  Check(std::none_of(only_stand_in.nodes.begin(), only_stand_in.nodes.end(), [&](const PublishNode& node) { return IsRealSpace(only_stand_in, node); }), "a Profile with only its stand-in has no real Space");
   PublishSnapshot off;
   AppendProfile(p, &off);
   Check(Find(off, hub("pin-lost")) != nullptr, "with no record asked for, the snapshot is what it was");
+}
+
+// Finding 5 of the browser-side review: lost ids are recovered by the id the browser adopted the Hub's thing with, and by nothing else. A name, an address or being the only Space left says nothing about
+// a thing the person made since, and two different things are never joined into one.
+void LostIdsAreMatchedByIdAlone() {
+  const std::string hub_space = "hub-space-0001", hub_pin = "hub-pin-0001";
+  crescent::sync::Published record;
+  {
+    crescent::sync::Published::Entry space;
+    space.type = "space";
+    space.parent = kProfile;
+    space.owner = kProfile;
+    space.pos = "a1";  // (a record entry with no valid position is left out when the text is read)
+    space.meta = "{\"name\":\"Reading\"}";
+    record.entries[hub_space] = space;
+    crescent::sync::Published::Entry pin;
+    pin.type = "pin";
+    pin.parent = hub_space;
+    pin.owner = kProfile;
+    pin.pos = "a1";
+    pin.content = "{\"url\":\"https://example.com/a\"}";
+    record.entries[hub_pin] = pin;
+  }
+  const std::string record_text = record.Serialize();
+  Check(crescent::sync::Published::Parse(record_text).entries.size() == 2, "the record the test makes reads back whole (else every check below would hold for nothing)");
+  std::map<std::string, crescent::sync::HubNode> hub;
+  crescent::sync::HubNode hub_space_node, hub_pin_node;
+  hub_space_node.type = "space";
+  hub_space_node.parent = kProfile;
+  hub_pin_node.type = "pin";
+  hub_pin_node.parent = hub_space;
+  hub[hub_space] = hub_space_node;
+  hub[hub_pin] = hub_pin_node;
+  const std::set<std::string> profiles = {kProfile};
+  const auto trace = [](base::DictValue) {};
+  const auto snapshot_with = [&](std::vector<PublishNode> nodes) {
+    PublishSnapshot s;
+    s.covered.insert(kProfile);
+    PublishNode profile;
+    profile.id = kProfile;
+    profile.type = "profile";
+    profile.parent = "root";
+    profile.name = "Personal";
+    s.nodes.push_back(profile);
+    for (PublishNode& node : nodes) s.nodes.push_back(std::move(node));
+    return s;
+  };
+  const auto node = [&](const std::string& raw, const std::string& type, const std::string& parent, const std::string& name, const std::string& url) {
+    PublishNode n;
+    n.id = std::string(kProfile) + "_" + raw;
+    n.type = type;
+    n.parent = parent;
+    n.name = name;
+    n.url = url;
+    return n;
+  };
+  // The browser has the thing under the id it adopted it with: its raw id is the Hub's id. It is bound.
+  {
+    NodeIds ids;
+    const PublishSnapshot s = snapshot_with({node(hub_space, "space", kProfile, "Reading", ""), node(hub_pin, "pin", std::string(kProfile) + "_" + hub_space, "A", "https://example.com/a")});
+    Check(RecoverLostIds(s, profiles, ids, hub, record_text, trace) && ids.HubId(kProfile, hub_space) == hub_space && ids.HubId(kProfile, hub_pin) == hub_pin, "the thing the browser adopted from the Hub is bound to it by its id");
+  }
+  // The same name and the only Space on either side, but another id: a Space the person made since. Not bound; nor is a pin with the same address.
+  {
+    NodeIds ids;
+    const PublishSnapshot s = snapshot_with({node("made-since", "space", kProfile, "Reading", ""), node("pin-since", "pin", std::string(kProfile) + "_made-since", "A", "https://example.com/a")});
+    Check(!RecoverLostIds(s, profiles, ids, hub, record_text, trace), "a Space with the same name that is the only one left is not taken for the lost one; nor is a pin with the same address");
+    Check(!ids.IsBound(kProfile, "made-since") && !ids.IsBound(kProfile, "pin-since") && ids.empty(), "and nothing is bound");
+  }
+  // A pin with the same address in another folder of the Profile: the same.
+  {
+    NodeIds ids;
+    const PublishSnapshot s = snapshot_with({node("other-folder-pin", "pin", kProfile, "A", "https://example.com/a")});
+    Check(!RecoverLostIds(s, profiles, ids, hub, record_text, trace) && ids.empty(), "a new pin with a lost pin's address, elsewhere, stays a new pin");
+  }
+  // A stand-in is no Space of the person's: even under the adopted id it is matched with nothing.
+  {
+    NodeIds ids;
+    PublishSnapshot s = snapshot_with({node(hub_space, "space", kProfile, "Home", "")});
+    s.stand_in_spaces.insert(std::string(kProfile) + "_" + hub_space);
+    Check(!RecoverLostIds(s, profiles, ids, hub, record_text, trace) && ids.empty(), "a stand-in is matched with nothing");
+  }
+  // What the person deleted (a marker) is not looked for, and a Profile that is not read is not either.
+  {
+    NodeIds ids;
+    PublishSnapshot s = snapshot_with({node(hub_space, "space", kProfile, "Reading", "")});
+    s.removals[hub_space] = {.marker = "m1", .profile = kProfile};
+    Check(!RecoverLostIds(s, profiles, ids, hub, record_text, trace), "a Space the person deleted is not recovered");
+    PublishSnapshot unread = snapshot_with({node(hub_space, "space", kProfile, "Reading", "")});
+    unread.covered.clear();
+    Check(!RecoverLostIds(unread, profiles, ids, hub, record_text, trace), "a Profile that was not read is not looked at");
+  }
 }
 
 int main(int argc, char** argv) {
   base::AtExitManager at_exit;
   base::CommandLine::Init(argc, argv);
   Mapping();
+  LostIdsAreMatchedByIdAlone();
   LocalWelcome();
   Fallbacks();
   ImportedPins();
@@ -1905,6 +2074,7 @@ int main(int argc, char** argv) {
   DeletionsAreNoted();
   ProfileIdFile();
   IdsAreKeptTwice();
+  TheTwoCopiesAndTheCarriedFile();
   DisplacedAndStandIn();
   printf("%d checks, %d failures\n", g_checks, g_failures);
   return g_failures == 0 ? 0 : 1;

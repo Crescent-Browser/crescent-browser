@@ -54,16 +54,6 @@ struct StandInProfile {
 // `trace` gets the QA lines: each binding, and why a stand-in was not bound (once for each reason a folder gives).
 bool BindStandIns(const std::vector<StandInProfile>& profiles, NodeIds& ids, const std::map<std::string, crescent::sync::HubNode>& hub, std::string& record, base::FunctionRef<void(base::DictValue)> trace);
 
-// ids.json says which of this browser's things is which on the Hub, where the two differ (phone_sync_collect.h: NodeIds). When it is lost, or a day old, a thing the record says this computer has on the Hub (live,
-// its own, no mark that the person deleted it) is one the browser has no node for, and the browser has a node the Hub has not: the same thing under another id. They are matched, as a first join matches
-// them: by the id the browser gave it when it adopted the Hub's (the Hub's own id when that is a UUID, else the one made from it: AdoptedRawId), else a Space with the only Space of its Profile that
-// lacks one (the starter Space bound to the Hub's first), a pin by its address, a folder by its name, each alone of its kind. Nothing is changed in the browser, nothing is sent: the caller saves `ids` and
-// ends the round (docs/plans/removals-without-questions.md, 7.8). `snapshot` is the browser as it reads now (covered Profiles only), `profiles` the Hub Profiles this computer speaks for. True when `ids` changed.
-bool RecoverLostIds(const crescent::sync::PublishSnapshot& snapshot, const std::set<std::string>& profiles, NodeIds& ids, const std::map<std::string, crescent::sync::HubNode>& hub, const std::string& record,
-                    base::FunctionRef<void(base::DictValue)> trace);
-// Whether a record that has things of the Profiles this computer speaks for, with no ids.json to say which is which: the ids are then taken for lost, and nothing is sent until RecoverLostIds has looked.
-bool RecordHasThings(const std::string& record);
-
 // After a round: the orphans of the Profiles `profiles` (what is still under a Space, folder or split that is in the Trash with a mark: docs/plans/removals-without-questions.md, 7.4 point 4) are moved to
 // their live place by the commands of RescueOrphans, which are made here through `call` (the Hub's "command" and "sync"), from the Hub's "tree" and "confirmedTree" and the record. `state` is what the
 // caller keeps between calls (in memory only) and gets back. `waiting` is the number of orphans seen now: the caller looks again within a minute while there are some. Blocks: not on the UI thread.
