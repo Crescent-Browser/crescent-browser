@@ -39,15 +39,18 @@
 #include "crescent/hub_move.h"
 #endif
 #include "crescent/import_in_place_gate.h"
+#include "crescent/pin_motion.h"
 #include "crescent/pin_state.h"
 #include "crescent/window_pins.h"
 #include "base/functional/bind.h"
+#include "base/trace_event/trace_event.h"
 #include "base/scoped_observation.h"
 #include "chrome/browser/profiles/profile_manager.h"
 #include "chrome/browser/profiles/profile_manager_observer.h"
 #include "chrome/browser/profiles/profile_attributes_storage.h"
 #include "chrome/browser/profiles/profile_attributes_storage_observer.h"
 #include "base/timer/timer.h"
+#include "base/memory/weak_ptr.h"
 #include "base/task/single_thread_task_runner.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/common/pref_names.h"
@@ -369,11 +372,24 @@ void UpdateDockIcon(Profile* profile) {
 #endif
 }
 void PlayInteractionFeedback(Profile* profile, bool reorder) {
+  TRACE_EVENT0("views", "Crescent.PlayInteractionFeedback");
 #if BUILDFLAG(IS_MAC)
   if (!profile) return;
   const auto [sound, haptic] = InteractionFeedbackOptions(profile->GetPrefs(), reorder);
   if (sound || haptic) PlayMacInteractionFeedback(sound, haptic);
 #endif
+}
+void PlayInteractionFeedbackSoon(Profile* profile) {
+  if (!profile) return;
+  if (LegacyPinMotion()) {
+    PlayInteractionFeedback(profile, /*reorder=*/false);
+    return;
+  }
+  base::SingleThreadTaskRunner::GetCurrentDefault()->PostDelayedTask(
+      FROM_HERE,
+      base::BindOnce([](base::WeakPtr<Profile> profile) { if (profile) PlayInteractionFeedback(profile.get(), /*reorder=*/false); },
+                     profile->GetWeakPtr()),
+      base::Milliseconds(60));
 }
 namespace {
 DEFINE_OWNED_UI_CLASS_PROPERTY_KEY(CrescentAutoArchive, kAutoArchive)

@@ -74,6 +74,8 @@ void EnsureSharedQuotes(BrowserWindowInterface* browser);
 bool CanCopyQuote(BrowserWindowInterface* browser);
 void CopyQuote(BrowserWindowInterface* browser);
 void PlayInteractionFeedback(Profile* profile, bool reorder);
+// The sound of a pin made or removed, a moment after the row has started to move (the first one loads the sound: not before the first frame).
+void PlayInteractionFeedbackSoon(Profile* profile);
 void PlayMacInteractionFeedback(bool sound, bool haptic);
 bool CanUseArchive(BrowserWindowInterface* browser);
 // Archived tabs are kept for 60 days (crescent/archive_expiry_policy.h): removes from the Profile's Archive (the closed-tab

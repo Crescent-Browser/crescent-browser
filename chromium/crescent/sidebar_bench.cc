@@ -126,7 +126,7 @@ std::string TokenIn(const std::string& name, std::string_view marker, size_t len
 
 // The tab rows the sidebar shows now, in tree order: name, place in the window, which container holds it ("P" pinned, "U" Today) and its
 // opacity when a layer animates it. Used to see a row glide (or jump) from frame to frame.
-void CollectTabs(views::View* view, base::ListValue& out) {
+void CollectTabs(views::View* view, const std::string& target, base::ListValue& out) {
   if (!view->GetVisible()) return;
   if (std::string_view(view->GetClassName()) == "TabView") {
     if (view->height() <= 0 || view->GetVisibleBounds().IsEmpty()) return;
@@ -141,10 +141,19 @@ void CollectTabs(views::View* view, base::ListValue& out) {
     const std::string_view parent = view->parent() ? view->parent()->GetClassName() : "";
     row.Set("c", parent == "PinnedTabContainerView" ? "P" : parent == "UnpinnedTabContainerView" ? "U" : "?");
     if (view->layer()) row.Set("o", static_cast<double>(view->layer()->opacity()));
+    if (!target.empty() && NameOf(view).find(target) != std::string::npos) {
+      // Where the row sits in the tree: class, layer (L) and whether the layer clips (M), place and size in its parent.
+      base::ListValue chain;
+      for (views::View* up = view; up && chain.size() < 14; up = up->parent())
+        chain.Append(base::StringPrintf("%s %s%s %d,%d %dx%d", up->GetClassName(), up->layer() ? "L" : "-",
+                                        up->layer() && up->layer()->GetMasksToBounds() ? "M" : "", up->x(), up->y(),
+                                        up->width(), up->height()));
+      row.Set("anc", std::move(chain));
+    }
     out.Append(std::move(row));
     return;
   }
-  for (views::View* child : view->children()) CollectTabs(child, out);
+  for (views::View* child : view->children()) CollectTabs(child, target, out);
 }
 
 // Watches a window's compositor from just before a measured action: the tab rows at the end of every main frame, when frames were
@@ -210,6 +219,7 @@ class SidebarBench {
     base::TimeTicks t0, handled, present, idle, after_idle, last_busy;
     bool presented = false, idled = false, after_idle_done = false, finished = false;
     int iteration = 0;
+    std::string target;  // the token of the page the action was about
     std::unique_ptr<FrameRecorder> frames;  // the rows frame by frame, for a step that asks (Step::frames)
     bool frames_open = false;
     base::OnceClosure next;
@@ -611,7 +621,7 @@ class SidebarBench {
           widget->GetCompositor(), p->t0,
           base::BindRepeating([](base::WeakPtr<SidebarBench> bench) {
             base::ListValue rows;
-            if (bench && bench->View()) CollectTabs(bench->View(), rows);
+            if (bench && bench->View()) CollectTabs(bench->View(), bench->target_, rows);
             return rows;
           }, weak_.GetWeakPtr()));
       p->frames_open = true;
@@ -622,6 +632,7 @@ class SidebarBench {
       ok = action.Run(iteration);
     }
     p->handled = p->last_busy = base::TimeTicks::Now();
+    p->target = target_;
     if (p->frames) p->frames->Snap("sync");
     if (!ok) {
       p->frames.reset();
@@ -704,6 +715,7 @@ class SidebarBench {
     p->finished = true;
     base::DictValue sample;
     sample.Set("iteration", p->iteration);
+    sample.Set("target", p->target);
     if (p->frames) sample.Set("recording", p->frames->Take());
     sample.Set("t0_us", static_cast<double>(Us(p->t0)));
     sample.Set("handled_ms", Ms(p->handled - p->t0));

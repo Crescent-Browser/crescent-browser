@@ -1377,6 +1377,9 @@
     "phone_sync_strip.h": {
       "provenance": "crescent"
     },
+    "pin_motion.h": {
+      "provenance": "crescent"
+    },
     "pin_row_drag.h": {
       "provenance": "crescent"
     },

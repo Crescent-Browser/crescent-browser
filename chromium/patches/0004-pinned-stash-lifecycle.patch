@@ -2217,7 +2217,7 @@ index bac5cc57cf..798e1c8677 100644
      // Doing this check here and not at the bottom since
      // kUIDebugAcceleratorMap contains Ctrl+Alt keys but we don't enable those
 diff --git a/chrome/browser/ui/browser_actions.cc b/chrome/browser/ui/browser_actions.cc
-index e0224615ed..b44c6d5bd0 100644
+index e022461..b1d18bb 100644
 --- a/chrome/browser/ui/browser_actions.cc
 +++ b/chrome/browser/ui/browser_actions.cc
 @@ -4,6 +4,14 @@
@@ -2294,7 +2294,7 @@ index e0224615ed..b44c6d5bd0 100644
                  chrome::PinTab(bwi);
 +                if (weak_tab && weak_tab->GetBrowserWindowInterface() == bwi &&
 +                    weak_tab->IsPinned() != was_pinned) {
-+                  crescent::PlayInteractionFeedback(bwi->GetProfile(), false);
++                  crescent::PlayInteractionFeedbackSoon(bwi->GetProfile());
 +                }
                },
                bwi))
@@ -4577,7 +4577,7 @@ new file mode 100644
 index 0000000000..debb0831c4
 --- /dev/null
 +++ b/chrome/browser/ui/tabs/crescent_stash.cc
-@@ -0,0 +1,620 @@
+@@ -0,0 +1,621 @@
 +// Copyright 2026 Crescent Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -4669,6 +4669,7 @@ index 0000000000..debb0831c4
 +// their import record already, so rewriting the record per pin is skipped.
 +int g_import_store_pauses = 0;
 +void Persist(content::WebContents* contents, bool update_store=false) {
++  TRACE_EVENT0("views", "Crescent.Persist");
 +  auto* profile = Profile::FromBrowserContext(contents->GetBrowserContext());
 +  // Off-the-record Profiles stay entirely in memory.
 +  if (profile->IsOffTheRecord()) return;

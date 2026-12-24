@@ -6531,13 +6531,15 @@ index 10b51f8..6a3cf28 100644
  
  #endif  // CHROME_BROWSER_UI_VIEWS_TABS_COMMON_PINNED_TAB_CONTAINER_VIEW_VERTICAL_LAYOUT_H_
 diff --git a/chrome/browser/ui/views/tabs/common/root_tab_collection_node.cc b/chrome/browser/ui/views/tabs/common/root_tab_collection_node.cc
-index 720fe92..8750097 100644
+index 720fe92..b74bcf4 100644
 --- a/chrome/browser/ui/views/tabs/common/root_tab_collection_node.cc
 +++ b/chrome/browser/ui/views/tabs/common/root_tab_collection_node.cc
-@@ -2,10 +2,14 @@
+@@ -2,12 +2,20 @@
  // Use of this source code is governed by a BSD-style license that can be
  // found in the LICENSE file.
  
++#include "crescent/pin_motion.h"
++#include "crescent/sidebar_list_scroll.h"
 +#include "crescent/sidebar_reveal_policy.h"
 +#include "crescent/workspace_commands.h"
 +#include "chrome/browser/ui/tabs/tab_strip_model_delegate.h"
@@ -6546,10 +6548,22 @@ index 720fe92..8750097 100644
  #include <utility>
  
 +#include "base/auto_reset.h"
++#include "base/command_line.h"
  #include "base/functional/bind.h"
  #include "base/stl_util.h"
++#include "base/trace_event/trace_event.h"
  #include "chrome/browser/ui/tabs/tab_group_model.h"
-@@ -61,9 +65,11 @@ void RootTabCollectionNode::Init() {
+ #include "chrome/browser/ui/tabs/tab_strip_model.h"
+ #include "chrome/browser/ui/ui_features.h"
+@@ -21,6 +29,7 @@
+ #include "components/tabs/public/tab_group.h"
+ #include "components/tabs/public/tab_interface.h"
+ #include "content/public/browser/navigation_controller.h"
++#include "ui/compositor/layer.h"
+ 
+ namespace {
+ 
+@@ -61,9 +70,11 @@ void RootTabCollectionNode::Init() {
    RegisterSubtree(this);
    add_node_view_to_parent_.Run(std::move(view));
    UpdateAccessibleTabIndices();
@@ -6561,9 +6575,52 @@ index 720fe92..8750097 100644
    tab_strip_model_->Root()->RemoveObserver(this);
    tab_strip_model_->RemoveObserver(this);
    Deinitialize();
-@@ -235,6 +241,12 @@ void RootTabCollectionNode::OnChildMoved(
+@@ -187,6 +198,7 @@ void RootTabCollectionNode::OnChildrenRemoved(
+ void RootTabCollectionNode::OnChildMoved(
+     const tabs::TabCollection::Position& to_position,
+     const tabs::TabCollectionObserver::NodeData& node_data) {
++  TRACE_EVENT0("views", "Crescent.Pin.OnChildMoved");
+   const tabs::TabCollection::Position& from_position = node_data.position;
+   const tabs::TabCollection::NodeHandle& moved_node_handle = node_data.handle;
+ 
+@@ -205,7 +217,20 @@ void RootTabCollectionNode::OnChildMoved(
+ 
+   auto animate_layout = GetController()->ScopedAnimateLayout();
+ 
+-  if (pin_state_changed) {
++  // Crescent: a page pinned or unpinned in the sidebar keeps its row, and the
++  // row glides from where it was to where it goes (the animation of a tab moved
++  // into a group), instead of one row fading out and another growing in. A drag,
++  // a split view and tabs on top keep Chromium's way.
++  // (--crescent-legacy-pin-motion gives Chromium's back, for comparing: QA
++  // only. --crescent-pin-unclip is an experiment.)
++  const bool keep_row =
++      pin_state_changed && !crescent::LegacyPinMotion() &&
++      orientation() == TabStripOrientation::kVertical &&
++      !GetController()->GetDragHandler().IsDragging() &&
++      GetNodeForHandle(moved_node_handle) &&
++      GetNodeForHandle(moved_node_handle)->type() == Type::TAB;
++
++  if (pin_state_changed && !keep_row) {
+     // Pin state change is treated as a remove and add instead of an attach and
+     // detach since we have separate concurrent animations in each container.
+     // The index follows: the old node leaves it, the new one enters it.
+@@ -234,7 +259,25 @@ void RootTabCollectionNode::OnChildMoved(
+   }
  
    TabCollectionNode* final_moved_node = GetNodeForHandle(moved_node_handle);
++  if (keep_row && base::CommandLine::ForCurrentProcess()->HasSwitch("crescent-pin-unclip") &&
++      final_moved_node->view()) {
++    // QA: what clips the row on its way (the two scroll views of the strip
++    // are as tall as their rows, so nothing needs their clip).
++    for (views::View* up = final_moved_node->view()->parent();
++         up && up->GetID() != crescent::kSidebarListScrollViewId;
++         up = up->parent()) {
++      if (up->layer()) {
++        up->layer()->SetMasksToBounds(false);
++      }
++    }
++  }
    UpdateAccessibleTabIndices();
 +  // Crescent: an active row that crosses from the pins to Today (an unpin) does
 +  // not pull the sidebar's list to its new place.
@@ -6574,7 +6631,7 @@ index 720fe92..8750097 100644
    on_child_moved_callback_list_.Notify(final_moved_node);
  }
  
-@@ -256,6 +268,16 @@ void RootTabCollectionNode::OnTabStripModelChanged(
+@@ -256,6 +299,16 @@ void RootTabCollectionNode::OnTabStripModelChanged(
      if (selection.new_tab) {
        changed_tabs.insert(selection.new_tab);
      }
@@ -6591,7 +6648,7 @@ index 720fe92..8750097 100644
      on_active_tab_changed_callback_list_.Notify(selection.new_tab);
    }
  
-@@ -280,6 +302,18 @@ void RootTabCollectionNode::OnTabStripModelChanged(
+@@ -280,6 +333,18 @@ void RootTabCollectionNode::OnTabStripModelChanged(
    }
  
    NotifyTabSelectionChanged(changed_tabs);
@@ -7827,7 +7884,7 @@ index 6d3d6c6ded..3ed0d9e1e2 100644
    const raw_ref<TabStripRegionView> tab_strip_region_view_;
    const base::RepeatingCallback<gfx::Rect()> get_draggable_bounds_callback_;
 diff --git a/chrome/browser/ui/views/tabs/common/tab_collection_animating_layout_manager.cc b/chrome/browser/ui/views/tabs/common/tab_collection_animating_layout_manager.cc
-index c7d985b..46cd55d 100644
+index c7d985b..e8d0b36 100644
 --- a/chrome/browser/ui/views/tabs/common/tab_collection_animating_layout_manager.cc
 +++ b/chrome/browser/ui/views/tabs/common/tab_collection_animating_layout_manager.cc
 @@ -11,6 +11,7 @@
@@ -7911,6 +7968,39 @@ index c7d985b..46cd55d 100644
    // Recalculate the target layout if the available size bounds changed (e.g.
    // when the host or parent container is resized without invalidating layout).
    if (GetAvailableHostSize() != last_target_size_bounds_) {
+@@ -875,6 +919,7 @@ views::ProposedLayout TabCollectionAnimatingLayoutManager::InterpolateLayout(
+     auto target_it = target_view_layout_map_.find(child_view);
+     if (target_it != target_view_layout_map_.end()) {
+       views::ChildLayout interpolated_child = target_it->second;
++      bool counts_for_content_size = true;
+ 
+       if (delegate_->IsViewDragging(*child_view)) {
+         // Always use the target bounds for dragging views. The drag target
+@@ -911,6 +956,15 @@ views::ProposedLayout TabCollectionAnimatingLayoutManager::InterpolateLayout(
+                   host_view(), *previous_container_bounds);
+           interpolated_child.bounds = host_offsets.InterpolateChildBounds(
+               value, initial_bounds, target_it->second.bounds);
++          // Crescent: a row gliding in from another container (a pin coming
++          // up from Today) does not stretch this one on its way.
++          if (IsVerticalOrWrappingVertically()) {
++            const int host_height = std::max(
++                starting_layout_.host_size.height(),
++                target_layout_.host_size.height());
++            counts_for_content_size =
++                initial_bounds.y() < host_height && initial_bounds.bottom() > 0;
++          }
+         } else {
+           gfx::Rect initial_bounds = target_it->second.bounds;
+           if (animation_axis_ == AnimationAxis::kVertical) {
+@@ -935,7 +989,7 @@ views::ProposedLayout TabCollectionAnimatingLayoutManager::InterpolateLayout(
+         // (e.g. drag-and-drop or split-tabs which explicitly requires no
+         // animated transition).
+       }
+-      if (!interpolated_child.bounds.IsEmpty()) {
++      if (counts_for_content_size && !interpolated_child.bounds.IsEmpty()) {
+         current_layout_content_size_ =
+             std::max(current_layout_content_size_,
+                      get_animation_axis_end(interpolated_child.bounds));
 diff --git a/chrome/browser/ui/views/tabs/common/tab_collection_animating_layout_manager.h b/chrome/browser/ui/views/tabs/common/tab_collection_animating_layout_manager.h
 index d10f067..f1bbccd 100644
 --- a/chrome/browser/ui/views/tabs/common/tab_collection_animating_layout_manager.h
