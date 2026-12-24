@@ -1191,11 +1191,11 @@ int main(int argc, char** argv) {
     // Finding 10: the folders are made again under NEW ids (a folder cannot change Space under its id for another computer): the old ids are gone, the new ones nest as the old ones did.
     CHECK(exported->renamed.size() == 2 && exported->renamed.contains(m_top) && exported->renamed.contains(m_inner));
     CHECK(!crescent::FindSidebarFolder(export_folders, m_top) && !crescent::FindSidebarFolder(export_folders, m_inner));
-    const std::string new_top = exported->renamed.at(m_top), new_inner = exported->renamed.at(m_inner);
-    CHECK(new_top != m_top && new_inner != m_inner);
-    CHECK(*crescent::FindSidebarFolder(export_folders, new_top)->FindString("parent_id") == exported->folder);
-    CHECK(*crescent::FindSidebarFolder(export_folders, new_inner)->FindString("space_id") == m_home);
-    CHECK(*crescent::FindSidebarFolder(export_folders, new_inner)->FindString("parent_id") == new_top);
+    const std::string exp_top = exported->renamed.at(m_top), exp_inner = exported->renamed.at(m_inner);
+    CHECK(exp_top != m_top && exp_inner != m_inner);
+    CHECK(*crescent::FindSidebarFolder(export_folders, exp_top)->FindString("parent_id") == exported->folder);
+    CHECK(*crescent::FindSidebarFolder(export_folders, exp_inner)->FindString("space_id") == m_home);
+    CHECK(*crescent::FindSidebarFolder(export_folders, exp_inner)->FindString("parent_id") == exp_top);
     CHECK(crescent::IsValidSidebarFolders(export_folders, export_registry));
     CHECK(!crescent::ExportSpaceIntoFolder(export_registry, export_folders, m_home, m_home));
     // A draft (a Space the Create a Space panel is still making) is no destination: not of an export, a move of folders, or a move of tabs; and removing the last real Space is

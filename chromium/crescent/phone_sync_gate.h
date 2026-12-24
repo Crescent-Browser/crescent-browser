@@ -60,6 +60,9 @@ class PublishGate {
 
   enum class Look { kNothing, kSend };
 
+  PublishGate();
+  ~PublishGate();
+
   // One look at the browser: `key` is all of the snapshot, `structure` the same with page titles left out. kSend: the caller sends it now and tells Done how it went.
   Look Observe(uint64_t key, uint64_t structure, int64_t now_ms) {
     if (in_flight_) {
@@ -138,6 +141,9 @@ class PublishGate {
   bool in_flight_ = false;
   bool invalidated_ = false;     // an apply round changed the browser while the send under way was being made
 };
+
+inline PublishGate::PublishGate() = default;
+inline PublishGate::~PublishGate() = default;
 
 }  // namespace crescent::phone_sync
 
