@@ -6,7 +6,7 @@
 //   trashed: the Hub's Trash holds more than before; moved: live nodes of the Hub are somewhere else than at the previous look; doubled: more live Spaces, folders or pins than before, or two live Spaces alike;
 //   back: seconds until the browser's own Preferences hold what they held before (Spaces, folders, pins), at most 120; error: the last error of the trace.
 // Rows: registry, folders, both, old (both a day old), prefs-all, published (published.json), ids-one, ids-both, ids-old (a day old; this Hub has no phone, so it holds no binding to lose: the row shows that nothing is
-// done to a Hub with nothing to recover), markers, local-state (Local State without the Profile's entry), session, delete (26 pins, a folder with pages and a Space, deleted as the browser notes a deletion: markers and
+// done to a Hub with nothing to recover), markers, local-state (Local State without the Profile's entry), session, delete (22 pins, a folder with pages and a Space, deleted as the browser notes a deletion: markers and
 // lists, then the browser is killed a second later), delete-offline (the same, with the Hub's own service not running for the deletion: the browser is killed before it ever looked).
 import {spawn} from 'node:child_process';
 import {randomUUID} from 'node:crypto';
@@ -56,12 +56,19 @@ const start = async () => {
   child = spawn('/usr/bin/env', ['-i', 'HOME=' + homedir(), 'USER=' + process.env.USER, 'PATH=/usr/bin:/bin', 'TMPDIR=' + tmpdir(), 'LANG=en_US.UTF-8', binary, ...args(false)], {stdio: 'ignore'});
   await connect(); await until(async () => (await targets()).length, 'a window');
 };
-const stop = async () => { const gone = new Promise(ok => child.once('exit', ok)); cdp.send('Browser.close').catch(() => {}); await gone; child = null; try { cdp.close(); } catch {} await pause(1500); };
+const stop = async () => { const c = child; const gone = new Promise(ok => c.once('exit', ok)); cdp.send('Browser.close').catch(() => {}); const timer = setTimeout(() => c.kill('SIGKILL'), 30000); await gone; clearTimeout(timer); child = null; try { cdp.close(); } catch {} await pause(1500); };  // (one that does not quit in 30 s is killed, and the row says nothing of that)
 const kill = async () => { const gone = new Promise(ok => child.once('exit', ok)); child.kill('SIGKILL'); await gone; child = null; try { cdp.close(); } catch {} await pause(1000); };
 const prefsFile = join(profile, 'Default', 'Preferences');
 const editPrefs = async f => { const p = JSON.parse(await readFile(prefsFile, 'utf8')); p.crescent ??= {}; f(p.crescent); await writeFile(prefsFile, JSON.stringify(p)); };
 const readPrefs = async () => JSON.parse(await readFile(prefsFile, 'utf8').catch(() => '{}')).crescent ?? {};
-const syncDir = async () => { for (const d of await readdir(profile, {withFileTypes: true})) if (d.isDirectory() && (await readdir(join(profile, d.name))).includes('published.json')) return join(profile, d.name); return null; };
+const syncDir = async () => { for (const d of await readdir(profile, {withFileTypes: true})) if (d.isDirectory() && (await readdir(join(profile, d.name))).includes('published.json')) return join(profile, d.name); return join(profile, 'Crescent Sync'); };  // (the Hub's folder; the last resort when its record is gone)
+const recordOf = async () => {
+  const dirOf = await syncDir();
+  const text = await readFile(join(dirOf, 'published.json'), 'utf8').catch(() => null); if (text === null) return null;
+  const nodes = JSON.parse(text).nodes ?? [];
+  return new Map(nodes.filter(n => ['space', 'folder', 'pin'].includes(n.t)).map(n => [n.id, {type: n.t, parent: n.p, name: n.m ?? '', trashed: !!n.x}]));
+};
+const countsOf = rec => { const out = {space: 0, folder: 0, pin: 0, trashed: 0, dup: 0}; const seen = new Set(); for (const n of rec.values()) { if (n.trashed) { out.trashed++; continue; } out[n.type]++; if (n.type === 'space' && !seen.add(n.parent + n.name)) out.dup++; } return out; };
 const trace = async () => (await readFile(traceFile, 'utf8').catch(() => '')).split('\n').filter(Boolean).flatMap(l => { try { return [JSON.parse(l)]; } catch { return []; } });
 const looks = async mark => (await trace()).slice(mark).filter(e => e.event === 'hub-look');
 const summary = c => JSON.stringify({spaces: (c.workspace_registry?.spaces ?? []).map(sp => sp.name).sort(), folders: (c.sidebar_folders?.folders ?? []).length, pins: (c.kept_pins ?? []).length});
@@ -92,11 +99,11 @@ try {
   // The folder of a pin must be in the pin's Space: pins of the folder Docs are Home's (i % 3 == 0), of Later Reading's (i % 3 == 1).
   await start();
   const seededSummary = summary(await readPrefs());
-  await until(async () => (await looks(0)).some(l => l.hubPins >= 24), 'the Hub holds the library', 1200);
+  await until(async () => (await trace()).some(e => e.event === 'published' && e.ops >= 20), 'the Hub was told the library', 1200);
   await pause(15000);
-  const baseline = (await looks(0)).at(-1);
   await stop();
-  console.error(`seeded: ${seededSummary}; the Hub: ${JSON.stringify(baseline)}`);
+  const baselineRecord = await recordOf(), baseline = countsOf(baselineRecord);
+  console.error(`seeded: ${seededSummary}; the Hub was told: ${JSON.stringify(baseline)}`);
   await cp(profile, snapshot, {recursive: true});
   const rows = [
     ['registry', async () => editPrefs(c => { delete c.workspace_registry; })], ['folders', async () => editPrefs(c => { delete c.sidebar_folders; })], ['both', async () => editPrefs(c => { delete c.workspace_registry; delete c.sidebar_folders; })],
@@ -110,7 +117,7 @@ try {
     ['markers', async () => editPrefs(c => { delete c.removal_markers; })],
     ['Local State, the Profile out', async () => { const f = join(profile, 'Local State'); const ls = JSON.parse(await readFile(f, 'utf8')); delete ls.profile?.info_cache?.Default; await writeFile(f, JSON.stringify(ls)); }],
     ['session files', async () => noSession()],
-    ['delete: 26 pins, folder, Space; killed 1 s after', 'delete'], ['delete: the same, killed before the browser looked', 'delete-fast'],
+    ['delete: 22 pins, folder, Space; killed 1 s after', 'delete'], ['delete: the same, killed before the browser looked', 'delete-fast'],
   ];
   for (const [name, damage] of rows) {
     if (only.length && !only.some(o => name.startsWith(o))) continue;
@@ -137,24 +144,26 @@ try {
           c.removal_markers = markers;
           expected = new Set(markers.map(m => m.thing));
         });
+        await noSession();  // (the pages are closed with the deletion: no session holds them)
       } else {
         await damage();
       }
       const mark = (await trace()).length;
       await start();
       if (deleting) { if (damage === 'delete') await pause(1000); await kill(); await start(); }  // killed a second after (or at once), and started again
-      const back = deleting ? await waited(async () => (await looks(mark)).at(-1)?.hubTrashed >= baseline.hubTrashed + expected.size, 120000)
+      const back = deleting ? await waited(async () => { const r = await recordOf(); return r && countsOf(r).trashed >= baseline.trashed + expected.size; }, 120000)
         : await waited(async () => summary(await readPrefs()) === seededSummary, 120000);
-      await pause(back === null ? 5000 : 30000);
-      const seen = await looks(mark), last = seen.at(-1);
-      const error = (await trace()).slice(mark).filter(e => e.event === 'error').at(-1)?.error ?? '';
-      if (!last) { results.push({label: name, error: 'the browser never looked at its Hub'}); await stop().catch(() => {}); continue; }
-      const trashed = last.hubTrashed - baseline.hubTrashed - (deleting ? expected.size : 0);
-      const moved = seen.reduce((n, l) => n + l.hubMoved, 0);
-      const doubled = Math.max(0, last.hubSpaces - baseline.hubSpaces + (deleting ? 1 : 0)) + Math.max(0, last.hubFolders - baseline.hubFolders + (deleting ? 1 : 0)) + Math.max(0, last.hubPins - baseline.hubPins + (deleting ? expected.size - 2 : 0)) + last.hubDuplicateSpaces;
-      results.push({label: name, trashed, moved, doubled, back, error});
-      console.error(`${name}: ${JSON.stringify({first: seen[0], last})} prefs now ${summary(await readPrefs())}`);
+      await pause(back === null ? 5000 : Math.max(30000, 75000 - back * 1000));  // (a late send, trashing or move would show in this time)
       await stop();
+      const error = (await trace()).slice(mark).filter(e => e.error).at(-1)?.error ?? '';
+      const record = await recordOf();
+      if (!record) { results.push({label: name, error: 'no record of the Hub'}); continue; }
+      const now = countsOf(record);
+      const trashed = now.trashed - baseline.trashed - (deleting ? expected.size : 0);
+      const moved = [...baselineRecord].filter(([id, n]) => !n.trashed && record.has(id) && !record.get(id).trashed && record.get(id).parent !== n.parent).length;
+      const doubled = Math.max(0, now.space - baseline.space + (deleting ? 1 : 0)) + Math.max(0, now.folder - baseline.folder + (deleting ? 1 : 0)) + Math.max(0, now.pin - baseline.pin + (deleting ? expected.size - 2 : 0)) + now.dup;
+      results.push({label: name, trashed, moved, doubled, back, error});
+      console.error(`${name}: the Hub was told ${JSON.stringify(now)}; prefs now ${summary(await readPrefs())}`);
     } catch (e) {
       results.push({label: name, error: String(e.message ?? e).slice(0, 120)});
       try { await kill(); } catch {}
