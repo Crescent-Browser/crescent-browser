@@ -772,9 +772,9 @@ class SidebarBench {
 
   // How long a recording runs (default 900 ms; --crescent-sidebar-bench-frames-ms for a real key press that comes later).
   static int FramesMs() {
-    int ms = 900;
+    int ms = 0;
     base::StringToInt(base::CommandLine::ForCurrentProcess()->GetSwitchValueASCII("crescent-sidebar-bench-frames-ms"), &ms);
-    return ms;
+    return ms > 0 ? ms : 900;
   }
   // 1 when the page whose title holds `token` is pinned, 0 when it is not, -1 when there is none.
   int IsPinnedToken(const std::string& token) {
