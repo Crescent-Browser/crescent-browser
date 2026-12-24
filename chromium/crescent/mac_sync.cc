@@ -3040,7 +3040,7 @@ void MacSync::CommitProfilesVerified(std::vector<Profile*> profiles, base::OnceC
               check.folder = profile->GetPath().BaseName().AsUTF8Unsafe();
               check.name = prefs->GetString(::prefs::kProfileName);
               check.is_default = prefs->GetBoolean(::prefs::kProfileUsingDefaultName);
-              check.has_name = true;
+              check.has_name = !check.is_default;  // (a name the Profile only has as its default is not what the Attributes keep: they make their own, so there is nothing to compare; the check was never satisfiable and held every round for good: PREFS_NOT_SAVED)
             }
           }
           checks.push_back(std::move(check));
