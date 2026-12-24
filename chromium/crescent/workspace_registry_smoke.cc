@@ -1181,7 +1181,17 @@ int main(int argc, char** argv) {
           again->folder_ids.at(m_top));
     CHECK(crescent::IsValidSidebarFolders(target_folders, target_registry));
 
-    // The Hub's id of a Space a link bound is kept in the Space's own record (ids.json lost must not double it): set once, the registry stays valid, and only that Space has it.
+    // A Profile that never had a folder has no list of them: staging the folders of a move or an export must not need one (it crashed).
+    {
+      const base::DictValue none;
+      CHECK(crescent::FoldersWithOriginalsOf(none, none, m_work).empty());
+      CHECK(crescent::FoldersWithOriginalsOf(m_folders, none, m_work) == m_folders);
+      const auto staged = crescent::FoldersWithOriginalsOf(none, m_folders, m_work);
+      CHECK(staged.empty());
+      auto made = m_folders.Clone();
+      CHECK(crescent::FoldersWithOriginalsOf(made, m_folders, m_work).FindList("folders")->size() > made.FindList("folders")->size());
+    }
+    // The Hub\'s id of a Space a link bound is kept in the Space's own record (ids.json lost must not double it): set once, the registry stays valid, and only that Space has it.
     {
       auto bound = m_registry.Clone();
       CHECK(crescent::SetSpaceHubId(bound, m_work, "hub-work") && !crescent::SetSpaceHubId(bound, m_work, "hub-work") && !crescent::SetSpaceHubId(bound, "missing", "x"));

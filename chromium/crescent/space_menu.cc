@@ -1026,10 +1026,7 @@ void DeleteSpaceMoving(Window window, std::string id, std::string target) {
   {
     // The new folders exist before any pin goes into one. (The old ones are still there, so the Space is whole if a move fails; a Profile too close to the folder limit for both skips this and
     // writes the folders once, at the end.)
-    auto staged = folders.Clone();
-    if (auto* records = staged.FindList("folders"))
-      for (const auto& value : *original_folders.FindList("folders"))
-        if (*value.GetDict().FindString("space_id") == id) records->Append(value.Clone());
+    auto staged = FoldersWithOriginalsOf(folders, original_folders, id);
     if (IsValidSidebarFolders(staged, prefs->GetDict(kWorkspaceRegistryPref))) {
       prefs->SetDict(kSidebarFoldersPref, std::move(staged));
       done.push_back(MoveSpaceStep::kCreateFolders);
@@ -1728,10 +1725,7 @@ void ExportSpace(Window window, std::string id, std::string target) {
   if (!exported) return;
   {
     // The new folders exist before any pin goes into one; the old ones stay until every page has arrived (as Delete Space with Move does), so that the Space is whole if a move fails.
-    auto staged = folders.Clone();
-    if (auto* records = staged.FindList("folders"))
-      for (const auto& value : *original_folders.FindList("folders"))
-        if (*value.GetDict().FindString("space_id") == id) records->Append(value.Clone());
+    auto staged = FoldersWithOriginalsOf(folders, original_folders, id);
     if (IsValidSidebarFolders(staged, prefs->GetDict(kWorkspaceRegistryPref))) prefs->SetDict(kSidebarFoldersPref, std::move(staged));
   }
   MakeTablessPins(window.get(), retained, id);

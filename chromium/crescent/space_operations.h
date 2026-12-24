@@ -148,6 +148,18 @@ inline bool RemoveLastSpace(base::DictValue& registry, base::DictValue& folders,
   return true;
 }
 
+// The folders as a Space's move or export has made them (`made`), with the Space's own folders as they were (`original`) beside them, so that the Space is whole while the pages move. Either may have no list at all (a Profile
+// that never had a folder): then there is nothing to add.
+inline base::DictValue FoldersWithOriginalsOf(const base::DictValue& made, const base::DictValue& original, std::string_view space) {
+  base::DictValue staged = made.Clone();
+  base::ListValue* records = staged.FindList("folders");
+  const base::ListValue* old = original.FindList("folders");
+  if (records && old)
+    for (const auto& value : *old)
+      if (*value.GetDict().FindString("space_id") == space) records->Append(value.Clone());
+  return staged;
+}
+
 // Arc's "Export Space into Folder": the Space becomes a folder (named after
 // it) at the top of `target`, holding its folders; then the Space is removed.
 // Each of the Space's folders gets a NEW id, as in MoveSpaceFoldersInto (a folder cannot change Space under its
