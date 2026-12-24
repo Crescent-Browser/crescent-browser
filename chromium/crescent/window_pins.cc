@@ -118,7 +118,6 @@ class CopiesWatch : public TabStripModelObserver {
   // TabStripModelObserver:
   void OnTabStripModelChanged(TabStripModel*, const TabStripModelChange& change,
                               const TabStripSelectionChange& selection) override {
-    TRACE_EVENT0("views", "Crescent.Obs.CopiesWatch");
     if (adding) return;
     if (change.type() != TabStripModelChange::kSelectionOnly || selection.active_tab_changed()) untouched_ = false;
   }
@@ -643,7 +642,6 @@ class SnapshotWatch : public TabStripModelObserver {
   void OnTabStripModelChanged(TabStripModel* model, const TabStripModelChange& change,
                               const TabStripSelectionChange&) override {
     if (change.type() == TabStripModelChange::kSelectionOnly) return;
-    TRACE_EVENT0("views", "Crescent.Obs.SnapshotWatch");
     ++g_generation;
     if (change.type() == TabStripModelChange::kRemoved) {
       ScheduleRows(profile_.get());
@@ -664,7 +662,6 @@ class SnapshotWatch : public TabStripModelObserver {
   void OnSplitTabChanged(const SplitTabChange&) override { ScheduleSnapshot(profile_.get()); }
   // Only a tab already here changes its pinned state: one put into the window as a pin never does.
   void OnTabPinnedStateChanged(tabs::TabHandle handle) override {
-    TRACE_EVENT0("views", "Crescent.Obs.SnapshotWatch.Pinned");
     if (tabs::TabInterface* tab = handle.Get(); tab && tab->IsPinned()) ReportPinnedHere(tab);
   }
   void OnTabStripModelDestroyed(TabStripModel*) override;
@@ -1768,7 +1765,6 @@ bool PinShownElsewhere(const tabs::TabInterface* tab) {
 }
 
 void FlushPinSync() {
-  TRACE_EVENT0("views", "Crescent.FlushPinSync");
   FlushNotes();  // (the task already posted for these finds nothing left to do)
   RefreshDueSnapshots();
   SaveDueKeptPins();
@@ -1788,26 +1784,41 @@ std::set<std::string> RemovedProfilePins(Profile* profile) {
 namespace {
 // A pin made or removed is in the session file within a moment, not after the session's 2.5 s save timer: a browser killed in between
 // (a crash, a power cut, a force quit) must not lose it. After the movement has started: this is not on the way to the first frame.
+// One request per Profile at a time, and a Profile is written early at most once a second however many pins change (a sync round or an
+// import of 500 pins writes about once a second while it lasts; each write appends only the commands since the last).
+struct EarlySave {
+  base::TimeTicks last;
+  bool queued = false;
+};
+std::map<const Profile*, EarlySave>& EarlySaves() {
+  static base::NoDestructor<std::map<const Profile*, EarlySave>> saves;
+  return *saves;
+}
 void SaveSessionSoon(Profile* profile) {
-  static bool queued = false;
-  if (queued) return;
-  queued = true;
+  EarlySave& save = EarlySaves()[profile];
+  if (save.queued) return;
+  save.queued = true;
+  const base::TimeDelta delay = std::max(base::Milliseconds(100), base::Seconds(1) - (base::TimeTicks::Now() - save.last));
   base::SingleThreadTaskRunner::GetCurrentDefault()->PostDelayedTask(
       FROM_HERE,
       base::BindOnce(
-          [](base::WeakPtr<Profile> profile) {
-            queued = false;
-            if (!profile) return;
+          [](const Profile* key, base::WeakPtr<Profile> profile) {
+            if (!profile) {
+              EarlySaves().erase(key);
+              return;
+            }
+            EarlySave& save = EarlySaves()[key];
+            save.queued = false;
+            save.last = base::TimeTicks::Now();
             if (auto* service = SessionServiceFactory::GetForProfileIfExisting(profile.get()))
               service->SaveNowAndReply(base::DoNothing());
           },
-          profile->GetWeakPtr()),
-      base::Milliseconds(100));
+          profile, profile->GetWeakPtr()),
+      delay);
 }
 }  // namespace
 
 void NotifyPinChanged(content::WebContents* contents, PinChangeKind kind) {
-  TRACE_EVENT0("views", "Crescent.NotifyPinChanged");
   if (!contents) return;
   Profile* profile = Profile::FromBrowserContext(contents->GetBrowserContext());
   if (!profile || profile->IsOffTheRecord()) return;

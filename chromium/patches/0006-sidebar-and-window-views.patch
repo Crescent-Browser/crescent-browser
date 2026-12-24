@@ -286,10 +286,10 @@ index 55ba2ce1fa..1ea8f85dbd 100644
  
  source_set("browser_view") {
 -  sources = [ "browser_view.cc" ]
-+  sources = [ "browser_view.cc", "//crescent/folder_views.cc", "//crescent/archive_views.cc", "//crescent/library_views.cc", "//crescent/library_controls.cc", "//crescent/library_profile_observer.cc", "//crescent/download_indicator.cc", "//crescent/download_warning_views.cc", "//crescent/space_icon_views.cc", "//crescent/settings_view.cc", "//crescent/settings_services.cc", "//crescent/theme_sync_browser.cc", "//crescent/site_icon_sync.cc", "//crescent/look_sync_browser.cc", "//crescent/shared_quotes.cc", "//crescent/browser_import_view.cc", "//crescent/import_review_view.cc", "//crescent/import_bookmarks.cc", "//crescent/imported_pages_view.cc", "//crescent/imported_extensions_view.cc", "//crescent/keyboard_parity.cc", "//crescent/command_bar.cc", "//crescent/last_tab_navigation.cc", "//crescent/onboarding_ui.cc", "//crescent/welcome_library.cc", "//crescent/prism_views.cc", "//crescent/theme_apply.cc", "//crescent/profile_handoff.cc", "//crescent/import_materializer.cc", "//crescent/space_menu.cc", "//crescent/live_folders.cc", "//crescent/space_theme_editor.cc", "//crescent/site_preview.cc", "//crescent/notices.cc", "//crescent/page_capture.cc", "//crescent/window_pins.cc", "//crescent/use_both.cc", "//crescent/residency.cc", "//crescent/cloud_account.cc", "//crescent/floating_sidebar.cc", "//crescent/peek.cc", "//crescent/tab_switcher.cc", "//crescent/quick_window.cc", "//crescent/move_to_panel.cc", "//crescent/subtle_scroll.cc", "//crescent/now_playing.cc", "//crescent/default_browser.cc", "//crescent/start_page_ui.cc", "//crescent/phone_sync.cc", "//crescent/phone_sync_collector.cc", "//crescent/phone_sync_apply.cc", "//crescent/profile_delete_view.cc", "//crescent/snapshot_capture.cc", "//crescent/snapshot_panel.cc", "//crescent/snapshot_store.cc", "//crescent/snapshot_ui.cc", "//crescent/page_bar.cc", "//crescent/page_bar_window.cc", "//crescent/page_bar_panel.cc", "//crescent/tab_strip_buttons.cc", "//crescent/snoozed_tab.cc", "//crescent/other_computers.cc", "//crescent/shortcut_tooltip.cc", "//crescent/row_join.cc", "//crescent/split_close.cc", "//crescent/tabs_left_tip.cc", "//crescent/content_blocking_site.cc", "//crescent/hooks_browser.cc", "//crescent/boost_engine.cc", "//crescent/boost_views.cc", "//crescent/boost_editor.cc", "//crescent/sidebar_bench.cc", "//crescent/sidebar_row_list.cc" ]
++  sources = [ "browser_view.cc", "//crescent/folder_views.cc", "//crescent/archive_views.cc", "//crescent/library_views.cc", "//crescent/library_controls.cc", "//crescent/library_profile_observer.cc", "//crescent/download_indicator.cc", "//crescent/download_warning_views.cc", "//crescent/space_icon_views.cc", "//crescent/settings_view.cc", "//crescent/settings_services.cc", "//crescent/theme_sync_browser.cc", "//crescent/site_icon_sync.cc", "//crescent/look_sync_browser.cc", "//crescent/shared_quotes.cc", "//crescent/browser_import_view.cc", "//crescent/import_review_view.cc", "//crescent/import_bookmarks.cc", "//crescent/imported_pages_view.cc", "//crescent/imported_extensions_view.cc", "//crescent/keyboard_parity.cc", "//crescent/command_bar.cc", "//crescent/last_tab_navigation.cc", "//crescent/onboarding_ui.cc", "//crescent/welcome_library.cc", "//crescent/prism_views.cc", "//crescent/theme_apply.cc", "//crescent/profile_handoff.cc", "//crescent/import_materializer.cc", "//crescent/space_menu.cc", "//crescent/live_folders.cc", "//crescent/space_theme_editor.cc", "//crescent/site_preview.cc", "//crescent/notices.cc", "//crescent/page_capture.cc", "//crescent/window_pins.cc", "//crescent/use_both.cc", "//crescent/residency.cc", "//crescent/cloud_account.cc", "//crescent/floating_sidebar.cc", "//crescent/peek.cc", "//crescent/tab_switcher.cc", "//crescent/quick_window.cc", "//crescent/move_to_panel.cc", "//crescent/subtle_scroll.cc", "//crescent/now_playing.cc", "//crescent/default_browser.cc", "//crescent/start_page_ui.cc", "//crescent/phone_sync.cc", "//crescent/phone_sync_collector.cc", "//crescent/phone_sync_apply.cc", "//crescent/profile_delete_view.cc", "//crescent/snapshot_capture.cc", "//crescent/snapshot_panel.cc", "//crescent/snapshot_store.cc", "//crescent/snapshot_ui.cc", "//crescent/page_bar.cc", "//crescent/page_bar_window.cc", "//crescent/page_bar_panel.cc", "//crescent/tab_strip_buttons.cc", "//crescent/snoozed_tab.cc", "//crescent/other_computers.cc", "//crescent/shortcut_tooltip.cc", "//crescent/row_join.cc", "//crescent/split_close.cc", "//crescent/tabs_left_tip.cc", "//crescent/content_blocking_site.cc", "//crescent/hooks_browser.cc", "//crescent/boost_engine.cc", "//crescent/boost_views.cc", "//crescent/boost_editor.cc", "//crescent/sidebar_bench.cc", "//crescent/sidebar_row_list.cc", "//crescent/row_glide.cc" ]
 +  if (is_mac) {
 +    sources += [ "//crescent/settings_platform_mac.mm", "//crescent/floating_sidebar_mac.mm", "//crescent/tab_switcher_mac.mm", "//crescent/now_playing_mac.mm", "//crescent/quick_window_hotkey_mac.mm", "//crescent/page_bar_mac.mm", "//crescent/cloud_social_auth_mac.h", "//crescent/cloud_social_auth_mac.mm" ]
-+    frameworks = [ "Carbon.framework", "Cocoa.framework", "CoreGraphics.framework", "CoreServices.framework", "ServiceManagement.framework" ]
++    frameworks = [ "AudioToolbox.framework", "Carbon.framework", "Cocoa.framework", "CoreGraphics.framework", "CoreServices.framework", "ServiceManagement.framework" ]
 +  }
    public_deps = [ ":browser_view_header" ]
    deps = [
@@ -6531,13 +6531,14 @@ index 10b51f8..6a3cf28 100644
  
  #endif  // CHROME_BROWSER_UI_VIEWS_TABS_COMMON_PINNED_TAB_CONTAINER_VIEW_VERTICAL_LAYOUT_H_
 diff --git a/chrome/browser/ui/views/tabs/common/root_tab_collection_node.cc b/chrome/browser/ui/views/tabs/common/root_tab_collection_node.cc
-index 720fe92..999cc13 100644
+index 720fe92..77bb8ce 100644
 --- a/chrome/browser/ui/views/tabs/common/root_tab_collection_node.cc
 +++ b/chrome/browser/ui/views/tabs/common/root_tab_collection_node.cc
-@@ -2,12 +2,17 @@
+@@ -2,17 +2,24 @@
  // Use of this source code is governed by a BSD-style license that can be
  // found in the LICENSE file.
  
++#include "crescent/row_glide.h"
 +#include "crescent/sidebar_reveal_policy.h"
 +#include "crescent/workspace_commands.h"
 +#include "chrome/browser/ui/tabs/tab_strip_model_delegate.h"
@@ -6552,15 +6553,21 @@ index 720fe92..999cc13 100644
  #include "chrome/browser/ui/tabs/tab_group_model.h"
  #include "chrome/browser/ui/tabs/tab_strip_model.h"
  #include "chrome/browser/ui/ui_features.h"
-@@ -21,6 +26,7 @@
+ #include "chrome/browser/ui/views/tabs/common/tab_collection_node.h"
+ #include "chrome/browser/ui/views/tabs/common/tab_group_view.h"
++#include "chrome/browser/ui/views/tabs/common/tab_strip_view.h"
+ #include "chrome/browser/ui/views/tabs/common/tab_strip_collection_controller.h"
+ #include "components/tab_groups/tab_group_id.h"
+ #include "components/tabs/public/split_tab_data.h"
+@@ -21,6 +28,7 @@
  #include "components/tabs/public/tab_group.h"
  #include "components/tabs/public/tab_interface.h"
  #include "content/public/browser/navigation_controller.h"
-+#include "ui/compositor/layer.h"
++#include "ui/views/view_utils.h"
  
  namespace {
  
-@@ -61,9 +67,11 @@ void RootTabCollectionNode::Init() {
+@@ -61,9 +69,11 @@ void RootTabCollectionNode::Init() {
    RegisterSubtree(this);
    add_node_view_to_parent_.Run(std::move(view));
    UpdateAccessibleTabIndices();
@@ -6572,7 +6579,7 @@ index 720fe92..999cc13 100644
    tab_strip_model_->Root()->RemoveObserver(this);
    tab_strip_model_->RemoveObserver(this);
    Deinitialize();
-@@ -187,6 +195,7 @@ void RootTabCollectionNode::OnChildrenRemoved(
+@@ -187,6 +197,7 @@ void RootTabCollectionNode::OnChildrenRemoved(
  void RootTabCollectionNode::OnChildMoved(
      const tabs::TabCollection::Position& to_position,
      const tabs::TabCollectionObserver::NodeData& node_data) {
@@ -6580,7 +6587,7 @@ index 720fe92..999cc13 100644
    const tabs::TabCollection::Position& from_position = node_data.position;
    const tabs::TabCollection::NodeHandle& moved_node_handle = node_data.handle;
  
-@@ -205,7 +214,18 @@ void RootTabCollectionNode::OnChildMoved(
+@@ -205,7 +216,35 @@ void RootTabCollectionNode::OnChildMoved(
  
    auto animate_layout = GetController()->ScopedAnimateLayout();
  
@@ -6596,28 +6603,42 @@ index 720fe92..999cc13 100644
 +      GetNodeForHandle(moved_node_handle) &&
 +      GetNodeForHandle(moved_node_handle)->type() == Type::TAB;
 +
++  // A pin in a folder has no row of its own in the pinned list (its view is
++  // hidden there): the row glides to Today from where the folder showed it.
++  if (keep_row && src_pinned && !dst_pinned) {
++    TabCollectionNode* node = GetNodeForHandle(moved_node_handle);
++    views::View* row = node->view();
++    tabs::TabInterface* tab = const_cast<tabs::TabInterface*>(
++        std::get<tabs::ConstDanglingUntriagedTabInterface>(node->GetNodeData())
++            .get());
++    if (row && row->parent() && !row->GetVisible() && tab) {
++      if (const auto from = crescent::FolderRowBoundsInScreen(
++              tab->GetBrowserWindowInterface(), tab)) {
++        row->SetBoundsRect(
++            views::View::ConvertRectFromScreen(row->parent(), *from));
++      }
++    }
++  }
++
 +  if (pin_state_changed && !keep_row) {
      // Pin state change is treated as a remove and add instead of an attach and
      // detach since we have separate concurrent animations in each container.
      // The index follows: the old node leaves it, the new one enters it.
-@@ -234,7 +254,28 @@ void RootTabCollectionNode::OnChildMoved(
+@@ -234,7 +273,25 @@ void RootTabCollectionNode::OnChildMoved(
    }
  
    TabCollectionNode* final_moved_node = GetNodeForHandle(moved_node_handle);
 +  if (keep_row && final_moved_node->view()) {
-+    // The row is painted above both lists on its way: the layers of the two
-+    // scroll views and of the strip would cut it off where its old list ends
-+    // (they are as tall as their rows, so nothing else needs their clip). The
-+    // sidebar's own list around the strip still clips it.
-+    for (views::View* up = final_moved_node->view()->parent(); up;
-+         up = up->parent()) {
-+      if (up->layer()) {
-+        up->layer()->SetMasksToBounds(false);
-+      }
-+      if (up == view()) {
-+        break;
-+      }
-+    }
++    // The row is the topmost of the list on its way, with the sidebar's own
++    // backdrop behind it, and is not cut off where its old list ends
++    // (crescent/row_glide.h).
++    crescent::RowGlide::Get().Begin(
++        final_moved_node->view(), view(), dst_pinned,
++        base::BindRepeating([](views::View* strip, bool raise) {
++          if (auto* tab_strip = views::AsViewClass<TabStripView>(strip)) {
++            tab_strip->CrescentRaisePinnedForGlide(raise);
++          }
++        }));
 +  }
    UpdateAccessibleTabIndices();
 +  // Crescent: an active row that crosses from the pins to Today (an unpin) does
@@ -6629,7 +6650,7 @@ index 720fe92..999cc13 100644
    on_child_moved_callback_list_.Notify(final_moved_node);
  }
  
-@@ -256,6 +297,16 @@ void RootTabCollectionNode::OnTabStripModelChanged(
+@@ -256,6 +313,16 @@ void RootTabCollectionNode::OnTabStripModelChanged(
      if (selection.new_tab) {
        changed_tabs.insert(selection.new_tab);
      }
@@ -6646,7 +6667,7 @@ index 720fe92..999cc13 100644
      on_active_tab_changed_callback_list_.Notify(selection.new_tab);
    }
  
-@@ -280,6 +331,18 @@ void RootTabCollectionNode::OnTabStripModelChanged(
+@@ -280,6 +347,18 @@ void RootTabCollectionNode::OnTabStripModelChanged(
    }
  
    NotifyTabSelectionChanged(changed_tabs);
@@ -8490,7 +8511,7 @@ index bc146d9494..44747d80f7 100644
      }
  
 diff --git a/chrome/browser/ui/views/tabs/common/tab_strip_view.cc b/chrome/browser/ui/views/tabs/common/tab_strip_view.cc
-index 5321afcc01..661561403b 100644
+index 5321afc..6f28b7f 100644
 --- a/chrome/browser/ui/views/tabs/common/tab_strip_view.cc
 +++ b/chrome/browser/ui/views/tabs/common/tab_strip_view.cc
 @@ -37,6 +37,8 @@
@@ -8502,7 +8523,7 @@ index 5321afcc01..661561403b 100644
  #include "chrome/common/pref_names.h"
  #include "components/prefs/pref_service.h"
  #include "components/tabs/public/tab_collection_types.h"
-@@ -315,6 +317,22 @@ void TabStripView::Layout(PassKey) {
+@@ -315,6 +317,24 @@ void TabStripView::Layout(PassKey) {
  
  views::View::Views TabStripView::GetChildrenInZOrder() {
    views::View::Views children = views::View::GetChildrenInZOrder();
@@ -8512,10 +8533,12 @@ index 5321afcc01..661561403b 100644
 +  // between: then it is drawn (and hit) above the rest of the strip
 +  // (crescent/sidebar_sticky_header.h). Moved, it has a layer of its own, made
 +  // for the move, which puts the layers in this order then: the container
-+  // tells it is moved before the box is.
++  // tells it is moved before the box is. Also while a row glides up from Today
++  // into the pins: it is above the Today rows it passes (crescent/row_glide.h).
 +  if (orientation_ == TabStripOrientation::kVertical &&
 +      pinned_tabs_scroll_view_ && pinned_tabs_container_view_ &&
-+      pinned_tabs_container_view_->CrescentStickyHeader().box > 0) {
++      (pinned_tabs_container_view_->CrescentStickyHeader().box > 0 ||
++       crescent_row_gliding_)) {
 +    auto pinned_it = std::ranges::find(children, pinned_tabs_scroll_view_);
 +    if (pinned_it != children.end()) {
 +      std::rotate(pinned_it, pinned_it + 1, children.end());
@@ -8525,7 +8548,7 @@ index 5321afcc01..661561403b 100644
    if (orientation_ == TabStripOrientation::kHorizontal &&
        ShouldDrawPinnedAboveUnpinned()) {
      auto pinned_it = std::ranges::find(children, pinned_tabs_scroll_view_);
-@@ -410,7 +428,9 @@ void TabStripView::OnChildrenAdded(const tabs::TabCollectionNodes& handles) {
+@@ -410,7 +430,9 @@ void TabStripView::OnChildrenAdded(const tabs::TabCollectionNodes& handles) {
      }
    }
  
@@ -8536,7 +8559,7 @@ index 5321afcc01..661561403b 100644
      ScrollToFitTabs(active_tab, last_new_tab);
    }
  }
-@@ -426,6 +446,11 @@ void TabStripView::OnChildMoved(TabCollectionNode* moved_node) {
+@@ -426,6 +448,11 @@ void TabStripView::OnChildMoved(TabCollectionNode* moved_node) {
        collection_node_->GetController()->GetDragHandler().IsDragging()) {
      return;
    }
@@ -8548,7 +8571,7 @@ index 5321afcc01..661561403b 100644
  
    const tabs::TabInterface* active_tab =
        collection_node_->GetController()->GetActiveTab();
-@@ -493,8 +518,10 @@ void TabStripView::OnActiveTabChanged(const tabs::TabInterface* active_tab) {
+@@ -493,8 +520,10 @@ void TabStripView::OnActiveTabChanged(const tabs::TabInterface* active_tab) {
      }
    }
  
@@ -8560,7 +8583,7 @@ index 5321afcc01..661561403b 100644
      TabCollectionNode* activated_node =
          collection_node_->GetNodeForHandle(active_tab->GetHandle());
      CHECK(activated_node);
-@@ -839,6 +866,15 @@ void TabStripView::EnsureViewsVisibleInViewportPostLayout(
+@@ -839,6 +868,15 @@ void TabStripView::EnsureViewsVisibleInViewportPostLayout(
    // Explicitly re-register only as needed.
    scroll_view->RegisterPostLayoutCallback(base::DoNothing());
  
@@ -8576,7 +8599,7 @@ index 5321afcc01..661561403b 100644
    // Guard against views being removed from the tree between frames. Dragging a
    // view out of the visible bounds will also trigger a scroll naturally.
    if (!target_views_tracker_ || target_views_tracker_->empty() ||
-@@ -884,8 +920,10 @@ void TabStripView::EnsureViewsVisibleInViewportPostLayout(
+@@ -884,8 +922,10 @@ void TabStripView::EnsureViewsVisibleInViewportPostLayout(
      if (!target_views_tracker_->AreViewsAtTargetSize()) {
        DisableOverflowVisuals(scroll_view);
        target_views_tracker_->SetOnReachedTargetSizeCallback(
@@ -8588,7 +8611,7 @@ index 5321afcc01..661561403b 100644
      } else {
        // Always exit with overflow visuals enabled.
        EnableOverflowVisuals(scroll_view);
-@@ -946,9 +984,10 @@ void TabStripView::EnsureViewsVisibleInViewportPostLayout(
+@@ -946,9 +986,10 @@ void TabStripView::EnsureViewsVisibleInViewportPostLayout(
      // Disable overflow visuals to avoid visual artifacts while scrolling.
      DisableOverflowVisuals(scroll_view);
      scroll_view->ScrollByOffset(scroll_offset);
@@ -10867,10 +10890,10 @@ index 589b77333f..6848edb938 100644
  }
  
 diff --git a/chrome/browser/ui/views/tabs/common/tab_strip_view.h b/chrome/browser/ui/views/tabs/common/tab_strip_view.h
-index 298578b531..35e9be2a62 100644
+index 298578b..d08d345 100644
 --- a/chrome/browser/ui/views/tabs/common/tab_strip_view.h
 +++ b/chrome/browser/ui/views/tabs/common/tab_strip_view.h
-@@ -81,6 +81,10 @@ class TabStripView final : public views::View,
+@@ -81,6 +81,16 @@ class TabStripView final : public views::View,
    // views::View:
    void Layout(PassKey) override;
    views::View::Views GetChildrenInZOrder() override;
@@ -10878,6 +10901,20 @@ index 298578b531..35e9be2a62 100644
 +  // the sidebar's header kept on top (crescent/sidebar_sticky_header.h): its
 +  // layer, which it has for its overflow edges already, goes above theirs.
 +  void CrescentReorderLayers() { ReorderLayers(); }
++  // A row gliding from Today into the pins is drawn above Today's rows
++  // (crescent/row_glide.h).
++  void CrescentRaisePinnedForGlide(bool raise) {
++    crescent_row_gliding_ = raise;
++    ReorderLayers();
++  }
    void AddedToWidget() override;
    void RemovedFromWidget() override;
    void OnMouseEntered(const ui::MouseEvent& event) override;
+@@ -200,6 +210,7 @@ class TabStripView final : public views::View,
+ 
+   bool is_first_window_presentation_ = true;
+   bool is_collapsed_ = false;
++  bool crescent_row_gliding_ = false;
+   bool are_separators_hidden_ = false;
+   int leading_overlap_ = 0;
+   int trailing_overlap_ = 0;

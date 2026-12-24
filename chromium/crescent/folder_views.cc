@@ -2181,7 +2181,6 @@ class CrescentFolderPanel : public views::View, public views::ViewObserver, publ
   // TabStripModelObserver: opening a snoozed or due pin wakes it, and a pin in a
   // folder remembers when it was last in front (the rule Recently opened).
   void OnTabStripModelChanged(TabStripModel*, const TabStripModelChange& change, const TabStripSelectionChange& selection) override {
-    TRACE_EVENT0("views", "Crescent.Obs.FolderPanel");
     // Only the front or selected rows change: each row says so for itself, the folders are not made again.
     if (change.type() == TabStripModelChange::kSelectionOnly &&
         (selection.active_tab_changed() || selection.selection_changed()))
@@ -2209,6 +2208,8 @@ class CrescentFolderPanel : public views::View, public views::ViewObserver, publ
             weak_.GetWeakPtr(), selection.new_contents->GetWeakPtr()));
   }
   // The rows of single pins bring themselves up to date: the one in front, the selected ones, titles, loaded or not.
+  // The row that shows the pin of tab `handle` (null when its folder is shut or it has none here).
+  FolderPinButton* RowOf(int32_t handle) { return rows_.Find(handle); }
   void RefreshRows() {
     TabLayoutBatch batch;
     for (const auto& [handle, row] : rows_.rows()) row->UpdateState();
@@ -3303,6 +3304,14 @@ void RefreshFoldersPanel(BrowserWindowInterface* browser) {
   // The section of other computers' tabs follows the window's Space (crescent/other_computers.h).
   RefreshOtherComputers(browser);
   if (auto* panel = views::AsViewClass<CrescentFolderPanel>(view->GetViewByID(kFoldersPanelID))) panel->Schedule();
+}
+std::optional<gfx::Rect> FolderRowBoundsInScreen(BrowserWindowInterface* browser, tabs::TabInterface* tab) {
+  auto* view = BrowserView::GetBrowserViewForBrowser(browser);
+  if (!view || !tab) return std::nullopt;
+  auto* panel = views::AsViewClass<CrescentFolderPanel>(view->GetViewByID(kFoldersPanelID));
+  FolderPinButton* row = panel ? panel->RowOf(tab->GetHandle().raw_value()) : nullptr;
+  if (!row || !row->IsDrawn() || row->height() <= 0) return std::nullopt;
+  return row->GetBoundsInScreen();
 }
 void RefreshFolderRow(BrowserWindowInterface* browser, tabs::TabInterface* tab) {
   // Only a pin has a row here; a Today tab's title ticking is none of the folders' business.

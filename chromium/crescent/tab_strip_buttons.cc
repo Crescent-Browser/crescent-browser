@@ -10,7 +10,6 @@
 #include <utility>
 
 #include "base/callback_list.h"
-#include "base/trace_event/trace_event.h"
 #include "base/functional/bind.h"
 #include "base/i18n/rtl.h"
 #include "base/memory/raw_ptr.h"
@@ -149,7 +148,6 @@ class TodayClearLine : public views::View, public TabStripModelObserver {
     Update(false);
   }
   void OnTabStripModelChanged(TabStripModel*, const TabStripModelChange&, const TabStripSelectionChange&) override {
-    TRACE_EVENT0("views", "Crescent.Obs.TodayClearLine");
     Refresh();
   }
   void OnTabPinnedStateChanged(tabs::TabHandle) override { Refresh(); }

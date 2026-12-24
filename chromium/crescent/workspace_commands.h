@@ -8,6 +8,7 @@
 #include "crescent/sidebar_drop_resolver.h"
 #include "crescent/sidebar_hover_cards.h"
 #include <cstdint>
+#include "ui/gfx/geometry/rect.h"
 #include <map>
 #include "base/memory/weak_ptr.h"
 #include "base/functional/callback_forward.h"
@@ -74,6 +75,8 @@ void EnsureSharedQuotes(BrowserWindowInterface* browser);
 bool CanCopyQuote(BrowserWindowInterface* browser);
 void CopyQuote(BrowserWindowInterface* browser);
 void PlayInteractionFeedback(Profile* profile, bool reorder);
+// Where the row of a pin in a folder is on the screen now (none when its folder is shut or it is out of view): an unpinned page's row glides to Today from there.
+std::optional<gfx::Rect> FolderRowBoundsInScreen(BrowserWindowInterface* browser, tabs::TabInterface* tab);
 void PlayMacInteractionFeedback(bool sound, bool haptic);
 bool CanUseArchive(BrowserWindowInterface* browser);
 // Archived tabs are kept for 60 days (crescent/archive_expiry_policy.h): removes from the Profile's Archive (the closed-tab

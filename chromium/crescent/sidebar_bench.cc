@@ -43,6 +43,10 @@
 #include "chrome/app/chrome_command_ids.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/browser_commands.h"
+#include "chrome/browser/ui/tabs/split_tab_metrics.h"
+#include "chrome/browser/ui/tabs/tab_strip_model_delegate.h"
+#include "components/split_tabs/split_tab_visual_data.h"
+#include "crescent/sidebar_commands.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/browser/ui/views/frame/browser_view.h"
@@ -65,6 +69,7 @@
 #include "ui/gfx/geometry/point.h"
 #include "ui/gfx/geometry/rect.h"
 #include "ui/views/accessibility/view_accessibility.h"
+#include "url/gurl.h"
 #include "ui/views/view.h"
 #include "ui/views/widget/widget.h"
 
@@ -232,6 +237,7 @@ class SidebarBench {
     bool presented = false, idled = false, after_idle_done = false, finished = false;
     int iteration = 0;
     std::string target;  // the token of the page the action was about
+    int target_pinned = -1;  // whether that page is pinned when the recording ends (-1: not found)
     std::unique_ptr<FrameRecorder> frames;  // the rows frame by frame, for a step that asks (Step::frames)
     bool frames_open = false;
     base::OnceClosure next;
@@ -658,6 +664,93 @@ class SidebarBench {
         }, self)});
     steps_.push_back({"library_sync_rename", n, noop,
         base::BindRepeating([](SidebarBench* b, int i) { return b->RenameFolder(b->spaces_.size() > 1 ? 1 : 0, false, 100 + i); }, self)});
+    // --- Extra cases, run one group at a time with --crescent-sidebar-bench-only=<group> (steps named "<group>:...") ---
+    const auto pin = base::BindRepeating([](SidebarBench* b, int) {
+      return b->window_ && chrome::ExecuteCommand(b->window_.get(), IDC_WINDOW_PIN_TAB);
+    }, self);
+    const auto command = [self](std::string name, int id) {
+      return Step{name, 1, base::BindRepeating([](int) { return true; }),
+                  base::BindRepeating([](SidebarBench* b, int id, int) {
+                    return b->window_ && chrome::ExecuteCommand(b->window_.get(), id);
+                  }, self, id)};
+    };
+    // A Today page in front by a click (or without one when `by_model`), pinned on even iterations and unpinned on odd ones.
+    const auto toggle = [self, pin](std::string name, int first_today, bool by_model) {
+      return Step{name, 4,
+          base::BindRepeating([](SidebarBench* b, int first, bool by_model, int i) {
+            if (i % 2 == 1) return true;
+            b->target_ = TodayToken(0, first + i / 2);
+            if (by_model) return b->ActivateToken(b->target_);
+            return b->Hover("TabView", b->target_) && b->Click("TabView", b->target_);
+          }, self, first_today, by_model),
+          pin, true};
+    };
+    steps_.push_back(command("collapsed:collapse", IDC_TOGGLE_VERTICAL_TABS_COLLAPSE));
+    steps_.push_back(toggle("collapsed:pin_toggle", 2, false));
+    steps_.push_back(command("collapsed:expand", IDC_TOGGLE_VERTICAL_TABS_COLLAPSE));
+    steps_.push_back(command("hidden:hide", kToggleSidebarCommand));
+    steps_.push_back(toggle("hidden:pin_toggle", 2, true));
+    steps_.push_back(command("hidden:show", kToggleSidebarCommand));
+    steps_.push_back(command("second:new_window", IDC_NEW_WINDOW));
+    steps_.push_back(toggle("second:pin_toggle", 2, true));
+    // Three Today pages selected, pinned together.
+    steps_.push_back({"selected:pin_toggle", 4,
+        base::BindRepeating([](SidebarBench* b, int i) {
+          if (i % 2 == 1) return true;
+          b->target_ = TodayToken(0, 2);
+          if (!b->Hover("TabView", b->target_) || !b->Click("TabView", b->target_) || !b->window_) return false;
+          auto* model = b->window_->GetTabStripModel();
+          model->ExtendSelectionTo(std::min(model->count() - 1, model->active_index() + 2));
+          return true;
+        }, self), pin, true});
+    // A split view (the page and a new one beside it).
+    steps_.push_back({"split:pin_toggle", 2,
+        base::BindRepeating([](SidebarBench* b, int i) {
+          if (i % 2 == 1) return true;
+          b->target_ = TodayToken(0, 2);
+          if (!b->Hover("TabView", b->target_) || !b->Click("TabView", b->target_) || !b->window_) return false;
+          chrome::NewSplitTab(b->window_.get(), split_tabs::SplitTabLayout::kSideBySide, split_tabs::SplitTabCreatedSource::kToolbarButton);
+          return true;
+        }, self), pin, true});
+    // A Favorite (Cmd+D moves it back to the pinned rows) and then again.
+    steps_.push_back({"favorite:cmd_d", 2,
+        base::BindRepeating([](SidebarBench* b, int) {
+          b->target_ = PinToken(0, 0);
+          return b->Hover("TabView", b->target_) && b->Click("TabView", b->target_);
+        }, self), pin, true});
+    // A page that keeps its renderer busy for 3 s (from half a second after it loads): Cmd+D must not wait for it.
+    steps_.push_back({"heavy:open", 1, base::BindRepeating([](int) { return true; }),
+        base::BindRepeating([](SidebarBench* b, int) {
+          if (!b->window_) return false;
+          auto* model = b->window_->GetTabStripModel();
+          model->delegate()->AddTabAt(
+              GURL("data:text/html,<title>t9999s0 heavy</title><script>setTimeout(function(){var e=Date.now()+3000;while(Date.now()<e);},500)</script>"),
+              model->count(), true);
+          return true;
+        }, self)});
+    steps_.push_back({"heavy:pin_toggle", 2,
+        base::BindRepeating([](SidebarBench* b, int i) {
+          b->target_ = "t9999s0";
+          return i % 2 == 1 || b->ActivateToken(b->target_);
+        }, self), pin, true});
+    // A real key press (Cmd+D from outside) while the rows are recorded: the recording is long (--crescent-sidebar-bench-frames-ms).
+    steps_.push_back({"key:wait", 1,
+        base::BindRepeating([](SidebarBench* b, int) {
+          b->target_ = TodayToken(0, 2);
+          return b->Hover("TabView", b->target_) && b->Click("TabView", b->target_);
+        }, self),
+        base::BindRepeating([](int) { return true; }), true});
+    FilterSteps();
+  }
+
+  // The steps named "<group>:..." run only with --crescent-sidebar-bench-only=<group>, and then nothing else does.
+  void FilterSteps() {
+    const std::string only = base::CommandLine::ForCurrentProcess()->GetSwitchValueASCII("crescent-sidebar-bench-only");
+    std::erase_if(steps_, [&](const Step& step) {
+      const size_t colon = step.scenario.find(':');
+      if (only.empty()) return colon != std::string::npos;
+      return colon == std::string::npos || step.scenario.substr(0, colon) != only;
+    });
   }
 
   void RunStep(size_t step, int iteration) {
@@ -675,6 +768,31 @@ class SidebarBench {
     base::SingleThreadTaskRunner::GetCurrentDefault()->PostDelayedTask(
         FROM_HERE, base::BindOnce(&SidebarBench::Measure, weak_.GetWeakPtr(), s.scenario, s.action, iteration, s.frames, std::move(next)),
         wait);
+  }
+
+  // How long a recording runs (default 900 ms; --crescent-sidebar-bench-frames-ms for a real key press that comes later).
+  static int FramesMs() {
+    int ms = 900;
+    base::StringToInt(base::CommandLine::ForCurrentProcess()->GetSwitchValueASCII("crescent-sidebar-bench-frames-ms"), &ms);
+    return ms;
+  }
+  // 1 when the page whose title holds `token` is pinned, 0 when it is not, -1 when there is none.
+  int IsPinnedToken(const std::string& token) {
+    if (!window_ || token.empty()) return -1;
+    for (tabs::TabInterface* tab : *window_->GetTabStripModel())
+      if (base::UTF16ToUTF8(tab->GetContents()->GetTitle()).find(token) != std::string::npos) return tab->IsPinned() ? 1 : 0;
+    return -1;
+  }
+  // Puts the page whose title holds `token` in front without a click (a hidden sidebar has no row to click).
+  bool ActivateToken(const std::string& token) {
+    if (!window_) return false;
+    auto* model = window_->GetTabStripModel();
+    for (int i = 0; i < model->count(); ++i)
+      if (base::UTF16ToUTF8(model->GetWebContentsAt(i)->GetTitle()).find(token) != std::string::npos) {
+        model->ActivateTabAt(i);
+        return true;
+      }
+    return false;
   }
 
   void Skip(const std::string& scenario, const char* why) {
@@ -746,9 +864,10 @@ class SidebarBench {
           FROM_HERE,
           base::BindOnce([](base::WeakPtr<SidebarBench> bench, std::shared_ptr<Pending> p) {
             p->frames_open = false;
+            if (bench) p->target_pinned = bench->IsPinnedToken(p->target);
             if (bench) bench->MaybeFinish(p, false);
           }, weak_.GetWeakPtr(), p),
-          base::Milliseconds(900));
+          base::Milliseconds(FramesMs()));
     }
   }
 
@@ -818,6 +937,7 @@ class SidebarBench {
     base::DictValue sample;
     sample.Set("iteration", p->iteration);
     sample.Set("target", p->target);
+    sample.Set("target_pinned", p->target_pinned);
     if (p->frames) sample.Set("recording", p->frames->Take());
     sample.Set("t0_us", static_cast<double>(Us(p->t0)));
     sample.Set("handled_ms", Ms(p->handled - p->t0));
