@@ -95,6 +95,10 @@
 #include <native/core/sync/publisher.h>
 
 namespace crescent::mac_sync {
+
+namespace {
+std::string& PrefsCheckWhy();  // (defined with CommitProfilesVerified)
+}  // namespace
 namespace {
 
 constexpr char kPublishedFile[] = "published.json";   // what the Hub was last told (native/core/sync/publisher.h: Published), in this pairing's client folder
