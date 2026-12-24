@@ -8,6 +8,7 @@
 #include <deque>
 #include <fstream>
 #include <functional>
+#include <map>
 #include <sstream>
 #include <string>
 #include <utility>
@@ -1494,6 +1495,32 @@ void Hostile() {
   Accepted(deep, "2,000 files 250 folders deep");
 
   Equal(cfg::PrintableCodeText("a\xE2\x80\xAE" "b\n\x7F"), "a\\u{202E}b\\u{A}\\u{7F}", "hidden characters are shown");
+  // ExactCodeText: what somebody typed never looks like a mark.
+  const std::string mark = "\xE2\x80\xAE";
+  for (const auto& [text, want] : std::vector<std::pair<std::string, std::string>>{{mark, R"(\u{202E})"},
+                                                                                   {R"(\u{202E})", R"(\\u{202E})"},
+                                                                                   {"\\" + mark, R"(\\\u{202E})"},
+                                                                                   {R"(\\u{202E})", R"(\\\\u{202E})"},
+                                                                                   {"\xFF", R"(\xff)"},
+                                                                                   {R"(\xff)", R"(\\xff)"},
+                                                                                   {R"(\x41 \d \\ "\n" \u0041 \)", R"(\x41 \d \\ "\n" \u0041 \)"},
+                                                                                   {"plain \xC3\xA9", "plain \xC3\xA9"}}) {
+    Equal(cfg::ExactCodeText(text), want, "exactly " + want);
+  }
+  std::vector<std::string> texts = {""};
+  std::map<std::string, std::string> seen;
+  for (size_t from = 0, length = 0; length < 5; ++length) {
+    const size_t end = texts.size();
+    for (; from < end; ++from) {
+      for (const std::string& part : {std::string("\\"), std::string("u{202E}"), mark, std::string("\xFF"), std::string("xff"), std::string("x")}) texts.push_back(texts[from] + part);
+    }
+  }
+  std::string twice;
+  for (const std::string& text : texts) {
+    const auto [at, is_new] = seen.emplace(cfg::ExactCodeText(text), text);
+    if (!is_new && at->second != text) twice = at->first;
+  }
+  Equal(twice, "", "two texts never read the same");
   Equal(cfg::PrintableCodeText(std::string("\xFF" "a\0\xC3", 4)), "\\xffa\\u{0}\\xc3", "and bytes that are no character");
   Equal(cfg::PrintableCodeText("a\x80" "b\xE6\x97" "c\xC3\xA9\xBF"), "a\\x80b\\xe6\\x97c\xC3\xA9\\xbf", "a stray or a cut character, and nothing around it");
   Equal(cfg::PrintableCodeText("é 日 😀 \xF3\xA0\x80\x81"), "é 日 😀 \\u{E0001}", "plain text stays, a tag character that shows nothing does not");

@@ -111,13 +111,34 @@ config::QuarantinePut CodeTrust::PutFolder(config::CodeKind kind, const std::str
 }
 
 config::QuarantinePut CodeTrust::PutFetched(config::CodeKind kind, const std::string& id, const std::string& source, config::CodeOrigin origin, base::Time now) {
+  return Put(kind, id, source, std::move(origin), now, config::QuarantinePutRules());
+}
+
+config::QuarantinePut CodeTrust::PutFromSharedFile(config::CodeKind kind, const std::string& id, const std::string& source, const std::string& file_name,
+                                                   const std::string& expected_hash, base::Time now) {
+  if (!config::IsQuarantineHash(expected_hash)) {
+    config::QuarantinePut put;
+    put.problems.push_back("It was not said which files these have to be, so nothing was put aside");
+    return put;
+  }
+  config::CodeOrigin origin;
+  origin.from = config::OriginFrom::kBundle;
+  origin.file = file_name;
+  config::QuarantinePutRules rules;
+  rules.may_evict = false;
+  rules.expected_hash = expected_hash;
+  return Put(kind, id, source, std::move(origin), now, rules);
+}
+
+config::QuarantinePut CodeTrust::Put(config::CodeKind kind, const std::string& id, const std::string& source, config::CodeOrigin origin, base::Time now,
+                                     const config::QuarantinePutRules& rules) {
   const TrustListing approved = store_.List();
   if (!approved.whole) {
     config::QuarantinePut put;
     put.problems.push_back("The approvals could not be read, so nothing was put aside: " + approved.error);
     return put;
   }
-  return config::PutFolderInQuarantine(data_folder_.AsUTF8Unsafe(), kind, id, source, origin, Seconds(now), ApprovedKeys(approved));
+  return config::PutFolderInQuarantine(data_folder_.AsUTF8Unsafe(), kind, id, source, origin, Seconds(now), ApprovedKeys(approved), rules);
 }
 
 config::WaitingVersions CodeTrust::Waiting() {

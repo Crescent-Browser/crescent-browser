@@ -48,6 +48,14 @@ struct Layout {
 // The reason of an edit that a parser's error stopped (editor.cc).
 EditReason ReasonOf(const Error& error);
 
+// Every text that was given to one of the two parsers since the program started, for tests that bound how often something reads the same file again.
+struct ParseWork {
+  size_t texts = 0;
+  size_t bytes = 0;
+};
+ParseWork ParseWorkSoFar();
+void CountParse(size_t bytes);
+
 // Parses `text` and, when `layout` is not null, records where everything is.
 ParseResult ParseWithLayout(std::string_view text, const ParseOptions& options, Layout* layout);
 

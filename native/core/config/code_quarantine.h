@@ -39,11 +39,18 @@ struct QuarantinePut {
   std::vector<std::string> warnings;
   size_t evicted = 0;                 // older versions removed to make room
 };
+// What a caller may ask on top. The default is what a folder or a clone gets.
+struct QuarantinePutRules {
+  // False: refuse the put when a version that waits would have to go: to make room, or because it is this one and does not read back whole.
+  bool may_evict = true;
+  // When not empty: the hash the item has to have. It is compared with what was read and built here, before anything in quarantine is swept, removed or written.
+  std::string expected_hash;
+};
 // The one transport of this version: a local folder (a script: one file). `source` is read through its open descriptor without following a link inside it, and the item is
 // built again from what was read, so `kind` and `id` are the sender's claim and nothing else. `approved_hashes` are the "<item>/<hash>" pairs (QuarantineApprovedKey) of what
 // is approved now: those versions are never removed. `now` is the time put in origin.json (its `at` is set from it; the rest of `origin` is the caller's).
 QuarantinePut PutFolderInQuarantine(const std::string& data_folder, CodeKind kind, const std::string& id, const std::string& source, CodeOrigin origin, int64_t now,
-                                    const std::vector<std::string>& approved_hashes);
+                                    const std::vector<std::string>& approved_hashes, const QuarantinePutRules& rules = QuarantinePutRules());
 
 // The id a mod's folder says it has (crescent.id of its manifest.json), for naming what `PutFolderInQuarantine` is to take: empty, with `why`, when it says none that can be
 // taken from elsewhere. It decides nothing else: the put reads and checks the whole folder again.

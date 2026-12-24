@@ -899,6 +899,23 @@ void ExpectSet(const char* name, const std::string& before, const Path& path, co
   EditResult r = SetValue(before, path, value);
   Check(r.status == EditStatus::kOk, std::string(name) + ": Set status (" + r.message + ")");
   if (r.status != EditStatus::kOk) return;
+  // Several new keys at once are what one after the other gives.
+  const Path table(path.begin(), path.end() - 1);
+  Path more = path;
+  std::string one_by_one = r.text;
+  for (const char* key : {"more 1", "more2"}) {
+    more.back() = key;
+    one_by_one = SetValue(one_by_one, more, Int(7)).text;
+  }
+  const EditResult all = AddValues(before, table, {{path.back(), value}, {"more 1", Int(7)}, {"more2", Int(7)}});
+  const ParseResult was = Parse(before);
+  if (r.rewrote_table) {
+    Check(all.reason == EditReason::kInlineTable && all.text.empty(), std::string(name) + ": nothing is added to a table on one line");
+  } else if (was.ok && was.value.Get(path)) {
+    Check((all.reason == EditReason::kNameTaken || all.reason == EditReason::kInlineTable) && all.text.empty(), std::string(name) + ": a key that is there is not added");
+  } else {
+    Check(all.status == EditStatus::kOk && all.text == one_by_one, std::string(name) + ": several at once\n--- one by one\n" + one_by_one + "--- got\n" + all.text + "---" + all.message);
+  }
   Check(r.text == after, std::string(name) + ":\n--- expected\n" + after + "--- got\n" + r.text + "---");
   Check(r.changed == (before != after), std::string(name) + ": changed flag");
   // Idempotence: the same edit again changes nothing.

@@ -86,19 +86,35 @@ std::string CodePointName(uint32_t code) {
   return "U+" + digits;
 }
 
-// `text` as one line of plain text, cut with "…" once `most` bytes are written.
-std::string Escaped(std::string_view text, size_t most) {
+// Whether `text` starts as what follows the backslash of a mark: "u{", or "x" and a byte that is no ASCII.
+bool ReadsAsMark(std::string_view text) {
+  if (text.starts_with("u{")) return true;
+  const auto is_hex = [](char c) { return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'); };
+  return text.size() >= 3 && text[0] == 'x' && is_hex(text[1]) && text[1] >= '8' && is_hex(text[2]);
+}
+
+// `text` as one line of plain text, cut with "…" once `most` bytes are written. `exact`: ExactCodeText.
+std::string Escaped(std::string_view text, size_t most, bool exact = false) {
   static constexpr std::string_view kHex = "0123456789abcdef";
   static constexpr std::string_view kUpperHex = "0123456789ABCDEF";
   std::string out;
+  size_t backslashes = 0;  // written just before, and not yet known to need a second time
   for (size_t pos = 0; pos < text.size();) {
     if (out.size() >= most) return out + "…";
+    if (exact && text[pos] == '\\') {
+      out.push_back('\\');
+      ++backslashes;
+      if (++pos < text.size() && ReadsAsMark(text.substr(pos))) out.append(std::exchange(backslashes, 0), '\\');
+      continue;
+    }
+    const size_t before = std::exchange(backslashes, 0);
     // The bytes of the character the first byte announces; a byte that starts none, or whose character is cut short, is shown alone.
     const unsigned char lead = static_cast<unsigned char>(text[pos]);
     const size_t length = lead < 0xC0 ? 1 : lead < 0xE0 ? 2 : lead < 0xF0 ? 3 : 4;
     const std::string_view one = text.substr(pos, length);
     if (!internal::ValidUtf8(one)) {
       const unsigned char byte = static_cast<unsigned char>(text[pos]);
+      out.append(before, '\\');
       out += "\\x";
       out.push_back(kHex[byte >> 4]);
       out.push_back(kHex[byte & 15]);
@@ -110,6 +126,7 @@ std::string Escaped(std::string_view text, size_t most) {
     if (HasForbiddenRowCharacter(one) || IsDefaultIgnorable(code)) {
       std::string digits;
       for (; code != 0 || digits.empty(); code >>= 4) digits.insert(digits.begin(), kUpperHex[code & 15]);
+      out.append(before, '\\');
       out += "\\u{" + digits + "}";
     } else {
       out += one;
@@ -1189,6 +1206,8 @@ std::optional<CodeKind> CodeKindFromName(std::string_view name) {
 std::string PrintableCodeText(std::string_view text) { return Escaped(text, kMaxShownBytes); }
 
 std::string WholeCodeText(std::string_view text) { return Whole(text); }
+
+std::string ExactCodeText(std::string_view text) { return Escaped(text, std::string::npos, true); }
 
 std::string CheckCodePath(std::string_view path) {
   if (path.empty()) return "has an empty name";

@@ -182,18 +182,19 @@ std::string TakeOut(std::string_view text, const JsoncContainer& list, size_t in
 
 // ---- putting one in ----
 
-// Puts an item behind the last one. `write` gives its text for the indentation of the line it starts on.
+// Puts an item behind the last one, or several. `write` gives the text for the indentation of the line it starts on, and with what there has to be between two items behind their
+// comma.
 template <typename Write>
 std::string PutLast(std::string_view text, const JsoncContainer& list, const std::string& eol, const Write& write) {
   if (list.parts.empty()) {
     const size_t line = BackOver(text, list.close, list.open + 1, kNone);
     if (line > list.open + 1 && IsEol(text[line - 1])) {
       const std::string indent = Deeper(std::string(text.substr(line, list.close - line)));
-      return Apply(text, {{line, line, indent + write(indent) + eol}});
+      return Apply(text, {{line, line, indent + write(indent, eol + indent) + eol}});
     }
     const std::string outer = IndentAt(text, list.close);
     const std::string indent = Deeper(outer);
-    return Apply(text, {{list.close, list.close, eol + indent + write(indent) + eol + outer}});
+    return Apply(text, {{list.close, list.close, eol + indent + write(indent, eol + indent) + eol + outer}});
   }
   const JsoncPart& last = list.parts.back();
   const size_t floor = list.parts.size() > 1 ? list.parts[list.parts.size() - 2].end : list.open + 1;
@@ -215,9 +216,9 @@ std::string PutLast(std::string_view text, const JsoncContainer& list, const std
   if (!ends_with_comma) splices.push_back({last.end, last.end, ","});
   const std::string tail = ends_with_comma ? "," : "";
   if (IsEol(text[next]) && (line_comment || (line > floor && IsEol(text[line - 1])))) {
-    splices.push_back({next, next, eol + indent + write(indent) + tail});
+    splices.push_back({next, next, eol + indent + write(indent, eol + indent) + tail});
   } else {
-    splices.push_back({behind, behind, " " + write(indent) + tail});
+    splices.push_back({behind, behind, " " + write(indent, " ") + tail});
   }
   return Apply(text, std::move(splices));
 }
@@ -421,6 +422,29 @@ EditResult Finish(const Value& root, Value list, std::string new_text) {
   return r;
 }
 
+// The text with the entries behind the last one, and with the list, or the object around it, when there was none.
+std::string PutIn(std::string_view text, const File& file, const std::vector<std::string>& objects) {
+  const std::string eol = DetectEol(text);
+  const auto write_entries = [&](const std::string&, const std::string& between) {
+    std::string out;
+    for (const std::string& object : objects) out += (out.empty() ? std::string() : "," + between) + object;
+    return out;
+  };
+  if (file.list) return PutLast(text, file.layout.list, eol, write_entries);
+  const auto write_list = [&](const std::string& indent, const std::string&) {
+    const std::string line = eol + Deeper(indent);
+    return "\"commands\": [" + line + write_entries(std::string(), line) + eol + indent + "]";
+  };
+  if (file.layout.root.open != kNone) return PutLast(text, file.layout.root, eol, write_list);
+  // An empty file, or only comments.
+  std::string made(text);
+  const bool open = text.size() > (text.substr(0, 3) == "\xEF\xBB\xBF" ? 3u : 0u) && !IsEol(text.back());
+  if (open) made += eol;
+  made += "{" + eol + "  " + write_list("  ", std::string()) + eol + "}";
+  if (!open) made += eol;
+  return made;
+}
+
 }  // namespace
 
 EditResult SetCommandEntry(std::string_view text, const Value& entry) {
@@ -449,18 +473,45 @@ EditResult SetCommandEntry(std::string_view text, const Value& entry) {
     return Finish(file.root, std::move(list), Apply(text, {{part.begin, part.end, std::move(object)}}));
   }
 
-  const std::string eol = DetectEol(text);
-  const auto write_entry = [&](const std::string&) { return object; };
-  if (file.list) return Finish(file.root, std::move(list), PutLast(text, file.layout.list, eol, write_entry));
-  const auto write_list = [&](const std::string& indent) { return "\"commands\": [" + eol + Deeper(indent) + object + eol + indent + "]"; };
-  if (file.layout.root.open != kNone) return Finish(file.root, std::move(list), PutLast(text, file.layout.root, eol, write_list));
-  // An empty file, or only comments.
-  std::string made(text);
-  const bool open = text.size() > (text.substr(0, 3) == "\xEF\xBB\xBF" ? 3u : 0u) && !IsEol(text.back());
-  if (open) made += eol;
-  made += "{" + eol + "  " + write_list("  ") + eol + "}";
-  if (!open) made += eol;
-  return Finish(file.root, std::move(list), std::move(made));
+  return Finish(file.root, std::move(list), PutIn(text, file, {std::move(object)}));
+}
+
+EditResult AddCommandEntries(std::string_view text, const std::vector<Value>& entries) {
+  std::vector<std::string> objects;
+  std::set<std::string> ids;
+  for (const Value& entry : entries) {
+    std::string object, why;
+    EditReason reason = EditReason::kNone;
+    if (!WriteJson(entry, kEntryDepth, &object, &reason, &why)) return Refused(EditStatus::kInvalidArgument, reason, why);
+    const std::string* id = IdOf(entry);
+    if (!id) return Refused(EditStatus::kInvalidArgument, EditReason::kBadValue, "an entry has no id");
+    if (!ids.insert(*id).second) return Refused(EditStatus::kInvalidArgument, EditReason::kTwice, "two entries have this id");
+    objects.push_back(std::move(object));
+  }
+  if (entries.empty()) return Unchanged(text);
+  File file;
+  Read(text, *ids.begin(), &file);
+  if (file.refusal) return std::move(*file.refusal);
+  Value list = file.list ? *file.list : Value::MakeArray();
+  for (size_t i = 0; i < list.size(); ++i) {
+    if (const std::string* id = IdOf(list.item(i)); id && ids.contains(*id)) return Refused(EditStatus::kUnsupported, EditReason::kNameTaken, "an entry with this id is there already");
+  }
+  const size_t first = list.size();
+  for (const Value& entry : entries) list.Append(entry);
+  // The first of them that the reader does not use, with its words.
+  Value whole = Value::MakeTable();
+  whole.Set(kList, list);
+  const CommandsOverlay overlay = OverlayCommandsChecked(Value::MakeTable(), whole);
+  const CommandsResolved resolved = ResolveCommands(overlay.merged, SiteNormalizer(), &overlay.origins);
+  for (const CommandEntry& used : resolved.entries) ids.erase(used.id);
+  if (!ids.empty()) {
+    for (const CommandDiagnostic& diagnostic : resolved.diagnostics) {
+      if (diagnostic.at < first || diagnostic.kind == CommandDiagnosticKind::kNote || diagnostic.kind == CommandDiagnosticKind::kLimit) continue;
+      return Refused(EditStatus::kUnsupported, EditReason::kBadValue, diagnostic.text);
+    }
+    return Refused(EditStatus::kUnsupported, EditReason::kTooMany, "it, or an entry its steps name, is past the " + std::to_string(kMaxCommandEntries) + " entries that are read");
+  }
+  return Finish(file.root, std::move(list), PutIn(text, file, objects));
 }
 
 EditResult RemoveCommandEntry(std::string_view text, std::string_view id) {

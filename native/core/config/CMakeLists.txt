@@ -422,3 +422,10 @@ add_executable(crescent_config_mod_widgets_test ${CMAKE_CURRENT_SOURCE_DIR}/test
 target_link_libraries(crescent_config_mod_widgets_test PRIVATE crescent_config_core)
 target_compile_options(crescent_config_mod_widgets_test PRIVATE ${CRESCENT_STRICT} ${CRESCENT_NO_EXCEPTIONS})
 add_test(NAME crescent_config_mod_widgets COMMAND crescent_config_mod_widgets_test)
+
+# Sharing (v0.2 step 8, row 8.13): the `.crescent-bundle` file, what may leave, the plan for opening one, what is written, and random files. The argument is the folder of the
+# themes that ship with Crescent.
+add_executable(crescent_config_bundle_test ${CMAKE_CURRENT_SOURCE_DIR}/test/bundle_test.cc)
+target_link_libraries(crescent_config_bundle_test PRIVATE crescent_config_core)
+target_compile_options(crescent_config_bundle_test PRIVATE ${CRESCENT_STRICT} ${CRESCENT_NO_EXCEPTIONS})
+add_test(NAME crescent_config_bundle COMMAND crescent_config_bundle_test ${PROJECT_SOURCE_DIR}/chromium/crescent/defaults/themes)

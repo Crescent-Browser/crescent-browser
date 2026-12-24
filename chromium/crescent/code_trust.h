@@ -116,6 +116,10 @@ class CodeTrust {
   config::QuarantinePut PutFolder(config::CodeKind kind, const std::string& id, const std::string& source, base::Time now);
   // The same for a folder the browser fetched (a git clone, mods_add.h): `source` is that temporary folder, and `origin` says where it came from. The same refusals.
   config::QuarantinePut PutFetched(config::CodeKind kind, const std::string& id, const std::string& source, config::CodeOrigin origin, base::Time now);
+  // The same for one item of a `.crescent-bundle` file (config/bundle.h): `source` is a private folder with the files of a BundleReview, `file_name` is the shared file's name
+  // and `expected_hash` is BundleReview::hash. Refused, with nothing changed, when the files are others, or when a version that waits would have to go to make room.
+  config::QuarantinePut PutFromSharedFile(config::CodeKind kind, const std::string& id, const std::string& source, const std::string& file_name, const std::string& expected_hash,
+                                          base::Time now);
 
   // What is waiting for a person: every version in quarantine that is not the approved one.
   config::WaitingVersions Waiting();
@@ -146,6 +150,8 @@ class CodeTrust {
   const base::FilePath& config_folder() const { return config_folder_; }
 
  private:
+  config::QuarantinePut Put(config::CodeKind kind, const std::string& id, const std::string& source, config::CodeOrigin origin, base::Time now,
+                            const config::QuarantinePutRules& rules);
   config::ApprovalOutcome Install(PreparedApproval prepared, base::Time now);
 
   base::FilePath data_folder_;

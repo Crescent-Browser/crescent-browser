@@ -54,7 +54,23 @@ void Removes(const char* name, const std::string& before, const std::string& id,
   Check(again.status == EditStatus::kOk && !again.changed && again.text == r.text && again.reason == EditReason::kNotThere, std::string(name) + ": then it is not there");
 }
 
+// Several at once are what one after the other gives, wherever the list stands and however it is written.
+void AddsLikeOneByOne(const char* name, const std::string& before, const std::string& entry) {
+  const std::vector<Value> entries = {J(entry), J(Entry("more1")), J(Entry("more2"))};
+  if (RemoveCommandEntry(before, entries[0].Find("id")->string_value()).changed) {
+    const EditResult taken = AddCommandEntries(before, {entries[1], entries[0]});
+    Check(taken.status == EditStatus::kUnsupported && taken.reason == EditReason::kNameTaken && taken.text.empty(), std::string(name) + ": an id that is there is not added");
+    return;
+  }
+  std::string text = before;
+  for (const Value& one : entries) text = SetCommandEntry(text, one).text;
+  const EditResult all = AddCommandEntries(before, entries);
+  Check(all.status == EditStatus::kOk && all.changed, std::string(name) + ": several added (" + all.message + ")");
+  CheckText(all.text, text, std::string(name) + ": several at once");
+}
+
 void Sets(const char* name, const std::string& before, const std::string& entry, const std::string& after) {
+  if (entry.find("user.later") == std::string::npos) AddsLikeOneByOne(name, before, entry);
   const EditResult r = SetCommandEntry(before, J(entry));
   Check(r.status == EditStatus::kOk && r.reason == EditReason::kNone, std::string(name) + ": set (" + r.message + ")");
   CheckText(r.text, after, name);
@@ -168,9 +184,30 @@ void TestSet() {
        file("    // a\n    { \"id\": \"user.a\", \"title\": \"\\\"\\\\\xC3\xA9/\", \"url\": \"https://x.com/\" }, // one\n"));
   Sets("every kind of value", "", "{ \"id\": \"user.p\", \"title\": \"P\", \"steps\": [\"tab.new\", { \"wait_ms\": 50 }, { \"command\": \"user.later\", \"optional\": true }], \"notify\": \"never\", \"aliases\": [\"p\"] }",
        "{\n  \"commands\": [\n    { \"id\": \"user.p\", \"title\": \"P\", \"steps\": [\"tab.new\", { \"wait_ms\": 50 }, { \"command\": \"user.later\", \"optional\": true }], \"notify\": \"never\", \"aliases\": [\"p\"] }\n  ]\n}\n");
+
+  Check(!AddCommandEntries(there, {}).changed && AddCommandEntries(there, {}).text == there, "none added");
 }
 
 void TestRefusals() {
+  g_section = "several refused";
+  const auto refused = [](const std::string& text, const std::vector<std::string>& entries, EditReason reason, const char* what) {
+    std::vector<Value> values;
+    for (const std::string& entry : entries) values.push_back(J(entry));
+    const EditResult r = AddCommandEntries(text, values);
+    Check(r.status != EditStatus::kOk && r.reason == reason && r.text.empty() && !r.message.empty(), std::string(what) + ": " + r.message);
+  };
+  refused("", {kNew, kNew}, EditReason::kTwice, "one id twice");
+  refused("", {kNew, "{ \"title\": \"x\" }"}, EditReason::kBadValue, "no id");
+  refused("", {kNew, "{ \"id\": \"user.x\" }"}, EditReason::kBadValue, "an entry the reader refuses");
+  refused("", {kNew, "{ \"id\": \"user.x\", \"title\": \"x\", \"steps\": [\"user.later\"] }"}, EditReason::kBadValue, "a step to nothing");
+  refused("{", {kNew}, EditReason::kDoesNotParse, "a mistake");
+  refused("{\"commands\": 1}", {kNew}, EditReason::kNotAList, "no list");
+  {
+    std::string many = "{\"commands\": [";
+    for (size_t i = 0; i < kMaxCommandEntries - 1; ++i) many += (i ? "," : "") + Entry("m" + std::to_string(i));
+    Check(AddCommandEntries(many + "]}", {J(kNew)}).status == EditStatus::kOk, "the last that is read");
+    refused(many + "]}", {kNew, Entry("more1")}, EditReason::kTooMany, "one too many");
+  }
   g_section = "refusals";
   const Value entry = J(kA);
   const EditResult broken = SetCommandEntry("{\n  \"commands\": [\n", entry);

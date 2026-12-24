@@ -153,7 +153,7 @@ std::string BreakLines(std::string_view text) {
 }
 
 // `text` for the screen, line by line: a tab is four spaces, and every character that shows nothing or looks like another is written out
-// (code_item.h's WholeCodeText). Stops at the last whole line within `most` bytes; *cut says it stopped before the end.
+// (code_item.h's ExactCodeText: a mark that somebody typed never looks like a real one). Stops at the last whole line within `most` bytes; *cut says it stopped before the end.
 std::string ShowableText(std::string_view text, size_t most, bool* cut) {
   std::string out;
   *cut = false;
@@ -167,7 +167,7 @@ std::string ShowableText(std::string_view text, size_t most, bool* cut) {
       if (c == '\t') line += "    ";
       else if (c != '\r') line.push_back(c);
     }
-    line = WholeCodeText(line);
+    line = ExactCodeText(line);
     if (!out.empty() && out.size() + line.size() + 1 > most) {
       *cut = true;
       return out;
@@ -557,7 +557,8 @@ std::vector<DisplayChunk> ChunkForDisplay(std::string_view text, size_t most) {
 
 std::string QuarantineApprovedKey(std::string_view item, std::string_view hash) { return std::string(item) + "/" + std::string(hash); }
 
-QuarantineAddPlan PlanQuarantineAdd(const std::vector<QuarantinedVersion>& there, const QuarantinedVersion& incoming, const std::vector<std::string>& approved_hashes) {
+QuarantineAddPlan PlanQuarantineAdd(const std::vector<QuarantinedVersion>& there, const QuarantinedVersion& incoming, const std::vector<std::string>& approved_hashes,
+                                    bool may_evict) {
   QuarantineAddPlan plan;
   const std::set<std::string> approved(approved_hashes.begin(), approved_hashes.end());
   const auto is_approved = [&](const QuarantinedVersion& v) { return approved.count(QuarantineApprovedKey(v.item, v.hash)) != 0; };
@@ -618,9 +619,23 @@ QuarantineAddPlan PlanQuarantineAdd(const std::vector<QuarantinedVersion>& there
     }
     evict(*std::min_element(candidates.begin(), candidates.end(), older));
   }
+  if (!may_evict && !plan.evict.empty()) {
+    plan.evict.clear();
+    plan.reason = "there is no room for it beside what waits for you already: approve or remove something under Code from elsewhere first";
+    return plan;
+  }
   plan.outcome = QuarantineAddPlan::Outcome::kAdd;
   return plan;
 }
+
+size_t ShownLineCount(std::string_view bytes) {
+  const std::string text = BreakLines(bytes);
+  return static_cast<size_t>(std::count(text.begin(), text.end(), '\n')) + (!text.empty() && text.back() != '\n' ? 1 : 0);
+}
+
+std::string FileSizeText(uint64_t bytes) { return SizeOf(bytes); }
+
+std::string ShownFileText(std::string_view bytes, size_t most, bool* cut) { return ShowableText(BreakLines(bytes), most, cut); }
 
 // ---- Building ----
 
@@ -691,10 +706,13 @@ void BuildBoost(const std::string& id, std::vector<CodeFileInput> files, TrustBu
   if (script && script->bytes) {
     if (const std::string why = BoostScriptProblem(*script->bytes); !why.empty()) out->problems.push_back("script.js " + why);
   }
-  if (!script && !loads) {
-    out->problems.push_back("this SuperBoost holds no code (a stylesheet that loads nothing from the network is data), so it needs no approval: put it in superboosts/ yourself");
+  const bool no_code = !script && !loads;
+  const std::string no_code_text =
+      "this SuperBoost holds no code (a stylesheet that loads nothing from the network is data), so it needs no approval: put it in superboosts/ yourself";
+  if (!out->problems.empty()) {
+    if (no_code) out->problems.push_back(no_code_text);
+    return;
   }
-  if (!out->problems.empty()) return;
   CodeItemInput input;
   input.kind = CodeKind::kBoost;
   input.id = id;
@@ -710,12 +728,22 @@ void BuildBoost(const std::string& id, std::vector<CodeFileInput> files, TrustBu
   input.match = std::move(match);
   input.permissions.crescent = file.permissions;
   out->name = file.name;
+  if (no_code) {
+    // Data keeps the same rules (its files, its names, its sites); it only gets no item, because nobody has to approve it.
+    const CodeItemResult built = BuildCodeItem(input);
+    out->data_only = built.item.has_value();
+    if (!built.item) AddProblems(built.problems, built.more_problems, out);
+    out->problems.push_back(no_code_text);
+    return;
+  }
   Finish(BuildCodeItem(input), out);
 }
 
 }  // namespace
 
 void SetPublicSuffixCheck(bool (*is_public_suffix)(std::string_view host)) { g_public_suffix.store(is_public_suffix); }
+
+bool (*PublicSuffixCheck())(std::string_view host) { return g_public_suffix.load(); }
 
 TrustBuild BuildTrustItem(CodeKind kind, const std::string& id, std::vector<CodeFileInput> files) {
   TrustBuild out;

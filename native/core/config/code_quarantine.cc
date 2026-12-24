@@ -505,7 +505,7 @@ std::string ModIdOfFolder(const std::string& source, std::string* why) {
 }
 
 QuarantinePut PutFolderInQuarantine(const std::string& data_folder, CodeKind kind, const std::string& id, const std::string& source, CodeOrigin origin, int64_t now,
-                                    const std::vector<std::string>& approved_hashes) {
+                                    const std::vector<std::string>& approved_hashes, const QuarantinePutRules& rules) {
   QuarantinePut out;
   const std::lock_guard<std::mutex> lock(WriterLock());
   ModFolderFiles read;
@@ -546,6 +546,10 @@ QuarantinePut PutFolderInQuarantine(const std::string& data_folder, CodeKind kin
     return out;
   }
   out.hash = build.hash;
+  if (!rules.expected_hash.empty() && build.hash != rules.expected_hash) {
+    out.problems.push_back("the files are not the ones that were looked at, so nothing was put aside");
+    return out;
+  }
   origin.at = now;
   const std::optional<std::string> origin_text = FormatOrigin(origin);
   if (!origin_text) {
@@ -578,6 +582,10 @@ QuarantinePut PutFolderInQuarantine(const std::string& data_folder, CodeKind kin
   // A version that is there already is read back and built again before it counts as there: one that does not pass (changed on disk, half removed) is retired and put again.
   if (std::any_of(listing.versions.begin(), listing.versions.end(), [&](const QuarantinedVersion& v) { return v.item == item_name && v.hash == build.hash; }) &&
       !ReadQuarantined(data_folder, kind, claimed, build.hash).ok) {
+    if (!rules.may_evict) {
+      out.problems.push_back("this version waits already and cannot be read whole. It was left as it is: remove it under Code from elsewhere first");
+      return out;
+    }
     if (!RemoveQuarantined(data_folder, kind, claimed, build.hash)) {
       out.problems.push_back("a version that is there but does not read back could not be removed, so nothing was added");
       return out;
@@ -588,7 +596,7 @@ QuarantinePut PutFolderInQuarantine(const std::string& data_folder, CodeKind kin
       return out;
     }
   }
-  const QuarantineAddPlan plan = PlanQuarantineAdd(listing.versions, incoming, approved_hashes);
+  const QuarantineAddPlan plan = PlanQuarantineAdd(listing.versions, incoming, approved_hashes, rules.may_evict);
   if (plan.outcome == QuarantineAddPlan::Outcome::kRefused) {
     out.problems.push_back(plan.reason);
     return out;
