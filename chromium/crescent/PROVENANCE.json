@@ -774,6 +774,12 @@
     "download_names.h": {
       "provenance": "crescent"
     },
+    "download_open_mac.h": {
+      "provenance": "crescent"
+    },
+    "download_open_mac.mm": {
+      "provenance": "crescent"
+    },
     "download_rules.cc": {
       "provenance": "crescent"
     },
@@ -3069,7 +3075,8 @@
       "0021-download-rules.patch",
       "0022-rules-browser.patch",
       "0023-key-triggers.patch",
-      "0024-page-isolated.patch"
+      "0024-page-isolated.patch",
+      "0026-open-downloads.patch"
     ]
   }
 }

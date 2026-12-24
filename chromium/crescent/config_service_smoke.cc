@@ -1622,6 +1622,40 @@ void PlaceNamesAreWarnings() {
   Check(service.status_line().text == "local/paths.toml: " + finance + " (and 20 more)", "the status line names the file: " + service.status_line().text);
 }
 
+// A rule of downloads.toml names an app through local/paths.toml: what is wrong with the place is a warning of downloads.toml, and a change of the place is news for it.
+void DownloadRulePlacesAreWarnings() {
+  World w;
+  Write(w.Defaults().AppendASCII("settings.toml"), "[appearance]\nmode = \"spectrum\"\n");
+  Write(w.Config().AppendASCII("downloads.toml"), "[download.papers]\ntype = \"pdf\"\nopen_with = \"{path:viewer}\"\n");
+  ConfigService service(w.Options());
+  Recorder recorder;
+  Start(&service, &recorder);
+  const auto warns = [&](const std::string& text) {
+    const config::FileStatus* status = StatusOf(service, "downloads.toml");
+    if (!status) return false;
+    if (text.empty()) return std::ranges::none_of(status->warnings, [](const std::string& line) { return line.starts_with("download.papers"); });
+    return std::ranges::count(status->warnings, "download.papers: " + text) == 1;
+  };
+  Check(warns("choose a folder for `viewer` on this computer"), "a place this computer does not have");
+#if BUILDFLAG(IS_MAC)
+  Write(w.Config().AppendASCII("local/paths.toml"), "[paths]\nviewer = \"/opt/viewer\"\n");
+  service.ReloadAll();
+  Check(WaitUntil([&] { return warns("open_with opens files with an app; for a program, use a download-finished hook"); }), "a place that is not an app");
+#endif
+  // A full path of this system: one that is not is a warning of its own.
+#if BUILDFLAG(IS_WIN)
+  Write(w.Config().AppendASCII("local/paths.toml"), "[paths]\nviewer = \"C:/Viewer/viewer.exe\"\n");
+#else
+  Write(w.Config().AppendASCII("local/paths.toml"), "[paths]\nviewer = \"/Applications/Viewer.app\"\n");
+#endif
+  service.ReloadAll();
+  Check(WaitUntil([&] { return warns(""); }), "an app: nothing to say");
+#if !BUILDFLAG(IS_MAC)
+  const config::FileStatus* status = StatusOf(service, "downloads.toml");
+  Check(status && std::ranges::count(status->warnings, "open_with: downloads are not opened on this system yet") == 1, "but that nothing is opened here");
+#endif
+}
+
 // local/ is a link to a folder. Renaming that folder away must not look like the person deleted the file.
 void LocalFolderComesAndGoes() {
 #if BUILDFLAG(IS_POSIX)
@@ -2846,6 +2880,7 @@ int main(int argc, char** argv) {
   UpdateNeverTouchesOddFiles();
   UpdateWithMigrations();
   PlaceNamesAreWarnings();
+  DownloadRulePlacesAreWarnings();
   LocalFolderComesAndGoes();
   WidgetsAreDeclared();
   WidgetsOfThisComputer();

@@ -376,6 +376,7 @@ void PlaceWarnings() {
   CheckEq(warning("folder = \"{path:dot}\"\n"), "download.x: the folder is not used: its path has a name that starts with .", "a named place is checked too");
   CheckEq(warning("folder = \"{path:finance}\"\n"), "", "a named place outside home is fine");
   CheckEq(warning("folder = \"{downloads}/x\"\nopen_with = \"{path:preview}\"\n"), "", "a good rule");
+  CheckEq(warning("open_with = \"{path:notes}\"\n"), "download.x: open_with opens files with an app; for a program, use a download-finished hook", "a place that is not an app");
   CheckEq(warning("folder = \"C:\\\\x\"\n"), "download.x: the folder is not used: it is not a full path", "a Windows path on a Mac");
   PlaceInputs own = Places();
   own.config_folder = "/Users/me/cfg";
@@ -893,6 +894,14 @@ DownloadOpenFacts Facts(const std::string& path = "/Users/me/Downloads/a.png") {
   facts.every_hop_secure = true;
   facts.type_opens_by_itself = true;
   facts.executable = false;
+  facts.user_gesture = true;
+  facts.by_program = false;
+  facts.programs_quiet = true;
+  facts.interrupted = false;
+  facts.local_volume = true;
+  facts.from_service_worker = false;
+  facts.content_matches = true;
+  facts.quarantined = true;
   facts.programs_allowed = true;
   facts.written = FileIdentity{1, 0, 7};
   facts.at_path = FileIdentity{1, 0, 7};
@@ -924,7 +933,7 @@ void Opening() {
   Check(!DecideDownloadOpen("default", blank, places).open, "nothing said, nothing opened");
   Check(blank.off_the_record && !blank.completed && blank.danger == DownloadDanger::kUnknown && blank.security == DownloadSecurity::kUnknown &&
             !blank.url_check_passed && !blank.every_hop_secure && !blank.type_opens_by_itself && blank.executable && !blank.programs_allowed && !blank.written.Known() &&
-            !blank.at_path.Known() && !blank.regular,
+            !blank.at_path.Known() && !blank.regular && !blank.user_gesture && blank.by_program && !blank.programs_quiet && blank.interrupted && !blank.local_volume && blank.from_service_worker && !blank.content_matches && !blank.quarantined,
         "every fact starts at the answer that refuses");
 
   DownloadOpenFacts facts = Facts();
@@ -938,7 +947,7 @@ void Opening() {
   CheckEq(why(facts), "Crescent warned about this file", "a warning");
   CheckEq(why(facts, "{path:preview}"), "Crescent warned about this file", "a warning, with a named app");
   facts.danger = DownloadDanger::kUnknown;
-  CheckEq(why(facts), "the file has not been checked", "no verdict");
+  CheckEq(why(facts), "there is no answer about this download yet", "no verdict");
   facts = Facts();
   facts.security = DownloadSecurity::kInsecure;
   CheckEq(why(facts), "the download was not secure", "insecure");
@@ -946,8 +955,8 @@ void Opening() {
   CheckEq(why(facts), "it is not known whether the download was secure", "unknown transport");
   facts = Facts();
   facts.url_check_passed = false;
-  CheckEq(why(facts), "Safe Browsing did not check where the file came from", "no address check, though nothing was warned");
-  CheckEq(why(facts, "{path:preview}"), "Safe Browsing did not check where the file came from", "with a named app too");
+  CheckEq(why(facts), kDownloadAddressesNotLookedUp, "no address check, though nothing was warned");
+  CheckEq(why(facts, "{path:preview}"), kDownloadAddressesNotLookedUp, "with a named app too");
   facts = Facts();
   facts.every_hop_secure = false;
   CheckEq(why(facts), "a step of the download was not secure", "a plain step, though the download passed for secure");
@@ -955,6 +964,33 @@ void Opening() {
   facts = Facts();
   facts.type_opens_by_itself = false;
   CheckEq(why(facts), "Crescent does not open this type of file by itself", "a type Chromium would not open");
+  for (const std::string& opener : {std::string("default"), std::string("{path:preview}")}) {
+    facts = Facts();
+    facts.user_gesture = false;
+    CheckEq(why(facts, opener), "no click of yours started the download", "a page that starts a download by itself, " + opener);
+    facts = Facts();
+    facts.by_program = true;
+    CheckEq(why(facts, opener), "an extension, a script or a debugger may have started the download", "an extension or a script, " + opener);
+    facts = Facts();
+    facts.programs_quiet = false;
+    CheckEq(why(facts, opener), "a debugger or a script was on a page in the last five minutes, or may have been", "one that let go again, " + opener);
+    facts = Facts();
+    facts.interrupted = true;
+    CheckEq(why(facts, opener), "the download was interrupted and went on later", "a resumed download, " + opener);
+    facts = Facts();
+    facts.local_volume = false;
+    CheckEq(why(facts, opener), kDownloadNotOnLocalVolume, "a network volume, " + opener);
+    facts = Facts();
+    facts.from_service_worker = true;
+    CheckEq(why(facts, opener), "the site's service worker made the download, so where it came from is not known", "a service worker's answer, " + opener);
+    facts = Facts();
+    facts.content_matches = false;
+    CheckEq(why(facts, opener), "what is in the file is not what its name says", "a name that lies, " + opener);
+    facts = Facts();
+    facts.quarantined = false;
+    CheckEq(why(facts, opener), "the file does not have macOS's quarantine mark", "no quarantine mark, " + opener);
+  }
+  Check(DecideDownloadOpen("default", facts, Places(Os::kLinux)).open, "a system with no quarantine mark is not asked for one");
   facts = Facts();
   facts.executable = true;
   CheckEq(why(facts), "it is a program or an installer", "an execute bit");
@@ -1074,8 +1110,318 @@ void Opening() {
   CheckEq(why(facts, "{path:preview}"), kProgramsSwitchMessage, "Run my programs is off");
   CheckEq(why(facts), "", "which the system's app does not need");
   CheckEq(why(Facts(), "{path:vlc}"), "choose a folder for `vlc` on this computer", "an app this computer does not have");
+  const std::string needs_an_app = "open_with opens files with an app; for a program, use a download-finished hook";
+  for (const std::string path : {"/opt/homebrew/bin/mpv", "/Applications/App.app/Contents/MacOS/app", "/Applications/.app", "/Applications/Viewer.app.sh", "/Applications/Viewerapp"}) {
+    PlaceInputs other = Places();
+    other.paths = {{"tool", path}};
+    CheckEq(DecideDownloadOpen("{path:tool}", Facts(), other).refusal, needs_an_app, "not an app: " + path);
+    other.os = Os::kLinux;
+    Check(DecideDownloadOpen("{path:tool}", Facts(), other).open, "which only macOS has: " + path);
+  }
+  for (const std::string path : {"/Applications/Viewer.app/", "/Applications/VIEWER.APP"}) {
+    PlaceInputs other = Places();
+    other.paths = {{"tool", path}};
+    CheckEq(DecideDownloadOpen("{path:tool}", Facts(), other).refusal, "", "an app: " + path);
+  }
   CheckEq(why(Facts(), "/bin/sh"), "open_with must be \"default\" or {path:name}", "nothing else is a program");
   CheckEq(why(Facts(), "Preview"), "open_with must be \"default\" or {path:name}", "nor a bare name");
+}
+
+// What can be refused before a file is read, and what is asked again after it.
+void OpeningSteps() {
+  g_section = "open early";
+  const PlaceInputs places = Places();
+  // As it is before the file is read: nothing about the disk is known.
+  DownloadOpenFacts facts = Facts();
+  const DownloadOpenFacts blank;
+  facts.executable = blank.executable;
+  facts.content_matches = blank.content_matches;
+  facts.quarantined = blank.quarantined;
+  facts.written = blank.written;
+  facts.at_path = blank.at_path;
+  facts.regular = blank.regular;
+  const auto early = [&](const DownloadOpenFacts& known, bool looked_up, const std::string& open_with = "default") {
+    return EarlyDownloadOpenRefusal(open_with, known, places, looked_up);
+  };
+  Check(!DecideDownloadOpen("default", facts, places).open, "it is no leave to open");
+  CheckEq(early(facts, true), "", "nothing to refuse yet");
+  DownloadOpenFacts other = facts;
+  other.url_check_passed = false;
+  CheckEq(early(other, false), "", "the addresses are not looked up yet");
+  other = facts;
+  other.local_volume = false;
+  CheckEq(early(other, false), "", "nor is the volume");
+  CheckEq(early(other, true), kDownloadNotOnLocalVolume, "and then it is");
+  other = facts;
+  other.url_check_passed = false;
+  CheckEq(early(other, true), kDownloadAddressesNotLookedUp, "and then they are");
+  other = facts;
+  other.user_gesture = false;
+  CheckEq(early(other, false), "no click of yours started the download", "a click");
+  other = facts;
+  other.danger = DownloadDanger::kWarned;
+  CheckEq(early(other, false), "Crescent warned about this file", "a verdict");
+  other = facts;
+  other.file_path = "/Users/me/Downloads/a.zip";
+  CheckEq(early(other, false), "Crescent does not open this type of file for a rule", "a type");
+  other = facts;
+  other.programs_allowed = false;
+  CheckEq(early(other, false, "{path:preview}"), kProgramsSwitchMessage, "a named app with the switch off");
+  CheckEq(early(facts, false, "{path:vlc}"), "choose a folder for `vlc` on this computer", "an app this computer does not have");
+
+  g_section = "open: who was on a page";
+  static_assert(kDownloadProgramQuietMs == 300'000);
+  DownloadProgramWatch watch;
+  Check(!watch.running() && !watch.Quiet(10'000'000), "no watch, nothing known");
+  watch.Seen(5);
+  Check(!watch.running() && !watch.Quiet(10'000'000), "and nothing seen starts it");
+  watch.Start(1'000);
+  Check(watch.running() && !watch.Quiet(1'000) && !watch.Quiet(300'999), "a watch that has not run for long enough");
+  Check(watch.Quiet(301'000), "and then it has");
+  watch.Start(301'000);
+  Check(watch.Quiet(301'000), "it starts once");
+  watch.Seen(400'000);
+  Check(!watch.Quiet(400'000) && !watch.Quiet(699'999), "one that let go less than five minutes ago");
+  Check(watch.Quiet(700'000), "and longer ago");
+  watch.Stop();
+  Check(!watch.running() && !watch.Quiet(9'000'000), "a watch that ended");
+  DownloadProgramWatch first;
+  first.Start(1'000, /*nothing_before=*/true);
+  Check(first.Quiet(1'000), "a watch that began with the browser: there was nobody before it");
+  first.Seen(2'000);
+  Check(!first.Quiet(2'000) && !first.Quiet(301'999) && first.Quiet(302'000), "and who comes then is seen as ever");
+  first.Start(400'000, /*nothing_before=*/true);
+  first.Seen(400'001);
+  first.Start(400'002, /*nothing_before=*/true);
+  Check(!first.Quiet(400'002), "and it does not start again");
+  watch.Start(800'000);
+  Check(!watch.Quiet(1'099'999) && watch.Quiet(1'100'000), "starts from nothing");
+  Check(!watch.Quiet(700'000), "a clock that went back");
+
+  g_section = "open late";
+  Check(!LateDownloadOpenRefusal(DownloadOpenLastFacts(), false).empty(), "nothing said, nothing opened");
+  DownloadOpenLastFacts good;
+  good.in_downloads = true;
+  good.opened = false;
+  good.list_in_force = true;
+  CheckEq(LateDownloadOpenRefusal(good, false), "", "all is as it was");
+  CheckEq(LateDownloadOpenRefusal(good, true), kProgramsSwitchMessage, "Run my programs was turned off");
+  good.programs_allowed = true;
+  CheckEq(LateDownloadOpenRefusal(good, true), "", "or not");
+  DownloadOpenLastFacts late = good;
+  late.in_downloads = false;
+  CheckEq(LateDownloadOpenRefusal(late, false), "the download was changed or removed while the file was read", "removed");
+  late = good;
+  late.opened = true;
+  CheckEq(LateDownloadOpenRefusal(late, false), "it was opened while the file was read", "opened by the person");
+  late = good;
+  late.list_in_force = false;
+  CheckEq(LateDownloadOpenRefusal(late, false), "Safe Browsing was turned off or got a new list while the file was read", "a stale proof");
+}
+
+// The answer for a content given whole, cut in two at every place, and byte by byte, which must not matter.
+bool ContentMatches(const std::string& name, std::string_view content) {
+  const auto in_parts = [&](size_t first, size_t rest) {
+    DownloadContentCheck check(name);
+    check.Add(content.substr(0, first));
+    for (size_t at = first; at < content.size(); at += rest) check.Add(content.substr(at, rest));
+    return check.Matches();
+  };
+  const bool whole = in_parts(content.size(), 1);
+  Check(in_parts(0, 1) == whole, "byte by byte: " + name);
+  if (content.size() <= 100) {
+    for (size_t cut = 1; cut < content.size(); ++cut) Check(in_parts(cut, content.size()) == whole, "in two parts: " + name);
+  }
+  return whole;
+}
+
+// What a file holds against what its name says.
+void Contents() {
+  g_section = "contents";
+  const auto bytes = [](std::string_view text) { return std::string(text); };
+  const std::string mp4 = bytes({"\0\0\0\x18" "ftypisom\0\0\2\0isommp42", 24}) + "rest";
+  const std::string m4a = bytes({"\0\0\0\x14" "ftypM4A \0\0\0\0isom", 20});
+  const std::string quicktime = bytes({"\0\0\0\x14" "ftypqt  \0\0\0\0qt  ", 20});
+  const std::string avif = bytes({"\0\0\0\x18" "ftypavif\0\0\0\0mif1miaf", 24});
+  const std::string heic = bytes({"\0\0\0\x18" "ftypmif1\0\0\0\0mif1heic", 24});
+  const std::string bmp = bytes({"BM\x46\0\0\0\0\0\0\0\x36\0\0\0\x28\0\0\0more", 22});
+  const std::string webm = bytes({"\x1A\x45\xDF\xA3\x8B\x42\x86\x81\1\x42\x82\x84webm", 16});
+  const std::string matroska = bytes({"\x1A\x45\xDF\xA3\x9F\x42\x86\x81\1\x42\x82\x88matroska", 20});
+  const std::string png = bytes({"\x89PNG\r\n\x1a\n\0\0\0\x0DIHDR\0\0\0\1\0\0\0\2\x08\6\0\0\0crc!", 33});
+  const std::string gif = bytes({"GIF89a\1\0\1\0\x80\0\0rgbRGB\x21\xF9", 21});
+  const std::string pdf = "%PDF-1.7\n";
+  const std::string wav = bytes({"RIFF\1\0\0\0WAVEfmt \x10\0\0\0", 20});
+  const std::string flac = bytes({"fLaC\0\0\0\x22", 8});
+  const std::string ogg = bytes({"OggS\0\2\0\0\0\0\0\0\0\0\1\2\3\4\0\0\0\0\5\6\7\x08\1\x1E", 28});
+  const std::string webp = bytes({"RIFF\1\0\0\0WEBPVP8 ", 16});
+  const std::string tif = bytes({"II*\0\x08\0\0\0", 8});
+  const std::string jpg = bytes({"\xFF\xD8\xFF\xE0\0\x10JFIF", 10});
+  const std::string id3 = bytes({"ID3\4\0\0\0\0\0\0", 10});
+  const std::vector<std::pair<std::string, std::string>> good = {
+      {"png", png}, {"jpg", jpg}, {"jpeg", bytes({"\xFF\xD8\xFF\xE1\1\0Exif", 10})}, {"gif", gif}, {"gif", bytes({"GIF87a\1\0\1\0\0\0\0,", 14})}, {"webp", webp},
+      {"bmp", bmp}, {"tif", tif}, {"tiff", bytes({"MM\0*\0\0\0\x08", 8})}, {"avif", avif}, {"heic", heic}, {"heif", heic}, {"txt", "Hello.\n"},
+      {"log", "12:00 started\r\n\t42 \xE2\x82\xAC\n"}, {"pdf", pdf}, {"mp4", mp4}, {"m4v", mp4}, {"m4a", m4a}, {"mp3", id3},
+      {"mp3", bytes({"\xFF\xFB\x90\x64\0\0\0\0\0\0", 10})}, {"wav", wav}, {"flac", flac}, {"webm", webm}, {"ogg", ogg}};
+  for (const auto& [extension, content] : good) {
+    Check(ContentMatches("a." + extension, content), "is " + extension);
+    Check(ContentMatches("A." + extension, content + "more"), "is " + extension + ", when there is more of it");
+    Check(DownloadTypeOpens("a." + extension, true), "a type that opens: " + extension);
+    // Under every other name it is not that type, but for the names of one format.
+    for (const auto& [other, unused] : good) {
+      const auto family = [](const std::string& type) {
+        if (type == "jpeg") return std::string("jpg");
+        if (type == "tiff") return std::string("tif");
+        if (type == "log") return std::string("txt");
+        if (type == "heif") return std::string("heic");
+        if (type == "m4v" || type == "m4a") return std::string("mp4");
+        return type;
+      };
+      // AVIF names HEIF's own brand too: an image under the name of an image.
+      if (family(other) == family(extension) || (extension == "avif" && family(other) == "heic")) continue;
+      Check(!ContentMatches("a." + other, content), extension + " is not " + other);
+    }
+    Check(!ContentMatches("a." + extension, "") && !ContentMatches("a." + extension, std::string(1, '\0')), "nothing is no " + extension);
+    // Not a byte more is read than there is.
+    if (extension != "txt" && extension != "log") {
+      for (size_t size = 0; size < std::min<size_t>(content.size(), 6); ++size) Check(!ContentMatches("a." + extension, content.substr(0, size)), "the start alone is no " + extension);
+    }
+    Check(!ContentMatches("a", content) && !ContentMatches("a." + extension + ".zip", content), "the last extension says: " + extension);
+  }
+  // Every type that opens has a check of its own: what no format starts with is refused for each.
+  for (const std::string extension : {"png", "jpg", "jpeg", "gif", "webp", "heic", "heif", "bmp", "tif", "tiff", "avif", "txt", "log", "pdf", "mp3", "m4a", "wav", "flac", "mp4", "m4v", "webm", "ogg"}) {
+    Check(!ContentMatches("a." + extension, bytes({"\xCF\xFA\xED\xFE\7\0\0\1\0\0\0\0\0\0\0\0\0\0\0\0", 20})), "a program named ." + extension);
+    Check(!ContentMatches("a." + extension, "<!DOCTYPE html><script>1</script>"), "a page named ." + extension);
+    Check(!ContentMatches("a." + extension, "PK\3\4 and more of the archive"), "an archive named ." + extension);
+  }
+  Check(!ContentMatches("a.mp4", quicktime), "QuickTime alone is no MP4");
+  Check(!ContentMatches("a.webm", matroska), "other Matroska is no WebM");
+  Check(!ContentMatches("a.bmp", "BMW is a maker of cars"), "two letters are no picture");
+  std::string reserved = bmp;
+  reserved[7] = 'x';
+  Check(!ContentMatches("a.bmp", reserved), "nor is one whose empty fields are not empty");
+  Check(!ContentMatches("a.mp4", mp4.substr(0, 20)), "a first box that is cut off");
+  Check(!ContentMatches("a.mp3", bytes({"\xFF\xFE" "a\0b\0c\0d\0", 10})), "a UTF-16 mark is no MP3 frame");
+
+  g_section = "contents text";
+  const auto text = [](std::string_view content) { return ContentMatches("a.txt", content); };
+  for (const std::string_view content : {"<html>", "<!doctype html>", "<?xml version=\"1.0\"?>", "</p>", "  \r\n\t<Body>", "\xEF\xBB\xBF<html>", "\xEF\xBB\xBF \n<a>", "{\\rtf1 x}", " {\\rtf1 x}", "%PDF-1.4",
+                                         "#!/bin/sh\n", "a\x1b[31m", "a\x7f", "\xFF\xFEh\0i\0", "caf\xE9", "\xC0\xAF", "a\x08" "b"}) {
+    Check(!text(content), "not plain text: " + ShownText(content));
+  }
+  Check(!text(std::string_view("a\0b", 3)), "a zero byte");
+  for (const std::string_view content : {"a < b", "<", "< b", "<3 you", "<<<< HEAD", "a <html> tag", "\xEF\xBB\xBFhello", "caf\xC3\xA9", " \n", "{a}", "# heading", "page\fpage"}) {
+    Check(text(content), "plain text: " + ShownText(content));
+  }
+  for (const std::string_view cut : {"\xE2", "\xE2\x82", "\xF0\x9F\x98"}) Check(!text("a" + std::string(cut)), "a character that the file's own end cuts");
+  // To the last byte, wherever the parts end.
+  const std::string long_text(3 * kDownloadHeadBytes, 'a');
+  Check(text(long_text + "\xF0\x9F\x98\x80" + long_text), "a long text");
+  Check(!text(long_text + "\xFF"), "a bad byte far in");
+  Check(!text(long_text + std::string(1, '\0') + long_text), "a zero byte far in");
+  Check(!text(long_text + "\x1b]"), "a control character far in");
+  Check(!text(std::string(3 * kDownloadHeadBytes, ' ') + "<html>"), "a page after a lot of white space");
+  Check(!text(" \xEF\xBB\xBF\n<html>") && !text("\xEF\xBB\xBF\xEF\xBB\xBF<html>"), "or after byte order marks wherever they are");
+
+  g_section = "contents headers";
+  // Each with one field that no file of the kind has.
+  const auto with = [](std::string content, size_t at, std::string_view put) { return content.replace(at, put.size(), put); };
+  const auto is_no = [&](const std::string& extension, const std::string& content, const std::string& what) { Check(!ContentMatches("a." + extension, content), what); };
+  for (const auto& [extension, content] : good) {
+    if (extension == "txt" || extension == "log") continue;
+    const size_t at = content.substr(0, 3) == std::string(3, '\0') ? 4 : 0;  // ISO media has the size of its first box first
+    is_no(extension, with(content, at, "x"), "another signature: " + extension);
+  }
+  is_no("png", with(png, 11, "\x0E"), "a PNG whose first chunk has another size");
+  is_no("png", with(png, 12, "IDAT"), "or another name");
+  is_no("png", with(png, 19, std::string_view("\0", 1)), "no width");
+  is_no("png", with(png, 16, "\xFF"), "too much width");
+  is_no("png", with(png, 23, std::string_view("\0", 1)), "no height");
+  is_no("png", with(png, 20, "\xFF"), "too much height");
+  is_no("png", with(png, 24, "\3"), "a depth that does not exist");
+  is_no("png", with(png, 24, "\4"), "or not for its colours");
+  is_no("png", with(png, 25, "\5"), "colours that do not exist");
+  is_no("png", with(png, 26, "\1"), "another compression");
+  is_no("png", with(png, 27, "\1"), "another filter");
+  is_no("png", with(png, 28, "\2"), "another order of lines");
+  is_no("png", png.substr(0, 32), "a PNG cut in its header");
+  is_no("jpg", with(jpg, 3, "\xD9"), "a JPEG that ends as it starts");
+  is_no("jpg", with(jpg, 3, "\x01"), "a marker that cannot come first");
+  is_no("jpg", with(jpg, 5, "\1"), "a segment shorter than its own length");
+  is_no("gif", with(gif, 6, std::string_view("\0", 1)), "a GIF with no width");
+  is_no("gif", with(gif, 8, std::string_view("\0", 1)), "a GIF with no height");
+  is_no("gif", with(gif, 19, "x"), "a GIF with neither image nor extension after its colours");
+  is_no("gif", gif.substr(0, 19), "a GIF that ends in its colours");
+  is_no("webp", with(webp, 12, "ALPH"), "a WebP that starts with another chunk");
+  is_no("tif", with(tif, 4, "\7"), "a TIFF whose directory is in its header");
+  is_no("pdf", "%PDF-x.7\n", "a PDF of no version");
+  is_no("wav", with(wav, 13, "\1"), "a WAV whose first chunk has no name");
+  is_no("flac", with(flac, 4, "\1"), "a FLAC that starts with another block");
+  is_no("flac", with(flac, 7, "\x21"), "or one of another size");
+  // `fields` in a header of their own size.
+  const auto ebml = [](std::string_view fields) { return std::string("\x1A\x45\xDF\xA3") + static_cast<char>(0x80 | fields.size()) + std::string(fields); };
+  is_no("webm", with(webm, 10, "\x83"), "a WebM with the word in another field");
+  is_no("webm", ebml("webm\x42\x82\x88matroska"), "or before the field");
+  is_no("webm", ebml("\x42\x82\x88matroska\x42\x83\x84webm"), "or in a field after it");
+  is_no("webm", ebml("\x42\x82\x88matroska") + "webm", "or after the header");
+  is_no("webm", ebml("\x42\x82\x88webmwebm"), "a longer type that starts as it");
+  is_no("webm", ebml("\x42\x82\x83webm"), "a shorter one");
+  is_no("webm", ebml("\x42\x82\x84webm\x42\x82\x88matroska"), "two types");
+  is_no("webm", ebml("\x42\x82\x85webm"), "a field that is longer than its header");
+  is_no("webm", ebml("\x42\x86\x81\1"), "a header with no type");
+  is_no("webm", with(webm, 4, "\x8C"), "a header that is longer than the file");
+  is_no("webm", with(webm, 4, "\xFF"), "or of no known length");
+  is_no("webm", "\x1A\x45\xDF\xA3\xFF\x42\x82\x84webm\xEC\xF6" + std::string(118, 'x'), "also when the file goes on as far as that reads");
+  Check(ContentMatches("a.webm", ebml("\x42\x82\x84webm\xEC\xF5" + std::string(117, 'x'))), "a header of nearly that size");
+  is_no("webm", ebml("\x42\x82\x88matroska\x42\x82\x84webm"), "two types the other way round");
+  is_no("webm", ebml("\x08name\x80\x42\x82\x84webm"), "a field whose name is too long");
+  is_no("webm", ebml(std::string_view("\0webm", 5)), "a number that never ends");
+  Check(ContentMatches("a.webm", ebml(std::string_view("\x42\x82\x86webm\0\0", 9))), "a type filled up with zeros");
+  Check(ContentMatches("a.webm", bytes({"\x1A\x45\xDF\xA3\x01\0\0\0\0\0\0\x08\x42\x82\x40\x04webm", 20}) + "more"), "lengths of eight and of two bytes");
+  is_no("ogg", with(ogg, 5, std::string_view("\0", 1)), "an Ogg that starts in the middle");
+  is_no("ogg", with(ogg, 18, "\1"), "or on another page");
+  is_no("ogg", with(ogg, 26, std::string_view("\0", 1)), "or with an empty one");
+  is_no("mp3", with(id3, 3, "\7"), "an ID3 tag of no version");
+  is_no("mp3", with(id3, 6, "\x80"), "or with a size that cannot be");
+
+  g_section = "open bound";
+  DownloadOpenLimit limit;
+  const auto open_one = [&](int64_t now) {
+    if (!limit.Reserve(now)) return false;
+    limit.Opened(now);
+    return true;
+  };
+  Check(open_one(1000) && open_one(1000) && open_one(2000), "three files");
+  Check(!open_one(2000) && !open_one(60999), "and not a fourth in that minute");
+  Check(open_one(61000) && open_one(61000) && !open_one(61999), "each is free again a minute after its own opening");
+  Check(open_one(62000) && !open_one(62000), "one by one");
+  Check(!open_one(0), "a clock that went back frees nothing");
+  DownloadOpenLimit reading;
+  Check(reading.Reserve(0) && reading.Reserve(0) && reading.Reserve(0) && !reading.Reserve(0), "no more than three are read at a time");
+  Check(!reading.Reserve(10 * kDownloadOpenWindowMs), "however long they take");
+  reading.Release();
+  Check(reading.Reserve(0) && !reading.Reserve(0), "one that is not opened gives its place back");
+  reading.Opened(0);
+  Check(!reading.Reserve(1), "one that is opened keeps it");
+  Check(reading.Reserve(kDownloadOpenWindowMs) && !reading.Reserve(kDownloadOpenWindowMs), "for a minute");
+  DownloadOpenLimit unused;
+  unused.Release();
+  Check(unused.Reserve(0) && unused.Reserve(0) && unused.Reserve(0) && !unused.Reserve(0), "a place given back twice is not two");
+
+  g_section = "open status";
+  DownloadOpenStatus status;
+  CheckEq(status.text(), "", "nothing to say");
+  const int64_t older = status.Start();
+  const int64_t newer = status.Start();
+  status.Refused(newer, "the newer one was refused");
+  status.Opened(older);
+  CheckEq(status.text(), "the newer one was refused", "an older opening's late success clears nothing");
+  status.Refused(older, "the older one was refused");
+  CheckEq(status.text(), "the newer one was refused", "nor does its late refusal say anything");
+  const int64_t newest = status.Start();
+  status.Opened(newest);
+  CheckEq(status.text(), "", "a newer success does");
+  status.Refused(newest, "macOS did not open it");
+  CheckEq(status.text(), "macOS did not open it", "and the last word about one download counts");
 }
 
 // ---- Cleaning up ----
@@ -1500,6 +1846,8 @@ int main(int argc, char** argv) {
   Names();
   Folders();
   Opening();
+  OpeningSteps();
+  Contents();
   Cleanup();
   if (argc > 1) Shipped(argv[1]);
   std::printf("%d checks, %d failures\n", g_checks, g_failures);

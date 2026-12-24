@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <span>
 #include <utility>
 
@@ -621,6 +622,15 @@ const std::string* FolderWordInput(std::string_view folder, const PlaceInputs& p
 
 std::string FolderNotUsed(std::string_view reason) { return "the folder is not used: " + std::string(reason); }
 
+// "<name>.app", with or without a slash at the end.
+bool IsMacApp(std::string_view path) {
+  while (path.size() > 1 && path.back() == '/') path.remove_suffix(1);
+  const size_t slash = path.rfind('/');
+  return slash != std::string_view::npos && EndsWithExtension(path.substr(slash + 1), "app");
+}
+
+constexpr char kOpenWithNeedsApp[] = "open_with opens files with an app; for a program, use a download-finished hook";
+
 // What this computer can already say about a rule that reads cleanly.
 void CheckPlaces(const DownloadRule& rule, const PlaceInputs& places, const std::string& label, Warnings* warnings) {
   if (!rule.folder.empty()) {
@@ -644,7 +654,11 @@ void CheckPlaces(const DownloadRule& rule, const PlaceInputs& places, const std:
   }
   if (!rule.open_with.empty() && rule.open_with != kOpenWithDefault) {
     const ResolvedPlace place = ResolvePlace(rule.open_with, places, PlaceUse::kPath);
-    if (place.reason == PlaceReason::kUnknownName) warnings->Add(label + place.message);
+    if (place.reason == PlaceReason::kUnknownName) {
+      warnings->Add(label + place.message);
+    } else if (places.os == Os::kMac && !IsMacApp(place.path)) {
+      warnings->Add(label + kOpenWithNeedsApp);
+    }
   }
 }
 
@@ -855,22 +869,290 @@ bool ConfirmDownloadFolder(DownloadPlan* plan, const ResolvedFolder& folder) {
   return false;
 }
 
+namespace {
+
+// ---- What a file starts with ----
+
+constexpr std::string_view kAvifBrands[] = {"avif", "avis"};
+constexpr std::string_view kHeifBrands[] = {"heic", "heix", "heim", "heis", "hevc", "hevx", "mif1", "msf1"};
+constexpr std::string_view kMp4Brands[] = {"isom", "iso2", "iso3", "iso4", "iso5", "iso6", "iso7", "iso8", "iso9", "mp41", "mp42", "mp71", "avc1", "dash", "M4V ", "M4VH", "M4VP", "M4A ", "M4B "};
+
+uint32_t ByteAt(std::string_view bytes, size_t at) { return static_cast<unsigned char>(bytes[at]); }
+// A number of four bytes, the highest first or the lowest first.
+uint32_t BigEndianAt(std::string_view bytes, size_t at) { return (ByteAt(bytes, at) << 24) | (ByteAt(bytes, at + 1) << 16) | (ByteAt(bytes, at + 2) << 8) | ByteAt(bytes, at + 3); }
+uint32_t LittleEndianAt(std::string_view bytes, size_t at) { return ByteAt(bytes, at) | (ByteAt(bytes, at + 1) << 8) | (ByteAt(bytes, at + 2) << 16) | (ByteAt(bytes, at + 3) << 24); }
+
+// An ISO media file whose first box, `ftyp`, names one of `brands`, as its main one or as one it is compatible with.
+bool HasBrand(std::string_view head, std::span<const std::string_view> brands) {
+  if (head.size() < 16 || head.substr(4, 4) != "ftyp") return false;
+  const size_t box = BigEndianAt(head, 0);
+  if (box < 16 || box > head.size()) return false;
+  for (size_t at = 8; at + 4 <= box; at += 4) {
+    if (at == 12) continue;  // the minor version
+    if (std::find(brands.begin(), brands.end(), head.substr(at, 4)) != brands.end()) return true;
+  }
+  return false;
+}
+
+// "BM", the two reserved fields empty, and a picture header of a size that exists. Two letters alone would let text through.
+bool IsBmp(std::string_view head) {
+  if (head.size() < 18 || !head.starts_with("BM") || head.substr(6, 4) != std::string_view("\0\0\0\0", 4)) return false;
+  constexpr std::array<uint32_t, 7> kHeaderSizes = {12, 40, 52, 56, 64, 108, 124};
+  const uint32_t size = LittleEndianAt(head, 14);
+  return std::find(kHeaderSizes.begin(), kHeaderSizes.end(), size) != kHeaderSizes.end();
+}
+
+// An ID3 tag, or the header of an MPEG layer III frame.
+bool IsMp3(std::string_view head) {
+  if (head.size() < 10) return false;
+  if (head.starts_with("ID3")) {
+    // A version there is, and a size whose bytes have no high bit.
+    return ByteAt(head, 3) >= 2 && ByteAt(head, 3) <= 4 && ByteAt(head, 4) != 0xFF && ((ByteAt(head, 6) | ByteAt(head, 7) | ByteAt(head, 8) | ByteAt(head, 9)) & 0x80) == 0;
+  }
+  const uint32_t second = ByteAt(head, 1);
+  const uint32_t third = ByteAt(head, 2);
+  const bool sync = ByteAt(head, 0) == 0xFF && (second & 0xE0) == 0xE0;
+  const bool version = (second & 0x18) != 0x08;
+  const bool layer = (second & 0x06) == 0x02;
+  const bool rates = (third & 0xF0) != 0xF0 && (third & 0xF0) != 0 && (third & 0x0C) != 0x0C;
+  return sync && version && layer && rates;
+}
+
+// The signature and the IHDR chunk, which is always the first: a size, and a kind of pixel that exists.
+bool IsPng(std::string_view head) {
+  if (head.size() < 33 || !head.starts_with("\x89PNG\r\n\x1a\n") || BigEndianAt(head, 8) != 13 || head.substr(12, 4) != "IHDR") return false;
+  const uint32_t width = BigEndianAt(head, 16);
+  const uint32_t height = BigEndianAt(head, 20);
+  if (width == 0 || width > 0x7FFFFFFF || height == 0 || height > 0x7FFFFFFF) return false;
+  const uint32_t depth = ByteAt(head, 24);
+  const uint32_t color = ByteAt(head, 25);
+  const bool grey = color == 0 && (depth == 1 || depth == 2 || depth == 4 || depth == 8 || depth == 16);
+  const bool palette = color == 3 && (depth == 1 || depth == 2 || depth == 4 || depth == 8);
+  const bool direct = (color == 2 || color == 4 || color == 6) && (depth == 8 || depth == 16);
+  return (grey || palette || direct) && ByteAt(head, 26) == 0 && ByteAt(head, 27) == 0 && ByteAt(head, 28) <= 1;
+}
+
+// The start mark, then a marker that can come first, with a length of its own.
+bool IsJpeg(std::string_view head) {
+  if (head.size() < 6 || !head.starts_with("\xFF\xD8\xFF")) return false;
+  const uint32_t marker = ByteAt(head, 3);
+  return marker >= 0xC0 && marker <= 0xFE && (marker < 0xD0 || marker > 0xD9) && ((ByteAt(head, 4) << 8) | ByteAt(head, 5)) >= 2;
+}
+
+// The header, a size, the colour table if it says there is one, and then an image, an extension or the end.
+bool IsGif(std::string_view head) {
+  if (head.size() < 13 || !(head.starts_with("GIF87a") || head.starts_with("GIF89a"))) return false;
+  if ((ByteAt(head, 6) | ByteAt(head, 7)) == 0 || (ByteAt(head, 8) | ByteAt(head, 9)) == 0) return false;
+  const uint32_t flags = ByteAt(head, 10);
+  const size_t next = 13 + ((flags & 0x80) != 0 ? size_t{3} << ((flags & 7) + 1) : 0);
+  return head.size() > next && (head[next] == 0x2C || head[next] == 0x21 || head[next] == 0x3B);
+}
+
+bool IsWebp(std::string_view head) {
+  if (head.size() < 16 || !head.starts_with("RIFF") || head.substr(8, 4) != "WEBP") return false;
+  const std::string_view chunk = head.substr(12, 4);
+  return chunk == "VP8 " || chunk == "VP8L" || chunk == "VP8X";
+}
+
+// Either byte order, and a first directory that starts after the header.
+bool IsTiff(std::string_view head) {
+  if (head.size() < 8) return false;
+  if (head.starts_with(std::string_view("II*\0", 4))) return LittleEndianAt(head, 4) >= 8;
+  return head.starts_with(std::string_view("MM\0*", 4)) && BigEndianAt(head, 4) >= 8;
+}
+
+bool IsPdf(std::string_view head) {
+  const auto digit = [head](size_t at) { return head[at] >= '0' && head[at] <= '9'; };
+  return head.size() >= 8 && head.starts_with("%PDF-") && digit(5) && head[6] == '.' && digit(7);
+}
+
+// A first chunk with a name.
+bool IsWav(std::string_view head) {
+  if (head.size() < 20 || !head.starts_with("RIFF") || head.substr(8, 4) != "WAVE") return false;
+  const std::string_view chunk = head.substr(12, 4);
+  return std::all_of(chunk.begin(), chunk.end(), [](char c) { return c >= 0x20 && c < 0x7F; });
+}
+
+// The first block is the stream's own description, which has one size.
+bool IsFlac(std::string_view head) {
+  return head.size() >= 8 && head.starts_with("fLaC") && (ByteAt(head, 4) & 0x7F) == 0 && (BigEndianAt(head, 4) & 0xFFFFFF) == 34;
+}
+
+// An EBML header whose document type (element 42 82) is "webm".
+// One number of EBML at `*at`, which moves past it: the zero bits before the first 1 say how many bytes follow. An element's name keeps that 1 bit, a length does not.
+// Nothing when the number does not end in `bytes`, is longer than `longest`, or is a length that says it is not known.
+std::optional<uint64_t> EbmlNumber(std::string_view bytes, size_t* at, size_t longest, bool name) {
+  if (*at >= bytes.size()) return std::nullopt;
+  const auto first = static_cast<uint8_t>(bytes[*at]);
+  const auto length = static_cast<size_t>(std::countl_zero(first)) + 1;
+  if (length > longest || bytes.size() - *at < length) return std::nullopt;
+  const uint64_t mark = uint64_t{1} << (7 * length);
+  uint64_t value = 0;
+  for (size_t i = 0; i < length; ++i) value = (value << 8) | ByteAt(bytes, *at + i);
+  *at += length;
+  if (name) return value;
+  value &= mark - 1;
+  if (value == mark - 1) return std::nullopt;
+  return value;
+}
+
+// The first element is the header, and the header's own DocType says "webm" (other Matroska says "matroska").
+bool IsWebm(std::string_view head) {
+  constexpr uint64_t kHeader = 0x1A45DFA3;
+  constexpr uint64_t kDocType = 0x4282;
+  size_t at = 0;
+  if (EbmlNumber(head, &at, 4, /*name=*/true) != kHeader) return false;
+  const std::optional<uint64_t> size = EbmlNumber(head, &at, 8, /*name=*/false);
+  if (!size || *size > head.size() - at) return false;
+  const std::string_view header = head.substr(at, static_cast<size_t>(*size));
+  bool webm = false;
+  for (size_t next = 0; next < header.size();) {
+    const std::optional<uint64_t> element = EbmlNumber(header, &next, 4, /*name=*/true);
+    const std::optional<uint64_t> length = element ? EbmlNumber(header, &next, 8, /*name=*/false) : std::nullopt;
+    if (!length || *length > header.size() - next) return false;
+    std::string_view value = header.substr(next, static_cast<size_t>(*length));
+    next += static_cast<size_t>(*length);
+    if (element != kDocType) continue;
+    // A text may be filled up with zeros. Two answers are none.
+    while (value.ends_with('\0')) value.remove_suffix(1);
+    if (webm || value != "webm") return false;
+    webm = true;
+  }
+  return webm;
+}
+
+// The first page of a stream: version 0, the mark of a beginning, page number 0, and something in it.
+bool IsOgg(std::string_view head) {
+  return head.size() >= 28 && head.starts_with(std::string_view("OggS\0\2", 6)) && LittleEndianAt(head, 18) == 0 && ByteAt(head, 26) > 0;
+}
+
+// How much of `text` ends with a whole character. The start of one at the very end is left for the next part.
+size_t WholeCharacters(std::string_view text) {
+  size_t cut = text.size();
+  while (cut > 0 && text.size() - cut < 3 && (ByteAt(text, cut - 1) & 0xC0) == 0x80) --cut;
+  return cut > 0 && ByteAt(text, cut - 1) >= 0xC0 ? cut - 1 : text.size();
+}
+
+bool HasUnprintable(std::string_view text) {
+  return std::any_of(text.begin(), text.end(), [](char c) {
+    const unsigned char byte = static_cast<unsigned char>(c);
+    return (byte < 0x20 && c != '\t' && c != '\n' && c != '\r' && c != '\f') || byte == 0x7F;
+  });
+}
+
+// Whether a text that starts so may be shown by its viewer as something else than text. `start` has no white space and no byte order mark before it.
+bool StartsAsAnotherType(std::string_view start) {
+  if (start.starts_with("{\\rtf") || start.starts_with("%PDF") || start.starts_with("#!")) return true;
+  if (start.size() < 2 || start.front() != '<') return false;
+  const char next = Lower(start[1]);
+  return (next >= 'a' && next <= 'z') || next == '!' || next == '?' || next == '/';
+}
+
+constexpr size_t kTextStartBytes = 5;  // as many as StartsAsAnotherType looks at
+
+}  // namespace
+
 bool DownloadTypeOpens(std::string_view file_name, bool in_named_app) {
   const auto ends = [file_name](std::string_view extension) { return EndsWithExtension(file_name, extension); };
   if (std::any_of(std::begin(kOpensByDefault), std::end(kOpensByDefault), ends)) return true;
   return in_named_app && std::any_of(std::begin(kOpensInNamedApp), std::end(kOpensInNamedApp), ends);
 }
 
+DownloadContentCheck::DownloadContentCheck(std::string_view file_name) : file_name_(file_name), text_(EndsWithExtension(file_name, "txt") || EndsWithExtension(file_name, "log")) {}
+
+void DownloadContentCheck::Add(std::string_view part) {
+  if (part.empty()) return;
+  empty_ = false;
+  if (!text_) {
+    if (head_.size() < kDownloadHeadBytes) head_.append(part.substr(0, kDownloadHeadBytes - head_.size()));
+    return;
+  }
+  if (bad_text_) return;
+  for (const char c : part) {
+    if (start_.size() >= kTextStartBytes) break;
+    if (start_.empty() && (c == ' ' || c == '\t' || c == '\r' || c == '\n' || c == '\f')) continue;
+    start_ += c;
+    if (start_ == "\xEF\xBB\xBF") start_.clear();
+  }
+  pending_.append(part);
+  const size_t whole = WholeCharacters(pending_);
+  const std::string_view text = std::string_view(pending_).substr(0, whole);
+  bad_text_ = !internal::ValidUtf8(text) || HasUnprintable(text);
+  pending_.erase(0, whole);
+}
+
+bool DownloadContentCheck::Matches() const {
+  if (empty_) return false;
+  // What is pending is the file's last character, or the start of one that never ended.
+  if (text_) return !bad_text_ && internal::ValidUtf8(pending_) && !StartsAsAnotherType(start_);
+  const std::string_view head = head_;
+  const auto is = [this](std::string_view extension) { return EndsWithExtension(file_name_, extension); };
+  if (is("png")) return IsPng(head);
+  if (is("jpg") || is("jpeg")) return IsJpeg(head);
+  if (is("gif")) return IsGif(head);
+  if (is("webp")) return IsWebp(head);
+  if (is("bmp")) return IsBmp(head);
+  if (is("tif") || is("tiff")) return IsTiff(head);
+  if (is("avif")) return HasBrand(head, kAvifBrands);
+  if (is("heic") || is("heif")) return HasBrand(head, kHeifBrands);
+  if (is("pdf")) return IsPdf(head);
+  if (is("mp4") || is("m4v") || is("m4a")) return HasBrand(head, kMp4Brands);
+  if (is("mp3")) return IsMp3(head);
+  if (is("wav")) return IsWav(head);
+  if (is("flac")) return IsFlac(head);
+  if (is("webm")) return IsWebm(head);
+  if (is("ogg")) return IsOgg(head);
+  return false;
+}
+
+void DownloadProgramWatch::Start(int64_t now_ms, bool nothing_before) {
+  if (!since_ms_) since_ms_ = nothing_before ? now_ms - kDownloadProgramQuietMs : now_ms;
+}
+
+void DownloadProgramWatch::Seen(int64_t now_ms) {
+  if (since_ms_) since_ms_ = now_ms;
+}
+
+bool DownloadProgramWatch::Quiet(int64_t now_ms, int64_t quiet_ms) const { return since_ms_ && now_ms - *since_ms_ >= quiet_ms; }
+
+bool DownloadOpenLimit::Reserve(int64_t now_ms) {
+  std::erase_if(opened_ms_, [now_ms](int64_t then) { return now_ms - then >= kDownloadOpenWindowMs; });
+  if (reserved_ + opened_ms_.size() >= kMaxDownloadsOpened) return false;
+  ++reserved_;
+  return true;
+}
+
+void DownloadOpenLimit::Release() {
+  if (reserved_ > 0) --reserved_;
+}
+
+void DownloadOpenLimit::Opened(int64_t now_ms) {
+  Release();
+  opened_ms_.push_back(now_ms);
+}
+
+void DownloadOpenStatus::Say(int64_t number, std::string text) {
+  if (number < said_) return;
+  said_ = number;
+  text_ = std::move(text);
+}
+
 DownloadOpenDecision DecideDownloadOpen(std::string_view open_with, const DownloadOpenFacts& facts, const PlaceInputs& places) {
   if (open_with.empty()) return DownloadOpenDecision();
   if (facts.off_the_record) return Refused("private and guest windows open nothing");
   if (!facts.completed) return Refused("the download is not complete");
+  if (facts.by_program) return Refused("an extension, a script or a debugger may have started the download");
+  if (!facts.programs_quiet) return Refused("a debugger or a script was on a page in the last five minutes, or may have been");
+  if (!facts.user_gesture) return Refused("no click of yours started the download");
+  if (facts.interrupted) return Refused("the download was interrupted and went on later");
+  if (facts.from_service_worker) return Refused("the site's service worker made the download, so where it came from is not known");
   if (facts.danger == DownloadDanger::kWarned) return Refused("Crescent warned about this file");
-  if (facts.danger != DownloadDanger::kNotDangerous) return Refused("the file has not been checked");
-  if (!facts.url_check_passed) return Refused("Safe Browsing did not check where the file came from");
+  if (facts.danger != DownloadDanger::kNotDangerous) return Refused("there is no answer about this download yet");
+  if (!facts.url_check_passed) return Refused(kDownloadAddressesNotLookedUp);
   if (facts.security == DownloadSecurity::kInsecure) return Refused("the download was not secure");
   if (facts.security != DownloadSecurity::kSecure) return Refused("it is not known whether the download was secure");
   if (!facts.every_hop_secure) return Refused("a step of the download was not secure");
+  if (!facts.local_volume) return Refused(kDownloadNotOnLocalVolume);
   if (!IsAbsolutePath(places.os, facts.file_path)) return Refused("the file is not known");
   if (places.os == Os::kWindows && !IsPlainWindowsPath(facts.file_path)) return Refused("its path is not a plain Windows path");
   if (!facts.written.Known() || !facts.regular || facts.at_path != facts.written) return Refused("it is not known to be the file that was downloaded");
@@ -892,6 +1174,8 @@ DownloadOpenDecision DecideDownloadOpen(std::string_view open_with, const Downlo
     return Refused("Crescent does not open this type of file for a rule");
   }
   if (!facts.type_opens_by_itself) return Refused("Crescent does not open this type of file by itself");
+  if (!facts.content_matches) return Refused("what is in the file is not what its name says");
+  if (places.os == Os::kMac && !facts.quarantined) return Refused("the file does not have macOS's quarantine mark");
   DownloadOpenDecision decision;
   if (named_app) {
     if (!IsNamedPlaceOnly(open_with)) return Refused("open_with must be \"default\" or {path:name}");
@@ -899,10 +1183,32 @@ DownloadOpenDecision DecideDownloadOpen(std::string_view open_with, const Downlo
     if (!refusal.empty()) return Refused(refusal);
     const ResolvedPlace place = ResolvePlace(open_with, places, PlaceUse::kPath);
     if (!place.ok) return Refused(place.message.empty() ? std::string("the program is not a full path") : place.message);
+    if (places.os == Os::kMac && !IsMacApp(place.path)) return Refused(kOpenWithNeedsApp);
     decision.program = place.path;
   }
   decision.open = true;
   return decision;
+}
+
+std::string EarlyDownloadOpenRefusal(std::string_view open_with, DownloadOpenFacts facts, const PlaceInputs& places, bool looked_up) {
+  if (!looked_up) {
+    facts.url_check_passed = true;
+    facts.local_volume = true;
+  }
+  facts.written = facts.at_path = FileIdentity{0, 0, 1};
+  facts.regular = true;
+  facts.executable = false;
+  facts.content_matches = true;
+  facts.quarantined = true;
+  return DecideDownloadOpen(open_with, facts, places).refusal;
+}
+
+std::string LateDownloadOpenRefusal(const DownloadOpenLastFacts& facts, bool in_named_app) {
+  if (!facts.in_downloads) return "the download was changed or removed while the file was read";
+  if (facts.opened) return "it was opened while the file was read";
+  if (!facts.list_in_force) return "Safe Browsing was turned off or got a new list while the file was read";
+  if (in_named_app && !facts.programs_allowed) return kProgramsSwitchMessage;
+  return std::string();
 }
 
 int CleanAfterDaysOf(const DownloadsResolved& rules, std::string_view rule_id) {

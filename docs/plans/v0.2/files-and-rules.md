@@ -778,7 +778,7 @@ open_with = "{path:preview}"
 | `type` | a file extension without the dot, a kind word, or a list of up to 20. Kinds: `image`, `video`, `audio`, `archive`, `document`, `installer` (a table in the core). Matched against the extension of the name Chromium chose. |
 | `folder` | a path as in 0.4 |
 | `name` | a template for the name without its extension: `{name}`, `{date}`, `{time}`, `{site}`, `{host}`. The extension is always the one Chromium chose. |
-| `open_with` | `"default"`, or `{path:name}` naming an app (macOS) or a program |
+| `open_with` | `"default"`, or `{path:name}` naming an app. macOS only so far. A program that is not an app is refused: use a `download-finished` hook |
 | `clean_after_days` | 1 to 365 |
 | `order`, `profile` | as for rules |
 
@@ -798,7 +798,7 @@ A rule needs `site` or `type`, and at least one of `folder`, `name`, `open_with`
 - A refused or unknown folder makes the rule inert: the download goes where it would without the rule, and the status says why.
 - A missing folder is created, with the folders above it, only below a folder that passed the checks.
 - **Names.** The filled name passes through Chromium's own cleaning. On top of that: a leading `.` becomes `_`, separators are removed, and the result is at most 200 bytes. If nothing is left, the original name is used.
-- **`open_with`** never opens a file that Chromium marks dangerous, insecure, or of a type it would not open by itself; never one Safe Browsing did not check, or with a step that was not secure; never in a private window. It opens only an allow-list of types: images and plain text with the system's app, and also PDF and some audio and video with an app the rule names. It runs once, when the download completes.
+- **`open_with`** never opens a file that Chromium marks dangerous, insecure, or of a type it would not open by itself; never one with an address that is on Safe Browsing's malware list or was not looked up there, or with a step that was not secure; never in a private window. It opens only an allow-list of types: images and plain text with the system's app, and also PDF and some audio and video with an app the rule names. It runs once, when the download completes, and asks for at most three openings a minute.
 - **Private and guest windows:** download rules do not apply.
 - **"Ask where to save each file" is on:** the rule's folder and name are what the Save panel starts with. The person's answer wins.
 
@@ -843,7 +843,7 @@ bool NoteCleanupFailure(CleanupRecord*, int64_t now_ms);
 - Completion: the watcher in `hooks_browser.cc` (`LookAtDownload`, which already finds the moment a download completes and skips private Profiles) calls the rule's completion step before `HookEvents::Get().DownloadFinished`.
 - Cleanup tick: the Archive's keeper (`archive_expiry_policy.h`: `ArchiveSweepIsDue`) may wake the sweep. The days are wall-clock days (`BeginCleanupSweep`), not `StepArchiveClock`'s.
 - **New** `trash_mac.mm` (`-[NSFileManager trashItemAtURL:resultingItemURL:error:]`).
-- `open_with`: `platform_util::OpenItem` for `default`; `NSWorkspace` with an app; a program through `ScriptRunner` (0.5).
+- `open_with`: `NSWorkspace` with a reference to the file that was checked, never a path, and an app chosen before that: the system's for the type (`default`) or the one the rule names. No program is started.
 
 ### Tests
 
@@ -1189,7 +1189,7 @@ Each is sized for one builder and one reviewer: at most about 1,500 changed line
 | **5.2** | Rules in the browser, part 1: `space` (link routing), `pin_to` (Cmd+D), Settings > Links list and the convert button | Browser | 1,300 | 5.1 |
 | **5.3** | Rules, part 2: `archive_after`, `keep_loaded`, `peek`, tags per tab | Browser | 900 | 5.2 |
 | **5.4** | `downloads_map`: match, folder safety, names, cleanup decision | Core | 1,100 | 3.1 |
-| **5.5** | Download rules in the browser: the target hunk, `open_with`, private windows | Browser | 1,000 | 5.4, 3.2 (for a program in `open_with`) |
+| **5.5** | Download rules in the browser: the target hunk, `open_with`, private windows | Browser | 1,000 | 5.4 |
 | **5.6** | Clean-after: records, the daily pass, the Trash helper, the Library mark | Browser | 800 | 5.5 |
 | **5.7** | `layout.toml`: `layout_map`, widget output reader, status | Core + small browser | 700 | 3.1 |
 | **5.8** | Modes: `modes_map`, the `modes/` folder in the service, overlay of settings, rules and layout, the Local State value | Core + browser | 1,400 | 5.1, 5.7 |

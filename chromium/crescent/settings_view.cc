@@ -46,6 +46,7 @@
 #include "crescent/profile_delete.h"
 #include "crescent/phone_sync_model.h"
 #include "crescent/default_browser.h"
+#include "crescent/download_rules.h"
 #include "ui/base/clipboard/scoped_clipboard_writer.h"
 #include "crescent/workspace_commands.h"
 #include "crescent/library_profile_observer.h"
@@ -5129,7 +5130,8 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
   void AnswerThemed(crescent::ThemedAnswer answer, crescent::ThemedChoice choice) {
     if (auto* themed = crescent::ThemedService::Get()) themed->Answer(std::move(answer), choice);
   }
-  // The hooks line, and after it (the same line, the same rule: only when something is wrong) the theme templates' (config::ThemedStatusLine).
+  // The hooks line, and after it (the same line, the same rule: only when something is wrong) the theme templates' (config::ThemedStatusLine) and why the last
+  // download a rule was to open was not opened (crescent/download_rules.h; as it was when the page was drawn or a config file last changed).
   std::u16string ConfigHooksText() const {
     auto* service = crescent::ConfigService::Get();
     if (!service) return std::u16string();
@@ -5137,6 +5139,7 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
     if (const auto& themed = service->themed_status()) {
       if (const std::string line = crescent::config::ThemedStatusLine(*themed); !line.empty()) text += (text.empty() ? "" : "  ·  ") + line;
     }
+    if (const std::string line = crescent::DownloadOpenStatusLine(); !line.empty()) text += (text.empty() ? "" : "  ·  ") + line;
     return base::UTF8ToUTF16(text);
   }
   // What the status line under the card says now: why there is no folder, what is being done, or how the files are.

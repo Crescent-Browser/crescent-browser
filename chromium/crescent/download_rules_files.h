@@ -11,7 +11,9 @@
 #include <optional>
 #include <string>
 
+#include "base/files/file.h"
 #include "base/files/file_path.h"
+#include "base/files/platform_file.h"
 #include <native/core/config/downloads_map.h>
 
 namespace crescent {
@@ -19,6 +21,11 @@ namespace crescent {
 // The largest download a record is made of: the file is read whole to show that it is the one that was downloaded. About two seconds from memory on an Apple
 // Silicon Mac, and as long as reading the file takes from a disk.
 inline constexpr int64_t kMaxRecordedDownloadBytes = int64_t{2} << 30;
+inline constexpr char kDownloadTooLargeToOpen[] = "the file is larger than 2 GiB";
+
+// Whether the file is on a volume that macOS calls local (MNT_LOCAL: a disk of this computer or one plugged into it, not one on the network). False when that cannot be
+// told, and on other systems, which open nothing. On a volume whose server does not answer this may never return, so ask it where nobody waits.
+bool IsOnLocalVolume(const base::FilePath& file);
 
 // What is at a path, following no link. `exists` is false when it is not there, and also when it could not be looked at.
 config::FileFacts LookAtDownloadFile(const base::FilePath& path);
@@ -95,6 +102,27 @@ struct DownloadRecordLook {
 // what is at the path is not, byte for byte, what was downloaded. The file is read through one handle, and its identity, size and times have to be the same before and
 // after. The folder is judged after that.
 DownloadRecordLook LookAtFinishedDownload(const config::DownloadPlan& plan, const FinishedDownload& download);
+
+// Reads `size` bytes from the start of `file`, and that it ends there: false when it is shorter, longer or cannot be read. The bytes' hash goes to `sha256`, as raw
+// bytes, and the bytes to `content`, which may be null.
+bool ReadDownloadedBytes(base::File* file, int64_t size, config::DownloadContentCheck* content, std::string* sha256);
+
+// A finished download, read whole through one handle that stays open, so that what opens it can be tied to that file and not to a path.
+struct DownloadToOpen {
+  DownloadToOpen();
+  DownloadToOpen(DownloadToOpen&&);
+  DownloadToOpen& operator=(DownloadToOpen&&);
+  ~DownloadToOpen();
+
+  config::DownloadOpenFacts facts;  // as given, with what the disk says filled in. What it does not say keeps the answer that refuses
+  std::string refusal;              // a reason that is about the folder or the size; empty: ask config::DecideDownloadOpen
+  base::FilePath path;              // the file, its folder resolved
+  base::ScopedPlatformFile file;    // the handle the bytes were read through; not valid when they are not what was downloaded
+};
+// What the disk says about a finished download a rule may open: it is byte for byte what was downloaded and is still at its path; its folder is `download.folder`
+// and the one that was checked (an empty `download.folder` is a place the person chose, which is not looked at); its execute bits, its quarantine mark, and whether what
+// is in it, seen in the one read that makes the hash, is what its name says.
+DownloadToOpen LookAtDownloadToOpen(const config::DownloadPlan& plan, const FinishedDownload& download, const config::DownloadOpenFacts& facts);
 
 // True while what is at `path` is a regular file with the identity, size and times of the record.
 bool HasRecordedFacts(const config::CleanupRecord& record, const base::FilePath& path);

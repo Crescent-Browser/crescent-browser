@@ -1,8 +1,10 @@
 // Copyright 2026 Crescent Authors. MIT License.
 // The download rules on a real file system (crescent/download_rules_files.h, download_cleanup.h): the folder and name at the target, each folder that is not used, the
-// second look, what a finished file has to show before it is recorded, and the sweep. Every file is in a temporary folder of this run. POSIX only.
+// second look, what a finished file has to show before it is recorded or opened, what a file held for opening means after a swap (macOS), and the sweep. No app is
+// started here. Every file is in a temporary folder of this run. POSIX only.
 #include <iostream>
 #include <string>
+#include <string_view>
 #include <utility>
 
 #include "base/at_exit.h"
@@ -18,13 +20,23 @@
 #include <native/core/config/toml.h>
 
 #if BUILDFLAG(IS_POSIX)
+#include <fcntl.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #include <algorithm>
 #include <array>
 #include <atomic>
 #include <chrono>
+#include <memory>
 #include <thread>
+#endif
+#if BUILDFLAG(IS_MAC)
+#include <sys/mount.h>
+#include <sys/param.h>
+#include <sys/xattr.h>
+
+#include "crescent/download_open_mac.h"
 #endif
 
 namespace {
@@ -242,6 +254,216 @@ void FinishedTests() {
   Check(!look.record && !look.notice.empty(), "another folder at the same path: no record, with a word");
   base::DeletePathRecursively(world.root);
 }
+
+// ---- Opening ----
+
+// The quarantine mark Chromium leaves on a finished download. Only macOS has one.
+bool Quarantine(const base::FilePath& file) {
+#if BUILDFLAG(IS_MAC)
+  constexpr std::string_view kMark = "0081;00000000;Crescent;";
+  return setxattr(file.value().c_str(), "com.apple.quarantine", kMark.data(), kMark.size(), 0, 0) == 0;
+#else
+  return true;
+#endif
+}
+
+// Everything Chromium answers for a download that may be opened. What the disk says is left as it starts.
+config::DownloadOpenFacts CleanFacts() {
+  config::DownloadOpenFacts facts;
+  facts.off_the_record = false;
+  facts.completed = true;
+  facts.danger = config::DownloadDanger::kNotDangerous;
+  facts.security = config::DownloadSecurity::kSecure;
+  facts.url_check_passed = true;
+  facts.every_hop_secure = true;
+  facts.type_opens_by_itself = true;
+  facts.user_gesture = true;
+  facts.by_program = false;
+  facts.programs_quiet = true;
+  facts.interrupted = false;
+  facts.local_volume = true;
+  facts.from_service_worker = false;
+  facts.programs_allowed = true;
+  return facts;
+}
+
+void OpenTests() {
+  const World world = MakeWorld();
+  const DownloadTargetRequest asked = Request(world, "folder = \"~/Notes\"\nopen_with = \"default\"\n", "a.txt");
+  const config::PlaceInputs places = asked.places;
+  const DownloadTarget target = DecideDownloadTarget(Request(world, "folder = \"~/Notes\"\nopen_with = \"default\"\n", "a.txt"));
+  if (!target.plan) {
+    Check(false, "a plan that opens");
+    return;
+  }
+  const config::DownloadPlan& plan = *target.plan;
+  const base::FilePath file = target.directory.Append("a.txt");
+  const auto put = [&](const std::string& content) {
+    base::DeleteFile(file);
+    base::WriteFile(file, content);
+    Check(Quarantine(file), "the quarantine mark is written");
+    return Downloaded(file, target.directory, content);
+  };
+  const auto refusal = [&](const crescent::FinishedDownload& download) {
+    const crescent::DownloadToOpen look = crescent::LookAtDownloadToOpen(plan, download, CleanFacts());
+    const config::DownloadOpenDecision decision = config::DecideDownloadOpen(plan.open_with, look.facts, places);
+    Check(look.refusal.empty() || !decision.open, "a reason of the look is never a file that opens");
+    Check(!decision.open || (look.file.is_valid() && look.path == file), "a file that opens is held, at its real path");
+    return look.refusal.empty() ? decision.refusal : look.refusal;
+  };
+  const auto is = [&](const std::string& got, const std::string& want, const char* what) {
+    if (got != want) std::cerr << "  got: " << got << "\n";
+    Check(got == want, what);
+  };
+  const std::string not_the_file = "it is not known to be the file that was downloaded";
+
+  crescent::FinishedDownload good = put("Hello.\n");
+  is(refusal(good), "", "the downloaded text opens");
+  base::WriteFile(file, "Other.\n");
+  is(refusal(good), not_the_file, "other bytes of the same length do not");
+  base::WriteFile(file, "Hello.\nmore");
+  is(refusal(good), not_the_file, "nor a longer file");
+  base::DeleteFile(file);
+  is(refusal(good), not_the_file, "nor one that is gone");
+
+  good = put("Hello.\n");
+  crescent::FinishedDownload changed = good;
+  changed.sha256.clear();
+  is(refusal(changed), not_the_file, "a download with no hash");
+  changed = good;
+  changed.size = crescent::kMaxRecordedDownloadBytes + 1;
+  is(refusal(changed), "the file is larger than 2 GiB", "too large to be read");
+  changed = good;
+  changed.folder = world.downloads;
+  is(refusal(changed), "it is not in the folder it was to go to", "in another folder than it was to go to");
+  changed.folder.clear();
+  is(refusal(changed), "", "a place the person chose is not looked at");
+
+  const base::FilePath kept = world.home.Append("kept.txt");
+  base::Move(file, kept);
+  Check(symlink(kept.value().c_str(), file.value().c_str()) == 0, "a link to the very file");
+  is(refusal(good), not_the_file, "a link at the path");
+  base::DeleteFile(file);
+
+  is(refusal(put("<!DOCTYPE html><p>")), "what is in the file is not what its name says", "a page under the name of a text");
+  is(refusal(put(std::string("PK\3\4\0", 5))), "what is in the file is not what its name says", "an archive under the name of a text");
+  const std::string long_text(200'000, 'a');
+  is(refusal(put(long_text)), "", "a long text");
+  // The file is read 256 KiB at a time.
+  constexpr size_t kPart = 256 * 1024;
+  is(refusal(put(std::string(kPart - 1, 'a') + "\xC3\xA9 and more")), "", "a character that the end of a part cuts in two");
+  is(refusal(put(std::string(3 * kPart, 'a') + "\x1b[31m")), "what is in the file is not what its name says", "a control character far into a text");
+  is(refusal(put("Hello\xC3")), "what is in the file is not what its name says", "a character that the end of the file cuts");
+  good = put("Hello.\n");
+  Check(chmod(file.value().c_str(), 0755) == 0, "an execute bit");
+  is(refusal(good), "it is a program or an installer", "a file with an execute bit");
+#if BUILDFLAG(IS_MAC)
+  good = put("Hello.\n");
+  Check(removexattr(file.value().c_str(), "com.apple.quarantine", 0) == 0, "the mark is taken off");
+  is(refusal(good), "the file does not have macOS's quarantine mark", "a file with no quarantine mark");
+#endif
+
+#if BUILDFLAG(IS_MAC)
+  Check(crescent::IsOnLocalVolume(file), "a file on this computer's disk");
+  Check(!crescent::IsOnLocalVolume(world.home.Append("not there")), "nothing is known of a file that is not there");
+  // Where automounted home folders would be: a volume every Mac has that is not local, and that answers at once.
+  const base::FilePath automounted("/System/Volumes/Data/home");
+  struct statfs homes;
+  if (statfs(automounted.value().c_str(), &homes) == 0 && (homes.f_flags & MNT_LOCAL) == 0) {
+    Check(!crescent::IsOnLocalVolume(automounted), "a volume that is not local");
+  } else {
+    std::cerr << "  note: no volume here that is not local\n";
+  }
+#endif
+
+  // The bytes that are read are as many as were downloaded, and then the file ends.
+  const auto read = [&](const std::string& content, int64_t size, std::string* sha256) {
+    base::WriteFile(file, content);
+    base::File handle(base::ScopedPlatformFile(open(file.value().c_str(), O_RDONLY | O_CLOEXEC)));
+    config::DownloadContentCheck seen("a.txt");
+    const bool whole = crescent::ReadDownloadedBytes(&handle, size, &seen, sha256);
+    Check(!whole || seen.Matches(), "what is read is seen");
+    return whole;
+  };
+  std::string sha256;
+  Check(read(long_text + long_text, 400'000, &sha256) && sha256 == Downloaded(file, target.directory, long_text + long_text).sha256, "a file of the size it should have, and its hash");
+  Check(!read(long_text, 200'001, &sha256), "a file that ends too early");
+  Check(!read(long_text, 199'999, &sha256) && !read(long_text + long_text, 399'999, &sha256), "a file that goes on");
+
+  good = put("Hello.\n");
+  config::DownloadOpenFacts unknown = CleanFacts();
+  unknown.url_check_passed = false;
+  Check(!crescent::LookAtDownloadToOpen(plan, good, unknown).facts.url_check_passed, "the look changes nothing Chromium answered");
+
+  base::Move(target.directory, world.home.Append("Old"));
+  base::CreateDirectory(target.directory);
+  is(refusal(put("Hello.\n")), "the folder changed after it was checked", "another folder at the same path");
+  base::DeletePathRecursively(world.root);
+}
+
+#if BUILDFLAG(IS_MAC)
+base::ScopedPlatformFile OpenHandle(const base::FilePath& file) {
+  return base::ScopedPlatformFile(open(file.value().c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC));
+}
+
+std::string ContentAt(const base::FilePath& file) {
+  std::string content;
+  return !file.empty() && base::ReadFileToString(file, &content) ? content : std::string("(nothing)");
+}
+
+// What is handed to macOS names the file and not the path. HeldDownload::Open is not called.
+void HeldTests() {
+  const World world = MakeWorld();
+  const base::FilePath file = world.downloads.Append("a.txt");
+  const base::FilePath away = world.downloads.Append("b.txt");
+  const auto hold = [&] {
+    base::DeleteFile(file);
+    base::DeleteFile(away);
+    base::WriteFile(file, "downloaded");
+    return crescent::HeldDownload::Hold(file, OpenHandle(file));
+  };
+  std::unique_ptr<crescent::HeldDownload> held = hold();
+  Check(held && held->WhereNow() == file && ContentAt(held->WhereNow()) == "downloaded", "the held file is at its path");
+
+  held = hold();
+  base::Move(file, away);
+  base::WriteFile(file, "another");
+  Check(held && held->WhereNow() == away && ContentAt(held->WhereNow()) == "downloaded", "another file at the path: the held one is still meant, where it went");
+
+  // As an editor or a sync tool saves: a new file is renamed over the old one, which is then gone.
+  held = hold();
+  base::WriteFile(away, "another");
+  Check(rename(away.value().c_str(), file.value().c_str()) == 0, "a file renamed over it");
+  Check(held && held->WhereNow().empty(), "the held file is gone, and the new one is not taken for it");
+
+  held = hold();
+  base::WriteFile(away, "another");
+  Check(!crescent::HeldDownload::Hold(away, OpenHandle(file)), "a handle on one file and the path of another");
+  Check(!crescent::HeldDownload::Hold(world.downloads.Append("none.txt"), OpenHandle(file)), "a path with nothing there");
+  Check(!crescent::HeldDownload::Hold(file, base::ScopedPlatformFile()), "no handle");
+
+  const base::FilePath app = crescent::DefaultAppForDownload(base::FilePath("a.txt"));
+  Check(app.MatchesFinalExtension(".app") && base::DirectoryExists(app), "macOS has an app for text");
+  Check(crescent::DefaultAppForDownload(base::FilePath("a")).empty() && crescent::DefaultAppForDownload(base::FilePath("a.no-such-type-here")).empty(),
+        "and none for a name with no type it knows");
+
+  // The program an app runs is named by the app's own Info.plist.
+  const base::FilePath bundle = world.home.Append("Tool.app");
+  const auto program_of = [&](const std::string& name) {
+    base::CreateDirectory(bundle.Append("Contents/MacOS"));
+    base::WriteFile(bundle.Append("Contents/Info.plist"), "<?xml version=\"1.0\" encoding=\"UTF-8\"?><plist version=\"1.0\"><dict><key>CFBundleExecutable</key><string>" + name +
+                                                              "</string></dict></plist>");
+    return crescent::ProgramOfApp(bundle);
+  };
+  Check(program_of("tool") == bundle.Append("Contents/MacOS/tool"), "an app's program");
+  Check(program_of("other") == bundle.Append("Contents/MacOS/other"), "read again when the app changes");
+  Check(program_of("../../../tool").empty() && program_of("..").empty() && program_of("").empty(), "a program that is not named as a file of the app");
+  Check(crescent::ProgramOfApp(world.home.Append("None.app")).empty(), "an app that is not there");
+  const base::FilePath real_program = crescent::ProgramOfApp(app);
+  Check(app.IsParent(real_program) && base::PathExists(real_program), "the program of an app of the system");
+  base::DeletePathRecursively(world.root);
+}
+#endif
 
 // ---- Clean-up ----
 
@@ -510,6 +732,10 @@ int main() {
   TargetTests();
   SecondLookTests();
   FinishedTests();
+  OpenTests();
+#if BUILDFLAG(IS_MAC)
+  HeldTests();
+#endif
   SweepTests();
 #endif
   if (g_failures) {

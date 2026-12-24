@@ -1,13 +1,14 @@
 // Copyright 2026 Crescent Authors. MIT License.
 #include "crescent/download_rules_files.h"
 
+#include <algorithm>
 #include <utility>
 #include <vector>
 
 #include "base/files/file_util.h"
 #include "base/containers/span.h"
-#include "base/files/file.h"
 #include "base/i18n/file_util_icu.h"
+#include "base/strings/string_view_util.h"
 #include "build/build_config.h"
 #include "crypto/hash.h"
 
@@ -15,6 +16,11 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <sys/stat.h>
+#endif
+#if BUILDFLAG(IS_APPLE)
+#include <sys/mount.h>
+#include <sys/param.h>
+#include <sys/xattr.h>
 #endif
 
 namespace crescent {
@@ -52,17 +58,25 @@ bool SameFile(const config::FileFacts& a, const config::FileFacts& b) {
   return a.regular && b.regular && a.identity == b.identity && a.size == b.size && a.modified_ns == b.modified_ns && a.changed_ns == b.changed_ns;
 }
 
-// The facts of the file at `path` if its content is `sha256`, taken from one handle that is open while it is read.
-std::optional<config::FileFacts> FactsOfDownloadedFile(const base::FilePath& path, const std::string& sha256, int64_t size) {
+// The file at `path` if its content is `sha256`, and its facts, taken from the one handle that is open while it is read. Not a valid file otherwise. `content`, which
+// may be null, sees the bytes.
+base::File OpenDownloadedFile(const base::FilePath& path, const std::string& sha256, int64_t size, config::DownloadContentCheck* content, config::FileFacts* facts) {
   // Not through a link, and no wait on what is not a file.
   base::File file(base::ScopedPlatformFile(open(path.value().c_str(), O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)));
   struct stat before;
-  if (!file.IsValid() || fstat(file.GetPlatformFile(), &before) != 0 || !S_ISREG(before.st_mode) || before.st_size != size) return std::nullopt;
-  std::string digest(crypto::hash::kSha256Size, '\0');
-  if (!crypto::hash::HashFile(crypto::hash::kSha256, &file, base::as_writable_byte_span(digest)) || digest != sha256) return std::nullopt;
+  if (!file.IsValid() || fstat(file.GetPlatformFile(), &before) != 0 || !S_ISREG(before.st_mode) || before.st_size != size) return base::File();
+  std::string digest;
+  if (!ReadDownloadedBytes(&file, size, content, &digest) || digest != sha256) return base::File();
   struct stat after;
-  if (fstat(file.GetPlatformFile(), &after) != 0 || !SameFile(FactsOf(before), FactsOf(after))) return std::nullopt;
-  return FactsOf(after);
+  if (fstat(file.GetPlatformFile(), &after) != 0 || !SameFile(FactsOf(before), FactsOf(after))) return base::File();
+  *facts = FactsOf(after);
+  return file;
+}
+
+std::optional<config::FileFacts> FactsOfDownloadedFile(const base::FilePath& path, const std::string& sha256, int64_t size) {
+  config::FileFacts facts;
+  if (!OpenDownloadedFile(path, sha256, size, /*content=*/nullptr, &facts).IsValid()) return std::nullopt;
+  return facts;
 }
 #endif
 
@@ -130,6 +144,19 @@ DownloadRecordLook::DownloadRecordLook(DownloadRecordLook&&) = default;
 DownloadRecordLook& DownloadRecordLook::operator=(const DownloadRecordLook&) = default;
 DownloadRecordLook& DownloadRecordLook::operator=(DownloadRecordLook&&) = default;
 DownloadRecordLook::~DownloadRecordLook() = default;
+DownloadToOpen::DownloadToOpen() = default;
+DownloadToOpen::DownloadToOpen(DownloadToOpen&&) = default;
+DownloadToOpen& DownloadToOpen::operator=(DownloadToOpen&&) = default;
+DownloadToOpen::~DownloadToOpen() = default;
+
+bool IsOnLocalVolume(const base::FilePath& file) {
+#if BUILDFLAG(IS_MAC)
+  struct statfs volume;
+  return statfs(file.value().c_str(), &volume) == 0 && (volume.f_flags & MNT_LOCAL) != 0;
+#else
+  return false;
+#endif
+}
 
 config::FileFacts LookAtDownloadFile(const base::FilePath& path) {
 #if BUILDFLAG(IS_POSIX)
@@ -239,6 +266,71 @@ DownloadRecordLook LookAtFinishedDownload(const config::DownloadPlan& plan, cons
   record.clean_after_days = plan.clean_after_days;
   // The file that was read is still the one at the path.
   if (IsRecordedDownloadFile(record)) look.record = std::move(record);
+#endif
+  return look;
+}
+
+bool ReadDownloadedBytes(base::File* file, int64_t size, config::DownloadContentCheck* content, std::string* sha256) {
+  constexpr size_t kPartBytes = 256 * 1024;
+  std::vector<uint8_t> buffer(kPartBytes);
+  crypto::hash::Hasher hasher(crypto::hash::kSha256);
+  int64_t at = 0;
+  while (at < size) {
+    const base::span<uint8_t> wanted = base::span<uint8_t>(buffer).first(static_cast<size_t>(std::min<int64_t>(size - at, kPartBytes)));
+    const std::optional<size_t> got = file->Read(at, wanted);
+    if (!got || *got == 0) return false;
+    const base::span<const uint8_t> part = wanted.first(*got);
+    hasher.Update(part);
+    if (content) content->Add(base::as_string_view(part));
+    at += static_cast<int64_t>(*got);
+  }
+  if (file->Read(at, base::span<uint8_t>(buffer).first(size_t{1})) != std::optional<size_t>(0)) return false;
+  sha256->assign(crypto::hash::kSha256Size, '\0');
+  hasher.Finish(base::as_writable_byte_span(*sha256));
+  return true;
+}
+
+DownloadToOpen LookAtDownloadToOpen(const config::DownloadPlan& plan, const FinishedDownload& download, const config::DownloadOpenFacts& facts) {
+  DownloadToOpen look;
+  look.facts = facts;
+  look.facts.file_path = download.file.AsUTF8Unsafe();
+#if BUILDFLAG(IS_POSIX)
+  if (download.sha256.size() != crypto::hash::kSha256Size || download.size < 0) return look;
+  if (download.size > kMaxRecordedDownloadBytes) {
+    look.refusal = kDownloadTooLargeToOpen;
+    return look;
+  }
+  config::FileFacts read;
+  config::DownloadContentCheck content(download.file.BaseName().AsUTF8Unsafe());
+  base::File file = OpenDownloadedFile(download.file, download.sha256, download.size, &content, &read);
+  const std::optional<config::ResolvedFolder> folder = ResolveDownloadFolder(download.file.DirName());
+  if (!file.IsValid() || !folder) return look;
+  if (!download.folder.empty()) {
+    const std::optional<config::ResolvedFolder> meant = ResolveDownloadFolder(download.folder);
+    if (!meant || folder->real_path != meant->real_path) {
+      look.refusal = "it is not in the folder it was to go to";
+      return look;
+    }
+    config::DownloadPlan second = plan;
+    if (!plan.destination.real_path.empty() && !config::ConfirmDownloadFolder(&second, *folder)) {
+      look.refusal = second.skipped;
+      return look;
+    }
+  }
+  look.path = base::FilePath::FromUTF8Unsafe(folder->real_path).Append(download.file.BaseName());
+  look.facts.file_path = look.path.AsUTF8Unsafe();
+  struct stat info;
+  if (fstat(file.GetPlatformFile(), &info) == 0) look.facts.executable = (info.st_mode & (S_IXUSR | S_IXGRP | S_IXOTH)) != 0;
+#if BUILDFLAG(IS_APPLE)
+  look.facts.quarantined = fgetxattr(file.GetPlatformFile(), "com.apple.quarantine", nullptr, 0, 0, 0) > 0;
+#endif
+  look.facts.content_matches = content.Matches();
+  // Last: what is at the path is the file that was read, not changed since.
+  const config::FileFacts now = LookAtDownloadFile(look.path);
+  look.facts.written = read.identity;
+  look.facts.regular = now.regular;
+  if (SameFile(read, now)) look.facts.at_path = now.identity;
+  look.file = base::ScopedPlatformFile(file.TakePlatformFile());
 #endif
   return look;
 }

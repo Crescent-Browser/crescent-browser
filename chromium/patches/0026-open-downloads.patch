@@ -1,0 +1,280 @@
+diff --git a/chrome/browser/ui/views/frame/BUILD.gn b/chrome/browser/ui/views/frame/BUILD.gn
+index 12e6b28..4da7ad0 100644
+--- a/chrome/browser/ui/views/frame/BUILD.gn
++++ b/chrome/browser/ui/views/frame/BUILD.gn
+@@ -933,6 +933,7 @@ source_set("browser_view") {
+     "//chrome/browser/profiles:profile",
+     "//chrome/browser/profiles:profile_manager",
+     "//chrome/browser/profiles:profile_util",
++    "//chrome/browser/safe_browsing",
+     "//chrome/browser/sessions",
+     "//chrome/browser/tab_group_sync:factories",
+     "//components/saved_tab_groups/public",
+@@ -1074,7 +1075,10 @@ source_set("browser_view") {
+     "//components/permissions",
+     "//components/prefs",
+     "//components/reading_list/core",
++    "//components/safe_browsing/content/common/file_type_policies",
++    "//components/safe_browsing/core/browser/db:database_manager",
+     "//components/safe_browsing/core/browser/password_protection:password_protection_metrics_util",
++    "//components/safe_browsing/core/common:safe_browsing_prefs",
+     "//components/saved_tab_groups/public:features",
+     "//components/search",
+     "//components/sessions",
+diff --git a/components/download/internal/common/download_item_impl.cc b/components/download/internal/common/download_item_impl.cc
+index 9c382cd..c55ce45 100644
+--- a/components/download/internal/common/download_item_impl.cc
++++ b/components/download/internal/common/download_item_impl.cc
+@@ -1019,6 +1019,10 @@ bool DownloadItemImpl::HasUserGesture() const {
+   return request_info_.has_user_gesture;
+ }
+ 
++bool DownloadItemImpl::CrescentMayBeFromServiceWorker() const {
++  return request_info_.fetched_via_service_worker;
++}
++
+ ui::PageTransition DownloadItemImpl::GetTransitionType() const {
+   return request_info_.transition_type;
+ }
+diff --git a/components/download/public/common/download_item.cc b/components/download/public/common/download_item.cc
+index 99d93cb..0b7c476 100644
+--- a/components/download/public/common/download_item.cc
++++ b/components/download/public/common/download_item.cc
+@@ -15,6 +15,10 @@ DownloadItem::Observer::~Observer() {
+   CHECK(!IsInObserverList());
+ }
+ 
++bool DownloadItem::CrescentMayBeFromServiceWorker() const {
++  return true;
++}
++
+ void DownloadItem::SetStateForTesting(DownloadState state) {
+   NOTREACHED();
+ }
+diff --git a/components/download/public/common/download_item.h b/components/download/public/common/download_item.h
+index 32ed6e1..96b2056 100644
+--- a/components/download/public/common/download_item.h
++++ b/components/download/public/common/download_item.h
+@@ -352,6 +352,10 @@ class COMPONENTS_DOWNLOAD_EXPORT DownloadItem : public base::SupportsUserData {
+   // Whether the download request was initiated in response to a user gesture.
+   virtual bool HasUserGesture() const = 0;
+ 
++  // Crescent: whether a service worker answered for the server, or may have:
++  // then the bytes can come from an address that is not in GetUrlChain().
++  virtual bool CrescentMayBeFromServiceWorker() const;
++
+   // The page transition type associated with the download request.
+   virtual ui::PageTransition GetTransitionType() const = 0;
+ 
+diff --git a/components/download/public/common/download_item_impl.h b/components/download/public/common/download_item_impl.h
+index 7d227ae..69c3477 100644
+--- a/components/download/public/common/download_item_impl.h
++++ b/components/download/public/common/download_item_impl.h
+@@ -312,6 +312,7 @@ class COMPONENTS_DOWNLOAD_EXPORT DownloadItemImpl
+   std::string GetOriginalMimeType() const override;
+   std::string GetRemoteAddress() const override;
+   bool HasUserGesture() const override;
++  bool CrescentMayBeFromServiceWorker() const override;
+   ui::PageTransition GetTransitionType() const override;
+   const std::string& GetLastModifiedTime() const override;
+   const std::string& GetETag() const override;
+diff --git a/components/safe_browsing/core/browser/db/database_manager.cc b/components/safe_browsing/core/browser/db/database_manager.cc
+index c08d4e0..e118d32 100644
+--- a/components/safe_browsing/core/browser/db/database_manager.cc
++++ b/components/safe_browsing/core/browser/db/database_manager.cc
+@@ -153,6 +153,18 @@ SafeBrowsingDatabaseManager::FindClientNotificationAbuseCheck(Client* client) {
+   return notification_abuse_checks_.end();
+ }
+ 
++void SafeBrowsingDatabaseManager::CrescentProveDownloadUrlsUnlisted(
++    const std::vector<GURL>& urls,
++    base::OnceCallback<void(uint64_t)> callback) {
++  // No list here to search.
++  std::move(callback).Run(0);
++}
++
++bool SafeBrowsingDatabaseManager::CrescentIsDownloadListInForce(
++    uint64_t list) const {
++  return false;
++}
++
+ // Keep the list returned here in sync with GetStoreStateMap()
+ StoresToCheck SafeBrowsingDatabaseManager::GetStoresForFullHashRequests() {
+   return StoresToCheck({GetChromeUrlApiId()});
+diff --git a/components/safe_browsing/core/browser/db/database_manager.h b/components/safe_browsing/core/browser/db/database_manager.h
+index 2a4e270..e143894 100644
+--- a/components/safe_browsing/core/browser/db/database_manager.h
++++ b/components/safe_browsing/core/browser/db/database_manager.h
+@@ -279,6 +279,26 @@ class SafeBrowsingDatabaseManager
+       const GURL& url,
+       base::OnceCallback<void(bool)> callback) = 0;
+ 
++  // Crescent: whether it is known that no address of `urls` is on the list that
++  // is here for the addresses of downloads. Crescent's own server gives its
++  // general malware list for it, having no other. It says nothing about the
++  // file that came from there. CheckDownloadUrl's "safe" also means that
++  // nothing could be asked: Safe Browsing off, no list yet, a list the server
++  // does not have, or a lookup that failed. This answers yes only when a list
++  // that is here, whole and as new as the server's last answer was searched for
++  // every address, and has not even the start of the hash of one. Everything
++  // else is no, also what a lookup on the network would clear. A yes is the
++  // number of the list that was searched, and a no is 0. `callback` may run
++  // before this returns. This should be called on the UI thread.
++  virtual void CrescentProveDownloadUrlsUnlisted(
++      const std::vector<GURL>& urls,
++      base::OnceCallback<void(uint64_t)> callback);
++
++  // Crescent: whether `list`, an answer of the above, is still the list that is
++  // here, and still as new as it has to be. A yes grows old while a file is
++  // read: ask this right before acting on it. UI thread.
++  virtual bool CrescentIsDownloadListInForce(uint64_t list) const;
++
+   //
+   // Methods to check the config of the DatabaseManager.
+   //
+diff --git a/components/safe_browsing/core/browser/db/sb_local_database_manager.cc b/components/safe_browsing/core/browser/db/sb_local_database_manager.cc
+index dcf3a97..b31fac1 100644
+--- a/components/safe_browsing/core/browser/db/sb_local_database_manager.cc
++++ b/components/safe_browsing/core/browser/db/sb_local_database_manager.cc
+@@ -679,6 +679,75 @@ void SBLocalDatabaseManager::MatchDownloadAllowlistUrl(
+   HandleUrl(url, stores_to_check, std::move(callback));
+ }
+ 
++void SBLocalDatabaseManager::CrescentProveDownloadUrlsUnlisted(
++    const std::vector<GURL>& urls,
++    base::OnceCallback<void(uint64_t)> callback) {
++  CHECK(ui_task_runner()->RunsTasksInCurrentSequence());
++  // One address that cannot be looked up is enough: no answer about the others
++  // says anything about it.
++  bool all_hashed = !urls.empty();
++  std::vector<FullHashStr> full_hashes;
++  for (const GURL& url : urls) {
++    std::vector<FullHashStr> url_hashes;
++    if (url.is_valid() && url.SchemeIsHTTPOrHTTPS()) {
++      SBProtocolManagerUtil::UrlToFullHashes(url, &url_hashes);
++    }
++    all_hashed = all_hashed && !url_hashes.empty();
++    full_hashes.insert(full_hashes.end(), url_hashes.begin(), url_hashes.end());
++  }
++  // The search is made in the store that is here now, and the answer is about
++  // no other: another one may be in its place when the answer comes.
++  const uint64_t list = crescent_download_list_number_;
++  if (!all_hashed || !CrescentIsDownloadListInForce(list)) {
++    std::move(callback).Run(0);
++    return;
++  }
++  // Safe Browsing may be stopped before the answer: then it is no too.
++  sb_database_->GetStoresMatchingFullHash(
++      full_hashes, StoresToCheck({GetUrlMalBinId()}),
++      base::BindOnce(&SBLocalDatabaseManager::CrescentDownloadUrlsLookedUp,
++                     weak_factory_.GetWeakPtr(), list,
++                     mojo::WrapCallbackWithDefaultInvokeIfNotRun(
++                         std::move(callback), uint64_t{0})),
++      nullptr);
++}
++
++void SBLocalDatabaseManager::CrescentDownloadUrlsLookedUp(
++    uint64_t list,
++    base::OnceCallback<void(uint64_t)> callback,
++    DbLookupResult lookup_result) {
++  const bool unlisted = lookup_result.results.empty() &&
++                        CrescentIsDownloadListInForce(list);
++  std::move(callback).Run(unlisted ? list : 0);
++}
++
++bool SBLocalDatabaseManager::CrescentIsDownloadListInForce(
++    uint64_t list) const {
++  // The lists are asked for about every half hour.
++  constexpr base::TimeDelta kMaxAge = base::Hours(2);
++  // What Crescent's own server (packages/safe-browsing) answers for a list it
++  // does not have.
++  constexpr char kNoListState[] = "~crescent-empty-list";
++  if (list != crescent_download_list_number_ ||
++      crescent_download_list_state_.empty() ||
++      crescent_download_list_state_ == kNoListState ||
++      !AreAllStoresAvailableNow(StoresToCheck({GetUrlMalBinId()}))) {
++    return false;
++  }
++  const base::TimeDelta age =
++      base::time_internal::RealTicks::Now() - crescent_download_list_time_;
++  if (age.is_negative() || age > kMaxAge) {
++    return false;
++  }
++  // An answer that could not be used (a wrong checksum) leaves the store with
++  // another state.
++  const std::unique_ptr<StoreStateMap> states =
++      sb_database_->GetStoreStateMap();
++  const auto state = states->find(GetUrlMalBinId());
++  return state != states->end() &&
++         state->second == crescent_download_list_state_;
++}
++
+ ThreatSource SBLocalDatabaseManager::GetBrowseUrlThreatSource(
+     CheckBrowseUrlType check_type) const {
+   CHECK(check_type == CheckBrowseUrlType::kHashDatabase,
+@@ -744,6 +813,8 @@ void SBLocalDatabaseManager::StopOnUIThread(bool shutdown) {
+ 
+   db_updated_callback_.Reset();
+ 
++  crescent_download_list_state_.clear();
++
+   weak_factory_.InvalidateWeakPtrs();
+ 
+   SafeBrowsingDatabaseManager::StopOnUIThread(shutdown);
+@@ -1527,6 +1598,13 @@ void SBLocalDatabaseManager::V4UpdateRequestCompleted(
+   auto update_map = std::make_unique<SBUpdateResponseMap>();
+   for (auto& response : *parsed_server_response) {
+     ListIdentifier identifier(*response);
++    if (identifier == GetUrlMalBinId()) {
++      if (crescent_download_list_state_ != response->new_client_state()) {
++        crescent_download_list_state_ = response->new_client_state();
++        ++crescent_download_list_number_;
++      }
++      crescent_download_list_time_ = base::time_internal::RealTicks::Now();
++    }
+     auto sb_response = std::make_unique<SBUpdateResponse>();
+     sb_response->v4_response = std::move(response);
+     update_map->insert({identifier, std::move(sb_response)});
+diff --git a/components/safe_browsing/core/browser/db/sb_local_database_manager.h b/components/safe_browsing/core/browser/db/sb_local_database_manager.h
+index 61fdd75..4d00398 100644
+--- a/components/safe_browsing/core/browser/db/sb_local_database_manager.h
++++ b/components/safe_browsing/core/browser/db/sb_local_database_manager.h
+@@ -102,6 +102,10 @@ class SBLocalDatabaseManager : public SafeBrowsingDatabaseManager {
+   void MatchDownloadAllowlistUrl(
+       const GURL& url,
+       base::OnceCallback<void(bool)> callback) override;
++  void CrescentProveDownloadUrlsUnlisted(
++      const std::vector<GURL>& urls,
++      base::OnceCallback<void(uint64_t)> callback) override;
++  bool CrescentIsDownloadListInForce(uint64_t list) const override;
+   safe_browsing::ThreatSource GetBrowseUrlThreatSource(
+       CheckBrowseUrlType check_type) const override;
+   safe_browsing::ThreatSource GetNonBrowseUrlThreatSource() const override;
+@@ -426,6 +430,12 @@ class SBLocalDatabaseManager : public SafeBrowsingDatabaseManager {
+   void V5UpdateRequestCompleted(
+       std::map<ListIdentifier, V5::HashList> parsed_server_response);
+ 
++  // Crescent: the end of CrescentProveDownloadUrlsUnlisted, which searched the
++  // list with the number `list`.
++  void CrescentDownloadUrlsLookedUp(uint64_t list,
++                                    base::OnceCallback<void(uint64_t)> callback,
++                                    DbLookupResult lookup_result);
++
+   // Return true if we're enabled and have loaded real data for all of
+   // these stores.
+   bool AreAllStoresAvailableNow(const StoresToCheck& stores_to_check) const;
+@@ -478,6 +488,14 @@ class SBLocalDatabaseManager : public SafeBrowsingDatabaseManager {
+   // information in the full hash request.
+   std::vector<std::string> list_client_states_;
+ 
++  // Crescent: the state of the list for downloads in the server's last
++  // answer that had it, a number that is new for every new state, and when that
++  // answer came, by a clock that nobody sets and that counts sleep. No state:
++  // no answer since Safe Browsing started.
++  std::string crescent_download_list_state_;
++  uint64_t crescent_download_list_number_ = 0;
++  base::time_internal::RealTicks crescent_download_list_time_;
++
+   // The list of stores to manage (for hash prefixes and full hashes). Each
+   // element contains the identifier for the store, the corresponding
+   // SBThreatType, whether to fetch hash prefixes for that store, and the

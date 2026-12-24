@@ -152,6 +152,32 @@ std::string CommandNotOfferedText(const std::string& title) {
   return base::StrCat({title, " is not offered in a private window"});
 }
 
+std::string AppProgramRefusal(const base::FilePath& app, const base::FilePath& program) {
+#if BUILDFLAG(IS_POSIX)
+  const auto refusal = [&app](std::string_view part, const base::FilePath& written) {
+    const base::FilePath real = base::MakeAbsoluteFilePath(written);
+    config::HookFileFacts facts;
+    if (!real.empty()) facts = GatherFileFactsWithFolders(real);
+    // As the bundle's path has no link, one on this path is inside the bundle.
+    facts.link = config::WalkWrittenPath(
+                     HookPathText(written), [](const std::string& path) { return base::IsLink(base::FilePath(path)); },
+                     [](const std::string& path) { return HookPathText(base::MakeAbsoluteFilePath(base::FilePath(path))); })
+                     .link;
+    return config::AppPartSkipReason(part, HookPathText(app), HookPathText(real), facts, geteuid());
+  };
+  // What names the program decides as much as the program. macOS reads the second list instead of the first where there is one.
+  const base::FilePath contents = app.Append("Contents");
+  if (std::string why = refusal("Info.plist", contents.Append("Info.plist")); !why.empty()) return why;
+  if (const base::FilePath own = contents.Append("Info-macos.plist"); base::PathExists(own) || base::IsLink(own)) {
+    if (std::string why = refusal("Info-macos.plist", own); !why.empty()) return why;
+  }
+  if (program.empty()) return "its program is not a file inside it";
+  return refusal("program", program);
+#else
+  return config::kProgramsPlatformMessage;
+#endif
+}
+
 CommandPathFacts LookAtCommandPath(const base::FilePath& path, const base::FilePath& declared_in) {
   CommandPathFacts facts;
   facts.real = base::MakeAbsoluteFilePath(path);  // every link followed; empty when there is nothing there

@@ -250,6 +250,11 @@ source_set("download_rules_files") {
   sources = [ "download_cleanup.cc", "download_cleanup.h", "download_rules_files.cc", "download_rules_files.h" ]
   public_deps = [ ":config_core", "//base" ]
   deps = [ "//base:i18n", "//crypto" ]
+  if (is_mac) {
+    # What opens a finished file (open_with).
+    sources += [ "download_open_mac.h", "download_open_mac.mm" ]
+    frameworks = [ "AppKit.framework", "Foundation.framework", "UniformTypeIdentifiers.framework" ]
+  }
 }
 executable("download_rules_smoke") {
   testonly = true

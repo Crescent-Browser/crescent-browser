@@ -107,6 +107,13 @@ WrittenPath WalkWrittenPath(std::string_view written, const std::function<bool(c
 // (/Applications/Safari.app is a link); every other folder on the way keeps the rules of a `run`.
 std::string OpenedProgramSkipReason(const OpenedPath& opened, uint32_t user);
 
+// The same for a file inside an app bundle that decides what macOS runs when it opens the bundle `app`: its program, and its Info.plist, which names the program.
+// `part` is what to call it ("program"). `real` is where that file is, every link followed, and `file` is what the disk says about it, with the folders above it.
+// It has to be a plain file inside the bundle, the person's or root's, that nobody else can write, and so has every folder between it and the bundle. `file.link` is
+// set when a link is anywhere on its path inside the bundle, and refuses: whoever can write a folder on the way could point it elsewhere. The folders above the bundle
+// are looked at as OpenedProgramSkipReason does.
+std::string AppPartSkipReason(std::string_view part, std::string_view app, std::string_view real, const HookFileFacts& file, uint32_t user);
+
 // A location file is checked as a file, but the system opens what it names. A .fileloc names a file or folder, so it is never opened: kFileLocationRefusal says why.
 // Every other location file (.webloc, .inetloc and the rest of what macOS calls one) may name a web page or a mail address, and nothing else.
 inline constexpr char kFileLocationRefusal[] = "it points at another file; name that file in the entry";

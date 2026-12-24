@@ -1,7 +1,7 @@
 <!-- Copyright 2026 Crescent Authors. MIT License. -->
 # Download rules
 
-A download rule says where a file goes, what it is called and when it is cleaned up. Opening the file for you (`open_with`) is not built yet. You write rules in `downloads.toml` in [your config folder](config-folder.md). With no rule, downloads work as they always have.
+A download rule says where a file goes, what it is called and when it is cleaned up. On macOS it can also open the file for you. You write rules in `downloads.toml` in [your config folder](config-folder.md). With no rule, downloads work as they always have.
 
 The browser reads `downloads.toml` again when you save it. A change counts for the downloads that start after it. `local/downloads.toml` is checked by `crescent config check`, but the browser does not read it yet: keep what differs between computers in [`local/paths.toml`](config-folder.md#localpathstoml).
 
@@ -54,7 +54,7 @@ A rule needs at least one action.
 | --- | --- |
 | `folder` | Where the file goes. See [Folders](#folders). |
 | `name` | The new name, without its extension. See [Names](#names). |
-| `open_with` | Not built yet: the key is read and checked, and nothing is opened. See [Opening a file](#opening-a-file). |
+| `open_with` | Opens the file once, when the download completes: `"default"`, or `"{path:name}"` for an app you named in `local/paths.toml`. macOS only. See [Opening a file](#opening-a-file). |
 | `clean_after_days` | 1 to 365. Moves the file to the Trash after this many days. It needs `folder` or `name` in the same rule. See [Cleaning up](#cleaning-up). |
 
 A rule may also have `order` (a whole number, default 0, lower is looked at first) and `profile` (the name of one Profile).
@@ -105,17 +105,65 @@ The name is made safe after it is filled. `/`, `\`, control characters and chara
 
 ## Warnings stay
 
-A rule changes where a file goes and what it is called. It never changes a warning. Crescent's checks and Safe Browsing look at the download as they always do, and the row of the download offers the same choices. A rule's folder and name are chosen before those checks.
+A rule changes where a file goes and what it is called. It never changes a warning. Crescent's own warnings and Safe Browsing's lookup of the addresses are as they always are, and the row of the download offers the same choices. A rule's folder and name are chosen before those.
 
 ## Opening a file
 
-`open_with` is not built yet. A rule that has it gives its folder and name, and opens nothing. Settings says so for each such rule.
+```toml
+[download.notes]
+site = "example.com"
+type = "txt"
+open_with = "default"            # the app macOS uses for this type
+
+[download.papers]
+type = "pdf"
+folder = "{downloads}/Papers"
+open_with = "{path:preview}"     # preview = "/System/Applications/Preview.app" in local/paths.toml
+```
+
+Crescent opens the file one time, when the download completes. It does not open it later: not after a restart, and not for a download that was resumed after one.
+
+**Which types.** Nothing else is ever opened: no archives, disk images, installers, programs, web pages or Office files.
+
+| `open_with` | Types |
+| --- | --- |
+| `"default"` | png, jpg, jpeg, gif, webp, heic, heif, bmp, tif, tiff, avif, txt, log |
+| `"{path:name}"` | these, and pdf, mp3, m4a, wav, flac, mp4, m4v, webm, ogg |
+
+What is in the file has to fit its name. A web page called `notes.txt` is not opened. A `txt` or `log` file has to be plain text in UTF-8 from the first byte to the last. For the other types Crescent looks only at how the file starts; the rest is up to the app that shows it.
+
+**Which app.** `{path:name}` has to be an app (`.app`) that is on this computer, and that only you or the system can change, the program inside it and its `Info.plist` too. An app that reaches either of them through a link is not used. If you change the app's place in `paths.toml` during a download, that download still uses the old one. It needs **Run my programs** in Settings > Advanced. To run a program or a script on a finished download, use a `download-finished` hook.
+
+**When it is not opened.** Crescent opens a file only when it knows all of this. If one is missing, the file stays where it is, a notice says why, and Settings > Advanced shows the last reason.
+
+* You clicked a link or a button in a page, and the download started right after. A page that starts a download by itself opens nothing. Neither does an address you typed, **Save Link As**, or a download you started again.
+* No extension or script started it, and no script, developer tools or other debugger was on a page of a normal window in the five minutes before it started. For the five minutes after you write the first rule with `open_with`, that is not known, so nothing is opened. Taking a snapshot or a full-page capture counts too.
+* It was not interrupted on the way. A download that went on later, by itself or because you resumed it, is not opened.
+* Every address on the way was `https`, and the site's service worker did not answer for the server. A service worker can take the file from anywhere, so this holds even if it only passed the file on.
+* Safe Browsing is on, the malware list it keeps on this computer is up to date, and none of the download's addresses is on it. This is about the addresses only. The list Crescent has today is a general malware list, not one made for downloads, and nobody looked for malware in the file itself. In the first minutes after a start the list may not be up to date yet. In rare cases an address looks like one on the list and is not; the file is then not opened either.
+* Crescent has no warning for the file, and you did not have to keep it despite one.
+* You have not opened, moved or removed it in Downloads meanwhile, and the window's Profile is still open.
+* The file on disk is, byte for byte, the one that was downloaded. It is at most 2 GiB, has macOS's quarantine mark, and is in the folder it was to go to.
+* The file is on a disk of this computer, or one plugged into it, not on a network volume.
+* There is room for it: Crescent asks for at most three openings a minute, for all rules together. A file over that is left alone, not opened later.
+
+The file keeps its quarantine mark. If another file takes its name while it is being opened, macOS is still given the file that was downloaded.
+
+**What Crescent cannot tell.**
+
+* Whether the file is harmless. An app that shows it has to withstand a broken or hostile file.
+* A debugger or a script that clicked, and let go more than five minutes before the site answered.
+* Which download your click was for. A page or an extension can use your click to start another download. That is why a rule opens only types that an app shows and does not run, and only for the sites and types you wrote down.
+* That another program of yours edits the file in the moment between Crescent's last look and the app's reading. Crescent makes no copy, because you would then edit the copy.
+* That another program of yours replaces the app in the moment after it was checked.
+
+On Linux and Windows nothing is opened yet. Settings says so.
 
 ## Cleaning up
 
 A file that a rule with `clean_after_days` placed is moved to the **Trash**, never deleted. You can put it back from the Trash. Crescent says which files it moved, and the Library marks each one **Moved to the Trash by rule** and the rule's id.
 
-**Which files.** Only a file whose folder or name a rule gave and that stayed there. A file is left out if you chose its place in the Save panel, if an extension named it, if it is larger than 2 GiB, or if Crescent cannot show that the file on disk is, byte for byte, the one it downloaded. To show that, Crescent reads the file once when the download completes. A rule with only `clean_after_days` cleans up nothing.
+**Which files.** Only a file whose folder or name a rule gave and that stayed there. A file is left out if you chose its place in the Save panel, if an extension named it, if it is larger than 2 GiB, or if Crescent cannot show that the file on disk is, byte for byte, the one it downloaded. To show that, Crescent reads the file once when the download completes. A rule with only `clean_after_days` cleans up nothing. A file that you or a rule opened usually stays, because macOS notes on the file when it was last opened.
 
 **When.** Crescent looks a minute after it starts and every six hours, at the files of the Profiles that are open. The days are counted from the first look that saw the file. A look moves nothing if it is the first, if the clock went back, or if the one before it was more than two days ago, for instance because the computer was off; the next look goes on as before. A clock that went back starts the count of days again. A clock that is wrong forwards by hours can make a file go early; you can put it back from the Trash.
 

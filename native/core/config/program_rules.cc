@@ -297,6 +297,15 @@ std::string OpenedProgramSkipReason(const OpenedPath& opened, uint32_t user) {
   return std::string();
 }
 
+std::string AppPartSkipReason(std::string_view part, std::string_view app, std::string_view real, const HookFileFacts& file, uint32_t user) {
+  const std::string its = "its " + std::string(part);
+  if (file.link) return its + " is behind a link";
+  if (file.type != HookFileType::kRegular || !IsUnder(real, app)) return its + " is not a file inside it";
+  if (file.owner != user && file.owner != 0) return its + " is not owned by you";
+  if (!OthersWriteReason(file).empty()) return "others can write to " + its + " (chmod go-w)";
+  return AppBundleFolderSkipReason(file.folders, real, user);
+}
+
 std::string DeclaringFileRefusal(std::string_view file_name, const HookFileFacts& facts, uint32_t user) {
   if (!OwnershipFails(facts, user)) return std::string();
   std::string message(file_name);
