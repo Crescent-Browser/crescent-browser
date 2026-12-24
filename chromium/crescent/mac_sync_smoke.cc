@@ -236,6 +236,7 @@ void Writes() {
   Check(!WriteOrderOk({Write::kIds, Write::kIds}), "nor a write twice in a round");
   Check(kActionsAtOnce == 150, "150 actions at a time");
   Check(ActionsLeftAfter(0) == 0 && ActionsLeftAfter(150) == 0 && ActionsLeftAfter(151) == 1 && ActionsLeftAfter(400) == 250, "only what the limit left unrun is left");
+  Check(NoProgress(151, 0) && !NoProgress(151, 1) && !NoProgress(150, 0) && !NoProgress(0, 0), "a batch that made nothing of a plan that is more than a batch makes no progress, and a smaller or a partly made one does");
   Check(MaySend(true, true, true, ActionsLeftAfter(3) > 0, true), "three actions the browser refused do not stop the send");
   Check(AnswersUsedBy(true, 150) && !AnswersUsedBy(true, 151) && !AnswersUsedBy(false, 3), "an answer is kept until its plan ran whole");
 }

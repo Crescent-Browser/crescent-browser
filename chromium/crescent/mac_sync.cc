@@ -3057,7 +3057,9 @@ void MacSync::SendStep(uint64_t id) {
   // What the Hub has that this browser has not made yet comes first: another go at applying, with what is left, before anything is sent (what the browser has not got yet must not read as deleted).
   // The first pull redoes the plan after each batch, until the plan is empty (first_pull::RedoPlan): what a batch made uncovers more (a Space's pins, a folder's children).
   const bool redo_plan = first_pull::Running(pull_.state) && first_pull::RedoPlan(r.planned, r.made, r.applies, 40);
-  if ((r.actions_left > 0 || redo_plan) && r.applies < 40) {
+  // A batch that made nothing of a plan that has more than a batch: the same first actions would be planned and refused again, the round after round. It ends here, with the wait of a failed round, and no round is asked for at once.
+  const bool stalled = NoProgress(r.planned, r.made);
+  if ((r.actions_left > 0 || redo_plan) && r.applies < 40 && !stalled) {
     DesktopSyncJoin::Get()->PostToReplica<ReadResult>(base::BindOnce(&ReadTask, /*pull=*/false), base::BindOnce(
         [](base::WeakPtr<MacSync> self, uint64_t id, ReadResult read) {
           if (!self || !self->round_ || self->round_->id != id) return;
@@ -3080,8 +3082,9 @@ void MacSync::SendStep(uint64_t id) {
     return;
   }
   if (r.actions_left > 0) {
-    requested_ = true;  // a very large library: the rest is made by the next round
-    EndRound(id, false);
+    if (stalled) LOG(WARNING) << "sync: " << r.planned << " actions planned and none made; tried again after the wait of a failed round";
+    requested_ = !stalled;  // a very large library: the rest is made by the next round (not when nothing of this one was made)
+    EndRound(id, stalled);
     return;
   }
   const bool wanted = r.gate_pending || r.kind == RoundReason::kLocalChange || r.kind == RoundReason::kOwed || r.kind == RoundReason::kRequested || r.kind == RoundReason::kCoverage || r.send_owed || send_owed_ ||

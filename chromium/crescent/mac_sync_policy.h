@@ -441,6 +441,8 @@ inline constexpr size_t kActionsAtOnce = 150;               // what one round ma
 inline size_t ActionsLeftAfter(size_t planned) {
   return planned > kActionsAtOnce ? planned - kActionsAtOnce : 0;
 }
+// A batch that made nothing of a plan that has more actions than a batch holds: it makes no progress, and planning it again at once changes nothing.
+inline constexpr bool NoProgress(size_t planned, size_t made) { return planned > kActionsAtOnce && made == 0; }
 // Whether a round used the person's answers to a held mass removal (they are then forgotten): the plan ran whole. A confirmed removal larger than the limit is finished under the
 // same answer, not held and asked about again for what is left of it.
 inline bool AnswersUsedBy(bool plan_ok, size_t planned) {
