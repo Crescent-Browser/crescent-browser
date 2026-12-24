@@ -13,6 +13,7 @@
 #include <fstream>
 #include <functional>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "native/core/fs/fs.h"
@@ -501,6 +502,49 @@ int main() {
     Check(folder.ReadEntry("sub", 100, &text, &error, &links, &size) == ReadOutcome::kNotRegular && links == 0, "ReadEntry: a folder is not a regular file");
     Check(folder.ReadEntry("nothing", 100, &text, &error, &links, &size) == ReadOutcome::kAbsent, "ReadEntry: nothing is absent");
     unlink(held.c_str());
+  }
+
+  // Adding to the end of a file of ours, and cutting off what an earlier call left.
+  {
+    const std::string dir = root + "/append";
+    Check(mkdir(dir.c_str(), 0755) == 0, "append: a folder was made");
+    OpenResult opened = OpenResult::kFailed;
+    const Folder folder = Folder::Open(dir, &opened);
+    const auto bytes_of = [&](const std::string& name) {
+      std::string read;
+      return ReadRegularFile(dir + "/" + name, 1 << 20, &read) == ReadOutcome::kOk ? read : std::string("?");
+    };
+    bool started = false;
+    Write(dir + "/log", "one\n");
+    Check(folder.AppendToEntry("log", 4, "two\n", nullptr, nullptr, &started) == 0 && started && bytes_of("log") == "one\ntwo\n", "append: at the end");
+    Write(dir + "/log", "one\ntw");
+    Check(folder.AppendToEntry("log", 4, std::string(100000, 'x'), nullptr, nullptr, &started) == 0 && bytes_of("log") == "one\n" + std::string(100000, 'x'), "append: what is after the place goes, and all is written");
+    Write(dir + "/log", "one\nlonger than what comes");
+    Check(folder.AppendToEntry("log", 4, "", nullptr, nullptr, &started) == 0 && started && bytes_of("log") == "one\n", "append: nothing, and the rest is cut");
+    Check(folder.AppendToEntry("log", 5, "x", nullptr, nullptr, &started) == EINVAL && !started && bytes_of("log") == "one\n", "append: a file that is shorter is left alone");
+    Check(folder.AppendToEntry("none", 0, "x", nullptr, nullptr, &started) == ENOENT && !started && KindOf(dir + "/none") == PathKind::kAbsent, "append: a file that is not there is not made");
+    Check(symlink("log", (dir + "/through").c_str()) == 0 && folder.AppendToEntry("through", 4, "x", nullptr, nullptr, &started) == ELOOP && !started, "append: a link is not followed");
+    Check(::link((dir + "/log").c_str(), (dir + "/second").c_str()) == 0 && folder.AppendToEntry("log", 4, "x", nullptr, nullptr, &started) == EINVAL && !started && bytes_of("log") == "one\n", "append: a file with a second name is refused");
+    unlink((dir + "/second").c_str());
+    Write(dir + "/log", "one\n");
+    EntryStat seen, after;
+    Check(folder.StatOfEntry("log", &seen) == PathKind::kFile && folder.AppendToEntry("log", 4, "two\n", &seen, &after) == 0 && after.size == 8 && after.inode == seen.inode, "append: to the file that was looked at");
+    Check(folder.AppendToEntry("log", 8, "x", &seen, nullptr, &started) == ESTALE && !started && bytes_of("log") == "one\ntwo\n", "append: not to one that changed since");
+    Check(folder.AppendToEntry("log", 8, "three\n", &after) == 0, "append: what it says of the file is right for the next time");
+    Write(dir + "/other", bytes_of("log"));
+    folder.StatOfEntry("log", &seen);
+    Check(rename((dir + "/other").c_str(), (dir + "/log").c_str()) == 0 && folder.AppendToEntry("log", 14, "x", &seen, nullptr, &started) == ESTALE && !started, "append: nor to another file with the same bytes");
+    for (const auto& [op, begins] : std::vector<std::pair<std::string, bool>>{{"open", false}, {"fstat", false}, {"truncate", false}, {"write", true}, {"fsync", true}}) {
+      Write(dir + "/log", "one\ntorn");
+      const FaultHook hook = [&, op = op](const std::string& call, const std::string&) { return call == op ? EIO : 0; };
+      int failed = 0;
+      {
+        const ScopedFaults faults(&hook);
+        failed = folder.AppendToEntry("log", 4, "two\n", nullptr, nullptr, &started);
+      }
+      Check(failed == EIO && started == begins, "append: a failure is its errno, and it says whether the file changed: " + op);
+      Check(bytes_of("log") == (op == "write" ? "one\n" : op == "fsync" ? "one\ntwo\n" : "one\ntorn"), "append: and the file is as far as it came: " + op);
+    }
   }
 
   const std::string command = "rm -rf '" + root + "'";

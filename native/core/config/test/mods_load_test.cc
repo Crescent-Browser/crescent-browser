@@ -793,6 +793,17 @@ void StampTests() {
   Write(mods + "/alex.one/manifest.json", "{\"a\":1}");
   const std::string one = ModsStamp(mods);
   Check(one != empty && ModsStamp(mods) == one, "a mod added gives another stamp, the same each time");
+  {
+    // What cannot be looked at is said apart from the stamp, which is the same with and without it.
+    fs::OpenResult opened = fs::OpenResult::kFailed;
+    const fs::Folder folder = fs::Folder::Open(mods, &opened);
+    ModsStampTrouble trouble{1, "x"};
+    Check(ModsStampOf(folder, &trouble) == one && trouble.error == 0 && trouble.path.empty(), "nothing is in the way");
+    Check(chmod((mods + "/alex.one").c_str(), 0) == 0, "chmod");
+    const std::string denied = ModsStamp(mods);
+    Check(ModsStampOf(folder) == denied && ModsStampOf(folder, &trouble) == denied && trouble.error == EACCES && trouble.path == "alex.one", "a folder that cannot be opened is named");
+    Check(chmod((mods + "/alex.one").c_str(), 0755) == 0, "chmod");
+  }
   Write(mods + "/alex.one/manifest.json", "{\"a\":2}");
   struct stat info;
   Check(stat((mods + "/alex.one/manifest.json").c_str(), &info) == 0, "stat");

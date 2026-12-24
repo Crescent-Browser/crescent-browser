@@ -211,6 +211,10 @@ void TestRefusals(const std::string& root) {
   const Case cases[] = {{"link", PublishWhy::kNotRegular}, {"dangling", PublishWhy::kNotRegular}, {"folder", PublishWhy::kNotRegular}, {"fifo", PublishWhy::kNotRegular},
                         {"hard", PublishWhy::kNotRegular}, {"setuid", PublishWhy::kSpecialBits}, {"setgid", PublishWhy::kSpecialBits}, {"sticky", PublishWhy::kSpecialBits}};
   for (const Case& item : cases) {
+    if (item.why == PublishWhy::kSpecialBits && (ModeOf(dir + "/" + item.name) & 07000) == 0) {
+      std::fprintf(stderr, "note: this file system or this user cannot set the bit of %s, which is not tested\n", item.name);
+      continue;
+    }
     PublishRequest request;
     request.name = item.name;
     request.text = "new\n";
@@ -470,6 +474,9 @@ void TestByLink(const std::string& root) {
   stuck = 0;
   Check(DropSecondName(folder, "c", beside) && DropSecondName(folder, "gone", beside) && Read(dir + "/" + beside) == "old\n", "another file's name is left alone");
   Check(DropSecondName(folder, "d", "f") && LinksOf(dir + "/d") == 3, "and a name that PublishFile does not give");
+  Check(IsPublishTempName(".crescent-tmp-0123456789abcdef") && !IsPublishTempName(".crescent-tmp-0123456789abcde") && !IsPublishTempName(".crescent-tmp-0123456789abcdeF") &&
+            !IsPublishTempName("crescent-tmp-0123456789abcdef0") && !IsPublishTempName(""),
+        "a name is one that PublishFile gives, or not");
   Check(DropSecondName(folder, "c.bak", beside) && LinksOf(dir + "/c.bak") == 1 && Read(dir + "/c.bak") == "old\n" && DropSecondName(folder, "c.bak", beside), "its own second name goes, once");
 
   PublishRequest strict = Create("s", "new\n");
@@ -519,6 +526,144 @@ void TestReadOnly(const std::string& root) {
   }
   request.refuse_read_only = false;
   Check(PublishFile(folder, request).verdict == PublishVerdict::kWritten && ModeOf(dir + "/t") == 0400, "it is replaced where that was not asked for");
+}
+
+// The temporary file and what was replaced are in another folder: nothing of it is ever beside the file.
+void TestSide(const std::string& root) {
+  const std::string dir = root + "/apart", away = root + "/side";
+  mkdir(dir.c_str(), 0755);
+  mkdir(away.c_str(), 0700);
+  Folder folder = OpenOrDie(dir), side = OpenOrDie(away);
+  const auto clean = [&] {
+    for (const std::string& name : Names(dir)) unlink((dir + "/" + name).c_str());
+    for (const std::string& name : Names(away)) unlink((away + "/" + name).c_str());
+  };
+  const auto request = [&] {
+    clean();
+    Write(dir + "/t", "old\n");
+    chmod((dir + "/t").c_str(), 0640);
+    PublishRequest made = Replace("t", "new\n", "old\n");
+    made.back_up = true;
+    made.backup_name = "t";
+    return made;
+  };
+  using List = std::vector<std::string>;
+  PublishRequest one = request();
+  const unsigned long long inode = InodeOf(dir + "/t");
+#if defined(__APPLE__)
+  setxattr((dir + "/t").c_str(), "user.note", "n", 1, 0, 0);
+#endif
+  one.before_publish = [&](const std::string& temp) {
+    Check(Names(dir) == List({"t"}) && Names(away) == List({temp}), "side: the new file is made there");
+    return true;
+  };
+  PublishResult result = PublishFile(folder, one, side);
+  Check(result.verdict == PublishVerdict::kWritten && result.backed_up && Read(dir + "/t") == "new\n" && ModeOf(dir + "/t") == 0640 && Names(dir) == List({"t"}), "side: written, with the old mode");
+  Check(InodeOf(away + "/t") == inode && Read(away + "/t") == "old\n" && Names(away) == List({"t"}), "side: the old file is there, the very one");
+#if defined(__APPLE__)
+  char note = 0;
+  Check(result.attributes_copied && getxattr((dir + "/t").c_str(), "user.note", &note, 1, 0, 0) == 1 && note == 'n', "side: with its attributes");
+#endif
+  one = request();
+  one.before_publish = [&](const std::string&) {
+    Write(dir + "/t", "saved\n");
+    return true;
+  };
+  result = PublishFile(folder, one, side);
+  Check(result.verdict == PublishVerdict::kChanged && Read(dir + "/t") == "saved\n" && Names(dir) == List({"t"}) && Names(away).empty(), "side: a save at the last moment is put back");
+  // The same for a caller that wants the new file kept, for it had the name for a moment.
+  one = request();
+  one.keep_withdrawn = true;
+  unsigned long long made = 0;
+  one.before_publish = [&](const std::string& temp) {
+    made = InodeOf(away + "/" + temp);
+    Write(dir + "/t", "saved\n");
+    return true;
+  };
+  result = PublishFile(folder, one, side);
+  Check(result.verdict == PublishVerdict::kChanged && result.withdrawn && !result.done_anyway && Read(dir + "/t") == "saved\n" && Names(away) == List({result.leftover}) && InodeOf(away + "/" + result.leftover) == made,
+        "side: the new file is kept when the exchange is taken back");
+  one.before_publish = [](const std::string&) { return false; };
+  unlink((away + "/" + result.leftover).c_str());
+  Write(dir + "/t", "old\n");
+  result = PublishFile(folder, one, side);
+  Check(result.verdict == PublishVerdict::kFailed && !result.withdrawn && Names(away).empty(), "side: one that never had the name goes");
+  one = request();
+  one.expect_absent = true;
+  one.expects = nullptr;
+  result = PublishFile(folder, one, side);
+  Check(result.verdict == PublishVerdict::kChanged && Read(dir + "/t") == "old\n" && Names(away).empty(), "side: a file that is there is not replaced by a new one");
+  one.before_rename = [&](const std::string&) { return unlink((dir + "/t").c_str()) == 0 || true; };
+  unlink((dir + "/t").c_str());
+  one.before_publish = [&](const std::string&) {
+    Write(dir + "/t", "appeared\n");
+    return true;
+  };
+  result = PublishFile(folder, one, side);
+  Check(result.verdict == PublishVerdict::kChanged && Read(dir + "/t") == "appeared\n" && Names(away).empty(), "side: nor one that appears at the last moment");
+  one = request();
+  one.exchange = false;
+  Check(PublishFile(folder, one, side).verdict == PublishVerdict::kFailed && Read(dir + "/t") == "old\n" && Names(away).empty(), "side: only with an exchange");
+
+  // Taking a file away.
+  one = request();
+  const unsigned long long gone = InodeOf(dir + "/t");
+  result = TakeFileAway(folder, one, side);
+  Check(result.verdict == PublishVerdict::kWritten && Names(dir).empty() && InodeOf(away + "/t") == gone, "away: the very file");
+  result = TakeFileAway(folder, one, side);
+  Check(result.verdict == PublishVerdict::kChanged && InodeOf(away + "/t") == gone, "away: one that is gone already");
+  one = request();
+  Write(away + "/t", "older\n");
+  result = TakeFileAway(folder, one, side);
+  Check(result.verdict == PublishVerdict::kBackupExists && Read(dir + "/t") == "old\n" && Read(away + "/t") == "older\n", "away: never over another");
+  one = request();
+  one.refuse_read_only = true;
+  chmod((dir + "/t").c_str(), 0444);
+  Check(TakeFileAway(folder, one, side).why == PublishWhy::kReadOnly && Names(dir) == List({"t"}), "away: a read-only file stays");
+  one = request();
+  one.before_publish = [&](const std::string&) {
+    Write(dir + "/t", "saved\n");
+    return true;
+  };
+  result = TakeFileAway(folder, one, side);
+  Check(result.verdict == PublishVerdict::kChanged && !result.done_anyway && Read(dir + "/t") == "saved\n" && Names(away).empty(), "away: a save at the last moment is put back");
+  one = request();
+  one.before_publish = [&](const std::string&) {
+    unlink((dir + "/t").c_str());
+    return symlink("elsewhere", (dir + "/t").c_str()) == 0;
+  };
+  result = TakeFileAway(folder, one, side);
+  struct stat info;
+  Check(result.verdict == PublishVerdict::kChanged && lstat((dir + "/t").c_str(), &info) == 0 && S_ISLNK(info.st_mode) && Names(away).empty(), "away: and a link that took its place");
+
+  if (!FaultsAvailable()) return;
+  // The folder of the old file cannot be flushed: everything is as it was.
+  for (const bool remove : {false, true}) {
+    one = request();
+    const unsigned long long before = InodeOf(dir + "/t");
+    const FaultHook hook = [&](const std::string& what, const std::string& path) { return what == "fsync" && path == away ? EIO : 0; };
+    const ScopedFaults faults(&hook);
+    result = remove ? TakeFileAway(folder, one, side) : PublishFile(folder, one, side);
+    Check(result.verdict == PublishVerdict::kFailed && result.error == EIO && !result.done_anyway && InodeOf(dir + "/t") == before && Read(dir + "/t") == "old\n" && Names(dir) == List({"t"}) && Names(away).empty(),
+          std::string("side: a backup that is not certain is no backup, and all is put back") + (remove ? ", away" : ""));
+  }
+  // It changed at the last moment, was moved, and somebody saved a new one before it came back: the new one has the name, and the other is named.
+  one = request();
+  one.before_publish = [&](const std::string&) {
+    Write(dir + "/t", "saved\n");
+    return true;
+  };
+  bool once = false;
+  const FaultHook hook = [&](const std::string& what, const std::string& path) {
+    if (what == "read" && path == away + "/t" && !once) {
+      once = true;
+      Write(dir + "/t", "newest\n");
+    }
+    return 0;
+  };
+  const ScopedFaults faults(&hook);
+  result = TakeFileAway(folder, one, side);
+  Check(once && result.verdict == PublishVerdict::kChanged && !result.done_anyway && result.leftover == "t" && Read(dir + "/t") == "newest\n" && Read(away + "/t") == "saved\n", "away: it is never put back over another");
 }
 
 void TestFailures(const std::string& root) {
@@ -682,6 +827,8 @@ int main() {
   const char* made = mkdtemp(pattern.data());
   if (!made) return 2;
   const std::string root(made);
+  // On macOS and the BSDs a new file has the group of its folder. In a folder of a group that is not this user's (/tmp is wheel's) nobody but root can set a file's setgid bit.
+  if (chown(root.c_str(), static_cast<uid_t>(-1), getegid()) != 0) std::fprintf(stderr, "note: the test folder keeps its group\n");
   {
     // A file system that cannot exchange two files (some overlay and network ones) cannot run these tests; say so rather than pass without checking.
     mkdir((root + "/probe").c_str(), 0755);
@@ -701,8 +848,10 @@ int main() {
   TestByLink(root);
   TestKeepDisplaced(root);
   TestReadOnly(root);
+  TestSide(root);
   TestIdentity(root);
   TestAttributes(root);
+  if (std::system(("rm -rf '" + root + "'").c_str()) != 0) std::fprintf(stderr, "the test folder %s was not removed\n", root.c_str());
   std::printf("publish_test: %d checks, %d failures\n", g_checks, g_failures);
   return g_failures == 0 ? 0 : 1;
 }

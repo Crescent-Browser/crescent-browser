@@ -22,9 +22,11 @@ namespace crescent::fs {
 // ---- Faults, for tests ----
 
 // Called before each file system call with the call's name ("lstat", "stat", "open", "read", "opendir", "readdir", "readlink", "symlink", "unlink", "rmdir", "chmod", "access",
-// "realpath", "mkdir", "openat", "fstatat", "rename", "fstat", and, for WriteNewFile, "write" before each write(2) and "fsync" before the flush) and its path (an entry of an open folder is the folder's path joined with the entry's name). Returns 0 to let the call
+// "realpath", "mkdir", "openat", "fstatat", "rename", "fstat", and, for WriteNewFile, "write" before each write(2) and "fsync" before the flush, and "truncate" for AppendToEntry) and its path (an entry of an open folder is the folder's path joined with the entry's name). Returns 0 to let the call
 // happen, or an errno to make it fail with.
 using FaultHook = std::function<int(const std::string& op, const std::string& path)>;
+// What a hook may answer to "fsync" too: nothing is flushed, and the call goes on as if it were. For a test that makes many thousand small files.
+inline constexpr int kFlushedForTesting = -1;
 
 // While one of these lives, the hook (which must outlive it) sees every call. Run makes one from Context::fs_fault. Without CRESCENT_FS_FAULTS it does nothing, and
 // FaultsAvailable() says so, so that a test of faults can stop at once instead of passing for want of any.
@@ -218,13 +220,25 @@ class Folder {
   // was and `b` is what `a` was, and no moment has either name missing. Both must exist. Returns 0 or the errno; ENOTSUP when this system or file system cannot (no
   // fallback is made: the only other way to do it is two renames, which can lose a file). The fault hook sees "exchange" with the path of `a`.
   int ExchangeEntries(const std::string& a, const std::string& b) const;
+  // ExchangeEntries for `a` of this folder and `b` of `other`: still one step. EXDEV when they are on two volumes. The fault hook sees "exchange" with the path of `a`.
+  int ExchangeWith(const std::string& a, const Folder& other, const std::string& b) const;
+  // RenameEntryExclusive from this folder into `other`: one step, never over anything (EEXIST), ENOTSUP where there is no such rename, EXDEV for two volumes.
+  int MoveEntryTo(const std::string& from, const Folder& other, const std::string& to) const;
   // fs::WriteNewFile for an entry of this folder, with exactly `mode` (07777; the umask does not apply) set on the descriptor after the bytes are written and before the
   // flush, so the file is flushed with the bits it will keep. With `to_drive` the flush goes as far as Flush's. The fault hook sees "open", "write", "chmod" and "fsync".
   int WriteNewFileWithMode(const std::string& name, unsigned mode, const std::string& text, bool* made = nullptr, bool to_drive = false) const;
+  // Adds `text` to the regular file `name` of this folder at the offset `at`, for a file of ours that only grows (native/core/config/config_history.cc). What is after `at` goes
+  // first: it is what an earlier call left that did not end. The bytes before `at` are never touched. Nothing is done, with EINVAL, when the file is shorter than `at`, is no regular
+  // file or has a second name; a link is not followed (ELOOP). Then the file is flushed. Returns 0 or the errno of the first call that failed: any part of `text`, or all of it, may be in the file
+  // then (*started, when given, is false when the file is as it was). Not atomic: a reader sees the old end, a part of `text`, or all of it. The fault hook sees "open", "fstat", "truncate" (only
+  // when something is cut), "write" before each write and "fsync". With `expected` the file has to be the one that StatOfEntry said that of, not changed since, else nothing is done:
+  // ESTALE. `after` is what the file is when all is written, asked of the same descriptor ("fstat" once more).
+  int AppendToEntry(const std::string& name, unsigned long long at, const std::string& text, const EntryStat* expected = nullptr, EntryStat* after = nullptr, bool* started = nullptr) const;
   // Copies the ACL and the extended attributes of the file `from` to the file `to`, both entries of this folder, where this system can in one call (macOS: fcopyfile
   // with COPYFILE_ACL | COPYFILE_XATTR). *copied says whether it did; Linux copies nothing (no one call does both). Returns 0 or the errno of the copy; a failure leaves
   // `to` as written, and the caller decides whether it matters.
   int CopyAttributes(const std::string& from, const std::string& to, bool* copied) const;
+  int CopyAttributesTo(const std::string& from, const Folder& other, const std::string& to, bool* copied) const;  // `to` is an entry of `other`
   // The identity of this very folder (fstat of the descriptor), then of its parent, and its parent's, to the root, each found by opening ".." from the one before: no
   // name is looked up, so what a link or a case does to a path does not matter. At most 512. False, with the errno in *error, when a step failed.
   bool Lineage(std::vector<Identity>* chain, int* error = nullptr) const;

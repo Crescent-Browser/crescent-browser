@@ -107,6 +107,23 @@ std::pair<long long, long> ModifiedAt(const struct stat& info) {
 #endif
 }
 
+EntryStat StatFrom(const struct stat& info) {
+#if defined(__APPLE__)
+  const struct timespec modified = info.st_mtimespec;
+  const struct timespec changed = info.st_ctimespec;
+#else
+  const struct timespec modified = info.st_mtim;
+  const struct timespec changed = info.st_ctim;
+#endif
+  EntryStat stat;
+  stat.device = static_cast<unsigned long long>(info.st_dev);
+  stat.size = static_cast<unsigned long long>(info.st_size);
+  stat.inode = static_cast<unsigned long long>(info.st_ino);
+  stat.modified_ns = static_cast<long long>(modified.tv_sec) * 1000000000ll + modified.tv_nsec;
+  stat.changed_ns = static_cast<long long>(changed.tv_sec) * 1000000000ll + changed.tv_nsec;
+  return stat;
+}
+
 // `own`: the file itself, never what a link leads to (O_NOFOLLOW), and with one name only (a hard link is another path to bytes that may be someone else's).
 // With a `folder` descriptor the file is its entry `name` and `path` only names it (for errors and the fault hook).
 ReadOutcome ReadFile(const std::string& path, size_t max_bytes, std::string* out, int* error, bool own, Ownership* ownership = nullptr, int folder = AT_FDCWD,
@@ -324,7 +341,7 @@ namespace {
 
 // Flushes `fd`, with `to_drive` past the drive's own cache (see Folder::Flush); `path` only names it for the fault hook. 0 or the errno.
 int FlushFd(int fd, const std::string& path, bool to_drive) {
-  if (const int injected = Injected("fsync", path)) return injected;
+  if (const int injected = Injected("fsync", path)) return injected == kFlushedForTesting ? 0 : injected;
 #if defined(__APPLE__)
   if (to_drive) {
     int why = Injected("fullfsync", path);
@@ -816,6 +833,51 @@ int Folder::WriteNewFileWithMode(const std::string& name, unsigned mode, const s
   return WriteNew(fd_, name.c_str(), Entry(name), mode, text, made, /*exact=*/true, to_drive);
 }
 
+int Folder::AppendToEntry(const std::string& name, unsigned long long at, const std::string& text, const EntryStat* expected, EntryStat* after, bool* started) const {
+  const std::string path = Entry(name);
+  if (started) *started = false;
+  if (const int injected = Injected("open", path)) return injected;
+  const int fd = openat(fd_, name.c_str(), O_WRONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
+  if (fd < 0) return errno;
+  struct stat info;
+  int result = Injected("fstat", path);
+  if (result == 0 && fstat(fd, &info) != 0) result = errno;
+  if (result == 0 && (!S_ISREG(info.st_mode) || info.st_nlink != 1 || info.st_size < 0 || static_cast<unsigned long long>(info.st_size) < at)) result = EINVAL;
+  if (result == 0 && expected) {
+    const EntryStat found = StatFrom(info);
+    if (found.device != expected->device || found.inode != expected->inode || found.size != expected->size || found.modified_ns != expected->modified_ns || found.changed_ns != expected->changed_ns) result = ESTALE;
+  }
+  if (result == 0 && static_cast<unsigned long long>(info.st_size) > at) {
+    result = Injected("truncate", path);
+    if (result == 0) {
+      if (started) *started = true;
+      if (ftruncate(fd, static_cast<off_t>(at)) != 0) result = errno;
+    }
+  }
+  size_t done = 0;
+  while (result == 0 && done < text.size()) {
+    result = Injected("write", path);
+    if (result != 0) break;
+    if (started) *started = true;
+    const ssize_t put = pwrite(fd, text.data() + done, text.size() - done, static_cast<off_t>(at + done));
+    if (put > 0) {
+      done += static_cast<size_t>(put);
+    } else if (put < 0 && errno != EINTR) {
+      result = errno;
+    } else if (put == 0) {
+      result = EIO;
+    }
+  }
+  if (result == 0) result = FlushFd(fd, path, /*to_drive=*/false);
+  if (result == 0 && after) {
+    result = Injected("fstat", path);
+    if (result == 0 && fstat(fd, &info) != 0) result = errno;
+    if (result == 0) *after = StatFrom(info);
+  }
+  if (close(fd) != 0 && result == 0) result = errno;
+  return result;
+}
+
 ReadOutcome Folder::ReadEntryOwned(const std::string& name, size_t max_bytes, std::string* out, int* error, unsigned long* hard_links, unsigned long long* size,
                                    Ownership* ownership) const {
   *hard_links = 0;
@@ -829,14 +891,16 @@ int Folder::LinkEntry(const std::string& from, const std::string& to) const {
   return linkat(fd_, from.c_str(), fd_, to.c_str(), 0) == 0 ? 0 : errno;
 }
 
-int Folder::ExchangeEntries(const std::string& a, const std::string& b) const {
+int Folder::ExchangeEntries(const std::string& a, const std::string& b) const { return ExchangeWith(a, *this, b); }
+
+int Folder::ExchangeWith(const std::string& a, const Folder& other, const std::string& b) const {
   if (const int injected = Injected("exchange", Entry(a))) return injected;
   int why = 0;
 #if defined(__APPLE__)
-  if (renameatx_np(fd_, a.c_str(), fd_, b.c_str(), RENAME_SWAP) == 0) return 0;
+  if (renameatx_np(fd_, a.c_str(), other.fd_, b.c_str(), RENAME_SWAP) == 0) return 0;
   why = errno;
 #elif defined(__linux__) && defined(SYS_renameat2)
-  if (syscall(SYS_renameat2, fd_, a.c_str(), fd_, b.c_str(), 2u /* RENAME_EXCHANGE */) == 0) return 0;
+  if (syscall(SYS_renameat2, fd_, a.c_str(), other.fd_, b.c_str(), 2u /* RENAME_EXCHANGE */) == 0) return 0;
   why = errno;
 #else
   why = ENOSYS;
@@ -846,14 +910,16 @@ int Folder::ExchangeEntries(const std::string& a, const std::string& b) const {
   return why;
 }
 
-int Folder::RenameEntryExclusive(const std::string& from, const std::string& to) const {
+int Folder::RenameEntryExclusive(const std::string& from, const std::string& to) const { return MoveEntryTo(from, *this, to); }
+
+int Folder::MoveEntryTo(const std::string& from, const Folder& other, const std::string& to) const {
   int why = Injected("rename", Entry(from));
   if (why == 0) {
 #if defined(__APPLE__)
-    if (renameatx_np(fd_, from.c_str(), fd_, to.c_str(), RENAME_EXCL) == 0) return 0;
+    if (renameatx_np(fd_, from.c_str(), other.fd_, to.c_str(), RENAME_EXCL) == 0) return 0;
     why = errno;
 #elif defined(__linux__) && defined(SYS_renameat2)
-    if (syscall(SYS_renameat2, fd_, from.c_str(), fd_, to.c_str(), 1u /* RENAME_NOREPLACE */) == 0) return 0;
+    if (syscall(SYS_renameat2, fd_, from.c_str(), other.fd_, to.c_str(), 1u /* RENAME_NOREPLACE */) == 0) return 0;
     why = errno;
 #else
     why = ENOSYS;
@@ -876,12 +942,14 @@ int Folder::RenameEntryNoReplace(const std::string& from, const std::string& to,
   return why;
 }
 
-int Folder::CopyAttributes(const std::string& from, const std::string& to, bool* copied) const {
+int Folder::CopyAttributes(const std::string& from, const std::string& to, bool* copied) const { return CopyAttributesTo(from, *this, to, copied); }
+
+int Folder::CopyAttributesTo(const std::string& from, const Folder& other, const std::string& to, bool* copied) const {
   *copied = false;
 #if defined(__APPLE__)
   const int source = openat(fd_, from.c_str(), O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
   if (source < 0) return errno;
-  const int destination = openat(fd_, to.c_str(), O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
+  const int destination = openat(other.fd_, to.c_str(), O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
   if (destination < 0) {
     const int why = errno;
     close(source);
@@ -898,6 +966,7 @@ int Folder::CopyAttributes(const std::string& from, const std::string& to, bool*
   return why;
 #else
   (void)from;
+  (void)other;
   (void)to;
   return 0;
 #endif
@@ -1015,18 +1084,7 @@ PathKind Folder::StatOfEntry(const std::string& name, EntryStat* stat, int* erro
   int why = Injected("lstat", Entry(name));
   if (why == 0 && fstatat(fd_, name.c_str(), &info, AT_SYMLINK_NOFOLLOW) != 0) why = errno;
   if (why == 0) {
-#if defined(__APPLE__)
-    const struct timespec modified = info.st_mtimespec;
-    const struct timespec changed = info.st_ctimespec;
-#else
-    const struct timespec modified = info.st_mtim;
-    const struct timespec changed = info.st_ctim;
-#endif
-    stat->device = static_cast<unsigned long long>(info.st_dev);
-    stat->size = static_cast<unsigned long long>(info.st_size);
-    stat->inode = static_cast<unsigned long long>(info.st_ino);
-    stat->modified_ns = static_cast<long long>(modified.tv_sec) * 1000000000ll + modified.tv_nsec;
-    stat->changed_ns = static_cast<long long>(changed.tv_sec) * 1000000000ll + changed.tv_nsec;
+    *stat = StatFrom(info);
     return KindFromMode(info.st_mode);
   }
   if (IsAbsentErrno(why)) return PathKind::kAbsent;

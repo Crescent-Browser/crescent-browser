@@ -1,7 +1,7 @@
 <!-- Copyright 2026 Crescent Authors. MIT License. -->
 # v0.2.0 design: look tools, crash note, history, undo and sharing (step 8)
 
-Design for step 8 of `docs/plans/customization-v0.2.md` without the agent chats (use case 27), which come after v0.2.0 and are designed in `cli-and-agents.md`. This covers use cases 23, 24 and 25, and phase 6 of sync. Nothing here is built.
+Design for step 8 of `docs/plans/customization-v0.2.md` without the agent chats (use case 27), which come after v0.2.0 and are designed in `cli-and-agents.md`. This covers use cases 23, 24 and 25, and phase 6 of sync. Row 8.8, the core of history and undo, is built and is called by nothing. The rest is not built.
 
 - **(F)** marks a claim about existing code that was read in the source. It was not run.
 - **(U)** marks a guess, or something that was not checked.
@@ -56,7 +56,26 @@ index.jsonl          one line for each change, only ever added to
 - `before` or `after` is `null` where there was no file. `n` only grows, and is what the CLI takes.
 - The first line is a **base**: `"source":"base"`, the config folder's path, and every file as it is. The state at any `n` is the base and the lines after it. Another config folder starts with a new base.
 - Objects are written and flushed before the line that names them. A torn last line is ignored, and cut off at the next write.
-- **One writer:** the config service's file sequence. The CLI only reads. A run with its own `--user-data-dir` has its own store.
+- **One writer:** the config service's file sequence. The CLI only reads, but for `config restore` when no browser runs (section 2). A run with its own `--user-data-dir` has its own store.
+
+**As built (row 8.8).** `config_history.h` is right where this section differs.
+- A held version is written on its side of the change, `"before":{"held":"secret"}`, because the other side can be kept. A mod is `{"mod":"<stamp>"}`.
+- There is a fourth reason, `"link"`: a link, a file with a second name, or something that is no file. Without it, a file that became a link would be said to be removed.
+- One look can make several changes, one for each source.
+- The index has a bound too (16 MiB), and one look keeps at most 32 MiB.
+- A failure to record is tried again at the next look, not only at the next change.
+- A history that a later version wrote is left alone, and nothing is recorded.
+- A file whose **name** looks like it holds a secret is left out, and the answer says how many were. If the config folder's path is such a name, nothing is recorded.
+- If the present files alone are over a bound, nothing is recorded, and Settings says so. An oversized base is not kept.
+- A source is noted with the bytes that are about to be written (`NoteWrite`), not with the path alone. An edit that comes in between is a file edit.
+- Forget renames the store to `config-history.forgotten` first. While that is there the removal is not finished, and the next start ends it. It does that before it looks at the config folder, and says so when it cannot.
+- **Only what is ours is removed.** Before the store gets its other name, damaged or forgotten, a file is written into it as a mark. A folder that has such a name and no mark is left with everything in it, and the answer names it. Anybody can give a folder a name.
+- A version in the store that is larger than 512 KiB is damaged. It counts for no bound.
+- A mod of which a part cannot be read is not known. It keeps its last stamp, and the answer names it.
+- **A short password is held back too.** The history does so for any line that gives a quoted text, however short, to a name that says it is a password, a passphrase, a secret, a token or an API key. `{secret:NAME}`, an empty text, a call, a variable and a CSS selector (`[data-token="accent"]`) do not count. The warning of `crescent config check` is as it was.
+- **The scan knows shapes, not meaning.** A secret that looks like any other text, under a name that says nothing, is kept like any other text. **Forget history** is there for that, and the manual says so.
+- A version whose bytes were written just before a stop, and which the person replaced before the next start, is not recorded. It was never said to be.
+- The bound is for the whole state that would be written. Files that cannot be read now count with the version that is kept of them.
 
 **What is kept:** the files of `kKnownFiles`, the same names in `local/`, and the text files of `themes/`, `themed/` (not `out/`), `modes/`, `pages/`, `superboosts/`, `hooks/` and `scripts/`.
 
@@ -72,7 +91,7 @@ index.jsonl          one line for each change, only ever added to
 
 1. At start, before `RunMigrations`: what differs from the last state is `while Crescent was closed`. After it: `update`.
 2. After each `Reload` and `ReloadAfterChange`. Only the files whose stamp or bytes changed are read.
-3. A writer names its source just before it writes. The worker's own writers set it directly. Those outside the worker (the SuperBoost switch, code trust) call `NoteChangeSource(path, source)`, which lasts for one change of that path. Anything else is `a file edit`.
+3. A writer names its source just before it writes. The worker's own writers set it directly. Those outside the worker (the SuperBoost switch, code trust) call `NoteWrite(path, bytes, source)`, which is for that very version. Anything else is `a file edit`.
 
 In safe mode nothing is read, so nothing is recorded. The next normal start records it as `while Crescent was closed`.
 
@@ -84,7 +103,7 @@ In safe mode nothing is read, so nothing is recorded. The next normal start reco
 | An object is missing or its hash is wrong | That version shows "not kept any more". The rest works |
 | The index is damaged in the middle | The store is renamed to `config-history.damaged-<time>`, one is kept, and a new base starts. Settings says so |
 | An editor saves many times in a minute | Each settled save is a change. The existing 300 ms wait joins the fastest ones |
-| A secret the scanner does not know was in a file | Its version stays up to 90 days, readable only by this user. The manual says so, and **Forget history** removes it |
+| A secret the scanner does not know was in a file | Its version stays 90 days, or longer while it is in the newest 20 changes, readable only by this user. The manual says so, and **Forget history** removes it |
 
 **Cut:** synced history, names for changes, one entry's history, telling an agent from a person, a setting for the bounds.
 
@@ -99,7 +118,7 @@ In a change's dialog in Settings:
 - Both show, apart from the rest, the files that can run something: `hooks/`, `scripts/`, the script of a SuperBoost, and `commands.jsonc` when it holds a `run` or a `provider`.
 - An undo is a change like any other, with the source `undo`, so it can be undone.
 
-In a terminal: `crescent config restore <file> --before <n>`. It writes one data file, keeps the old one as `<file>.bak.<time>`, and prints both names. It works in safe mode, when Settings cannot write.
+In a terminal: `crescent config restore <file> --before <n>`. It writes one data file, keeps the old one in `config-backups/replaced/`, and prints both names. It works in safe mode, when Settings cannot write.
 
 ### What exists
 
@@ -118,6 +137,21 @@ In a terminal: `crescent config restore <file> --before <n>`. It writes one data
 4. To remove a file, `MoveToConfigBackups(kReplaced)`. Nothing is deleted.
 
 Files that can run something are written last. Each file is whole, but the set is not: a stop in the middle leaves some files done, and the next start records them.
+
+**As built (row 8.8).** `config_undo.h` is right where this section differs.
+- `PlanUndo(index, n, kind, config_folder, look, read, only)` takes the look at the files and a function that reads old versions, so it stays pure.
+- **The core carries it out too**, with `CarryOutUndo(root, plan, backups, by, now)`. The steps 2 to 4 above are not a caller's: neither `KeepConfigCopy` nor `MoveToConfigBackups` is used. Everything goes through the open config folder, and no link on the way is followed.
+- The old file is not copied. The very file goes to `config-backups/replaced/<path>/<time>/` in the step that puts the new one in its place, for a removal too. An editor that has it open writes into that. This is also so for `crescent config restore`, which makes no `<file>.bak.<time>`.
+- What was exchanged is looked at again. A save of the last moment goes back, never over a later one. If it cannot, it is in `config-backups/saves/` and the answer says so.
+- When a save goes back like that, the older version had the name for a moment, and an editor may have it open. It goes to `config-backups/saves/` and is not deleted.
+- **What is there now has to be in the history.** A file that was changed since the last look is left and named, also by "Go back to before this…". Nothing is forced over a state that is not recorded.
+- **The CLI records first** (row 8.9). When no browser runs with this data folder, `config restore` is the only recorder, and calls `Record(kStart)` itself. An edit made while Crescent was closed is then the newest change, and can be undone too. When a browser runs in safe mode, where it records nothing, the command asks it to do the same. If that is not possible, it refuses and gives that reason.
+- `config-backups` has to be the folder that was opened, and no link, when the undo begins. If somebody moves it after that, the copies go where it is then.
+- An old copy goes after 30 days, counted from the last save into it. An editor that still has it open starts the days anew. Only our file goes, and its folder when nothing else is in it.
+- The command line writes no code and removes no file.
+- The marks go further than the list above. Every reader of a data file is asked, and `program_check` for each command id: keys, menus, commands, the layout, live folders, downloads, modes, pages, `themed/` and `[scripts]` in the settings. What does not read cleanly is marked. In a SuperBoost everything is code but `boost.toml`, which is always marked as naming a program, and stylesheets that load nothing. File names are compared as a disk does that ignores case.
+- A file that would come back beside one whose name differs only by capital letters or accents, or below a folder like that, is left, on every system. So is each of the other spellings.
+- A file that comes back is new, so it gets 0644. A hook or a script does not run until the person allows it.
 
 **The CLI** plans with the same function. It restores a file, and never removes one: "There was no such file then. Delete it yourself." For `hooks/`, `scripts/`, a SuperBoost's script and anything in `mods/` it prints the old text and says to use Settings, and exits 1. `commands.jsonc` is a data file here: whoever runs the CLI can already write it, and its programs still need **Run my programs**. If the store's config folder is not the one the CLI would use, it refuses.
 
@@ -309,8 +343,8 @@ Lines include tests and are guesses **(U)**. Numbers start after those of the ag
 
 | PR | Branch | What | Lines | Needs | Tests |
 | --- | --- | --- | --- | --- | --- |
-| **8.8** | `v0.2/history-core` | `config_history`: store, index, bounds, held files, state at `n`, `PlanUndo` | 1,100 | – | Core: each line of the tables in 1 and 2, a stop after every step of a write, a torn and a damaged index, pruning, a secret leaves no bytes and no hash |
-| **8.9** | `v0.2/history-cli` | `config history`, `config diff`, `config restore` | 600 | 8.8 | Core CLI tests: no store, another config folder, code refused, a file changed in between, `.bak.<time>` |
+| **8.8** | `v0.2/history-core` | `config_history`: store, index, bounds, held files, state at `n`. `config_undo`: `PlanUndo`, `CarryOutUndo` | 1,100 | – | Core: each line of the tables in 1 and 2, a stop after every step of a write, a torn and a damaged index, pruning, a secret leaves no bytes and no hash |
+| **8.9** | `v0.2/history-cli` | `config history`, `config diff`, `config restore`, which records first (section 2) | 600 | 8.8 | Core CLI tests: no store, another config folder, code refused, an edit while Crescent was closed, a browser in safe mode, a file changed in between, the copy in `config-backups/` |
 | **8.10** | `v0.2/history-browser` | Recording, sources, the **Changes** list, the two undo buttons, **Forget history** | 1,300 | 8.8 | A smoke for the worker. `tools/chromium-config-history-live-smoke.mjs`: edit, Settings, a restart with an edit in between, undo, go back, safe mode |
 | **8.11** | `v0.2/theme-look` | `theme_checks.h`, `BuildThemeLook`, the verb, the CLI command, the recipe for SuperBoosts in the skills | 900 | – | `theme_smoke` on the shared list, control and CLI tests, `tools/chromium-theme-look-live-smoke.mjs`: a good and a bad theme, the pictures are not blank, the theme in use is the same after |
 | **8.12** | `v0.2/crash-note` | `crash_note` core and browser, the bubble's button, the Settings row, the skill | 900 | – (the line "Changed before it" says "not known" until 8.10 is in; whoever merges second joins them) | Core: the text, and that an address, a title and a home path put into every fact never come out. `tools/chromium-crash-note-live-smoke.mjs`: kill, start again, open, copy |

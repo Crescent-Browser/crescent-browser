@@ -12,6 +12,8 @@
 #include <cstddef>
 #include <string>
 
+#include "native/core/fs/fs.h"
+
 namespace crescent::config {
 
 // The most entries looked at, in all. A folder with more says so in its stamp, which then ends in kModsStampPartialMark (the reader refuses it anyway).
@@ -25,6 +27,13 @@ inline constexpr char kModsStampPartialMark = '~';
 // The stamp of the folder at `mods_path`: empty when it is not there, "link" for a link and "file" for anything that is not a folder (so that a change from one to another is
 // seen), else "<number of lines>:<hash>". The same folder in the same state gives the same stamp; any entry added, removed, renamed, rewritten or touched gives another.
 std::string ModsStamp(const std::string& mods_path);
+// What a walk could not look at: a stamp is made all the same, and is then of the error and not of what is behind it.
+struct ModsStampTrouble {
+  int error = 0;     // 0: everything was looked at, as far as the bounds go
+  std::string path;  // the first one, below the folder; empty for the folder itself
+};
+// The stamp of the folder that is open, whatever has its name by now. For the same folder it is the one that ModsStamp gives, with or without `trouble`.
+std::string ModsStampOf(const fs::Folder& folder, ModsStampTrouble* trouble = nullptr);
 // Whether the stamp is of a folder that was not looked at whole. Such a stamp cannot say that nothing changed: an edit past the budget leaves it as it was. The caller looks at
 // the mods it tracks again whenever it looks (the mods service reads each of them by name, however big mods/ is).
 bool ModsStampIsPartial(const std::string& stamp);

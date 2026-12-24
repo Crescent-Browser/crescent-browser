@@ -20,6 +20,9 @@
 //      the file system cannot exchange, the answer is `kNoExchange`: nothing is written, and a plain rename is never tried.
 //      With `keep_displaced` nothing is removed once the two were exchanged: an editor may have opened either file while it had the name, and write into it later. `displaced` says
 //      that the file under the temporary name is the caller's to put somewhere.
+//   With a `side` folder (PublishFile's third argument, on the same volume) the temporary file is made there and not beside the file, and the exchange goes across the two folders. So
+//      the file that was there is in `side` from the very moment it is replaced, and a stop leaves nothing in the person's folder but the old file or the new one. `backup_name` is
+//      then a name in `side`, and `side` is flushed before the answer: if that fails everything is put back, for a file that is on the disk nowhere for certain is no backup.
 //   Any failure removes the temporary file, and leaves the entry as it was. It is removed only while its name still has the very file that was written (device and inode): what else has
 //   the name by then is somebody's, stays, and is named in `leftover`. A clean-up that fails (the old file cannot be removed) is not a failure of the write: the new file is in place,
 //   and `cleanup_failed` and `leftover` say what is left over.
@@ -80,6 +83,8 @@ struct PublishRequest {
   bool back_up = false;
   std::string backup_name;
   bool keep_displaced = false;  // with `exchange` and without `back_up`: see step 6
+  // When the exchange is taken back, the new file had the name for a moment, and a program may have it open: it is not removed, `leftover` names it and `withdrawn` says so.
+  bool keep_withdrawn = false;
   bool flush_to_drive = false;  // the new file is flushed as far as Folder::Flush goes, for a caller to whom the order on the disk matters
   bool may_link = true;         // step 5 may link and unlink where there is no rename that does not replace. false: `kNoExchange`, and nothing is written
   // Tests only: runs after the last look and just before the exchange, rename or no-replace rename, with the temporary file's name. False makes the call fail there.
@@ -104,12 +109,28 @@ struct PublishResult {
   bool cleanup_failed = false;     // a file is left that should not be: `leftover` names it (in the folder); the verdict is still the answer for the target
   std::string leftover;
   bool displaced = false;          // `keep_displaced`: the two were exchanged, and the file that has the name `leftover` now was left there
+  bool withdrawn = false;          // `keep_withdrawn`: the exchange was taken back, and `leftover` is the new file
   bool second_name = false;        // kWritten, and `leftover` is another name of the new file itself: it was put in place by a link, and the first name could not be removed
   bool attributes_copied = false;  // the ACL and extended attributes of the old file are on the new one (macOS)
+  bool done_anyway = false;        // not kWritten, and yet the new file has the name (for TakeFileAway: nothing has it), because what was there could not be put back. It is `leftover`
   std::string detail;              // the step that failed, for a message
 };
 
 PublishResult PublishFile(const Folder& folder, const PublishRequest& request);
+// With `side`, see above: `exchange` has to be set, and `may_link` does nothing.
+PublishResult PublishFile(const Folder& folder, const PublishRequest& request, const Folder& side);
+
+// The same for a file that is to go: it is moved to `side` as `backup_name`, the same file, by one rename that replaces nothing, and looked at there. If it is not the one that was judged
+// (steps 1, 2 and 4: `expects`, `refuse_read_only`, `max_old_bytes`), or `side` cannot be flushed, it is renamed back, again only if nothing has the name: a file that was saved there
+// meanwhile keeps it, and `leftover` names the other one in `side`. kWritten: it is gone from `folder` and is in `side`. `before_rename` is called with `backup_name`.
+PublishResult TakeFileAway(const Folder& folder, const PublishRequest& request, const Folder& side);
+
+// A name for a temporary file, that IsPublishTempName knows.
+std::string PublishTempName();
+
+// Whether `name` is one that PublishFile gives its temporary file (".crescent-tmp-" and 16 hex digits). For sweeping a folder that is Crescent's own after a stop; in a person's folder
+// a name proves nothing.
+bool IsPublishTempName(const std::string& name);
 
 // Takes `second` away when it is a name PublishFile gives and another name of the very file `name` (PublishResult::second_name), and does nothing else. False: it is there and could not
 // be removed, or that could not be told.
