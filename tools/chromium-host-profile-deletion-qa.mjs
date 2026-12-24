@@ -73,6 +73,8 @@ async function addProfile(name, folder) {
   await editLocalState(state => { state.profile ??= {}; state.profile.info_cache ??= {}; state.profile.info_cache[folder] = {name, is_ephemeral: false, is_omitted_in_profile_list: false}; });
   return id;
 }
+// A Profile taken out of Local State by hand is taken out of the browser's list of the Profiles it opens at the start as well (else Chromium makes a new, empty one in its folder).
+const forgetInLocalState = (state, folder) => { delete state.profile.info_cache[folder]; state.profile.last_active_profiles = (state.profile.last_active_profiles ?? []).filter(f => f !== folder); if (state.profile.last_used === folder) state.profile.last_used = 'Default'; };
 const listedInLocalState = async folder => !!(await read(localStateFile, {})).profile?.info_cache?.[folder];
 const sees = id => until(async () => (await recordOf(id)) === 'live', 'the record lists ' + id, 1800).then(() => true, () => false);
 try {
@@ -118,7 +120,7 @@ try {
 
   // b. gone while the browser is closed: folder and entry; only the entry; the id changed.
   await rm(join(profile, names.lostfolder), {recursive: true, force: true});
-  await editLocalState(state => { delete state.profile.info_cache[names.lostfolder]; delete state.profile.info_cache[names.lostentry]; });
+  await editLocalState(state => { forgetInLocalState(state, names.lostfolder); forgetInLocalState(state, names.lostentry); });
   const changed = JSON.parse(await readFile(prefsOf(names.changedid), 'utf8')); changed.crescent.profile_id = randomUUID(); await writeFile(prefsOf(names.changedid), JSON.stringify(changed)); await rm(join(profile, names.changedid, 'crescent-profile-id.txt'), {force: true});
   await start(); await pause(30000);
   for (const [what, name] of [['a folder and its Local State entry removed', 'lostfolder'], ['only its Local State entry removed', 'lostentry'], ['the id changed', 'changedid']]) {
@@ -130,7 +132,14 @@ try {
   // c. killed right after the person's press
   await start(); await pause(6000);
   const died = new Promise(ok => child.once('exit', ok));
-  await press(names.killed, 'settings-and-die');
+  if (process.argv.includes('--poll-kill')) {
+    // (A build without the "settings-and-die" press: the press, and a SIGKILL the moment its intent is on disk.)
+    await press(names.killed, 'settings');
+    for (let i = 0; i < 3000 && !(await exists(join(hubDir, 'asked-deletions.json'))); i++) await pause(5);
+    process.kill(child.pid, 'SIGKILL');
+  } else {
+    await press(names.killed, 'settings-and-die');
+  }
   await Promise.race([died, pause(30000)]); child = null; try { cdp.close(); } catch {}
   const intent = await read(join(hubDir, 'asked-deletions.json'), null);
   report('c. the browser was killed by the press, and the intent is on disk (' + JSON.stringify(intent?.folders) + ')', !!intent?.folders?.includes(names.killed));
@@ -139,7 +148,7 @@ try {
   await rm(qaFile, {force: true});
   // (What OnProfileDeletionAsked writes for the second one, put by hand: the browser that would have written it is dead; its folder and entry are gone as Chromium's own cleanup leaves them.)
   await writeFile(join(hubDir, 'asked-deletions.json'), JSON.stringify({folders: [names.killed, names.killedgone]}));
-  await rm(join(profile, names.killedgone), {recursive: true, force: true}); await editLocalState(state => { delete state.profile.info_cache[names.killedgone]; });
+  await rm(join(profile, names.killedgone), {recursive: true, force: true}); await editLocalState(state => { forgetInLocalState(state, names.killedgone); });
   await start(); await pause(30000);
   report(`c. killed after the press, the folder gone: still the person's (listed: ${await inList(idOf('killedgone'))}, record: ${await recordOf(idOf('killedgone'))})`, (await inList(idOf('killedgone'))) && (await recordOf(idOf('killedgone'))) === 'gone');
   report(`c. killed after the press, the deletion did not happen: nothing trashed (exists: ${await exists(join(profile, names.killed))}, listed: ${await inList(idOf('killed'))})`, survived ? !(await inList(idOf('killed'))) && (await recordOf(idOf('killed'))) !== 'gone' : await inList(idOf('killed')));
