@@ -1982,7 +1982,7 @@ PublishPlan PlanPublish(const PublishSnapshot& now_given, const Published& recor
       // Something added here and not sent, in a container that is deleted on the Hub, is sent at the live place at once (removals-own-mark.md, point 6); what was sent already is an orphan like any other and
       // is left where the record has it. A folder that would have to change its Space is not sent: what is in it is, and the folder goes with its container when it is empty.
       std::string key = level.key;
-      const bool displaced_here = now.displaced.count(item.node.id) > 0 && old != before.entries.end() && !old->second.gone_at;  // (its place is missing here: nothing is written about it)
+      bool displaced_here = now.displaced.count(item.node.id) > 0 && old != before.entries.end() && !old->second.gone_at;  // (its place is missing here: nothing is written about it)
       // With the record lost, a displaced thing that the Hub has live is not written over either: the Hub's place is what the record takes.
       const HubNode* adopted = nullptr;
       if (now.displaced.count(item.node.id) && old == before.entries.end() && hub) {
@@ -1991,6 +1991,9 @@ PublishPlan PlanPublish(const PublishSnapshot& now_given, const Published& recor
       if (now.removals_noted && level.eff != level.key) {
         const bool orphan = old != before.entries.end() && !old->second.gone_at && old->second.parent == level.key;
         if (!orphan) key = level.eff;
+        // What the Hub has under the deleted container is an orphan: no move is written for it, not even for its position (a move into a place that is in the Trash is refused by the guard, or brings the container's
+        // contents out of it); it stays where the record has it, for the rescue to move.
+        if (orphan) displaced_here = true;
         // Where the Hub has it already (live): that is its place, and it is not sent back to the container (the Hub put it elsewhere because the container was deleted).
         if (!orphan && hub) {
           if (const auto there = hub->find(item.node.id); there != hub->end() && !HiddenIn(*hub, item.node.id) && there->second.parent != "trash" && there->second.parent.rfind("today:", 0) != 0 && there->second.parent.rfind("archive:", 0) != 0) key = there->second.parent;

@@ -8,6 +8,7 @@
 // Theme sync (SPEC 6.11, theme_sync.h) runs between the same two computers in its own seeds (Themes, below): model theme folders, random edits, deletions, switch changes, offline
 // spells, failed writes and restarts; at rest both sets of folders agree, nothing more is sent, and sync took nothing away without keeping a copy.
 #include <algorithm>
+#include <unistd.h>
 #include <cctype>
 #include <cstdint>
 #include <cstdio>
@@ -173,10 +174,24 @@ bool Execute(PublishSnapshot* snap, const ApplyAction& a) {
 }
 
 // ---- The Hub, the joined Mac, and a phone ----
+// The random bytes of the test's crypto come from the seed of the run (SeededBytes), so that the same seed is the same history: the same ids and the same position suffixes.
+uint64_t g_world_seed = 0;  // the seed of the random run being made (0: none)
+uint64_t g_crypto_state = 0x243f6a8885a308d3ull;
+int SeededBytes(void*, uint8_t* out, size_t len) {
+  for (size_t i = 0; i < len; ++i) {
+    g_crypto_state ^= g_crypto_state << 13;
+    g_crypto_state ^= g_crypto_state >> 7;
+    g_crypto_state ^= g_crypto_state << 17;
+    out[i] = static_cast<uint8_t>(g_crypto_state >> 24);
+  }
+  return 0;
+}
 size_t g_refused_ops = 0;
 std::map<std::string, size_t> g_refused_codes;  // operations the Hub's reducer refused over the run (World::CheckRefusals)
 struct World {
   OpenSslCrypto provider;
+  crescent_crypto seeded = [this] { crescent_crypto t = *provider.table(); t.random_bytes = SeededBytes; return t; }();
+  const crescent_crypto* Table() const { return &seeded; }
   MemoryStore hub_device, hub_journal, join_device;
   std::unique_ptr<DesktopHub> hub;
   std::unique_ptr<DesktopReplica> join;
@@ -194,8 +209,16 @@ struct World {
   struct Refusal { std::string command; int64_t op; std::string code; };
   std::vector<Refusal> refusals_seen;
   std::map<std::string, std::vector<std::string>> command_ops;
+  std::map<std::string, std::string> command_view;  // what the sender's own confirmed view looked like when it sent (a computer whose view is behind repeats a send until it has read what the Hub did)
   std::set<std::string> refused_before;
   std::string Watched(bool on_hub, const std::string& action, const std::string& args) {
+    // The sender's confirmed view when it sends: "behind" when it is not what the Hub has (a computer that has not read the Hub's latest cannot know what the Hub will refuse, and may send the same again).
+    std::string view_before;
+    if (action == "command") {
+      const std::string mine = on_hub ? hub->CallText("confirmedTree", "{}") : join->CallText("confirmedTree", "{}");
+      const std::string theirs = hub->CallText("confirmedTree", "{}");
+      view_before = (mine == theirs ? "level " : "behind ") + std::to_string(std::hash<std::string>()(mine)) + " hub " + std::to_string(std::hash<std::string>()(theirs));
+    }
     const std::string answer = (on_hub ? hub->CallText(action, args) : join->CallText(action, args));
     if (action == "command") {
       try {
@@ -207,6 +230,7 @@ struct World {
           std::vector<std::string> texts;
           for (const Json& op : ops->items()) texts.push_back(CanonicalJson(op));
           command_ops[reply.Get("commandId")->as_string()] = std::move(texts);
+          command_view[reply.Get("commandId")->as_string()] = view_before;
         }
       } catch (...) {}
     }
@@ -223,15 +247,19 @@ struct World {
       ++g_refused_ops;
       ++g_refused_codes[r.code];
       if (r.code == "STATE_FULL") continue;  // (a full vault may take it later)
-      const std::string key = ops->second[static_cast<size_t>(r.op)] + "|" + r.code + "|" + stamp;
-      Check(refused_before.insert(key).second, "a refused operation is planned again against a tree that has not changed: " + key.substr(0, 200));
+      if (command_view[r.command].rfind("behind", 0) == 0) continue;
+      // A command that was queued while the Hub's tree changed (a purge, a deletion) before it was delivered was not planned against the tree that refused it.
+      if (command_view[r.command].substr(command_view[r.command].find(" hub ") + 5) != stamp) continue;
+      const std::string key = ops->second[static_cast<size_t>(r.op)] + "|" + r.code + "|" + stamp + "|" + command_view[r.command];
+      Check(refused_before.insert(key).second, "a refused operation is planned again against a tree that has not changed: " + key.substr(0, 200) + " (command " + r.command + ", sender view " + command_view[r.command] + ")");
+      if (std::getenv("CRESCENT_TWO_DESKTOP_PLAN")) std::fprintf(stderr, "REFUSED %s %s %s view %s\n", r.command.c_str(), r.code.c_str(), ops->second[static_cast<size_t>(r.op)].substr(0, 100).c_str(), command_view[r.command].c_str());
     }
     refusals_seen = std::move(later);
   }
 
   void StartHub() {
     DesktopHub::Config config;
-    config.crypto = provider.table();
+    config.crypto = Table();
     config.device_store = hub_device.table();
     config.hub_store = hub_journal.table();
     config.now = Now;
@@ -250,7 +278,7 @@ struct World {
     StartHub();
     Check(Ok(hub->Call("confirmKit", Json::MakeObject())), "its Recovery Kit is saved");
     join_config = DesktopReplica::Config{
-        .crypto = provider.table(), .store = join_device.table(),
+        .crypto = Table(), .store = join_device.table(),
         .transport = [this](const DesktopHubRoute&, const HttpRequest& request) {
           ++requests;
           if (!up || (fail_every && requests % static_cast<size_t>(fail_every) == 0)) return HttpResponse{.status = 0, .headers = {}, .body = {}};
@@ -667,7 +695,7 @@ Counts HubRound(World* w, Mac* m, bool failing) {
     failing = false;
   }
   c.ops += RescueRound(m, [w](const std::string& a, const std::string& b) { return w->Watched(true, a, b); });
-  if (const char* watch = std::getenv("CRESCENT_WATCH")) { const auto t = w->HubTree(); if (t.count(watch)) std::fprintf(stderr, "WATCH %s %s parent %s pos %s\n", m->tag.c_str(), watch, t.at(watch).parent.c_str(), t.at(watch).pos.c_str()); }
+  if (const char* watch = std::getenv("CRESCENT_TWO_DESKTOP_WATCH")) { const auto t = w->HubTree(); if (t.count(watch)) std::fprintf(stderr, "WATCH %s %s parent %s pos %s\n", m->tag.c_str(), watch, t.at(watch).parent.c_str(), t.at(watch).pos.c_str()); }
   return c;
 }
 
@@ -719,7 +747,7 @@ Counts JoinedRound(World* w, Mac* m, bool failing) {
     failing = false;
   }
   c.ops += RescueRound(m, [w](const std::string& a, const std::string& b) { return w->Watched(false, a, b); });
-  if (const char* watch = std::getenv("CRESCENT_WATCH")) { const auto t = w->HubTree(); if (t.count(watch)) std::fprintf(stderr, "WATCH %s %s parent %s pos %s\n", m->tag.c_str(), watch, t.at(watch).parent.c_str(), t.at(watch).pos.c_str()); }
+  if (const char* watch = std::getenv("CRESCENT_TWO_DESKTOP_WATCH")) { const auto t = w->HubTree(); if (t.count(watch)) std::fprintf(stderr, "WATCH %s %s parent %s pos %s\n", m->tag.c_str(), watch, t.at(watch).parent.c_str(), t.at(watch).pos.c_str()); }
   return c;
 }
 
@@ -1127,6 +1155,7 @@ void Pages(Mac* m, const std::string& space, int count, const std::string& tag) 
 // `two`: a second shared Profile "pb" (Spaces pb_s1 and pb_s2, a folder, pins) next to "pa", linked on both computers.
 std::unique_ptr<Scene> RemovalScene(bool noted, bool two = false) {
   g_rng = 0x2545f4914f6cdd1dull;
+  g_crypto_state = 0x243f6a8885a308d3ull ^ (g_world_seed * 0x9e3779b97f4a7c15ull);
   g_removed_by_person.clear();
   g_removed_from.clear();
   g_rescue_clock = 0;
@@ -1337,6 +1366,7 @@ void RemovalsRandom(uint64_t seed, int rounds, bool old_computer, bool two = fal
     NoQuestions() { g_apply.hold_mass_removals = false; }
     ~NoQuestions() { g_apply.hold_mass_removals = was; }
   } no_questions;
+  g_world_seed = seed;
   auto sc = RemovalScene(true, two);
   g_rng = seed;
   World& w = sc->w;
@@ -2957,7 +2987,25 @@ void RevokedMemberSeenByAnotherMember() {
   Check(seen.known && seen.members.count(second_id) == 0 && seen.rows.empty(), "the first joined computer's pull of the revocation alone hides it");
 }
 
+// The variables that steer this test. Any other CRESCENT_TWO_DESKTOP_ name is a mistake (a typed name that does nothing runs the wrong thing and looks green), and stops the run.
+extern "C" char** environ;
+void RefuseUnknownVariables() {
+  static const char* const kKnown[] = {"CRESCENT_TWO_DESKTOP_DEBUG", "CRESCENT_TWO_DESKTOP_DEBUG_END", "CRESCENT_TWO_DESKTOP_PLAN", "CRESCENT_TWO_DESKTOP_TRACE", "CRESCENT_TWO_DESKTOP_BACK", "CRESCENT_TWO_DESKTOP_WATCH",
+                                       "CRESCENT_TWO_DESKTOP_SEEDS", "CRESCENT_TWO_DESKTOP_TABS", "CRESCENT_TWO_DESKTOP_ONE", "CRESCENT_TWO_DESKTOP_ADDED", "CRESCENT_TWO_DESKTOP_NO_SPACE_DELETE", "CRESCENT_TWO_DESKTOP_REMOVALS",
+                                       "CRESCENT_TWO_DESKTOP_REMOVAL_SEEDS", "CRESCENT_TWO_DESKTOP_REMOVAL_FROM", "CRESCENT_TWO_DESKTOP_REMOVAL2_SEEDS", "CRESCENT_TWO_DESKTOP_REMOVAL2_FROM", "CRESCENT_TWO_DESKTOP_REMOVAL_ONE",
+                                       "CRESCENT_TWO_DESKTOP_KEEP_GOING"};
+  for (char** at = environ; at && *at; ++at) {
+    const std::string entry = *at, name = entry.substr(0, entry.find('='));
+    if (name.rfind("CRESCENT_TWO_DESKTOP_", 0) != 0) continue;
+    if (std::none_of(std::begin(kKnown), std::end(kKnown), [&](const char* known) { return name == known; })) {
+      std::fprintf(stderr, "unknown variable %s (the test reads: CRESCENT_TWO_DESKTOP_REMOVALS with _REMOVAL_SEEDS/_REMOVAL_FROM or _REMOVAL2_SEEDS/_REMOVAL2_FROM, _KEEP_GOING, _TRACE, _PLAN, _DEBUG_END, _WATCH, ...)\n", name.c_str());
+      std::exit(2);
+    }
+  }
+}
+
 int main() {
+  RefuseUnknownVariables();
   g_apply.spaces_follow_trash = std::getenv("CRESCENT_TWO_DESKTOP_NO_SPACE_DELETE") == nullptr;
   g_apply.hold_mass_removals = true;  // as both desktops run it
   g_apply.last_space_follows_trash = true;
@@ -2970,17 +3018,25 @@ int main() {
     return g_failures == 0 ? 0 : 1;
   }
   if (std::getenv("CRESCENT_TWO_DESKTOP_REMOVALS")) {
-    // CRESCENT_TWO_DESKTOP_REMOVAL_SEEDS=N: seeds FROM+1 .. FROM+N alone (CRESCENT_TWO_DESKTOP_REMOVAL_FROM, default 0), each from a seed of its own; every fifth has an old computer.
-    if (const char* more = std::getenv("CRESCENT_TWO_DESKTOP_REMOVAL2_SEEDS")) {  // two Profiles, from seed number FROM + 1
-      const uint64_t from = std::getenv("CRESCENT_TWO_DESKTOP_REMOVAL_FROM") ? std::strtoull(std::getenv("CRESCENT_TWO_DESKTOP_REMOVAL_FROM"), nullptr, 10) : 0;
-      for (uint64_t i = from + 1, n = from + std::strtoull(more, nullptr, 10); i <= n && (g_failures < 6 || std::getenv("CRESCENT_TWO_DESKTOP_KEEP_GOING")); ++i) RemovalsRandom(0x9e3779b97f4a7c15ull * i + 0x632be59bd9b4e019ull, 80, i % 5 == 0, true);
+    // CRESCENT_TWO_DESKTOP_REMOVAL_SEEDS=N (one Profile) or CRESCENT_TWO_DESKTOP_REMOVAL2_SEEDS=N (two Profiles): the histories FROM+1 .. FROM+N, each from a seed of its own, every fifth with an old computer.
+    // FROM is CRESCENT_TWO_DESKTOP_REMOVAL_FROM or CRESCENT_TWO_DESKTOP_REMOVAL2_FROM, the one of the same name; default 0. The run prints the range it made. A failing history fails again with
+    // the same range: its ids and positions come from its seed.
+    const bool one_profile = std::getenv("CRESCENT_TWO_DESKTOP_REMOVAL_SEEDS") != nullptr, two_profiles = std::getenv("CRESCENT_TWO_DESKTOP_REMOVAL2_SEEDS") != nullptr;
+    if (one_profile && two_profiles) { std::fprintf(stderr, "CRESCENT_TWO_DESKTOP_REMOVAL_SEEDS and CRESCENT_TWO_DESKTOP_REMOVAL2_SEEDS are two runs: set one\n"); return 2; }
+    if ((one_profile && std::getenv("CRESCENT_TWO_DESKTOP_REMOVAL2_FROM")) || (two_profiles && std::getenv("CRESCENT_TWO_DESKTOP_REMOVAL_FROM"))) {
+      std::fprintf(stderr, "the FROM of the other run is set: use REMOVAL_FROM with REMOVAL_SEEDS and REMOVAL2_FROM with REMOVAL2_SEEDS\n");
+      return 2;
+    }
+    if (one_profile || two_profiles) {
+      const char* more = std::getenv(two_profiles ? "CRESCENT_TWO_DESKTOP_REMOVAL2_SEEDS" : "CRESCENT_TWO_DESKTOP_REMOVAL_SEEDS");
+      const char* from_text = std::getenv(two_profiles ? "CRESCENT_TWO_DESKTOP_REMOVAL2_FROM" : "CRESCENT_TWO_DESKTOP_REMOVAL_FROM");
+      const uint64_t from = from_text ? std::strtoull(from_text, nullptr, 10) : 0, count = std::strtoull(more, nullptr, 10);
+      std::printf("histories %llu to %llu with %s\n", static_cast<unsigned long long>(from + 1), static_cast<unsigned long long>(from + count), two_profiles ? "two Profiles" : "one Profile");
+      size_t made = 0;
+      for (uint64_t i = from + 1; i <= from + count && (g_failures < 6 || std::getenv("CRESCENT_TWO_DESKTOP_KEEP_GOING")); ++i, ++made) RemovalsRandom(0x9e3779b97f4a7c15ull * i + 0x632be59bd9b4e019ull, 80, i % 5 == 0, two_profiles);
+      std::printf("%zu histories made\n", made);
       std::printf("operations the Hub refused (none of them planned twice against the same tree): %zu\n", g_refused_ops);
-      for (const auto& [code, count] : g_refused_codes) std::printf("  refused %s: %zu\n", code.c_str(), count);
-    } else if (const char* more = std::getenv("CRESCENT_TWO_DESKTOP_REMOVAL_SEEDS")) {
-      const uint64_t from = std::getenv("CRESCENT_TWO_DESKTOP_REMOVAL_FROM") ? std::strtoull(std::getenv("CRESCENT_TWO_DESKTOP_REMOVAL_FROM"), nullptr, 10) : 0;
-      for (uint64_t i = from + 1, n = from + std::strtoull(more, nullptr, 10); i <= n && g_failures < 6; ++i) RemovalsRandom(0x9e3779b97f4a7c15ull * i + 0x632be59bd9b4e019ull, 80, i % 5 == 0);
-      std::printf("operations the Hub refused (none of them planned twice against the same tree): %zu\n", g_refused_ops);
-      for (const auto& [code, count] : g_refused_codes) std::printf("  refused %s: %zu\n", code.c_str(), count);
+      for (const auto& [code, count_of] : g_refused_codes) std::printf("  refused %s: %zu\n", code.c_str(), count_of);
     } else {
       RemovalsWithoutQuestions();
     }
