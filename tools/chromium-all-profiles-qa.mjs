@@ -59,8 +59,8 @@ const letters = n => String.fromCharCode(97 + Math.floor(n / 676) % 26) + String
 const pos = n => 'm' + letters(n);
 
 // ---- the library the Hub holds ----
-const H = NAMES.map(() => randomUUID());
-const lib = H.map((profile, k) => {
+let H = NAMES.map(() => randomUUID());
+let lib = H.map((profile, k) => {
   const space = `${profile}_${randomUUID()}`;
   const folders = Array.from({length: FOLDERS[k]}, () => `${profile}_${randomUUID()}`);
   const pins = Array.from({length: COUNTS[k]}, () => `${profile}_${randomUUID()}`);
@@ -229,7 +229,24 @@ async function quietMinutes(label, seconds = 120) {
 }
 
 // ---- setup ----
+// The data of an earlier run (--reuse-data): the same Hub, the same library, the same user data folder; what is started now is this build.
+async function resume() {
+  const saved = JSON.parse(await readFile(join(dir, 'lib.json'), 'utf8'));
+  H = saved.H; lib = saved.lib; port = saved.port;
+  hubArgs = ['--state', join(dir, 'hub'), '--host', lan.address, '--port', String(port), '--auto-approve', '--no-bonjour', '--hub-mac-profile', H[0], '--hub-mac-name', 'Hub Mini', '--code-file', files.code];
+  startHub();
+  await until(() => readFile(files.code, 'utf8').catch(() => ''), 'the Hub made a pairing code', 20000);
+  await rm(files.trace, {force: true});
+  await startBrowser();
+  measures.firstWindowMs = await pendingFirst;
+  await until(async () => { const s = await lastState(); return s && s.nodes.some(n => n.id === lib[3].pins.at(-1)) && s.nodes.some(n => n.id === lib[0].pins.at(-1)); }, 'the library is here again', 300000, 2000);
+  for (let k = 0; k < 4; k++) lib[k].local = await folderOf(k);
+  measures.rssAfterSetupMb = rssMb();
+  const first = [...(await hubLive()).trash];
+  for (const id of first) expectedGone.add(id);
+}
 async function setup() {
+  if (reuse) return resume();
   await mkdir(join(profileDir, 'Default'), {recursive: true, mode: 0o700});
   await writeFile(join(profileDir, 'Default', 'Preferences'), JSON.stringify({crescent: {onboarding: {completed: true}, workspace_registry: {version: 1, spaces: [{id: randomUUID(), name: 'Space 1'}]}}}));
   port = await freePort();
@@ -246,6 +263,7 @@ async function setup() {
   measures.rssAfterSetupMb = rssMb();
   for (let k = 0; k < 4; k++) lib[k].local = await folderOf(k);
   log('folders', lib.map(l => l.local).join(', '));
+  await writeFile(join(dir, 'lib.json'), JSON.stringify({H, lib, port}));
 }
 
 // ---- the scenarios ----
