@@ -5536,3 +5536,62 @@ The tab menu's Move To and its Find Folder panel used to list only the Spaces of
 **Known limits (not fixed).** A Today page that redirects while the other Profile saves cancels the move (nothing is lost; try again). A staged copy the person opened, typed into and then answered Stay on during a take-back stays in both Profiles. The window follows when only the tab, not the Space, was changed meanwhile.
 
 Checked by `sidebar_policy_smoke` (`MOVE_TO_PASS`: the list and its order, the same id in two Profiles, the titles, the follow rule, the page shown) and `tests/spaces_board.test.mjs`. Real-browser results are in the branch's report.
+
+## Shift+Cmd+C copies the page you see, and a double click renames a tab in its row (2026-12-25, branch `desktop/tab-rename-pin-copy`)
+
+### Shift+Cmd+C (Copy Clean URL, Copy URL as Markdown)
+
+**The fault (v0.1.5):** patch 0004 enabled the command only when `GetVisibleURL() == GetLastCommittedURL()`. While a page loaded, when a navigation hung or failed, and on a pin that was not loaded yet, the command was greyed, and a greyed menu item takes no key: macOS asked the hidden shortcuts next and `CRESCENT_MAC_FALLBACK_KEY` ran Inspect Element. Real result in the first baseline run on the mini: with the page still loading Shift+Cmd+C opened DevTools and copied nothing.
+
+**What it does now.** One rule, `CopyableAddress` (`keyboard_parity.cc`, on `ShownAddress` / `HasCopyableAddress` in `link_copy.h`): the visible address (what the bar shows; `GetVisibleURL` already keeps a page a script started out of it: only a browser-started pending address is visible), else the committed one, cleaned by `CleanCopyURL` (no user name or password, no tracking parameters). A blank page, `about:blank`, a new tab page, `data:`, `javascript:` and an error page's own `chrome-error:` address have no link: the key shows "This page has no link to copy" and does nothing else. The command is enabled on every page (a greyed item cannot take the key), and the same rule serves the key, the menu, the command bar, the page bar's Copy Link button (`link_->SetEnabled`), the share sheet and Copy Split Links. In a Peek that shows, the key copies the card's page (`ShownPeekPage`), which is the page the person sees. A web app's window reserves the key too (patch 0004, `IsReservedCommandOrKey`); every other window kind already did (`IsCrescentWindowCommand`). The private-window mark on the clipboard is kept. `CRESCENT_MAC_FALLBACK_KEY`, `config::MacFallbackKeys`, `IsFallbackKey` / `HasKey` and their tests and docs are gone; Inspect Element keeps Option+Cmd+C. Why the old condition existed: a renderer-initiated pending address is not shown and must not be copied; `GetVisibleURL` already follows that rule, so the extra comparison only cost the cases above.
+
+**Checked** natively by `link_copy_smoke` (`COPY_ADDRESS_PASS`), `command_registry_smoke`, `file_keybindings_menu_smoke` and `tests/command_registry_defaults_test.py` / `command_registry_test.cc`, and in the real browser (mini, throwaway Profile, loopback pages, real key presses in the foreground: the driver's background key delivery skips AppKit's key-equivalent path and shows the page the key first, which is not what a person gets). Clipboard read back each time (a sentinel is put there first). Before = main at `74b47a0a` (v0.1.5 behaviour), after = this branch.
+
+| State | Before | After |
+| --- | --- | --- |
+| loaded page | copies | copies |
+| focus in the page's input; page catches the key (preventDefault, as Figma, Docs, Slack do) | copies; page does not see the key | same |
+| browser-started load that never answers (new tab to a hanging page) | nothing | copies the address shown |
+| a tab showing a page goes to a hanging address (typed) | opens Inspect, copies nothing | copies the address shown |
+| the page starts a navigation by script (pending, not shown) | opens Inspect | copies the page shown, not the pending one |
+| failed navigation (error page); redirect | copies | copies |
+| `about:blank`; new tab page | copied `about:blank`, `chrome://newtab/` | toast "This page has no link to copy", clipboard untouched |
+| `data:` page | nothing | the toast |
+| `chrome://version` | opens Inspect | copies |
+| `file:`, `view-source:`, PDF, address with user:password and `utm_` | copies, credentials removed | same |
+| focus in an iframe; in the page bar's address field; in the command bar | copies (first run, page still loading: Inspect) | copies |
+| docked DevTools focused | copies | copies |
+| browser full screen; page (HTML) full screen | copies | copies |
+| popup window; app window (`--app`); Little Crescent window | copies | copies |
+| a Peek showing | copied the tab under it | copies the card's page |
+| split view, left or right pane active | the active pane's page | same |
+| a pin just opened, its page still loading | copies the saved address | same |
+| snapshot tab | not tested | not tested |
+
+### Rename a tab in its row
+
+**What it does.** A double click on a row of the sidebar (a Today tab, a pin at the top level, a pin in a folder; loaded or not, in the background or not) turns the title into a text field in place, with the present name selected (`row_rename.cc`; the rules are `row_rename_policy.h`, checked by `sidebar_policy_smoke`, `ROW_RENAME_PASS`). The first click selects the tab as before, with no added delay; the second starts the rename when its release follows on the row without a drag. Return, or a click elsewhere, saves; Escape cancels; an empty field gives the page's own title back; text that is what the field began with changes nothing (a page with no name of its own keeps taking its title). Not renamed: a Favorites tile (it has no title), a page of a split view (its name is not its own to change: `CanEditPageLook` in `pin_state.h` refuses `SetName` for a split, the saved split's pages carry no name of their own in the sync, and a second name field per row of a split would have to say which page it names), a row of the collapsed sidebar, tabs on top, a click with Shift, Cmd, Ctrl or Option held. The field has the row's font and text colour, starts where the title's text starts (an emoji or the "/ " mark stays written before it), takes the keys (Cmd+A, Cmd+C, Cmd+V, arrows, Space, emoji; Tab moves no focus and no key reaches the list: the field sits in a parent that takes every key it leaves) and is named "Tab name" for accessibility. It saves through `SetPinName` and the same notifications as the dialog, so a name syncs as the dialog's does. Rename Tab… in the tab menu uses the same field when the tab's row is on screen, else the dialog.
+
+**Rows.** `TabView` (a Today tab, a pin at the top level; patch 0006) and `FolderPinButton` (a pin in a folder; `folder_views.cc`) both implement `crescent::RenameRow` (`row_rename.h`). The field belongs to the tab, not to the row: the session holds the tab by weak pointer, and a row that is made again (the sidebar refreshes often) takes the field back with its text and selection (`RowGone` / `RowAdded`); a tab whose row is lost for 800 ms saves what was typed; a tab that closes ends it; a title change or a navigation while typing leaves the field alone (the row keeps only the start of its title meanwhile). A click on another place or the window going to the background: a click saves, the background does not end it.
+
+**Checked in the real browser** (mini, throwaway Profile, loopback pages; pixel double clicks, real Cmd/Return/Escape/arrow/Tab key events, Cmd+V pastes; letters and the emoji went in through the driver's text insertion, which cannot send a letter as a key event):
+
+| Check | Result |
+| --- | --- |
+| Today tab in the background: double click selects it and shows the field with its title selected; typing + Return renames; the page renamed is the active one | pass |
+| Escape cancels; an empty field gives the page title back; a click on another row saves; the field is gone after each | pass |
+| unloaded Today tab (bench): field; rename | pass |
+| pin at the top level: field; rename | pass |
+| pin in a folder, unloaded (the first click opens it): field; rename | pass |
+| Favorites tile: no field | pass |
+| triple click: ends with the field | pass |
+| split view's row: no field | pass |
+| keys: Cmd+V replaces the selection; Left moves the caret; Tab does not leave the field; Space and an emoji are typed; Cmd+A, Cmd+C copy the field's text; Up and Down leave the field; Return saves; a name is cut at 256 | pass |
+| title changes every 700 ms while typing; the page navigates while typing: field and text stay; Return saves the typed name | pass |
+| background tabs are added while typing in a folder pin (the sidebar refreshes): field and text stay, saves on the same pin | pass |
+| the tab closes while typing: no field, no name on another tab | pass |
+| tab menu > Rename Tab… on a visible row: in place | pass |
+| names of a Today tab, a top-level pin and a folder pin are there after a restart | pass |
+| light (Lumen) and dark (Eclipse) pictures of the field in a Today tab, a top-level pin and a folder pin | `shots-2026-12-25-tabs/field_*` |
+
+**Not tested** (and why): a click with a modifier held (the driver does not deliver `modifier` to the browser; the rule is in `PressStartsRename`, smoke-tested), letters typed as key events (same driver limit), a snoozed pin's row and the dialog fallback for a hidden or collapsed row (read from the code, not run), tabs on top, Windows and Linux, a snapshot tab (`chrome://snapshot` copies its viewer address, as before: Copy Live Page Link is the command for the live one). **Known limit:** a new foreground tab (or anything that moves the keyboard focus) while typing ends the edit as a click elsewhere does: the text is saved, the field closes.
