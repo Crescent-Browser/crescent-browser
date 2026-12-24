@@ -1822,6 +1822,11 @@ void ProfileIdFile() {
   facts.pairing_on_disk = false;
   Check(crescent::ChooseProfileId(facts) == crescent::IdChoice::kMake, "or else gets a new id");
 
+  // Review 2, point 5: of two loaded Profiles with one id, the linked one keeps it, else the older folder; each answers the opposite of the other.
+  Check(crescent::YieldsItsId(false, true, 5, 9, "Profile 1", "Default") && !crescent::YieldsItsId(true, false, 9, 5, "Default", "Profile 1"), "the Profile linked to a Hub Profile keeps the id, whatever the folders' ages");
+  Check(crescent::YieldsItsId(false, false, 9, 5, "Default", "Profile 1") && !crescent::YieldsItsId(false, false, 5, 9, "Profile 1", "Default"), "else the older folder keeps it");
+  Check(crescent::YieldsItsId(false, false, 0, 0, "Profile 2", "Profile 1") != crescent::YieldsItsId(false, false, 0, 0, "Profile 1", "Profile 2"), "ages unknown or equal: the folder names decide, and the two never both give way (nor both keep it)");
+
   // Finding 12: the reservation marker says "reserved" only until the link is made; and what cannot be read of the other folders counts as "may hold it".
   crescent::IdFacts reserved;
   reserved.marker = true;
