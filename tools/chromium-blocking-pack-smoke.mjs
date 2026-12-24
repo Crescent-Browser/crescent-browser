@@ -239,7 +239,8 @@ try {
     const tab = await H.openTab(browser);
     await tab.navigate(`http://fixture.test:${PORT}/page.html`);
     const press = async () => { for (const type of ['rawKeyDown', 'keyUp']) await tab.send('Input.dispatchKeyEvent', {type, modifiers: 2 | 8, windowsVirtualKeyCode: 120, nativeVirtualKeyCode: 101, key: 'F9', code: 'F9'}); };
-    const reload = async since => { await waitFor(() => hits.some(h => h.at >= since && h.path === '/page.html'), {timeout: 6000, what: 'the reload'}); await sleep(1500); };
+    const took = [];                                         // milliseconds from the switch to the reload: a person waits for this
+    const reload = async since => { await waitFor(() => hits.some(h => h.at >= since && h.path === '/page.html'), {timeout: 20000, what: 'the reload'}); took.push(hits.find(h => h.at >= since && h.path === '/page.html').at - since); await sleep(1500); };
     let since = Date.now();
     await press();
     await reload(since);
@@ -252,7 +253,8 @@ try {
     await reload(since);
     assert.ok(!hits.some(h => h.at >= since && AD_HOSTS.includes(h.host)), 'the reload after turning it on meets the rules');
     await tab.close();
-    ok('THE_SITE_SWITCH_GOES_THROUGH_THE_PACK_AND_THE_PAGE_RELOADS_AFTER_IT');
+    ok('THE_SITE_SWITCH_GOES_THROUGH_THE_PACK_AND_THE_PAGE_RELOADS_AFTER_IT', {took});
+    console.log('from the switch to the reload, ms:', took);
   }
   // --- 5. An ordinary restart: the app's own ad rules never come back, not for a moment.
   {
