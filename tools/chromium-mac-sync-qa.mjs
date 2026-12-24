@@ -10,7 +10,7 @@
 //   - the Hub has the record of what it was told only for the linked Profile, and cookies and site data are never in anything the Hub holds.
 // Usage: node tools/chromium-mac-sync-qa.mjs <browser binary> --dev-hub <crescent_dev_hub binary> [--headed] [--empty-registry | --own-library | --own-library-keep | --rejoin]
 import assert from 'node:assert/strict';
-import {spawn} from 'node:child_process';
+import {execFileSync, spawn} from 'node:child_process';
 import {randomUUID} from 'node:crypto';
 import {mkdtemp, mkdir, readFile, rm, writeFile} from 'node:fs/promises';
 import {createServer} from 'node:net';
@@ -64,6 +64,12 @@ async function until(check, why, ms = 90000) {
 const trace = async () => (await readFile(files.trace, 'utf8').catch(() => '')).split('\n').slice(0, -1).filter(Boolean).map(line => JSON.parse(line));  // (the last line may be half written)
 const lastState = async () => (await trace()).filter(e => e.event === 'state').at(-1);
 const hubSay = line => hub.stdin.write(line + '\n');
+// What the devices call themselves in the vault (the `devices` collection).
+async function hubDeviceNames() {
+  await hubTree();
+  const {state} = JSON.parse(await readFile(files.tree, 'utf8'));
+  return Object.values(state.collections?.devices ?? {}).map(row => row.value?.name);
+}
 async function hubTree() {
   await rm(files.tree, {force: true});
   hubSay('dump ' + files.tree);
@@ -175,6 +181,9 @@ try {
     const state = await lastState();
     return state && wanted.every(w => state.nodes.some(n => n.id === w)) && state;
   }, 'the Hub\'s library did not arrive in the browser');
+  // With no name typed in Settings the computer is called what its system calls it (cut as the protocol does), never "Computer".
+  const computerName = execFileSync('/usr/sbin/scutil', ['--get', 'ComputerName'], {encoding: 'utf8'}).trim();
+  if (Buffer.byteLength(computerName) <= 64) await until(async () => (await hubDeviceNames()).includes(computerName), 'the Hub was not told the computer\'s own name');
   const byId = state => new Map(state.nodes.map(n => [n.id, n]));
   let nodes = byId(arrived);
   assert.equal(nodes.get(S1).name, 'Home');

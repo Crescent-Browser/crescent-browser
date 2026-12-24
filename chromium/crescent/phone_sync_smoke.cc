@@ -312,6 +312,10 @@ void Words() {
     Check(now.at("dev-b") == kept.at("dev-b"), "a label with no name leaves the kept one");
     Check(now.at("dev-n") == DeviceLabel{"Kitchen Mac", "macos", 3}, "a device added meanwhile is named, numbered after the others, and its name is cleaned as any is");
     Check(WithTreeLabels(kept, "") == kept && WithTreeLabels(kept, "not json") == kept && WithTreeLabels(kept, R"({"ok":false,"error":"NOT_READY"})") == kept, "what is no tree changes nothing");
+    DeviceLabels listed = kept;
+    Check(TakeNewNames(&listed, {{"dev-a", "Desk\u0001 Mac"}, {"dev-z", "Stranger"}}) && listed.at("dev-a") == DeviceLabel{"Desk Mac", "macos", 1} && listed.size() == 2 && listed.at("dev-b") == kept.at("dev-b"),
+          "a computer renamed since it joined is listed by its new name, keeping its number, and nothing is added");
+    Check(!TakeNewNames(&listed, {{"dev-a", "Desk Mac"}, {"dev-b", ""}}) && !TakeNewNames(&listed, {{"dev-a", "Computer"}}) && listed.at("dev-a").name == "Desk Mac", "the same name, none, or an older version's \"Computer\" change nothing");
     const DeviceLabels fresh = WithTreeLabels({}, tree);
     Check(fresh.size() == 2 && fresh.at("dev-a").name == "Desk Mac" && fresh.at("dev-n").name == "Kitchen Mac", "with no list kept, the vault's names are the list");
   }

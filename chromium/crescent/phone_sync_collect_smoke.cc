@@ -834,12 +834,18 @@ void Sharing() {
   const std::optional<ShareSettings> partial = ParseShareSettings("{\"name\":\"Desk\"}");
   Check(partial && partial->open_tabs && partial->name == "Desk", "a file with no switch has sharing on");
   Check(ShownComputerName("") == "Computer" && ShownComputerName("   ") == "Computer" && ShownComputerName("Desk") == "Desk", "a blank name is Computer");
+  Check(ShownComputerName("", "Study Mac mini") == "Study Mac mini" && ShownComputerName("  ", "Study Mac mini") == "Study Mac mini", "with no typed name the system's name for the computer is used");
+  Check(ShownComputerName("Desk", "Study Mac mini") == "Desk", "a typed name goes before the system's");
+  Check(SerializeShareSettings({true, "", "Study Mac mini"}) == SerializeShareSettings({true, ""}), "the system's name is never kept in the file");
   Check(ShownComputerName("Line one\nline two") == "Line one line two", "a name is one line");
   Check(ShownComputerName(std::string(100, 'a')).size() == 64, "and at most 64 bytes");
   PublishSnapshot on, disabled;
   SetOpenTabFields({true, "Desk"}, &on);
   SetOpenTabFields({false, "Desk"}, &disabled);
   Check(on.open_tabs && on.device_name == "Desk" && !on.device_platform.empty() && !disabled.open_tabs, "the snapshot speaks for open tabs exactly when the person shares them");
+  PublishSnapshot unnamed;
+  SetOpenTabFields({true, "", "Study Mac mini"}, &unnamed);
+  Check(unnamed.device_name == "Study Mac mini", "the others are told the system's name when none is typed");
   Check(on.device_platform == "macos" || on.device_platform == "windows" || on.device_platform == "linux", "the platform is one of the three");
   std::map<std::string, crescent::sync::OpenTabSaved> pages;
   pages["t1"].capture_bytes = 1234;

@@ -200,17 +200,19 @@ std::optional<std::string> ReadProfileIdClaim(std::string_view preferences);
 void AppendProfile(const CollectedProfile& profile, crescent::sync::PublishSnapshot* snapshot, const NodeIds* ids = nullptr, bool covered = true);
 
 // ---- Sharing this computer's open tabs (docs/device-open-tabs.md) ----
-// What the person chose in Settings, kept in `share.json` (kShareFolder): on by default (no file is the default), and this computer's name as the others call it ("" for the default, "Computer").
+// What the person chose in Settings, kept in `share.json` (kShareFolder): on by default (no file is the default), and this computer's name as the others call it ("" for the default: the name the system has
+// for this computer).
 struct ShareSettings {
   bool open_tabs = true;
   std::string name;
+  std::string system_name{};  // what the system calls this computer ("Study Mac mini"), read once a run: a new name is taken at the next start. Never in the file.
 };
 inline constexpr char kShareFile[] = "share.json";
 // The file's text as settings: "" (no file) is the defaults, and so is nothing else but a file that says so; nullopt for text that is not whole (damaged), which leaves the settings as they are.
 std::optional<ShareSettings> ParseShareSettings(std::string_view text);
 std::string SerializeShareSettings(const ShareSettings& settings);
-// The name as it is sent and shown: one line, at most 64 bytes (cut at a character), and "Computer" when it is blank.
-std::string ShownComputerName(std::string_view typed);
+// The name as it is sent and shown: the typed one, else the system's, else "Computer". One line, at most 64 bytes (cut at a character).
+std::string ShownComputerName(std::string_view typed, std::string_view system_name = {});
 // Where the choice is kept: <user data>/Crescent Share/share.json, OUTSIDE `Crescent Sync/` on purpose. A move of the Hub swaps that whole folder (promotion sets the old one aside, demotion
 // archives the Hub's), and a choice kept in it came back as "on" on the computer that had turned it off. The choice is the computer's, whichever role it has.
 inline constexpr char kShareFolder[] = "Crescent Share";
