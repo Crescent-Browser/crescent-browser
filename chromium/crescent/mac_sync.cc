@@ -4367,7 +4367,7 @@ void MacSync::QaState(const phone_sync::NodeIds& ids) {
   if (!QaOn()) return;
   const std::set<std::string> folders = LinkedFolders();
   if (folders.empty()) return;
-  const sync::PublishSnapshot snapshot = phone_sync::LookPublishSnapshot(nullptr, &ids, &folders, nullptr);
+  const sync::PublishSnapshot snapshot = phone_sync::LookPublishSnapshot(nullptr, &ids, &folders, nullptr, /*windowless=*/true);  // (a Profile with no window is what sync sees of it)
   base::ListValue nodes;
   int tabs = 0;
   for (const sync::PublishNode& node : snapshot.nodes) {
@@ -4472,6 +4472,26 @@ void MacSync::ProcessQaEdits(std::string text) {
     }
     if (op == "add-profile") {
       AddHubProfile(StringOf(*edit, "remote"), nullptr);
+      continue;
+    }
+    if (op == "close-windows" || op == "open-window") {
+      // What the person does with a Profile's windows: closes them all (the last window of it), or opens one again (as a library window does, which the Profile may be given when it has none).
+      const std::string folder = StringOf(*edit, "profile");
+      if (op == "open-window") {
+        LoadForLibrary(folder, base::BindOnce([](base::WeakPtr<MacSync> self, Profile* profile) {
+          if (self && profile) self->PrepareLibraryWindow(profile);
+        }, weak_.GetWeakPtr()));
+        continue;
+      }
+      std::vector<base::WeakPtr<BrowserWindowInterface>> windows;
+      ForEachCurrentBrowserWindowInterfaceOrderedByActivation([&](BrowserWindowInterface* window) {
+        if (window->GetType() == BrowserWindowInterface::TYPE_NORMAL && FolderOf(window->GetProfile()) == folder) windows.push_back(window->GetWeakPtr());
+        return true;
+      });
+      for (const auto& window : windows) {
+        if (window) window->GetWindow()->Close();
+      }
+      Qa(base::DictValue().Set("event", "qa-closed-windows").Set("folder", folder).Set("count", static_cast<int>(windows.size())));
       continue;
     }
     if (op == "new-profile-window") {

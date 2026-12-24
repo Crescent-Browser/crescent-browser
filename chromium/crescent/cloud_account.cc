@@ -304,6 +304,7 @@ void CloudAccount::OnAccountProfileLoaded(std::string folder, Profile* profile) 
     return;
   }
   g_launch_load_failures = 0;
+  phone_sync::TraceHomeEvent(base::DictValue().Set("event", "account-launch").Set("folder", folder));  // (the QA traces only)
   CloudAccount* account = ForProfile(profile);
   if (!account) return;
   // The loader holds the Profile until its own account hold has it, and lets go when it turns out not to be signed in (or not the account's): then it unloads as any Profile does.
