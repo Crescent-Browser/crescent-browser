@@ -584,7 +584,6 @@ Parts: `native/core/config/keybindings_edit.{h,cc}` (keys in effect, every edit 
 * If the move's write meets a hand save, or the browser stops during the move or the write fails and the file is edited before the next try, the saved choices are not written; they stay in `crescent.shortcut_overrides_backup`.
 * The "were not moved because keybindings.toml changed first" line goes by the file's text alone: if the move was written, only marking it done failed, and the file was edited before the next try, it says so although they had been moved.
 * In a right-to-left language on macOS, Settings treats ⌘[ and ⌘] by their left-to-right commands; clearing or resetting Back or Forward can turn off the other's key. Edit the file instead.
-* macOS: once `keybindings.toml` has a line for Copy Clean URL (a second key for it, or the line Settings writes when its priority is changed), ⇧⌘C no longer falls back to Inspect Element on a page where Copy Clean URL is greyed out, although Inspect Element still has its key.
 * A `crescent.shortcut_overrides_moving` left in Local State by an unreleased development build is not imported.
 * macOS: `com.apple.macl` is kept where macOS allows it, but a save is not refused when it cannot be. A sandboxed editor that was granted the file may need to open it again through its Open dialog; refusing would block every file such an editor has opened.
 * Windows: the single rename keeps the file's main stream only (named streams such as `Zone.Identifier` are dropped), and the copied security descriptor omits the mandatory integrity label. This belongs to the Windows work.
@@ -616,7 +615,6 @@ Parts: `native/core/config/keybindings_edit.{h,cc}` (keys in effect, every edit 
 | `GetAcceleratorList()` (every key on Linux and Windows; on macOS the keys with no modifier) | filled from the registry at start |
 | `AcceleratorsCocoa` (the keys macOS menus show, web app menus included) | filled from the registry at start; `kMacMenuKeyCommands` says which commands a menu shows |
 | `GetShortcutsNotPresentInMainMenu()` (the other macOS keys) | filled from the registry at start |
-| Shift+Cmd+C inspecting while Copy Clean URL is greyed | `CRESCENT_MAC_FALLBACK_KEY` in the registry's table: a hidden shortcut, listed nowhere as a default key |
 | Android's hardware keys | rows in `0004`, unchanged |
 | Cmd+Left and Cmd+Right (the page gets them first) | Chromium's own table, unchanged; a test holds it to the registry |
 | Cmd+Ctrl+F (a second Full Screen menu item) and Cmd+= (AppKit fires Zoom In) | Chromium's, written by the menu or by AppKit; a test holds them to the registry |
@@ -1027,10 +1025,10 @@ The narrow pass on 6e2827b found one realistic leak the first sweep missed: the 
 | Site | Sink | State |
 | --- | --- | --- |
 | Tab menu > Copy N Links (`tab_menu_model.cc`, patch 0004) | clipboard | **routed this round** (`JoinTabLinks`, `DisplaySpec`; invalid skipped) |
-| Copy URL / Copy as Markdown (`browser_command_controller.cc`, patch 0004; `keyboard_parity.cc` `CopyableLink`) | clipboard | routed: `CleanCopyURL`, which is built on `WithoutUserInfo` (`link_copy_smoke`: user:secret, view-source, nested view-source). The Markdown label is the page's own title, which a site writes; an untitled page's label is the cleaned address |
+| Copy URL / Copy as Markdown (`browser_command_controller.cc`, patch 0004; `keyboard_parity.cc` `CopyableAddress`, the one rule) | clipboard | routed: `CleanCopyURL`, which is built on `WithoutUserInfo` (`link_copy_smoke`: user:secret, view-source, nested view-source). The Markdown label is the page's own title, which a site writes; an untitled page's label is the cleaned address |
 | Share Space > Copy Links (`SpaceMarkdown`) | clipboard | routed (round 2, live) |
 | Copy Live Page Link, Open Live Page (`snapshot_capture.cc`) | clipboard, tab | routed (`DisplaySpec`; the live address carried by a snapshot is stored without it, `SnapshotAddress`) |
-| Share Page (`SharePage` in `page_bar_window.cc` to `ShowSharePicker`) | share sheet | routed: `CleanCopyURL`, and `DisplaySpec` at the call (this round) |
+| Share Page (`SharePage` in `page_bar_window.cc` to `ShowSharePicker`) | share sheet | routed: `CopyableAddress` (`CleanCopyURL`), and `DisplaySpec` at the call (this round) |
 | Shared quotes (`shared_quotes.cc`) | clipboard | routed: `CleanCopyURL` before the text fragment is added |
 | Settings > export (`settings_view.cc`, saved and pending pages) | export file | routed (`DisplaySpec`; the pending-pages line this round) |
 | Archive row subtitle, tooltip, search, export record, All Snoozed rows (`ArchiveEntryButton`) | view text, tooltip, export | routed (round 2); a record read from an export is stripped (`ArchiveRecordFromDict`) |
