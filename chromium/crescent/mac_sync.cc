@@ -352,6 +352,7 @@ struct MacSync::ReadResult {
 };
 
 struct MacSync::SendResult {
+  size_t markers_open = 0;  // the markers of what was sent that have not ended (not carried out, not kept): the gate sends again, later
   bool ran = false;
   bool left_out = false;  // a Profile whose files could not be written was not sent: another round, after the wait of a failed one
   std::string error;
@@ -738,6 +739,7 @@ MacSync::SendResult SendTask(sync::PublishSnapshot snapshot, bool merge, SyncRep
   out.carried_out = result.carried_out;
   out.carried_out.insert(result.kept.begin(), result.kept.end());
   out.marker_refused = result.refused;
+  for (const auto& [thing, removal] : snapshot.removals) out.markers_open += out.carried_out.contains(removal.marker) ? 0 : 1;
   return out;
 }
 
@@ -1370,7 +1372,7 @@ void MacSync::RescueAfterRound() {
 
 void MacSync::EndRound(uint64_t id, bool failed) {
   if (!round_ || round_->id != id) return;
-  if (round_->gate_pending) gate_.Done(/*failed=*/true, 0);  // the send this look asked for did not happen: the gate backs off and asks again
+  if (round_->gate_pending) gate_.Done(/*failed=*/true, 0, /*markers_open=*/false);  // the send this look asked for did not happen: the gate backs off and asks again
   if (failed) {
     ++failures_;
     not_before_ms_ = NowMs() + first_pull::PullBackoffMs(pull_.state, links_.empty(), failures_);
@@ -3184,7 +3186,7 @@ void MacSync::OnSent(uint64_t id, SendResult sent) {
   Round& r = *round_;
   const bool failed = !sent.ran || !sent.error.empty();
   if (r.gate_pending) {
-    gate_.Done(failed || sent.left_out, sent.ops);
+    gate_.Done(failed || sent.left_out, sent.ops, sent.markers_open > 0);
     r.gate_pending = false;
   } else if (!failed && sent.ops > 0) {
     // A send this look did not ask for: the browser may have more; the next look decides.
