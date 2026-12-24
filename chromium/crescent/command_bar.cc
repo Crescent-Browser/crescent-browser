@@ -1914,7 +1914,8 @@ void CommandBar::AppendTypedRows(std::vector<Row>* rows) {
       continue;
     }
     // The search for what was typed keeps its own row, whatever kind it comes as (a search made before comes as history) and also when its results are open in a tab.
-    if (!scoped && !search && AutocompleteMatch::IsSearchType(match.type) && match.type != AutocompleteMatch::Type::kSearchOtherEngine && !match.from_keyword && CommandBarFold(match.contents) == query) {
+    if (!scoped && AutocompleteMatch::IsSearchType(match.type) && match.type != AutocompleteMatch::Type::kSearchOtherEngine && !match.from_keyword && CommandBarFold(match.contents) == query) {
+      if (search) continue;  // the same search again ("YouTube, video sharing company")
       search = candidates.size();
       candidates.push_back(MatchRow(match));
       scores.push_back(match.relevance);
