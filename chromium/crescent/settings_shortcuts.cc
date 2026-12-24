@@ -123,13 +123,18 @@ std::optional<SavedChoices> ReadSavedChoices(PrefService* prefs) {
   return result;
 }
 }  // namespace
-bool IsSafeShortcut(const ui::Accelerator& key) {
+bool IsSafeShortcut(const ui::Accelerator& key, config::Os os) {
   if (key.key_state() != ui::Accelerator::KeyState::PRESSED ||
       (key.modifiers() & ~kModifiers) || KeyName(key.key_code()).empty()) return false;
-#if !BUILDFLAG(IS_MAC)
-  if (key.modifiers() & (ui::EF_COMMAND_DOWN | ui::EF_FUNCTION_DOWN)) return false;
-  if (key.IsCtrlDown() && key.key_code() == ui::VKEY_ESCAPE) return false;
-#endif
+  const bool mac = os == config::Os::kMac;
+  if (!mac) {
+    if (key.modifiers() & (ui::EF_COMMAND_DOWN | ui::EF_FUNCTION_DOWN)) return false;
+    if (key.IsCtrlDown() && key.key_code() == ui::VKEY_ESCAPE) return false;
+    // Alt+Tab, Alt+Esc and Alt+Space are the system's.
+    if (key.IsAltDown() && (key.key_code() == ui::VKEY_TAB || key.key_code() == ui::VKEY_ESCAPE || key.key_code() == ui::VKEY_SPACE)) return false;
+  }
+  // Ctrl+Alt is AltGr on Windows: it types.
+  if (os == config::Os::kWindows && key.IsCtrlDown() && key.IsAltDown()) return false;
   if (key.IsFunctionDown()) {
     switch (key.key_code()) {
       case ui::VKEY_LEFT: case ui::VKEY_RIGHT: case ui::VKEY_UP: case ui::VKEY_DOWN:
@@ -139,7 +144,10 @@ bool IsSafeShortcut(const ui::Accelerator& key) {
     }
   }
   const bool function = key.key_code() >= ui::VKEY_F1 && key.key_code() <= ui::VKEY_F24;
-  if (!(key.modifiers() & (ui::EF_COMMAND_DOWN | ui::EF_CONTROL_DOWN)) && !function) return false;
+  // Off macOS Alt holds shortcuts too, and Shift+Esc is the Task Manager's.
+  const bool alt = !mac && key.IsAltDown();
+  const bool task_manager = !mac && key.modifiers() == ui::EF_SHIFT_DOWN && key.key_code() == ui::VKEY_ESCAPE;
+  if (!(key.modifiers() & (ui::EF_COMMAND_DOWN | ui::EF_CONTROL_DOWN)) && !function && !alt && !task_manager) return false;
   // OS-owned combinations cannot be reliably assigned to a browser command.
   if (key.IsCmdDown() && (key.key_code() == ui::VKEY_TAB || key.key_code() == ui::VKEY_SPACE ||
       key.key_code() == ui::VKEY_OEM_3)) return false;

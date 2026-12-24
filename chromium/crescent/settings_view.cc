@@ -93,6 +93,8 @@
 #include "base/task/thread_pool.h"
 #include "base/json/json_writer.h"
 #include "build/build_config.h"
+#include "crescent/mass_removal_policy.h"
+#include "crescent/user_file_save.h"
 #if BUILDFLAG(IS_MAC)
 #include "crescent/desktop_sync_join.h"
 #include "crescent/hosted_follow.h"
@@ -104,9 +106,7 @@
 #include "crescent/plan_end_text.h"
 #include "crescent/hub_move.h"
 #include "crescent/mac_sync.h"
-#include "crescent/mass_removal_policy.h"
 #include "crescent/phone_sync_collector.h"
-#include "crescent/user_file_save.h"
 #include "crescent/folder_registry.h"
 #include "chrome/browser/profiles/nuke_profile_directory_utils.h"
 #include "chrome/browser/sessions/session_restore.h"
@@ -190,7 +190,9 @@
 #include "ui/views/controls/textfield/textfield_controller.h"
 #include "ui/views/focus/focus_manager.h"
 #include "ui/base/accelerators/accelerator.h"
+#include "ui/color/color_provider_key.h"
 #include "ui/views/layout/box_layout.h"
+#include "ui/views/layout/layout_provider.h"
 #include "ui/views/window/dialog_delegate.h"
 #include "ui/views/widget/widget.h"
 #include "ui/views/widget/widget_observer.h"
@@ -1063,7 +1065,11 @@ class ShortcutEditor : public views::View,
     field_ = field_row->AddChildView(std::make_unique<views::Textfield>());
     field_row->SetFlexView(field_);
     field_->GetViewAccessibility().SetName(u"Shortcut combination");
+#if BUILDFLAG(IS_WIN)
+    field_->SetPlaceholderText(u"For example, Ctrl+Shift+Y or Alt+Shift+Y");
+#else
     field_->SetPlaceholderText(u"For example, Cmd+Shift+Y or Ctrl+Shift+Y");
+#endif
     if (binding) field_->SetText(FormatShortcut(*binding));
     initial_binding_ = binding;
     initial_text_ = std::u16string(field_->GetText());
@@ -1154,7 +1160,11 @@ class ShortcutEditor : public views::View,
     bool invalid = false;
     auto change = ShortcutDraftChange(std::string(*id), draft, &invalid);
     if (invalid) {
+#if BUILDFLAG(IS_MAC)
       status_->SetText(u"Use Command or Control with a key, or a function key. This combination is invalid or reserved.");
+#else
+      status_->SetText(u"Use Ctrl or Alt with a key, or a function key. This combination is invalid or reserved.");
+#endif
       return false;
     }
     if (!change) return true;
@@ -2193,7 +2203,8 @@ class ProfileThemeSection : public views::View {
     if (!built_->problem.empty()) Footnote(built_->problem);
     if (ThemeMissing(current.theme)) Footnote(ThemeName(current.theme) + u" isn't on this computer");
     Footnote(u"Each Profile keeps its own theme. The whole window follows it: sidebar, page bars, command bar, toasts and the Start Page.");
-    Footnote(u"Your own themes come from the config folder's themes folder. Settings > Account can keep them the same on your computers.");
+    Footnote(phone_sync::kPhoneSyncAvailable ? u"Your own themes come from the config folder's themes folder. Settings > Account can keep them the same on your computers."
+                                             : u"Your own themes come from the config folder's themes folder.");
   }
 
   const gfx::ImageSkia& Picture(const ThemeRef& theme, AppearanceMode mode, bool dark) {
@@ -3216,7 +3227,13 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
     const SnapshotListing& listing = snapshots_;
     list->RemoveAllChildViews();
     const size_t count = listing.entries.size();
-    std::u16string text = count == 0 ? u"No snapshots yet. Take one with Shift-Command-D."
+#if BUILDFLAG(IS_WIN)
+    const std::u16string key = CurrentShortcutText(browser_.get(), kTakeSnapshotCommand);
+    const std::u16string none = key.empty() ? u"No snapshots yet. Take one from the Command Bar." : u"No snapshots yet. Take one with " + key + u".";
+#else
+    const std::u16string none = u"No snapshots yet. Take one with Shift-Command-D.";
+#endif
+    std::u16string text = count == 0 ? none
                                      : base::UTF8ToUTF16(SnapshotBytesText(listing.used)) + u" in " + base::NumberToString16(count) +
                                            (count == 1 ? u" snapshot." : u" snapshots.");
     text += u" Snapshots always leave 5 GB of the disk free.";
@@ -3513,15 +3530,6 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
 #endif
   }
   void Icons() {
-    auto* prefs = g_browser_process->local_state();
-    const auto* pref = prefs->FindPreference(kAppIconStyle);
-    bool supported = pref && pref->IsUserModifiable();
-#if !BUILDFLAG(IS_MAC)
-    supported = false;
-#endif
-    int selected = prefs->GetInteger(kAppIconStyle);
-    if (!IsAppIconStyle(selected)) selected = kAppIconMatchMode;
-    const AppearanceMode mode = ReadAppearanceMode(ProfilePrefs());
     // The theme is a Profile's setting: it is chosen on the Profile's own page.
     auto* theme_row = Row(Card(), u"Theme");
     const std::u16string theme_name = ThemeName(ReadTheme(ProfilePrefs()));
@@ -3581,6 +3589,16 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
            /*resettable=*/true);
     Bool(sidebar, u"Dim tabs that aren’t loaded", ProfilePrefs(), kDimUnloadedPref, /*resettable=*/true);
     Label(sidebar, u"A pinned page that hasn’t been opened this session, and a tab put to sleep, are drawn dimmer until you open them.", true);
+#if !BUILDFLAG(IS_WIN)  // Windows has no icon choice: the whole part is left out there
+    auto* prefs = g_browser_process->local_state();
+    const auto* pref = prefs->FindPreference(kAppIconStyle);
+    bool supported = pref && pref->IsUserModifiable();
+#if !BUILDFLAG(IS_MAC)
+    supported = false;
+#endif
+    int selected = prefs->GetInteger(kAppIconStyle);
+    if (!IsAppIconStyle(selected)) selected = kAppIconMatchMode;
+    const AppearanceMode mode = ReadAppearanceMode(ProfilePrefs());
     Label(body_, u"With Match Colour Mode, the Dock icon follows the Profile you are using.", true);
     Label(body_, u"Choose your Crescent icon", false);
     auto* card = Card();
@@ -3617,6 +3635,7 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
     }
 #if !BUILDFLAG(IS_MAC)
     Label(body_, u"Icon changes are available on macOS.", true);
+#endif
 #endif
     Action(Card(), u"Look, import, privacy and shortcuts", u"Welcome to Crescent Browser…",
            base::BindRepeating([](base::WeakPtr<BrowserWindowInterface> browser) {
@@ -3944,6 +3963,7 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
     if (!browser_ || !GetWidget() || (previews_dialog_ && !previews_dialog_->IsClosed())) return;
     auto dialog = std::make_unique<views::DialogDelegate>();
     dialog->SetTitle(u"Previews");
+    dialog->set_margins(views::LayoutProvider::Get()->GetDialogInsetsForContentType(views::DialogContentType::kControl, views::DialogContentType::kControl));
     dialog->SetModalType(ui::mojom::ModalType::kWindow);
     dialog->SetButtons(static_cast<int>(ui::mojom::DialogButton::kOk));
     dialog->SetShowCloseButton(true);
@@ -4431,9 +4451,10 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
       ThemeSyncCard();
     }
 #else
-    PhoneSyncCard();
-    VpnCard();
-    ThemeSyncCard();
+    if (phone_sync::kPhoneSyncAvailable) {
+      PhoneSyncCard();  // (no VpnCard: the VPN route is only built on macOS, vpn_route.h)
+      ThemeSyncCard();
+    }
 #endif
     Header(u"Profile");
     Action(Card(), u"Your browsing Profile", u"Manage Profile…", Page("manageProfile"));
@@ -4517,9 +4538,9 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
     Choice(quick, u"Close Little Crescent when left alone", kQuickWindowIdlePref,
            {u"Never", u"After 10 minutes", u"After 1 hour", u"After 12 hours"}, {0, 10, 60, 720});
     Label(quick, u"Its page goes to the Archive, in your window’s current Space, so nothing is lost.", true);
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
     Choice(quick, u"Open Little Crescent from any app with", kQuickWindowHotkeyPref,
-           {u"Off", u"⌃⌥Space", u"⌃⌥⌘Space"}, {0, 1, 2});
+           {u"Off", QuickWindowHotkeyLabel(QuickWindowHotkey::kControlOptionSpace), QuickWindowHotkeyLabel(QuickWindowHotkey::kControlOptionCommandSpace)}, {0, 1, 2});
     Label(quick, u"Opens a small window on the Start Page; type to search or enter an address. If another app already uses the keys, nothing happens.", true);
 #endif
     QuickWindowSites(quick);
@@ -5203,6 +5224,10 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
   void CloudAccountCard() {
     Header(u"Crescent Browser account");
     auto* card = Card();
+    if (!phone_sync::kPhoneSyncAvailable) {  // only Windows today: there is nothing to sign in for
+      Label(card, u"Accounts and sync aren’t on Windows yet. Your Spaces, folders and pins stay on this computer.", true);
+      return;
+    }
     auto* account = cloud::CloudAccount::ForProfile(browser_->GetProfile());
     if (!account) {
       Label(card, u"Crescent Cloud sign-in isn’t available in private and Guest windows.", true);
@@ -5349,6 +5374,17 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
     social_cancelling_ = true;
     account->CancelSocialAuth();  // the answer, "cancelled", ends it (SocialSignInEnded)
   }
+  // A mass removal that waits for the person (mass_removal_policy.h): what is held, and the two answers. `who`: what removed it (the apply side), `to`: who would be told (the send side).
+  void HeldRows(views::View* card, const std::vector<mass_removal::Held>& held, const std::string& who, const std::string& to, bool on_hub_mac,
+                base::RepeatingCallback<void(mass_removal::Held, bool)> answer) {
+    for (const mass_removal::Held& one : held) {
+      Note(card, base::UTF8ToUTF16(mass_removal::Question(one, one.direction == mass_removal::Direction::kApply ? who : to, on_hub_mac)));
+      Action(card, base::UTF8ToUTF16(mass_removal::RemoveHint(one.direction)), base::UTF8ToUTF16(mass_removal::RemoveLabel(one.direction)),
+             base::BindRepeating(answer, one, true));
+      Action(card, base::UTF8ToUTF16(mass_removal::KeepHint(one.direction)), base::UTF8ToUTF16(mass_removal::KeepLabel(one.direction)),
+             base::BindRepeating(answer, one, false));
+    }
+  }
 #if BUILDFLAG(IS_MAC)
   bool EmptyProfileForJoin() const {
     if (!browser_) return false;
@@ -5396,18 +5432,6 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
   void ToggleHubRoute() {
     join_route_open_ = !join_route_open_;
     QueueSelect(kPageAccount);
-  }
-
-  // A mass removal that waits for the person (mass_removal_policy.h): what is held, and the two answers. `who`: what removed it (the apply side), `to`: who would be told (the send side).
-  void HeldRows(views::View* card, const std::vector<mass_removal::Held>& held, const std::string& who, const std::string& to, bool on_hub_mac,
-                base::RepeatingCallback<void(mass_removal::Direction, std::string, bool)> answer) {
-    for (const mass_removal::Held& one : held) {
-      Note(card, base::UTF8ToUTF16(mass_removal::Question(one, one.direction == mass_removal::Direction::kApply ? who : to, on_hub_mac)));
-      Action(card, base::UTF8ToUTF16(mass_removal::RemoveHint(one.direction)), base::UTF8ToUTF16(mass_removal::RemoveLabel(one.direction)),
-             base::BindRepeating(answer, one.direction, one.profile, true));
-      Action(card, base::UTF8ToUTF16(mass_removal::KeepHint(one.direction)), base::UTF8ToUTF16(mass_removal::KeepLabel(one.direction)),
-             base::BindRepeating(answer, one.direction, one.profile, false));
-    }
   }
 
   // Moving the Hub to this computer (issue #274; crescent/hub_move.h, docs/design/hub-switch.md section 8): on a joined computer, the row that makes it the Hub, what the move is doing, and what it ended in.
@@ -5831,7 +5855,7 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
     }
     // A removal that waits for the person (a Hub that removed most of a Profile, or a Mac that lost most of its pages).
     HeldRows(card, view.held, view.hub_name.empty() ? holder : view.hub_name, view.hub_name.empty() ? holder : view.hub_name, /*on_hub_mac=*/false,
-             base::BindRepeating([](mass_removal::Direction direction, std::string profile, bool remove) { crescent::mac_sync::MacSync::Get()->AnswerHeld(direction, profile, remove); }));
+             base::BindRepeating([](mass_removal::Held shown, bool remove) { crescent::mac_sync::MacSync::Get()->AnswerHeld(std::move(shown), remove); }));
     // Hub Profiles this Mac has no Profile for: an Add row each. A Profile that was made for one and has no window yet says so.
     for (const auto& profile : view.addable) {
       Action(card, base::UTF8ToUTF16((profile.name.empty() ? std::string("A Profile") : profile.name) + " · on " + holder + ", not on this Mac"), u"Add",
@@ -6439,7 +6463,7 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
     }
     for (const std::string& line : state.unplaced) Note(card, base::UTF8ToUTF16(line));  // syncing, but not getting everything: never silent
     HeldRows(card, state.held, "a phone or another Mac", "your Hub", /*on_hub_mac=*/true,
-             base::BindRepeating([](mass_removal::Direction direction, std::string profile, bool remove) { phone_sync::PhoneSync::Get()->AnswerHeld(direction, profile, remove); }));
+             base::BindRepeating([](mass_removal::Held shown, bool remove) { phone_sync::PhoneSync::Get()->AnswerHeld(std::move(shown), remove); }));
     vpn_card_mode_ = VpnCardMode::kHost;  // (shown as its own card after this one: VpnCard)
     // The Hub of an account has no Turn Off: it is where every Mac and phone of the account syncs (owner decision 2026-12-06). The row is only a status then.
     if (OffersPhoneSyncTurnOff()) Action(card, u"Phone sync is on", u"Turn Off", call(&phone_sync::PhoneSync::TurnOff));
@@ -6803,13 +6827,13 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
   VpnCardMode vpn_card_mode_ = VpnCardMode::kNone;
   views::ViewTracker vpn_address_;
   views::ViewTracker computer_name_;  // the field of "This computer’s name" while the phone sync card shows it
+  base::CallbackListSubscription theme_sync_subscription_;
   base::CallbackListSubscription share_subscription_;  // the choice of sharing open tabs was read, or a save of it ended
 #if BUILDFLAG(IS_MAC)
   base::CallbackListSubscription join_subscription_;
   base::CallbackListSubscription mac_sync_subscription_;
   base::CallbackListSubscription hub_move_subscription_;
   base::CallbackListSubscription follow_subscription_;
-  base::CallbackListSubscription theme_sync_subscription_;
   base::CallbackListSubscription superboost_subscription_;  // the boosts changed (crescent/superboost_engine.h)
   bool hub_move_checking_ = false;  // the Hub has been asked whether it can be moved (before the confirmation)
 #if BUILDFLAG(IS_MAC)
@@ -6974,6 +6998,9 @@ bool ShowCrescentSettingsAt(BrowserWindowInterface* browser, size_t section, siz
   ConfigureSettingsWindowChrome(widget->GetNativeWindow());
 #else
   auto* widget = views::DialogDelegate::CreateDialogWidget(std::move(dialog), browser->GetWindow()->GetNativeWindow(), gfx::NativeView());
+  // Settings is dark whatever the system's mode is. Told so, its labels keep their light colours (they are otherwise darkened to read on a light window) and
+  // its title bar is dark too.
+  widget->SetColorModeOverride(ui::ColorProviderKey::ColorMode::kDark);
 #endif
   state->widget = widget->GetWeakPtr();
   widget->Show();

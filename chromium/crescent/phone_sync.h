@@ -27,6 +27,7 @@
 #include "base/task/sequenced_task_runner.h"
 #include "base/timer/timer.h"
 #include "base/values.h"
+#include "build/build_config.h"
 #include "chrome/browser/profiles/nuke_profile_directory_utils.h"
 #include "crescent/held_folders.h"
 #include "crescent/hub_link_policy.h"
@@ -110,6 +111,10 @@ struct View {
   std::vector<std::string> unplaced;     // lines for Profiles that are syncing but not getting everything a phone or another Mac made (unplaced_policy.h)
   std::vector<PurgeHold> purge_holds;    // what each deleted Profile's purge waits for, as of the last look that finished without an error (stored only: no UI reads it yet)
 };
+
+// Whether this computer can be the Hub. Not on Windows yet: nothing there announces it on the network, opens the firewall or keeps the browser running for it.
+// While it is false, Settings > Account and Getting Started say sync is not here instead of offering a sign-in, and Welcome leaves the account steps out.
+inline constexpr bool kPhoneSyncAvailable = !BUILDFLAG(IS_WIN);
 
 class PhoneSync : private ProfileDeletionObserver {
  public:
@@ -210,7 +215,7 @@ class PhoneSync : private ProfileDeletionObserver {
   void DismissNotice();
   // The person's answer to a held mass removal (Settings): `remove` goes on with it, otherwise it is undone (the pages stay here and go back to the Hub, or come back here from the Hub). The
   // answer is used by the next round and then forgotten.
-  void AnswerHeld(mass_removal::Direction direction, const std::string& profile, bool remove);
+  void AnswerHeld(mass_removal::Held shown, bool remove);  // `shown`: the question the person answered
 
   // ---- Moving the Hub to another computer (issue #274; crescent/hub_move.h) ----
   // While held, nothing this Hub does of its own runs: no send of the browser's state, no round that brings a device's changes in, no purge, no link code. Set by HubMove from the moment the Hub
@@ -287,7 +292,7 @@ class PhoneSync : private ProfileDeletionObserver {
   void OnCompactionRead(std::optional<std::string> text);
   void AskCompaction();
   void WriteCompactionCheckpoint(int64_t checkpoint_s);  // compaction.json: the age the schedule starts from after a restart
-  void CommitProfilePrefs(base::OnceClosure then);
+  void CommitProfilePrefs(base::OnceCallback<void(std::set<std::string>)> then);
   void CheckPairingExpiry();
   void AutoApprove(Request request, uint64_t attempt, int tries);
   // Forgets the link attempt: what is still on its way for it (an approval, its retries) then changes nothing.
@@ -317,6 +322,7 @@ class PhoneSync : private ProfileDeletionObserver {
   crescent::sync::PublishSnapshot BuildSnapshot(std::map<std::string, std::string>* seen, const NodeIds* ids = nullptr, bool* read_any = nullptr);
   void AddGoneAndDeleted(crescent::sync::PublishSnapshot* snapshot, const std::map<std::string, std::string>& seen);
   void PostSend(crescent::sync::PublishSnapshot snapshot, base::OnceCallback<void(PublishOutcome)> done);
+  void SendCommitted(uint64_t hub_generation, crescent::sync::PublishSnapshot snapshot, base::OnceCallback<void(PublishOutcome)> done, std::set<std::string> unwritten_profiles);  // PostSend, its Profiles written
   std::string hub_mac_written_;     // "<profile id>\n<name>" as last written to the vault
   bool hub_mac_publishing_ = false;
   int hub_mac_looks_ = 0;
@@ -447,6 +453,7 @@ class PhoneSync : private ProfileDeletionObserver {
   bool record_unreadable_ = false;  // the person has been told that the record, or the ids, cannot be read
   bool applying_ = false;     // an apply round is under way
   uint64_t commit_generation_ = 0;       // which commit the 20 s watchdog belongs to
+  bool prefs_unverified_ = false;  // a commit of the Profiles' files did not reach the disk: no record is written before one does
   bool record_commit_pending_ = false;  // an apply round changed the browser: the Profiles' files are being committed, and the record is written when they are (nothing touches it before)
   bool apply_again_ = false;  // the Hub changed while one was, or while a send was: another round follows
   bool last_space_retry_scheduled_ = false;  // a later round is waiting for a Profile's last Space another computer deleted (see ApplyStep)

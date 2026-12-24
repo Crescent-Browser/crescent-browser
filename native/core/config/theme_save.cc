@@ -39,6 +39,12 @@ void Tokens(std::string* out, const char* table, const std::vector<TokenValue>& 
   }
 }
 
+// Names Windows keeps for devices: Windows 10 makes no folder called so. Every system leaves them out, as themes sync.
+bool IsDeviceName(std::string_view id) {
+  if (id == "con" || id == "prn" || id == "aux" || id == "nul") return true;
+  return id.size() == 4 && (id.starts_with("com") || id.starts_with("lpt")) && id.back() >= '0' && id.back() <= '9';
+}
+
 }  // namespace
 
 std::string ThemeIdFromName(std::string_view name) {
@@ -56,6 +62,7 @@ std::string ThemeIdFromName(std::string_view name) {
   }
   if (id.size() > kMaxThemeIdBytes) id.resize(kMaxThemeIdBytes);
   while (!id.empty() && id.back() == '-') id.pop_back();
+  if (IsDeviceName(id)) id += "-theme";
   return id.empty() ? std::string("theme") : id;
 }
 

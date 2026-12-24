@@ -1,0 +1,150 @@
+diff --git a/chrome/browser/chrome_browser_main.cc b/chrome/browser/chrome_browser_main.cc
+index 44c366b..0c1375e 100644
+--- a/chrome/browser/chrome_browser_main.cc
++++ b/chrome/browser/chrome_browser_main.cc
+@@ -131,6 +131,7 @@
+ #include "content/public/browser/web_ui_controller_factory.h"
+ #include "content/public/common/content_features.h"
+ #include "content/public/common/content_switches.h"
++#include "crescent/blocking_pack_service.h"
+ #include "crescent/config_service.h"
+ #include "crescent/control_browser.h"
+ #include "crescent/updater/updater_service.h"
+@@ -1850,6 +1851,9 @@ int ChromeBrowserMainParts::PreMainMessageLoopRunImpl() {
+ #if BUILDFLAG(IS_MAC)
+   // Crescent: the in-app updater (crescent/updater/updater_service.h): a check a little after launch and every day, in the release only.
+   crescent::updater::UpdaterService::Start(user_data_dir_);
++  // Crescent: the blocking pack (crescent/blocking_pack_service.h). Does nothing while no pack is pinned.
++  crescent::BlockingPackService::Start(
++      crescent::updater::UpdaterService::Get()->crescent_version());
+ #endif
+ 
+ #if !BUILDFLAG(IS_WIN)
+@@ -2326,6 +2330,7 @@ void ChromeBrowserMainParts::PostMainMessageLoopRun() {
+   // finishes whole).
+   crescent::ConfigService::StopBrowserService();
+ #if BUILDFLAG(IS_MAC)
++  crescent::BlockingPackService::Stop();
+   crescent::updater::UpdaterService::Stop();
+ #endif
+ 
+diff --git a/chrome/browser/extensions/BUILD.gn b/chrome/browser/extensions/BUILD.gn
+index 8e9561d15c..9e3d4a1b73 100644
+--- a/chrome/browser/extensions/BUILD.gn
++++ b/chrome/browser/extensions/BUILD.gn
+@@ -357,6 +357,10 @@ source_set("extensions") {
+     "external_policy_loader.h",
+     "external_pref_loader.cc",
+     "external_pref_loader.h",
++    "//crescent/blocking_pack_loader.cc",
++    "//crescent/blocking_pack_loader.h",
++    "//crescent/blocking_pack_service.cc",
++    "//crescent/blocking_pack_service.h",
+     "external_provider_impl.cc",
+     "external_provider_impl.h",
+     "external_provider_manager.cc",
+@@ -493,6 +497,8 @@ source_set("extensions") {
+     "//chrome/browser/ui/toolbar",
+   ]
+   deps = [
++    "//crescent:blocking_pack",
++    "//crescent:content_blocking_prefs",
+     "//crescent:content_blocking_mirror",
+     "//crescent:core",
+     "//crescent:sidebar_commands",
+diff --git a/chrome/browser/extensions/external_provider_impl.cc b/chrome/browser/extensions/external_provider_impl.cc
+index ba8b69a1b0..db4f4ff174 100644
+--- a/chrome/browser/extensions/external_provider_impl.cc
++++ b/chrome/browser/extensions/external_provider_impl.cc
+@@ -49,6 +49,8 @@
+ #include "components/policy/core/common/policy_logger.h"
+ #include "components/prefs/pref_service.h"
+ #include "content/public/browser/browser_thread.h"
++#include "crescent/blocking_pack.h"
++#include "crescent/blocking_pack_loader.h"
+ #include "extensions/browser/extension_prefs.h"
+ #include "extensions/browser/extension_registry.h"
+ #include "extensions/browser/external_install_info.h"
+@@ -953,6 +955,21 @@ void ExternalProviderImpl::CreateExternalProviders(
+       ManifestLocation::kInvalidLocation, ManifestLocation::kExternalComponent,
+       Extension::FROM_WEBSTORE | Extension::WAS_INSTALLED_BY_DEFAULT));
+ 
++  // Crescent: the blocking pack, a CRX file Crescent downloaded itself, as a
++  // built-in part (crescent/blocking_pack.h). Not registered without a pack id.
++  if (!crescent::BlockingPackId().empty()) {
++    auto blocking_pack_provider = std::make_unique<ExternalProviderImpl>(
++        service, base::MakeRefCounted<crescent::BlockingPackLoader>(profile),
++        profile,
++        ManifestLocation::kExternalComponent,
++        ManifestLocation::kInvalidLocation,
++        Extension::WAS_INSTALLED_BY_DEFAULT);
++    blocking_pack_provider->set_auto_acknowledge(true);
++    blocking_pack_provider->set_allow_updates(true);
++    blocking_pack_provider->set_install_immediately(true);
++    provider_list->push_back(std::move(blocking_pack_provider));
++  }
++
+ #if BUILDFLAG(ENABLE_EXTENSIONS)
+   if (base::FeatureList::IsEnabled(features::kInitialExternalExtensions)) {
+     auto initial_external_extensions_provider =
+diff --git a/chrome/browser/extensions/updater/extension_updater.cc b/chrome/browser/extensions/updater/extension_updater.cc
+index 07ddb9203e..8bfb07563c 100644
+--- a/chrome/browser/extensions/updater/extension_updater.cc
++++ b/chrome/browser/extensions/updater/extension_updater.cc
+@@ -37,6 +37,7 @@
+ #include "content/public/browser/browser_context.h"
+ #include "content/public/browser/browser_task_traits.h"
+ #include "content/public/browser/browser_thread.h"
++#include "crescent/blocking_pack.h"
+ #include "extensions/browser/blocklist_extension_prefs.h"
+ #include "extensions/browser/crx_installer.h"
+ #include "extensions/browser/delayed_install_manager.h"
+@@ -388,6 +389,11 @@ void ExtensionUpdater::EraseUnupdatableIds(std::set<ExtensionId>& ids) const {
+   }
+ #endif
+   std::erase_if(ids, [&](const ExtensionId& id) {
++    // Crescent: the blocking pack is updated by Crescent alone; its id and
++    // version are never sent to an update server.
++    if (crescent::IsBlockingPack(id)) {
++      return true;
++    }
+     // Don't update blocked extensions.
+     if (registry_->blocked_extensions().Contains(id)) {
+       return true;
+diff --git a/chrome/browser/ui/toolbar/BUILD.gn b/chrome/browser/ui/toolbar/BUILD.gn
+index 042afd1703..bd95870b5c 100644
+--- a/chrome/browser/ui/toolbar/BUILD.gn
++++ b/chrome/browser/ui/toolbar/BUILD.gn
+@@ -269,6 +269,7 @@ source_set("impl") {
+     ]
+ 
+     deps += [
++      "//crescent:blocking_pack",
+       "//chrome/browser/extensions",
+       "//chrome/browser/ui:ui_features",
+       "//chrome/browser/ui/extensions",
+diff --git a/chrome/browser/ui/toolbar/toolbar_actions_model.cc b/chrome/browser/ui/toolbar/toolbar_actions_model.cc
+index f35b42be33..516b2ad712 100644
+--- a/chrome/browser/ui/toolbar/toolbar_actions_model.cc
++++ b/chrome/browser/ui/toolbar/toolbar_actions_model.cc
+@@ -34,6 +34,7 @@
+ #include "chrome/common/pref_names.h"
+ #include "components/prefs/pref_service.h"
+ #include "content/public/browser/web_contents.h"
++#include "crescent/blocking_pack.h"
+ #include "extensions/browser/extension_action_manager.h"
+ #include "extensions/browser/extension_prefs.h"
+ #include "extensions/browser/extension_system.h"
+@@ -348,6 +349,12 @@ void ToolbarActionsModel::OnReady() {
+ 
+ bool ToolbarActionsModel::ShouldAddExtension(
+     const extensions::Extension* extension) {
++  // Crescent: the blocking pack is a hidden part of the browser; the shield in
++  // the sidebar is its control.
++  if (crescent::IsManagedBlockingPack(extension)) {
++    return false;
++  }
++
+   // In incognito mode, don't add any extensions that aren't incognito-enabled.
+   if (profile_->IsOffTheRecord() &&
+       !extensions::util::IsIncognitoEnabled(extension->id(), profile_)) {

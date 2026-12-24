@@ -168,6 +168,8 @@ inline void RegisterWorkspacePrefs(PrefRegistrySimple* registry) {
   registry->RegisterStringPref(kProfileTrashedSpacePref, "");
   registry->RegisterDictionaryPref(kSidebarFoldersPref);
   registry->RegisterListPref(kLiveScriptDismissedPref);  // the ids of the live-folders.toml entries whose folder the person deleted (crescent/live_folders.h)
+  registry->RegisterListPref(kKeptPinsPref);
+  registry->RegisterListPref(kRemovedPinsPref);
   registry->RegisterDictionaryPref(kSplitWidthsPref);
   registry->RegisterListPref(kMoveRecentPref);
   registry->RegisterIntegerPref(kAutoArchiveHours, 12);

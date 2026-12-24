@@ -83,6 +83,42 @@
     }
   }
 
+  function sheet(size, mode, label) {
+    const {real, ctx} = surface(size);
+    const x = Math.round(size * 0.14), y = Math.round(size * 0.04);
+    const w = size - 2 * x, h = size - 2 * y, fold = Math.round(size * 0.25);
+    ctx.beginPath();
+    for (const [i, p] of [[x, y], [x + w - fold, y], [x + w, y + fold], [x + w, y + h], [x, y + h]].entries()) {
+      i ? ctx.lineTo(...p) : ctx.moveTo(...p);
+    }
+    ctx.closePath();
+    ctx.fillStyle = '#f7f8fa';
+    ctx.fill();
+    ctx.lineWidth = Math.max(1, size / 128);
+    ctx.strokeStyle = '#a9afbc';
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(x + w - fold, y); ctx.lineTo(x + w - fold, y + fold); ctx.lineTo(x + w, y + fold);
+    ctx.closePath();
+    ctx.fillStyle = '#d5d9e1';
+    ctx.fill();
+    const logo = Math.round(size * 0.5), left = Math.round((size - logo) / 2), top = Math.round(size * 0.36);
+    ctx.drawImage(kinds.tile(logo, mode), left, top);
+    // Too small to read below 32 px.
+    if (label && size >= 32) {
+      const bw = Math.round(size * 0.42), bh = Math.round(size * 0.19);
+      const bx = x + w - bw, by = top + logo - Math.round(bh * 0.8);
+      ctx.fillStyle = '#c62828';
+      ctx.fillRect(bx, by, bw, bh);
+      ctx.fillStyle = '#ffffff';
+      ctx.font = `700 ${Math.round(bh * 0.82)}px "Segoe UI", system-ui, sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(label, bx + bw / 2, by + bh * 0.54);
+    }
+    return real;
+  }
+
   const kinds = {
     // macOS app icon on the 1024 grid: 824 px plate with 100 px margins.
     appicon(size, mode) {
@@ -110,6 +146,16 @@
     },
     // Transparent mark (document badge, tab favicon on Crescent pages).
     mark(size, mode) { return markCanvas(size, mode, 0.42, size >= 48); },
+    // Windows file icon (.html, and .pdf with a label): a sheet with a folded corner and the plated logo.
+    document(size, mode) { return sheet(size, mode, ''); },
+    pdf(size, mode) { return sheet(size, mode, 'PDF'); },
+    // Windows Start tile: the plated logo at 1/3 of a transparent square (Windows draws the tile's own color).
+    starttile(size, mode) {
+      const {real, ctx} = surface(size);
+      const w = Math.round(size * 0.37), at = Math.round((size - w) / 2);
+      ctx.drawImage(kinds.tile(w, mode), at, at);
+      return real;
+    },
     // Icon Composer foreground: mark at the plate proportion of the canvas.
     iconlayer(size, mode) { return markCanvas(size, mode, 0.38, true); },
     // Monochrome template (status tray): white silhouette from the mark alpha.
@@ -197,6 +243,10 @@
   }
 
   window.renderAsset = spec => {
+    if (spec.kind === 'pixels') {  // RGBA bytes, base64: the bitmap frames of a Windows .ico.
+      const data = kinds[spec.of](spec.size, spec.mode || 'spectrum').getContext('2d').getImageData(0, 0, spec.size, spec.size).data;
+      return btoa(Array.from(data, v => String.fromCharCode(v)).join(''));
+    }
     if (spec.kind === 'svg') return svg(spec.mode || 'spectrum', spec.size || 256);
     if (spec.kind === 'xpm') return xpm(spec.size, spec.mode || 'spectrum');
     const canvas = spec.kind === 'wordmark' ? kinds.wordmark(spec.width, spec.height, spec.ink)

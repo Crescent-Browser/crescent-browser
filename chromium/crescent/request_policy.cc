@@ -6,6 +6,7 @@
 #include <string>
 
 #include "crescent/cloud_endpoints.h"
+#include "crescent/blocking_pack_endpoints.h"
 #include "crescent/updater/updater_endpoints.h"
 #include "net/base/registry_controlled_domains/registry_controlled_domain.h"
 #include "url/gurl.h"
@@ -128,6 +129,11 @@ RequestDecision DecideRequest(int32_t annotation_hash, const GURL& url, bool fro
     return updater::IsUpdaterEndpoint(url) ? RequestDecision::kAllow : RequestDecision::kBlock;
   // A test copy's updater test (--crescent-update-pointer-url): its own annotation, loopback only.
   if (annotation_hash == AnnotationHash(updater::kTestAnnotationId))
+    return updater::IsUpdaterTestEndpoint(url) ? RequestDecision::kAllow : RequestDecision::kBlock;
+  // The blocking pack's description and file (crescent/blocking_pack_service.cc): its own repository's releases on GitHub; a test copy's, loopback only.
+  if (annotation_hash == AnnotationHash(kBlockingPackAnnotationId))
+    return IsBlockingPackEndpoint(url) ? RequestDecision::kAllow : RequestDecision::kBlock;
+  if (annotation_hash == AnnotationHash(kBlockingPackTestAnnotationId))
     return updater::IsUpdaterTestEndpoint(url) ? RequestDecision::kAllow : RequestDecision::kBlock;
   if (!IsGoogleOwnedHost(url.host())) return RequestDecision::kAllow;
   if (Contains(kDirected, annotation_hash) || Contains(kReviewedServices, annotation_hash))

@@ -28,6 +28,7 @@
 
 #include "base/at_exit.h"
 #include "base/command_line.h"
+#include "base/environment.h"
 #include "base/files/file_enumerator.h"
 #include "base/files/file_path_watcher.h"
 #include "base/files/file_util.h"
@@ -47,6 +48,7 @@
 #include "base/task/thread_pool/thread_pool_instance.h"
 #include "base/test/bind.h"
 #include "base/test/task_environment.h"
+#include "base/test/test_file_util.h"
 #include "base/test/test_timeouts.h"
 #include "base/thread_annotations.h"
 #include "base/threading/sequence_bound.h"
@@ -55,11 +57,14 @@
 #include "crescent/config_service.h"
 #include "crescent/file_settings.h"
 #include "crescent/mods_folder_stamp.h"
+#include "crescent/smoke_files.h"
 
 #if BUILDFLAG(IS_POSIX)
 #include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#elif BUILDFLAG(IS_WIN)
+#include <windows.h>
 #endif
 #if BUILDFLAG(IS_WIN)
 #include <windows.h>
@@ -99,6 +104,16 @@ void Settle(base::TimeDelta how_long) {
   base::SingleThreadTaskRunner::GetCurrentDefault()->PostDelayedTask(FROM_HERE, loop.QuitClosure(), how_long);
   loop.Run();
 }
+
+// Pipes can stand in a folder only on POSIX; Windows keeps its own outside the file system.
+constexpr bool kPipes = BUILDFLAG(IS_POSIX);
+
+// Every name in a folder, the links themselves (base has the flag for that only on POSIX; Windows lists links as they are).
+#if BUILDFLAG(IS_POSIX)
+constexpr int kEveryEntry = base::FileEnumerator::FILES | base::FileEnumerator::DIRECTORIES | base::FileEnumerator::SHOW_SYM_LINKS;
+#else
+constexpr int kEveryEntry = base::FileEnumerator::FILES | base::FileEnumerator::DIRECTORIES;
+#endif
 
 // A pipe: opening it for reading waits for a writer, so a loader that opened it would hang for ever.
 bool MakeFifo(const base::FilePath& path) {
@@ -166,12 +181,24 @@ class Recorder : public crescent::ConfigObserver {
   std::vector<Event> events;
 };
 
+void SetEnv(const std::string& name, const std::string& value) { CHECK(base::Environment::Create()->SetVar(name, value)); }
+void UnsetEnv(const std::string& name) { base::Environment::Create()->UnSetVar(name); }
+
+// The default config folder of a person whose home is `home` (on Windows, with %APPDATA% where it is by default).
+base::FilePath DefaultFolderUnder(const base::FilePath& home) {
+#if BUILDFLAG(IS_WIN)
+  return home.AppendASCII("AppData").AppendASCII("Roaming").AppendASCII("Crescent").AppendASCII("config");
+#else
+  return home.AppendASCII(".config").AppendASCII("crescent");
+#endif
+}
+
 // One temporary world: a config folder, a shipped defaults folder, a user data directory.
 struct World {
   World() { Check(dir.CreateUniqueTempDir(), "temp dir"); }
   base::FilePath Root() const { return dir.GetPath(); }
-  base::FilePath Config() const { return Root().AppendASCII("home/.config/crescent"); }
-  base::FilePath Defaults() const { return Root().AppendASCII("app/defaults"); }
+  base::FilePath Config() const { return Root().AppendASCII("home").AppendASCII(".config").AppendASCII("crescent"); }
+  base::FilePath Defaults() const { return Root().AppendASCII("app").AppendASCII("defaults"); }
   base::FilePath UserData() const { return Root().AppendASCII("user-data"); }
   base::FilePath StatusFile() const { return UserData().AppendASCII("config-status.json"); }
   base::FilePath Elsewhere() const { return Root().AppendASCII("dotfiles"); }
@@ -290,10 +317,11 @@ void LoadStates() {
   Write(w.Defaults().AppendASCII("settings.toml"), kDefaultsSettings);
   Write(w.Config().AppendASCII("settings.toml"), "# mine\n[appearance]\ncompact = true  # why not\n");
   Write(w.Config().AppendASCII("keybindings.toml"), "[bindings\nx = 1\n");
-#if BUILDFLAG(IS_POSIX)
-  Write(w.Elsewhere().AppendASCII("links.toml"), "[[rule]]\nname = \"a\"\n");
-  Check(base::CreateSymbolicLink(w.Elsewhere().AppendASCII("links.toml"), w.Config().AppendASCII("links.toml")), "make the symlink");
-#endif
+  const bool may_link = crescent::SymbolicLinksAllowedForTesting("a symlinked links.toml is read and marked symlink");
+  if (may_link) {
+    Write(w.Elsewhere().AppendASCII("links.toml"), "[[rule]]\nname = \"a\"\n");
+    Check(crescent::MakeSymbolicLinkForTesting(w.Elsewhere().AppendASCII("links.toml"), w.Config().AppendASCII("links.toml")), "make the symlink");
+  }
   ConfigService service(w.Options());
   Recorder recorder;
   Start(&service, &recorder);
@@ -305,11 +333,11 @@ void LoadStates() {
   const config::FileStatus* keys = StatusOf(service, "keybindings.toml");
   Check(keys && keys->state == config::FileState::kError && keys->error.line == 1, "keybindings.toml: error at line 1");
   Check(service.merged("keybindings.toml") && service.merged("keybindings.toml")->size() == 0, "a broken file with nothing good before it is an empty layer");
-#if BUILDFLAG(IS_POSIX)
-  const config::FileStatus* links = StatusOf(service, "links.toml");
-  Check(links && links->state == config::FileState::kSymlink && links->symlink, "links.toml: a symlinked file is read and marked symlink");
-  Check(service.merged("links.toml") && service.merged("links.toml")->Get({"rule"}) != nullptr, "the symlinked file's content is used");
-#endif
+  if (may_link) {
+    const config::FileStatus* links = StatusOf(service, "links.toml");
+    Check(links && links->state == config::FileState::kSymlink && links->symlink, "links.toml: a symlinked file is read and marked symlink");
+    Check(service.merged("links.toml") && service.merged("links.toml")->Get({"rule"}) != nullptr, "the symlinked file's content is used");
+  }
   Check(service.folder_exists(), "the folder exists");
   Check(recorder.Count("settings.toml") == 1 && recorder.Count("keybindings.toml") == 1 && recorder.Count("links.toml") == 1, "each file reports its first state once");
   Check(service.status_line().kind == config::StatusLine::Kind::kProblem && service.status_line().text.rfind("keybindings.toml, line 1:", 0) == 0,
@@ -378,6 +406,15 @@ void TooLargeAndUnreadable() {
     service.ReloadAll();
     Check(WaitUntil([&] { return StatusOf(service, "keybindings.toml")->state == config::FileState::kUnreadable; }), "an unreadable file: unreadable");
     chmod(w.Config().AppendASCII("keybindings.toml").value().c_str(), 0600);
+  }
+#elif BUILDFLAG(IS_WIN)
+  {
+    const base::FilePath keys = w.Config().AppendASCII("keybindings.toml");
+    Write(keys, "a = 1\n");
+    base::FilePermissionRestorer restore(keys);
+    CHECK(base::MakeFileUnreadable(keys));
+    service.ReloadAll();
+    Check(WaitUntil([&] { return StatusOf(service, "keybindings.toml")->state == config::FileState::kUnreadable; }), "an unreadable file: unreadable");
   }
 #endif
 }
@@ -565,13 +602,13 @@ void ModsFolderPartialSignal() {
 }
 
 void SymlinkTargetEdited() {
-#if BUILDFLAG(IS_POSIX)
+  if (!crescent::SymbolicLinksAllowedForTesting("an edit of a linked settings.toml's target is seen")) return;
   NoLooks no_looks;
   World w;
   const base::FilePath target = w.Elsewhere().AppendASCII("settings.toml");
   Write(target, "[a]\nx = 1\n");
   base::CreateDirectory(w.Config());
-  Check(base::CreateSymbolicLink(target, w.Config().AppendASCII("settings.toml")), "link");
+  Check(crescent::MakeSymbolicLinkForTesting(target, w.Config().AppendASCII("settings.toml")), "link");
   ConfigService service(w.Options());
   Recorder recorder;
   Start(&service, &recorder);
@@ -579,7 +616,6 @@ void SymlinkTargetEdited() {
   Write(target, "[a]\nx = 2\n");  // in the dotfiles repository, which the folder's watcher does not see
   Check(WaitUntil([&] { return Int(service.merged("settings.toml"), {"a", "x"}) == 2; }), "an edit of the link's target is seen");
   Check(base::IsLink(w.Config().AppendASCII("settings.toml")), "and the link is still a link");
-#endif
 }
 
 // ---- The write path ----
@@ -643,6 +679,11 @@ void WriteRoundTrip() {
   int mode = 0;
   base::GetPosixFilePermissions(settings, &mode);
   Check(r.status == config::WriteStatus::kOk && mode == 0640, "the file keeps its permissions");
+#elif BUILDFLAG(IS_WIN)
+  CHECK(::SetFileAttributesW(settings.value().c_str(), FILE_ATTRIBUTE_HIDDEN));
+  r = DoWrite(&service, "settings.toml", {"sidebar", "width"}, config::Value::MakeInteger(301));
+  Check(r.status == config::WriteStatus::kOk && (::GetFileAttributesW(settings.value().c_str()) & FILE_ATTRIBUTE_HIDDEN) != 0, "the file keeps its attributes: " + r.message);
+  CHECK(::SetFileAttributesW(settings.value().c_str(), FILE_ATTRIBUTE_NORMAL));
 #endif
 
   // a file that does not exist yet: the folder and the file are created, with a header
@@ -671,14 +712,13 @@ void WriteRefusals() {
   ConfigService service(options);
   Recorder recorder;
 
-#if BUILDFLAG(IS_POSIX)
   // a symlinked file (a dotfile manager's)
+  const bool may_link = crescent::SymbolicLinksAllowedForTesting("a write to a symlinked settings.toml is refused");
   const base::FilePath target = w.Elsewhere().AppendASCII("settings.toml");
   const std::string target_text = "[a]\nx = 1  # mine\n";
   Write(target, target_text);
   base::CreateDirectory(config_dir);
-  base::CreateSymbolicLink(target, config_dir.AppendASCII("settings.toml"));
-#endif
+  if (may_link) crescent::MakeSymbolicLinkForTesting(target, config_dir.AppendASCII("settings.toml"));
   // a broken file
   const std::string broken = "[bindings\nx =\n";
   Write(config_dir.AppendASCII("keybindings.toml"), broken);
@@ -687,15 +727,15 @@ void WriteRefusals() {
   Write(config_dir.AppendASCII("links.toml"), big);
   Start(&service, &recorder);
 
-#if BUILDFLAG(IS_POSIX)
-  ConfigWriteResult r = DoWrite(&service, "settings.toml", {"a", "x"}, config::Value::MakeInteger(2));
-  Check(r.status == config::WriteStatus::kRefusedSymlink && r.message.find("symbolic link") != std::string::npos, "a symlinked file is refused, with the reason");
-  Check(Read(target) == target_text, "the link's target is untouched");
-  Check(base::IsLink(config_dir.AppendASCII("settings.toml")), "the link is still a link");
-  Check(!base::PathExists(config_dir.AppendASCII("settings.toml.bak")), "no backup for a refused write");
-  r = DoWrite(&service, "settings.toml", {"a", "x"}, std::nullopt);
-  Check(r.status == config::WriteStatus::kRefusedSymlink, "remove is refused for a symlink too");
-#endif
+  if (may_link) {
+    ConfigWriteResult r = DoWrite(&service, "settings.toml", {"a", "x"}, config::Value::MakeInteger(2));
+    Check(r.status == config::WriteStatus::kRefusedSymlink && r.message.find("symbolic link") != std::string::npos, "a symlinked file is refused, with the reason");
+    Check(Read(target) == target_text, "the link's target is untouched");
+    Check(base::IsLink(config_dir.AppendASCII("settings.toml")), "the link is still a link");
+    Check(!base::PathExists(config_dir.AppendASCII("settings.toml.bak")), "no backup for a refused write");
+    r = DoWrite(&service, "settings.toml", {"a", "x"}, std::nullopt);
+    Check(r.status == config::WriteStatus::kRefusedSymlink, "remove is refused for a symlink too");
+  }
   ConfigWriteResult b = DoWrite(&service, "keybindings.toml", {"bindings", "x"}, config::Value::MakeInteger(2));
   Check(b.status == config::WriteStatus::kRefusedParseError && b.message.rfind("keybindings.toml, line 1:", 0) == 0, "a broken file is refused, with its line");
   Check(Read(config_dir.AppendASCII("keybindings.toml")) == broken && !base::PathExists(config_dir.AppendASCII("keybindings.toml.bak")), "a broken file is left exactly as it was");
@@ -713,6 +753,14 @@ void WriteRefusals() {
     Check(Read(config_dir.AppendASCII("links.toml")) == "x = 1\n", "and untouched");
   }
   chmod(config_dir.AppendASCII("links.toml").value().c_str(), 0600);
+#elif BUILDFLAG(IS_WIN)
+  // read-only, as a file's Properties say it
+  Write(config_dir.AppendASCII("links.toml"), "x = 1\n");
+  CHECK(::SetFileAttributesW(config_dir.AppendASCII("links.toml").value().c_str(), FILE_ATTRIBUTE_READONLY));
+  ConfigWriteResult ro = DoWrite(&service, "links.toml", {"x"}, config::Value::MakeInteger(2));
+  Check(ro.status == config::WriteStatus::kRefusedReadOnly && ro.message.find("read-only") != std::string::npos, "a read-only file is refused: " + ro.message);
+  Check(Read(config_dir.AppendASCII("links.toml")) == "x = 1\n", "and untouched");
+  CHECK(::SetFileAttributesW(config_dir.AppendASCII("links.toml").value().c_str(), FILE_ATTRIBUTE_NORMAL));
 #endif
 }
 
@@ -754,7 +802,7 @@ void TeardownIsClean() {
   Check(ConfigService::Get() == nullptr, "no browser service before it starts");
   command_line->AppendSwitchPath(crescent::kConfigDirSwitch, v.Config());
   config::FolderResult folder = ConfigService::ResolveFolderFromProcess();
-  Check(folder.ok && folder.path == v.Config().value() && folder.source == config::FolderSource::kSwitch, "the switch picks the folder");
+  Check(folder.ok && folder.path == v.Config().AsUTF8Unsafe() && folder.source == config::FolderSource::kSwitch, "the switch picks the folder");
   // settings.toml is read at once, in StartBrowserService itself, before any Profile exists: the layer already holds the file's values when it returns, long before
   // the service's own first load (which then finds the same values and tells nobody).
   Write(v.Config().AppendASCII("settings.toml"), "[sidebar]\nside = \"right\"\n[appearance]\ntab_size = \"large\"\n");
@@ -808,13 +856,13 @@ void TeardownIsClean() {
   command_line->RemoveSwitch(crescent::kConfigDirSwitch);
   // the environment variable
   World e;
-  setenv(crescent::kConfigDirEnvironment, e.Config().value().c_str(), 1);
+  SetEnv(crescent::kConfigDirEnvironment, e.Config().AsUTF8Unsafe());
   config::FolderResult from_env = ConfigService::ResolveFolderFromProcess();
-  Check(from_env.ok && from_env.path == e.Config().value() && from_env.source == config::FolderSource::kEnvironment, "CRESCENT_CONFIG_DIR picks the folder");
+  Check(from_env.ok && from_env.path == e.Config().AsUTF8Unsafe() && from_env.source == config::FolderSource::kEnvironment, "CRESCENT_CONFIG_DIR picks the folder");
   command_line->AppendSwitchPath(crescent::kConfigDirSwitch, v.Config());
-  Check(ConfigService::ResolveFolderFromProcess().path == v.Config().value(), "the switch beats the environment");
+  Check(ConfigService::ResolveFolderFromProcess().path == v.Config().AsUTF8Unsafe(), "the switch beats the environment");
   command_line->RemoveSwitch(crescent::kConfigDirSwitch);
-  unsetenv(crescent::kConfigDirEnvironment);
+  UnsetEnv(crescent::kConfigDirEnvironment);
 }
 
 
@@ -903,21 +951,16 @@ void PipesAreNeverOpened() {
 
 struct Env {
   // Restores an environment variable at the end of the scope.
-  explicit Env(const char* name) : name_(name) {
-    const char* value = getenv(name);
-    had_ = value != nullptr;
-    if (had_) old_ = value;
-  }
+  explicit Env(const std::string& name) : name_(name), old_(base::Environment::Create()->GetVar(name_)) {}
   ~Env() {
-    if (had_) {
-      setenv(name_.c_str(), old_.c_str(), 1);
+    if (old_) {
+      SetEnv(name_, *old_);
     } else {
-      unsetenv(name_.c_str());
+      UnsetEnv(name_);
     }
   }
   std::string name_;
-  std::string old_;
-  bool had_ = false;
+  std::optional<std::string> old_;
 };
 
 // Starts the browser's service the way the browser does and checks that no folder was chosen, nothing was made, and nothing can be written.
@@ -937,59 +980,68 @@ void ExpectRefused(const std::string& what, const base::FilePath& home) {
     Settle(base::Milliseconds(200));
     Check(!created, what + ": nothing is created");
   }
-  Check(!base::PathExists(home.AppendASCII(".config")), what + ": nothing was made under $HOME");
+  Check(!base::PathExists(home.AppendASCII(".config")) && !base::PathExists(home.AppendASCII("AppData")), what + ": nothing was made under $HOME");
   ConfigService::StopBrowserService();
   Settle(base::Milliseconds(100));
 }
 
 void BadOverridesAreRefused() {
-#if BUILDFLAG(IS_POSIX)
   World w;
   const base::FilePath home = w.Root().AppendASCII("fake-home");
   base::CreateDirectory(home);
   Env home_env("HOME");
   Env xdg_env("XDG_CONFIG_HOME");
   Env override_env(crescent::kConfigDirEnvironment);
-  setenv("HOME", home.value().c_str(), 1);
-  unsetenv("XDG_CONFIG_HOME");
-  unsetenv(crescent::kConfigDirEnvironment);
+  SetEnv("HOME", home.AsUTF8Unsafe());
+#if BUILDFLAG(IS_WIN)
+  Env appdata_env("APPDATA");
+  SetEnv("APPDATA", DefaultFolderUnder(home).DirName().DirName().AsUTF8Unsafe());
+  const char* const root = "C:\\";
+#else
+  const char* const root = "/";
+#endif
+  UnsetEnv("XDG_CONFIG_HOME");
+  UnsetEnv(crescent::kConfigDirEnvironment);
   base::CommandLine* command_line = base::CommandLine::ForCurrentProcess();
   command_line->RemoveSwitch(crescent::kConfigDirSwitch);
 
   // the default, for contrast, and an empty XDG_CONFIG_HOME (the specification: not set)
-  Check(ConfigService::ResolveFolderFromProcess().path == home.AppendASCII(".config/crescent").value(), "no override: $HOME/.config/crescent");
-  setenv("XDG_CONFIG_HOME", "", 1);
-  Check(ConfigService::ResolveFolderFromProcess().ok && ConfigService::ResolveFolderFromProcess().path == home.AppendASCII(".config/crescent").value(),
+  Check(ConfigService::ResolveFolderFromProcess().path == DefaultFolderUnder(home).AsUTF8Unsafe(), "no override: $HOME/.config/crescent");
+  SetEnv("XDG_CONFIG_HOME", "");
+  Check(ConfigService::ResolveFolderFromProcess().ok && ConfigService::ResolveFolderFromProcess().path == DefaultFolderUnder(home).AsUTF8Unsafe(),
         "an empty XDG_CONFIG_HOME is not set");
-  unsetenv("XDG_CONFIG_HOME");
+  UnsetEnv("XDG_CONFIG_HOME");
 
   command_line->AppendSwitchASCII(crescent::kConfigDirSwitch, "");
   ExpectRefused("an empty --crescent-config-dir", home);
   command_line->RemoveSwitch(crescent::kConfigDirSwitch);
 
-  setenv(crescent::kConfigDirEnvironment, "", 1);
+  SetEnv(crescent::kConfigDirEnvironment, "");
   ExpectRefused("an empty CRESCENT_CONFIG_DIR", home);
-  unsetenv(crescent::kConfigDirEnvironment);
+  UnsetEnv(crescent::kConfigDirEnvironment);
 
-  command_line->AppendSwitchASCII(crescent::kConfigDirSwitch, "/");
+  command_line->AppendSwitchASCII(crescent::kConfigDirSwitch, root);
   ExpectRefused("the root as --crescent-config-dir", home);
   command_line->RemoveSwitch(crescent::kConfigDirSwitch);
 
-  setenv(crescent::kConfigDirEnvironment, home.value().c_str(), 1);
+#if BUILDFLAG(IS_POSIX)
+  SetEnv(crescent::kConfigDirEnvironment, home.value());
   ExpectRefused("$HOME as CRESCENT_CONFIG_DIR", home);
-  setenv(crescent::kConfigDirEnvironment, (home.value() + "/").c_str(), 1);
+  SetEnv(crescent::kConfigDirEnvironment, home.value() + "/");
   ExpectRefused("$HOME with a trailing slash as CRESCENT_CONFIG_DIR", home);
-  unsetenv(crescent::kConfigDirEnvironment);
+  UnsetEnv(crescent::kConfigDirEnvironment);
 
   command_line->AppendSwitchPath(crescent::kConfigDirSwitch, home);
   ExpectRefused("$HOME as --crescent-config-dir", home);
   command_line->RemoveSwitch(crescent::kConfigDirSwitch);
-  Check(!base::PathExists(home.AppendASCII(".config")), "nothing was ever made under the fake $HOME");
+#else
+  // ResolveConfigFolder refuses a home folder named as the override only where $HOME says which it is (native/core/config/folder.cc).
+  printf("SKIPPED (not refused on Windows): the home folder as the config folder override\n");
 #endif
+  Check(!base::PathExists(home.AppendASCII(".config")) && !base::PathExists(home.AppendASCII("AppData")), "nothing was ever made under the fake $HOME");
 }
 
 void UnreadableAndVanishedFolders() {
-#if BUILDFLAG(IS_POSIX)
   World w;
   Write(w.Defaults().AppendASCII("settings.toml"), kDefaultsSettings);
   const base::FilePath config_dir = w.Config();
@@ -1001,22 +1053,33 @@ void UnreadableAndVanishedFolders() {
   Check(Int(service.merged("settings.toml"), {"appearance", "scale"}) == 3, "good values first");
 
   // a folder nobody may look into
+#if BUILDFLAG(IS_WIN)
+  {
+    // Windows opens a file by its full path whatever the folder around it allows, so the files themselves are denied.
+    printf("NOTE (Windows): two unreadable files stand in for the unreadable folder of the next checks\n");
+    base::FilePermissionRestorer restore_settings(config_dir.AppendASCII("settings.toml"));
+    base::FilePermissionRestorer restore_links(config_dir.AppendASCII("links.toml"));
+    CHECK(base::MakeFileUnreadable(config_dir.AppendASCII("settings.toml")) && base::MakeFileUnreadable(config_dir.AppendASCII("links.toml")));
+#else
   if (geteuid() != 0) {
     chmod(config_dir.value().c_str(), 0);
+#endif
     service.ReloadAll();
     Check(WaitUntil([&] { return StatusOf(service, "settings.toml")->state == config::FileState::kUnreadable; }), "an unreadable folder: its files are unreadable, not deleted");
     Check(StatusOf(service, "links.toml")->state == config::FileState::kUnreadable, "all of them");
     Check(Int(service.merged("settings.toml"), {"appearance", "scale"}) == 3, "the last good values are kept");
     Check(Int(service.merged("links.toml"), {"a", "x"}) == 1, "for every file");
+#if BUILDFLAG(IS_POSIX)
     chmod(config_dir.value().c_str(), 0700);
-    service.ReloadAll();
-    Check(WaitUntil([&] { return StatusOf(service, "settings.toml")->state == config::FileState::kOk; }), "readable again: ok");
+#endif
   }
+  service.ReloadAll();
+  Check(WaitUntil([&] { return StatusOf(service, "settings.toml")->state == config::FileState::kOk; }), "readable again: ok");
 
   // the folder is a link to nowhere (the volume behind it is not mounted)
-  const base::FilePath moved = w.Root().AppendASCII("home/.config/crescent-moved");
+  const base::FilePath moved = config_dir.DirName().AppendASCII("crescent-moved");
   Check(base::Move(config_dir, moved), "the folder goes away");
-  Check(base::CreateSymbolicLink(w.Root().AppendASCII("not-mounted"), config_dir), "and a link to nowhere takes its place");
+  Check(crescent::MakeFolderLinkForTesting(w.Root().AppendASCII("not-mounted"), config_dir), "and a link to nowhere takes its place");
   service.ReloadAll();
   Check(WaitUntil([&] { return StatusOf(service, "settings.toml")->state == config::FileState::kUnreadable; }), "a dangling folder link: unreadable, not missing");
   Check(StatusOf(service, "links.toml")->state == config::FileState::kUnreadable, "for every file");
@@ -1040,12 +1103,11 @@ void UnreadableAndVanishedFolders() {
   // an outer folder that is a link to nowhere is the same story (a dotfile manager's ~/.config)
   World v;
   base::CreateDirectory(v.Root().AppendASCII("home"));
-  Check(base::CreateSymbolicLink(v.Root().AppendASCII("not-mounted"), v.Root().AppendASCII("home/.config")), "a dangling ~/.config");
+  Check(crescent::MakeFolderLinkForTesting(v.Root().AppendASCII("not-mounted"), v.Config().DirName()), "a dangling ~/.config");
   ConfigService outer(v.Options());
   Recorder outer_recorder;
   Start(&outer, &outer_recorder);
   Check(StatusOf(outer, "settings.toml")->state == config::FileState::kUnreadable, "a dangling parent folder: unreadable");
-#endif
 }
 
 // An editor that saves in the middle of a write.
@@ -1059,7 +1121,7 @@ struct Race {
 };
 
 void WriteMeetsAnEditor() {
-#if BUILDFLAG(IS_POSIX)
+  const bool may_link = crescent::SymbolicLinksAllowedForTesting("a file swapped for a link stops the write");
   World w;
   Write(w.Defaults().AppendASCII("settings.toml"), kDefaultsSettings);
   const base::FilePath config_dir = w.Config();
@@ -1081,7 +1143,7 @@ void WriteMeetsAnEditor() {
         break;
       case 2:  // the file is swapped for a symbolic link
         base::DeleteFile(race.file);
-        base::CreateSymbolicLink(race.link_target, race.file);
+        crescent::MakeSymbolicLinkForTesting(race.link_target, race.file);
         break;
       case 3: {  // an editor's atomic save: a new file with the same bytes and the same modification time
         base::File::Info info;
@@ -1102,8 +1164,8 @@ void WriteMeetsAnEditor() {
 
   auto folder_names = [&] {
     std::set<std::string> names;
-    base::FileEnumerator e(config_dir, false, base::FileEnumerator::FILES | base::FileEnumerator::DIRECTORIES | base::FileEnumerator::SHOW_SYM_LINKS);
-    for (base::FilePath p = e.Next(); !p.empty(); p = e.Next()) names.insert(p.BaseName().value());
+    base::FileEnumerator e(config_dir, false, kEveryEntry);
+    for (base::FilePath p = e.Next(); !p.empty(); p = e.Next()) names.insert(p.BaseName().AsUTF8Unsafe());
     return names;
   };
 
@@ -1134,18 +1196,20 @@ void WriteMeetsAnEditor() {
     Check(Read(backup) == race.editor_text, "and the backup is the editor's version" + at);
     const std::string current = Read(settings);
 
-    // scenario 2: the file is replaced by a symbolic link
-    race.scenario = 2;
-    r = DoWrite(&service, "settings.toml", {"appearance", "scale"}, config::Value::MakeInteger(10));
-    Check(r.status == config::WriteStatus::kFileChanged, "a file swapped for a link stops the write" + at);
-    Check(base::IsLink(settings), "the link survives" + at);
-    Check(Read(race.link_target) == "[appearance]\nscale = 77  # in the dotfiles\n", "the link's target is untouched" + at);
-    Check(Read(backup) == current, "the backup is the file that was swapped" + at);
-    // back to a regular file for the next round
-    base::DeleteFile(settings);
-    Write(settings, "[appearance]\nscale = 2\n");
-    race.scenario = 0;
-    Check(DoWrite(&service, "settings.toml", {"appearance", "scale"}, config::Value::MakeInteger(3)).status == config::WriteStatus::kOk, "a regular file again is written");
+    if (may_link) {
+      // scenario 2: the file is replaced by a symbolic link
+      race.scenario = 2;
+      r = DoWrite(&service, "settings.toml", {"appearance", "scale"}, config::Value::MakeInteger(10));
+      Check(r.status == config::WriteStatus::kFileChanged, "a file swapped for a link stops the write" + at);
+      Check(base::IsLink(settings), "the link survives" + at);
+      Check(Read(race.link_target) == "[appearance]\nscale = 77  # in the dotfiles\n", "the link's target is untouched" + at);
+      Check(Read(backup) == current, "the backup is the file that was swapped" + at);
+      // back to a regular file for the next round
+      base::DeleteFile(settings);
+      Write(settings, "[appearance]\nscale = 2\n");
+      race.scenario = 0;
+      Check(DoWrite(&service, "settings.toml", {"appearance", "scale"}, config::Value::MakeInteger(3)).status == config::WriteStatus::kOk, "a regular file again is written");
+    }
 
     // scenario 3: a new file with the same bytes and modification time (only the inode and change time differ)
     race.scenario = 3;
@@ -1174,17 +1238,16 @@ void WriteMeetsAnEditor() {
   r = DoWrite(&fresh_service, "links.toml", {"x"}, config::Value::MakeInteger(5));
   Check(r.status == config::WriteStatus::kFileChanged, "a file that appeared while a new one was being made stops the write");
   Check(Read(fresh.file) == fresh.editor_text && !base::PathExists(v.Config().AppendASCII("links.toml.bak")), "the file that appeared is untouched");
-#endif
 }
 
 void TargetWatcherErrorKeepsTheFolderWatcher() {
-#if BUILDFLAG(IS_POSIX)
+  if (!crescent::SymbolicLinksAllowedForTesting("a failing watcher on a link's target is made again")) return;
   NoLooks no_looks;
   World w;
   const base::FilePath target = w.Elsewhere().AppendASCII("settings.toml");
   Write(target, "[a]\nx = 1\n");
   base::CreateDirectory(w.Config());
-  Check(base::CreateSymbolicLink(target, w.Config().AppendASCII("settings.toml")), "link");
+  Check(crescent::MakeSymbolicLinkForTesting(target, w.Config().AppendASCII("settings.toml")), "link");
   Write(w.Config().AppendASCII("links.toml"), "[b]\ny = 1\n");
   ConfigService service(w.Options());
   Recorder recorder;
@@ -1205,7 +1268,6 @@ void TargetWatcherErrorKeepsTheFolderWatcher() {
   Settle(base::Milliseconds(900));
   Write(target, "[a]\nx = 3\n");
   Check(WaitUntil([&] { return Int(service.merged("settings.toml"), {"a", "x"}) == 3; }, base::Seconds(3)), "again after a second error");
-#endif
 }
 
 // What one write tells the world: one notification, and no reload loop from the backup and temporary files it makes.
@@ -1309,7 +1371,6 @@ void LateOrLostFolderEvents() {
 
 // ---- The update test ----
 
-#if BUILDFLAG(IS_POSIX)
 struct Item {
   std::string kind;   // file, link, dir
   std::string bytes;  // file content, or the link's target
@@ -1320,8 +1381,28 @@ struct Item {
 };
 
 void Collect(const base::FilePath& root, const base::FilePath& dir, std::map<std::string, Item>* out) {
-  base::FileEnumerator enumerator(dir, false, base::FileEnumerator::FILES | base::FileEnumerator::DIRECTORIES | base::FileEnumerator::SHOW_SYM_LINKS);
+  base::FileEnumerator enumerator(dir, false, kEveryEntry);
   for (base::FilePath path = enumerator.Next(); !path.empty(); path = enumerator.Next()) {
+#if BUILDFLAG(IS_WIN)
+    base::File::Info info;
+    if (!base::GetFileInfo(path, &info)) continue;
+    Item item;
+    item.mode = static_cast<int>(::GetFileAttributesW(path.value().c_str()));
+    item.mtime_sec = info.last_modified.ToDeltaSinceWindowsEpoch().InMicroseconds();
+    const std::string name = base::FilePath(path.value().substr(root.value().size() + 1)).AsUTF8Unsafe();
+    if (base::IsLink(path)) {
+      item.kind = "link";
+      item.bytes = crescent::LinkTargetForTesting(path);
+    } else if (info.is_directory) {
+      item.kind = "dir";
+      (*out)[name] = item;
+      Collect(root, path, out);
+      continue;
+    } else {
+      item.kind = "file";
+      item.bytes = Read(path);
+    }
+#else
     struct stat st;
     if (lstat(path.value().c_str(), &st) != 0) continue;
     Item item;
@@ -1350,6 +1431,7 @@ void Collect(const base::FilePath& root, const base::FilePath& dir, std::map<std
     } else {
       item.kind = "other";  // a pipe: never opened
     }
+#endif
     (*out)[name] = item;
   }
 }
@@ -1357,9 +1439,13 @@ void Collect(const base::FilePath& root, const base::FilePath& dir, std::map<std
 std::map<std::string, Item> Snapshot(const base::FilePath& root) {
   std::map<std::string, Item> items;
   Collect(root, root, &items);
-  struct stat st;
   Item self;
   self.kind = "dir";
+#if BUILDFLAG(IS_WIN)
+  base::File::Info info;
+  if (base::GetFileInfo(root, &info)) self.mtime_sec = info.last_modified.ToDeltaSinceWindowsEpoch().InMicroseconds();
+#else
+  struct stat st;
   if (lstat(root.value().c_str(), &st) == 0) {
 #if BUILDFLAG(IS_MAC)
     self.mtime_sec = st.st_mtimespec.tv_sec;
@@ -1369,6 +1455,7 @@ std::map<std::string, Item> Snapshot(const base::FilePath& root) {
     self.mtime_nsec = st.st_mtim.tv_nsec;
 #endif
   }
+#endif
   items["."] = self;  // the folder's own modification time moves if anything is created or removed inside it
   return items;
 }
@@ -1377,24 +1464,25 @@ void Age(const base::FilePath& path, int days_ago) {
   const base::Time then = base::Time::Now() - base::Days(days_ago);
   base::TouchFile(path, then, then);
 }
-#endif
 
 void UpdateNeverTouchesUserFiles() {
-#if BUILDFLAG(IS_POSIX)
+  const bool may_link = crescent::SymbolicLinksAllowedForTesting("an update never touches a linked links.toml");
   World w;
   // The user's folder: an edited file (odd layout, comments), a symlink into a dotfiles repository, a broken file, and files Crescent has never heard of.
   const base::FilePath config_dir = w.Config();
   Write(config_dir.AppendASCII("settings.toml"), "# mine\n\n[appearance]\n  compact   =  true # yes\n\n[sidebar]\nwidth=999\n");
   Write(w.Elsewhere().AppendASCII("links.toml"), "[[rule]]\nname = \"dotfile\"\n");
-  Check(base::CreateSymbolicLink(w.Elsewhere().AppendASCII("links.toml"), config_dir.AppendASCII("links.toml")), "link for the update test");
+  if (may_link) Check(crescent::MakeSymbolicLinkForTesting(w.Elsewhere().AppendASCII("links.toml"), config_dir.AppendASCII("links.toml")), "link for the update test");
   Write(config_dir.AppendASCII("keybindings.toml"), "[bindings\nthis is not toml\n");
   Write(config_dir.AppendASCII("notes.txt"), "keep me\n");
   Write(config_dir.AppendASCII("settings.toml.bak"), "# an old backup\n");
   Write(config_dir.AppendASCII("themes/mine/colors.toml"), "bg = \"#000000\"\n");
   Write(config_dir.AppendASCII("hooks/space-switched.d/10-log.sh"), "#!/bin/sh\necho hi\n");
+#if BUILDFLAG(IS_POSIX)
   chmod(config_dir.AppendASCII("hooks/space-switched.d/10-log.sh").value().c_str(), 0755);
+#endif
   Write(config_dir.AppendASCII("extensions/.keep"), "");
-  Check(base::CreateSymbolicLink(w.Elsewhere(), config_dir.AppendASCII("shared")), "a link to a folder");
+  Check(crescent::MakeFolderLinkForTesting(w.Elsewhere(), config_dir.AppendASCII("shared")), "a link to a folder");
   // old modification times, so that any write would show
   std::vector<base::FilePath> to_age;
   base::FileEnumerator all(config_dir, true, base::FileEnumerator::FILES | base::FileEnumerator::DIRECTORIES);
@@ -1415,7 +1503,7 @@ void UpdateNeverTouchesUserFiles() {
     Start(&service, &recorder);
     Check(service.status("settings.toml")->state == config::FileState::kOk, "update test: settings ok");
     Check(service.status("keybindings.toml")->state == config::FileState::kError, "update test: keybindings broken");
-    Check(service.status("links.toml")->state == config::FileState::kSymlink, "update test: links symlinked");
+    if (may_link) Check(service.status("links.toml")->state == config::FileState::kSymlink, "update test: links symlinked");
     Check(Int(service.merged("settings.toml"), {"sidebar", "width"}) == 999, "update test: the user's value wins");
     Check(Snapshot(config_dir) == before, "load: every byte, link target and mtime unchanged");
 
@@ -1439,7 +1527,7 @@ void UpdateNeverTouchesUserFiles() {
     Check(service.merged("keybindings.toml")->Get({"bindings", "new"}) != nullptr, "update test: a default for a broken user file still applies");
     Check(Snapshot(config_dir) == before, "a swapped defaults folder: unchanged");
     Check(Snapshot(w.Elsewhere()) == dotfiles_before, "the dotfiles behind a link: unchanged");
-    Check(base::IsLink(config_dir.AppendASCII("links.toml")), "the link is still a link");
+    if (may_link) Check(base::IsLink(config_dir.AppendASCII("links.toml")), "the link is still a link");
   }
   // a restart on the new defaults
   {
@@ -1452,19 +1540,22 @@ void UpdateNeverTouchesUserFiles() {
   }
   Check(Snapshot(config_dir) == before, "after teardown and a restart: unchanged");
   Check(Snapshot(w.Elsewhere()) == dotfiles_before, "dotfiles unchanged at the end");
-#endif
 }
 
 // The same promise over the odd things a real folder holds: a link to nowhere, a folder named like a file, a pipe, and a config folder that is itself a link.
 void UpdateNeverTouchesOddFiles() {
-#if BUILDFLAG(IS_POSIX)
+  const bool may_link = crescent::SymbolicLinksAllowedForTesting("a link to nowhere named settings.toml is never touched");
   {
     World w;
     const base::FilePath config_dir = w.Config();
     base::CreateDirectory(config_dir);
-    Check(base::CreateSymbolicLink(w.Elsewhere().AppendASCII("gone.toml"), config_dir.AppendASCII("settings.toml")), "a link to nowhere named settings.toml");
+    if (may_link) Check(crescent::MakeSymbolicLinkForTesting(w.Elsewhere().AppendASCII("gone.toml"), config_dir.AppendASCII("settings.toml")), "a link to nowhere named settings.toml");
     Write(config_dir.AppendASCII("keybindings.toml/inside.txt"), "a folder named like a config file\n");
-    Check(MakeFifo(config_dir.AppendASCII("links.toml")), "a pipe named links.toml");
+    if (kPipes) {
+      Check(MakeFifo(config_dir.AppendASCII("links.toml")), "a pipe named links.toml");
+    } else {
+      printf("SKIPPED (no pipes in a folder on Windows): a pipe named links.toml is never touched\n");
+    }
     Write(config_dir.AppendASCII("notes.txt"), "keep me\n");
     Write(config_dir.AppendASCII("settings.toml.bak"), "# an old backup\n");
     for (const char* name : {"keybindings.toml/inside.txt", "notes.txt", "settings.toml.bak"}) Age(config_dir.AppendASCII(name), 40);
@@ -1472,14 +1563,14 @@ void UpdateNeverTouchesOddFiles() {
     Age(config_dir, 40);
     Write(w.Defaults().AppendASCII("settings.toml"), kDefaultsSettings);
     const std::map<std::string, Item> before = Snapshot(config_dir);
-    Check(before.size() >= 6, "the odd fixture has its files");
+    Check(before.size() >= 4u + may_link + kPipes, "the odd fixture has its files");
     {
       auto service = std::make_unique<ConfigService>(w.Options());
       Recorder recorder;
       Start(service.get(), &recorder);
-      Check(StatusOf(*service, "settings.toml")->state == config::FileState::kUnreadable, "a link to nowhere is unreadable, not missing");
+      if (may_link) Check(StatusOf(*service, "settings.toml")->state == config::FileState::kUnreadable, "a link to nowhere is unreadable, not missing");
       Check(StatusOf(*service, "keybindings.toml")->state == config::FileState::kUnreadable, "a folder named like a file is unreadable");
-      Check(StatusOf(*service, "links.toml")->state == config::FileState::kUnreadable, "a pipe is unreadable");
+      if (kPipes) Check(StatusOf(*service, "links.toml")->state == config::FileState::kUnreadable, "a pipe is unreadable");
       Check(Int(service->merged("settings.toml"), {"sidebar", "width"}) == 240, "the shipped defaults still work");
       for (int i = 0; i < 25; ++i) {
         service->ReloadAll();
@@ -1490,7 +1581,10 @@ void UpdateNeverTouchesOddFiles() {
       Write(w.Defaults().AppendASCII("settings.toml"), "# version 2\n[sidebar]\nwidth = 260\n");
       service->ReloadAll();
       Check(WaitUntil([&] { return Int(service->merged("settings.toml"), {"sidebar", "width"}) == 260; }), "new defaults arrive");
-      for (const char* name : {"settings.toml", "keybindings.toml", "links.toml"}) {
+      std::vector<const char*> odd = {"keybindings.toml"};
+      if (may_link) odd.push_back("settings.toml");
+      if (kPipes) odd.push_back("links.toml");
+      for (const char* name : odd) {
         ConfigWriteResult r = DoWrite(service.get(), name, {"a", "x"}, config::Value::MakeInteger(1));
         Check(!r.ok(), std::string("a write to the odd ") + name + " is refused");
       }
@@ -1499,7 +1593,8 @@ void UpdateNeverTouchesOddFiles() {
     }
     Check(PoolIdleSoon(), "teardown with odd files is prompt");
     Check(Snapshot(config_dir) == before, "and unchanged after teardown");
-    Check(base::IsLink(config_dir.AppendASCII("settings.toml")) && IsFifo(config_dir.AppendASCII("links.toml")), "the link and the pipe are still what they were");
+    if (may_link) Check(base::IsLink(config_dir.AppendASCII("settings.toml")), "the link is still what it was");
+    if (kPipes) Check(IsFifo(config_dir.AppendASCII("links.toml")), "the pipe is still what it was");
   }
   {
     // the config folder is a symbolic link (a dotfiles repository): what it points to is never changed, and the link stays
@@ -1511,7 +1606,7 @@ void UpdateNeverTouchesOddFiles() {
     Age(real.AppendASCII("notes.txt"), 40);
     Age(real, 40);
     base::CreateDirectory(w.Config().DirName());
-    Check(base::CreateSymbolicLink(real, w.Config()), "a symlinked config folder");
+    Check(crescent::MakeFolderLinkForTesting(real, w.Config()), "a symlinked config folder");
     Write(w.Defaults().AppendASCII("settings.toml"), kDefaultsSettings);
     const std::map<std::string, Item> before = Snapshot(real);
     {
@@ -1529,19 +1624,18 @@ void UpdateNeverTouchesOddFiles() {
     }
     Check(Snapshot(real) == before && base::IsLink(w.Config()), "and after teardown, with the folder still a link");
   }
-#endif
 }
 
 // An update that ships migrations (issue #279, PR 7), over the same kind of folder: with none that applies every byte stays; with some, only the expected file
 // changes, only as expected; never a linked one, never a broken one.
 void UpdateWithMigrations() {
-#if BUILDFLAG(IS_POSIX)
+  const bool may_link = crescent::SymbolicLinksAllowedForTesting("a migration never touches a linked links.toml");
   World w;
   const base::FilePath config_dir = w.Config();
   const std::string settings = "# mine\n\n[appearance]\n  compact   =  true # yes\n\n[sidebar]\nwidth=999\n";
   Write(config_dir.AppendASCII("settings.toml"), settings);
   Write(w.Elsewhere().AppendASCII("links.toml"), "[old]\nname = \"dotfile\"\n");
-  Check(base::CreateSymbolicLink(w.Elsewhere().AppendASCII("links.toml"), config_dir.AppendASCII("links.toml")), "link for the migration update test");
+  if (may_link) Check(crescent::MakeSymbolicLinkForTesting(w.Elsewhere().AppendASCII("links.toml"), config_dir.AppendASCII("links.toml")), "link for the migration update test");
   Write(config_dir.AppendASCII("commands.jsonc"), "{ \"commands\": [\n");
   Write(config_dir.AppendASCII("keybindings.toml"), "[bindings\nthis is not toml\n");
   Write(config_dir.AppendASCII("notes.txt"), "keep me\n");
@@ -1592,7 +1686,7 @@ void UpdateWithMigrations() {
   expected["settings.toml"] = after["settings.toml"];
   expected["."] = after["."];
   Check(after == expected, "every other file, the broken ones included: unchanged");
-  Check(Snapshot(w.Elsewhere()) == dotfiles_before && base::IsLink(config_dir.AppendASCII("links.toml")), "the linked file is never touched");
+  Check(Snapshot(w.Elsewhere()) == dotfiles_before && (!may_link || base::IsLink(config_dir.AppendASCII("links.toml"))), "the linked file is never touched");
 
   // and the browser started on the result says what happened
   ConfigService service(options);
@@ -1601,7 +1695,6 @@ void UpdateWithMigrations() {
   Check(Int(service.merged("settings.toml"), {"sidebar", "breadth"}) == 999, "the migrated value is read");
   Check(service.status("commands.jsonc")->state == config::FileState::kError, "the broken file is still reported");
   Check(Read(w.StatusFile()).find("\"result\": \"failed\"") != std::string::npos, "config-status.json lists the failure");
-#endif
 }
 
 // local/paths.toml is a known file. A name the CLI would warn about is a warning here too, including the count of the ones that did not fit.

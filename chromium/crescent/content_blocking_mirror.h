@@ -4,6 +4,8 @@
 // {v, adsAndTrackers, cookieBanners, sitesOff} into the extension's chrome.storage.local, which raises storage.onChanged in the extension, whose service worker then
 // changes its rules. One object per Profile, owned by the Profile; nothing is sent anywhere.
 //
+// Where the blocking pack (blocking_pack.h) is installed it is told the same, and which of the two blocks ads and trackers is decided here (blocking_handover.h).
+//
 // It also knows whether the blocker is there: loaded and enabled in the Profile. The shield and Settings say "blocking" only where it is, so a build or a Profile
 // without the extension never promises protection it does not give.
 //

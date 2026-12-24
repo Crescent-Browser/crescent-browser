@@ -58,7 +58,7 @@ std::optional<ui::Accelerator> ParseShortcut(std::u16string_view text);
 // system's): what ParseShortcut reads before its safety check.
 std::optional<ui::Accelerator> ParseShortcutKeys(std::u16string_view text);
 std::u16string FormatShortcut(const ui::Accelerator& accelerator);
-bool IsSafeShortcut(const ui::Accelerator& accelerator);
+bool IsSafeShortcut(const ui::Accelerator& accelerator, config::Os os = kKeySystem);
 // Tests only: writes one saved choice as an earlier version of Settings did.
 void SetShortcutOverrideForTesting(PrefService* prefs, int command,
     std::optional<ui::Accelerator> accelerator, ShortcutPriority priority);

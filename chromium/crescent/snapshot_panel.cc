@@ -1,5 +1,7 @@
 // Copyright 2026 Crescent Authors. MIT License.
 #include "crescent/snapshot_panel.h"
+
+#include "build/build_config.h"
 #include "crescent/subtle_scroll.h"
 
 #include <memory>
@@ -324,7 +326,12 @@ bool SnapshotPanel::Show() {
   hint_->SetMultiLine(true);
   hint_->SetMaximumWidth(kWidth - 32);
   hint_->SetBorder(views::CreateEmptyBorder(gfx::Insets::VH(0, 8)));
-  auto* keys = MakeLabel(contents.get(), u"Return saves · Tab switches Save as · Esc cancels", ui::kColorMenuItemForegroundSecondary, -2);
+#if BUILDFLAG(IS_WIN)
+  constexpr char16_t kKeys[] = u"Enter saves · Tab switches Save as · Esc cancels";
+#else
+  constexpr char16_t kKeys[] = u"Return saves · Tab switches Save as · Esc cancels";
+#endif
+  auto* keys = MakeLabel(contents.get(), kKeys, ui::kColorMenuItemForegroundSecondary, -2);
   keys->SetMultiLine(true);
   keys->SetMaximumWidth(kWidth - 32);
   keys->SetBorder(views::CreateEmptyBorder(gfx::Insets::VH(0, 8)));

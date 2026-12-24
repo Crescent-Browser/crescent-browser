@@ -23,6 +23,7 @@
 #include "base/functional/bind.h"
 #include "base/i18n/icu_util.h"
 #include "base/notreached.h"
+#include "base/path_service.h"
 #include "base/run_loop.h"
 #include "base/strings/strcat.h"
 #include "base/strings/string_number_conversions.h"
@@ -44,6 +45,7 @@
 #include "crescent/sidebar_commands.h"
 #include <native/core/config/commands_map.h>
 #include <native/core/config/jsonc.h>
+#include "ui/base/resource/resource_bundle.h"
 
 #if BUILDFLAG(IS_POSIX)
 #include <sys/stat.h>
@@ -145,6 +147,39 @@ void KeyNames() {
   }
 }
 
+// Settings takes every key Windows ships with, and a choice saved with one is read back. Alt+F4 is the system's own.
+void ShippedKeys() {
+  const ui::Accelerator close(ui::VKEY_F4, ui::EF_ALT_DOWN);
+  const auto windows = crescent::RegistryKeys(config::Os::kWindows);
+  Check(windows.size() > 50, "the registry has Windows keys");
+  for (const crescent::RegistryKey& entry : windows) {
+    const std::string name = base::UTF16ToUTF8(crescent::FormatShortcut(entry.key));
+    Check(crescent::IsSafeShortcut(entry.key, config::Os::kWindows) == (entry.key != close), name + ": Settings takes a shipped Windows key");
+    Check(crescent::ParseShortcutKeys(crescent::FormatShortcut(entry.key)) == std::make_optional(entry.key), name + ": reads back");
+  }
+  const auto safe = [](int modifiers, ui::KeyboardCode key, config::Os os) {
+    return crescent::IsSafeShortcut(ui::Accelerator(key, modifiers), os);
+  };
+  constexpr int kAlt = ui::EF_ALT_DOWN, kShift = ui::EF_SHIFT_DOWN, kCtrl = ui::EF_CONTROL_DOWN;
+  for (const config::Os os : {config::Os::kWindows, config::Os::kLinux}) {
+    Check(safe(kAlt, ui::VKEY_2, os) && safe(kAlt | kShift, ui::VKEY_M, os) && safe(kShift, ui::VKEY_ESCAPE, os), "Alt, Alt+Shift and Shift+Esc");
+    Check(!safe(kAlt, ui::VKEY_TAB, os) && !safe(kAlt | kShift, ui::VKEY_TAB, os) && !safe(kAlt, ui::VKEY_ESCAPE, os) &&
+              !safe(kAlt, ui::VKEY_SPACE, os) && !safe(kAlt, ui::VKEY_F4, os),
+          "the system's Alt keys");
+    Check(!safe(kShift, ui::VKEY_A, os) && !safe(0, ui::VKEY_A, os) && !safe(kAlt, ui::VKEY_MENU, os), "keys that type, and Alt alone");
+  }
+  Check(!safe(kCtrl | kAlt, ui::VKEY_K, config::Os::kWindows) && !safe(kCtrl | kAlt | kShift, ui::VKEY_K, config::Os::kWindows),
+        "AltGr types on Windows");
+  Check(safe(kCtrl | kAlt, ui::VKEY_K, config::Os::kLinux) && safe(kCtrl | kAlt, ui::VKEY_K, config::Os::kMac), "and is a key elsewhere");
+  Check(!safe(kAlt, ui::VKEY_2, config::Os::kMac) && !safe(kShift, ui::VKEY_ESCAPE, config::Os::kMac), "macOS asks for Command or Control");
+
+  TestingPrefServiceSimple prefs;
+  prefs.registry()->RegisterDictionaryPref(crescent::kShortcutOverrides);
+  crescent::SetShortcutOverrideForTesting(&prefs, IDC_NEW_TAB, ui::Accelerator(ui::VKEY_2, kAlt), crescent::ShortcutPriority::kBrowser);
+  const auto saved = crescent::ReadShortcutOverrides(&prefs);
+  Check(saved && saved->size() == (kOs == config::Os::kMac ? 0u : 1u), "a saved choice is read with the same rule");
+}
+
 void Run() {
   using crescent::ResolveBoundShortcut;
   World world;
@@ -184,7 +219,7 @@ void Run() {
   const auto off = runs("Mod+Shift+J", IDC_SHOW_DOWNLOADS);
   Check(off.customized && !off.command, "a key turned off runs nothing");
   Check(runs("Mod+J", IDC_SHOW_DOWNLOADS).command == IDC_SHOW_DOWNLOADS, "a key the file says nothing about is as before");
-  const ui::Accelerator function(ui::VKEY_F6, ui::EF_COMMAND_DOWN | ui::EF_FUNCTION_DOWN);
+  const ui::Accelerator function(ui::VKEY_F6, Key("Mod+F6").modifiers() | ui::EF_FUNCTION_DOWN);
   Check(ResolveBoundShortcut(&prefs, function, std::nullopt).command == IDC_SHOW_HISTORY, "a function key the system marks with Fn");
 
   Check(crescent::BoundShortcutPriority(&prefs, IDC_FIND, Key("Mod+Alt+9")) == crescent::ShortcutPriority::kWebsite, "the line's priority");
@@ -522,20 +557,20 @@ void SettingsPage() {
   Check(WaitUntil([&] { return service->loaded(); }), "loaded");
   const auto keys = [&] { return ShortcutKeysOf(service.get(), &prefs, crescent::kCommandBarCommand); };
   const std::vector<ShortcutKeyInEffect> shipped = {{Key("Mod+T"), ShortcutKeySource::kDefault}};
-  const std::vector<ShortcutKeyInEffect> recorded = {{Key("Mod+Alt+G"), ShortcutKeySource::kFile}};
+  const std::vector<ShortcutKeyInEffect> recorded = {{Key("Mod+Shift+9"), ShortcutKeySource::kFile}};
   Check(keys() == shipped && crescent::KeybindingsCannotSave(service.get()).empty(), "no file: the shipped key, and it can be saved");
 
   // ---- Record: the file, then the keys in effect ----
-  Check(Save(service.get(), &prefs, Change(Kind::kRecord, "command_bar.open", "Mod+Alt+G")).ok, "record");
-  Check(Has(Read(file), std::string(kOwnSection) + "\n\"Mod+Alt+G\" = \"command_bar.open\"\n\"Mod+T\" = \"\"\n"), "the file says so: " + Read(file));
+  Check(Save(service.get(), &prefs, Change(Kind::kRecord, "command_bar.open", "Mod+Shift+9")).ok, "record");
+  Check(Has(Read(file), std::string(kOwnSection) + "\n\"Mod+Shift+9\" = \"command_bar.open\"\n\"Mod+T\" = \"\"\n"), "the file says so: " + Read(file));
   Check(WaitUntil([&] { return keys() == recorded; }), "the reload gives the new key, from the file");
-  Check(crescent::ResolveBoundShortcut(&prefs, Key("Mod+Alt+G"), std::nullopt).command == crescent::kCommandBarCommand, "and it runs");
+  Check(crescent::ResolveBoundShortcut(&prefs, Key("Mod+Shift+9"), std::nullopt).command == crescent::kCommandBarCommand, "and it runs");
   const auto old = crescent::ResolveBoundShortcut(&prefs, Key("Mod+T"), crescent::kCommandBarCommand);
   Check(old.customized && !old.command, "the replaced key runs nothing");
 
   // ---- A key of the file is taken ----
   std::string before = Read(file);
-  const auto clash = Save(service.get(), &prefs, Change(Kind::kRecord, "page.find", "Mod+Alt+G"));
+  const auto clash = Save(service.get(), &prefs, Change(Kind::kRecord, "page.find", "Mod+Shift+9"));
   Check(!clash.ok && clash.taken && clash.taken->id == "command_bar.open" && Read(file) == before, "refused, and nothing written");
   Check(crescent::DescribeKeybindingsResult(clash).find(u"is already used by Open Command Bar.") != std::u16string::npos, "in words");
 
@@ -561,9 +596,9 @@ void SettingsPage() {
   Check(WaitUntil([&] { return service->status("keybindings.toml")->state == config::FileState::kError; }), "the mistake is seen");
   Check(crescent::KeybindingsCannotSave(service.get()) == "Can't save: keybindings.toml has a mistake on line 3.", "the line Settings shows");
   Check(keys() == shipped, "the rows keep the last good keys");
-  Check(!Save(service.get(), &prefs, Change(Kind::kRecord, "command_bar.open", "Mod+Alt+G")).ok && Read(file) == before, "no write");
+  Check(!Save(service.get(), &prefs, Change(Kind::kRecord, "command_bar.open", "Mod+Shift+9")).ok && Read(file) == before, "no write");
   // Reset All that can't save leaves the choices that have not moved, and says nothing happened.
-  crescent::SetShortcutOverrideForTesting(&prefs, IDC_FIND, Key("Mod+Alt+J"), crescent::ShortcutPriority::kBrowser);
+  crescent::SetShortcutOverrideForTesting(&prefs, IDC_FIND, Key("Mod+Shift+6"), crescent::ShortcutPriority::kBrowser);
   const base::DictValue waiting = prefs.GetDict(crescent::kShortcutOverrides).Clone();
   Check(!Save(service.get(), &prefs, Change(Kind::kResetAll, "")).ok && Read(file) == before, "nor by Reset All");
   Check(prefs.GetDict(crescent::kShortcutOverrides) == waiting && !prefs.GetBoolean(crescent::kShortcutOverridesMoved) &&
@@ -577,12 +612,12 @@ void SettingsPage() {
   world.Write("keybindings.toml", before);
   Check(WaitUntil([&] { return service->status("keybindings.toml")->state == config::FileState::kOk; }), "fixed");
   CHECK(base::SetPosixFilePermissions(file, base::FILE_PERMISSION_READ_BY_USER));
-  Check(!Save(service.get(), &prefs, Change(Kind::kRecord, "command_bar.open", "Mod+Alt+G")).ok && Read(file) == before, "read-only");
+  Check(!Save(service.get(), &prefs, Change(Kind::kRecord, "command_bar.open", "Mod+Shift+9")).ok && Read(file) == before, "read-only");
   CHECK(base::DeleteFile(file));
   const base::FilePath elsewhere = world.dir.GetPath().AppendASCII("elsewhere.toml");
   CHECK(base::WriteFile(elsewhere, before));
   CHECK(base::CreateSymbolicLink(elsewhere, file));
-  Check(!Save(service.get(), &prefs, Change(Kind::kRecord, "command_bar.open", "Mod+Alt+G")).ok && Read(elsewhere) == before && base::IsLink(file), "a link");
+  Check(!Save(service.get(), &prefs, Change(Kind::kRecord, "command_bar.open", "Mod+Shift+9")).ok && Read(elsewhere) == before && base::IsLink(file), "a link");
 #endif
 
   // ---- A run that may not write the person's files ----
@@ -596,9 +631,9 @@ void SettingsPage() {
   service->Start();
   Check(WaitUntil([&] { return service->loaded(); }), "loaded");
   Check(Has(crescent::KeybindingsCannotSave(service.get()), "its own data folder"), "it says why");
-  crescent::SetShortcutOverrideForTesting(&untouched, IDC_FIND, Key("Mod+Alt+G"), crescent::ShortcutPriority::kBrowser);
+  crescent::SetShortcutOverrideForTesting(&untouched, IDC_FIND, Key("Mod+Shift+9"), crescent::ShortcutPriority::kBrowser);
   crescent::MoveSavedShortcuts(service.get(), &untouched);
-  Check(!Save(service.get(), &untouched, Change(Kind::kRecord, "command_bar.open", "Mod+Alt+J")).ok, "no write");
+  Check(!Save(service.get(), &untouched, Change(Kind::kRecord, "command_bar.open", "Mod+Shift+6")).ok, "no write");
   Check(!base::PathExists(guarded.Config().AppendASCII("keybindings.toml")) && !untouched.GetBoolean(crescent::kShortcutOverridesMoved) &&
             !untouched.GetDict(crescent::kShortcutOverrides).empty(),
         "no file, and the saved choices stay");
@@ -628,13 +663,13 @@ void MoveBeforeAChange() {
   TestingPrefServiceSimple prefs;
   RegisterShortcutPrefs(prefs);
   const base::FilePath file = world.Config().AppendASCII("keybindings.toml");
-  crescent::SetShortcutOverrideForTesting(&prefs, crescent::kCommandBarCommand, Key("Mod+Alt+G"), crescent::ShortcutPriority::kBrowser);
+  crescent::SetShortcutOverrideForTesting(&prefs, crescent::kCommandBarCommand, Key("Mod+Shift+9"), crescent::ShortcutPriority::kBrowser);
   const base::DictValue saved = prefs.GetDict(crescent::kShortcutOverrides).Clone();
   auto service = Loaded(world);
-  const auto first = Save(service.get(), &prefs, Change(Kind::kRecord, "command_bar.open", "Mod+Alt+Shift+G"));
+  const auto first = Save(service.get(), &prefs, Change(Kind::kRecord, "command_bar.open", "Mod+Shift+7"));
   Check(first.ok, "record while a choice waits: " + first.message);
   const std::string recorded = Read(file);
-  Check(Has(recorded, "# Moved from Settings") && Has(recorded, "\"Mod+Alt+Shift+G\"") && !Has(recorded, "\"Mod+Alt+G\""), "moved, then replaced: " + recorded);
+  Check(Has(recorded, "# Moved from Settings") && Has(recorded, "\"Mod+Shift+7\"") && !Has(recorded, "\"Mod+Shift+9\""), "moved, then replaced: " + recorded);
   Check(prefs.GetDict(crescent::kShortcutOverrides).empty() && prefs.GetBoolean(crescent::kShortcutOverridesMoved) &&
             prefs.GetDict(crescent::kShortcutOverridesBackup) == saved,
         "cleared, with the copy kept");
@@ -647,9 +682,9 @@ void MoveBeforeAChange() {
   const std::string inline_table = std::string(kOs == config::Os::kMac ? "macos" : kOs == config::Os::kWindows ? "windows" : "linux") +
                                    " = { \"Mod+Alt+9\" = \"history.open\" }\n";
   stuck.Write("keybindings.toml", inline_table);
-  crescent::SetShortcutOverrideForTesting(&waiting, IDC_FIND, Key("Mod+Alt+G"), crescent::ShortcutPriority::kBrowser);
+  crescent::SetShortcutOverrideForTesting(&waiting, IDC_FIND, Key("Mod+Shift+9"), crescent::ShortcutPriority::kBrowser);
   service = Loaded(stuck);
-  const auto refused = Save(service.get(), &waiting, Change(Kind::kRecord, "command_bar.open", "Mod+Alt+Shift+G"));
+  const auto refused = Save(service.get(), &waiting, Change(Kind::kRecord, "command_bar.open", "Mod+Shift+7"));
   Check(!refused.ok && Has(refused.message, "inline table") && Read(stuck.Config().AppendASCII("keybindings.toml")) == inline_table &&
             !waiting.GetDict(crescent::kShortcutOverrides).empty(),
         "no change on top of choices that did not move: " + refused.message);
@@ -676,7 +711,7 @@ void RetiredCommand() {
   World world;
   TestingPrefServiceSimple prefs;
   RegisterShortcutPrefs(prefs);
-  crescent::SetShortcutOverrideForTesting(&prefs, IDC_FIND, Key("Mod+Alt+G"), crescent::ShortcutPriority::kBrowser);
+  crescent::SetShortcutOverrideForTesting(&prefs, IDC_FIND, Key("Mod+Shift+9"), crescent::ShortcutPriority::kBrowser);
   base::DictValue dict = prefs.GetDict(crescent::kShortcutOverrides).Clone();
   base::DictValue gone;
   gone.Set("key", 0);
@@ -684,12 +719,12 @@ void RetiredCommand() {
   gone.Set("priority", "browser");
   dict.FindDict("bindings")->Set("999999", std::move(gone));
   prefs.SetDict(crescent::kShortcutOverrides, dict.Clone());
-  Check(crescent::ResolveBoundShortcut(&prefs, Key("Mod+Alt+G"), std::nullopt).command == IDC_FIND, "the readable choice applies");
+  Check(crescent::ResolveBoundShortcut(&prefs, Key("Mod+Shift+9"), std::nullopt).command == IDC_FIND, "the readable choice applies");
   auto service = Loaded(world);
   std::optional<config::KeybindingsSaved> answer;
   crescent::MoveSavedShortcuts(service.get(), &prefs, base::BindLambdaForTesting([&](config::KeybindingsSaved result) { answer = std::move(result); }));
   Check(WaitUntil([&] { return answer.has_value(); }) && answer->ok && answer->skipped.size() == 1, "the readable choice moves");
-  Check(Has(Read(world.Config().AppendASCII("keybindings.toml")), "\"Mod+Alt+G\""), "into the file");
+  Check(Has(Read(world.Config().AppendASCII("keybindings.toml")), "\"Mod+Shift+9\""), "into the file");
   Check(WaitUntil([&] { return Has(world.Status(), "command number 999999 was not moved"); }), "the other is listed: " + world.Status());
   Check(prefs.GetDict(crescent::kShortcutOverridesBackup) == dict, "and the whole of it is copied");
   service.reset();
@@ -712,8 +747,8 @@ void LinkedElsewhere() {
     auto service = Loaded(world);
     Check(crescent::KeybindingsCannotSave(service.get()) == "Can't save: your config folder is a link (managed elsewhere).", "the line Settings shows");
     for (Kind kind : {Kind::kRecord, Kind::kReset, Kind::kResetAll}) {
-      Check(!Save(service.get(), &prefs, Change(kind, "command_bar.open", "Mod+Alt+G")).ok, "no save into a linked folder");
-      const auto written = Write(service.get(), Change(kind, "command_bar.open", "Mod+Alt+G"));
+      Check(!Save(service.get(), &prefs, Change(kind, "command_bar.open", "Mod+Shift+9")).ok, "no save into a linked folder");
+      const auto written = Write(service.get(), Change(kind, "command_bar.open", "Mod+Shift+9"));
       Check(Read(world.Config().AppendASCII("keybindings.toml")) == mine && (kind != Kind::kRecord || Has(written.message, "is a link")),
             "nor by the write itself: " + written.message);
     }
@@ -724,7 +759,7 @@ void LinkedElsewhere() {
   world.Write("keybindings.toml", mine);
   CHECK_EQ(link(world.Config().AppendASCII("keybindings.toml").value().c_str(), world.dir.GetPath().AppendASCII("second").value().c_str()), 0);
   auto service = Loaded(world);
-  const auto written = Write(service.get(), Change(Kind::kRecord, "command_bar.open", "Mod+Alt+G"));
+  const auto written = Write(service.get(), Change(Kind::kRecord, "command_bar.open", "Mod+Shift+9"));
   Check(!written.ok && Has(written.message, "is a link") && Read(world.Config().AppendASCII("keybindings.toml")) == mine, "a second name: " + written.message);
   service.reset();
 #endif
@@ -757,8 +792,8 @@ void SaveMeetsAnEditor() {
       Check(Read(file) == original && Read(backup) == original, "at step " + std::to_string(phase) + " the file is in place and the backup is its copy");
     });
     auto service = Loaded(world, std::move(options));
-    Check(Write(service.get(), Change(Kind::kRecord, "command_bar.open", "Mod+Alt+G")).replaced, "written");
-    Check(phases == std::vector<int>{1, 2, 5} && Has(Read(file), "Mod+Alt+G") && Read(backup) == original && !HasTemporary(world), "and nothing is left over");
+    Check(Write(service.get(), Change(Kind::kRecord, "command_bar.open", "Mod+Shift+9")).replaced, "written");
+    Check(phases == std::vector<int>{1, 2, 5} && Has(Read(file), "Mod+Shift+9") && Read(backup) == original && !HasTemporary(world), "and nothing is left over");
     service.reset();
   }
   struct Case {
@@ -785,7 +820,7 @@ void SaveMeetsAnEditor() {
       }
     });
     auto service = Loaded(world, std::move(options));
-    const auto written = Write(service.get(), Change(Kind::kRecord, "command_bar.open", "Mod+Alt+G"));
+    const auto written = Write(service.get(), Change(Kind::kRecord, "command_bar.open", "Mod+Shift+9"));
     Check(!written.ok && !written.replaced && written.message == "keybindings.toml changed while saving; try again",
           std::string(each.name) + ": " + written.message);
     Check(Read(file) == theirs && !HasTemporary(world), std::string(each.name) + ": their text is the file: " + Read(file));
@@ -822,7 +857,7 @@ void Leftovers() {
   Check(crescent::KeybindingsCannotSave(service.get()).empty(), "Settings can save: " + crescent::KeybindingsCannotSave(service.get()));
   for (const char* name : ours) Check(!base::PathExists(in_config(name)), std::string("removed at the start: ") + name);
   for (const char* name : theirs) Check(base::PathExists(in_config(name)), std::string("not ours, so kept: ") + name);
-  const auto written = Save(service.get(), &prefs, Change(Kind::kRecord, "command_bar.open", "Mod+Alt+G"));
+  const auto written = Save(service.get(), &prefs, Change(Kind::kRecord, "command_bar.open", "Mod+Shift+9"));
   Check(written.ok, "written: " + written.message);
   service.reset();
 
@@ -832,8 +867,8 @@ void Leftovers() {
     if (phase == 2) crescent::ConfigService::RemoveLeftoversForTesting(world.Config());
   });
   service = Loaded(world, std::move(options));
-  const auto busy = Write(service.get(), Change(Kind::kRecord, "command_bar.open", "Mod+Alt+Shift+G"));
-  Check(busy.ok && Has(Read(file), "Mod+Alt+Shift+G"), "the write in progress goes through: " + busy.message);
+  const auto busy = Write(service.get(), Change(Kind::kRecord, "command_bar.open", "Mod+Shift+7"));
+  Check(busy.ok && Has(Read(file), "Mod+Shift+7"), "the write in progress goes through: " + busy.message);
   service.reset();
 
   // A run that may not write the person's folder removes nothing from it; nor does any run from a linked folder.
@@ -866,7 +901,7 @@ void FirstCreate() {
   auto options = world.Options();
   options.cannot_create_for_testing = true;
   auto service = Loaded(world, std::move(options));
-  const auto refused = Write(service.get(), Change(Kind::kRecord, "command_bar.open", "Mod+Alt+G"));
+  const auto refused = Write(service.get(), Change(Kind::kRecord, "command_bar.open", "Mod+Shift+9"));
   Check(!refused.ok && refused.message == "Crescent can't safely create keybindings.toml on this disk; create it yourself", "refused: " + refused.message);
   Check(!base::PathExists(file) && !HasTemporary(world), "and nothing is made");
   service.reset();
@@ -877,7 +912,7 @@ void FirstCreate() {
     if (phase == 5) Check(!base::PathExists(file) && HasTemporary(world), "before the rename there is only the temporary file");
   });
   service = Loaded(world, std::move(options));
-  Check(Write(service.get(), Change(Kind::kRecord, "command_bar.open", "Mod+Alt+G")).ok && !HasTemporary(world), "after it only the file");
+  Check(Write(service.get(), Change(Kind::kRecord, "command_bar.open", "Mod+Shift+9")).ok && !HasTemporary(world), "after it only the file");
   base::stat_wrapper_t info;
   Check(base::File::Stat(file, &info) == 0 && info.st_nlink == 1 && (info.st_mode & 07777) == 0600, "one name, this user's alone");
   service.reset();
@@ -916,7 +951,7 @@ void Metadata() {
     acl_free(everyone);
     const std::string list = access(file);
     auto service = Loaded(world);
-    const auto written = Write(service.get(), Change(Kind::kRecord, "command_bar.open", "Mod+Alt+G"));
+    const auto written = Write(service.get(), Change(Kind::kRecord, "command_bar.open", "Mod+Shift+9"));
     Check(written.ok, "written: " + written.message);
     int mode = 0;
     Check(base::GetPosixFilePermissions(file, &mode) && mode == 0640, "the mode");
@@ -940,7 +975,7 @@ void Metadata() {
     return;
   }
   auto service = Loaded(world);
-  const auto written = Write(service.get(), Change(Kind::kRecord, "command_bar.open", "Mod+Alt+G"));
+  const auto written = Write(service.get(), Change(Kind::kRecord, "command_bar.open", "Mod+Shift+9"));
   Check(!written.ok && written.message == "keybindings.toml has permissions Crescent can't keep; edit the file", "refused: " + written.message);
   CHECK_EQ(base::File::Stat(file, &info), 0);
   Check(Read(file) == "# mine\n" && info.st_gid == 0 && !HasTemporary(world), "and nothing changed");
@@ -956,7 +991,7 @@ void ReadOnlyFolder() {
   World world;
   TestingPrefServiceSimple prefs;
   RegisterShortcutPrefs(prefs);
-  crescent::SetShortcutOverrideForTesting(&prefs, IDC_FIND, Key("Mod+Alt+G"), crescent::ShortcutPriority::kBrowser);
+  crescent::SetShortcutOverrideForTesting(&prefs, IDC_FIND, Key("Mod+Shift+9"), crescent::ShortcutPriority::kBrowser);
   const base::DictValue saved = prefs.GetDict(crescent::kShortcutOverrides).Clone();
   CHECK_EQ(chmod(world.Config().value().c_str(), 0500), 0);
   auto service = Loaded(world);
@@ -987,7 +1022,7 @@ void CrashDuringTheMove() {
   TestingPrefServiceSimple prefs;
   RegisterShortcutPrefs(prefs);
   const base::FilePath file = world.Config().AppendASCII("keybindings.toml");
-  crescent::SetShortcutOverrideForTesting(&prefs, IDC_FIND, Key("Mod+Alt+G"), crescent::ShortcutPriority::kBrowser);
+  crescent::SetShortcutOverrideForTesting(&prefs, IDC_FIND, Key("Mod+Shift+9"), crescent::ShortcutPriority::kBrowser);
   const base::DictValue saved = prefs.GetDict(crescent::kShortcutOverrides).Clone();
   std::string unfinished;  // the record as it is when the file is about to be written
   std::string moved_text;  // what the move wrote, before the change that waited for it
@@ -1002,7 +1037,7 @@ void CrashDuringTheMove() {
     }
   });
   auto service = Loaded(world, std::move(options));
-  Check(Save(service.get(), &prefs, Change(Kind::kRecord, "page.find", "Mod+K")).ok, "record while a choice waits");
+  Check(Save(service.get(), &prefs, Change(Kind::kRecord, "page.find", "Mod+Shift+Y")).ok, "record while a choice waits");
   Check(Has(unfinished, "\"from\":\"" + crescent::KeybindingsHash(std::nullopt) + "\"") && Has(unfinished, "\"done\":false") && !written_first,
         "the record is on disk before the file is written: " + unfinished);
   Check(Has(Read(world.MoveRecord()), "\"done\":true"), "and says done after it");
@@ -1022,7 +1057,7 @@ void CrashDuringTheMove() {
               Has(Read(world.MoveRecord()), "\"done\":true"),
           "noted as done");
   };
-  const std::vector<ShortcutKeyInEffect> one = {{Key("Mod+K"), ShortcutKeySource::kFile}};
+  const std::vector<ShortcutKeyInEffect> one = {{Key("Mod+Shift+Y"), ShortcutKeySource::kFile}};
   restart(Read(world.MoveRecord()));
   Check(Read(file) == recorded && crescent::ShortcutKeysOf(service.get(), &prefs, IDC_FIND) == one, "Find has the recorded key alone: " + Read(file));
   service.reset();
@@ -1048,7 +1083,7 @@ void CrashDuringTheMove() {
   // Stopped before the write: the file is as it was, so the move is made now.
   CHECK(base::DeleteFile(file));
   restart(unfinished);
-  Check(Has(Read(file), "\"Mod+Alt+G\""), "moved now: " + Read(file));
+  Check(Has(Read(file), "\"Mod+Shift+9\""), "moved now: " + Read(file));
   service.reset();
 
   // A hand save after that later try read the file, and while it is writing (0: before the write reads it again): their text stays, and the move counts as done.
@@ -1060,7 +1095,7 @@ void CrashDuringTheMove() {
     hand.Write("keybindings.toml", was);
     CHECK(base::WriteFile(hand.MoveRecord(), "{\"done\":false,\"from\":\"" + crescent::KeybindingsHash(was) + "\",\"to\":\"" +
                                                   crescent::KeybindingsHash(std::string("planned")) + "\"}"));
-    crescent::SetShortcutOverrideForTesting(&waiting, IDC_FIND, Key("Mod+Alt+G"), crescent::ShortcutPriority::kBrowser);
+    crescent::SetShortcutOverrideForTesting(&waiting, IDC_FIND, Key("Mod+Shift+9"), crescent::ShortcutPriority::kBrowser);
     auto saving = hand.Options();
     saving.before_replace_for_testing = base::BindLambdaForTesting([&](int phase) {
       if (phase == at) hand.Write("keybindings.toml", "# saved by hand\n");
@@ -1087,7 +1122,7 @@ void CrashDuringTheMove() {
   touched.Write("keybindings.toml", was);
   CHECK(base::WriteFile(touched.MoveRecord(), "{\"done\":false,\"from\":\"" + crescent::KeybindingsHash(was) + "\",\"to\":\"" +
                                                    crescent::KeybindingsHash(std::string("planned")) + "\"}"));
-  crescent::SetShortcutOverrideForTesting(&waiting, IDC_FIND, Key("Mod+Alt+G"), crescent::ShortcutPriority::kBrowser);
+  crescent::SetShortcutOverrideForTesting(&waiting, IDC_FIND, Key("Mod+Shift+9"), crescent::ShortcutPriority::kBrowser);
   bool touch = true;
   auto touching = touched.Options();
   touching.before_replace_for_testing = base::BindLambdaForTesting([&](int phase) {
@@ -1105,7 +1140,7 @@ void CrashDuringTheMove() {
   touch = false;
   answer.reset();
   crescent::MoveSavedShortcuts(service.get(), &waiting, done());
-  Check(WaitUntil([&] { return answer.has_value(); }) && answer->ok && Has(Read(keys), "\"Mod+Alt+G\""), "the next try makes the move: " + Read(keys));
+  Check(WaitUntil([&] { return answer.has_value(); }) && answer->ok && Has(Read(keys), "\"Mod+Shift+9\""), "the next try makes the move: " + Read(keys));
   service.reset();
 }
 
@@ -1119,7 +1154,7 @@ void MoveNoteBeyondTheCap() {
   world.Write("keybindings.toml", full);
   CHECK(base::WriteFile(world.MoveRecord(), "{\"done\":false,\"from\":\"" + crescent::KeybindingsHash(std::string("was")) + "\",\"to\":\"" +
                                                 crescent::KeybindingsHash(std::string("planned")) + "\"}"));
-  crescent::SetShortcutOverrideForTesting(&prefs, IDC_FIND, Key("Mod+Alt+G"), crescent::ShortcutPriority::kBrowser);
+  crescent::SetShortcutOverrideForTesting(&prefs, IDC_FIND, Key("Mod+Shift+9"), crescent::ShortcutPriority::kBrowser);
   auto service = Loaded(world);
   Check(Has(world.Status(), "\"moreWarnings\": 10"), "the file alone fills the list: " + world.Status());
   std::optional<config::KeybindingsSaved> answer;
@@ -1137,11 +1172,11 @@ void NothingToWrite() {
   TestingPrefServiceSimple prefs;
   RegisterShortcutPrefs(prefs);
   const base::FilePath file = world.Config().AppendASCII("keybindings.toml");
-  world.Write("keybindings.toml", std::string(kOwnSection) + "\n\"Mod+Alt+G\" = \"page.find\"\n\"Mod+F\" = \"\"\n");
-  crescent::SetShortcutOverrideForTesting(&prefs, IDC_FIND, Key("Mod+Alt+G"), crescent::ShortcutPriority::kBrowser);
+  world.Write("keybindings.toml", std::string(kOwnSection) + "\n\"Mod+Shift+9\" = \"page.find\"\n\"Mod+F\" = \"\"\n");
+  crescent::SetShortcutOverrideForTesting(&prefs, IDC_FIND, Key("Mod+Shift+9"), crescent::ShortcutPriority::kBrowser);
   const base::DictValue saved = prefs.GetDict(crescent::kShortcutOverrides).Clone();
   auto service = Loaded(world);
-  Check(Save(service.get(), &prefs, Change(Kind::kRecord, "page.find", "Mod+K")).ok, "record Mod+K");
+  Check(Save(service.get(), &prefs, Change(Kind::kRecord, "page.find", "Mod+Shift+Y")).ok, "record Mod+Shift+Y");
   const std::string recorded = Read(file);
   service.reset();
   prefs.ClearPref(crescent::kShortcutOverridesMoved);
@@ -1150,7 +1185,7 @@ void NothingToWrite() {
   std::optional<config::KeybindingsSaved> answer;
   crescent::MoveSavedShortcuts(service.get(), &prefs, base::BindLambdaForTesting([&](config::KeybindingsSaved result) { answer = std::move(result); }));
   Check(WaitUntil([&] { return answer.has_value(); }) && answer->ok && Read(file) == recorded, "nothing is written: " + Read(file));
-  const std::vector<crescent::ShortcutKeyInEffect> one = {{Key("Mod+K"), crescent::ShortcutKeySource::kFile}};
+  const std::vector<crescent::ShortcutKeyInEffect> one = {{Key("Mod+Shift+Y"), crescent::ShortcutKeySource::kFile}};
   Check(crescent::ShortcutKeysOf(service.get(), &prefs, IDC_FIND) == one, "Find has one key");
   service.reset();
 }
@@ -1158,20 +1193,20 @@ void NothingToWrite() {
 // Where the record cannot be written nothing is converted, and where it cannot be marked done nothing else is changed.
 void RecordFails() {
   using Kind = config::KeybindingsChange::Kind;
-  const std::string said = std::string(kOwnSection) + "\n\"Mod+Alt+G\" = \"page.find\"\n\"Mod+F\" = \"\"\n";
+  const std::string said = std::string(kOwnSection) + "\n\"Mod+Shift+9\" = \"page.find\"\n\"Mod+F\" = \"\"\n";
   for (const std::string& start : {std::string("# mine\n"), said}) {
     World world;
     TestingPrefServiceSimple prefs;
     RegisterShortcutPrefs(prefs);
     world.Write("keybindings.toml", start);
-    crescent::SetShortcutOverrideForTesting(&prefs, IDC_FIND, Key("Mod+Alt+G"), crescent::ShortcutPriority::kBrowser);
+    crescent::SetShortcutOverrideForTesting(&prefs, IDC_FIND, Key("Mod+Shift+9"), crescent::ShortcutPriority::kBrowser);
     const base::DictValue saved = prefs.GetDict(crescent::kShortcutOverrides).Clone();
     const base::FilePath not_a_folder = world.dir.GetPath().AppendASCII("not-a-folder");
     CHECK(base::WriteFile(not_a_folder, ""));
     auto options = world.Options();
     options.shortcuts_move_file = not_a_folder.AppendASCII(crescent::kShortcutsMoveFileName);
     auto service = Loaded(world, std::move(options));
-    const auto answer = Save(service.get(), &prefs, Change(Kind::kRecord, "command_bar.open", "Mod+Alt+Shift+G"));
+    const auto answer = Save(service.get(), &prefs, Change(Kind::kRecord, "command_bar.open", "Mod+Shift+7"));
     Check(!answer.ok && Has(answer.message, "can't write Shortcuts Move.json"), "it says why: " + answer.message);
     Check(Read(world.Config().AppendASCII("keybindings.toml")) == start && prefs.GetDict(crescent::kShortcutOverrides) == saved &&
               !prefs.GetBoolean(crescent::kShortcutOverridesMoved),
@@ -1183,7 +1218,7 @@ void RecordFails() {
   World world;
   TestingPrefServiceSimple prefs;
   RegisterShortcutPrefs(prefs);
-  crescent::SetShortcutOverrideForTesting(&prefs, IDC_FIND, Key("Mod+Alt+G"), crescent::ShortcutPriority::kBrowser);
+  crescent::SetShortcutOverrideForTesting(&prefs, IDC_FIND, Key("Mod+Shift+9"), crescent::ShortcutPriority::kBrowser);
   // With a choice that cannot be read (a command that is gone).
   base::DictValue with_gone = prefs.GetDict(crescent::kShortcutOverrides).Clone();
   base::DictValue gone;
@@ -1207,9 +1242,9 @@ void RecordFails() {
     CHECK(base::WriteFile(world.MoveRecord().AppendASCII("in the way"), ""));
   });
   auto service = Loaded(world, std::move(options));
-  const auto answer = Save(service.get(), &prefs, Change(Kind::kRecord, "command_bar.open", "Mod+Alt+Shift+G"));
+  const auto answer = Save(service.get(), &prefs, Change(Kind::kRecord, "command_bar.open", "Mod+Shift+7"));
   const std::string text = Read(world.Config().AppendASCII("keybindings.toml"));
-  Check(!answer.ok && Has(text, "\"Mod+Alt+G\"") && !Has(text, "Mod+Alt+Shift+G"), "the change that waited is not made: " + text);
+  Check(!answer.ok && Has(text, "\"Mod+Shift+9\"") && !Has(text, "Mod+Shift+7"), "the change that waited is not made: " + text);
   Check(answer.message == "Your shortcuts were written, but Crescent couldn't record that the move finished", "and says what happened: " + answer.message);
   Check(!prefs.GetDict(crescent::kShortcutOverrides).empty() && !prefs.GetBoolean(crescent::kShortcutOverridesMoved), "and the choices stay");
   const char* unrecorded = "couldn't record that the move finished";
@@ -1251,7 +1286,7 @@ void DamagedRecord() {
     TestingPrefServiceSimple prefs;
     RegisterShortcutPrefs(prefs);
     world.Write("keybindings.toml", mine);
-    crescent::SetShortcutOverrideForTesting(&prefs, IDC_FIND, Key("Mod+Alt+G"), crescent::ShortcutPriority::kBrowser);
+    crescent::SetShortcutOverrideForTesting(&prefs, IDC_FIND, Key("Mod+Shift+9"), crescent::ShortcutPriority::kBrowser);
     const base::DictValue saved = prefs.GetDict(crescent::kShortcutOverrides).Clone();
     const base::FilePath elsewhere = world.dir.GetPath().AppendASCII("elsewhere");
     if (i < damaged.size()) {
@@ -1265,7 +1300,7 @@ void DamagedRecord() {
 #endif
     }
     auto service = Loaded(world);
-    const auto answer = Save(service.get(), &prefs, Change(Kind::kRecord, "command_bar.open", "Mod+Alt+Shift+G"));
+    const auto answer = Save(service.get(), &prefs, Change(Kind::kRecord, "command_bar.open", "Mod+Shift+7"));
     const std::string what = "damaged record " + std::to_string(i) + ": " + answer.message;
     Check(!answer.ok && Has(answer.message, "can't read Shortcuts Move.json"), what);
     Check(Read(world.Config().AppendASCII("keybindings.toml")) == mine && prefs.GetDict(crescent::kShortcutOverrides) == saved &&
@@ -1284,22 +1319,22 @@ void MoveAtOnce() {
     TestingPrefServiceSimple prefs;
     RegisterShortcutPrefs(prefs);
     const base::FilePath file = world.Config().AppendASCII("keybindings.toml");
-    crescent::SetShortcutOverrideForTesting(&prefs, IDC_FIND, Key("Mod+Alt+G"), crescent::ShortcutPriority::kBrowser);
+    crescent::SetShortcutOverrideForTesting(&prefs, IDC_FIND, Key("Mod+Shift+9"), crescent::ShortcutPriority::kBrowser);
     auto service = Loaded(world);
     std::optional<config::KeybindingsSaved> move;
     crescent::MoveSavedShortcuts(service.get(), &prefs, base::BindLambdaForTesting([&](config::KeybindingsSaved result) { move = std::move(result); }));
-    const auto change = Save(service.get(), &prefs, Change(Kind::kRecord, "command_bar.open", "Mod+Alt+Shift+G"));
+    const auto change = Save(service.get(), &prefs, Change(Kind::kRecord, "command_bar.open", "Mod+Shift+7"));
     Check(change.ok && move && move->ok, "both answer: " + change.message);
     const std::string text = Read(file);
-    Check(Has(text, "\"Mod+Alt+G\"") && Has(text, "\"Mod+Alt+Shift+G\"") && text.find("# Moved from") == text.rfind("# Moved from"), "moved once: " + text);
+    Check(Has(text, "\"Mod+Shift+9\"") && Has(text, "\"Mod+Shift+7\"") && text.find("# Moved from") == text.rfind("# Moved from"), "moved once: " + text);
     service.reset();
   }
   World world;
   TestingPrefServiceSimple prefs;
   RegisterShortcutPrefs(prefs);
-  const std::string said = std::string(kOwnSection) + "\n\"Mod+Alt+G\" = \"page.find\"\n\"Mod+F\" = \"\"\n";
+  const std::string said = std::string(kOwnSection) + "\n\"Mod+Shift+9\" = \"page.find\"\n\"Mod+F\" = \"\"\n";
   world.Write("keybindings.toml", said);
-  crescent::SetShortcutOverrideForTesting(&prefs, IDC_FIND, Key("Mod+Alt+G"), crescent::ShortcutPriority::kBrowser);
+  crescent::SetShortcutOverrideForTesting(&prefs, IDC_FIND, Key("Mod+Shift+9"), crescent::ShortcutPriority::kBrowser);
   auto service = Loaded(world);
   std::optional<config::KeybindingsSaved> answer;
   crescent::MoveSavedShortcuts(service.get(), &prefs, base::BindLambdaForTesting([&](config::KeybindingsSaved result) { answer = std::move(result); }));
@@ -1310,27 +1345,27 @@ void MoveAtOnce() {
   service.reset();
 }
 
-// Recording the key that is shown, and what the reader skipped, on the Shortcuts page.
+// Recording the key that is shown, and what the reader skipped, on the Shortcuts page. (Not a Ctrl+Alt key: Windows says a word about those.)
 void EditorAndWarning() {
   using Kind = config::KeybindingsChange::Kind;
   World world;
   TestingPrefServiceSimple prefs;
   RegisterShortcutPrefs(prefs);
-  world.Write("keybindings.toml", "[all]\n\"Mod+Alt+G\" = \"command_bar.open\"\n");
+  world.Write("keybindings.toml", "[all]\n\"Mod+Shift+Y\" = \"command_bar.open\"\n");
   auto service = Loaded(world);
   Check(crescent::ShortcutFileWarning(service.get()).empty(), "nothing to warn about");
   const auto keys = [&] { return crescent::ShortcutKeysOf(service.get(), &prefs, crescent::kCommandBarCommand); };
   Check(keys().size() == 2, "the file's key and the shipped one");
   crescent::ShortcutDraft draft;
-  draft.text = draft.initial_text = crescent::FormatShortcut(Key("Mod+Alt+G"));
-  draft.initial_binding = Key("Mod+Alt+G");
+  draft.text = draft.initial_text = crescent::FormatShortcut(Key("Mod+Shift+Y"));
+  draft.initial_binding = Key("Mod+Shift+Y");
   bool invalid = false;
   Check(!crescent::ShortcutDraftChange("command_bar.open", draft, &invalid) && !invalid, "an untouched editor saves nothing");
   draft.recorded = true;
   const auto change = crescent::ShortcutDraftChange("command_bar.open", draft, &invalid);
   Check(change && change->kind == Kind::kRecord && !invalid, "a recorded key is saved, even the one shown");
   if (change) Check(Save(service.get(), &prefs, *change).ok, "saved");
-  Check(WaitUntil([&] { return keys().size() == 1 && keys().front().key == Key("Mod+Alt+G"); }), "it is the command's only key");
+  Check(WaitUntil([&] { return keys().size() == 1 && keys().front().key == Key("Mod+Shift+Y"); }), "it is the command's only key");
 
   const char* const reserved = kOs == config::Os::kMac ? "Mod+Space" : "Alt+Tab";
   world.Write("keybindings.toml", std::string("[all]\n\"") + reserved + "\" = \"history.open\"\n");
@@ -1352,7 +1387,7 @@ void EditorPriority() {
   World world;
   TestingPrefServiceSimple prefs;
   RegisterShortcutPrefs(prefs);
-  world.Write("keybindings.toml", "[all]\n\"Mod+Alt+G\" = { command = \"page.print\", priority = \"browser\" }\n");
+  world.Write("keybindings.toml", "[all]\n\"Mod+Shift+9\" = { command = \"page.print\", priority = \"browser\" }\n");
   auto service = Loaded(world);
   crescent::FollowFileKeybindings(service.get());
   using crescent::ShortcutPriority;
@@ -1361,18 +1396,18 @@ void EditorPriority() {
         "full screen gives the website the key as it is pressed");
   Check(crescent::ShortcutEditorPriority(&prefs, IDC_FIND, Key("Mod+F")) == config::CommandPriority::kBoth, "Find's own priority");
   Check(crescent::ShortcutEditorPriority(&prefs, IDC_FIND, std::nullopt) == config::CommandPriority::kBoth, "also without a key");
-  Check(crescent::ShortcutEditorPriority(&prefs, IDC_PRINT, Key("Mod+Alt+G")) == config::CommandPriority::kBrowser, "the file's line for the key shown");
+  Check(crescent::ShortcutEditorPriority(&prefs, IDC_PRINT, Key("Mod+Shift+9")) == config::CommandPriority::kBrowser, "the file's line for the key shown");
   crescent::ShortcutDraft draft;
   draft.initial_binding = Key("Mod+F");
   draft.priority = draft.initial_priority = crescent::ShortcutEditorPriority(&prefs, IDC_FIND, draft.initial_binding);
   draft.recorded = true;
   draft.initial_text = crescent::FormatShortcut(Key("Mod+F"));
-  draft.text = crescent::FormatShortcut(Key("Mod+Alt+Shift+G"));
+  draft.text = crescent::FormatShortcut(Key("Mod+Shift+7"));
   bool invalid = false;
   const auto change = crescent::ShortcutDraftChange("page.find", draft, &invalid);
   Check(change && !change->priority && !invalid, "a recorded key writes no priority of its own accord");
-  crescent::SetShortcutOverrideForTesting(&prefs, IDC_FIND, Key("Mod+Alt+9"), crescent::ShortcutPriority::kWebsite);
-  Check(crescent::ShortcutEditorPriority(&prefs, IDC_FIND, Key("Mod+Alt+9")) == config::CommandPriority::kWebsite, "a choice still saved in Settings");
+  crescent::SetShortcutOverrideForTesting(&prefs, IDC_FIND, Key("Mod+Shift+8"), crescent::ShortcutPriority::kWebsite);
+  Check(crescent::ShortcutEditorPriority(&prefs, IDC_FIND, Key("Mod+Shift+8")) == config::CommandPriority::kWebsite, "a choice still saved in Settings");
   service.reset();
 }
 
@@ -1382,7 +1417,7 @@ void Move() {
   TestingPrefServiceSimple prefs;
   RegisterShortcutPrefs(prefs);
   const base::FilePath file = world.Config().AppendASCII("keybindings.toml");
-  crescent::SetShortcutOverrideForTesting(&prefs, crescent::kCommandBarCommand, Key("Mod+Alt+G"), crescent::ShortcutPriority::kBoth);
+  crescent::SetShortcutOverrideForTesting(&prefs, crescent::kCommandBarCommand, Key("Mod+Shift+9"), crescent::ShortcutPriority::kBoth);
   crescent::SetShortcutOverrideForTesting(&prefs, IDC_FIND, std::nullopt, crescent::ShortcutPriority::kBrowser);
   crescent::SetShortcutOverrideForTesting(&prefs, IDC_NEW_TAB, Key("Mod+K"), crescent::ShortcutPriority::kBrowser);
   const base::DictValue saved = prefs.GetDict(crescent::kShortcutOverrides).Clone();
@@ -1414,7 +1449,7 @@ void Move() {
   Check(WaitUntil([&] { return answer.has_value(); }) && answer->ok, "moved");
   const std::string moved = Read(file);
   Check(moved.starts_with(mine), "the person's lines and comments are byte for byte: " + moved);
-  Check(Has(moved, "\"Mod+Alt+G\" = { command = \"command_bar.open\", priority = \"both\" }\n") && Has(moved, "\"Mod+T\" = \"\"\n") &&
+  Check(Has(moved, "\"Mod+Shift+9\" = { command = \"command_bar.open\", priority = \"both\" }\n") && Has(moved, "\"Mod+T\" = \"\"\n") &&
             Has(moved, "\"Mod+F\" = \"\"\n") && !Has(moved, "tab.new"),
         "the saved choices as lines: " + moved);
   Check(answer->skipped.size() == 1, "the one the file already answers is left out");
@@ -1422,12 +1457,12 @@ void Move() {
   Check(prefs.GetDict(crescent::kShortcutOverrides).empty() && prefs.GetBoolean(crescent::kShortcutOverridesMoved) &&
             prefs.GetDict(crescent::kShortcutOverridesBackup) == saved,
         "cleared, with the copy kept");
-  Check(WaitUntil([&] { return crescent::ResolveBoundShortcut(&prefs, Key("Mod+Alt+G"), std::nullopt).command == crescent::kCommandBarCommand; }),
+  Check(WaitUntil([&] { return crescent::ResolveBoundShortcut(&prefs, Key("Mod+Shift+9"), std::nullopt).command == crescent::kCommandBarCommand; }),
         "the moved key runs from the file");
   Check(crescent::ResolveBoundShortcut(&prefs, Key("Mod+K"), std::nullopt).command == IDC_SHOW_HISTORY, "the file's own line won");
 
   // ---- Once only ----
-  crescent::SetShortcutOverrideForTesting(&prefs, IDC_FIND, Key("Mod+Alt+J"), crescent::ShortcutPriority::kBrowser);
+  crescent::SetShortcutOverrideForTesting(&prefs, IDC_FIND, Key("Mod+Shift+6"), crescent::ShortcutPriority::kBrowser);
   bool again = false;
   crescent::MoveSavedShortcuts(service.get(), &prefs, base::BindLambdaForTesting([&](config::KeybindingsSaved) { again = true; }));
   base::RunLoop().RunUntilIdle();
@@ -1442,8 +1477,15 @@ int main(int argc, char** argv) {
   base::CommandLine::Init(argc, argv);
   CHECK(base::i18n::InitializeICU());  // GURL's IDNA tables
   TestTimeouts::Initialize();
+#if !BUILDFLAG(IS_MAC)
+  // Key names in messages are words there ("Ctrl"), not symbols.
+  base::FilePath generated;
+  CHECK(base::PathService::Get(base::DIR_GEN_TEST_DATA_ROOT, &generated));
+  ui::ResourceBundle::InitSharedInstanceWithPakPath(generated.AppendASCII("ui/strings/ui_strings_en-US.pak"));
+#endif
   base::test::TaskEnvironment task_environment;
   KeyNames();
+  ShippedKeys();
   Run();
   EveryKindOfEntryIsBound();
   AKeyRunsItsEntry();

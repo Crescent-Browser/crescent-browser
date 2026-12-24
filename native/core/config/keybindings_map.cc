@@ -158,13 +158,15 @@ constexpr PresetKey kChromePreset[] = {
     {"Mod+Alt+Left", "tab.previous", true, false, false},
     {"Mod+Alt+Down", "window.focus_next_region", true, false, false},
     {"Mod+Alt+Up", "window.focus_previous_region", true, false, false},
-    {"Mod+Shift+2", "", true, false, false},
+    {"Mod+Shift+2", "", true, false, true},
     {"Mod+E", "", true, false, false},
     // Little Crescent took Add Split View's key on macOS (Arc's New Little Arc Window).
     {"Mod+Alt+N", "split.create", true, false, false},
     // Inspect Element's key while Mod+Shift+C is Copy Clean URL: Windows has no Ctrl+Alt, which is AltGr there.
     {"Mod+Alt+C", "", false, true, false},
     {"Mod+Shift+4", "", false, false, true},
+    // Settings has no key in Chrome for Windows.
+    {"Mod+Comma", "", false, false, true},
 };
 
 // On macOS Chrome keeps these beside the menu's key (global_keyboard_shortcuts_mac.mm; the menu says Cmd+Alt+C for Inspect Element), so menus and labels go

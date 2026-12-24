@@ -40,6 +40,7 @@
 #include "components/prefs/testing_pref_service.h"
 #include "crescent/config_service.h"
 #include "crescent/hook_events.h"
+#include "crescent/smoke_files.h"
 #include "crescent/theme_choices.h"
 #include "crescent/theme_files.h"
 #include "crescent/theme_mixer.h"
@@ -94,7 +95,7 @@ std::string Read(const base::FilePath& path) {
 }
 void Write(const base::FilePath& path, const std::string& text) {
   base::CreateDirectory(path.DirName());
-  Require(base::WriteFile(path, text), "write " + path.value());
+  Require(base::WriteFile(path, text), "write " + path.AsUTF8Unsafe());
 }
 std::string Json(const base::DictValue& dict) {
   std::string out;
@@ -412,14 +413,13 @@ void SaveThenWatcher() {
 }
 
 void LinkedFolders() {
-#if BUILDFLAG(IS_POSIX)
   {
     // The themes folder itself is a link.
     Browser browser;
     const base::FilePath elsewhere = browser.Outside().AppendASCII("themes");
     Write(elsewhere.AppendASCII("harbor").AppendASCII("crescent.toml"), Harbor("#5F7894"));
     base::CreateDirectory(browser.Config());
-    Require(base::CreateSymbolicLink(elsewhere, browser.Themes()), "link themes/");
+    Require(crescent::MakeFolderLinkForTesting(elsewhere, browser.Themes()), "link themes/");
     browser.Start();
     Require(Primary("harbor") == kFirst, "read through the link");
     Write(elsewhere.AppendASCII("harbor").AppendASCII("crescent.toml"), Harbor("#A03050"));
@@ -430,6 +430,17 @@ void LinkedFolders() {
     Require(Primary("harbor") == kSecond, "as they were");
     Require(base::Move(browser.Outside().AppendASCII("away"), elsewhere), "and comes back");
     Require(WaitUntil([&] { return browser.StatusOf("harbor") && browser.StatusOf("harbor")->error.empty(); }), "read again");
+    // Another folder takes the target's place, as a tool that writes a folder anew does; an edit in that one is seen too.
+    const base::FilePath next = browser.Outside().AppendASCII("next");
+    Write(next.AppendASCII("harbor").AppendASCII("crescent.toml"), Harbor("#5F7894"));
+    Require(base::Move(elsewhere, browser.Outside().AppendASCII("before")) && base::Move(next, elsewhere), "another folder in the target's place");
+    Require(WaitUntil([] { return Primary("harbor") == kFirst; }), "the folder that took the target's place is read");
+    WatchersHeard();
+    Settle(base::Seconds(3));  // past the looks a new watch asks for: the edit is the watch's to report
+    const int events = ConfigService::ThemeWatchEventsForTesting();
+    Write(elsewhere.AppendASCII("harbor").AppendASCII("crescent.toml"), Harbor("#A03050"));
+    Require(WaitUntil([] { return Primary("harbor") == kSecond; }), "and watched");
+    Require(ConfigService::ThemeWatchEventsForTesting() > events, "by a watcher, not by a look made for another reason");
   }
   {
     // A theme folder, and a theme's file, that are links.
@@ -438,23 +449,26 @@ void LinkedFolders() {
     const base::FilePath file = browser.Outside().AppendASCII("tide.toml");
     Write(folder.AppendASCII("crescent.toml"), Harbor("#5F7894"));
     Write(file, "name = \"Tide\"\nbase = \"lumen\"\n");
-    base::CreateDirectory(browser.Theme("tide"));
-    Require(base::CreateSymbolicLink(folder, browser.Theme("harbor")) && base::CreateSymbolicLink(file, browser.ThemeFile("tide")), "links");
+    const bool may_link = crescent::SymbolicLinksAllowedForTesting("an edit of a theme's linked crescent.toml is seen");
+    base::CreateDirectory(browser.Themes());
+    if (may_link) base::CreateDirectory(browser.Theme("tide"));
+    Require(crescent::MakeFolderLinkForTesting(folder, browser.Theme("harbor")) && (!may_link || crescent::MakeSymbolicLinkForTesting(file, browser.ThemeFile("tide"))), "links");
     browser.Start();
     Write(folder.AppendASCII("crescent.toml"), Harbor("#A03050"));
     Require(WaitUntil([] { return Primary("harbor") == kSecond; }), "an edit of a linked theme folder's target");
-    Write(file, "name = \"Ebb\"\nbase = \"lumen\"\n");
-    Require(WaitUntil([] { return crescent::FindUserTheme("tide") && crescent::FindUserTheme("tide")->data.name == u"Ebb"; }), "an edit of a linked file's target");
+    if (may_link) {
+      Write(file, "name = \"Ebb\"\nbase = \"lumen\"\n");
+      Require(WaitUntil([] { return crescent::FindUserTheme("tide") && crescent::FindUserTheme("tide")->data.name == u"Ebb"; }), "an edit of a linked file's target");
+    }
     // A link made while running is followed from then on.
     const base::FilePath later = browser.Outside().AppendASCII("later");
     Write(later.AppendASCII("crescent.toml"), "name = \"Later\"\nbase = \"lumen\"\n");
-    Require(base::CreateSymbolicLink(later, browser.Theme("later")), "a new link");
+    Require(crescent::MakeFolderLinkForTesting(later, browser.Theme("later")), "a new link");
     Require(WaitUntil([] { return crescent::FindUserTheme("later") != nullptr; }), "listed");
     Settle(base::Milliseconds(1400));
     Write(later.AppendASCII("crescent.toml"), "name = \"Much Later\"\nbase = \"lumen\"\n");
     Require(WaitUntil([] { return crescent::FindUserTheme("later") && crescent::FindUserTheme("later")->data.name == u"Much Later"; }), "and its target watched");
   }
-#endif
 }
 
 void NoOmarchy() {
@@ -637,6 +651,8 @@ void HookStaysQuiet() {
     Require(false, std::string("a choice runs it") + (after ? ": the watcher missed the hook (it runs after ReloadAll)" : ": it does not run after ReloadAll either"));
   }
   events.Detach(browser.service);
+#else
+  std::cout << "SKIPPED (no hooks on Windows): editing a theme runs no theme-changed hook\n";
 #endif
 }
 
@@ -955,11 +971,10 @@ void LinksToNowhere() {
   Require(schedule == "5 10 20 40 80 160 300 300 300 ", "the waits: " + schedule);
   waits.Reset();
   Require(waits.Next() == base::Seconds(5) && waits.Next() == base::Seconds(10), "from the start again after a change");
-#if BUILDFLAG(IS_POSIX)
   Browser browser;
   const base::FilePath away = browser.Outside().AppendASCII("harbor");
   base::CreateDirectory(browser.Themes());
-  Require(base::CreateSymbolicLink(away, browser.Theme("harbor")), "a theme folder that is not mounted yet");
+  Require(crescent::MakeFolderLinkForTesting(away, browser.Theme("harbor")), "a theme folder that is not mounted yet");
   crescent::ConfigServiceOptions options;
   options.config_folder = browser.Config();
   options.defaults_folder = crescent::ShippedDefaultsForTesting();
@@ -985,7 +1000,6 @@ void LinksToNowhere() {
   service.reset();
   base::RunLoop().RunUntilIdle();
   crescent::SetUserThemes({});
-#endif
 }
 
 void ListsAreBounded() {

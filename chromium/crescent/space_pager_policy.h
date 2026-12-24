@@ -10,6 +10,8 @@
 #pragma once
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
+#include <cstdlib>
 #include <memory>
 #include <optional>
 
@@ -86,6 +88,98 @@ inline int SpacePagerTarget(double offset, double velocity, int width, bool has_
   const bool flick = fast && towards && std::abs(offset) >= m.flick_distance;
   return far || flick ? direction : 0;
 }
+
+// Windows sends a touchpad's two fingers, a tilt wheel and a horizontal wheel as wheel messages: one axis each, in units of a
+// wheel notch, with no begin, no end and no mark on momentum. A short pause ends the gesture, and it steps at most once.
+struct SpaceWheelMetrics {
+  int notch = 120;                     // A tilt or horizontal wheel sends whole ones (ui::MouseWheelEvent::kWheelDelta).
+  double dip_per_delta = 100.0 / 120;  // As far as a list scrolls for the same delta.
+  int decide = 30;                     // Delta, both axes together, before a touchpad's gesture is sideways or not.
+  int vertical_again = 90;             // Delta of vertical messages in a row, after a step, that is a scroll of its own.
+  int64_t pause_ms = 200;
+};
+
+enum class SpaceWheelUse {
+  kLeave,   // Not the swipe's: a vertical scroll.
+  kTake,    // The gesture's, with nothing to do.
+  kFollow,  // The lists follow `travel`.
+  kNotch,   // A wheel's tick: one step towards `direction`.
+};
+struct SpaceWheelResult {
+  SpaceWheelUse use = SpaceWheelUse::kLeave;
+  double travel = 0;  // In all, DIP; positive: to the right, towards the previous Space.
+  int direction = 0;  // -1 for the previous Space, +1 for the next.
+};
+
+// One for the whole browser: after a step to another Profile the rest of the gesture arrives at that Profile's window.
+class SpaceWheelGesture {
+ public:
+  // `x`: positive to the right, as Windows counts it (natural scrolling: the fingers go left). `y`: positive up.
+  SpaceWheelResult Add(int x, int y, int64_t time_ms, const SpaceWheelMetrics& m = {}) {
+    if (state_ != State::kIdle && time_ms - last_ms_ >= m.pause_ms) Reset();
+    last_ms_ = time_ms;
+    if (x == 0 && y == 0) return {state_ == State::kSideways || state_ == State::kSpent || state_ == State::kNotched ? SpaceWheelUse::kTake : SpaceWheelUse::kLeave};
+    switch (state_) {
+      case State::kVertical:
+        return {};
+      case State::kSpent:
+        vertical_run_ = x != 0 ? 0 : vertical_run_ + std::abs(y);
+        if (vertical_run_ < m.vertical_again) return {SpaceWheelUse::kTake};
+        state_ = State::kVertical;
+        return {};
+      case State::kNotched:  // A wheel has no momentum: turned back it steps back, and a vertical turn is a scroll at once.
+        if (x == 0) {
+          state_ = State::kVertical;
+          return {};
+        }
+        if (x % m.notch == 0 && (x > 0) != (notch_ > 0)) return Notch(x);
+        return {SpaceWheelUse::kTake};
+      case State::kSideways:
+        sum_x_ += x;
+        return Follow(m);
+      case State::kIdle:
+        if (y == 0 && x % m.notch == 0) return Notch(x);
+        state_ = State::kUndecided;
+        [[fallthrough]];
+      case State::kUndecided:
+        sum_x_ += x;
+        abs_x_ += std::abs(x);
+        abs_y_ += std::abs(y);
+        if (abs_x_ + abs_y_ < m.decide) return {x != 0 ? SpaceWheelUse::kTake : SpaceWheelUse::kLeave};
+        if (abs_x_ > 2 * abs_y_ && sum_x_ != 0) {
+          state_ = State::kSideways;
+          return Follow(m);
+        }
+        state_ = State::kVertical;
+        return {};
+    }
+    return {};
+  }
+  bool idle(int64_t time_ms, const SpaceWheelMetrics& m = {}) const { return state_ == State::kIdle || time_ms - last_ms_ >= m.pause_ms; }
+  bool following() const { return state_ == State::kSideways; }
+  // The gesture has stepped, or may not: what is left of it is taken and does nothing.
+  void Spend(int64_t time_ms) {
+    Reset();
+    state_ = State::kSpent;
+    last_ms_ = time_ms;
+  }
+  // There is nothing to swipe to: the gesture is left alone.
+  void Leave() { state_ = State::kVertical; }
+  void Reset() { *this = SpaceWheelGesture(); }
+
+ private:
+  enum class State { kIdle, kUndecided, kSideways, kSpent, kNotched, kVertical };
+  SpaceWheelResult Notch(int x) {
+    state_ = State::kNotched;
+    notch_ = x > 0 ? 1 : -1;
+    return {SpaceWheelUse::kNotch, 0, notch_};
+  }
+  SpaceWheelResult Follow(const SpaceWheelMetrics& m) const { return {SpaceWheelUse::kFollow, -sum_x_ * m.dip_per_delta}; }
+
+  State state_ = State::kIdle;
+  int64_t last_ms_ = 0;
+  int sum_x_ = 0, abs_x_ = 0, abs_y_ = 0, vertical_run_ = 0, notch_ = 0;
+};
 
 // The stop after `index` going `direction`, among `count` stops in order;
 // wraps around only when there are more than two.

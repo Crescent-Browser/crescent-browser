@@ -199,7 +199,7 @@ test('Keep as Pin gives the page a new identity, and the old one goes from every
   const gone = between(windowPins, 'void NotifyPinGone(', '\n}\n');
   assert.match(gone, /notes\.push_back\(\{profile->GetWeakPtr\(\), nullptr, std::move\(facts\), PinChangeKind::kGone\}\);\s*PostFlush\(/);
   // Every report waits by the queue rule live_script_smoke runs, so none takes the place of a waiting "gone".
-  assert.match(between(windowPins, 'void NotifyPinChanged(content::WebContents* contents, PinChangeKind kind) {', '\n}\n'), /QueuePinReport\(Notes\(\), PinNote\{/);
+  assert.match(between(windowPins, 'void NotifyPinChanged(content::WebContents* contents, PinChangeKind kind) {', '\n}\n'), /PinNote note\{[^]*QueuePinReport\(Notes\(\), std::move\(note\)/);
   // The engine lets the other windows' copies go itself, as the pass lets a copy go.
   assert.match(between(adapter, 'void LetGoOfCopy(size_t index, bool keep_page) override {', '\n  }\n'), /LetGoOfPinCopy\(contents, keep_page\);/);
   assert.match(between(windowPins, 'void LetGoOfPinCopy(', '\n}\n'), /LetCopyGo\(window, tab, TabArchiveIdentity\(contents\), keep_page, \/\*gone=\*\/true\);/);

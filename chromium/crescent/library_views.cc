@@ -1,5 +1,6 @@
 // Copyright 2026 Crescent Authors. MIT License.
 #include <iterator>
+#include "build/build_config.h"
 #include "crescent/boost_views.h"
 #include "crescent/subtle_scroll.h"
 #include "base/trace_event/trace_event.h"
@@ -164,6 +165,7 @@
 #include "ui/views/widget/widget_observer.h"
 #include "ui/views/controls/textfield/textfield_controller.h"
 #include "ui/views/layout/box_layout.h"
+#include "ui/views/layout/layout_provider.h"
 #include "ui/views/window/dialog_delegate.h"
 #include "ui/views/view_utils.h"
 // The list inside the sidebar (SidebarDownloadsPanel).
@@ -297,6 +299,7 @@ void ConfirmDelete(DownloadOwner owner, std::string guid) {
   const auto path = item->GetFullPath();
   auto dialog = std::make_unique<views::DialogDelegate>();
   dialog->SetTitle(u"Delete downloaded file?");
+  dialog->set_margins(views::LayoutProvider::Get()->GetDialogInsetsForContentType(views::DialogContentType::kText, views::DialogContentType::kText));
   dialog->SetModalType(ui::mojom::ModalType::kWindow);
   dialog->SetButtonLabel(ui::mojom::DialogButton::kOk, u"Delete File");
   auto text = std::make_unique<views::Label>(u"Permanently delete “" +
@@ -304,6 +307,7 @@ void ConfirmDelete(DownloadOwner owner, std::string guid) {
   text->SetAllowCharacterBreak(true);
   text->SetMultiLine(true);
   text->SetMaximumWidth(380);
+  text->SetHorizontalAlignment(gfx::ALIGN_LEFT);
   text->SetSubpixelRenderingEnabled(false);
   dialog->SetContentsView(std::move(text));
   dialog->SetAcceptCallback(base::BindOnce([](DownloadOwner owner, std::string guid, base::FilePath path) {
@@ -313,6 +317,7 @@ void ConfirmDelete(DownloadOwner owner, std::string guid) {
       if (success || !window) return;
       auto error = std::make_unique<views::DialogDelegate>();
       error->SetTitle(u"File could not be deleted");
+      error->set_margins(views::LayoutProvider::Get()->GetDialogInsetsForContentType(views::DialogContentType::kText, views::DialogContentType::kText));
       error->SetModalType(ui::mojom::ModalType::kWindow);
       error->SetButtons(static_cast<int>(ui::mojom::DialogButton::kOk));
       error->SetContentsView(std::make_unique<views::Label>(u"The file may have moved or its permissions changed."));
@@ -1445,7 +1450,8 @@ class DownloadsView : public views::View, public views::TextfieldController,
       spacer->SetPreferredSize(gfx::Size(144,150));tile_layout->SetFlexForView(spacer,1);
     }
     if (rows_->children().empty()) {
-      auto* label = rows_->AddChildView(std::make_unique<views::Label>(u"No recent downloads"));
+      auto* label = rows_->AddChildView(std::make_unique<views::Label>(
+          filter_.count() || (search_ && !search_->GetText().empty()) ? u"No matching downloads." : u"No recent downloads"));
       label->SetSubpixelRenderingEnabled(false);
     }
     // An open warning gets room to show whole.
@@ -2413,6 +2419,7 @@ class SpaceRowGhost : public views::View {
   auto* label=row->AddChildView(std::make_unique<views::Label>(title));
   label->SetSubpixelRenderingEnabled(false);label->SetAutoColorReadabilityEnabled(false);label->SetEnabledColor(SkColor(tokens.panel_text));
   label->SetElideBehavior(gfx::ELIDE_TAIL);
+  label->SetHorizontalAlignment(gfx::ALIGN_LEFT);
   row_layout->SetFlexForView(label,1);
   reason_=AddChildView(std::make_unique<views::Label>());
   reason_->SetFontList(gfx::FontList().DeriveWithSizeDelta(-2));
@@ -2544,6 +2551,37 @@ class SpacesTabFeed : public TabStripModelObserver {
   base::RepeatingCallback<void(TabStripModel*)> today_changed_;
   std::map<raw_ptr<TabStripModel>,int> observed_;  // each strip watched, and how many of its tabs were pinned
 };
+// The board scrolls sideways only: on Windows a mouse wheel moves it too.
+class BoardScrollView : public views::ScrollView {
+ METADATA_HEADER(BoardScrollView,views::ScrollView)
+ public:
+#if BUILDFLAG(IS_WIN)
+ bool OnMouseWheel(const ui::MouseWheelEvent& event) override {
+  if(!contents()) return false;
+  const float limit=std::max(0,contents()->width()-GetVisibleRect().width());
+  const gfx::PointF before=CurrentOffset();
+  const float x=std::clamp(before.x()-SidewaysWheelDelta(event.x_offset(),event.y_offset()),0.f,limit);
+  if(x==before.x()) return false;
+  ScrollToOffset(gfx::PointF(x,before.y()));
+  return true;
+ }
+#endif
+};
+BEGIN_METADATA(BoardScrollView)
+END_METADATA
+// A card's list: a wheel it cannot use goes on to the board.
+class BoardListScrollView : public views::ScrollView {
+ METADATA_HEADER(BoardListScrollView,views::ScrollView)
+ public:
+#if BUILDFLAG(IS_WIN)
+ bool OnMouseWheel(const ui::MouseWheelEvent& event) override {
+  if(!contents() || !ListKeepsWheel(event.x_offset(),event.y_offset(),CurrentOffset().y(),contents()->height(),GetVisibleRect().height())) return false;
+  return views::ScrollView::OnMouseWheel(event);
+ }
+#endif
+};
+BEGIN_METADATA(BoardListScrollView)
+END_METADATA
 // The lifted card is about 3% larger than its place.
 constexpr float kCardLiftScale=1.03f;
 constexpr auto kCardSlide=base::Milliseconds(150);
@@ -2556,7 +2594,7 @@ class SpacesPage : public views::View, public ui::EventObserver, public views::W
   feed_->Sync();
   // The time left on the snoozed rows counts down, and a pin comes due while the page is open: looked at as slowly as the sidebar's own Snoozed section is (CheckSnoozed).
   snooze_tick_.Start(FROM_HERE,base::Seconds(20),this,&SpacesPage::CheckSnoozed);
-  auto scroll=std::make_unique<views::ScrollView>();
+  auto scroll=std::make_unique<BoardScrollView>();
   scroll->SetBackgroundColor(std::nullopt);scroll->SetUseContentsPreferredSize(true);
   // A bar that stays: the sideways scroll must be seen. The cards' own lists scroll up and down.
   // Crescent's own bar (not one painted through NativeTheme): it stays in view while the cards overflow.
@@ -3730,7 +3768,7 @@ SpaceCard* BuildSpaceCard(SpacesPage* page,BrowserWindowInterface* browser,views
     button->SetImageModel(views::Button::STATE_DISABLED,ui::ImageModel::FromVectorIcon(kBrushFilledIcon,SkColorSetA(tokens.text,90),16));
   },base::Unretained(brush)));
 
-  auto items=std::make_unique<views::ScrollView>();crescent::UseSubtleScrollBars(items.get());items->SetBackgroundColor(std::nullopt);
+  auto items=std::make_unique<BoardListScrollView>();crescent::UseSubtleScrollBars(items.get());items->SetBackgroundColor(std::nullopt);
   // The rows are as wide as the card; a long title ends in an ellipsis, never a bar.
   items->SetHorizontalScrollBarMode(views::ScrollView::ScrollBarMode::kDisabled);
   // The card's rows: a list that builds views only for the rows that show (sidebar_row_list.h). A click on a row does what ActivateCardRow says; a press, a drag and a release are the page's.

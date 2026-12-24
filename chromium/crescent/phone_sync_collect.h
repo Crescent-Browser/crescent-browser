@@ -92,6 +92,8 @@ struct CollectedProfile {
   bool emptied_on_purpose = false;
   // The Spaces (comma-separated, newest last) the person deleted from the Profile (kProfileTrashedSpacePref), whether the Profile has a Space again, a window open or neither: PublishSnapshot::removed_spaces.
   std::string removed_space;
+  // The identities of the pins removed from the Profile here (kRemovedPinsPref): PublishSnapshot::removed_pins. Only a Profile that is read needs them.
+  std::set<std::string> removed_pins;
 };
 
 // A registry record of a Space as the collector reads it (both readers, the open window's and the Preferences file's, use this one): its id, name, icon and whether it is a stand-in.

@@ -109,7 +109,8 @@ void NotifyPinGone(Profile* profile, const std::string& identity);
 void LetGoOfPinCopy(content::WebContents* contents, bool keep_page);
 
 // Does now what a pin change leaves for a moment later: the pass over the changes NotifyPinChanged reported (the other windows brought in step, the Profile's kept pins
-// updated) and the reading of the kept pins' order. For a caller that changed pins and reads RetainedProfilePins in the same task (phone sync's apply).
+// updated), the reading of the kept pins' order, and the writing of the kept pins to the preferences (which CommitPendingWrite then puts on disk). For a caller that changed
+// pins and reads RetainedProfilePins in the same task (phone sync's apply).
 void FlushPinSync();
 
 // A new unloaded pin of Space `space` that no window holds yet: every normal window of the Profile gets it by the path copies take, so that a window filled
@@ -172,8 +173,11 @@ inline PinRecord RetainedPinRecord(const RetainedPin& pin, size_t position) {
 
 // The pins of a Profile as the Profile has them, whatever windows are open: the ones a new window copies, in order. They are kept up to date one pin at a time as pins are made,
 // changed or removed, and never shrunk by a window that lacks some (a Today tab torn off into a window of its own, a window that closes), so this is what the person has pinned
-// and a single window's tab strip is not. nullopt when the Profile has no such record yet (no window has held a pin since the browser started).
+// and a single window's tab strip is not. The record outlives the browser (crescent/kept_pins.h): a pin the session did not bring back to a window is still the Profile's.
+// nullopt when the Profile has no such record yet (no pin kept by an earlier run, and no window has held one since this one started).
 std::optional<std::vector<RetainedPin>> RetainedProfilePins(Profile* profile);
+// The identities of the pins removed from the Profile here (workspace_registry.h: kRemovedPinsPref), those not yet written included.
+std::set<std::string> RemovedProfilePins(Profile* profile);
 // The layout of a split view the Profile keeps pins of, by the id a RetainedPin's `split` names it by; nullopt when it keeps none.
 std::optional<split_tabs::SplitTabVisualData> RetainedSplitLayout(Profile* profile, const std::string& split);
 

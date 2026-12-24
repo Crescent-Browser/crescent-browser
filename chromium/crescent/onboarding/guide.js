@@ -54,6 +54,10 @@ if (window.chrome?.send) {
       cap.textContent = state.keys?.[cap.dataset.key] || 'Unassigned';
     }
     $('hub-status').textContent = hubStatus[state.hub] || hubStatus.local;
+    if (state.syncAvailable === false) {
+      $('hub-status').textContent = 'Sync is not on Windows yet. Your Spaces, folders and pins stay on this computer.';
+      $('sync-how').hidden = true;
+    }
   };
   chrome.send('getGuide', ['welcome-guide']);
 } else {

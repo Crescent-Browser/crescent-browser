@@ -307,6 +307,8 @@ class ConfigService {
   // Tests only: `hook` runs once on the file sequence, in the next reload, after it has read the files and before anything else follows (a folder that a linked
   // local/ leads to can then be moved away at just that moment).
   static void AfterNextReadsForTesting(base::OnceClosure hook);
+  // What the watchers of linked themes have reported, errors not counted.
+  static int ThemeWatchEventsForTesting();
   // Tests only: DefaultsFolderForApp gives this folder (empty: the app's own again).
   static void SetDefaultsFolderForTesting(const base::FilePath& folder);
 

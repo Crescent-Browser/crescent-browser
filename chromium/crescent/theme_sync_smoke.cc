@@ -33,6 +33,7 @@
 #include "base/test/test_simple_task_runner.h"
 #include "base/test/test_timeouts.h"
 #include "crescent/config_sync_link.h"
+#include "crescent/smoke_files.h"
 #include "crescent/theme_sync_files.h"
 #include "crescent/theme_sync_host.h"
 #include "crescent/theme_test_support.h"
@@ -521,8 +522,8 @@ void Pump(base::test::TaskEnvironment& tasks, Computer& c, base::TimeDelta lengt
   }
 }
 
+void SetMode(const base::FilePath& path, int mode) { CHECK(crescent::SetModeForTesting(path, mode)); }
 #if BUILDFLAG(IS_POSIX)
-void SetMode(const base::FilePath& path, int mode) { CHECK(base::SetPosixFilePermissions(path, mode)); }
 int Mode(const base::FilePath& path) {
   int mode = 0;
   return base::GetPosixFilePermissions(path, &mode) ? mode : -1;
@@ -662,7 +663,7 @@ void Run(base::test::TaskEnvironment& tasks) {
   const base::FilePath elsewhere = root.AppendASCII("elsewhere");
   CHECK(base::CreateDirectory(elsewhere));
   CHECK(base::WriteFile(elsewhere.AppendASCII("crescent.toml"), Toml("Linked")));
-  CHECK(base::CreateSymbolicLink(elsewhere, a.Folder("linked")));
+  CHECK(crescent::MakeFolderLinkForTesting(elsewhere, a.Folder("linked")));
   settle();
   Check(hub.Record("linked").kind == sync::ThemeRecord::Kind::kNone && !b.Has("linked") && !a.Synced("linked"), "a linked theme stays here");
   CHECK(base::DeleteFile(a.Folder("linked")));
@@ -781,7 +782,7 @@ void Run(base::test::TaskEnvironment& tasks) {
   Computer c(&hub, root.AppendASCII("c"));
   const base::FilePath linked_themes = root.AppendASCII("dotfiles");
   CHECK(base::CreateDirectory(linked_themes));
-  CHECK(base::CreateSymbolicLink(linked_themes, c.Themes()));
+  CHECK(crescent::MakeFolderLinkForTesting(linked_themes, c.Themes()));
   c.place.on = true;
   const int before_c = hub.commands;
   c.Start();
@@ -875,7 +876,6 @@ void BackupsAreCareful(const base::FilePath& root) {
   CHECK(base::DeletePathRecursively(toml));
   CHECK(base::DeleteFile(a.Folder("x").AppendASCII("crescent.toml.sync-new")));
 
-#if BUILDFLAG(IS_POSIX)
   // A theme folder that cannot be written: however often it is tried, no copy is added and none is dropped.
   a.Save("x", "Locked");
   CHECK(base::DeleteFile(colors));
@@ -905,7 +905,6 @@ void BackupsAreCareful(const base::FilePath& root) {
   SetMode(a.Themes(), 0700);
   SetMode(a.Folder("y"), 0700);
   Check(a.Is("y", "Y") && a.BackupNames("y").empty(), "leaves no copies behind");
-#endif
 
   // A theme removed twice as it was is one copy; with another file in it, two.
   Check(crescent::RemoveTheme(a.config, crypto, "y", sync::ThemeHash(crypto, Content("Y")), base::Time::Now()) == ThemeWrite::kDone, "removed");
@@ -952,7 +951,6 @@ void InterruptedTakes(base::test::TaskEnvironment& tasks, const base::FilePath& 
   Check(a.Is("x", "Old") && !base::PathExists(light_new) && a.Memory().taking.empty() && a.Synced("x"), "the copy is put back");
   Check(a.Kept("x", "New"), "and what was there is kept");
 
-#if BUILDFLAG(IS_POSIX)
   // While it cannot be put back, the folder is left out of sync and said to be.
   a.host.reset();
   cut_short();
@@ -964,7 +962,6 @@ void InterruptedTakes(base::test::TaskEnvironment& tasks, const base::FilePath& 
   SetMode(a.Folder("x"), 0700);
   tasks.FastForwardBy(base::Minutes(6));
   Check(a.Is("x", "Old") && a.Synced("x") && pair.hub.commands == commands && a.Memory().taking.empty(), "finished once it can be");
-#endif
 
   // Cut short while sync is then switched off: the theme is made whole all the same.
   a.host.reset();
@@ -976,7 +973,6 @@ void InterruptedTakes(base::test::TaskEnvironment& tasks, const base::FilePath& 
   a.Switch(true);
   Settle(tasks);
 
-#if BUILDFLAG(IS_POSIX)
   // The take is saved before any file is replaced: where it cannot be saved, nothing is.
   const base::FilePath b_data = pair.b.memory.DirName();
   SetMode(b_data, 0500);
@@ -986,7 +982,6 @@ void InterruptedTakes(base::test::TaskEnvironment& tasks, const base::FilePath& 
   SetMode(b_data, 0700);
   tasks.FastForwardBy(base::Minutes(6));
   Check(pair.b.Is("x", "While b cannot save") && pair.b.Memory().taking.empty(), "and is made once it can be");
-#endif
 
   // New files of a take that was never recorded replaced nothing: they go, and the theme syncs.
   CHECK(base::WriteFile(light_new, ""));
@@ -1062,7 +1057,6 @@ void FlickedDuringAPass(base::test::TaskEnvironment& tasks, const base::FilePath
 
 // A theme that cannot be written is said so, and tried again after longer and longer.
 void CannotWrite(base::test::TaskEnvironment& tasks, const base::FilePath& root) {
-#if BUILDFLAG(IS_POSIX)
   Pair pair(root);
   Computer& a = pair.a;
   Computer& b = pair.b;
@@ -1105,7 +1099,6 @@ void CannotWrite(base::test::TaskEnvironment& tasks, const base::FilePath& root)
   SetMode(b.Themes(), 0700);
   tasks.FastForwardBy(base::Minutes(6));
   Check(b.Is("z", "Z") && b.Synced("z"), "and made later");
-#endif
 }
 
 // A send that did not take is remembered; the vault growing afterwards rewrites neither the memory nor the marker.
@@ -1209,6 +1202,8 @@ void Permissions(base::test::TaskEnvironment& tasks, const base::FilePath& root)
     Check(Mode(a.Folder("x").AppendASCII("crescent.toml")) == (0644 & ~mask) && Mode(a.Folder("x").AppendASCII("light.mode")) == (0644 & ~mask), "taken files" + what);
     umask(before);
   }
+#else
+  printf("SKIPPED (Windows has no file modes or umask): what sync writes has the permissions of a theme made by hand\n");
 #endif
 }
 

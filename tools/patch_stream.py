@@ -9,6 +9,7 @@ apply and last to first to undo; only then is the real tree written. A file in
 two patches, a stale patch left over, or a stack that doesn't hold is caught
 before anything is written.
 """
+import os
 import re
 import shutil
 import subprocess
@@ -17,6 +18,9 @@ from pathlib import Path
 
 _DIFF = re.compile(r'^diff --git a/(.+?) b/(.+)$', re.M)
 _SIDE = re.compile(r'^(?:--- a/|\+\+\+ b/)(.+)$', re.M)
+# Git for Windows ships with core.autocrlf on, which would write CRLF into patched files (the scratch folder has no settings of
+# its own) and break stacked patches and digests. Chromium's paths also need core.longpaths there.
+_GIT = ['git'] + (['-c', 'core.autocrlf=false', '-c', 'core.eol=lf', '-c', 'core.longpaths=true'] if os.name == 'nt' else [])
 
 
 def files_of(patches):
@@ -24,7 +28,7 @@ def files_of(patches):
     delete) and from plain `---`/`+++` headers, which the hand-written patches use."""
     names = set()
     for patch in patches:
-        text = Path(patch).read_text(errors='replace')
+        text = Path(patch).read_text(encoding='utf-8', errors='replace')
         if re.search(r'^diff --git "', text, re.M):
             # git quotes a path with spaces or non-ASCII characters; this reader does not decode them, and silently
             # skipping such a file would leave it out of every check.
@@ -39,14 +43,15 @@ def _safe_names(names):
     """Raises ValueError for a path in a patch that is absolute, climbs out with `..`, or has an empty part: `git apply` in a
     scratch folder (no repository around it) would skip it and exit 0, and copying it would write outside the folder."""
     for name in names:
-        if not name or name.startswith('/') or '\0' in name or any(part in ('', '.', '..') for part in name.split('/')):
+        windows = os.name == 'nt' and ('\\' in name or ':' in name)  # a backslash climbs like a slash there, and C:x leaves too
+        if not name or name.startswith('/') or '\0' in name or windows or any(part in ('', '.', '..') for part in name.split('/')):
             raise ValueError(f'Unsafe path in a patch: {name!r}')
 
 
 def _git_apply(cwd, patch, reverse):
     # git runs in `cwd` (a scratch folder, or the checkout): a relative patch path would be looked for there
-    command = ['git', 'apply'] + (['--reverse'] if reverse else []) + [str(Path(patch).resolve())]
-    return subprocess.run(command, cwd=cwd, capture_output=True, text=True)
+    command = _GIT + ['apply'] + (['--reverse'] if reverse else []) + [str(Path(patch).resolve())]
+    return subprocess.run(command, cwd=cwd, capture_output=True, text=True, encoding='utf-8', errors='replace')
 
 
 def check(source, patches, reverse=False):
@@ -77,7 +82,8 @@ def apply(source, patches):
     """Applies the stack to `source`, first to last; call `check` first. Returns
     (True, '') or (False, the failing patch and message)."""
     for patch in patches:
-        result = subprocess.run(['git', '-C', str(source), 'apply', str(Path(patch).resolve())], capture_output=True, text=True)
+        result = subprocess.run(_GIT + ['-C', str(source), 'apply', str(Path(patch).resolve())],
+                                capture_output=True, text=True, encoding='utf-8', errors='replace')
         if result.returncode:
             return False, f'{Path(patch).name}: {result.stderr.strip()}'
     return True, ''

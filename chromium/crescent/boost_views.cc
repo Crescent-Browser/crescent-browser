@@ -64,6 +64,7 @@
 #include "ui/views/controls/textfield/textfield_controller.h"
 #include "ui/views/focus/focus_manager.h"
 #include "ui/views/layout/box_layout.h"
+#include "ui/views/layout/layout_provider.h"
 #include "ui/views/view.h"
 #include "ui/views/window/dialog_delegate.h"
 #include "url/gurl.h"
@@ -520,12 +521,14 @@ void ShowDeleteBoost(BrowserWindowInterface* browser, std::string id, base::Once
   if (!found) return;
   auto dialog = std::make_unique<views::DialogDelegate>();
   dialog->SetTitle(u"Delete this Boost?");
+  dialog->set_margins(views::LayoutProvider::Get()->GetDialogInsetsForContentType(views::DialogContentType::kText, views::DialogContentType::kText));
   dialog->SetModalType(ui::mojom::ModalType::kWindow);
   dialog->SetButtonLabel(ui::mojom::DialogButton::kOk, u"Delete");
   auto text = std::make_unique<views::Label>(u"“" + base::UTF8ToUTF16(found->name) + u"” on " + base::UTF8ToUTF16(found->host) +
                                              u" will be removed from this Profile. It cannot be undone.");
   text->SetMultiLine(true);
   text->SetMaximumWidth(360);
+  text->SetHorizontalAlignment(gfx::ALIGN_LEFT);
   text->SetAllowCharacterBreak(true);
   text->SetSubpixelRenderingEnabled(false);
   dialog->SetContentsView(std::move(text));

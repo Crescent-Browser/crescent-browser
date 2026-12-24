@@ -284,13 +284,13 @@ class Review(unittest.TestCase):
 @unittest.skipUnless((ROOT / '.cache/chromium/src/.git').exists(), 'no Chromium checkout')
 class PinnedRevision(unittest.TestCase):
     def test_the_rule_reproduces_patch_0003_exactly(self):
-        pin = json.loads((ROOT / 'tools/chromium-target.json').read_text())
+        pin = json.loads((ROOT / 'tools/chromium-target.json').read_text(encoding='utf-8'))
         patch = ROOT / 'chromium/patches/0003-crescent-product-strings.patch'
         revision = pin['revision']
         source = ROOT / '.cache/chromium/src'
         if gen.git_text(source, revision, gen.FILES[0]) is None:
             self.skipTest('the checkout does not have the pinned revision')
-        patch_text = patch.read_text()
+        patch_text = patch.read_text(encoding='utf-8')
         if f"a/{gen.FILES[0]}" not in patch_text:
             self.skipTest('patch 0003 is no longer a diff of these files')
         self.assertEqual(gen.check(source, revision, patch), [])

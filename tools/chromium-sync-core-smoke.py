@@ -15,7 +15,7 @@ import sys
 
 root = Path(__file__).resolve().parents[1]
 out = root / '.cache/chromium/src/out/Crescent'
-SUITES = ('phone_sync_smoke', 'phone_sync_collect_smoke', 'phone_sync_snooze_smoke', 'phone_sync_delete_smoke', 'profile_delete_smoke', 'content_blocking_smoke', 'sync_network_smoke', 'vpn_route_smoke', 'sync_header_smoke', 'sync_vectors_smoke', 'sync_core_smoke', 'sync_desktop_smoke', 'sync_publisher_smoke', 'sync_apply_smoke', 'sync_link_smoke', 'sync_two_desktop_smoke', 'sync_observer_smoke', 'sync_theme_smoke', 'sync_record_smoke', 'sync_entry_smoke', 'sync_config_link_smoke', 'sync_dev_record_smoke', 'config_link_smoke', 'sync_icon_smoke', 'theme_sync_smoke', 'site_icon_store_smoke', 'sync_hub_move_smoke', 'sync_hosting_smoke', 'sync_hosting_move_smoke', 'sync_sweep_smoke', 'hub_move_smoke', 'hub_move_hosted_smoke', 'hosted_move_smoke', 'plan_end_smoke', 'plan_end_text_smoke', 'hosted_follow_smoke', 'keychain_retry_smoke', 'hosted_move_text_smoke', 'hub_chip_smoke', 'theme_popover_smoke', 'mac_sync_smoke', 'sync_capi_smoke', 'sync_e2e_smoke', 'command_layer_smoke', 'snapshot_smoke',
+SUITES = ('phone_sync_smoke', 'phone_sync_collect_smoke', 'phone_sync_snooze_smoke', 'phone_sync_delete_smoke', 'prefs_on_disk_smoke', 'profile_delete_smoke', 'content_blocking_smoke', 'sync_network_smoke', 'vpn_route_smoke', 'sync_header_smoke', 'sync_vectors_smoke', 'sync_core_smoke', 'sync_desktop_smoke', 'sync_publisher_smoke', 'sync_apply_smoke', 'sync_link_smoke', 'sync_two_desktop_smoke', 'sync_observer_smoke', 'sync_theme_smoke', 'sync_record_smoke', 'sync_entry_smoke', 'sync_config_link_smoke', 'sync_dev_record_smoke', 'config_link_smoke', 'sync_icon_smoke', 'theme_sync_smoke', 'site_icon_store_smoke', 'sync_hub_move_smoke', 'sync_hosting_smoke', 'sync_hosting_move_smoke', 'sync_sweep_smoke', 'hub_move_smoke', 'hub_move_hosted_smoke', 'hosted_move_smoke', 'plan_end_smoke', 'plan_end_text_smoke', 'hosted_follow_smoke', 'keychain_retry_smoke', 'hosted_move_text_smoke', 'hub_chip_smoke', 'theme_popover_smoke', 'mac_sync_smoke', 'sync_capi_smoke', 'sync_e2e_smoke', 'command_layer_smoke', 'snapshot_smoke',
           'sync_store_smoke', 'sync_http_host_smoke', 'sync_host_e2e_smoke', 'sync_sealed_store_smoke', 'sync_hub_service_smoke')
 if sys.platform != 'win32':  # fs_smoke (the file layer, native/core/fs) and config_sync_files_smoke, config_entries_smoke and sync_entry_files_smoke (which use it) are GN targets where there is POSIX, as in chromium/crescent/BUILD.gn: sync_core_smokes builds it there
     SUITES += ('fs_smoke', 'config_sync_files_smoke', 'config_entries_smoke', 'sync_entry_files_smoke')
@@ -30,6 +30,7 @@ if not args.no_build:
     subprocess.run([sys.executable, str(root / 'tools/build-chromium.py'), '--target', 'sync_core_smokes'], check=True)
 env = dict(os.environ, CRESCENT_VECTORS_DIR=str(root / 'packages/protocol/vectors'), CRESCENT_SYNC_TEST_DIR=str(root / 'native/core/sync/test'))
 total = 0
+failed = []  # every suite runs: one that fails says nothing about the others
 for name in SUITES:
     binary = out / name
     if not binary.is_file():
@@ -39,7 +40,11 @@ for name in SUITES:
     counted = re.fullmatch(r'(\d+) checks, 0 failures', last)
     if run.returncode != 0 or not (counted or last == 'sync header test passed'):
         print(run.stdout[-2000:], run.stderr[-2000:], sep='\n')
-        sys.exit(f'FAIL {name}: exit {run.returncode}: {last}')
+        failed.append(name)
+        print(f'FAIL {name}: exit {run.returncode}: {last}')
+        continue
     total += int(counted.group(1)) if counted else 0
     print(f'{name}: {last}')
+if failed:
+    sys.exit(f'{len(failed)} of {len(SUITES)} suites failed: ' + ', '.join(failed))
 print(f'SYNC_CORE_CHROMIUM_SMOKES_PASS ({len(SUITES)} suites, {total} checks; Chromium clang, libc++, BoringSSL, SQLite, net)')

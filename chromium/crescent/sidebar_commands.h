@@ -80,6 +80,18 @@ inline bool IsCrescentWindowCommand(int command) {
          command == kCopyCleanURLCommand || command == kCopyMarkdownLinkCommand || command == kCreateSpaceCommand || command == kRenameSpaceCommand || command == kNewDocumentCommand || command == kCopyQuoteCommand || command == kCopyFullPageCaptureCommand || command == kCapturePortraitCommand || command == kTakeSnapshotCommand || command == kOpenLivePageCommand ||
          IsKeyboardParityCommand(command);
 }
+// The commands only the macOS File menu held. On Windows the app menu offers them: the first list with its New items, the second beside Save Page.
+struct AppMenuCommand {
+  int command;
+  const char16_t* name;
+};
+inline constexpr AppMenuCommand kAppMenuNewCommands[] = {
+    {kBlankWindowCommand, u"Blank Window"},
+    {kNewLittleCrescentWindowCommand, u"New Little Crescent Window"},
+    {kNewDocumentCommand, u"New Document"}};
+inline constexpr AppMenuCommand kAppMenuCaptureCommands[] = {
+    {kCopyFullPageCaptureCommand, u"Capture Full Page"},
+    {kCapturePortraitCommand, u"Capture in Portrait Mode"}};
 inline int SidebarAcceleratorCommandForWindow(int command, bool normal_browser) {
   return command == kToggleSidebarCommand && !normal_browser ? IDC_SAVE_PAGE : command;
 }

@@ -861,6 +861,8 @@ void TestSave(const std::filesystem::path& folder) {
         "a name as an id");
   const std::string forty(40, 'a');
   Check(ThemeIdFromName(forty) == std::string(32, 'a') && IsThemeId(ThemeIdFromName(forty + " b")), "at most 32");
+  Check(ThemeIdFromName("Con") == "con-theme" && ThemeIdFromName("LPT1") == "lpt1-theme" && ThemeIdFromName("Coma") == "coma" && ThemeIdFromName("com10") == "com10",
+        "no folder with the name of a Windows device");
   Check(NumberedThemeId("dusk", 1) == "dusk" && NumberedThemeId("dusk", 2) == "dusk-2" && NumberedThemeId("dusk", 11) == "dusk-11", "the next ones to try");
   Check(NumberedThemeId(std::string(32, 'a'), 2) == std::string(30, 'a') + "-2" && NumberedThemeId(std::string(29, 'a') + "-bc", 2) == std::string(29, 'a') + "-2",
         "still at most 32, with no double dash");

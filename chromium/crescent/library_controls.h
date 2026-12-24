@@ -84,6 +84,8 @@ class LibraryFilterChip : public views::LabelButton {
   static constexpr float kRadius = 15;
   static constexpr int kMaxWidth = 220;
   void Toggle();
+  // Its accessible name, and its tooltip where that says more than the text shown.
+  void SetTip(const std::u16string& name);
   SkColor Ink() const;
   // Button resets the checked state each time the button's state changes (hover, press): this keeps it.
   void UpdateAccessibleCheckedState() override;

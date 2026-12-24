@@ -24,7 +24,9 @@ Crescent's menus and shortcuts take their default keys from this same list, so w
 
 A macOS menu shows a command's first key; a command may have more. Shift+Cmd+C copies the clean URL. On a page with none to copy (a `data:` page, say, where **Copy Clean URL** is greyed) it inspects an element instead, as Option+Cmd+C does everywhere. This lasts only while **Inspect Element** has a key of its own: if you clear its keys, or give them to other commands, Shift+Cmd+C does nothing on such a page. Giving Shift+Cmd+C to another command turns this off too.
 
-Windows differs in two places, because Ctrl+Alt there is AltGr, which types characters on many keyboards: **Copy URL as Markdown** is Ctrl+Shift+X and **Inspect Element** is Ctrl+Shift+4. A website that uses Ctrl+Shift+X itself does not get it, since Crescent takes that key first; one that uses Ctrl+Shift+4 does.
+Windows differs in some places. Ctrl+1 to Ctrl+9 select tabs there, as in other browsers, so Spaces and split views use Alt: **Alt+1** to **Alt+9** go to a Space, **Alt+Page Down** and **Alt+Page Up** to the next and previous one; **Alt+Shift+Equal** adds a page to the right, **Alt+Shift+Minus** closes a split page, **Alt+Shift+1** to **4** go to one, and **Alt+Shift+]** and **[** to the next and previous one. **Alt+Shift+E** opens a blank window and **Alt+Shift+L** a Little Crescent window, **Alt+Shift+S** takes a snapshot, **Ctrl+Shift+2** captures an area and **Ctrl+Comma** opens Settings.
+
+Two more differ because Ctrl+Alt there is AltGr, which types characters on many keyboards: **Copy URL as Markdown** is Ctrl+Shift+X and **Inspect Element** is Ctrl+Shift+4. A website that uses Ctrl+Shift+X itself does not get it, since Crescent takes that key first; one that uses Ctrl+Shift+4 does.
 
 ## Your own file
 
@@ -102,9 +104,11 @@ A line may also name a mod's side panel: `mods.panel.<mod id>`, `mods.panel.clos
 | Mod+Shift+D | Bookmark all tabs | macOS; elsewhere it is that already |
 | Mod+Alt+Left, Mod+Alt+Right | Previous tab, next tab | macOS |
 | Mod+Alt+Up, Mod+Alt+Down | Previous, next part of the window | macOS |
-| Mod+Shift+2, Mod+E | nothing | macOS. Chrome's Cmd+E (Use Selection for Find) is not a command and cannot be put back |
+| Mod+Shift+2 | nothing | macOS and Windows |
+| Mod+E | nothing | macOS. Chrome's Cmd+E (Use Selection for Find) is not a command and cannot be put back |
 | Mod+Alt+C | nothing | Linux, where it is Inspect Element's key |
 | Mod+Shift+4 | nothing | Windows, where it is Inspect Element's key |
+| Mod+Comma | nothing | Windows, where it opens Settings |
 
 ### Turning off groups
 
