@@ -431,7 +431,19 @@ struct Mac {
     out.removals = removals;
     return out;
   }
-  std::string NewId(const char* kind) { return tag + "_" + kind + std::to_string(++next); }
+  // Some ids have the real length (two UUIDs joined by "_": 73 characters).
+  std::string NewId(const char* kind) {
+    const int n = ++next;
+    std::string id = tag + "_" + kind + std::to_string(n);
+    if (n % 7 == 0) {
+      char one[40], two[40];
+      std::snprintf(one, sizeof(one), "%08x-%04x-4%03x-8%03x-%012x", 0x1a2b3c4du + static_cast<unsigned>(n) + (static_cast<unsigned>(tag.empty() ? 0 : tag[0]) << 20), 0x5e6fu, static_cast<unsigned>(n) & 0xfffu, 0xabcu, 0xfeed0000u + static_cast<unsigned>(n));
+      std::snprintf(two, sizeof(two), "%08x-%04x-4%03x-9%03x-%012x", 0x9d8c7b6au + static_cast<unsigned>(n), 0x4f3eu, 0x2d1u, static_cast<unsigned>(n) & 0xfffu, 0xbeef0000u + static_cast<unsigned>(n));
+      id = std::string(one) + "_" + two;
+      id.resize(std::min<size_t>(id.size(), 128));
+    }
+    return id;
+  }
   // The nodes with this parent, in the order shown.
   std::vector<size_t> Kids(const std::string& parent) const {
     std::vector<size_t> out;
