@@ -37,7 +37,10 @@ int main() {
   // committed URL); the best of the two wins.
   const GURL saved("https://www.example.com/inbox");
   CHECK_EQ(CommandBarPageScore(u"mail", u"Mail", saved), kCommandBarNameStartScore);
-  CHECK_EQ(CommandBarPageScore(u"exam", u"Mail", saved), kCommandBarHostStartScore);
+  CHECK_EQ(CommandBarPageScore(u"exam", u"Mail", saved), kCommandBarSitePageScore);  // only somewhere on that site
+  CHECK_EQ(CommandBarPageScore(u"exam", u"Mail", GURL("https://www.example.com/")), kCommandBarHostStartScore);  // the site's own page
+  CHECK_EQ(CommandBarPageScore(u"example.com/in", u"Mail", saved), kCommandBarHostStartScore);  // an address typed into its path
+  CHECK_LT(kCommandBarSitePageScore, 1300);
   CHECK_EQ(CommandBarPageScore(u"inbox", u"Mail", saved), kCommandBarURLSubstringScore);
   CHECK_EQ(CommandBarPageScore(u"in", u"Mail", saved), 0);
   CHECK_EQ(CommandBarPageScore(u"www", u"Mail", saved), 0);  // www. is ignored.
@@ -67,6 +70,56 @@ int main() {
   CHECK((CommandBarMergeOrder(scores, 8) == std::vector<size_t>{1, 4, 0, 2, 3}));
   CHECK((CommandBarMergeOrder(scores, 2) == std::vector<size_t>{1, 4}));
   CHECK(CommandBarMergeOrder({}, 8).empty());
+
+  // The owner's case (2026-12-26): ten pinned videos, "youtube" typed. The site comes first, the search second, then three of the videos; the others only where there is room.
+  {
+    using crescent::CommandBarIsSitePage, crescent::CommandBarKeepSearchNear, crescent::CommandBarSite, crescent::CommandBarSiteScore, crescent::CommandBarThinSites;
+    const GURL video("https://www.youtube.com/watch?v=1");
+    CHECK(CommandBarSite(u"youtube", video) == "youtube.com" && CommandBarSite(u"youtube.com", video) == "youtube.com" && CommandBarSite(u"you", video) == "youtube.com");
+    CHECK(CommandBarSite(u"yo", video).empty() && CommandBarSite(u"tube", video).empty() && CommandBarSite(u"youtube music", video).empty() && CommandBarSite(u"youtube.com/w", video).empty());
+    CHECK(CommandBarSite(u"127", GURL("http://127.0.0.1:3000/a")).empty() && CommandBarSite(u"localhost", GURL("http://localhost/a")).empty() && CommandBarSite(u"abc", GURL("file:///abc")).empty());
+    CHECK(CommandBarSiteScore(u"youtube", "youtube.com") > kCommandBarNameStartScore && CommandBarSiteScore(u"youtube.com", "youtube.com") > kCommandBarNameStartScore);
+    CHECK_LT(CommandBarSiteScore(u"youtu", "youtube.com"), 1300);  // still being typed: Return searches
+    CHECK(CommandBarIsSitePage(GURL("https://www.youtube.com/"), "youtube.com") && !CommandBarIsSitePage(video, "youtube.com") && !CommandBarIsSitePage(GURL("https://youtube.com/?x=1"), "youtube.com"));
+    CHECK(CommandBarSite(u"example", GURL("https://example.com:8443/a")).empty() && !CommandBarIsSitePage(GURL("https://youtube.com/#/a"), "youtube.com"));
+    // Of several sites the one that fits best, then the one with the most pages; two that are as good as each other leave the search first.
+    using crescent::CommandBarBestSite;
+    CHECK(CommandBarBestSite(u"docs", {{"docs.google.com", 4}, {"docs.example.com", 1}, {"docsend.com", 9}}) == std::make_pair(std::string("docs.google.com"), crescent::kCommandBarSiteScore));
+    CHECK_LT(CommandBarBestSite(u"docs", {{"docs.google.com", 2}, {"docs.example.com", 2}}).second, 1300);
+    CHECK(CommandBarBestSite(u"docs", {}).first.empty());
+    std::vector<int> found;
+    std::vector<std::string> on;
+    for (int i = 0; i < 10; ++i) {
+      found.push_back(CommandBarPageScore(u"youtube", u"Interview", video));
+      on.push_back(CommandBarSite(u"youtube", video));
+    }
+    found.push_back(1300);  // 10: the search for what was typed
+    on.emplace_back();
+    found.push_back(900);   // 11: a page of the history
+    on.emplace_back();
+    found.push_back(CommandBarSiteScore(u"youtube", "youtube.com"));  // 12
+    on.emplace_back();
+    CommandBarThinSites(&found, on);
+    CHECK((CommandBarMergeOrderKeeping(found, 5, {10}) == std::vector<size_t>{12, 10, 0, 1, 2}));
+    CHECK((CommandBarMergeOrderKeeping(found, 8, {10}) == std::vector<size_t>{12, 10, 0, 1, 2, 11, 3, 4}));
+    // A video found by its own name still comes first, with the search right behind it.
+    CHECK(CommandBarPageScore(u"parker", u"Parker Conrad Interview", video) == kCommandBarNameStartScore);
+    std::vector<size_t> order = {4, 5, 6, 7, 3};
+    CommandBarKeepSearchNear(&order, 3);
+    CHECK((order == std::vector<size_t>{4, 3, 5, 6, 7}));
+    CommandBarKeepSearchNear(&order, 4);
+    CHECK((order == std::vector<size_t>{4, 3, 5, 6, 7}));
+    CommandBarKeepSearchNear(&order, 9);
+    CHECK((order == std::vector<size_t>{4, 3, 5, 6, 7}));
+    // The rows of a provider the person asked for stay in front of it.
+    order = {4, 5, 6, 7, 3};
+    CommandBarKeepSearchNear(&order, 3, 2);
+    CHECK((order == std::vector<size_t>{4, 5, 6, 3, 7}));
+    CommandBarKeepSearchNear(&order, 3, 2);
+    CHECK((order == std::vector<size_t>{4, 5, 6, 3, 7}));
+    CommandBarKeepSearchNear(&order, 7, 5);
+    CHECK((order == std::vector<size_t>{4, 5, 6, 3, 7}));
+  }
 
   // Where an opened page goes (Navigate and the entries of commands.jsonc share it): only the default destination uses the bar's target tab.
   CHECK(CommandBarOpenPlaceFor(CommandBarDestination::kDefault, false, true) == CommandBarOpenPlace::kNewForegroundTab);  // Cmd+T

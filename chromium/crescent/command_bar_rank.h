@@ -4,9 +4,11 @@
 #include <cstddef>
 #include <initializer_list>
 #include <limits>
+#include <map>
 #include <numeric>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "base/i18n/case_conversion.h"
@@ -25,6 +27,18 @@ inline constexpr int kCommandBarSubstringScore = 1050;
 inline constexpr int kCommandBarURLSubstringScore = 950;
 inline constexpr int kCommandBarAliasScore = 1150;
 inline constexpr int kCommandBarActionPrefixScore = 1240;  // < verbatim search 1300
+// A page deep in a site, found only by the site's name: below the verbatim
+// search (1300), as are all of them. Ten pinned videos for "youtube" had every
+// row, and neither youtube.com nor the search had one.
+inline constexpr int kCommandBarSearchScore = 1300;  // as the omnibox scores it
+inline constexpr int kCommandBarSitePageScore = 1200;
+// The site itself ("youtube" -> youtube.com): first when its name was typed
+// whole, right under the search while it is being typed.
+inline constexpr int kCommandBarSiteScore = 1420;
+inline constexpr int kCommandBarSitePartScore = 1290;
+// At most this many pages of the typed site stand before the other results.
+inline constexpr size_t kCommandBarPagesPerSite = 3;
+inline constexpr int kCommandBarCrowdedScore = 600;
 inline constexpr int kCommandBarActionWordScore = 1150;
 
 // Row i of a command-bar provider's list scores this less i, as a template with its text does (crescent/command_providers.h).
@@ -84,11 +98,65 @@ inline int CommandBarPageScore(std::u16string_view query,
   const auto url_text = CommandBarURLText(url);
   int url_score = 0;
   if (!query.empty() && url_text.starts_with(query)) {
-    url_score = kCommandBarHostStartScore;
+    // The site's own page, or an address typed into its path, against a page that is only somewhere on that site.
+    const size_t slash = url_text.find(u'/');
+    url_score = slash == std::u16string::npos || query.size() > slash ? kCommandBarHostStartScore : kCommandBarSitePageScore;
   } else if (query.size() >= 3 && url_text.find(query) != std::u16string::npos) {
     url_score = kCommandBarURLSubstringScore;
   }
   return std::max(title_score, url_score);
+}
+
+// The site `query` names, of a page the person has (a pin, an open tab, a page of the history): its host without "www.", when the query is the beginning of it; "" otherwise. Not for an address
+// with a path, for words, for less than three letters, for a computer's number (127.0.0.1), or for a port of its own (example.com:8080 is another site).
+inline std::string CommandBarSite(std::u16string_view query, const GURL& url) {
+  if (query.size() < 3 || !url.is_valid() || !url.SchemeIsHTTPOrHTTPS() || url.HostIsIPAddress() || url.has_port() || query.find_first_of(u" /") != std::u16string_view::npos) return std::string();
+  std::string host(url.host());
+  if (host.starts_with("www.")) host = host.substr(4);
+  return host.find('.') != std::string::npos && base::UTF8ToUTF16(host).starts_with(query) ? host : std::string();
+}
+
+// How the site itself ranks for `query`, which begins `site` (CommandBarSite).
+inline int CommandBarSiteScore(std::u16string_view query, const std::string& site) {
+  const std::u16string name = base::UTF8ToUTF16(site);
+  return name == query || name.substr(0, name.find(u'.')) == query ? kCommandBarSiteScore : kCommandBarSitePartScore;
+}
+
+// The site to offer for `query`, of those the person has pages of (host -> how many), and its score: the best match, of equal ones the one with the most pages. Two that are as good as each other
+// (docs.google.com and docs.example.com for "docs") say nothing about which is meant: then the search stays first. {"", 0} for none.
+inline std::pair<std::string, int> CommandBarBestSite(std::u16string_view query, const std::map<std::string, int>& pages) {
+  std::string best;
+  int score = 0, count = 0;
+  bool tie = false;
+  for (const auto& [site, found] : pages) {
+    const int its = CommandBarSiteScore(query, site);
+    if (its > score || (its == score && found > count)) {
+      best = site;
+      score = its;
+      count = found;
+      tie = false;
+    } else if (its == score && found == count) {
+      tie = true;
+    }
+  }
+  return {best, tie ? std::min(score, kCommandBarSitePartScore) : score};
+}
+
+// Whether `url` is the first page of `site`.
+inline bool CommandBarIsSitePage(const GURL& url, const std::string& site) {
+  return url.is_valid() && url.SchemeIsHTTPOrHTTPS() && CommandBarURLText(url) == base::UTF8ToUTF16(site) && !url.has_query() && !url.has_ref() && !url.has_port();
+}
+
+// The pages of one site do not fill the list: of those in `sites` (each candidate's CommandBarSite, "" for one that is none), the best kCommandBarPagesPerSite keep their score. The others are still
+// there when there is room.
+inline void CommandBarThinSites(std::vector<int>* scores, const std::vector<std::string>& sites) {
+  std::vector<size_t> order(std::min(scores->size(), sites.size()));
+  std::iota(order.begin(), order.end(), size_t{0});
+  std::stable_sort(order.begin(), order.end(), [&](size_t a, size_t b) { return (*scores)[a] > (*scores)[b]; });
+  std::map<std::string, size_t> seen;
+  for (const size_t index : order) {
+    if (!sites[index].empty() && ++seen[sites[index]] > kCommandBarPagesPerSite) (*scores)[index] = std::min((*scores)[index], kCommandBarCrowdedScore);
+  }
 }
 
 // Whether a suggested address is offered for what was typed. A file on this computer is offered only to someone typing a path or a file: address: history keeps
@@ -233,5 +301,13 @@ inline std::vector<size_t> CommandBarMergeOrderLed(std::vector<int> scores, size
     if (std::find(leading.begin(), leading.end(), i) == leading.end()) scores[i] = CommandBarScoreBelowProvider(scores[i], leading.size());
   }
   return CommandBarMergeOrderKeeping(scores, limit, reserved, leading);
+}
+
+// The search for what was typed is the first or the second row, whatever else matched. `search` is its index, already one of `order` (CommandBarMergeOrderKeeping keeps it). Behind `leading` rows
+// that the person asked for by name (CommandBarMergeOrderLed) it is the first or the second of the others.
+inline void CommandBarKeepSearchNear(std::vector<size_t>* order, size_t search, size_t leading = 0) {
+  const auto at = std::find(order->begin(), order->end(), search);
+  if (at == order->end() || static_cast<size_t>(at - order->begin()) < leading + 2) return;
+  std::rotate(order->begin() + static_cast<std::ptrdiff_t>(leading) + 1, at, at + 1);
 }
 }  // namespace crescent
