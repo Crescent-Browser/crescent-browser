@@ -7,8 +7,8 @@
 
 # A download rule says where a file goes, what it is called and when it is cleaned up. With no rule, downloads are as they always were.
 #
-# A rule never changes a warning. Crescent and Safe Browsing check every download as before, whatever a rule says. A rule's folder and name are chosen before those
-# checks.
+# A rule never changes a warning. Crescent's warnings and Safe Browsing's lookup of the addresses are as before, whatever a rule says. A rule's folder and name are
+# chosen before those.
 #
 # Updates keep your changes, Settings never writes downloads.toml, and a mistake in it never stops the browser. A table that is wrong is ignored on its own (every other
 # table still applies) and the problem is listed in Settings > Advanced and in config-status.json. A mistake in the file's writing itself (a bracket or a quote that is
@@ -27,7 +27,9 @@
 #
 #   folder            where the file goes: "{downloads}/Installers", "~/Pictures/Figma", or "{path:finance}" (a folder you named in local/paths.toml).
 #   name              the new name, without its extension. You can use {name} (the original name), {date}, {time}, {site} and {host}.
-#   open_with         opening is not built yet: the key is read and checked, and nothing is opened.
+#   open_with         opens the file once, when it completes (macOS). "default" is the system's app, for pictures and plain text. "{path:preview}" is an app you
+#                     named in local/paths.toml, also for PDF and some audio and video. Only for a download you clicked, over https, whose addresses are
+#                     not on Safe Browsing's malware list. That says nothing about the file itself: Crescent does not look for malware in it.
 #   clean_after_days  1 to 365, with folder or name in the same rule. The file goes to the Trash after this many days, if you have not renamed, moved or edited it.
 #
 # and may have:

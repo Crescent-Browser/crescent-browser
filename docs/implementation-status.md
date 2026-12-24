@@ -1,5 +1,59 @@
 # Implementation status — 2026-11-13
 
+## Opening a finished download (2026-12-23, v0.2 step 5, row 5.5, branch `v0.2/open-with`)
+
+`open_with` of `downloads.toml` works on macOS: a file a rule matched is opened once, when its download completes. This is the part cut earlier ("Cut: `open_with`" in the section on the browser side of `downloads.toml`). **No real app has been seen opening a file yet, and this is not built with Chromium yet.** The tests use a stand-in for the opener.
+
+**The two problems of the cut.**
+1. *"Safe" is no proof.* Chromium's download check answers "safe" also when Safe Browsing is off, when there is no list, and when the lookup of a whole hash fails. So the browser does not use that answer as proof. Patch `0026` adds `CrescentProveDownloadUrlsUnlisted`: every address of the redirect chain is searched for in the list this browser has for the addresses of downloads, and the answer is yes only when that list is there, has the state the server last answered with, that answer is at most two hours old (by a clock nobody sets and that goes on in sleep), it is not the empty list our server gives for one it lacks, and no address shares even the start of a hash with an entry. The answer is the number of the list that was searched, and right before the file is opened that list has to be still the one in force, with Safe Browsing still on. Nothing is asked on the network. Chromium's own verdict has to be clean as well. **What the list is:** our server has no list of harmful downloads and gives its general malware list under that name (`packages/safe-browsing/src/proxy.mjs`). So the answer says that no address is on a malware list. It does not say that anybody looked at the file.
+2. *A path can name another file.* The file is read whole through one handle against the hash and size of the download, and what is at the path has to be that file, unchanged. macOS then gets a file reference URL, which means the file and not the path (`download_open_mac.*`), while the handle stays open. The app is chosen before that, by the type, so the system never picks a program by looking at the file.
+
+**What was built.**
+- The core (`downloads_map.*`): four more facts, each refusing until it is known (a click of the person's, no program behind the download, content that is what the name says, the quarantine mark); apps only on macOS; `DownloadContentCheck`; and `DownloadOpenLimit`, three files in any 60 seconds for the whole browser, those being read included.
+- The browser (`download_rules.cc`): the rule is kept in memory with the download and taken off when it completes, so nothing opens after a restart, a resume after one, or a second look. A file Chromium opened itself is left alone.
+- The order: every refusal that needs no work, the file's size, whether it is on a local volume, a free place, the lookup in the list, the read. No more than three files are read at a time, and the rest is refused, not queued. The read takes as many bytes as the download had and then has to be at the end of the file.
+- Right before the opening the download is looked up again by its id. It is not opened if it is gone, was opened or removed, has another path, state or verdict, if Run my programs was turned off, or if the Profile or the browser is closing. macOS's answer is not taken either once they close.
+- Text is looked at whole, in the same read as the hash. The other types are held to their signature and to the few fields after it that are cheap to look at (a PNG's first block with its size, a WebP's length, a FLAC's first block and so on). The rest is left to the viewer.
+- An app a rule names: its bundle folder, the program inside it and the `Info.plist` that says which file that is (also `Info-macos.plist`, which macOS prefers) are held to the owner and the write bits, and so are the folders between. A link on the way to one of them refuses the app. Its place is the one of the reading that gave the rule, not of a `paths.toml` changed during the download.
+- A debugger or a script can click, let go, and be gone when the server answers. So the browser remembers when one last let go of a page of a normal window (`DownloadProgramWatch`, fed by `DevToolsAgentHostObserver` and the script sessions, only while a rule has `open_with`). A download is refused within **five minutes** of that, and within five minutes of the start of the watch, when that is later than the browser's own start. Five minutes covers a slow server: it is longer than a person usually waits, and than the four minutes Chromium gives a connection to come about. No patch was needed.
+- A download that was interrupted is refused (`GetLastReason`, which stays with the item): it goes on by a request the click was not for.
+- Only a file on a local volume is opened (`statfs`, `MNT_LOCAL`). This is asked on another thread before a place is taken, so a server that does not answer holds none.
+- A rule without `open_with` looks at no page and keeps no places, and the download's hash is taken only for opening or cleaning up.
+- The last reason is kept by the number of the opening, so the late success of an older one does not clear a newer reason.
+- A notice says why a file was not opened. Settings > Advanced has the last reason, and the log has each. `downloads.toml` now also warns about its places: an unknown `{path:name}`, a folder that is refused, and a place that is not an app.
+
+**Departures and cuts.**
+- A download that the site's service worker answered is refused. Chromium's item already carries the fact, so the patch only makes it readable. A worker that passes the server's answer on is refused as well. A worker that does not answer changes nothing.
+- The Safe Browsing dependencies in `views/frame/BUILD.gn` have no guard for a build without it. Such a build would need more than a line or two there, and Crescent is never built that way.
+- The clock is `base::time_internal::RealTicks`, which Chromium keeps for its own use. No public clock both goes on in sleep and cannot be set.
+- A program that is not an app is refused, with a pointer to the `download-finished` hook. It would get a path and could read it at any later time.
+- A file whose app does not open it (macOS answers with an error) is not tried again.
+- No gesture reaches the browser for typed addresses, **Save Link As** and retries, so those are not opened.
+- A script session anywhere, or a debugger on any page or worker of a normal window, stops every opening of a download that starts meanwhile or in the five minutes after. A snapshot and a full-page capture use the same way in and count too. A debugger whose request the server answers more than five minutes after it let go is not seen.
+- After the first rule with `open_with` is written, nothing is opened for five minutes, because nobody knows what was on a page before. The watch that begins with the browser has no such wait.
+- A network volume that stops answering at the very moment it is asked about keeps one background thread for each such download, no place and not the end of the browser.
+- An extension's script inside a page can click a link just after the person clicked something. To the browser that is the page's own download after a click.
+- A redirect made by a page (not by the server) is not in the chain. The page it came from was checked as a page.
+- An address that shares the first bytes of its hash with a listed one is refused, also when the server would clear it: about 1 in 15,000 for each hash looked up.
+- After a start nothing is opened until the server has answered once for its lists, some minutes. If it asks the browser to wait longer than two hours, nothing is opened in between.
+- Text in UTF-16 or Latin-1 is refused.
+- `open_with` with `clean_after_days` usually keeps the file: opening moves its change time.
+- Settings draws the last reason when the page opens; it does not change while one looks at it.
+- Linux and Windows open nothing. Settings says so.
+
+**Accepted limits.** Decided, and in the manual:
+- The click is Chromium's own measure (`HasUserGesture`), the one its automatic opening uses. A page or an extension that uses the person's click for another download is not told apart. That is why only types that a viewer shows are opened, and only from a rule the person wrote.
+- A program of the same user that edits the file in place, between the last look and the viewer's read, is not seen. No copy is made: the person would then edit the copy.
+- An app that is replaced at its path after the check, by the same user, is not seen.
+
+**What is left over.** If macOS turns the reference into a path before the app reads, a file put there in that moment is shown by the app that was already chosen; it is never run.
+
+**Checks.** `crescent_config_downloads`: every fact alone, the content of each type under every other name, each field looked at after a signature, text at every cut between two reads, the late look, the bound, the order of answers. `download_rules_smoke`: the look at a real file (other bytes, one that goes on or ends too early, a page's or a control character far into a text, a link, another folder, an execute bit, no quarantine mark) and the reference after a swap and after a save over the file; run against a stand-in for Chromium's `base`, also under AddressSanitizer. `command_actions_smoke`: the program inside an app (not run). `config_service_smoke`: the warnings about places (not run). `tests/download_open_wiring.test.mjs`: what is asked of Safe Browsing, of debuggers and of the download, and that only the reference is opened.
+
+**Live checks to do.** `tools/chromium-download-rules-live-smoke.mjs` has a new part, `opening`, with a stand-in for the opener. It downloads the same file by the same click in a private window, a throwaway context and an ordinary window, with every place free, and only the last one opens. By hand, since no test may start an app: a clicked text opens in TextEdit and a clicked picture in Preview, a PDF opens in an app of `local/paths.toml`, the quarantine mark is still there afterwards, and the notice and Settings show a reason with Safe Browsing off. The first of these is the one to do first: that `NSWorkspace` opens a file reference URL in an app is assumed and has not been seen.
+
+**For later rows.** Another system needs a handle or a reference its opener takes, and a look at identity on Windows. Nothing here knows of `local/downloads.toml`, which the browser does not read yet.
+
 ## Held modifiers (2026-12-23, v0.2 PR 5.14, branch `v0.2/hold-keys`)
 
 Row 5.14 and open question 12 of [the plan](plans/v0.2/files-and-rules.md), item (j). macOS only, no Chromium patch. The Chromium side has not been built, and nobody has tried it with a keyboard yet. The plan says to drop `hold:` from v0.2 if it misfires; the list below is for that decision.

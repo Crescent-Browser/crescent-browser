@@ -2020,6 +2020,9 @@ class ConfigService::Worker {
     const bool menus_changed = changed && file == config::kCommandsFileName && LoadOne(config::kMenusFileName);
     // ...and a widget's click or the place of its program.
     const bool layout_changed = changed && (file == config::kCommandsFileName || file == config::kPathsFileName) && LoadOne(config::kLayoutFileName);
+    // ...and the folder or the app a download rule names.
+    const config::FileStatus downloads_before = entries_[config::kDownloadsFileName].status;
+    const bool downloads_changed = changed && file == config::kPathsFileName && LoadOne(config::kDownloadsFileName);
     const bool exists = FolderExists();
     const bool linked = FolderLinked();
     const bool read_only = !FolderWritable();
@@ -2034,11 +2037,13 @@ class ConfigService::Worker {
       if (keys_changed) batch.files.push_back(MakeUpdate(config::kKeybindingsFileName));
       if (menus_changed) batch.files.push_back(MakeUpdate(config::kMenusFileName));
       if (layout_changed) AddUpdate(&batch, config::kLayoutFileName);
+      if (downloads_changed) batch.files.push_back(MakeUpdate(config::kDownloadsFileName));
       // The widgets are listed under `programs` from what was read, so any change of it may change the status document.
       // A change of a local/ overlay alone changes the status document without the shared file's status changing.
       Publish(std::move(batch), folder_changed || entries_[file].status != before || file == config::kLayoutFileName || file == config::kRulesFileName || layout_changed ||
                                     (keys_changed && entries_[config::kKeybindingsFileName].status != keys_before) ||
-                                    (menus_changed && entries_[config::kMenusFileName].status != menus_before));
+                                    (menus_changed && entries_[config::kMenusFileName].status != menus_before) ||
+                                    (downloads_changed && entries_[config::kDownloadsFileName].status != downloads_before));
     }
     WriteMovedKeyLines();
     TellKeysText();
@@ -2404,6 +2409,17 @@ class ConfigService::Worker {
     return places;
   }
 
+  // The places a rule of downloads.toml may name, for its warnings: the home folder and local/paths.toml. Downloads, Documents and Desktop are not looked up here, and a
+  // rule that names one of them gets no warning about it.
+  config::PlaceInputs DownloadPlaces() {
+    config::PlaceInputs places;
+    places.os = CurrentOs();
+    places.home = CommandHomeFolder();
+    if (!options_.config_folder.empty()) places.config_folder = options_.config_folder.AsUTF8Unsafe();
+    places.paths = config::ResolvePaths(entries_[config::kPathsFileName].merged, CurrentOs()).paths;
+    return places;
+  }
+
   // Reads one file and keeps what it found. Returns true when the merged value or the state is different from before (or this is its first load). layout.toml is read
   // with local/layout.toml, and either's change is its own.
   bool LoadOne(const std::string& name) {
@@ -2466,10 +2482,10 @@ class ConfigService::Worker {
       output.status.more_warnings = resolved.more_warnings;
       menus = std::move(resolved);
     } else if (name == config::kDownloadsFileName) {
-      config::DownloadsResolved resolved = config::ResolveDownloads(output.merged, FileRouteNormalizer());
+      const config::PlaceInputs places = DownloadPlaces();
+      config::DownloadsResolved resolved = config::ResolveDownloads(output.merged, FileRouteNormalizer(), &places);
       for (const config::DownloadRule& rule : resolved.rules) {
         const std::string prefix = "download." + rule.id + ": ";
-        if (!rule.open_with.empty()) resolved.warnings.push_back(prefix + "open_with: opening is not built yet, so the file is not opened");
         if (rule.clean_after_days > 0 && rule.folder.empty() && rule.name.empty()) {
           resolved.warnings.push_back(prefix + "clean_after_days: nothing is cleaned up unless the rule gives a folder or a name");
         }
@@ -2477,6 +2493,9 @@ class ConfigService::Worker {
 #if !BUILDFLAG(IS_MAC)
       if (std::ranges::any_of(resolved.rules, [](const config::DownloadRule& rule) { return rule.clean_after_days > 0; })) {
         resolved.warnings.push_back("clean_after_days: nothing is moved to the Trash on this system yet");
+      }
+      if (std::ranges::any_of(resolved.rules, [](const config::DownloadRule& rule) { return !rule.open_with.empty(); })) {
+        resolved.warnings.push_back("open_with: downloads are not opened on this system yet");
       }
 #endif
       output.status.warnings = std::move(resolved.warnings);
@@ -2602,13 +2621,15 @@ class ConfigService::Worker {
                                    changed.contains(config::kCommandsFileName);
       // layout.toml is also read again for a place of local/paths.toml, and for local/layout.toml, which is read with it.
       const bool layout_stale = name == config::kLayoutFileName && changed.contains(config::kPathsFileName);
+      // downloads.toml names places too.
+      const bool downloads_stale = name == config::kDownloadsFileName && changed.contains(config::kPathsFileName);
       // And a file with a local/ overlay the browser reads, when that changed.
       const std::string overlay = LocalOverlayOf(name);
       const bool overlay_stale = !overlay.empty() && FileChanged(overlay);
       // A file behind a linked local/ that a look found different from what was read (LocalFileDiffers): its fingerprint may be what it was. The look kept no text:
       // this read is of the file as it is now, and the flag is cleared by the read that answers it (ReadOne).
       const bool distrusted = distrusted_.contains(name) || (!overlay.empty() && distrusted_.contains(overlay));
-      if (only_changed && entry.loaded && !entries_changed && !layout_stale && !overlay_stale && !distrusted && (path.empty() || MakeFingerprint(path) == entry.fingerprint)) continue;
+      if (only_changed && entry.loaded && !entries_changed && !layout_stale && !downloads_stale && !overlay_stale && !distrusted && (path.empty() || MakeFingerprint(path) == entry.fingerprint)) continue;
       const config::FileStatus before = entry.status;
       if (LoadOne(name)) {
         changed.insert(name);

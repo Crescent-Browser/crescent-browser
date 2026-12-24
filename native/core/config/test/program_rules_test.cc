@@ -13,6 +13,7 @@
 using crescent::config::DeclaringFileRefusal;
 using crescent::config::AppFolders;
 using crescent::config::OpenedPath;
+using crescent::config::AppPartSkipReason;
 using crescent::config::OpenedProgramSkipReason;
 using crescent::config::HookFolderSkipReason;
 using crescent::config::IsAddressLocation;
@@ -293,6 +294,59 @@ OpenedPath With(OpenedPath opened, const std::string& path, uint32_t owner, uint
   return opened;
 }
 
+// The file an app bundle runs: the bundle may be sound while its program is one that others can write.
+void AppPrograms() {
+  const std::string app = "/Applications/Tool.app";
+  const std::string program = app + "/Contents/MacOS/tool";
+  HookFileFacts sound;
+  sound.type = HookFileType::kRegular;
+  sound.owner = 501;
+  sound.mode = 0755;
+  sound.folders = FoldersAbove(program);
+  const auto why = [&](const HookFileFacts& file, const std::string& real, const std::string& bundle) { return AppPartSkipReason("program", bundle, real, file, 501); };
+  CheckEq(why(sound, program, app), "", "your own program in your own app");
+  HookFileFacts file = sound;
+  file.owner = 0;
+  CheckEq(why(file, program, app), "", "root's");
+  file.owner = 502;
+  CheckEq(why(file, program, app), "its program is not owned by you", "another user's");
+  file = sound;
+  for (const uint32_t mode : {0775u, 0757u}) {
+    file.mode = mode;
+    CheckEq(why(file, program, app), "others can write to its program (chmod go-w)", "one that others can write");
+  }
+  file = sound;
+  file.acl_writable = true;
+  CheckEq(why(file, program, app), "others can write to its program (chmod go-w)", "by an access list");
+  file = sound;
+  file.link = true;
+  CheckEq(why(file, program, app), "its program is behind a link", "a link on the way, wherever it leads");
+  file = sound;
+  file.mode = 0664;
+  CheckEq(AppPartSkipReason("Info.plist", app, app + "/Contents/Info.plist", file, 501), "others can write to its Info.plist (chmod go-w)", "what names the program");
+  CheckEq(why(sound, "/Applications/Tool.app2/tool", app), "its program is not a file inside it", "a program outside the bundle");
+  CheckEq(why(sound, app, app), "its program is not a file inside it", "the bundle itself");
+  for (const HookFileType type : {HookFileType::kFolder, HookFileType::kOther, HookFileType::kBrokenLink, HookFileType::kUnreadable}) {
+    file = sound;
+    file.type = type;
+    CheckEq(why(file, program, app), "its program is not a file inside it", "no plain file");
+  }
+  file = sound;
+  for (HookFolderFacts& folder : file.folders) {
+    if (folder.path == app + "/Contents/MacOS") folder.mode = 0777;
+  }
+  CheckEq(why(file, program, app), "others can write to the folder /Applications/Tool.app/Contents/MacOS (chmod go-w)", "a folder of the bundle that others can write");
+  // Outside the system's app folders every folder counts, those above the bundle too.
+  const std::string mine = "/srv/apps/Tool.app";
+  file = sound;
+  file.folders = FoldersAbove(mine + "/tool");
+  CheckEq(why(file, mine + "/tool", mine), "", "an app in a folder of yours");
+  for (HookFolderFacts& folder : file.folders) {
+    if (folder.path == "/srv/apps") folder.mode = 0777;
+  }
+  CheckEq(why(file, mine + "/tool", mine), "others can write to the folder /srv/apps (chmod go-w)", "in one that others can write");
+}
+
 void AppBundles() {
   const std::vector<std::string> folders = {"/Applications", "/System/Applications", "/System/Volumes/Preboot/Cryptexes/App/System/Applications"};
   Check(AppFolders() == folders, "the system's app folders, and no other");
@@ -508,6 +562,7 @@ int main() {
   Skip();
   Opened();
   AppBundles();
+  AppPrograms();
   WrittenWays();
   Locations();
   PointedAt();

@@ -100,6 +100,10 @@ struct CommandPathFacts {
 // `declared_in` is the file that declares the entry (commands.jsonc). Both block.
 CommandPathFacts LookAtCommandPath(const base::FilePath& path, const base::FilePath& declared_in);
 std::vector<CommandPathFacts> LookAtCommandPaths(const std::vector<base::FilePath>& paths, const base::FilePath& declared_in);
+// Why the app bundle `app` (LookAtCommandPath's `real`) is not used although the bundle itself passed, or empty: `program`, the file it runs, and the Info.plist that
+// names it have to be inside the bundle, with no link on the way, and the person's or root's, and nobody else may be able to write them or a folder on the way
+// (config::AppPartSkipReason). Blocks.
+std::string AppProgramRefusal(const base::FilePath& app, const base::FilePath& program);
 // Why the system is not asked to open `path` (as the entry resolves it), or empty. `programs_refusal` is config::ProgramStartRefusal as it is now.
 std::string CommandPathRefusal(const base::FilePath& path, const CommandPathFacts& facts, bool private_window, const std::string& programs_refusal);
 

@@ -1128,6 +1128,50 @@ void AnAppInTheHomesApplicationsFolderKeepsTheFolderRules() {
   Check(refusal() == others_write("home"), "…or the home above it: " + refusal());
 }
 
+// The program inside a bundle is held to the bundle's rules: the bundle can be sound while others can write what it runs.
+void TheProgramOfAnAppIsLookedAtToo() {
+#if BUILDFLAG(IS_POSIX)
+  PathWorld world;
+  for (const char* folder : {"Mine.app", "Mine.app/Contents", "Mine.app/Contents/MacOS"}) world.Folder(folder, 0755);
+  world.File("Mine.app/Contents/MacOS/mine", 0755);
+  world.File("Mine.app/Contents/Info.plist", 0644);
+  world.File("outside", 0755);
+  const base::FilePath contents = world.At("Mine.app/Contents");
+  const base::FilePath programs = contents.Append("MacOS");
+  const base::FilePath program = programs.Append("mine");
+  const base::FilePath info = contents.Append("Info.plist");
+  const auto refusal = [&](const base::FilePath& of) { return crescent::AppProgramRefusal(world.At("Mine.app"), of); };
+  const auto folder_refused = [](const base::FilePath& folder) { return "others can write to the folder " + folder.value() + " (chmod go-w)"; };
+  Check(refusal(program).empty(), "a program only the person can write: " + refusal(program));
+  Check(base::SetPosixFilePermissions(program, 0777), "a program anyone can write");
+  Check(refusal(program) == "others can write to its program (chmod go-w)", "is refused: " + refusal(program));
+  Check(base::SetPosixFilePermissions(program, 0755) && base::SetPosixFilePermissions(programs, 0777), "a folder in the bundle anyone can write");
+  Check(refusal(program) == folder_refused(programs), "so is its program: " + refusal(program));
+  Check(base::SetPosixFilePermissions(programs, 0755), "and back");
+  Check(refusal(programs.Append("none")) == "its program is not a file inside it" && refusal(base::FilePath()) == "its program is not a file inside it", "no program");
+
+  // The list that says which file the program is.
+  Check(base::SetPosixFilePermissions(info, 0666), "a list anyone can write");
+  Check(refusal(program) == "others can write to its Info.plist (chmod go-w)", "is refused: " + refusal(program));
+  Check(base::SetPosixFilePermissions(info, 0644) && base::SetPosixFilePermissions(contents, 0777), "a folder of the list anyone can write");
+  Check(refusal(program) == folder_refused(contents), "so is the app: " + refusal(program));
+  Check(base::SetPosixFilePermissions(contents, 0755), "and back");
+  world.File("Mine.app/Contents/Info-macos.plist", 0666);
+  Check(refusal(program) == "others can write to its Info-macos.plist (chmod go-w)", "the list macOS prefers counts too: " + refusal(program));
+  Check(base::SetPosixFilePermissions(contents.Append("Info-macos.plist"), 0644) && refusal(program).empty(), "and may be there: " + refusal(program));
+  Check(base::DeleteFile(info) && refusal(program) == "its Info.plist is not a file inside it", "an app with no list: " + refusal(program));
+  Check(base::CreateSymbolicLink(world.At("outside"), info) && refusal(program) == "its Info.plist is behind a link", "a list that is a link: " + refusal(program));
+  Check(base::DeleteFile(info), "the link is taken away");
+  world.File("Mine.app/Contents/Info.plist", 0644);
+
+  // Whoever can write the folder a link is in can point it elsewhere, so none is followed, inside the bundle or out of it.
+  Check(base::CreateSymbolicLink(world.At("outside"), programs.Append("out")) && refusal(programs.Append("out")) == "its program is behind a link", "a link out of the bundle");
+  Check(base::CreateSymbolicLink(program, programs.Append("in")) && refusal(programs.Append("in")) == "its program is behind a link", "a link inside it");
+  Check(base::Move(programs, contents.Append("Real")) && base::CreateSymbolicLink(contents.Append("Real"), programs), "a folder that is a link");
+  Check(refusal(program) == "its program is behind a link", "counts as well: " + refusal(program));
+#endif
+}
+
 // The apps the system ships, looked at for real. Nothing is opened: the fake window records what it was asked to open.
 void AnAppOfTheSystemOpensWithTheSwitchOn(base::test::TaskEnvironment& env) {
 #if BUILDFLAG(IS_MAC)
@@ -1439,6 +1483,7 @@ int main(int argc, char** argv) {
   AnAliasIsHeldToTheRulesOfWhatItPointsAt();
   AProgramPathKeepsToTheOwnershipRules();
   AnAppInTheHomesApplicationsFolderKeepsTheFolderRules();
+  TheProgramOfAnAppIsLookedAtToo();
   AnAppOfTheSystemOpensWithTheSwitchOn(env);
   AChainWithAProgramPathIsRefusedBeforeItsFirstStep(env);
   ANoticeSaysWhyBeforeALongPath(env);

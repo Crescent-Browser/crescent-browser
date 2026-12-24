@@ -1,7 +1,7 @@
 <!-- Copyright 2026 Crescent Authors. MIT License. -->
 # downloads.toml
 
-Rules for downloads: where a file goes, what it is called, and when it is moved to the Trash. Opening a file (`open_with`) is not built yet: do not promise it.
+Rules for downloads: where a file goes, what it is called, when it is moved to the Trash, and on macOS whether it is opened.
 
 The browser applies a change to the downloads that start after you save. It does not read `local/downloads.toml` yet. On Windows only `name` works. `clean_after_days` needs `folder` or `name` in the same rule.
 
@@ -37,7 +37,12 @@ name = "{date}-{name}"
 
 ## Opening
 
-`open_with` is read and checked, and nothing is opened: opening is not built yet. Say so if the person asks for it. A rule cannot turn a warning off; do not suggest that it can.
+`open_with` opens the finished file once, on macOS only. A rule cannot turn a warning off; do not suggest that it can.
+
+- `"default"` is the system's app, and opens only png, jpg, jpeg, gif, webp, heic, heif, bmp, tif, tiff, avif, txt and log.
+- `"{path:name}"` is an app (`.app`) named in `local/paths.toml`. It also opens pdf, mp3, m4a, wav, flac, mp4, m4v, webm and ogg. It needs **Run my programs** in Settings > Advanced, which only the person can turn on. It is never a program or a script: for those use a `download-finished` hook.
+- Nothing else is opened, whatever the rule says: no archives, installers, web pages or Office files.
+- The file is opened only after the person's own click in a page, over https on every step, with Safe Browsing on, its malware list up to date and no address of the download on it, and at most three files in a minute. The list may be a general one, and only addresses are looked up in it: never say that the file was checked or is safe. A download that a script, an extension or `crescent` starts is not opened, nor any that starts within five minutes of a debugger, DevTools or a script session on a page, nor one that was interrupted, nor a file on a network volume. When a file was not opened, a notice and Settings > Advanced say why.
 
 ## Clean-after
 
