@@ -14,9 +14,6 @@
 #include "ui/shell_dialogs/select_file_dialog.h"
 #include "ui/shell_dialogs/selected_file_info.h"
 
-#include <signal.h>
-#include <unistd.h>
-
 #include <algorithm>
 #include <functional>
 #include <map>
@@ -52,6 +49,10 @@
 #include "base/task/thread_pool.h"
 #include "base/values.h"
 #include "build/build_config.h"
+#if BUILDFLAG(IS_POSIX)
+#include <signal.h>
+#include <unistd.h>
+#endif
 #include "chrome/browser/browser_process.h"
 #include "chrome/common/chrome_constants.h"
 #include "chrome/common/pref_names.h"
@@ -321,11 +322,13 @@ void PhoneSync::RunQaDeletions() {
     const base::FilePath path = manager->user_data_dir().AppendASCII(*folder);
     if (*how == "dialog") crescent::DeleteProfileAfterConfirmation(gfx::NativeWindow(), path, base::DoNothing());
     else if (*how == "settings") webui::DeleteProfileAtPath(path, ProfileMetrics::DELETE_PROFILE_SETTINGS);
+#if BUILDFLAG(IS_POSIX)
     else if (*how == "settings-and-die") {
       // The press, and the browser killed at once (nothing the deletion would write later is written).
       webui::DeleteProfileAtPath(path, ProfileMetrics::DELETE_PROFILE_SETTINGS);
       ::kill(::getpid(), SIGKILL);
     }
+#endif
     else if (*how == "manager") webui::DeleteProfileAtPath(path, ProfileMetrics::DELETE_PROFILE_USER_MANAGER);
     else if (*how == "policy") webui::DeleteProfileAtPath(path, ProfileMetrics::DELETE_PROFILE_PRIMARY_ACCOUNT_NOT_ALLOWED);
     else if (*how == "creating") webui::DeleteProfileAtPath(path, ProfileMetrics::DELETE_PROFILE_ACCOUNT_REMOVED_WHILE_CREATING);
