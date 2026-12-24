@@ -440,7 +440,11 @@ ApplyPlan Pass(const PublishSnapshot& now, const Published& record, const std::m
       // A thing the browser has in a container the Hub deleted, which the Hub put elsewhere (a move, or a page sent at the live place): it follows the Hub's place and is not sent back (removals-own-mark.md, point 6).
       const bool leaving = opted_in && b->parent != h.parent && !hub_hidden(id) && [&] {
         std::string up = StripFav(b->parent);
-        for (size_t step = 0; step <= target.size() && !hub_at(up) && target.count(up); ++step) up = StripFav(target.at(up).first);
+        for (size_t step = 0; step <= target.size() && !hub_at(up); ++step) {
+          if (options.evidence->purged.count(up)) return true;  // a purged container: the Hub put it at a live place
+          if (!target.count(up)) break;
+          up = StripFav(target.at(up).first);
+        }
         return deleted_container(up);
       }();
       const bool displaced_here = now.displaced.count(id) > 0;
@@ -598,9 +602,15 @@ ApplyPlan Pass(const PublishSnapshot& now, const Published& record, const std::m
     const HubNode* h = hub_at(id);
     // A thing the Hub has directly in the Trash with a mark is removed here also when the record has no entry for it at all (a lost record): the mark is the person's deletion. (An entry that says it was
     // dropped is another matter: the person brought it back here.)
-    if (own_marked(id) && options.evidence->hidden.count(id) && (rec_live(id) || !record.entries.count(id))) {
-      owned.insert(id);
-      continue;
+    if (own_marked(id) && options.evidence->hidden.count(id)) {
+      // The mark on the node is the person's deletion of it. The record says this computer's own deletion of it was another one (a different marker id): the thing was brought back and deleted again elsewhere,
+      // and this browser has the old state: that deletion stands too. The same mark as this computer's own is the person's undo here, and is left.
+      const auto entry = record.entries.find(id);
+      const bool another_deletion = entry != record.entries.end() && entry->second.gone_at && !entry->second.mark.empty() && ReadRemovalPos(h->pos) != entry->second.mark;
+      if (rec_live(id) || entry == record.entries.end() || another_deletion) {
+        owned.insert(id);
+        continue;
+      }
     }
     if (!rec_live(id)) continue;
     // (A Profile the Hub lacks, on the computer that makes Profiles: the record lets go of it too, so that the publisher makes it first. A joined computer never makes one.)
@@ -691,9 +701,10 @@ ApplyPlan Pass(const PublishSnapshot& now, const Published& record, const std::m
     for (const std::string& id : empty_unsent) removing.insert(id);
   }
   // A host that notes removals but cannot show the evidence plans no deletion of a container: it says so, and keeps them.
+  // No removal of any kind rests on absence without evidence: a pin the Hub lacks is not removed either. (What the Hub shows in its Trash is as it ever was for a pin.)
   if (now.removals_noted && !opted_in) {
     for (auto it = removing.begin(); it != removing.end();) {
-      if (type_at(*it) == "folder" || type_at(*it) == "space") { skip(*it, "NO_EVIDENCE"); it = removing.erase(it); }
+      if (type_at(*it) == "folder" || type_at(*it) == "space" || !hub_at(*it)) { skip(*it, "NO_EVIDENCE"); it = removing.erase(it); }
       else ++it;
     }
   }
@@ -778,7 +789,7 @@ ApplyPlan Pass(const PublishSnapshot& now, const Published& record, const std::m
     if (!removing.count(id) && !held_ids.count(id)) skip(id, "WAITING");  // its own deletion stands; it goes when what is in it is gone (never brought back)
   }
   for (const std::string& id : kept) {
-    if (now.removals_noted && !opted_in && browser.count(id) && (type_at(id) == "folder" || type_at(id) == "space")) {  // no old behaviour: nothing is brought back, nothing is removed, and the plan says why
+    if (now.removals_noted && !opted_in && browser.count(id) && (type_at(id) == "folder" || type_at(id) == "space" || !hub_at(id))) {  // no old behaviour: nothing is brought back, nothing is removed, and the plan says why
       skip(id, "NO_EVIDENCE");
       continue;
     }

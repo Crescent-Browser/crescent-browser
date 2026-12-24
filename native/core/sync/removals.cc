@@ -86,11 +86,19 @@ std::string ProfileTag(const std::string& profile_hub_id) {
   return Hex(Sha256(profile_hub_id)).substr(0, kTagDigits);
 }
 
+bool ValidMarkerId(const std::string& id) {
+  if (id.empty() || id.size() > kMaxMarkerId || id == "-") return false;
+  return std::all_of(id.begin(), id.end(), IdChar);
+}
+
+std::string BoundedId(const std::string& prefix, const std::string& text) {
+  constexpr size_t kMaxNodeId = 128;
+  if (prefix.size() + text.size() <= kMaxNodeId) return prefix + text;
+  return prefix + Hex(Sha256(text)).substr(0, 32);
+}
+
 std::string MakeRemovalPos(const std::string& deletion_id, const std::string& profile_hub_id) {
-  if (deletion_id.empty() || deletion_id.size() > kMaxMarkerId || profile_hub_id.empty()) return std::string();
-  for (char c : deletion_id) {
-    if (!IdChar(c)) return std::string();
-  }
+  if (!ValidMarkerId(deletion_id) || profile_hub_id.empty()) return std::string();
   std::string bytes = deletion_id;
   bytes.resize(std::max(bytes.size(), kMinIdBytes), '\0');  // (padded with NULs, which no id has: ReadRemovalPos strips them)
   return kMarkPrefix + Hex(bytes) + ProfileTag(profile_hub_id) + "z";  // ("z": a key never ends in 0, and the digits may)
@@ -120,10 +128,7 @@ std::optional<std::string> ReadRemovalPos(const std::string& pos) {
     id += static_cast<char>((hi << 4) | lo);
   }
   while (!id.empty() && id.back() == '\0') id.pop_back();
-  if (id.empty() || id.size() > kMaxMarkerId) return std::nullopt;
-  for (char c : id) {
-    if (!IdChar(c)) return std::nullopt;
-  }
+  if (!ValidMarkerId(id)) return std::nullopt;
   return id;
 }
 
@@ -247,8 +252,17 @@ Json MoveOp(const std::string& id, const std::string& parent, const std::string&
 }
 }  // namespace
 
-std::string LivePlaceAbove(const std::map<std::string, HubNode>& nodes, const Published& record, const std::string& container, const std::string& profile) {
-  const Tree tree(nodes);
+struct PlaceFinder::Impl {
+  const std::map<std::string, HubNode>& nodes;
+  const std::set<std::string>& purged;
+  Tree tree;
+  Impl(const std::map<std::string, HubNode>& n, const std::set<std::string>& p) : nodes(n), purged(p), tree(n) {}
+};
+PlaceFinder::PlaceFinder(const std::map<std::string, HubNode>& tree, const std::set<std::string>& purged) : impl_(std::make_unique<Impl>(tree, purged)) {}
+PlaceFinder::~PlaceFinder() = default;
+
+std::string PlaceFinder::Above(const Published& record, const std::string& container, const std::string& profile) const {
+  const Tree& tree = impl_->tree;
   // The closest folder or Space above the container as this computer's own record knows it, else the first eligible live Space of the Profile (never a made-up or untouched Home). The record only
   // orders the candidates: a place counts when the tree itself has it live and under this Profile (a Space moved to another Profile since is no place for this one's things).
   std::string at = container;
@@ -256,13 +270,34 @@ std::string LivePlaceAbove(const std::map<std::string, HubNode>& nodes, const Pu
     const auto known = record.entries.find(at);
     if (known == record.entries.end()) break;
     at = known->second.parent;
-    const auto node = nodes.find(at);
-    if (node != nodes.end() && (node->second.type == "folder" || node->second.type == "space") && tree.Live(at) && tree.ProfileOf(at) == profile) return at;
+    const auto node = impl_->nodes.find(at);
+    if (node != impl_->nodes.end() && (node->second.type == "folder" || node->second.type == "space") && tree.Live(at) && tree.ProfileOf(at) == profile) return at;
   }
   for (const std::string& id : tree.Kids(profile)) {
-    if (IsHubSpaceOf(id, profile, nodes) && tree.Live(id)) return id;
+    if (IsHubSpaceOf(id, profile, impl_->nodes) && tree.Live(id)) return id;
   }
   return std::string();
+}
+
+std::string PlaceFinder::Home(const std::string& profile, bool* create) const {
+  // A live Home that nothing is in is taken as it is (what is put in it makes it real). One in the Trash, or purged, or that is not the Profile's is not used: a new Space is made under an id taken
+  // from the Profile and the first number free in the tree and among the purged ids, so that two computers that read the same tree make the same one.
+  const std::map<std::string, HubNode>& nodes = impl_->nodes;
+  const std::string home = BoundedId("home-", profile);
+  const auto old = nodes.find(home);
+  if (old != nodes.end() && old->second.type == "space" && old->second.parent == profile && impl_->tree.Live(home) && impl_->tree.ProfileOf(home) == profile) {
+    if (create) *create = false;
+    return home;
+  }
+  std::string id = home;
+  for (int n = 1; nodes.count(id) || impl_->purged.count(id); ++n) id = BoundedId("rescued-home-" + std::to_string(n) + "-", profile);
+  if (create) *create = true;
+  return id;
+}
+
+std::string LivePlaceAbove(const std::map<std::string, HubNode>& nodes, const Published& record, const std::string& container, const std::string& profile) {
+  const std::set<std::string> none;
+  return PlaceFinder(nodes, none).Above(record, container, profile);
 }
 
 std::string OnlyProfileOf(const std::map<std::string, HubNode>& nodes) {
@@ -276,19 +311,7 @@ std::string OnlyProfileOf(const std::map<std::string, HubNode>& nodes) {
 }
 
 std::string RescueHome(const std::map<std::string, HubNode>& nodes, const std::set<std::string>& purged, const std::string& profile, bool* create) {
-  // A live Home that nothing is in is taken as it is (what is put in it makes it real). One in the Trash, or purged, or that is not the Profile's is not used: a new Space is made under an id taken
-  // from the Profile and the first number free in the tree and among the purged ids, so that two computers that read the same tree make the same one.
-  const Tree tree(nodes);
-  const std::string home = "home-" + profile;
-  const auto old = nodes.find(home);
-  if (old != nodes.end() && old->second.type == "space" && old->second.parent == profile && tree.Live(home) && tree.ProfileOf(home) == profile) {
-    if (create) *create = false;
-    return home;
-  }
-  std::string id = home;
-  for (int n = 1; nodes.count(id) || purged.count(id); ++n) id = "rescued-home-" + std::to_string(n) + "-" + profile;
-  if (create) *create = true;
-  return id;
+  return PlaceFinder(nodes, purged).Home(profile, create);
 }
 
 RescueResult RescueOrphans(const std::map<std::string, HubNode>& confirmed, const std::map<std::string, HubNode>& optimistic, const Published& record, const std::set<std::string>& profiles,
@@ -296,6 +319,7 @@ RescueResult RescueOrphans(const std::map<std::string, HubNode>& confirmed, cons
   RescueResult result;
   if (confirmed.empty() || !state) return result;  // a tree that could not be read says nothing
   const Tree tree(confirmed);
+  const PlaceFinder finder(confirmed, purged);
   std::map<std::string, std::string> by_tag;  // the Profiles this computer publishes, by the tag a mark carries
   for (const std::string& profile : profiles) by_tag[ProfileTag(profile)] = profile;
   const auto pending = [&](const std::string& id) {  // a command of this computer already moves it (the view has it elsewhere than the confirmed state)
@@ -336,12 +360,12 @@ RescueResult RescueOrphans(const std::map<std::string, HubNode>& confirmed, cons
       RescueState::Asked& asked = state->asked[orphan];
       if (asked.tree == stamp && now_ms - asked.at < kOrphanWaitMs * (int64_t{1} << std::min(asked.times, 10))) continue;
       if (!place_known) {
-        place = LivePlaceAbove(confirmed, record, container, profile);
+        place = finder.Above(record, container, profile);
         place_known = true;
         if (place.empty()) {
           // No Space of the Profile can take it: its Home (RescueHome).
           bool create = false;
-          place = RescueHome(confirmed, purged, profile, &create);
+          place = finder.Home(profile, &create);
           if (create && !optimistic.count(place) && made_home.insert(place).second) {
             Json op = Json::MakeObject();
             op.Set("op", "node.create");

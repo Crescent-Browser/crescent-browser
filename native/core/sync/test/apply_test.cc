@@ -2713,6 +2713,54 @@ void UnmarkedAndUnrecordedDeletions() {
   Check(!removes_d, "a thing the record says was dropped and is here again is the person's undo: not removed");
 }
 
+// A deletion with another mark than this computer's own stands here too (the thing was brought back and deleted again elsewhere); the same mark is the person's undo.
+// And a host that notes removals but shows no evidence removes nothing on absence, a pin included.
+void AnotherMarkAndNoEvidence() {
+  g_scenario = "another mark, no evidence";
+  g_with_evidence = true;
+  g_options = ApplyOptions();
+  g_options.spaces_follow_trash = true;
+  Host host;
+  PublishSnapshot snap = Basic();
+  snap.removals_noted = snap.pins_kept = true;
+  Published record;
+  Publish(&host, snap, &record, "first");
+  PublishSnapshot gone = snap;
+  gone.nodes.erase(std::remove_if(gone.nodes.begin(), gone.nodes.end(), [](const PublishNode& n) { return n.id == "p1_b"; }), gone.nodes.end());
+  gone.removals["p1_b"] = {"mine-0001", "p1"};
+  Publish(&host, gone, &record, "this computer deletes p1_b");
+  Check(record.entries.at("p1_b").gone_at != 0 && record.entries.at("p1_b").mark == "mine-0001", "(its own deletion, with its marker)");
+  // The browser has it again (an old state). The Hub has it in the Trash with the same mark: the person's undo, left alone.
+  ApplyOptions with_evidence = g_options;
+  with_evidence.evidence = RemovalEvidenceOf(host.Tree());
+  ApplyPlan same = PlanApply(snap, record, host.Nodes(), with_evidence);
+  bool removes = false;
+  for (const ApplyAction& a : same.actions) removes = removes || (a.id == "p1_b" && a.kind == ApplyAction::Kind::kRemove);
+  Check(!removes, "the same mark: its own undo, not removed");
+  // Somebody restores it and deletes it again with a mark of their own.
+  Check(host.Command(PhoneCommand({MoveOp("p1_b", "p1_s1", "q")})), "somebody restores it");
+  Check(host.Command(PhoneCommand({MarkedTrashOp("p1_b", "other-9999")})), "and deletes it again, with another mark");
+  with_evidence.evidence = RemovalEvidenceOf(host.Tree());
+  ApplyPlan other = PlanApply(snap, record, host.Nodes(), with_evidence);
+  removes = false;
+  for (const ApplyAction& a : other.actions) removes = removes || (a.id == "p1_b" && a.kind == ApplyAction::Kind::kRemove);
+  Check(removes, "another mark: that deletion stands here too");
+  // No evidence: a pin the Hub lacks is not removed.
+  Host bare;
+  PublishSnapshot flagged = Basic();
+  flagged.removals_noted = flagged.pins_kept = true;
+  Published bare_record;
+  Publish(&bare, flagged, &bare_record, "first");
+  std::map<std::string, HubNode> tree = bare.Nodes();
+  tree.erase("p1_a");
+  ApplyOptions none = g_options;
+  none.evidence.reset();
+  const ApplyPlan plan = PlanApply(flagged, bare_record, tree, none);
+  bool pin_removed = false;
+  for (const ApplyAction& a : plan.actions) pin_removed = pin_removed || (a.id == "p1_a" && (a.kind == ApplyAction::Kind::kRemove || a.kind == ApplyAction::Kind::kRemoveEmpty));
+  Check(!pin_removed && Skipped(plan, "p1_a", "NO_EVIDENCE"), "no evidence: nothing is removed on absence, and the plan says why");
+}
+
 // An outstanding marker: the thing is never made again by apply, whatever the record says, and the publisher sends the deletion again while the Hub still has it live.
 void APendingDeletionIsNotUndone() {
   g_scenario = "a pending deletion is not undone";
@@ -2728,7 +2776,7 @@ void APendingDeletionIsNotUndone() {
     const Published before = record;
     PublishSnapshot gone = snap;
     std::erase_if(gone.nodes, [](const PublishNode& n) { return n.id == "p1_f1" || n.id == "p1_c"; });
-    gone.removals = {{"p1_f1", "m-folder-0001"}, {"p1_c", "m-pin-0001"}};
+    gone.removals = {{"p1_f1", {"m-folder-0001", "p1"}}, {"p1_c", {"m-pin-0001", "p1"}}};
     // The deletion is planned and the record is saved, but the commands are lost with the store: the Hub never got them.
     {
       const Json tree = host.Tree();
@@ -2763,6 +2811,7 @@ int main() {
     DisplacedThingsComeBack();
     AStandInSpaceIsNotARealOne();
     UnmarkedAndUnrecordedDeletions();
+    AnotherMarkAndNoEvidence();
     APendingDeletionIsNotUndone();
     std::printf("%d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
@@ -2803,6 +2852,7 @@ int main() {
   DisplacedThingsComeBack();
   AStandInSpaceIsNotARealOne();
   UnmarkedAndUnrecordedDeletions();
+  AnotherMarkAndNoEvidence();
   APendingDeletionIsNotUndone();
   for (uint64_t seed : {0x2545f4914f6cdd1dull, 0x9e3779b97f4a7c15ull, 0xd1b54a32d192ed03ull}) Random(seed);
   for (uint64_t seed : {0x2545f4914f6cdd1dull, 0x9e3779b97f4a7c15ull, 0xd1b54a32d192ed03ull}) Random(seed, /*snoozes=*/true);

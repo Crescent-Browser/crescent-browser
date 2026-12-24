@@ -22,6 +22,10 @@ namespace crescent::sync {
 // carries one. The deletion's id is 1-20 characters of A-Za-z0-9_- (a marker's own id); the Profile is named by the first 16 hex digits of the SHA-256 of its Hub id (ProfileTag). "" for an id that cannot
 // be carried or a Profile that is not known: the node is then not trashed at all (a marker that is refused is kept, and the plan says so).
 constexpr size_t kMaxMarkerId = 20;
+// The one validator of a marker's own id: 1 to kMaxMarkerId characters of A-Za-z0-9_-, and not "-" (reserved: it never names a deletion). Every place that takes a marker asks this function.
+bool ValidMarkerId(const std::string& id);
+// An id made of `prefix` and `text` that is never longer than a node id may be (128 characters): `prefix + text` when that fits, else `prefix` and a hash of `text`. The one function for the Spaces made for a Profile.
+std::string BoundedId(const std::string& prefix, const std::string& text);
 std::string ProfileTag(const std::string& profile_hub_id);
 std::string MakeRemovalPos(const std::string& deletion_id, const std::string& profile_hub_id);
 // The deletion's id in `pos`, and the Profile's tag; nullopt for any position that is not a mark (every other form).

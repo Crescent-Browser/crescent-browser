@@ -5,6 +5,7 @@
 #include <deque>
 #include <functional>
 #include <map>
+#include <memory>
 #include <set>
 #include <unordered_map>
 #include <utility>
@@ -286,14 +287,52 @@ bool RemovedHere(const PublishSnapshot& now, const std::string& id, const Publis
 // The marker the person's removal of `id` left (PublishSnapshot::removals), by the Hub id whatever Profile the record has it in: its id, or "" when there is none.
 std::string MarkerOf(const PublishSnapshot& now, const std::string& id) {
   const auto found = now.removals.find(id);
-  return found != now.removals.end() ? found->second : std::string();
+  return found != now.removals.end() ? found->second.marker : std::string();
+}
+// Why a marker cannot be carried, "" when it can: its id (ValidMarkerId) or its Profile (a Hub id the Hub's tree has, when it is known).
+std::string CheckMarker(const PublishSnapshot::Removal& removal, const std::map<std::string, HubNode>* hub) {
+  if (!ValidMarkerId(removal.marker)) return "BAD_MARKER";
+  if (removal.profile.empty() || (hub && !hub->empty() && !hub->count(removal.profile))) return "NO_PROFILE";
+  return std::string();
+}
+// How a marker ended. Two functions decide it, and they do not mean the same: PlanPublish says what the plan MEANS TO DO (PublishPlan::carried_out, ::kept: the thing will be trashed by this plan, or is
+// protected); ConfirmedEnd says what IS SO in the Hub's confirmed state (PublishResult::carried_out, ::kept: what a host may act on). A host drops a marker only for the second.
+enum class MarkerEnd { kOpen, kCarriedOut, kKept };
+// From the Hub's confirmed state (`confirmed`; `shown` is the optimistic view, which has what this computer sent that is still waiting): the thing is directly in the Trash with a mark, or purged, or closed
+// as a tab, or this device's own open tab, or in the browser as a page again, or was never told and nothing of it waits: carried out. It is another device's open tab, or live in a Profile other than the one it
+// was deleted from (somebody moved it there): kept. A thing that is only hidden inside somebody else's container stays open: it still gets its own trash.
+MarkerEnd ConfirmedEnd(const PublishSnapshot::Removal& removal, const std::string& id, const std::map<std::string, HubNode>& confirmed, const std::map<std::string, HubNode>& shown,
+                       const RemovalEvidence& evidence, const std::set<std::string>& in_browser, bool in_record, const std::string& device) {
+  const auto c = confirmed.find(id);
+  if (c != confirmed.end()) {
+    if (!c->second.held_device.empty()) return c->second.held_device == device ? MarkerEnd::kCarriedOut : MarkerEnd::kKept;
+    if (c->second.parent == "trash" && IsRemovalPos(c->second.pos)) return MarkerEnd::kCarriedOut;
+  }
+  if (evidence.purged.count(id) || evidence.closed.count(id) || in_browser.count(id)) return MarkerEnd::kCarriedOut;
+  if (c != confirmed.end() && !evidence.hidden.count(id)) {  // live: in the Profile it was deleted from, or in another one now
+    std::string at = id;
+    for (size_t step = 0; step <= confirmed.size(); ++step) {
+      const auto node = confirmed.find(at);
+      if (node == confirmed.end()) break;
+      if (node->second.type == "profile") return at == removal.profile ? MarkerEnd::kOpen : MarkerEnd::kKept;
+      const std::string& up = node->second.parent;
+      if (up == "root" || up == "trash") break;
+      at = up.rfind("fav:", 0) == 0 ? up.substr(4) : up;
+    }
+  }
+  if (c == confirmed.end() && !in_record && !shown.count(id) && !evidence.hidden.count(id)) return MarkerEnd::kCarriedOut;  // never told, and nothing in the outbox
+  return MarkerEnd::kOpen;
+}
+// The Profile a removal was made from: the marker's own, else (an older note) the record's.
+std::string RemovedFrom(const PublishSnapshot& now, const std::string& id, const Published::Entry& e) {
+  const auto found = now.removals.find(id);
+  return found != now.removals.end() ? found->second.profile : e.owner;
 }
 // What says the person removed `id` (an entry of the record, its type and Profile as the record has them): the marker's id, or "-" for an older note, or "" for nothing. The notes of a Profile whose
 // last Space was deleted count (removed_spaces, and `emptied` for a Profile with no window); so does the older pin note.
 // A host that notes removals leaves nothing unmarked: an older note (a pin in removed_pins, a Space in removed_spaces) gets a mark derived from the thing's id, so that every computer knows the person
 // did it, and a Space or folder that still holds something is never trashed as if nobody had.
 std::string LegacyMarker(const std::string& id) { return "l" + ProfileTag(id); }
-bool BadMarker(const std::string& marker) { return marker == "-" || MakeRemovalPos(marker, "x").empty(); }
 std::string RemovalOf(const PublishSnapshot& now, const std::string& id, const Published::Entry& e) {
   if (now.removals_noted) {
     if (const std::string marker = MarkerOf(now, id); !marker.empty()) return marker;
@@ -1514,11 +1553,22 @@ std::vector<std::string> PublishedOpenTabIds(const PublishSnapshot& now) {
   return out;
 }
 
-PublishPlan PlanPublish(const PublishSnapshot& now, const Published& record, const std::string& pos_suffix, const std::map<std::string, std::string>* hub_parents,
+PublishPlan PlanPublish(const PublishSnapshot& now_given, const Published& record, const std::string& pos_suffix, const std::map<std::string, std::string>* hub_parents,
                         const std::map<std::string, HubNode>* hub, const std::set<std::string>* purged, const std::string* hub_label) {
   if (!ValidSuffix(pos_suffix)) throw ProtocolError("BAD_ARGS", "the position suffix is 4-8 characters of 0-9a-z");
   PublishPlan plan;
-  plan.device = now.device;
+  plan.device = now_given.device;
+  // Every marker is looked at once, here, by one function (CheckMarker), before anything else: a bad one takes part in nothing from here on, and is in `refused`.
+  PublishSnapshot now = now_given;
+  for (auto it = now.removals.begin(); it != now.removals.end();) {
+    const std::string why = now.removals_noted ? CheckMarker(it->second, hub) : std::string();
+    if (why.empty()) {
+      ++it;
+      continue;
+    }
+    plan.refused[it->second.marker] = why;
+    it = now.removals.erase(it);
+  }
   // A Profile the record learnt of from a deletion and the Hub never had (marked, or unsent), that the browser has after all: the deletion did not happen and there is nothing there to
   // bring up to date, so it is made like any other, as if the record had never heard of it.
   Published without;
@@ -1540,28 +1590,12 @@ PublishPlan PlanPublish(const PublishSnapshot& now, const Published& record, con
   if (now.removals_noted && hub_parents && hub && !hub_parents->empty() && !now.removals.empty()) {
     std::set<std::string> have;
     for (const PublishNode& n : now.nodes) have.insert(n.id);
-    const auto live_profile = [&](std::string id) -> std::string {  // the Profile the Hub has `id` live under
-      for (size_t step = 0; step <= hub_parents->size() + 1; ++step) {
-        const auto at = hub_parents->find(id);
-        if (at == hub_parents->end() || at->second == "trash") return std::string();
-        if (at->second == "root") return id;
-        id = OwnerOf(at->second);
-      }
-      return std::string();
-    };
-    for (const auto& [id, marker] : now.removals) {
+    for (const auto& [id, removal] : now.removals) {
+      const std::string& marker = removal.marker;
+      const std::string& profile = removal.profile;  // the Profile it was deleted from, whatever the record says and wherever it is now
       const auto node = hub->find(id);
       if (have.count(id) || node == hub->end() || !node->second.held_device.empty() || (node->second.type != "pin" && node->second.type != "folder" && node->second.type != "space" && node->second.type != "split")) continue;
-      std::string profile = live_profile(id);
-      if (profile.empty()) {  // (hidden inside somebody else's container: it still gets its own trash, for the Profile the record knows it in)
-        const auto known = base.entries.find(id);
-        if (known != base.entries.end()) profile = known->second.owner;
-      }
-      if (profile.empty() && node->second.type == "split" && node->second.parent == "trash") {  // (dissolved by the reducer when its pages went: its Profile is certain only when the vault has one. The markers of every Profile come with each part
-        // of a snapshot, so the one this part speaks for says nothing.)
-        profile = OnlyProfileOf(*hub);
-      }
-      if (profile.empty() || !(now.covered.empty() || now.covered.count(profile))) continue;
+      if (!(now.covered.empty() || now.covered.count(profile))) continue;
       if (node->second.type == "split") {
         if (node->second.parent == "trash" && IsRemovalPos(node->second.pos)) continue;  // (already trashed with its mark)
         if (const std::string mark = MakeRemovalPos(marker, profile); !mark.empty()) splits_to_trash.push_back({id, mark});
@@ -1638,24 +1672,19 @@ PublishPlan PlanPublish(const PublishSnapshot& now, const Published& record, con
     index[item.node.id] = items.size();
     items.push_back(std::move(item));
   }
-  // What the Hub has purged cannot be sent under its id, nor can anything inside it: those stay exactly as the record has them (not dropped: the browser has them).
+  // What the Hub has purged cannot be sent under its id: those stay exactly as the record has them (not dropped: the browser has them). What is in a purged container and the Hub never had (a page made here
+  // and not sent) is not purged with it: it is sent the ordinary way, at a live place (below), and the container stays here until it is done.
+  std::vector<Item> purged_containers;
   if (purged && !purged->empty()) {
     std::vector<Item> sendable;
     for (const Item& item : items) {
-      std::string at = item.node.id;
-      bool inside = false;
-      for (size_t step = 0; step <= items.size() && !inside; ++step) {
-        inside = purged->count(at) > 0;
-        const auto up = index.find(at);
-        if (up == index.end()) break;
-        at = OwnerOf(items[up->second].node.parent);
-      }
-      if (!inside) {
+      if (!purged->count(item.node.id)) {
         sendable.push_back(item);
         continue;
       }
-      plan.skipped.push_back({item.node.id, purged->count(item.node.id) ? "PURGED" : "UNDER_PURGED"});
+      plan.skipped.push_back({item.node.id, "PURGED"});
       if (before.entries.count(item.node.id)) retained.insert(item.node.id);
+      if (now.removals_noted && (item.node.type == "folder" || item.node.type == "space")) purged_containers.push_back(item);
     }
     items = std::move(sendable);
     index.clear();
@@ -1701,7 +1730,11 @@ PublishPlan PlanPublish(const PublishSnapshot& now, const Published& record, con
       else held.insert(id);
     }
   }
-  std::set<std::string> made_homes;        // the Homes this plan makes for what is sent at the live place (RescueHome)
+  std::set<std::string> made_homes;        // the Homes this plan makes for what is sent at the live place (PlaceFinder::Home)
+  std::map<std::string, std::pair<std::string, bool>> home_of;  // by Profile: the Home and whether it is to be made
+  const std::set<std::string> no_purged;
+  std::unique_ptr<PlaceFinder> places;     // the Hub's tree as an index, built once for every place this plan looks up
+  if (hub && !hub->empty()) places = std::make_unique<PlaceFinder>(*hub, purged ? *purged : no_purged);
   std::vector<Json> release_ops;           // what the walk works out for the item it is on, when that is this device's own open tab (see `own_held`)
   std::vector<Json>* sink = &ops;          // where an op goes: `ops`, or `release_ops` while the walk is on such an item
   std::map<std::string, std::vector<Json>> release;  // this device's open tabs that the browser has as pins now (Cmd+D): the ops that put each in its place, for PlanOpenTabs to send
@@ -1763,7 +1796,7 @@ PublishPlan PlanPublish(const PublishSnapshot& now, const Published& record, con
     view.Move(id, "trash");
   };
   // The mark of a deletion, for the Profile `owner` (its Hub id): "" for none (an older note has no marker, and is trashed as it always was).
-  const auto mark_of = [](const std::string& marker, const std::string& owner) { return marker.empty() || marker == "-" ? std::string() : MakeRemovalPos(marker, owner); };  // ("-" is no marker: a bad one is refused)
+  const auto mark_of = [](const std::string& marker, const std::string& profile) { return marker.empty() ? std::string() : MakeRemovalPos(marker, profile); };  // ("": an unmarked deletion, only for a host that does not note removals)
 
   // The nodes the walk below will reach: only those get a place, so only those are not cleaned up when a node comes back (one that will be skipped stays hidden).
   std::set<std::string> will_reach;
@@ -1810,9 +1843,7 @@ PublishPlan PlanPublish(const PublishSnapshot& now, const Published& record, con
               plan.revived[kid] = landing;  // comes back with it; what is under it, dropped at the same time, with it
               if (seen.insert(kid).second) stack.push_back(kid);
             } else if (!will_reach.count(kid) && !blocked(kid)) {
-              // A host that notes removals trashes again only what a marker dropped: any other thing comes back (an older build's record has no marker for it: the safe side).
-              if (now.removals_noted && known->second.mark.empty()) continue;
-              trash_now(kid, now.removals_noted ? mark_of(known->second.mark, known->second.owner) : std::string());  // hidden again; what is under it goes with it
+              trash_now(kid);  // hidden again; what is under it goes with it
               plan.cleaned.insert(kid);
             }
           } else if (seen.insert(kid).second) {
@@ -1835,8 +1866,7 @@ PublishPlan PlanPublish(const PublishSnapshot& now, const Published& record, con
             plan.revived[kid] = landing;
             if (seen.insert(kid).second) stack.push_back(kid);
           } else if (!will_reach.count(kid)) {
-            if (now.removals_noted && before.entries.at(kid).mark.empty()) continue;
-            trash_now(kid, now.removals_noted ? mark_of(before.entries.at(kid).mark, before.entries.at(kid).owner) : std::string());
+            trash_now(kid);
             plan.cleaned.insert(kid);
           }
         }
@@ -1847,6 +1877,22 @@ PublishPlan PlanPublish(const PublishSnapshot& now, const Published& record, con
   struct Level { std::string key, parent_type, owner, eff; };  // `owner`: the Profile this list is in; `eff`: where what was never sent goes (the key, or the live place when the key is deleted on the Hub)
   std::deque<Level> queue;
   queue.push_back({"root", "root", "", "root"});
+  // A purged container that something unsent is in: what is in it is placed at the live place, as for any deleted container.
+  for (const Item& container : purged_containers) {
+    if (!hub || !by_parent.count(container.node.id)) continue;
+    std::string owner;  // the Profile the browser has it in
+    std::map<std::string, std::string> up;
+    for (const PublishNode& n : now.nodes) up[n.id] = n.parent;
+    for (std::string at = container.node.id; owner.empty();) {
+      const auto step = up.find(at);
+      if (step == up.end()) break;
+      at = step->second.rfind("fav:", 0) == 0 ? step->second.substr(4) : step->second;
+      const auto node = std::find_if(now.nodes.begin(), now.nodes.end(), [&at](const PublishNode& n) { return n.id == at; });
+      if (node != now.nodes.end() && node->type == "profile") owner = at;
+    }
+    if (owner.empty()) continue;
+    queue.push_back({container.node.id, container.node.type, owner, places->Above(before, container.node.id, owner)});
+  }
   while (!queue.empty()) {
     const Level level = queue.front();
     queue.pop_front();
@@ -1937,6 +1983,11 @@ PublishPlan PlanPublish(const PublishSnapshot& now, const Published& record, con
       // is left where the record has it. A folder that would have to change its Space is not sent: what is in it is, and the folder goes with its container when it is empty.
       std::string key = level.key;
       const bool displaced_here = now.displaced.count(item.node.id) > 0 && old != before.entries.end() && !old->second.gone_at;  // (its place is missing here: nothing is written about it)
+      // With the record lost, a displaced thing that the Hub has live is not written over either: the Hub's place is what the record takes.
+      const HubNode* adopted = nullptr;
+      if (now.displaced.count(item.node.id) && old == before.entries.end() && hub) {
+        if (const auto there = hub->find(item.node.id); there != hub->end() && there->second.type == item.node.type && !HiddenIn(*hub, item.node.id)) adopted = &there->second;
+      }
       if (now.removals_noted && level.eff != level.key) {
         const bool orphan = old != before.entries.end() && !old->second.gone_at && old->second.parent == level.key;
         if (!orphan) key = level.eff;
@@ -1945,9 +1996,14 @@ PublishPlan PlanPublish(const PublishSnapshot& now, const Published& record, con
           if (const auto there = hub->find(item.node.id); there != hub->end() && !HiddenIn(*hub, item.node.id) && there->second.parent != "trash" && there->second.parent.rfind("today:", 0) != 0 && there->second.parent.rfind("archive:", 0) != 0) key = there->second.parent;
         }
         if (key.empty() && hub && !hub->empty() && !level.owner.empty()) {  // no Space of the Profile can take it: its Home (made here when it is not there), as RescueOrphans does
-          bool create = false;
-          key = RescueHome(*hub, purged ? *purged : std::set<std::string>(), level.owner, &create);
-          if (create && made_homes.insert(key).second) {
+          auto home = home_of.find(level.owner);
+          if (home == home_of.end()) {
+            bool made = false;
+            const std::string id = places->Home(level.owner, &made);
+            home = home_of.emplace(level.owner, std::make_pair(id, made)).first;
+          }
+          key = home->second.first;
+          if (home->second.second && made_homes.insert(key).second) {
             std::string last;
             for (const auto& [id, node] : *hub) {
               if (node.parent == level.owner && node.pos > last) last = node.pos;
@@ -2008,9 +2064,9 @@ PublishPlan PlanPublish(const PublishSnapshot& now, const Published& record, con
       // A thing the Hub has in the Trash with a mark is brought out only by the computer whose own marker put it there and that has it again (the person's undo); any other never brings it back: the deletion stands.
       if (now.removals_noted && hub) {
         const auto there = hub->find(item.node.id);
-        if (there != hub->end() && there->second.parent == "trash" && IsRemovalPos(there->second.pos) && !(old != before.entries.end() && old->second.gone_at && !old->second.mark.empty())) {
+        if (there != hub->end() && there->second.parent == "trash" && IsRemovalPos(there->second.pos) && !(old != before.entries.end() && old->second.gone_at && !old->second.mark.empty() && ReadRemovalPos(there->second.pos) == old->second.mark)) {
           if (old != before.entries.end()) after.entries[item.node.id] = old->second;
-          queue.push_back({item.node.id, item.node.type, level.owner, LivePlaceAbove(*hub, before, item.node.id, level.owner)});  // (what is added in it is sent at the live place)
+          if (item.node.type != "pin") queue.push_back({item.node.id, item.node.type, level.owner, places->Above(before, item.node.id, level.owner)});  // (what is added in it is sent at the live place; a pin holds nothing)
           continue;
         }
       }
@@ -2091,8 +2147,15 @@ PublishPlan PlanPublish(const PublishSnapshot& now, const Published& record, con
       } else if (old == before.entries.end() && (releasing || view.Parent(item.node.id, &ignored))) {
         // The record does not have it but the Hub does (the record was lost, or a create went through and the record was not saved): a create would be refused as it exists, so
         // its place and text are set, what the Hub holds being unknown. If it was dropped and forgotten (or never recorded) it may be in the Trash with dropped pins still under it.
-        clean_below(item);
-        move_to(item.node.id, key, pos[k]);
+        // (Where the Hub has it under the same parent already, its place is left as it is and the record takes it: a move written from a view that may be behind would bring a thing out of the Trash that
+        // another computer has just deleted.)
+        if (!adopted && now.removals_noted && hub) {
+          if (const auto there = hub->find(item.node.id); there != hub->end() && there->second.type == item.node.type && there->second.parent == key && !HiddenIn(*hub, item.node.id)) adopted = &there->second;
+        }
+        if (!adopted) {
+          clean_below(item);
+          move_to(item.node.id, key, pos[k]);
+        }
         if (!item.meta.empty()) set_meta(item.node.id, item.meta);
         if (!item.content.empty()) {
           // A snooze the Hub has stays where the browser has none to say: with no record there is no telling that the browser woke it, and a phone may have just set it.
@@ -2142,8 +2205,8 @@ PublishPlan PlanPublish(const PublishSnapshot& now, const Published& record, con
       }
       Published::Entry entry;
       entry.type = item.node.type;
-      entry.parent = keep_place ? kept_parent : displaced_here ? old->second.parent : key;
-      entry.pos = keep_place ? kept_pos : displaced_here ? old->second.pos : pos[k];
+      entry.parent = keep_place ? kept_parent : displaced_here ? old->second.parent : adopted ? adopted->parent : key;
+      entry.pos = keep_place ? kept_pos : displaced_here ? old->second.pos : adopted ? adopted->pos : pos[k];
       entry.meta = settled ? settled_meta : item.meta;
       entry.content = settled ? settled_content : item.content;
       entry.owner = item.node.type == "profile" ? item.node.id : level.owner;
@@ -2167,7 +2230,7 @@ PublishPlan PlanPublish(const PublishSnapshot& now, const Published& record, con
       std::string kids_eff = item.node.id;
       if (now.removals_noted && hub) {
         const auto there = hub->find(item.node.id);
-        if (there != hub->end() && HiddenIn(*hub, item.node.id)) kids_eff = LivePlaceAbove(*hub, before, item.node.id, owner);
+        if (there != hub->end() && item.node.type != "pin" && HiddenIn(*hub, item.node.id)) kids_eff = places->Above(before, item.node.id, owner);
       }
       queue.push_back({item.node.id, item.node.type, owner, kids_eff});
       if (item.node.type == "profile") queue.push_back({FavKey(item.node.id), "fav", owner, FavKey(item.node.id)});
@@ -2276,9 +2339,7 @@ PublishPlan PlanPublish(const PublishSnapshot& now, const Published& record, con
     if (now.removals_noted) {
       if (const std::string marker = MarkerOf(now, id); !marker.empty()) {
         std::string why;
-        if (BadMarker(marker)) why = "BAD_MARKER";
-        else if (e.owner.empty() || (hub && !hub->empty() && !hub->count(e.owner))) why = "NO_PROFILE";
-        else if ((e.type == "space" || e.type == "folder") && (!hub || hub->empty() || !view.known())) why = "NO_HUB_TREE";
+        if ((e.type == "space" || e.type == "folder") && (!hub || hub->empty() || !view.known())) why = "NO_HUB_TREE";
         if (!why.empty()) {
           plan.refused[marker] = why;
           after.entries[id] = e;
@@ -2323,6 +2384,7 @@ PublishPlan PlanPublish(const PublishSnapshot& now, const Published& record, con
     };
     std::vector<std::string> outside, unknown;
     for (const std::string& id : dropped_now) {
+      if (now.removals_noted && now.removals.count(id)) continue;  // an own marker decides: the older notes protect only what has none
       if (!emptied_only(before.entries.at(id).owner) && !recorded_in_removed(id)) continue;
       if (!view.known()) unknown.push_back(id);
       else if (!in_dropped_space(id)) outside.push_back(id);
@@ -2447,7 +2509,8 @@ PublishPlan PlanPublish(const PublishSnapshot& now, const Published& record, con
     kept.gone_at = generation;
     const std::string removal = now.removals_noted ? RemovalOf(now, id, kept) : std::string();
     kept.mark = removal;
-    const std::string mark = mark_of(removal, kept.owner);
+    const std::string from = RemovedFrom(now, id, kept);  // the Profile the deletion was made from
+    const std::string mark = mark_of(removal, from);
     carried.insert(id);
     if (view.known()) {
       std::string actual;
@@ -2457,7 +2520,7 @@ PublishPlan PlanPublish(const PublishSnapshot& now, const Published& record, con
       }
       // Nothing that belongs to another Profile is thrown away: what a phone has moved under a Profile that stays is that Profile's now.
       const std::string there = view.LiveProfile(id);
-      if (!there.empty() && there != kept.owner && !dropped_set.count(there)) {
+      if (!there.empty() && there != from && !dropped_set.count(there)) {
         plan.released.insert(id);
         carried.erase(id);  // (protected: its marker is reported as kept)
         continue;
@@ -2483,7 +2546,8 @@ PublishPlan PlanPublish(const PublishSnapshot& now, const Published& record, con
   if (now.removals_noted) {
     std::set<std::string> in_browser_as_page;  // (a node of the snapshot that is not an open tab: a pin that was unpinned is a tab under its own id)
     for (const PublishNode& n : now.nodes) if (n.type != "tab") in_browser_as_page.insert(n.id);
-    for (const auto& [id, marker] : now.removals) {
+    for (const auto& [id, removal] : now.removals) {
+      const std::string& marker = removal.marker;
       if (carried.count(id)) {
         plan.carried_out.insert(marker);
       } else if (plan.released.count(id)) {
@@ -2495,10 +2559,6 @@ PublishPlan PlanPublish(const PublishSnapshot& now, const Published& record, con
       }
     }
     for (const std::string& marker : plan.carried_out) plan.kept.erase(marker);
-    // A marker that cannot be carried is refused whether or not the record has the thing: it is never dropped silently (the host keeps it).
-    for (const auto& [id, marker] : now.removals) {
-      if (BadMarker(marker) && !plan.carried_out.count(marker)) plan.refused[marker] = "BAD_MARKER";
-    }
   }
   EraseDroppedProfiles(&after);
 
@@ -2774,19 +2834,19 @@ PublishResult PublishNow(const PublishSnapshot& given, const std::string& record
       const std::map<std::string, HubNode> confirmed = evidence.known ? HubNodes(AnswerOf(call("confirmedTree", "{}"))) : shown;
       std::set<std::string> in_browser;  // (a node of the snapshot that is not an open tab: a pin that was unpinned is a tab under its own id)
       for (const PublishNode& n : snapshot.nodes) if (n.type != "tab") in_browser.insert(n.id);
-      for (const auto& [id, marker] : snapshot.removals) {
-        if (plan.refused.count(marker)) continue;
-        const auto c = confirmed.find(id);
-        if (c != confirmed.end()) {
-          if (!c->second.held_device.empty()) { (c->second.held_device == snapshot.device ? result.carried_out : result.kept).insert(marker); continue; }
-          if (c->second.parent == "trash" && IsRemovalPos(c->second.pos)) { result.carried_out.insert(marker); continue; }
+      for (const auto& [id, removal] : snapshot.removals) {
+        if (plan.refused.count(removal.marker)) continue;
+        switch (ConfirmedEnd(removal, id, confirmed, shown, evidence, in_browser, before.entries.count(id) > 0, snapshot.device)) {
+          case MarkerEnd::kCarriedOut: result.carried_out.insert(removal.marker); break;
+          case MarkerEnd::kKept: result.kept.insert(removal.marker); break;
+          case MarkerEnd::kOpen: break;
         }
-        if (evidence.purged.count(id) || evidence.closed.count(id) || in_browser.count(id)) { result.carried_out.insert(marker); continue; }
-        if (c == confirmed.end() && !before.entries.count(id) && !shown.count(id) && !evidence.hidden.count(id)) result.carried_out.insert(marker);  // never told, and nothing in the outbox
       }
     }
+    // What the plan itself found protected is kept too (the union: neither overwrites the other).
+    result.kept.insert(plan.kept.begin(), plan.kept.end());
+    for (const std::string& marker : result.carried_out) result.kept.erase(marker);
     result.refused = plan.refused;
-    result.kept = plan.kept;
   } catch (...) {
     result.error = "INTERNAL";
   }
