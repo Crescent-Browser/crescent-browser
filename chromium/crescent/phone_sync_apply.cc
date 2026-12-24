@@ -74,6 +74,7 @@ struct Place {
 // them and no two Profiles hold one id here.
 std::map<std::string, Place> Places(const std::set<std::string>* excluded_folders) {
   std::map<std::string, Place> out;
+  std::set<std::string> shared;  // ids that two loaded Profiles hold for a moment (a copied folder): nothing is applied to either
   ForEachCurrentBrowserWindowInterfaceOrderedByActivation([&](BrowserWindowInterface* window) {
     if (window->GetType() != BrowserWindowInterface::TYPE_NORMAL || window->IsDeleteScheduled() || !window->GetTabStripModel()) {
       return true;
@@ -89,7 +90,13 @@ std::map<std::string, Place> Places(const std::set<std::string>* excluded_folder
     if (!base::Uuid::ParseLowercase(id).is_valid()) {
       return true;  // not read for the Hub yet: nothing of it was published
     }
+    if (shared.contains(id)) return true;
     Place& place = out[id];
+    if (place.profile && place.profile != profile) {  // the windows of one Profile only; a second Profile with the id spoils it for both
+      shared.insert(id);
+      out.erase(id);
+      return true;
+    }
     place.profile = profile;
     place.windows.push_back(window);
     return true;
