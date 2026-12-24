@@ -178,11 +178,35 @@ removals::Marker NewMarker(const char* type, const std::string& thing) {
   return marker;
 }
 
+namespace {
+enum class SyncKnown { kUnknown, kNone, kInUse };
+SyncKnown g_sync_known = SyncKnown::kUnknown;
+RemovalLedger::PrefsSource& Source();  // (defined with the ledger below)
+}  // namespace
+
+bool MarkersAreWanted() {
+  return g_sync_known != SyncKnown::kNone;
+}
+
+void NoteSyncInUse() {
+  g_sync_known = SyncKnown::kInUse;
+}
+
+void NoteThisComputerDoesNotSync() {
+  if (g_sync_known == SyncKnown::kInUse) return;  // a role started meanwhile
+  g_sync_known = SyncKnown::kNone;
+  // Markers written before this was known (the start) are cleared: nothing will ever read them.
+  if (Source())
+    for (PrefService* prefs : Source().Run()) {
+      if (!prefs->FindPreference(kRemovalMarkersPref) || ReadRemovalMarkers(prefs).empty()) continue;
+      WriteRemovalMarkers(prefs, {});
+      prefs->CommitPendingWrite();
+    }
+}
+
 void AddMarkers(PrefService* prefs, const std::vector<removals::Marker>& added) {
   if (!prefs->FindPreference(kRemovalMarkersPref)) return;
-  // A Profile that has no id for the Hub has never been read for it: nothing of it was ever told, so a deletion has nothing to follow (and a marker would pile up for good, rewritten every time). One that joins
-  // later gets an id then, and what it deleted before is unknown to the Hub: nothing is missing. When it is not known (no such preference), the marker is written.
-  if (const PrefService::Preference* id = prefs->FindPreference(kProfileSyncIdPref); id && prefs->GetString(kProfileSyncIdPref).empty()) return;
+  if (!MarkersAreWanted()) return;  // (this computer is known not to sync: a deletion has no Hub to follow to)
   std::vector<removals::Marker> markers = ReadRemovalMarkers(prefs);
   // A marker that has ended (and waits for its write) is never taken away here: it stays until the file says it is finished. A thing deleted again after an undo gets a marker of its own beside it.
   bool changed = false;
@@ -190,6 +214,10 @@ void AddMarkers(PrefService* prefs, const std::vector<removals::Marker>& added) 
     const bool open_one_exists = std::any_of(markers.begin(), markers.end(), [&](const removals::Marker& have) { return have.thing == marker.thing && have.type == marker.type && !RemovalLedger::Get()->IsEnded(have.id); });
     if (open_one_exists || !removals::MarkerIsWhole(marker)) continue;
     markers.push_back(marker);
+    changed = true;
+  }
+  if (markers.size() > kMaxMarkers) {  // (a Profile no Hub ever reads: never more than this, the oldest go)
+    markers.erase(markers.begin(), markers.begin() + static_cast<std::ptrdiff_t>(markers.size() - kMaxMarkers));
     changed = true;
   }
   if (changed) WriteRemovalMarkers(prefs, markers);

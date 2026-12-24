@@ -470,6 +470,7 @@ void PhoneSync::Begin(bool turned_on_by_person, keychain_retry::Ask ask) {
   if (shut_down_ || stopping_ || view_.kind == View::Kind::kStarting || view_.kind == View::Kind::kOn) {
     return;
   }
+  NoteSyncInUse();  // (this computer hosts a Hub: deletions are errands for it)
   // A Hub that is being set aside for Crescent Cloud is not started again, at a launch or by anyone.
   if (cloud::CloudAccount::HostedMoveSetsHubAside()) return;
   // From the first start on, the Hub is stopped as the browser quits (a no-op while it is off).

@@ -25,6 +25,13 @@ namespace crescent {
 std::vector<removals::Marker> ReadRemovalMarkers(PrefService* prefs);
 // How many entries of the list were not whole when it was last read: they are kept as they are, not used, and told in the log. 0 when all were.
 size_t InvalidMarkerCount();
+// Whether this computer syncs at all, as far as it is known (a deletion marker is an errand for the Hub; with no Hub there is none, and markers would pile up for good, rewritten every time). Unknown until the start
+// has looked at the disk: markers are written then. `NoteThisComputerDoesNotSync`: no pairing of any account is on disk (none set aside or signed out either) and no Hub of its own: markers written early are cleared and
+// none are written, until `NoteSyncInUse` (a role starts: sticky for the run, a Profile that joins later has nothing the Hub misses). An unlinked Profile on a computer that does sync keeps at most kMaxMarkers (oldest go).
+inline constexpr size_t kMaxMarkers = 4096;
+void NoteThisComputerDoesNotSync();
+void NoteSyncInUse();
+bool MarkersAreWanted();
 // Writes the list (no commit). An entry of the stored list that is not a whole marker stays in it.
 void WriteRemovalMarkers(PrefService* prefs, const std::vector<removals::Marker>& markers);
 

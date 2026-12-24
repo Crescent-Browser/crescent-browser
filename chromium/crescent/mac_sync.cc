@@ -796,6 +796,12 @@ void MacSync::Start() {
   sweep_due_ms_ = base::Time::Now().InMillisecondsSinceUnixEpoch() + kSweepAfterStartMs;
   share_subscription_ = phone_sync::ShareStore::Get()->Subscribe(base::BindRepeating(&MacSync::OnShareChanged, base::Unretained(this)));
   phone_sync::ShareStore::Get()->EnsureLoaded();
+  // Whether this computer syncs at all: no pairing of any account on disk (none set aside or signed out either) and no Hub of its own. Known only when the disk has been looked at; until then the deletion markers
+  // are written, and what was written is cleared when it turns out there is no Hub to read it (removal_prefs.h).
+  base::ThreadPool::PostTaskAndReplyWithResult(
+      FROM_HERE, {base::MayBlock(), base::TaskPriority::BEST_EFFORT},
+      base::BindOnce([] { return DesktopSyncJoin::BlocksHosting() || DesktopSyncJoin::HasHostDataOnDisk(); }),
+      base::BindOnce([](bool any_sync_on_disk) { if (!any_sync_on_disk) NoteThisComputerDoesNotSync(); }));
   phone_sync::PhoneSync::Get()->SetSpaceMovesEnded(base::BindRepeating([](base::WeakPtr<MacSync> self) {
     if (self) base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE, base::BindOnce(&MacSync::Tick, self));  // (the move is over: look again at once)
   }, weak_.GetWeakPtr()));
@@ -1224,6 +1230,7 @@ void MacSync::Tick() {
     }
     return;
   }
+  NoteSyncInUse();  // (this computer takes part in sync: deletions are errands for the Hub)
   if (view_.phase == View::Phase::kOff) SetPhase(View::Phase::kWaiting);
   EnsurePullWindows();
   EvaluatePull();

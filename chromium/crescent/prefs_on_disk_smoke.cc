@@ -150,19 +150,30 @@ void EveryThingGetsItsOwnMarker() {
   MarkDeleted(prefs.get(), "pin", {"i1", "i2"});
   Check(Things(prefs.get(), "pin") == std::set<std::string>({"i1", "i2"}), "imported pages not opened yet have a marker each");
 
-  // Review 3, point 7: a Profile that was never read for the Hub (no id) keeps no markers, one that has an id does, and one that cannot say does.
+  // Review 3 (point 7): while it is not known whether this computer syncs, markers are written; once it is known that it does not, the ones written early are cleared and none are written; a role that
+  // starts (sync in use) takes that back for good; and a Profile no Hub reads never keeps more than kMaxMarkers.
   {
-    auto id_registry = base::MakeRefCounted<PrefRegistrySimple>();
-    id_registry->RegisterListPref(crescent::kRemovalMarkersPref);
-    id_registry->RegisterStringPref(crescent::kProfileSyncIdPref, "");
-    PrefServiceFactory id_factory;
-    id_factory.set_user_prefs(base::MakeRefCounted<InMemoryPrefStore>());
-    std::unique_ptr<PrefService> never = id_factory.Create(id_registry);
-    crescent::AddMarkers(never.get(), {crescent::NewMarker("pin", "t1")});
-    Check(crescent::ReadRemovalMarkers(never.get()).empty(), "a Profile that was never read for the Hub keeps no marker");
-    never->SetString(crescent::kProfileSyncIdPref, "11111111-1111-4111-8111-111111111111");
-    crescent::AddMarkers(never.get(), {crescent::NewMarker("pin", "t1")});
-    Check(crescent::ReadRemovalMarkers(never.get()).size() == 1, "once it has an id its deletions are marked");
+    crescent::RemovalLedger::SetLoadedPrefsSource(base::BindRepeating([](PrefService* prefs) { return std::vector<PrefService*>{prefs}; }, prefs.get()));
+    prefs->ClearPref(crescent::kRemovalMarkersPref);
+    crescent::AddMarkers(prefs.get(), {crescent::NewMarker("pin", "early")});
+    Check(crescent::MarkersAreWanted() && crescent::ReadRemovalMarkers(prefs.get()).size() == 1, "not known yet whether this computer syncs: the marker is written");
+    crescent::NoteThisComputerDoesNotSync();
+    Check(!crescent::MarkersAreWanted() && crescent::ReadRemovalMarkers(prefs.get()).empty(), "known that it does not: what was written early is cleared");
+    for (int i = 0; i < 20; ++i) crescent::AddMarkers(prefs.get(), {crescent::NewMarker("pin", "p" + std::to_string(i))});
+    Check(crescent::ReadRemovalMarkers(prefs.get()).empty(), "and 20 deletions write none (a person who never set up sync ends up with no marker)");
+    crescent::NoteSyncInUse();
+    crescent::AddMarkers(prefs.get(), {crescent::NewMarker("pin", "late")});
+    Check(crescent::MarkersAreWanted() && crescent::ReadRemovalMarkers(prefs.get()).size() == 1, "a role that starts: markers are written again");
+    crescent::NoteThisComputerDoesNotSync();
+    Check(crescent::MarkersAreWanted(), "and a late 'does not sync' does not take that back");
+    prefs->ClearPref(crescent::kRemovalMarkersPref);
+    std::vector<crescent::removals::Marker> many;
+    for (size_t i = 0; i < crescent::kMaxMarkers + 10; ++i) many.push_back(crescent::NewMarker("pin", "m" + std::to_string(i)));
+    crescent::AddMarkers(prefs.get(), many);
+    const auto kept = crescent::ReadRemovalMarkers(prefs.get());
+    Check(kept.size() == crescent::kMaxMarkers && kept.front().thing == "m10" && kept.back().thing == "m" + std::to_string(crescent::kMaxMarkers + 9), "no more than kMaxMarkers, the oldest go");
+    prefs->ClearPref(crescent::kRemovalMarkersPref);
+    crescent::RemovalLedger::SetLoadedPrefsSource(crescent::RemovalLedger::PrefsSource());
   }
   // Finding 3 and 9: the import's pages that wait to become pins (the Hub may have them as pins) get a marker when the PERSON removes them (Remove, a deleted Space, Undo import), and none when the apply round or a rollback does.
   {
