@@ -8834,7 +8834,7 @@ index f1cb02ee40..1e84082f3d 100644
 +class TabView::CrescentRenameRow : public crescent::RenameRow {
 + public:
 +  explicit CrescentRenameRow(TabView* tab_view) : tab_view_(tab_view) {}
-+  ~CrescentRenameRow() { crescent::RenameRowRemoved(this); }
++  ~CrescentRenameRow() override { crescent::RenameRowRemoved(this); }
 +  views::View* RenameView() override { return tab_view_; }
 +  views::Label* RenameLabel() override { return tab_view_->title_; }
 +  tabs::TabInterface* RenameTab() override {

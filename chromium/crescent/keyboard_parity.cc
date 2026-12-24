@@ -30,6 +30,7 @@
 #include "crescent/command_bar.h"
 #include "crescent/folder_registry.h"
 #include "crescent/onboarding.h"
+#include "crescent/peek.h"
 #include "crescent/quick_window.h"
 #include "crescent/settings_shortcuts.h"
 #include "crescent/link_copy.h"
@@ -383,7 +384,9 @@ bool CopyCleanLink(BrowserWindowInterface* browser, content::WebContents* conten
 
 void CopyCurrentPageLink(BrowserWindowInterface* browser, bool markdown) {
   if (!browser) return;
-  const std::string text = CopyText(browser->GetTabStripModel()->GetActiveWebContents(), markdown);
+  // A Peek over the page shows its own page: that is the address the person sees.
+  content::WebContents* shown = ShownPeekPage(browser);
+  const std::string text = CopyText(shown ? shown : browser->GetTabStripModel()->GetActiveWebContents(), markdown);
   if (text.empty()) {
     // A page with no link says so; the key does nothing else (it must not fall to another command).
     if (auto* controller = ToastController::From(browser)) {

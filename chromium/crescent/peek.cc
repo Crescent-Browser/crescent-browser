@@ -1100,6 +1100,13 @@ bool PeekHandlesCommand(BrowserWindowInterface* browser, int command_id) {
   return true;
 }
 
+content::WebContents* ShownPeekPage(BrowserWindowInterface* browser) {
+  PeekController* controller = browser ? PeekController::For(browser, false) : nullptr;
+  tabs::TabInterface* source = controller ? controller->ShowingSource() : nullptr;
+  PeekView* view = source ? controller->ViewFor(source) : nullptr;
+  return view ? view->Page() : nullptr;
+}
+
 bool TabOwnsPeek(tabs::TabInterface* tab) {
   PeekController* controller = tab ? PeekController::For(tab->GetBrowserWindowInterface(), false) : nullptr;
   return controller && controller->Has(tab);
