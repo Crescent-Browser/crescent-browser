@@ -210,6 +210,10 @@ class PhoneSync : private ProfileDeletionObserver {
   // own token (Begin returns it, End gives it back), so that one that gives up does not release another; a token no one gives back is let go after a minute.
   uint64_t BeginSpaceMove();
   void EndSpaceMove(uint64_t token);
+  // Whether a Space or row move holds sync still now (both roles ask: the joined computer sends and applies nothing meanwhile, as the Hub's own role). `on_ended` runs when the last hold is let go (given back, or
+  // after the minute): the joined computer then looks again at once.
+  bool SpaceMoveUnderWay() const { return !space_moves_.empty(); }
+  void SetSpaceMovesEnded(base::RepeatingClosure on_ended) { space_moves_ended_ = std::move(on_ended); }
   // The move is final: the Space's Hub ids go with it to the receiving Profile. `done` (when given) runs with whether the ids file, read back, holds them: the move's entry is cleared only then.
   void NoteMovedSpace(MovedSpace moved, base::OnceCallback<void(bool)> done = base::OnceCallback<void(bool)>());
   // Before a move is written down: the Hub id each of the Space's nodes has in the old Profile now (ResolveMovedHubs), read from the ids in memory or, when they are not loaded (phone sync is
@@ -532,6 +536,7 @@ class PhoneSync : private ProfileDeletionObserver {
   std::vector<base::OnceClosure> after_deleted_loaded_;
   std::deque<base::OnceClosure> record_ops_;  // run one at a time when nothing else reads or writes the record
   bool record_op_running_ = false, draining_ = false;
+  base::RepeatingClosure space_moves_ended_;  // the joined role's: look again
   std::map<uint64_t, base::TimeTicks> space_moves_;  // Space moves under way, by token, and since when
   uint64_t last_move_token_ = 0;
   base::RepeatingTimer space_move_expiry_;  // a token that no one gives back is not held for ever

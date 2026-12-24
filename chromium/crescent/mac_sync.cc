@@ -77,6 +77,7 @@
 #include "crescent/mass_removal_policy.h"
 #include "crescent/onboarding.h"
 #include "crescent/other_computers.h"
+#include "crescent/phone_sync.h"
 #include "crescent/phone_sync_apply.h"
 #include "crescent/phone_sync_collect.h"
 #include "crescent/phone_sync_collector.h"
@@ -795,6 +796,9 @@ void MacSync::Start() {
   sweep_due_ms_ = base::Time::Now().InMillisecondsSinceUnixEpoch() + kSweepAfterStartMs;
   share_subscription_ = phone_sync::ShareStore::Get()->Subscribe(base::BindRepeating(&MacSync::OnShareChanged, base::Unretained(this)));
   phone_sync::ShareStore::Get()->EnsureLoaded();
+  phone_sync::PhoneSync::Get()->SetSpaceMovesEnded(base::BindRepeating([](base::WeakPtr<MacSync> self) {
+    if (self) base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE, base::BindOnce(&MacSync::Tick, self));  // (the move is over: look again at once)
+  }, weak_.GetWeakPtr()));
   // Wake sources besides the interval and the Hub's long poll: the network changed (Wi-Fi to a tailnet, a cable), and the Mac woke from sleep.
   net::NetworkChangeNotifier::AddNetworkChangeObserver(this);
   base::PowerMonitor::GetInstance()->AddPowerSuspendObserver(this);
@@ -1271,7 +1275,7 @@ void MacSync::Tick() {
   facts.send_owed = send_owed_;
   facts.local_change_ready = local_change_ready_;
   facts.coverage_due = coverage_due;
-  facts.paused = move_paused_;
+  facts.paused = move_paused_ || phone_sync::PhoneSync::Get()->SpaceMoveUnderWay();  // (a Space or row move to another Profile holds sync still on this role too: nothing is sent or applied while the pages are in both Profiles)
   const RoundReason reason = NextRound(facts);
   if (reason != RoundReason::kNone) {
     StartRound(reason);

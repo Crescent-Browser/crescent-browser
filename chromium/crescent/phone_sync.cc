@@ -2010,6 +2010,7 @@ void PhoneSync::EndSpaceMove(uint64_t token) {
   }
   if (space_moves_.empty()) {
     space_move_expiry_.Stop();
+    if (space_moves_ended_) space_moves_ended_.Run();
     DrainRecordOps();
     if (apply_again_ && !RecordBusy()) {
       ApplyRound();
