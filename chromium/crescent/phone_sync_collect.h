@@ -164,6 +164,10 @@ class NodeIds {
   // step 2). Whatever `profile`'s `raw` was bound to is let go, and so is whatever `hub_id` was bound to: one Hub id, one node.
   void Keep(const std::string& profile, const std::string& raw, const std::string& hub_id);
 
+  // The ids could not be read and are being made again from the Hub and the record (RecoverLostIds): what they say of a thing is a guess until then. The collector binds no marker to a guessed id and sends none (finding 8).
+  bool lost() const { return lost_; }
+  void set_lost(bool lost) { lost_ = lost; }
+
   bool empty() const { return hub_of_.empty(); }
   size_t size() const { return hub_of_.size(); }
   uint64_t revision() const { return revision_; }  // changes whenever an id is added: the text is to be kept again
@@ -171,6 +175,7 @@ class NodeIds {
  private:
   void Bind(const std::string& key, const std::string& hub_id);
   uint64_t revision_ = 0;
+  bool lost_ = false;
   std::map<std::string, std::string> hub_of_;  // "<profile>_<raw>" -> the Hub's id, only where they differ
   std::map<std::string, std::string> key_of_;  // the other way
 };

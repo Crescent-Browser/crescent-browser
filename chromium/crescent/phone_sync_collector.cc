@@ -826,17 +826,23 @@ crescent::sync::PublishSnapshot CollectPublishSnapshot(std::map<std::string, std
     noted.vault = ledger->vault();
     noted.file = ledger->file();
   }
-  for (const Row& row : rows) {
+  for (Row& row : rows) {
+    // The ids first, then the binding, then the snapshot (docs/plans/removals-without-questions.md, 7.2): the first round that reads a marker adds the vault and the Hub's id of the thing, which never
+    // change after, and the preference is written before the snapshot uses the marker (the send's commit holds it). With ids that are being made again (their Hub ids are guesses), or a Profile whose
+    // preferences cannot be written here, an unbound marker is not bound and not sent: it waits for the round that can.
+    if (noted.on && ids) {
+      const std::string made_up = MadeUpHomeId(row.profile.id);
+      const auto hub_of = [&](const std::string&, const std::string& thing) { return thing == made_up ? thing : ids->HubId(row.profile.id, thing); };
+      const bool can_bind = !ids->lost() && row.prefs;
+      if (can_bind) {
+        std::vector<crescent::removals::Marker> held = ReadRemovalMarkers(row.prefs.get());
+        if (crescent::removals::BindMarkers(&held, noted.vault, hub_of) > 0) WriteRemovalMarkers(row.prefs.get(), held);
+      }
+      // What the snapshot is made of: the markers as bound now, the ones not written yet included (a pin removed this moment: its marker comes with the next pass of the kept pins, bound the same way); the rest waits.
+      crescent::removals::BindOrWait(&row.profile.markers, can_bind, noted.vault, hub_of);
+    }
     // (A Profile with no window whose last Space the person deleted is listed, not covered, and marked `emptied`: its Spaces go to the Trash, its Favorites stay: EmptiedOnPurpose.)
     AppendProfile(row.profile, &snapshot, ids, row.read, &noted);
-    // The first round that reads a marker adds the vault and the Hub's id of the thing, which never change after; written before any send (the send's commit holds the preference).
-    if (noted.on && row.prefs && ids) {
-      const std::string made_up = MadeUpHomeId(row.profile.id);
-      std::vector<crescent::removals::Marker> held = ReadRemovalMarkers(row.prefs.get());
-      if (crescent::removals::BindMarkers(&held, noted.vault, [&](const std::string&, const std::string& thing) { return thing == made_up ? thing : ids->HubId(row.profile.id, thing); }) > 0) {
-        WriteRemovalMarkers(row.prefs.get(), held);
-      }
-    }
   }
   if (noted.on) {
     // Markers that are finished, or whose thing is here again, end (the file first). Those made for another vault (an earlier pairing) do nothing, and are dropped; one the ids contradict is never used.

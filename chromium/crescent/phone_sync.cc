@@ -576,7 +576,7 @@ void PhoneSync::OnStarted(uint64_t start, StartResult result) {
   profile_folders_loading_ = false;
   LoadProfileFolders();
   node_ids_loaded_ = false;
-  ids_lost_ = false;
+  node_ids_.set_lost(false);
   node_ids_loading_ = false;
   compaction_looks_ = 0;
   compaction_ = CompactionClock();  // (the baselines are read again from the file and the Hub: a restart does not start the day over)
@@ -743,9 +743,10 @@ void PhoneSync::OnNodeIdsRead(std::optional<std::string> text, bool record_has_t
   std::optional<NodeIds> ids = text ? NodeIds::Read(*text) : std::nullopt;
   // Neither copy is there, or neither can be read, while the record has things: the ids are lost. They are made again from the Hub and the record (RecoverLostIds, in the first apply round) and nothing is sent
   // until then. A file that cannot be read with no record of things stays a wait, as before.
+  bool lost = false;
   if ((!ids || text->empty()) && record_has_things) {
     ids = NodeIds();
-    ids_lost_ = true;
+    lost = true;
     Qa(base::DictValue().Set("event", "ids-lost").Set("reason", text ? "empty" : "unreadable"));
   }
   if (!ids) {
@@ -753,6 +754,7 @@ void PhoneSync::OnNodeIdsRead(std::optional<std::string> text, bool record_has_t
     return;
   }
   node_ids_ = std::move(*ids);
+  node_ids_.set_lost(lost);
   node_ids_loaded_ = true;
   ApplyMovedSpaces();  // Spaces moved while these were not read keep their Hub ids
   ApplyRound();  // what a phone sent before the browser last quit, and was not brought in yet
@@ -1024,7 +1026,7 @@ void PhoneSync::PublishTick() {
     return;
   }
   if (!EnsureRemovalLedger()) return;
-  if (ids_lost_) {  // nothing is sent while the ids are being made again: a round that looks at them comes first
+  if (node_ids_.lost()) {  // nothing is sent while the ids are being made again: a round that looks at them comes first
     apply_again_ = true;
     ApplyRound();
     return;
@@ -1617,13 +1619,13 @@ void PhoneSync::OnApplyRead(ApplyRead read) {
     std::set<std::string> speaks_for;
     for (const auto& [id, folder] : profile_folders_) speaks_for.insert(id);
     if (RecoverLostIds(snapshot, speaks_for, node_ids_, read.hub, read.record, [this](base::DictValue event) { Qa(std::move(event)); })) {
-      ids_lost_ = false;
+      node_ids_.set_lost(false);
       SaveNodeIds();
       apply_again_ = true;
       publish_gate_.Invalidate();
       return;
     }
-    ids_lost_ = false;
+    node_ids_.set_lost(false);
   }
   // With no window open the browser read none of its Profiles (`covered` is empty, which the plan reads as "every Profile it lists"): no round is made. A page made in a Profile with no window
   // has nowhere to show, and a Profile that is owed a round is not reached by one that read nothing (the core keeps it owed). The window that opens covers a Profile that was not covered before

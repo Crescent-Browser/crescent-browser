@@ -117,6 +117,14 @@ inline size_t BindMarkers(std::vector<Marker>* markers, const std::string& vault
   }
   return bound;
 }
+// The markers a collection may use: each is bound first (BindMarkers) when `can_bind`; one that has no Hub id still (it could not be bound: the ids are being made again and their Hub ids are guesses, or the preferences that
+// would keep the binding cannot be written) waits, and is left out, so that nothing is sent for a thing under an id that was only guessed. Returns how many wait.
+inline size_t BindOrWait(std::vector<Marker>* markers, bool can_bind, const std::string& vault, const std::function<std::string(const std::string& type, const std::string& thing)>& hub_of) {
+  if (can_bind) BindMarkers(markers, vault, hub_of);
+  const size_t before = markers->size();
+  std::erase_if(*markers, [](const Marker& m) { return m.hub.empty(); });
+  return before - markers->size();
+}
 // The ids of `markers` whose marker is in `ended`, dropped. Returns what was dropped.
 inline size_t DropEnded(std::vector<Marker>* markers, const std::set<std::string>& ended) {
   const size_t before = markers->size();

@@ -378,7 +378,7 @@ struct MacSync::Round {
   std::string record;
   phone_sync::NodeIds ids;
   uint64_t ids_revision = 0;
-  bool ids_lost = false;  // ids.json could not be read (or is not there) while the record has things: nothing is sent until RecoverLostIds has matched them (docs/plans/removals-without-questions.md, 7.8)
+  // (ids.json could not be read, or is not there, while the record has things: ids.lost(). Nothing is sent until RecoverLostIds has matched them, docs/plans/removals-without-questions.md, 7.8.)
   std::string hub_profile, hub_name;
   std::string device;  // this computer's own device id on the Hub
   std::vector<std::pair<std::string, std::string>> pending;
@@ -1464,7 +1464,7 @@ void MacSync::OnRead(uint64_t id, ReadResult read) {
   // record of things there is nothing to lose, and a file that cannot be read stays an error.
   if ((!ids || read.ids->empty()) && phone_sync::RecordHasThings(*read.record)) {
     ids = phone_sync::NodeIds();
-    r.ids_lost = true;
+    ids->set_lost(true);
     Qa(base::DictValue().Set("event", "ids-lost").Set("unreadable", !read.ids || !phone_sync::NodeIds::Read(*read.ids)));
   }
   if (!ids) {
@@ -2790,11 +2790,11 @@ void MacSync::ApplyStep(uint64_t id) {
   }
   // Things the record says this computer has on the Hub, which the browser has under other ids (ids.json lost, or a day old): matched with the browser's own, the ids saved, and nothing sent in this round.
   if (phone_sync::RecoverLostIds(snapshot, remotes, r.ids, r.hub, r.record, [this](base::DictValue event) { Qa(std::move(event)); })) {
-    r.ids_lost = false;
+    r.ids.set_lost(false);
     SaveStandIns(id);
     return;
   }
-  r.ids_lost = false;
+  r.ids.set_lost(false);
   // A Space another device deleted goes from here too (Delete Space: its pages are in the Archive of the Profile's main Space), and the removal of most of a Profile waits for the person (mass_removal_policy.h).
   sync::ApplyOptions options;
   options.spaces_follow_trash = true;
@@ -3042,7 +3042,7 @@ void MacSync::CommitProfilesVerified(std::vector<Profile*> profiles, base::OnceC
 
 void MacSync::SendStep(uint64_t id) {
   Round& r = *round_;
-  if (r.ids_lost) {  // (a round that never looked at what the lost ids were: the next one does)
+  if (r.ids.lost()) {  // (a round that never looked at what the lost ids were: the next one does)
     requested_ = true;
     EndRound(id, false);
     return;

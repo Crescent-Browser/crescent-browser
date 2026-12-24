@@ -468,8 +468,7 @@ class PhoneSync : private ProfileDeletionObserver {
   // node_ids_ after a round has adopted the Hub's Spaces, and aged by a timer.
   std::unique_ptr<crescent::OtherComputersFeed> other_feed_;
   uint64_t hub_generation_ = 0;  // bumped each time a Hub service is opened (OnEncryptor): an apply read belongs to the one it was asked of
-  // ids.json could not be read (or is not there) while the record has things: nothing is sent until RecoverLostIds has matched them with what the Hub has (docs/plans/removals-without-questions.md, 7.8).
-  bool ids_lost_ = false;
+  // (ids.json could not be read, or is not there, while the record has things: node_ids_.lost(). Nothing is sent until RecoverLostIds has matched them with what the Hub has, docs/plans/removals-without-questions.md, 7.8.)
   crescent::sync::RescueState rescue_state_;  // when each orphan was first seen as one (in memory only: a restart waits a minute again)
   bool rescue_running_ = false;
   base::TimeTicks rescue_next_;
