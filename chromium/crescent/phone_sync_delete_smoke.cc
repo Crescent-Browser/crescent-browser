@@ -667,14 +667,14 @@ void ADeletionNobodyToldTheHostOf() {
   Check(!h.hub.Live(kB) && h.hub.Live(Hid(kA, "pin-a1", h)), "the Hub has it in the Trash and the other Profile live");
 }
 
-// The Profile of a deletion that became certain is found for any deletion, in this order: the loaded Profile's own id, the id the host knew for that folder, the id in its Preferences file.
+// Which Profile a deletion is (review 2, point 1): only the id read from that Profile itself (the loaded preference, its Preferences file, its id file) names it. The folder's history never does, not even
+// when it knows only one id: a folder is reused by other Profiles.
 void WhichProfileADeletionIs() {
   g_scenario = "which Profile a deletion is";
-  const std::map<std::string, std::string> known = {{kA, "Default"}, {kB, "Profile 2"}};
-  Check(ResolveDeletedProfileId("Profile 2", kA, known, kB) == kA, "the loaded Profile's id comes first");
-  Check(ResolveDeletedProfileId("Profile 2", "", known, std::string()) == kB, "then the id the host knew for the folder");
-  Check(ResolveDeletedProfileId("Profile 7", "", known, kA) == kA, "then the id in its Preferences file");
-  Check(ResolveDeletedProfileId("Profile 7", "", known, "").empty() && ResolveDeletedProfileId("Profile 7", "not-an-id", known, "also-not").empty(), "none valid: a Profile phone sync never read, of which nothing was sent");
+  Check(VerifiedProfileId(kA, kA, kA) == kA && VerifiedProfileId(kA, "", "") == kA, "the loaded Profile's id");
+  Check(VerifiedProfileId("", kB, "") == kB && VerifiedProfileId("", "", kB) == kB && VerifiedProfileId("", kB, kB) == kB, "else the id in its Preferences file or its id file");
+  Check(VerifiedProfileId(kA, kB, "").empty() && VerifiedProfileId("", kA, kB).empty() && VerifiedProfileId(kA, "", kB).empty(), "two sources that say different ids name nothing for certain");
+  Check(VerifiedProfileId("", "", "").empty() && VerifiedProfileId("not-an-id", "also-not", "").empty(), "none valid: a Profile phone sync never read, of which nothing was sent");
 }
 
 // 11. A move's Hub ids replayed after a crash (the review's second round, finding 2). The reviewer applied the same journal twice and the destination's id changed from the phone's to the old Space's

@@ -355,6 +355,8 @@ class PhoneSync : private ProfileDeletionObserver {
   void LetGo(const std::string& id);
   void GoneAtStart(const DeletedProfile& profile);
   bool AskedFor(const std::string& id) const;
+  std::string VerifiedIdOf(const base::FilePath& path) const;   // the id the Profile in that folder is read to have (profile_delete_policy.h: VerifiedProfileId); "" when nothing names it for certain
+  bool HeldOrUnknown(const std::string& folder) const;           // this host keeps the folder out of the shared library, or cannot say yet
   void KeepAskedFolders();                 // writes asked-deletions.json (before anything is scheduled), or removes it when nothing is asked
   void ForgetAsked(const AskedDeletion& entry);
   base::OnceCallback<void(bool)> ForgetAskedWhenWritten(AskedDeletion entry);  // for NoteDeleted: the intent is dropped once the list of deleted Profiles is on disk with the Profile
@@ -567,6 +569,7 @@ class PhoneSync : private ProfileDeletionObserver {
   // The deletions the person asked for (the Profile's id and its folder) that are not on the list of deleted Profiles yet, kept in asked-deletions.json from the moment Chromium has scheduled the deletion until the list is on disk with it (or the
   // deletion is called off): a crash or a kill between the press and the end of the deletion leaves a Profile gone that the start still knows the person asked to delete. `asked_at_start_` is what the file held then.
   std::vector<AskedDeletion> asked_, asked_at_start_;
+  DeletedList acknowledged_;  // the host's list as it is ON DISK (read from the file, or acknowledged by a write): an intent ends only for a certain entry here, never for one that is only in memory
   base::RepeatingTimer qa_deletion_timer_;  // QA only (--crescent-profile-deletion-qa): presses the deletions a test file asks for
   std::set<std::string> released_;           // Profiles the record let go of at this start (LetGo)
   std::set<std::string> forgotten_;  // Profiles passed to ForgetDeletedProfile at this start: not again until a result asks for it
