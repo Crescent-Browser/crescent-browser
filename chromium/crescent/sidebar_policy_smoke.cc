@@ -6467,6 +6467,30 @@ void SpaceDeletePolicy() {
     // Every refused deletion of a Space another computer made is asked for again, not only a Profile's last.
     CHECK(SyncDeletionWaits(true, false, false) && !SyncDeletionWaits(true, false, true) && !SyncDeletionWaits(false, false, false));
     CHECK(SyncDeletionWaits(false, true, false) && !SyncDeletionWaits(false, true, true));  // (a marked Space or folder that has to be empty is asked for again too)
+    // Finding 4: a Space or folder that has to be empty is looked at for everything it can hold, in doubt it is not empty.
+    {
+      ContainerFacts nothing;
+      CHECK(!ContainerHoldsAnything(nothing, "s1", true) && !ContainerHoldsAnything(nothing, "f1", false));
+      ContainerFacts tree;
+      tree.folders = {{"f1", "s1", ""}, {"f2", "s1", "f1"}, {"g1", "s2", ""}};
+      CHECK(ContainerHoldsAnything(tree, "s1", true) && ContainerHoldsAnything(tree, "f1", false) && !ContainerHoldsAnything(tree, "f2", false) && !ContainerHoldsAnything(tree, "s3", true));  // folders count, at any depth
+      ContainerFacts pin;
+      pin.pins = {{"s1", ""}};
+      CHECK(ContainerHoldsAnything(pin, "s1", true) && !ContainerHoldsAnything(pin, "s2", true));
+      ContainerFacts in_folder;
+      in_folder.folders = {{"f1", "s1", ""}, {"f2", "s1", "f1"}};
+      in_folder.pins = {{"s9", "f2"}};  // a pin whose own Space says another one, but which is in the folder
+      CHECK(ContainerHoldsAnything(in_folder, "f1", false) && ContainerHoldsAnything(in_folder, "f2", false) && ContainerHoldsAnything(in_folder, "s1", true));
+      ContainerFacts today;
+      today.pages = {{"s1"}};
+      CHECK(ContainerHoldsAnything(today, "s1", true) && !ContainerHoldsAnything(today, "s2", true) && !ContainerHoldsAnything(today, "f1", false));  // a page of Today is in the Space, not in a folder
+      ContainerFacts import;
+      import.imported = {{"s1", ""}};
+      CHECK(ContainerHoldsAnything(import, "s1", true) && !ContainerHoldsAnything(import, "s2", true));
+      ContainerFacts unreadable;
+      unreadable.unreadable = true;
+      CHECK(ContainerHoldsAnything(unreadable, "s1", true) && ContainerHoldsAnything(unreadable, "f1", false));
+    }
     // Sync asks for a Profile's last Space to go every round; the same Space is tried once in a few minutes (no repeated note, nothing worked out again), and again after a clock that went back.
     CHECK(MaySyncTryDeletion(0, 1000));
     CHECK(!MaySyncTryDeletion(1000, 1000 + 1) && !MaySyncTryDeletion(1000, 1000 + kSyncDeletionRetryMs - 1) && MaySyncTryDeletion(1000, 1000 + kSyncDeletionRetryMs) && MaySyncTryDeletion(5000, 1000));

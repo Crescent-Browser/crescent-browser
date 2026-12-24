@@ -36,6 +36,7 @@
 #include "content/public/browser/web_contents.h"
 #include "crescent/browser_import.h"
 #include "crescent/command_bar.h"
+#include "crescent/space_delete_policy.h"
 #include "crescent/removal_prefs.h"
 #include "crescent/folder_registry.h"
 #include "crescent/imported_state.h"
@@ -99,62 +100,54 @@ std::map<std::string, Place> Places(const std::set<std::string>* excluded_folder
 
 // Whether anything is left in the Space or folder `container` (the browser's id), looked at now, straight at the browser, and never taken from a plan or a snapshot (docs/plans/removals-own-mark.md): a folder
 // inside it, a pin the Profile keeps, a pin or page in ANY window of the Profile (also one that is closing, a page still loading, a pin with no address, a pin that waits for its page's answer to leave), an
-// imported page not opened yet. A Space or folder that came by a marked deletion is removed only when none is left; a page made meanwhile survives. In doubt it is not empty: what cannot be read says "left".
+// imported page not opened yet. A Space or folder that came by a marked deletion is removed only when none is left; a page made meanwhile survives. In doubt it is not empty: what cannot be read says "left"
+// (the rule is space_delete_policy.h: ContainerHoldsAnything; this gathers what it looks at).
 bool ContainerHoldsAnything(Profile* profile, const std::string& container, bool container_is_space) {
   PrefService* prefs = profile->GetPrefs();
+  ContainerFacts facts;
   const base::DictValue& folders = prefs->GetDict(kSidebarFoldersPref);
-  if (!folders.empty() && !IsValidSidebarFolders(folders, prefs->GetDict(kWorkspaceRegistryPref))) return true;
-  // Whether the folder `at` is `container` or is inside it (a Space's folders carry the Space's id).
-  const auto in_container = [&](std::string at) {
-    for (size_t depth = 0; !at.empty() && depth <= 64; ++depth) {
-      if (!container_is_space && at == container) return true;
-      const base::DictValue* record = FindSidebarFolder(folders, at);
-      if (!record) return false;
-      if (container_is_space && record->FindString("space_id") && *record->FindString("space_id") == container) return true;
-      const std::string* parent = record->FindString("parent_id");
-      at = parent ? *parent : std::string();
-    }
-    return false;
-  };
+  if (!folders.empty() && !IsValidSidebarFolders(folders, prefs->GetDict(kWorkspaceRegistryPref))) facts.unreadable = true;
   if (const base::ListValue* records = folders.FindList("folders")) {
     for (const base::Value& value : *records) {
       const base::DictValue* record = value.GetIfDict();
       const std::string* id = record ? record->FindString("id") : nullptr;
-      if (id && *id != container && in_container(*id)) return true;
+      const std::string* space = record ? record->FindString("space_id") : nullptr;
+      const std::string* parent = record ? record->FindString("parent_id") : nullptr;
+      if (id) facts.folders.push_back({*id, space ? *space : std::string(), parent ? *parent : std::string()});
     }
   }
   if (const std::optional<std::vector<RetainedPin>> kept = RetainedProfilePins(profile)) {
     for (const RetainedPin& pin : *kept) {
-      if (!pin.favorite && ((container_is_space && pin.space == container) || (!pin.folder.empty() && in_container(pin.folder)))) return true;
+      if (!pin.favorite) facts.pins.push_back({pin.space, pin.folder});
     }
   }
-  bool found = false;
   ForEachCurrentBrowserWindowInterfaceOrderedByActivation([&](BrowserWindowInterface* window) {
     if (window->GetProfile() != profile || !window->GetTabStripModel()) return true;  // (every window of the Profile of any kind, also one that is going to be deleted)
     for (tabs::TabInterface* tab : *window->GetTabStripModel()) {
       content::WebContents* contents = tab->GetContents();
       if (tab->IsPinned()) {
-        if (IsFavorite(contents)) continue;  // (a Favorite is the Profile's, in every Space)
-        const std::string folder = TabFolder(contents);
-        if ((container_is_space && TabSpace(contents) == container) || (!folder.empty() && in_container(folder))) found = true;
-      } else if (container_is_space && !IsSpaceFiller(tab) && SpaceForTab(window, tab) == container) {
-        found = true;  // a page of Today (the Space's own empty page, which a window keeps when its last tab goes, is not one)
+        if (!IsFavorite(contents)) facts.pins.push_back({TabSpace(contents), TabFolder(contents)});  // (a Favorite is the Profile's, in every Space)
+      } else if (!IsSpaceFiller(tab)) {
+        facts.pages.push_back({SpaceForTab(window, tab)});  // (the Space's own empty page, which a window keeps when its last tab goes, is not one)
       }
     }
-    return !found;
+    return true;
   });
-  if (found) return true;
   const base::DictValue& library = prefs->GetDict(kImportedLibraryPref);
-  if (library.empty()) return false;
-  if (!IsValidImportedLibrary(library)) return true;
-  for (const base::Value& value : *library.FindList("nodes")) {
-    const base::DictValue* node = value.GetIfDict();
-    if (!node || node->FindBool("removed").value_or(false) || node->FindBool("materialized").value_or(false)) continue;
-    const std::string* space = node->FindString("space_id");
-    const std::string* parent = node->FindString("parent_id");
-    if ((container_is_space && space && *space == container) || (parent && !parent->empty() && in_container(*parent))) return true;
+  if (!library.empty()) {
+    if (!IsValidImportedLibrary(library)) {
+      facts.unreadable = true;
+    } else {
+      for (const base::Value& value : *library.FindList("nodes")) {
+        const base::DictValue* node = value.GetIfDict();
+        if (!node || node->FindBool("removed").value_or(false) || node->FindBool("materialized").value_or(false)) continue;
+        const std::string* space = node->FindString("space_id");
+        const std::string* parent = node->FindString("parent_id");
+        facts.imported.push_back({space ? *space : std::string(), parent ? *parent : std::string()});
+      }
+    }
   }
-  return false;
+  return crescent::ContainerHoldsAnything(facts, container, container_is_space);
 }
 
 // Where a pin goes: its Space, its folder ("" for the top of the Space) and whether it is a Favorite.
