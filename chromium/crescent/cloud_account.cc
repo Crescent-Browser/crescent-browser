@@ -244,6 +244,7 @@ CloudAccount* CloudAccount::ForProfile(Profile* profile) {
   if (!profile || profile->IsOffTheRecord() || profile->IsGuestSession()) return nullptr;
   auto* account = static_cast<CloudAccount*>(profile->GetUserData(kUserDataKey));
   if (!account) {
+    phone_sync::StartProfileIdService();  // (Welcome signs a Profile in before any browser window exists: its id is settled from here on)
     auto owned = std::make_unique<CloudAccount>(profile);
     account = owned.get();
     profile->SetUserData(kUserDataKey, std::move(owned));

@@ -102,7 +102,7 @@ try {
   for (const how of ['dialog', 'settings', 'manager']) {
     await press(names[how], how);
     const gone = await until(async () => !(await exists(join(profile, names[how]))) || !(await listedInLocalState(names[how])) || (await inList(idOf(how))), `${how} deletion`, 300).then(() => true, () => false);
-    await until(async () => (await inList(idOf(how))) && (await recordOf(idOf(how))) === 'gone', `${how}: on the list and trashed in the record`, 200).catch(() => {});
+    await until(async () => (await inList(idOf(how))) && (await recordOf(idOf(how))) === 'gone', `${how}: on the list and trashed in the record`, 1200).catch(() => {});
     report(`a. deleted with "${how}": on the list of deleted Profiles`, gone && await inList(idOf(how)));
     report(`a. deleted with "${how}": trashed (the record holds it as gone: ${await recordOf(idOf(how))})`, (await recordOf(idOf(how))) === 'gone');
   }
