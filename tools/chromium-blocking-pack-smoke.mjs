@@ -266,6 +266,20 @@ try {
     assert.equal(await adsReached(browser), 0);
     ok('A_RESTART_DOES_NOT_SWITCH_BLOCKERS', {secondsWatched: 25});
   }
+  // --- 5a. A Crescent without the pack in between (an older one, for example) takes it away; on the way back the saved "the pack blocks" is not believed, so nobody is missing.
+  {
+    await stop(browser);
+    browser = await start(profile, {switches: false});
+    await floorBack(browser);
+    assert.equal(await packVersion(browser), null, 'the pack is gone');
+    assert.equal(await adsReached(browser), 0);
+    await stop(browser);
+    browser = await start(profile);
+    for (let i = 0; i < 8; i++) assert.equal(await adsReached(browser), 0, 'on the way back');
+    await handedOver(browser);
+    assert.equal(await packVersion(browser), v1.version);
+    ok('A_CRESCENT_WITHOUT_THE_PACK_IN_BETWEEN_LEAVES_NO_GAP');
+  }
   // --- 6. What is not a good pack changes nothing.
   {
     const kept = async (what, since, path) => {
