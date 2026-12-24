@@ -14,6 +14,9 @@
 #include "ui/shell_dialogs/select_file_dialog.h"
 #include "ui/shell_dialogs/selected_file_info.h"
 
+#include <signal.h>
+#include <unistd.h>
+
 #include <algorithm>
 #include <functional>
 #include <map>
@@ -293,7 +296,7 @@ void PhoneSync::QaSecret(base::DictValue secret) {
 namespace {
 // Tests cannot press the buttons that delete a Profile: --crescent-profile-deletion-qa=<file> names a file of lines {"folder":"Profile 2","how":"settings"}, read and removed once a second, and each line
 // presses what the person's button presses (webui::DeleteProfileAtPath, with the source that button gives, or one of the sources of a deletion nobody asked for: "policy", "creating"; "dialog" is the yes
-// of Crescent's own dialog, with its typed name taken as given). Like the other QA switches, never in an official (release) build, and only with --use-mock-keychain.
+// of Crescent's own dialog, with its typed name taken as given; "settings-and-die" is the settings page's press followed at once by a kill of the browser). Like the other QA switches, never in an official (release) build, and only with --use-mock-keychain.
 std::optional<base::FilePath> QaDeletionFile() {
 #if !defined(OFFICIAL_BUILD)
   const base::CommandLine& command = *base::CommandLine::ForCurrentProcess();
@@ -318,6 +321,11 @@ void PhoneSync::RunQaDeletions() {
     const base::FilePath path = manager->user_data_dir().AppendASCII(*folder);
     if (*how == "dialog") crescent::DeleteProfileAfterConfirmation(gfx::NativeWindow(), path, base::DoNothing());
     else if (*how == "settings") webui::DeleteProfileAtPath(path, ProfileMetrics::DELETE_PROFILE_SETTINGS);
+    else if (*how == "settings-and-die") {
+      // The press, and the browser killed at once (nothing the deletion would write later is written).
+      webui::DeleteProfileAtPath(path, ProfileMetrics::DELETE_PROFILE_SETTINGS);
+      ::kill(::getpid(), SIGKILL);
+    }
     else if (*how == "manager") webui::DeleteProfileAtPath(path, ProfileMetrics::DELETE_PROFILE_USER_MANAGER);
     else if (*how == "policy") webui::DeleteProfileAtPath(path, ProfileMetrics::DELETE_PROFILE_PRIMARY_ACCOUNT_NOT_ALLOWED);
     else if (*how == "creating") webui::DeleteProfileAtPath(path, ProfileMetrics::DELETE_PROFILE_ACCOUNT_REMOVED_WHILE_CREATING);

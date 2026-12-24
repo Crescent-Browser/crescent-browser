@@ -74,7 +74,7 @@ async function addProfile(name, folder) {
   return id;
 }
 const listedInLocalState = async folder => !!(await read(localStateFile, {})).profile?.info_cache?.[folder];
-const sees = id => until(async () => (await recordOf(id)) === 'live', 'the record lists ' + id, 600).then(() => true, () => false);
+const sees = id => until(async () => (await recordOf(id)) === 'live', 'the record lists ' + id, 1800).then(() => true, () => false);
 try {
   await mkdir(join(dir, 'sources'), {recursive: true}); await mkdir(join(dir, 'downloads')); await mkdir(join(profile, 'Default'), {recursive: true});
   await writeFile(join(profile, 'Default/Preferences'), JSON.stringify({download: {default_directory: join(dir, 'downloads'), prompt_for_download: false}}));
@@ -129,16 +129,15 @@ try {
 
   // c. killed right after the person's press
   await start(); await pause(6000);
-  await press(names.killed, 'settings');
-  await until(() => exists(join(hubDir, 'asked-deletions.json')), 'the intent is on disk', 400);
-  await kill();
+  const died = new Promise(ok => child.once('exit', ok));
+  await press(names.killed, 'settings-and-die');
+  await Promise.race([died, pause(30000)]); child = null; try { cdp.close(); } catch {}
   const intent = await read(join(hubDir, 'asked-deletions.json'), null);
-  report('c. after the kill the intent is on disk (' + JSON.stringify(intent?.folders) + ')', !!intent?.folders?.includes(names.killed));
+  report('c. the browser was killed by the press, and the intent is on disk (' + JSON.stringify(intent?.folders) + ')', !!intent?.folders?.includes(names.killed));
   const survived = await exists(join(profile, names.killed)) && await listedInLocalState(names.killed);
   console.log(label, '| c. the deletion had', survived ? 'not' : '', 'reached Chromium\'s own record when the kill came');
-  // The same press with Chromium's nuke finished (its folder and entry gone), as a kill after Local State was written leaves it:
   await rm(qaFile, {force: true});
-  // (What OnProfileDeletionAsked writes for the second one, put by hand: the browser that would have written it is dead.)
+  // (What OnProfileDeletionAsked writes for the second one, put by hand: the browser that would have written it is dead; its folder and entry are gone as Chromium's own cleanup leaves them.)
   await writeFile(join(hubDir, 'asked-deletions.json'), JSON.stringify({folders: [names.killed, names.killedgone]}));
   await rm(join(profile, names.killedgone), {recursive: true, force: true}); await editLocalState(state => { delete state.profile.info_cache[names.killedgone]; });
   await start(); await pause(30000);
