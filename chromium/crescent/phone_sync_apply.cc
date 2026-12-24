@@ -35,6 +35,7 @@
 #include "components/tabs/public/tab_interface.h"
 #include "content/public/browser/web_contents.h"
 #include "crescent/browser_import.h"
+#include "crescent/command_bar.h"
 #include "crescent/removal_prefs.h"
 #include "crescent/folder_registry.h"
 #include "crescent/imported_state.h"
@@ -96,6 +97,66 @@ std::map<std::string, Place> Places(const std::set<std::string>* excluded_folder
   return out;
 }
 
+// Whether anything is left in the Space or folder `container` (the browser's id), looked at now, straight at the browser, and never taken from a plan or a snapshot (docs/plans/removals-own-mark.md): a folder
+// inside it, a pin the Profile keeps, a pin or page in ANY window of the Profile (also one that is closing, a page still loading, a pin with no address, a pin that waits for its page's answer to leave), an
+// imported page not opened yet. A Space or folder that came by a marked deletion is removed only when none is left; a page made meanwhile survives. In doubt it is not empty: what cannot be read says "left".
+bool ContainerHoldsAnything(Profile* profile, const std::string& container, bool container_is_space) {
+  PrefService* prefs = profile->GetPrefs();
+  const base::DictValue& folders = prefs->GetDict(kSidebarFoldersPref);
+  if (!folders.empty() && !IsValidSidebarFolders(folders, prefs->GetDict(kWorkspaceRegistryPref))) return true;
+  // Whether the folder `at` is `container` or is inside it (a Space's folders carry the Space's id).
+  const auto in_container = [&](std::string at) {
+    for (size_t depth = 0; !at.empty() && depth <= 64; ++depth) {
+      if (!container_is_space && at == container) return true;
+      const base::DictValue* record = FindSidebarFolder(folders, at);
+      if (!record) return false;
+      if (container_is_space && record->FindString("space_id") && *record->FindString("space_id") == container) return true;
+      const std::string* parent = record->FindString("parent_id");
+      at = parent ? *parent : std::string();
+    }
+    return false;
+  };
+  if (const base::ListValue* records = folders.FindList("folders")) {
+    for (const base::Value& value : *records) {
+      const base::DictValue* record = value.GetIfDict();
+      const std::string* id = record ? record->FindString("id") : nullptr;
+      if (id && *id != container && in_container(*id)) return true;
+    }
+  }
+  if (const std::optional<std::vector<RetainedPin>> kept = RetainedProfilePins(profile)) {
+    for (const RetainedPin& pin : *kept) {
+      if (!pin.favorite && ((container_is_space && pin.space == container) || (!pin.folder.empty() && in_container(pin.folder)))) return true;
+    }
+  }
+  bool found = false;
+  ForEachCurrentBrowserWindowInterfaceOrderedByActivation([&](BrowserWindowInterface* window) {
+    if (window->GetProfile() != profile || !window->GetTabStripModel()) return true;  // (every window of the Profile of any kind, also one that is going to be deleted)
+    for (tabs::TabInterface* tab : *window->GetTabStripModel()) {
+      content::WebContents* contents = tab->GetContents();
+      if (tab->IsPinned()) {
+        if (IsFavorite(contents)) continue;  // (a Favorite is the Profile's, in every Space)
+        const std::string folder = TabFolder(contents);
+        if ((container_is_space && TabSpace(contents) == container) || (!folder.empty() && in_container(folder))) found = true;
+      } else if (container_is_space && !IsSpaceFiller(tab) && SpaceForTab(window, tab) == container) {
+        found = true;  // a page of Today (the Space's own empty page, which a window keeps when its last tab goes, is not one)
+      }
+    }
+    return !found;
+  });
+  if (found) return true;
+  const base::DictValue& library = prefs->GetDict(kImportedLibraryPref);
+  if (library.empty()) return false;
+  if (!IsValidImportedLibrary(library)) return true;
+  for (const base::Value& value : *library.FindList("nodes")) {
+    const base::DictValue* node = value.GetIfDict();
+    if (!node || node->FindBool("removed").value_or(false) || node->FindBool("materialized").value_or(false)) continue;
+    const std::string* space = node->FindString("space_id");
+    const std::string* parent = node->FindString("parent_id");
+    if ((container_is_space && space && *space == container) || (parent && !parent->empty() && in_container(*parent))) return true;
+  }
+  return false;
+}
+
 // Where a pin goes: its Space, its folder ("" for the top of the Space) and whether it is a Favorite.
 struct PinPlace {
   std::string space, folder;
@@ -138,8 +199,7 @@ class Executor {
         return a.type == "pin" && SetPinContent(*place, a);
       case Kind::kRemove:
         return a.type == "pin" ? RemovePin(*place, a) : a.type == "space" ? RemoveSpace(*place, a) : a.type == "folder" && RemoveFolder(*place, a);
-      case Kind::kRemoveEmpty:  // a Space or folder the Hub has in the Trash with its own mark: removed only when, at this moment, nothing is left in it (the plan's word is not trusted); else "not done", and the next round plans it again
-        if (ContentsLeft(*place, a)) return false;
+      case Kind::kRemoveEmpty:  // a Space or folder the Hub has in the Trash with its own mark: removed only when, at the last moment before it goes (RemoveSpace, RemoveFolder), nothing is left in it (the plan's word is not trusted); else "not done", and the next round plans it again
         return a.type == "space" ? RemoveSpace(*place, a) : a.type == "folder" && RemoveFolder(*place, a);
       case Kind::kUnpin:
         return a.type == "pin" && UnpinPin(*place, a);
@@ -287,27 +347,6 @@ class Executor {
   // purged; when this pull also puts the Spaces in a new order, which is done after the removal, the first of that order: ArchiveSpaceOf)
   // and refuses to remove the Profile's last Space. The planner has already kept a Space this Mac changed, renamed, or put something in that the Hub was never told of. Any window of the Profile
   // that can use the Archive will do (the most recently used first); with none the Space is kept, never removed with its pages dropped.
-  // Whether anything of the person's is still in the Space or folder `a.id`, looked at now: a pin of any window of the Profile, a kept pin, a page an import has not opened yet, a folder, at any depth
-  // (the collector's snapshot has all of those).
-  bool ContentsLeft(const Place& place, const ApplyAction& a) {
-    const std::set<std::string> only = {place.profile->GetPath().BaseName().AsUTF8Unsafe()};
-    const crescent::sync::PublishSnapshot now = CollectPublishSnapshot(nullptr, ids_.get(), &only, nullptr);
-    std::map<std::string, std::string> parent_of;
-    for (const crescent::sync::PublishNode& n : now.nodes) {
-      if (n.type == "pin" || n.type == "folder") parent_of[n.id] = n.parent;
-    }
-    for (const auto& [id, parent] : parent_of) {
-      std::string at = parent;
-      for (size_t step = 0; step < 100 && !at.empty(); ++step) {
-        if (at == a.id) return true;
-        const auto up = parent_of.find(at);
-        if (up == parent_of.end()) break;
-        at = up->second;
-      }
-    }
-    return false;
-  }
-
   bool RemoveSpace(const Place& place, const ApplyAction& a) {
     const std::optional<std::string> raw = Raw(a, a.id);
     PrefService* prefs = place.profile->GetPrefs();
@@ -324,6 +363,10 @@ class Executor {
     if (place.windows.empty()) {
       return false;
     }
+    const bool must_be_empty = a.kind == Kind::kRemoveEmpty;
+    if (must_be_empty && ContainerHoldsAnything(place.profile, *raw, /*container_is_space=*/true)) {
+      return false;
+    }
     if (RealSpaceCount(registry) < 2) {
       // The Profile's last Space is removed only when the plan says it may be (ApplyAction::may_be_last: it is in the Hub's Trash, and the Hub shows the Profile with no Space): the person deleted it elsewhere.
       // Delete Space moves the window to another Profile first, so the Space may still be there when this returns: the round says "not done" and the next one finds it gone.
@@ -336,13 +379,15 @@ class Executor {
       }
       // Looked at again right before the Space goes, after the window has moved: the Profile has to be read now and have the Space, as named; a pin or folder made in it meanwhile that this plan did not know of, or
       // a rename or a new icon, keeps it.
+      // (A Space that has to be empty is looked at in the browser itself, the last thing before it goes: what the plan knew of it does not count.)
       auto unchanged = base::BindRepeating(
-          [](base::WeakPtr<Profile> profile, NodeIds ids, std::set<std::string> known, std::string hub_profile, std::string space, std::string name, std::string icon) {
+          [](base::WeakPtr<Profile> profile, NodeIds ids, std::set<std::string> known, std::string hub_profile, std::string space, std::string name, std::string icon, std::string raw, bool must_be_empty) {
             if (!profile) return false;
+            if (must_be_empty && ContainerHoldsAnything(profile.get(), raw, /*container_is_space=*/true)) return false;
             const std::set<std::string> only = {profile->GetPath().BaseName().AsUTF8Unsafe()};
             return crescent::sync::SpaceHoldsOnlyWhatThePlanKnew(CollectPublishSnapshot(nullptr, &ids, &only, nullptr), hub_profile, space, name, icon, known);
           },
-          place.profile->GetWeakPtr(), *ids_, std::set<std::string>(a.covers.begin(), a.covers.end()), a.profile, a.id, a.name, a.icon);
+          place.profile->GetWeakPtr(), *ids_, std::set<std::string>(a.covers.begin(), a.covers.end()), a.profile, a.id, a.name, a.icon, *raw, must_be_empty);
       return RemoveLastSpaceNow(*from, *raw, why_, std::move(unchanged));
     }
     const auto window = std::find_if(place.windows.begin(), place.windows.end(), [](BrowserWindowInterface* candidate) { return CanUseArchive(candidate); });
@@ -368,6 +413,9 @@ class Executor {
     }
     // A Space another computer deleted goes only if every page of it can go into the Archive (the person's own Delete Space is theirs to decide).
     if (!SpaceMayBeDeletedBySync(*window, *raw)) {
+      return false;
+    }
+    if (must_be_empty && ContainerHoldsAnything(place.profile, *raw, /*container_is_space=*/true)) {  // (looked at again: the questions above may have let a page come in)
       return false;
     }
     RemoveSpaceNow(*window, *raw, why_, into);
@@ -491,54 +539,6 @@ class Executor {
     return true;
   }
 
-  // Whether anything is left in the Space or folder `container` (the browser's id), looked at now and never taken from a plan (docs/plans/removals-own-mark.md): a folder inside it, a pin the Profile
-  // keeps, a pin or page any window of the Profile holds there, or an imported page not opened yet. A Space or folder is removed only when none is left; a page made meanwhile survives.
-  bool ContentsLeft(const Place& place, const std::string& container, bool container_is_space) const {
-    PrefService* prefs = place.profile->GetPrefs();
-    const base::DictValue& folders = prefs->GetDict(kSidebarFoldersPref);
-    // Whether the folder `at` is `container` or is inside it (a Space's folders carry the Space's id).
-    const auto in_container = [&](std::string at) {
-      for (size_t depth = 0; !at.empty() && depth <= 64; ++depth) {
-        if (!container_is_space && at == container) return true;
-        const base::DictValue* record = FindSidebarFolder(folders, at);
-        if (!record) return false;
-        if (container_is_space && record->FindString("space_id") && *record->FindString("space_id") == container) return true;
-        const std::string* parent = record->FindString("parent_id");
-        at = parent ? *parent : std::string();
-      }
-      return false;
-    };
-    if (const base::ListValue* records = folders.FindList("folders")) {
-      for (const base::Value& value : *records) {
-        const base::DictValue* record = value.GetIfDict();
-        const std::string* id = record ? record->FindString("id") : nullptr;
-        if (id && *id != container && in_container(*id)) return true;
-      }
-    }
-    if (const std::optional<std::vector<RetainedPin>> kept = RetainedProfilePins(place.profile)) {
-      for (const RetainedPin& pin : *kept) {
-        if (!pin.favorite && ((container_is_space && pin.space == container) || (!pin.folder.empty() && in_container(pin.folder)))) return true;
-      }
-    }
-    for (BrowserWindowInterface* window : place.windows) {
-      for (tabs::TabInterface* tab : *window->GetTabStripModel()) {
-        if (!tab->IsPinned() || IsFavorite(tab->GetContents())) continue;
-        const std::string folder = TabFolder(tab->GetContents());
-        if ((container_is_space && TabSpace(tab->GetContents()) == container) || (!folder.empty() && in_container(folder))) return true;
-      }
-    }
-    if (const base::ListValue* nodes = prefs->GetDict(kImportedLibraryPref).FindList("nodes")) {
-      for (const base::Value& value : *nodes) {
-        const base::DictValue* node = value.GetIfDict();
-        if (!node || node->FindBool("removed").value_or(false) || node->FindBool("materialized").value_or(false)) continue;
-        const std::string* space = node->FindString("space_id");
-        const std::string* parent = node->FindString("parent_id");
-        if ((container_is_space && space && *space == container) || (parent && !parent->empty() && in_container(*parent))) return true;
-      }
-    }
-    return false;
-  }
-
   bool RemoveFolder(const Place& place, const ApplyAction& a) {
     const std::optional<std::string> raw = Raw(a, a.id);
     PrefService* prefs = place.profile->GetPrefs();
@@ -547,6 +547,9 @@ class Executor {
     }
     if (!FindSidebarFolder(prefs->GetDict(kSidebarFoldersPref), *raw)) {
       return true;  // gone already
+    }
+    if (a.kind == Kind::kRemoveEmpty && ContainerHoldsAnything(place.profile, *raw, /*container_is_space=*/false)) {
+      return false;
     }
     base::DictValue probe = prefs->GetDict(kSidebarFoldersPref).Clone();
     const std::optional<std::set<std::string>> folders = DeleteSidebarFolder(probe, prefs->GetDict(kWorkspaceRegistryPref), *raw);
