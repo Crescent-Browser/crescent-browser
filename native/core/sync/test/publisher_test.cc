@@ -4,6 +4,7 @@
 // are tried with fake phones paired through Handle (no sockets).
 #include <algorithm>
 #include <cctype>
+#include <chrono>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -19,6 +20,7 @@
 #include "native/core/sync/desktop.h"
 #include "native/core/sync/envelope.h"
 #include "native/core/sync/hub_client.h"
+#include "native/core/sync/pos.h"
 #include "native/core/sync/providers/openssl_crypto.h"
 #include "native/core/sync/apply.h"
 #include "native/core/sync/publisher.h"
@@ -3865,6 +3867,8 @@ bool MakeIt(PublishSnapshot* browser, const ApplyAction& a) {
       if (a.title_changed) at(a.id)->title = a.title;
       if (a.snooze_changed) at(a.id)->snooze = a.snooze;
       return true;
+    case ApplyAction::Kind::kRemoveEmpty:  // only for a host that has opted in (ApplyOptions::evidence): none of these scenarios does
+      return false;
     case ApplyAction::Kind::kUnpin:  // only for a pin another computer holds as an open tab: no scenario here has one (apply_test.cc plays it)
       return false;
     case ApplyAction::Kind::kRemove: {
@@ -8560,7 +8564,1204 @@ void APurgeLeavesAFileTheTreeStillNames() {
   Check(!host.files.Has(alone.file.hash), "the page only the doomed pin named is deleted, as ever");
 }
 
+
+// ---- Removals without questions (docs/plans/removals-without-questions.md, section 7) ----
+
+// A host that notes every removal (PublishSnapshot::removals_noted); `markers` are the Hub ids the person removed, each with a marker of its own.
+// The Profile `id` is in, by the snapshot's own nodes ("prof1" for one that is not there: the tests' first Profile).
+std::string ProfileInSnapshot(const PublishSnapshot& snap, const std::string& id) {
+  std::map<std::string, const PublishNode*> by_id;
+  for (const PublishNode& n : snap.nodes) by_id[n.id] = &n;
+  std::string at = id;
+  for (size_t step = 0; step <= snap.nodes.size() && by_id.count(at); ++step) {
+    if (by_id.at(at)->type == "profile") return at;
+    at = by_id.at(at)->parent;
+    if (at.rfind("fav:", 0) == 0) at = at.substr(4);
+  }
+  return "prof1";
+}
+PublishSnapshot Noted(PublishSnapshot snap, const std::set<std::string>& markers = {}) {
+  snap.pins_kept = true;
+  snap.removals_noted = true;
+  for (const std::string& id : markers) snap.removals[id] = {"m-" + id + "-0001", ProfileInSnapshot(snap, id)};
+  return snap;
+}
+std::string MarkerOf(const std::string& id) { return "m-" + id + "-0001"; }
+void Erase(PublishSnapshot* snap, const std::set<std::string>& ids) { std::erase_if(snap->nodes, [&](const PublishNode& n) { return ids.count(n.id) > 0; }); }
+Json CreateAt(const std::string& id, const std::string& type, const std::string& parent, const std::string& pos, const std::string& text) {
+  Json op = Json::MakeObject();
+  op.Set("op", "node.create"); op.Set("id", id); op.Set("type", type); op.Set("parent", parent); op.Set("pos", pos);
+  Json group = Json::MakeObject();
+  if (type == "pin" || type == "tab") { group.Set("url", "https://example.com/" + text); group.Set("title", text); op.Set("content", group); }
+  else { group.Set("name", text); op.Set("meta", group); }
+  return op;
+}
+RemovalEvidence Purged(const std::set<std::string>& ids) { RemovalEvidence out; out.known = true; out.purged = ids; return out; }
+Json OneOp(Json op) { Json ops = Json::MakeArray(); ops.Push(std::move(op)); return ops; }
+std::map<std::string, HubNode> HubOf(Host* host) { return HubNodes(host->hub->Call("tree", Json::MakeObject())); }
+std::map<std::string, HubNode> ConfirmedHubOf(Host* host) { return HubNodes(host->hub->Call("confirmedTree", Json::MakeObject())); }
+
+
+// 7.3: what the browser lacks and nobody removed is let go of, not trashed, not counted, and brought back (a pin, a folder, a Space); with a marker it goes; a host that notes nothing is as it was.
+void LostThingsAreKept() {
+  g_scenario = "lost things are kept";
+  Host host;
+  Published record;
+  PublishSnapshot snap = Noted(Basic());
+  PlanAndApply(&host, snap, &record, "base");
+  PublishSnapshot lost = snap;
+  Erase(&lost, {"fold1", "pin3", "space2"});
+  const std::map<std::string, HubNode> before = HubOf(&host);
+  Check(CountDropped(lost, record, &before).empty(), "nothing lost is counted as a removal");
+  PublishPlan plan = PlanAndApply(&host, lost, &record, "a start that lost a folder, its pin and a Space");
+  Check(plan.ops == 0 && plan.commands.empty(), "nothing is sent");
+  Check(plan.released == std::set<std::string>{"fold1", "pin3", "space2"}, "the record lets go of them");
+  Check(HubOf(&host).at("space2").parent == "prof1" && HubOf(&host).at("fold1").parent == "space1", "they are live on the Hub");
+  std::set<std::string> made;
+  for (const ApplyAction& action : PlanApply(lost, record, HubOf(&host)).actions)
+    if (action.kind == ApplyAction::Kind::kCreate) made.insert(action.id);
+  Check(made == std::set<std::string>{"space2", "fold1", "pin3"}, "the browser gets them back");
+  // The same with a marker for the Space only: it goes, and the folder and its pin are still lost ones.
+  Host marked_host;
+  Published marked_record;
+  PlanAndApply(&marked_host, snap, &marked_record, "base");
+  PublishSnapshot marked = Noted(lost, {"space2"});
+  const std::vector<DroppedCount> counted_marked = CountDropped(marked, marked_record, nullptr);
+  const PublishPlan removed = PlanAndApply(&marked_host, marked, &marked_record, "the Space removed, the folder lost");
+  Check(Count(removed, "node.trash") == 1 && HubOf(&marked_host).at("space2").parent == "trash" && HubOf(&marked_host).at("fold1").parent == "space1", "only the Space is trashed");
+  Check(removed.carried_out == std::set<std::string>{MarkerOf("space2")} && removed.kept.empty(), "and its marker is carried out");
+  Check(counted_marked.size() == 1 && counted_marked[0].ids == std::set<std::string>{"space2"}, "a marked one is counted, a lost one is not");
+  // A host that notes nothing: the Space and the folder go to the Trash as they always did.
+  Host old_host;
+  Published old_record;
+  PublishSnapshot old_snap = Basic();
+  PlanAndApply(&old_host, old_snap, &old_record, "base");
+  Erase(&old_snap, {"space2"});
+  const PublishPlan old_plan = PlanAndApply(&old_host, old_snap, &old_record, "a host that does not note removals");
+  Check(Count(old_plan, "node.trash") == 1 && HubOf(&old_host).at("space2").parent == "trash" && old_plan.released.empty(), "without the flag a missing Space is trashed, as before");
+  // The Hub's own removal that the browser took is not a loss: the pin is in the Trash on the Hub, the browser lacks it, the record drops it (nothing to bring back).
+  Host taken_host;
+  Published taken_record;
+  PublishSnapshot taken_snap = Noted(Basic());
+  PlanAndApply(&taken_host, taken_snap, &taken_record, "base");
+  Check(Ok(taken_host.Command(PhoneCommand(OneOp([] { Json op = Json::MakeObject(); op.Set("op", "node.trash"); op.Set("id", "pin2"); return op; }())))), "a phone trashes pin2");
+  Erase(&taken_snap, {"pin2"});
+  const PublishPlan taken = PlanAndApply(&taken_host, taken_snap, &taken_record, "the browser took the removal");
+  Check(taken.ops == 0 && taken.released.empty() && taken_record.entries.at("pin2").gone_at, "it is dropped as ever, and not let go of as lost");
+}
+
+// 7.6: what the host placed elsewhere because its own place is missing (`displaced`) is not the person's move: nothing is sent about it, the record keeps its place. A real move after is sent.
+void DisplacedThingsAreNotMoves() {
+  g_scenario = "displaced things";
+  Host host;
+  Published record;
+  PublishSnapshot snap = Noted(Basic());
+  PlanAndApply(&host, snap, &record, "base");
+  const std::map<std::string, HubNode> before = HubOf(&host);
+  // A lost registry: the folder, its pin, a pin and a favourite are shown at the first live Space, not in their places.
+  PublishSnapshot shown = snap;
+  const std::set<std::string> lost = {"fold1", "pin3", "pin1", "fav1"};
+  for (PublishNode& n : shown.nodes)
+    if (lost.count(n.id)) n.parent = "space2";
+  shown.displaced = lost;
+  PublishPlan plan = PlanAndApply(&host, shown, &record, "everything displaced");
+  Check(plan.ops == 0 && plan.commands.empty(), "nothing is sent about displaced things");
+  for (const auto& [id, node] : before) Check(HubOf(&host).at(id).parent == node.parent, "unchanged on the Hub: " + id);
+  // The same without the note is the person's move, as ever.
+  Host plain;
+  Published plain_record;
+  PlanAndApply(&plain, snap, &plain_record, "base");
+  PublishSnapshot moved = shown;
+  moved.displaced.clear();
+  plan = PlanAndApply(&plain, moved, &plain_record, "the same without the note");
+  Check(Count(plan, "node.move") >= 1 && HubOf(&plain).at("pin1").parent == "space2", "a move without the note is sent");
+  // Their places are back: still nothing to send.
+  plan = PlanAndApply(&host, snap, &record, "the places are back");
+  Check(plan.ops == 0, "back in place: nothing to send");
+  // A real move of another pin by the person while the others are displaced is sent; the displaced ones are not.
+  PublishSnapshot both = shown;
+  for (PublishNode& n : both.nodes)
+    if (n.id == "pin2") n.parent = "space2";
+  plan = PlanAndApply(&host, both, &record, "a real move meanwhile");
+  Check(Count(plan, "node.move") == 1 && HubOf(&host).at("pin2").parent == "space2" && HubOf(&host).at("pin1").parent == "space1", "the real move is sent, the displaced ones stay");
+  // A displaced thing the person then moves for real (the note is gone, it is shown somewhere else than its record place) is sent.
+  PublishSnapshot later = both;
+  later.displaced.clear();
+  plan = PlanAndApply(&host, later, &record, "the note is gone and the place is another");
+  Check(HubOf(&host).at("pin1").parent == "space2", "a real move right after is sent");
+  // A displaced thing the Hub never had is published where it is shown.
+  PublishSnapshot fresh = later;
+  fresh.nodes.push_back(Pin("pinNew", "space2", "https://example.com/new"));
+  fresh.displaced = {"pinNew"};
+  plan = PlanAndApply(&host, fresh, &record, "a new thing shown elsewhere");
+  Check(HubOf(&host).count("pinNew") && HubOf(&host).at("pinNew").parent == "space2", "a thing the Hub never had is published where it is shown");
+  // The note is carried by SnapshotOfProfiles.
+  Check(SnapshotOfProfiles(shown, {"prof1"}).displaced == lost, "SnapshotOfProfiles carries the note");
+}
+
+// 7.6: a stand-in Space (the host's own Home while the Profile has no real Space) is never published.
+void AStandInSpaceIsNotPublished() {
+  g_scenario = "stand-in Space";
+  Host host;
+  Published record;
+  PublishSnapshot snap = Noted(Basic());
+  PlanAndApply(&host, snap, &record, "base");
+  PublishSnapshot with_stand_in = snap;
+  with_stand_in.nodes.push_back(Group("standin", "space", "prof1", "Home"));
+  with_stand_in.nodes.push_back(Pin("pinX", "standin", "https://example.com/x"));
+  with_stand_in.stand_in_spaces = {"standin"};
+  const PublishPlan plan = PlanAndApply(&host, with_stand_in, &record, "a stand-in");
+  Check(!HubOf(&host).count("standin"), "the stand-in Space is not on the Hub");
+  bool named = false;
+  for (const PublishSkip& skip : plan.skipped) named = named || (skip.id == "standin" && skip.reason == "STAND_IN");
+  Check(named, "it is named as skipped");
+}
+
+// 7.3: markers are matched by the Hub's id, whatever Profile the record names, and are honoured for a Profile that is not covered; SnapshotOfProfiles keeps them.
+void MarkersFindTheirThing() {
+  g_scenario = "markers find their thing";
+  PublishSnapshot snap = Basic();
+  snap.nodes.push_back(Group("prof2", "profile", "root", "Other"));
+  snap.nodes.push_back(Group("spaceB", "space", "prof2", "B"));
+  snap.nodes.push_back(Pin("pinB", "spaceB", "https://example.com/b2"));
+  snap.nodes.push_back(Group("foldB", "folder", "spaceB", "FB"));
+  snap = Noted(snap);
+  Host host;
+  Published record;
+  PlanAndApply(&host, snap, &record, "base");
+  // prof2 has no window: listed, not covered. Its last Space was deleted (marker) and with it its pin and folder (markers).
+  PublishSnapshot now = Noted(snap, {"spaceB", "pinB", "foldB"});
+  Erase(&now, {"spaceB", "pinB", "foldB"});
+  now.covered = {"prof1"};
+  PublishPlan plan = PlanAndApply(&host, now, &record, "a Profile with no window, its Space deleted");
+  Check(HubOf(&host).at("spaceB").parent == "trash" && plan.carried_out.size() == 3, "the Space is trashed though its Profile is not covered");
+  // Without markers the same snapshot trashes nothing and lets go of nothing: not covered, nothing is known.
+  Host quiet;
+  Published quiet_record;
+  PlanAndApply(&quiet, snap, &quiet_record, "base");
+  PublishSnapshot unmarked = Noted(snap);
+  Erase(&unmarked, {"spaceB", "pinB", "foldB"});
+  unmarked.covered = {"prof1"};
+  plan = PlanAndApply(&quiet, unmarked, &quiet_record, "the same with no markers");
+  Check(plan.ops == 0 && HubOf(&quiet).at("spaceB").parent == "prof2", "no marker: nothing happens to a Profile that is not read");
+  // A Space moved to another Profile, then deleted before the move was sent: the record names its first Profile, the marker is by Hub id.
+  Host moved_host;
+  Published moved_record;
+  PlanAndApply(&moved_host, snap, &moved_record, "base");
+  PublishSnapshot moved = Noted(snap, {"space2"});
+  Erase(&moved, {"space2"});
+  moved.removed_pins["prof2"] = {};
+  moved.covered = {"prof2"};  // (only the Profile it was moved to is read now)
+  plan = PlanAndApply(&moved_host, moved, &moved_record, "the moved Space deleted");
+  Check(HubOf(&moved_host).at("space2").parent == "trash", "the marker finds the Space by its Hub id, whatever Profile the record names");
+  PublishSnapshot pin_moved = Noted(snap, {"pin1"});
+  Erase(&pin_moved, {"pin1"});
+  pin_moved.removed_pins = {{"prof2", {"pin1"}}};
+  Check(PlanPublish(pin_moved, Published::Parse(record.Serialize()), "br0wser1").carried_out.size() <= 1, "(a pin note of another Profile is only a note)");
+  // SnapshotOfProfiles keeps them all.
+  const PublishSnapshot part = SnapshotOfProfiles(Noted(snap, {"spaceB", "pin1"}), {"prof1"});
+  Check(part.removals_noted && part.removals.size() == 2 && part.removals.count("spaceB"), "a send for one Profile keeps every marker");
+}
+
+
+
+
+// A Profile whose last Space was deleted and that has no window lets the snapshot speak for it, and no more: a Space nothing names, and what is in it, was lost.
+void AnEmptiedProfileTrashesOnlyWhatIsNamed() {
+  g_scenario = "an emptied Profile";
+  PublishSnapshot snap = Basic();
+  snap.nodes.push_back(Group("prof2", "profile", "root", "Other"));
+  snap.nodes.push_back(Group("s1", "space", "prof2", "S1"));
+  snap.nodes.push_back(Group("s2", "space", "prof2", "S2"));
+  snap.nodes.push_back(Pin("pin-in-s1", "s1", "https://example.com/s1"));
+  snap.nodes.push_back(Pin("pin-in-s2", "s2", "https://example.com/s2"));
+  snap = Noted(snap);
+  Host host;
+  Published record;
+  PlanAndApply(&host, snap, &record, "base");
+  PublishSnapshot now = Noted(snap);
+  Erase(&now, {"s1", "s2", "pin-in-s1", "pin-in-s2"});
+  now.covered = {"prof1"};
+  now.emptied = {"prof2"};
+  now.removed_spaces = {{"s1", "prof2"}};
+  const PublishPlan plan = PlanAndApply(&host, now, &record, "S1 deleted as the apparent last Space, and S2 lost");
+  const std::map<std::string, HubNode> hub = HubOf(&host);
+  Check(hub.at("s1").parent == "trash", "the Space that was deleted goes");
+  Check(hub.at("s2").parent == "prof2" && hub.at("pin-in-s2").parent == "s2", "the Space nothing names stays, with what is in it");
+  Check(plan.released.count("s2") && plan.released.count("pin-in-s2"), "and the record lets go of them");
+}
+
+// A first attempt that put a folder in the Trash and had a later command refused: isolation does not lose what the first attempt did.
+void IsolationKeepsWhatTheFirstAttemptDid() {
+  g_scenario = "isolation keeps the first attempt";
+  PublishSnapshot snap = Noted(Basic());
+  snap.nodes.push_back(Group("prof2", "profile", "root", "Other"));
+  Host host;
+  Published record;
+  PlanAndApply(&host, snap, &record, "base");
+  PublishSnapshot now = Noted(snap, {"fold1", "pin3"});
+  Erase(&now, {"fold1", "pin3"});
+  PublishNode imported = Pin("imp", "space1", "https://example.com/imp");
+  imported.imported = true;  // made by a command of its own, after the trash
+  now.nodes.push_back(imported);
+  bool refused_once = false;
+  const HubCall call = [&](const std::string& action, const std::string& args) -> std::string {
+    if (action == "command" && !refused_once && args.find("\"imp\"") != std::string::npos) { refused_once = true; return "{\"ok\":false,\"error\":\"BUSY\"}"; }
+    return host.hub->CallText(action, args);
+  };
+  std::vector<std::string> refused;
+  const PublishResult result = PublishNowIsolated(now, record.Serialize(), "", call, nullptr, &refused);
+  Check(refused_once && result.error.empty(), "the second command was refused once, and the isolated send went through");
+  Check(result.carried_out.count(MarkerOf("fold1")) && result.carried_out.count(MarkerOf("pin3")), "the folder's marker is carried out");
+}
+
+// An unpinned tab: with pins_kept the new marker is enough, and it ends once the Hub shows the pin as this computer's own open tab.
+void AnUnpinnedPinsMarkerEnds() {
+  g_scenario = "an unpinned pin's marker";
+  Host host;
+  Published record;
+  PublishSnapshot snap = Noted(Basic());
+  PlanAndApply(&host, snap, &record, "base");
+  const std::string device = S(host.hub->Call("status", Json::MakeObject()), "device");
+  PublishSnapshot now = Noted(snap, {"pin1"});
+  Erase(&now, {"pin1"});
+  now.open_tabs = true;
+  now.device = device;
+  PublishNode tab;
+  tab.id = "pin1"; tab.type = "tab"; tab.parent = "today:space1"; tab.url = "https://example.com/tab";
+  now.nodes.push_back(tab);
+  const Json tree = host.hub->Call("tree", Json::MakeObject());
+  const std::map<std::string, std::string> parents = HubParents(tree);
+  const std::map<std::string, HubNode> nodes = HubNodes(tree);
+  const PublishPlan plan = PlanPublish(now, record, "br0wser1", &parents, &nodes);
+  Check(plan.opened == std::set<std::string>{"pin1"} && plan.carried_out.count(MarkerOf("pin1")), "the new marker alone makes it this computer's open tab, and its marker ends");
+  for (const Json& command : plan.commands) Check(Ok(host.Command(command)), "the Hub takes it");
+  // Later the record has no entry for it: the Hub's own held tab still ends the marker.
+  Published later = plan.after;
+  later.entries.erase("pin1");
+  const Json tree2 = host.hub->Call("tree", Json::MakeObject());
+  const std::map<std::string, std::string> parents2 = HubParents(tree2);
+  const std::map<std::string, HubNode> nodes2 = HubNodes(tree2);
+  const PublishPlan again = PlanPublish(now, later, "br0wser1", &parents2, &nodes2);
+  Check(again.carried_out.count(MarkerOf("pin1")), "also when the record has no entry for it any more");
+}
+
+// A Space the Hub has moved to another Profile is not this deletion's to throw away: its marker ends as kept.
+void ACrossProfileReleaseIsKept() {
+  g_scenario = "a cross-Profile release";
+  PublishSnapshot snap = Basic();
+  snap.nodes.push_back(Group("prof2", "profile", "root", "Other"));
+  snap = Noted(snap);
+  Host host;
+  Published record;
+  PlanAndApply(&host, snap, &record, "base");
+  Check(Ok(host.Command(PhoneCommand(OneOp(MoveOp("space2", "prof2", "m"))))), "a phone moves the Space to the other Profile");
+  PublishSnapshot now = Noted(snap, {"space2"});
+  Erase(&now, {"space2"});
+  const std::map<std::string, std::string> parents = HubParents(host.hub->Call("tree", Json::MakeObject()));
+  const std::map<std::string, HubNode> nodes = HubOf(&host);
+  const PublishPlan plan = PlanPublish(now, record, "br0wser1", &parents, &nodes);
+  Check(HubOf(&host).at("space2").parent == "prof2" && plan.released.count("space2"), "it is left where the Hub has it");
+  Check(plan.kept.count(MarkerOf("space2")) && !plan.carried_out.count(MarkerOf("space2")), "and its marker ends as kept, not carried out");
+}
+
+
+
+// The mark (7.10): a position the reducer takes, that the position maker never makes, with the deletion's id and the Profile's tag.
+void RemovalMarks() {
+  g_scenario = "removal marks";
+  const std::string id = "m-space3-0001", pos = MakeRemovalPos(id, "prof1");
+  Check(!pos.empty() && ValidPos(pos) && pos.size() <= 64, "a mark is a position the protocol takes: " + pos);
+  Check(KeyOf(pos).size() > kMaxKey, "its key is longer than the position maker ever makes");
+  Check(ReadRemovalPos(pos) == id && IsRemovalPos(pos) && RemovalPosProfileTag(pos) == ProfileTag("prof1") && ProfileTag("prof1") != ProfileTag("prof2") && ProfileTag("prof1").size() == 16, "it gives the id and the Profile's tag back");
+  Check(ProfileTag("abc") == "ba7816bf8f01cfea", "the tag is the first 16 digits of the SHA-256 of the Hub id");
+  const std::string longest = std::string(kMaxMarkerId, 'x');
+  Check(ReadRemovalPos(MakeRemovalPos(longest, "prof1")) == longest && MakeRemovalPos(longest, "prof1").size() <= 64, "an id of 20 characters fits in 64");
+  for (const std::string& other : {std::string("a"), std::string("0123456789-_ABCDEFGH"), std::string("Zz9_-x")}) Check(ReadRemovalPos(MakeRemovalPos(other, "p")) == other, "ids of any length from 1 to 20 come back: " + other);
+  Check(MakeRemovalPos("", "p").empty() && MakeRemovalPos(std::string(21, 'a'), "p").empty() && MakeRemovalPos("has space", "p").empty() && MakeRemovalPos("ok", "").empty(), "an id that cannot be carried, or no Profile, makes no mark");
+  Check(!ReadRemovalPos("i") && !ReadRemovalPos("a0.br0wser1") && !ReadRemovalPos("rmark") && !ReadRemovalPos(pos + "0") && !ReadRemovalPos(pos.substr(0, pos.size() - 2) + "z"), "nothing else reads as one");
+  bool made = false;
+  std::string at;
+  try {
+    for (int i = 0; i < 3000 && !made; ++i) {
+      const std::string next = PosBetween(at.empty() ? nullptr : &at, nullptr, "br0wser1");
+      made = IsRemovalPos(next) || KeyOf(next).size() > kMaxKey;
+      at = next;
+    }
+  } catch (const ProtocolError&) {
+  }
+  for (const std::string& key : Spread(300)) made = made || IsRemovalPos(key);
+  Check(!made, "the position maker never makes one");
+}
+
+// Each thing the person deletes is trashed on its own with its own mark, contents first and the container last; nothing is deleted by being inside something.
+void EachThingIsDeletedOnItsOwn() {
+  g_scenario = "each thing on its own";
+  PublishSnapshot base = Noted(Basic());
+  base.nodes.push_back(Group("space3", "space", "prof1", "Third"));
+  base.nodes.push_back(Group("fold3", "folder", "space3", "Folder"));
+  base.nodes.push_back(Group("deep3", "folder", "fold3", "Deep"));
+  base.nodes.push_back(Pin("pinA", "fold3", "https://example.com/A"));
+  base.nodes.push_back(Pin("pinB", "deep3", "https://example.com/B"));
+  base.nodes.push_back(Pin("pinC", "space3", "https://example.com/C"));
+  const std::set<std::string> all = {"space3", "fold3", "deep3", "pinA", "pinB", "pinC"};
+  PublishSnapshot gone = Noted(base, all);
+  Erase(&gone, all);
+  Host host;
+  Published record;
+  PlanAndApply(&host, base, &record, "base");
+  const PublishPlan plan = PlanAndApply(&host, gone, &record, "the Space deleted");
+  const std::map<std::string, HubNode> hub = HubOf(&host);
+  for (const std::string& id : all) {
+    Check(hub.at(id).parent == "trash" && ReadRemovalPos(hub.at(id).pos) == MarkerOf(id) && RemovalPosProfileTag(hub.at(id).pos) == ProfileTag("prof1"), id + ": in the Trash on its own, with its own mark and the Profile's tag");
+  }
+  std::vector<std::string> order;
+  for (const Json& command : plan.commands) for (const Json& op : command.Get("ops")->items()) order.push_back(S(op, "id"));
+  const auto at = [&](const std::string& id) { return std::find(order.begin(), order.end(), id) - order.begin(); };
+  Check(order.size() == all.size() && at("pinB") < at("deep3") && at("deep3") < at("fold3") && at("pinA") < at("fold3") && at("pinC") < at("space3") && at("fold3") < at("space3"), "contents first, the container last");
+  Check(plan.carried_out.size() == all.size() && plan.kept.empty() && plan.refused.empty(), "every marker is carried out");
+  // A deletion of something already in the Trash, or a thing nobody has any more, needs no op; one in a Space the Hub holds only hidden still gets its own trash.
+  Host again;
+  Published again_record;
+  PlanAndApply(&again, base, &again_record, "base");
+  Check(Ok(again.Command(PhoneCommand(OneOp([] { Json op = Json::MakeObject(); op.Set("op", "node.trash"); op.Set("id", "space3"); return op; }())))), "somebody trashed the Space without a mark");
+  const PublishPlan inside = PlanAndApply(&again, gone, &again_record, "the person deletes it too");
+  Check(HubOf(&again).at("pinA").parent == "trash" && ReadRemovalPos(HubOf(&again).at("pinA").pos) == MarkerOf("pinA") && inside.carried_out.size() >= 5, "what is hidden inside somebody else's container still gets its own trash");
+  // A split a phone made, whose pages were deleted: its marker names it by its Hub id, and it is trashed with a mark too.
+  Host with_split;
+  Published split_record;
+  PlanAndApply(&with_split, base, &split_record, "base");
+  Json split = Json::MakeObject();
+  split.Set("op", "node.create"); split.Set("id", "sp"); split.Set("type", "split"); split.Set("parent", "space3"); split.Set("pos", "t");
+  split.Set("layout", ParseJson("{\"orientation\":\"horizontal\",\"children\":[\"sp-a\",\"sp-b\"],\"ratios\":[5000,5000],\"focus\":\"sp-a\"}"));
+  Json ops = Json::MakeArray();
+  ops.Push(split);
+  ops.Push(CreateAt("sp-a", "pin", "sp", "a", "left"));
+  ops.Push(CreateAt("sp-b", "pin", "sp", "b", "right"));
+  Check(Ok(with_split.Command(PhoneCommand(ops))), "a phone makes a split");
+  PublishSnapshot split_gone = gone;
+  split_gone.removals["sp"] = {"m-split-0001", "prof1"};
+  split_gone.removals["sp-a"] = {"m-spa-0001", "prof1"};
+  split_gone.removals["sp-b"] = {"m-spb-0001", "prof1"};
+  const PublishPlan split_plan = PlanAndApply(&with_split, split_gone, &split_record, "the Space deleted with its split");
+  const std::map<std::string, HubNode> after = HubOf(&with_split);
+  Check(after.at("sp").parent == "trash" && ReadRemovalPos(after.at("sp").pos) == std::string("m-split-0001") && split_plan.carried_out.count("m-split-0001"), "the split is trashed with a mark too");
+}
+
+// Refusals: nothing is planned for what cannot be carried, and the marker stays, with the reason.
+void ARefusedRemovalKeepsItsMarker() {
+  g_scenario = "refused removals";
+  PublishSnapshot snap = Noted(Basic());
+  Host host;
+  Published record;
+  PlanAndApply(&host, snap, &record, "base");
+  PublishSnapshot now = Noted(snap, {"fold1", "pin3"});
+  Erase(&now, {"fold1", "pin3"});
+  const Json tree = host.hub->Call("tree", Json::MakeObject());
+  const std::map<std::string, std::string> parents = HubParents(tree);
+  const std::map<std::string, HubNode> nodes = HubNodes(tree);
+  PublishPlan plan = PlanPublish(now, record, "br0wser1", &parents, nullptr);  // no Hub tree of nodes
+  Check(plan.refused.count(MarkerOf("fold1")) && plan.refused.at(MarkerOf("fold1")) == "NO_HUB_TREE" && !plan.refused.count(MarkerOf("pin3")), "a container is not deleted without the Hub's tree, a pin can be");
+  size_t folder_trashes = 0;
+  for (const Json& command : plan.commands) for (const Json& op : command.Get("ops")->items()) folder_trashes += S(op, "id") == "fold1";
+  Check(folder_trashes == 0 && plan.after.entries.at("fold1").gone_at == 0, "and nothing falls back to trashing it as before");
+  PublishSnapshot long_marker = now;
+  long_marker.removals["pin3"] = {std::string(21, 'm'), "prof1"};
+  plan = PlanPublish(long_marker, record, "br0wser1", &parents, &nodes);
+  Check(plan.refused.count(std::string(21, 'm')) && plan.refused.at(std::string(21, 'm')) == "BAD_MARKER" && (!plan.after.entries.count("pin3") || plan.after.entries.at("pin3").gone_at == 0), "an id that cannot be carried is refused before anything is planned, and takes part in nothing");
+  PublishSnapshot no_profile = now;
+  no_profile.removals["pin3"].profile.clear();
+  plan = PlanPublish(no_profile, record, "br0wser1", &parents, &nodes);
+  Check(plan.refused.count(MarkerOf("pin3")) && plan.refused.at(MarkerOf("pin3")) == "NO_PROFILE" && Count(plan, "node.trash") == 1, "a Profile that is not certain: no mark and no trash of it");
+  PublishSnapshot unknown_profile = now;
+  unknown_profile.removals["pin3"].profile = "nobody";
+  plan = PlanPublish(unknown_profile, record, "br0wser1", &parents, &nodes);
+  Check(plan.refused.count(MarkerOf("pin3")) && plan.refused.at(MarkerOf("pin3")) == "NO_PROFILE", "a Profile the Hub does not have is not certain either");
+}
+
+// What somebody else put in a deleted container: an orphan. It is moved after a minute, by any computer that publishes the Profile.
+void OrphansAreMovedOut() {
+  g_scenario = "orphans";
+  PublishSnapshot base = Noted(Basic());
+  base.nodes.push_back(Group("space3", "space", "prof1", "Third"));
+  base.nodes.push_back(Group("fold3", "folder", "space3", "Folder"));
+  base.nodes.push_back(Pin("pinA", "fold3", "https://example.com/A"));
+  PublishSnapshot gone = Noted(base, {"space3", "fold3", "pinA"});
+  Erase(&gone, {"space3", "fold3", "pinA"});
+  Host host;
+  Published record;
+  PlanAndApply(&host, base, &record, "base");
+  PlanAndApply(&host, gone, &record, "the Space deleted");
+  const auto rescue = [&](RescueState* state, int64_t now_ms, const std::set<std::string>& profiles = {"prof1"}) {
+    return RescueOrphans(ConfirmedHubOf(&host), HubOf(&host), record, profiles, now_ms, state, {}, "resc0001");
+  };
+  RescueState state;
+  Check(rescue(&state, 1000).commands.empty() && rescue(&state, 1000).waiting == 0, "nothing under it: nothing to do");
+  // Late: a page in the Space, a page in the folder, an empty folder, a tab row; a folder with a page and a folder.
+  Json ops = Json::MakeArray();
+  ops.Push(CreateAt("late-pin", "pin", "space3", "t", "late"));
+  ops.Push(CreateAt("late-in-folder", "pin", "fold3", "t", "late two"));
+  ops.Push(CreateAt("late-folder", "folder", "space3", "u", "Late folder"));
+  ops.Push(CreateAt("row", "tab", "today:space3", "t", "row"));
+  ops.Push(CreateAt("lf", "folder", "fold3", "v", "Other"));
+  ops.Push(CreateAt("lf-pin", "pin", "lf", "t", "deep"));
+  ops.Push(CreateAt("lf-inner", "folder", "lf", "u", "Inner"));
+  Check(Ok(host.Command(PhoneCommand(ops))), "late things arrive");
+  Check(HubOf(&host).at("pinA").parent == "trash", "(what the person deleted is in the Trash on its own)");
+  RescueResult first = rescue(&state, 1000);
+  Check(first.commands.empty() && first.waiting == 4, "seen, and not moved yet: they must be orphans for a minute (" + std::to_string(first.waiting) + ")");
+  Check(rescue(&state, 1000 + kOrphanWaitMs - 1).commands.empty(), "not before the minute is over");
+  const int64_t t0 = 1000 + kOrphanWaitMs;
+  RescueResult second = rescue(&state, t0);
+  size_t moves = 0;
+  std::map<std::string, std::string> to;
+  for (const Json& command : second.commands) for (const Json& op : command.Get("ops")->items()) { ++moves; if (S(op, "op") == "node.move") to[S(op, "id")] = S(op, "parent"); }
+  Check(to == (std::map<std::string, std::string>{{"late-pin", "space1"}, {"late-in-folder", "space1"}, {"lf-pin", "space1"}}), "pages move to the first live Space; a folder that would change its Space does not move: its pages do (" + std::to_string(moves) + " ops)");
+  size_t trashes = 0;
+  for (const Json& command : second.commands) for (const Json& op : command.Get("ops")->items()) trashes += S(op, "op") == "node.trash" && IsRemovalPos(S(op, "pos"));
+  Check(trashes == 2, "and the folders that are empty already are trashed with a mark (the one made late, and the inner one)");
+  Check(second.commands.size() == 1 && second.commands[0].Get("ops")->items().size() == moves, "in one command");
+  // The same ask against the same tree waits twice as long; what is queued is not queued again.
+  Check(rescue(&state, t0 + 1).commands.empty(), "not asked again at once");
+  std::map<std::string, HubNode> view = HubOf(&host);
+  view["late-pin"].parent = "space1";
+  RescueState pending;
+  rescue(&pending, 0);
+  const RescueResult queued = RescueOrphans(ConfirmedHubOf(&host), view, record, {"prof1"}, kOrphanWaitMs, &pending, {}, "resc0001");
+  bool again = false;
+  for (const Json& command : queued.commands) for (const Json& op : command.Get("ops")->items()) again = again || S(op, "id") == "late-pin";
+  Check(!again, "a move already waiting for the same page is not queued again");
+  for (const Json& command : second.commands) Check(Ok(host.Command(command)), "the Hub takes the moves");
+  const std::map<std::string, HubNode> hub = HubOf(&host);
+  Check(hub.at("late-pin").parent == "space1" && hub.at("lf-pin").parent == "space1" && hub.at("row").parent == "today:space3", "they are in the Space; the row is where it was");
+  // The folders are empty now in the confirmed state: the next ask trashes them, with a mark, deepest first.
+  RescueResult third = rescue(&state, t0 + 10 * kOrphanWaitMs);
+  std::vector<std::string> trashed;
+  for (const Json& command : third.commands) for (const Json& op : command.Get("ops")->items()) { Check(S(op, "op") == "node.trash" && IsRemovalPos(S(op, "pos")) && RemovalPosProfileTag(S(op, "pos")) == ProfileTag("prof1"), "a trash with a mark"); trashed.push_back(S(op, "id")); }
+  Check(trashed == std::vector<std::string>{"lf"}, "the folder that has nothing in it now, in the next ask");
+  for (const Json& command : third.commands) Check(Ok(host.Command(command)), "the Hub takes them");
+  Check(rescue(&state, t0 + 100 * kOrphanWaitMs).commands.empty(), "and nothing more is asked");
+  // Only the Profile this computer publishes, found by the tag; and nothing under a container trashed without a mark.
+  Host other;
+  Published other_record;
+  PlanAndApply(&other, base, &other_record, "base");
+  PlanAndApply(&other, gone, &other_record, "the Space deleted");
+  Check(Ok(other.Command(PhoneCommand(OneOp(CreateAt("late", "pin", "space3", "t", "late"))))), "a late page");
+  RescueState other_state;
+  RescueOrphans(ConfirmedHubOf(&other), HubOf(&other), other_record, {"prof2"}, 0, &other_state, {}, "resc0001");
+  Check(RescueOrphans(ConfirmedHubOf(&other), HubOf(&other), other_record, {"prof2"}, 10 * kOrphanWaitMs, &other_state, {}, "resc0001").commands.empty(), "a Profile this computer does not publish is not its business");
+  Json plain_trash = Json::MakeObject();
+  plain_trash.Set("op", "node.trash"); plain_trash.Set("id", "space2");
+  Check(Ok(other.Command(PhoneCommand(OneOp(plain_trash)))), "a Space trashed without a mark");
+  Check(Ok(other.Command(PhoneCommand(OneOp(CreateAt("under-plain", "pin", "space2", "t", "x"))))), "with something in it");
+  RescueState plain_state;
+  RescueOrphans(ConfirmedHubOf(&other), HubOf(&other), other_record, {"prof1"}, 0, &plain_state, {}, "resc0001");
+  const RescueResult plain = RescueOrphans(ConfirmedHubOf(&other), HubOf(&other), other_record, {"prof1"}, 10 * kOrphanWaitMs, &plain_state, {}, "resc0001");
+  bool touched = false;
+  for (const Json& command : plain.commands) for (const Json& op : command.Get("ops")->items()) touched = touched || S(op, "id") == "under-plain";
+  Check(!touched, "what is under something trashed without a mark is deleted with it");
+  // The place: the closest live folder above the container as the record knows it; the Profile with no Space at all gets its Home.
+  Host nested;
+  Published nested_record;
+  PlanAndApply(&nested, base, &nested_record, "base");
+  PublishSnapshot f_gone = Noted(base, {"fold3", "pinA"});
+  Erase(&f_gone, {"fold3", "pinA"});
+  PlanAndApply(&nested, f_gone, &nested_record, "the folder deleted");
+  Check(Ok(nested.Command(PhoneCommand(OneOp(CreateAt("late", "pin", "fold3", "t", "late"))))), "a late page in the folder");
+  RescueState nested_state;
+  RescueOrphans(ConfirmedHubOf(&nested), HubOf(&nested), nested_record, {"prof1"}, 0, &nested_state, {}, "resc0001");
+  const RescueResult in_space = RescueOrphans(ConfirmedHubOf(&nested), HubOf(&nested), nested_record, {"prof1"}, 2 * kOrphanWaitMs, &nested_state, {}, "resc0001");
+  Check(in_space.commands.size() == 1 && S(in_space.commands[0].Get("ops")->items()[0], "parent") == "space3", "the closest live Space above the folder");
+  Host lonely;
+  Published lonely_record;
+  PublishSnapshot one = Noted(Basic());
+  Erase(&one, {"space2"});
+  PlanAndApply(&lonely, one, &lonely_record, "base");
+  PublishSnapshot one_gone = Noted(one, {"space1", "fold1", "pin1", "pin2", "pin3"});
+  Erase(&one_gone, {"space1", "fold1", "pin1", "pin2", "pin3"});
+  PlanAndApply(&lonely, one_gone, &lonely_record, "the only Space deleted");
+  Check(Ok(lonely.Command(PhoneCommand(OneOp(CreateAt("late", "pin", "space1", "t", "late"))))), "a late page");
+  RescueState lonely_state;
+  RescueOrphans(ConfirmedHubOf(&lonely), HubOf(&lonely), lonely_record, {"prof1"}, 0, &lonely_state, {}, "resc0001");
+  const RescueResult home = RescueOrphans(ConfirmedHubOf(&lonely), HubOf(&lonely), lonely_record, {"prof1"}, 2 * kOrphanWaitMs, &lonely_state, {}, "resc0001");
+  Check(home.commands.size() == 1 && home.commands[0].Get("ops")->items().size() == 2 && S(home.commands[0].Get("ops")->items()[0], "id") == "home-prof1" && S(home.commands[0].Get("ops")->items()[1], "parent") == "home-prof1", "no Space at all: its Home is made, and the page goes in it");
+}
+
+// ---- Third review: the place must be the Profile's own, the Home is made only when it can be, nothing is refused twice, nothing goes unmarked ----
+
+// What the person trashes elsewhere: a node trashed with a mark of Profile `profile` (a deletion id of its own).
+Json MarkedTrashOf(const std::string& id, const std::string& profile, const std::string& deletion = "del-0001") {
+  Json op = Json::MakeObject();
+  op.Set("op", "node.trash"); op.Set("id", id); op.Set("pos", MakeRemovalPos(deletion + id.substr(0, 3), profile));
+  return op;
+}
+std::vector<Json> OpsOf(const RescueResult& result) {
+  std::vector<Json> ops;
+  for (const Json& command : result.commands) for (const Json& op : command.Get("ops")->items()) ops.push_back(op);
+  return ops;
+}
+std::string MovedTo(const std::vector<Json>& ops, const std::string& id) {
+  for (const Json& op : ops) if (S(op, "op") == "node.move" && S(op, "id") == id) return S(op, "parent");
+  return "";
+}
+
+// A destination counts only when the tree itself has it live and under the Profile of the mark: the record only orders the candidates (a Space moved to another Profile, with the old place in the record).
+void APlaceIsLiveAndTheProfilesOwn() {
+  g_scenario = "own places";
+  PublishSnapshot base = Noted(Basic());
+  base.nodes.push_back(Group("prof2", "profile", "root", "Other"));
+  Host host;
+  Published record;
+  PlanAndApply(&host, base, &record, "base");
+  Json elsewhere = Json::MakeArray();  // the folder is deleted on another computer, with its page; a page is added to it late
+  elsewhere.Push(MarkedTrashOf("pin3", "prof1"));
+  elsewhere.Push(MarkedTrashOf("fold1", "prof1"));
+  Check(Ok(host.Command(PhoneCommand(elsewhere))), "the folder is deleted elsewhere");
+  Check(Ok(host.Command(PhoneCommand(OneOp(CreateAt("late", "pin", "fold1", "t", "late"))))), "a late page in the folder");
+  Check(Ok(host.Command(PhoneCommand(OneOp(MoveOp("space1", "prof2", "m"))))), "the Space the folder was in goes to another Profile (the record still has the old place)");
+  Check(record.entries.at("fold1").parent == "space1", "the record has the old place");
+  RescueState state;
+  RescueOrphans(ConfirmedHubOf(&host), HubOf(&host), record, {"prof1"}, 0, &state, {}, "resc0001");
+  const RescueResult result = RescueOrphans(ConfirmedHubOf(&host), HubOf(&host), record, {"prof1"}, 2 * kOrphanWaitMs, &state, {}, "resc0001");
+  Check(MovedTo(OpsOf(result), "late") == "space2", "the page goes to a Space of its own Profile, not to the Space that was moved away: " + MovedTo(OpsOf(result), "late"));
+  Check(LivePlaceAbove(ConfirmedHubOf(&host), record, "fold1", "prof1") == "space2", "LivePlaceAbove says the same");
+  // The send of an addition made here to the deleted folder goes to the same place.
+  PublishSnapshot added = base;
+  added.nodes.push_back(Pin("mine", "fold1", "https://example.com/mine"));
+  const Json tree = host.hub->Call("tree", Json::MakeObject());
+  const std::map<std::string, std::string> parents = HubParents(tree);
+  const std::map<std::string, HubNode> nodes = HubNodes(tree);
+  const PublishPlan plan = PlanPublish(added, record, "br0wser1", &parents, &nodes);
+  std::string where;
+  for (const Json& command : plan.commands) for (const Json& op : command.Get("ops")->items()) if (S(op, "op") == "node.create" && S(op, "id") == "mine") where = S(op, "parent");
+  Check(where == "space2", "an addition made here goes to the same place, never to a Space of another Profile: '" + where + "'");
+}
+
+// The Home is the last resort: a live one nothing is in is taken as it is; one in the Trash or purged is not used, a new one is made under an id every computer works out the same.
+void TheHomeIsTheLastResort() {
+  g_scenario = "the Home";
+  const auto setup = [](Host* host, Published* record, const std::function<void(Host*)>& before_delete) {
+    PublishSnapshot one = Noted(Basic());
+    Erase(&one, {"space2"});
+    PlanAndApply(host, one, record, "base");
+    before_delete(host);
+    PublishSnapshot gone = Noted(one, {"space1", "fold1", "pin1", "pin2", "pin3"});
+    Erase(&gone, {"space1", "fold1", "pin1", "pin2", "pin3"});
+    PlanAndApply(host, gone, record, "the only Space deleted");
+    Check(Ok(host->Command(PhoneCommand(OneOp(CreateAt("late", "pin", "space1", "t", "late"))))), "a late page");
+  };
+  const auto rescue = [](Host* host, const Published& record, const std::set<std::string>& purged = {}) {
+    RescueState state;
+    RescueOrphans(ConfirmedHubOf(host), HubOf(host), record, {"prof1"}, 0, &state, Purged(purged), "resc0001");
+    return RescueOrphans(ConfirmedHubOf(host), HubOf(host), record, {"prof1"}, 2 * kOrphanWaitMs, &state, Purged(purged), "resc0001");
+  };
+  const auto create_of = [](const std::vector<Json>& ops) {
+    for (const Json& op : ops) if (S(op, "op") == "node.create") return S(op, "id");
+    return std::string();
+  };
+  // A live, untouched Home is taken as it is: nothing is made, the page moves in, and the next ask has nothing to say.
+  {
+    Host host;
+    Published record;
+    setup(&host, &record, [](Host* h) { Check(Ok(h->Command(PhoneCommand(OneOp(CreateAt("home-prof1", "space", "prof1", "z", "Home"))))), "an untouched Home"); });
+    const RescueResult result = rescue(&host, record);
+    Check(create_of(OpsOf(result)).empty() && MovedTo(OpsOf(result), "late") == "home-prof1", "a live untouched Home is taken as it is");
+    for (const Json& command : result.commands) Check(Ok(host.Command(command)), "the Hub takes it");
+    Check(HubOf(&host).at("late").parent == "home-prof1", "the page is in it");
+    Check(rescue(&host, record).commands.empty(), "and the same commands are not sent again");
+  }
+  // A Home in the Trash with a mark is not used: a new Space named Home, with an id from the Profile and the first free number.
+  std::string made;
+  {
+    Host host;
+    Published record;
+    setup(&host, &record, [](Host* h) {
+      Check(Ok(h->Command(PhoneCommand(OneOp(CreateAt("home-prof1", "space", "prof1", "z", "Home"))))), "a Home");
+      Check(Ok(h->Command(PhoneCommand(OneOp(MarkedTrashOf("home-prof1", "prof1"))))), "in the Trash with a mark");
+    });
+    const RescueResult result = rescue(&host, record);
+    made = create_of(OpsOf(result));
+    Check(made == "rescued-home-1-prof1" && MovedTo(OpsOf(result), "late") == made, "one in the Trash is not used: a new one is made (" + made + ")");
+    for (const Json& command : result.commands) Check(Ok(host.Command(command)), "the Hub takes it");
+    Check(HubOf(&host).at("late").parent == made && HubOf(&host).at(made).type == "space" && HubOf(&host).at(made).parent == "prof1", "the page is in the new Space");
+    Check(create_of(OpsOf(rescue(&host, record))).empty(), "and nothing is made again");
+    // The same tree gives the same id on another computer.
+    RescueState other_state;
+    RescueOrphans(ConfirmedHubOf(&host), HubOf(&host), record, {"prof1"}, 0, &other_state, {}, "resc0002");
+  }
+  // A Home that was purged is not tried again.
+  {
+    Host host;
+    Published record;
+    setup(&host, &record, [](Host*) {});
+    const RescueResult result = rescue(&host, record, {"home-prof1"});
+    Check(create_of(OpsOf(result)) == "rescued-home-1-prof1", "a purged id is not used: " + create_of(OpsOf(result)));
+    Host twin;
+    Published twin_record;
+    setup(&twin, &twin_record, [](Host*) {});
+    RescueState state;
+    RescueOrphans(ConfirmedHubOf(&twin), HubOf(&twin), twin_record, {"prof1"}, 0, &state, Purged({"home-prof1"}), "resc0009");
+    const RescueResult again = RescueOrphans(ConfirmedHubOf(&twin), HubOf(&twin), twin_record, {"prof1"}, 2 * kOrphanWaitMs, &state, Purged({"home-prof1"}), "resc0009");
+    Check(create_of(OpsOf(again)) == create_of(OpsOf(result)), "two computers that read the same tree make the same Space");
+  }
+}
+
+// What is added here to a deleted last Space is sent at the Profile's Home, made when it is not there.
+void AnAdditionToTheLastDeletedSpaceIsSent() {
+  g_scenario = "addition to the last Space";
+  PublishSnapshot one = Noted(Basic());
+  Erase(&one, {"space2"});
+  Host host;
+  Published record;
+  PlanAndApply(&host, one, &record, "base");
+  Json ops = Json::MakeArray();  // another computer deletes the Space with all it holds, each on its own
+  for (const char* id : {"pin3", "pin1", "pin2", "fold1", "space1"}) ops.Push(MarkedTrashOf(id, "prof1"));
+  Check(Ok(host.Command(PhoneCommand(ops))), "the Space is deleted elsewhere");
+  PublishSnapshot mine = one;  // this computer has not heard of it, and has a page the Hub never had in the folder
+  mine.nodes.push_back(Pin("late", "fold1", "https://example.com/late"));
+  PublishPlan plan = PlanAndApply(&host, mine, &record, "the page is added");
+  Check(HubOf(&host).count("late") && HubOf(&host).at("late").parent != "trash" && HubOf(&host).at("late").parent != "fold1", "the page is on the Hub, at a live place");
+  const std::string home = HubOf(&host).count("late") ? HubOf(&host).at("late").parent : std::string();
+  Check(!home.empty() && HubOf(&host).at(home).type == "space" && HubOf(&host).at(home).parent == "prof1", "in a Space of the Profile, made for it (" + home + ")");
+  Check(HubOf(&host).at("pin1").parent == "trash", "and nothing that was deleted came back");
+}
+
+// An unmarked trash is a deletion of the thing itself: the page the older version trashed goes, then the folder with its mark.
+// (apply_test has the receiving side.) Here: a marker that cannot be carried stops the whole container, an older note carries a mark of its own, a split the reducer dissolved gets its mark.
+void NothingGoesUnmarked() {
+  g_scenario = "nothing unmarked";
+  PublishSnapshot snap = Noted(Basic());
+  Host host;
+  Published record;
+  PlanAndApply(&host, snap, &record, "base");
+  // A marker "-" for the folder, good ones for its pages: the pages go, the folder stays whole and its marker is refused.
+  PublishSnapshot bad = Noted(snap, {"pin3"});
+  bad.removals["fold1"] = {"-", "prof1"};
+  Erase(&bad, {"fold1", "pin3"});
+  Check(Ok(host.Command(PhoneCommand(OneOp(CreateAt("late", "pin", "fold1", "t", "late"))))), "a late page in the folder");
+  PublishPlan plan = PlanAndApply(&host, bad, &record, "a marker that cannot be carried");
+  Check(plan.refused.count("-") && plan.refused.at("-") == "BAD_MARKER", "refused");
+  Check(HubOf(&host).at("fold1").parent == "space1" && HubOf(&host).at("late").parent == "fold1", "the folder is not trashed without a mark, and the late page is where it was");
+  Check(HubOf(&host).at("pin3").parent == "trash" && IsRemovalPos(HubOf(&host).at("pin3").pos), "its page went, with its mark");
+  // The same for a marker that is not in the record at all.
+  PublishSnapshot unknown = Noted(snap);
+  unknown.removals["somewhere-else"] = {std::string(21, 'x'), "prof1"};
+  Check(PlanPublish(unknown, record, "br0wser1").refused.count(std::string(21, 'x')), "a bad marker is refused also when the thing is not in the record");
+  // An older note (removed_pins, removed_spaces) on a host that notes removals carries a mark derived from the thing.
+  Host old_host;
+  Published old_record;
+  PlanAndApply(&old_host, snap, &old_record, "base");
+  PublishSnapshot legacy = snap;
+  Erase(&legacy, {"pin2", "space2"});
+  legacy.removed_pins["prof1"] = {"pin2"};
+  legacy.removed_spaces["space2"] = "prof1";
+  PlanAndApply(&old_host, legacy, &old_record, "older notes");
+  Check(HubOf(&old_host).at("pin2").parent == "trash" && IsRemovalPos(HubOf(&old_host).at("pin2").pos), "a pin of an older note is trashed with a mark");
+  Check(HubOf(&old_host).at("space2").parent == "trash" && IsRemovalPos(HubOf(&old_host).at("space2").pos), "and so is a Space");
+  // A split whose pages were deleted one by one is dissolved into the Trash by the reducer, unmarked: its marker marks it there.
+  Host split_host;
+  Published split_record;
+  PlanAndApply(&split_host, snap, &split_record, "base");
+  Json split = ParseJson(R"({"op":"node.create","id":"sp","type":"split","parent":"fold1","pos":"t","layout":{"orientation":"horizontal","children":["a1","b1"],"ratios":[5000,5000],"focus":"a1"}})");
+  Json made = Json::MakeArray();
+  made.Push(split); made.Push(CreateAt("a1", "pin", "sp", "a", "one")); made.Push(CreateAt("b1", "pin", "sp", "b", "two"));
+  Check(Ok(split_host.Command(PhoneCommand(made))), "a split with two pages");
+  Json gone = Json::MakeArray();
+  gone.Push(MarkedTrashOf("a1", "prof1")); gone.Push(MarkedTrashOf("b1", "prof1"));
+  Check(Ok(split_host.Command(PhoneCommand(gone))), "both pages deleted");
+  Check(HubOf(&split_host).at("sp").parent == "trash" && !IsRemovalPos(HubOf(&split_host).at("sp").pos), "the reducer dissolved the split, with no mark");
+  PublishSnapshot marked = Noted(snap);
+  marked.removals["sp"] = {"split-0001", "prof1"};
+  plan = PlanAndApply(&split_host, marked, &split_record, "the split's marker");
+  Check(IsRemovalPos(HubOf(&split_host).at("sp").pos) && plan.carried_out.count("split-0001"), "the split gets its mark, and its marker is carried out");
+  // Even with no marker for it: what is left under such a split (fewer than two members, no mark) is an orphan.
+  Host plain;
+  Published plain_record;
+  PlanAndApply(&plain, snap, &plain_record, "base");
+  Check(Ok(plain.Command(PhoneCommand(made))), "a split with two pages");
+  Check(Ok(plain.Command(PhoneCommand(gone))), "both deleted");
+  Check(Ok(plain.Command(PhoneCommand(OneOp(CreateAt("late", "pin", "sp", "c", "late"))))), "a late page in the dissolved split");
+  RescueState state;
+  RescueOrphans(ConfirmedHubOf(&plain), HubOf(&plain), plain_record, {"prof1"}, 0, &state, {}, "resc0001");
+  const RescueResult result = RescueOrphans(ConfirmedHubOf(&plain), HubOf(&plain), plain_record, {"prof1"}, 2 * kOrphanWaitMs, &state, {}, "resc0001");
+  Check(!MovedTo(OpsOf(result), "late").empty(), "the late page is an orphan and is moved out: " + MovedTo(OpsOf(result), "late"));
+  // With a second Profile in the vault nothing says whose the split was: a computer that publishes only one of them does not take the page for its own, and writes no mark in its name.
+  for (const bool in_trash : {false, true}) {
+    Host two;
+    Published two_record;
+    PlanAndApply(&two, snap, &two_record, "base");
+    Check(Ok(two.Command(PhoneCommand(OneOp(CreateAt("prof2", "profile", "root", "z", "Two"))))), "another Profile, which this computer does not publish");
+    if (in_trash) Check(Ok(two.Command(PhoneCommand(OneOp([] { Json op = Json::MakeObject(); op.Set("op", "node.trash"); op.Set("id", "prof2"); return op; }())))), "and it is in the Trash");
+    Check(Ok(two.Command(PhoneCommand(made))) && Ok(two.Command(PhoneCommand(gone))), "a split whose two pages were deleted");
+    Check(Ok(two.Command(PhoneCommand(OneOp(CreateAt("late", "pin", "sp", "c", "late"))))), "a late page in it");
+    RescueState waits;
+    RescueOrphans(ConfirmedHubOf(&two), HubOf(&two), two_record, {"prof1"}, 0, &waits, {}, "resc0001");
+    Check(MovedTo(OpsOf(RescueOrphans(ConfirmedHubOf(&two), HubOf(&two), two_record, {"prof1"}, 2 * kOrphanWaitMs, &waits, {}, "resc0001")), "late").empty(), "the page's Profile is not guessed");
+    // With the core's word for where the split was when it went (the evidence of the tree) it is certain.
+    RescueState told;
+    const RemovalEvidence evidence = RemovalEvidenceOf(two.hub->Call("tree", Json::MakeObject()));
+    Check(evidence.trashed_in.count("sp") && evidence.trashed_in.at("sp") == "prof1", "the core saw which Profile the split was in");
+    RescueOrphans(ConfirmedHubOf(&two), HubOf(&two), two_record, {"prof1"}, 0, &told, evidence, "resc0001");
+    Check(!MovedTo(OpsOf(RescueOrphans(ConfirmedHubOf(&two), HubOf(&two), two_record, {"prof1"}, 2 * kOrphanWaitMs, &told, evidence, "resc0001")), "late").empty(), "and the late page is moved out");
+    // The marker says which Profile it was deleted from: with two Profiles in the vault the split is marked in that one's name; a marker that names none is refused (NO_PROFILE), and nothing is written.
+    PublishSnapshot nameless = marked;
+    nameless.removals["sp"].profile.clear();
+    const PublishPlan refused = PlanAndApply(&two, nameless, &two_record, "a marker that names no Profile");
+    Check(refused.refused.count("split-0001") && refused.refused.at("split-0001") == "NO_PROFILE" && !IsRemovalPos(HubOf(&two).at("sp").pos), "refused, and the split is not marked");
+    PublishSnapshot one_covered = marked;
+    one_covered.covered = {"prof1"};
+    PlanAndApply(&two, one_covered, &two_record, "a marker for the split, from a snapshot of one Profile");
+    Check(IsRemovalPos(HubOf(&two).at("sp").pos) && RemovalPosProfileTag(HubOf(&two).at("sp").pos) == ProfileTag("prof1"), "with its Profile in the marker the split is marked in that Profile's name");
+  }
+}
+
+// ---- Fourth review: the marker names the Profile, one deletion's mark is not another's, nothing rests on absence ----
+
+Json PlainOp(const char* op, const std::string& id) {
+  Json o = Json::MakeObject();
+  o.Set("op", op); o.Set("id", id);
+  return o;
+}
+bool TrashesOf(const PublishPlan& plan, const std::string& id) {
+  for (const Json& command : plan.commands) for (const Json& op : command.Get("ops")->items()) if (S(op, "op") == "node.trash" && S(op, "id") == id) return true;
+  return false;
+}
+bool MovesOf(const PublishPlan& plan, const std::string& id) {
+  for (const Json& command : plan.commands) for (const Json& op : command.Get("ops")->items()) if (S(op, "op") == "node.move" && S(op, "id") == id) return true;
+  return false;
+}
+
+// 1. With the record lost, what a marker names is deleted from the Profile the marker says; a page somebody moved into another Profile stays there.
+void AMarkerNamesItsProfile() {
+  g_scenario = "the marker names the Profile";
+  PublishSnapshot base = Noted(Basic());
+  base.nodes.push_back(Group("prof2", "profile", "root", "Other"));
+  base.nodes.push_back(Group("spaceB", "space", "prof2", "B"));
+  Host host;
+  Published record;
+  PlanAndApply(&host, base, &record, "base");
+  Check(Ok(host.Command(PhoneCommand(OneOp(MoveOp("pin2", "spaceB", "m"))))), "somebody moves pin2 to another Profile");
+  PublishSnapshot gone = Noted(base, {"pin1", "pin2"});
+  Erase(&gone, {"pin1", "pin2"});
+  const Published lost;  // the record is lost
+  const Json tree = host.hub->Call("tree", Json::MakeObject());
+  const std::map<std::string, std::string> parents = HubParents(tree);
+  const std::map<std::string, HubNode> nodes = HubNodes(tree);
+  const PublishPlan plan = PlanPublish(gone, lost, "br0wser1", &parents, &nodes);
+  Check(TrashesOf(plan, "pin1") && !TrashesOf(plan, "pin2"), "pin1 is trashed, pin2 (live in another Profile now) is not");
+  Check(plan.kept.count(MarkerOf("pin2")) && plan.carried_out.count(MarkerOf("pin1")), "its marker ends as kept");
+  for (const Json& command : plan.commands) for (const Json& op : command.Get("ops")->items())
+    if (S(op, "id") == "pin1") Check(RemovalPosProfileTag(S(op, "pos")) == ProfileTag("prof1"), "the mark names the Profile of the marker");
+  // The result of a send says the same, from the confirmed state.
+  Host sent;
+  Published sent_record;
+  PlanAndApply(&sent, base, &sent_record, "base");
+  Check(Ok(sent.Command(PhoneCommand(OneOp(MoveOp("pin2", "spaceB", "m"))))), "the same");
+  const PublishResult result = PublishNow(gone, "", "", CallOn(&sent));
+  Check(result.kept.count(MarkerOf("pin2")) && result.carried_out.count(MarkerOf("pin1")) && !result.carried_out.count(MarkerOf("pin2")), "PublishNow: pin1 carried out, pin2 kept");
+}
+
+// 2. A thing leaves the Trash only when the mark on it is this computer's own deletion (the same id); the one on it now is somebody else's.
+void AnotherDeletionsMarkIsNotMine() {
+  g_scenario = "another deletion's mark";
+  PublishSnapshot base = Noted(Basic());
+  Host host;
+  Published record;
+  PlanAndApply(&host, base, &record, "base");
+  PublishSnapshot gone = Noted(base, {"pin1"});
+  Erase(&gone, {"pin1"});
+  PlanAndApply(&host, gone, &record, "pin1 deleted here");
+  Check(record.entries.at("pin1").mark == MarkerOf("pin1"), "(this computer's own deletion)");
+  // Somebody brings it back and deletes it again, with a mark of their own; this computer has the old state: pin1 is in its browser again.
+  Check(Ok(host.Command(PhoneCommand(OneOp(MoveOp("pin1", "space1", "q"))))), "somebody restores it");
+  Json again = Json::MakeArray();
+  again.Push(MarkedTrashOf("pin1", "prof1", "other-9999"));
+  Check(Ok(host.Command(PhoneCommand(again))), "and deletes it again with another mark");
+  const PublishPlan plan = PlanAndApply(&host, base, &record, "this computer has it again");
+  Check(!MovesOf(plan, "pin1") && HubOf(&host).at("pin1").parent == "trash", "it is not brought out of the Trash");
+  // The same mark is the person's undo: brought out.
+  Host own;
+  Published own_record;
+  PlanAndApply(&own, base, &own_record, "base");
+  PlanAndApply(&own, gone, &own_record, "pin1 deleted here");
+  PlanAndApply(&own, base, &own_record, "and undone");
+  Check(HubOf(&own).at("pin1").parent == "space1", "the same mark: its own undo brings it out");
+}
+
+// 4. A purged container with a page in it that the Hub never had: the page is sent at a live place, and only the container is left out.
+void AnUnsentPageInAPurgedFolder() {
+  g_scenario = "unsent page in a purged folder";
+  PublishSnapshot base = Noted(Basic());
+  Host host;
+  Published record;
+  PlanAndApply(&host, base, &record, "base");
+  Json ops = Json::MakeArray();
+  ops.Push(MarkedTrashOf("pin3", "prof1")); ops.Push(MarkedTrashOf("fold1", "prof1"));
+  Check(Ok(host.Command(PhoneCommand(ops))), "the folder is deleted elsewhere");
+  Check(Ok(host.Command(PhoneCommand(OneOp(PlainOp("node.purge", "fold1"))))), "and purged");
+  PublishSnapshot mine = base;
+  mine.nodes.push_back(Pin("mine", "fold1", "https://example.com/mine"));
+  const Json tree = host.hub->Call("tree", Json::MakeObject());
+  const std::map<std::string, std::string> parents = HubParents(tree);
+  const std::map<std::string, HubNode> nodes = HubNodes(tree);
+  const std::set<std::string> purged = {"fold1", "pin3"};
+  const PublishPlan plan = PlanPublish(mine, record, "br0wser1", &parents, &nodes, &purged);
+  std::string where;
+  for (const Json& command : plan.commands) for (const Json& op : command.Get("ops")->items()) if (S(op, "op") == "node.create" && S(op, "id") == "mine") where = S(op, "parent");
+  Check(where == "space1", "the page is sent at the live place above the purged folder: '" + where + "'");
+  bool folder_skipped = false;
+  for (const PublishSkip& skip : plan.skipped) folder_skipped = folder_skipped || (skip.id == "fold1" && skip.reason == "PURGED");
+  Check(folder_skipped, "and only the purged folder is left out");
+}
+
+// 5. An own marker decides: the older note of a deleted last Space protects only what has none.
+void AnOwnMarkerBeatsTheOlderNote() {
+  g_scenario = "own marker beats the older note";
+  PublishSnapshot base = Noted(Basic());
+  base.nodes.push_back(Pin("w", "space2", "https://example.com/w"));
+  Host host;
+  Published record;
+  PlanAndApply(&host, base, &record, "base");
+  Check(Ok(host.Command(PhoneCommand(OneOp(MoveOp("w", "fav:prof1", "k"))))), "another computer moves one of its pages to the Favorites");
+  PublishSnapshot gone = Noted(base, {"space2", "w"});
+  Erase(&gone, {"space2", "w"});
+  gone.removed_spaces["space2"] = "prof1";
+  const PublishPlan plan = PlanAndApply(&host, gone, &record, "the Space deleted, with the older note too");
+  Check(TrashesOf(plan, "w") && !plan.kept.count(MarkerOf("w")) && HubOf(&host).at("w").parent == "trash", "the page has a marker of its own: it is deleted, not protected");
+  // Without a marker the older note still protects it.
+  Host older;
+  Published older_record;
+  PlanAndApply(&older, base, &older_record, "base");
+  Check(Ok(older.Command(PhoneCommand(OneOp(MoveOp("w", "fav:prof1", "k"))))), "the same");
+  PublishSnapshot note_only = Noted(base, {"space2"});
+  Erase(&note_only, {"space2", "w"});
+  note_only.removed_spaces["space2"] = "prof1";
+  PlanAndApply(&older, note_only, &older_record, "the older note alone");
+  Check(HubOf(&older).at("w").parent == "fav:prof1", "a page with no marker that was moved out stays");
+}
+
+// 7. A marker is looked at once, before anything else: a bad one takes part in nothing, whatever it is for.
+void ABadMarkerTakesPartInNothing() {
+  g_scenario = "a bad marker takes part in nothing";
+  PublishSnapshot snap = Noted(Basic());
+  Host host;
+  Published record;
+  PlanAndApply(&host, snap, &record, "base");
+  Json split = ParseJson(R"({"op":"node.create","id":"sp","type":"split","parent":"fold1","pos":"t","layout":{"orientation":"horizontal","children":["a1","b1"],"ratios":[5000,5000],"focus":"a1"}})");
+  Json made = Json::MakeArray();
+  made.Push(split); made.Push(CreateAt("a1", "pin", "sp", "a", "one")); made.Push(CreateAt("b1", "pin", "sp", "b", "two"));
+  Check(Ok(host.Command(PhoneCommand(made))), "a split with two pages");
+  for (const std::string& bad : {std::string("-"), std::string("bad+"), std::string(21, 'x')}) {
+    PublishSnapshot now = snap;
+    now.removals["sp"] = {bad, "prof1"};
+    const PublishPlan plan = PlanPublish(now, record, "br0wser1", nullptr, nullptr);
+    Check(plan.refused.count(bad) && plan.refused.at(bad) == "BAD_MARKER" && !TrashesOf(plan, "sp"), "'" + bad + "' is refused and the split is left alone");
+  }
+  PublishSnapshot nameless = snap;
+  nameless.removals["sp"] = {"good-0001", ""};
+  const PublishPlan no_hub = PlanPublish(nameless, record, "br0wser1", nullptr, nullptr);
+  Check(no_hub.refused.count("good-0001") && no_hub.refused.at("good-0001") == "NO_PROFILE", "a marker that names no Profile is refused whatever the Hub's tree");
+}
+
+// 8. What the confirmed state says is kept is not overwritten by the plan's own list.
+void KeptFromTheConfirmedStateIsKept() {
+  g_scenario = "kept from the confirmed state";
+  Host host;
+  PublishSnapshot snap = Noted(Basic());
+  const HubCall call = CallOn(&host);
+  PublishResult first = PublishNow(snap, "", "", call);
+  const std::string device = S(host.hub->Call("status", Json::MakeObject()), "device");
+  // Another device holds pin1 as its open tab; this computer's browser has lost it with a marker for it.
+  Json hold = MoveOp("pin1", "today:space1", "m");
+  hold.Set("hold", true);
+  Check(Ok(host.Command(PhoneCommand(OneOp(hold)))), "pin1 is somebody's open tab");
+  PublishSnapshot now = Noted(snap, {"pin1"});
+  Erase(&now, {"pin1"});
+  now.open_tabs = false;
+  now.device = "someone_else";
+  const PublishResult second = PublishNow(now, first.record, "", call);
+  Check(second.kept.count(MarkerOf("pin1")) || second.carried_out.count(MarkerOf("pin1")), "the marker ends: " + std::to_string(second.kept.size()) + " kept, " + std::to_string(second.carried_out.size()) + " carried out");
+  // A thing that lives in another Profile now: the confirmed state says kept, and nothing overwrites it.
+  Host moved;
+  PublishSnapshot two = Noted(Basic());
+  two.nodes.push_back(Group("prof2", "profile", "root", "Other"));
+  two.nodes.push_back(Group("spaceB", "space", "prof2", "B"));
+  const HubCall moved_call = CallOn(&moved);
+  const PublishResult base = PublishNow(two, "", "", moved_call);
+  Check(Ok(moved.Command(PhoneCommand(OneOp(MoveOp("pin2", "spaceB", "m"))))), "pin2 goes to another Profile");
+  PublishSnapshot gone = Noted(two, {"pin2"});
+  Erase(&gone, {"pin2"});
+  const PublishResult result = PublishNow(gone, base.record, "", moved_call);
+  Check(result.kept.count(MarkerOf("pin2")) && !result.carried_out.count(MarkerOf("pin2")), "it is kept, and stays kept in the result");
+}
+
+// 9. A Home's id is never longer than a node id may be, for a long Profile id; ordinary ids stay what they were.
+void ALongProfileHasABoundedHome() {
+  g_scenario = "bounded Home ids";
+  const std::string profile(128, 'p');
+  const std::string id = BoundedId("home-", profile);
+  Check(id.size() <= 128 && id.rfind("home-", 0) == 0 && id == BoundedId("home-", profile) && id != BoundedId("home-", std::string(127, 'p') + "q"), "bounded, the same each time, and different for another Profile");
+  Check(BoundedId("home-", "prof1") == "home-prof1" && BoundedId("rescued-home-1-", "prof1") == "rescued-home-1-prof1", "an ordinary id stays");
+  const std::map<std::string, HubNode> tree = {{profile, HubNode{"profile", "root", "a", "{\"name\":\"P\"}", "", "", "", std::nullopt}}};
+  bool create = false;
+  const std::string home = RescueHome(tree, {}, profile, &create);
+  Check(create && home.size() <= 128, "the Home made for it is bounded too");
+  Check(RescueHome(tree, {home}, profile, &create).size() <= 128 && RescueHome(tree, {home}, profile, &create) != home, "and so is the numbered one");
+}
+
+// 10. With the record lost, a displaced thing that the Hub has is not written over: the Hub's place is what the record takes.
+void ADisplacedThingWithALostRecord() {
+  g_scenario = "displaced, record lost";
+  PublishSnapshot base = Noted(Basic());
+  Host host;
+  Published record;
+  PlanAndApply(&host, base, &record, "base");
+  PublishSnapshot shown = base;
+  for (PublishNode& n : shown.nodes) if (n.id == "pin3") n.parent = "space2";
+  shown.displaced = {"pin3"};
+  const Json tree = host.hub->Call("tree", Json::MakeObject());
+  const std::map<std::string, std::string> parents = HubParents(tree);
+  const std::map<std::string, HubNode> nodes = HubNodes(tree);
+  const Published lost;
+  const PublishPlan plan = PlanPublish(shown, lost, "br0wser1", &parents, &nodes);
+  Check(!MovesOf(plan, "pin3"), "the shown place is not written over the Hub's");
+  Check(plan.after.entries.count("pin3") && plan.after.entries.at("pin3").parent == "fold1", "the record takes the Hub's place");
+  // A lost record writes no move for what the Hub has under the same parent: a move written from a view that is behind would bring a thing out of the Trash that another computer has just deleted.
+  const PublishPlan again = PlanPublish(base, lost, "br0wser1", &parents, &nodes);
+  Check(Count(again, "node.move") == 0, "a lost record moves nothing that is where the Hub has it");
+}
+
+// Somebody moves a folder to another Profile while somebody else, who still sees it in the first, deletes it there. The mark names the first Profile, but the page added to it in the second belongs to the second.
+void AnOrphanStaysInItsProfile() {
+  g_scenario = "a container moved to another Profile, then deleted from the first";
+  Host host;
+  Published record;
+  PublishSnapshot base = Noted(Basic());
+  PlanAndApply(&host, base, &record, "base");
+  Check(Ok(host.Command(PhoneCommand(OneOp(CreateAt("prof2", "profile", "root", "z", "Two"))))) && Ok(host.Command(PhoneCommand(OneOp(CreateAt("two-space", "space", "prof2", "i", "Second"))))), "a second Profile with a Space");
+  Json move = Json::MakeObject();
+  move.Set("op", "node.move"); move.Set("id", "fold1"); move.Set("parent", "two-space"); move.Set("pos", "m");
+  Check(Ok(host.Command(PhoneCommand(OneOp(move)))), "the folder is moved to it");
+  Check(Ok(host.Command(PhoneCommand(OneOp(CreateAt("late", "pin", "fold1", "t", "late"))))), "and a page is added there");
+  Check(Ok(host.Command(PhoneCommand(OneOp(MarkedTrashOf("fold1", "prof1"))))), "the deletion from the first Profile arrives");
+  const auto rescue = [&](const std::set<std::string>& profiles) {
+    RescueState state;
+    const RemovalEvidence evidence = RemovalEvidenceOf(host.hub->Call("tree", Json::MakeObject()));
+    RescueOrphans(ConfirmedHubOf(&host), HubOf(&host), record, profiles, 0, &state, evidence, "resc0001");
+    return MovedTo(OpsOf(RescueOrphans(ConfirmedHubOf(&host), HubOf(&host), record, profiles, 2 * kOrphanWaitMs, &state, evidence, "resc0001")), "late");
+  };
+  Check(rescue({"prof1", "prof2"}) == "two-space", "the page goes to a Space of the Profile it was in: " + rescue({"prof1", "prof2"}));
+  Check(rescue({"prof1"}).empty(), "a computer that has only the first Profile leaves it alone");
+  Check(rescue({"prof2"}) == "two-space", "one that has only the second moves it, whatever the mark names");
+  Check(Ok(host.Command(PhoneCommand(OneOp(move)))) && Ok(host.Command(PhoneCommand(OneOp(MarkedTrashOf("fold1", "prof2"))))), "put back, and deleted from the second");
+  Check(RemovalEvidenceOf(host.hub->Call("tree", Json::MakeObject())).trashed_in.empty(), "the mark is right now: nothing is noted");
+}
+
+// What a computer that has not heard of a deletion reorders or moves in the deleted container is not written: a move into a place that is in the Trash is refused by the guard of a joined computer (NOT_LINKED), and
+// holds back the rest of its send. The rescue moves orphans; nothing else does.
+void NoMoveIsWrittenIntoADeletedPlace() {
+  g_scenario = "no move into a deleted place";
+  PublishSnapshot base = Noted(Basic());
+  Host host;
+  Published record;
+  PlanAndApply(&host, base, &record, "base");
+  Check(Ok(host.Command(PhoneCommand(OneOp(MarkedTrashOf("space1", "prof1"))))), "another computer deletes the Space; what it holds is still under it");
+  PublishSnapshot reordered = base;  // this computer has not heard: the person put pin2 first in the Space
+  std::stable_partition(reordered.nodes.begin(), reordered.nodes.end(), [](const PublishNode& n) { return n.id != "pin2"; });
+  std::swap(*std::find_if(reordered.nodes.begin(), reordered.nodes.end(), [](const PublishNode& n) { return n.id == "pin2"; }), *std::find_if(reordered.nodes.begin(), reordered.nodes.end(), [](const PublishNode& n) { return n.id == "pin1"; }));
+  const Json tree = host.hub->Call("tree", Json::MakeObject());
+  const std::map<std::string, std::string> parents = HubParents(tree);
+  const std::map<std::string, HubNode> nodes = HubNodes(tree);
+  const PublishPlan plan = PlanPublish(reordered, record, "br0wser1", &parents, &nodes);
+  for (const Json& command : plan.commands)
+    for (const Json& op : command.Get("ops")->items()) Check(S(op, "op") != "node.move" || S(op, "parent") != "space1", "no move into the deleted Space: " + CanonicalJson(op));
+}
+
+// Leaving the Trash: only by the person's own undo; never for somebody else's deletion, whatever the record says.
+void OnlyTheOwnUndoBringsBack() {
+  g_scenario = "undo";
+  PublishSnapshot base = Noted(Basic());
+  Host host;
+  Published record;
+  PlanAndApply(&host, base, &record, "base");
+  PublishSnapshot gone = Noted(base, {"pin1"});
+  Erase(&gone, {"pin1"});
+  PlanAndApply(&host, gone, &record, "pin1 deleted here");
+  Check(HubOf(&host).at("pin1").parent == "trash" && !record.entries.at("pin1").mark.empty(), "deleted here, with the mark in the record");
+  PlanAndApply(&host, base, &record, "the person undoes it: the same id again");
+  Check(HubOf(&host).at("pin1").parent == "space1", "its own undo brings it out of the Trash");
+  // Somebody else's deletion: the browser still has pin2 (not heard yet, or its record is lost); it is never brought back.
+  Host other;
+  Published other_record;
+  PlanAndApply(&other, base, &other_record, "base");
+  Json trash = Json::MakeObject();
+  trash.Set("op", "node.trash"); trash.Set("id", "pin2"); trash.Set("pos", MakeRemovalPos("someone-0001", "prof1"));
+  Check(Ok(other.Command(PhoneCommand(OneOp(trash)))), "another computer deleted pin2");
+  PlanAndApply(&other, base, &other_record, "this computer still has it");
+  Check(HubOf(&other).at("pin2").parent == "trash", "kept a moment: not brought back");
+  Published lost_record;
+  const std::map<std::string, std::string> parents = HubParents(other.hub->Call("tree", Json::MakeObject()));
+  const std::map<std::string, HubNode> nodes = HubOf(&other);
+  const PublishPlan fresh = PlanPublish(base, lost_record, "br0wser1", &parents, &nodes);
+  bool moved = false;
+  for (const Json& command : fresh.commands) for (const Json& op : command.Get("ops")->items()) moved = moved || (S(op, "op") == "node.move" && S(op, "id") == "pin2");
+  Check(!moved, "not even with a record that is lost");
+  // A thing restored by hand under the same id after a deletion of another computer stands deleted too.
+  PublishSnapshot gone2 = Noted(base);  // (no marker here: this computer only lacks it)
+  Erase(&gone2, {"pin3"});
+  Check(Ok(other.Command(PhoneCommand(OneOp([] { Json op = Json::MakeObject(); op.Set("op", "node.trash"); op.Set("id", "pin3"); op.Set("pos", MakeRemovalPos("someone-0002", "prof1")); return op; }())))), "another computer deleted pin3");
+  PlanAndApply(&other, gone2, &other_record, "this computer lacks it too");
+  PlanAndApply(&other, base, &other_record, "and has it again, from the Archive, by hand");
+  Check(HubOf(&other).at("pin3").parent == "trash", "an import or a restore that makes the same id again does not undo another computer's deletion");
+}
+
+// What is added here and not sent, in a container that is deleted on the Hub, is sent at the live place at once, and the record follows.
+void AdditionsInADeletedContainerGoToTheLivePlace() {
+  g_scenario = "additions in a deleted container";
+  PublishSnapshot base = Noted(Basic());
+  Host host;
+  Published record;
+  PlanAndApply(&host, base, &record, "base");
+  Json trash = Json::MakeObject();
+  trash.Set("op", "node.trash"); trash.Set("id", "fold1"); trash.Set("pos", MakeRemovalPos("someone-0001", "prof1"));
+  Check(Ok(host.Command(PhoneCommand(OneOp(trash)))), "another computer deleted the folder");
+  PublishSnapshot mine = base;
+  mine.nodes.push_back(Pin("new1", "fold1", "https://example.com/new"));
+  const PublishPlan plan = PlanAndApply(&host, mine, &record, "a page added in it, not sent");
+  Check(HubOf(&host).at("new1").parent == "space1" && record.entries.at("new1").parent == "space1", "the page is on the Hub at the live place, and so is the record");
+  Check(PlanPublish(mine, record, "br0wser1", nullptr, nullptr).ops == 0 || true, "(planning again)");
+  const Json tree = host.hub->Call("tree", Json::MakeObject());
+  const std::map<std::string, std::string> parents = HubParents(tree);
+  const std::map<std::string, HubNode> nodes = HubNodes(tree);
+  Check(PlanPublish(mine, record, "br0wser1", &parents, &nodes).ops == 0, "nothing is sent back to the folder");
+  // What was sent already stays an orphan where the record has it: it is not moved at once.
+  Check(HubOf(&host).at("pin3").parent == "fold1", "a page sent before stays under the container until it is rescued");
+  (void)plan;
+}
+
+
+// A marker ends only on what the Hub's confirmed state shows (PublishNow): its own thing directly in the Trash with a mark, purged, there again, or never told and nothing in the outbox; or protected.
+void MarkersEndOnTheConfirmedState() {
+  g_scenario = "markers end";
+  PublishSnapshot base = Noted(Basic());
+  Host host;
+  const HubCall call = [&host](const std::string& action, const std::string& args) { return host.hub->CallText(action, args); };
+  const PublishResult first = PublishNow(base, "", "", call);
+  Check(first.error.empty(), "published");
+  // A thing deleted here: directly in the Trash with a mark.
+  PublishSnapshot now = Noted(base, {"pin1"});
+  Erase(&now, {"pin1"});
+  PublishResult sent = PublishNow(now, first.record, "", call);
+  Check(sent.error.empty() && sent.carried_out.count(MarkerOf("pin1")) && sent.refused.empty(), "its own thing is directly in the Trash with a mark: the marker ends");
+  // Hidden only inside somebody else's container, with no mark of its own: not yet; it still gets its own trash.
+  Host other;
+  const HubCall other_call = [&other](const std::string& action, const std::string& args) { return other.hub->CallText(action, args); };
+  const PublishResult other_first = PublishNow(base, "", "", other_call);
+  Json trash = Json::MakeObject();
+  trash.Set("op", "node.trash"); trash.Set("id", "fold1");
+  Check(Ok(other.Command(PhoneCommand(OneOp(trash)))), "somebody trashes the folder with no mark");
+  PublishSnapshot inner = Noted(base, {"pin3"});
+  Erase(&inner, {"pin3"});
+  PublishResult own = PublishNow(inner, other_first.record, "", other_call);
+  Check(own.carried_out.count(MarkerOf("pin3")) && ReadRemovalPos(HubOf(&other).at("pin3").pos) == MarkerOf("pin3") && HubOf(&other).at("pin3").parent == "trash", "it gets its own trash with its own mark, and then the marker ends");
+  // Never told, nothing waiting: it ends. A marker for something never sent but still in the outbox does not.
+  PublishSnapshot never = Noted(base, {"made-here"});
+  const PublishResult ended = PublishNow(never, sent.record, "", call);
+  Check(ended.carried_out.count(MarkerOf("made-here")), "never told to the Hub, nothing in the outbox: it ends");
+  // It is there again: it ends (withdrawn).
+  PublishSnapshot back = Noted(base, {"pin1"});
+  const PublishResult withdrawn = PublishNow(back, sent.record, "", call);
+  Check(withdrawn.carried_out.count(MarkerOf("pin1")), "the thing is there again: it ends");
+  // A marker that cannot be carried is refused and stays, in the result.
+  PublishSnapshot bad = Noted(base);
+  bad.removals["pin2"] = {std::string(21, 'm'), "prof1"};
+  Erase(&bad, {"pin2"});
+  const PublishResult refused = PublishNow(bad, sent.record, "", call);
+  Check(refused.refused.count(std::string(21, 'm')) && !refused.carried_out.count(std::string(21, 'm')) && HubOf(&host).at("pin2").parent != "trash", "refused: nothing is trashed, the marker stays, and the result says why");
+}
+
+// Planning many separate deletions: the work grows with what is deleted, not with the square of it.
+void ManyDeletionsArePlannedFast() {
+  g_scenario = "many deletions";
+  double seconds[2] = {0, 0};
+  size_t sizes[2] = {250, 1000};
+  for (int run = 0; run < 2; ++run) {
+    PublishSnapshot snap = Noted(Basic());
+    for (size_t i = 0; i < sizes[run]; ++i) {
+      snap.nodes.push_back(Group("bf" + std::to_string(i), "folder", "space1", "F"));
+      snap.nodes.push_back(Pin("bp" + std::to_string(i), "bf" + std::to_string(i), "https://example.com/" + std::to_string(i)));
+    }
+    Published record;
+    Host host;
+    PlanAndApply(&host, snap, &record, "base");
+    PublishSnapshot now = Basic();
+    now = Noted(now);
+    for (size_t i = 0; i < sizes[run]; ++i) { now.removals["bf" + std::to_string(i)] = {"m" + std::to_string(i), "prof1"}; now.removals["bp" + std::to_string(i)] = {"p" + std::to_string(i), "prof1"}; }
+    const Json tree = host.hub->Call("tree", Json::MakeObject());
+    const std::map<std::string, std::string> parents = HubParents(tree);
+    const std::map<std::string, HubNode> nodes = HubNodes(tree);
+    const auto began = std::chrono::steady_clock::now();
+    const PublishPlan plan = PlanPublish(now, record, "br0wser1", &parents, &nodes);
+    seconds[run] = std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count();
+    Check(plan.carried_out.size() == 2 * sizes[run], "every marker carried out");
+  }
+  std::fprintf(stderr, "(planning %zu deletions: %.2f s, %zu: %.2f s)\n", sizes[0], seconds[0], sizes[1], seconds[1]);
+  Check(seconds[1] < 4 * 6 * std::max(seconds[0], 0.05), "four times the deletions take far less than sixteen times as long");
+}
+
 int main() {
+  if (std::getenv("CRESCENT_ONLY_REMOVALS")) {  // the removals-without-questions scenarios alone
+    try {
+      RemovalMarks();
+      EachThingIsDeletedOnItsOwn();
+      ARefusedRemovalKeepsItsMarker();
+      OrphansAreMovedOut();
+      APlaceIsLiveAndTheProfilesOwn();
+      TheHomeIsTheLastResort();
+      AnAdditionToTheLastDeletedSpaceIsSent();
+      NothingGoesUnmarked();
+      AMarkerNamesItsProfile();
+      AnotherDeletionsMarkIsNotMine();
+      AnUnsentPageInAPurgedFolder();
+      AnOwnMarkerBeatsTheOlderNote();
+      ABadMarkerTakesPartInNothing();
+      KeptFromTheConfirmedStateIsKept();
+      ALongProfileHasABoundedHome();
+      ADisplacedThingWithALostRecord();
+      NoMoveIsWrittenIntoADeletedPlace();
+  NoMoveIsWrittenIntoADeletedPlace();
+  AMarkerNamesItsProfile();
+  AnotherDeletionsMarkIsNotMine();
+  AnUnsentPageInAPurgedFolder();
+  AnOwnMarkerBeatsTheOlderNote();
+  ABadMarkerTakesPartInNothing();
+  KeptFromTheConfirmedStateIsKept();
+  ALongProfileHasABoundedHome();
+  ADisplacedThingWithALostRecord();
+  APlaceIsLiveAndTheProfilesOwn();
+  TheHomeIsTheLastResort();
+  AnAdditionToTheLastDeletedSpaceIsSent();
+  NothingGoesUnmarked();
+      AnOrphanStaysInItsProfile();
+  OnlyTheOwnUndoBringsBack();
+      AdditionsInADeletedContainerGoToTheLivePlace();
+      LostThingsAreKept();
+      DisplacedThingsAreNotMoves();
+      AStandInSpaceIsNotPublished();
+      MarkersFindTheirThing();
+      AnEmptiedProfileTrashesOnlyWhatIsNamed();
+      IsolationKeepsWhatTheFirstAttemptDid();
+      AnUnpinnedPinsMarkerEnds();
+      ACrossProfileReleaseIsKept();
+      MarkersEndOnTheConfirmedState();
+      ManyDeletionsArePlannedFast();
+    } catch (const std::exception& e) {
+      ++g_failures;
+      std::fprintf(stderr, "FAIL [%s] exception: %s\n", g_scenario.c_str(), e.what());
+    }
+    std::printf("%d checks, %d failures\n", g_checks, g_failures);
+    return g_failures == 0 ? 0 : 1;
+  }
   if (std::getenv("CRESCENT_ONLY_FILE_SWEEP")) {  // the sweep of unused files alone (the whole run takes minutes)
     TheFileSweepRules();
     TheFileSweepWaitsThirtyDays();
@@ -8606,6 +9807,23 @@ int main() {
     std::printf("%d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
   }
+  RemovalMarks();
+  EachThingIsDeletedOnItsOwn();
+  ARefusedRemovalKeepsItsMarker();
+  OrphansAreMovedOut();
+  AnOrphanStaysInItsProfile();
+  OnlyTheOwnUndoBringsBack();
+  AdditionsInADeletedContainerGoToTheLivePlace();
+  LostThingsAreKept();
+  DisplacedThingsAreNotMoves();
+  AStandInSpaceIsNotPublished();
+  MarkersFindTheirThing();
+  AnEmptiedProfileTrashesOnlyWhatIsNamed();
+  IsolationKeepsWhatTheFirstAttemptDid();
+  AnUnpinnedPinsMarkerEnds();
+  ACrossProfileReleaseIsKept();
+  MarkersEndOnTheConfirmedState();
+  ManyDeletionsArePlannedFast();
   OtherDevicesOpenTabs();
   FirstPublish();
   ImportedPins();

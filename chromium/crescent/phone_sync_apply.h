@@ -5,6 +5,7 @@
 #ifndef CRESCENT_PHONE_SYNC_APPLY_H_
 #define CRESCENT_PHONE_SYNC_APPLY_H_
 
+#include "crescent/removal_markers.h"
 #include <set>
 #include <string>
 #include <vector>
@@ -21,8 +22,9 @@ namespace crescent::phone_sync {
 // the ids of what is made (a phone's id becomes the browser's own, kept in `ids`). `excluded_folders` (every caller passes one, nullptr for none): the folders that hold a Hub Profile's id and are
 // neither linked nor Hub-owned (mac_sync_policy.h: the invariant) are not in the map from Hub Profile ids to Profiles, so nothing is applied to them. `*refused` counts the actions that were refused.
 // `archived` gets, for each Space removed, the Space whose Archive has its pages.
+// `why`, with no default: kApplied for the apply round (what another computer removed goes with no marker), kPersonDeleted for the QA edits that stand for the person's own deletion.
 std::vector<bool> ApplyToBrowser(const crescent::sync::ApplyPlan& plan, const crescent::sync::PublishSnapshot& snapshot, NodeIds* ids,
-                                 const std::set<std::string>* excluded_folders, size_t* refused = nullptr, crescent::mass_removal::ArchivedSpaces* archived = nullptr, size_t limit = static_cast<size_t>(-1));
+                                 const std::set<std::string>* excluded_folders, size_t* refused, crescent::mass_removal::ArchivedSpaces* archived, size_t limit, removals::Why why);
 
 }  // namespace crescent::phone_sync
 

@@ -577,11 +577,21 @@ std::set<std::string> RemovedImportedIds(const base::DictValue& library) {
   return out;
 }
 
-std::set<std::string> ImportedPinsRemovedUnmade(const base::DictValue& library) {
+std::set<std::string> WaitingImportedPins(const base::DictValue& library) {
   std::set<std::string> out;
   if(library.empty() || !IsValidImportedLibrary(library)) return out;
   for(const auto& n:*library.FindList("nodes"))
-    if(n.GetDict().FindBool("removed").value_or(false) && !n.GetDict().FindBool("materialized").value_or(false)) out.insert(*n.GetDict().FindString("id"));
+    if(BecomesPin(n.GetDict()) && !n.GetDict().FindBool("materialized").value_or(false)) out.insert(*n.GetDict().FindString("id"));
+  return out;
+}
+std::set<std::string> ImportedPinsGoneBetween(const base::DictValue& before,const base::DictValue& after) {
+  std::set<std::string> out=WaitingImportedPins(before);
+  if(out.empty() || after.empty() || !IsValidImportedLibrary(after)) return out;  // (an `after` that is not a library holds nothing)
+  for(const auto& n:*after.FindList("nodes")) {
+    const auto& node=n.GetDict();
+    // Still there, or made into a pin of the browser: not deleted. Only a record that says "removed" (and was not made) counts.
+    if(!node.FindBool("removed").value_or(false) || node.FindBool("materialized").value_or(false)) out.erase(*node.FindString("id"));
+  }
   return out;
 }
 

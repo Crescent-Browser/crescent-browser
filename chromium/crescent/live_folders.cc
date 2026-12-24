@@ -200,7 +200,7 @@ void ApplyFeed(Window window, std::string folder_id, std::string feed_title, std
   }
   // Items that left the feed close in every window. The Profile stops keeping their pins whether or not a window holds one (window_pins.h): a window may hold only some of the folder's items.
   for (const std::string& identity : previous)
-    if (!current_ids.contains(identity)) ForgetRetainedPin(profile, identity);
+    if (!current_ids.contains(identity)) ForgetRetainedPin(profile, identity, removals::Why::kPersonDeleted);  // (an item that left its feed: its page is deleted here, and so everywhere)
   std::vector<base::WeakPtr<content::WebContents>> stale;
   for (auto* browser : ProfileWindows(profile))
     for (auto* tab : *browser->GetTabStripModel()) {
@@ -215,7 +215,7 @@ void ApplyFeed(Window window, std::string folder_id, std::string feed_title, std
     auto* model = tab->GetBrowserWindowInterface()->GetTabStripModel();
     const int index = model->GetIndexOfWebContents(contents.get());
     if (index == TabStripModel::kNoTab) continue;
-    if (tab->IsPinned()) ForgetPinWhenClosed(contents.get());  // also while its page asks whether to leave (window_pins.h)
+    if (tab->IsPinned()) ForgetPinWhenClosed(contents.get(), removals::Why::kPersonDeleted);  // also while its page asks whether to leave (window_pins.h)
     model->CloseWebContentsAt(index, TabCloseTypes::CLOSE_NONE);
   }
   for (auto& value : *folders.FindList("folders")) {

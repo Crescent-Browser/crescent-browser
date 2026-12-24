@@ -19,10 +19,14 @@
 #include <native/core/sync/apply.h>
 #include <native/core/sync/publisher.h>
 
+#include "base/functional/function_ref.h"
 #include "base/json/json_reader.h"
 #include "base/values.h"
 
+#include "base/files/file_path.h"
 #include "crescent/phone_sync_snooze.h"
+#include "crescent/removal_file.h"
+#include "crescent/removal_markers.h"
 #include "crescent/profile_node_name.h"
 
 namespace base {
@@ -34,6 +38,7 @@ namespace crescent::phone_sync {
 struct CollectedSpace {
   std::string id, name, icon;
   bool stand_in = false;  // a Space kept only as a place to open pages in (workspace_registry.h: kSpaceStandInKey): not published until a pin, a folder, a name or an icon of the person's is in it
+  std::set<std::string> inherited_pins;  // a stand-in's pins that the browser put in it because their own Space was lost (workspace_registry.h: kSpaceStandInPinsKey): none of them makes it the person's
 };
 struct CollectedFolder {
   std::string id, name;
@@ -54,6 +59,8 @@ struct CollectedPin {
   bool imported = false;  // an import brought it as a pin (MarkImportedPins)
   // Its snooze (phone_sync_snooze.h: PinSnooze): 0 awake, else the wake time in milliseconds since the Unix epoch (a due pin keeps its time); not set when the browser cannot read it.
   std::optional<int64_t> snooze;
+  // The start put it where it is because its own folder or Space was gone (window_pins.h: PinIsPutElsewhere): not where the Hub has it, and not a move the person made.
+  bool put_elsewhere = false;
 };
 // An open Today tab (docs/device-open-tabs.md): a page that is open in a window, not pinned. Its identity is the node id's source, as a pin's is, so a tab that is pinned (Cmd+D) is the same
 // node. Only what is shown to the other computers: the address, the title and the Space; `viewed_ms` (0 for not known) is when it was last in front, for the limits' sake.
@@ -91,6 +98,8 @@ struct CollectedProfile {
   std::string removed_space;
   // The identities of the pins removed from the Profile here (kRemovedPinsPref): PublishSnapshot::removed_pins. Only a Profile that is read needs them.
   std::set<std::string> removed_pins;
+  // The deletions the person made here that sync has not finished with (crescent/removal_markers.h), those of pins not yet written included. Read for a Profile with a window or not.
+  std::vector<crescent::removals::Marker> markers;
 };
 
 // A registry record of a Space as the collector reads it (both readers, the open window's and the Preferences file's, use this one): its id, name, icon and whether it is a stand-in.
@@ -126,6 +135,9 @@ std::string MadeUpHomeId(const std::string& profile_id);
 // The Hub's id for a Space, folder or pin of a Profile is "<profile id>_<its id>" (its id in the browser being a lowercase UUID). A node a phone made has an id of the phone's choosing (an
 // uppercase UUID, say): the browser makes it with an id of its own, and keeps which Hub id that stands for, so that it is published under the phone's id and not as a second node.
 // Kept between runs as text (crescent sync's ids.json).
+// The browser's id for a node the Hub made as `hub_id`, when its own (a UUID) cannot be used: the same text always gives the same id (NodeIds::Adopt takes the first `salt` that is free).
+std::string AdoptedRawId(const std::string& profile, const std::string& hub_id, int salt);
+
 class NodeIds {
  public:
   NodeIds();
@@ -155,6 +167,10 @@ class NodeIds {
   // step 2). Whatever `profile`'s `raw` was bound to is let go, and so is whatever `hub_id` was bound to: one Hub id, one node.
   void Keep(const std::string& profile, const std::string& raw, const std::string& hub_id);
 
+  // The ids could not be read and are being made again from the Hub and the record (RecoverLostIds): what they say of a thing is a guess until then. The collector binds no marker to a guessed id and sends none (finding 8).
+  bool lost() const { return lost_; }
+  void set_lost(bool lost) { lost_ = lost; }
+
   bool empty() const { return hub_of_.empty(); }
   size_t size() const { return hub_of_.size(); }
   uint64_t revision() const { return revision_; }  // changes whenever an id is added: the text is to be kept again
@@ -162,9 +178,17 @@ class NodeIds {
  private:
   void Bind(const std::string& key, const std::string& hub_id);
   uint64_t revision_ = 0;
+  bool lost_ = false;
   std::map<std::string, std::string> hub_of_;  // "<profile>_<raw>" -> the Hub's id, only where they differ
   std::map<std::string, std::string> key_of_;  // the other way
 };
+
+// ids.json is kept twice (docs/plans/removals-without-questions.md, 7.8): the second copy is written first, with the same call, and is read when the first is missing, empty, unreadable or not whole. Blocks.
+// Both written or the call says false; the text read is "" when neither file is there, nullopt when one is there and none can be read.
+bool WriteIdsFile(const base::FilePath& file, const std::string& text);
+std::optional<std::string> ReadIdsFile(const base::FilePath& file);
+// Which of the two texts the ids are read from: the first when it is whole (and not empty), else the second when that is, else the first as it was read.
+std::optional<std::string> ChooseIdsText(const std::optional<std::string>& first, const std::optional<std::string>& second);
 
 // ---- A Profile with no window ----
 // Every Profile that exists is listed, whether it has a window or not (docs/plans/profile-delete-and-snooze-integration.md, step 1): a Profile with no window is a Profile node with its Spaces
@@ -190,7 +214,10 @@ std::optional<std::string> ReadProfileIdClaim(std::string_view preferences);
 // into two Profiles from one source has one id in both), or are the ones `ids` says a phone gave them, the Spaces and the Favorites list aside; the pins and folders of one list are in
 // the order the sidebar shows them.
 // `covered` false lists a Profile that is not read (no window): its node and Spaces only, whatever `profile` holds besides, and it is not named among the Profiles the snapshot speaks for.
-void AppendProfile(const CollectedProfile& profile, crescent::sync::PublishSnapshot* snapshot, const NodeIds* ids = nullptr, bool covered = true);
+// `noted` (null: the snapshot does not note removals, and a thing the browser lacks is trashed as it always was): the record of deletions for this vault. With `on`, the snapshot notes removals
+// (PublishSnapshot::removals_noted), a thing that is lost is brought back and not trashed, and the markers that are unfinished and made for this vault become PublishSnapshot::removals; what the markers
+// came to is told in `noted`.
+void AppendProfile(const CollectedProfile& profile, crescent::sync::PublishSnapshot* snapshot, const NodeIds* ids = nullptr, bool covered = true, crescent::removals::Noted* noted = nullptr);
 
 // ---- Sharing this computer's open tabs (docs/device-open-tabs.md) ----
 // What the person chose in Settings, kept in `share.json` (kShareFolder): on by default (no file is the default), and this computer's name as the others call it ("" for the default: the name the system has
@@ -301,6 +328,14 @@ void ResolveMovedHubs(MovedSpace* moved, const NodeIds& ids);
 bool KeepMovedSpace(const MovedSpace& moved, NodeIds* ids);
 // Whether `ids` already holds everything `moved` would bind: applying it again changes nothing (the ids file, read back, holds the move).
 bool MovedSpaceHolds(const MovedSpace& moved, const NodeIds& ids);
+// ids.json as it is on disk, through its two copies only (ReadIdsFile, WriteIdsFile): whether it holds every one of `moves` (read back, so that a move's entry is cleared only when it is there), and the
+// moves put into it when phone sync is off (what is read of the two copies, with the moves added, written to both). False when the file cannot be read, or the moves are not in it after. Blocks.
+bool IdsFileHolds(const base::FilePath& file, const std::vector<MovedSpace>& moves);
+bool KeepMovedSpacesInFile(const base::FilePath& file, const std::vector<MovedSpace>& moves);
+// A small file of the sync data (removals.json: what has come of the person's deletions) goes with the Hub when it moves from one computer to another within the same vault: the whole file, kept as it is. True
+// when `from_folder` has none, or it was written to `to_folder` and reads back the same; false when it is there and cannot be read or written (the move waits). A file of another vault does no harm (the ledger
+// ignores it). Blocks.
+bool CarrySyncFile(const base::FilePath& from_folder, const base::FilePath& to_folder, const char* name);
 // The same as text, for the journal of a move (Local State): the ids go with the Space only when the move is final, and a crash right after must not lose them.
 std::string MovedSpaceToJson(const MovedSpace& moved);
 std::optional<MovedSpace> MovedSpaceFromJson(std::string_view text);
@@ -309,6 +344,30 @@ std::optional<MovedSpace> MovedSpaceFromJson(std::string_view text);
 // removed without the host being told. A Profile the record already shows dropped or trashed was deleted before this feature shipped and is left alone, in the Hub's Trash, never purged (owner's
 // decision: "Profiles deleted before shipping: leave them").
 std::set<std::string> RecordProfileIds(const std::string& record_text);
+
+// Whether `node` is a real Space of the browser: not the Home the host made up, and not a stand-in (an untouched starter Space of a Profile that lost its Spaces, which is a node of the snapshot the
+// publisher never sends). The one question every reader of the snapshot asks, so that a stand-in counts as no Space everywhere: when a Profile has a real Space, when a Hub Space may be bound to the stand-in,
+// when something is a node the Hub does not have.
+inline bool IsRealSpace(const crescent::sync::PublishSnapshot& snapshot, const crescent::sync::PublishNode& node) {
+  return node.type == "space" && !snapshot.made_up_spaces.contains(node.id) && !snapshot.stand_in_spaces.contains(node.id);
+}
+
+// ids.json says which of this browser's things is which on the Hub, where the two differ (NodeIds). When it is lost, or a day old, a thing the record says this computer has on the Hub (live, its own, no mark
+// that the person deleted it) is one the browser has no node for, and the browser has a node the Hub has not: the same thing under the id it adopted it with. They are matched by that id and by nothing else (the
+// id the browser gave it when it adopted the Hub's: the Hub's own when that is a UUID, else the one made from it: AdoptedRawId). A name, an address or being the only one left says nothing about a thing the person
+// may have made since: such a node stays separate (it is sent as a new thing, and the Hub's own comes back here as at a first join; at worst a second copy, never two things taken for one). A round in which the
+// ids were not lost matches nothing, since no node of the browser has the id of a thing the Hub has. Nothing is changed in the browser, nothing is sent: the caller saves `ids` and ends the round
+// (docs/plans/removals-without-questions.md, 7.8). `snapshot` is the browser as it reads now (covered Profiles only), `profiles` the Hub Profiles this computer speaks for. True when `ids` changed.
+bool RecoverLostIds(const crescent::sync::PublishSnapshot& snapshot, const std::set<std::string>& profiles, NodeIds& ids, const std::map<std::string, crescent::sync::HubNode>& hub, const std::string& record,
+                    const std::map<std::string, std::set<std::string>>& marked_things, base::FunctionRef<void(base::DictValue)> trace);
+// The things (by Profile id, the browser's ids of pins) that an open deletion marker names and that are bound to no Hub id yet: a pin the person deleted has no node to match, so recovery matches these as well
+// (RecoverLostIds). From the loaded Profiles' preferences and the pin removals not yet written.
+std::map<std::string, std::set<std::string>> UnboundMarkedThings();
+// Ids lost: a Space whose own record names the Hub's Space it was bound to (workspace_registry.h: kSpaceHubIdKey) is bound to it again, when the Hub still has that Space live under the Profile and nothing else is bound to it.
+// Exact only. True when anything was bound.
+bool RestoreSpaceBindings(NodeIds& ids, const std::map<std::string, crescent::sync::HubNode>& hub);
+// Whether a record that has things of the Profiles this computer speaks for, with no ids.json to say which is which: the ids are then taken for lost, and nothing is sent until RecoverLostIds has looked.
+bool RecordHasThings(const std::string& record);
 
 // Each node of the snapshot -> the Profile it is in (walking up through folders and Favorites lists), for telling whose a node was.
 std::map<std::string, std::string> ProfilesOfNodes(const crescent::sync::PublishSnapshot& snapshot);

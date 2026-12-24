@@ -12,12 +12,14 @@
 #include <cstdint>
 #include <memory>
 #include <set>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
 
 #include "base/functional/callback.h"
 #include "base/memory/weak_ptr.h"
+#include "crescent/removal_markers.h"
 
 class BrowserWindowInterface;
 class Profile;
@@ -95,16 +97,27 @@ bool NoteIfSpaceCannotMove(BrowserWindowInterface* window, const std::string& sp
 // Not for a Profile's last Space. Its pages are kept in the Archive under
 // `into` when that is another Space of the Profile (sync: the main Space the
 // pull leaves, which may not be first yet), else under the main Space.
-void RemoveSpaceNow(BrowserWindowInterface* window, const std::string& space_id,
-                    const std::string& into = std::string());
+// `why`: the person's own deletion (kPersonDeleted), the apply round's (kApplied: what another computer deleted) or a draft the person cancelled (kDraft); only the first writes markers.
+// `only_if_empty` (no default): a Space another computer deleted with its own mark goes only when nothing shared is in it, looked at by the deletion itself right before it closes or retires anything (SpaceHoldsSharedContent):
+// it never closes or archives a pin; its Today pages go to the Archive as ever.
+void RemoveSpaceNow(BrowserWindowInterface* window, const std::string& space_id, removals::Why why, bool only_if_empty, const std::string& into = std::string());
+// What a deletion of the Space or folder would close or retire that is shared with the other computers, by the SAME enumeration the deletion uses (the pins of every window by the Space the closing code puts them in, the
+// pins no tab holds, imported pages not opened, split views not joined, folders): true when there is any, or when it cannot be read.
+bool SpaceHoldsSharedContent(Profile* profile, const std::string& space_id);
+bool FolderHoldsSharedContent(Profile* profile, const std::string& folder_id);
 
 
+
+// The only way a Profile gets its first Space (a registry with none: a new Profile, a Profile whose Spaces were lost, one that is being linked; a window, Welcome, a new folder, the link all call this). Returns the id of its
+// first Space, made now when it had none; "" for a Profile that has no Spaces (Incognito, Guest) or whose registry cannot be written. A Profile that has a sync id and was not emptied on purpose gets a stand-in Home
+// (workspace_registry.h: kSpaceStandInKey): never sent while untouched, and bound to the first Space the Hub has for the Profile. `stand_in` says it for a caller that knows (the link). `why` is for the QA trace.
+std::string GiveProfileItsFirstSpace(Profile* profile, std::string_view why, std::optional<bool> stand_in = std::nullopt);
 
 // Removes a Profile's last Space for sync (native/core/sync/apply.h: ApplyAction::may_be_last), the way Delete Space does: the window moves to a Space of another Profile first (so the deletion may be
 // under way when this returns, and asking again meanwhile is quiet), every page of the Space (pins and Today tabs) goes into the Archive of the same Profile, and the Profile is left with no Space
 // (kProfileSpacesRemovedPref, kProfileTrashedSpacePref name it, so that sync never makes it again). False when the Space is still there (under way, refused, or no other Profile here has a Space to take the
 // window); true when it is gone. `unchanged` is looked at again right before the Space goes (after the window has moved): false keeps it.
-bool RemoveLastSpaceNow(BrowserWindowInterface* window, const std::string& space_id, base::RepeatingCallback<bool()> unchanged = base::RepeatingCallback<bool()>());
+bool RemoveLastSpaceNow(BrowserWindowInterface* window, const std::string& space_id, removals::Why why, bool only_if_empty, base::RepeatingCallback<bool()> unchanged = base::RepeatingCallback<bool()>());
 // Whether every page of the Space can go into `window`'s Archive: what a Space another computer deleted has to find before it is deleted here (the ordinary one the person chooses is not asked).
 bool SpaceMayBeDeletedBySync(BrowserWindowInterface* window, const std::string& space_id);
 
@@ -135,9 +148,9 @@ std::u16string MoveRowToOtherProfile(BrowserWindowInterface* from, bool is_folde
 // The tabs of "Move To" (one window's, pins and Today tabs) go to Space `to_space` of another Profile as ONE move, all or nothing: the same move as above for every tab, in the strip's order
 // the caller gives, and the tabs arrive at the end of `list` ("" the top level of the pins), or, when `pin` is false, in the Space's Today. `snooze_until_ms` (when not 0) puts the pins to sleep
 // there. Returns what to tell the person when the move was refused at once (nothing was changed); otherwise `done` (when given) runs once, a moment after the move is over, with whether every page
-// moved (false: all was taken back, and a note was said over `from`).
+// moved (false: all was taken back, and a note was said over `from`) and the identities the pages have in the other Profile, in the order of `tabs` (they are made there under identities of their own).
 std::u16string MoveTabsToOtherProfile(BrowserWindowInterface* from, const std::vector<base::WeakPtr<tabs::TabInterface>>& tabs, BrowserWindowInterface* to,
-                                      const std::string& to_space, const std::string& list, bool pin, int64_t snooze_until_ms, base::OnceCallback<void(bool)> done = {});
+                                      const std::string& to_space, const std::string& list, bool pin, int64_t snooze_until_ms, base::OnceCallback<void(bool, std::vector<std::string>)> done = {});
 
 // Asks, then deletes a sidebar folder with its subfolders; their pins close
 // in every window of the Profile (a Live Folder stops following its feed).
@@ -147,7 +160,9 @@ void ConfirmDeleteFolder(BrowserWindowInterface* window, const std::string& fold
 // ConfirmDeleteFolder does once the person agrees: their pins close in every
 // window of the Profile. False when the folder is unknown or the Profile's
 // Spaces cannot be edited.
-bool DeleteFolderNow(Profile* profile, const std::string& folder_id);
+// `why`: kPersonDeleted for the person's Delete Folder, kApplied for a folder another computer deleted.
+// `only_if_empty` as RemoveSpaceNow: a folder another computer deleted with its own mark goes only when nothing shared is in it, looked at again here.
+bool DeleteFolderNow(Profile* profile, const std::string& folder_id, removals::Why why, bool only_if_empty);
 
 // What a Space holds that is not yet a tab: the imported pins the materializer has not made (a collapsed folder's, a Space not opened yet), as the Manage Spaces card lists
 // them. A pinned split view of two pages is one row (`titles`/`urls` of both panes); any other pin is a row of one. In the Space's order.

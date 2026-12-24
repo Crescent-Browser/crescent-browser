@@ -149,6 +149,7 @@ inline void RegisterWorkspacePrefs(PrefRegistrySimple* registry) {
   registry->RegisterDictionaryPref(kSidebarFoldersPref);
   registry->RegisterListPref(kKeptPinsPref);
   registry->RegisterListPref(kRemovedPinsPref);
+  registry->RegisterListPref(kRemovalMarkersPref);
   registry->RegisterDictionaryPref(kSplitWidthsPref);
   registry->RegisterListPref(kMoveRecentPref);
   registry->RegisterIntegerPref(kAutoArchiveHours, 12);

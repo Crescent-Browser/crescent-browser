@@ -10,3 +10,4 @@ theme_sync.cc
 theme_host.cc
 icon_sync.cc
 look_sync.cc
+removals.cc
