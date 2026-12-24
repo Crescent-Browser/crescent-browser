@@ -696,7 +696,7 @@ class SidebarBench {
               if (!data) return;
               base::ThreadPool::PostTask(FROM_HERE, {base::MayBlock()},
                                          base::BindOnce([](base::FilePath path, scoped_refptr<base::RefCountedMemory> data) {
-                                           base::WriteFile(path, base::span<const uint8_t>(data->data(), data->size()));
+                                           base::WriteFile(path, std::vector<uint8_t>(data->begin(), data->end()));
                                          }, std::move(path), std::move(data)));
             },
             path));
