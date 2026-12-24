@@ -2147,10 +2147,13 @@ bool MarkPurgedOnDisk(const base::FilePath& file, const std::vector<std::string>
 void PhoneSync::ExpectDeletion(Deletion deletion, base::OnceCallback<void(bool)> outcome) {
   // A held folder's id is never sent to the Hub's list of deleted Profiles (mac_sync_policy.h: the invariant). Whether this one is held was decided, once, before the delete was started
   // (NoteDeletionBeforeIt); that decision is used here and not made again.
-  const bool held = held_deletions_.erase(deletion.path) > 0;
-  if (held) deletion.id.clear();
+  // (The decision stays in held_deletions_ until the deletion is judged or called off: it is kept in one place only, and no copy of it is made that could be filled in wrong.)
+  if (held_deletions_.contains(deletion.path)) deletion.id.clear();
   const base::FilePath path = deletion.path;
-  pending_deletions_[path] = {std::move(deletion), std::move(outcome), held};
+  Pending pending;
+  pending.deletion = std::move(deletion);
+  pending.outcome = std::move(outcome);
+  pending_deletions_[path] = std::move(pending);
 }
 
 // Puts the Profile on the host's list of deleted ones, on disk (on this sequence, merged with what the file holds), and runs `then` when it is there. The UI thread does not wait for the disk: what
@@ -2341,7 +2344,8 @@ void PhoneSync::JudgeDeletionCertain(const base::FilePath& path) {
   const bool asked = asked_deletions_.erase(path) > 0;
   pending.let_go = !from_dialog && !asked;
   // The dialog's deletion was judged once, before it started (NoteDeletionBeforeIt); that answer stands and is not asked again. Any other deletion is judged here.
-  if (from_dialog ? pending.held : IsHeldFolder(pending.deletion.folder)) {
+  const bool decided_held = held_deletions_.erase(path) > 0;
+  if (from_dialog ? decided_held : IsHeldFolder(pending.deletion.folder)) {
     // A folder that holds a Hub Profile's id and is neither linked nor Hub-owned (a pending or rejoin pair, or a guarded kept-apart folder): its id is never put on the list of deleted Profiles and nothing is forgotten in the record for it,
     // whoever decided the deletion. The Hub's Profile of that id is not this folder's to delete (mac_sync_policy.h: the invariant).
     pending.deletion.id.clear();
@@ -2385,6 +2389,7 @@ void PhoneSync::JudgeDeletionCertain(const base::FilePath& path) {
 void PhoneSync::OnProfileDeletionCalledOff(const base::FilePath& path) {
   NoteChromiumDeletionEnded(path);
   asked_deletions_.erase(path);
+  held_deletions_.erase(path);  // (what NoteDeletionBeforeIt decided for a deletion that did not happen)
   ForgetAsked(path.BaseName().AsUTF8Unsafe());  // (the deletion did not happen)
   const auto found = pending_deletions_.find(path);
   if (found == pending_deletions_.end()) {

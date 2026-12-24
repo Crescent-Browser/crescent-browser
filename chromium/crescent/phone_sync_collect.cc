@@ -405,7 +405,7 @@ void AppendProfile(const CollectedProfile& read, crescent::sync::PublishSnapshot
     for (const CollectedPin& pin : profile.pins) present.pins.insert(pin.identity);
     crescent::removals::DropPresent(&markers, present, covered, covered, true, &noted->withdrawn);
     const crescent::removals::Use use = crescent::removals::UseMarkers(markers, noted->vault, noted->file, [&](const std::string&, const std::string& thing) { return node_id(thing); });
-    for (const auto& [hub, marker] : use.removals) snapshot->removals[hub] = {marker, profile.id};  // (the Profile whose preferences hold the marker: the mark names it)
+    for (const auto& [hub, marker] : use.removals) snapshot->removals[hub] = {.marker = marker, .profile = profile.id};  // (the Profile whose preferences hold the marker: the mark names it)
     noted->use.finished.insert(use.finished.begin(), use.finished.end());
     noted->use.other_vault.insert(use.other_vault.begin(), use.other_vault.end());
     noted->use.contradicted.insert(use.contradicted.begin(), use.contradicted.end());

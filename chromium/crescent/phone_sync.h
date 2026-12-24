@@ -259,7 +259,6 @@ class PhoneSync : private ProfileDeletionObserver {
     Deletion deletion;
     base::OnceCallback<void(bool)> outcome;
     bool let_go = false;  // nobody asked for this deletion (a policy, a failed sign-in, Chromium itself): the record lets go of the Profile and the Hub keeps it (7.5)
-    bool held = false;  // NoteDeletionBeforeIt decided the folder is held: decided once, not asked again (JudgeDeletionCertain)
   };
 
   PhoneSync();
@@ -448,8 +447,8 @@ class PhoneSync : private ProfileDeletionObserver {
   // Runs `then` now when the folders are loaded, else when they are (and starts the load): nothing that needs to know which folders are held is judged before.
   void WhenFoldersLoaded(base::OnceClosure then);
   std::vector<base::OnceClosure> after_folders_loaded_;
-  // Paths of deletions the person confirmed that NoteDeletionBeforeIt decided are held folders: remembered, so that the same decision is made at ExpectDeletion and AbandonDeletion whatever was
-  // loaded in between.
+  // Paths of deletions the person confirmed that NoteDeletionBeforeIt decided are held folders: remembered, so that the same decision is made at ExpectDeletion, JudgeDeletionCertain and AbandonDeletion
+  // whatever was loaded in between. The only copy of the decision: it goes when the deletion is judged, abandoned or called off.
   std::set<base::FilePath> held_deletions_;
   void JudgeDeletionCertain(const base::FilePath& path);
   // The Hub's ids of what a phone made (phone_sync_collect.h), kept in ids.json; publishing and applying wait for it to be read.
