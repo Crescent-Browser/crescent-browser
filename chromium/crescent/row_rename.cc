@@ -443,9 +443,6 @@ void CommitRowRenameForCommand(int command) {
     case IDC_CUT:
     case IDC_COPY:
     case IDC_PASTE:
-    case IDC_SELECT_ALL:
-    case IDC_UNDO:
-    case IDC_REDO:
       return;
   }
   CommitRowRename();

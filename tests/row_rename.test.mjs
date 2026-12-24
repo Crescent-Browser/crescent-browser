@@ -90,7 +90,7 @@ test('Copy URL runs on every page: no fallback key and no committed-equals-visib
 
 test('review fixes: a typed name is saved before a command, a window close or a split', () => {
   assert.match(rename, /void CommitRowRename\(\) \{\n\s*if \(Session\* session = CurrentSession\(\)\.get\(\)\) session->Finish\(\/\*save=\*\/true/);
-  for (const edit of ['IDC_CUT', 'IDC_COPY', 'IDC_PASTE', 'IDC_SELECT_ALL']) assert.match(rename, new RegExp('case ' + edit + ':'), edit + ' runs in the field itself');
+  for (const edit of ['IDC_CUT', 'IDC_COPY', 'IDC_PASTE']) assert.match(rename, new RegExp('case ' + edit + ':'), edit + ' runs in the field itself');
   assert.match(patch4, /DCHECK\(IsCommandEnabled\(id\)\)[^\n]*\n[^\n]*\n\+  \/\/ Crescent: a name being typed[\s\S]{0,260}crescent::CommitRowRenameForCommand\(id\);\n\+  \/\/ Crescent window commands/, 'before Split Right, Close Tab, Clear Today, Quit');
   assert.match(tabs6, /OnWindowCloseRequested\(\) \{\n\+  \/\/ Crescent: a name being typed[^\n]*\n\+  crescent::CommitRowRename\(\);/);
 });

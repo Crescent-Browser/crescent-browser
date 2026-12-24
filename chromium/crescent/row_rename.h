@@ -56,8 +56,8 @@ void RequestRowRename(RenameRow* row);
 bool BeginRowRenameFor(tabs::TabInterface* tab);
 
 // Saves what is typed in a name field now and ends it, at once. For anything that is about to act on the tab or the window: a command, a window that
-// starts to close (before the session or the restore record is written). CommitRowRenameForCommand leaves the editing commands alone (Cut, Copy, Paste,
-// Select All, Undo, Redo run in the field itself). Escape pressed before still cancels.
+// starts to close (before the session or the restore record is written). CommitRowRenameForCommand leaves the editing commands alone (Cut, Copy and Paste
+// run in the field itself). Escape pressed before still cancels.
 void CommitRowRename();
 void CommitRowRenameForCommand(int command);
 
