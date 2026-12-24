@@ -243,15 +243,16 @@ void TheLedgerSaysFinishedOnlyWhatIsOnDisk() {
   Check(ledger->IsEnded("MARKERONE"), "it is known to have ended");
   // A thing deleted again meanwhile has a marker of its own.
   crescent::AddMarkers(prefs.get(), {marker("MARKERTWO", "t1")});
-  Check(crescent::ReadRemovalMarkers(prefs.get()).size() == 1 && crescent::ReadRemovalMarkers(prefs.get())[0].id == "MARKERTWO", "a second deletion of the same thing is not lost to the first marker, which has ended");
+  Check(crescent::ReadRemovalMarkers(prefs.get()).size() == 2, "a second deletion of the same thing gets its own marker beside the first, which has ended and is not on disk yet");
+  crescent::AddMarkers(prefs.get(), {marker("MARKERTHREE", "t5")});
+  Check(crescent::ReadRemovalMarkers(prefs.get()).size() == 3, "and a marker that ended but whose write failed is never taken away by another deletion (the file says nothing of it yet)");
   // The place is free: the next look ends it, writes it, and only then it is dropped (the second marker is not).
   Check(base::DeletePathRecursively(file), "the folder removed");
-  crescent::AddMarkers(prefs.get(), {marker("MARKERONE", "t9")});  // (back, to be dropped by its id)
   ledger->Ended({"MARKERONE"});
   Check(WaitFor([&] { return ledger->file().IsFinished("MARKERONE"); }), "the file says it is finished once it was written");
   std::string text;
   Check(base::ReadFileToString(file, &text) && text.find("MARKERONE") != std::string::npos, "and it is on disk");
-  Check(WaitFor([&] { return crescent::ReadRemovalMarkers(prefs.get()).size() == 1; }) && crescent::ReadRemovalMarkers(prefs.get())[0].id == "MARKERTWO", "the ended marker is dropped after its write, the new one stays");
+  Check(WaitFor([&] { return crescent::ReadRemovalMarkers(prefs.get()).size() == 2; }) && crescent::ReadRemovalMarkers(prefs.get())[0].id == "MARKERTWO", "the ended marker is dropped after its write, the new ones stay");
   ledger->Unbind();
   RemovalLedger::SetLoadedPrefsSource(RemovalLedger::PrefsSource());
 }

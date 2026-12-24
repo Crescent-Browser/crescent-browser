@@ -17,6 +17,7 @@
 #include "base/no_destructor.h"
 #include "base/rand_util.h"
 #include "base/strings/string_number_conversions.h"
+#include "base/task/sequenced_task_runner.h"
 #include "base/task/thread_pool.h"
 #include "base/time/time.h"
 #include "components/prefs/pref_service.h"
@@ -180,11 +181,14 @@ removals::Marker NewMarker(const char* type, const std::string& thing) {
 void AddMarkers(PrefService* prefs, const std::vector<removals::Marker>& added) {
   if (!prefs->FindPreference(kRemovalMarkersPref)) return;
   std::vector<removals::Marker> markers = ReadRemovalMarkers(prefs);
-  // A marker that has ended (and waits to be dropped) stands for nothing: a thing deleted again after an undo gets a new marker of its own, whatever the old one is still waiting for.
-  const size_t before = markers.size();
-  std::erase_if(markers, [](const removals::Marker& marker) { return RemovalLedger::Get()->IsEnded(marker.id); });
-  bool changed = markers.size() != before;
-  for (const removals::Marker& marker : added) changed = removals::AddMarker(&markers, marker) || changed;
+  // A marker that has ended (and waits for its write) is never taken away here: it stays until the file says it is finished. A thing deleted again after an undo gets a marker of its own beside it.
+  bool changed = false;
+  for (const removals::Marker& marker : added) {
+    const bool open_one_exists = std::any_of(markers.begin(), markers.end(), [&](const removals::Marker& have) { return have.thing == marker.thing && have.type == marker.type && !RemovalLedger::Get()->IsEnded(have.id); });
+    if (open_one_exists || !removals::MarkerIsWhole(marker)) continue;
+    markers.push_back(marker);
+    changed = true;
+  }
   if (changed) WriteRemovalMarkers(prefs, markers);
 }
 
@@ -416,9 +420,15 @@ void RemovalLedger::OnWritten(uint64_t generation, removals::File written, std::
   if (generation != generation_) return;
   for (const std::string& id : ids) writing_.erase(id);
   if (!ok) {
-    LOG(WARNING) << "removals: removals.json could not be kept; the markers stay";  // they stay in the preferences and in `ending_`, and the next look ends them again
+    LOG(WARNING) << "removals: removals.json could not be kept; the markers stay";  // they stay in the preferences and in `ending_`
+    // Tried again by itself, after a wait that grows (2 s, 4 s ... 5 minutes): nothing else would ask once the gate has taken the snapshot for sent.
+    const int64_t wait_ms = std::min<int64_t>(int64_t{2000} << std::min(failed_writes_++, 8), 300000);
+    base::SequencedTaskRunner::GetCurrentDefault()->PostDelayedTask(FROM_HERE, base::BindOnce([](base::WeakPtr<RemovalLedger> self, uint64_t generation, std::set<std::string> ids) {
+      if (self && self->generation_ == generation) self->Ended(ids);
+    }, weak_factory_.GetWeakPtr(), generation, ids), base::Milliseconds(wait_ms));
     return;
   }
+  failed_writes_ = 0;
   file_ = std::move(written);
   for (const std::string& id : ids) ending_.erase(id);
   DropEnded(ids);  // the file first, then the preferences
