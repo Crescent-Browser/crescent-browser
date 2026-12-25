@@ -1,8 +1,46 @@
 # Implementation status — 2026-11-13
 
+## Entry sync: the specification and its vectors (2026-12-24, `docs/plans/v0.2/entry-sync.md` row 2, branch `v0.2/entry-sync-spec`)
+
+**The protocol names the entry rows now.** The owner has allowed the change of `packages/protocol/`. Nothing on the wire changed, no version number changed, and no existing vector changed. Three things in the core did (below).
+
+**What was built.**
+- **SPEC 6.15**: the kinds and their keys, the two shapes, the sizes and the limit, what a deletion means, what a reader makes of a row, that a live row is not yet a value to install, what a mode may hold, the one command, when it is made, the command with no effect that takes the place of one that is taken back, what follows from each answer of the Hub to that one, what holds when the history of a row is missing, and what a joined computer may send.
+- **Changed lines of the text before it**: 3.3 (that command may be sealed again), 6.11 and 6.12 (what a joined computer sends), 6.14 (the switch `customizations`), 10.5 (its "same bytes" has that one exception), 14 (the list of files). 6.15 names the other sections it is an exception to.
+- **`vectors/entry-records.json`**, made by `scripts/generate-entry-vectors.mjs` from `src/entries.mjs`. It writes that file and its line in the manifest, and no other.
+- **`crescent_sync_vectors`** holds the core to it: `ParseEntryKey`, `EntryRow`, `EntryDeletionRow`, `EntryVersion`, `ReadEntryRow`, `EntryRowBytes`, `EntryOpsAllowed`, `EntryRows::Made`, `EntryFits`, `EntryTakenBack`, `entryRecords`, and the settings adapter's `Takes`.
+
+**What changed in the core.**
+- **The command with no effect names another row.** It was the head of a theme, with an id made from the command's. A member could give a theme that id, and the command would have deleted it. It is the tenth part of that theme now, which no theme has.
+- **A new row is not made over a history that is not known.** After a snapshot a missing row says nothing of what came before it. A command that makes one, and is older than the snapshot, is taken back and planned again. The number of the snapshot is kept with the notes of the rows.
+- **The first write of a row after a snapshot is not taken for the first there was.** The row could have been written and deleted outright before. A computer that still holds that old version is asked now. Before, it took the new one without a question.
+- **The row of a command that waits is always watched**, whatever its kind and however many rows there are. Before, a build that did not know the kind read a write of that row and kept nothing of it, and past 8,192 rows the same command was taken back at every start.
+- **A setting that the reader of `settings.toml` refuses** is not written over and not sent. The core asks that reader itself now, when a command is made and before it is sent.
+- **A widget that can run a program does not travel.** `entryCommand` let every table through as a widget. Now a widget goes only as a mod's line or hidden, never with `exec`, and a mode only with such widgets and with settings that sync. That is asked when a command is made and before it is sent. A row that arrives with another one is kept, and not used or written over.
+- **"The library is full" is only said when it is.** When the mark of a command that was taken back was lost, an entry with no row looked as if a full vault had dropped it, and stayed held. Now it is sent again where it fits.
+- **What is kept beside the state can always be read back.** The list of the keys taken back had no bound when it was written, and one when it was read. It keeps the last 8,192 now. The text has version 2; a text of version 1 could take a row after a snapshot for one of which everything was seen, and is not read.
+- **`entryRecords` tells what the state counts for a row**, with the row's own scope. It counted every scope as `all`.
+
+**Checks.** `test/entries.test.mjs` runs the vectors in JavaScript. It also sends the first command and the one in its place to the reference Hub in both orders, and another computer reads the journal: the second envelope is refused, the pin behind them is there, and the setting has the value of the one that won. `crescent_sync_entry_rows` runs every answer of the Hub over a real one: stored, stored before, `COMMAND_REUSED`, already inside a snapshot, `EPOCH_STALE`, and `DEVICE_REVOKED`. The SQLite Hub of `packages/hub` gave the same answers in a run by hand; no test holds that.
+
+**Not built, as decided.** `cfg` 2 in the computer record: nothing reads the number, and the switch says which computers sync entries. A condition that the Hub checks, so two commands can still cross (6.15, "What is left"). A sign in the answer to a pull that a Hub holds writes. There is no JSON Schema for these rows, as there is none for themes and looks.
+
+**Open.**
+- **What a rule, a menu node or a panel may hold** is not in 6.15: only that it is an object without `null`. The checks for programs and secrets come with row 6. `open_at_start` of a panel, which is taken out before the version is made, comes with row 7. It changes what a version is, so it needs a line in 6.15 then.
+- **The case "already inside a snapshot" after a move of the Hub** is tested by way of a compaction, which gives the same answer. No test moves a Hub while an entry command waits.
+- **6.11 does not name the device labels of 6.10** where it lists what a joined computer sends. That was so before, and was left.
+- **`scripts/generate-vectors.mjs` leaves `hosting-transfer.json` out of the manifest** when it writes everything anew, and SPEC 14 names neither that file nor `locate.json`. Both were so before.
+
+**Known limits.** In each of these the person's edit is still in the file, and the next plan sends it again or asks, without anybody's help (`TestWatched` and `TestPastTheBound` in `entry_rows_test.cc`).
+- **An older build that syncs takes back a waiting command of a kind it does not know.** The newer build plans the entry again when it is back.
+- **Past 8,192 rows, an outright deletion can take back waiting commands for other keys.** It needs a row of which nothing is kept, and only a foreign build deletes a row so. Nobody can say then which keys without a row ever had one. The commands are planned again.
+- **Past 8,192 rows, a question can come twice.** The number of a row that is not kept changes when another row was written and Crescent was started again. An answer that was not carried out by then is asked for again.
+
+**Row 5 must know.** To sync one more setting, change `SyncedSettings`, the table in 6.15, `SYNCED_SETTINGS` in `src/entries.mjs`, and the vectors.
+
 ## Entry sync: the commands in the core (2026-12-23, `docs/plans/v0.2/entry-sync.md` row 3, branch `v0.2/entry-sync-commands`)
 
-**This branch opens the guard.** A joined computer can now send an entry row, if something asks it to. So it is built and **not merged** until the owner allows the change of the specification (row 2). Nothing in the browser asks for it, and no computer sends such a row by itself. `tests/entry_sync_not_wired_test.py` fails when a file outside the core names the two actions. Row 5 takes that test away.
+**This branch opens the guard.** A joined computer can now send an entry row, if something asks it to. So it is built and **not merged** before the specification names these rows (row 2, above). Nothing in the browser asks for it, and no computer sends such a row by itself. `tests/entry_sync_not_wired_test.py` fails when a file outside the core names the two actions. Row 5 takes that test away.
 
 **What was built** (`native/core/sync/entry_rows.{h,cc}`, for a joined computer and for the Hub's own).
 - **`entryRecords`** tells every row this build knows, as the Hub's journal has it. Each has the number of its last write, the attempt of this computer's that is on its way for it, and what is known of the versions before: that every writer had seen them, or which ones were seen. A key that was sent and has no row is there too. Keys of a kind this build does not know are named, and count for the size.
@@ -23,10 +61,10 @@
 | --- | --- | --- |
 | the number of the last write, the device that made it, whether every write was seen here | each row | 88 bytes with a key of 16 letters |
 | the versions known to have been seen, where not every write was, or was read here | each row, 8 at most | 67 bytes each |
-| the name of the attempt | each entry command that waits, so one | about 80 bytes |
+| the name of the attempt and the key | each entry command that waits, so one | about 110 bytes |
 | the key | each entry whose last command was taken back | the key |
 
-At most 8,192 rows are kept, which was 728 KB in the test. With 200 entries it is about 18 KB. The text is written only when it changed. It is this computer's own: neither the Hub nor another computer sees it, and the format of the queue is unchanged. `core.meta` says with `rowsKept` that the text belongs to the state beside it. An older Crescent writes the meta without that mark. Then nothing in the text is believed: the rows get the number of the state, their story is unknown, and a command that waits has the name "?".
+At most 8,192 rows are kept, and those of commands that wait, which was 728 KB in the test. With 200 entries it is about 18 KB. The text is written only when it changed. It is this computer's own: neither the Hub nor another computer sees it, and the format of the queue is unchanged. `core.meta` says with `rowsKept` that the text belongs to the state beside it. An older Crescent writes the meta without that mark. Then nothing in the text is believed: the rows get the number of the state, their story is unknown, and a command that waits has the name "?".
 
 **Built otherwise than planned.**
 - **A new field, `seen`.** A computer that takes the rows from a snapshot does not know which versions were lost before. The plan said to ask then. That computer would have been asked about every later change of the others, for ever. Now it also keeps which versions it knows to have been replaced by somebody who had seen them, and the planner follows those (`EntryRecord::seen`).
@@ -36,7 +74,7 @@ At most 8,192 rows are kept, which was 728 KB in the test. With 200 entries it i
 **Limits.**
 - **A computer that was away longer than the journal reaches (90 days) is asked about every entry whose row changed meanwhile**, also about one that is unchanged here.
 - After an error of the store or of the keys, the answer does not say whether the command was made. The rows say it at the next look.
-- **Two commands can still cross at the Hub**, when the other one arrives between the last pull and this one. The Hub cannot read a command, so it cannot refuse it. The computers that hold what was replaced are asked. Row 2 can close this with a condition that the Hub checks.
+- **Two commands can still cross at the Hub**, when the other one arrives between the last pull and this one. The Hub cannot read a command, so it cannot refuse it. The computers that hold what was replaced are asked. Only a condition that the Hub checks could close this, and row 2 has none.
 - After such a crossing every computer that holds an earlier version is asked, also one where nobody edited it.
 - A command that waited longer than the journal reaches (90 days) is taken back, and the person is asked, also when the row did not change.
 - Of a row whose story is not known whole, the last 8 versions are kept, and of more than 8,192 rows none. That costs questions, and nothing is lost.
@@ -50,7 +88,7 @@ At most 8,192 rows are kept, which was 728 KB in the test. With 200 entries it i
 
 **To look at live.** Nothing: no person can reach this yet.
 
-**Row 2 has to change** (the plan 1.5): **SPEC 3.3**, which lets a device seal a command again only for a new epoch, and does not name the command with no effect; **a condition checked by the Hub** for the crossing above; and, if wanted, a sign in the answer to a pull that a Hub holds writes. Then SPEC:325, SPEC:359, SPEC:395 and a new 6.15; `vectors/entry-records.json`, its line in `manifest.json`, `src/entries.mjs`, `scripts/vectors/entries.mjs` and a test. In the core, `test/vectors_more.cc` reads the vectors and holds `ParseEntryKey`, `ReadEntryRow`, `EntryOpsAllowed`, `EntryRowBytes` and `EntryFits` to them. The vectors should also hold the command of `EntryTakenBack`, with the state's hash before and after it. Two comments say that this is missing: at the top of `entry_rows.h`, and at the guard in `desktop_replica.cc`.
+**Row 2** is built: see above.
 
 **Row 5 must know:**
 - Ask `entryRecords` after the last command of the pass has ended, and read it with `ReadEntryRecords` and the notes of all files. It adds a record for each noted key that the vault has nothing of. `row_keys` is for `CheckEntryNotes`.

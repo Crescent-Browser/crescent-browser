@@ -34,7 +34,7 @@ void Check(bool ok, const std::string& what) {
 using Kind = EntryRecord::Kind;
 using Fate = Net::Fate;
 using Versions = std::set<std::string>;
-const char kKey[] = "cfg.panel.notes", kOther[] = "cfg.widget.clock";
+const char kKey[] = "cfg.panel.notes", kOther[] = "cfg.panel.clock";
 const char kA[] = "{\"a\":1}", kB[] = "{\"a\":2}", kC[] = "{\"a\":3}";
 
 std::string Hash(const Net& net, const std::string& value) { return EntryVersion(net.crypto(), value); }
@@ -67,6 +67,24 @@ struct Bench {
     ApplyCommand(&state, command, context);
     rows.Applied(crypto, state, context);
   }
+  // The row is deleted outright.
+  void Goes(const std::string& device, const std::string& key) {
+    const Json command = Numbered(CommandOf({Obj({{"op", "collection.delete"}, {"collection", "settings"}, {"key", key}})}), ++seq);
+    ApplyContext context;
+    context.seq = seq;
+    context.device = device;
+    context.min_reader_version = 2;
+    rows.Applying(crypto, state, command);
+    ApplyCommand(&state, command, context);
+    rows.Applied(crypto, state, context);
+  }
+  // The replica with this state as it is after a restart, and with these commands waiting.
+  Replica With(const std::vector<Replica::Pending>& waiting) const {
+    Replica replica("me");
+    replica.LoadSnapshot(SerializeState(state), seq);
+    replica.mutable_pending() = waiting;
+    return replica;
+  }
   EntryRecord Tell(const std::string& key) const {
     EntryRecord record;
     rows.Tell(key, state.collections.at("settings").at(key), &record);
@@ -83,6 +101,21 @@ struct Bench {
   EntryRows rows;
   int64_t seq = 0;
 };
+
+// The plan for one entry, from what `rows` tell of the replica.
+EntryStep PlanIn(const Bench& bench, const EntryRows& rows, const std::string& key, const std::string& value, const EntryNote& note) {
+  EntryPlanInput input;
+  input.usable = true;
+  input.here[key] = EntryHere{value, {}};
+  input.notes[key] = note;
+  EntryVault vault;
+  Check(ReadEntryRecords(CanonicalJson(EntryRecordsAnswer(bench.crypto, "v", bench.With({}), rows)), input.notes, &vault), "the rows are told");
+  input.size = vault.size;
+  if (const auto record = vault.records.find(key); record != vault.records.end()) input.records.insert(*record);
+  const std::vector<EntryStep> steps = PlanEntries(bench.provider.table(), input);
+  Check(steps.size() == 1, "one step");
+  return steps.empty() ? EntryStep() : steps.front();
+}
 
 // Every test starts from the same vault, made once.
 struct Scene {
@@ -188,17 +221,17 @@ void TestLife() {
 }
 
 // What a plan would do with `value` here and `base` as what the two had in common, over the rows of computer `i`.
-EntryStep PlanOf(Net& net, size_t i, const std::string& value, const std::string& base, const std::optional<EntrySent>& sent = std::nullopt) {
+EntryStep PlanOf(Net& net, size_t i, const std::string& value, const std::string& base, const std::optional<EntrySent>& sent = std::nullopt, const std::string& key = kKey) {
   EntryPlanInput input;
   input.usable = true;
-  input.here[kKey] = EntryHere{value, {}};
-  input.notes[kKey].base = base;
-  input.notes[kKey].sent = sent;
+  if (!value.empty()) input.here[key] = EntryHere{value, {}};
+  input.notes[key].base = base;
+  input.notes[key].sent = sent;
   const EntryVault vault = net.Vault(i, input.notes);
   input.records = vault.records;
   input.size = vault.size;
   const std::vector<EntryStep> steps = PlanEntries(net.provider.table(), input);
-  const auto step = std::find_if(steps.begin(), steps.end(), [](const EntryStep& one) { return one.key == kKey; });
+  const auto step = std::find_if(steps.begin(), steps.end(), [&key](const EntryStep& one) { return one.key == key; });
   Check(step != steps.end(), "there is a step");
   return step == steps.end() ? EntryStep() : *step;
 }
@@ -510,11 +543,170 @@ void TestLateArrival() {
     };
     const bool level = net.Sync(1);
     Check(level != old_first, "the one that took its place is refused when it comes second");
+    if (old_first) {
+      // Nothing behind it is sent before the next pull. That brings the old command, which leaves the queue, and the pin goes.
+      Check(net.Head() == head + 1 && !HasPin(net, "pin1") && scene.Record(1).taken_back, "only the old one is there, and the pin waits");
+      Check(net.Pull(1) && scene.Record(1).waiting == std::string() && scene.Record(1).version == Hash(net, kB) && !scene.Record(1).taken_back, "the pull brings the old one, and it waits no more");
+    }
     net.computers[1].tap = nullptr;
     if (!old_first) Check(S(arrives(), "error") == "COMMAND_REUSED", "the old one is refused then");
     Check(net.Sync(1) && net.Head() == head + 2 && HasPin(net, "pin1"), "each number is used once, and the pin arrived");
     scene.SameState("the end");
     Check(scene.Record(0).version == Hash(net, old_first ? kB : kC), "the row");
+  }
+}
+
+// The rest of what the Hub can say to the envelope that took a command's place (SPEC 6.15), on the wire.
+void TestEnvelopes() {
+  // `first`: the request of the command itself, which never arrived. `sent`: what computer 1 sends from then on.
+  struct Queue {
+    explicit Queue(const std::string& name) : scene(name) {
+      scene.Sends(1, kKey, kA);
+      scene.SyncAll("sent");
+      net.computers[1].tap = [this](const HttpRequest& request) {
+        if (IsOps(request)) first = ParseJson(request.body);
+        return IsOps(request) ? Fate::kLostBefore : Fate::kPass;
+      };
+      Check(net.Send(1, kKey, kB).made == true && first.is_object(), "it is under way");
+      Check(Ok(net.Call(1, "command", Obj({{"command", CommandOf({PinOp("pin1")})}}))), "a pin behind it");
+      scene.Sends(2, kKey, kC);
+      net.computers[1].tap = [this](const HttpRequest& request) {
+        if (request.target.rfind("/v2/bootstrap", 0) == 0) ++bootstraps;
+        if (after_answer && !sent.empty() && request.method == "GET") return std::exchange(after_answer, nullptr)();
+        if (!IsOps(request)) return after_pull && request.target == "/v2/ack" ? std::exchange(after_pull, nullptr)() : Fate::kPass;
+        sent.push_back(ParseJson(request.body));
+        if (before_send) before_send(sent.size());
+        return Fate::kPass;
+      };
+    }
+    // The command itself is late, and arrives now.
+    Json Arrives() { return Appends(first); }
+    Json Appends(const Json& envelope) { return net.hub->hub()->Call("append", Arr({envelope}), ++net.now); }
+    bool TookItsPlace(const Json& envelope, int64_t epoch) const {
+      return S(envelope, "commandId") == S(first, "commandId") && N(envelope, "deviceSeq") == N(first, "deviceSeq") && N(envelope, "baseSeq") == N(first, "baseSeq") && N(envelope, "keyEpoch") == epoch &&
+             CanonicalJson(envelope) != CanonicalJson(first);
+    }
+    Scene scene;
+    Net& net = Scene::Shared();
+    Json first;
+    std::vector<Json> sent;
+    std::function<Fate()> after_pull;         // once, for the request that says how far this computer has read
+    std::function<Fate()> after_answer;       // once, for the pull after the first answer
+    std::function<void(size_t)> before_send;  // which one it is
+    int bootstraps = 0;
+  };
+
+  // The command was accepted, and compacted away, before the envelope that took its place arrives. There is no receipt any more, and the Hub says "already inside a snapshot". It is not sent
+  // again, and what is behind it goes. The next pull is too old for the journal: the snapshot counts the command, so it leaves the queue, and the state has it.
+  {
+    Queue at("the first one is in a snapshot");
+    Net& net = at.net;
+    std::vector<std::string> answers;
+    at.after_pull = [&] {
+      Check(Ok(at.Arrives()) && net.Compact(), "the Hub takes the first one, and compacts");
+      return Fate::kLostBefore;
+    };
+    at.before_send = [&](size_t number) {
+      if (number == 1) answers.push_back(CanonicalJson(net.hub->hub()->Call("append", Arr({at.sent.front()}), ++net.now)));
+    };
+    Check(net.Sync(1), "the sync goes through");
+    Check(answers == std::vector<std::string>{"{\"duplicate\":true,\"ok\":true,\"seq\":0}"}, "the Hub's answer: " + (answers.empty() ? std::string() : answers.front()));
+    Check(at.TookItsPlace(at.sent.front(), 1), "it was sent in the place of the first one");
+    Check(HasPin(net, "pin1") && at.scene.Record(1).waiting == std::string() && at.scene.Record(1).version == Hash(net, kB), "the state has the first one, nothing waits, and the pin arrived");
+    Check(at.sent.size() == 2 && net.Open(1) && net.Sync(1) && at.sent.size() == 2, "each was sent once, also after a restart");
+    at.scene.Sends(1, kKey, kA);  // the queue is empty, or this would be refused
+    at.scene.SameState("the end");
+  }
+
+  // The second one is stored. Sent again, it gets its own receipt, as any envelope does. When that is compacted away, both of them are "already inside a snapshot".
+  {
+    Queue at("the second one arrives twice");
+    Net& net = at.net;
+    const int64_t head = net.Head();
+    Check(net.Sync(1) && at.TookItsPlace(at.sent.front(), 1) && net.Head() == head + 2, "the second one is stored, and the pin behind it");
+    Check(CanonicalJson(at.Appends(at.sent.front())) == "{\"duplicate\":true,\"ok\":true,\"seq\":" + std::to_string(head + 1) + "}", "the same bytes get the receipt");
+    Check(S(at.Arrives(), "error") == "COMMAND_REUSED", "the first one does not");
+    at.scene.SyncAll("before the compaction");
+    const std::string hash = net.HashOf(0), inside = "{\"duplicate\":true,\"ok\":true,\"seq\":0}";
+    Check(net.Compact(), "it is compacted");
+    const int64_t compacted = net.Head();
+    Check(CanonicalJson(at.Appends(at.sent.front())) == inside && CanonicalJson(at.Arrives()) == inside, "then both are inside a snapshot");
+    at.scene.SyncAll("after the compaction");
+    Check(net.Head() == compacted && net.HashOf(0) == hash && at.scene.Record(0).version == Hash(net, kC), "and nothing came of either");
+  }
+
+  // The first one arrived, and the Hub still has its receipt: COMMAND_REUSED. It compacts before the pull that follows, which is too old then: the snapshot settles the first one.
+  {
+    Queue at("compacted after COMMAND_REUSED");
+    Net& net = at.net;
+    std::string answer;
+    at.after_pull = [&] {
+      Check(Ok(at.Arrives()), "the Hub takes the first one");
+      return Fate::kPass;
+    };
+    at.before_send = [&](size_t number) {
+      if (number == 1) answer = S(at.Appends(at.sent.front()), "error");
+    };
+    at.after_answer = [&] {
+      Check(net.Compact(), "the Hub compacts");
+      return Fate::kLostBefore;
+    };
+    Check(!net.Sync(1) && answer == "COMMAND_REUSED" && at.sent.size() == 1 && !HasPin(net, "pin1") && at.bootstraps == 0, "the sync stops there, and nothing behind it goes before a pull: " + answer);
+    Check(!net.Sync(1) && !at.after_answer && at.sent.size() == 1 && at.bootstraps == 0, "the Hub compacts before the pull");
+    Check(net.Sync(1) && at.bootstraps == 1 && at.sent.size() == 2 && HasPin(net, "pin1"), "the pull is a bootstrap, and the pin goes");
+    Check(at.scene.Record(1).waiting == std::string() && at.scene.Record(1).version == Hash(net, kB), "the state has the first one, and nothing waits");
+    at.scene.SameState("the end");
+  }
+
+  // The computer is revoked in between. The Hub looks at the writer first: neither envelope gets an answer about a receipt, although the first one has one. Nothing leaves the queue any more.
+  {
+    Queue at("a computer that was revoked");
+    Net& net = at.net;
+    const std::string device = net.DeviceOf(1);
+    at.after_pull = [&] {
+      Check(Ok(at.Arrives()) && at.Arrives().Has("duplicate"), "the Hub takes the first one, and has its receipt");
+      return Fate::kPass;
+    };
+    at.before_send = [&](size_t number) {
+      if (number == 1) Check(Ok(net.Call(0, "revoke", Obj({{"device", device}}))), "it is revoked");
+    };
+    Check(!net.Sync(1) && at.sent.size() == 1, "nothing behind it is sent");
+    Check(S(at.Arrives(), "error") == "DEVICE_REVOKED" && S(at.Appends(at.sent.front()), "error") == "DEVICE_REVOKED", "both are refused as the writer's");
+    for (const bool restart : {false, true}) {
+      Check(!restart || net.Open(1), "a restart");
+      Check(S(*net.Call(1, "status").Get("core"), "role") == "revoked" && !net.Sync(1) && at.sent.size() == 1 && Store(net.computers[1].store->table()).Scan("core.pending").size() == 2, "what waits stays where it is");
+    }
+    const EntryCommandResult made = ReadEntryCommandAnswer(net.Text(1, "entryCommand", net.Arguments(net.StepOver(EntryVault(), kOther, kA), net.NewAttempt())));
+    Check(made.made == false && !HasPin(net, "pin1"), "and nothing new is made: " + made.error);
+    Check(net.Sync(0) && at.scene.Record(0).version == Hash(net, kB), "what was accepted before stays");
+  }
+
+  // The epoch moved before this computer pulled: the command is sealed again as any other, and then its place is taken, under the new epoch.
+  {
+    Queue at("the epoch moved before the pull");
+    Net& net = at.net;
+    Check(Ok(net.Call(0, "revoke", Obj({{"device", net.DeviceOf(2)}}))), "a computer is removed");
+    const int64_t head = net.Head();
+    Check(S(at.Arrives(), "error") == "EPOCH_STALE" && net.Head() == head, "the first one is not stored any more");
+    Check(net.Sync(1) && net.Head() == head + 2 && HasPin(net, "pin1"), "each number is used once, and the pin arrived");
+    Check(at.sent.size() == 2 && at.TookItsPlace(at.sent.front(), 2), "it was sent once, under the new epoch");
+    Check(S(at.Arrives(), "error") == "COMMAND_REUSED", "and the first one is refused from then on");
+    Check(net.Sync(0) && net.HashOf(1) == net.HashOf(0) && at.scene.Record(0).version == Hash(net, kC), "the row is the other's");
+  }
+
+  // The epoch moves between the pull and the request. EPOCH_STALE: it was not stored, so it is sealed again after a pull (SPEC 3.3), and it is still the one with no effect.
+  {
+    Queue at("the epoch moves before the request arrives");
+    Net& net = at.net;
+    int64_t head = 0;
+    at.before_send = [&](size_t number) {
+      if (number != 1) return;
+      Check(Ok(net.Call(0, "revoke", Obj({{"device", net.DeviceOf(2)}}))), "a computer is removed");
+      head = net.Head();
+    };
+    Check(net.Sync(1) && net.Head() == head + 2 && HasPin(net, "pin1"), "each number is used once, and the pin arrived");
+    Check(at.sent.size() == 3 && at.TookItsPlace(at.sent[0], 1) && at.TookItsPlace(at.sent[1], 2) && N(at.sent[2], "deviceSeq") == N(at.first, "deviceSeq") + 1, "nothing behind it went before it was sealed again");
+    Check(net.Sync(0) && net.HashOf(1) == net.HashOf(0) && at.scene.Record(0).version == Hash(net, kC) && at.scene.Record(1).taken_back, "the row is the other's");
   }
 }
 
@@ -1053,6 +1245,481 @@ void TestAwayWithCommand() {
   }
 }
 
+// A command that waits makes a row where there is none. A row that is missing says nothing of what came before a snapshot: it can have been written and deleted outright in between.
+void TestNothingKnown() {
+  const Json outright = Obj({{"op", "collection.delete"}, {"collection", "settings"}, {"key", kOther}});
+  for (const bool written : {true, false}) {
+    for (const bool restart : {true, false}) {
+      Scene scene(std::string("a snapshot over a command for a new row, ") + (written ? "that came and went" : "that was never there") + (restart ? ", and a restart" : ""));
+      Net& net = scene.net;
+      scene.Sends(1, kKey, kA);
+      scene.SyncAll("sent");
+      const std::string attempt = MakesOne(&scene, kOther, kB);
+      if (written) Check(net.OldWrites({Put(kOther, RowOf(kC))}) && net.OldWrites({outright}) && Ok(net.OldSync()), "another computer wrote it, and deleted it outright");
+      Check(net.OldWrites({PinOp("between")}) && Ok(net.OldSync()) && net.Sync(0) && net.Compact(), "compacted");
+      const int64_t head = net.Head();
+      Check(net.Pull(1) && scene.Record(1, kOther).waiting == attempt && scene.Record(1, kOther).kind == Kind::kNone, "back by the snapshot: no row is to be seen, and the command waits");
+      if (restart) Check(net.Open(1) && scene.Record(1, kOther).waiting == attempt, "a restart, with the notes of the rows kept");
+      Check(net.Sync(1) && net.Head() == head + 1 && !net.Vault(1).records.count(kOther), "it is taken back: nobody can tell what was there");
+      // It is planned again. That command was made on the snapshot, and what a restart loads is no newer story: it goes as it was made.
+      MakesOne(&scene, kOther, kB);
+      Check(net.Sync(2), "another computer is back too");
+      scene.Sends(2, kKey, kC);
+      Check(net.Pull(1) && net.Open(1) && net.Sync(1) && scene.Record(1, kOther).version == Hash(net, kB) && !scene.Record(1, kOther).taken_back, "the next one goes, also after a restart on a later state");
+      scene.SameState("the end");
+    }
+  }
+  // With the journal read and the notes kept nothing is taken back, however often this computer starts on a later state, and also when it was made from a snapshot once.
+  Scene scene("an ordinary restart");
+  Net& net = scene.net;
+  MakesOne(&scene, kOther, kB);
+  for (const char* value : {kA, kB, kC}) {
+    scene.Sends(2, kKey, value);
+    Check(net.Pull(1) && net.Open(1) && net.Open(1), "a restart");
+  }
+  const int64_t head = net.Head();
+  Check(net.Sync(1) && net.Head() == head + 1 && scene.Record(1, kOther).version == Hash(net, kB) && !scene.Record(1, kOther).taken_back, "it goes as it was made");
+  // The same journal, read: the row that came and went is remembered.
+  MakesOne(&scene, "cfg.panel.later", kB);
+  Check(net.OldWrites({Put("cfg.panel.later", RowOf(kC))}) && net.OldWrites({Obj({{"op", "collection.delete"}, {"collection", "settings"}, {"key", "cfg.panel.later"}})}) && Ok(net.OldSync()), "it came and went");
+  Check(net.Pull(1) && net.Open(1) && net.Sync(1) && !net.Vault(1).records.count("cfg.panel.later"), "it is taken back");
+  scene.SameState("the end");
+}
+
+// The file and the base of computer 2 hold A. The row is deleted outright while it is away, it comes back by a snapshot, and then another computer writes B. That is the first write of the row
+// it reads, and not the first there was: whoever wrote B had not seen A.
+void TestNotTheFirst() {
+  const auto asks = [](Net& net, const std::string& base) {
+    const EntryStep step = PlanOf(net, 2, base, Hash(net, base));
+    return step.question == EntryStep::Question::kDiffers && step.action == EntryStep::Action::kNone;
+  };
+  const auto takes = [](Net& net, const std::string& base) { return PlanOf(net, 2, base, Hash(net, base)).action == EntryStep::Action::kTake; };
+  const Json outright = Obj({{"op", "collection.delete"}, {"collection", "settings"}, {"key", kKey}});
+  for (const bool snapshot : {true, false}) {
+    for (const int restart : {0, 1, 2}) {
+      Scene scene(std::string("not the first write, ") + (snapshot ? "after a snapshot" : "after the deletion was read") + ", restart " + std::to_string(restart));
+      Net& net = scene.net;
+      scene.Sends(1, kKey, kA);
+      scene.SyncAll("sent");
+      Check(net.OldWrites({outright}) && Ok(net.OldSync()) && net.Sync(0) && (!snapshot || net.Compact()), "deleted outright");
+      Check(net.Pull(2) && !net.Vault(2).records.count(kKey), "no row is to be seen");
+      if (restart == 1) Check(net.Open(2), "a restart before the write");
+      Check(net.Sync(1), "another computer is level");
+      scene.Sends(1, kKey, kB);
+      Check(net.Pull(2), "it is read");
+      if (restart == 2) Check(net.Open(2), "a restart after the write");
+      Check(asks(net, kA), "the person is asked: " + net.Text(2, "entryRecords"));
+      // From there on what was seen counts again, and nobody is asked for more.
+      scene.Sends(1, kKey, kC);
+      Check(net.Pull(2) && takes(net, kB) && asks(net, kA), "a version that was seen is followed");
+      // So it is for a key this computer never knew anything of.
+      scene.Sends(1, kOther, kA);
+      Check(net.Pull(2) && PlanOf(net, 2, "", "", {}, kOther).action == EntryStep::Action::kTake, "a new entry is taken");
+      scene.SameState("the end");
+    }
+  }
+  // A vault that was read from its beginning: nothing is missing, and nothing more is asked.
+  Scene scene("the first write");
+  Net& net = scene.net;
+  scene.Sends(1, kKey, kA);
+  Check(net.Pull(2) && net.Open(2) && scene.Record(2).unseen == Versions{}, "the first write is known as one");
+  scene.Sends(1, kKey, kB);
+  Check(net.Pull(2) && takes(net, kA) && scene.Record(2).unseen == Versions{}, "it is followed");
+}
+
+// The row of an entry command that waits is always kept, whatever its kind is and however many rows there are.
+void TestWatched() {
+  const auto command_for = [](const std::string& key, const std::string& value, const std::string& id) {
+    Json command = EntryCommand(key, RowOf(value));
+    command.Set("v", 2);
+    command.Set("id", id);
+    command.Set("cause", id);
+    return command;
+  };
+  const std::string attempt = std::string(32, 'a') + ".1";
+  // A build that does not know the kind only pulls. Then the build that made the command is back. (Here the kind gets the name of one that is known, in all that was kept.)
+  g_section = "a waiting command of a kind that is not known";
+  for (const bool written : {true, false}) {
+    const std::string unknown = "cfg.other.a", known = "cfg.panel.a";
+    Bench bench;
+    bench.Land("a", 0, kKey, RowOf(kA));
+    const int64_t base = bench.seq;
+    bench.rows.Name("c1", attempt, unknown, nullptr);
+    if (written) {
+      bench.Land("b", bench.seq, unknown, RowOf(kC));
+      bench.Goes("b", unknown);
+    }
+    bench.Land("a", bench.seq, kKey, RowOf(kB));
+    std::string kept = bench.rows.ToSave(bench.With({{command_for(unknown, kB, "c1"), base}})).value_or("");
+    for (size_t at = 0; (at = kept.find(unknown, at)) != std::string::npos;) kept.replace(at, unknown.size(), known);
+    EntryRows later;
+    later.Load(bench.state, bench.seq, kept);
+    const Json command = command_for(known, kB, "c1");
+    Check(later.AttemptOf("c1") == attempt && later.Made(command), "it is known again");
+    const std::optional<Json> instead = later.Instead(bench.crypto, bench.With({{command, base}}), {command, base});
+    Check(instead.has_value() == written && later.WhyTakenBack("c1") == (written ? "STALE_RECORD" : ""), written ? "the row came and went: it is taken back" : "nothing was written: it goes");
+  }
+  // When that build runs a whole sync, it takes the command back, since it did not make one like it. The entry is still in the file, and the build that knows it plans it again by itself.
+  for (const bool there : {false, true}) {
+    const std::string unknown = "cfg.other.a", known = "cfg.panel.a";
+    Bench bench;
+    bench.Land("a", 0, kKey, RowOf(kA));
+    bench.rows.Name("c1", attempt, unknown, nullptr);
+    const Replica::Pending waits = {command_for(unknown, kB, "c1"), bench.seq};
+    if (there) bench.Land("b", bench.seq, unknown, RowOf(kC));
+    const std::optional<Json> instead = bench.rows.Instead(bench.crypto, bench.With({waits}), waits);
+    Check(instead && IsEntryTakenBack(bench.crypto, *instead) && bench.rows.WhyTakenBack("c1") == "UNSAFE_OP", "a whole sync takes it back");
+    std::string kept = bench.Kept();
+    for (size_t at = 0; (at = kept.find(unknown, at)) != std::string::npos;) kept.replace(at, unknown.size(), known);
+    if (there) {
+      auto& settings = bench.state.collections.at("settings");
+      settings[known] = settings.at(unknown);
+      settings.erase(unknown);
+    }
+    EntryRows later;
+    later.Load(bench.state, bench.seq, kept);
+    Check(later.taken_back() == std::vector<std::string>{known}, "it says so to the later build");
+    const EntryStep step = PlanIn(bench, later, known, kB, EntryNote{"", EntrySent{attempt, EntryVersion(bench.crypto, kB), "", 0, 0, true}, {}});
+    Check(there ? step.question == EntryStep::Question::kDiffers : step.action == EntryStep::Action::kSend && step.value == kB, there ? "somebody wrote it: the person is asked" : "it is sent again");
+  }
+
+  g_section = "a waiting command for a row past the bound";
+  Bench many;
+  for (size_t n = 0; n < kMaxEntryRowsKept + 4; ++n) many.Land("a", many.seq, "cfg.rule.r" + std::to_string(100000 + n), RowOf("{}"));
+  const auto past = [](size_t n) { return "cfg.rule.r" + std::to_string(100000 + kMaxEntryRowsKept + n); };
+  const auto kept_rows = [](const std::string& kept) { return ParseJson(kept).Get("rows")->members().size(); };
+  const int64_t base = many.seq;
+  std::vector<Replica::Pending> waiting;
+  for (size_t n = 0; n < 3; ++n) {
+    const std::string id = "c" + std::to_string(n);
+    many.rows.Name(id, attempt, past(n), &many.state.collections.at("settings").at(past(n)));
+    waiting.push_back({command_for(past(n), kB, id), base});
+  }
+  const Replica::Pending first = waiting.front();
+  const auto taken_back = [&] { return many.rows.Instead(many.crypto, many.With(waiting), first).has_value(); };
+  std::string kept = many.rows.ToSave(many.With(waiting)).value_or("");
+  Check(kept_rows(kept) == kMaxEntryRowsKept + 3, "one row more for each command: " + std::to_string(kept_rows(kept)));
+  const auto kept_with = [&many, &kept](const std::vector<Replica::Pending>& commands) { return many.rows.ToSave(many.With(commands)).value_or(kept); };
+  const auto restart = [&] {
+    many.rows.Load(many.With({}).confirmed(), many.seq, kept);
+  };
+  for (int n = 0; n < 3; ++n) {
+    many.Land("a", many.seq, "cfg.rule.r100000", RowOf(n % 2 ? kA : kB));
+    kept = kept_with(waiting);
+    restart();
+    Check(!taken_back(), "an unrelated write and a restart take nothing back");
+  }
+  many.Land("b", many.seq, past(3), RowOf(kA));
+  kept = kept_with(waiting);
+  Check(kept_rows(kept) == kMaxEntryRowsKept + 3, "a row nobody waits for is not kept past the bound");
+  many.Land("b", many.seq, past(0), RowOf(kA));
+  kept = kept_with(waiting);
+  restart();
+  Check(taken_back(), "a write of the row does, also over a restart");
+  const auto from = [](const std::string& text) { return N(ParseJson(text), "from"); };
+  waiting = {waiting.back()};
+  // One for a row that is not there yet. Somebody writes it, and it is kept with its number; and when it goes again, that is known of this row alone.
+  const std::string made = "cfg.rule.s";
+  many.rows.Name("c3", attempt, made, nullptr);
+  waiting.push_back({command_for(made, kB, "c3"), many.seq});
+  many.Land("b", many.seq, made, RowOf(kA));
+  const int64_t number = many.seq;
+  many.Land("a", many.seq, "cfg.rule.r100000", RowOf(kA));
+  kept = kept_with(waiting);
+  restart();
+  Check(ParseJson(kept).Get("rows")->Has(made) && many.Tell(made).seq == number, "the row of a command for a new one is kept past the bound too");
+  many.Goes("b", made);
+  kept = kept_with(waiting);
+  Check(from(kept) == 0 && many.rows.Instead(many.crypto, many.With(waiting), waiting.back()).has_value(), "it went, and the command is taken back");
+  many.Land("b", many.seq, made, RowOf(kA));
+  waiting.pop_back();
+  kept = kept_with(waiting);
+  Check(kept_rows(kept) == kMaxEntryRowsKept + 1 && ParseJson(kept).Get("rows")->Has(past(2)), "two commands are gone, and two rows with them, but not the row of the third");
+  many.Goes("b", past(2));
+  kept = kept_with(waiting);
+  Check(from(kept) == 0 && ParseJson(kept).Get("rows")->Has(past(2)), "that it was there is known while the command waits");
+  waiting.clear();
+  kept = kept_with(waiting);
+  Check(kept_rows(kept) == kMaxEntryRowsKept, "and the last");
+  Check(from(kept) == many.seq, "nobody knows then that this row was there, so nothing before is known of any that is not");
+  restart();
+  Check(ParseJson(kept).Get("attempts")->members().empty() && kept_rows(kept) == kMaxEntryRowsKept, "what was kept is read back whole");
+}
+
+// Past the bound of the rows less is known, and the two things that follow cost a command or a question more. The entry is in the file, and the next plan sends it again or asks, by itself.
+void TestPastTheBound() {
+  g_section = "past the bound";
+  Bench bench;
+  const auto row = [](size_t n) { return "cfg.rule.r" + std::to_string(100000 + n); };
+  for (size_t n = 0; n < kMaxEntryRowsKept + 3; ++n) bench.Land("a", bench.seq, row(n), RowOf(kA));
+  std::string kept;
+  const auto restart = [&](const std::vector<Replica::Pending>& waiting) {
+    kept = bench.rows.ToSave(bench.With(waiting)).value_or(kept);
+    bench.rows.Load(bench.With({}).confirmed(), bench.seq, kept);
+  };
+  const std::string attempt = std::string(32, 'a') + ".1", key = "cfg.rule.new", over = row(kMaxEntryRowsKept + 1);
+  const auto command_for = [&key](const std::string& id) {
+    Json command = EntryCommand(key, RowOf(kB));
+    command.Set("v", 2);
+    command.Set("id", id);
+    command.Set("cause", id);
+    return command;
+  };
+
+  // An outright deletion of a row that is not kept: nobody can say any more which key had a row, so a command for a new one is taken back.
+  bench.rows.Name("c1", attempt, key, nullptr);
+  const Replica::Pending waits = {command_for("c1"), bench.seq};
+  Check(!bench.rows.Instead(bench.crypto, bench.With({waits}), waits), "it waits");
+  bench.Goes("b", row(kMaxEntryRowsKept + 2));
+  restart({waits});
+  Check(bench.rows.Instead(bench.crypto, bench.With({waits}), waits).has_value() && bench.rows.WhyTakenBack("c1") == "STALE_RECORD", "it is taken back");
+  restart({});
+  const EntryStep again = PlanIn(bench, bench.rows, key, kB, EntryNote{"", EntrySent{attempt, EntryVersion(bench.crypto, kB), "", 0, 0, true}, {}});
+  Check(again.action == EntryStep::Action::kSend && again.value == kB, "and planned again");
+  bench.rows.Name("c2", std::string(32, 'a') + ".2", key, nullptr);
+  const Replica::Pending second = {command_for("c2"), bench.seq};
+  restart({second});
+  Check(!bench.rows.Instead(bench.crypto, bench.With({second}), second), "which goes");
+  restart({});
+
+  // An answer about a row that is not kept: its number is the one of the state at the start, so after a write of another row and a restart it is another row to this computer.
+  EntryStep step = PlanIn(bench, bench.rows, over, kB, EntryNote{kEntryUnsure, {}, {}});
+  Check(step.question == EntryStep::Question::kDiffers && step.record_seq == bench.seq, "the person is asked");
+  EntryNote note = step.note;
+  note.answer = EntryAnswer{step.here, step.record, step.record_seq, true};
+  Check(PlanIn(bench, bench.rows, over, kB, note).action == EntryStep::Action::kSend, "and has answered");
+  bench.Land("a", bench.seq, row(0), RowOf(kC));
+  restart({});
+  step = PlanIn(bench, bench.rows, over, kB, note);
+  Check(step.question == EntryStep::Question::kDiffers && step.action == EntryStep::Action::kNone && !step.note.answer, "asked again");
+  note.answer->record_seq = step.record_seq;
+  Check(PlanIn(bench, bench.rows, over, kB, note).action == EntryStep::Action::kSend, "and the next answer counts");
+  step = PlanIn(bench, bench.rows, over, kB, EntryNote{EntryVersion(bench.crypto, kA), {}, {}});
+  Check(step.action == EntryStep::Action::kSend && step.value == kB, "an edit that needs no answer goes all the same");
+}
+
+// What the writer can write the reader takes: every list at its bound, and the one that grows past it.
+void TestLists() {
+  g_section = "every list at its bound";
+  Bench bench;
+  const auto key = [](const char* kind, size_t n) { return "cfg.rule." + std::string(kind) + std::string(46 - std::string(kind).size() - 6, 'k') + "-" + std::to_string(100000 + n) + "-x"; };
+  const std::string attempt = std::string(32, 'a') + ".9223372036854775807", device(43, 'd');
+  Json rows = Json::MakeObject(), back = Json::MakeArray(), versions = Json::MakeArray();
+  for (size_t n = 0; n < kMaxEntryVersionsKept; ++n) versions.Push(EntryVersion(bench.crypto, std::to_string(n)));
+  bench.Land(device, 0, kKey, RowOf(kA));
+  const int64_t base = bench.seq;
+  for (size_t n = 0; n + 1 < kMaxEntryRowsKept; ++n) rows.Set(key("row", n), Obj({{"s", base}, {"d", device}, {"x", versions}}));
+  rows.Set(kKey, Obj({{"s", base}, {"d", device}, {"x", versions}}));
+  rows.Set("cfg.rule.zz", Obj({{"s", base}}));  // the one of the command that waits, on top
+  for (size_t n = 0; n < kMaxEntryKeysTakenBack; ++n) back.Push(key("back", n));
+  const Json attempts = Obj({{"c1", Obj({{"a", attempt}, {"k", "cfg.rule.zz"}})}});
+  const std::string text = CanonicalJson(Obj({{"v", 2}, {"rows", rows}, {"from", base}, {"attempts", attempts}, {"back", back}}));
+  Json command = EntryCommand("cfg.rule.zz", RowOf(kB));
+  command.Set("v", 2);
+  command.Set("id", "c1");
+  command.Set("cause", "c1");
+  const Replica::Pending waits = {command, base};
+  bench.rows.Load(bench.state, bench.seq, text);
+  Check(!bench.rows.ToSave(bench.With({waits})), "it is read, and nothing is to be put right");
+  // One version more, and one key more that was taken back.
+  bench.Land(device, bench.seq, kKey, RowOf(kB));
+  const auto take_back = [&bench](const std::string& gone) {
+    const Json op = Obj({{"op", "collection.delete"}, {"collection", "settings"}, {"key", gone}});
+    const Replica replica = bench.With({});
+    Check(bench.rows.Instead(bench.crypto, replica, {CommandOf({op}), 0}).has_value(), "taken back");
+  };
+  take_back(key("back", kMaxEntryKeysTakenBack));
+  const std::optional<std::string> kept = bench.rows.ToSave(bench.With({waits}));
+  Check(kept.has_value() && kept->size() > text.size() - 200, "it is written again");
+  EntryRows again;
+  again.Load(bench.state, bench.seq, kept);
+  Check(!again.ToSave(bench.With({waits})) && again.AttemptOf("c1") == attempt && !again.Instead(bench.crypto, bench.With({waits}), waits), "and read back whole: the command still goes");
+  Check(again.taken_back().size() == kMaxEntryKeysTakenBack && again.taken_back().front() == key("back", 1) && again.taken_back().back() == key("back", kMaxEntryKeysTakenBack), "the one taken back first went first");
+  take_back(key("back", 5));
+  Check(bench.rows.taken_back().size() == kMaxEntryKeysTakenBack && bench.rows.taken_back().back() == key("back", 5), "one that is there already is the last then");
+  Check(bench.rows.taken_back().front() == key("back", 1), "it is there once, so no other had to go");
+}
+
+// The marks of what was taken back are lost with the notes. The vault has room, and nothing says that it is full: the entry is sent again.
+void TestMarkLost() {
+  Scene scene("the mark is lost");
+  Net& net = scene.net;
+  const auto lose = [&net] {
+    net.computers[1].replica.reset();
+    Store store(net.computers[1].store->table());
+    store.Begin();
+    store.Put("core.state", "rows", "x");
+    store.Commit();
+    return net.Open(1);
+  };
+  const std::string attempt = MakesOne(&scene, kKey, kB);
+  const EntrySent sent{attempt, Hash(net, kB), "", 0, net.Vault(1).size.state_bytes, true};
+  Check(lose() && net.Sync(1) && !net.Vault(1).records.count(kKey), "a command whose name is not known is taken back");
+  Check(PlanOf(net, 1, kB, kEntryUnsure, sent).action == EntryStep::Action::kSend, "it is planned again");
+  Check(lose(), "and so is the mark");
+  const EntryStep step = PlanOf(net, 1, kB, kEntryUnsure, sent);
+  Check(step.action == EntryStep::Action::kSend && step.reason.empty(), "it is still planned again, and not said to be too much: " + step.reason);
+  scene.Sends(1, kKey, kB);
+  scene.SameState("the end");
+}
+
+// Notes of the format before could say of a row after a snapshot that every version before it was seen. They are not read.
+void TestOldFormat() {
+  Scene scene("notes of the format before");
+  Net& net = scene.net;
+  scene.Sends(1, kKey, kA);
+  scene.SyncAll("sent");
+  Check(net.OldWrites({Obj({{"op", "collection.delete"}, {"collection", "settings"}, {"key", kKey}})}) && Ok(net.OldSync()) && net.Sync(0) && net.Compact(), "deleted outright, and compacted");
+  Check(net.Pull(2) && net.Sync(1), "a snapshot without it");
+  scene.Sends(1, kKey, kB);
+  Check(net.Pull(2), "another one is read");
+  net.computers[2].replica.reset();
+  {
+    Store store(net.computers[2].store->table());
+    Json notes = ParseJson(store.Get("core.state", "rows").value_or("{}")), rows = *notes.Get("rows"), row = *rows.Get(kKey);
+    Check(N(notes, "from") > 0 && N(notes, "v") == 2 && !row.Has("w"), "what is kept now: " + CanonicalJson(notes));
+    row.Set("w", true);
+    row.Erase("x");
+    rows.Set(kKey, row);
+    notes.Set("rows", rows);
+    notes.Set("v", 1);
+    store.Begin();
+    store.Put("core.state", "rows", CanonicalJson(notes));
+    store.Commit();
+  }
+  Check(net.Open(2) && !scene.Record(2).unseen && PlanOf(net, 2, kA, Hash(net, kA)).question == EntryStep::Question::kDiffers, "the person is asked");
+}
+
+// SPEC 6.15: a widget can run a program, so it travels only as a mod's line or hidden, and a mode only with such widgets and with settings that sync. Asked when a command is made, before it
+// is sent, and of a row that arrives.
+void TestTravels() {
+  const char program[] = "{\"exec\":[\"date\"],\"slot\":\"sidebar.top\"}", hidden_program[] = "{\"exec\":[\"date\"],\"hidden\":true}", other[] = "{\"slot\":\"sidebar.top\",\"source\":\"clock\"}";
+  const char hidden[] = "{\"hidden\":true}", line[] = "{\"slot\":\"sidebar.top\",\"source\":\"mod:alex.clock/face\"}";
+  struct Case {
+    std::string key, good, better;
+    std::vector<std::string> bad;
+  };
+  const std::vector<Case> cases = {
+      {"cfg.widget.clock", hidden, line, {program, hidden_program, other}},
+      {"cfg.mode.focus", "{\"title\":\"Focus\"}", "{\"settings\":{\"sidebar\":{\"side\":\"right\"}},\"widget\":{\"clock\":" + std::string(line) + "}}",
+       {"{\"widget\":{\"clock\":" + std::string(hidden_program) + "}}", "{\"widget\":{\"clock\":" + std::string(other) + "}}", "{\"settings\":{\"appearance\":{\"mode\":\"dark\"}}}"}},
+  };
+  const auto altered = [](const Json& args, const std::string& value) {
+    Json out = args, command = *args.Get("command"), ops = *command.Get("ops");
+    ops.items().front().Set("value", RowOf(value));
+    command.Set("ops", ops);
+    out.Set("command", command);
+    return out;
+  };
+  for (const Case& one : cases) {
+    for (const size_t i : {size_t{0}, size_t{1}}) {
+      Scene scene(one.key + ", computer " + std::to_string(i));
+      Net& net = scene.net;
+      Json args = ParseJson(net.Arguments(net.StepOver(net.Vault(i), one.key, one.good), net.NewAttempt()));
+      for (const std::string& bad : one.bad) Check(scene.RefusalOf(i, altered(args, bad)) == "UNSAFE_OP" && net.Vault(i).records.empty(), "it is not made: " + bad);
+      scene.Sends(i, one.key, one.good);
+      scene.Sends(i, one.key, one.better);
+      scene.SyncAll("sent");
+      // One that arrives is kept, and is nothing that can be taken, written over or deleted.
+      for (const std::string& bad : one.bad) {
+        Check(net.OldWrites({Put(one.key, RowOf(bad))}), "written by hand");
+        scene.SameState("written by hand");
+        const EntryRecord record = scene.Record(i, one.key);
+        Check(record.kind == Kind::kUnsupported && record.value.empty() && record.version.empty() && record.seq == net.Head(), "it is there, and is not read: " + bad);
+        const EntryStep step = PlanOf(net, i, one.good, Hash(net, one.better), {}, one.key);
+        Check(step.action == EntryStep::Action::kNone && step.question == EntryStep::Question::kNone && step.reason == kEntryNewerRecord, "the plan leaves it alone");
+        args = ParseJson(net.Arguments(net.StepOver(EntryVault(), one.key, one.good), net.NewAttempt()));
+        args.Set("overSeq", record.seq);
+        Check(scene.RefusalOf(i, args) == "STALE_RECORD", "it is not written over");
+      }
+      Check(net.OldWrites({Put(one.key, RowOf(one.good))}), "made good");
+      scene.SyncAll("made good");
+
+      // One that waits, of a build that knew no such rule. (Its disk is changed here.)
+      const std::string row_was = Hash(net, one.good);
+      int64_t head = 0;
+      if (i == 1) {
+        MakesOne(&scene, one.key, one.better);
+        head = net.Head();
+        net.computers[1].replica.reset();
+      } else {
+        for (int at = 0; at < 40 && scene.Record(0, one.key).waiting == std::string(); ++at) {
+          net.hub_store().FailAfter(at);
+          net.Send(0, one.key, one.better);
+          net.hub_store().FailAfter(-1);
+        }
+        Check(scene.Record(0, one.key).waiting != std::string(), "one waits");
+        head = net.Head();
+        net.hub.reset();
+      }
+      {
+        Store store(net.computers[i].store->table());
+        const auto [number, text] = store.Scan("core.pending").front();
+        Json entry = ParseJson(text), command = *entry.Get("command");
+        command.Set("ops", Arr({Put(one.key, RowOf(one.bad.front()))}));
+        entry.Set("command", command);
+        store.Begin();
+        store.PutJson("core.pending", number, entry);
+        store.Commit();
+      }
+      Check(net.Open(i) && net.Sync(i) && net.Head() == head + 1 && net.Vault(i).records.at(one.key).taken_back && scene.Record(i, one.key).version == row_was, "it is taken back before it is sent");
+      scene.SameState("the end");
+    }
+  }
+}
+
+// SPEC 6.15: a live row is not yet a value to install. For a setting the core asks the reader of settings.toml too, when a command is made and before it is sent.
+void TestReaderRefuses() {
+  const char dim[] = "cfg.set.peek.dim", strong[] = "\"strong\"", light[] = "\"light\"";
+  for (const size_t i : {size_t{0}, size_t{1}}) {
+    Scene scene("a value the reader refuses, computer " + std::to_string(i));
+    Net& net = scene.net;
+    const int64_t head = net.Head();
+    Check(net.Send(i, dim, "false").error == "UNSAFE_OP" && net.Send(i, dim, "\"dark\"").error == "UNSAFE_OP" && net.Head() == head && net.Vault(i).records.empty(), "it is not sent");
+    scene.Sends(i, dim, strong);
+    scene.Sends(i, dim, light);
+    // One that somebody wrote is live, and is not written over, nor deleted.
+    Check(Ok(net.OldSync()) && net.OldWrites({Put(dim, RowOf("false"))}), "written by hand");
+    scene.SyncAll("written by hand");
+    const int64_t written = net.Head();
+    Check(scene.Record(i, dim).kind == Kind::kLive && scene.Record(i, dim).seq == written, "it is live on the wire");
+    Check(net.Send(i, dim, strong).error == "STALE_RECORD" && net.Send(i, dim, "").error == "STALE_RECORD" && net.Head() == written, "it is not written over");
+    Check(net.OldWrites({Put(dim, RowOf(light))}), "made good");
+    scene.SyncAll("made good");
+    scene.Sends(i, dim, "");
+    scene.SameState("the end");
+  }
+  // Before it is sent: another build made the command, whose reader took the value, or the row it is made over. (Its disk is changed here.)
+  for (const bool value : {true, false}) {
+    Scene scene(value ? "a waiting value that the reader refuses" : "a waiting command over a row that the reader refuses");
+    Net& net = scene.net;
+    scene.Sends(1, dim, light);
+    MakesOne(&scene, dim, strong);
+    net.computers[1].replica.reset();
+    {
+      Store store(net.computers[1].store->table());
+      store.Begin();
+      if (value) {
+        const auto [number, text] = store.Scan("core.pending").front();
+        Json entry = ParseJson(text), command = *entry.Get("command");
+        command.Set("ops", Arr({Put(dim, RowOf("false"))}));
+        entry.Set("command", command);
+        store.PutJson("core.pending", number, entry);
+      } else {
+        Json confirmed = *store.GetJson("core.state", "confirmed"), collections = *confirmed.Get("collections"), settings = *collections.Get("settings"), stored = *settings.Get(dim);
+        stored.Set("value", RowOf("false"));
+        settings.Set(dim, stored);
+        collections.Set("settings", settings);
+        confirmed.Set("collections", collections);
+        store.PutJson("core.state", "confirmed", confirmed);
+      }
+      store.Commit();
+    }
+    const int64_t head = net.Head();
+    Check(net.Open(1) && net.Sync(1) && net.Head() == head + 1 && net.Sync(0) && scene.Record(0, dim).version == Hash(net, light), "it is taken back");
+  }
+}
+
 // A computer that knows nothing of entry sync keeps the rows as they are, and everything else of it works.
 void TestOldComputer() {
   Scene scene("an older computer");
@@ -1131,9 +1798,9 @@ void TestMalformed() {
   scene.SyncAll("back");
   scene.All("back", kKey, Kind::kLive, Hash(net, kC), net.Head(), std::nullopt);
   // Several rows in one command, and one row twice: the last one counts.
-  Check(net.OldWrites({Put(kKey, RowOf(kA)), Put(kKey, RowOf(kB)), Put("cfg.mode.focus", RowOf(kA))}), "many in one");
+  Check(net.OldWrites({Put(kKey, RowOf(kA)), Put(kKey, RowOf(kB)), Put("cfg.panel.focus", RowOf(kA))}), "many in one");
   goes_on("many in one");
-  Check(scene.Record(1).version == Hash(net, kB) && scene.Record(1, "cfg.mode.focus").unseen == Versions{}, "the last one counts");
+  Check(scene.Record(1).version == Hash(net, kB) && scene.Record(1, "cfg.panel.focus").unseen == Versions{}, "the last one counts");
 }
 
 // What no honest core sends: a row that is too large, which every computer drops, and an entry that only a newer Crescent can read, behind which nothing is known.
@@ -1196,8 +1863,19 @@ void TestGuard() {
     const Json synced = net.Call(1, "sync");
     Check(Ok(synced) == back && net.Head() == head + (back ? 2 : 0) && HasPin(net, "behind") == back && (back || S(synced, "error") == "UNSAFE_OP"), CanonicalJson(synced));
     Check(!net.hub->core()->replica()->confirmed().collections.count("settings"), "no row");
-    if (back) scene.SameState("it was taken back");
+    if (back) {
+      scene.SameState("it was taken back");
+    } else {
+      // Held, and nothing of it is thrown away: it waits as it was made, and the pin behind it too.
+      const auto waiting = Store(net.computers[1].store->table()).Scan("core.pending");
+      const std::string kept = waiting.empty() ? std::string() : CanonicalJson(*ParseJson(waiting.front().second).Get("command")->Get("ops"));
+      Check(waiting.size() == 2 && kept == CanonicalJson(Arr(ops)), "the whole command is kept: " + kept);
+    }
   }
+  // Two ops write rows, by their very names. Another one on a `cfg.` key, of a later build, is none of them.
+  EntryRows none;
+  const auto named = [](const char* name) { return CommandOf({Obj({{"op", name}, {"collection", "settings"}, {"key", kKey}})}); };
+  Check(none.Asks(named("collection.put")) && none.Asks(named("collection.delete")) && !none.Asks(named("collection.move")) && !none.Asks(named("collection.")), "the names of the ops");
   // One that was made here, and is no longer to the letter what was made.
   Scene scene("the guard: a changed command");
   Net& net = scene.net;
@@ -1248,7 +1926,25 @@ void TestFull() {
     scene.Sends(i, kKey, i ? kB : kC);
   }
   scene.Sends(1, "cfg.panel.m1", "");
+  // The limit is a rule for who sends. Two that were let through before either saw the other are both written, and every computer takes them.
+  const int64_t room = kMaxEntryVaultBytes - net.Vault(1).size.entry_bytes;
+  Check(net.Sync(2) && room > EntryRowBytes(kOther, RowOf(ValueOf(3000))) && room < 2 * EntryRowBytes(kOther, RowOf(ValueOf(3000))), "there is room for one: " + std::to_string(room));
+  bool crossed = false;
+  net.computers[1].tap = [&](const HttpRequest& request) {
+    if (!crossed && IsOps(request)) {
+      crossed = true;
+      scene.Sends(2, "cfg.panel.crossed", ValueOf(3000));
+    }
+    return Fate::kPass;
+  };
   scene.Sends(1, kOther, ValueOf(3000));
+  net.computers[1].tap = nullptr;
+  scene.SameState("two at once");
+  const EntryVault over = net.Vault(2);
+  Check(crossed && over.size.entry_bytes > kMaxEntryVaultBytes && over.records.at(kOther).kind == Kind::kLive && over.records.at("cfg.panel.crossed").kind == Kind::kLive, "past the limit, and both are there");
+  Check(net.Send(1, "cfg.panel.more", kA).error == "VAULT_FULL", "nothing that grows is sent then");
+  scene.Sends(1, kOther, "");
+  Check(net.Send(1, "cfg.panel.more", kA).confirmed, "and it goes on when there is room again");
   scene.SameState("the end");
 }
 
@@ -1304,6 +2000,15 @@ void TestBounds() {
   const std::string last = "cfg.rule.r" + std::to_string(100000 + kMaxEntryRowsKept + 4);
   Check(!many.Tell(last).unseen && many.Tell("cfg.rule.r100000").unseen == Versions{}, "a row past the bound is one of which nothing is known");
   Check(many.Tell(last).seq == many.seq, "but its number, from the state of this run");
+  Check(many.Kept().find("\"from\":0,") != std::string::npos, "every write was read");
+  {
+    // One of which nothing was kept is deleted outright. From there on nothing is known of a key that has no row.
+    Bench gone;
+    for (size_t n = 0; n <= kMaxEntryRowsKept; ++n) gone.Land(device, gone.seq, "cfg.rule.r" + std::to_string(100000 + n), RowOf("1"));
+    const std::string over = "cfg.rule.r" + std::to_string(100000 + kMaxEntryRowsKept);
+    gone.Goes(device, over);
+    Check(gone.state.collections.at("settings").count(over) == 0 && gone.Kept().find("\"from\":" + std::to_string(gone.seq)) != std::string::npos, "a row past the bound that vanished");
+  }
   EntryRows again;
   again.Load(many.state, many.seq + 7, many.Kept());
   EntryRecord loaded;
@@ -1388,13 +2093,13 @@ void TestDropped() {
   Check(steps.size() == 1 && steps.front().action == EntryStep::Action::kNone && steps.front().reason == kEntryVaultFull, "the plan says that the vault is full");
 }
 
-// A row the store has nothing of, although what was kept is whole: a build that knew fewer kinds wrote it. It keeps the number it gets, however far the journal goes on.
+// A row the store has nothing of, although what was kept is whole: there was one row too many when it was written. It keeps the number it gets, however far the journal goes on.
 void TestLearned() {
-  g_section = "a kind that was learned";
+  g_section = "a row with nothing kept";
   Bench bench;
   bench.Land("a", 0, kKey, RowOf(kA));
   EntryRows first, second;
-  first.Load(bench.state, 10, "{\"attempts\":{},\"back\":[],\"rows\":{},\"v\":1}");
+  first.Load(bench.state, 10, "{\"attempts\":{},\"back\":[],\"from\":0,\"rows\":{},\"v\":2}");
   const std::optional<std::string> kept = first.ToSave(Replica("me"));
   Check(kept.has_value(), "it is to be saved");
   second.Load(bench.state, 20, kept);
@@ -1417,20 +2122,30 @@ void TestDamage() {
   Check(found != nullptr, "it is kept in the protected space");
   if (!found) return;
   const std::string kept = found->as_string();
-  Check(kept.rfind("{\"attempts\":{},\"back\":[],\"rows\":{\"cfg.panel.notes\":{\"d\":\"" + net.DeviceOf(1) + "\",\"s\":" + std::to_string(net.Head()) + ",\"w\":true}},\"v\":1}", 0) == 0, "what is kept, and no attempt that is over: " + kept);
-  std::vector<std::string> damaged = {"", "x", "[]", "{}", "{\"attempts\":{},\"rows\":{},\"v\":2}", "{\"attempts\":{},\"rows\":[],\"v\":1}", "{\"attempts\":{\"a\":\"b\"},\"rows\":{},\"v\":1}", "{\"attempts\":[],\"rows\":{},\"v\":1}",
-                                      "{\"attempts\":{},\"rows\":{\"cfg.panel.notes\":1},\"v\":1}", "{\"attempts\":{},\"rows\":{\"cfg.panel.notes\":{\"s\":-1}},\"v\":1}", "{\"attempts\":{},\"rows\":{\"cfg.panel.notes\":{\"s\":999999}},\"v\":1}",
-                                      "{\"attempts\":{},\"rows\":{\"cfg.panel.notes\":{\"s\":1,\"x\":[1]}},\"v\":1}", "{\"attempts\":{},\"rows\":{},\"v\":1}"};
+  Check(kept.rfind("{\"attempts\":{},\"back\":[],\"from\":0,\"rows\":{\"cfg.panel.notes\":{\"d\":\"" + net.DeviceOf(1) + "\",\"s\":" + std::to_string(net.Head()) + ",\"w\":true}},\"v\":2}", 0) == 0, "what is kept, and no attempt that is over: " + kept);
+  std::vector<std::string> damaged = {"", "x", "[]", "{}", "{\"attempts\":{},\"rows\":{},\"v\":3}", "{\"attempts\":{},\"rows\":[],\"v\":2}", "{\"attempts\":{\"a\":\"b\"},\"rows\":{},\"v\":2}", "{\"attempts\":[],\"rows\":{},\"v\":2}",
+                                      "{\"attempts\":{},\"rows\":{\"cfg.panel.notes\":1},\"v\":2}", "{\"attempts\":{},\"rows\":{\"cfg.panel.notes\":{\"s\":-1}},\"v\":2}", "{\"attempts\":{},\"rows\":{\"cfg.panel.notes\":{\"s\":999999}},\"v\":2}",
+                                      "{\"attempts\":{},\"rows\":{\"cfg.panel.notes\":{\"s\":1,\"x\":[1]}},\"v\":2}", "{\"attempts\":{},\"rows\":{},\"v\":2}"};
   // Each is broken in one place only.
   for (std::string& text : damaged) {
-    if (text.rfind("{\"attempts\":", 0) == 0) text.insert(text.find(",\"rows\""), ",\"back\":[]");
+    if (text.rfind("{\"attempts\":", 0) == 0) text.insert(text.find(",\"rows\""), ",\"back\":[],\"from\":0");
   }
-  damaged.insert(damaged.end(), {"{\"attempts\":{},\"rows\":{},\"v\":1}", "{\"attempts\":{},\"back\":{},\"rows\":{},\"v\":1}", "{\"attempts\":{},\"back\":[1],\"rows\":{},\"v\":1}"});
+  damaged.insert(damaged.end(), {"{\"attempts\":{},\"from\":0,\"rows\":{},\"v\":2}", "{\"attempts\":{},\"back\":{},\"from\":0,\"rows\":{},\"v\":2}", "{\"attempts\":{},\"back\":[1],\"from\":0,\"rows\":{},\"v\":2}"});
+  // An attempt without its key, with a key of something else, and one that is only a name.
+  const std::string name = "\"" + std::string(32, 'a') + ".1\"";
+  for (const std::string& one : std::vector<std::string>{"{\"a\":" + name + "}", "{\"a\":" + name + ",\"k\":\"theme.x\"}", "{\"k\":\"cfg.rule.x\"}", name}) {
+    damaged.push_back("{\"attempts\":{\"c\":" + one + "},\"back\":[],\"from\":0,\"rows\":{\"cfg.panel.notes\":{\"s\":1,\"w\":true}},\"v\":2}");
+  }
+  // Whole notes but for the number of the state before which nothing is known.
+  std::string without = kept;
+  without.erase(without.find(",\"from\":0"), 9);
+  damaged.push_back(without);
+  for (const char* from : {"-1", "999999", "\"1\"", "null"}) damaged.push_back("{\"attempts\":{},\"back\":[],\"from\":" + std::string(from) + ",\"rows\":{\"cfg.panel.notes\":{\"s\":1,\"w\":true}},\"v\":2}");
   // More than is ever written: a row with too many versions, one that is whole and has any, and too many rows.
   const auto with = [&](const std::string& row, size_t others) {
-    std::string text = "{\"attempts\":{},\"back\":[],\"rows\":{\"cfg.panel.notes\":" + row;
+    std::string text = "{\"attempts\":{},\"back\":[],\"from\":0,\"rows\":{\"cfg.panel.notes\":" + row;
     for (size_t n = 0; n < others; ++n) text += ",\"cfg.rule.r" + std::to_string(100000 + n) + "\":{\"s\":1}";
-    return text + "},\"v\":1}";
+    return text + "},\"v\":2}";
   };
   const std::string at = "{\"s\":" + std::to_string(net.Head()), eight = "\"1\",\"2\",\"3\",\"4\",\"5\",\"6\",\"7\",\"8\"";
   damaged.insert(damaged.end(), {with(at + ",\"x\":[" + eight + ",\"9\"]}", 0), with(at + ",\"w\":true,\"x\":[\"1\"]}", 0), with(at + ",\"w\":true}", kMaxEntryRowsKept)});
@@ -1561,6 +2276,7 @@ int main(int argc, char**) {
   run(TestTakenBack);
   run(TestTakenBackFor);
   run(TestLateArrival);
+  run(TestEnvelopes);
   run(TestTakenBackFaults);
   run(TestCrossing);
   run(TestBrokenChain);
@@ -1576,6 +2292,15 @@ int main(int argc, char**) {
   run(TestOlderBuildBetween);
   run(TestCompaction);
   run(TestAwayWithCommand);
+  run(TestNothingKnown);
+  run(TestNotTheFirst);
+  run(TestWatched);
+  run(TestPastTheBound);
+  run(TestLists);
+  run(TestMarkLost);
+  run(TestOldFormat);
+  run(TestTravels);
+  run(TestReaderRefuses);
   run(TestOldComputer);
   run(TestMalformed);
   run(TestForeign);

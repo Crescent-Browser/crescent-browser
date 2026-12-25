@@ -5,6 +5,8 @@
 #include <cstddef>
 #include <cstdint>
 #include <map>
+#include <memory>
+#include <optional>
 #include <set>
 #include <string>
 #include <utility>
@@ -12,6 +14,9 @@
 
 #include "native/core/sync/client.h"
 #include "native/core/sync/dev_record.h"
+#include "native/core/sync/entry_adapter.h"
+#include "native/core/sync/entry_rows.h"
+#include "native/core/sync/entry_sync.h"
 #include "native/core/sync/envelope.h"
 #include "native/core/sync/hosting_transfer.h"
 #include "native/core/sync/hub.h"
@@ -847,6 +852,262 @@ void DevVectors(const Crypto& crypto) {
   }
 }
 
+// ---- entry records (SPEC 6.15) ----
+const char* EntryKindWord(EntryKind kind) {
+  switch (kind) {
+    case EntryKind::kSetting:
+      return "set";
+    case EntryKind::kRule:
+      return "rule";
+    case EntryKind::kMenu:
+      return "menu";
+    case EntryKind::kPanel:
+      return "panel";
+    case EntryKind::kWidget:
+      return "widget";
+    case EntryKind::kMode:
+      return "mode";
+  }
+  return "";
+}
+// The word of the vectors for a row; "unknown" for a key that is not known, which the core tells apart before it reads the row.
+std::string EntryReadWord(const std::string& key, const EntryRecord& record) {
+  if (!ParseEntryKey(key)) return "unknown";
+  switch (record.kind) {
+    case EntryRecord::Kind::kNone:
+      return "none";
+    case EntryRecord::Kind::kLive:
+      return "live";
+    case EntryRecord::Kind::kDeleted:
+      return "deleted";
+    case EntryRecord::Kind::kUnsupported:
+      return "unsupported";
+  }
+  return "";
+}
+std::string EntryStateHash(const Crypto& crypto, const State& state) { return Hex(crypto.Sha256(ToBytes(CanonicalJson(SerializeState(state))))); }
+constexpr char kVectorAttempt[] = "00000000000000000000000000000000.1";
+
+void EntryVectors(const Crypto& crypto) {
+  Section("entry-records");
+  const Json v = Vector("entry-records.json");
+  const Json& limits = At(v, "limits");
+  Eq<int64_t>(static_cast<int64_t>(kMaxEntryRowBytes), Int(limits, "rowBytes"), "row limit");
+  Eq<int64_t>(kMaxEntryVaultBytes, Int(limits, "vaultBytes"), "limit of all rows");
+  Eq<int64_t>(kStateBudget, Int(limits, "stateBudget"), "state budget");
+  std::vector<std::string> settings;
+  for (const Json& id : At(v, "settings").items()) settings.push_back(id.as_string());
+  Report(SyncedSettings() == settings, "the settings that sync");
+  for (const Json& k : At(v, "keys").items()) {
+    const std::string key = Str(k, "key");
+    const std::optional<EntryKey> parsed = ParseEntryKey(key);
+    if (!parsed) {
+      ReportFailure("key: " + key + " is not known");
+      continue;
+    }
+    EqStr(EntryKindWord(parsed->kind), Str(k, "kind"), "kind of " + key);
+    EqStr(parsed->id, Str(k, "id"), "id of " + key);
+    EqStr(FormatEntryKey(*parsed), key, "key");
+  }
+  for (const Json& k : At(v, "badKeys").items()) Report(!ParseEntryKey(k.as_string()), "not a known key: " + k.as_string());
+
+  for (const Json& r : At(v, "rows").items()) {
+    const std::string name = Str(r, "name"), key = Str(r, "key");
+    const bool deletes = r.Has("deletes");
+    const std::string value = deletes ? std::string() : CanonicalJson(At(r, "value"));
+    const std::optional<Json> row = deletes ? EntryDeletionRow(Str(r, "deletes")) : EntryRow(value);
+    if (!row) {
+      ReportFailure(name + ": has no row");
+      continue;
+    }
+    EqStr(CanonicalJson(*row), CanonicalJson(At(r, "row")), name + ": row");
+    Eq<int64_t>(static_cast<int64_t>(CanonicalJson(*row).size()), Int(r, "rowBytes"), name + ": bytes of the row");
+    Eq<int64_t>(EntryRowBytes(key, *row), Int(r, "bytes"), name + ": what it counts for");
+    const Json& command = At(r, "command");
+    const Json made = EntryCommand(key, *row);
+    EqStr(CanonicalJson(At(made, "actor")), CanonicalJson(At(command, "actor")), name + ": actor");
+    EqStr(CanonicalJson(At(made, "ops")), CanonicalJson(At(command, "ops")), name + ": ops");
+    Report(EntryOpsAllowed(At(command, "ops")), name + ": may be sent");
+    Report(!ThemeOpsAllowed(At(command, "ops")), name + ": a joined computer without entry rows holds it");
+    Eq<int64_t>(RequiredReaderVersion(command), 2, name + ": minReaderVersion stays 2");
+    const EntryRecord read = ReadEntryRow(crypto, key, At(r, "row"), "all");
+    EqStr(EntryReadWord(key, read), deletes ? "deleted" : "live", name + ": reads back");
+    EqStr(read.value, value, name + ": value");
+    EqStr(read.version, deletes ? std::string(kEntryDeleted) : Str(r, "version"), name + ": version");
+    Eq<int64_t>(read.bytes, Int(r, "bytes"), name + ": what the reader counts");
+    if (!deletes) EqStr(EntryVersion(crypto, value), Str(r, "version"), name + ": version of the value");
+    // It counts for what the reducer counts, and the reducer takes it.
+    State state;
+    ApplyContext context;
+    context.seq = 1;
+    context.device = "d";
+    ApplyCommand(&state, command, context);
+    Report(state.conflicts.empty(), name + ": the reducer takes it");
+    Eq<int64_t>(state.bytes, Int(r, "bytes"), name + ": what the reducer counts");
+  }
+
+  for (const Json& r : At(v, "reads").items()) {
+    const std::string name = Str(r, "name"), key = Str(r, "key");
+    const Json& expect = At(r, "expect");
+    const EntryRecord read = ReadEntryRow(crypto, key, At(r, "value"), Str(r, "scope"));
+    EqStr(EntryReadWord(key, read), Str(expect, "kind"), name);
+    Eq<int64_t>(read.bytes, Int(r, "bytes"), name + ": what it counts for, with its scope");
+    EqStr(read.value, expect.Has("value") ? CanonicalJson(At(expect, "value")) : std::string(), name + ": value");
+    if (Str(expect, "kind") != "deleted") EqStr(read.version, Str(expect, "version"), name + ": version");
+  }
+
+  // A live row is not yet a value to install: the reader of settings.toml decides. What it refuses is not taken and not written over, as an unsupported row.
+  const std::unique_ptr<EntryAdapter> reader_of_settings = MakeSettingsAdapter();
+  for (const Json& c : At(v, "settingsReader").items()) {
+    const std::string key = Str(c, "key"), name = "the settings' reader: " + key + " " + CanonicalJson(At(c, "row"));
+    const std::optional<EntryKey> parsed = ParseEntryKey(key);
+    const bool takes = At(c, "takes").as_bool();
+    std::map<std::string, EntryRecord> records;
+    records[key] = ReadEntryRow(crypto, key, At(c, "row"), "all");
+    const std::string value = records[key].value;
+    EqStr(EntryReadWord(key, records[key]), "live", name + ": live on the wire");
+    Report(parsed && reader_of_settings->Takes(*parsed, value) == takes, name + ": taken or refused");
+    RefuseUnusableRecords(*reader_of_settings, &records);
+    EqStr(EntryReadWord(key, records[key]), takes ? "live" : "unsupported", name + ": what the plan is given");
+    Report(records[key].value == (takes ? value : std::string()), name + ": no value to install");
+  }
+
+  for (const Json& c : At(At(v, "ops"), "allowed").items()) Report(EntryOpsAllowed(At(c, "ops")), "allowed: " + Str(c, "name"));
+  for (const Json& c : At(At(v, "ops"), "refused").items()) Report(!EntryOpsAllowed(At(c, "ops")), "refused: " + Str(c, "name"));
+  // What the guard asks of the whole command (EntryRows::Made): this form, and that it was made here.
+  const auto made = [](const Json& command, bool here) {
+    EntryRows rows;
+    if (here) rows.Name(Str(command, "id"), kVectorAttempt, "cfg.rule.figma", nullptr);
+    return rows.Made(command);
+  };
+  for (const Json& c : At(At(v, "commands"), "allowed").items()) {
+    Report(made(At(c, "command"), true), "allowed command: " + Str(c, "name"));
+    Report(!made(At(c, "command"), false), "not made here: " + Str(c, "name"));
+  }
+  for (const Json& c : At(At(v, "commands"), "refused").items()) Report(!made(At(c, "command"), true), "refused command: " + Str(c, "name"));
+
+  for (const Json& c : At(v, "fits").items()) {
+    EntryVaultSize size;
+    size.entry_bytes = Int(c, "entryBytes");
+    size.state_bytes = Int(c, "stateBytes");
+    size.state_budget = Int(c, "stateBudget");
+    Eq(EntryFits(size, Int(c, "bytesNow"), Str(c, "key"), At(c, "row")), At(c, "expect").as_bool(), "fits: " + Str(c, "name"));
+  }
+
+  // The command that takes the place of one that is taken back changes nothing, in every reader.
+  const Json& taken_back = At(v, "takenBack");
+  const auto vault_of = [&taken_back](const std::string& name, int64_t version) {
+    std::pair<State, ApplyContext> made;
+    made.second.device = "d";
+    made.second.min_reader_version = version;
+    for (const Json& before : At(At(taken_back, "vaults"), name.c_str()).items()) {
+      ++made.second.seq;
+      ApplyCommand(&made.first, before, made.second);
+    }
+    return made;
+  };
+  for (const Json& c : At(taken_back, "cases").items()) {
+    const std::string name = "taken back: " + Str(c, "name");
+    const Json command = EntryTakenBack(crypto, Str(c, "id"));
+    EqStr(CanonicalJson(command), CanonicalJson(At(c, "command")), name + ": command");
+    EqStr(Str(At(command, "ops").items().front(), "key"), Str(c, "key"), name + ": key");
+    Report(IsEntryTakenBack(crypto, At(c, "command")), name + ": is known again");
+    Report(ThemeOpsAllowed(At(command, "ops")), name + ": a joined computer without entry rows may send it");
+    Report(!TouchesEntryRows(At(command, "ops")), name + ": names no entry row");
+    Eq<int64_t>(RequiredReaderVersion(command), 2, name + ": minReaderVersion stays 2");
+    for (const int64_t version : {2, 3, 4}) {
+      auto [state, context] = vault_of(Str(c, "vault"), version);
+      EqStr(EntryStateHash(crypto, state), Str(At(c, "before"), "stateHash"), name + ": the state before");
+      Eq<int64_t>(state.bytes, Int(At(c, "before"), "bytes"), name + ": its size before");
+      ++context.seq;
+      ApplyCommand(&state, command, context);
+      EqStr(EntryStateHash(crypto, state), Str(At(c, "after"), "stateHash"), name + ": the state after");
+      Eq<int64_t>(state.bytes, Int(At(c, "after"), "bytes"), name + ": its size after");
+      Report(state.conflicts.empty(), name + ": nothing is noted");
+    }
+  }
+  // A theme with that very id, its head and nine parts, is as it was. A tenth part that somebody wrote by hand goes, and nothing else.
+  const Json& loose = At(taken_back, "loosePart");
+  const std::string loose_key = Str(loose, "key");
+  const std::optional<ThemeKey> theme = ParseThemeKey(loose_key);
+  Report(theme && theme->part == static_cast<int>(kMaxThemeParts), "taken back: one past the last part a theme can have");
+  for (const int64_t version : {2, 3, 4}) {
+    const std::string label = "taken back, a theme of that id, reader " + std::to_string(version);
+    const State whole = vault_of("sameId", version).first;
+    auto [state, context] = vault_of("loosePart", version);
+    EqStr(EntryStateHash(crypto, state), Str(At(loose, "before"), "stateHash"), label + ": with the loose part");
+    Report(state.collections.at("settings").count(loose_key) == 1 && whole.collections.at("settings").size() == 1 + kMaxThemeParts, label + ": the rows before");
+    ++context.seq;
+    ApplyCommand(&state, EntryTakenBack(crypto, Str(loose, "id")), context);
+    EqStr(EntryStateHash(crypto, state), EntryStateHash(crypto, whole), label + ": only the loose part went");
+    EqStr(EntryStateHash(crypto, state), Str(At(loose, "after"), "stateHash"), label + ": as the vector says");
+    Json rows = Json::MakeObject();
+    for (const auto& [key, row] : state.collections.at("settings")) rows.Set(key, row.value);
+    const std::map<std::string, ThemeRecord> records = ThemeRecordsFrom(crypto, rows);
+    Report(theme && records.count(theme->id) == 1 && records.at(theme->id).kind == ThemeRecord::Kind::kLive, label + ": the theme is live");
+  }
+  for (const Json& c : At(taken_back, "others").items()) Report(!IsEntryTakenBack(crypto, At(c, "command")), "not the command with no effect: " + Str(c, "name"));
+
+  // Readers of version 2, 3 and 4 open the same sealed entries and reach the same state after each, and what this core tells of the rows is what the vectors say.
+  const Json& reader = At(v, "reader");
+  const Json& expect = At(reader, "expect");
+  const Json envelope_vectors = Vector("envelope.json");
+  const Bytes vault_key = DecodeHex(Str(At(envelope_vectors, "vaultKey"), "key"));
+  std::vector<Json> entries;
+  std::map<std::string, int64_t> device_seq;
+  for (const Json& c : At(reader, "commands").items()) {
+    const KeyPair key = crypto.ImportScalar(crypto.Sha256(ToBytes("crescent-vector:key:" + Str(c, "device"))));  // the fixture keys (scripts/vectors/fixtures.mjs)
+    SealParams p;
+    p.vault_key = vault_key;
+    p.vault = Str(envelope_vectors, "vault");
+    p.device = DeviceIdOf(crypto, key.public_key);
+    p.key = key;
+    p.device_seq = ++device_seq[Str(c, "device")];
+    p.key_epoch = 1;
+    p.base_seq = Int(c, "baseSeq");
+    p.command = At(c, "command");
+    Json entry = Json::MakeObject();
+    entry.Set("seq", static_cast<int64_t>(entries.size()) + 1);
+    entry.Set("kind", "op");
+    entry.Set("envelope", SealCommand(crypto, p));
+    Eq<int64_t>(Int(At(entry, "envelope"), "minReaderVersion"), 2, "sealed at 2: " + Str(At(c, "command"), "id"));
+    entries.push_back(std::move(entry));
+  }
+  for (const int64_t version : {2, 3, 4}) {
+    const std::string label = "reader " + std::to_string(version);
+    Replica replica("reader");
+    for (size_t i = 0; i < entries.size(); ++i) {
+      Json page = Json::MakeArray();
+      page.Push(entries[i]);
+      replica.Remote(page, [&](const Json& envelope) { return OpenCommand(crypto, vault_key, envelope, version); });
+      EqStr(EntryStateHash(crypto, replica.confirmed()), Str(At(reader, "commands").items()[i], "stateHash"), label + ": state after entry " + std::to_string(i + 1));
+    }
+    Eq<int64_t>(replica.cursor(), Int(expect, "cursor"), label + ": cursor");
+    Report(!replica.blocked().has_value(), label + ": not blocked");
+    Eq<int64_t>(replica.reader_floor(), 2, label + ": the floor stays 2");
+    EqStr(EntryStateHash(crypto, replica.confirmed()), Str(expect, "stateHash"), label + ": state hash");
+    EqStr(CanonicalJson(At(At(SerializeState(replica.confirmed()), "collections"), "settings")), CanonicalJson(At(expect, "settings")), label + ": the rows");
+    EntryRows rows;
+    rows.Load(replica.confirmed(), replica.cursor(), std::nullopt);
+    const Json answer = EntryRecordsAnswer(crypto, "vault", replica, rows);
+    Eq<int64_t>(Int(answer, "entryBytes"), Int(expect, "entryBytes"), label + ": what all rows count for");
+    std::set<std::string> other;
+    for (const Json& key : At(answer, "other").items()) other.insert(key.as_string());
+    const Json& kinds = At(expect, "kinds");
+    Report(At(answer, "rows").members().size() + other.size() == kinds.members().size(), label + ": the rows that are told");
+    for (const Json::Member& e : kinds.members()) {
+      if (e.second.as_string() == "unknown") {
+        Report(other.count(e.first) == 1, label + ": " + e.first + " is not known");
+      } else {
+        const Json& told = At(At(answer, "rows"), e.first.c_str());
+        EqStr(Str(told, "kind"), e.second.as_string(), label + ": " + e.first);
+        Eq<int64_t>(Int(told, "bytes"), Int(At(expect, "bytes"), e.first.c_str()), label + ": what " + e.first + " counts for");
+        Eq<int64_t>(Int(told, "bytes"), replica.confirmed().collections.at("settings").at(e.first).size, label + ": what the state counts for " + e.first);
+      }
+    }
+  }
+}
+
 }  // namespace
 
 // ---- GET /v2/locate (SPEC 10.7) ----
@@ -875,6 +1136,7 @@ void RunMoreVectors(const Crypto& crypto) {
   ThemeVectors(crypto);
   IconVectors(crypto);
   DevVectors(crypto);
+  EntryVectors(crypto);
   LocateVectors(crypto);
 }
 

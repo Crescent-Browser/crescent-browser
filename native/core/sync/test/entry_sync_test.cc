@@ -136,6 +136,17 @@ void TestRows() {
   for (const char* key : {"theme.a", "look.a", "dev.a", "cfg.other.a", "cfg.set.scripts.control", "cfg.set.appearance.mode", "cfg.rule.A"}) {
     Check(!EntryOpsAllowed(changed("key", key)), std::string("the key ") + key);
   }
+  // A widget can run a program: only a mod's line or a hidden one travels. (Which values, and which modes, is in vectors/entry-records.json.) Here such an entry has a reason of its own.
+  for (const auto& [key, value, travels] : {std::tuple{"cfg.widget.a", R"({"hidden":true})", true}, std::tuple{"cfg.widget.a", R"({"exec":"date","hidden":true})", false},
+                                            std::tuple{"cfg.mode.a", R"({"settings":{"peek":{"dim":"off"}}})", true}, std::tuple{"cfg.mode.a", R"({"settings":{"search":{"suggestions":true}}})", false}}) {
+    EntryPlanInput input;
+    input.usable = true;
+    input.here[key] = EntryHere{value, {}};
+    const std::vector<EntryStep> steps = PlanEntries(Provider().table(), input);
+    Check(EntryOpsAllowed(ops(key, CanonicalJson(*EntryRow(value)))) == travels && steps.size() == 1 && steps.front().action == (travels ? EntryStep::Action::kSend : EntryStep::Action::kNone) &&
+              steps.front().reason == (travels ? "" : kEntryStaysHere),
+          std::string("what travels: ") + value);
+  }
   Json no_scope = good;
   no_scope.items().front().Erase("scope");
   Check(!EntryOpsAllowed(no_scope), "no scope");
@@ -362,6 +373,19 @@ void TestPlanMore() {
   }
   {  // A version another command replaced without having seen it is asked for, not lost.
     Scene lost('A', 'A', 'B');
+    // The hash of a deletion says what its writer deleted. It is compared with nothing (SPEC 6.15): the unchanged base goes whatever it is, and the base and what was seen protect an edit.
+    for (const std::string& hash : {Hash(kA), Hash(kB), Hash(kC), std::string(64, '0')}) {
+      Scene here('A', 'A', 'd');
+      here.record() = Read(kKey, CanonicalJson(*EntryDeletionRow(hash)));
+      here.record().seq = 7;
+      Scene::Known(&here.record());
+      Check(here.Step().action == Action::kRemove, "the unchanged base is removed, whatever version the deletion names");
+      here.note().base = Hash(kB);
+      Check(here.Step().question == Question::kDiffers, "an edit is asked about, whatever version the deletion names");
+      here.note().base = Hash(kA);
+      here.record().unseen = std::set<std::string>{Hash(kA)};
+      Check(here.Step().question == Question::kDiffers, "and so is a base that was replaced unseen");
+    }
     lost.record().unseen = std::set<std::string>{Hash(kA)};
     Check(lost.Step().question == Question::kDiffers, "an edit that was replaced unseen is asked about");
     lost.record().unseen = std::set<std::string>{Hash(kC)};
@@ -386,6 +410,12 @@ void TestPlanMore() {
     scene.input.size.state_bytes = 100;
     return scene;
   };
+  // The state holds as much as it may, and the entry would make it larger.
+  auto full = [](Scene scene) {
+    scene.input.size.state_budget = scene.input.size.state_bytes;
+    if (const auto row = scene.input.records.find(kKey); row != scene.input.records.end() && row->second.bytes > 0) row->second.bytes = 1;
+    return scene;
+  };
   {
     EntryStep step = sent(Scene('A', 'B', 'A'), 'A', 'B', false).Step();
     Check(step.synced && step.note == EntryNote{Hash(kA)}, "it is there: in step");
@@ -397,15 +427,23 @@ void TestPlanMore() {
     Check(step.question == Question::kGone, "the same for one that is gone here");
     step = sent(Scene('A', 'B', 'B'), 'A', 'B', false).Step();
     Check(step.action == Action::kSend && !step.note.sent, "it never went: sent again");
-    step = sent(Scene('A', 'B', 'B'), 'A', 'B', true).Step();
+    step = full(sent(Scene('A', 'B', 'B'), 'A', 'B', true)).Step();
     Check(step.action == Action::kNone && step.reason == kEntryVaultFull && step.note.sent, "it arrived and was dropped: not sent again");
-    Scene room = sent(Scene('A', 'B', 'B'), 'A', 'B', true);
+    Scene room = full(sent(Scene('A', 'B', 'B'), 'A', 'B', true));
+    const int64_t growth = EntryRowBytes(kKey, *EntryRow(kA)) - room.record().bytes;
+    room.input.size.state_budget = 100 + growth - 1;
+    Check(room.Step().reason == kEntryVaultFull, "one byte short");
     room.input.size.state_bytes = 99;
     Check(room.Step().action == Action::kSend, "until there is room");
     room.input.size.state_bytes = 120;
     room.note() = room.Step().note;
     room.input.size.state_bytes = 119;
-    Check(room.Step().action == Action::kSend, "room is less than the most the state has held since");
+    Check(room.Step().reason == kEntryVaultFull, "smaller than it was is not yet room");
+    // With room it was not dropped for want of it. It was taken back, and what said so is lost: it is sent again, whatever the state's size was then.
+    for (const char here : {'A', 'C'}) {
+      Scene lost = sent(Scene(here, 'B', 'B'), here, 'B', true);
+      Check(lost.Step().action == Action::kSend && lost.Step().reason.empty() && lost.Step().note.sent, "with room it is never said that the vault is full");
+    }
     step = sent(Scene('A', 'B', 'B'), 'C', 'B', true).Step();
     Check(step.action == Action::kSend && !step.note.sent, "or an edit");
     Scene fresh('A', '-', '-');
@@ -414,9 +452,10 @@ void TestPlanMore() {
     Check(step.action == Action::kNone && step.reason == kEntryOnItsWay && step.note.sent, "sent, no row, and nothing said of a command: it may be on its way");
     Check(sent(Scene('A', '-', '-'), 'A', '-', false, 0).Step().reason == kEntryOnItsWay, "also with no record at all");
     Scene::Known(&fresh.record());
-    step = sent(fresh, 'A', '-', true, 0).Step();
+    step = full(sent(fresh, 'A', '-', true, 0)).Step();
     Check(step.action == Action::kNone && step.reason == kEntryVaultFull, "the same for one that was new");
-    Scene removal = sent(Scene('-', 'B', 'B'), 'd', 'B', true);
+    Check(sent(fresh, 'A', '-', true, 0).Step().action == Action::kSend, "which is sent where there is room");
+    Scene removal = full(sent(Scene('-', 'B', 'B'), 'd', 'B', true));
     removal.note().answer = EntryAnswer{"", Hash(kB), 7, true};
     Check(removal.Step().action == Action::kNone && removal.Step().reason == kEntryVaultFull && removal.Step().note.answer, "and for a deletion");
     for (const int64_t seq : {int64_t{0}, int64_t{8}}) {
@@ -778,11 +817,11 @@ std::string TextOf(const Texts& file) {
 std::string HashOf(const std::optional<Texts>& file) { return file ? Hash(TextOf(*file)) : std::string(); }
 
 const std::vector<std::string>& Keys() {
-  static const std::vector<std::string>* const keys = new std::vector<std::string>{"cfg.panel.a", "cfg.panel.b", "cfg.panel.c", "cfg.widget.d"};
+  static const std::vector<std::string>* const keys = new std::vector<std::string>{"cfg.panel.a", "cfg.panel.b", "cfg.panel.c", "cfg.panel.d"};
   return *keys;
 }
-// An older build does not know the field "b", nor widgets. A value with "!" is a mistake for every build.
-bool Knows(int build, const std::string& key) { return build > 0 || key.compare(0, 11, "cfg.widget.") != 0; }
+// An older build does not know the field "b", nor the last key. A value with "!" is a mistake for every build.
+bool Knows(int build, const std::string& key) { return build > 0 || key != Keys().back(); }
 bool Reads(int build, const std::string& value) { return value.find('!') == std::string::npos && (build > 0 || value.find("\"b\"") == std::string::npos); }
 
 const char kHere[] = "here";
@@ -802,6 +841,7 @@ struct Computer {
   std::vector<HubEntry> queue;
   std::map<std::string, Row> rows;
   int64_t cursor = 0;
+  bool all_read = true;                    // every write since the vault began, by this disk: a row it has none of is new then
   std::map<std::string, int64_t> numbers;  // rows whose number was not kept at a restart: the one of the state they were loaded with, or 0, until they are written again
   // In memory.
   bool running = false;
@@ -1061,7 +1101,7 @@ class World {
     const int64_t seq = static_cast<int64_t>(journal_.size());
     if (!entry.dropped) Remember(entry, seq);
     const auto row = hub_rows_.find(entry.key);
-    Land(entry, seq, row == hub_rows_.end() ? 0 : row->second.seq, &hub_rows_);
+    Land(entry, seq, row == hub_rows_.end() ? 0 : row->second.seq, true, &hub_rows_);
     if (net_ && IsHub(computers_[0])) Arrive(computers_[0]);  // the Hub's computer reads what its Hub was sent
   }
   // The referee's own story of a row: of each write, every version that its writer's row came from, over writers who had each seen the one before. It is told from the numbers of the
@@ -1116,13 +1156,13 @@ class World {
     }
   }
   // `number`: the row's last write, as this replica knows it.
-  static void Land(const HubEntry& entry, int64_t seq, int64_t number, std::map<std::string, Row>* rows) {
+  static void Land(const HubEntry& entry, int64_t seq, int64_t number, bool all_read, std::map<std::string, Row>* rows) {
     if (entry.dropped) return;
     const bool first = rows->count(entry.key) == 0;
     Row& row = (*rows)[entry.key];
     auto forget = [&row](const std::string& version) { row.seen.erase(std::remove(row.seen.begin(), row.seen.end(), version), row.seen.end()); };
     if (first) {
-      row.whole = true;
+      row.whole = all_read;
     } else if (number > entry.base_seq && row.device != entry.device) {
       row.whole = false;
       row.seen.clear();
@@ -1181,13 +1221,14 @@ class World {
     if (computer.cursor < compacted_) TakeSnapshot(computer);
     for (; computer.cursor < static_cast<int64_t>(journal_.size()); ++computer.cursor) {
       const HubEntry& entry = journal_[static_cast<size_t>(computer.cursor)];
-      Land(entry, computer.cursor + 1, KnownNumber(computer, entry.key), &computer.rows);
+      Land(entry, computer.cursor + 1, KnownNumber(computer, entry.key), computer.all_read, &computer.rows);
       if (entry.dropped) continue;
       computer.numbers.erase(entry.key);
       computer.taken_back.erase(entry.key);
     }
   }
   void ForgetStories(Computer& computer) const {
+    computer.all_read = false;
     for (auto& [key, row] : computer.rows) {
       computer.numbers[key] = base_ + computer.cursor;
       row.device = -1;
@@ -1761,6 +1802,10 @@ class World {
       if (step.action == Action::kSend) Say(Fits(computer.rows, step.key, *EntryRow(step.value)), computer, step.key, "a command that does not fit");
       if (step.action == Action::kSendDeletion) Say(Fits(computer.rows, step.key, *EntryDeletionRow(step.record)), computer, step.key, "a deletion that does not fit");
       too_full += step.reason == kEntryVaultFull;
+      if (step.reason == kEntryVaultFull) {
+        const auto here = input.here.find(step.key);
+        Say(!Fits(computer.rows, step.key, here != input.here.end() ? *EntryRow(here->second.value) : *EntryDeletionRow(step.record)), computer, step.key, "it is said that the vault is full, and there is room");
+      }
     }
     for (auto& [key, made] : computer.made) made.bytes = std::max(made.bytes, input.size.state_bytes);
     NoteEntryPlan(steps, &computer.notes);

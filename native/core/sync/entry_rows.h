@@ -9,8 +9,8 @@
 // command is taken back. Its number in the device's sequence is used all the same, by a command with no effect (EntryTakenBack), so that pins and tabs behind it go on. The Hub cannot ask
 // any of this, since it reads no command: a write that reaches it between that pull and the command is replaced unseen, and the computers that hold it ask.
 //
-// The protocol does not name these rows yet (row 2 of the plan: SPEC 6.15 and vectors/entry-records.json). The vectors will be read by test/vectors_more.cc and hold ReadEntryRow,
-// EntryOpsAllowed, EntryRowBytes and EntryFits (entry_sync.h). What is kept beside the state is this computer's own and is no part of the protocol.
+// The rows, the command and the one that takes its place are SPEC 6.15; test/vectors_more.cc holds them to vectors/entry-records.json. What is kept beside the state is this computer's own
+// and is no part of the protocol.
 #pragma once
 
 #include <cstddef>
@@ -31,11 +31,12 @@
 
 namespace crescent::sync {
 
-// Past these a row's story is given up, which costs questions and nothing else. They bound what another computer can make this one keep.
+// Past these a row's story is given up, which costs questions and nothing else. They bound what another computer can make this one keep. The row of each command that waits comes on top.
 inline constexpr size_t kMaxEntryRowsKept = 8192;
 inline constexpr size_t kMaxEntryVersionsKept = 8;
+inline constexpr size_t kMaxEntryKeysTakenBack = 8192;
 
-// Beside the state, in the same transaction (core.h: RowWatch): for each row this build knows, the journal number of its last write, the device that made it, and what is known of the
+// Beside the state, in the same transaction (core.h: RowWatch): for each `cfg.` row, the journal number of its last write, the device that made it, and what is known of the
 // versions before it. The name of the attempt of each entry command that waits, and the keys whose last command was taken back. A stored state has none of this.
 class EntryRows : public RowWatch {
  public:
@@ -56,7 +57,8 @@ class EntryRows : public RowWatch {
   // Fills `seq`, and `unseen` or `seen`, for the row of `key` that is in `confirmed`.
   void Tell(const std::string& key, const CollectionRecord& row, EntryRecord* record) const;
   // The command `id` is about to be made for this attempt, for the row of `key`; it is saved with the command. Forget: it was not made.
-  void Name(const std::string& id, const std::string& attempt, const std::string& key);
+  // `row`: the row it is made over, or none.
+  void Name(const std::string& id, const std::string& attempt, const std::string& key, const CollectionRecord* row);
   void Forget(const std::string& id);
   // Of the command `id`; "?" when it is not known.
   std::string AttemptOf(const std::string& id) const;
@@ -65,7 +67,7 @@ class EntryRows : public RowWatch {
   // Why the command `id` was taken back, in this run of the process: STALE_RECORD, VAULT_FULL, or UNSAFE_OP for one that was not Made. "" when it was not.
   std::string WhyTakenBack(const std::string& id) const;
   // The keys whose last command was taken back, and that were not written since. A row that is as it was does not say then that the command was dropped.
-  const std::set<std::string>& taken_back() const { return taken_back_; }
+  const std::vector<std::string>& taken_back() const { return taken_back_; }
 
  private:
   struct Row {
@@ -77,16 +79,27 @@ class EntryRows : public RowWatch {
     std::vector<std::string> versions;
     bool operator==(const Row&) const = default;
   };
+  struct Attempt {
+    std::string name, key;
+  };
+  // An entry command for the key waits. Its row is always kept, past the bound too: whether it was written since is asked before the command is sent, also after a restart.
+  bool Watched(const std::string& key) const;
+  bool Room(const std::string& key) const;
   int64_t LastWrite(const std::string& key, const CollectionRecord* row) const;
   std::string RefusalOf(const Crypto& crypto, const Replica& replica, const Replica::Pending& waits) const;
   std::string Write() const;
   bool Read(const std::string& text, int64_t cursor);
 
-  std::map<std::string, Row> rows_;              // by key; also of a row that vanished, so that it is not taken for a new one when it comes back
-  std::map<std::string, std::string> attempts_;  // command id -> attempt
-  std::set<std::string> taken_back_;             // keys
+  std::map<std::string, Row> rows_;              // by `cfg.` key, of every kind: a later build may know it. Also of a row that vanished, so that it is not taken for a new one when it comes back
+  std::map<std::string, Attempt> attempts_;      // by command id
+  // Keys, the one taken back last at the end. Past the bound the first ones go: a command is only made from a plan, and a plan looks at every key, so what was taken back long before the last
+  // command was planned again since. (Without the mark the plan sends such an entry again too, where there is room.)
+  std::vector<std::string> taken_back_;
   std::map<std::string, std::string> why_;       // command id -> why it was taken back; not kept
   int64_t loaded_at_ = 0;                        // the number of the state the replica was made from
+  // The number of the last state that was taken without what came before it: a snapshot, or one whose notes were lost. 0: every write since the vault began was read here. It is kept, so a
+  // restart does not raise it. Of a key that has no row and is not in `rows_`, nothing before it is known, and a new row of such a key is not the first.
+  int64_t known_from_ = 0;
   bool dirty_ = false;
   std::map<std::string, std::optional<std::string>> before_;  // the rows the command being applied names, with their versions before it; none: no row
 };
@@ -124,11 +137,12 @@ struct EntryOrder {
 };
 // "" when `args` are those arguments and nothing else. BAD_ARGS; UNSAFE_OP when the command is not the one EntryCommand makes, or EntryOpsAllowed refuses its ops.
 std::string ReadEntryOrder(const Json& args, EntryOrder* out);
-// Steps 4 to 6 of docs 1.4, on the state of this moment, right after a pull: QUEUE_BUSY, STALE_RECORD (the row is not the one of the plan, by its version or its journal number) or VAULT_FULL.
-// "" when the command may be made.
+// Steps 4 to 6 of docs 1.4, on the state of this moment, right after a pull: QUEUE_BUSY, STALE_RECORD (the row is not the one of the plan, by its version or its journal number, or cannot be used here) or VAULT_FULL.
+// Before them UNSAFE_OP, for a setting whose value the reader of settings.toml refuses. "" when the command may be made.
 std::string EntryOrderRefusal(const Crypto& crypto, const EntryOrder& order, const Replica& replica, const EntryRows& rows);
-// The command that takes the place of the command `id` when that is taken back: the deletion of a row that cannot be there, under a theme's key made from the id. Every reducer does nothing
-// for it and notes nothing, and every guard there has been lets it out. Is...: it is that very command.
+// The command that takes the place of the command `id` when that is taken back: the deletion of the tenth part of a theme, whose id is made from the command's. A theme has nine parts at
+// most, so nobody writes that row, also where a theme of that id is there (its head would be a valid key, and deleting it would delete the theme). Every reducer does nothing for it and
+// notes nothing, and every guard there has been lets it out. If a member wrote the row by hand, that loose part goes and nothing else. Is...: it is that very command.
 Json EntryTakenBack(const Crypto& crypto, const std::string& id);
 bool IsEntryTakenBack(const Crypto& crypto, const Json& command);
 // Step 7 without the sync: asks EntryOrderRefusal, and makes the command with its attempt in one transaction. {"ok":true,"commandId","deviceSeq"}, or a refusal. Throws what the core

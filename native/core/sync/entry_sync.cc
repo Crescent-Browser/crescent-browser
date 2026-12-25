@@ -61,12 +61,35 @@ bool ValueFits(EntryKind kind, const Json& value) {
   return value.is_object();
 }
 
+bool WidgetMayTravel(const Json& widget) {
+  if (!widget.is_object() || widget.Has("exec")) return false;
+  const Json* hidden = widget.Get("hidden");
+  const Json* source = widget.Get("source");
+  return (hidden && hidden->is_bool() && hidden->as_bool()) || (source && source->is_string() && source->as_string().rfind("mod:", 0) == 0);
+}
+bool ModeMayTravel(const Json& mode) {
+  if (!mode.is_object()) return false;
+  const std::vector<std::string>& synced = SyncedSettings();
+  if (const Json* settings = mode.Get("settings")) {
+    if (!settings->is_object()) return false;
+    for (const auto& [section, keys] : settings->members()) {
+      if (!keys.is_object()) return false;
+      for (const auto& [name, value] : keys.members()) {
+        if (std::find(synced.begin(), synced.end(), section + "." + name) == synced.end()) return false;
+      }
+    }
+  }
+  const Json* widgets = mode.Get("widget");
+  if (!widgets) return true;
+  return widgets->is_object() && std::all_of(widgets->members().begin(), widgets->members().end(), [](const Json::Member& widget) { return WidgetMayTravel(widget.second); });
+}
+
 EntryRecord::Kind ShapeOf(EntryKind kind, const Json& row) {
   using Kind = EntryRecord::Kind;
   if (!row.is_object()) return Kind::kUnsupported;
   const Json* version = row.Get("v");
   if (!version || !version->is_int() || version->as_int() != kEntryRowVersion) return Kind::kUnsupported;
-  if (const Json* value = row.Get("value")) return row.members().size() == 2 && ValueFits(kind, *value) && !HasNull(*value) ? Kind::kLive : Kind::kUnsupported;
+  if (const Json* value = row.Get("value")) return row.members().size() == 2 && ValueFits(kind, *value) && !HasNull(*value) && EntryMayTravel(kind, *value) ? Kind::kLive : Kind::kUnsupported;
   const Json* deleted = row.Get("deleted");
   const Json* hash = row.Get("hash");
   const bool tombstone = row.members().size() == 3 && deleted && deleted->is_bool() && deleted->as_bool() && hash && hash->is_string() && IsHash(hash->as_string());
@@ -93,6 +116,12 @@ bool IsText(const Json* value, const char* text) { return value && value->is_str
 // The row is the one a command was sent over, not written since. A row that was not there cannot have come and gone: rows are never deleted.
 bool NotWrittenSince(const EntrySent& sent, const EntryRecord& record, const std::string& version) {
   return sent.over == version && (version.empty() || (record.seq != 0 && record.seq == sent.over_seq));
+}
+
+// There is room for what a command would send of the entry now.
+bool SentFits(const EntryPlanInput& input, const std::string& key, const EntryHere* here, const EntryRecord& record) {
+  const std::optional<Json> row = here ? EntryRow(here->value) : EntryDeletionRow(record.version);
+  return row && EntryFits(input.size, record.bytes, key, *row);
 }
 
 EntryStep StepFor(const Crypto& crypto, const EntryPlanInput& input, const std::string& key, const EntryHere* here, const EntryRecord& record, const EntryNote& note) {
@@ -142,11 +171,11 @@ EntryStep StepFor(const Crypto& crypto, const EntryPlanInput& input, const std::
       const bool same_here = sent.version == (step.here.empty() ? std::string(kEntryDeleted) : step.here);
       if (!sent.queued || !same_here || record.taken_back) {
         step.note.sent.reset();
-      } else if (input.size.state_bytes >= sent.state_bytes) {
-        step.reason = kEntryVaultFull;  // it arrived and was dropped: again only after an edit, or when the state is smaller than it has been since
+      } else if (input.size.state_bytes >= sent.state_bytes && !SentFits(input, key, here, record)) {
+        step.reason = kEntryVaultFull;  // it arrived and was dropped: again only after an edit, or when there is room
         step.note.sent->state_bytes = input.size.state_bytes;
         return step;
-      }  // Else it is sent again, and remembered until that command is made (NoteEntrySent).
+      }  // Else it is sent again, and remembered until that command is made (NoteEntrySent). Where there is room it was not dropped for want of it: it was taken back, and nobody said so.
     } else {
       // Another version is there, or the same one written again. Whether it came after the one sent, or instead of it, cannot be told. An answer was for what was there before.
       step.note.base = kEntryUnsure;
@@ -194,8 +223,11 @@ EntryStep StepFor(const Crypto& crypto, const EntryPlanInput& input, const std::
       break;
     case Way::kSend: {
       const std::optional<Json> row = step.here.empty() ? EntryDeletionRow(step.record) : EntryRow(here->value);
+      const std::optional<EntryKey> parsed = ParseEntryKey(key);
       if (here && !here->problem.empty()) {
         step.reason = here->problem;
+      } else if (row && parsed && row->Has("value") && !EntryMayTravel(parsed->kind, *row->Get("value"))) {
+        step.reason = kEntryStaysHere;
       } else if (!row || !EntryOpsAllowed(OneOp(key, *row))) {
         step.reason = kEntryTooLarge;
       } else {
@@ -327,6 +359,12 @@ std::optional<EntryKey> ParseEntryKey(std::string_view key) {
   return std::nullopt;
 }
 
+bool EntryMayTravel(EntryKind kind, const Json& value) {
+  if (kind == EntryKind::kWidget) return WidgetMayTravel(value);
+  if (kind == EntryKind::kMode) return ModeMayTravel(value);
+  return true;
+}
+
 std::string FormatEntryKey(const EntryKey& key) {
   for (const KindName& name : kKindNames) {
     if (name.kind == key.kind) return std::string(kEntryPrefix) + name.name + "." + key.id;
@@ -375,13 +413,13 @@ std::optional<Json> EntryDeletionRow(const std::string& version) {
   return row;
 }
 
-int64_t EntryRowBytes(const std::string& key, const Json& row) { return static_cast<int64_t>(key.size() + CanonicalJson(row).size() + (sizeof(kScope) - 1) + 32); }
+int64_t EntryRowBytes(const std::string& key, const Json& row, std::string_view scope) { return static_cast<int64_t>(key.size() + CanonicalJson(row).size() + scope.size() + 32); }
 
 EntryRecord ReadEntryRow(const Crypto& crypto, const std::string& key, const Json& value, std::string_view scope) {
   EntryRecord record;
   record.kind = EntryRecord::Kind::kUnsupported;
   try {
-    record.bytes = EntryRowBytes(key, value);
+    record.bytes = EntryRowBytes(key, value, scope);
     const std::optional<EntryKey> parsed = ParseEntryKey(key);
     if (!parsed || scope != kScope) return record;
     const EntryRecord::Kind kind = ShapeOf(parsed->kind, value);

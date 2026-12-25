@@ -7,13 +7,14 @@
 #include <set>
 #include <utility>
 
+#include "native/core/sync/entry_adapter.h"
 #include "native/core/sync/theme_sync.h"
 
 namespace crescent::sync {
 
 namespace {
 
-constexpr int64_t kKeptVersion = 1;
+constexpr int64_t kKeptVersion = 2;  // 1 could say of a row after a snapshot that every version before it was seen. Any other than this one is not read: what it knew is lost
 constexpr char kSettings[] = "settings";
 constexpr char kUnknownAttempt[] = "?";
 constexpr char kLive[] = "live", kDeleted[] = "deleted", kUnsupported[] = "unsupported", kNone[] = "none";
@@ -141,13 +142,27 @@ bool ReadRecordJson(const Json& json, EntryRecord* out) {
   return true;
 }
 
-// Every op is on a `cfg.` row, and there is one.
+// Every op puts or deletes a `cfg.` row, and there is one.
 bool OnlyEntryRows(const Json& command) {
   const Json* ops = command.is_object() ? command.Get("ops") : nullptr;
   if (!ops || !ops->is_array() || ops->items().empty()) return false;
   return std::all_of(ops->items().begin(), ops->items().end(), [](const Json& op) {
-    return Str(op, "op").rfind("collection.", 0) == 0 && Str(op, "collection") == kSettings && IsEntryRowKey(Str(op, "key"));
+    const std::string name = Str(op, "op");
+    return (name == "collection.put" || name == "collection.delete") && Str(op, "collection") == kSettings && IsEntryRowKey(Str(op, "key"));
   });
+}
+
+// The row as this computer can use it. For a setting the reader of settings.toml has its say too: a live row that it refuses is not written over, and a value that it refuses is not sent. What a
+// widget and a mode may hold is ReadEntryRow's to say (EntryMayTravel). The other kinds have no adapter yet.
+EntryRecord ReadUsableRow(const Crypto& crypto, const std::string& key, const Json& value, std::string_view scope) {
+  static const EntryAdapter* const kReader = MakeSettingsAdapter().release();
+  EntryRecord record = ReadEntryRow(crypto, key, value, scope);
+  const std::optional<EntryKey> parsed = ParseEntryKey(key);
+  if (!parsed || !kReader->Owns(*parsed)) return record;
+  std::map<std::string, EntryRecord> one;
+  one[key] = std::move(record);
+  RefuseUnusableRecords(*kReader, &one);
+  return std::move(one[key]);
 }
 
 // The command as the core makes it of what `entryCommand` gives it.
@@ -188,9 +203,9 @@ void EntryRows::Load(const State& confirmed, int64_t cursor, const std::optional
   loaded_at_ = cursor;
   dirty_ = !kept || !Read(*kept, cursor);
   if (dirty_) return Rebuilt(confirmed, cursor);
-  // A row that is not in what was kept, although the state has it, is of a kind an earlier build did not know, or was one too many. Nothing is known of it.
+  // A row that is not in what was kept, although the state has it, was one too many. Nothing is known of it.
   for (const auto& [key, row] : SettingsOf(confirmed)) {
-    if (rows_.count(key) || rows_.size() >= kMaxEntryRowsKept || !ParseEntryKey(key)) continue;
+    if (!IsEntryRowKey(key) || rows_.count(key) || !Room(key)) continue;
     rows_[key].seq = cursor;
     dirty_ = true;
   }
@@ -200,9 +215,10 @@ void EntryRows::Rebuilt(const State& confirmed, int64_t cursor) {
   rows_.clear();
   before_.clear();
   loaded_at_ = cursor;
+  known_from_ = cursor;
   dirty_ = true;
   for (const auto& [key, row] : SettingsOf(confirmed)) {
-    if (rows_.size() < kMaxEntryRowsKept && ParseEntryKey(key)) rows_[key].seq = cursor;
+    if (IsEntryRowKey(key) && Room(key)) rows_[key].seq = cursor;
   }
 }
 
@@ -210,7 +226,6 @@ void EntryRows::Applying(const Crypto& crypto, const State& confirmed, const Jso
   before_.clear();
   const std::map<std::string, CollectionRecord>& settings = SettingsOf(confirmed);
   for (const std::string& key : EntryKeysOfCommand(command)) {
-    if (!ParseEntryKey(key)) continue;
     const auto row = settings.find(key);
     std::optional<std::string>& before = before_[key];
     if (row != settings.end()) before = ReadEntryRow(crypto, key, row->second.value, row->second.scope).version;
@@ -227,6 +242,8 @@ void EntryRows::Applied(const Crypto& crypto, const State& confirmed, const Appl
       if (const auto kept = rows_.find(key); kept != rows_.end()) {
         kept->second = Row();
         kept->second.seq = context.seq;
+      } else {
+        known_from_ = context.seq;  // (one too many to be kept)
       }
       dirty_ = true;
       continue;
@@ -234,9 +251,10 @@ void EntryRows::Applied(const Crypto& crypto, const State& confirmed, const Appl
     if (now->second.seq != context.seq) continue;  // dropped: the state was full, or the op is not one
     auto kept = rows_.find(key);
     if (kept == rows_.end()) {
-      if (rows_.size() >= kMaxEntryRowsKept) continue;
+      if (!Room(key)) continue;
       kept = rows_.emplace(key, Row()).first;
-      kept->second.whole = !before;
+      // It is the first write of the row only when every write since the vault began was read here. Else a row of before may have been deleted outright, unseen.
+      kept->second.whole = !before && known_from_ == 0;
     } else if (before) {
       Row& row = kept->second;
       const bool saw = (!row.writer.empty() && row.writer == context.device) || context.base_seq >= row.seq;
@@ -254,7 +272,7 @@ void EntryRows::Applied(const Crypto& crypto, const State& confirmed, const Appl
     if (row.versions.size() > kMaxEntryVersionsKept) row.versions.erase(row.versions.begin());
     row.seq = context.seq;
     row.writer = context.device;
-    taken_back_.erase(key);
+    Drop(&taken_back_, key);
     dirty_ = true;
   }
   before_.clear();
@@ -267,10 +285,23 @@ std::optional<std::string> EntryRows::ToSave(const Replica& replica) {
     if (!waits) dirty_ = true;
     it = waits ? std::next(it) : attempts_.erase(it);
   }
+  // The rows of commands that wait come on top of the bound. When those are gone, so is one row for each.
+  for (auto it = rows_.end(); rows_.size() > kMaxEntryRowsKept + attempts_.size() && it != rows_.begin();) {
+    --it;
+    if (Watched(it->first)) continue;
+    if (!SettingsOf(replica.confirmed()).count(it->first)) known_from_ = std::max(known_from_, it->second.seq);  // that it was there is known to nobody then
+    it = rows_.erase(it);
+    dirty_ = true;
+  }
   if (!dirty_) return std::nullopt;
   return Write();
 }
 void EntryRows::Saved() { dirty_ = false; }
+
+bool EntryRows::Watched(const std::string& key) const {
+  return std::any_of(attempts_.begin(), attempts_.end(), [&key](const auto& one) { return one.second.key == key; });
+}
+bool EntryRows::Room(const std::string& key) const { return rows_.size() < kMaxEntryRowsKept || Watched(key); }
 
 bool EntryRows::Asks(const Json& command) const { return OnlyEntryRows(command); }
 
@@ -280,7 +311,11 @@ std::optional<Json> EntryRows::Instead(const Crypto& crypto, const Replica& repl
   const std::string why = RefusalOf(crypto, replica, waits), id = Str(waits.command, "id");
   if (why.empty()) return std::nullopt;
   why_[id] = why;
-  taken_back_.merge(EntryKeysOfCommand(waits.command));  // also of a kind that only a later build knows, which may run here again
+  for (const std::string& key : EntryKeysOfCommand(waits.command)) {  // also of a kind that only a later build knows, which may run here again
+    Drop(&taken_back_, key);
+    taken_back_.push_back(key);
+  }
+  if (taken_back_.size() > kMaxEntryKeysTakenBack) taken_back_.erase(taken_back_.begin(), taken_back_.end() - static_cast<std::ptrdiff_t>(kMaxEntryKeysTakenBack));
   dirty_ = true;
   return EntryTakenBack(crypto, id);
 }
@@ -293,11 +328,12 @@ bool EntryRows::Made(const Json& command) const {
   return CanonicalJson(command) == CanonicalJson(Whole(EntryCommand(Str(op, "key"), *op.Get("value")), id));
 }
 
-// The number of the last write of the row, or of the state it was loaded with; also of a row that vanished.
+// The number of the last write of the row, or of the state it was loaded with; also of a row that vanished. Of a key that nothing is known of and that has no row: the number of the state
+// before which nothing is known. The key can have been written and deleted outright until then.
 int64_t EntryRows::LastWrite(const std::string& key, const CollectionRecord* row) const {
   const auto kept = rows_.find(key);
   if (kept != rows_.end()) return kept->second.seq;
-  return row ? std::max(row->seq, loaded_at_) : 0;
+  return row ? std::max(row->seq, loaded_at_) : known_from_;
 }
 
 // The conditions of EntryOrderRefusal once more, for a command that was made. It was made on the state at `base_seq` and only if they were met there, so a row that was not written since
@@ -309,8 +345,9 @@ std::string EntryRows::RefusalOf(const Crypto& crypto, const Replica& replica, c
   const State& state = replica.confirmed();
   const auto row = SettingsOf(state).find(key);
   const CollectionRecord* now = row == SettingsOf(state).end() ? nullptr : &row->second;
+  if (ReadUsableRow(crypto, key, *op.Get("value"), Str(op, "scope")).kind == EntryRecord::Kind::kUnsupported) return "UNSAFE_OP";
   if (LastWrite(key, now) > waits.base_seq) return "STALE_RECORD";
-  if (now && ReadEntryRow(crypto, key, now->value, now->scope).kind == EntryRecord::Kind::kUnsupported) return "STALE_RECORD";
+  if (now && ReadUsableRow(crypto, key, now->value, now->scope).kind == EntryRecord::Kind::kUnsupported) return "STALE_RECORD";
   return EntryFits(SizeOf(state), now ? now->size : 0, key, *op.Get("value")) ? std::string() : std::string("VAULT_FULL");
 }
 
@@ -330,19 +367,26 @@ std::string EntryRows::Write() const {
     rows.Set(key, std::move(one));
   }
   Json attempts = Json::MakeObject();
-  for (const auto& [id, attempt] : attempts_) attempts.Set(id, attempt);
+  for (const auto& [id, attempt] : attempts_) {
+    Json one = Json::MakeObject();
+    one.Set("a", attempt.name);
+    one.Set("k", attempt.key);
+    attempts.Set(id, std::move(one));
+  }
   Json kept = Json::MakeObject();
   kept.Set("v", kKeptVersion);
   kept.Set("rows", std::move(rows));
+  kept.Set("from", known_from_);
   kept.Set("attempts", std::move(attempts));
-  kept.Set("back", Texts({taken_back_.begin(), taken_back_.end()}));
+  kept.Set("back", Texts(taken_back_));
   return CanonicalJson(kept);
 }
 
 bool EntryRows::Read(const std::string& text, int64_t cursor) {
   std::map<std::string, Row> read;
-  std::map<std::string, std::string> names;
+  std::map<std::string, Attempt> names;
   std::vector<std::string> back;
+  int64_t from = 0;
   try {
     const Json json = ParseJson(text);
     const Json* version = json.is_object() ? json.Get("v") : nullptr;
@@ -350,7 +394,8 @@ bool EntryRows::Read(const std::string& text, int64_t cursor) {
     const Json* attempts = json.is_object() ? json.Get("attempts") : nullptr;
     const Json* taken = json.is_object() ? json.Get("back") : nullptr;
     if (!version || !version->is_int() || version->as_int() != kKeptVersion || !rows || !rows->is_object() || !attempts || !attempts->is_object() || !taken || !ReadTexts(*taken, &back)) return false;
-    if (rows->members().size() > kMaxEntryRowsKept || back.size() > kMaxEntryRowsKept) return false;
+    if (!ReadCount(json, "from", &from) || from > cursor) return false;
+    if (rows->members().size() > kMaxEntryRowsKept + attempts->members().size() || back.size() > kMaxEntryKeysTakenBack) return false;
     for (const auto& [key, one] : rows->members()) {
       Row row;
       if (!one.is_object() || !ReadCount(one, "s", &row.seq) || row.seq > cursor) return false;
@@ -362,15 +407,17 @@ bool EntryRows::Read(const std::string& text, int64_t cursor) {
       read[key] = std::move(row);
     }
     for (const auto& [id, attempt] : attempts->members()) {
-      if (!attempt.is_string() || !IsEntryAttempt(attempt.as_string())) return false;
-      names[id] = attempt.as_string();
+      const std::string name = Str(attempt, "a"), key = Str(attempt, "k");
+      if (!IsEntryAttempt(name) || !IsEntryRowKey(key)) return false;
+      names[id] = {name, key};
     }
   } catch (const ProtocolError&) {
     return false;
   }
   rows_ = std::move(read);
   attempts_ = std::move(names);
-  taken_back_ = {back.begin(), back.end()};
+  taken_back_ = std::move(back);
+  known_from_ = from;
   return true;
 }
 
@@ -387,15 +434,20 @@ void EntryRows::Tell(const std::string& key, const CollectionRecord& row, EntryR
   }
 }
 
-void EntryRows::Name(const std::string& id, const std::string& attempt, const std::string& key) {
-  attempts_[id] = attempt;
-  taken_back_.erase(key);
+void EntryRows::Name(const std::string& id, const std::string& attempt, const std::string& key, const CollectionRecord* row) {
+  // The number the command is made over is kept, also of a row that was one too many: at the next start it would be the one of a later state.
+  if (row && !rows_.count(key)) {
+    const int64_t seq = LastWrite(key, row);
+    rows_[key].seq = seq;
+  }
+  attempts_[id] = {attempt, key};
+  Drop(&taken_back_, key);
   dirty_ = true;
 }
 void EntryRows::Forget(const std::string& id) { attempts_.erase(id); }
 std::string EntryRows::AttemptOf(const std::string& id) const {
   const auto found = attempts_.find(id);
-  return found == attempts_.end() ? std::string(kUnknownAttempt) : found->second;
+  return found == attempts_.end() ? std::string(kUnknownAttempt) : found->second.name;
 }
 
 // ---- entryRecords ----
@@ -437,7 +489,7 @@ Json EntryRecordsAnswer(const Crypto& crypto, const std::string& vault, const Re
   r.Set("stateBudget", size.state_budget);
   r.Set("rows", std::move(list));
   r.Set("other", Texts({other.begin(), other.end()}));
-  r.Set("takenBack", Texts({rows.taken_back().begin(), rows.taken_back().end()}));
+  r.Set("takenBack", Texts(rows.taken_back()));
   return r;
 }
 
@@ -531,6 +583,7 @@ std::string ReadEntryOrder(const Json& args, EntryOrder* out) {
 }
 
 std::string EntryOrderRefusal(const Crypto& crypto, const EntryOrder& order, const Replica& replica, const EntryRows& rows) {
+  if (ReadUsableRow(crypto, order.key, order.row, "all").kind == EntryRecord::Kind::kUnsupported) return "UNSAFE_OP";
   if (!replica.pending().empty()) return "QUEUE_BUSY";
   const State& state = replica.confirmed();
   const std::map<std::string, CollectionRecord>& settings = SettingsOf(state);
@@ -538,7 +591,7 @@ std::string EntryOrderRefusal(const Crypto& crypto, const EntryOrder& order, con
   int64_t bytes_now = 0;
   EntryRecord now;
   if (row != settings.end()) {
-    now = ReadEntryRow(crypto, order.key, row->second.value, row->second.scope);
+    now = ReadUsableRow(crypto, order.key, row->second.value, row->second.scope);
     rows.Tell(order.key, row->second, &now);
     bytes_now = row->second.size;
     // The same version written once more is another row: what the person said was not about that one.
@@ -552,10 +605,11 @@ std::string EntryOrderRefusal(const Crypto& crypto, const EntryOrder& order, con
 }
 
 Json EntryTakenBack(const Crypto& crypto, const std::string& id) {
+  static_assert(kMaxThemeParts == 9, "the part one past the last is the only one that no theme has and that every guard still lets out");
   Json op = Json::MakeObject();
   op.Set("op", "collection.delete");
   op.Set("collection", kSettings);
-  op.Set("key", kThemeKeyPrefix + Hex(crypto.Sha256(ToBytes("crescent/entry-taken-back/" + id))).substr(0, 32));
+  op.Set("key", kThemeKeyPrefix + Hex(crypto.Sha256(ToBytes("crescent/entry-taken-back/" + id))).substr(0, 32) + ":" + std::to_string(kMaxThemeParts));
   Json actor = Json::MakeObject();
   actor.Set("type", "user");
   actor.Set("name", kEntryActorName);
@@ -575,7 +629,9 @@ Json MakeEntryCommand(const EntryOrder& order, DeviceCore* core, EntryRows* rows
   const std::string id = core->NewId();
   Json command = order.command;
   command.Set("id", id);
-  rows->Name(id, order.attempt, order.key);
+  const std::map<std::string, CollectionRecord>& settings = SettingsOf(core->replica()->confirmed());
+  const auto row = settings.find(order.key);
+  rows->Name(id, order.attempt, order.key, row == settings.end() ? nullptr : &row->second);
   Json made;
   try {
     made = core->Command(command);
