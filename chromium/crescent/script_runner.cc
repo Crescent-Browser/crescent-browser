@@ -256,6 +256,11 @@ class ScriptRunnerImpl : public base::RefCountedDeleteOnSequence<ScriptRunnerImp
     Terminate(run, *running->second, Why::kCancelled, Now());
   }
 
+  void CancelUnlessStarted(uint64_t run) {
+    DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+    if (!running_.contains(run)) Cancel(run);
+  }
+
  private:
   friend class base::RefCountedDeleteOnSequence<ScriptRunnerImpl>;
   friend class base::DeleteHelper<ScriptRunnerImpl>;
@@ -728,6 +733,11 @@ uint64_t ScriptRunner::Run(ScriptRequest request, base::OnceCallback<void(Script
 void ScriptRunner::Cancel(uint64_t run) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   if (impl_ && started_) impl_->monitor()->PostTask(FROM_HERE, base::BindOnce(&ScriptRunnerImpl::Cancel, impl_, run));
+}
+
+void ScriptRunner::CancelUnlessStarted(uint64_t run) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  if (impl_ && started_) impl_->monitor()->PostTask(FROM_HERE, base::BindOnce(&ScriptRunnerImpl::CancelUnlessStarted, impl_, run));
 }
 
 void ScriptRunner::Quit() {

@@ -423,19 +423,26 @@ void Programs() {
   g_section = "programs";
   const LayoutResolved r = Resolve(Widget("b", "sidebar.bottom") + "[widget.a]\nslot = \"sidebar.top\"\nexec = [\"{path:tools}/run\", \"-h\"]\norder = -1\nhidden = true\n"
                                    "[widget.none]\nhidden = true\n");
-  const std::vector<ProgramEntry> programs = LayoutProgramEntries(r);
+  const std::vector<ProgramEntry> programs = LayoutProgramEntries(r, "", {{"b", "/config/scripts/prs"}, {"gone", "/x"}});
   Check(programs.size() == 2, "one for each widget, none for a hide");
   if (programs.size() != 2) return;
   Check(programs[0].kind == "widget" && programs[0].id == "a" && programs[0].file == "layout.toml" && programs[0].program == "{path:tools}/run", "the first, a hidden one");
   Check(programs[1].id == "b" && programs[1].program == "scripts/prs", "the second");
-  for (const ProgramEntry& program : programs) {
-    CheckEq(program.skipped, "Crescent does not run widget programs yet", program.id + " does not run");
-    Check(!program.last_run && program.resolved.empty(), "and has no run");
-  }
+  CheckEq(programs[0].skipped, "the widget is hidden", "a hidden widget runs nothing");
+  CheckEq(programs[1].skipped, "", "the other runs");
+  Check(programs[0].resolved.empty() && programs[1].resolved == "/config/scripts/prs" && !programs[1].last_run, "with the path the runner found");
+  const std::vector<ProgramEntry> off = LayoutProgramEntries(r, "Turn on Run my programs in Settings > Advanced", {});
+  CheckEq(off.at(1).skipped, "Turn on Run my programs in Settings > Advanced", "with the switch off each says so");
+  CheckEq(off.at(0).skipped, "the widget is hidden", "but a hidden one says that it is hidden");
+  // One that waits for a place of this computer says which.
+  const LayoutResolved waits = Resolve("[widget.a]\nslot = \"sidebar.top\"\nexec = [\"{path:tools}/run\"]\n");
+  Check(waits.widgets.size() == 1 && waits.widgets[0].inert && !waits.widgets[0].status.empty(), "the place is not known");
+  const std::vector<ProgramEntry> waiting = LayoutProgramEntries(waits, "off", {});
+  Check(waiting.size() == 1 && waiting[0].skipped == waits.widgets[0].status, "and that is the reason, also with the switch off");
   const CombinedLayout mine = CombineLayoutFiles(ParseOrDie(Widget("a")), ParseOrDie(Widget("z")), kRuns);
-  const std::vector<ProgramEntry> both = LayoutProgramEntries(mine.resolved);
+  const std::vector<ProgramEntry> both = LayoutProgramEntries(mine.resolved, "", {});
   Check(both.size() == 2 && both[0].file == "layout.toml" && both[1].file == "local/layout.toml", "each widget is listed with the file that declared it");
-  CheckEq(BuildProgramsJson({programs[1]}), "[\n    {\"kind\": \"widget\", \"id\": \"b\", \"file\": \"layout.toml\", \"program\": \"scripts/prs\", \"skipped\": \"Crescent does not run widget programs yet\"}\n  ]",
+  CheckEq(BuildProgramsJson({programs[1]}), "[\n    {\"kind\": \"widget\", \"id\": \"b\", \"file\": \"layout.toml\", \"program\": \"scripts/prs\"}\n  ]",
           "as config-status.json writes it");
 }
 
@@ -710,7 +717,7 @@ void Shipped(const std::string& path) {
   Check(parsed.value.size() == 0, "every line is a comment");
   const std::string mine = UserExample(kLayoutFileName, text);
   Check(mine.rfind("# Your own layout.toml for Crescent Browser.", 0) == 0, "Copy example gives it the person's header");
-  Check(mine.find("NOT RUN YET") != std::string::npos, "the shipped file and the person's copy say that programs are not run");
+  Check(mine.find("Run my programs") != std::string::npos && mine.find("NOT RUN YET") == std::string::npos, "the shipped file and the person's copy say what lets a program run");
   // Uncommented, what the file shows is good: from the first "# [widget." up to the example script, each "# " line is a line of the example.
   const size_t start = text.find("\n# [widget.");
   const size_t stop = text.find("\n# scripts/");

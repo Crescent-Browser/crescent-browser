@@ -44,7 +44,7 @@ bool HasUnsafeWidgetCharacter(std::string_view text) {
 
 bool WidgetRow::SameAction(const WidgetRow& other) const {
   return layout_id == other.layout_id && extension_id == other.extension_id && mod_id == other.mod_id && widget_id == other.widget_id && generation == other.generation &&
-         click == other.click && open == other.open;
+         click == other.click && open == other.open && program == other.program && program_click == other.program_click && on_click == other.on_click;
 }
 
 ModWidgetContent::ModWidgetContent() = default;
