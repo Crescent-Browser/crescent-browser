@@ -356,8 +356,10 @@ class ArchiveElsewhere {
   void Ask(const ArchiveElsewhereAsk& ask) {
     const Place place = WhereThisComputerStands();
     const int64_t now = NowSinceEpoch();
-    if (!Enabled() || !known_ || !place.available || place.moving || place.library != library_ ||
-        sync::ArchiveOfferOf(records_, memory_, ask.device, ask.tab, /*silent=*/false, now) != sync::ArchiveOffer::kAsk) return;
+    const bool ready = Enabled() && known_ && place.available && !place.moving && place.library == library_;
+    const sync::ArchiveOffer offer = ready ? sync::ArchiveOfferOf(records_, memory_, ask.device, ask.tab, /*silent=*/false, now) : sync::ArchiveOffer::kNone;
+    if (offer == sync::ArchiveOffer::kNone) Tell(archive_elsewhere::NotSentText(ask.title));
+    if (offer != sync::ArchiveOffer::kAsk) return;
     const sync::ArchiveRequest request = sync::MakeArchiveRequest(crypto_, ask.tab, ask.device, ask.url, records_.self, now);
     memory_.asked[request.key] = {request, ask.title, ask.url, ask.name, ask.folder, ask.space, false};
     sending_.insert(request.key);
@@ -642,11 +644,11 @@ class ArchiveElsewhere {
     if (!plan.told.empty() || !plan.forget.empty()) Changed();
   }
 
-  // The page in the Archive of the Profile and Space the row was in, so that the person who archived it finds it. False when that Profile is not open now.
+  // The page in the Archive of the Profile and Space the row was in, so that the person who archived it finds it. False when that Profile is not open now (one that is gone is waited for a month).
   static bool ListInArchiveHere(const sync::ArchiveAsked& asked) {
     auto* manager = g_browser_process->profile_manager();
-    Profile* profile = manager ? manager->GetProfileByPath(manager->user_data_dir().AppendASCII(asked.folder)) : nullptr;
-    if (!profile) return false;
+    Profile* profile = manager ? manager->GetProfileByPath(manager->user_data_dir().Append(base::FilePath::FromUTF8Unsafe(asked.folder))) : nullptr;
+    if (!profile) return asked.request.at < NowSinceEpoch() - 30 * sync::kArchiveDayMs;
     PrefService* prefs = profile->GetPrefs();
     const auto* preference = prefs->FindPreference(kImportedArchivePref);
     if (!preference || !preference->IsUserModifiable()) return true;
