@@ -5,8 +5,9 @@
 //   2. start with a window of the SECOND Profile only: sync must run (the account's Profile is loaded with no window), what changes here and on the Hub travels, and no window of the account's Profile is made;
 //   3. two Profiles signed in to the same account: sync goes on;
 //   4. a person who does not sync: a browser with two Profiles and no account loads no other Profile and writes nothing in it.
-// Usage: node tools/chromium-account-launch-qa.mjs <browser binary> --dev-hub <crescent_dev_hub binary>
-import {spawn} from 'node:child_process';
+// Usage: node tools/chromium-account-launch-qa.mjs <browser binary> --dev-hub <crescent_dev_hub binary> [--measure]
+// --measure: after the join, five starts with a window of the second Profile only (time to the first page, memory of all processes after 30 s), then two quiet minutes (looks, applies, sends, files written).
+import {execFileSync, spawn} from 'node:child_process';
 import {randomUUID} from 'node:crypto';
 import {cp, mkdtemp, mkdir, readFile, readdir, rm, stat, writeFile} from 'node:fs/promises';
 import {createServer} from 'node:net';
@@ -147,6 +148,31 @@ try {
   record('Local State records the Profile the account is signed in on, and the pairing', Object.keys(state.crescent?.profile_accounts ?? {}).includes('Default') && Object.keys(state.crescent?.account_replicas ?? {}).length > 0,
     JSON.stringify(Object.keys(state.crescent?.profile_accounts ?? {})));
 
+  if (process.argv.includes('--measure')) {
+    const rssMb = () => Math.round(execFileSync('ps', ['-axo', 'pgid=,rss=']).toString().split('\n').map(l => l.trim().split(/\s+/).map(Number)).filter(([g]) => g === browser.pid).reduce((sum, [, r]) => sum + (r || 0), 0) / 1024);
+    const runs = [];
+    for (let i = 0; i < 5; i++) {
+      await rm(files.trace, {force: true});
+      const t0 = Date.now();
+      await start(second);
+      await until(async () => (await targets().catch(() => [])).length > 0, 'a window', 60000, 25);
+      const firstMs = Date.now() - t0;
+      await pause(30000);
+      runs.push({firstMs, rssMb: rssMb()});
+      if (i < 4) await quit();
+    }
+    const from = (await lines()).length, marker = join(dir, 'marker');
+    await writeFile(marker, '');
+    await pause(120000);
+    const events = (await lines()).slice(from), count = name => events.filter(e => e.event === name).length;
+    const written = Number(execFileSync('sh', ['-c', `find "${profileDir}" -type f -newer "${marker}" | wc -l`]).toString().trim());
+    const median = key => runs.map(r => r[key]).sort((a, b) => a - b)[2];
+    console.log('MEASURE ' + JSON.stringify({firstPageMs: median('firstMs'), rssMb: median('rssMb'), runs, quiet: {looks: count('look'), pulls: count('pull'), applied: count('applied'), published: count('published'), filesWritten: written}}));
+    await quit();
+    record('measured', true);
+    throw {done: true};
+  }
+
   // ---- 2. a window of the second Profile only ----
   const fromHub = async (tag, k) => {
     const url = `https://example.com/from-hub/${tag}`;
@@ -209,7 +235,7 @@ try {
   await other.stop(); await pause(1500);
   record('a person who does not sync: the other Profile is not loaded and nothing is written in it', before === after && beforeMtime === afterMtime, before === after ? '' : 'files: ' + after);
 } catch (error) {
-  record('the run went to its end', false, String(error.message ?? error).slice(0, 1500));
+  if (!error.done) record('the run went to its end', false, String(error.message ?? error).slice(0, 1500));
 } finally {
   console.log(`\n${results.filter(Boolean).length} of ${results.length} checks passed; data in ${dir}`);
   try { await browser?.stop(); } catch {}
