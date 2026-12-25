@@ -121,10 +121,12 @@ try {
     const made = await until(async () => (await trace()).slice(mark).find(e => e.event === 'qa-edits'), 'the browser made the deletion', 300);
     await pause(1000);
     const t0 = Date.now();
-    for (const t of (await targets()).filter(t => t.browserContextId === inSecond.browserContextId)) await cdp.send('Target.closeTarget', {targetId: t.targetId});
-    const left = (await targets()).filter(t => t.browserContextId === inSecond.browserContextId).length;
+    const open = async () => (await targets()).filter(t => t.browserContextId === inSecond.browserContextId);
+    // (closing the last page leaves a blank one; closing that one closes the window)
+    const closed = await waited(async () => { for (const t of await open()) await cdp.send('Target.closeTarget', {targetId: t.targetId}).catch(() => {}); await pause(300); return (await open()).length === 0; }, 10000, 100);
     const there = await waited(async () => !await has('pin', doomed), 120000, 250);
-    took.push(made.made === 1 && left === 0 && there !== null ? (Date.now() - t0) / 1000 : null);
+    console.log(`     round ${round}: made ${made.made}, pages left ${(await open()).map(t => t.url).join(' ') || 'none'}, on the Hub ${there === null ? 'not' : 'yes'}`);
+    took.push(made.made === 1 && closed !== null && there !== null ? (Date.now() - t0) / 1000 : null);
     await stop();
   }
   record('a deletion made just before its Profile\'s last window closed is on the Hub within 15 s, 3 times', took.every(t => t !== null && t < 15), took.join(' '));
