@@ -1174,6 +1174,7 @@ void SpacePictures() {
   start.restored_by_session = true;
   start.last_exit_crashed = true;
   start.front_known = true;
+  start.opened_at_start = true;
   start.first_restore_of_profile = true;
   CHECK(crescent::ShouldHideAfterCrash(start));
   auto without = [&](auto change) {
@@ -1188,6 +1189,7 @@ void SpacePictures() {
   CHECK(!without([](auto& f) { f.hidden_mark = true; }));            // Hidden by its own mark, on its own path.
   // The exit type stays "crashed" all run: a Profile opened later (picker, Dock) and restored from its bubble is not
   // that Profile's first restore of the run, so its windows are never hidden.
+  CHECK(!without([](auto& f) { f.opened_at_start = false; }));       // Opened later, from a menu or by its Space: asked for.
   CHECK(!without([](auto& f) { f.first_restore_of_profile = false; }));
   CHECK(crescent::kFirstRestoreWindowMs >= 500 && crescent::kFirstRestoreWindowMs <= 5000);
   // A swap that left the target inactive still makes it the last active browser, but never pulls Crescent forward.

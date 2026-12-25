@@ -211,7 +211,7 @@ MovePage RetainedPinInAMove(bool favorite, bool is_pin_address);
 //   3. only then the old Profile loses it, and its Preferences are committed;
 //   4. only then the journal is cleared and committed.
 // A move taken back (it did not finish) undoes step 2 the same way: the receiving Profile's copy goes, is committed, and only then the journal is cleared.
-// The moved pins are tabs of the receiving Profile, kept by its session writer, which writes on a 2.5 s timer after a change (Chromium's CommandStorageManager). A crash in that time would leave
+// The moved pins are tabs of the receiving Profile, kept by its session writer, which writes on a half-second timer after a change (Chromium's CommandStorageManager). A crash in that time would leave
 // the receiving Profile with the Space and without its pins once the old Profile has lost both. So after the pins are in its tab strip the move makes the session write NOW and waits until the
 // backend has appended it without an error (kReceivingSessionWritten), and only then does the old Profile lose the Space. Until then a crash leaves the Space in both registries, and the start
 // takes the move back (the old Profile has all of it).
@@ -249,7 +249,7 @@ enum class MoveStep {
   kJournalCommitted,    // ... and on disk
   kReceivingAdopted,    // the receiving Profile's Preferences, in memory
   kReceivingCommitted,
-  kReceivingSessionWritten,  // the moved pins are in the receiving Profile's session file (it writes on a 2.5 s timer; the move makes it write now and waits for it)
+  kReceivingSessionWritten,  // the moved pins are in the receiving Profile's session file (it writes on a half-second timer; the move makes it write now and waits for it)
   kOldRemoved,          // the old Profile's Preferences, in memory
   kOldCommitted,
   kReceivingUndone,     // a move taken back: the receiving Profile's copy, gone in memory

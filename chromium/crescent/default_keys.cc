@@ -137,7 +137,8 @@ std::vector<RegistryKey> MacHiddenKeys() {
     if (!number) continue;
     const bool menu_runs_first = std::ranges::find(kMacMenuKeyCommands, command.id) != std::end(kMacMenuKeyCommands) && !MacMenuOnlyShowsKey(*number);
     const auto chords = config::SplitChords(command.macos);
-    for (size_t i = menu_runs_first ? 1 : 0; i < chords.size(); ++i) {
+    const bool also_hidden = std::ranges::find(kMacMenuKeysAlsoHidden, command.id) != std::end(kMacMenuKeysAlsoHidden);
+    for (size_t i = menu_runs_first && !also_hidden ? 1 : 0; i < chords.size(); ++i) {
       if (std::ranges::any_of(kMacKeysTheMenuAnswers,
                               [&](const MenuAnswersKey& menu) { return menu.id == command.id && menu.chord == chords[i]; })) {
         continue;

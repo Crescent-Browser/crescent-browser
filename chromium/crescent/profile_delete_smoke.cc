@@ -186,7 +186,7 @@ void Reconciling() {
 // values from the last forced commit to now (the browser's own timer may commit any file at any time, up to ten seconds after a change, and a forced commit is the only thing that says a
 // value is on disk).
 // The fourth file is the receiving Profile's session, which holds the moved pins ("pins") once they are in its tab strip and has them on disk only when its writer has run: Chromium's timer
-// (2.5 s after a change, at any point of the walk) or the move's own forced write (MoveStep::kReceivingSessionWritten).
+// (half a second after a change, at any point of the walk) or the move's own forced write (MoveStep::kReceivingSessionWritten).
 enum File { kLocal = 0, kReceiving = 1, kOld = 2, kSession = 3 };
 using Registry = std::set<std::string>;
 struct Disk {
@@ -459,7 +459,7 @@ void TheWritesOfAMove() {
             !PreferencesHaveSpace("{\"crescent\":{\"workspace_registry\":{\"version\":1,\"spaces\":[{\"id\":\"a\",\"name\":\"Home\"}]}}}", "b") && !PreferencesHaveSpace("{}", "b") && !PreferencesHaveSpace("", "b"),
         "a Preferences text has the Space when its registry lists the id");
 
-  // The moved pins are in the receiving Profile's tab strip and its session writer saves them on a 2.5 s timer: a move that lets the old Profile lose the Space before the session is written (the
+  // The moved pins are in the receiving Profile's tab strip and its session writer saves them on a half-second timer: a move that lets the old Profile lose the Space before the session is written (the
   // order of the build under the third review) has a crash point with the Space in the receiving Profile and the pins nowhere. The walk sees it; with the forced write it does not.
   {
     using S = MoveStep;

@@ -162,7 +162,10 @@ ShortcutResolution ResolveMacShortcut(NSEvent* event, int default_command) {
   if ((keys.empty() && file.keys.empty()) || !g_browser_process->GetFeatures()) return {false, fallback};
   auto* collection = GlobalBrowserCollection::GetInstance();
   if (!collection) return {false, fallback};
-  auto* browser = collection->FindBrowserWithWindow(gfx::NativeWindow(event.window));
+  // The command bar, a menu or a popup over the page is a window of its own, on its browser's: the person's keys hold there too.
+  BrowserWindowInterface* browser = nullptr;
+  for (NSWindow* window = event.window; window && !browser; window = window.parentWindow)
+    browser = collection->FindBrowserWithWindow(gfx::NativeWindow(window));
   if (!browser || browser->GetType() != BrowserWindowInterface::TYPE_NORMAL) return {false, fallback};
   const auto accelerator = AcceleratorWithHeldFn(EventAccelerator(event), event, file);
   auto resolved = ResolveBoundShortcut(keys, file, accelerator, fallback);
