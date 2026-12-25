@@ -131,6 +131,13 @@ const PageSession* PageSessions::HolderOf(std::string_view live) const {
   return nullptr;
 }
 
+const PageSession* PageSessions::ByHolder(std::string_view holder) const {
+  for (const auto& [key, session] : sessions_) {
+    if (session.holder() == holder) return &session;
+  }
+  return nullptr;
+}
+
 PageSession* PageSessions::Start(const std::string& profile_dir, const std::string& name, const std::string& key, int64_t now_ms) {
   if (PageSession* found = Find(profile_dir, name)) return found;
   if (CountOf(profile_dir) >= kMaxSessionsPerProfile) return nullptr;

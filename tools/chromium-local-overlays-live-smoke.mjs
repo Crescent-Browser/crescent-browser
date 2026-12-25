@@ -13,11 +13,13 @@
 //   anEqualEntryIsAnother     the shared table's very words in local/live-folders.toml: its program runs at once, declared by that file.
 //   theSharedOnesComeBack     with the three local files deleted, and no restart: the key opens the shared page, the key of the local command opens nothing, a download goes
 //                             to the shared rule's folder, and the shared Live Folder's program runs again, though the words are the same.
+//   aLiveFolderWaitsForItsPlace  a Live Folder whose program is {path:tools}/placed says which place it waits for and runs nothing; with the place in local/paths.toml, and no
+//                             other change, its program runs.
 //   nothingWasWritten         the shared files are byte for byte what they were.
 //
 // Rules of the run: the browser is always --headless=new, so no window is ever shown. HOME, the browser's data folder and the config folder are made new in a temporary
 // folder for the run and removed at the end; no real Profile or default folder is read or written. The browser reaches this computer only (ONLY_LOCAL_HOSTS). Run my programs
-// is on, and the only programs are two scripts of this run, which leave a file in that folder and print one address of this computer. No hub and no other computer takes part.
+// is on, and the only programs are three scripts of this run, which leave a file in that folder and print one address of this computer. No hub and no other computer takes part.
 // Only the browser this run started is ended, also when the run is stopped (SIGINT, SIGTERM).
 import assert from 'node:assert/strict';
 import {execFile} from 'node:child_process';
@@ -64,8 +66,10 @@ const liveFolder = (id, program) => `[live.${id}]\nname = "${id}"\nspace = "Work
 const rule = folder => `[download.papers]\ntype = "pdf"\nfolder = "~/${folder}"\n`;
 // Each program of a Live Folder says that it ran, and prints one page.
 const ran = program => resolve(scratch, program + '-ran');
-for (const program of ['shared', 'local']) {
-  const path = resolve(config, 'scripts', program);
+const tools = resolve(scratch, 'tools');  // outside the config folder: a place of local/paths.toml
+await mkdir(tools);
+for (const program of ['shared', 'local', 'placed']) {
+  const path = resolve(program === 'placed' ? tools : resolve(config, 'scripts'), program);
   await writeFile(path, `#!/bin/sh\ntouch "${ran(program)}"\necho '${JSON.stringify([{title: program, url: url('live-' + program)}])}'\n`);
   await chmod(path, 0o755);
 }
@@ -212,6 +216,18 @@ try {
     assert.ok(await exists(ran('shared')), 'the shared program did not run');
     return {opened};
   });
+  await check('aLiveFolderWaitsForItsPlace', async () => {
+    const said = async () => ((await status()).programs || []).find(program => program.kind === 'live_folder' && program.id === 'placed')?.skipped;
+    await save({'local/live-folders.toml': '[live.placed]\nname = "placed"\nspace = "Work"\nrun = ["{path:tools}/placed"]\n'});
+    const waits = await waitFor(said, 'the program that waits for a place is not listed as one');
+    assert.equal(waits, 'choose a folder for `tools` on this computer');
+    assert.ok(!await exists(ran('placed')), 'the program ran with no place');
+    await save({'local/paths.toml': `[paths]\ntools = ${JSON.stringify(tools)}\n`});
+    await waitFor(() => exists(ran('placed')), 'the program did not run from its place', 90000);
+    await waitFor(async () => !await said(), 'the program is still said to wait');
+    for (const name of ['local/live-folders.toml', 'local/paths.toml']) await rm(resolve(config, name));
+    return {waits};
+  });
   await check('nothingWasWritten', async () => {
     for (const [name, text] of Object.entries(SHARED)) assert.equal(await readFile(resolve(config, name), 'utf8'), text, name + ' changed');
     return true;
@@ -222,7 +238,7 @@ try {
   await cleanUp();
 }
 
-const names = ['aKeyRunsALocalCommand', 'aLocalCommandTakesPlace', 'anEditApplies', 'aLocalDownloadRuleWins', 'aLocalLiveFolderRuns', 'anEqualEntryIsAnother', 'theSharedOnesComeBack', 'nothingWasWritten'];
+const names = ['aKeyRunsALocalCommand', 'aLocalCommandTakesPlace', 'anEditApplies', 'aLocalDownloadRuleWins', 'aLocalLiveFolderRuns', 'anEqualEntryIsAnother', 'theSharedOnesComeBack', 'aLiveFolderWaitsForItsPlace', 'nothingWasWritten'];
 const pass = names.every(name => name in results) && Object.keys(failures).length === 0;
 await mkdir(dirname(report), {recursive: true});
 await writeFile(report, JSON.stringify({pass, failures, ...results}, null, 2));

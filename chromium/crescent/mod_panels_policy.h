@@ -1,5 +1,5 @@
 // Copyright 2026 Crescent Authors. MIT License.
-// The rules of mods' side panels (v0.2 step 7, PR 17; docs/plans/v0.2/themes-boosts-mods.md, B3): which commands there are, what a press of one does, where a
+// The rules of mods' side panels and of the commands of their pages (v0.2 step 7, PR 17; docs/plans/v0.2/themes-boosts-mods.md, B1 and B3): which commands there are, what a press of one does, where a
 // panel sits and whether the window has room for it. mod_panels.cc gives the facts and does what they say.
 //
 // Pure: standard library and the core's headers only.
@@ -38,6 +38,30 @@ inline std::vector<PanelCommand> ModPanelCommands(const std::vector<PanelMod>& m
   commands.push_back({std::string(config::kModPanelToggleLastId), "Toggle last mod panel"});
   return commands;
 }
+
+// A mod that is on and running, and has a page of its own: the first of crescent.entries.page.
+struct PageMod {
+  std::string mod_id;
+  std::string title;
+  std::string address;  // the page's own address, in the mod's extension
+};
+
+// The same for the mods' pages: one command each, by the page's title.
+inline std::vector<PanelCommand> ModPageCommands(const std::vector<PageMod>& mods, bool private_window) {
+  std::vector<PanelCommand> commands;
+  if (private_window) return commands;
+  for (const PageMod& mod : mods) commands.push_back({config::ModPageCommandId(mod.mod_id), mod.title});
+  return commands;
+}
+
+// The page `command` opens; empty in a Private window, and where the mod is not on with a page.
+inline std::string ModPageToOpen(std::string_view command, const std::vector<PageMod>& mods, bool private_window) {
+  const auto mod = std::ranges::find(mods, config::ModOfPageCommandId(command), &PageMod::mod_id);
+  return private_window || mod == mods.end() ? std::string() : mod->address;
+}
+
+// Whether a tab at `address` shows `page`: what follows a "?" or a "#" is the page's own business.
+inline bool ShowsModPage(std::string_view address, std::string_view page) { return !page.empty() && address.substr(0, address.find_first_of("?#")) == page; }
 
 enum class PanelAct {
   kNothing,
@@ -83,8 +107,9 @@ inline PanelPress DecideModPanelPress(std::string_view command, const std::vecto
   return {PanelAct::kToggle, mod->extension_id, mod->mod_id};
 }
 
-// Whether a key that keybindings.toml gives `target` is not bound here, and goes to the page: a mod panel's command in a window that has no such command.
-inline bool ModPanelKeyAbsent(std::string_view target, const std::vector<PanelMod>& mods, bool private_window) {
+// Whether a key that keybindings.toml gives `target` is not bound here, and goes to the page: the command of a mod's panel or page in a window that has no such command.
+inline bool ModPanelKeyAbsent(std::string_view target, const std::vector<PanelMod>& mods, const std::vector<PageMod>& pages, bool private_window) {
+  if (config::IsModPageCommandId(target)) return ModPageToOpen(target, pages, private_window).empty();
   if (!config::IsModPanelCommandId(target)) return false;
   return std::ranges::none_of(ModPanelCommands(mods, private_window), [&](const PanelCommand& command) { return command.id == target; });
 }

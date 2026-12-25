@@ -241,7 +241,7 @@ class MenusAdapter : public EntryAdapter {
       const auto node = used.find(id);
       if (here.value.empty()) {
         here.problem = kEntryHasMistake;
-      } else if (config::IsModPanelCommandId(id)) {
+      } else if (config::IsModCommandId(id)) {
         here.problem = kEntryNamesProgram;  // the code of a mod, whether or not it is on here
       } else if (node != used.end()) {
         if (config::MayStartProgram(config::CheckMenuNode(*node->second, commands_.entries))) here.problem = kEntryNamesProgram;
@@ -283,7 +283,7 @@ class MenusAdapter : public EntryAdapter {
   // command is a mistake, or a command of a later version.
   static config::CommandKeyIds AnyCommand(const std::string& id, const config::Value& fields) {
     config::CommandKeyIds ids;
-    if (id.starts_with("user.") || id.starts_with("crescent.") || config::IsModPanelCommandId(id)) ids.runs.push_back(id);
+    if (id.starts_with("user.") || id.starts_with("crescent.") || config::IsModCommandId(id)) ids.runs.push_back(id);
     if (const config::Value* command = fields.Find("command"); command && command->IsString()) ids.runs.push_back(command->string_value());
     return ids;
   }

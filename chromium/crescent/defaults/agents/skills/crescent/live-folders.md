@@ -18,7 +18,7 @@ max_items = 25
 | `name` | Needed. The folder's name when Crescent makes it, 1 to 200 bytes on one line. |
 | `space` | Needed. The name of a Space in the person's Profile, as the sidebar shows it. Capital letters do not matter. |
 | `profile` | Optional. One Profile's name. Without it every Profile that has the Space gets the folder. |
-| `run` | Needed. The program and its arguments, a list of text, at most 32. No shell, no placeholders. The first item is `scripts/<name>`, `~/…`, `{path:name}/…` or a full path. A bare name such as `gh` is refused. |
+| `run` | Needed. The program and its arguments, a list of text, at most 32. No shell, no placeholders. The first item is `scripts/<name>`, `~/…`, `{path:name}/…` or a full path. A bare name such as `gh` is refused. A `{path:name}` that `local/paths.toml` does not have makes the folder wait, and it says for which name; it runs as soon as the name is there. |
 | `every` | Optional. A number and a unit (`s`, `m`, `h`, `d`, `w`): from `5m` to `24h`. Default `30m`. |
 | `max_items` | Optional. 1 to 50. Default 25. |
 | `secrets` | Optional. Names of secrets the program gets, at most 16 (see [programs.md](programs.md)). |

@@ -1,6 +1,6 @@
 // Copyright 2026 Crescent Authors. MIT License.
 // Your own pages, the core (v0.2 step 7, row 19): the folders `pages/<name>/`, the `page.toml` in each, and the data a section is drawn from. The portable half:
-// it reads no file and starts nothing. The caller passes names and text. **The browser does not read `pages/` yet, and nothing is drawn.** Which page opens when is in
+// it reads no file and starts nothing. The caller passes names and text. The browser's half is chromium/crescent/pages_*. Which page opens when is in
 // pages_schedule.h. Design: docs/plans/v0.2/themes-boosts-mods.md, B4.
 //
 //   # pages/morning/page.toml

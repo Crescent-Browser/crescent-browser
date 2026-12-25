@@ -129,6 +129,8 @@ class ControlConnection {
   void Close();
   bool closed() const { return !fd_.is_valid(); }
   bool said_hello() const { return said_hello_; }
+  // ControlCall::connection, once it said hello.
+  const std::string& id() const { return about_.connection; }
   // Stop all has run since the connection was taken: it gets nothing more, and is closed.
   bool stopped() const { return stops_->count() != about_.stops; }
 

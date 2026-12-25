@@ -71,3 +71,5 @@ mods.list mods list
 mods.add mods add
 mods.update mods update
 theme.look theme look
+mode.list mode list
+mode.set mode set

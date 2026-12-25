@@ -112,6 +112,7 @@ bool ReadRun(const Value& list, const CommandContext* context, LiveFolderEntry* 
   entry->inert = run.inert;
   entry->inert_code = run.inert_code;
   entry->status = run.status;
+  entry->place = run.place;
   *warn = run.warn;
   entry->argv = std::move(run.argv);
   return true;
@@ -513,9 +514,16 @@ std::string LiveRunInput(const LiveFolderEntry& entry) {
   add(entry.profile);
   add(std::to_string(entry.max_items));
   add(entry.inert ? "waits" : "");
+  add(entry.place);
   add(entry.file);  // who may change it is asked of the file that declares it
   for (const std::string& name : entry.secrets) add(name);
   return input;
+}
+
+std::vector<std::string> LiveRunArguments(const LiveFolderEntry& entry) {
+  std::vector<std::string> arguments = entry.argv;
+  if (!arguments.empty() && !entry.place.empty()) arguments.front() = entry.place;
+  return arguments;
 }
 
 bool LiveRunWasNotMade(std::string_view skipped, bool cancelled) {

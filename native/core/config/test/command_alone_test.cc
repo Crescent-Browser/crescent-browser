@@ -49,6 +49,7 @@ void TestVerdicts() {
   Is(Verdict::kOwnCommand, R"({"title": "T", "steps": [{"command": "crescent.a"}]})", "one that Crescent ships");
   Is(Verdict::kStays, R"({"title": "T", "steps": [{"mode": "focus"}]})", "a mode");
   Is(Verdict::kUnknownCommand, R"({"title": "T", "steps": ["mods.panel.me.notes"]})", "a mod's panel, in which a program can run, is not one that a step can name");
+  Is(Verdict::kUnknownCommand, R"({"title": "T", "steps": ["mods.page.me.notes"]})", "nor is a mod's page");
   Is(Verdict::kUnknownCommand, R"({"title": "T", "steps": ["no.such"]})", "no command");
   Is(Verdict::kHost, "{\"title\": \"T\", \"url\": \"https://b\u00e4nk.example/\"}", "a site in other letters");
   Is(Verdict::kWord, R"({"title": "T", "url": "https://a.example/", "aliases": ["a.example"]})", "a word that can pass for an address");

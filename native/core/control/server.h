@@ -16,6 +16,7 @@
 #include <vector>
 
 #include "native/core/config/loader.h"  // FileStatus and StatusLine, for `config reload`
+#include "native/core/config/modes_map.h"      // for `mode list`
 #include "native/core/config/themed_status.h"  // for `theme render`
 #include "native/core/control/protocol.h"
 #include "native/core/control/verbs.h"
@@ -208,7 +209,6 @@ std::string_view VerdictFor(std::string_view error_code);
 
 // ---- What the verbs answer ----
 
-// {"commands":[{"id","name","class":"safe"|"ask"|"never"}]}, in the order of the command table.
 // ---- Mods ----
 
 // What `mods add` and `mods update` answer with, and what the person is told to do. No verb does it for them.
@@ -228,10 +228,21 @@ std::optional<Error> CheckModArgs(const Request& request);
 Json ModsListData(const std::string& folder, std::span<const ModFacts> mods);
 Json ModsAddData(const ModAdded& added);
 
+// {"commands":[{"id","name","class":"safe"|"ask"|"never","forScripts"}]}, in the order of the command table. `forScripts` is false for what `commands run` always
+// refuses: class never, and a command that closes tabs or works on split views, whatever its class.
 Json CommandsListData();
-// What `config reload` answers: {"folder","ok","summary","files":[{"name","state","symlink","problem"?,"warnings":[…]}]}. `folder_error` is why there is no
-// folder, when there is none. `ok` is false when a file did not load or has a warning.
-Json ReloadData(const std::string& folder, const std::string& folder_error, std::span<const config::FileStatus> files, const config::StatusLine& summary);
+
+// ---- Modes ----
+
+// bad_args for a `mode` that is neither "off" nor what a mode's file can be called.
+std::optional<Error> CheckModeArgs(const Request& request);
+// What `mode list` and `mode set` answer: {"modes":[{"id","title","on"}],"active"?,"notRead"?,"safeMode"}. `active` is the mode that is on; `notRead` is one that was
+// chosen and whose file has not read since the start, so nothing of it applies.
+Json ModesData(std::span<const config::Mode> modes, const std::string& selected, bool safe_mode);
+// What `config reload` answers: {"folder","folderExists","ok","summary","files":[{"name","state","symlink","problem"?,"warnings":[…]}]}. `folder_error` is why there is no
+// folder, when none was chosen; `folder_exists` whether the chosen one is a folder that is there. `ok` is false without one, and when a file did not load or has a
+// warning.
+Json ReloadData(const std::string& folder, const std::string& folder_error, bool folder_exists, std::span<const config::FileStatus> files, const config::StatusLine& summary);
 // What `theme check` and `theme render` answer: {"ok","checked","follow","filesWritten","templates":[{"name","output","source","ok","state","reason"?,"error"?,"line"?,"column"?,"path"?}],
 // "targets":[{"name","template","path","resolved"?,"state","reason"?,"message"?}],"warnings":[…],"moreWarnings"?}. `ok` is false when any template or target is in error.
 Json ThemedData(const config::ThemedStatus& status);

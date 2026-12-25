@@ -491,7 +491,7 @@ A mod may not use, in version 1: `chrome_url_overrides` (the start page slot and
 3. It loads the copy with `extensions::UnpackedInstaller` (**F** `chrome/browser/extensions/unpacked_installer.h`, `Create`, `Load`, `set_completion_callback`), so the location is `kUnpacked`.
 4. **No developer mode.** Chromium 160 disables an unpacked extension while developer mode is off: `ExtensionManagement::IsAllowedByUnpackedDeveloperModePolicy` returns the developer-mode pref for `kUnpacked` (**F** `chrome/browser/extensions/extension_management.cc:454`), giving `DISABLE_UNSUPPORTED_DEVELOPER_EXTENSION` (**F** `standard_management_policy_provider.cc:280`). The patch adds one line there: an extension whose path is inside this Profile's `Crescent Mods/` folder is allowed (`crescent::IsStagedMod(extension)`). Only Crescent writes that folder, so the exception cannot be reached by loading an arbitrary folder from `chrome://extensions`.
 5. **Live reload.** When a switched-on local mod's files change, they are read 1 second after the last change, staged again and reloaded, **while the permission set is the same**. If it grew (any new entry in the permission set: an MV3 permission, a host permission, a content-script match, a `chrome.crescent` permission, a `history_hosts` entry, and each of these when it is only optional), the mod is switched off and Settings says "*name* asks for more: …". The old staged copy is removed after the new one loads; three are kept at most.
-6. A mod that is switched off is not staged and not loaded. Removing the folder unloads it and removes its staged copies; its extension storage is kept for 30 days in case the folder comes back.
+6. A mod that is switched off is not staged and not loaded. Removing the folder unloads it and removes its staged copies; its extension storage goes with it. (It was to be kept for 30 days in case the folder comes back; nothing keeps it.)
 
 Why a copy: what runs is exactly what was hashed when the person agreed, so approval by content hash (B5) means something; links and stray files never reach the extension system; and the developer-mode exception is tied to a folder nothing else can write.
 
@@ -535,7 +535,7 @@ It asks later, when it needs to:
 | no links, no `node_modules`, no binaries, size and count limits | `FILES` |
 | `history_hosts` are hosts, not `*`; with history, the limits of B2 | `HISTORY` |
 
-Other verbs: `crescent mods list --json` (id, state, kinds, origin, problems), `crescent mods new <id> --kind panel` (a working skeleton with `crescent-theme.js`), `crescent mods add <git url | folder | file>` (into quarantine, B5), `crescent mods update <id>`, `crescent mods remove <id>` (moves the folder to `config-backups/`).
+Other verbs: `crescent mods list --json` (id, state, kinds, origin, problems), `crescent mods new <id> --kind panel` (a working skeleton with `crescent-theme.js`), `crescent mods add <git url | folder | file>` (into quarantine, B5), `crescent mods update <id>`, `crescent mods remove <id> --yes` (moves the folder to `config-backups/`; the mod's saved data goes for good, so without `--yes` it only says so).
 
 ### Tests
 

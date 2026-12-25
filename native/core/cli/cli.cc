@@ -514,6 +514,20 @@ CommandTable DefaultCommands() {
               {2, "The command was used wrongly."},
               {3, "There is no config folder: none could be chosen, or the chosen one does not exist or cannot be read."}},
              RunConfigCheck});
+  table.Add({"config reload",
+             "Have the running browser read the config folder again now, and say what it made of each file",
+             {{"json", Arg::Kind::kFlag, "", "Print one line of JSON: success, then data or error and code."},
+              {"user-data-dir", Arg::Kind::kOption, "path", "Ask the browser of this data folder (a full path)."},
+              {"profile", Arg::Kind::kOption, "name", "Ask the browser through this Profile, by name or directory."}},
+             {{"crescent config reload", "Read the files, and print each with its state and its problems. Crescent also reads a file by itself soon after you save it."}},
+             {{0, "The files were read, and none has a mistake or a warning."},
+              {1, "The files were read and one has a mistake or a warning, there is no config folder or safe mode leaves it unread, the browser answered with an error, its reply could not be used, it did not answer in time, or it closed the connection after it got the request."},
+              {2, "The command was used wrongly, or CRESCENT_USER_DATA_DIR, CRESCENT_CONTROL_ENDPOINT or CRESCENT_CAUSE holds something that cannot be used."},
+              {3, "No browser got the request: none is running for that data folder, its files or its socket are not safe to use, or it closed the connection first."},
+              {4, "The browser refused: a grant is missing or was denied."},
+              {5, "The tool and the running browser speak different versions of the protocol."}},
+             RunConfigReload,
+             /*envelope=*/true});
   const Arg history_json = {"json", Arg::Kind::kFlag, "", "Print the result as JSON, for a program to read."};
   const Arg history_data = {"user-data-dir", Arg::Kind::kOption, "path", "Use the history in this data folder (a full path)."};
   const ExitMeaning history_usage = {2, "The command was used wrongly, or CRESCENT_USER_DATA_DIR or CRESCENT_CONTROL_ENDPOINT holds something that cannot be used."};
@@ -616,6 +630,18 @@ CommandTable DefaultCommands() {
               {2, "The command was used wrongly, or --kind is not one of the four."},
               {3, "There is no config folder: none could be chosen, or the chosen one does not exist or cannot be read."}},
              RunModsNew});
+  table.Add({"mods remove",
+             "Move a mod's folder to config-backups/; Crescent then unloads the mod and deletes what it saved",
+             {{"id", Arg::Kind::kPositional, "", "The mod's id, the name of its folder in mods/.", /*required=*/true},
+              {"yes", Arg::Kind::kFlag, "", "Do it. Without this nothing is moved, and the tool says what would go."},
+              {"json", Arg::Kind::kFlag, "", "Print the result as JSON, for a program to read."},
+              {"dir", Arg::Kind::kOption, "folder", "Look in this config folder (a full path) instead of the one Crescent would use."}},
+             {{"crescent mods remove alex.pomodoro --yes", "Move mods/alex.pomodoro to config-backups/. What the mod saved in Crescent goes too, and does not come back."}},
+             {{0, "The folder was moved."},
+              {1, "Nothing was moved: --yes was not given, there is no such mod, what is there is a link or a file, or it could not be moved."},
+              {2, "The command was used wrongly."},
+              {3, "There is no config folder: none could be chosen, or the chosen one does not exist or cannot be read."}},
+             RunModsRemove});
   table.Add({"skills install",
              "Link Crescent's skills into the folders your coding agents read",
              SkillsArgs(/*dry_run=*/true, /*makes_folders=*/true),
@@ -707,6 +733,10 @@ CommandTable DefaultCommands() {
         {"crescent pins list --folder Code/Reviews --urls --json", "One folder's pins with their addresses, as JSON."}},
        unmatched, RunPinsList);
   add_read("folders list", "List the folders of the sidebar", {space}, {{"crescent folders list", "Each Space's folders, as a tree."}}, unmatched, RunFoldersList);
+  add_read("commands list", "List every command of Crescent's own, with whether a script may run it", {},
+       {{"crescent commands list", "Each command's id for commands run, and what a script needs to run it: safe is nothing, ask is your permission, never is refused. Your entries of commands.jsonc and the commands of mods are not in it."}}, unanswered,
+       RunCommandsList);
+  add_read("mode list", "List your modes, and say which one is on", {}, {{"crescent mode list --json", "Every mode with its title, as JSON."}}, unanswered, RunModeList);
   add_read("log", "Show what scripts have done", {}, {{"crescent log --json", "The recent lines of the script log, as JSON."}}, unanswered, RunLog);
 
   // The actions: each has --json, --user-data-dir and --profile after its own arguments.
@@ -776,6 +806,18 @@ CommandTable DefaultCommands() {
              "The browser answered with an error (no such Space or window, a name that two Spaces have, or a window that cannot change Spaces), its reply could "
              "not be used, it did not answer in time, or it closed the connection after it got the request, so it may have acted.",
              wrong_use, RunSpacesSwitch);
+
+  const char* const mode_failed =
+      "The browser answered with an error (no such mode, its file does not read, or Crescent is in safe mode), its reply could not be used, it did not answer in time, or it closed the "
+      "connection after it got the request, so it may have acted.";
+  add_action("mode set", "Turn a mode on, in place of the one that is on",
+             {{"mode", Arg::Kind::kPositional, "", "The mode: the name of its file in modes/, without .toml. The word off turns modes off.", true}},
+             {{"crescent mode set focus", "Turn on modes/focus.toml for the whole browser."}},
+             "The mode is on, or was already.", mode_failed, wrong_use, RunModeSet);
+  add_action("mode off", "Turn off the mode that is on", {}, {{"crescent mode off", "Your own settings, rules and widgets are back."}}, "No mode is on.",
+             "The browser answered with an error (Crescent is in safe mode), its reply could not be used, it did not answer in time, or it closed the connection after it got the request, so it may "
+             "have acted.",
+             wrong_use, RunModeOff);
 
   const char* const move_failed =
       "Nothing was done (an id or a name stands for none or for more than one, or there is no window), something was refused, the reply could not be used, it did "
@@ -902,8 +944,14 @@ CommandTable DefaultCommands() {
            {{"crescent snapshot", "The page as a tree. Crescent asks you about the site first."}, {"crescent snapshot -i", "Only its links, buttons and fields, as @e1, @e2 …"}},
            "The tree was printed.", RunSnapshot);
   add_page_read("get text", "Read an element's text", {element}, {{"crescent get text h1", "The text of the first h1."}, ref_example}, read_done, RunGetText);
-  add_page_read("get html", "Not in this version of Crescent: it answers `unsupported`", {{"selector", Arg::Kind::kPositional, "", "Not used: the command is not in this version.", false}},
-           {{"crescent get html", "Says that it is not in this version."}}, read_done, RunGetHtml);
+  // Not asked of any browser, so no other code comes.
+  table.Add({"get html", "Not in this version of Crescent: it answers `unsupported`",
+             {{"selector", Arg::Kind::kPositional, "", "Not used: the command is not in this version.", false}, session,
+              {"json", Arg::Kind::kFlag, "", "Print one line of JSON: success, then data or error and code."},
+              {"user-data-dir", Arg::Kind::kOption, "path", "Not used."},
+              {"profile", Arg::Kind::kOption, "name", "Not used."}},
+             {{"crescent get html", "Says that it is not in this version."}},
+             {{1, "Always: the command is not in this version. The tool says so (`unsupported`), and asks no browser."}, {2, "The command was used wrongly."}}, RunGetHtml, /*envelope=*/true});
   add_page_read("get value", "Read a field's value; a field that holds a secret gives none", {element}, {{"crescent get value \"input[name=q]\"", "What is typed in the search field."}},
            read_done, RunGetValue);
   add_page_read("get attr", "Read an element's attribute",

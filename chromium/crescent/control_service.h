@@ -11,6 +11,7 @@
 
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -29,6 +30,7 @@
 #include "crescent/control_grants.h"
 #include "crescent/control_socket.h"
 #include "native/core/control/grants.h"
+#include "native/core/control/script_runs.h"
 #include "native/core/control/server_files.h"
 
 class PrefService;
@@ -111,6 +113,10 @@ class ControlService {
   // The person's Stop on a tab, and Stop all scripts (section 4.4): the second ends every session and closes every connection.
   void StopTab(const std::string& live, const std::string& site);
   void StopAllScripts();
+  // "Stop this script", for one run of the script log: what it did, in a sentence for the person. Another run, and what every script is allowed, stays as it is.
+  std::string StopScript(const control::ScriptRun& run);
+  // Whether the run has a connection open or a page session, so that there is something to stop.
+  bool HasScript(const control::ScriptRun& run) const { return dispatcher_->HasRun(run); }
   // A tab's page has another document: the refs of its last snapshot end (section 4.2).
   void NewDocument(const std::string& live);
   // The tabs or the windows of a throwaway session changed (ControlDispatcher::ThrowawayChanged).
@@ -145,6 +151,8 @@ class ControlService {
   void Hello(base::OnceCallback<void(control::HelloData)> reply);
   void Request(uint64_t generation, ControlCall call, base::OnceCallback<void(std::string)> reply);
   void Closed(uint64_t generation, std::string connection);
+  // Every request that was posted before the run was stopped has arrived.
+  void StopSeen(uint64_t generation, const control::ScriptRun& run);
   void Log(control::LogContext context, control::Request request, base::OnceClosure done);
 
   ControlOptions options_;
@@ -152,6 +160,10 @@ class ControlService {
   uint64_t generation_ = 0;  // of the listener: an answer for an older one is dropped
   // How often Stop all has run: a request of a connection from before the last one is dropped, and it is sent nothing more.
   const scoped_refptr<ControlStops> stops_ = base::MakeRefCounted<ControlStops>();
+  // The connections StopScript closes, until they are: what one of them has already posted acts on nothing.
+  std::set<std::string> closing_;
+  // The runs StopScript has stopped, until the listener's thread has seen the stop. A first request on a new connection says only when it arrives whose it is.
+  std::vector<control::ScriptRun> stopping_;
   std::string token_;
   std::string socket_path_;
   std::string started_at_;

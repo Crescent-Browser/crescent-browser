@@ -44,7 +44,7 @@ To see what changed in the folder, and to put one file back, use `crescent confi
 
 ## Mods
 
-A mod is a small Chrome extension in your config folder that can put a side panel, a line in the sidebar or a start page into Crescent. `crescent mods new`, `validate`, `list`, `add` and `update` work on its files, and none of them turns a mod on. Everything about mods is in [Mods](mods.md), including [`chrome.crescent`](mods.md#what-a-mod-can-call-chromecrescent).
+A mod is a small Chrome extension in your config folder that can put a side panel, a line in the sidebar or a start page into Crescent. `crescent mods new`, `validate`, `list`, `add`, `update` and `remove` work on its files, and none of them turns a mod on. `remove` needs `--yes`, because what the mod saved goes with it for good. Everything about mods is in [Mods](mods.md), including [`chrome.crescent`](mods.md#what-a-mod-can-call-chromecrescent).
 
 ## The running browser
 
@@ -55,7 +55,10 @@ Some commands are about a Crescent that is running:
 ```sh
 crescent status               # is it running, its version and protocol, and its Profiles
 crescent instances            # every running Crescent: process id, channel and data folder
+crescent commands list        # Crescent's own commands, and which a script may run
 crescent commands run tab.new # run one of Crescent's commands by its id
+crescent config reload        # read the config folder again now, and say what is wrong in it
+crescent mode set focus       # turn a mode on; also mode off and mode list
 crescent theme render --check # what the theme templates would write; also theme render
 crescent theme look harbor    # draw a theme that need not be in use, and check its contrast
 crescent tabs list            # the tabs; also spaces list, pins list and folders list
@@ -84,10 +87,11 @@ With it on, a program of your own user can ask the browser these things:
 | Request | What the browser does |
 | --- | --- |
 | `status` | Gives its version, the protocol versions it speaks and its Profiles: each one's folder name and name, whether it is open, and whether it is the active one. |
-| `config reload` | Reads the config folder again now, and then answers with each file's state and its problems. `ok` is true when no file has a problem. |
+| `config reload` | Reads the config folder again now, and then answers with each file's state and its problems. `ok` is true when no file has a problem or a warning, and the tool then ends with 0, else with 1. Crescent reads a file by itself soon after you save it; this is for a script that must know that it was read. |
+| `mode list`, `mode set` | Lists your [modes](modes.md) and says which one is on, or turns one on in place of the one that is on. The word `off` in place of a mode turns modes off. Nobody is asked, as for a `safe` command. |
 | `theme check`, `theme render` | Says what the [theme templates](themes.md#theme-templates) would write, or renders them now, with the theme the browser shows. `theme check` writes nothing. `ok` is false when a template does not render, `local/themed.toml` does not read, a target was refused or could not be written, the note of what was written could not be saved, or the `themed-written` hook is paused. A target left alone because you changed it is not a failure, and no request through here can replace such a file: only **Replace** in Settings > Appearance does. `theme check` and `--check` make and change nothing (the control channel still logs the request). |
 | `theme look` | Draws one theme with sample words, light and dark, and measures its contrast. The theme need not be in use, and nothing in the browser changes. As for every verb, the [script log](#the-script-log) gets its line. See [Look at a theme before you use it](themes.md#look-at-a-theme-before-you-use-it). |
-| `commands list` | Gives every browser command: its id, its name and its class (`safe`, `ask` or `never`), which says what `commands run` needs for it. |
+| `commands list` | Gives each of Crescent's own commands: its id, its name, its class (`safe`, `ask` or `never`), which says what `commands run` needs for it, and `forScripts`, which is false when `commands run` always refuses it. Your entries of `commands.jsonc` and the panels and pages of mods are not listed: `commands run` does not take them. |
 | `commands run` | Runs one command by its id, in the front window of the Profile (or the window named with `--window`). |
 | `tabs list`, `spaces list`, `pins list`, `folders list` | Lists the Profile's tabs, Spaces, pins or folders. See [Listing what you have](#listing-what-you-have). |
 | `tabs open`, `tabs close`, `tabs archive`, `tabs mute`, `spaces new`, `spaces switch` | Opens, closes or mutes tabs, and makes or shows Spaces. See [Changing tabs and Spaces](#changing-tabs-and-spaces). |
@@ -99,7 +103,7 @@ With it on, a program of your own user can ask the browser these things:
 | `eval` | Runs JavaScript in a page of a throwaway session. See [Throwaway sessions](#throwaway-sessions). |
 | `log` | Gives the recent lines of the script log. |
 
-The tool has a command for each of these but `config reload` and `commands list`, which are requests on the channel only; the tool gets commands for them in a later step. `crescent commands` on its own is something else: it lists what the tool itself can do.
+The tool has a command for each of these. `crescent commands` on its own is something else than `crescent commands list`: it lists what the tool itself can do. `crescent mode off` sends `mode set` with the word `off`.
 
 Every other request, `get html` too, is refused with `unsupported`: it is not built yet, and nobody is asked to allow it.
 
@@ -266,7 +270,7 @@ A link that turns out to be a download starts the download, and its empty tab cl
 
 **Closing.** A script's close never waits. As it runs, Crescent looks at the tab again: if the tab is in a split view, is a pin (whoever holds it, and however the call named it: also the copy that waits unloaded), has a page that asks before it is left (or has an unload handler to run), or is in a window that is itself closing and waits on a page, nothing is done to it. A tab of a window that is closing answers as a page that would ask does: `tab_would_ask`, or `would_ask` under `tabsLeft`. Any other tab leaves the strip in that same moment. A page that would ask is refused: `tab close` answers `tab_would_ask` ("This tab's page asks before it is left, and a script does not answer that. Close the tab in Crescent yourself."), and the session keeps the tab. `tabs close` and `tabs archive` leave it open and list it under `tabsLeft` with the reason `would_ask`. `close --tabs` leaves it too, lists it under `tabsLeft` with that reason and lets the session go of it. A script never closes a pin that its session holds. `tab close` of one is refused (`tab_pinned`): "This tab is a pin. A script does not close a pin: close it in Crescent, or take it out of the pins first." So is `tabs close t2` of it, but `tabs close` first asks for your allow to close tabs, as it always does, and refuses the pin only after you give it. `close --tabs` closes the session's other tabs and leaves each pin open; the session lets it go, and the reply lists it in `tabsLeft` with the reason `pinned`. `tabs close` of a pin, named by its id or by `active`, leaves it open and lists it under `tabsLeft` with the reason `pinned`. A script never closes a tab that is in a split view. `tab close` of one is refused (`tab_in_split`): "This tab is in a split view. Take it out of the split view, or close the split view yourself." `close --tabs` closes the session's other tabs and leaves each tab that is in a split view open; the session lets it go, and the reply lists it in `tabsLeft` with the reason `split_view`. A tab that is a pane when `close --tabs` runs is left, also when it was not one when you opened it. `tab close` and `close --tabs` are refused too when they would take every tab of a tab group. A tab that goes on its own before the reply, not by this close, is not said to have been closed by it: `tab close` answers `tab_gone`. A tab that joins a split view or is pinned between the first look and the close is looked at again as the close runs: it is not closed, the session keeps it, and `tab close` answers `tab_in_split` or `tab_pinned`; `tabs close` lists it under `tabsLeft`, and `close --tabs` lists it there and lets the session go of it.
 
-**When a session ends.** On `crescent close`, after an hour with no call, when you press **Stop all scripts**, when you turn the channel off, and when you quit. Ending a session ends what you allowed it. A dialog still waiting to be answered for it goes away, and that command says `tab_gone`. So does a command still waiting while Crescent reads what you allowed; it does not start the session again. Such a command also says `tab_gone`, and does nothing, if its session moves to another tab before it can run. The tabs stay open unless you asked for `--tabs`. A Profile has at most four sessions.
+**When a session ends.** On `crescent close`, after an hour with no call, when you press **Stop all scripts** or, for that script, **Stop this script** in Settings, when you turn the channel off, and when you quit. Ending a session ends what you allowed it. A dialog still waiting to be answered for it goes away, and that command says `tab_gone`. So does a command still waiting while Crescent reads what you allowed; it does not start the session again. Such a command also says `tab_gone`, and does nothing, if its session moves to another tab before it can run. The tabs stay open unless you asked for `--tabs`. A Profile has at most four sessions.
 
 **The session's key.** The reply that starts a session also carries a secret, its key. The tool prints it as a line to run:
 
@@ -475,6 +479,8 @@ The page has:
 * what you refused since Crescent started, with an **Allow** button, which allows it for every script until you remove it;
 * the recent activity, from the script log: one group for each run, the newest ten, with at most eight lines in each, and on each line who asked. `crescent log` prints more, the last 200 lines. The program's name is its own claim.
 
+A run that has a connection or a [session](#page-sessions) open has a **Stop this script** button. It closes the connections of that run, ends the sessions it used, and takes back what you allowed it once or for its session. A question it is waiting for goes away. Its tabs stay open. Other scripts go on, and what you allowed every script stays in the list above. The page then says what was stopped. The program itself is not ended: if it goes on running, it can connect again, with nothing of what was taken back. A run is all requests with one [`CRESCENT_CAUSE`](#the-script-log), so two programs that give the same one are stopped together. The other way round, one connection or session can serve two runs, such as a program that changes its cause while it is connected: stopping either run closes it for both. If a run you want to stop has no button, press **Refresh**.
+
 Turning the switch off ends every **Allow once** and **Allow all scripts until I quit**, and takes away any question on screen.
 
 Your **Always allow** choices are kept in `Crescent Control/grants` in the browser's data folder. What protects that file depends on your system.
@@ -584,6 +590,12 @@ Every command ends with one of these codes. A command that does not exist ends w
 | `commands run` | 3 | No browser got the request: none is running for that data folder, its files or its socket are not safe to use, or it closed the connection first. |
 | `commands run` | 4 | The browser refused: a grant is missing or was denied, no script may run this command (one that closes tabs is such a command), or this Crescent cannot run it from a script. |
 | `commands run` | 5 | The tool and the running browser speak different versions of the protocol. |
+| `commands list` | 0 | The list was printed; it may be empty. |
+| `commands list` | 1 | The browser answered with an error, its reply could not be used, it did not answer in time, or it closed the connection after it got the request. |
+| `commands list` | 2 | The command was used wrongly, or CRESCENT_USER_DATA_DIR, CRESCENT_CONTROL_ENDPOINT or CRESCENT_CAUSE holds something that cannot be used. |
+| `commands list` | 3 | No browser got the request: none is running for that data folder, its files or its socket are not safe to use, or it closed the connection first. |
+| `commands list` | 4 | The browser refused: a grant is missing or was denied, or no script may do this. |
+| `commands list` | 5 | The tool and the running browser speak different versions of the protocol. |
 | `theme render` | 0 | The templates were rendered (or, with --check, would be), and no template or target is in error. |
 | `theme render` | 1 | A template does not render, `local/themed.toml` does not read, a target was refused or could not be written, the note of what was written could not be saved, the hook is paused, the browser answered with an error, its reply could not be used, it did not answer in time, or it closed the connection after it got the request, so it may have acted. A target left alone because its file was changed is not an error. |
 | `theme render` | 2 | The command was used wrongly, or CRESCENT_USER_DATA_DIR, CRESCENT_CONTROL_ENDPOINT or CRESCENT_CAUSE holds something that cannot be used. |
@@ -635,6 +647,24 @@ Every command ends with one of these codes. A command that does not exist ends w
 | `log` | 3 | No browser got the request: none is running for that data folder, its files or its socket are not safe to use, or it closed the connection first. |
 | `log` | 4 | The browser refused: a grant is missing or was denied, or no script may do this. |
 | `log` | 5 | The tool and the running browser speak different versions of the protocol. |
+| `mode list` | 0 | The list was printed; it may be empty. |
+| `mode list` | 1 | The browser answered with an error, its reply could not be used, it did not answer in time, or it closed the connection after it got the request. |
+| `mode list` | 2 | The command was used wrongly, or CRESCENT_USER_DATA_DIR, CRESCENT_CONTROL_ENDPOINT or CRESCENT_CAUSE holds something that cannot be used. |
+| `mode list` | 3 | No browser got the request: none is running for that data folder, its files or its socket are not safe to use, or it closed the connection first. |
+| `mode list` | 4 | The browser refused: a grant is missing or was denied, or no script may do this. |
+| `mode list` | 5 | The tool and the running browser speak different versions of the protocol. |
+| `mode set` | 0 | The mode is on, or was already. |
+| `mode set` | 1 | The browser answered with an error (no such mode, its file does not read, or Crescent is in safe mode), its reply could not be used, it did not answer in time, or it closed the connection after it got the request, so it may have acted. |
+| `mode set` | 2 | The command was used wrongly, or CRESCENT_USER_DATA_DIR, CRESCENT_CONTROL_ENDPOINT or CRESCENT_CAUSE holds something that cannot be used. |
+| `mode set` | 3 | No browser got the request: none is running for that data folder, its files or its socket are not safe to use, or it closed the connection first. |
+| `mode set` | 4 | The browser refused: a grant is missing or was denied, or no script may do this. |
+| `mode set` | 5 | The tool and the running browser speak different versions of the protocol. |
+| `mode off` | 0 | No mode is on. |
+| `mode off` | 1 | The browser answered with an error (Crescent is in safe mode), its reply could not be used, it did not answer in time, or it closed the connection after it got the request, so it may have acted. |
+| `mode off` | 2 | The command was used wrongly, or CRESCENT_USER_DATA_DIR, CRESCENT_CONTROL_ENDPOINT or CRESCENT_CAUSE holds something that cannot be used. |
+| `mode off` | 3 | No browser got the request: none is running for that data folder, its files or its socket are not safe to use, or it closed the connection first. |
+| `mode off` | 4 | The browser refused: a grant is missing or was denied, or no script may do this. |
+| `mode off` | 5 | The tool and the running browser speak different versions of the protocol. |
 | `tabs open` | 0 | The tab was opened. |
 | `tabs open` | 1 | The browser answered with an error (no such Space or window), its reply could not be used, it did not answer in time, or it closed the connection after it got the request, so it may have acted. |
 | `tabs open` | 2 | The command was used wrongly or the address is not http or https, or CRESCENT_USER_DATA_DIR, CRESCENT_CONTROL_ENDPOINT or CRESCENT_CAUSE holds something that cannot be used. |
@@ -773,12 +803,8 @@ Every command ends with one of these codes. A command that does not exist ends w
 | `get text` | 3 | No browser got the request: none is running for that data folder, its files or its socket are not safe to use, or it closed the connection first. |
 | `get text` | 4 | The browser refused: a grant is missing or was denied, or no script may do this. |
 | `get text` | 5 | The tool and the running browser speak different versions of the protocol. |
-| `get html` | 0 | It was read. |
-| `get html` | 1 | The browser answered with an error (no tab in the session, a ref that is gone, an element that is not there, a field that holds a secret, a wait that ran out, or a page that went away), its reply could not be used, it did not answer in time, or it closed the connection first. Nothing on the page was changed. |
-| `get html` | 2 | The command was used wrongly, or CRESCENT_USER_DATA_DIR, CRESCENT_CONTROL_ENDPOINT or CRESCENT_CAUSE holds something that cannot be used. |
-| `get html` | 3 | No browser got the request: none is running for that data folder, its files or its socket are not safe to use, or it closed the connection first. |
-| `get html` | 4 | The browser refused: a grant is missing or was denied, or no script may do this. |
-| `get html` | 5 | The tool and the running browser speak different versions of the protocol. |
+| `get html` | 1 | Always: the command is not in this version. The tool says so (`unsupported`), and asks no browser. |
+| `get html` | 2 | The command was used wrongly. |
 | `get value` | 0 | It was read. |
 | `get value` | 1 | The browser answered with an error (no tab in the session, a ref that is gone, an element that is not there, a field that holds a secret, a wait that ran out, or a page that went away), its reply could not be used, it did not answer in time, or it closed the connection first. Nothing on the page was changed. |
 | `get value` | 2 | The command was used wrongly, or CRESCENT_USER_DATA_DIR, CRESCENT_CONTROL_ENDPOINT or CRESCENT_CAUSE holds something that cannot be used. |
@@ -974,6 +1000,12 @@ Every command ends with one of these codes. A command that does not exist ends w
 | `config check` | 1 | A file, a theme (your own, or the one Follow Omarchy offers), a page or `pages.toml` has an error, something in the config folder could not be looked at, or Crescent's shipped defaults were not found or could not be looked at. |
 | `config check` | 2 | The command was used wrongly. |
 | `config check` | 3 | There is no config folder: none could be chosen, or the chosen one does not exist or cannot be read. |
+| `config reload` | 0 | The files were read, and none has a mistake or a warning. |
+| `config reload` | 1 | The files were read and one has a mistake or a warning, there is no config folder or safe mode leaves it unread, the browser answered with an error, its reply could not be used, it did not answer in time, or it closed the connection after it got the request. |
+| `config reload` | 2 | The command was used wrongly, or CRESCENT_USER_DATA_DIR, CRESCENT_CONTROL_ENDPOINT or CRESCENT_CAUSE holds something that cannot be used. |
+| `config reload` | 3 | No browser got the request: none is running for that data folder, its files or its socket are not safe to use, or it closed the connection first. |
+| `config reload` | 4 | The browser refused: a grant is missing or was denied. |
+| `config reload` | 5 | The tool and the running browser speak different versions of the protocol. |
 | `config history` | 0 | The list was printed; it may be empty. |
 | `config history` | 1 | There is no history yet, it is damaged or cannot be read, a later version of Crescent wrote it, or it is of another config folder. |
 | `config history` | 2 | The command was used wrongly, or CRESCENT_USER_DATA_DIR or CRESCENT_CONTROL_ENDPOINT holds something that cannot be used. |
@@ -1009,6 +1041,10 @@ Every command ends with one of these codes. A command that does not exist ends w
 | `mods new` | 1 | Nothing was made: the id is not allowed, the folder is already there, or it could not be written. |
 | `mods new` | 2 | The command was used wrongly, or --kind is not one of the four. |
 | `mods new` | 3 | There is no config folder: none could be chosen, or the chosen one does not exist or cannot be read. |
+| `mods remove` | 0 | The folder was moved. |
+| `mods remove` | 1 | Nothing was moved: --yes was not given, there is no such mod, what is there is a link or a file, or it could not be moved. |
+| `mods remove` | 2 | The command was used wrongly. |
+| `mods remove` | 3 | There is no config folder: none could be chosen, or the chosen one does not exist or cannot be read. |
 | `skills install` | 0 | Every skill is linked, or was already. |
 | `skills install` | 1 | Something was not done: a link could not be made, something of yours is already under a skill's name (it is left alone and listed), an old Crescent link was found (it is listed, never removed), an agent's folder or an entry in it could not be used or read, a new link could not be read back (it is taken away again), or this program's own place could not be found out, or Crescent's skills were not found or could not all be read. |
 | `skills install` | 2 | The command was used wrongly. |

@@ -31,6 +31,8 @@ int RunConfigRestore(const Invocation& invocation, Context& context);
 int RunModsValidate(const Invocation& invocation, Context& context);
 int RunModsList(const Invocation& invocation, Context& context);
 int RunModsNew(const Invocation& invocation, Context& context);
+// `crescent mods remove <id> --yes [--json] [--dir <folder>]` (mods.cc): moves the folder to config-backups/. Without --yes it moves nothing and says what would go.
+int RunModsRemove(const Invocation& invocation, Context& context);
 
 // `crescent mods add <folder | https address>` and `mods update <id>` (verbs_browser.cc): the running browser puts the mod where a person reviews it.
 int RunModsAdd(const Invocation& invocation, Context& context);
@@ -51,6 +53,12 @@ int RunSkillsRemove(const Invocation& invocation, Context& context);
 
 // `crescent commands run <id> [--window <number>] [--json] [--user-data-dir <path>] [--profile <name>]` (verbs_browser.cc).
 int RunCommandsRun(const Invocation& invocation, Context& context);
+// `crescent commands list`, `config reload`, `mode list`, `mode set <id>` and `mode off` (verbs_browser.cc).
+int RunCommandsList(const Invocation& invocation, Context& context);
+int RunConfigReload(const Invocation& invocation, Context& context);
+int RunModeList(const Invocation& invocation, Context& context);
+int RunModeSet(const Invocation& invocation, Context& context);
+int RunModeOff(const Invocation& invocation, Context& context);
 
 // `crescent status [--json] [--user-data-dir <path>] [--profile <name>]` and `crescent instances [--json]` (verbs_browser.cc).
 int RunStatus(const Invocation& invocation, Context& context);

@@ -1557,6 +1557,129 @@ const config::Value* ProblemWith(const config::Value& document, const std::strin
   return nullptr;
 }
 
+// `mods remove`: the folder goes to config-backups/, itself, and nothing else does.
+void ModsRemove(const Sandbox& box) {
+  g_section = "mods remove";
+  const fs::path config_folder = box.root / "mods-remove-config";
+  const fs::path mods = config_folder / "mods";
+  const fs::path backups = config_folder / "config-backups";
+  std::error_code ec;
+  fs::create_directories(config_folder, ec);
+  const std::string dir = config_folder.string();
+  const auto run = [&](std::vector<std::string> more) {
+    std::vector<std::string> args = {"mods", "remove"};
+    args.insert(args.end(), more.begin(), more.end());
+    args.insert(args.end(), {"--dir", dir});
+    return RunCli(box, args);
+  };
+  // Where the folder of `id` is in config-backups/: one for each time it was removed, the oldest first.
+  const auto kept = [&](const std::string& id) {
+    std::vector<fs::path> found;
+    if (fs::is_directory(backups / "mods" / id)) {
+      for (const fs::directory_entry& time : fs::directory_iterator(backups / "mods" / id)) found.push_back(time.path() / id);
+    }
+    std::sort(found.begin(), found.end());
+    return found;
+  };
+  CheckCode(run({"alex.first", "--yes"}).code, 1, "no mods/");
+  for (const char* id : {"alex.first", "alex.second", "alex.first-two"}) CheckCode(RunCli(box, {"mods", "new", id, "--dir", dir}).code, 0, std::string("mods new ") + id);
+  Write(mods / "alex.first" / "mine.txt", "what the person wrote");
+
+  // Without --yes nothing is moved, and what would go is said.
+  const Result asked = run({"alex.first"});
+  CheckCode(asked.code, 1, "without --yes");
+  for (const char* word : {"Nothing was moved", "delete what it saved, in every Profile", "cannot", "--yes"}) CheckHas(asked.err, word, "it says what would go");
+  Check(fs::exists(mods / "alex.first" / "mine.txt") && !fs::exists(backups), "and touches nothing");
+
+  const Result removed = run({"alex.first", "--yes"});
+  CheckCode(removed.code, 0, "removed");
+  Check(!fs::exists(mods / "alex.first") && fs::exists(mods / "alex.second") && fs::exists(mods / "alex.first-two"), "that mod and no other");
+  const std::vector<fs::path> first = kept("alex.first");
+  Check(first.size() == 1 && Read(first[0] / "mine.txt") == "what the person wrote" && fs::exists(first[0] / "manifest.json"), "its files are in config-backups/, all of them");
+  CheckHas(removed.out, first.empty() ? "?" : first[0].string(), "and it says where");
+  CheckHas(removed.out, "deletes what it saved", "and that the saved data goes");
+  CheckHas(removed.out, "A Profile that was not opened in between keeps its switch", "and where it does not");
+  Check((fs::status(backups).permissions() & fs::perms::all) == fs::perms::owner_all, "config-backups/ is the person's alone");
+
+  // Made again and removed again: the other copy stays, and the names are in the order of the removals.
+  CheckCode(RunCli(box, {"mods", "new", "alex.first", "--dir", dir}).code, 0, "made again");
+  const config::Value json = Json(run({"alex.first", "--yes", "--json"}).out, "remove");
+  const std::vector<fs::path> twice = kept("alex.first");
+  Check(twice.size() == 2 && !first.empty() && twice[0] == first[0] && fs::exists(twice[0] / "mine.txt") && !fs::exists(twice[1] / "mine.txt"), "two copies");
+  Check(json.Find("ok") != nullptr && json.Find("ok")->bool_value() && json.Find("movedTo") != nullptr && twice.size() == 2 && json.Find("movedTo")->string_value() == twice[1].string() &&
+            json.Find("savedDataGoes")->bool_value(),
+        "as JSON");
+  // Put back by hand it is a mod again.
+  if (!first.empty()) fs::rename(first[0], mods / "alex.first");
+  CheckCode(RunCli(box, {"mods", "validate", (mods / "alex.first").string()}).code, 0, "moved back");
+
+  // A mod that cannot be loaded can be removed.
+  Write(mods / "alex.broken" / "manifest.json", "{");
+  CheckCode(run({"alex.broken", "--yes"}).code, 0, "a broken mod");
+
+  // What is no folder of a mod stays: refused, with nothing made in config-backups/.
+  Write(box.root / "mods-remove-elsewhere" / "keep.txt", "k");
+  fs::create_directory_symlink(box.root / "mods-remove-elsewhere", mods / "alex.link");
+  Write(mods / "alex.file", "x");
+  for (const char* id : {"alex.link", "alex.file", "alex.nothing", "Alex.second", "alex", "../mods", ""}) {
+    const Result refused = run({id, "--yes"});
+    CheckCode(refused.code, 1, std::string("refused: ") + id);
+    CheckHas(refused.err, "Nothing was moved", id);
+  }
+  CheckHas(run({"alex.link", "--yes"}).err, "is a link", "a link is named as one");
+  Check(fs::is_symlink(mods / "alex.link") && fs::exists(box.root / "mods-remove-elsewhere" / "keep.txt") && fs::exists(mods / "alex.file") && fs::exists(mods / "alex.second"), "all still there");
+  Check(!fs::exists(backups / "mods" / "alex.link") && !fs::exists(backups / "mods" / "alex.file"), "and nothing made for them");
+  const config::Value no = Json(run({"alex.nothing", "--yes", "--json"}).out, "refused");
+  Check(no.Find("ok") != nullptr && !no.Find("ok")->bool_value() && no.Find("error") != nullptr, "a refusal as JSON");
+
+  // A folder whose name differs in the case of a letter is not that mod, also where the disk finds it under both names.
+  Write(mods / "Alex.upper" / "manifest.json", "{}");
+  CheckHas(run({"alex.upper", "--yes"}).err, "there is no mod alex.upper", "another name");
+  Check(fs::exists(mods / "Alex.upper" / "manifest.json"), "and it stays");
+
+  // No place for the copy: the mod stays where it is.
+  const fs::path aside = config_folder / "aside";
+  fs::rename(backups, aside);
+  fs::create_directory_symlink(aside, backups);
+  const Result no_place = run({"alex.second", "--yes"});
+  CheckCode(no_place.code, 1, "config-backups is a link");
+  CheckHas(no_place.err, "config-backups is a link", "and it says so");
+  Check(fs::exists(mods / "alex.second" / "manifest.json") && !fs::exists(aside / "mods" / "alex.second"), "the mod is as it was");
+
+  // Another folder, or a link, that takes its name after it was looked at: it stays, and nothing is left in config-backups/.
+  fs::remove(backups, ec);
+  fs::rename(aside, backups);
+  for (const bool link : {true, false}) {
+    bool swapped = false;
+    const auto swap = [&](const std::string&) {
+      swapped = true;
+      fs::rename(mods / "alex.second", mods / "seen");
+      if (link) {
+        fs::create_directory_symlink(box.root / "mods-remove-elsewhere", mods / "alex.second");
+      } else {
+        Write(mods / "alex.second" / "other.txt", "another");
+      }
+    };
+    const Result changed = RunWith(box, {"mods", "remove", "alex.second", "--yes", "--dir", dir}, {{"HOME", box.home.string()}}, box.defaults.string(), swap);
+    Check(swapped, "it was swapped");
+    CheckCode(changed.code, 1, "it changed");
+    CheckHas(changed.err, "it changed while it was looked at", "and it says so");
+    Check(link ? fs::is_symlink(mods / "alex.second") : fs::exists(mods / "alex.second" / "other.txt"), "what has the name now stays");
+    Check(kept("alex.second").empty(), "and nothing is kept for it");
+    fs::remove_all(mods / "alex.second", ec);
+    fs::rename(mods / "seen", mods / "alex.second", ec);
+  }
+
+  // mods/ as a link is not followed, and no config folder is exit 3.
+  const fs::path linked = box.root / "mods-remove-linked";
+  fs::create_directories(linked, ec);
+  fs::create_directory_symlink(mods, linked / "mods");
+  CheckCode(RunCli(box, {"mods", "remove", "alex.second", "--yes", "--dir", linked.string()}).code, 1, "mods/ is a link");
+  Check(fs::exists(mods / "alex.second"), "nothing behind it was moved");
+  CheckCode(RunCli(box, {"mods", "remove", "alex.second", "--yes", "--dir", (box.root / "mods-remove-none").string()}).code, 3, "no config folder");
+  CheckCode(RunCli(box, {"mods", "remove", "--yes"}).code, 2, "no id");
+}
+
 void ModsFiles(const Sandbox& box) {
   g_section = "mods";
   const fs::path config_folder = box.root / "mods-config";
@@ -6814,6 +6937,49 @@ void ControlLists() {
     CheckEq(ran.result.out, none, command + " list says so");
   }
   CheckEq(run({"log"}, reply(R"("lines":[])")).result.out, "Nothing is logged.\n", "an empty log");
+
+  // The commands, the modes and the config folder.
+  const std::string commands = reply(R"("commands":[{"id":"tab.new","name":"New Tab","class":"safe","forScripts":true},{"id":"tab.archive","name":"Archive","class":"ask","forScripts":false}])");
+  ran = run({"commands", "list"}, commands);
+  CheckEq(sent(ran), "commands.list {}", "commands list");
+  CheckEq(ran.result.out, "ID           FOR SCRIPTS  NAME\ntab.new      safe         New Tab\ntab.archive  never        Archive\n", "what a script may run is what the table says");
+  CheckHas(run({"commands", "list", "--json"}, commands).result.out, R"({"success":true,"data":{"commands":[{"id":"tab.new")", "as JSON");
+
+  const std::string modes = R"("modes":[{"id":"deep","title":"Deep \u001b[31m","on":false},{"id":"focus","title":"Focus","on":true}],"active":"focus","safeMode":false)";
+  ran = run({"mode", "list"}, reply(modes));
+  CheckEq(sent(ran), "mode.list {}", "mode list");
+  CheckHas(ran.result.out, "focus  on  Focus\n", "the one that is on");
+  CheckNo(ran.result.out, "\x1b", "a title is safe for a terminal");
+  ran = run({"mode", "list"}, reply(R"("modes":[],"notRead":"focus","safeMode":false)"));
+  CheckHas(ran.result.out, "No modes.", "no mode");
+  CheckHas(ran.result.err, "The mode focus was chosen, and its file does not read", "one that waits is named");
+  CheckHas(run({"mode", "list"}, reply(R"("modes":[],"safeMode":true)")).result.out, "safe mode", "safe mode is said");
+  ran = run({"mode", "set", "focus"}, reply(modes + R"(,"changed":true)"));
+  CheckEq(sent(ran) + " " + ran.result.out, "mode.set {\"mode\":\"focus\"} The mode focus (Focus) is on.\n", "mode set");
+  CheckEq(run({"mode", "set", "focus"}, reply(modes + R"(,"changed":false)")).result.out, "The mode focus (Focus) is on already.\n", "nothing changed");
+  for (const std::vector<std::string>& off : std::vector<std::vector<std::string>>{{"mode", "off"}, {"mode", "set", "off"}}) {
+    ran = run(off, reply(R"("modes":[],"safeMode":false,"changed":true)"));
+    CheckEq(sent(ran) + " " + ran.result.out, "mode.set {\"mode\":\"off\"} No mode is on.\n", "off, in either words");
+  }
+  ran = run({"mode", "set", "gone", "--json"}, R"({"v":1,"id":"1","ok":false,"error":{"code":"not_found","message":"There is no mode gone."}})");
+  CheckCode(ran.result.code, 1, "no such mode");
+  CheckHas(ran.result.out, "\"code\":\"not_found\"", "with its code");
+
+  ran = run({"config", "reload"}, reply(R"("folder":"/c","ok":true,"summary":"All files loaded","files":[{"name":"settings.toml","state":"ok","symlink":false,"warnings":[]},{"name":"rules.toml","state":"missing","symlink":false,"warnings":[]}])"));
+  CheckEq(sent(ran), "config.reload {}", "config reload");
+  CheckCode(ran.result.code, 0, "no mistake");
+  CheckEq(ran.result.out, "Crescent read /c again.\n  settings.toml  ok\nAll files loaded\n", "a file that is not there is not named");
+  const std::string broken =
+      reply(R"("folder":"/c","ok":false,"summary":"1 problem","files":[{"name":"settings.toml","state":"error","symlink":false,"problem":"line 1, column 12: a ] is missing","warnings":["old key"],"moreWarnings":2}])");
+  ran = run({"config", "reload"}, broken);
+  CheckCode(ran.result.code, 1, "a mistake is exit 1");
+  CheckHas(ran.result.out, "  settings.toml  error: line 1, column 12: a ] is missing\n    warning: old key\n    and 2 more warnings\n", "with where it is");
+  ran = run({"config", "reload", "--json"}, broken);
+  CheckCode(ran.result.code, 1, "as JSON too");
+  CheckHas(ran.result.out, R"({"success":true,"data":{"folder":"/c","ok":false)", "the whole answer");
+  ran = run({"config", "reload"}, reply(R"("folder":"/c","folderExists":false,"ok":false,"summary":"There is no config folder /c.","files":[])"));
+  CheckCode(ran.result.code, 1, "no config folder is exit 1");
+  CheckEq(ran.result.out, "There is no config folder /c.\n", "and nothing is said to have been read");
   CheckCode(run({"tabs", "list"}, reply(R"("other":1)")).result.code, 1, "a reply without the list");
 
   // Exit codes: the browser's refusals.
@@ -6842,6 +7008,9 @@ void ControlLists() {
   CheckCode(wrong({"tabs", "list", "--today", "--pinned"}).code, 2, "--today with --pinned");
   CheckCode(wrong({"spaces", "list", "--urls"}).code, 2, "spaces have no addresses");
   CheckCode(wrong({"log", "--space", "Work"}).code, 2, "the log takes no Space");
+  for (const std::vector<std::string>& bad : std::vector<std::vector<std::string>>{{"mode", "set"}, {"mode", "set", "../x"}, {"mode", "off", "focus"}, {"mode"}, {"commands", "list", "x"}, {"config", "reload", "--dir", "/c"}}) {
+    CheckCode(wrong(bad).code, 2, "used wrongly: " + bad[0] + " " + (bad.size() > 1 ? bad[1] : std::string()));
+  }
   CheckCode(wrong({"tabs", "list", "extra"}).code, 2, "no word of its own");
   for (const std::vector<std::string>& command : std::vector<std::vector<std::string>>{{"tabs", "list"}, {"spaces", "list"}, {"pins", "list"}, {"folders", "list"}, {"log"}}) {
     CheckCode(wrong(command).code, 3, command.front() + " with nothing running");
@@ -8224,6 +8393,7 @@ int main(int argc, char** argv) {
   PagesFiles(box);
   SuperBoostFiles(box);
   ModsFiles(box);
+  ModsRemove(box);
   Skills(box);
   OldLinks(box);
   Changes(box);

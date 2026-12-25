@@ -86,6 +86,10 @@ void ModPanels() {
   CheckEq(Joined(off.warnings), "menu.work.timer: the mod alex.timer is not on with a panel, so this row cannot name \"mods.panel.alex.timer\"", "");
   Check(Resolve(row, {"mods.panel:known", "mods.panel.alex.timer"}).Find("work.timer") != nullptr, "one that is on");
   Check(Resolve("[menu.x]\ncommand = \"mods.panel:known\"\n", {"mods.panel:known"}).nodes.empty(), "the marker is no id");
+  const std::string page = "[menu.work]\ntitle = \"Work\"\n[menu.work.stats]\ncommand = \"mods.page.alex.timer\"\n";
+  Check(Resolve(page).Find("work.stats") != nullptr, "a mod's page, nothing known of mods");
+  CheckEq(Joined(Resolve(page, {"mods.panel:known", "mods.panel.alex.timer"}).warnings), "menu.work.stats: the mod alex.timer is not on with a page, so this row cannot name \"mods.page.alex.timer\"", "");
+  Check(Resolve(page, {"mods.panel:known", "mods.page.alex.timer"}).Find("work.stats") != nullptr, "a page that is on");
 }
 
 // ---- The three kinds ----

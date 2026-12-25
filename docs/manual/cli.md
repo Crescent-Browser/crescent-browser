@@ -83,7 +83,21 @@ crescent pin active
 crescent commands run sidebar.toggle
 ```
 
-Many run without asking. Some ask you first, such as `downloads.open`. Some never run from a script: those that quit Crescent, clear your data, close tabs or work on split views.
+`crescent commands list` lists Crescent's own commands (not your entries in `commands.jsonc`, nor the panels and pages of mods: `commands run` does not take those), and says which ones a script may run. Many run without asking. Some ask you first, such as `downloads.open`. Some never run from a script: those that quit Crescent, clear your data, close tabs or work on split views.
+
+**Your [modes](modes.md)** go on and off by the name of their file. This shows them:
+
+```sh
+crescent mode list
+```
+
+`crescent mode set focus` turns on the mode of `modes/focus.toml`, and `crescent mode off` turns it off.
+
+**Your config folder.** Crescent reads a file by itself soon after you save it. A script that must know that it was read asks for it, and is told what is wrong in any file:
+
+```sh
+crescent config reload
+```
 
 ## Open a page and read it
 
@@ -248,6 +262,7 @@ A tab that a script uses has a border, a mark in the sidebar, and a bar that say
 | What you do | What ends | What stays |
 | --- | --- | --- |
 | **Stop** on a tab | The script loses that tab, and what you allowed its session on that site. On a tab of a throwaway session, the whole session ends and its window closes. | The session's other tabs in your Profile, and what you allowed until you quit, or always. |
+| **Stop this script**, in **Settings › Advanced › Scripts** | The connections and sessions of that one run, and what you allowed it once or for its session. | The other scripts, and what you allowed until you quit, or always. |
 | **Stop all scripts** | Every session there is, and what you allowed once or for a session. | What you allowed until you quit, or always. A script can start a new session and use it without asking. |
 | **Remove** in Settings › Advanced › Scripts | That permission. | The sessions. |
 | Turn off the switch there | All script access: every session, and every permission but **Always allow**. | What you chose **Always allow** for. It holds again when you turn the switch on. |

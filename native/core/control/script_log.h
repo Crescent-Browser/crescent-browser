@@ -47,6 +47,8 @@ inline constexpr size_t kMaxLoggedIds = 100;
 
 // The line, without its newline. Text a caller chose (the verb, the cause, the client's name) is kept only when it is short and plain.
 std::string LogLine(const LogContext& context, const Request& request);
+// The request's cause as the line has it: empty for one that is long or not plain.
+std::string LoggedCause(const Request& request);
 
 // ---- Reading it back, for Settings ----
 

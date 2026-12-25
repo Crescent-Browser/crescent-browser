@@ -3,7 +3,7 @@
 // the grant (control_grants.h) with the browser's own prompt where one is missing, the verb's handler, and one line of the script log, written before the reply
 // goes. UI thread only.
 //
-// The verbs so far: status, config reload, theme check, render and look, commands list, commands run, the four lists (tabs, spaces, pins and folders:
+// The verbs so far: status, config reload, mode list and set, theme check, render and look, commands list, commands run, the four lists (tabs, spaces, pins and folders:
 // native/core/control/listing.h), log,
 // and the actions on tabs, Spaces, pins and folders (tabs open, close, archive, mute and move, spaces new and switch, pins add and move, pin, folders new and
 // move: native/core/control/actions.h), the page sessions (open, back, forward, reload, close and tab: native/core/control/page_verbs.h) and the reads of a page
@@ -46,6 +46,7 @@
 #include "native/core/control/page_session.h"
 #include "native/core/control/page_verbs.h"
 #include "native/core/control/script_log.h"
+#include "native/core/control/script_runs.h"
 #include "native/core/control/server.h"
 
 namespace crescent {
@@ -158,6 +159,18 @@ class ControlDispatcher {
   // Stop all scripts: everything that waits or loads is dropped and every session ends, before this returns. Closing the connections, and dropping what they
   // had already posted, is the listener's (ControlService).
   void StopSessions();
+  // "Stop this script" (section 2.7), for one run of a script: its page sessions end, what it was allowed once or for a session ends, and what of it waits, loads or is
+  // read is dropped, before this returns. The tabs stay open. Closing the connections is the listener's (ControlService), which needs their names.
+  struct RunStopped {
+    RunStopped();
+    RunStopped(RunStopped&&);
+    ~RunStopped();
+    std::vector<std::string> connections;
+    size_t sessions = 0;
+  };
+  RunStopped StopRun(const control::ScriptRun& run);
+  // Whether StopRun would find anything.
+  bool HasRun(const control::ScriptRun& run) const { return !runs_.ConnectionsOf(run).empty() || !runs_.SessionsOf(run).empty(); }
   // The tab's page has another document now (a navigation that committed in its main frame, a page restored from the cache, a page that took the place of
   // another): the refs of its last snapshot end (section 4.2). `live` is the tab's TabFacts::live. Nothing for a tab no session holds.
   void NewDocument(const std::string& live);
@@ -291,6 +304,8 @@ class ControlDispatcher {
   void Abandon(Pending pending);
   void Reloaded(Pending pending);
   void ThemeRendered(Pending pending, std::optional<config::ThemedStatus> status);
+  // `mode list` and `mode set`.
+  control::Reply AnswerModes(const control::Request& request);
   void ModAddDone(Pending pending, std::string error, control::ModAdded added);
   // ---- `theme look` ----
   // One look at a time, whoever asks, and a rest after each, so that a program that asks again and again leaves the UI thread to the person: another caller gets
@@ -342,6 +357,7 @@ class ControlDispatcher {
   std::map<uint64_t, Navigating> navigating_;
   std::map<uint64_t, Reading> reading_;
   control::PageSessions pages_;
+  control::ScriptRuns runs_;
   base::RepeatingTimer sweep_;
 
   std::optional<Pending> look_;        // who waits for a look

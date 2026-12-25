@@ -1,5 +1,5 @@
 // Copyright 2026 Crescent Authors. MIT License.
-// The commands that talk about the running browser: `status`, `instances`, `commands run`, the lists (`tabs list`, `spaces list`, `pins list`, `folders list`),
+// The commands that talk about the running browser: `status`, `instances`, `commands run` and `list`, `config reload`, `mode list`, `set` and `off`, the lists (`tabs list`, `spaces list`, `pins list`, `folders list`),
 // `log` and the actions (`tabs open`, `close`, `archive`, `mute` and `move`, `spaces new` and `switch`, `pins add` and `move`, `pin`, `folders new` and
 // `move`), and the page session verbs in agent-browser's words (`open`, `back`, `forward`, `reload`, `close` and `tab …`). With --json each prints one line in agent-browser's shape,
 // {"success":true,"data":…} or {"success":false,"error":"…","code":"…"}; the commands of step 1 keep their own shape (cli/README.md).
@@ -16,6 +16,7 @@
 
 #include "native/core/cli/commands.h"
 #include "native/core/cli/control_client.h"
+#include "native/core/config/mode_ids.h"
 #include "native/core/config/theme_files.h"
 #include "native/core/control/actions.h"
 #include "native/core/control/listing.h"
@@ -1247,6 +1248,107 @@ int RunCommandsRun(const Invocation& invocation, Context& context) {
   };
   context.out << "Ran " << said("id") << " in window " << said("window") << " (Profile " << said("profile") << ").\n";
   return kExitOk;
+}
+
+// ---- The commands, the config folder and the modes ----
+
+namespace {
+
+std::vector<std::string> CommandRow(const Json& item) {
+  return {Cell(Member(item, "id")), Set(item, "forScripts") ? Cell(Member(item, "class")) : "never", Cell(Member(item, "name"))};
+}
+
+// `mode list`, `mode set` and `mode off`: sends the request and says what is on.
+int RunModes(const char* route, control::Request& request, const Invocation& invocation, Context& context) {
+  // Said here, before any browser is looked for: the browser would refuse the same.
+  if (const std::optional<control::Error> wrong = control::CheckModeArgs(request)) return Fail(route, *wrong, nullptr, invocation, context);
+  Browser browser;
+  CallResult call;
+  if (const std::optional<int> failed = Ask(route, request, invocation, context, browser, call)) return *failed;
+  if (invocation.Flag("json")) return Succeed(std::move(call.data), context);
+  const Json* modes = call.data.is_object() ? call.data.Get("modes") : nullptr;
+  if (!modes || !modes->is_array()) {
+    return Fail(route, control::MakeError(ErrorCode::kInternal, "The browser's reply holds no list."), nullptr, invocation, context);
+  }
+  if (request.verb == "mode.set") {
+    const auto on = std::ranges::find_if(modes->items(), [](const Json& mode) { return Set(mode, "on"); });
+    const char* const already = Set(call.data, "changed") ? "" : " already";
+    if (on == modes->items().end()) {
+      context.out << "No mode is on" << already << ".\n";
+    } else {
+      context.out << "The mode " << fs::ShownName(Member(*on, "id")) << " (" << fs::ShownName(Member(*on, "title")) << ") is on" << already << ".\n";
+    }
+    return kExitOk;
+  }
+  if (modes->items().empty()) {
+    context.out << (Set(call.data, "safeMode") ? "No modes: Crescent is in safe mode.\n" : "No modes. A mode is a file in the modes folder of your config folder.\n");
+  } else {
+    std::vector<std::vector<std::string>> rows = {{"MODE", "ON", "TITLE"}};
+    for (const Json& mode : modes->items()) rows.push_back({Cell(Member(mode, "id")), Set(mode, "on") ? "on" : "", Cell(Member(mode, "title"))});
+    PrintTable(rows, context);
+  }
+  if (const std::string waiting = Member(call.data, "notRead"); !waiting.empty()) {
+    context.err << "The mode " << fs::ShownName(waiting) << " was chosen, and its file does not read, so nothing of it applies: crescent config check says why.\n";
+  }
+  return kExitOk;
+}
+
+int SetMode(const char* route, const std::string& mode, const Invocation& invocation, Context& context) {
+  control::Request request;
+  request.verb = "mode.set";
+  request.args = Json::MakeObject();
+  request.args.Set("mode", mode);
+  return RunModes(route, request, invocation, context);
+}
+
+}  // namespace
+
+int RunCommandsList(const Invocation& invocation, Context& context) {
+  return RunList({"commands list", "commands.list", "commands", "No commands.", {"ID", "FOR SCRIPTS", "NAME"}, &CommandRow}, invocation, context);
+}
+
+int RunModeList(const Invocation& invocation, Context& context) {
+  control::Request request;
+  request.verb = "mode.list";
+  request.args = Json::MakeObject();
+  return RunModes("mode list", request, invocation, context);
+}
+int RunModeSet(const Invocation& invocation, Context& context) { return SetMode("mode set", invocation.positionals.front(), invocation, context); }
+int RunModeOff(const Invocation& invocation, Context& context) { return SetMode("mode off", config::kModeOff, invocation, context); }
+
+int RunConfigReload(const Invocation& invocation, Context& context) {
+  const std::string route = "config reload";
+  control::Request request;
+  request.verb = "config.reload";
+  request.args = Json::MakeObject();
+  Browser browser;
+  CallResult call;
+  if (const std::optional<int> failed = Ask(route, request, invocation, context, browser, call)) return *failed;
+  const int code = Set(call.data, "ok") ? kExitOk : kExitProblem;
+  if (invocation.Flag("json")) {
+    Succeed(std::move(call.data), context);
+    return code;
+  }
+  const Json* files = call.data.is_object() ? call.data.Get("files") : nullptr;
+  if (!files || !files->is_array()) {
+    return Fail(route, control::MakeError(ErrorCode::kInternal, "The browser's reply does not say what it read."), nullptr, invocation, context);
+  }
+  const Json* const exists = call.data.Get("folderExists");
+  const bool none = exists && exists->is_bool() && !exists->as_bool();
+  if (const std::string folder = Member(call.data, "folder"); !folder.empty() && !none) context.out << "Crescent read " << fs::ShownName(folder) << " again.\n";
+  for (const Json& file : files->items()) {
+    const std::string state = Member(file, "state"), name = fs::ShownName(Member(file, "name"));
+    const std::string problem = Member(file, "problem");
+    if (state != "missing") context.out << "  " << name << "  " << fs::ShownName(state) << (problem.empty() ? "" : ": " + fs::ShownName(problem)) << "\n";
+    const Json* warnings = file.is_object() ? file.Get("warnings") : nullptr;
+    if (!warnings || !warnings->is_array()) continue;
+    for (const Json& warning : warnings->items()) {
+      if (warning.is_string()) context.out << "    warning: " << fs::ShownName(warning.as_string()) << "\n";
+    }
+    if (const std::string more = Member(file, "moreWarnings"); !more.empty()) context.out << "    and " << more << " more warnings\n";
+  }
+  context.out << fs::ShownName(Member(call.data, "summary")) << "\n";
+  return code;
 }
 
 int RunStatus(const Invocation& invocation, Context& context) {

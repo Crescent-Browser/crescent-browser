@@ -11,6 +11,8 @@
 //   goesWithTheMod         with the panel open, the mod's files change (which turns it off): the panel goes by itself, the page is as wide as before, the key does
 //                          nothing, and config-status.json says why for keybindings.toml and layout.toml.
 //   opensAtStart           with open_at_start in layout.toml, a mod that was on when the browser started shows its panel with nobody asking.
+//   opensItsPage           a mod made by `crescent mods new --kind page` and turned on: the key bound to mods.page.<id> opens its page in a tab, a second press from
+//                          another tab goes to that tab and opens no other, and once the mod's files change (which turns it off) the key opens nothing.
 //
 // Not reached here (to be looked at in a window): the panel left and right of the page, the sidebar right, hidden and collapsed, a split of four, full screen, a
 // narrow window, the panel below the window's buttons, and a Private window.
@@ -49,6 +51,7 @@ const sha256 = bytes => createHash('sha256').update(bytes).digest();
 const key = sha256(Buffer.concat([Buffer.from('crescent/mod-key/1'), Buffer.from([0]), Buffer.from(MOD)]));
 const EXTENSION = [...sha256(key).subarray(0, 16)].map(b => 'abcdefghijklmnop'[b >> 4] + 'abcdefghijklmnop'[b & 15]).join('');
 const PANEL_URL = `chrome-extension://${EXTENSION}/panel.html`;
+const PAGE_URL = `chrome-extension://${EXTENSION}/page.html`;
 
 async function waitFor(check, description, timeout = 20000) {
   const end = Date.now() + timeout;
@@ -69,7 +72,7 @@ const environment = () => {
   return env;
 };
 
-async function makeProfile(name, layoutMore) {
+async function makeProfile(name, layoutMore, kind = 'panel') {
   const path = resolve(scratch, name);
   const config = resolve(scratch, name + '-config');
   const data = resolve(path, 'Default');
@@ -77,12 +80,12 @@ async function makeProfile(name, layoutMore) {
   await mkdir(config, {recursive: true});
   const crescent = async (...args) => JSON.parse((await exec(cli, [...args, '--json'],
     {env: {...environment(), CRESCENT_USER_DATA_DIR: path, CRESCENT_CONFIG_DIR: config}})).stdout);
-  assert.equal((await crescent('mods', 'new', MOD, '--kind', 'panel')).ok, true);
+  assert.equal((await crescent('mods', 'new', MOD, '--kind', kind)).ok, true);
   const source = resolve(config, 'mods', MOD);
   const validated = await crescent('mods', 'validate', source);
   assert.equal(validated.ok, true, JSON.stringify(validated).slice(0, 300));
   await writeFile(resolve(data, 'Preferences'), JSON.stringify({session: {restore_on_startup: 1}, crescent: {mods: {[MOD]: {on: true, approved: validated.hash}}}}));
-  await writeFile(resolve(config, 'keybindings.toml'), `[all]\n"Ctrl+Shift+F9" = "${COMMAND}"\n"Ctrl+Shift+F10" = "mods.panel.close"\n`);
+  await writeFile(resolve(config, 'keybindings.toml'), `[all]\n"Ctrl+Shift+F9" = "${COMMAND}"\n"Ctrl+Shift+F10" = "mods.panel.close"\n"Ctrl+Shift+F11" = "mods.page.${MOD}"\n`);
   await writeFile(resolve(config, 'layout.toml'), `[panel.live]\nmod = "${MOD}"\nwidth = ${WIDTH}\n${layoutMore}`);
   return {path, config, source};
 }
@@ -119,21 +122,24 @@ async function start(profile) {
   };
   const tab = (await waitFor(async () => (await targets()).find(t => t.type === 'page' && t.url === 'about:blank'), 'No tab')).targetId;
   Object.assign(browser, {
+    tab,
+    pages: async () => (await targets()).filter(t => t.type === 'page' && t.url === PAGE_URL),
+    front: targetId => send('Target.activateTarget', {targetId}),
     panel: async () => (await targets()).find(t => t.url === PANEL_URL),
     pageWidth: () => evaluate(tab, 'window.innerWidth'),
     evaluate,
     press: async (name = 'F9') => {
-      const [windows, native] = name === 'F9' ? [120, 101] : [121, 109];
+      const [windows, native] = {F9: [120, 101], F10: [121, 109], F11: [122, 103]}[name];
       for (const type of ['rawKeyDown', 'keyUp']) {
         await send('Input.dispatchKeyEvent', {type, modifiers: 2 | 8, windowsVirtualKeyCode: windows, nativeVirtualKeyCode: native, key: name, code: name}, await session(tab));
       }
     },
     // The mod runs once its extension is there: its page opens.
-    ready: () => waitFor(async () => {
-      const {targetId} = await send('Target.createTarget', {url: PANEL_URL});
+    ready: (page = PANEL_URL) => waitFor(async () => {
+      const {targetId} = await send('Target.createTarget', {url: page});
       try {
         await sleep(500);
-        return await evaluate(targetId, `location.href === ${JSON.stringify(PANEL_URL)} && !!chrome.crescent`);
+        return await evaluate(targetId, `location.href === ${JSON.stringify(page)} && !!chrome.crescent`);
       } finally {
         await send('Target.closeTarget', {targetId});
         sessions.delete(targetId);
@@ -253,6 +259,39 @@ try {
       await quit(browser);
     }
   }
+  const three = await makeProfile('page', '', 'page');
+  {
+    const browser = await start(three);
+    try {
+      await browser.ready(PAGE_URL);
+      await sleep(1500);  // as above
+      await check('opensItsPage', async () => {
+        assert.equal((await browser.pages()).length, 0, 'the page is open before the key');
+        await browser.press('F11');
+        const [opened] = await waitFor(async () => { const pages = await browser.pages(); return pages.length && pages; }, 'The key opened no page');
+        const seen = () => browser.evaluate(opened.targetId, 'document.visibilityState');
+        await waitFor(async () => (await seen()) === 'visible', 'The page is not in front');
+        await browser.front(browser.tab);
+        await waitFor(async () => (await seen()) === 'hidden', 'The other tab did not come to the front');
+        await browser.press('F11');
+        await waitFor(async () => (await seen()) === 'visible', 'The key did not go to the tab that has the page');
+        await sleep(1000);
+        assert.deepEqual((await browser.pages()).map(t => t.targetId), [opened.targetId], 'the key opened the page again');
+        await appendFile(resolve(three.source, 'page.html'), '<!-- changed -->\n');
+        const why = `the mod ${MOD} is not on with a page`;
+        await waitFor(async () => {
+          const files = JSON.parse(await readFile(resolve(three.path, 'config-status.json'), 'utf8')).files;
+          return files.find(f => f.name === 'keybindings.toml')?.warnings?.some(w => w.includes(why));
+        }, 'config-status.json does not say why the key does nothing', 40000);
+        await browser.press('F11');
+        await sleep(2000);
+        assert.equal((await browser.pages()).length, 0, 'a page of a mod that is off is open');
+        return {url: opened.url};
+      });
+    } finally {
+      await quit(browser);
+    }
+  }
 } finally {
   for (const browser of [...started]) await quit(browser);
   await exec('chmod', ['-R', 'u+rwX', scratch]).catch(() => {});  // the copies of a mod are read-only
@@ -262,4 +301,4 @@ try {
 await mkdir(dirname(report), {recursive: true});
 await writeFile(report, JSON.stringify({results, failures}, null, 2) + '\n');
 console.log(JSON.stringify({results, failures}, null, 2));
-process.exitCode = Object.keys(failures).length || Object.keys(results).length !== 6 ? 1 : 0;
+process.exitCode = Object.keys(failures).length || Object.keys(results).length !== 7 ? 1 : 0;

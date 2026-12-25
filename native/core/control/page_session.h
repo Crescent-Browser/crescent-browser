@@ -135,6 +135,8 @@ class PageSessions {
   size_t CountOf(std::string_view profile_dir) const;
   // The session that holds this tab, or null.
   const PageSession* HolderOf(std::string_view live) const;
+  // The session with this PageSession::holder(), or null.
+  const PageSession* ByHolder(std::string_view holder) const;
   // The session of this Profile and name, started when there is none. Null when the Profile has kMaxSessionsPerProfile others.
   PageSession* Start(const std::string& profile_dir, const std::string& name, const std::string& key, int64_t now_ms);
   // The new tab's number; it is the active one when the session had none. 0 when a session holds the tab already.

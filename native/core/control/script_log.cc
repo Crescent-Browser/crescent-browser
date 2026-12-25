@@ -37,6 +37,8 @@ const std::string* StringArg(const Request& request, const char* key) {
 
 }  // namespace
 
+std::string LoggedCause(const Request& request) { return Plain(request.cause, 64, ".:-_"); }
+
 std::string LogLine(const LogContext& context, const Request& request) {
   const std::string verb = FindVerb(request.verb) ? request.verb : std::string("unknown");
 
@@ -66,7 +68,7 @@ std::string LogLine(const LogContext& context, const Request& request) {
     line.Set("from_pid", context.from_pid);
   }
   line.Set("chat", chat.empty() ? Json() : Json(chat));
-  line.Set("cause", Plain(request.cause, 64, ".:-_"));
+  line.Set("cause", LoggedCause(request));
   line.Set("verb", verb);
   line.Set("profile", Plain(context.profile, 128, " .-_"));
   line.Set("tab", Plain(context.tab, 64, "-_"));

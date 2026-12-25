@@ -1169,6 +1169,32 @@ void HappyPath() {
   const cli::CallResult bad = Call(world, "config.reload");
   Check(!bad.error && !Truth(bad.data, "ok") && Written(bad.data).find("line 1") != std::string::npos, "and what is wrong: " + Written(bad.data));
 
+  const base::FilePath config_folder = world.root.Append("config"), aside = world.root.Append("config-aside");
+  Check(base::Move(config_folder, aside), "the config folder goes");
+  const cli::CallResult none = Call(world, "config.reload");
+  Check(!none.error && !Truth(none.data, "ok") && Written(none.data).find("There is no config folder") != std::string::npos, "it is not an empty one: " + Written(none.data));
+  Check(base::Move(aside, config_folder), "and comes back");
+
+  // Modes: listed, on, off, and one that is not there or does not read.
+  const auto mode = [](const char* id) {
+    Json args = Json::MakeObject();
+    args.Set("mode", Json(std::string(id)));
+    return args;
+  };
+  base::CreateDirectory(world.root.Append("config").Append("modes"));
+  base::WriteFile(world.root.Append("config").Append("modes").Append("focus.toml"), "title = \"Focus\"\n");
+  base::WriteFile(world.root.Append("config").Append("modes").Append("broken.toml"), "title = \n");
+  Call(world, "config.reload");
+  const cli::CallResult modes = Call(world, "mode.list");
+  Check(Written(modes.data) == R"({"modes":[{"id":"focus","title":"Focus","on":false}],"safeMode":false})", "mode list: " + Code(modes) + Written(modes.data));
+  const cli::CallResult focus = Call(world, "mode.set", mode("focus"));
+  Check(Text(focus.data, "active") == "focus" && Truth(focus.data, "changed") && world.config_service->active_mode_id() == "focus", "mode set turns it on: " + Written(focus.data));
+  Check(!Truth(Call(world, "mode.set", mode("focus")).data, "changed"), "a second time changes nothing");
+  Check(Code(Call(world, "mode.set", mode("gone"))) == "not_found" && Code(Call(world, "mode.set", mode("broken"))) == "malformed_value", "one that cannot go on");
+  Check(world.config_service->active_mode_id() == "focus", "leaves the one that is on");
+  Check(!Call(world, "mode.set", mode("off")).error && world.config_service->active_mode_id().empty(), "off");
+  Check(world.host.shown == 0, "nobody is asked");
+
   // A connection id is the connection's own.
   Raw one(world.SocketFile()), two(world.SocketFile());
   const std::string first = one.Greet(world.Token());
@@ -5014,6 +5040,86 @@ void ThrowawaySessions() {
         "no script of a caller's was sent to the page in the Profile");
 }
 
+// "Stop this script" in Settings: the connections, the page sessions and the grants of one run of the log, and nothing of another run's.
+void StopOneScript() {
+  World world;
+  world.host.real_tabs = true;
+  world.host.browsing = {{"Default", PageBrowsing()}};
+  world.host.windows = {{"Default", true, false, "7"}};
+  Check(world.Listen(), "listening");
+  const auto of = [](const char* cause, control::Request request) {
+    request.cause = cause;
+    return request;
+  };
+  const control::ScriptRun one{"r-one", 0}, two{"r-two", 0};
+  Raw first(world.SocketFile()), second(world.SocketFile());
+  Check(!first.Greet(world.Token()).empty() && !second.Greet(world.Token()).empty(), "two scripts");
+  Check(!world.service->HasScript(one), "nothing is known of a script that has asked for nothing");
+  std::string line = ReplyBytes(first, of("r-one", PageRequest("open", Args("url", Json("https://a.example/one")), std::string(), "one")));
+  Check(Has(line, "\"sessionKey\":\"secret-1\"") && world.host.sessions == 1, "the first has a session: " + line);
+  line = ReplyBytes(second, of("r-two", PageRequest("open", Args("url", Json("https://b.example/two")), std::string(), "two")));
+  Check(Has(line, "\"sessionKey\"") && world.host.sessions == 2, "and the second: " + line);
+  Check(world.service->HasScript(one) && world.service->HasScript(two), "both can be stopped");
+
+  // Allowed for its session, by another connection of the same run, as each call of the tool is one.
+  std::shared_ptr<Asking> asking = AskFor(world, of("r-one", PageRequest("reload", Json::MakeObject(), "secret-1", "one")));
+  Check(Until([&] { return world.host.prompt.has_value(); }), "the person is asked");
+  if (!world.host.prompt) return;
+  world.host.Press(control::PromptChoice::kOnce, control::SiteAccess::kAct);
+  Check(asking->Outcome().empty() && world.service->grants().gate().Granted().size() == 1, "and allows it for the session: " + asking->Outcome());
+  // And a question that is on screen.
+  world.host.Listed("7", "page-1")->url = "https://c.example/";
+  asking = AskFor(world, of("r-one", PageRequest("reload", Json::MakeObject(), "secret-1", "one")));
+  Check(Until([&] { return world.host.prompt.has_value(); }), "the person is asked about another site");
+
+  const std::string said = world.service->StopScript(one);
+  Check(said == control::ScriptStoppedText(2, 1), "what it says: " + said);
+  Check(!world.host.prompt && world.service->grants().gate().Granted().empty(), "its question and its grant are gone at once");
+  Check(world.host.sessions == 1 && world.host.held == std::vector<std::string>{"live-page-2"}, "its session has ended, and the other's goes on");
+  Check(world.host.Listed("7", "page-1") != nullptr, "its tab stays open");
+  Check(first.Closed(), "its connection is closed");
+  Check(!asking->Outcome().empty(), "and its call ends");
+  Check(second.Open() && Has(ReplyBytes(second, of("r-two", PageRequest("tab.list", Json::MakeObject(), std::string(), "two"))), "\"ok\":true"), "the other script goes on");
+  Check(!world.service->HasScript(one) && world.service->HasScript(two), "there is nothing left of the first");
+  Check(world.service->StopScript(one) == control::ScriptStoppedText(0, 0), "a second press says so");
+
+  // A request that is on its way when Stop is pressed acts on nothing.
+  Raw third(world.SocketFile());
+  Check(!third.Greet(world.Token()).empty() && Has(ReplyBytes(third, of("r-three", PageRequest("tab.list"))), "\"ok\":true"), "a third script");
+  // On another connection of it too, which has asked for nothing yet.
+  Raw fourth(world.SocketFile());
+  Check(!fourth.Greet(world.Token()).empty(), "the third script's second connection");
+  // The first posts under another cause, which its connection does not save.
+  std::string posted, other;
+  control::Serialize(of("r-other", PageRequest("tab.new", Args("url", Json("https://i.example/")), std::string(), "three")), &other);
+  control::Serialize(of("r-three", PageRequest("tab.new", Args("url", Json("https://h.example/")), std::string(), "three")), &posted);
+  const size_t done = world.host.acted.size();
+  Check(third.Write(other + "\n") && fourth.Write(posted + "\n"), "sent");
+  std::this_thread::sleep_for(std::chrono::milliseconds(500));  // this thread runs nothing meanwhile
+  world.service->StopScript({"r-three", 0});
+  Settle(base::Seconds(1));
+  Check(world.host.acted.size() == done && world.host.sessions == 1, "a request posted before the stop acts on nothing");
+  Check(third.Closed() && fourth.Closed(), "and both its connections close");
+  // The stop is over: the same script may connect again.
+  Raw again(world.SocketFile());
+  Check(!again.Greet(world.Token()).empty() && Has(ReplyBytes(again, of("r-three", PageRequest("tab.list"))), "\"ok\":true"), "which may connect again");
+
+  // Reading only, answered to an ask to control: nothing of the call runs, and what was allowed is still this script's to stop.
+  const control::ScriptRun reader{"r-reader", 0};
+  asking = AskFor(world, of("r-reader", PageRequest("reload", Json::MakeObject(), "secret-2", "two")));
+  Check(Until([&] { return world.host.prompt.has_value(); }), "the person is asked about the other session");
+  if (!world.host.prompt) return;
+  world.host.Press(control::PromptChoice::kOnce, control::SiteAccess::kRead);
+  Check(asking->Outcome() == "site_not_allowed" && world.service->grants().gate().Granted().size() == 1, "reading alone is allowed: " + asking->Outcome());
+  Settle(base::Seconds(1));  // the call's connection closes
+  Check(world.service->HasScript(reader), "and there is a Stop for it");
+  world.service->StopScript(reader);
+  Check(world.service->grants().gate().Granted().empty() && world.host.sessions == 0, "which ends the session and what it was allowed");
+  // The channel turned off leaves nothing to stop.
+  world.Switch(false);
+  Check(Until([&] { return !world.service->HasScript(two); }), "the channel is off");
+}
+
 int main(int argc, char** argv) {
   std::thread([] {
     std::this_thread::sleep_for(std::chrono::seconds(240));
@@ -5068,6 +5174,7 @@ int main(int argc, char** argv) {
   CallsThatWaitForGrants();
   AnAllowThatEndsBeforeTheCallRuns();
   ACallWhoseTabMovedBeforeItRan();
+  StopOneScript();
 
   io.Stop();
   printf("%d checks, %d failures\n", g_checks, g_failures);

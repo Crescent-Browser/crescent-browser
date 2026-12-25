@@ -329,6 +329,25 @@ class Reader {
     if (out != nullptr) *out = std::string(path);
   }
 
+  // Why a file cannot be opened by its address, which is made of its name as it is: a # or a ? ends the path there, and %41 is read as A.
+  static std::string AddressProblem(std::string_view path) {
+    const auto hex = [&](size_t i) { return i < path.size() && ((path[i] >= '0' && path[i] <= '9') || (path[i] >= 'a' && path[i] <= 'f') || (path[i] >= 'A' && path[i] <= 'F')); };
+    for (size_t i = 0; i < path.size(); ++i) {
+      if (path[i] == '#' || path[i] == '?') return std::string("has a ") + path[i] + " in it, so its address would name another file";
+      if (path[i] == '%' && hex(i + 1) && hex(i + 2)) return "has a % and two digits in it, so its address would name another file";
+    }
+    return std::string();
+  }
+  // FileMember for a file that is opened by its address: a page, a popup or the service worker.
+  void AddressMember(const Value& table, std::string_view name, std::string_view key, std::initializer_list<std::string_view> suffixes, bool required, std::string* out) {
+    const Value* found = table.Find(name);
+    if (const std::string why = found != nullptr && found->IsString() ? AddressProblem(found->string_value()) : std::string(); !why.empty()) {
+      p_.Add(Code::kEntry, std::string(key), std::string(key) + " " + Quoted(found->string_value()) + " " + why);
+      return;
+    }
+    FileMember(table, name, key, suffixes, required, out);
+  }
+
   // A member that names a file. Returns whether it was there as text.
   bool FileMember(const Value& table, std::string_view name, std::string_view key, std::initializer_list<std::string_view> suffixes, bool required, std::string* out) {
     const Value* found = table.Find(name);
@@ -447,12 +466,12 @@ void Reader::ReadChromium() {
   if (const Value* side_panel = Object(root_, "side_panel", "side_panel", Code::kManifest)) {
     constexpr std::array<std::string_view, 1> known = {"default_path"};
     OnlyKeys(*side_panel, "side_panel", known, Code::kManifest);
-    FileMember(*side_panel, "default_path", "side_panel.default_path", {}, false, &m_.side_panel_path);
+    AddressMember(*side_panel, "default_path", "side_panel.default_path", {}, false, &m_.side_panel_path);
   }
   if (const Value* background = Object(root_, "background", "background", Code::kManifest)) {
     constexpr std::array<std::string_view, 2> known = {"service_worker", "type"};
     OnlyKeys(*background, "background", known, Code::kManifest);
-    FileMember(*background, "service_worker", "background.service_worker", {}, false, nullptr);
+    AddressMember(*background, "service_worker", "background.service_worker", {}, false, nullptr);
     if (const Value* type = background->Find("type"); type != nullptr && !(type->IsString() && (type->string_value() == "classic" || type->string_value() == "module"))) {
       p_.Add(Code::kManifest, "background.type", "background.type must be \"classic\" or \"module\"");
     }
@@ -460,7 +479,7 @@ void Reader::ReadChromium() {
   if (const Value* action = Object(root_, "action", "action", Code::kManifest)) {
     constexpr std::array<std::string_view, 3> known = {"default_popup", "default_title", "default_icon"};
     OnlyKeys(*action, "action", known, Code::kManifest);
-    FileMember(*action, "default_popup", "action.default_popup", {}, false, nullptr);
+    AddressMember(*action, "default_popup", "action.default_popup", {}, false, nullptr);
     std::string ignored;
     Text(*action, "default_title", "action.default_title", kMaxModTitleBytes, false, Code::kManifest, &ignored);
     if (const Value* icon = action->Find("default_icon")) ReadIcons(*icon, "action.default_icon");
@@ -468,11 +487,11 @@ void Reader::ReadChromium() {
   if (const Value* options = Object(root_, "options_ui", "options_ui", Code::kManifest)) {
     constexpr std::array<std::string_view, 2> known = {"page", "open_in_tab"};
     OnlyKeys(*options, "options_ui", known, Code::kManifest);
-    FileMember(*options, "page", "options_ui.page", {}, false, nullptr);
+    AddressMember(*options, "page", "options_ui.page", {}, false, nullptr);
     bool ignored = false;
     Flag(*options, "open_in_tab", "options_ui.open_in_tab", Code::kManifest, &ignored);
   }
-  FileMember(root_, "options_page", "options_page", {}, false, nullptr);
+  AddressMember(root_, "options_page", "options_page", {}, false, nullptr);
 }
 
 // An icon, or an object of icons by size: files of the mod that are pictures Chromium takes.
@@ -810,7 +829,7 @@ void Reader::ReadStartPage(const Value& entries) {
   if (page == nullptr) return;
   OnlyKeys(*page, "crescent.entries.start_page", known, Code::kEntry);
   ModStartPageEntry entry;
-  FileMember(*page, "path", "crescent.entries.start_page.path", {".html"}, true, &entry.path);
+  AddressMember(*page, "path", "crescent.entries.start_page.path", {".html"}, true, &entry.path);
   if (page->Find("title") != nullptr) Text(*page, "title", "crescent.entries.start_page.title", kMaxModTitleBytes, false, Code::kEntry, &entry.title);
   m_.start_page = std::move(entry);
 }
@@ -846,7 +865,7 @@ void Reader::ReadPages(const Value& entries) {
         page.id = id;
       }
     }
-    FileMember(item, "path", Dotted(key, "path"), {".html"}, true, &page.path);
+    AddressMember(item, "path", Dotted(key, "path"), {".html"}, true, &page.path);
     Text(item, "title", Dotted(key, "title"), kMaxModTitleBytes, true, Code::kEntry, &page.title);
     m_.pages.push_back(std::move(page));
   }

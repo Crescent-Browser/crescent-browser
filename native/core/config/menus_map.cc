@@ -440,7 +440,7 @@ class Reader {
         node.runs = false;
       } else {
         return Refuse(where, key, table,
-                      IsModPanelCommandId(fields.command) ? ModPanelNotOnText(fields.command) + ", so this row cannot name " + Quoted(fields.command)
+                      IsModCommandId(fields.command) ? ModCommandNotOnText(fields.command) + ", so this row cannot name " + Quoted(fields.command)
                                                           : "command " + Quoted(fields.command) + " is not a command or an entry of commands.jsonc");
       }
     }
@@ -479,8 +479,8 @@ class Reader {
   }
 
   NameSet reserved_;
-  // A key runs it: an entry of commands.jsonc, or a mod's panel that is on, or could be (mod_panel_ids.h).
-  bool Runs(std::string_view id) const { return runs_.contains(id) || (!mods_known_ && IsModPanelCommandId(id)); }
+  // A key runs it: an entry of commands.jsonc, or a mod's panel or page that is on, or could be (mod_panel_ids.h).
+  bool Runs(std::string_view id) const { return runs_.contains(id) || (!mods_known_ && IsModCommandId(id)); }
 
   NameSet runs_;
   bool mods_known_ = false;

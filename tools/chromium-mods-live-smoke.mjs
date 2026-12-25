@@ -17,6 +17,9 @@
 //                                       of its own): an uninstall the engine did not make, through the same ExtensionRegistrar path and observers.
 //   editChangesTheMod                   the design of the round (no number in the list): a mod's source file changes while the browser runs: the extension is no
 //                                       longer enabled, and the Profile's record is off with `changed` set to the new hash and `approved` kept.
+//   removedByTheTool                    a mod that is on: `crescent mods remove` without --yes changes nothing; with it the folder is in
+//                                       config-backups/, the extension is uninstalled, and the Profile has no record and no copy of it. The folder moved back is a mod
+//                                       that is off.
 // Not reachable here: 9 (a real refusal by Chromium needs a policy or an extension state this harness cannot make without a product change), 10 (the read-only
 // copy removal on APFS/ext4 and the watcher on a deep or huge mods/ are about file systems and sizes, not about one packaged run), 11 (Windows).
 //
@@ -39,7 +42,7 @@
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {execFile} from 'node:child_process';
-import {access, appendFile, mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile} from 'node:fs/promises';
+import {access, appendFile, mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {dirname, resolve} from 'node:path';
 import {promisify} from 'node:util';
@@ -64,7 +67,7 @@ await mkdir(home);
 
 const MOD = 'live.smoke';
 const NAMES = ['loadsWithDeveloperModeOff', 'restartKeepsItLoaded', 'developerModeToggledWhileRunning',
-  'plainExtensionInStagingRefused', 'uninstallBySomeoneElseIsKept', 'editChangesTheMod'];
+  'plainExtensionInStagingRefused', 'uninstallBySomeoneElseIsKept', 'editChangesTheMod', 'removedByTheTool'];
 
 // ---- Mod ids, as the engine makes them (native/core/config/mods_state.cc: ModExtensionKey, ExtensionIdFromKey) ----
 const sha256 = bytes => createHash('sha256').update(bytes).digest();
@@ -419,6 +422,35 @@ try {
     assert.equal(record.approved, edit.hash, 'approved was not kept');
     assert.equal(record.changed, edit.changedHash, 'changed is not the new hash');
     return {record};
+  });
+
+  // ---- One more run: the tool moves the mod's folder away while it runs ----
+  const gone = await makeModProfile('remove');
+  {
+    const browser = await start(gone);
+    try {
+      await check('removedByTheTool', async () => {
+        await waitFor(async () => (find(await browser.extensions(), EXTENSION) || {}).state === 'ENABLED', 'The mod did not become enabled', 40000);
+        await settle(3000);
+        await assert.rejects(() => crescent(gone, 'mods', 'remove', MOD), /exited 1: [\s\S]*Nothing was moved/);
+        await access(resolve(gone.source, 'manifest.json'));
+        const removed = await crescent(gone, 'mods', 'remove', MOD, '--yes');
+        await access(resolve(removed.movedTo, 'manifest.json'));
+        await waitFor(async () => !find(await browser.extensions(), EXTENSION), 'The mod is still installed 60 s after its folder was moved', 60000);
+        await waitFor(async () => !(await access(gone.staged).then(() => true, () => false)), 'The copy of the mod is still in the Profile');
+        await rename(removed.movedTo, gone.source);
+        await sleep(15000);  // the engine looks again every 10 s at most
+        assert.ok(!find(await browser.extensions(), EXTENSION), 'A mod that was moved back came on by itself');
+        return {movedTo: removed.movedTo};
+      });
+    } finally {
+      await quit(browser);
+    }
+  }
+  await amend('removedByTheTool', async () => {
+    const record = (await preferences(gone)).crescent?.mods?.[MOD];
+    assert.ok(!record?.on, 'The record is on: ' + JSON.stringify(record));
+    return {record: record ?? null};
   });
 
   // ---- Runs 4 and 5: a plain extension in a staging folder, with developer mode off and on (check 7) ----

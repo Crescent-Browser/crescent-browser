@@ -115,9 +115,10 @@ class LiveFolderHost {
   // The Profiles that have a window, and one of them by its key (null when it has no window).
   virtual std::vector<std::string> ProfileKeys() = 0;
   virtual std::unique_ptr<LiveFolderProfile> FindProfile(const std::string& key) = 0;
-  // ScriptRunner::Run and Cancel.
+  // ScriptRunner::Run, Cancel and CancelUnlessStarted.
   virtual uint64_t RunProgram(ScriptRequest request, base::OnceCallback<void(ScriptResult)> done) = 0;
   virtual void CancelProgram(uint64_t run) = 0;
+  virtual void CancelProgramUnlessStarted(uint64_t run) = 0;
   // ScriptRunner::StartRefusal: why no program can start now; empty when they can.
   virtual std::string ProgramsRefusal() = 0;
   // Where `file`, which declares an entry (config::LiveFolderEntry::file), is; empty when there is no config folder.

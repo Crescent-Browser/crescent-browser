@@ -202,6 +202,13 @@ void ControlListener::CloseConnections() {
   }
 }
 
+void ControlListener::CloseThese(const std::vector<std::string>& connections) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  for (const std::unique_ptr<ControlConnection>& connection : connections_) {
+    if (connection->said_hello() && std::ranges::find(connections, connection->id()) != connections.end()) connection->Close();
+  }
+}
+
 void ControlListener::Closed() {
   // The connection is in the middle of its own call: it is taken away from a task of its own.
   base::SequencedTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE, base::BindOnce(&ControlListener::Sweep, weak_.GetWeakPtr()));

@@ -659,10 +659,10 @@ std::vector<KeyBinding> ReadSection(const Value& table, const std::string& secti
       } else if (id != kModPanelsKnown && (std::ranges::find(entry_ids, id) != entry_ids.end() || ParseBoostCommandId(id))) {
         // A SuperBoost's command ("boost.<id>.<name>") is one whether or not its boost is here now: the key does nothing where there is no such command.
         binding.target = KeyTarget::kEntry;
-      } else if (IsModPanelCommandId(id) && std::ranges::find(entry_ids, kModPanelsKnown) == entry_ids.end()) {
+      } else if (IsModCommandId(id) && std::ranges::find(entry_ids, kModPanelsKnown) == entry_ids.end()) {
         binding.target = KeyTarget::kEntry;  // nothing is known of mods here (mod_panel_ids.h)
-      } else if (IsModPanelCommandId(id)) {
-        warnings.Add(line, ModPanelNotOnText(id) + ", so " + Quoted(id) + " is not used");
+      } else if (IsModCommandId(id)) {
+        warnings.Add(line, ModCommandNotOnText(id) + ", so " + Quoted(id) + " is not used");
         continue;
       } else if (std::ranges::find(inert_entry_ids, id) != inert_entry_ids.end()) {
         // The entry is there, and no key runs it (a provider). The line is read, says so, and binds nothing.

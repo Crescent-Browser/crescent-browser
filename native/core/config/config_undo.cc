@@ -767,6 +767,29 @@ fs::Folder OpenConfigBackups(const fs::Folder& root, std::string* why) {
   return folder;
 }
 
+std::string MoveFolderToConfigBackups(const fs::Folder& root, const std::string& place, const fs::Folder& from, const std::string& name, const fs::Identity& seen, int64_t now_ms,
+                                      std::string* kept) {
+  std::string why;
+  const fs::Folder backups = OpenConfigBackups(root, &why);
+  if (!backups.ok()) return why;
+  Copy copy(&backups, place.c_str(), name);
+  if (why = copy.Make(now_ms); !why.empty()) return why;
+  // Right before the rename, which moves whatever has the name.
+  if (fs::EntryStat there; from.StatOfEntry(name, &there) != fs::PathKind::kFolder || !(fs::Identity{there.device, there.inode} == seen)) {
+    copy.Drop();
+    return "it changed while it was looked at";
+  }
+  if (const int error = from.MoveEntryTo(name, copy.folder(), name); error != 0) {
+    copy.Drop();
+    return error == EXDEV ? std::string("config-backups is on another disk") : "it could not be moved: " + fs::ErrnoText(error);
+  }
+  *kept = copy.Shown(name);
+  // It is in the one place or in the other, whatever the disk has of it.
+  copy.folder().Flush();
+  from.Flush();
+  return std::string();
+}
+
 std::vector<UndoDone> CarryOutUndo(const fs::Folder& root, const UndoPlan& plan, const fs::Folder& backups, UndoBy by, int64_t now_ms) {
   std::vector<UndoDone> all;
   std::string none;  // why nothing at all is done

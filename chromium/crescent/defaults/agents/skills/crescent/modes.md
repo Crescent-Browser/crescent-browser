@@ -22,7 +22,7 @@ A mode cannot set `appearance.mode` (so it changes no colours), `content_blockin
 
 A widget in a mode may only be a mod's line (`slot` and `source = "mod:..."`) or `hidden = true`: a mode runs no program. A mode holds no key, command, menu, download rule or code. After an edit, run `crescent config check`.
 
-A Guest window cannot switch modes. **You do not turn a mode on by editing a file.** The person does: the command bar row "Mode: Focus", the pill in the sidebar, Settings > Advanced, a key (`"Mod+Alt+F" = "mode:focus"` in `keybindings.toml`; the key turns it off again) or a step `{ "mode": "focus" }` or `{ "mode": "off" }` in `commands.jsonc`. `mode.off` turns the mode off and `mode.show` lists the modes. While a mode sets a setting, Settings shows "Set by the mode Focus" and the setting cannot be changed there.
+A Guest window cannot switch modes. **You do not turn a mode on by editing a file.** The person does: the command bar row "Mode: Focus", the pill in the sidebar, Settings > Advanced, `crescent mode set focus` and `crescent mode off` in a terminal, a key (`"Mod+Alt+F" = "mode:focus"` in `keybindings.toml`; the key turns it off again) or a step `{ "mode": "focus" }` or `{ "mode": "off" }` in `commands.jsonc`. `mode.off` turns the mode off and `mode.show` lists the modes. While a mode sets a setting, Settings shows "Set by the mode Focus" and the setting cannot be changed there.
 
 A change made in `settings.toml` while a mode is on takes effect where the mode does not set the key, and in full once the mode is off.
 

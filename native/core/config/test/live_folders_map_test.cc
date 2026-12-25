@@ -236,6 +236,22 @@ void Run() {
   placed.paths = {{"finance", "/srv/finance"}};
   const LiveFoldersResolved found = run("[\"{path:finance}/prs\"]", &placed);
   Check(found.entries.size() == 1 && !found.entries[0].inert && found.warnings.empty(), "a place this computer has is not waiting");
+  if (found.entries.size() == 1) {
+    const LiveFolderEntry& entry = found.entries[0];
+    Check(entry.argv == std::vector<std::string>{"{path:finance}/prs"} && entry.place == "/srv/finance/prs", "the program stays as written, with its place beside it: " + entry.place);
+    Check(LiveRunArguments(entry) == std::vector<std::string>{"/srv/finance/prs"}, "the place is what is started");
+  }
+  placed.home = "/home/ada";
+  placed.paths = {{"finance", "~/Books/prs"}};
+  const LiveFoldersResolved alone = run("[\"{path:finance}\", \"{\", \"-v\"]", &placed);
+  const LiveFoldersResolved whole = run("[\"{path:finance}\", \"-v\"]", &placed);
+  Check(alone.entries.empty(), "a placeholder is for the program alone");
+  Check(whole.entries.size() == 1 && LiveRunArguments(whole.entries[0]) == std::vector<std::string>({"/home/ada/Books/prs", "-v"}), "a place in the home folder, that is the program itself");
+  Check(waiting.entries.size() == 1 && waiting.entries[0].place.empty() && LiveRunArguments(waiting.entries[0]) == waiting.entries[0].argv, "a place this computer lacks has no path");
+  const LiveFoldersResolved plain = run("[\"scripts/prs\", \"-v\"]", &placed);
+  Check(plain.entries.size() == 1 && plain.entries[0].place.empty() && LiveRunArguments(plain.entries[0]) == plain.entries[0].argv, "another program is started as it is written");
+  placed.paths = {{"finance", "relative/prs"}};
+  Check(run("[\"{path:finance}\"]", &placed).entries.empty(), "a place that is no full path is not used");
 
   Refused("name = \"N\"\nspace = \"Work\"\nrun = \"scripts/prs\"\n", "run must be a list of arguments in quotes, such as [\"scripts/prs-to-review\"]", "run is text");
   Refused("name = \"N\"\nspace = \"Work\"\nrun = []\n", "run needs a program", "run is empty");
@@ -825,7 +841,7 @@ void RunInput() {
   renamed.name = "B";
   renamed.every_seconds = 600;
   Check(LiveRunInput(renamed) == first, "the name and `every` do not change what is run");
-  std::vector<LiveFolderEntry> changes(7, entry);
+  std::vector<LiveFolderEntry> changes(8, entry);
   changes[0].argv = {"scripts/a --all"};
   changes[1].space = "Home";
   changes[2].profile = "Personal";
@@ -833,9 +849,10 @@ void RunInput() {
   changes[4].inert = true;
   changes[5].secrets = {"A"};
   changes[6].file = kLocalLiveFoldersFileName;
+  changes[7].place = "/srv/finance/a";
   std::set<std::string> inputs{first};
   for (const LiveFolderEntry& change : changes) inputs.insert(LiveRunInput(change));
-  Check(inputs.size() == 8, "the program, its arguments, the Space, the Profile, the count, a missing place, the secrets and the file that declares it do");
+  Check(inputs.size() == 9, "the program, its arguments, the Space, the Profile, the count, a missing place, where the place is, the secrets and the file that declares it do");
   Check(SetLiveScheduleInput(s, LiveRunInput(changes[0])) && s.failures == 0 && BeginLiveSchedule(s, false, 1002, 60'000), "a changed input is due at once, with no failures");
 }
 

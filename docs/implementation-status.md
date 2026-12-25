@@ -1,5 +1,64 @@
 # Implementation status — 2026-11-13
 
+## Small promised parts that were missing (2026-12-25, branch `v0.2/small-gaps2`)
+
+**Five parts that the plan names and that were never built.** The core and the tool are tested. **Nothing of the browser's part was compiled with Chromium, no smoke ran, and the live checks were not run.** `packages/protocol/` and `crescent_sync.h` did not change.
+
+### The tool's commands for the config folder, the list of commands and modes (`docs/plans/v0.2/cli-and-agents.md` 3.3, `files-and-rules.md` (h))
+
+- **`crescent config reload`** waits until the browser read the config folder again. It lists each file with its problem and its warnings, and ends with 1 when there is one. `config check` ends with 0 for warnings alone; this one follows the browser's own `ok`. A chosen folder that is not there is not an empty one: `folderExists` is false, the tool says it and ends with 1.
+- **`crescent commands list`** lists every command with its class. `forScripts` is new in the answer: false for what `commands run` always refuses. It lists Crescent's own commands only, not the person's entries and not the panels and pages of mods, which `commands run` does not take.
+- **`crescent mode list`, `mode set <id>` and `mode off`** (`mode set off` is the same). Two new verbs, `mode.list` and `mode.set`. Listing needs what `status` needs, and switching what a command of class `safe` needs, as `mode.off` is one. Nobody is asked. A mode that does not exist, one whose file does not read, and safe mode are each said, and what is on stays on.
+- **`ConfigService::SwitchMode`** is the one place that decides whether a mode can be turned on. The command bar's row uses it too, with the words it had.
+- **Not there:** no notice in the window when a script switches the mode; the pill in the sidebar shows it. The script log has the verb and not the name of the mode.
+- **Checks.** `crescent_control` and `crescent_cli` (requests, answers, exit codes, help, the manual's rows); `control_smoke`, `HappyPath` (**not compiled**); `modesAndFiles` in `tools/chromium-cli-examples-live-smoke.mjs` (**not run**).
+
+### A Live Folder whose program is `{path:name}` (`files-and-rules.md` 0.5)
+
+- **It runs now.** The browser reads `live-folders.toml` and its `local/` file with the places of `local/paths.toml`, as `layout.toml` was read, and reads them again when that file changes. The entry keeps what was written and has the full path beside it (`LiveFolderEntry::place`); the runner is given that path (`LiveRunArguments`).
+- **A place that is missing** keeps the entry waiting. The folder's tooltip and `programs` in `config-status.json` say "choose a folder for `tools` on this computer". No folder is made for such an entry, as before.
+- **A place that changes** makes the folder due at once, and drops the answer of a run from the old place. If the old program still waits in the runner, it does not start (`ScriptRunner::CancelUnlessStarted`). This is kept in memory only.
+- **Who may change `local/paths.toml`** is not asked, as for commands. The program itself is still held to the rules of the runner.
+- **Checks.** `crescent_config_live_folders`; `tests/local_menus_wiring_test.py`; `live_script_smoke`, `TheServiceAndTheStatusFile` and `AChangeCancelsTheProgramThatWaits` (**not compiled**); `aLiveFolderWaitsForItsPlace` in `tools/chromium-local-overlays-live-smoke.mjs` (**not run**).
+
+### "Stop this script" in Settings (`cli-and-agents.md` 2.7)
+
+- **What it does.** On a run's group in Recent script activity: closes the connections of that run, ends the page sessions it started or used with their secret, takes back what was allowed once or for those sessions, drops its questions and what it still loads or reads, and says how much that was. The tabs stay open. "Stop all scripts" is as it was.
+- **What a run is.** What the log groups: one cause or, without a cause that the log keeps, one process (`native/core/control/script_runs.h`). The browser remembers which connections and sessions a run used, in memory, while they last, and at most the newest 200 runs for each.
+- **The button is there only while there is something to stop.** Most runs of the tool are over when the person looks. The card is drawn again on Refresh and when a grant changes, not when a script connects.
+- **What was on its way.** A request that the script posted before the stop does not run, also on a connection that had asked for nothing yet. What was allowed for a session belongs to the script that asked, also when only reading was allowed where it asked to control.
+- **A connection or session that two runs used** closes for both. The button's tooltip and the manual say so.
+- **What it does not do.** It does not end the program, and it does not keep it from connecting again. "Allow all scripts until I quit" and "Always allow" are for every script, so they stay. A reply that was already on its way may still arrive; only "Stop all scripts" holds that back. An action with a tab of a session (`tabs close t2`) does not make the session the run's own.
+- **Checks.** `crescent_control` (runs, words); `tests/script_stop_wiring_test.py`; `control_smoke`, `StopOneScript` (**not compiled**).
+
+### A mod's own page (`themes-boosts-mods.md` B1)
+
+- **`mods.page.<mod id>`**, by the page's title, opens the page in a tab, or goes to the tab of the Profile that has it (this window's first, in its Space; a snoozed pin stays asleep). It is made and unmade with the panels' commands: in the command bar, on a key, in a row of `menus.toml` and in a widget's `on_click`, only while the mod is on in that Profile, and never in a private or Guest window. Where its mod is not on with a page, a line that names it says so.
+- **One command for each mod, for its first page.** `crescent.entries.page` may list 16. The others are reached by links from the first. A page, popup or service worker whose file has a `#`, a `?` or a `%` with two hexadecimal digits in its name is refused by `mods validate` and by the browser: its address names another file, so it never opened.
+- **Held to what the panels' commands are held to:** a script, a chain and a bundle cannot run it, and a menu row that names it does not travel to other computers.
+- **Checks.** `crescent_config_*` (keys, menus, layout, programs, one entry alone), `crescent_sync_entry_tables`; `tests/mod_page_wiring_test.py`; `mod_panels_smoke`, `PageCommands` and `Keys` (**not compiled with Chromium**); `opensItsPage` in `tools/chromium-mod-panels-live-smoke.mjs` (**not run**).
+
+### `crescent mods remove <id>` (`themes-boosts-mods.md` B1)
+
+- **What it does.** One rename of `mods/<id>` to `config-backups/mods/<id>/<UTC time>/<id>`, as an approved version's old copy is kept there. A link, a file, a linked `mods/` and a linked `config-backups/` are refused, and the mod stays. A mod that cannot be loaded can be removed. A folder or a link that takes the name after it was looked at stays. No browser is needed, and none is asked.
+- **The saved data goes, for good.** The browser takes a folder that is gone as an uninstall, so what the mod saved goes in every Profile, at once or when the Profile is opened next. The plan wanted it kept for 30 days; nothing does that. So the command needs `--yes`, and without it only says what would go.
+- **Moved back**, the mod is off and starts with nothing saved. A Profile that was not opened in between never saw that it was gone, and keeps its switch and its data. The tool and the manual say so.
+- **The limit of ten.** The copies count with those that approvals keep: the next approval of the same mod leaves the newest 10.
+- **Checks.** `crescent_cli`, `ModsRemove`; `removedByTheTool` in `tools/chromium-mods-live-smoke.mjs` (**not run**). Nothing of the browser changed for this.
+
+### Found on the way: a click on a mod's sidebar line
+
+A line whose `on_click` is `"panel"` always said "This mod's panel cannot be opened now". The click asked `RunCommandById`, which knows the commands of the registry only, and a mod's are not in it. It runs the command as a key does now, and a panel that cannot be opened says why. `tests/mod_page_wiring_test.py` holds it; a click is a check by hand.
+
+### To look at in a real build
+
+- **A mod's sidebar line** with `"on_click": "panel"`: a click opens the panel, and a second one closes it.
+- **Modes:** `crescent mode set <id>` and `mode off` from a terminal: the pill in the sidebar follows, in each window.
+- **Live Folders:** the tooltip of a folder that waits for a place, and that it fills once `local/paths.toml` names the place.
+- **Stop this script:** the button and the line that says what was stopped, in light, dark and a narrow window; a page session that is stopped this way loses its frame, and its tabs stay.
+- **A mod's page:** its row in the command bar and its key hint; the page pinned, in another Space, in another window and in a split view, and the command that goes to it; nothing of it in a private window.
+- **`mods remove`** while the mod's panel or page is open.
+
 ## Widgets of your own programs (2026-12-25, `docs/plans/v0.2/files-and-rules.md` (i) Widget slots, branch `v0.2/script-widgets`)
 
 **A `[widget.<id>]` of `layout.toml` with `exec` runs its program at its `interval`, and what it prints is a line in the sidebar, in one list with the mods' lines.** The core is tested. **Nothing of the browser's part was compiled with Chromium, no smoke ran as it will be built, and the live check never ran.** A syntax check against Chromium's own headers was clean for `script_widgets.cc`, its smoke and `config_service_smoke.cc`; `sidebar_widgets.cc` was checked only against stand-ins for the views; `config_service.cc`, `settings_services.cc` and `settings_view.cc` were not checked. The part of `script_widgets_smoke` with the fake runner was compiled and run with small stand-ins for Chromium's base classes, and passes there; its part with a real service and runner has never run. `packages/protocol/`, `crescent_sync.h` and the patches did not change.
@@ -10,7 +69,7 @@
 - **When a program runs.** At once when the first window shows its slot, then at the interval, counted from the start of the run before. Not while every sidebar is hidden or every window minimised. After that, or after sleep, one run. Never two of one widget; two widgets at once, and a third waits for its turn.
 - **A failure** keeps the last text, dimmed and with a small warning sign, and the tooltip says why and since when. The next try waits twice the interval, then four times, up to an hour and never less than the interval.
 - **A change** of the program, an argument, the declaring file, the secrets or the place of `{path:name}` starts the widget anew, and an old answer is dropped. Another title, click, slot, order or interval keeps the text. A secret that changes makes its widgets run again at once.
-- **Hidden, or nobody there.** A widget that is hidden, by a mode too, has its run stopped and the answer dropped; it keeps its earlier text. When the last sidebar that shows it goes, a request that has not started yet is taken back (`ScriptRunner::CancelUnlessStarted`, new, used by nothing else); a program that already runs goes on, so that a short look at a hidden sidebar is enough to fill it.
+- **Hidden, or nobody there.** A widget that is hidden, by a mode too, has its run stopped and the answer dropped; it keeps its earlier text. When the last sidebar that shows it goes, a request that has not started yet is taken back (`ScriptRunner::CancelUnlessStarted`, new); a program that already runs goes on, so that a short look at a hidden sidebar is enough to fill it.
 - **A click** opens an `http` or `https` address in a new tab, or runs a command by its id: Crescent's own, or an entry of `commands.jsonc` or `local/commands.jsonc`, which follows its own rules. It is looked at again when it is made, as for a mod's line.
 - **`config-status.json`** lists the widgets' programs as before, now with why each does not run, also when the runner refused it at the start (others can change the file, a secret is not set), and its last run. The browser declares them, as for Live Folders; the file sequence no longer does.
 - **Docs.** `docs/manual/widgets.md`, the head of the shipped `layout.toml`, and the crescent skill (`widgets.md`).
@@ -88,7 +147,7 @@
 
 **Limits.**
 - **A local file with a mistake at the start of the browser** leaves the shared entries alone in use until it is fixed, as for the other overlays.
-- **A Live Folder whose program is `{path:name}`** waits in the browser, from either file, as before. Its check has no places.
+- **A Live Folder whose program is `{path:name}`** waited in the browser, from either file. It runs since `v0.2/small-gaps`.
 - **A chain and its two files.** An `open` step that would start a program is looked at before the first step, by the file that declares it: when others can write that file, nothing of the chain runs. A `run` step is refused at its own turn, after the steps before it. A chain whose other file can be written by others is not refused for that alone.
 - **A save that leaves the size, the times and the identity of a file as they were** is not seen by a folder event, for a `local/` file as for the shared ones. Behind a linked `local/` the look reads the text.
 - **A program that already waits for a free place in the runner** starts under the file that declared it when it was asked for, also when an equal local entry has come since.
@@ -1247,7 +1306,7 @@ Row 4.11 of [the plan](plans/v0.2/cli-and-agents.md), and use case 21. No new co
 
 **Where the tool and the plan differ.** The page follows the tool.
 - The plan's "Allow this time" is **Allow once**, one run of the tool, and for a site **Allow for this script session** when the script shows the session's key.
-- `commands list` and `config reload` are requests of the channel, and the tool has no command for them.
+- `commands list` and `config reload` are requests of the channel, and the tool had no command for them. It has since `v0.2/small-gaps`.
 - The protocol has the codes `last_space` and `not_multiple`, and nothing answers with them. The manual leaves them out.
 
 **Checks.** `crescent_cli` has a new part, `CommandLines`. Every line that begins with `crescent` in an `sh` block or a code span of the manual and of all five skills, and every example of the help, goes through the tool's own parser and commands to a fake browser, and the browser's own `CheckRequest` has to accept what was sent. Every error code in the two tables exists and has the exit code it stands beside, and the manual's table has every code. `tests/skill_examples.test.mjs` runs the four scripts with a stand-in for `crescent`: hard values arrive unchanged, a failure ends with its exit code, the form is sent once whatever the press answers, and the session is closed on every way out. They also try a named Profile, forms and pages whose address only looks like the receipt, and a tab or a permission that is taken away after the press. For the lines with values, `CommandLines` compares the whole request.
@@ -4376,7 +4435,7 @@ PR 4.3 of [the plan](plans/v0.2/cli-and-agents.md). A script that asks for somet
 **Departures and choices.**
 - A `never` id answers `never_allowed`. The plan had `command_not_runnable`; section 3.4 is changed.
 - Nobody is asked to allow a verb that has no handler yet: `tabs close` answers `unsupported`, where 4.2 answered `grant_required`.
-- "Stop this script" and `crescent log` (plan, section 2.7) are not built.
+- "Stop this script" and `crescent log` (plan, section 2.7) were not built here. Both are now.
 - `Wait` does not look at the keychain at once: the failing task's report takes the place of that look.
 - A refusal's note turns into "unlock your login keychain" when a later look finds the keychain locked.
 - The note that the unread list went stays until quit, also after the save.
