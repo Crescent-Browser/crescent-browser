@@ -85,6 +85,10 @@ uint32_t HalfWay(uint32_t a, uint32_t b) {
 
 // The variable's colour, from the look's colours by token name: the last of the same name, clear when none.
 uint32_t TokenColour(const ThemeCssLook& look, std::string_view token) {
+  if (token == "bar_outline") return look.bar_outline;
+  if (token == "bar_line_1") return look.bar_line[0];
+  if (token == "bar_line_2") return look.bar_line[1];
+  if (token == "bar_line_3") return look.bar_line[2];
   uint32_t colour = 0;
   for (const TokenValue& value : look.look.colors) {
     if (value.name == token) colour = value.color;

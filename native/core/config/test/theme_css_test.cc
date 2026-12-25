@@ -71,6 +71,8 @@ ThemeCssLook DistinctLook() {
     look.look.colors.push_back(value);
     ++n;
   }
+  look.bar_outline = 0xFF000000u | (n * 0x050709u & 0xFFFFFFu);
+  for (uint32_t& colour : look.bar_line) colour = 0xFF000000u | (++n * 0x050709u & 0xFFFFFFu);
   return look;
 }
 
@@ -109,22 +111,23 @@ void TestTable() {
     Check(names.insert(spec.name).second, std::string(spec.name) + ": once in the table");
     Check(spec.name.starts_with(kThemeVariablePrefix), std::string(spec.name) + ": starts with --crescent-");
     bool shape = spec.name.size() > kThemeVariablePrefix.size();
-    for (char c : spec.name.substr(kThemeVariablePrefix.size())) shape = shape && ((c >= 'a' && c <= 'z') || c == '-');
-    Check(shape && !spec.name.ends_with('-') && spec.name.find("--", 2) == std::string_view::npos, std::string(spec.name) + ": lower case words and single hyphens");
+    for (char c : spec.name.substr(kThemeVariablePrefix.size())) shape = shape && ((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-');
+    Check(shape && !spec.name.ends_with('-') && spec.name.find("--", 2) == std::string_view::npos, std::string(spec.name) + ": lower case words, digits and single hyphens");
   }
-  // The colours are the tokens of the templates, with hyphens, in their order, and nothing else is a colour.
+  // The colours are the tokens of the templates, with hyphens, in their order; the only others are the four of the command bar's edge, at the end.
   size_t colours = 0;
   for (const ThemeVariableSpec& spec : kThemeVariables) {
-    if (spec.kind != ThemeVariableKind::kColour) continue;
+    if (spec.kind != ThemeVariableKind::kColour || spec.source.starts_with("bar_")) continue;
     Check(colours < kTemplateTokens.size() && spec.source == kTemplateTokens[colours].name, std::string(spec.name) + ": is the next token of the templates");
     Check(spec.name == std::string(kThemeVariablePrefix) + Hyphens(spec.source), std::string(spec.name) + ": named from its token");
     ++colours;
   }
   Check(colours == kTemplateTokens.size(), "every token of the templates has a variable");
-  Check(kThemeVariables.size() == kTemplateTokens.size() + 5, "the tokens, three sizes, the scheme and the theme");
+  Check(kThemeVariables.size() == kTemplateTokens.size() + 9, "the tokens, three sizes, the scheme, the theme and the four of the bar's edge");
   // The variables of the kinds that follow the colours, in their order.
-  const std::array<std::string_view, 5> rest = {"--crescent-panel-radius", "--crescent-content-radius", "--crescent-content-inset", "--crescent-scheme",
-                                                "--crescent-theme"};
+  const std::array<std::string_view, 9> rest = {"--crescent-panel-radius", "--crescent-content-radius", "--crescent-content-inset", "--crescent-scheme",
+                                                "--crescent-theme",        "--crescent-bar-outline",   "--crescent-bar-line-1",    "--crescent-bar-line-2",
+                                                "--crescent-bar-line-3"};
   for (size_t i = 0; i < rest.size(); ++i) Check(kThemeVariables[kTemplateTokens.size() + i].name == rest[i], std::string(rest[i]) + ": after the colours");
   Check(kThemeVariablesVersion == 1, "version 1");
 }
@@ -138,7 +141,8 @@ void TestTokensCovered() {
     const std::string name = std::string(kThemeVariablePrefix) + Hyphens(spec.name);
     const bool listed = std::any_of(kThemeVariables.begin(), kThemeVariables.end(), [&](const ThemeVariableSpec& v) { return v.name == name; });
     Check(listed || unexported.contains(spec.name), std::string(spec.name) + ": a variable, or not exported");
-    Check(!(listed && unexported.contains(spec.name)), std::string(spec.name) + ": not both a variable and not exported");
+    // The bar's outline is the one variable that no template names.
+    Check(!(listed && unexported.contains(spec.name)) || spec.name == "bar_outline", std::string(spec.name) + ": not both a variable and not exported");
   }
   // The four page colours are the only variables that are not a theme token.
   for (const char* page : {"page_top", "page_bottom", "page_text", "page_dim"}) Check(FindThemeToken(page) == nullptr, std::string(page) + ": not a theme token");
@@ -181,7 +185,7 @@ void TestEveryVariable() {
   for (size_t i = 0; i < variables.size() && i < kThemeVariables.size(); ++i) {
     const ThemeVariableSpec& spec = kThemeVariables[i];
     Check(variables[i].name == spec.name, std::string(spec.name) + ": in the table's order");
-    if (spec.kind != ThemeVariableKind::kColour) continue;
+    if (spec.kind != ThemeVariableKind::kColour || spec.source.starts_with("bar_")) continue;
     uint32_t want = 0;
     for (const TokenValue& token : look.look.colors) {
       if (token.name == spec.source) want = token.color;
@@ -194,7 +198,15 @@ void TestEveryVariable() {
   for (const ThemeVariable& variable : variables) {
     if (variable.value.starts_with("#")) colours.insert(variable.value);
   }
-  Check(colours.size() == kTemplateTokens.size(), "every colour variable has its own token's colour: " + std::to_string(colours.size()));
+  // The bar's edge, from its own fields.
+  ThemeCssLook edge;
+  Check(ValueOf(edge, "--crescent-bar-outline") == "rgba(0, 0, 0, 0.000)" && ValueOf(edge, "--crescent-bar-line-3") == "rgba(0, 0, 0, 0.000)", "a bar with no edge: clear");
+  edge.bar_outline = 0x29FFFFFFu;
+  edge.bar_line = {0xFFFF7A45u, 0xFF7B5CFFu, 0xFF2EC4B6u};
+  Check(ValueOf(edge, "--crescent-bar-outline") == "rgba(255, 255, 255, 0.161)" && ValueOf(edge, "--crescent-bar-line-1") == "#ff7a45" &&
+            ValueOf(edge, "--crescent-bar-line-2") == "#7b5cff" && ValueOf(edge, "--crescent-bar-line-3") == "#2ec4b6",
+        "the outline and the line's three colours");
+  Check(colours.size() == kTemplateTokens.size() + 4, "every colour variable has its own token's colour: " + std::to_string(colours.size()));
   Check(ValueOf(look, "--crescent-panel-radius") == "12px" && ValueOf(look, "--crescent-content-radius") == "10px" &&
             ValueOf(look, "--crescent-content-inset") == "6px",
         "the sizes' defaults");
@@ -326,7 +338,7 @@ void TestSameValuesAsTemplates() {
   SetColour(&look, "sidebar_middle", 0xFF0A0B0Cu);
   const TemplateColours colours = MakeTemplateColours(look.look, std::nullopt);
   for (const ThemeVariable& variable : ThemeVariables(look)) {
-    if (!variable.value.starts_with("#")) continue;
+    if (!variable.value.starts_with("#") || variable.name.starts_with("--crescent-bar-")) continue;
     // Which token: the variable's name without the prefix, hyphens to underscores.
     std::string token(variable.name.substr(kThemeVariablePrefix.size()));
     std::replace(token.begin(), token.end(), '-', '_');

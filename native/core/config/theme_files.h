@@ -65,11 +65,13 @@ std::string QuoteThemeText(std::string_view text);
 // ---- [tokens] ----
 
 // The browser's ThemeTokens fields a theme may set, by name (test/theme_files_test.cc checks this list against the struct in chromium/crescent/themes.h).
-enum class TokenKind { kColor, kNumber, kBool, kWord };
+enum class TokenKind { kColor, kNumber, kBool, kWord, kDecimal, kColors };
+// How many colours a kColors token holds at most (at least one).
+inline constexpr size_t kMaxTokenColors = 3;
 struct TokenSpec {
   std::string_view name;
   TokenKind kind;
-  int minimum = 0, maximum = 0;  // kNumber
+  int minimum = 0, maximum = 0;  // kNumber; kDecimal: in hundredths
   std::string_view words = {};   // kWord: the allowed words, separated by spaces
   // Carried by a Space's own texture, grain and glow controls: [tokens] may not set it (the top-level texture, grain and glow keys do).
   bool space_owned = false;
@@ -78,13 +80,19 @@ struct TokenSpec {
 const std::vector<TokenSpec>& ThemeTokenSpecs();
 const TokenSpec* FindThemeToken(std::string_view name);
 
+// A kDecimal's number as a file writes it: 150 is "1.5", 100 is "1".
+std::string DecimalTokenText(int hundredths);
+// Whether a kind holds colours: what a look's own colours win over.
+inline constexpr bool IsColourToken(TokenKind kind) { return kind == TokenKind::kColor || kind == TokenKind::kColors; }
+
 struct TokenValue {
   std::string name;
   TokenKind kind = TokenKind::kColor;
   uint32_t color = 0;  // kColor, 0xAARRGGBB
-  int number = 0;      // kNumber, clamped
+  int number = 0;      // kNumber, clamped; kDecimal: whole hundredths (1.5 is 150), clamped
   bool flag = false;   // kBool
   std::string word;    // kWord
+  std::vector<uint32_t> colors = {};  // kColors, 1 to kMaxTokenColors of them, in the file's order
   bool operator==(const TokenValue&) const = default;
 };
 

@@ -430,11 +430,51 @@ std::string SaveAndCompare(Saver& saver, ThemeSettings look, const std::string& 
     FIELD(page_bar) FIELD(page_bar_text) FIELD(page_bar_dim) FIELD(page_bar_hover) FIELD(page_bar_danger) FIELD(page_bar_line) FIELD(tab_selected)
     FIELD(tab_selected_text) FIELD(tab_hover) FIELD(tab_text) FIELD(accent) FIELD(accent_ink) FIELD(panel) FIELD(panel_line) FIELD(panel_text)
     FIELD(panel_dim) FIELD(panel_selected) FIELD(panel_selected_text) FIELD(panel_button) FIELD(panel_chamfer) FIELD(panel_radius) FIELD(panel_hairline)
-    FIELD(content_inset) FIELD(content_radius) FIELD(seed) FIELD(seed_variant)
+    FIELD(content_inset) FIELD(content_radius) FIELD(seed) FIELD(seed_variant) FIELD(bar_outline) FIELD(bar_outline_width) FIELD(bar_line) FIELD(bar_line_width)
+    FIELD(bar_line_edge) FIELD(bar_radius) FIELD(bar_selection) FIELD(bar_outline_from)
 #undef FIELD
+    if (before.bar_outline_chosen != after.bar_outline_chosen) differ += " bar_outline_chosen";
+    if (before.bar_line_colors != after.bar_line_colors) differ += " bar_line_colors";
     Require(false, name + " looks as it did (" + (system_dark ? "dark" : "light") + "):" + differ);
   }
   return result.id;
+}
+
+// What a Space chose for its command bar is written as the theme's own tokens, over what the theme it had says.
+void SaveBarLooks() {
+  Folder folder;
+  folder.Write("lined",
+               "name = \"Lined\"\nbase = \"meridian\"\n[tokens]\nbar_line = \"colors\"\nbar_line_colors = [\"#ff8800\", \"#0088ff\"]\nbar_line_edge = \"all\"\n"
+               "bar_outline_width = 0\nbar_radius = 20\n[tokens.dark]\nbar_outline = \"#ffffff\"\nbar_line = \"accent\"\n[tokens.light]\nbar_outline = \"#000000\"\n");
+  Install(folder);
+  Saver saver(folder.Config());
+  int number = 0;
+  const auto save = [&](const ThemeSettings& look) { return SaveAndCompare(saver, look, "Bar " + std::to_string(++number)); };
+  for (const crescent::ThemeRef& theme : {crescent::ThemeRef(Theme::kPrism), crescent::ThemeRef(Theme::kMeridian), Ref("lined")}) {
+    ThemeSettings s = Look(theme, ThemeScheme::kAuto);
+    save(s);
+    s.bar_border = crescent::kBarBorderAccent;
+    save(s);  // one accent for light and one for dark, where there are two
+    s.bar_border = PrismRGB(0xFF, 0xFF, 0xFF);
+    s.bar_line = crescent::BarLine::kNone;
+    save(s);
+    s.bar_border = PrismRGB(0x80, 0x80, 0x80);  // too close to some sidebars: refused before and after alike
+    s.bar_line = crescent::BarLine::kColors;
+    s.bar_line_colors = {{0xFFFF0000u, 0xFF00FF00u, 0xFF0000FFu}, 3};
+    s.bar_line_edge = crescent::BarLineEdge::kAll;
+    const std::string id = save(s);
+    const std::string text = ReadText(folder.Theme(id).AppendASCII("crescent.toml"));
+    Require(text.find("bar_line_colors = [\"#ff0000\", \"#00ff00\", \"#0000ff\"]") != std::string::npos && text.find("bar_line_edge = \"all\"") != std::string::npos,
+            "the line is in the file: " + text);
+    s.bar_line_colors = {};  // as a stored look whose colours cannot be read: the accent is drawn, and written
+    save(s);
+    s.bar_line = crescent::BarLine::kSpectrum;
+    s.bar_line_edge = crescent::BarLineEdge::kTop;
+    save(s);
+    // With colours the Space picked: the theme's own do not come back, the bar's do.
+    s.custom1 = PrismRGB(0x7A, 0x3F, 0xD1);
+    if (theme.rules != Theme::kPrism) save(s);
+  }
 }
 
 void SaveLooks() {
@@ -815,6 +855,7 @@ int main(int argc, char** argv) {
   PaletteTheme();
   OmarchyThemes();
   SaveLooks();
+  SaveBarLooks();
   Refusals();
   BrowserGate();
 

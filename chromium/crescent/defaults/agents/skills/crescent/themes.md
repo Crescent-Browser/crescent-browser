@@ -20,6 +20,8 @@ secondary = "#2B3A4C"
 accent = "#5B8FD6"
 ```
 
+The command bar takes its look from the active Space. A theme sets its border and line in `[tokens]`: `bar_outline`, `bar_outline_width`, `bar_line`, `bar_line_colors`, `bar_line_width`, `bar_line_edge`, `bar_radius`, `bar_selection`. All are optional.
+
 Check it with `crescent config check`: each theme is listed with its errors and warnings. Then look at it with `crescent theme look <id>`: the running browser draws it without using it, and the command prints where the pictures are and what each contrast check gave. Exit 1 means that a check failed or that there is no picture, and it says which.
 
 ## themed/ and local/themed.toml

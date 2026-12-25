@@ -236,6 +236,8 @@ void TestTokens() {
       case TokenKind::kNumber: all += std::to_string(spec.maximum) + "\n"; break;
       case TokenKind::kBool: all += "true\n"; break;
       case TokenKind::kWord: all += "\"" + std::string(spec.words.substr(0, spec.words.find(' '))) + "\"\n"; break;
+      case TokenKind::kDecimal: all += DecimalTokenText(spec.maximum) + "\n"; break;
+      case TokenKind::kColors: all += "[\"#102030\", \"#40506080\"]\n"; break;
     }
   }
   Check(Clean(all).tokens.size() == settable, "every other token can be set");
@@ -271,7 +273,70 @@ void TestTokens() {
   Check(OneWarning("[tokens.dark]\ncontent_inset = -1\n", "using 0").dark_tokens.front().number == 0, "from below too");
 }
 
-// The token names are the fields of ThemeTokens, but for the three the browser decides itself.
+// The command bar's edge: each key good, outside its limits and of the wrong kind.
+void TestBarTokens() {
+  g_section = "bar tokens";
+  const ThemeFile good = Clean(
+      "[tokens]\nbar_outline = \"#9db4ffcc\"\nbar_outline_width = 1.25\nbar_line = \"colors\"\nbar_line_colors = [\"#ff7a45\", \"#7b5cff80\", \"#2ec4b6\"]\n"
+      "bar_line_width = 2\nbar_line_edge = \"all\"\nbar_radius = 20\nbar_selection = \"edge\"\n");
+  Check(good.tokens.size() == 8, "all eight");
+  auto token = [&good](std::string_view name) {
+    for (const TokenValue& value : good.tokens) {
+      if (value.name == name) return value;
+    }
+    return TokenValue();
+  };
+  Check(token("bar_outline").color == 0xCC9DB4FFu && token("bar_outline").kind == TokenKind::kColor, "the outline may be see-through");
+  Check(token("bar_outline_width").number == 125 && token("bar_outline_width").kind == TokenKind::kDecimal, "a width with a fraction, in hundredths");
+  Check(token("bar_line_width").number == 200, "a width written as a whole number");
+  Check(token("bar_line").word == "colors" && token("bar_line_edge").word == "all" && token("bar_selection").word == "edge", "the words");
+  Check(token("bar_line_colors").kind == TokenKind::kColors && token("bar_line_colors").colors == std::vector<uint32_t>{0xFFFF7A45u, 0x807B5CFFu, 0xFF2EC4B6u},
+        "the colours, in their order");
+  Check(token("bar_radius").number == 20, "the radius");
+  for (const char* word : {"spectrum", "accent", "colors", "none"}) Clean(std::string("[tokens]\nbar_line = \"") + word + "\"\n");
+  for (const char* word : {"top", "all"}) Clean(std::string("[tokens]\nbar_line_edge = \"") + word + "\"\n");
+  for (const char* word : {"fill", "edge"}) Clean(std::string("[tokens]\nbar_selection = \"") + word + "\"\n");
+  Check(Clean("[tokens]\nbar_line_colors = [\"#010203\"]\n").tokens.front().colors.size() == 1, "one colour is enough");
+  // The ends of the ranges are in them.
+  for (const char* line : {"bar_outline_width = 0", "bar_outline_width = 3.0", "bar_line_width = 0.5", "bar_line_width = 4", "bar_radius = 0", "bar_radius = 32"}) {
+    Clean(std::string("[tokens]\n") + line + "\n");
+  }
+  // Outside: held to the nearest end, said once.
+  struct Held {
+    const char* line;
+    const char* says;
+    int number;
+  };
+  for (const Held& held : {Held{"bar_outline_width = 3.01", "outside 0 to 3; using 3", 300}, Held{"bar_outline_width = -1", "outside 0 to 3; using 0", 0},
+                           Held{"bar_line_width = 0.49", "outside 0.5 to 4; using 0.5", 50}, Held{"bar_line_width = 9", "outside 0.5 to 4; using 4", 400},
+                           Held{"bar_line_width = inf", "using 4", 400}, Held{"bar_line_width = -inf", "using 0.5", 50},
+                           Held{"bar_line_width = 9223372036854775807", "using 4", 400}, Held{"bar_radius = 33", "using 32", 32}}) {
+    const ThemeFile file = OneWarning(std::string("[tokens]\n") + held.line + "\n", held.says);
+    Check(file.tokens.size() == 1 && file.tokens.front().number == held.number, std::string("held: ") + held.line);
+  }
+  // The wrong kind: left out, said once.
+  struct Refused {
+    const char* line;
+    const char* says;
+  };
+  for (const Refused& refused :
+       {Refused{"bar_outline = 3", "must be a colour"}, Refused{"bar_outline = \"accent\"", "must be a colour"}, Refused{"bar_outline_width = \"1\"", "a number from 0 to 3"},
+        Refused{"bar_outline_width = nan", "a number from 0 to 3"}, Refused{"bar_outline_width = true", "a number from 0 to 3"}, Refused{"bar_line = \"rainbow\"", "spectrum accent colors none"},
+        Refused{"bar_line = \"\"", "one of"}, Refused{"bar_line = false", "one of"}, Refused{"bar_line_colors = \"#010203\"", "a list of 1 to 3 colours"},
+        Refused{"bar_line_colors = []", "a list of 1 to 3 colours"}, Refused{"bar_line_colors = [\"#010203\", \"red\"]", "a list of 1 to 3 colours"},
+        Refused{"bar_line_colors = [1]", "a list of 1 to 3 colours"},
+        Refused{"bar_line_colors = [\"#010203\", \"#010203\", \"#010203\", \"#010203\"]", "a list of 1 to 3 colours"}, Refused{"bar_line_width = [1]", "a number from 0.5 to 4"},
+        Refused{"bar_line_edge = \"bottom\"", "top all"}, Refused{"bar_radius = 8.5", "whole number"}, Refused{"bar_selection = 2", "fill edge"}}) {
+    Check(OneWarning(std::string("[tokens.dark]\n") + refused.line + "\n", refused.says).dark_tokens.empty(), std::string("left out: ") + refused.line);
+  }
+  // panel_hairline and bar_line are two keys: the reader keeps both, and the browser lets a written bar_line win.
+  Check(Clean("[tokens]\npanel_hairline = false\nbar_line = \"accent\"\n").tokens.size() == 2, "panel_hairline beside bar_line");
+  Check(DecimalTokenText(150) == "1.5" && DecimalTokenText(100) == "1" && DecimalTokenText(0) == "0" && DecimalTokenText(5) == "0.05" && DecimalTokenText(125) == "1.25",
+        "a decimal as a file writes it");
+  Check(IsColourToken(TokenKind::kColor) && IsColourToken(TokenKind::kColors) && !IsColourToken(TokenKind::kDecimal) && !IsColourToken(TokenKind::kWord), "which kinds hold colours");
+}
+
+// The token names are the fields of ThemeTokens, but for the ones the browser decides itself.
 void TestTokenNames(const std::filesystem::path& themes_h) {
   g_section = "token names";
   const std::string source = ReadText(themes_h);
@@ -307,7 +372,7 @@ void TestTokenNames(const std::filesystem::path& themes_h) {
   }
   std::vector<std::string> expected;
   for (const std::string& name : order) {
-    if (name != "theme" && name != "dark" && name != "increase_contrast") expected.push_back(name);
+    if (name != "theme" && name != "dark" && name != "increase_contrast" && name != "bar_outline_from" && name != "bar_outline_chosen") expected.push_back(name);
   }
   std::vector<std::string> actual;
   for (const TokenSpec& spec : ThemeTokenSpecs()) actual.emplace_back(spec.name);
@@ -918,7 +983,7 @@ void TestSave(const std::filesystem::path& folder) {
   shade.tertiary = 0xFF708090u;
   shade.accent = 0xFFA0B0C0u;
   theme.shades = {shade};
-  TokenValue colour, number, flag, word;
+  TokenValue colour, number, flag, word, decimal, colours;
   colour.name = "separator";
   colour.color = 0x80112233u;
   number.name = "content_inset";
@@ -930,11 +995,18 @@ void TestSave(const std::filesystem::path& folder) {
   word.name = "toolbar_style";
   word.kind = TokenKind::kWord;
   word.word = "title";
-  theme.tokens = {colour, number, flag, word};
+  decimal.name = "bar_line_width";
+  decimal.kind = TokenKind::kDecimal;
+  decimal.number = 275;
+  colours.name = "bar_line_colors";
+  colours.kind = TokenKind::kColors;
+  colours.colors = {0xFFFF7A45u, 0x807B5CFFu};
+  theme.tokens = {colour, number, flag, word, decimal, colours};
   theme.dark_tokens = {colour};
   const std::string text = BuildSavedThemeFile(theme);
   // The same file whether a Space's editor or a Profile's page in Settings saved it: the header names neither.
   Check(text.rfind("# Your own theme for Crescent Browser, saved from Crescent.", 0) == 0, "the header");
+  Check(Has(text, "\nbar_line_width = 2.75\n") && Has(text, "\nbar_line_colors = [\"#ff7a45\", \"#7b5cff80\"]\n"), "the bar's edge as a person would write it");
   const ThemeFile read = ReadThemeFile(text, "afterglow");
   Check(read.ok && read.warnings.empty(), "it reads back without a word: " + (read.warnings.empty() ? read.error : read.warnings.front()));
   Check(read.name == theme.name && read.base == "afterglow" && read.default_shade == theme.default_shade && read.scheme == "dark" && read.texture == "dots" &&
@@ -977,6 +1049,8 @@ void TestManual(const std::filesystem::path& manual) {
     }
     std::string value = "colour";
     if (spec.kind == TokenKind::kNumber) value = "number, " + std::to_string(spec.minimum) + " to " + std::to_string(spec.maximum);
+    if (spec.kind == TokenKind::kDecimal) value = "number, " + DecimalTokenText(spec.minimum) + " to " + DecimalTokenText(spec.maximum);
+    if (spec.kind == TokenKind::kColors) value = "list of 1 to " + std::to_string(kMaxTokenColors) + " colours";
     if (spec.kind == TokenKind::kBool) value = "`true` or `false`";
     if (spec.kind == TokenKind::kWord) {
       value.clear();
@@ -1120,6 +1194,7 @@ int main(int argc, char** argv) {
   TestShades();
   TestLimits();
   TestTokens();
+  TestBarTokens();
   TestTokenNames(argv[2]);
   TestPalette();
   TestBase(argv[1]);

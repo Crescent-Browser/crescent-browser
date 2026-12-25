@@ -41,6 +41,7 @@
 #include "components/constrained_window/constrained_window_views.h"
 #include "components/prefs/pref_change_registrar.h"
 #include "components/prefs/pref_service.h"
+#include "crescent/command_bar_look.h"
 #include "crescent/config_service.h"
 #include "crescent/safe_mode.h"
 #include "crescent/look_history.h"
@@ -841,6 +842,273 @@ class HintedScroll : public views::View, public gfx::AnimationDelegate, public v
 BEGIN_METADATA(HintedScroll)
 END_METADATA
 
+// ----------------------------------------------------------- Command bar --
+
+// The colours of the command bar's border or line, each typed in a field of its own: a change shows as soon as it is a colour. With `most` over one, − and + take one
+// away and add one.
+class BarColoursRow : public views::View, public views::TextfieldController {
+  METADATA_HEADER(BarColoursRow, views::View)
+
+ public:
+  using Changed = base::RepeatingCallback<void(const BarLineColors&)>;
+  BarColoursRow(const std::u16string& name, size_t most, Changed changed) : changed_(std::move(changed)) {
+    auto* layout = SetLayoutManager(std::make_unique<views::BoxLayout>(views::BoxLayout::Orientation::kHorizontal, gfx::Insets(), 6));
+    layout->set_cross_axis_alignment(views::BoxLayout::CrossAxisAlignment::kCenter);
+    for (size_t i = 0; i < most; ++i) {
+      auto* field = AddChildView(std::make_unique<views::Textfield>());
+      field->SetPlaceholderText(u"#RRGGBB");
+      field->GetViewAccessibility().SetName(most > 1 ? name + u" " + base::NumberToString16(i + 1) : name);
+      field->SetDefaultWidthInChars(7);
+      field->SetBackgroundEnabled(false);
+      field->set_controller(this);
+      fields_.push_back(field);
+    }
+    if (most < 2) return;
+    remove_ = AddChildView(std::make_unique<views::LabelButton>(base::BindRepeating(&BarColoursRow::Step, base::Unretained(this), false), u"−"));
+    add_ = AddChildView(std::make_unique<views::LabelButton>(base::BindRepeating(&BarColoursRow::Step, base::Unretained(this), true), u"+"));
+    remove_->GetViewAccessibility().SetName(u"Remove the last colour of the line");
+    add_->GetViewAccessibility().SetName(u"Add a colour to the line");
+    for (auto* button : {remove_.get(), add_.get()}) {
+      button->SetTextSubpixelRenderingEnabled(false);
+      button->SetPreferredSize(gfx::Size(24, 24));
+      button->SetHorizontalAlignment(gfx::ALIGN_CENTER);
+    }
+  }
+  ~BarColoursRow() override {
+    for (views::Textfield* field : fields_) field->set_controller(nullptr);
+  }
+
+  // Follows the look, except in the field that is being typed in.
+  void Show(const BarLineColors& colours, SkColor ink, SkColor dim) {
+    colours_ = colours;
+    for (size_t i = 0; i < fields_.size(); ++i) {
+      views::Textfield* field = fields_[i];
+      field->SetVisible(i < colours.count);
+      field->SetColor(ink);
+      if (i >= colours.count || field->HasFocus()) continue;
+      field->SetText(base::UTF8ToUTF16(themecolor::ToHex(colours.color[i])));
+      field->ClearEditHistory();  // its own ⌘Z undoes typing only
+      field->SetInvalid(false);
+    }
+    if (!add_) return;
+    remove_->SetEnabled(colours.count > 1);
+    add_->SetEnabled(colours.count < fields_.size());
+    for (auto* button : {remove_.get(), add_.get()}) {
+      button->SetEnabledTextColors(ink);
+      button->SetTextColor(views::Button::STATE_DISABLED, dim);
+    }
+  }
+  bool typing() const {
+    return std::ranges::any_of(fields_, [](const views::Textfield* field) { return field->HasFocus(); });
+  }
+
+  // views::TextfieldController:
+  void ContentsChanged(views::Textfield* sender, const std::u16string& text) override {
+    const std::optional<PrismColor> colour = ExactColour(text);
+    sender->SetInvalid(!colour);
+    if (!colour) return;
+    BarLineColors next = colours_;
+    for (size_t i = 0; i < next.count; ++i)
+      if (fields_[i].get() == sender) next.color[i] = *colour;
+    changed_.Run(next);
+  }
+
+ private:
+  void Step(bool more) { changed_.Run(StepBarLineColors(colours_, more)); }
+
+  const Changed changed_;
+  BarLineColors colours_;
+  std::vector<raw_ptr<views::Textfield>> fields_;
+  raw_ptr<views::LabelButton> remove_ = nullptr;
+  raw_ptr<views::LabelButton> add_ = nullptr;
+};
+BEGIN_METADATA(BarColoursRow)
+END_METADATA
+
+// A small command bar over the Space's sidebar, as the look being edited draws it.
+class BarPreview : public views::View {
+  METADATA_HEADER(BarPreview, views::View)
+
+ public:
+  BarPreview() {
+    SetPreferredSize(gfx::Size(300, 96));
+    GetViewAccessibility().SetIsIgnored(true);
+  }
+  void Show(const ThemeTokens& tokens, AppearanceMode mode) {
+    if (tokens_ == tokens && mode_ == mode) return;
+    tokens_ = tokens;
+    mode_ = mode;
+    SchedulePaint();
+  }
+  void OnPaint(gfx::Canvas* canvas) override {
+    const gfx::RectF bounds(GetLocalBounds());
+    {
+      gfx::ScopedCanvas clip(canvas);
+      canvas->ClipPath(SkPath::RRect(SkRRect::MakeRectXY(gfx::RectFToSkRect(bounds), 10, 10)), true);
+      PaintSidebarBackdrop(canvas, bounds, tokens_, mode_);
+    }
+    const CommandBarLook look = CommandBarLookFor(tokens_, mode_);
+    gfx::Rect bar = GetLocalBounds();
+    bar.Inset(gfx::Insets::VH(12, 16));
+    PaintCommandBarPanel(canvas, gfx::RectF(bar), look);
+    const gfx::FontList font = gfx::FontList().DeriveWithSizeDelta(-1);
+    const auto write = [&](const std::u16string& words, PrismColor colour, int top) {
+      canvas->DrawStringRectWithFlags(words, font, SkColor(colour), gfx::Rect(bar.x() + 16, bar.y() + top, bar.width() - 32, 26),
+                                      gfx::Canvas::TEXT_ALIGN_LEFT | gfx::Canvas::NO_SUBPIXEL_RENDERING);
+    };
+    write(u"Search or Enter URL…", tokens_.panel_dim, 5);
+    // The selected row, as command_bar.cc paints it.
+    const gfx::RectF row(bar.x() + 8, bar.y() + 36, bar.width() - 16, 28);
+    cc::PaintFlags plate;
+    plate.setAntiAlias(true);
+    plate.setColor(look.prism ? SkColorSetA(SkColor(tokens_.accent), 0x40) : SkColor(tokens_.panel_selected));
+    canvas->DrawRoundRect(row, 7, plate);
+    if (look.selection_edge) canvas->FillRect(gfx::Rect(bar.x() + 8, bar.y() + 43, 2, 14), SkColor(tokens_.accent));
+    write(u"The selected answer", tokens_.panel_selected_text, 37);
+  }
+
+ private:
+  ThemeTokens tokens_;
+  AppearanceMode mode_ = AppearanceMode::kSpectrum;
+};
+BEGIN_METADATA(BarPreview)
+END_METADATA
+
+// The Space theme editor's "Command bar": the border, the line and where it runs, each the theme's until the Space picks its own, over a preview.
+class BarGroup : public views::View {
+  METADATA_HEADER(BarGroup, views::View)
+
+ public:
+  static constexpr int kInset = 8, kGap = 6;
+  // `changed` gets the look with the change made. The group is always `height` high, whatever its rows need (colours that are typed, the reason a border is not drawn):
+  // under the preview they scroll, so the bubble keeps its size and its place. `surface` and `ink` are the group's background and text.
+  using Changed = base::RepeatingCallback<void(ThemeSettings)>;
+  BarGroup(Changed changed, SkColor surface, SkColor ink, int height) : changed_(std::move(changed)) {
+    SetLayoutManager(std::make_unique<views::BoxLayout>(views::BoxLayout::Orientation::kVertical, gfx::Insets(kInset), kGap))
+        ->set_cross_axis_alignment(views::BoxLayout::CrossAxisAlignment::kStretch);
+    SetBackground(views::CreateRoundedRectBackground(surface, 14));
+    preview_ = AddChildView(std::make_unique<BarPreview>());
+    auto* scroll = AddChildView(std::make_unique<HintedScroll>(surface, ink, height - 2 * kInset - kGap - preview_->GetPreferredSize({}).height()));
+    auto rows = std::make_unique<views::View>();
+    rows->SetLayoutManager(std::make_unique<views::BoxLayout>(views::BoxLayout::Orientation::kVertical, gfx::Insets(), kGap))
+        ->set_cross_axis_alignment(views::BoxLayout::CrossAxisAlignment::kStretch);
+    rows_ = rows.get();
+    scroll->SetBody(std::move(rows));
+
+    views::View* borders = AddRow(u"Border");
+    border_theme_ = AddChoice(borders, u"Theme's", base::BindRepeating(&BarGroup::ChooseBorder, base::Unretained(this), Border::kTheme));
+    border_accent_ = AddChoice(borders, u"Accent", base::BindRepeating(&BarGroup::ChooseBorder, base::Unretained(this), Border::kAccent));
+    border_colour_ = AddChoice(borders, u"Colour", base::BindRepeating(&BarGroup::ChooseBorder, base::Unretained(this), Border::kColour));
+    border_field_ = rows_->AddChildView(std::make_unique<BarColoursRow>(u"The border's colour", 1, base::BindRepeating(&BarGroup::BorderTyped, base::Unretained(this))));
+    border_note_ = rows_->AddChildView(std::make_unique<views::Label>());
+    border_note_->SetHorizontalAlignment(gfx::ALIGN_LEFT);
+    border_note_->SetMultiLine(true);
+    border_note_->SetMaximumWidth(284);
+
+    views::View* lines = AddRow(u"Line");
+    const std::pair<std::optional<BarLine>, const char16_t*> kLines[] = {
+        {std::nullopt, u"Theme's"}, {BarLine::kSpectrum, u"Spectrum"}, {BarLine::kAccent, u"Accent"}, {BarLine::kColors, u"Your colours"}, {BarLine::kNone, u"None"}};
+    for (const auto& [line, name] : kLines) {
+      if (line == BarLine::kColors) lines = AddRow(std::u16string(), u"Line, more choices");  // five do not fit in one row
+      line_choices_.push_back({line, AddChoice(lines, name, base::BindRepeating(&BarGroup::ChooseLine, base::Unretained(this), line))});
+    }
+    line_fields_ = rows_->AddChildView(std::make_unique<BarColoursRow>(u"The line's colour", config::kMaxTokenColors, base::BindRepeating(&BarGroup::LineTyped, base::Unretained(this))));
+
+    views::View* edges = AddRow(u"Where");
+    edge_top_ = AddChoice(edges, u"Along the top", base::BindRepeating(&BarGroup::ChooseEdge, base::Unretained(this), BarLineEdge::kTop));
+    edge_all_ = AddChoice(edges, u"All round", base::BindRepeating(&BarGroup::ChooseEdge, base::Unretained(this), BarLineEdge::kAll));
+  }
+
+  // `painted` is the look as the Space's windows paint it, `ink` and `dim` the text colours of the panel this is on.
+  void Show(const ThemeSettings& look, const ThemeTokens& painted, SkColor ink, SkColor dim) {
+    look_ = look;
+    accent_ = painted.accent;
+    preview_->Show(painted, look.prism_mode);
+    for (views::Label* caption : captions_) StyleLabel(caption, dim);
+    const bool own_border = look.bar_border && *look.bar_border != kBarBorderAccent;
+    ShowChoice(border_theme_, !look.bar_border, true, ink, dim);
+    ShowChoice(border_accent_, look.bar_border == kBarBorderAccent, true, ink, dim);
+    ShowChoice(border_colour_, own_border, true, ink, dim);
+    border_field_->SetVisible(own_border);
+    border_field_->Show(own_border ? BarLineColors{{*look.bar_border}, 1} : BarLineColors(), ink, dim);
+    const std::u16string note = BarBorderNote(look, painted);
+    border_note_->SetText(note);
+    border_note_->SetVisible(!note.empty());
+    StyleLabel(border_note_, dim);
+    for (const auto& [line, button] : line_choices_) ShowChoice(button, look.bar_line == line, true, ink, dim);
+    line_fields_->SetVisible(look.bar_line == BarLine::kColors);
+    line_fields_->Show(look.bar_line_colors, ink, dim);
+    // With no line there is nowhere for it to run.
+    const bool line_drawn = painted.bar_line != BarLine::kNone;
+    ShowChoice(edge_top_, line_drawn && painted.bar_line_edge == BarLineEdge::kTop, line_drawn, ink, dim);
+    ShowChoice(edge_all_, line_drawn && painted.bar_line_edge == BarLineEdge::kAll, line_drawn, ink, dim);
+  }
+  bool typing() const { return border_field_->typing() || line_fields_->typing(); }
+
+ private:
+  enum class Border { kTheme, kAccent, kColour };
+
+  views::View* AddRow(const std::u16string& caption, const std::u16string& spoken = std::u16string()) {
+    auto* row = rows_->AddChildView(std::make_unique<views::View>());
+    auto* layout = row->SetLayoutManager(std::make_unique<views::BoxLayout>(views::BoxLayout::Orientation::kHorizontal, gfx::Insets(), 4));
+    layout->set_cross_axis_alignment(views::BoxLayout::CrossAxisAlignment::kCenter);
+    row->GetViewAccessibility().SetRole(ax::mojom::Role::kRadioGroup);
+    row->GetViewAccessibility().SetName(spoken.empty() ? caption : spoken);
+    auto* label = row->AddChildView(std::make_unique<views::Label>(caption));
+    label->SetHorizontalAlignment(gfx::ALIGN_LEFT);
+    label->SetPreferredSize(gfx::Size(48, 24));
+    label->GetViewAccessibility().SetIsIgnored(true);  // the row's name
+    captions_.push_back(label);
+    return row;
+  }
+  static views::LabelButton* AddChoice(views::View* row, const std::u16string& name, base::RepeatingClosure chosen) {
+    auto* button = row->AddChildView(std::make_unique<views::LabelButton>(std::move(chosen), name));
+    button->SetTextSubpixelRenderingEnabled(false);
+    button->SetHorizontalAlignment(gfx::ALIGN_CENTER);
+    button->SetBorder(views::CreateEmptyBorder(gfx::Insets::VH(4, 8)));
+    button->GetViewAccessibility().SetRole(ax::mojom::Role::kRadioButton);
+    return button;
+  }
+  static void ShowChoice(views::LabelButton* button, bool chosen, bool enabled, SkColor ink, SkColor dim) {
+    button->SetEnabled(enabled);
+    button->SetEnabledTextColors(chosen ? ink : dim);
+    button->SetTextColor(views::Button::STATE_DISABLED, SkColorSetA(dim, 0x80));
+    button->SetBackground(chosen ? views::CreateRoundedRectBackground(SkColorSetA(ink, 0x22), 8) : nullptr);
+    button->GetViewAccessibility().SetCheckedState(chosen ? ax::mojom::CheckedState::kTrue : ax::mojom::CheckedState::kFalse);
+  }
+
+  void ChooseBorder(Border border) {
+    std::optional<PrismColor> next;
+    if (border == Border::kAccent) next = kBarBorderAccent;
+    if (border == Border::kColour) {
+      if (look_.bar_border && *look_.bar_border != kBarBorderAccent) return;
+      next = themecolor::WithAlpha(accent_, 0xFF);
+    }
+    changed_.Run(WithBarBorder(look_, next));
+  }
+  void BorderTyped(const BarLineColors& colour) { changed_.Run(WithBarBorder(look_, colour.color[0])); }
+  void ChooseLine(std::optional<BarLine> line) { changed_.Run(WithBarLine(look_, line, accent_)); }
+  void LineTyped(const BarLineColors& colours) { changed_.Run(WithBarLineColors(look_, colours)); }
+  void ChooseEdge(BarLineEdge edge) { changed_.Run(WithBarLineEdge(look_, edge)); }
+
+  const Changed changed_;
+  ThemeSettings look_;
+  PrismColor accent_ = 0;
+  raw_ptr<BarPreview> preview_ = nullptr;
+  raw_ptr<views::View> rows_ = nullptr;  // what scrolls under it
+  std::vector<raw_ptr<views::Label>> captions_;
+  raw_ptr<views::LabelButton> border_theme_ = nullptr;
+  raw_ptr<views::LabelButton> border_accent_ = nullptr;
+  raw_ptr<views::LabelButton> border_colour_ = nullptr;
+  raw_ptr<BarColoursRow> border_field_ = nullptr;
+  raw_ptr<views::Label> border_note_ = nullptr;
+  std::vector<std::pair<std::optional<BarLine>, raw_ptr<views::LabelButton>>> line_choices_;
+  raw_ptr<BarColoursRow> line_fields_ = nullptr;
+  raw_ptr<views::LabelButton> edge_top_ = nullptr;
+  raw_ptr<views::LabelButton> edge_all_ = nullptr;
+};
+BEGIN_METADATA(BarGroup)
+END_METADATA
 
 class SpaceThemeEditorView : public LookHost, public views::View {
   METADATA_HEADER(SpaceThemeEditorView, views::View)
@@ -887,6 +1155,16 @@ class SpaceThemeEditorView : public LookHost, public views::View {
       auto* tools_layout = tools->SetLayoutManager(std::make_unique<views::BoxLayout>(
           views::BoxLayout::Orientation::kHorizontal, gfx::Insets(), 6));
       tools_layout->set_main_axis_alignment(views::BoxLayout::MainAxisAlignment::kEnd);
+      // The command bar's border and line take the colour field's place while this is on: under everything else they would make the bubble taller than a small screen.
+      if (window_) {
+        bar_toggle_ = tools->AddChildView(std::make_unique<views::LabelButton>(
+            base::BindRepeating(&SpaceThemeEditorView::ToggleBarGroup, base::Unretained(this)), u"Command bar"));
+        bar_toggle_->SetTooltipText(u"The command bar's border and line in this Space");
+        bar_toggle_->SetTextSubpixelRenderingEnabled(false);
+        bar_toggle_->SetBorder(views::CreateEmptyBorder(gfx::Insets::VH(4, 8)));
+        bar_toggle_->GetViewAccessibility().SetRole(ax::mojom::Role::kToggleButton);
+        tools_layout->SetFlexForView(tools->AddChildView(std::make_unique<views::View>()), 1);
+      }
       shuffle_ = tools->AddChildView(std::make_unique<views::LabelButton>(
           base::BindRepeating(&SpaceThemeEditorView::Shuffle, base::Unretained(this)), u"Shuffle"));
       shuffle_->SetTooltipText(u"Suggest a new look");
@@ -926,6 +1204,14 @@ class SpaceThemeEditorView : public LookHost, public views::View {
       button->SetTextSubpixelRenderingEnabled(false);
       button->SetPreferredSize(gfx::Size(30, 26));
       button->SetHorizontalAlignment(gfx::ALIGN_CENTER);
+    }
+
+    if (bar_toggle_) {
+      // As high as the colour field's box, whose place it takes.
+      bar_group_ = host_->AddChildView(std::make_unique<BarGroup>(base::BindRepeating(&SpaceThemeEditorView::SetBar, base::Unretained(this)),
+                                                                  SkColor(themecolor::Mix(tokens_.panel, tokens_.panel_text, 0.06)), SkColor(tokens_.panel_text),
+                                                                  field_box_->GetPreferredSize({}).height()));
+      bar_group_->SetVisible(false);
     }
 
     // Preset themes, paged.
@@ -1019,6 +1305,10 @@ class SpaceThemeEditorView : public LookHost, public views::View {
     // A theme's file can break, or be fixed, without the list changing.
     if (auto* service = ConfigService::Get())
       config_files_ = service->Subscribe(base::BindRepeating(&SpaceThemeEditorView::OnConfigFiles, base::Unretained(this)));
+    if (window_) {
+      spaces_.Init(profile->GetPrefs());
+      spaces_.Add(kWorkspaceRegistryPref, base::BindRepeating(&SpaceThemeEditorView::OnSpacesChanged, base::Unretained(this)));
+    }
     Sync();
   }
 
@@ -1073,6 +1363,7 @@ class SpaceThemeEditorView : public LookHost, public views::View {
     slot_note_->SetText(SlotNote(slot));
     GetViewAccessibility().AnnouncePolitely(SlotNote(slot));
   }
+  void SetBar(ThemeSettings next) { Set(std::move(next)); }
   void SetTexture(TextureChoice choice) { Set(WithTexture(settings_, choice)); }
   void SetGlow(int value) override {
     ThemeSettings next = settings_;
@@ -1088,9 +1379,9 @@ class SpaceThemeEditorView : public LookHost, public views::View {
   void BeginGesture() override { history_.BeginGesture(); }
   void EndGesture() override { history_.EndGesture(); }
 
-  // ⌘Z (Ctrl+Z): Undo, except in the exact-colour field, which keeps its own.
+  // ⌘Z (Ctrl+Z): Undo, except in a colour's field, which keeps its own.
   bool AcceleratorPressed(const ui::Accelerator& accelerator) override {
-    if (exact_->field()->HasFocus()) return false;
+    if (exact_->field()->HasFocus() || (bar_group_ && bar_group_->typing())) return false;
     Undo();
     return true;
   }
@@ -1102,8 +1393,14 @@ class SpaceThemeEditorView : public LookHost, public views::View {
     save_.Stop();
     Save();
   }
-  // Drop a waiting change (the Space is being removed).
+  // The bubble is closing, or is about to: what was picked is saved, and the Profile's Spaces, which the view may outlive, are no longer watched.
+  void Closing() {
+    spaces_.Reset();
+    Flush();
+  }
+  // Drop a waiting change (the Space is being removed, or has gone).
   void Discard() {
+    spaces_.Reset();
     save_.Stop();
     EndPreview();
   }
@@ -1189,6 +1486,12 @@ class SpaceThemeEditorView : public LookHost, public views::View {
   void RowsChanged() {
     if (host_.get() == static_cast<views::View*>(this)) PreferredSizeChanged();
     else host_->InvalidateLayout();
+  }
+  void ToggleBarGroup() {
+    const bool shown = !bar_group_->GetVisible();
+    bar_group_->SetVisible(shown);
+    field_box_->SetVisible(!shown);
+    Sync();
   }
   // Done: close the popover (the window-closing callback saves the look and tells Welcome).
   void Done() {
@@ -1363,6 +1666,12 @@ class SpaceThemeEditorView : public LookHost, public views::View {
     auto* service = ConfigService::Get();
     return service ? base::UTF8ToUTF16(config::KeptThemeLine(service->themes(), settings_.theme.id)) : std::u16string();
   }
+  // The Space went while its look was edited (a sync, a move to another Profile, another window): nothing here could be kept, so the editor closes.
+  void OnSpacesChanged() {
+    if (!window_ || SpaceRecord(window_->GetProfile()->GetPrefs(), space_)) return;
+    Discard();
+    if (views::Widget* widget = GetWidget()) widget->CloseWithReason(views::Widget::ClosedReason::kUnspecified);
+  }
   void OnConfigFiles() {
     const std::u16string line = KeptLine();
     if (line == (kept_note_->GetVisible() ? std::u16string(kept_note_->GetText()) : std::u16string())) return;
@@ -1452,6 +1761,13 @@ class SpaceThemeEditorView : public LookHost, public views::View {
     textures_layout_->set_between_child_spacing(TextureChoices(settings_).size() > kAllSidebarTextures.size() ? 4 : 8);
     for (TextureTile* tile : texture_tiles_) tile->Follow(settings_);
     StyleLabel(slots_label_, dim);
+    if (bar_group_) {
+      const bool shown = bar_group_->GetVisible();
+      bar_toggle_->SetEnabledTextColors(shown ? text : dim);
+      bar_toggle_->SetBackground(shown ? views::CreateRoundedRectBackground(SkColorSetA(text, 0x22), 8) : nullptr);
+      bar_toggle_->GetViewAccessibility().SetCheckedState(shown ? ax::mojom::CheckedState::kTrue : ax::mojom::CheckedState::kFalse);
+      bar_group_->Show(settings_, PaintedTokens(), text, dim);
+    }
     // The colours of the look as painted (the Space's tokens, accessibility
     // adjustments included). The chip row is rebuilt only when the slots
     // themselves change (a glow or a second sidebar colour appearing or going);
@@ -1535,9 +1851,13 @@ class SpaceThemeEditorView : public LookHost, public views::View {
   raw_ptr<views::LabelButton> save_theme_ = nullptr;
   base::CallbackListSubscription user_themes_;
   base::CallbackListSubscription config_files_;
+  PrefChangeRegistrar spaces_;  // the Profile's Spaces, while one of them is edited
   raw_ptr<ExactColourRow> exact_ = nullptr;
   raw_ptr<views::View> field_box_ = nullptr;
   raw_ptr<ColorField> field_ = nullptr;
+  // The command bar's border and line, in the place of field_box_ while bar_toggle_ is on. Neither where a Profile's own theme is edited.
+  raw_ptr<views::LabelButton> bar_toggle_ = nullptr;
+  raw_ptr<BarGroup> bar_group_ = nullptr;
   std::vector<std::pair<ThemeScheme, raw_ptr<views::LabelButton>>> mode_buttons_;
   raw_ptr<views::LabelButton> remove_ = nullptr;
   raw_ptr<views::LabelButton> add_ = nullptr;
@@ -2103,7 +2423,7 @@ views::Widget* OpenEditor(BrowserWindowInterface* window, const std::string& spa
   delegate->RegisterWindowClosingCallback(base::BindOnce(
       [](base::WeakPtr<SpaceThemeEditorView> editor) {
         // Closing saves what was picked, by design (Undo is in the editor): the save ends the preview and applies the saved look once.
-        if (editor) editor->Flush();
+        if (editor) editor->Closing();
       },
       content->GetWeakPtr()));
   if (on_closed) delegate->RegisterWindowClosingCallback(std::move(on_closed));
@@ -2980,7 +3300,7 @@ class CreateSpacePanel : public views::View,
     done_ = true;
     // A look change still waiting must land before the Space is renamed or
     // moved (a move copies the record now).
-    if (editor_view_) editor_view_->Flush();
+    if (editor_view_) editor_view_->Closing();
     Profile* profile = window_->GetProfile();
     auto* prefs = profile->GetPrefs();
     auto registry = prefs->GetDict(kWorkspaceRegistryPref).Clone();

@@ -102,6 +102,46 @@ UserTheme ToUserTheme(const config::UserThemeResult& resolved) {
   return theme;
 }
 
+// Says where a theme's bar_outline does not show on its own sidebar, so that the rules' outline is drawn there (ResolveBarLook). Looked at in every shade and mode, in both of
+// Prism's colours, and with Reduce Transparency where it shows without; said once. Asks no catalog, as ReadOneTheme runs on any thread: a theme that loaded has what its rules need.
+void CheckBarOutline(const UserTheme& theme, config::ThemeStatus* status) {
+  std::vector<ThemePreset> shades = theme.data.presets;
+  if (shades.empty()) shades.push_back(DefaultPresetOf(theme.data, theme.rules));
+  std::string first;
+  size_t others = 0;
+  for (const ThemePreset& shade : shades) {
+    for (const bool dark : {true, false}) {
+      const std::optional<PrismColor> outline = WrittenBarOutline(theme.data, dark);
+      if (!outline) continue;
+      ThemeSettings settings = DefaultThemeSettings(theme.Ref());
+      if (ThemeHasScheme(theme.rules)) settings.chosen_scheme = dark ? ThemeScheme::kDark : ThemeScheme::kLight;
+      for (const AppearanceMode mode : {AppearanceMode::kSpectrum, AppearanceMode::kMono}) {
+        const bool prism = theme.rules == Theme::kPrism;
+        if (mode == AppearanceMode::kMono && !prism) continue;
+        settings.prism_mode = mode;
+        ThemeTokens tokens = ResolveThemeWith(theme.data, shade, settings, dark);
+        if (tokens.dark != dark) continue;
+        const bool reduced = tokens.bar_outline_from != BarOutlineFrom::kRefused;
+        if (reduced) tokens = AdjustThemeForAccessibility(tokens, /*reduce_transparency=*/true, /*increase_contrast=*/false);
+        if (tokens.bar_outline_from != BarOutlineFrom::kRefused) continue;
+        if (!first.empty()) {
+          ++others;
+          continue;
+        }
+        first = "bar_outline stands out from the sidebar by only " + themecolor::RatioText(BarOutlineContrast(*outline, tokens)) + " to 1 (at least " +
+                themecolor::RatioText(kBarOutlineContrast) + " is needed)";
+        if (!theme.data.presets.empty()) first += " in the shade " + config::QuoteThemeText(base::UTF16ToUTF8(shade.name));
+        if (ThemeHasScheme(theme.rules)) first += dark ? ", dark" : ", light";
+        if (prism) first += mode == AppearanceMode::kMono ? " in Mono" : " in Spectrum";
+        if (reduced) first += " with Reduce transparency";
+      }
+    }
+  }
+  if (first.empty()) return;
+  if (others) first += ", and too little in " + std::to_string(others) + (others == 1 ? " other look" : " other looks");
+  Warn(status, first + ": the theme's default outline is drawn there");
+}
+
 const UserTheme* FindIn(const std::vector<UserTheme>& themes, const std::string& id) {
   for (const UserTheme& theme : themes)
     if (theme.id == id) return &theme;
@@ -384,7 +424,10 @@ UserThemeFiles ReadUserThemes(const base::FilePath& config_folder, const std::ma
     sources.push_back(*ReadThemeSource(themes.AppendASCII(id), id, [](const base::FilePath&) { return true; }));
   }
   for (config::UserThemeResult& resolved : config::ResolveUserThemes(sources, shipped, chosen.over)) {
-    if (resolved.status.error.empty()) result.themes.push_back(ToUserTheme(resolved));
+    if (resolved.status.error.empty()) {
+      result.themes.push_back(ToUserTheme(resolved));
+      CheckBarOutline(result.themes.back(), &resolved.status);
+    }
     result.statuses.push_back(std::move(resolved.status));
   }
   for (config::ThemeStatus& skipped : chosen.skipped) result.statuses.push_back(std::move(skipped));
@@ -470,7 +513,10 @@ OneTheme ReadOneTheme(const base::FilePath& config_folder, const base::FilePath&
   });
   if (stopped || chain.empty()) return one;
   config::UserThemeResult resolved = std::move(config::ResolveUserThemes(chain, shipped, over).front());
-  if (resolved.status.error.empty()) one.theme = ToUserTheme(resolved);
+  if (resolved.status.error.empty()) {
+    one.theme = ToUserTheme(resolved);
+    CheckBarOutline(*one.theme, &resolved.status);
+  }
   one.status = std::move(resolved.status);
   return one;
 }

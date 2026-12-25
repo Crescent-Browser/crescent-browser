@@ -211,14 +211,15 @@ test('a page that is no tab names its window', () => {
   assert.match(handler, /tab \? SpaceForTab\(browser, tab\) : ActiveSpace\(browser\)/);
 });
 
-// The names are the lock's; the page's check is a shape, and every name the lock has fits it, the three of the command bar's line among them (when A0 adds them).
-test('every name of the lock, and the ones that are planned, fit the page\'s name check', () => {
+// The names are the lock's; the page's check is a shape, and every name the lock has fits it, the three of the command bar's line, which end in a digit, among them.
+test('every name of the lock fits the page\'s name check', () => {
   const lock = readFileSync(resolve(root, 'native/core/config/theme_css_names.lock'), 'utf8')
     .split('\n').filter(line => line.startsWith('--crescent-')).map(line => line.split(' ')[0]);
-  assert.equal(lock.length, 39);
+  assert.equal(lock.length, 43);
+  assert.deepEqual(lock.slice(-4), ['--crescent-bar-outline', '--crescent-bar-line-1', '--crescent-bar-line-2', '--crescent-bar-line-3'], 'names are only ever added at the end');
   const shape = script.match(/const NAME = (\/.*\/);/)[1];
   const name = new RegExp(shape.slice(1, -1));
-  for (const each of [...lock, '--crescent-bar-outline', '--crescent-bar-line-1', '--crescent-bar-line-2', '--crescent-bar-line-3']) assert.match(each, name, each);
+  for (const each of lock) assert.match(each, name, each);
   for (const bad of ['--crescent-', '--crescent-A', '--crescent-1', '--crescent-a--b', '--crescent-a-', 'crescent-a', '--crescent-a;b', '--crescent-a b', '--other-a']) {
     assert.doesNotMatch(bad, name, bad);
   }

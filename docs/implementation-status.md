@@ -1,5 +1,52 @@
 # Implementation status — 2026-11-13
 
+## The command bar's look, per Space (2026-12-25, `docs/plans/v0.2/themes-boosts-mods.md` A0, branch `v0.2/bar-look`)
+
+**The command bar has the look of the Space that its window shows, a theme can say how its edge is drawn, and a Space can choose its own border and line.** The core is tested. **Nothing of the browser's part was compiled with Chromium, no smoke ran there, and the live check never ran.** The pure parts and the painter were compiled against a small stand-in for `base`, Skia and `gfx`, and `command_bar_look_smoke`, `theme_css_smoke`, the digests of `theme_oracle.h` and the new parts of `theme_save_smoke` and `user_themes_smoke` passed on it. `command_bar.cc`, `prism_views.cc` and most of `space_theme_editor.cc` were not compiled at all. `packages/protocol/` and `crescent_sync.h` did not change, and no patch did.
+
+**What was built.**
+- **Whose look.** `MakePalette` takes `SpaceThemeTokens` of the window's active Space (`CommandBarSpace`). A private or Guest window and one without Spaces (Little Crescent) take the Profile's stored theme. Before this change their bar followed the Space that a normal window of the Profile showed last, with its preview (`CurrentThemeTokens`), and the other surfaces of a private window still do. The typed text, the placeholder and the keyword's hint have the bar's colours, not the omnibox colours of the Profile's window. The start page's field is untouched.
+- **Eight tokens** (`theme_files.{h,cc}`): `bar_outline`, `bar_outline_width`, `bar_line`, `bar_line_colors`, `bar_line_width`, `bar_line_edge`, `bar_radius`, `bar_selection`. Two new kinds of value: a number with decimals, kept in hundredths, and a list of one to three colours. `ResolveBarLook` (`themes.cc`) fills in what is not written, so each shipped theme draws as before.
+- **One painter** (`command_bar_look.{h,cc}`) for the bar, the preview in the editor and the drawing of `crescent theme look`. All of it is inside the bounds, since the bubble is borderless, and inside the round corners, also where the line is wider than they are round. The list of suggestions scrolls on a layer, whose lower corners follow the panel's (`CommandBarListRadius`). The bar's choices are no part of the colour identity in `theme_mixer.cc`: a change of one makes no new colours for the window.
+- **An open bar follows** a change of its Space's look, of the theme's file, of light and dark, and of the Space (`CommandBar::OnLookChanged`). The rows are made again by the way that a change of `commands.jsonc` has, with the selected row kept. This is for a sync, an edit of a theme's file, a switch of Space and light and dark. The bar and the theme editor close each other, so a choice in the editor shows in its preview and in the next bar, never in an open one.
+- **The editor.** A **Command bar** button at the top of a Space's theme editor shows Border, Line, Where and a preview. The group is as high as the colour field it takes the place of, and its rows scroll under the preview, so the bubble keeps its size. The editor closes when its Space goes (a sync, a move, another window): until now it took choices and lost them.
+- **The Space's look** has the new keys `bar_border`, `bar_line`, `bar_line_color1` to `3` and `bar_line_edge`, all text. They sync, go into a backup and come out of one as the other keys of the look do. An older version leaves them alone until the look is changed or imported there. Then they are lost, as every new field of the look is. A shared file holds themes and no Space's look, as before.
+- **Save as Theme** writes them as tokens (`PutBarChoices`).
+- **Readability.** An outline under 3:1 against the middle of the sidebar is replaced by the rules' own. The middle is the one that the sidebar's painting has (`SidebarColorAt`), and the outline is judged again after Reduce transparency (`SettleBarOutline`). The reason is a warning of the theme in `config-status.json` and of `crescent theme look`, and a line in the editor. Increase contrast doubles the width. Reduce transparency makes the outline and the line opaque.
+- **Four names** for pages: `--crescent-bar-outline` and `--crescent-bar-line-1` to `-3`. There are 43 now.
+
+**Checks.**
+- `crescent_config_themes` (`TestBarTokens`): each key, its limits, wrong kinds, the dark and light tables, a base. `crescent_config_theme_css`, `crescent_config_theme_template`: the four names, the lock, the manual, and that the outline is no template token.
+- `command_bar_look_smoke` (new): every shipped theme, shade and mode is equal pixel by pixel to the painting there was before, at scales 1 and 2; the line all round with a radius, and with one smaller than half its width; the corners of the list; no pixel outside the bounds; the gradient's ends; the 3:1 rule on both sides; both system settings; the editor's steps; the stored keys.
+- `theme_save_smoke`, `user_themes_smoke`, `theme_css_smoke`, `theme_oracle.h`: the new fields. The digests of the shipped themes did not change.
+- `theme_smoke`: the bar's choices give no new seed.
+- `tests/bar_look_wiring.test.mjs` (new): what is in Views code only, and that the live check's imports exist.
+- `tools/chromium-bar-look-live-smoke.mjs` (new, **never run**): `eachSpace`, `switchWhileOpen`, `themeFileEdit`, `drawing`, `faintOutline`, `editor`, `saveAsTheme`. Nothing pictures the browser's own views headless, so it reads a read-only property of the bar's panel (`Look`) from the Views debugger, and takes pixels from `crescent theme look`.
+
+**What changed besides.**
+- The bar did not look at `panel_hairline` before. A theme of a person's own on Prism's or Eclipse's rules with `panel_hairline = false` loses the line of its bar, as the plan says. A `bar_line` that is written wins over it.
+- With Prism, `bar_line = "accent"` and an accent border take the accent of the look. The selected row and the pill keep the Space's accent, as before.
+
+**Departures from the plan, and cuts.**
+- The group is behind a button and takes the place of the colour field. Under everything else it would make the bubble taller than a small screen. It is not where a Profile's own theme is edited: a Profile's look has no such keys.
+- The colours are typed as `#RRGGBB`, with no picker.
+- `crescent config check` reads the keys and their limits. It does not measure the outline, which needs the rules that only the browser has.
+- The colour line is not measured, and neither are the checks of `crescent theme look` longer.
+- Templates (`{{ crescent_* }}`) have no name for the outline or the line.
+- The line runs from left to right as its colours are written, also where text runs from right to left.
+- A change of the radius alone, while the bar is open, can leave the old shadow on macOS until the bar opens again. Views asks for a new shadow only when the window's size changes or when it is shown again.
+- The two lines about a theme that is missing or kept do not make the editor's bubble grow, as before.
+- Not built, as planned: a glow or shadow outside the bar, and fonts and sizes of the field and rows.
+
+**To look at in a real build.**
+- the bar in two Spaces with different themes, in light and in dark, at both scale factors;
+- a line all round with radius 0, 16 and 32, and a width of 0.5 and 4;
+- the editor with **Command bar** on: the five choices of Line in two rows, a long reason under Border, how the rows scroll, Tab and VoiceOver through the groups;
+- a selected last row with radius 32, and a half scrolled one;
+- the typed text, the placeholder and the hint on a light and a dark panel;
+- the bar in a private window, a Guest window and Little Crescent;
+- Increase contrast and Reduce transparency.
+
 ## Small promised parts that were missing (2026-12-25, branch `v0.2/small-gaps2`)
 
 **Five parts that the plan names and that were never built.** The core and the tool are tested. **Nothing of the browser's part was compiled with Chromium, no smoke ran, and the live checks were not run.** `packages/protocol/` and `crescent_sync.h` did not change.

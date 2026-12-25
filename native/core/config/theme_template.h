@@ -106,8 +106,8 @@ inline constexpr std::array<TemplateToken, 34> kTemplateTokens = {{
     {"page_text", "page_top"},
     {"page_dim", "page_top"},
 }};
-// Colours of ThemeTokens that describe how Crescent paints its own window: no template names them.
-inline constexpr std::array<std::string_view, 2> kUnexportedTokens = {"glow", "seed"};
+// Colours of ThemeTokens that describe how Crescent paints its own window: no template names them. (The command bar's outline has a CSS variable, theme_css.h.)
+inline constexpr std::array<std::string_view, 3> kUnexportedTokens = {"glow", "bar_outline", "seed"};
 inline constexpr std::string_view kTemplateTokenPrefix = "crescent_";
 
 // The hues of a theme that has none of its own (the five rule themes, and a palette that leaves one out): one for dark, one for light. README.md has the same

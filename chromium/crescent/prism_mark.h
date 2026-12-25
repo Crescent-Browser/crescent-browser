@@ -8,6 +8,10 @@
 #include "third_party/skia/include/core/SkPath.h"
 #include "ui/gfx/geometry/rect_f.h"
 
+namespace cc {
+class PaintFlags;
+}
+
 namespace gfx {
 class Canvas;
 class ImageSkia;
@@ -39,6 +43,8 @@ void PaintFacetSplit(gfx::Canvas* canvas, const SkPath& shape,
 // The single permitted gradient: a horizontal spectral (or titanium) hairline.
 void PaintPrismHairline(gfx::Canvas* canvas, const gfx::RectF& line,
                         AppearanceMode mode, SkAlpha alpha = 0xFF);
+// The hairline's gradient, from x = `from` to x = `to`, as what `flags` paint with, for a shape of the caller's own.
+void SetPrismHairlineGradient(cc::PaintFlags* flags, float from, float to, AppearanceMode mode, SkAlpha alpha = 0xFF);
 // Low-poly "facet field" wash (deterministic) clipped to `bounds`, tinted by
 // two colours over a void base. Used sparingly for branded surfaces.
 void PaintFacetField(gfx::Canvas* canvas, const gfx::RectF& bounds,

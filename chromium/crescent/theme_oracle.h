@@ -67,13 +67,16 @@ inline constexpr size_t kOracleGroupSize = 3 * 3 * 3 * 5 * 2 * 2;
 
 // Every field of ThemeTokens, in the order it is declared. The structured binding names each field once, so a field added to (or removed from) ThemeTokens
 // does not compile until it is listed here, in both lists. A new one then changes every digest: record the oracle again from a build whose themes are unchanged.
-// sidebar_middle, added since, is listed only where there is one (no theme that comes with Crescent has a third colour), so the recorded digests still hold.
+// sidebar_middle, added since, is listed only where there is one (no theme that comes with Crescent has a third colour), so the recorded digests still hold. So are the
+// command bar's own fields, only where they are not what the bar was always painted with: Prism's white line at 16 % and its spectrum, Eclipse's accent line and bar.
 inline std::vector<uint32_t> Fields(const ThemeTokens& tokens) {
   const auto& [
       theme, dark, increase_contrast, sidebar_fill, texture, sidebar_top, sidebar_bottom, sidebar_middle, glow, grain_alpha, frame, toolbar_style, toolbar, omnibox,
       omnibox_hover, text, text_dim, icon, separator, page_bar, page_bar_text, page_bar_dim, page_bar_hover, page_bar_danger, page_bar_line,
       tab_selected, tab_selected_text, tab_hover, tab_text, accent, accent_ink, panel, panel_line, panel_text, panel_dim, panel_selected,
-      panel_selected_text, panel_button, panel_chamfer, panel_radius, panel_hairline, content_inset, content_radius, seed, seed_variant
+      panel_selected_text, panel_button, panel_chamfer, panel_radius, panel_hairline, bar_outline, bar_outline_width, bar_line, bar_line_colors, bar_line_width,
+      bar_line_edge, bar_radius, bar_selection, bar_outline_from, bar_outline_chosen, content_inset, content_radius, seed,
+      seed_variant
   ] = tokens;
   auto u = [](auto v) { return static_cast<uint32_t>(v); };
   std::vector<uint32_t> fields = {
@@ -84,6 +87,18 @@ inline std::vector<uint32_t> Fields(const ThemeTokens& tokens) {
       u(panel_chamfer), u(panel_radius), u(panel_hairline), u(content_inset), u(content_radius), u(seed), u(seed_variant)
   };
   if (sidebar_middle) fields.push_back(sidebar_middle);
+  const bool prism = theme == Theme::kPrism, eclipse = theme == Theme::kEclipse;
+  const bool bar_as_ever = bar_outline == (prism ? 0x29FFFFFFu : panel_line) && bar_outline_width == 100 && bar_line_width == 150 && bar_line_edge == BarLineEdge::kTop &&
+                           bar_line == (prism ? BarLine::kSpectrum : eclipse ? BarLine::kAccent : BarLine::kNone) && bar_radius == panel_radius &&
+                           bar_line_colors.count == (prism ? 3u : eclipse ? 1u : 0u) && (!eclipse || bar_line_colors.color[0] == accent) &&
+                           bar_selection == (eclipse ? BarSelectionStyle::kEdge : BarSelectionStyle::kFill) && bar_outline_from == BarOutlineFrom::kRules &&
+                           !bar_outline_chosen;
+  if (!bar_as_ever) {
+    for (uint32_t field : {u(bar_outline), u(bar_outline_width), u(bar_line), u(bar_line_width), u(bar_line_edge), u(bar_radius), u(bar_selection), u(bar_outline_from),
+                           u(bar_outline_chosen.value_or(0))})
+      fields.push_back(field);
+    for (size_t i = 0; i < bar_line_colors.count; ++i) fields.push_back(bar_line_colors.color[i]);
+  }
   return fields;
 }
 

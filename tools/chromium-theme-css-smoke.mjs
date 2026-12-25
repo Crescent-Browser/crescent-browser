@@ -10,7 +10,7 @@
 // while Work is shown and a new one stands in when Home is (the code reading; the packaged trace shows the same). The smoke never reads a hidden Space's page, and for the switch asserts what the window shows
 // afterwards, whether or not that is the same document: it takes no "no reload" mark across a switch (run B's live edit does, on a page that stays shown).
 // Each tab the run opens has an address of its own (/plain?n=1, /plain?n=2, ...), so a tab is found by the address it was opened with and never mistaken for
-// the browser's first. A page counts as ready when the browser's own variables are on it (all 39 set on :root, and the scheme), not when any value is.
+// the browser's first. A page counts as ready when the browser's own variables are on it (all 43 set on :root, and the scheme), not when any value is.
 // The checks that need no browser are in the theme_css_smoke executable and the core's crescent_config_theme_css test.
 // node tools/chromium-theme-css-smoke.mjs <packaged binary> [report]
 import assert from 'node:assert/strict';
@@ -42,7 +42,7 @@ const startPage = 'chrome://crescent-start/?blank';
 // The names the page must carry: the lines of the names lock.
 const lock = (await readFile(resolve(here, '../native/core/config/theme_css_names.lock'), 'utf8'))
   .split('\n').filter(l => l.startsWith('--crescent-')).map(l => l.split(' ')[0]);
-assert.equal(lock.length, 39, 'The names lock changed: update this smoke with it');
+assert.equal(lock.length, 43, 'The names lock changed: update this smoke with it');
 
 const server = createServer((request, response) =>
   response.writeHead(200, {'content-type': 'text/html;charset=utf-8'}).end('<!doctype html><title>plain</title><h1>plain</h1>'));

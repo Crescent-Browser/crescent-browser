@@ -431,7 +431,8 @@ source_set("sidebar_commands") {
   public = [ "attention_dot.h", "archive_keys.h", "browsing_actions.h", "bulk_tabs.h", "split_close.h", "split_close_ledger.h", "split_handle.h", "split_layout.h", "split_rejoin.h", "split_row.h", "sidebar_commands.h", "sidebar_keys.h", "clear_today.h", "workspace_commands.h", "command_registry.h", "native/core/config/command_registry_table.h", "settings_shortcut_catalog.h", "keyboard_parity.h", "command_bar.h", "pin_row_drag.h", "tabs_left_tip.h", "space_create_policy.h", "space_delete_policy.h", "sync_status_policy.h", "hub_presence_policy.h", "hub_presence_read.h", "theme_popover_policy.h", "scroll_hint_policy.h", "split_row_policy.h", "space_row_order_policy.h", "spaces_page_policy.h", "spaces_board_policy.h", "spaces_today_policy.h", "spaces_snoozed_policy.h", "tabs_left_tip_policy.h", "notice_policy.h", "page_capture_policy.h", "use_both_policy.h", "window_pins_policy.h", "sidebar_hover_cards.h", "pinned_divider_policy.h", "preview_look_policy.h", "proposal_memo.h" ]
   # last_tab_navigation.h includes sidebar_reveal_policy.h; bulk_tabs.h url_display.h; space_create_policy.h start_page_urls.h; browser_view compiles theme_vars_handler.cc, which includes
   # theme_vars_policy.h, and gets its path there (no patch changes)
-  public_deps = [ ":sidebar_reveal_policy", ":start_page_core", ":theme_vars_policy", ":url_display", "//base", "//chrome/app:command_ids" ]
+  # and command_bar_look.h, which the bar, the Space theme editor and the theme look (all in browser_view) paint the bar's panel with
+  public_deps = [ ":command_bar_look", ":sidebar_reveal_policy", ":start_page_core", ":theme_vars_policy", ":url_display", "//base", "//chrome/app:command_ids" ]
   public_configs = [ ":sync_include" ]  # command_registry.h includes <native/core/config/...>
 }
 
@@ -991,6 +992,18 @@ source_set("prism") {
   sources = [ "prism_mark.cc" ]
   public_deps = [ ":appearance", "//skia", "//ui/gfx" ]
   deps = [ "//base", "//cc/paint" ]
+}
+# The command bar's panel from a look's tokens, and its painter.
+source_set("command_bar_look") {
+  public = [ "command_bar_look.h" ]
+  sources = [ "command_bar_look.cc" ]
+  public_deps = [ ":appearance", ":themes", "//base" ]
+  deps = [ ":prism", "//cc/paint", "//skia", "//ui/gfx", "//ui/gfx/geometry", "//ui/gfx/geometry:geometry_skia" ]
+}
+executable("command_bar_look_smoke") {
+  testonly = true
+  sources = [ "command_bar_look_smoke.cc" ]
+  deps = [ ":command_bar_look", ":prism", ":theme_test_support", ":themes", "//base", "//cc/paint", "//skia", "//ui/gfx", "//ui/gfx/geometry", "//ui/gfx/geometry:geometry_skia" ]
 }
 # Which hosts each of your own pages may load from (v0.2 step 7, row 22): the preference's name.
 source_set("pages_consent_prefs") {

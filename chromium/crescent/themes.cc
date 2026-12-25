@@ -13,6 +13,7 @@
 #include "base/i18n/case_conversion.h"
 #include "base/memory/raw_ptr.h"
 #include "base/no_destructor.h"
+#include "crescent/theme_checks.h"
 
 namespace crescent {
 
@@ -68,6 +69,7 @@ constexpr auto kColorTokens = std::to_array<ColorToken>({
     {"panel_selected", &ThemeTokens::panel_selected},
     {"panel_selected_text", &ThemeTokens::panel_selected_text},
     {"panel_button", &ThemeTokens::panel_button},
+    {"bar_outline", &ThemeTokens::bar_outline},
     {"seed", &ThemeTokens::seed},
 });
 
@@ -81,6 +83,18 @@ void SetToken(const config::TokenValue& token, ThemeTokens* tokens) {
       if (token.name == "panel_radius") tokens->panel_radius = token.number;
       if (token.name == "content_inset") tokens->content_inset = token.number;
       if (token.name == "content_radius") tokens->content_radius = token.number;
+      if (token.name == "bar_radius") tokens->bar_radius = token.number;
+      break;
+    case config::TokenKind::kDecimal:
+      if (token.name == "bar_outline_width") tokens->bar_outline_width = token.number;
+      if (token.name == "bar_line_width") tokens->bar_line_width = token.number;
+      break;
+    case config::TokenKind::kColors:
+      if (token.name == "bar_line_colors") {
+        tokens->bar_line_colors = BarLineColors();
+        for (const uint32_t color : base::span(token.colors).first(std::min(token.colors.size(), config::kMaxTokenColors)))
+          tokens->bar_line_colors.color[tokens->bar_line_colors.count++] = color;
+      }
       break;
     case config::TokenKind::kBool:
       if (token.name == "panel_chamfer") tokens->panel_chamfer = token.flag;
@@ -89,9 +103,18 @@ void SetToken(const config::TokenValue& token, ThemeTokens* tokens) {
     case config::TokenKind::kWord:
       if (token.name == "toolbar_style")
         tokens->toolbar_style = token.word == "hidden" ? ToolbarStyle::kHidden : token.word == "title" ? ToolbarStyle::kTitle : ToolbarStyle::kStandard;
+      if (token.name == "bar_line") tokens->bar_line = ParseBarLine(token.word).value_or(BarLine::kNone);
+      if (token.name == "bar_line_edge") tokens->bar_line_edge = ParseBarLineEdge(token.word).value_or(BarLineEdge::kTop);
+      if (token.name == "bar_selection") tokens->bar_selection = token.word == "edge" ? BarSelectionStyle::kEdge : BarSelectionStyle::kFill;
       if (token.name == "seed_variant") tokens->seed_variant = token.word == "neutral" ? SeedVariant::kNeutral : SeedVariant::kTonalSpot;
       break;
   }
+}
+
+// The spectral line's colours at its start, middle and end (PaintPrismHairline, prism_mark.cc, has every stop; command_bar_look_smoke holds the two together).
+BarLineColors SpectrumLineColors(AppearanceMode mode) {
+  if (mode == AppearanceMode::kMono) return {{0xFFF2F4F7u, 0xFF9AA3AFu, 0xFFE8EEF6u}, 3};
+  return {{0xFFFFE2B8u, 0xFFD591E5u, 0xFF46D9FFu}, 3};
 }
 
 PrismColor Opaque(PrismColor color) {
@@ -315,10 +338,76 @@ void ApplyThemeTokens(const ThemeDefinition& data, bool colours_picked, ThemeTok
   const ThemeTokens computed = *tokens;
   for (const auto* list : {&data.tokens, &by_scheme}) {
     for (const config::TokenValue& token : *list) {
-      if (!colours_picked || token.kind != config::TokenKind::kColor) SetToken(token, tokens);
+      if (!colours_picked || !config::IsColourToken(token.kind)) SetToken(token, tokens);
     }
   }
   KeepContrast(computed, tokens);
+}
+
+double BarOutlineContrast(PrismColor outline, const ThemeTokens& t) {
+  // Half way along the gradient, where no glow reaches.
+  const SidebarWash wash = SidebarWashIn(kThemeLookSidebar, kThemeLookHeight);
+  const PrismColor behind = SidebarColorAt(t, wash, OpaqueOver(config::kWindowBackdrop, t.frame), wash.end_x / 2, wash.end_y / 2);
+  return themecolor::Contrast(OpaqueOver(OpaqueOver(behind, t.panel), outline), behind);
+}
+
+std::optional<PrismColor> WrittenBarOutline(const ThemeDefinition& data, bool dark) {
+  std::optional<PrismColor> outline;
+  for (const auto* list : {&data.tokens, dark ? &data.dark_tokens : &data.light_tokens}) {
+    for (const config::TokenValue& token : *list) {
+      if (token.name == "bar_outline") outline = token.color;
+    }
+  }
+  return outline;
+}
+
+void SettleBarOutline(ThemeTokens* t) {
+  constexpr PrismColor kPrismOutline = 0x29FFFFFFu;  // white at 16 %
+  const std::optional<PrismColor>& chosen = t->bar_outline_chosen;
+  const bool shows = chosen && BarOutlineContrast(*chosen, *t) >= kBarOutlineContrast;
+  t->bar_outline_from = !chosen ? BarOutlineFrom::kRules : shows ? BarOutlineFrom::kChosen : BarOutlineFrom::kRefused;
+  t->bar_outline = shows ? *chosen : t->theme == Theme::kPrism ? kPrismOutline : t->panel_line;
+}
+
+void ResolveBarLook(const ThemeDefinition& data, const ThemeSettings& s, ThemeTokens* t) {
+  const auto& by_scheme = t->dark ? data.dark_tokens : data.light_tokens;
+  const auto written = [&](std::string_view name) {
+    for (const auto* list : {&data.tokens, &by_scheme}) {
+      for (const config::TokenValue& token : *list) {
+        if (token.name == name && (!s.custom1 || !config::IsColourToken(token.kind))) return true;
+      }
+    }
+    return false;
+  };
+  if (!written("bar_radius")) t->bar_radius = t->panel_radius;
+  if (!written("bar_selection")) t->bar_selection = t->theme == Theme::kEclipse ? BarSelectionStyle::kEdge : BarSelectionStyle::kFill;
+
+  // The line.
+  if (!written("bar_line")) {
+    t->bar_line = !t->panel_hairline              ? BarLine::kNone
+                  : t->theme == Theme::kPrism     ? BarLine::kSpectrum
+                  : t->theme == Theme::kEclipse   ? BarLine::kAccent
+                                                  : BarLine::kNone;
+  }
+  if (s.bar_line) {
+    t->bar_line = *s.bar_line;
+    if (t->bar_line == BarLine::kColors) t->bar_line_colors = s.bar_line_colors;
+  }
+  if (s.bar_line_edge) t->bar_line_edge = *s.bar_line_edge;
+  // "colors" with no colour to draw (none written, or the look has colours of its own): the accent.
+  if (t->bar_line == BarLine::kColors && t->bar_line_colors.count == 0) t->bar_line = BarLine::kAccent;
+  if (t->bar_line == BarLine::kAccent) t->bar_line_colors = {{t->accent}, 1};
+  if (t->bar_line == BarLine::kSpectrum) t->bar_line_colors = SpectrumLineColors(t->theme == Theme::kPrism ? s.prism_mode : AppearanceMode::kSpectrum);
+
+  // The outline.
+  if (s.bar_border) {
+    t->bar_outline_chosen = *s.bar_border == kBarBorderAccent ? t->accent : *s.bar_border;
+    // A Space that picks a border has one, also where its theme draws none.
+    if (t->bar_outline_width == 0) t->bar_outline_width = ThemeTokens().bar_outline_width;
+  } else if (!s.custom1) {
+    t->bar_outline_chosen = WrittenBarOutline(data, t->dark);
+  }
+  SettleBarOutline(t);
 }
 
 ThemeRef::ThemeRef() = default;

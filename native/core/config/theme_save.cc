@@ -26,6 +26,12 @@ std::string Colour(uint32_t color) {
 
 void Line(std::string* out, std::string_view key, const std::string& value) { *out += std::string(key) + " = " + value + "\n"; }
 
+std::string Colours(const std::vector<uint32_t>& colors) {
+  std::string out = "[";
+  for (const uint32_t color : colors) out += (out.size() > 1 ? ", " : "") + Colour(color);
+  return out + "]";
+}
+
 void Tokens(std::string* out, const char* table, const std::vector<TokenValue>& tokens) {
   if (tokens.empty()) return;
   *out += "\n[" + std::string(table) + "]\n";
@@ -35,6 +41,8 @@ void Tokens(std::string* out, const char* table, const std::vector<TokenValue>& 
       case TokenKind::kNumber: Line(out, token.name, std::to_string(token.number)); break;
       case TokenKind::kBool: Line(out, token.name, token.flag ? "true" : "false"); break;
       case TokenKind::kWord: Line(out, token.name, Text(token.word)); break;
+      case TokenKind::kDecimal: Line(out, token.name, DecimalTokenText(token.number)); break;
+      case TokenKind::kColors: Line(out, token.name, Colours(token.colors)); break;
     }
   }
 }
