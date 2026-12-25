@@ -1,5 +1,33 @@
 # Implementation status — 2026-11-13
 
+## Customization for v0.2, built and run as one (2026-12-25)
+
+**All of the customization line is in one browser now, and it was built with Chromium and run.** Where a section below says that its part was not compiled with Chromium, that no smoke ran or that its live check never ran, this section is the later word. `main` is in it up to the gliding rows (Cmd+D).
+
+**What ran, on macOS on Apple silicon.**
+- **The strict Chromium build** of the browser, every smoke and the tool, from the tested tree. The app was packaged as a development app.
+- **102 smokes** and 61 suites of the core inside Chromium pass. `import_smoke` runs through `tools/test-browser-import.py`, 42 checks.
+- **30 live checks** drive the packaged browser, each with a new data folder and config folder. All pass, among them the ones the sections below call "never run": local overlays, widgets of your own programs, the bar's look, page actions, isolated pages, secrets, the examples of `cli.md`, crash notes, theme look, history, sharing a setup, and entry sync with two browsers and a Hub (27 steps).
+- **Mutations.** A bug of one line was put into the browser's code 83 times and the smoke that should see it was run. Each one is caught.
+- `npm test`, the Python tests of `ci.yml` and the core's tests in a Release build.
+
+**What the first run found, mended since.**
+- `crescent config reload` right after a mode's file was deleted could still list it.
+- An outline of the command bar thinner than a point could colour a pixel outside the bar on a screen where a point is one pixel.
+- `script_widgets_smoke` and `command_bar_look_smoke` ended before their first check. Several live checks pressed a view before it had its place, or read the history before it was written.
+
+**Limits, accepted for v0.2.**
+- A folder that another computer deleted stays here while it holds a pin of a page that only this computer has.
+- When an export of a Space stops half way, or older preferences without the folder are put back, rows of a program can become ordinary pins and sync as such. Nothing is lost.
+- A row that is dragged out of a program's folder and back into it is the program's row again, and goes when the program no longer lists it.
+- Moving a Live Folder to another Space on the Spaces page, stopped half way, can leave two folders that one feed or program fills.
+
+**Not done by any of this.**
+- What needs a person's click in a system or browser dialog: the `--assisted` part of the live checks.
+- The lists "To look at in a real build" below: how things look, VoiceOver, Increase contrast, Reduce transparency.
+- Two real computers. The live check has both browsers on one.
+- Windows. SuperBoost sync (rows 9.4 to 9.6) is a later 0.2 release.
+
 ## Cmd+D: the row glides, and nothing waits for the sound (2026-12-25, branch `desktop/pin-animation`)
 
 Owner: "CMD + D needs to be more seamless animation and no delay."

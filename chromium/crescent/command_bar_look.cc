@@ -65,14 +65,15 @@ void PaintCommandBarPanel(gfx::Canvas* canvas, const gfx::RectF& bounds, const C
   else edge.setColor(SkColor(look.outline));
   gfx::RectF middle = bounds;
   middle.Inset(stroke.width / 2);
-  // A stroke wider than twice the radius has square corners on its outer side: kept inside the panel's.
-  const bool square = look.radius < stroke.width / 2;
-  if (square) {
+  // Kept inside the panel's shape: a stroke wider than twice the radius, which has square corners on its outer side, and one thinner than a point, which
+  // Skia draws as a hairline a whole pixel wide where a point is one pixel.
+  const bool clipped = look.radius < stroke.width / 2 || stroke.width < 1;
+  if (clipped) {
     canvas->Save();
     canvas->ClipPath(SkPath::RRect(SkRRect::MakeRectXY(gfx::RectFToSkRect(bounds), look.radius, look.radius)), true);
   }
   canvas->DrawRoundRect(middle, stroke.radius, edge);
-  if (square) canvas->Restore();
+  if (clipped) canvas->Restore();
 }
 
 }  // namespace crescent

@@ -142,6 +142,8 @@ async function withViews(action) {
     };
     const isIn = (node, name) => node.above.some(one => one.name === name);
     const press = async id => {
+      // A press on a view that has no size yet is none.
+      for (let i = 0; i < 30 && !(Number(await property(id, 'Height')) > 0); ++i) await sleep(100);
       for (const type of ['mousePressed', 'mouseReleased'])
         await ui.send('DOM.dispatchMouseEvent', {nodeId: id, event: {type, x: 8, y: 8, button: 'left', wheelDirection: 'none'}});
     };
@@ -295,14 +297,14 @@ try {
     await does('spaces', 'switch', 'Home');
     await does('commands', 'run', 'archive.show');
     // The Library's rail, then the brush in the header of the Space's card.
-    await waitFor(() => withViews(async ({all, property, press}) => {
-      for (const label of all.filter(node => node.name === 'Label' && node.above.at(-1)?.name === 'LibraryNavButton'))
-        if (await property(label.id, 'Text') === 'Spaces') { await press(label.above.at(-1).id); return true; }
-      return false;
-    }), 'The Library has no Spaces');
+    // The rail is there a moment before it has its place, and a press then is none: it is pressed again until the cards are there.
+    let railPressed = 0;
     await waitFor(() => withViews(async ({all, property, press, isIn}) => {
       for (const node of all)
         if (node.name === 'LibraryTextButton' && isIn(node, 'SpaceCard') && await property(node.id, 'TooltipText') === 'Edit Theme') { await press(node.id); return true; }
+      if (Date.now() - railPressed < 3000) return false;
+      for (const label of all.filter(node => node.name === 'Label' && node.above.at(-1)?.name === 'LibraryNavButton'))
+        if (await property(label.id, 'Text') === 'Spaces') { railPressed = Date.now(); await press(label.above.at(-1).id); }
       return false;
     }), 'No card with Edit Theme');
     await pressButton('Command bar', 'SpaceThemeEditorView');
