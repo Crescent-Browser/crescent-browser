@@ -6,6 +6,7 @@ import {join, resolve} from 'node:path';
 import {promisify} from 'node:util';
 
 const execFileAsync = promisify(execFile);
+const WINDOWS = process.platform === 'win32';
 
 export async function findTestBrowser(requested) {
   if (requested) { const path = resolve(requested); await access(path); return path; }
@@ -50,6 +51,7 @@ export function onlyLocalHosts(mapped = []) {
 }
 export const ONLY_LOCAL_HOSTS = onlyLocalHosts();
 
+// `profile`: null for a start as the person's own, which opens the Profiles that were open last.
 // `addresses`: what the command line asks the browser to open; none for a start that only restores its session.
 //
 // The config folder (settings.toml and the other files of ~/.config/crescent) belongs to the person, not to a data directory, and a test with its own
@@ -70,12 +72,12 @@ export function launchTestBrowser(app, dataDirectory, extension, profile = 'Defa
   }
   const removeConfigDirectory = () => ownConfigDirectory ? rm(ownConfigDirectory, {recursive: true, force: true}).catch(() => {}) : Promise.resolve();
   const child = spawn(app, [
-    `--user-data-dir=${dataDirectory}`, `--profile-directory=${profile}`,
+    `--user-data-dir=${dataDirectory}`, ...(profile ? [`--profile-directory=${profile}`] : []),
     ...(extension ? [`--load-extension=${extension}`] : []), '--remote-debugging-port=0',
     '--remote-debugging-address=127.0.0.1', '--use-mock-keychain',
     '--no-first-run', '--no-default-browser-check', ...(options.backgroundNetworking ? [] : ['--disable-background-networking']),
     ...extraArguments, ...addresses,
-  ], {detached: true, stdio: ['ignore', 'pipe', 'pipe'], env: childEnvironment});
+  ], {detached: true, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'], env: childEnvironment});
   let output = '';
   const collect = data => { output = (output + data.toString()).slice(-1000000); };
   child.stdout?.on('data', collect);
@@ -108,7 +110,7 @@ export function launchTestBrowser(app, dataDirectory, extension, profile = 'Defa
     // Ends every process of the browser at once, as a crash does: nothing is saved on the way out.
     async kill() {
       if (!child.pid) return;
-      try { process.kill(-child.pid, 'SIGKILL'); } catch {}
+      await endGroup(child.pid, 'SIGKILL');
       await groupGone(child.pid, 5000);
       await removeConfigDirectory();
     },
@@ -118,9 +120,9 @@ export function launchTestBrowser(app, dataDirectory, extension, profile = 'Defa
       if (child.pid) {
         await closeGracefully();
         const done = await Promise.race([exited.then(() => true), new Promise(r => setTimeout(() => r(false), 3000))]);
-        try { process.kill(-child.pid, done ? 'SIGTERM' : 'SIGKILL'); } catch {}
+        await endGroup(child.pid, done ? 'SIGTERM' : 'SIGKILL');
         if (!await groupGone(child.pid, 5000)) {
-          try { process.kill(-child.pid, 'SIGKILL'); } catch {}
+          await endGroup(child.pid, 'SIGKILL');
           await groupGone(child.pid, 2000);
         }
       }
@@ -130,13 +132,19 @@ export function launchTestBrowser(app, dataDirectory, extension, profile = 'Defa
   };
 }
 
+// Ends the browser with its helpers. Windows has no process groups: the browser's process tree is ended there, all of it at once.
+async function endGroup(pid, signal) {
+  if (WINDOWS) await execFileAsync('taskkill', ['/PID', String(pid), '/T', '/F'], {windowsHide: true}).catch(() => {});
+  else try { process.kill(-pid, signal); } catch {}
+}
+
 // Whether no process is left in the group led by `pid` (the browser is
 // started detached, so its helpers share its group), polling until `ms`.
 async function groupGone(pid, ms) {
   const deadline = Date.now() + ms;
   for (;;) {
     try {
-      process.kill(-pid, 0);
+      process.kill(WINDOWS ? pid : -pid, 0);
     } catch (error) {
       if (error.code === 'ESRCH') return true;
     }
@@ -150,6 +158,10 @@ async function groupGone(pid, ms) {
 // detached, outside the browser's process group, with the browser's
 // --user-data-dir, and recreates that folder as it starts.
 async function processesUsing(directory) {
+  if (WINDOWS) {
+    const {stdout} = await execFileAsync('powershell', ['-NoProfile', '-Command', '(Get-CimInstance Win32_Process).CommandLine'], {windowsHide: true, maxBuffer: 1 << 26});
+    return stdout.includes(`--user-data-dir=${directory}`);
+  }
   const {stdout} = await execFileAsync('ps', ['-axww', '-o', 'args=']);
   return stdout.split('\n').some(line => line.includes(`--user-data-dir=${directory}`));
 }
