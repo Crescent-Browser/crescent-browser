@@ -6,13 +6,13 @@
 //   c  every window closed, the app still running, then a kill
 //   d  a kill while the start is still bringing the tabs back, and a second one soon after the next start
 //   e  the same with a quit instead of a kill (what the others are measured against)
-//   f  what must not come back: tabs closed, archived and cleared by the person before the kill, and a private window
+//   f  what must not come back: tabs closed, archived and cleared by the person before the kill, and a private window;
+//      and a page that loaded a second before the kill, which must
 //   g  the browser stops again and again within moments of its start: it asks before it opens the tabs, and loses none
 // Synthetic pages and throwaway Profiles only. Commands are sent through the browser's loopback debugger, so nothing
 // is typed or clicked on the screen. Headless; macOS only (the keys carry macOS key codes).
 //   node tools/chromium-today-after-crash-qa.mjs [browser binary] [report] [cases, such as abc] [rounds] [--headed]
 import assert from 'node:assert/strict';
-import {execFileSync} from 'node:child_process';
 import {createServer} from 'node:http';
 import {cp, mkdir, mkdtemp, readdir, readFile, rm, writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
@@ -218,7 +218,10 @@ class Person extends Run {
     return person;
   }
   async open(space, page, browserContextId) {
-    await this.cdp.send('Target.createTarget', {url: origin + page, browserContextId});
+    // (the debugger opens pages only in the Profile used last, which a Profile just switched to becomes a moment later)
+    for (let i = 0; ; i++, await pause(300)) {
+      try { await this.cdp.send('Target.createTarget', {url: origin + page, browserContextId}); break; } catch (error) { if (i > 20) throw error; }
+    }
     this.pages[space.name].push(page);
     await pause(450);
   }
@@ -283,6 +286,13 @@ class Person extends Run {
     await pause(500);
     return target;
   }
+  async loaded(page) {
+    for (let i = 0; i < 300; i++, await pause(50)) {
+      const target = (await this.targets()).find(t => t.url === origin + page);
+      if (target && await this.evaluate(target, 'document.title + document.readyState') === page + 'complete') return;
+    }
+    throw Error(page + ' did not load');
+  }
   // Close Window in the window of one Profile, brought to the front first (a switch may have hidden it).
   async closeWindow(profile) {
     const page = await this.show((await this.pageOf(profile)).url.slice(origin.length));
@@ -319,33 +329,42 @@ const ACTS = {
   async lastTab(person, round) {
     const index = 2 + round % 3;
     if (person.pages[SPACES[index].name].length > 1) await person.closePages(index);
-    await pause(3500 + random(2000));  // (what is closed is written within 2.5 seconds)
+    await pause(1000 + random(3000));  // (what is closed is written within half a second)
   },
 };
 const stop = {kill: person => person.kill(), quit: person => person.quit()};
 const again = (act, how, profile) => async (person, round) => { await act(person, round); await stop[how](person); await person.begun(profile); };
 // What must not come back. Each round has Profiles of its own: what was closed stays closed.
 async function closedStaysClosed(person) {
-  await person.press('closeTab', await person.show('b-2'));
-  person.pages.b = person.pages.b.filter(p => p !== 'b-2');
-  await person.press('clearToday', await person.show('c-2'));
-  person.pages.c = ['c-pin'];
-  await pause(400);
   const contexts = new Set((await person.targets()).map(t => t.browserContextId));
   await person.press('privateWindow');
   let blank;
   for (let i = 0; i < 50 && !blank; i++, await pause(100)) blank = (await person.targets()).find(t => !contexts.has(t.browserContextId));
   assert.ok(blank, 'no private window opened');
   await person.cdp.send('Page.navigate', {url: `${origin}private-1`}, await person.session(blank));
-  for (let i = 0; i < 300 && !(await person.live()).includes('private-1'); i++) await pause(100);
-  assert.ok((await person.live()).includes('private-1'), 'the private window did not open its page');
-  await pause(3500 + random(1000));
+  await person.loaded('private-1');
+  await person.press('closeTab', await person.show('b-2'));
+  person.pages.b = person.pages.b.filter(p => p !== 'b-2');
+  await person.press('clearToday', await person.show('c-2'));
+  person.pages.c = ['c-pin'];
+  await pause(1000 + random(500));  // (written within half a second)
   await person.kill();
   for (const profile of PROFILES) {
     const folder = join(person.directory, profile, 'Sessions');
     for (const file of await readdir(folder, {recursive: true, withFileTypes: true}))
       if (file.isFile()) assert.ok(!(await readFile(join(file.parentPath, file.name))).includes('private-1'), 'a private page is in ' + file.name);
   }
+  await person.begun();
+}
+
+// A page that loaded a second before the kill comes back. (One that has not loaded is in no session, after a quit either.)
+async function justOpened(person) {
+  await person.go(4);
+  const {browserContextId} = await person.show('d-3');
+  await person.open(SPACES[4], 'd-4', browserContextId);
+  await person.loaded('d-4');
+  await pause(1000 + random(500));
+  await person.kill();
   await person.begun();
 }
 
@@ -375,6 +394,7 @@ const CASES = [
   ['e', 'Cmd+W to the last tab of a Profile, then a quit', again(ACTS.lastTab, 'quit')],
   ['e', 'every window closed, then a quit', again(ACTS.allWindows, 'quit')],
   ['f', 'closed, cleared and private pages stay away', closedStaysClosed, true],
+  ['f', 'a page that loaded a second before the kill comes back', justOpened, true],
   ['g', 'after three quick stops it asks; left unanswered, the next start brings all back', async person => {
     await quickStops(person);
     assert.equal((await person.saved(undefined, 500)).join(), '', 'the saved session changed while it asked');
