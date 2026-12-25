@@ -10,6 +10,7 @@
 #include <utility>
 #include <vector>
 
+#include "native/core/sync/archive_request.h"
 #include "native/core/sync/client.h"
 #include "native/core/sync/envelope.h"
 #include "native/core/sync/hosting_transfer.h"
@@ -694,6 +695,71 @@ void LocateVectors(const Crypto& crypto) {
   }
 }
 
+// ---- archive requests (SPEC 6.14) ----
+void ArchiveRequestVectors(const Crypto& crypto) {
+  Section("archive-requests");
+  const Json v = Vector("archive-requests.json");
+  const Json& limits = At(v, "limits");
+  Eq<int64_t>(static_cast<int64_t>(kMaxOpenArchiveRequests), Int(limits, "open"), "open requests");
+  Eq<int64_t>(kArchiveRequestAgeMs, Int(limits, "ageMs"), "age");
+  Eq<int64_t>(kArchiveSkewMs, Int(limits, "skewMs"), "clocks");
+  Eq<int64_t>(kArchiveSilentMs, Int(limits, "silentMs"), "silent");
+  Eq<int64_t>(kArchiveRenewMs, Int(limits, "renewMs"), "renewed");
+  Eq<int64_t>(kArchiveUsedMs, Int(limits, "usedMs"), "used lately");
+  Eq<int64_t>(static_cast<int64_t>(kMaxArchiveValueBytes), Int(limits, "valueBytes"), "value bytes");
+  Eq<int64_t>(static_cast<int64_t>(kMaxArchiveCommandOps), Int(limits, "ops"), "command ops");
+  for (const Json& u : At(v, "urls").items()) EqStr(ArchiveUrlHash(crypto, Str(u, "url")), Str(u, "hash"), "address hash");
+  for (const Json& k : At(v, "keys").items()) {
+    ArchiveRequest request;
+    Report(ReadArchiveRequest(crypto, Str(k, "key"), At(k, "value"), &request) == ArchiveRead::kOpen && ArchiveRequestKey(crypto, request) == Str(k, "key"), "key: " + Str(k, "name"));
+  }
+  for (const Json& r : At(v, "reads").items()) {
+    const Json& expect = At(r, "expect");
+    size_t requests = 0, can = 0;
+    for (const auto& [key, value] : At(r, "records").members()) {
+      if (IsArchiveRequestKey(key)) {
+        ++requests;
+        ArchiveRequest request;
+        const ArchiveRead read = ReadArchiveRequest(crypto, key, value, &request);
+        const Json& want = At(At(expect, "requests"), key.c_str());
+        const std::string kind = read == ArchiveRead::kOpen ? "open" : read == ArchiveRead::kAnswered ? "answered" : read == ArchiveRead::kNewer ? "newer" : "broken";
+        EqStr(kind, Str(want, "kind"), "read: " + Str(r, "name"));
+        EqStr(request.answer, want.Has("answer") ? Str(want, "answer") : std::string(), "answer: " + Str(r, "name"));
+      } else if (const int64_t at = ReadArchiveCan(value); at && key.starts_with(kArchiveCanPrefix)) {
+        ++can;
+        Eq<int64_t>(at, Int(At(expect, "can"), key.substr(sizeof(kArchiveCanPrefix) - 1).c_str()), "can: " + Str(r, "name"));
+      }
+    }
+    Report(requests == At(expect, "requests").members().size() && can == At(expect, "can").members().size(), "read, nothing else: " + Str(r, "name"));
+  }
+  for (const Json& d : At(v, "dates").items()) Report(ArchiveRequestInDate(Int(d, "at"), Int(d, "now")) == At(d, "inDate").as_bool(), "date: " + Str(d, "name"));
+  for (const Json& c : At(v, "can").items()) Report(ArchiveMayBeAsked(At(c, "at").is_int() ? Int(c, "at") : 0, Int(c, "now")) == At(c, "mayAsk").as_bool(), "may ask: " + Str(c, "name"));
+  for (const Json& s : At(v, "steps").items()) {
+    const Json& in = At(s, "input");
+    const Json& has = At(in, "tab");
+    const auto flag = [](const Json& o, const char* name) { return At(o, name).as_bool(); };
+    ArchiveRecords records;
+    records.self = Str(in, "self");
+    for (const Json& member : At(in, "members").items()) records.members.insert(member.as_string());
+    const ArchiveTab tab{flag(has, "ready"), static_cast<int>(Int(has, "count")), flag(has, "pinned"), flag(has, "split"), flag(has, "today"), Str(has, "url"), flag(has, "archivable"), flag(has, "toLose"), flag(has, "usedLately")};
+    ArchiveRequest request;
+    std::string step;
+    if (ReadArchiveRequest(crypto, Str(in, "key"), At(in, "value"), &request) == ArchiveRead::kOpen) step = ArchiveHolderStep(crypto, request, records, Int(in, "now"), flag(in, "handled"), flag(in, "fresh"), tab);
+    EqStr(step.empty() ? "ignore" : step, Str(s, "expect"), "step: " + Str(s, "name"));
+  }
+  for (const Json& o : At(v, "ops").items()) Report(ArchiveOpsAllowed(crypto, At(o, "ops"), Str(o, "self")) == At(o, "allowed").as_bool(), "ops: " + Str(o, "name"));
+  State state;
+  const Json& commands = At(At(v, "passedOn"), "commands");
+  const Json& hashes = At(At(v, "passedOn"), "hashes");
+  for (size_t i = 0; i < commands.items().size(); ++i) {
+    const Json& c = commands.items()[i];
+    const int64_t seq = static_cast<int64_t>(i) + 1;
+    Eq<int64_t>(RequiredReaderVersion(At(c, "command")), 2, "no reader version is needed");
+    ApplyCommand(&state, At(c, "command"), {.seq = seq, .device = Str(c, "device"), .base_seq = seq - 1, .min_reader_version = 2});
+    EqStr(Hex(crypto.Sha256(ToBytes(CanonicalJson(SerializeState(state))))), hashes.items()[i].as_string(), "state after " + std::to_string(seq));
+  }
+}
+
 void RunMoreVectors(const Crypto& crypto) {
   HubVectors(crypto);
   HubMoveVectors(crypto);
@@ -703,6 +769,7 @@ void RunMoreVectors(const Crypto& crypto) {
   RecoveryVectors(crypto);
   ThemeVectors(crypto);
   IconVectors(crypto);
+  ArchiveRequestVectors(crypto);
   LocateVectors(crypto);
 }
 
