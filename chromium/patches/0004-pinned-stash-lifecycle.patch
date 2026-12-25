@@ -2217,7 +2217,7 @@ index bac5cc57cf..798e1c8677 100644
      // Doing this check here and not at the bottom since
      // kUIDebugAcceleratorMap contains Ctrl+Alt keys but we don't enable those
 diff --git a/chrome/browser/ui/browser_actions.cc b/chrome/browser/ui/browser_actions.cc
-index e0224615ed..b44c6d5bd0 100644
+index e022461..b44c6d5 100644
 --- a/chrome/browser/ui/browser_actions.cc
 +++ b/chrome/browser/ui/browser_actions.cc
 @@ -4,6 +4,14 @@
