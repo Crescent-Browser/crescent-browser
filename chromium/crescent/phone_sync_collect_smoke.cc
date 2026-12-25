@@ -2087,6 +2087,18 @@ void LostIdsAreMatchedByIdAlone() {
     const std::map<std::string, std::set<std::string>> marked = {{kProfile, {hub_pin}}};
     Check(RecoverLostIds(s, profiles, ids, hub, record_text, marked, trace) && ids.HubId(kProfile, hub_pin) == hub_pin, "a deleted pin is bound to its Hub id by the marker that names it");
     NodeIds none;
+    {
+      // A Profile that cannot be read when the ids are lost is remembered, and recovered when a window reads it; until then nothing of it is sent from a read with no window.
+      NodeIds lost;
+      lost.set_lost(true);
+      const std::set<std::string> two = {kProfile, "99999999-9999-4999-8999-999999999999"};
+      crescent::sync::PublishSnapshot all = s;
+      Check(RecoverIdsByProfile(all, all.covered, two, lost, hub, record_text, {}, trace) && lost.unrecovered() == std::set<std::string>{"99999999-9999-4999-8999-999999999999"}, "the unread Profile is left to recover");
+      const std::optional<NodeIds> kept = NodeIds::Read(lost.Serialize());
+      Check(kept && kept->unrecovered() == lost.unrecovered(), "and is kept with the ids");
+      lost.set_lost(false);
+      Check(!RecoverIdsByProfile(all, {}, two, lost, hub, record_text, {}, trace) && !lost.unrecovered().empty(), "a read with no window of it recovers nothing");
+    }
     Check(!RecoverLostIds(snapshot_with({}), profiles, none, hub, record_text, {{kProfile, {"another-thing"}}}, trace) && none.empty(), "a marker that names something else binds nothing");  // (a snapshot with no node of its own: the Space `s` has is bound by its id, which is another check)
   }
   // The same name and the only Space on either side, but another id: a Space the person made since. Not bound; nor is a pin with the same address.

@@ -210,6 +210,15 @@ class NodeIds {
   // The ids could not be read and are being made again from the Hub and the record (RecoverLostIds): what they say of a thing is a guess until then. The collector binds no marker to a guessed id and sends none (finding 8).
   bool lost() const { return lost_; }
   void set_lost(bool lost) { lost_ = lost; }
+  // The Profiles (the Hub's ids) whose ids are still to be made again after the ids were lost: they could not be read then. Kept with the ids; nothing of theirs is sent from a read with no window,
+  // and they are recovered when a window of theirs is read. True when it changed.
+  const std::set<std::string>& unrecovered() const { return unrecovered_; }
+  bool SetUnrecovered(std::set<std::string> profiles) {
+    if (profiles == unrecovered_) return false;
+    unrecovered_ = std::move(profiles);
+    ++revision_;
+    return true;
+  }
 
   bool empty() const { return hub_of_.empty(); }
   size_t size() const { return hub_of_.size(); }
@@ -219,6 +228,7 @@ class NodeIds {
   void Bind(const std::string& key, const std::string& hub_id);
   uint64_t revision_ = 0;
   bool lost_ = false;
+  std::set<std::string> unrecovered_;
   std::map<std::string, std::string> hub_of_;  // "<profile>_<raw>" -> the Hub's id, only where they differ
   std::map<std::string, std::string> key_of_;  // the other way
 };
@@ -400,6 +410,11 @@ inline bool IsRealSpace(const crescent::sync::PublishSnapshot& snapshot, const c
 // (docs/plans/removals-without-questions.md, 7.8). `snapshot` is the browser as it reads now (covered Profiles only), `profiles` the Hub Profiles this computer speaks for. True when `ids` changed.
 bool RecoverLostIds(const crescent::sync::PublishSnapshot& snapshot, const std::set<std::string>& profiles, NodeIds& ids, const std::map<std::string, crescent::sync::HubNode>& hub, const std::string& record,
                     const std::map<std::string, std::set<std::string>>& marked_things, base::FunctionRef<void(base::DictValue)> trace);
+// RecoverLostIds, Profile by Profile. `all`: everything that can be read, with or without a window; `windowed`: what a window reads. With the ids lost, all of `profiles` are recovered from `all`, and
+// those it does not have are remembered (NodeIds::unrecovered); later, one of those is recovered when a window reads it. True when the ids changed (they are then to be kept again).
+bool RecoverIdsByProfile(const crescent::sync::PublishSnapshot& all, const std::set<std::string>& windowed, const std::set<std::string>& profiles, NodeIds& ids,
+                         const std::map<std::string, crescent::sync::HubNode>& hub, const std::string& record_text, const std::map<std::string, std::set<std::string>>& marked_things,
+                         base::FunctionRef<void(base::DictValue)> trace);
 // The things (by Profile id, the browser's ids of pins) that an open deletion marker names and that are bound to no Hub id yet: a pin the person deleted has no node to match, so recovery matches these as well
 // (RecoverLostIds). From the loaded Profiles' preferences and the pin removals not yet written.
 std::map<std::string, std::set<std::string>> UnboundMarkedThings();

@@ -114,6 +114,11 @@ NodeIds NodeIds::Parse(const std::string& text) {
       out.Bind(key, hub_id.GetString());
     }
   }
+  if (const base::ListValue* unrecovered = parsed->FindList("unrecovered")) {
+    for (const base::Value& one : *unrecovered) {
+      if (one.is_string()) out.unrecovered_.insert(one.GetString());
+    }
+  }
   return out;
 }
 
@@ -139,7 +144,13 @@ std::string NodeIds::Serialize() const {
   for (const auto& [key, hub_id] : hub_of_) {
     ids.Set(key, hub_id);
   }
-  return base::WriteJson(base::DictValue().Set("v", 1).Set("ids", std::move(ids))).value_or(std::string());
+  base::DictValue out = base::DictValue().Set("v", 1).Set("ids", std::move(ids));
+  if (!unrecovered_.empty()) {
+    base::ListValue unrecovered;
+    for (const std::string& profile : unrecovered_) unrecovered.Append(profile);
+    out.Set("unrecovered", std::move(unrecovered));
+  }
+  return base::WriteJson(out).value_or(std::string());
 }
 
 void NodeIds::Bind(const std::string& key, const std::string& hub_id) {
@@ -1000,6 +1011,23 @@ bool RecoverLostIds(const crescent::sync::PublishSnapshot& snapshot, const std::
     }
   }
   return changed;
+}
+
+bool RecoverIdsByProfile(const crescent::sync::PublishSnapshot& all, const std::set<std::string>& windowed, const std::set<std::string>& profiles, NodeIds& ids,
+                         const std::map<std::string, crescent::sync::HubNode>& hub, const std::string& record_text, const std::map<std::string, std::set<std::string>>& marked_things,
+                         base::FunctionRef<void(base::DictValue)> trace) {
+  std::set<std::string> want = profiles;
+  if (!ids.lost()) {
+    want = ids.unrecovered();
+    std::erase_if(want, [&](const std::string& profile) { return !windowed.contains(profile); });
+  }
+  if (want.empty()) return false;
+  bool changed = RecoverLostIds(all, want, ids, hub, record_text, marked_things, trace);
+  std::set<std::string> left = ids.lost() ? profiles : ids.unrecovered();
+  for (const std::string& profile : want) {
+    if (all.covered.contains(profile)) left.erase(profile);
+  }
+  return ids.SetUnrecovered(std::move(left)) || changed;
 }
 
 std::optional<std::string> ChooseIdsText(const std::optional<std::string>& first, const std::optional<std::string>& second) {

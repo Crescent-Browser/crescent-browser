@@ -995,7 +995,10 @@ crescent::sync::PublishSnapshot CollectSnapshot(std::map<std::string, std::strin
       crescent::removals::BindOrWait(&row.profile.markers, can_bind, noted.vault, hub_of);
     }
     // (A Profile with no window whose last Space the person deleted is listed, not covered, and marked `emptied`: its Spaces go to the Trash, its Favorites stay: EmptiedOnPurpose.)
-    AppendProfile(row.profile, &snapshot, ids, row.read || (windowless && row.profile.windowless_read), &noted);
+    // (One whose ids are still to be made again is not spoken for from a read with no window: its ids would be guesses.)
+    const bool from_disk = windowless && row.profile.windowless_read && !(ids && ids->unrecovered().contains(row.profile.id));
+    if (!row.read && !from_disk) row.profile.windowless_read = false;
+    AppendProfile(row.profile, &snapshot, ids, row.read || from_disk, &noted);
   }
   if (noted.on) {
     // Markers that are finished, or whose thing is here again, end (the file first). Those made for another vault (an earlier pairing) do nothing, and are dropped; one the ids contradict is never used.

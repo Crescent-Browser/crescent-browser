@@ -1697,7 +1697,9 @@ void PhoneSync::OnApplyRead(ApplyRead read) {
     std::set<std::string> speaks_for;
     for (const auto& [id, folder] : profile_folders_) speaks_for.insert(id);
     const bool restored = node_ids_.lost() && RestoreSpaceBindings(node_ids_, read.hub);  // (a Space's own record names the Hub's Space it was bound to)
-    if (RecoverLostIds(snapshot, speaks_for, node_ids_, read.hub, read.record, UnboundMarkedThings(), [this](base::DictValue event) { Qa(std::move(event)); }) || restored) {
+    const bool recover = node_ids_.lost() || !node_ids_.unrecovered().empty();  // (over everything that can be read, with a window or not)
+    const crescent::sync::PublishSnapshot all = recover ? LookPublishSnapshot(nullptr, &node_ids_, nullptr, &excluded, /*windowless=*/true) : crescent::sync::PublishSnapshot();
+    if ((recover && RecoverIdsByProfile(all, snapshot.covered, speaks_for, node_ids_, read.hub, read.record, UnboundMarkedThings(), [this](base::DictValue event) { Qa(std::move(event)); })) || restored) {
       node_ids_.set_lost(false);
       SaveNodeIds();
       apply_again_ = true;

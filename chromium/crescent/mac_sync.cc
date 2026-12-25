@@ -2892,7 +2892,10 @@ void MacSync::ApplyStep(uint64_t id) {
   }
   // Things the record says this computer has on the Hub, which the browser has under other ids (ids.json lost, or a day old): matched with the browser's own, the ids saved, and nothing sent in this round.
   const bool restored = r.ids.lost() && phone_sync::RestoreSpaceBindings(r.ids, r.hub);  // (a Space's own record names the Hub's Space it was bound to)
-  if (phone_sync::RecoverLostIds(snapshot, remotes, r.ids, r.hub, r.record, phone_sync::UnboundMarkedThings(), [this](base::DictValue event) { Qa(std::move(event)); }) || restored) {
+  // Over everything that can be read, with a window or not (a Profile with no window is sent too): what cannot be read now waits for its own window.
+  const bool recover = r.ids.lost() || !r.ids.unrecovered().empty();
+  const sync::PublishSnapshot all = recover ? phone_sync::LookPublishSnapshot(nullptr, &r.ids, &folders, nullptr, /*windowless=*/true) : sync::PublishSnapshot();
+  if ((recover && phone_sync::RecoverIdsByProfile(all, snapshot.covered, remotes, r.ids, r.hub, r.record, phone_sync::UnboundMarkedThings(), [this](base::DictValue event) { Qa(std::move(event)); })) || restored) {
     r.ids.set_lost(false);
     SaveStandIns(id);
     return;
