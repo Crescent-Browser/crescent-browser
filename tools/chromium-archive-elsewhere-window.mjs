@@ -39,18 +39,34 @@ export class AskingWindow {
   async elements(query, id = this.id) { return (await this.cua('get_window_state', {pid: this.pid, window_id: id, query, include_screenshot: false, max_elements: 2000, full_output: true})).elements ?? []; }
   async seen(text, id) { return (await this.elements(text, id)).find(e => (e.label ?? e.title ?? e.name ?? '').includes(text)); }
   waitFor(text, ms = 30000) { return until(() => this.seen(text), `it shows “${text}”`, ms, 400); }
-  click(element, id = this.id) { return this.cua('click', {pid: this.pid, window_id: id, element_token: element.element_token}); }
+  // Presses what is called so (a token of an earlier reading is refused by then).
+  async press(name, id = this.id, more = {}) {
+    const done = await this.cua('run_steps', {pid: this.pid, window_id: id, steps: [{tool: 'click', args: {name, ...more}}]});
+    if (!done.ok) throw Error(`“${name}” could not be pressed: ${JSON.stringify(done).slice(0, 200)}`);
+  }
   file(name) { return join(this.pictures, `${name}-${this.scheme}.png`); }
   // The window's own picture, whatever is over it.
   picture(name) { return this.cua('get_window_state', {pid: this.pid, window_id: this.id, include_accessibility_tree: false, screenshot_out_file: this.file(name)}); }
-  // The window with what is over it (the question, the pointer's row): that part of the screen, with the window in front.
+  // The window with its other windows (the question) where they are over it: each one's own picture, put together (needs Python with Pillow; without it the window alone).
   async screen(name) {
-    const {bounds: b} = (await this.cua('list_windows', {pid: this.pid})).windows.find(w => w.window_id === this.id);
-    await run('/usr/sbin/screencapture', ['-x', `-R${b.x},${b.y},${b.width},${b.height}`, this.file(name)]);
+    const list = (await this.cua('list_windows', {pid: this.pid})).windows.filter(w => w.is_on_screen && w.bounds.height > 40), main = list.find(w => w.window_id === this.id);
+    await this.picture(name);
+    for (const w of list) {
+      if (w === main) continue;
+      const part = this.file('part');
+      await this.cua('get_window_state', {pid: this.pid, window_id: w.window_id, include_accessibility_tree: false, screenshot_out_file: part});
+      await run('python3', ['-c', `import sys
+from PIL import Image
+a, b, x, y, w, h = sys.argv[1], sys.argv[2], *map(float, sys.argv[3:])
+base, part = Image.open(a).convert('RGBA'), Image.open(b).convert('RGBA').resize((int(w), int(h)))
+base.alpha_composite(part, (max(0, int(x)), max(0, int(y))))
+base.save(a)`, this.file(name), part, ...[w.bounds.x - main.bounds.x, w.bounds.y - main.bounds.y, w.bounds.width, w.bounds.height].map(String)]).catch(() => {});
+      await rm(part, {force: true});
+    }
   }
   front() { return this.cua('bring_to_front', {pid: this.pid, window_id: this.id}); }
   point(x, y) { return this.cua('move_cursor', {x, y, scope: 'desktop', delivery_mode: 'foreground'}); }
-  async open(where = 'On ' + this.other) { await this.click(await this.waitFor(where, 90000)); }
+  async open(where = 'On ' + this.other) { await this.waitFor(where, 90000); await this.press(where); }
   row(title) { return this.seen(`${title}, on ${this.other}`); }
   // The pointer rests on the row of that page: its "×".
   async hover(title) {
@@ -65,10 +81,11 @@ export class AskingWindow {
   }
   // The "×", and then that button of the question; without one the question is left open and returned.
   async ask(title, button) {
-    await this.click(await this.hover(title));
+    await this.hover(title);
+    await this.press('Archive on ' + this.other);
     const question = await until(() => this.question(), 'the question is there', 10000);
     if (!button) return question;
-    await this.cua('run_steps', {pid: this.pid, window_id: question.window_id, steps: [{tool: 'click', args: {name: button, role: 'AXButton'}}]});
+    await this.press(button, question.window_id, {role: 'AXButton'});
     await until(async () => !(await this.question()), 'the question went', 10000);
   }
   // The pages in the Archive that no tab here ever was: what was archived on the other computer is listed there.

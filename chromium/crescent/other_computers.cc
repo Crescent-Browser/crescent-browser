@@ -172,6 +172,8 @@ constexpr int kDeviceIconSize = 14, kDeviceIconTail = 9, kDeviceIconRoom = kDevi
 constexpr int kCrossSize = 20, kCrossIconSize = 14, kCrossStep = 22;
 // Where a row's title starts: after the page's icon.
 constexpr int kTitleStart = kRowLead + 24;
+// A row's second line: its line height, how far it stands into the title's own line, and the room under it.
+constexpr int kNoteLine = 14, kNoteUp = 6, kNoteGap = 2;
 
 // The question before a tab is archived on the computer that has it. Escape, Cancel and closing it change nothing.
 void AskBeforeArchiving(base::WeakPtr<BrowserWindowInterface> window, ArchiveElsewhereAsk ask, const std::string& shown_url) {
@@ -280,7 +282,6 @@ class OtherComputerRow : public views::LabelButton, public views::ContextMenuCon
       room = undo_->GetPreferredSize().width() + kDeviceIconTail;
     }
     const std::string note = waiting ? archive_elsewhere::WaitingText(label) : offer.note;
-    int note_height = 0;
     if (!note.empty()) {
       note_ = AddChildView(std::make_unique<views::Label>(base::UTF8ToUTF16(note)));
       note_->SetFontList(note_->font_list().DeriveWithSizeDelta(-2));
@@ -288,14 +289,15 @@ class OtherComputerRow : public views::LabelButton, public views::ContextMenuCon
       note_->SetHorizontalAlignment(gfx::ALIGN_LEFT);
       note_->SetMultiLine(true);
       note_->SetMaxLines(3);
+      note_->SetLineHeight(kNoteLine);
       note_->SetCanProcessEventsWithinSubtree(false);  // a click on it is a click on the row
       note_->GetViewAccessibility().SetIsIgnored(true);  // (the row's own name says it)
       note_width_ = std::max(60, list_width - kTitleStart - (waiting ? room + 4 : kDeviceIconTail));
-      note_height = note_->GetHeightForWidth(note_width_) + 3;
+      note_height_ = note_->GetHeightForWidth(note_width_) + kNoteGap;
     }
     room_ = room;
-    SetBorder(views::CreateEmptyBorder(gfx::Insets::TLBR(3, kRowLead, 3 + note_height, room)));
-    SetMinSize(gfx::Size(0, SidebarRowHeight() + note_height));  // As the sidebar's other rows (Settings > Appearance > Tab size).
+    SetBorder(views::CreateEmptyBorder(gfx::Insets::TLBR(3, kRowLead, 3 + note_height_, room)));
+    SetMinSize(gfx::Size(0, SidebarRowHeight() + note_height_));  // As the sidebar's other rows (Settings > Appearance > Tab size).
     // Another device's tab: dimmed, as a page that is not loaded is.
     SetPaintToLayer();
     layer()->SetFillsBoundsOpaquely(false);
@@ -322,6 +324,11 @@ class OtherComputerRow : public views::LabelButton, public views::ContextMenuCon
   void Layout(PassKey) override {
     LayoutSuperclass<views::LabelButton>(this);
     title_ = label()->bounds();
+    if (note_) {
+      // The button centres its icon and title in all of the row: with a note under them they stand in the first line.
+      title_.set_y((TitleLine() - title_.height()) / 2);
+      image_container_view()->SetY((TitleLine() - image_container_view()->height()) / 2);
+    }
     PlaceEnd();
   }
 
@@ -420,8 +427,9 @@ class OtherComputerRow : public views::LabelButton, public views::ContextMenuCon
     PlaceEnd();
   }
   // Places what is at the row's end, without a layout of the sidebar around it: this happens under the pointer. (Mirrored by the view system.)
+  int TitleLine() const { return height() - note_height_; }  // how much of the row's height is the title's
   void PlaceEnd() {
-    const int line = height() - GetInsets().bottom() + 3;  // the title's own line
+    const int line = TitleLine();
     const int step = cross_ && cross_->GetVisible() ? kCrossStep : 0;
     device_icon_->SetBounds(width() - kDeviceIconTail - kDeviceIconSize - step, (line - kDeviceIconSize) / 2, kDeviceIconSize, kDeviceIconSize);
     if (cross_) cross_->SetBounds(width() - kDeviceIconTail - kDeviceIconSize - (kCrossSize - kDeviceIconSize) / 2, (line - kCrossSize) / 2, kCrossSize, kCrossSize);
@@ -432,7 +440,7 @@ class OtherComputerRow : public views::LabelButton, public views::ContextMenuCon
       const gfx::Size size = undo_->GetPreferredSize();
       undo_->SetBounds(width() - kDeviceIconTail - size.width() + 4, (height() - size.height()) / 2, size.width(), size.height());
     }
-    if (note_) note_->SetBounds(title_.x(), line - 3, note_width_, height() - line);
+    if (note_) note_->SetBounds(title_.x(), line - kNoteUp, note_width_, note_height_ - kNoteGap);
   }
 
   base::WeakPtr<BrowserWindowInterface> window_;
@@ -446,7 +454,8 @@ class OtherComputerRow : public views::LabelButton, public views::ContextMenuCon
   raw_ptr<ArchiveCross> cross_ = nullptr;     // for a page that can be archived there
   raw_ptr<views::LabelButton> undo_ = nullptr;  // while that waits
   raw_ptr<views::Label> note_ = nullptr;      // the second line
-  int note_width_ = 0, room_ = 0;             // the note's, and what the row's end takes from the title
+  int note_width_ = 0, note_height_ = 0;      // the note's (with the room under it)
+  int room_ = 0;                              // what the row's end takes from the title
   gfx::Rect title_;                           // where the title is with nothing but the device's icon beside it
   uint64_t token_ = 0;  // the open menu of this row that has not been balanced, 0 for none
   base::CancelableTaskTracker icon_tasks_;

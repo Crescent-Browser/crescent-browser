@@ -508,7 +508,7 @@ const uiScenarios = {
     await pause(800);
     await B.picture('4-waiting');
     record('away', 'one request waits', (await until(async () => { const r = await requests(); return r.length ? r : null; }, 'the request is in the vault', 20000).catch(() => [])).length === 1);
-    await B.click(await B.waitFor('Undo archiving “Train times”'));
+    await B.press('Undo archiving “Train times”');
     record('away', 'Undo: the row is as it was, and the request is gone', !!await until(async () => !(await B.seen(waiting)) && (await requests()).length === 0, 'undone', 20000).catch(() => false));
     await startBrowser();
     await pause(8000);
@@ -547,7 +547,7 @@ try {
   if (pictures) {
     await mkdir(pictures, {recursive: true});
     for (const [name, run] of Object.entries(uiScenarios)) {
-      if (binaryA !== binary && name !== 'look') continue;
+      if ((binaryA !== binary && name !== 'look') || (only && !only.includes(name))) continue;
       log('== scenario', name);
       try { await run(); } catch (error) { record(name, 'ran to its end', false, String(error.message ?? error).slice(0, 200)); }
     }
