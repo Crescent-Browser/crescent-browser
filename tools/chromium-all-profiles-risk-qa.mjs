@@ -80,6 +80,7 @@ async function inWelcome(expression) {
   finally { cdp.close(); }
 }
 async function quit() {
+  await port();  // (a browser asked to quit right after its start may not have said where it listens yet)
   const [p, path] = (await readFile(join(profileDir, 'DevToolsActivePort'), 'utf8')).trim().split('\n');
   const socket = new WebSocket(`ws://127.0.0.1:${p}${path}`);
   await new Promise(r => socket.addEventListener('open', r, {once: true}));
