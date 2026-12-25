@@ -6,6 +6,7 @@
 #include <string_view>
 #include <utility>
 
+#include "base/command_line.h"
 #include "base/containers/span.h"
 #include "base/files/file.h"
 #include "base/files/file_enumerator.h"
@@ -19,6 +20,7 @@
 #include "base/task/thread_pool.h"
 #include "base/time/time.h"
 #include "chrome/browser/browser_process.h"
+#include "chrome/common/chrome_switches.h"
 #include "components/prefs/pref_service.h"
 #include "crescent/blocking_pack.h"
 #include "crescent/blocking_pack_endpoints.h"
@@ -186,6 +188,8 @@ BlockingPackService::BlockingPackService(const std::string& app_version) : app_v
       test_server_ = true;
     }
   }
+  // Automated tests start the browser with this, and must not get the real pack. A test of the pack names a server of its own.
+  if (!test_server_ && base::CommandLine::ForCurrentProcess()->HasSwitch(::switches::kDisableBackgroundNetworking)) return;
   update::PinnedKey key;
   if (key_id.empty() || !update::DecodeBase64(key_text, &key.public_key)) return;
   key.key_id = key_id;

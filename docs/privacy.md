@@ -249,8 +249,8 @@ The ad blocker's rules, in a separate program that updates itself (`docs/plans/b
 
 | | |
 | --- | --- |
-| Endpoint | The releases of the pack's own repository on `github.com`, which redirects to `release-assets.githubusercontent.com`. Nowhere else: the network policy pins the annotation `crescent_blocking_pack` to them |
-| When | A minute after the browser starts and every 4 to 6 hours, and again after 2, 10 and 30 minutes when that did not work: a file of about 1 KB. The pack, about 9 MB, only when that file names a newer one |
+| Endpoint | The releases of the pack's own repository on `github.com`, which redirects to `release-assets.githubusercontent.com` or `objects.githubusercontent.com`. Nowhere else: the network policy pins the annotation `crescent_blocking_pack` to them |
+| When | Usually a minute after the browser starts and every 4 to 6 hours; again after 2, 10 and 30 minutes when that did not work, and shortly after ad blocking is switched on: a file of about 1 KB. The pack, about 9 MB, only when that file names another one than the one in use (a newer one, or an older one that is to be used again), or when the copy here is missing or damaged |
 | Sent | Plain requests for public files: no cookies, no account, no identifier, and not which version is installed. GitHub (Microsoft) sees the network address, the time and the browser's ordinary User-Agent |
 | Google | Chromium's own extension updater skips the pack, so its id and version are not in the update checks |
 | Pages | The pack works inside the pages, on this computer. It sends nothing about them to anybody |

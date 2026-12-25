@@ -117,6 +117,7 @@ async function newProfile(name, {ads = true, prefs = {}} = {}) {
     crescent: {content_blocking: {ads_and_trackers: ads, cookie_banners: true}, shortcut_overrides: {version: 2, bindings: F9}}}));
   return profile;
 }
+const REAL_MANIFEST = 'https://github.com/Crescent-Browser/crescent-blocking-pack/releases/latest/download/pack-manifest.json', REAL_ID = 'kgoodemfahkljoiegjggjhkhkckffipa';
 let latest = null;                                       // for the message of a failed run
 const start = async (profile, {switches = true, extraArgs = []} = {}) => latest = await H.launch(profile, {resolver, background: false, externalProviders: true,
   extraArgs: ['--enable-logging=stderr', '--vmodule=blocking_pack*=1', ...(switches ? [`--crescent-blocking-pack-id=${PACK_ID}`,
@@ -176,11 +177,16 @@ try {
     assert.equal(await adsReached(browser), 0, 'the blocker in the app does the work');
     await sleep(75000);                                    // the first check comes after a minute
     assert.equal(hits.filter(h => h.path.startsWith('/pack')).length, 0);
-    assert.ok((await readFile(browser.netlog, 'utf8')).includes('https://github.com/Crescent-Browser/crescent-blocking-pack/releases/latest/download/pack-manifest.json'), 'the real address');
     await assert.rejects(stat(join(profile.udd, 'Crescent Blocking Pack', 'pack.json')));
     assert.equal(await adsReached(browser), 0, 'and still does');
+    await stop(browser);                                   // the log is whole only then
+    assert.ok((await readFile(browser.netlog, 'utf8')).includes(REAL_MANIFEST), 'the real address');
     ok('THE_PINNED_ADDRESS_IS_ASKED_FOR_AND_THE_BLOCKER_IN_THE_APP_WORKS_UNTIL_A_PACK_COMES');
-    await stop(browser);
+    const quiet = await start(profile, {switches: false, extraArgs: ['--disable-background-networking']});
+    await sleep(75000);
+    await stop(quiet);
+    assert.ok(!(await readFile(quiet.netlog, 'utf8')).includes(REAL_MANIFEST), 'not in an automated test');
+    ok('AUTOMATED_TESTS_DO_NOT_ASK_FOR_THE_REAL_PACK');
   }
   // --- 2. With ad blocking off nothing is fetched either.
   {
@@ -393,7 +399,7 @@ try {
     const outside = new Set();
     for (const path of netlogs) {
       const text = await readFile(path, 'utf8');
-      for (const [url] of text.matchAll(/https?:\/\/[^"\\ ]+/g)) if (url.includes(PACK_ID)) outside.add(url);
+      for (const [url] of text.matchAll(/https?:\/\/[^"\\ ]+/g)) if (url.includes(PACK_ID) || url.includes(REAL_ID)) outside.add(url);
     }
     assert.deepEqual([...outside], [], 'an address that names the pack');
     ok('NO_REQUEST_NAMES_THE_PACK');

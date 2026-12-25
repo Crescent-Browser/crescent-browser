@@ -1170,7 +1170,7 @@ Branch `fix/release-tooling-review`, from `crescent/main` 1b96e33; the tooling h
 
 ## The blocking pack (2026-12-23): built; pinned on 2026-12-25
 
-The browser can fetch, check, install and hand over to a separately published ad-blocking extension that updates itself (`docs/plans/blocking-pack.md`). Its id and the key of its descriptions are pinned in `chromium/crescent/blocking_pack.h`, so a release fetches it a minute after its first start. A development or QA copy does too, unless it names a pack of its own or has no network. `tools/chromium-blocking-pack-smoke.mjs` runs all of it in a test copy with a stand-in pack, throwaway keys and a loopback server. The blocker in the app is unchanged.
+The browser can fetch, check, install and hand over to a separately published ad-blocking extension that updates itself (`docs/plans/blocking-pack.md`). Its id and the key of its descriptions are pinned in `chromium/crescent/blocking_pack.h`, so a release fetches it a minute after its first start. A development or QA copy does too, unless it was started with `--disable-background-networking`, as every automated test is, or names a server and a key of its own. `tools/chromium-blocking-pack-smoke.mjs` runs all of it in a test copy with a stand-in pack, throwaway keys and a loopback server. The blocker in the app is unchanged.
 
 ## Blocking ads, trackers and cookie banners on the computer (design note, 2026-12-02)
 
