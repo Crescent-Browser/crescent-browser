@@ -498,6 +498,7 @@ class PhoneSync : private ProfileDeletionObserver {
   bool node_ids_loaded_ = false;
   bool ledger_reading_ = false;  // removals.json is being read
   bool node_ids_loading_ = false;
+  bool ids_file_missing_ = false;  // there is no ids.json: the next apply round writes one, also with nothing in it, so that one that is not there was lost
   bool record_unreadable_ = false;  // the person has been told that the record, or the ids, cannot be read
   bool applying_ = false;     // an apply round is under way
   uint64_t commit_generation_ = 0;       // which commit the 20 s watchdog belongs to

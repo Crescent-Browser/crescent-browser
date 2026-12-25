@@ -937,7 +937,8 @@ void MacSync::OnHostedWatchPrepared(
     StopHostedWatch();
     return;
   }
-  if (!request || origin.is_empty()) {
+  // (A test browser opens no watch, and pulls by the clock: its connection does not follow Chromium's host rules, so it would leave the computer.)
+  if (!request || origin.is_empty() || QaOn()) {
     RetryHostedWatch(generation);
     return;
   }
@@ -1261,7 +1262,7 @@ std::optional<base::DictValue> MacSync::QaProfileLines(bool host) {
   base::ListValue lines;
   std::string text = AccountsDiffer();
   for (const ProfileLine& one : ProfileLines(host)) {
-    lines.Append(base::DictValue().Set("folder", one.folder).Set("name", one.name).Set("summary", one.line.summary).Set("detail", one.line.detail).Set("add", one.may_add));
+    lines.Append(base::DictValue().Set("folder", one.folder).Set("name", host ? std::string() : one.name).Set("summary", one.line.summary).Set("detail", one.line.detail).Set("add", one.may_add));
     text += "|" + one.folder + "|" + one.name + "|" + one.line.summary + "|" + one.line.detail + (one.may_add ? "|add" : "");
   }
   if (text == qa_lines_) return std::nullopt;
@@ -1640,7 +1641,8 @@ void MacSync::OnRead(uint64_t id, ReadResult read) {
   r.record = *read.record;
   if (!r.hub.empty()) open_tab_saved_ = sync::OpenTabSavedRows(sync::Published::Parse(r.record), r.hub, read.device);  // (what the Hub shows now, and the record it was read against)
   r.ids = std::move(*ids);
-  r.ids_revision = r.ids.revision();
+  // (With no ids.json this round writes one, also with nothing in it, so that one that is not there was lost.)
+  r.ids_revision = r.ids.revision() - (read.ids && read.ids->empty() ? 1 : 0);
   r.first_join_done = read.first_join_done;
   r.cursor = read.cursor;
   UpdatePullNames(r.hub);
@@ -4627,6 +4629,18 @@ void MacSync::ProcessQaEdits(std::string text) {
     }
     if (op == "add-profile-back") {  // Settings: Add beside a Profile that is only on this computer since it was signed in to another account
       AddProfileBack(StringOf(*edit, "profile"), /*host=*/false, nullptr);
+      continue;
+    }
+    if (op == "sync-this-profile") {  // Settings > Account in a window of the Profile, in a Crescent Cloud library: Sync this Profile
+      const std::string folder = StringOf(*edit, "profile");
+      Profile* asked = ProfileOfFolder(folder);
+      auto* account = SignedInProfile() ? cloud::CloudAccount::ForProfile(SignedInProfile()) : nullptr;
+      const bool offered = asked && account && account->MayAddHostedProfile(asked);
+      auto say = base::BindOnce([](base::WeakPtr<MacSync> self, std::string folder, bool offered, std::string result) {
+        if (self) self->Qa(base::DictValue().Set("event", "sync-this-profile").Set("profile", folder).Set("offered", offered).Set("result", result));
+      }, weak_.GetWeakPtr(), folder, offered);
+      if (offered) account->AddHostedProfile(asked, std::move(say));
+      else std::move(say).Run(std::string());
       continue;
     }
     if (op == "delete-profile") {  // as the person deletes it in Crescent's dialog, once they have confirmed
