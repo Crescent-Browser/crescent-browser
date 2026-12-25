@@ -100,7 +100,6 @@ struct FileKeymap {
   std::map<int, std::optional<ui::Accelerator>> shown;  // the key in menus and labels, for commands whose key the file changed
   std::map<int, std::string> targets;                   // the id behind each number of IsKeybindingTargetId
   std::vector<FileTrigger> triggers;                    // in the order of their lines, held modifiers last
-  std::set<int> taken;                                  // commands a sequence took a key from, for HasKey's fallback rule
   // What the file and its preset say of a sequence's first chord alone, for a window where none of its sequences runs. None: the shipped key.
   std::map<ui::Accelerator, FileKey> beneath;
   bool operator==(const FileKeymap&) const = default;

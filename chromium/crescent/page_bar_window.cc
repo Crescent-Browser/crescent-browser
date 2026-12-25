@@ -42,7 +42,7 @@
 #include "chrome/browser/ui/views/toolbar/toolbar_view.h"
 #include "chrome/common/chrome_switches.h"
 #include "content/public/browser/web_contents.h"
-#include "crescent/link_copy.h"
+#include "crescent/keyboard_parity.h"
 #include "crescent/script_marks.h"
 #include "crescent/url_display.h"
 #include "crescent/prism_views.h"
@@ -575,13 +575,13 @@ void SharePage(BrowserView* view, views::View* anchor) {
   PageBar* bar = view ? ActivePageBarView(view->browser()) : nullptr;
   content::WebContents* page = bar ? bar->page() : nullptr;
   if (!page || !anchor || !anchor->GetWidget()) return;
-  const GURL url = CleanCopyURL(page->GetLastCommittedURL());
+  const GURL url = CopyableAddress(page);
   if (url.is_valid() && url.SchemeIsHTTPOrHTTPS())
     ShowSharePicker(view->GetWidget()->GetNativeWindow(), anchor->GetBoundsInScreen(), DisplaySpec(url));
 #elif BUILDFLAG(IS_WIN)
   PageBar* bar = view ? ActivePageBarView(view->browser()) : nullptr;
   content::WebContents* page = bar ? bar->page() : nullptr;
-  const GURL url = page ? CleanCopyURL(page->GetLastCommittedURL()) : GURL();
+  const GURL url = CopyableAddress(page);
   if (!url.is_valid() || !url.SchemeIsHTTPOrHTTPS()) return;
   // Windows' own share sheet, as a page's navigator.share() opens it. Windows shows one at a time; a new one ends the last.
   static base::NoDestructor<std::unique_ptr<webshare::ShareOperation>> sharing;

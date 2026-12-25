@@ -133,21 +133,6 @@ void Chords() {
         "the chord check refuses what the table may not say");
 }
 
-// A fallback key is the holder's default macOS key, and the command it falls to does not list it as its own.
-void MacFallbacks() {
-  const auto keys = [](const CommandInfo* command) { return command ? SplitChords(command->macos) : std::vector<std::string_view>(); };
-  for (const MacFallbackKey& fallback : MacFallbackKeys()) {
-    const std::string name = std::string(fallback.id) + " falls back to " + std::string(fallback.chord);
-    const std::vector<std::string_view> own = keys(FindCommand(fallback.id)), held = keys(FindCommand(fallback.holder));
-    Check(FindCommand(fallback.id) && FindCommand(fallback.holder), name + ": both commands exist");
-    Check(std::ranges::find(held, fallback.chord) != held.end(), name + ": the holder has that key");
-    Check(std::ranges::find(own, fallback.chord) == own.end(), name + ": it is not one of the command's default keys");
-  }
-  const auto all = MacFallbackKeys();
-  Check(all.size() == 1 && all[0].id == "devtools.inspect" && all[0].chord == "Mod+Shift+C" && all[0].holder == "url.copy_clean",
-        "Shift+Cmd+C inspects while there is no URL to copy");
-}
-
 std::string ReadFile(const std::string& path) {
   std::ifstream file(path, std::ios::binary);
   Check(file.good(), "can be read: " + path);
@@ -310,7 +295,6 @@ int main(int argc, char** argv) {
   Ids();
   GroupsAndDescriptions();
   Chords();
-  MacFallbacks();
   Reference(argv[1]);
   Lock(argv[2]);
   CrescentCommandsHaveIds(argv[3]);

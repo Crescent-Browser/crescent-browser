@@ -626,12 +626,9 @@ void PageBar::UpdateAddress() {
   const PageWarning warning = Warning();
   address_->GetViewAccessibility().SetName(PageAddressAccessibleName(shown_address_.label, warning));
   address_->SetTooltipText(shown_address_.label);
-  // The link a person could share: not an empty page's, nor a URL that is itself
-  // the content.
-  const bool copyable = url.is_valid() && !url.SchemeIs("data") && !url.SchemeIs("javascript") &&
-                        !url.IsAboutBlank() && shown_address_.label != kPageAddressPlaceholder && page() &&
-                        page()->GetLastCommittedURL() == url;
-  link_->SetEnabled(copyable);
+  // The link a person could share: the one the key copies (not an empty page's, nor a URL that is
+  // itself the content).
+  link_->SetEnabled(!CopyableAddress(page()).is_empty());
   warning_->SetName(std::u16string(PageWarningText(warning)) + u", view page information");
   warning_->SetTooltipText(u"View page information");
 }

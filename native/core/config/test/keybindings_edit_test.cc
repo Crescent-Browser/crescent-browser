@@ -1265,21 +1265,15 @@ void SequencesAndTheLineLimit() {
   Check(Apply(full, Move({{"page.find_next", std::nullopt, CommandPriority::kBrowser}})).problem == why, "move past the limit");
 }
 
-// Inspect Element's only key starts a sequence: its fallback on Shift+Cmd+C must go on working, as it does when nothing took a key.
-void SequencesAndTheFallbackKey() {
+// A sequence takes its first chord from the command that had it, and says whose it was.
+void SequencesTakeTheFirstChord() {
   const SequencesAct off(false);
   const std::string text = "[macos]\n\"Mod+Alt+C A\" = \"space.next\"\n";
-  const auto keeps = [](const std::string& file) { return KeepsFallbackKey(Resolve(file), Os::kMac, "devtools.inspect"); };
-  Check(keeps("") && keeps(text) && Keys(text, "devtools.inspect") == "Mod+Alt+C:default", "with sequences off, the key is its own");
-  Check(!keeps("[macos]\n\"Mod+Alt+C\" = \"\"\n"), "turned off by the person, the fallback goes with it");
+  Check(Keys(text, "devtools.inspect") == "Mod+Alt+C:default", "with sequences off, the key is its own");
   const SequencesAct acting;
   const KeybindingsResolved resolved = Resolve(text);
   const KeyBinding* first = resolved.Find(Chord("Mod+Alt+C"));
   Check(first && first->starts_sequence && first->taken_from == "devtools.inspect" && Keys(text, "devtools.inspect").empty(), "the sequence takes its only key");
-  Check(keeps(text), "and the fallback stays");
-  Check(!keeps("[macos]\n\"Mod+Alt+C\" = \"\"\n\"Mod+Alt+C A\" = \"space.next\"\n") && !keeps("[macos]\n\"Mod+Alt+C\" = \"tab.new\"\n"),
-        "not when the person turned it off or gave it away");
-  Check(keeps("[macos]\n\"Mod+Alt+C\" = \"tab.new\"\n\"Mod+Alt+9\" = \"devtools.inspect\"\n"), "or has another key");
   // Given away by a line the sequence now silences: it was that command's, not Inspect Element's.
   const std::string sequence = "\"Mod+Alt+C A\" = \"space.next\"\n";
   const std::vector<std::pair<std::string, std::string>> given = {
@@ -1289,7 +1283,7 @@ void SequencesAndTheFallbackKey() {
   };
   for (const auto& [file, holder] : given) {
     const KeybindingsResolved theirs = Resolve(file);
-    Check(!keeps(file) && theirs.Find(Chord("Mod+Alt+C"))->taken_from == holder && theirs.Find(Chord("Mod+Alt+C"))->taken_from_line, "it was " + holder + "'s: " + file);
+    Check(theirs.Find(Chord("Mod+Alt+C"))->taken_from == holder && theirs.Find(Chord("Mod+Alt+C"))->taken_from_line, "it was " + holder + "'s: " + file);
   }
 }
 
@@ -1325,7 +1319,7 @@ int main() {
   EveryCommand();
   SequencesNotActing();
   SequencesActing();
-  SequencesAndTheFallbackKey();
+  SequencesTakeTheFirstChord();
   SequencesAndOtherLines();
   SequencesAndGivenKeys();
   SequencesAndTheLineLimit();
