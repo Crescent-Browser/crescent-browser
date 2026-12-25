@@ -25,7 +25,7 @@ export class AskingWindow {
     const app = dirname(dirname(dirname(this.binary)));
     await run('/usr/bin/open', ['-g', '-n', app, '--args', `--user-data-dir=${this.profile}`, '--use-mock-keychain', '--no-first-run', '--no-default-browser-check', '--remote-debugging-port=0', '--remote-debugging-address=127.0.0.1',
       '--disable-background-networking', '--crescent-safe-browsing-proxy=off', '--disable-features=MacAppCodeSignClone,SystemNotifications', ...this.args, ...addresses]);
-    this.pid = Number(await until(async () => (await run('/usr/bin/pgrep', ['-f', `MacOS/.*user-data-dir=${this.profile} `]).catch(() => ({stdout: ''}))).stdout.split('\n')[0], 'the browser runs'));
+    this.pid = Number(await until(async () => (await run('/usr/bin/pgrep', ['-f', `MacOS/Crescent Browser --user-data-dir=${this.profile} `]).catch(() => ({stdout: ''}))).stdout.split('\n')[0], 'the browser runs'));
     this.id = (await until(async () => (await this.cua('list_windows', {pid: this.pid})).windows?.find(w => w.layer === 0 && w.bounds.height > 300), 'it has a window', 60000)).window_id;
     await this.cua('set_window_frame', {pid: this.pid, window_id: this.id, x: 60, y: 40, width: 980, height: 740});
   }

@@ -128,6 +128,7 @@ const isOpen = async url => (await tabs()).some(t => t.url === url);
 async function openTab(url, active = false) {
   const id = await inBrowser(`chrome.tabs.query({}).then(l => l.find(t => (t.pendingUrl || t.url) === ${JSON.stringify(url)}) || chrome.tabs.create({url: ${JSON.stringify(url)}, active: ${active}})).then(t => t.id)`);
   await until(async () => (await tabs()).some(t => t.id === id && t.url === url), 'the tab opened');
+  for (const twin of (await tabs()).filter(t => t.url === url && t.id !== id)) await inBrowser(`chrome.tabs.remove(${twin.id})`);  // (the expression ran twice)
   return id;
 }
 // A tab in the background that the other computers have in their list, not used for a moment.
@@ -526,6 +527,7 @@ const uiScenarios = {
     record('look', 'B shows the tabs of A', !!header);
     await B.open();
     await B.waitFor('Tomato soup, on Study Mac');
+    await B.front(); await B.point(900, 500);
     await pause(1500);
     await B.picture('1-at-rest');
     if (binaryA !== binary) {
@@ -614,7 +616,9 @@ try {
       try { await run(); } catch (error) { record(name, 'ran to its end', false, String(error.message ?? error).slice(0, 200)); }
     }
   }
-  if (!pictures) for (const [name, run] of [...Object.entries(scenarios), ...Object.keys(keeps).filter(k => k !== 'one').map(k => [k, () => keep(k)])]) {
+  // ("killed" last: a Profile that was killed with tabs in it may not get them back at the next start, which is another matter)
+  const {killed, ...others} = scenarios;
+  if (!pictures) for (const [name, run] of [...Object.entries(others), ...Object.keys(keeps).filter(k => k !== 'one').map(k => [k, () => keep(k)]), ['killed', killed]]) {
     if (only && !only.includes(name)) continue;
     log('== scenario', name);
     try { await run(); } catch (error) { record(name, 'ran to its end', false, String(error.message ?? error).slice(0, 200)); }
