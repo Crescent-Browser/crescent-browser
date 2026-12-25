@@ -1,4 +1,5 @@
 // Copyright 2026 Crescent Authors. MIT License.
+#include "crescent/crash_recovery.h"
 #include "crescent/sidebar_list_scroll.h"
 #include "crescent/profile_handoff.h"
 
@@ -356,8 +357,8 @@ void RememberFront(BrowserWindowInterface* browser) {
 bool IsHandOffWindow(BrowserWindowInterface* browser);
 
 // Which Profiles' first restore of the run is under way (their windows arrive together), and which have had it. The crash
-// rule (ShouldHideAfterCrash) applies to the first only: the exit type stays "crashed" all run, so a Profile the person
-// opens later and restores from its "Restore pages?" bubble is not a startup.
+// rule (ShouldHideAfterCrash) applies to the first only: the exit type stays "crashed" all run, so a window the person
+// closes and asks for again is not a startup.
 std::set<std::string>& OpenRestores() {
   static base::NoDestructor<std::set<std::string>> open;
   return *open;
@@ -1986,6 +1987,7 @@ void RestoreHandedOffWindow(BrowserWindowInterface* browser, const std::map<std:
   if (!IsHandOffWindow(browser)) return;
   ObserveActivations();
   const bool first_restore = ClaimFirstRestore(ProfileDirectoryName(browser));
+  const bool opened_at_start = WasOpenedAtStart(browser->GetProfile()->GetPath().AsUTF8Unsafe());
   const auto found = data.find(kHandedOffWindowKey);
   const bool marked = found != data.end() && found->second == "1";
   if (marked) {
@@ -1996,6 +1998,7 @@ void RestoreHandedOffWindow(BrowserWindowInterface* browser, const std::map<std:
       return;
     }
 #endif
+    if (!opened_at_start) return;  // The person has just asked for this window.
     base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
         FROM_HERE, base::BindOnce(&ReadFrontProfile, base::BindOnce(&HideRestoredWindow, browser->GetWeakPtr(), /*attempts_left=*/40)));
     return;
@@ -2008,9 +2011,10 @@ void RestoreHandedOffWindow(BrowserWindowInterface* browser, const std::map<std:
       FROM_HERE,
       base::BindOnce(&ReadFrontProfile,
                      base::BindOnce(
-                         [](bool first_restore, Window window) {
+                         [](bool opened_at_start, bool first_restore, Window window) {
                            if (!window || !FrontProfileName()) return;
                            StartupWindowFacts facts;
+                           facts.opened_at_start = opened_at_start;
                            facts.first_restore_of_profile = first_restore;
                            facts.restored_by_session = true;
                            facts.last_exit_crashed = true;
@@ -2018,7 +2022,7 @@ void RestoreHandedOffWindow(BrowserWindowInterface* browser, const std::map<std:
                            facts.is_front_profile = ProfileDirectoryName(window.get()) == *FrontProfileName();
                            if (ShouldHideAfterCrash(facts)) HideCrashRestoredWindow(window, /*attempts_left=*/60);
                          },
-                         first_restore, browser->GetWeakPtr())));
+                         opened_at_start, first_restore, browser->GetWeakPtr())));
 }
 
 base::ScopedClosureRunner CrashedStart(Profile* profile) {

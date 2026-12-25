@@ -14,14 +14,14 @@ __attribute__((constructor)) static void InstallMenuProbe(void) {
       NSString* action = [NSString stringWithContentsOfFile:path encoding:NSUTF8StringEncoding error:NULL];
       if (!action) return;
       [[NSFileManager defaultManager] removeItemAtPath:path error:NULL];
-      NSDictionary* menus = @{@"popup": @"File", @"home": @"History", @"favorite": @"Tab", @"bookmark": @"Bookmarks"};
+      NSDictionary* menus = @{@"popup": @"File", @"window": @"File", @"home": @"History", @"favorite": @"Tab", @"bookmark": @"Bookmarks"};
       NSString* menuTitle = menus[action];
       if (!menuTitle) return;
       NSMenu* menu = [NSApp.mainMenu itemWithTitle:menuTitle].submenu;
       if ([menu.delegate respondsToSelector:@selector(menuNeedsUpdate:)])
         [menu.delegate menuNeedsUpdate:menu];
       [menu update];
-      NSDictionary* commands = @{@"popup": @34012, @"home": @33003, @"favorite": @2177};
+      NSDictionary* commands = @{@"popup": @34012, @"window": @34000, @"home": @33003, @"favorite": @2177};
       NSNumber* command = commands[action];
       NSMenuItem* item = command ? [menu itemWithTag:command.integerValue] : [menu itemWithTitle:@"Last Tab Smoke Bookmark"];
       BOOL close = [action isEqualToString:@"popup"];
