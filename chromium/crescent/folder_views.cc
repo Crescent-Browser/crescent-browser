@@ -17,6 +17,7 @@
 #include "crescent/window_pins.h"
 #include "crescent/window_pins_policy.h"
 #include "crescent/space_menu.h"
+#include "crescent/space_row.h"
 #include "crescent/import_materializer.h"
 #include "crescent/collapsed_folder_policy.h"
 #include "crescent/hover_intent_policy.h"
@@ -758,6 +759,8 @@ class CreateFolderDelegate : public ui::DialogModelDelegate {
       : window_(browser->GetWeakPtr()), space_(std::move(space)) {}
   bool Accept() {
     if (!window_ || !CanUseFolders(window_.get())) return true;
+    // (The Space is being moved to another Profile and was copied already: a folder made now would be lost with this copy. The dialog stays, for the moment that takes.)
+    if (SpaceMoveUnderWay(SpaceRowProfileName(window_->GetProfile()->GetPath()), space_)) return false;
     auto* prefs = window_->GetProfile()->GetPrefs();
     auto draft = prefs->GetDict(kSidebarFoldersPref).Clone();
     const auto name = dialog_model()->GetTextfieldByUniqueId(kFolderNameField)->text();

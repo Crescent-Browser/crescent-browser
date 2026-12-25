@@ -1897,6 +1897,17 @@ void TheTwoCopiesAndTheCarriedFile() {
   Check(KeepMovedSpacesInFile(file, moves) && ChooseIdsText(ReadSyncFile(file), ReadSyncFile(file.AddExtensionASCII("backup"))) == ReadSyncFile(file), "writing the same move again makes the first copy whole");
   // Neither copy can be read: left as it is, the entry stays.
   const base::FilePath none = dir.GetPath().AppendASCII("none").AppendASCII("ids.json");
+  {
+    // Ids that are gone while the record has things are lost: nothing is written, or the file would pass for all the ids there are.
+    const base::FilePath folder = none.DirName().AppendASCII("kept"), ids = folder.AppendASCII("ids.json"), record = folder.AppendASCII("published.json");
+    const std::string had = R"({"nodes":{"11111111-1111-4111-8111-111111111111":{"type":"space"}}})";
+    Check(RecordHasThings(had), "the record has things");
+    Check(base::CreateDirectory(folder) && base::WriteFile(record, had) && KeepMovedSpacesIn(ids, record, moves) == KeptMoves::kLost && !base::PathExists(ids), "ids that are gone are lost: a move is not written into a new file");
+    Check(base::WriteFile(ids, "{not ids") && KeepMovedSpacesIn(ids, record, moves) == KeptMoves::kLost && ReadSyncFile(ids) == std::optional<std::string>("{not ids"), "nor over one that cannot be read");
+    Check(base::DeleteFile(record) && KeepMovedSpacesIn(ids, record, moves) == KeptMoves::kUnreadable, "with no record there is nothing to make them again from");
+    Check(base::DeleteFile(ids) && KeepMovedSpacesIn(ids, record, moves) == KeptMoves::kKept && IdsFileHolds(ids, moves), "a computer that never sent anything keeps the move");
+    Check(base::WriteFile(record, had) && KeepMovedSpacesIn(ids, record, moves) == KeptMoves::kKept, "and so does one whose ids are there");
+  }
   Check(base::CreateDirectory(none.DirName()) && base::WriteFile(none, "{not ids") && base::WriteFile(none.AddExtensionASCII("backup"), "{nor this") && !KeepMovedSpacesInFile(none, moves), "ids that cannot be read are left as they are");
   // removals.json goes with the Hub: none is nothing to carry, one is carried whole.
   const base::FilePath old_hub = dir.GetPath().AppendASCII("old"), new_hub = dir.GetPath().AppendASCII("new");

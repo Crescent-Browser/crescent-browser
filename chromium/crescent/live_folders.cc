@@ -30,6 +30,7 @@
 #include "crescent/folder_registry.h"
 #include "crescent/live_feed.h"
 #include "crescent/space_menu.h"
+#include "crescent/space_row.h"
 #include "crescent/window_pins.h"
 #include "crescent/workspace_commands.h"
 #include "crescent/workspace_prefs.h"
@@ -301,6 +302,7 @@ class NewLiveFolderDelegate : public ui::DialogModelDelegate {
     GURL feed(text);
     if (!feed.is_valid() && !text.empty()) feed = GURL(u"https://" + text);
     if (!IsFeedAddress(feed)) return false;
+    if (SpaceMoveUnderWay(SpaceRowProfileName(window_->GetProfile()->GetPath()), space_)) return false;  // (as a plain folder: CreateFolderDelegate)
     auto* prefs = window_->GetProfile()->GetPrefs();
     if (!HasWritableSidebarFolders(prefs)) return true;
     const auto& registry = prefs->GetDict(kWorkspaceRegistryPref);

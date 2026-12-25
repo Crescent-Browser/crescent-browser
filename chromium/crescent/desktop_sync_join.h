@@ -156,6 +156,7 @@ class DesktopSyncJoin {
   void RetireForPromotion(const std::string& account_id, const std::string& stamp, base::OnceCallback<void(bool)> done);
   bool forgetting() const { return forgetting_; }
   bool shut_down() const { return shut_down_; }
+  bool launched() const { return launched_; }  // (the pairing's folder is known from here on)
   // ---- For MacSync (mac_sync.h) ----
   // Runs `task` on the replica's own sequence (after whatever is running there, never at the same time) with the open service and this pairing's client folder, then `reply` with its result
   // on the UI sequence. R must be default-constructible. False (and nothing runs) when no replica is open, or this Mac is quitting or its replica is being forgotten. A task that finds the

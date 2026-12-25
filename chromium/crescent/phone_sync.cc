@@ -2154,12 +2154,32 @@ void PhoneSync::ExpireMoveHolds() {
 
 // ---------------------------------------------------------------- Spaces moved --
 
+void PhoneSync::InTheRoleOfTheIds(base::OnceClosure hub, base::OnceClosure joined) {
+  if (view_.kind != View::Kind::kOff) return std::move(hub).Run();
+  runner_->PostTaskAndReplyWithResult(FROM_HERE, base::BindOnce(&crescent::DesktopSyncJoin::BlocksHosting),
+                                      base::BindOnce([](base::OnceClosure hub, base::OnceClosure joined, bool is_joined) { std::move(is_joined ? joined : hub).Run(); }, std::move(hub), std::move(joined)));
+}
+
 void PhoneSync::NoteMovedSpace(MovedSpace moved, base::OnceCallback<void(IdsTransfer)> done) {
-  pending_moves_.push_back({std::move(moved), std::move(done)});
-  ApplyMovedSpaces();
+  if (!done) done = base::DoNothing();
+  auto [here, there] = base::SplitOnceCallback(std::move(done));
+  InTheRoleOfTheIds(base::BindOnce(
+                        [](base::WeakPtr<PhoneSync> self, MovedSpace moved, base::OnceCallback<void(IdsTransfer)> done) {
+                          if (!self) return;
+                          self->pending_moves_.push_back({std::move(moved), std::move(done)});
+                          self->ApplyMovedSpaces();
+                        },
+                        weak_factory_.GetWeakPtr(), moved, std::move(here)),
+                    base::BindOnce([](MovedSpace moved, base::OnceCallback<void(IdsTransfer)> done) { mac_sync::MacSync::Get()->NoteMovedSpace(std::move(moved), std::move(done)); }, moved, std::move(there)));
 }
 
 void PhoneSync::ResolveMovedSpace(MovedSpace moved, base::OnceCallback<void(MovedSpace)> then) {
+  auto [here, there] = base::SplitOnceCallback(std::move(then));
+  InTheRoleOfTheIds(base::BindOnce(&PhoneSync::ResolveInHubIds, weak_factory_.GetWeakPtr(), moved, std::move(here)),
+                    base::BindOnce([](MovedSpace moved, base::OnceCallback<void(MovedSpace)> then) { mac_sync::MacSync::Get()->ResolveMovedSpace(std::move(moved), std::move(then)); }, moved, std::move(there)));
+}
+
+void PhoneSync::ResolveInHubIds(MovedSpace moved, base::OnceCallback<void(MovedSpace)> then) {
   if (node_ids_loaded_) {
     ResolveMovedHubs(&moved, node_ids_);
     std::move(then).Run(std::move(moved));
@@ -2180,11 +2200,15 @@ void PhoneSync::ResolveMovedSpace(MovedSpace moved, base::OnceCallback<void(Move
 namespace {
 // How the ids file, read back, answers for the moves: the answer a move's entry waits for before it is cleared.
 IdsTransfer SavedMoves(const base::FilePath& file, const std::vector<MovedSpace>& moves) { return IdsFileHolds(file, moves) ? IdsTransfer::kSaved : IdsTransfer::kNotSaved; }
-// The moves put into the ids file while phone sync is off. Ids that no copy gives are left as they are; the move goes on without them (profile_delete_policy.h: AfterIdsTransfer).
-IdsTransfer SaveMovesInFile(const base::FilePath& file, const std::vector<MovedSpace>& moves) {
-  const std::optional<std::string> text = ReadIdsFile(file);
-  if (!text || !NodeIds::Read(*text)) return IdsTransfer::kUnreadable;
-  return KeepMovedSpacesInFile(file, moves) ? IdsTransfer::kSaved : IdsTransfer::kNotSaved;
+// The moves put into the ids file while phone sync is off. Ids that no copy gives, or that are lost, are left as they are; the move goes on without them (profile_delete_policy.h: AfterIdsTransfer), since phone
+// sync may never be on again to make them.
+IdsTransfer SaveMovesInFile(const base::FilePath& dir, const std::vector<MovedSpace>& moves) {
+  switch (KeepMovedSpacesIn(dir.AppendASCII(kIdsFile), dir.AppendASCII(kPublishedFile), moves)) {
+    case KeptMoves::kKept: return IdsTransfer::kSaved;
+    case KeptMoves::kNotKept: return IdsTransfer::kNotSaved;
+    case KeptMoves::kLost:
+    case KeptMoves::kUnreadable: return IdsTransfer::kUnreadable;
+  }
 }
 void RunAll(std::vector<base::OnceCallback<void(IdsTransfer)>> dones, IdsTransfer result) {
   for (base::OnceCallback<void(IdsTransfer)>& done : dones) {
@@ -2202,6 +2226,14 @@ void PhoneSync::ApplyMovedSpaces(bool ids_unreadable) {
     std::vector<base::OnceCallback<void(IdsTransfer)>> dones;
     for (PendingMove& pending : pending_moves_) dones.push_back(std::move(pending.done));
     base::SequencedTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE, base::BindOnce(&RunAll, std::move(dones), IdsTransfer::kUnreadable));
+    return;
+  }
+  if (node_ids_loaded_ && node_ids_.lost()) {
+    // The ids are being made again from what the browser and the Hub have (RecoverLostIds): a move put into them now would be taken for what they were. Its entry stays, and the next start finishes it.
+    std::vector<base::OnceCallback<void(IdsTransfer)>> dones;
+    for (PendingMove& pending : pending_moves_) dones.push_back(std::move(pending.done));
+    pending_moves_.clear();
+    base::SequencedTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE, base::BindOnce(&RunAll, std::move(dones), IdsTransfer::kNoAnswer));
     return;
   }
   if (node_ids_loaded_) {
@@ -2228,7 +2260,7 @@ void PhoneSync::ApplyMovedSpaces(bool ids_unreadable) {
     pending_moves_.clear();
     runner_->PostTaskAndReplyWithResult(
         FROM_HERE,
-        base::BindOnce(&SaveMovesInFile, Directory().AppendASCII(kIdsFile), moves),
+        base::BindOnce(&SaveMovesInFile, Directory(), moves),
         base::BindOnce(&RunAll, std::move(dones)));
   }
   // Else the ids are being read (phone sync is starting): OnNodeIdsRead binds them. With phone sync running, a read that failed is tried again now: the looks wait while a Space moves.

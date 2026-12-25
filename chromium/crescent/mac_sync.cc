@@ -1556,6 +1556,60 @@ void MacSync::EndRound(uint64_t id, bool failed) {
   if (!failed) RescueAfterRound();
   if (!failed && hosted_pull_pending_) QueueHostedTick();  // (something changed while the round ran)
   Notify();
+  RunBetweenRounds();
+}
+
+// ---------------------------------------------------------------- Spaces moved to another Profile --
+
+void MacSync::BetweenRounds(base::OnceClosure then, int tries) {
+  if (!DesktopSyncJoin::Get()->launched() && tries < 20) {
+    // (At the start: whose folder it is, is not known yet. A pairing nobody is signed in to is never opened: the folder is then the one it was left with.)
+    base::SingleThreadTaskRunner::GetCurrentDefault()->PostDelayedTask(FROM_HERE, base::BindOnce(&MacSync::BetweenRounds, weak_.GetWeakPtr(), std::move(then), tries + 1), base::Milliseconds(500));
+    return;
+  }
+  between_rounds_.push_back(std::move(then));
+  RunBetweenRounds();
+}
+
+void MacSync::RunBetweenRounds() {
+  if (round_) return;
+  for (base::OnceClosure& then : std::exchange(between_rounds_, {})) std::move(then).Run();  // (each only posts a task)
+}
+
+void MacSync::ResolveMovedSpace(phone_sync::MovedSpace moved, base::OnceCallback<void(phone_sync::MovedSpace)> then) {
+  BetweenRounds(base::BindOnce(
+      [](phone_sync::MovedSpace moved, base::OnceCallback<void(phone_sync::MovedSpace)> then) {
+        const base::FilePath dir = DesktopSyncJoin::Get()->ClientDirectory();
+        DesktopSyncJoin::Get()->RunBeside<phone_sync::MovedSpace>(
+            dir, base::BindOnce([](base::FilePath dir, phone_sync::MovedSpace moved, SyncReplicaService*) {
+              const std::optional<std::string> text = phone_sync::ReadIdsFile(dir.AppendASCII(kIdsFile));  // (both copies)
+              if (const auto ids = text ? phone_sync::NodeIds::Read(*text) : std::nullopt) phone_sync::ResolveMovedHubs(&moved, *ids);
+              return moved;
+            }, dir, std::move(moved)), std::move(then));
+      }, std::move(moved), std::move(then)));
+}
+
+void MacSync::NoteMovedSpace(phone_sync::MovedSpace moved, base::OnceCallback<void(IdsTransfer)> done) {
+  BetweenRounds(base::BindOnce(
+      [](base::WeakPtr<MacSync> self, phone_sync::MovedSpace moved, base::OnceCallback<void(IdsTransfer)> done) {
+        const base::FilePath dir = DesktopSyncJoin::Get()->ClientDirectory();
+        DesktopSyncJoin::Get()->RunBeside<phone_sync::KeptMoves>(
+            dir, base::BindOnce([](base::FilePath dir, phone_sync::MovedSpace moved, SyncReplicaService*) {
+              // (A pairing whose folder is gone has nothing on a Hub: no ids to keep.)
+              if (!base::DirectoryExists(dir)) return phone_sync::KeptMoves::kKept;
+              return phone_sync::KeepMovedSpacesIn(dir.AppendASCII(kIdsFile), dir.AppendASCII(kPublishedFile), {moved});
+            }, dir, moved),
+            base::BindOnce([](base::WeakPtr<MacSync> self, base::FilePath dir, phone_sync::MovedSpace moved, base::OnceCallback<void(IdsTransfer)> done, phone_sync::KeptMoves kept) {
+              if (self && kept == phone_sync::KeptMoves::kKept && DesktopSyncJoin::Get()->ClientDirectory() == dir) phone_sync::KeepMovedSpace(moved, &self->ids_cache_);  // (what looks at the browser before the next round)
+              if (!done) return;
+              switch (kept) {
+                case phone_sync::KeptMoves::kKept: return std::move(done).Run(IdsTransfer::kSaved);
+                case phone_sync::KeptMoves::kNotKept: return std::move(done).Run(IdsTransfer::kNotSaved);
+                case phone_sync::KeptMoves::kLost: return std::move(done).Run(IdsTransfer::kNoAnswer);  // (the next round makes them again, and the next start finishes the move)
+                case phone_sync::KeptMoves::kUnreadable: return std::move(done).Run(IdsTransfer::kUnreadable);
+              }
+            }, self, dir, moved, std::move(done)));
+      }, weak_.GetWeakPtr(), std::move(moved), std::move(done)));
 }
 
 // ---------------------------------------------------------------- the pull is in --
@@ -2952,6 +3006,7 @@ void MacSync::SaveStandIns(uint64_t id) {
 }
 
 void MacSync::ApplyStep(uint64_t id) {
+  if (EndForSpaceMove(id)) return;
   Round& r = *round_;
   const std::set<std::string> folders = LinkedFolders();
   if (folders.empty()) {
@@ -3300,7 +3355,16 @@ void MacSync::CommitProfilesVerified(uint64_t round, std::vector<Profile*> profi
 
 // ---------------------------------------------------------------- sending the browser's state --
 
+// A Space began to move while this round read or wrote: it is in two Profiles for a moment, so nothing is applied or sent now. The round after the move does it.
+bool MacSync::EndForSpaceMove(uint64_t id) {
+  if (!phone_sync::PhoneSync::Get()->SpaceMoveUnderWay()) return false;
+  requested_ = true;
+  EndRound(id, false);
+  return true;
+}
+
 void MacSync::SendStep(uint64_t id) {
+  if (EndForSpaceMove(id)) return;
   Round& r = *round_;
   if (r.ids.lost()) {  // (a round that never looked at what the lost ids were: the next one does)
     requested_ = true;

@@ -334,6 +334,10 @@ bool MovedSpaceHolds(const MovedSpace& moved, const NodeIds& ids);
 // moves put into it when phone sync is off (what is read of the two copies, with the moves added, written to both). False when the file cannot be read, or the moves are not in it after. Blocks.
 bool IdsFileHolds(const base::FilePath& file, const std::vector<MovedSpace>& moves);
 bool KeepMovedSpacesInFile(const base::FilePath& file, const std::vector<MovedSpace>& moves);
+// The same, saying why not. kLost: no copy gives the ids while the record (`record_file`) has things, or cannot say: they are made again from the Hub and the record (RecoverLostIds) before anything is sent, and
+// nothing may be written meanwhile, or what is written would pass for all the ids there are. kUnreadable: they cannot be read, and there is nothing to make them again from. Blocks.
+enum class KeptMoves { kKept, kNotKept, kLost, kUnreadable };
+KeptMoves KeepMovedSpacesIn(const base::FilePath& ids_file, const base::FilePath& record_file, const std::vector<MovedSpace>& moves);
 // A small file of the sync data (removals.json: what has come of the person's deletions) goes with the Hub when it moves from one computer to another within the same vault: the whole file, kept as it is. True
 // when `from_folder` has none, or it was written to `to_folder` and reads back the same; false when it is there and cannot be read or written (the move waits). A file of another vault does no harm (the ledger
 // ignores it). Blocks.

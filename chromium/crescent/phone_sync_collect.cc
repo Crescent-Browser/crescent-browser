@@ -1004,6 +1004,17 @@ bool KeepMovedSpacesInFile(const base::FilePath& file, const std::vector<MovedSp
   return IdsFileHolds(file, moves);
 }
 
+KeptMoves KeepMovedSpacesIn(const base::FilePath& ids_file, const base::FilePath& record_file, const std::vector<MovedSpace>& moves) {
+  const std::optional<std::string> text = ReadIdsFile(ids_file);
+  const bool readable = text && NodeIds::Read(*text).has_value();
+  if (!readable || text->empty()) {
+    const std::optional<std::string> record = ReadSyncFile(record_file);
+    if (!record || RecordHasThings(*record)) return KeptMoves::kLost;
+    if (!readable) return KeptMoves::kUnreadable;
+  }
+  return KeepMovedSpacesInFile(ids_file, moves) ? KeptMoves::kKept : KeptMoves::kNotKept;
+}
+
 bool CarrySyncFile(const base::FilePath& from_folder, const base::FilePath& to_folder, const char* name) {
   const base::FilePath from = from_folder.AppendASCII(name);
   if (!base::PathExists(from)) return true;

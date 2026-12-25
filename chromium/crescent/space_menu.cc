@@ -2268,8 +2268,8 @@ void TransferHubIds(const MoveJournalEntry& entry, base::OnceCallback<void(IdsTr
   }
   std::optional<phone_sync::MovedSpace> moved = phone_sync::MovedSpaceFromJson(entry.binding);
   if (!moved) {
-    // No start can ever read them, and an entry kept for them would hold the Space for good. The move goes on without them: on the Hub the old Profile's Space and pins go to the Trash and the
-    // receiving Profile's are new ones.
+    // No start can ever read them, and an entry kept for them would hold the Space for good. The move goes on without them: the receiving Profile's are new ones on
+    // the Hub, and its old copy may come back in the old Profile.
     LOG(ERROR) << "a Space move's Hub ids cannot be read; it goes on without them";
     std::move(then).Run(IdsTransfer::kUnreadable);
     return;
@@ -2344,10 +2344,10 @@ std::set<std::string> UnopenedImportedIds(Profile* profile, std::string_view spa
 
 // The old Profile loses a Space that is another Profile's now (the move is final and its Hub ids are moved), in one task and so in one write of its Preferences: the registry and folders without it,
 // its pages closed, its saved pins forgotten, and its id dead, so that a tab of it the session file still has is swept when it is restored. False when it cannot be taken out.
-// `ids_moved`: the Space, its folders and pins live on under the same Hub ids in the other Profile, so none of this is a deletion. When the move went on without them the other Profile has new ones,
-// and the old are deleted: with no marker the Hub's copy would be brought back here.
-bool LoseSpace(Profile* source, const std::string& space, const std::vector<base::WeakPtr<content::WebContents>>& closing, bool ids_moved) {
-  const removals::Why why = ids_moved ? removals::Why::kSameIdElsewhere : removals::Why::kPersonDeleted;
+// The Space, its folders and pins live on under the same Hub ids in the other Profile, so none of this is a deletion, and none is noted. That also when the move went on without them: they may be bound
+// later (PhoneSync::ApplyMovedSpaces), and a deletion noted now would then be one of the Space that lives on. At worst the Hub's copy comes back in this Profile, and nothing is lost.
+bool LoseSpace(Profile* source, const std::string& space, const std::vector<base::WeakPtr<content::WebContents>>& closing) {
+  constexpr removals::Why why = removals::Why::kSameIdElsewhere;
   PrefService* prefs = source->GetPrefs();
   if (FindSpace(prefs, space)) {
     auto registry = prefs->GetDict(kWorkspaceRegistryPref).Clone();
@@ -2430,10 +2430,10 @@ std::vector<base::WeakPtr<content::WebContents>> KeepWhatDidNotMove(Profile* sou
 }
 
 // A start finishes a final move. A page the move did not carry (made in the Space after its Hub ids could not be saved) stays in the old Profile.
-bool FinishOldProfile(Profile* source, Profile* receiving, const MoveJournalEntry& entry, bool ids_moved) {
+bool FinishOldProfile(Profile* source, Profile* receiving, const MoveJournalEntry& entry) {
   const std::set<std::string> went = PagesThatWent(entry.copied, PagesOf(source, entry.space), receiving ? PagesOf(receiving, entry.adopted) : std::vector<MovePageSeen>());
   const auto closing = KeepWhatDidNotMove(source, entry.space, went, [&](tabs::TabInterface* tab) { return went.contains(TabArchiveIdentity(tab->GetContents())) || LeftBehindByAMove(tab); });
-  return LoseSpace(source, entry.space, closing, ids_moved);
+  return LoseSpace(source, entry.space, closing);
 }
 
 // Everything a move needs to be ended, by value: it outlives the move (the commits it waits for are answered later) and must not name it.
@@ -2446,7 +2446,6 @@ struct Settlement {
   base::OnceCallback<void(bool)> done;
   Window from, shown;  // the window the move started from, and the one that took over from it
   bool keep_journal = false;  // the move is final and could not be finished: nothing is undone and the entry stays for the next start
-  bool ids_moved = true;  // false when a start finishes the move without its Hub ids (LoseSpace)
   std::optional<std::set<std::string>> moved;  // the identities of the pages the move carried: known to a move that stops in this process, not to the start's repair
   std::u16string note;  // said to the person when the move is over and was taken back, in the window it started from (it would be hidden while the move is being taken back)
 };
@@ -2510,7 +2509,6 @@ void RunSettle(std::shared_ptr<Settlement> s, std::vector<MoveStep> steps, size_
                                     return;
                                   }
                                   s->writes.Take(steps[at]);
-                                  s->ids_moved = result == IdsTransfer::kSaved;
                                   RunSettle(std::move(s), std::move(steps), at + 1, ok);
                                 },
                                 s, steps, at, ok));
@@ -2528,7 +2526,7 @@ void RunSettle(std::shared_ptr<Settlement> s, std::vector<MoveStep> steps, size_
         ClearWhenIdsAreBack(std::move(s));
         return;
       }
-      if (!s->writes.Take(step) || !FinishOldProfile(source, receiving, s->journal, s->ids_moved)) {
+      if (!s->writes.Take(step) || !FinishOldProfile(source, receiving, s->journal)) {
         CompleteMove(std::move(s), false);
         return;
       }
@@ -2948,7 +2946,7 @@ void TakeBackMove(std::shared_ptr<SpaceMove> move) {
 }
 
 // The old Profile loses the Space, in one task. What is in it now and was not copied (made or taken elsewhere while the last writes were waited for) stays, in its Home.
-void LoseMovedSpace(std::shared_ptr<SpaceMove> move, Profile* source, bool ids_moved) {
+void LoseMovedSpace(std::shared_ptr<SpaceMove> move, Profile* source) {
   // Asked in this very task: the receiving Profile may have lost the Space since it was final (sync), or be on its way out.
   Profile* receiving = LoadedProfile(move->target);
   const bool leaving = IsProfileBeingDeleted(move->target);
@@ -2965,7 +2963,7 @@ void LoseMovedSpace(std::shared_ptr<SpaceMove> move, Profile* source, bool ids_m
   for (const SpaceTabSpec& spec : CaptureSpace(source, move->space_id).tabs) now.emplace(spec.identity, spec.url);
   const std::set<std::string> same = StillAsCopied(copied, now);
   const auto closing = KeepWhatDidNotMove(source, move->space_id, same, [&](tabs::TabInterface* tab) { return same.contains(TabArchiveIdentity(tab->GetContents())) || LeftBehindByAMove(tab); });
-  if (!move->writes.Take(MoveStep::kOldRemoved) || !LoseSpace(source, move->space_id, closing, ids_moved)) return LeaveMoveToTheNextStart(move);
+  if (!move->writes.Take(MoveStep::kOldRemoved) || !LoseSpace(source, move->space_id, closing)) return LeaveMoveToTheNextStart(move);
   // The move is over for whoever waits for it when the old Profile's loss is on disk (read back, tried again a few times), and the entry is cleared after that.
   CommitOldProfile(move, 0);
 }
@@ -3008,7 +3006,7 @@ void AfterHubIdsMoved(std::shared_ptr<SpaceMove> move, IdsTransfer result) {
   move->transferring = false;
   Profile* source = LoadedProfile(move->source);
   if (!source || !CanEditSpaces(source) || !move->writes.Take(MoveStep::kHubIdsMoved)) return LeaveMoveToTheNextStart(move);
-  LoseMovedSpace(move, source, result == IdsTransfer::kSaved);
+  LoseMovedSpace(move, source);
 }
 base::RepeatingCallback<void(MoveHold, base::OnceClosure)>& MoveHolds() {
   static base::NoDestructor<base::RepeatingCallback<void(MoveHold, base::OnceClosure)>> hold;  // HoldSpaceMovesForTesting
