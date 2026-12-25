@@ -1067,6 +1067,10 @@ void AccountProfileChoice() {
   CHECK(pick({{"Default", "a", false}, {"Profile 1", "b", false}}) == "");                    // (two accounts: none is chosen for the person)
   CHECK(pick({{"Default", "", false}, {"Profile 1", "", false}}) == "");                      // (sessions with no account id cannot be told apart)
   CHECK(pick({{"Profile 1", "", false}}) == "Profile 1");                                      // (one older session: the only Profile)
+  // One that is loaded comes before one that would have to be loaded, and the one that is held for sync already stays the one.
+  CHECK(pick({{.folder = "Default", .account_id = "acc"}, {.folder = "Profile 2", .account_id = "acc", .loaded = true}}) == "Profile 2");
+  CHECK(pick({{.folder = "Default", .account_id = "acc", .loaded = true}, {.folder = "Profile 2", .account_id = "acc", .held = true, .loaded = true}}) == "Profile 2");
+  CHECK(pick({{.folder = "Default", .account_id = "acc", .loaded = true}, {.folder = "Profile 2", .account_id = "acc", .loaded = true}}) == "Default");
   // What Local State says at the start, before anything is loaded.
   base::DictValue recorded;
   recorded.Set("Profile 1", "acc");
@@ -1080,7 +1084,7 @@ void AccountProfileChoice() {
   CHECK(!LoadsAccountProfileAtLaunch("Default", {.sync_set_up = true, .welcome_open = true}));
   CHECK(!LoadsAccountProfileAtLaunch("Default", {.sync_set_up = true, .loaded = true}));
   CHECK(!LoadsAccountProfileAtLaunch("Default", {.sync_set_up = true, .resting = true}));
-  CHECK(!LoadsAccountProfileAtLaunch("Default", {.sync_set_up = true, .unusable = true}));  // (ephemeral, managed, being deleted, gone)
+  CHECK(!LoadsAccountProfileAtLaunch("Default", {.sync_set_up = true, .unusable = true}));  // (ephemeral, being deleted, gone)
   CHECK(LaunchLoadRest(1) == base::Seconds(15) && LaunchLoadRest(2) == base::Seconds(30) && LaunchLoadRest(3) == base::Seconds(60));
   CHECK(LaunchLoadRest(20) == base::Minutes(10));
   // One list from the record and the loaded sessions: a Profile that signed in to another account since it was linked is that, loaded or not.
@@ -1089,6 +1093,19 @@ void AccountProfileChoice() {
   CHECK(list.size() == 2 && AccountProfileFolder(list) == "");  // (two accounts: none is chosen, whether or not the second is loaded)
   CHECK(FoldersOfOtherAccounts("a", list) == std::set<std::string>{"Profile 1"});
   CHECK(FoldersOfOtherAccounts("", list) == (std::set<std::string>{"Default", "Profile 1"}));
+  // A Profile an organization manages carries the account when no other does (its own things are not synced), and never stands beside one that is not managed.
+  const auto any = [](const std::string&) { return true; };
+  CHECK(AccountProfileFolder(SessionCandidates({{.folder = "Default", .account_id = "a", .managed = true}}, {}, any)) == "Default");
+  CHECK(AccountProfileFolder(SessionCandidates({{.folder = "Default", .account_id = "b", .managed = true}, {.folder = "Profile 1", .account_id = "a"}}, {}, any)) == "Profile 1");
+  // Signed in to another account since it was put in the library: no longer the library's, signed in now or not.
+  base::DictValue since;
+  since.Set("Default", base::ListValue().Append("a"));
+  since.Set("Profile 1", base::ListValue().Append("a").Append("b"));
+  since.Set("Profile 2", base::ListValue().Append("b"));
+  since.Set("Profile 3", base::ListValue());
+  CHECK(FoldersSignedInElsewhere(since, "a") == (std::set<std::string>{"Profile 1", "Profile 2"}));
+  CHECK(FoldersSignedInElsewhere(since, "b") == (std::set<std::string>{"Default", "Profile 1"}));
+  CHECK(FoldersSignedInElsewhere(since, "").empty());  // (which account syncs here is not known: nothing is let go of)
   // An unusable Profile is left out before one is picked, so the next of the account is.
   CHECK(AccountProfileFolder(SessionCandidates({{"Default", "a", false}, {"Profile 2", "a", false}}, {}, [](const std::string& folder) { return folder != "Default"; })) == "Profile 2");
   CHECK(MayBeHostedSource(true, false, "", "a") && MayBeHostedSource(false, true, "a", "a") && !MayBeHostedSource(false, true, "b", "a") && !MayBeHostedSource(false, false, "a", "a") && !MayBeHostedSource(false, true, "", ""));

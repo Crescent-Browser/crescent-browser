@@ -3644,6 +3644,7 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
     if (!HostedMoveCards()) {
       // What a Crescent Cloud plan that ends asks comes first. It has its own ways to move the library, so the offer of a move stays away while there is such a plan.
       const bool plan = PlanEndCard();
+      if (const std::string differ = crescent::mac_sync::MacSync::Get()->AccountsDiffer(); !differ.empty()) Note(Card(), base::UTF8ToUTF16(differ));
       PhoneSyncCard();
       if (!plan) HostedMoveOfferCard();
       VpnCard();
@@ -4612,8 +4613,10 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
     HeldRows(card, view.held, view.hub_name.empty() ? holder : view.hub_name,
              base::BindRepeating([](mass_removal::Held shown, bool remove) { crescent::mac_sync::MacSync::Get()->AnswerHeld(std::move(shown), remove); }));
     ProfileSyncRows(card, /*host=*/false);
-    // Hub Profiles this Mac has no Profile for: an Add row each. A Profile that was made for one and has no window yet says so.
+    // Hub Profiles this Mac has no Profile for: an Add row each. A Profile that was made for one and has no window yet says so. (One that a Profile here still holds the id of has its Add beside that Profile.)
+    const auto lines = sync->ProfileLines(/*host=*/false);
     for (const auto& profile : view.addable) {
+      if (std::ranges::any_of(lines, [&](const auto& one) { return one.may_add && one.id == profile.id; })) continue;
       Action(card, base::UTF8ToUTF16((profile.name.empty() ? std::string("A Profile") : profile.name) + " · on " + holder + ", not on this Mac"), u"Add",
              base::BindRepeating([](std::string remote, base::WeakPtr<BrowserWindowInterface> window) { crescent::mac_sync::MacSync::Get()->AddHubProfile(remote, window); },
                                  profile.id, browser_));
@@ -4632,9 +4635,17 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
   // Every Profile of this computer and what is true of it, one short row each (mac_sync_policy.h: ProfileSyncLineOf).
   void ProfileSyncRows(views::View* card, bool host) {
     const auto lines = crescent::mac_sync::MacSync::Get()->ProfileLines(host);
-    if (lines.size() < 2) return;  // (one Profile says what the card already says)
+    if (lines.size() < 2 && std::ranges::none_of(lines, [](const auto& one) { return one.may_add; })) return;  // (one Profile says what the card already says)
     for (const auto& one : lines) {
-      Label(card, base::UTF8ToUTF16(one.name.empty() ? one.folder : one.name) + u" · " + base::UTF8ToUTF16(one.line.summary));
+      const std::u16string text = base::UTF8ToUTF16(one.name.empty() ? one.folder : one.name) + u" · " + base::UTF8ToUTF16(one.line.summary);
+      if (one.may_add) {
+        Action(card, text, u"Add", base::BindRepeating([](base::WeakPtr<SettingsView> self, std::string folder, bool host) {
+          crescent::mac_sync::MacSync::Get()->AddProfileBack(folder, host, self ? self->browser_ : nullptr);
+          if (self) self->QueueSelect(kPageAccount);
+        }, weak_.GetWeakPtr(), one.folder, host));
+      } else {
+        Label(card, text);
+      }
       if (!one.line.detail.empty()) Label(card, base::UTF8ToUTF16(one.line.detail), true);
     }
   }
@@ -4999,7 +5010,7 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
     if (hosted->HostedJoinWaiting() && !hosted->ReplicaJoined()) {
       if (problem.empty()) Note(card, u"Joining. Open Crescent Browser on a computer that is already on your plan, and it lets this Mac in by itself. If it has an older version of Crescent, update it first.");
     } else if (hosted->ReplicaJoined()) {
-      if (problem.empty() && !waiting) {
+      if (problem.empty() && !waiting && crescent::mac_sync::MacSync::Get()->AccountsDiffer().empty()) {
         const auto sync_view = crescent::mac_sync::MacSync::Get()->view();
         Note(card, sync_view.phase == crescent::mac_sync::View::Phase::kHubSilent
                        ? base::UTF8ToUTF16(crescent::mac_sync::PullFailureLine(sync_view.error, "Crescent Cloud"))

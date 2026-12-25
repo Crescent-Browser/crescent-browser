@@ -182,14 +182,18 @@ inline void DropDeletionsOf(sync::PublishSnapshot* snapshot, const std::set<std:
   std::erase_if(snapshot->removals, [&](const auto& removal) { return profiles.count(removal.second.profile) > 0; });
 }
 
-// Leaves `profiles` out of what `snapshot` speaks for: nothing of theirs is taken for removed. They stay listed, so that a Space moved into one of them is seen to have moved. False when that is everything: nothing may be sent then (no name in `covered` would speak for every Profile).
+// Leaves `profiles` out of what is sent, whole: no node of theirs is in the snapshot any more (not a name, not a pin), nothing of theirs is taken for removed, and none of their deletions is told. False when
+// nothing is left to speak for: nothing may be sent then (no name in `covered` would speak for every Profile).
 inline bool LeaveOut(sync::PublishSnapshot* snapshot, const std::set<std::string>& profiles) {
   if (profiles.empty()) return true;
-  std::set<std::string> covered = SpokenFor(*snapshot);
-  for (const std::string& id : profiles) covered.erase(id);
+  snapshot->covered = SpokenFor(*snapshot);
+  std::set<std::string> stay;
+  for (const sync::PublishNode& node : snapshot->nodes) if (node.type == "profile" && !profiles.count(node.id)) stay.insert(node.id);
+  for (const std::string& id : snapshot->covered) if (!profiles.count(id)) stay.insert(id);  // (a deleted Profile is covered with nothing in it)
   DropDeletionsOf(snapshot, profiles);
-  snapshot->covered = std::move(covered);
-  return !snapshot->covered.empty();
+  if (std::none_of(snapshot->covered.begin(), snapshot->covered.end(), [&](const std::string& id) { return stay.count(id) > 0; })) return false;
+  *snapshot = sync::SnapshotOfProfiles(*snapshot, stay);
+  return true;
 }
 
 // An action of a plan as the next round knows it again: its kind, type and id.

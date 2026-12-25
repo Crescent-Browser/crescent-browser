@@ -489,7 +489,12 @@ ReadGenerations& Generations() {
   static base::NoDestructor<ReadGenerations> generations;
   return *generations;
 }
-// Told of every Profile that loads and unloads, so that no read of a file from before is used (ReadGenerations). UI thread only; never destroyed.
+base::RepeatingClosure& ClosedProfileRead() {
+  static base::NoDestructor<base::RepeatingClosure> told;
+  return *told;
+}
+// Told of every Profile that loads and unloads, so that no read of a file from before is used (ReadGenerations), and so that a Profile is read again as soon as what it last wrote is on disk. UI thread only;
+// never destroyed.
 class ProfileReads : public ProfileManagerObserver, public ProfileObserver {
  public:
   static void Start() {
@@ -508,7 +513,12 @@ class ProfileReads : public ProfileManagerObserver, public ProfileObserver {
     const base::FilePath path = profile->GetPath();
     Generations().Unloading(path.AsUTF8Unsafe());
     DiskReads().erase(path);
-    profile->GetPrefs()->CommitPendingWrite(base::BindOnce([](base::FilePath path) { Generations().Written(path.AsUTF8Unsafe()); }, path));
+    profile->GetPrefs()->CommitPendingWrite(base::BindOnce(
+        [](base::FilePath path) {
+          Generations().Written(path.AsUTF8Unsafe());
+          if (!ClosedProfileRead().is_null() && !browser_shutdown::HasShutdownStarted()) RefreshWindowlessProfiles(ClosedProfileRead());
+        },
+        path));
   }
 
  private:
@@ -658,6 +668,10 @@ bool AnyProfileRestoring() {
     if (profile->IsRegularProfile() && crescent::ProfileIsRestoring(profile)) return true;
   }
   return false;
+}
+
+void WhenClosedProfileIsRead(base::RepeatingClosure told) {
+  ClosedProfileRead() = std::move(told);
 }
 
 void RefreshWindowlessProfiles(base::OnceClosure done) {
@@ -824,25 +838,25 @@ bool RestoreSpaceBindings(NodeIds& ids, const std::map<std::string, crescent::sy
   bool changed = false;
   auto* manager = g_browser_process->profile_manager();
   if (!manager) return false;
+  std::vector<std::pair<std::string, std::vector<CollectedSpace>>> profiles;  // every Profile that is loaded, or was read from the disk
   for (Profile* profile : manager->GetLoadedProfiles()) {
     if (!profile->IsRegularProfile()) continue;
-    const std::string remote = profile->GetPrefs()->GetString(kProfileSyncIdPref);
-    const base::ListValue* spaces = profile->GetPrefs()->GetDict(kWorkspaceRegistryPref).FindList("spaces");
-    if (remote.empty() || !spaces) continue;
-    for (const base::Value& value : *spaces) {
-      const base::DictValue* record = value.GetIfDict();
-      const std::string* raw = record ? record->FindString("id") : nullptr;
-      const std::string* hub_id = record ? record->FindString(kSpaceHubIdKey) : nullptr;
-      if (!raw || !hub_id || ids.HubId(remote, *raw) == *hub_id) continue;
-      const auto node = hub.find(*hub_id);
+    std::vector<CollectedSpace> of;
+    if (const base::ListValue* spaces = profile->GetPrefs()->GetDict(kWorkspaceRegistryPref).FindList("spaces")) {
+      for (const base::Value& value : *spaces) if (value.is_dict()) of.push_back(CollectedSpaceOf(value.GetDict()));
+    }
+    profiles.emplace_back(profile->GetPrefs()->GetString(kProfileSyncIdPref), std::move(of));
+  }
+  for (const auto& [path, read] : DiskReads()) if (read.profile) profiles.emplace_back(read.profile->id, read.profile->spaces);
+  for (const auto& [remote, spaces] : profiles) {
+    if (remote.empty()) continue;
+    for (const CollectedSpace& space : spaces) {
+      if (space.id.empty() || space.hub_id.empty() || ids.HubId(remote, space.id) == space.hub_id) continue;
+      const auto node = hub.find(space.hub_id);
       if (node == hub.end() || node->second.type != "space" || node->second.parent != remote) continue;  // the Hub's own Space of this Profile
       // ... and no other Space of the Profile has that Hub id (the id the browser would make from its own id is one: it counts too).
-      const bool taken = std::any_of(spaces->begin(), spaces->end(), [&](const base::Value& other) {
-        const std::string* other_raw = other.is_dict() ? other.GetDict().FindString("id") : nullptr;
-        return other_raw && *other_raw != *raw && ids.HubId(remote, *other_raw) == *hub_id;
-      });
-      if (taken) continue;
-      ids.Keep(remote, *raw, *hub_id);
+      if (std::ranges::any_of(spaces, [&](const CollectedSpace& other) { return other.id != space.id && ids.HubId(remote, other.id) == space.hub_id; })) continue;
+      ids.Keep(remote, space.id, space.hub_id);
       changed = true;
     }
   }
@@ -853,13 +867,16 @@ std::map<std::string, std::set<std::string>> UnboundMarkedThings() {
   std::map<std::string, std::set<std::string>> out;
   auto* manager = g_browser_process->profile_manager();
   if (!manager) return out;
+  const auto add = [&out](const std::string& profile, const std::vector<removals::Marker>& markers) {
+    for (const removals::Marker& marker : markers) if (marker.hub.empty()) out[profile].insert(marker.thing);
+  };
   for (Profile* profile : manager->GetLoadedProfiles()) {
     if (!profile->IsRegularProfile()) continue;
     std::vector<removals::Marker> markers = ReadRemovalMarkers(profile->GetPrefs());
     for (removals::Marker& pending : PendingPinMarkers(profile)) markers.push_back(std::move(pending));
-    for (const removals::Marker& marker : markers)
-      if (marker.type == removals::kPin && marker.hub.empty()) out[profile->GetPrefs()->GetString(kProfileSyncIdPref)].insert(marker.thing);
+    add(profile->GetPrefs()->GetString(kProfileSyncIdPref), markers);
   }
+  for (const auto& [path, read] : DiskReads()) if (read.profile) add(read.profile->id, read.profile->markers);
   return out;
 }
 
@@ -982,11 +999,18 @@ crescent::sync::PublishSnapshot CollectSnapshot(std::map<std::string, std::strin
     // The ids first, then the binding, then the snapshot (docs/plans/removals-without-questions.md, 7.2): the first round that reads a marker adds the vault and the Hub's id of the thing, which never
     // change after, and the preference is written before the snapshot uses the marker (the send's commit holds it). With ids that are being made again (their Hub ids are guesses), or a Profile whose
     // preferences cannot be written here, an unbound marker is not bound and not sent: it waits for the round that can.
+    // Ids that are still to be made again after ids.json was lost are guesses. Of such a Profile a send lists only the Spaces whose ids are known (one that was moved into it), and binds none of its markers, until
+    // a round with a window of it has made them again (RecoverIdsByProfile).
+    const bool guessed = ids && (ids->unrecovered().contains(row.profile.id) || (binds && ids->lost())) && (!row.read || (binds && windowless));
+    if (guessed) {
+      row.read = row.profile.windowless_read = false;
+      std::erase_if(row.profile.spaces, [&](const CollectedSpace& space) { return !ids->IsBound(row.profile.id, space.id); });
+    }
     if (noted.on && ids) {
       const std::string made_up = MadeUpHomeId(row.profile.id);
       const auto hub_of = [&](const std::string&, const std::string& thing) { return thing == made_up ? thing : ids->HubId(row.profile.id, thing); };
       // A look binds nothing. A send binds when the ids are sound, in the copy it sends (a Profile that is not loaded has no preferences to write: the binding goes out all the same, and the preference follows when it can).
-      const bool can_bind = binds && !ids->lost();
+      const bool can_bind = binds && !ids->lost() && !ids->unrecovered().contains(row.profile.id);
       if (can_bind && row.prefs) {
         std::vector<crescent::removals::Marker> held = ReadRemovalMarkers(row.prefs.get());
         if (crescent::removals::BindMarkers(&held, noted.vault, hub_of) > 0) WriteRemovalMarkers(row.prefs.get(), held);
@@ -1010,10 +1034,8 @@ crescent::sync::PublishSnapshot CollectSnapshot(std::map<std::string, std::strin
       crescent::removals::BindOrWait(&row.profile.markers, can_bind && row.prefs, noted.vault, hub_of);
     }
     // (A Profile with no window whose last Space the person deleted is listed, not covered, and marked `emptied`: its Spaces go to the Trash, its Favorites stay: EmptiedOnPurpose.)
-    // (One whose ids are still to be made again is not spoken for from a read with no window: its ids would be guesses.)
-    const bool from_disk = windowless && row.profile.windowless_read && !(ids && ids->unrecovered().contains(row.profile.id));
-    if (!row.read && !from_disk) row.profile.windowless_read = false;
-    AppendProfile(row.profile, &snapshot, ids, row.read || from_disk, &noted);
+    if (!windowless) row.profile.windowless_read = false;
+    AppendProfile(row.profile, &snapshot, ids, row.read || row.profile.windowless_read, &noted);
   }
   if (noted.on) {
     // Markers that are finished, or whose thing is here again, end (the file first). Those made for another vault (an earlier pairing) do nothing, and are dropped; one the ids contradict is never used.

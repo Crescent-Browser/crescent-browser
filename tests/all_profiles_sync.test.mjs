@@ -58,16 +58,27 @@ test('a Profile with no window is read only when its kept list is there, and nev
   assert.ok(read('phone_sync_collect.cc').includes('snapshot->windowless.insert(read.id)'));
 });
 
-test('the account starts with the browser, from any window, and the loader lets go', () => {
+test('the account starts with the browser, from any window, and what was loaded for it is let go of', () => {
   assert.ok(services.includes('cloud::CloudAccount::StartAtLaunch();'));
   const load = body(account, 'void CloudAccount::LoadAccountProfileAtLaunch(');
   assert.ok(load.includes('sync_set_up') && load.includes('LoadsAccountProfileAtLaunch(folder, facts)') && load.includes('IsFirstRunOpen') && load.includes('AccountProfileFolder(Candidates())') && load.includes('ProfileFolderUsable(folder)'));
   const usable = body(account, 'bool ProfileFolderUsable(');
-  assert.ok(usable.includes('IsEphemeral') && usable.includes('IsProfileDirectoryMarkedForDeletion') && usable.includes('UserAcceptedAccountManagement'));
+  assert.ok(usable.includes('IsEphemeral') && usable.includes('IsProfileDirectoryMarkedForDeletion'));
   assert.ok(body(account, 'void CloudAccount::OnAccountProfileLoaded(').includes('LaunchLoadRest(++g_launch_load_failures)'));
-  assert.ok(body(account, 'void CloudAccount::HoldProfileForSync()').includes('launch_hold_.reset()'));
-  assert.ok(body(account, 'void CloudAccount::ReleaseLaunchHold()').includes('launch_hold_.reset()'));
+  // Chromium holds a Profile that was loaded with no window until its first one: the account's own hold takes that over, and one that turns out to be signed out is let go of.
+  assert.ok(body(account, 'void CloudAccount::HoldProfileForSync()').includes('ClearFirstBrowserWindowKeepAlive(profile_)'));
+  assert.ok(body(account, 'void CloudAccount::OnSessionFileRead(').includes('ForgetRecordedAccount()') && body(account, 'void CloudAccount::OnSessionFileRead(').includes('ClearFirstBrowserWindowKeepAlive'));
+  // A record with no saved session counts for nothing, and another Profile of the account takes over when one signs out.
+  assert.ok(body(account, 'void CloudAccount::StartAtLaunch()').includes('!base::PathExists(file)'));
+  assert.ok(body(account, 'void CloudAccount::Forget()').includes('RetryLaunchLoad('));
   assert.ok(body(macSync, 'Profile* MacSync::SignedInProfile() const').includes('AccountProfilePath()'), 'sync uses the one account Profile, not "exactly one signed in"');
+});
+
+test('nothing of a Profile that is not this account\'s goes out by any way', () => {
+  for (const file of ['site_icon_sync.cc', 'look_sync_browser.cc']) assert.ok(read(file).includes('MacSync::Get()->SourceFolders()') && !read(file).includes('MacSync::Get()->LinkedFolders()'), `${file} reads what sync reads`);
+  assert.ok(body(account, 'std::set<std::string> CloudAccount::FoldersNeverSynced(').includes('FoldersSignedInElsewhere('));
+  assert.ok(body(macSync, 'void MacSync::SendStep(').includes('FoldersNeverSynced(/*host=*/false)') && body(phoneSync, 'void PhoneSync::SendCommitted(').includes('FoldersNeverSynced(/*host=*/true)'), 'asked again after the writes');
+  assert.ok(body(macSync, 'bool MacSync::ReleaseGone(').includes('FoldersSignedInElsewhere('), 'and the link of such a Profile ends');
 });
 
 test('Settings lists every Profile and says the real reason a pull failed, in plain words', () => {

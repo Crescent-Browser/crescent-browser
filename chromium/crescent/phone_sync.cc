@@ -84,6 +84,9 @@
 #include "crescent/keychain_retry.h"
 #include "crescent/phone_sync_qa.h"
 #include "crescent/browser_import.h"
+#if BUILDFLAG(IS_MAC)
+#include "crescent/mac_sync.h"
+#endif
 #include "crescent/mac_sync_policy.h"
 #include "crescent/folder_registry.h"
 #include "crescent/held_folders.h"
@@ -1074,6 +1077,9 @@ void PhoneSync::PublishTick() {
   NoteClaims(/*scan_finished=*/false);  // a Profile that was loaded, made or deleted since the last look changes who claims an id
   if (++hub_mac_looks_ % 12 == 1) PublishHubMac();  // at the first look, then about once a minute
   if (hub_mac_looks_ % 6 == 3 && QaBehaviourOn()) apply_again_ = true;  // (QA only: the trace looks at the Hub about every half minute)
+#if BUILDFLAG(IS_MAC)
+  if (QaBehaviourOn()) if (std::optional<base::DictValue> lines = crescent::mac_sync::MacSync::Get()->QaProfileLines(/*host=*/true)) Qa(std::move(*lines));
+#endif
   DrainRecordOps();  // what waited for a send, an apply round or a Space move
   if (publish_gate_.in_flight() || applying_ || link_running_ || RecordBusy() || !record_ops_.empty()) {
     return;
@@ -1136,8 +1142,9 @@ void PhoneSync::PublishTick() {
   own_close_done_.clear();  // a Profile has a window again: what it had closed is no longer settled
   const uint64_t key = SnapshotKey(snapshot);
   // What has to hold still is the structure: a page title may change at every look (an inbox's count), and must not keep a pin that was just made, or a Space, from being sent.
-  const uint64_t structure = SnapshotKey(snapshot, /*with_pin_titles=*/false);
-  if (publish_gate_.Observe(key, structure, (base::TimeTicks::Now() - base::TimeTicks()).InMilliseconds()) != crescent::phone_sync::PublishGate::Look::kSend) {
+  const uint64_t structure = SnapshotKey(snapshot, /*with_pin_titles=*/false), library = SnapshotKey(snapshot, /*with_pin_titles=*/false, /*with_open_tabs=*/false);
+  change_pending_ = key != publish_gate_.sent_key();
+  if (publish_gate_.Observe(key, structure, library, (base::TimeTicks::Now() - base::TimeTicks()).InMilliseconds()) != crescent::phone_sync::PublishGate::Look::kSend) {
     return;
   }
   PostSend(std::move(snapshot), base::BindOnce(&PhoneSync::OnPublished, weak_factory_.GetWeakPtr()));
@@ -1338,7 +1345,13 @@ void PhoneSync::PostSend(crescent::sync::PublishSnapshot snapshot, base::OnceCal
 }
 
 void PhoneSync::SendCommitted(uint64_t hub_generation, crescent::sync::PublishSnapshot snapshot, base::OnceCallback<void(PublishOutcome)> done, std::set<std::string> unwritten_profiles) {
-  if (!unwritten_profiles.empty()) LOG(WARNING) << "phone sync: " << unwritten_profiles.size() << " Profile(s) could not be written; nothing of theirs is sent";
+  // Asked again now that the writes are done: whose a folder is may have changed.
+  for (const std::string& folder : cloud::CloudAccount::FoldersNeverSynced(/*host=*/true)) {
+    for (const auto& [id, known] : profile_folders_) {
+      if (known == folder && std::ranges::any_of(snapshot.nodes, [&](const crescent::sync::PublishNode& node) { return node.id == id; })) unwritten_profiles.insert(id);
+    }
+  }
+  if (!unwritten_profiles.empty()) LOG(WARNING) << "phone sync: " << unwritten_profiles.size() << " Profile(s) are left out (not written, or not this account's); nothing of theirs is sent";
   if (!mass_removal::LeaveOut(&snapshot, unwritten_profiles)) {  // nothing is left to send: it waits, and the gate asks again
     PublishOutcome unwritten;
     unwritten.error = "PREFS_NOT_SAVED";
@@ -1425,6 +1438,7 @@ void PhoneSync::OnPublished(PublishOutcome outcome) {
   // Ops that were sent may not all have been taken: the next pass says (it has none when they were). The gate counts the passes, so one the Hub keeps refusing is not sent for ever.
   publish_gate_.Done(!outcome.error.empty() || outcome.left_out, outcome.ops, outcome.markers_open > 0);
   if (outcome.error.empty()) {
+    change_pending_ = outcome.left_out;  // (the next look says if there is more)
     for (const std::string& profile : outcome.spoken_for) {
       sent_profiles_.insert(profile);
       held_profiles_.erase(profile);
@@ -1703,12 +1717,17 @@ void PhoneSync::OnApplyRead(ApplyRead read) {
   crescent::sync::PublishSnapshot snapshot = CollectPublishSnapshot(nullptr, &node_ids_, nullptr, &excluded);
   SetOpenTabFields(ShareStore::Get()->settings(), &snapshot);  // (with the open tabs in it, the plan knows which of this computer's pages another computer holds as an open tab: ApplyOptions::device)
   apply_coverage_.Done(snapshot.covered);
-  // Things the record says this computer has on the Hub, which the browser has under other ids (ids.json lost, or a day old): matched with the browser's own, the ids saved, nothing sent meanwhile.
-  if (!snapshot.covered.empty()) {
+  // Things the record says this computer has on the Hub, which the browser has under other ids (ids.json lost, or a day old): matched with the browser's own, the ids saved, nothing sent meanwhile. Over
+  // everything that can be read, with a window or not: the Profiles that are not loaded have been read by then.
+  if (node_ids_.lost() && !claims_scanned_) {
+    apply_again_ = true;
+    return;
+  }
+  {
     std::set<std::string> speaks_for;
     for (const auto& [id, folder] : profile_folders_) speaks_for.insert(id);
     const bool restored = node_ids_.lost() && RestoreSpaceBindings(node_ids_, read.hub);  // (a Space's own record names the Hub's Space it was bound to)
-    const bool recover = node_ids_.lost() || !node_ids_.unrecovered().empty();  // (over everything that can be read, with a window or not)
+    const bool recover = node_ids_.lost() || !node_ids_.unrecovered().empty();
     const crescent::sync::PublishSnapshot all = recover ? LookPublishSnapshot(nullptr, &node_ids_, nullptr, &excluded, /*windowless=*/true) : crescent::sync::PublishSnapshot();
     if ((recover && RecoverIdsByProfile(all, snapshot.covered, speaks_for, node_ids_, read.hub, read.record, UnboundMarkedThings(), [this](base::DictValue event) { Qa(std::move(event)); })) || restored) {
       node_ids_.set_lost(false);
@@ -2965,8 +2984,8 @@ void PhoneSync::SendOp(int tries, int pass, SendDone done) {
     finish(std::move(done), BeforeDelete::kGoOn, std::string());
     return;
   }
-  if (!profile_folders_loaded_ || !node_ids_loaded_) {
-    // Not ready: counts as a try that did not go through.
+  if (!profile_folders_loaded_ || !node_ids_loaded_ || node_ids_.lost()) {
+    // Not ready (ids that were lost are made again by the next look first): counts as a try that did not go through.
     const BeforeDelete next = AfterSendBeforeDelete(true, "NOT_READY", tries + 1);
     if (next == BeforeDelete::kTryAgain) {
       base::SequencedTaskRunner::GetCurrentDefault()->PostDelayedTask(FROM_HERE, base::BindOnce(&PhoneSync::SendOp, weak_factory_.GetWeakPtr(), tries + 1, 0, std::move(done)), base::Seconds(1));
@@ -2977,6 +2996,7 @@ void PhoneSync::SendOp(int tries, int pass, SendDone done) {
   }
   bool read_any = false;
   crescent::sync::PublishSnapshot snapshot = BuildSnapshot(nullptr, nullptr, &read_any, /*windowless=*/true);
+  ReadAsWithNoWindow(&snapshot, apply_coverage_.reached());
   if (!read_any) {
     // No Profile was read (no window open; a Profile that is gone is covered with nothing in it, which reads nothing): nothing is known, so nothing can be sent. That is not a send that went through: the step before a delete is one that failed (the person is told phone sync is behind),
     // and a send that was owed stays owed until one really happens.
