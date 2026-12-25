@@ -508,7 +508,8 @@ class SidebarBench {
   void Send(ui::EventType type, const gfx::Point& point, int flags) {
     auto* widget = Widget();
     if (!widget) return;
-    ui::MouseEvent event(type, point, point, base::TimeTicks::Now(), flags, flags);
+    // (the changed flags are buttons only: a double click is not one)
+    ui::MouseEvent event(type, point, point, base::TimeTicks::Now(), flags, flags & ui::EF_LEFT_MOUSE_BUTTON);
     widget->OnMouseEvent(&event);
   }
   gfx::Point Center(views::View* view) {
