@@ -547,10 +547,11 @@ const scenarios = {
     const r = ask(t.row), looks = async () => (await events('archive-request')).length;
     await until(async () => (await events('archive-request')).at(-1)?.step === 'wait', 'A looked at the request');
     await pause(3000);
-    const before = await looks();
+    // (each round of sync brings a look, one that searches no tab; nothing else does)
+    const rounds = async () => (await events('pull')).length, before = await looks(), roundsBefore = await rounds();
     await pause(30000);
-    const more = (await looks()) - before;
-    record('waiting', 'hardly a look in half a minute', more <= 2, `${more}`);
+    const more = (await looks()) - before, synced = (await rounds()) - roundsBefore;
+    record('waiting', 'no look but with a round of sync, in half a minute', more <= synced + 1, `${more} looks, ${synced} rounds`);
     await operation({op: 'open-window', profile: await localFolder()});
     const t0 = Date.now();
     record('waiting', 'and at once when the window is there', await answered(r.key) === 'done', `${((Date.now() - t0) / 1000).toFixed(1)} s`);
@@ -641,8 +642,9 @@ const scenarios = {
     const r = ask(t.row);
     await pause(12000);
     record('off', 'and a request does nothing', await isOpen(t.url) && await unanswered(r.key));
-    const kept = JSON.parse(await readFile(join(profileDir, 'Local State'), 'utf8')).crescent;
-    record('off', 'nothing is kept on the disk', !kept.archive_requests && !kept.tab_use && !kept.archive_can_said, Object.keys(kept).filter(k => /archive|tab_use/.test(k)).join(' '));
+    const kept = async () => Object.keys(JSON.parse(await readFile(join(profileDir, 'Local State'), 'utf8')).crescent).filter(k => /archive|tab_use/.test(k));
+    record('off', 'no request, title or time is kept on the disk', !(await kept()).some(k => k !== 'archive_can_said'), (await kept()).join(' '));
+    record('off', 'nor, a round later, that it once could', !!await until(async () => !(await kept()).length, 'all is gone', 90000).catch(() => false), (await kept()).join(' '));
     del(r.key);
     await restart();
     record('off', 'switched on again, it says that it can', !!await until(async () => Object.keys((await vault()).settings).some(k => k.startsWith('closetab.can.')), 'the record is back', 30000).catch(() => false));

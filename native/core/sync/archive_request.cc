@@ -313,6 +313,7 @@ std::string WriteArchiveMemory(const ArchiveMemory& memory) {
       item.Set("folder", one.folder);
       item.Set("space", one.space);
       item.Set("undone", one.undone);
+      item.Set("sent", one.sent);
       asked.Push(std::move(item));
     }
     Json out = Json::MakeObject();
@@ -359,6 +360,7 @@ ArchiveMemory ReadArchiveMemory(const Crypto& crypto, const std::string& text) {
       one.folder = Str(item, "folder");
       one.space = Str(item, "space");
       one.undone = Flag(item, "undone");
+      one.sent = Flag(item, "sent");
       memory.asked[one.request.key] = std::move(one);
     }
     if (const Json* broken = parsed.Get("broken"); broken && broken->is_object()) {
@@ -447,6 +449,10 @@ ArchiveAskerPlan PlanArchiveAsker(const ArchiveRecords& records, const ArchiveMe
   }
   for (const auto& [key, asked] : memory.asked) {
     if (records.requests.contains(key) || records.queued.contains(key) || sending.contains(key) || !asked.request.answer.empty()) continue;
+    if (!asked.sent && !asked.undone && ArchiveRequestInDate(asked.request.at, now)) {
+      plan.resend.push_back(asked.request);
+      continue;
+    }
     // Gone, with no answer seen. One taken back here is kept a while: the other computer may have closed the page just before, and says so.
     if (!asked.undone || asked.request.at < now - kArchiveForgetMs) plan.forget.push_back(key);
   }

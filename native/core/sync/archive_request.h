@@ -120,6 +120,7 @@ struct ArchiveAsked {
   ArchiveRequest request;  // `answer`: once it is known, until it has been told and the page is in the Archive here
   std::string title, url, name, folder, space;  // `name`: the other computer's; `folder` and `space`: where the row was
   bool undone = false;
+  bool sent = false;  // it is in the vault, or queued for it: one that is in neither was taken away there
   bool operator==(const ArchiveAsked&) const = default;
 };
 struct ArchiveMemory {
@@ -156,6 +157,7 @@ struct ArchiveAskerPlan {
   // Open requests of this computer's whose tab is no open tab of the holder any more: without a row nobody could take them back. Their `answer` says what to tell ("refused:gone", or
   // "refused:pinned" for a tab that is a pin now). They are to be marked as taken back and deleted; the holder may still say that it was quicker.
   std::vector<ArchiveRequest> withdraw;
+  std::vector<ArchiveRequest> resend;  // never left this computer (it quit at that moment)
   bool pull = false;  // there would be some to withdraw, but the records were not read right after a pull: read again
 };
 // `sending`: keys whose command has not been answered by the sync core yet. `fresh`: the records were read right after a pull that reached the end of the journal.

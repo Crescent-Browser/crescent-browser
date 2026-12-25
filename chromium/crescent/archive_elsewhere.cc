@@ -401,7 +401,7 @@ class ArchiveElsewhere {
     if (offer == sync::ArchiveOffer::kNone) Show(archive_elsewhere::NotSentText(ask.title));
     if (offer != sync::ArchiveOffer::kAsk) return;
     const sync::ArchiveRequest request = sync::MakeArchiveRequest(crypto_, ask.tab, ask.device, ask.url, records_.self, now);
-    memory_.asked[request.key] = {request, ask.title, ask.url, ask.name, ask.folder, ask.space, false};
+    memory_.asked[request.key] = {request, ask.title, ask.url, ask.name, ask.folder, ask.space, false, false};
     sending_.insert(request.key);
     notes_.erase(ask.tab);
     Save();
@@ -724,9 +724,13 @@ class ArchiveElsewhere {
     if (library != library_) return;
     sending_.erase(key);
     news_ = true;
-    if (Taken(answer)) return;
     const auto asked = memory_.asked.find(key);
-    if (asked == memory_.asked.end()) return;
+    if (asked == memory_.asked.end() || answer.empty()) return;  // (it was not even queued, as when the browser quits: made again at the next look or start)
+    if (Taken(answer)) {
+      asked->second.sent = true;
+      Save();
+      return;
+    }
     Show(archive_elsewhere::NotSentText(asked->second.title));
     memory_.asked.erase(asked);
     Save();
@@ -771,6 +775,10 @@ class ArchiveElsewhere {
       tell(request, asked->second);
     }
     for (const std::string& key : plan.forget) memory_.asked.erase(key);
+    for (const sync::ArchiveRequest& request : plan.resend) {
+      sending_.insert(request.key);
+      AskTheVault(place.joined, "command", sync::ArchivePutCommand({request}, NowSinceEpoch()), base::BindOnce(&ArchiveElsewhere::OnAsked, weak_.GetWeakPtr(), place.library, request.key));
+    }
     Save();
     if (const std::string args = sync::ArchiveDeleteCommand(remove); !args.empty()) AskTheVault(place.joined, "command", args, base::DoNothing());
     // What is told is done with, once a page that was archived is in the Archive here too (its Profile may not be open now).

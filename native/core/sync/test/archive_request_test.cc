@@ -95,7 +95,7 @@ struct World {
   std::string Ask(const std::string& asker, const std::string& tab = kTab, const std::string& url = kUrl) {
     const ArchiveRequest request = MakeArchiveRequest(g_crypto, tab, kStudy, url, asker, now);
     ArchiveMemory memory = Memory(asker);
-    memory.asked[request.key] = {request, "Soup", url, "Study", "Default", "space", false};
+    memory.asked[request.key] = {request, "Soup", url, "Study", "Default", "space", false, true};
     disk[asker] = WriteArchiveMemory(memory);
     Send(asker, ArchivePutCommand({request}, now));
     return request.key;
@@ -289,7 +289,7 @@ void Damaged() {
   Check(!ReadArchiveMemory(g_crypto, "").damaged && WriteArchiveMemory({}).empty(), "none is not a damaged one");
   ArchiveMemory full;
   const ArchiveRequest request = MakeArchiveRequest(g_crypto, kTab, kStudy, kUrl, kKitchen, kNow);
-  full.asked[request.key] = {request, "Täfel \"x\"", kUrl, "Study", "Profile 1", "s", true};
+  full.asked[request.key] = {request, "Täfel \"x\"", kUrl, "Study", "Profile 1", "s", true, true};
   full.handled[request.key] = {request, kNow, true};
   full.handled[request.key].request.answer = "refused:unsaved";
   Check(ReadArchiveMemory(g_crypto, WriteArchiveMemory(full)) == full, "everything comes back from the disk");
@@ -481,7 +481,7 @@ void Offers() {
   // A request of this computer's shows at once, before the vault has it, and is gone at once when it is taken back.
   const ArchiveRequest mine = MakeArchiveRequest(g_crypto, kTab, kStudy, kUrl, kKitchen, w.now);
   ArchiveMemory memory;
-  memory.asked[mine.key] = {mine, "Soup", kUrl, "Study", "Default", "space", false};
+  memory.asked[mine.key] = {mine, "Soup", kUrl, "Study", "Default", "space", false, true};
   w.disk[kKitchen] = WriteArchiveMemory(memory);
   Check(offer() == ArchiveOffer::kWaiting, "waiting before it was sent");
   memory.asked[mine.key].undone = true;
@@ -504,13 +504,22 @@ void Plans() {
   records.members = {kStudy};
   ArchiveMemory memory;
   const ArchiveRequest request = MakeArchiveRequest(g_crypto, kTab, kStudy, kUrl, kKitchen, kNow);
-  memory.asked[request.key] = {request, "", kUrl, "Study", "Default", "space", false};
+  memory.asked[request.key] = {request, "", kUrl, "Study", "Default", "space", false, true};
   Check(PlanArchiveAsker(records, memory, {request.key}, true, kNow).forget.empty(), "a request on its way is not gone");
   records.queued = {request.key};
   Check(PlanArchiveAsker(records, memory, {}, true, kNow).forget.empty(), "nor one that waits for the Hub");
   records.queued.clear();
   const ArchiveAskerPlan gone = PlanArchiveAsker(records, memory, {}, true, kNow);
   Check(gone.forget == Told{request.key} && gone.told.empty(), "one that is nowhere is forgotten, and nothing is said");
+  // Asked, and the browser quit before the request was even queued: it is made again, not forgotten.
+  memory.asked[request.key].sent = false;
+  const ArchiveAskerPlan again = PlanArchiveAsker(records, memory, {}, true, kNow);
+  Check(again.forget.empty() && again.resend == std::vector<ArchiveRequest>{request}, "one that never left is sent again");
+  Check(PlanArchiveAsker(records, memory, {request.key}, true, kNow).resend.empty() && PlanArchiveAsker(records, memory, {}, true, kNow + 8 * kArchiveDayMs).resend.empty(), "not while it is on its way, nor when it is too old");
+  memory.asked[request.key].undone = true;
+  Check(PlanArchiveAsker(records, memory, {}, true, kNow).resend.empty(), "nor when it was taken back");
+  memory.asked[request.key].undone = false;
+  memory.asked[request.key].sent = true;
   // Somebody else's requests are nobody's business here.
   const ArchiveRequest other = MakeArchiveRequest(g_crypto, kTab, kStudy, kUrl, kAttic, kNow - 9 * kArchiveDayMs);
   records.requests[other.key] = other;
