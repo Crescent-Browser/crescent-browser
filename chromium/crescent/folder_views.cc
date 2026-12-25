@@ -2208,8 +2208,15 @@ class CrescentFolderPanel : public views::View, public views::ViewObserver, publ
   // The rows of single pins bring themselves up to date: the one in front, the selected ones, titles, loaded or not.
   // The row that shows the pin of tab `handle` (null when its folder is shut or it has none here).
   FolderPinButton* RowOf(int32_t handle) { return rows_.Find(handle); }
-  // The bottom of the Space's title row, on the screen: kept at the top of the list, it covers the rows scrolled under it.
-  int TitleBottomInScreen() const { return title_->GetBoundsInScreen().bottom(); }
+  // The bottom of the header kept on top of the list (Favorites and the Space's title), on the screen: it covers the rows scrolled under
+  // it. The pinned container's backdrop of that header is there exactly while it is kept on top. None while the list is at its top.
+  std::optional<int> HeaderBottomInScreen() const {
+    if (parent()) {
+      for (const views::View* child : parent()->children())
+        if (child->GetVisible() && std::string_view(child->GetClassName()) == "CrescentHeaderBackdrop") return child->GetBoundsInScreen().bottom();
+    }
+    return std::nullopt;
+  }
   void RefreshRows() {
     TabLayoutBatch batch;
     for (const auto& [handle, row] : rows_.rows()) row->UpdateState();
@@ -3313,7 +3320,7 @@ std::optional<gfx::Rect> FolderRowBoundsInScreen(BrowserWindowInterface* browser
   if (!row || !row->IsDrawn() || row->height() <= 0) return std::nullopt;
   // A row scrolled under the Space's title starts its glide at the title's lower edge: it never runs over the title.
   gfx::Rect bounds = row->GetBoundsInScreen();
-  bounds.set_y(std::max(bounds.y(), panel->TitleBottomInScreen()));
+  if (const auto header = panel->HeaderBottomInScreen()) bounds.set_y(std::max(bounds.y(), *header));
   return bounds;
 }
 void RefreshFolderRow(BrowserWindowInterface* browser, tabs::TabInterface* tab) {
