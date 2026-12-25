@@ -936,7 +936,8 @@ void MacSync::OnHostedWatchPrepared(
     StopHostedWatch();
     return;
   }
-  if (!request || origin.is_empty()) {
+  // (A test browser opens no watch, and pulls by the clock: its connection does not follow Chromium's host rules, so it would leave the computer.)
+  if (!request || origin.is_empty() || QaOn()) {
     RetryHostedWatch(generation);
     return;
   }
@@ -4625,6 +4626,18 @@ void MacSync::ProcessQaEdits(std::string text) {
     }
     if (op == "add-profile-back") {  // Settings: Add beside a Profile that is only on this computer since it was signed in to another account
       AddProfileBack(StringOf(*edit, "profile"), /*host=*/false, nullptr);
+      continue;
+    }
+    if (op == "sync-this-profile") {  // Settings > Account in a window of the Profile, in a Crescent Cloud library: Sync this Profile
+      const std::string folder = StringOf(*edit, "profile");
+      Profile* asked = ProfileOfFolder(folder);
+      auto* account = SignedInProfile() ? cloud::CloudAccount::ForProfile(SignedInProfile()) : nullptr;
+      const bool offered = asked && account && account->MayAddHostedProfile(asked);
+      auto say = base::BindOnce([](base::WeakPtr<MacSync> self, std::string folder, bool offered, std::string result) {
+        if (self) self->Qa(base::DictValue().Set("event", "sync-this-profile").Set("profile", folder).Set("offered", offered).Set("result", result));
+      }, weak_.GetWeakPtr(), folder, offered);
+      if (offered) account->AddHostedProfile(asked, std::move(say));
+      else std::move(say).Run(std::string());
       continue;
     }
     if (op == "delete-profile") {  // as the person deletes it in Crescent's dialog, once they have confirmed
