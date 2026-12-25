@@ -349,7 +349,8 @@ try {
     browser = await start(profile);
     await waitFor(() => packVersion(browser), {timeout: 15000, what: 'the silent pack to be tried again'});
     await waitFor(async () => !(await packVersion(browser)), {timeout: START_MS + 60000, step: 1000, what: 'it to be switched off again'});
-    assert.equal(await floorRules(browser), ALL_RULES);
+    await floorBack(browser);                              // its worker may only just be starting, and has no answer yet
+    assert.equal(await adsReached(browser), 0);
     ok('THE_NEXT_START_TRIES_A_SILENT_PACK_AGAIN');
     serve(v4, 7);
     await handedOver(browser);
