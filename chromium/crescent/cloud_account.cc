@@ -754,17 +754,7 @@ void CloudAccount::OnSession(int status, std::string body) {
           (!info.id.empty() && info.id != session_->account_id)) {
         session_->name = info.name;
         session_->email = info.email;
-        if (!info.id.empty() && info.id != session_->account_id) {
-          // (The same sign-in under another id is no other account.)
-          auto* local = g_browser_process->local_state();
-          const std::string folder = profile_->GetPath().BaseName().AsUTF8Unsafe();
-          if (const base::ListValue* had = local->GetDict(kProfileAccountsSincePref).FindList(folder); had && had->contains(session_->account_id)) {
-            base::DictValue since = local->GetDict(kProfileAccountsSincePref).Clone();
-            since.FindList(folder)->EraseValue(base::Value(session_->account_id));
-            local->SetDict(kProfileAccountsSincePref, std::move(since));
-          }
-          session_->account_id = info.id;
-        }
+        if (!info.id.empty()) session_->account_id = info.id;
         Store();
       } else if (session_unsaved_) {
         Store();  // not saved yet: tried again at each check, and the words come back if it still cannot be
