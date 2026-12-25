@@ -811,25 +811,35 @@ class SidebarBench {
         }, self), pin, true});
     // Cmd+D while a name is being typed on the row: the name is saved, the field goes, and the row glides. The field is opened by a real double
     // click on a row in view; a case whose row or field is missing fails (tools/pin-frames-report.mjs).
-    const auto rename = [self](std::string name, std::string_view cls, std::string_view kind, int min_width) {
-      return Step{name, 1,
-          base::BindRepeating([](SidebarBench* b, std::string_view cls, std::string_view kind, int min_width, int) {
-            std::string token = b->VisibleToken(cls, kind, min_width);
-            b->target_ = token;
-            return !token.empty() && b->DoubleClick(cls, token);
-          }, self, cls, kind, min_width),
+    // Two steps a case: the first scrolls a row of the kind into view and clicks it (opening it may scroll the list), then double clicks it;
+    // the second finds the field, types and presses Cmd+D.
+    const auto rename = [self, this](std::string name, std::string_view cls, std::string_view kind, std::string reveal) {
+      steps_.push_back({name + ":open", 1,
+          base::BindRepeating([](SidebarBench* b, std::string_view cls, std::string_view kind, std::string reveal, int) {
+            b->Reveal(cls, reveal);
+            b->target_ = b->VisibleToken(cls, kind, 100);
+            return !b->target_.empty() && b->Click(cls, b->target_);
+          }, self, cls, kind, reveal),
+          base::BindRepeating([](SidebarBench* b, std::string_view cls, int) {
+            b->Reveal(cls, b->target_);
+            return b->DoubleClick(cls, b->target_);
+          }, self, cls)});
+      steps_.push_back({name, 1,
           base::BindRepeating([](SidebarBench* b, int) {
-            if (!b->window_ || !b->View()) return false;
+            if (!b->View()) return false;
             auto fields = NameFields(b->View());
             if (fields.size() != 1) return false;
             fields.front()->SetText(base::UTF8ToUTF16(b->target_ + " typed name"));
-            return chrome::ExecuteCommand(b->window_.get(), IDC_WINDOW_PIN_TAB);
+            return true;
           }, self),
-          true};
+          base::BindRepeating([](SidebarBench* b, int) {
+            return b->window_ && chrome::ExecuteCommand(b->window_.get(), IDC_WINDOW_PIN_TAB);
+          }, self),
+          true});
     };
-    steps_.push_back(rename("rename:today", "TabView", " Bench today", 100));
-    steps_.push_back(rename("rename:pin", "TabView", " Bench pin", 100));
-    steps_.push_back(rename("rename:folder", "FolderPinButton", " Bench pin", 100));
+    rename("rename:today", "TabView", " Bench today", TodayToken(0, 0));
+    rename("rename:pin", "TabView", " Bench pin", PinToken(0, 2));
+    rename("rename:folder", "FolderPinButton", " Bench pin", PinToken(0, 6));
     // --- Faults an outside review found (crescent/row_glide.h, the layout manager, drops): each shows on a build without its fix.
     const auto front = [self](std::string token) {
       return base::BindRepeating([](SidebarBench* b, std::string token, int) {
