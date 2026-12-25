@@ -232,7 +232,7 @@ design, what each client does, and the rejected options.
   `hold` other than `true` is `INVALID_OP`; on anything but a tab it is `INVALID_OP` in a create, on anything but a pin or tab `WRONG_TYPE` in a move; `hold` into anything but `today:S`
   (a split under Today included) is `BAD_PARENT_TYPE`, and this is decided **before** a split's capacity is looked at: a `hold` create or move into a full split is `BAD_PARENT_TYPE`, never `SPLIT_FULL`.
 - **Only the holder writes it.** `node.move`, `node.setContent`, `node.setCapture`, `node.trash` and `tab.close` of a held tab from any other device are `NOT_OWNER` (no-op, noted), whatever the
-  command's `minReaderVersion` (only a version-4 replica ever holds such a tab). There is no remote control of another device's tabs. Every op of the holder on it sets `at` to the command's `at`
+  command's `minReaderVersion` (only a version-4 replica ever holds such a tab). No device writes, moves or closes another's tab; a person may ask that one be archived, and the holder decides (6.14). Every op of the holder on it sets `at` to the command's `at`
   (a command without `at` keeps the old one).
 - **Where it may go.** The holder's move to another `today:S2` keeps it held. A move to a Space, folder or Favorites makes it a **pin** with the same id and no `held` (Cmd+D, 6.2): on the
   other devices the grey row turns into the pin, never both. A move to `archive:`, the Trash or a split under a Space makes it an ordinary page there without `held`. A move into a split
@@ -381,6 +381,42 @@ written with `collection.put`, as theme records do (6.11): no new op, collection
   - **Changed here** since: it is sent, also over a newer record (the last one to reach the Hub wins). **Only the record changed:** it is used.
   - **A layout** is sent only by the desktop named in the exception above, and used by another only where nothing was chosen there, once: where a computer has its tabs is its own afterwards.
 - The actor is `{"type":"user","name":"look-sync"}`, a command holds at most **64** ops, all of them such puts, and a vault holds at most **1024** look records. A joined desktop may send exactly that, and its guard checks it when the command is queued and again before it is sent.
+
+**6.14 Archive requests.** A person may ask, on one computer, that a tab open on another (6.10) be archived there. The reducer goes on refusing one device's write to another's tab (`NOT_OWNER`): this is a request, and the computer that has
+the tab (the **holder**) does it, or says why not. Requests travel as records of the `settings` collection written with `collection.put` and `collection.delete`, as looks do (6.13): no new op, collection or reader version, `minReaderVersion` stays 2, and a
+client that does not do this (the phones, an older desktop) keeps the records, passes them on and ignores them.
+- **Records** (all with `scope: "all"`):
+
+  | Key | Value, exactly these members |
+  | --- | --- |
+  | `closetab.<32 hex>`, open | `{"v":1, "tab": <the tab's node id>, "holder": <device id>, "url_hash": <64 hex>, "asked_by": <device id>, "at": <ms>}` |
+  | the same key, answered | the same members, unchanged, and `"answer"`: `"done"` or `"refused:<why>"`, `"answered_at": <ms>` |
+  | `closetab.can.<device>` | `{"v":1, "at": <ms>}`: this computer archives a tab when asked, and when it last said so |
+
+  `url_hash` is SHA-256 of the UTF-8 bytes of the tab's `content.url` as the vault has it when the person asks (an address may be longer than a record). The key's 32 hex digits are the first of SHA-256 of the UTF-8 bytes of
+  `<tab>\n<holder>\n<url_hash>\n<asked_by>\n<at>` (`at` in decimal), so a request that was changed, or copied under another key, is not one. Times are milliseconds since the Unix epoch, greater than 0 and before 2100. `holder` and `asked_by` differ.
+- **Reading.** Records are untrusted input: any member can write them. A record of any other shape, or under a key that is not its own, is **broken**: nothing is ever done for it. One with an integer `v` other than 1 is a later format: ignored, and never
+  overwritten or deleted by this version. `<why>` is `^[a-z]{1,16}$`; a word a reader does not know is read as `kept`.
+- **Who is asked.** A client offers it for a tab only if the holder's `closetab.can` record is live, was written less than **14 days** ago (and not more than an hour ahead), and the holder's rows are not marked as silent (6.10). A desktop that does this
+  writes its own record when it has none or when it is older than 3 days, and deletes it when it stops doing it (the feature is off, or the person does not share the open tabs). Only that desktop writes it.
+- **Asking.** One request comes from one act of a person who was asked first; no rule and no timer makes one. A tab with an open request in date gets no second one from a client that sees it, and a client makes none while the vault has **100** open requests in
+  date. A client that is offline queues the request as any command. Taking it back is the deletion of the record.
+- **Age.** A request counts while `at` is less than **7 days** ago and at most **one hour** ahead (for clocks that differ). The one who asked deletes its own when it is older.
+- **The holder.** Only the device named as `holder` does anything, only for a request by an active member (7.2) other than itself, and only for one it read **right after a pull that reached the end of the journal** (the desktop Hub is always there): a
+  computer that wakes up acts on no request that was taken back meanwhile. It does nothing for a key it has handled before. It keeps the handled keys on disk for longer than a request lives, and has the key on disk **before** it touches the tab, so that no replay, crash or
+  restored tab closes a page twice. Then, in this order:
+  1. The tab's Profile has no window on this computer, or its tabs are still coming back: the request **waits**, unanswered.
+  2. No tab has the id: `refused:gone`. More than one tab of the browser has it: `refused:twice`.
+  3. The tab is a pin or a Favorite: `refused:pinned`. In a split view: `refused:split`. Otherwise not a Today tab of the computer: `refused:kept`.
+  4. The hash of the address the holder publishes for the tab now is not `url_hash`: `refused:moved`.
+  5. The page has something to lose (typed text, sound, a capture or a call, a download, a page that may ask before it is left, whatever else keeps the browser from unloading it): `refused:unsaved`. It was used in the last **5 minutes**: `refused:used`.
+  6. The Archive cannot take it: `refused:kept`. Else it is closed **into the Archive of that computer**, and only once it is gone is the answer `done`. A tab that stays all the same is `refused:kept`, and is not tried again.
+- **The answer** is the holder's put of the whole record. It is also written when the request was taken back while the holder acted (the page is closed: the person is to know). The one who asked shows it, deletes the record, and after `done` lists the page in its own Archive too.
+  **A record that is gone is never an answer.** A request with no answer changes nothing on the computer that asked.
+- **Cleaning.** The holder deletes records that name it, answered or not, 8 days after `at` (their asker is gone). Nothing else is deleted by anyone but the asker.
+- The actor is `{"type":"user","name":"archive-request"}`, and a command holds at most **64** ops. **A joined desktop** may send commands made entirely of these: a put of an open request with itself as `asked_by`, a put of an answered one with itself as `holder`, a put or a
+  delete of its own `closetab.can` record, and the delete of a `closetab.<32 hex>` key. It checks this when it queues a command and again before it sends it.
+- `vectors/archive-requests.json` has hashes and keys, what a reader makes of records, the ages, what a holder does with a request in each case, what a joined desktop may and may not send, and commands with the state hash after each.
 
 **6.7 Serialization and hash.** `{v:2, nodes:[sorted by id], collections:{name:{key:{value,scope?}}}, tombstones:[sorted]}` (a node carries `capture` and `held` when it has them);
 `stateHash` = SHA-256 of its CJSON. A client that bootstraps from a snapshot at `upTo` and replays the tail MUST
@@ -628,5 +664,5 @@ key is safe to about 2^32 commands per epoch; epochs rotate on revocation only, 
 ## 14. Conformance vectors
 
 `vectors/manifest.json` hashes each file. Files: `canonical-json`, `positions`, `reducer`, `rebase`, `envelope`, `hpke`, `membership`, `hub`,
-`hub-move`, `pairing`, `transport`, `recovery`, `theme-records`, `open-tabs`, `icon-records`. All keys and secrets inside are test values. ECDSA signatures are random per signing, so regenerating
+`hub-move`, `pairing`, `transport`, `recovery`, `theme-records`, `open-tabs`, `icon-records`, `archive-requests`. All keys and secrets inside are test values. ECDSA signatures are random per signing, so regenerating
 (`node packages/protocol/scripts/generate-vectors.mjs`) changes them: regenerate only when the contract changes. Run: `npm run test:protocol`.

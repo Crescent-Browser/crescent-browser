@@ -1,0 +1,49 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "$id": "https://crescent.invalid/protocol/v2/archive-requests.json",
+ "title": "Values of the archive request records of the settings collection (SPEC 6.14)",
+ "$defs": {
+  "id": { "type": "string", "pattern": "^[A-Za-z0-9_-]{1,128}$" },
+  "time": { "type": "integer", "minimum": 1, "maximum": 4102444799999 },
+  "request": {
+   "description": "The value of closetab.<32 hex> while it is open. The key is made from the other members (the schema cannot check it), and holder is not asked_by.",
+   "type": "object",
+   "required": ["v", "tab", "holder", "url_hash", "asked_by", "at"],
+   "additionalProperties": false,
+   "properties": {
+    "v": { "const": 1 },
+    "tab": { "$ref": "#/$defs/id" },
+    "holder": { "$ref": "#/$defs/id" },
+    "url_hash": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "asked_by": { "$ref": "#/$defs/id" },
+    "at": { "$ref": "#/$defs/time" }
+   }
+  },
+  "answered": {
+   "description": "The same record once the computer that has the tab has answered.",
+   "type": "object",
+   "required": ["v", "tab", "holder", "url_hash", "asked_by", "at", "answer", "answered_at"],
+   "additionalProperties": false,
+   "properties": {
+    "v": { "const": 1 },
+    "tab": { "$ref": "#/$defs/id" },
+    "holder": { "$ref": "#/$defs/id" },
+    "url_hash": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "asked_by": { "$ref": "#/$defs/id" },
+    "at": { "$ref": "#/$defs/time" },
+    "answer": { "type": "string", "pattern": "^(done|refused:[a-z]{1,16})$" },
+    "answered_at": { "$ref": "#/$defs/time" }
+   }
+  },
+  "can": {
+   "description": "The value of closetab.can.<device>: that computer can archive a tab when asked, and when it last said so.",
+   "type": "object",
+   "required": ["v", "at"],
+   "additionalProperties": false,
+   "properties": {
+    "v": { "const": 1 },
+    "at": { "$ref": "#/$defs/time" }
+   }
+  }
+ }
+}
