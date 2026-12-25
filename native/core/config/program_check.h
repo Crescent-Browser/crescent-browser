@@ -36,7 +36,8 @@
 //
 // CommandRunsProgram (commands_map.h) is another question, "does the permission to run my programs matter here", and does not count an `open` with a path.
 //
-// NOTHING CALLS THIS YET. It is for the menus and rules of entry sync, in three places: when an entry is sent, when it arrives, and when a row that arrived is listed or run.
+// Entry sync asks it of menus and rules in three places: when an entry is sent and when it arrives (native/core/sync/entry_tables.cc), and when a row that arrived is listed or run
+// (chromium/crescent/menu_file_entries.h). Shared files (bundle.h) ask it too.
 //
 // Pure, C++20, standard library only, no exceptions, no file I/O.
 #pragma once

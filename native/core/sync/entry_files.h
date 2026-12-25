@@ -39,6 +39,9 @@ struct EntryFile {
   bool Usable() const { return state == EntryFileState::kReady || state == EntryFileState::kNotThere; }  // EntryPlanInput::usable, together with the quiet time
 };
 EntryFile ReadEntryFile(const fs::Folder& folder, const EntryAdapter& adapter);
+// The steps, with the ones that cannot be written doing nothing: the trial that WriteEntryFile makes, without a write. `held` gets those, by row key, with the reason. A caller does this before
+// it notes anything, so that a change that is held for good does not renew the folder's marker and the notes at every pass.
+std::vector<EntryStep> WritableEntrySteps(const crescent_crypto* crypto, const EntryAdapter& adapter, const EntryFile& seen, std::vector<EntryStep> steps, std::map<std::string, std::string>* held);
 // Whether the entry of a kSend or kSendDeletion still is in `now` what it was in the file that the step was made from: the same value, or still absent. What the rest of the file says does
 // not matter. Asked right before each command: what was edited or undone since is not published.
 bool EntryStillAsPlanned(const crescent_crypto* crypto, const EntryFile& now, const EntryStep& step);
@@ -58,7 +61,7 @@ enum class EntryWrite {
 };
 struct EntryWriteResult {
   EntryWrite outcome = EntryWrite::kFailed;
-  std::map<std::string, std::string> held;  // by row key: entries that could not be changed, with the reason (kEntryNotEditable)
+  std::map<std::string, std::string> held;  // by row key: entries that could not be changed, with the reason (kEntryNotEditable, or what the reader says of the entry with this computer's commands)
   bool settled = true;                      // false: the notes still have the intent, and SettleEntryFile has to be called before the next plan
   std::string detail;                       // for a log: the step that failed
   std::string text;                         // kWritten: what the file holds now, for the caller's quiet time and for the history of the config files
@@ -85,12 +88,16 @@ bool SaveEntryNotesFile(const fs::Folder& folder, const std::string& name, Entry
 
 // Carries out the kTake and kRemove steps of this file (others are ignored). `seen`: the read the plan was made from. `keep_copy` keeps a copy of the file as it is now (config-backups/)
 // and is called before anything is written; false stops the write. The new text is read back by the adapter first: every entry that changes must have its record's version, every other
-// one the version it had, and there may be no new warning. When a save at the last moment made it take the exchange back, what is left beside the file is settled at once (SettleEntryFile).
+// one the version it had, and there may be no new warning and no entry that is held back for it. An entry that fails this is left out, and the others are written. When a save at the last moment made it take the exchange back, what is left beside the file is settled at once (SettleEntryFile).
 // `config_folder`: the path `folder` was opened by, as BindEntryNotes gets it. The intent keeps it. `still_wanted` (may be empty) is asked right before the file is exchanged; false: nothing is
 // written, the outcome is kChanged and nothing of the write is left. It is not asked before a save of the person's is put back. `mark` may be empty (the notes are of no marked folder).
 EntryWriteResult WriteEntryFile(const fs::Folder& folder, const std::string& config_folder, const crescent_crypto* crypto, const EntryAdapter& adapter, const EntryFile& seen, const std::vector<EntryStep>& steps,
                                 const std::function<bool()>& keep_copy, const SetEntryAside& set_aside, const SaveEntryNotes& save_notes, EntryNotes* notes, const std::function<bool()>& still_wanted = nullptr,
                                 const MarkEntryFolder& mark = nullptr);
+
+// What commands.jsonc and local/commands.jsonc hold, as one short text to compare: another one when either has other bytes, came or went. What a menu entry starts is written there, so an entry that
+// was read with these commands is only sent while they are the same. A link is followed, as the browser follows it. Never empty.
+std::string EntryCommandFiles(const crescent_crypto* crypto, const std::string& config_folder);
 
 // EntryIntent::folder_id. Empty when it cannot be told.
 std::string EntryFolderId(const fs::Folder& folder);

@@ -232,6 +232,9 @@ void Scanner() {
   const std::vector<SecretFinding> last = LooksLikeSecret("a = 1\r\nb = 2\r\npassword = \"" + random + "\"");
   Check(last == std::vector<SecretFinding>({{3, SecretKind::kAssignment}}), "the last line, with no line break, in a file of another system");
   Check(LooksLikeSecret(Times(30, "password = \"" + random + "\"\n")).size() == kMaxSecretFindings, "at most ten lines are said");
+  const std::string token = "ghp_" + std::string(36, 'a');
+  Check(IdWithoutSecret("work.ci") == "work.ci" && IdWithoutSecret("").empty() && IdWithoutSecret("ghp_short") == "ghp_short", "an id that says nothing stays whole");
+  Check(IdWithoutSecret(token) == "ghp_\u2026" && IdWithoutSecret("work." + token + ".ci") == "work.ghp_\u2026.ci" && IdWithoutSecret("eyJhbGciOiJI.eyJzdWIiOiIx.c2lnbmF0dXJl") == "eyJh\u2026", "of one that is a secret only the start is said");
   const std::string text = SecretFindingText({7, SecretKind::kGitHubToken});
   Check(text.starts_with("line 7 looks like it holds a secret (a GitHub token); put it in a secret"), "the sentence: " + text);
 }

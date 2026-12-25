@@ -56,7 +56,8 @@ Typing `@actions` lists the groups first. Return or Tab on a group goes in, and 
 5. At most 500 tables, 4 levels (`menu.a.b.c.d`) and 20 warnings. An id is at most 48 bytes.
 6. A table that is wrong is ignored on its own, with one warning ("menu.work: needs a title"), and so is everything under it. Every other table still applies. A mistake in the writing of the file itself (a bracket that is not closed) makes the whole file unreadable until it is fixed, and Crescent keeps the last menus that read cleanly.
 7. `local/menus.toml` holds menus for this computer only: a table there replaces the shared table with the same id as a whole, and the tables under it stay. With the same `order`, the tables the local file writes come after the shared ones it leaves alone. The browser and `crescent config check` both read it.
-8. Settings never writes `menus.toml`. In safe mode the browser does not read it, but `crescent config check` always reads the folder, with or without `CRESCENT_SAFE_MODE`, so use it to look for a problem in the file.
+8. While the person has **Sync my customizations** on (Settings > Account), a table you change here changes on their other computers too, and one you take out is asked about first. A table that names a program stays on this computer. A row that came from another computer and names a command that starts a program does nothing here, and says so in its title. Do not edit such a table only to make it run: ask the person first. Put what is for this computer alone in `local/menus.toml`, which never syncs.
+9. Settings never writes `menus.toml`. In safe mode the browser does not read it, but `crescent config check` always reads the folder, with or without `CRESCENT_SAFE_MODE`, so use it to look for a problem in the file.
 
 Give the person the way back: the backup's name, as for every file.
 

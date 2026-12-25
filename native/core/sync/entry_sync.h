@@ -161,6 +161,12 @@ inline constexpr char kEntryVaultFull[] = "VAULT_FULL";          // past the cap
 inline constexpr char kEntryNewerRecord[] = "NEWER_RECORD";      // the record is kUnsupported
 inline constexpr char kEntryOnItsWay[] = "ON_ITS_WAY";           // a command of this computer's for it waits
 inline constexpr char kEntryNotEditable[] = "NOT_EDITABLE";      // written in a way Crescent does not change (entry_files.h)
+// Of rules and menus (entry_tables.h). They hold an entry of this computer back, and a change from another one while it cannot be used here.
+inline constexpr char kEntryUnknownCommand[] = "UNKNOWN_COMMAND";  // names a command, or an entry of commands.jsonc, that this computer does not have
+inline constexpr char kEntryNoGroup[] = "NO_GROUP";                // the menu group it is in is not there, or is held back itself
+inline constexpr char kEntryTooMany[] = "TOO_MANY";                // past the most rules or nodes the reader takes
+inline constexpr char kEntryProgramStays[] = "PROGRAM_STAYS";      // gone on the others, and it names a program on this computer: by now it is this computer's own
+inline constexpr char kEntryHoldsRows[] = "HOLDS_ROWS";            // a group that is gone, or no group any more, on the others, with rows in it here
 
 struct EntryPlanInput {
   // False: the file does not parse, is a link, cannot be read, or changed less than the quiet time ago. There are no steps then: nothing is sent, taken, asked or remembered. A file that
@@ -196,6 +202,7 @@ struct EntryStep {
   EntryNote note;                       // what is remembered from now on, before the step is done
 };
 // One step for every key there is an entry, a row or a note of. Never throws: a failure gives no steps.
+// A menu group that would be taken out while something in it stays is asked about (kDiffers, against a deletion) with what is in it: alone it would leave rows without a group.
 std::vector<EntryStep> PlanEntries(const crescent_crypto* crypto, const EntryPlanInput& input);
 
 // ---- The notes ----
@@ -220,6 +227,9 @@ struct EntryNotes {
   RecordMarker marker;
   EntryNoteMap entries;
   std::map<std::string, EntryIntent> intents;  // by file name: at most one each
+  // Of menu nodes: the version sync wrote into the file, for as long as the file has it (EntryArrived), or kEntryUnsure. It is not a base: it outlives the vault, or a row that came from one
+  // vault would be this computer's own in the next. The text has it only when there is one.
+  std::map<std::string, std::string> arrived = {};
   bool operator==(const EntryNotes&) const = default;
 };
 // The names fs::PublishFile gives a file beside. The notes hold no other, and only a file with such a name is ever looked at, moved or removed.
@@ -263,6 +273,12 @@ bool BindEntryNotes(EntryNotes* notes, const std::string& vault, const std::stri
 // The folder is not the one the notes were made with (RecordFolderChanged): call ForgetEntries, and renew the marker. Without a marker in the notes there is nothing to compare, so the marker
 // is renewed before the first plan.
 bool EntryFolderChanged(const EntryNotes& notes, const std::optional<RecordMarker>& found);
+
+// Whether an entry of the file came from another computer and is as it came: what a menu row may do depends on it (docs 5.2). It is this computer's own once it was seen with another
+// version, so after any edit here. When it is not known (the notes were lost, or two saves met), every version counts until the next plan, and the one of that plan from then on.
+bool EntryArrived(const EntryNotes& notes, const std::string& key, const std::string& version);
+// Nothing is known of where the entries came from any more.
+void DistrustArrivals(EntryNotes* notes);
 
 // The notes of the steps, taken over. Do it, and save them, before the first step is carried out.
 void NoteEntryPlan(const std::vector<EntryStep>& steps, EntryNotes* notes);

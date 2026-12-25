@@ -1250,14 +1250,15 @@ portable_cpp("sync_core") {
     "native/core/sync/pairing.h", "native/core/sync/pos.h", "native/core/sync/publisher.h", "native/core/sync/record_host.h", "native/core/sync/record_sync.h", "native/core/sync/replica.h",
     "native/core/sync/store.h", "native/core/sync/sweep_report.h", "native/core/sync/theme_host.h", "native/core/sync/theme_sync.h", "native/core/sync/transport.h",
     "native/core/sync/entry_adapter.h", "native/core/sync/entry_rows.h", "native/core/sync/entry_sync.h",
+    "native/core/sync/entry_tables.h",
   ]
-  deps = [ ":config_core" ]  # theme_sync.cc checks theme folders with it
-  public_deps = [ ":sync_json" ]
+  # theme_sync.cc checks theme folders with it, and entry_tables.h and entry_hosts.h name its types.
+  public_deps = [ ":config_core", ":sync_json" ]
   if (is_mac) {
     sources += [ "native/core/sync/desktop_transport.cc", "native/core/sync/desktop_transport.h" ]
   }
   if (!is_win) {
-    sources += [ "native/core/sync/entry_files.cc", "native/core/sync/entry_files.h", "native/core/sync/entry_host.cc", "native/core/sync/entry_host.h" ]
+    sources += [ "native/core/sync/entry_files.cc", "native/core/sync/entry_files.h", "native/core/sync/entry_host.cc", "native/core/sync/entry_host.h", "native/core/sync/entry_hosts.cc", "native/core/sync/entry_hosts.h" ]
     public_deps += [ ":fs_core" ]
   }
   public_configs = [ ":sync_include" ]
@@ -1770,6 +1771,9 @@ executable("menus_file_smoke") {
   testonly = true
   sources = [ "menus_file_smoke.cc" ]
   deps = [ ":config_service", ":menu_bar", ":sidebar_commands", "//base", "//base/test:test_support", "//components/prefs", "//components/prefs:test_support" ]
+  if (!is_win) {
+    deps += [ ":sync_core", ":sync_crypto" ]  # the notes that say which entries came from another computer
+  }
 }
 # Live Folders that a program fills (live-folders.toml): what a folder holds and says as plain functions, and the engine the browser runs (live_folder_engine.h) with
 # stand-ins for its windows and its program runner.
@@ -2830,6 +2834,20 @@ if (!is_win) {
     sources = [ "native/core/sync/test/entry_host_test.cc", "native/core/sync/test/entry_net.h" ]
     deps = [ ":fs_core", ":sync_crypto" ]
   }
+  # Rules and menus: the two adapters, with random files against a second reader, and where a menu entry came from.
+  portable_cpp("sync_entry_tables_smoke") {
+    kind = "executable"
+    testonly = true
+    sources = [ "native/core/sync/test/entry_tables_test.cc" ]
+    deps = [ ":fs_core", ":sync_crypto" ]
+  }
+  # All three files in one round: settings, rules and menus, with two and three computers.
+  portable_cpp("sync_entry_hosts_smoke") {
+    kind = "executable"
+    testonly = true
+    sources = [ "native/core/sync/test/entry_hosts_test.cc", "native/core/sync/test/entry_net.h" ]
+    deps = [ ":fs_core", ":sync_crypto" ]
+  }
 }
 # Whose vault this computer's config folder syncs with: the judgement and the adoption (docs/plans/v0.2/sync-phase-1.md sections 4.1 and 4.2).
 portable_cpp("sync_config_link_smoke") {
@@ -3158,6 +3176,8 @@ group("sync_core_smokes") {
       ":entry_sync_smoke",
       ":sync_entry_files_smoke",
       ":sync_entry_host_smoke",
+      ":sync_entry_hosts_smoke",
+      ":sync_entry_tables_smoke",
       ":sync_hub_service_smoke",
       ":sync_e2e_smoke",
       ":sync_host_e2e_smoke",

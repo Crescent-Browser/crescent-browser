@@ -48,7 +48,9 @@ A rule needs at least one.
 
 Rules are read by `order` (a whole number, default 0, lower first), then by place in the file. A rule that matches adds its tags at once. For every other action the first matching rule that sets it wins, so write the more specific rule first. A `space` the Profile does not have, or a name two Spaces share, is passed over.
 
-`local/rules.toml` holds rules for this computer only: a rule there replaces the shared rule with the same id, and its rules come after.
+While the person has **Sync my customizations** on (Settings > Account), a rule you change here changes on their other computers too, and one you take out is asked about first. The place in the file does not sync, so write `order` where it matters.
+
+`local/rules.toml` holds rules for this computer only and never syncs: a rule there replaces the shared rule with the same id, and its rules come after.
 
 A rule that is wrong is ignored on its own, and `crescent config check` says why ("rule figma: ..."). It cannot know the Profiles', Spaces' or folders' names. At most 200 rules are used. Settings > Links > Copy as Rules gives the routes of `links.toml` as text for this file; do not move them unless the person asks.
 

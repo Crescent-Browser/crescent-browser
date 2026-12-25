@@ -10,9 +10,13 @@
 //   answered         "Use the others’" on the one that asks: exactly the value that was shown is written there, and the other file stays.
 //   undoTravels      Settings > Advanced > Changes undoes what arrived, and the undo goes to the other computer as an edit does. After that nothing goes back and forth.
 //   goneIsAsked      a setting taken out of the file asks; "Remove on all computers" takes it out of the other file too.
+//   programStays     of the menu entries of one computer, the one whose command runs a program there stays there, and Settings' status says why. The others are sent.
+//   menuArrives      those are in the other's menus.toml, below what the person wrote there, and in its command bar.
+//   ruleArrives      a rule written on one side arrives on the other and works there: a Shift-click that opens in Peek without it adds a tab (chromium-rules-live-smoke.mjs has the control).
+//   becomesProgram   the command of an arrived menu entry is made one that runs a program: the row in the open command bar says that it may not.
 //   restarted        what was edited while a browser was closed arrives after its next start.
 //   offStopsIt       switched off on one side: nothing arrives there any more, and nothing leaves it.
-//   nothingElse      all the time, the Hub had one kind of row, `cfg.set.` with a name of the list, and no comment, no other setting and no path of either computer.
+//   nothingElse      all the time, the Hub had the rows of this run and no other, and no comment, no other setting, nothing of local/ and no path of either computer.
 // Not reachable here: a browser that is the Hub itself, an account link that pauses, a Move, and how the card looks (docs/implementation-status.md).
 //
 // Rules of the run: each browser is --headless=new with a HOME, a data folder and a config folder of its own, new and removed at the end. The browsers reach this computer only. Only
@@ -21,6 +25,7 @@ import assert from 'node:assert/strict';
 import {execFile, spawn} from 'node:child_process';
 import {randomUUID} from 'node:crypto';
 import {copyFile, mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile} from 'node:fs/promises';
+import {createServer as createPages} from 'node:http';
 import {createServer} from 'node:net';
 import {networkInterfaces, tmpdir} from 'node:os';
 import {dirname, resolve} from 'node:path';
@@ -76,7 +81,8 @@ const entryRows = async () => Object.fromEntries(Object.entries((await hubState(
 const hubHas = value => waitFor(async () => { const row = (await entryRows())[SIZE]; return row && (value === null ? row.deleted === true : row.value === value); }, `The Hub does not have ${value}`, TRAVEL);
 
 // ---- The computers ----
-const KEYBINDINGS = '[all]\n"Ctrl+Shift+F9" = { command = "settings.open", priority = "browser" }\n';
+const KEYBINDINGS = '[all]\n"Ctrl+Shift+F9" = { command = "settings.open", priority = "browser" }\n"Ctrl+Shift+F10" = { command = "mode.show", priority = "browser" }\n';
+const LOCAL = 'words-of-local-alone';
 const canary = name => `words-of-${name}-alone`;
 const settings = (name, size) => `# ${canary(name)}\n[appearance]\n${size ? `tab_size = "${size}"  # the tabs\n` : ''}\n[scripts]\ncontrol = false\n`;
 async function makeComputer(name) {
@@ -86,8 +92,16 @@ async function makeComputer(name) {
   await writeFile(resolve(computer.data, 'Default', 'Preferences'), JSON.stringify({crescent: {onboarding: {completed: true}}}));
   await writeFile(resolve(computer.config, 'keybindings.toml'), KEYBINDINGS);
   await writeFile(resolve(computer.config, 'settings.toml'), settings(name, 'compact'));
+  // What stays, on both: a comment of the person's in each file, and what is in local/.
+  for (const other of ['rules.toml', 'menus.toml']) await writeFile(resolve(computer.config, other), `# ${canary(name)}\n`);
+  await mkdir(resolve(computer.config, 'local'), {mode: 0o700});
+  await writeFile(resolve(computer.config, 'local', 'rules.toml'), `[rule.stays]\ncontains = "/${LOCAL}"\npeek = false\n`);
+  await writeFile(resolve(computer.config, 'local', 'menus.toml'), `[menu.stays]\ncommand = "tab.duplicate"\ntitle = "${LOCAL}"\n`);
+  await writeFile(resolve(computer.config, 'commands.jsonc'), commands({title: 'Documents', url: 'https://docs.example.com/'}));
   return computer;
 }
+// `docs`: what user.docs is.
+const commands = docs => JSON.stringify({commands: [{id: 'user.docs', ...docs}, {id: 'user.build', title: 'Build', run: ['/usr/bin/true']}]});
 const file = computer => resolve(computer.config, 'settings.toml');
 const textOf = computer => readFile(file(computer), 'utf8');
 const save = (computer, size) => writeFile(file(computer), settings(computer.name, size));
@@ -112,7 +126,8 @@ async function end(computer) {
 }
 const isLinked = computer => waitFor(async () => (await readFile(computer.trace, 'utf8')).split('\n').slice(0, -1).some(line => line && JSON.parse(line).event === 'link'), computer.name + ' did not join', 120000);
 
-async function pressSettingsKey(computer) {
+const KEYS = {F9: [120, 101], F10: [121, 109]};
+async function withPages(computer, action) {
   const [port, path] = await waitFor(async () => {
     const lines = (await readFile(resolve(computer.data, 'DevToolsActivePort'), 'utf8')).trim().split('\n');
     return lines.length === 2 && /^\d+$/.test(lines[0]) && lines;
@@ -120,15 +135,19 @@ async function pressSettingsKey(computer) {
   const cdp = await connectCDP(`ws://127.0.0.1:${port}${path}`);
   try {
     const target = await waitFor(async () => (await cdp.send('Target.getTargets')).targetInfos.find(one => one.type === 'page'), 'No tab');
-    const {sessionId} = await cdp.send('Target.attachToTarget', {targetId: target.targetId, flatten: true});
-    for (const type of ['rawKeyDown', 'keyUp']) {
-      await cdp.send('Input.dispatchKeyEvent', {type, key: 'F9', code: 'F9', windowsVirtualKeyCode: 120, nativeVirtualKeyCode: 101, modifiers: 2 | 8}, sessionId);
-    }
+    const attach = async targetId => (await cdp.send('Target.attachToTarget', {targetId, flatten: true})).sessionId;
+    return await action(cdp, target.targetId, attach);
   } finally { cdp.close(); }
 }
+const pressKey = (computer, key) => withPages(computer, async (cdp, page, attach) => {
+  const session = await attach(page), [windows, native] = KEYS[key];
+  for (const type of ['rawKeyDown', 'keyUp']) {
+    await cdp.send('Input.dispatchKeyEvent', {type, key, code: key, windowsVirtualKeyCode: windows, nativeVirtualKeyCode: native, modifiers: 2 | 8}, session);
+  }
+});
 
-// The browser's own views, over the Views debugger, with Settings open.
-async function withSettings(computer, action) {
+// The browser's own views, over the Views debugger, with Settings open. Or with what `key` opens.
+async function withSettings(computer, action, key = null) {
   const port = await waitFor(async () => {
     const said = (await readFile(resolve(computer.data, 'UIDevToolsActivePort'), 'utf8')).trim();
     return /^\d+$/.test(said) && said;
@@ -199,6 +218,8 @@ async function withSettings(computer, action) {
       return true;
     }, 'Settings has no ' + title),
     find: (title, kind) => inRow(typeof title === 'string' ? said => said === title : title, kind),
+    // A label outside Settings: a row of the command bar, whose list is drawn anew when a file changes.
+    shows: (what, timeout) => waitFor(async () => (await labels(false)).find(said => said === what), 'The command bar does not show ' + what, timeout),
     says: (what, timeout) => waitFor(async () => (await labels(true)).find(said => said.includes(what)), 'Settings does not say ' + what, timeout),
     page: async (tab, heading) => {
       await views.pressInRow(tab, 'SettingsTabButton');
@@ -216,8 +237,14 @@ async function withSettings(computer, action) {
     pressDialog: async label => press((await waitFor(() => dialogButton(label), 'No button ' + label)).id),
   };
   try {
+    if (key) {
+      await pressKey(computer, key);
+      await sleep(1000);
+      await again();
+      return await action(views);
+    }
     await waitFor(async () => {
-      await pressSettingsKey(computer);  // just after a start the key may not be bound yet; once Settings is open the key only shows it
+      await pressKey(computer, 'F9');  // just after a start the key may not be bound yet; once Settings is open the key only shows it
       await sleep(1000);
       await again();
       return views.find('Advanced', 'SettingsTabButton');
@@ -238,13 +265,21 @@ async function check(name, body) {
   const state = await hubState(), text = JSON.stringify(state);
   const keys = Object.keys(state.collections?.settings ?? {}).filter(key => key.startsWith('cfg.'));
   try {
-    assert.ok(keys.every(key => key === SIZE), 'rows ' + keys.join(', '));
-    for (const secret of [canary('one'), canary('two'), 'the tabs', '"control"', scratch]) assert.ok(!text.includes(secret), 'the Hub has ' + secret);
+    assert.ok(keys.every(key => ROWS.includes(key)), 'rows ' + keys.join(', '));
+    for (const secret of [canary('one'), canary('two'), LOCAL, 'user.build', 'the tabs', '"control"', scratch]) assert.ok(!text.includes(secret), 'the Hub has ' + secret);
   } catch (error) { failures.nothingElse = `after ${name}: ${error.message}`; throw error; }
 }
 
-const NAMES = ['offAtFirst', 'switchedOn', 'editArrives', 'bothEdited (0 ms)', 'answered (0 ms)', 'bothEdited (4000 ms)', 'answered (4000 ms)', 'undoTravels', 'goneIsAsked', 'restarted', 'offStopsIt'];
+const ROWS = [SIZE, 'cfg.rule.quiet', 'cfg.menu.arrived', 'cfg.menu.documents'];
+const NAMES = ['offAtFirst', 'switchedOn', 'editArrives', 'bothEdited (0 ms)', 'answered (0 ms)', 'bothEdited (4000 ms)', 'answered (4000 ms)', 'undoTravels', 'goneIsAsked', 'programStays', 'menuArrives', 'ruleArrives', 'becomesProgram', 'restarted', 'offStopsIt'];
 const all = [];
+// Every path is a page with one link that fills it.
+const pages = createPages((request, response) => {
+  response.setHeader('content-type', 'text/html');
+  response.end(`<!doctype html><title>${request.url.slice(1)}</title><a href="/linked" style="position:fixed;inset:0">link</a>`);
+});
+await new Promise(done => pages.listen(0, '127.0.0.1', done));
+const address = `http://127.0.0.1:${pages.address().port}/`;
 try {
   const port = await freePort();
   const profile = randomUUID();
@@ -372,6 +407,67 @@ try {
     await waitFor(async () => !(await textOf(two)).includes('tab_size'), 'It is still in the other file', TRAVEL);
     assert.ok((await textOf(two)).includes('control = false'), 'something else went too');
   });
+  await check('programStays', async () => {
+    await writeFile(resolve(one.config, 'menus.toml'), `# ${canary('one')}
+[menu.arrived]
+command = "tab.duplicate"
+title = "Mode: Arrived"  # the tabs
+
+[menu.documents]
+command = "user.docs"
+title = "Mode: Documents"
+
+[menu.build]
+command = "user.build"
+title = "Mode: Build"
+`);
+    const held = await waitFor(async () => (await entrySync(one))?.entries?.find(entry => entry.id === 'menu.build'), 'The status does not name it', TRAVEL);
+    assert.deepEqual([held.synced, held.reason], [false, 'NAMES_PROGRAM']);
+    await waitFor(async () => { const rows = await entryRows(); return rows['cfg.menu.arrived'] && rows['cfg.menu.documents']; }, 'The other two are not in the Hub', TRAVEL);
+    await sleep(SETTLED);
+    assert.equal((await entryRows())['cfg.menu.build'], undefined);
+  });
+  const inBar = (computer, action) => withSettings(computer, action, 'F10');
+  await check('menuArrives', async () => {
+    const text = await waitFor(async () => { const now = await readFile(resolve(two.config, 'menus.toml'), 'utf8'); return now.includes('[menu.arrived]') && now.includes('[menu.documents]') && now; }, 'They are not in the file', TRAVEL);
+    assert.ok(text.startsWith(`# ${canary('two')}\n`), text);
+    assert.ok(!text.includes('menu.build') && !text.includes('the tabs') && !text.includes(LOCAL), text);
+    assert.equal((await changes(two)).at(-1).source, 'sync');
+  });
+  await check('ruleArrives', async () => {
+    await writeFile(resolve(one.config, 'rules.toml'), `# ${canary('one')}\n[rule.quiet]\ncontains = "/nopeek"  # the tabs\npeek = false\n`);
+    const text = await waitFor(async () => { const now = await readFile(resolve(two.config, 'rules.toml'), 'utf8'); return now.includes('[rule.quiet]') && now; }, 'It is not in the file', TRAVEL);
+    assert.ok(text.startsWith(`# ${canary('two')}\n`) && !text.includes('the tabs') && !text.includes(LOCAL), text);
+    // The tabs are counted by the `crescent` tool, which this computer lets in for that long.
+    const before = await textOf(two);
+    await writeFile(file(two), before.replace('control = false', 'control = true'));
+    const tabs = async () => JSON.parse((await exec(resolve(contents, 'MacOS/crescent'), ['tabs', 'list', '--json'],
+      {env: {...process.env, HOME: two.home, CRESCENT_USER_DATA_DIR: two.data, CRESCENT_CONFIG_DIR: two.config}})).stdout).data.tabs.length;
+    await waitFor(tabs, 'The tool is not let in');
+    await withPages(two, async (cdp, first, attach) => {
+      const {targetId} = await cdp.send('Target.createTarget', {url: address + 'nopeek'});
+      await cdp.send('Target.activateTarget', {targetId});
+      const session = await attach(targetId);
+      await waitFor(async () => (await cdp.send('Runtime.evaluate', {expression: "document.title === 'nopeek'", returnByValue: true}, session)).result.value, 'The page did not load');
+      await sleep(1000);
+      const count = await tabs();
+      for (const type of ['mousePressed', 'mouseReleased']) await cdp.send('Input.dispatchMouseEvent', {type, x: 200, y: 200, button: 'left', clickCount: 1, modifiers: 8}, session);
+      await sleep(3000);
+      assert.equal(await tabs() - count, 1, 'the Shift-click opened no tab');
+      for (const one of (await cdp.send('Target.getTargets')).targetInfos) if (one.type === 'page' && one.url.startsWith(address)) await cdp.send('Target.closeTarget', {targetId: one.targetId});
+      await cdp.send('Target.activateTarget', {targetId: first});
+    });
+    await writeFile(file(two), before);
+  });
+  await check('becomesProgram', async () => {
+    await inBar(two, async views => {
+      await views.shows('Mode: Arrived');
+      await views.shows('Mode: Documents');
+      await writeFile(resolve(two.config, 'commands.jsonc'), commands({title: 'Documents', run: ['/usr/bin/true']}));
+      await views.shows('Mode: Documents: came from another computer, so it may not start a program');
+      assert.ok((await views.shows('Mode: Arrived')));
+    });
+  });
   await check('restarted', async () => {
     await save(two, 'compact');
     await writeFile(file(one), settings('one', null));
@@ -390,7 +486,7 @@ try {
     assert.equal(await textOf(two), before, 'something arrived');
     await save(two, 'default');
     await sleep(SETTLED);
-    assert.deepEqual(await entryRows(), {[SIZE]: {v: 1, value: 'large'}}, 'something left');
+    assert.deepEqual((await entryRows())[SIZE], {v: 1, value: 'large'}, 'something left');
     assert.equal(await textOf(one), settings('one', 'large'));
   });
   results.nothingElse = true;
@@ -398,6 +494,7 @@ try {
   failures.run ??= error.stack;
 } finally {
   for (const computer of all) await end(computer);
+  pages.close();
   if (hub) {
     hub.kill('SIGTERM');
   }

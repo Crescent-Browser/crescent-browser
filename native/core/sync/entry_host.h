@@ -20,6 +20,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "native/core/sync/config_link.h"
@@ -149,6 +150,7 @@ struct EntryKept {
 struct EntryShown {
   std::string key;
   std::string id;  // "appearance.tab_size"
+  std::string name = {};  // what a person knows it by (EntryName, entry_tables.h)
   bool synced = false;
   EntryStep::Question question = EntryStep::Question::kNone;
   int64_t question_id = 0;            // of this question, while it is open: with these versions, this write of the row, this vault and this folder. No other question of a run has it
@@ -174,14 +176,18 @@ struct EntryView {
 // EntryShown::reason, beside the words of entry_sync.h: the command came back and changed nothing, because the whole library is full.
 inline constexpr char kEntryLibraryFull[] = "LIBRARY_FULL";
 std::string EntryReasonText(const std::string& reason, const std::string& id);
-// "Settings: 7 synced, 1 waiting". Empty when there is nothing to count.
+// "Settings: 7 synced, 1 waiting". Empty when there is nothing to count. A line for each file that has entries.
 std::string EntryCountText(const EntryView& view);
 // The entries of one of the two questions, and the question with both versions of each. Empty when it is not asked.
 std::vector<EntryShown> EntriesAsked(const EntryView& view, EntryStep::Question question);
+// The same for the entries of one file: each file asks for itself.
+std::vector<EntryShown> EntriesAsked(const EntryView& view, EntryStep::Question question, EntryKind kind);
 std::string EntryQuestionText(const std::vector<EntryShown>& asked);
+// What config-status.json calls it, with nothing of its value: "appearance.tab_size", "rule.figma", "menu.work.ci".
+std::string EntryStatusId(const EntryShown& entry);
 // What a button of the question is for, for a person who hears it by itself: "For appearance.tab_size, peek.dim".
 std::string EntryAnswerDescription(const std::vector<EntryShown>& asked);
-// Everything else the card says of it, one line each.
+// Everything else the card says of it, one line each. More than a few entries of one file with the same reason share a line.
 std::vector<std::string> EntryLines(const EntryView& view);
 
 // ---- The passes ----
@@ -191,7 +197,9 @@ inline constexpr int64_t kEntryLookSoonMillis = 1000;
 
 class EntryHost {
  public:
-  EntryHost(const crescent_crypto* crypto, EntryKept kept);
+  EntryHost(const crescent_crypto* crypto, EntryKept kept);  // for settings.toml
+  // For the file of `adapter`. Its passes ask it for the name of the file and for EntryAdapter::Takes; the browser reads and writes with an adapter of its own.
+  EntryHost(const crescent_crypto* crypto, EntryKept kept, std::unique_ptr<EntryAdapter> adapter);
   EntryHost(const EntryHost&) = delete;
   EntryHost& operator=(const EntryHost&) = delete;
   ~EntryHost();
@@ -218,6 +226,9 @@ class EntryHost {
   // After a kNone: how long until the next look; none: only when something changes.
   std::optional<int64_t> look_in() const { return look_in_; }
   const EntryKept& kept() const { return kept_; }
+  // What another file's passes kept since (EntryHosts). Not while a pass runs.
+  void SetKept(const EntryKept& kept) { kept_ = kept; }
+  std::string file() const { return adapter_->FileName(); }
   const EntryView& view() const { return view_; }
 
  private:
@@ -257,6 +268,7 @@ class EntryHost {
   std::map<std::string, Pressed> answers_;  // by key, until a plan that knew them was saved
   int64_t questions_ = 0;                   // how many were asked in this run: the last id
   int64_t folder_looks_ = 0;                // how often in this run the folder or the notes were found to be others, or that could not be heard: part of the place of a question
+  std::map<std::string, std::pair<std::string, std::string>> held_;  // changes that could not be written the last time: the record's version, and the reason. Said until the next trial
   std::string write_problem_;                   // said until a write is done, or there is nothing to write any more
 
   // The pass.

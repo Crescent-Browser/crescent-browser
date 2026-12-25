@@ -95,7 +95,9 @@
 #include "base/posix/eintr_wrapper.h"
 #include "crescent/config_entries.h"
 #include "crescent/config_sync_files.h"
+#include <native/core/sync/entry_files.h>
 #include <native/core/sync/entry_host.h>
+#include <native/core/sync/providers/openssl_crypto.h>
 #endif
 
 #if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS)
@@ -1024,6 +1026,7 @@ struct ConfigService::FileUpdate {
   std::optional<config::LiveFoldersResolved> live;   // live-folders.toml only, likewise
   std::optional<config::LayoutResolved> layout;      // layout.toml only, likewise
   std::optional<config::RulesResolved> rules;        // rules.toml only, likewise
+  std::set<std::string> arrived;                     // menus.toml only: ConfigService::arrived_menu_nodes
 };
 
 // modes/ as the file sequence last read it.
@@ -1076,6 +1079,10 @@ class ConfigService::Worker {
     for (const config::ThemeStatus& status : options_.themes) {
       (status.user || status.followed ? themes_.statuses : shipped_statuses_).push_back(status);
     }
+#if !BUILDFLAG(IS_WIN)
+    entry_notes_file_ = options_.entry_notes_file;
+    if (!options_.entry_notes_id.empty()) entry_checkpoint_ = sync::EntryCheckpoint{options_.entry_notes_id, options_.entry_notes_count};
+#endif
   }
   Worker(const Worker&) = delete;
   Worker& operator=(const Worker&) = delete;
@@ -1699,6 +1706,27 @@ class ConfigService::Worker {
     return LinkProblem(file, MakeFingerprint(UserPath(file)));
   }
 
+  // What menus.toml is read with. commands.jsonc is read first when it was edited since: a menu entry must not be sent by what its command was a moment ago.
+  sync::EntryCommands CommandsFor(const std::string& file) {
+    sync::EntryCommands commands;
+    if (!ReadWithCommands(file)) return commands;
+    commands.files = sync::EntryCommandFiles(sync::providers::OpenSslCrypto().table(), options_.config_folder.value());  // before they are read: an edit in between is one that is seen later
+    if (FileChanged(config::kCommandsFileName)) ReloadAfterChange(config::kCommandsFileName);
+    if (const auto& resolved = entries_[config::kCommandsFileName].commands) commands.entries = resolved->entries;
+    commands.ids = CommandEntryKeyIds();
+    return commands;
+  }
+
+  // The notes that a call left on the disk are the ones that count from now on, and may say something else of where a menu entry came from, also when no file changed.
+  void KeepCheckpoint(const base::FilePath& notes_file, const std::string& problem, const sync::EntryNotes& notes) {
+    entry_notes_file_ = notes_file;
+    if (problem.empty() && !notes.id.empty()) entry_checkpoint_ = sync::EntryCheckpoint{notes.id, notes.count};
+  }
+  void LookAtArrivals() {
+    const Entry& menus = entries_[config::kMenusFileName];
+    if (menus.loaded && ArrivedNow(menus.merged, entries_[config::kLocalMenusFileName].merged) != menus.arrived) ReloadAfterChange(config::kMenusFileName);
+  }
+
   ConfigEntriesRead ReadEntries(std::string file, base::FilePath notes_file, ConfigEntriesKnown known, scoped_refptr<ConfigEntriesCancel> cancel) {
     DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
     std::string problem = EntriesProblem(file);
@@ -1708,8 +1736,10 @@ class ConfigService::Worker {
       refused.problem = std::move(problem);
       return refused;
     }
-    ConfigEntriesRead read = ReadConfigEntries(options_.config_folder, file, notes_file, known, &saves_, cancel.get());
+    ConfigEntriesRead read = ReadConfigEntries(options_.config_folder, file, notes_file, known, &saves_, cancel.get(), CommandsFor(file));
+    KeepCheckpoint(notes_file, read.problem, read.notes);
     if (FileChanged(file)) ReloadAfterChange(file);  // settling can put a save of the person's back
+    LookAtArrivals();
     return read;
   }
 
@@ -1720,9 +1750,11 @@ class ConfigService::Worker {
       refused.problem = std::move(problem);
       return refused;
     }
-    ConfigEntriesWritten written = WriteConfigEntries(options_.config_folder, file, notes_file, read, steps, cancel.get());
+    ConfigEntriesWritten written = WriteConfigEntries(options_.config_folder, file, notes_file, read, steps, cancel.get(), CommandsFor(file));
+    KeepCheckpoint(notes_file, written.problem, written.notes);
     if (history_ && written.result.outcome == sync::EntryWrite::kWritten) history_->NoteWrite(file, written.result.text, config::HistorySource::kSync);
     if (FileChanged(file)) ReloadAfterChange(file);
+    LookAtArrivals();
     return written;
   }
 
@@ -1734,12 +1766,18 @@ class ConfigService::Worker {
       refused.problem = std::move(problem);
       return refused;
     }
-    return NoteConfigEntrySend(options_.config_folder, file, notes_file, checkpoint, read_from, change, cancel.get());
+    sync::EntryCommands commands = CommandsFor(file);
+    ConfigEntryNotes noted = NoteConfigEntrySend(options_.config_folder, file, notes_file, checkpoint, read_from, change, cancel.get(), commands);
+    noted.commands = std::move(commands);
+    KeepCheckpoint(notes_file, noted.problem, noted.notes);
+    return noted;
   }
 
   ConfigEntryNotes ChangeEntryNotes(base::FilePath notes_file, std::optional<sync::EntryCheckpoint> checkpoint, base::OnceCallback<void(sync::EntryNotes*)> change) {
     DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
-    return ChangeConfigEntryNotes(notes_file, checkpoint, std::move(change));
+    ConfigEntryNotes changed = ChangeConfigEntryNotes(notes_file, checkpoint, std::move(change));
+    KeepCheckpoint(notes_file, changed.problem, changed.notes);
+    return changed;
   }
 #endif
 
@@ -1890,6 +1928,7 @@ class ConfigService::Worker {
     std::optional<config::LayoutResolved> layout;  // layout.toml only, from `merged` and commands.jsonc's ids
     std::optional<config::RulesResolved> rules;  // rules.toml only, from `merged` and local/rules.toml's
     std::map<std::string, std::string> places_in_force;  // local/paths.toml only, from `merged`
+    std::set<std::string> arrived;  // menus.toml only: the nodes that came from another computer, from `merged`, local/menus.toml's and the notes of entry sync
     Fingerprint fingerprint;
     // What the last load of this file actually used: how the read ended, and a hash of the text (the look at a linked local/ compares these with a new read).
     config::UserRead::Kind read_kind = config::UserRead::Kind::kMissing;
@@ -2165,6 +2204,14 @@ class ConfigService::Worker {
       }
     }
     return ids;
+  }
+
+  // Which nodes of menus.toml came from another computer, by the notes as they are on the disk now.
+  std::set<std::string> ArrivedNow(const config::Value& shared, const config::Value& local) const {
+#if !BUILDFLAG(IS_WIN)
+    if (!entry_notes_file_.empty()) return ArrivedConfigMenuNodes(entry_notes_file_, entry_checkpoint_, shared, local);
+#endif
+    return {};
   }
 
   // The mods with a panel on in any Profile.
@@ -2471,7 +2518,7 @@ class ConfigService::Worker {
 
   FileUpdate MakeUpdate(const std::string& name) {
     const Entry& entry = entries_[name];
-    return FileUpdate{name, entry.merged, entry.status, entry.links, entry.commands, entry.keys, entry.menus, entry.live, entry.layout, entry.rules};
+    return FileUpdate{name, entry.merged, entry.status, entry.links, entry.commands, entry.keys, entry.menus, entry.live, entry.layout, entry.rules, entry.arrived};
   }
 
   // A file's update, and after one with a local/ overlay the overlay's, when there is something to say of it.
@@ -2610,6 +2657,7 @@ class ConfigService::Worker {
     std::optional<config::LiveFoldersResolved> live;
     std::optional<config::LayoutResolved> layout;
     std::map<std::string, std::string> places_in_force;
+    std::set<std::string> arrived;
     std::string keys_text;
     std::string keys_file_text;
     if (name == config::kSettingsFileName) {
@@ -2660,6 +2708,7 @@ class ConfigService::Worker {
       overlay->output.status.warnings = std::move(combined.local.warnings);
       overlay->output.status.more_warnings = combined.local.more_warnings;
       menus = std::move(combined.resolved);
+      arrived = ArrivedNow(output.merged, overlay->output.merged);
     } else if (name == config::kDownloadsFileName) {
       const config::PlaceInputs places = DownloadPlaces();
       config::DownloadsResolved resolved = config::ResolveDownloads(output.merged, FileRouteNormalizer(), &places);
@@ -2719,7 +2768,7 @@ class ConfigService::Worker {
     // A comment above the lines of keybindings.toml moves them all: that is news for who shows the text (LookAtKeysText), and for nobody else.
     const bool keys_moved = keys.has_value() && entry.keys.has_value() && config::SameButForLines(*keys, *entry.keys);
     const bool resolved_changed = (keys != entry.keys && !keys_moved) || menus != entry.menus || live != entry.live || layout != entry.layout ||
-                                  rules != entry.rules || places_in_force != entry.places_in_force;
+                                  rules != entry.rules || places_in_force != entry.places_in_force || arrived != entry.arrived;
     if (keys_moved && keys != entry.keys) keys_lines_moved_ = true;
     bool changed = Keep(name, &entry, std::move(file)) || resolved_changed;
     if (overlay) {
@@ -2740,6 +2789,7 @@ class ConfigService::Worker {
     entry.layout = std::move(layout);
     entry.rules = std::move(rules);
     entry.places_in_force = std::move(places_in_force);
+    entry.arrived = std::move(arrived);
     if (name == config::kKeybindingsFileName) {
       if (keys_read_time_.is_null() || keys_file_text != keys_file_text_) keys_read_time_ = base::Time::Now();
       keys_file_text_ = std::move(keys_file_text);
@@ -3906,6 +3956,9 @@ class ConfigService::Worker {
   std::optional<config::EntrySyncReport> entry_sync_;
 #if !BUILDFLAG(IS_WIN)
   ConfigSaves saves_;  // for ReadEntries
+  // Entry sync's notes, which say what came from another computer, and the ones that count: of the last answer, or what the start had of them (ArrivedNow).
+  base::FilePath entry_notes_file_;
+  std::optional<sync::EntryCheckpoint> entry_checkpoint_;
 #endif
   std::optional<config::ConfigSyncReport> config_sync_;
   config::HooksStatus hooks_;
@@ -4520,7 +4573,10 @@ void ConfigService::OnUpdates(UpdateBatch batch) {
     if (update.links.has_value()) links_ = std::move(update.links);
     if (update.commands.has_value()) commands_ = std::move(update.commands);
     if (update.keys.has_value()) keys_ = std::move(update.keys);
-    if (update.menus.has_value()) menus_ = std::move(update.menus);
+    if (update.menus.has_value()) {
+      menus_ = std::move(update.menus);
+      arrived_menu_nodes_ = std::move(update.arrived);
+    }
     if (update.live.has_value()) live_folders_ = std::move(update.live);
     if (update.layout.has_value()) layout_ = std::move(update.layout);
     if (update.rules.has_value()) rules_ = std::move(update.rules);
@@ -4730,6 +4786,14 @@ void ConfigService::StartBrowserService(const base::FilePath& user_data_dir) {
   if (!user_data_dir.empty()) {
     options.status_file = user_data_dir.AppendASCII(kConfigStatusFileName);
     options.shortcuts_move_file = user_data_dir.AppendASCII(kShortcutsMoveFileName);
+#if !BUILDFLAG(IS_WIN)
+    // Which menu entries came from another computer: known before the first load, so that none is listed as this computer's own for a moment.
+    options.entry_notes_file = user_data_dir.AppendASCII(kEntryNotesFileName);
+    if (const std::optional<sync::EntryCheckpoint> kept = ReadEntryCheckpoint(FileSettings::Get().local_state())) {
+      options.entry_notes_id = kept->id;
+      options.entry_notes_count = kept->count;
+    }
+#endif
   }
   // Where a linked config folder stops being looked for. Windows sets no HOME, and %APPDATA% is under the profile folder.
 #if BUILDFLAG(IS_WIN)

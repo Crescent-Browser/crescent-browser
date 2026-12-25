@@ -340,6 +340,34 @@ void TestPlanMore() {
       }
     }
   }
+  {  // An id that looks like a secret: the key of the row would say it. It is held in both directions, of every kind, also after an answer, and nothing is asked.
+    const std::string token = "ghp_0123456789abcdefghijklmnopqrstuvwxyz";
+    for (const std::string& key : {"cfg.rule." + token, "cfg.menu." + token, "cfg.menu.work." + token, "cfg.panel." + token, "cfg.widget." + token, "cfg.mode." + token}) {
+      for (const char here : {'-', 'A', 'B'}) {
+        for (const char record : {'-', 'A', 'd'}) {
+          for (const bool answered : {false, true}) {
+            Scene scene(here, 'B', record);
+            EntryPlanInput input;
+            input.usable = true;
+            if (here != '-') input.here[key] = scene.input.here[kKey];
+            if (record != '-') input.records[key] = scene.input.records[kKey];
+            input.notes[key].base = VersionOf('B');
+            if (answered) input.notes[key].answer = EntryAnswer{here == '-' ? "" : VersionOf(here), VersionOf(record), 7, true};
+            const std::vector<EntryStep> steps = PlanEntries(Provider().table(), input);
+            Check(steps.size() == 1 && steps[0].action == Action::kNone && steps[0].question == Question::kNone && (steps[0].reason == kEntryHoldsSecret) == (here != '-' || record == 'A'), "a secret in the id: " + key);
+          }
+        }
+      }
+    }
+  }
+  {  // Removed on the others, and by now it starts a program here: only the person takes it out.
+    Scene scene('A', 'A', 'd');
+    Check(scene.Step().action == Action::kRemove, "a removal");
+    scene.input.here[kKey].problem = kEntryNamesProgram;
+    Check(scene.Step().action == Action::kNone && scene.Step().question == Question::kNone && scene.Step().reason == kEntryProgramStays && scene.Step().note.base == VersionOf('A'), "is held for a program");
+    scene.note().answer = EntryAnswer{VersionOf('A'), VersionOf('d'), 7, false};
+    Check(scene.Step().action == Action::kRemove, "unless the person said so");
+  }
   {  // One the reader refuses: it is not sent, and a record can still replace it.
     Scene scene('A', 'B', 'B');
     scene.input.here[kKey].problem = kEntryHoldsSecret;
@@ -777,10 +805,137 @@ void TestSettle() {
 // 5. The simulation
 // ============================================================================
 
+// ============================================================================
+// Menus: a group and what is in it, and where a version came from
+// ============================================================================
+
+void TestGroups() {
+  const Crypto crypto(Provider().table());
+  const std::string group = "{\"title\":\"Work\"}", row = "{\"command\":\"tab.archive\"}";
+  // Everything is here and in step, and then the others deleted `deleted`.
+  const auto plan = [&](const std::map<std::string, std::string>& here, const std::vector<std::string>& deleted, const std::function<void(EntryPlanInput*)>& more = nullptr) {
+    EntryPlanInput input;
+    input.usable = true;
+    int64_t seq = 10;
+    for (const auto& [key, value] : here) {
+      input.here[key].value = value;
+      const bool gone = std::find(deleted.begin(), deleted.end(), key) != deleted.end();
+      EntryRecord record = ReadEntryRow(crypto, key, gone ? *EntryDeletionRow(Hash(value)) : *EntryRow(value), "all");
+      record.seq = ++seq;
+      record.waiting.emplace();
+      record.unseen.emplace();
+      input.records[key] = record;
+      input.notes[key].base = Hash(value);
+    }
+    if (more) more(&input);
+    std::map<std::string, EntryStep> steps;
+    for (EntryStep& step : PlanEntries(Provider().table(), input)) steps[step.key] = std::move(step);
+    return steps;
+  };
+  const std::map<std::string, std::string> all = {{"cfg.menu.work", group}, {"cfg.menu.work.ci", row}, {"cfg.menu.worker", row}};
+  auto steps = plan(all, {"cfg.menu.work", "cfg.menu.work.ci"});
+  Check(steps["cfg.menu.work"].action == Action::kRemove && steps["cfg.menu.work.ci"].action == Action::kRemove && steps["cfg.menu.worker"].synced, "a group goes with what is in it");
+  steps = plan(all, {"cfg.menu.work"});
+  Check(steps["cfg.menu.work"].action == Action::kNone && steps["cfg.menu.work"].question == Question::kDiffers && steps["cfg.menu.work"].note.base == Hash(group), "a group with a row that stays is asked about");
+  Check(steps["cfg.menu.work.ci"].synced && steps["cfg.menu.worker"].synced, "and the row stays");
+  steps = plan(all, {"cfg.menu.work", "cfg.menu.work.ci"}, [&](EntryPlanInput* input) { input->here["cfg.menu.work.ci"].value = "{\"command\":\"tab.close\"}"; });
+  Check(steps["cfg.menu.work"].question == Question::kDiffers && steps["cfg.menu.work.ci"].question == Question::kDiffers, "a row that was edited here is asked about together with its group");
+  steps = plan(all, {"cfg.menu.work"}, [&](EntryPlanInput* input) {
+    input->notes["cfg.menu.work"].answer = EntryAnswer{Hash(group), kEntryDeleted, input->records["cfg.menu.work"].seq, true};
+  });
+  Check(steps["cfg.menu.work"].action == Action::kSend && steps["cfg.menu.work"].value == group, "this computer's: the group is sent again");
+  steps = plan(all, {"cfg.menu.work"}, [&](EntryPlanInput* input) {
+    input->notes["cfg.menu.work"].answer = EntryAnswer{Hash(group), kEntryDeleted, input->records["cfg.menu.work"].seq, false};
+  });
+  Check(steps["cfg.menu.work"].action == Action::kRemove, "the others': the group goes, if the file lets it");
+  steps = plan({{"cfg.menu.tab.archive", "{\"hidden\":true}"}, {"cfg.menu.user.jira", "{\"title\":\"J\"}"}, {"cfg.menu.user.jira.board", "{\"title\":\"B\"}"}}, {"cfg.menu.user.jira"});
+  Check(steps["cfg.menu.user.jira"].action == Action::kRemove && steps["cfg.menu.user.jira.board"].synced, "an override is no group");
+  steps = plan({{"cfg.rule.a", "{\"site\":\"a.b\"}"}, {"cfg.rule.a-b", "{\"site\":\"a.b\"}"}}, {"cfg.rule.a"});
+  Check(steps["cfg.rule.a"].action == Action::kRemove, "and neither is a rule");
+}
+
+void TestArrivals() {
+  const std::string key = "cfg.menu.work", rule = "cfg.rule.a", one = Hash("1"), two = Hash("2");
+  const auto wrote = [&](const std::string& version) {
+    EntryNotes notes;
+    notes.id = std::string(32, 'a');
+    notes.intents["menus.toml"] = EntryIntent{"", Hash("new"), ".crescent-tmp-0123456789abcdef", {{key, version}}, "", "13.35", "/config", "1.7"};
+    return notes;
+  };
+  const auto step = [&](const std::string& here, const std::string& base) {
+    EntryStep one_step;
+    one_step.key = key;
+    one_step.here = here;
+    one_step.note.base = base;
+    return one_step;
+  };
+  EntryNotes notes = wrote(one);
+  Check(EntryArrived(notes, key, one) && !EntryArrived(notes, key, two), "a write that is not settled counts already");
+  FinishEntryIntent("menus.toml", &notes);
+  Check(EntryArrived(notes, key, one) && !EntryArrived(notes, key, two) && !EntryArrived(notes, "cfg.menu.other", one) && !EntryArrived(notes, rule, one), "what sync wrote has arrived");
+  EntryNotes back;
+  Check(ReadEntryNotes(WriteEntryNotes(notes), &back) == EntryNotesRead::kOk && back == notes, "the notes keep it");
+  Check(WriteEntryNotes(EntryNotes()).find("arrived") == std::string::npos, "and are as they were where nothing arrived");
+  for (const char* bad : {R"({"cfg.menu.work":1})", R"({"cfg.menu.work":""})", R"({"cfg.menu.work":"deleted"})", R"({"other":"unsure"})", "[]"}) {
+    std::string text = WriteEntryNotes(notes);
+    const size_t from = text.find("\"arrived\":") + 10;
+    text.replace(from, text.find('}', from) + 1 - from, bad);
+    Check(ReadEntryNotes(text, &back) == EntryNotesRead::kDamaged, std::string("no notes: ") + bad);
+  }
+
+  NoteEntryPlan({step(one, one)}, &notes);
+  Check(EntryArrived(notes, key, one), "a plan that finds it as it came changes nothing");
+  EntryNotes edited = notes;
+  NoteEntryPlan({step(two, one)}, &edited);
+  Check(!EntryArrived(edited, key, two) && !EntryArrived(edited, key, one), "one that was edited is this computer's");
+  EntryNotes gone = notes;
+  NoteEntryPlan({step("", one)}, &gone);
+  Check(EntryArrived(gone, key, one), "one that is gone from the file only: it can be put back");
+  NoteEntryPlan({step("", kEntryDeleted)}, &gone);
+  Check(gone.arrived.empty(), "one that is gone everywhere is forgotten");
+  EntryNotes removed = wrote(kEntryDeleted);
+  removed.arrived[key] = one;
+  FinishEntryIntent("menus.toml", &removed);
+  Check(removed.arrived.empty(), "and so is one that sync took out");
+
+  std::vector<std::string> left;
+  EntryNotes moved = notes;
+  moved.vault = "v";
+  Check(BindEntryNotes(&moved, "other", "device", "/config", &left) && moved.entries.empty() && EntryArrived(moved, key, one), "another vault does not make it this computer's own");
+
+  EntryNotes lost = notes;
+  Check(CheckEntryNotes(EntryCheckpoint{std::string(32, 'b'), 3}, std::vector<std::string>{key, "cfg.menu.more", rule}, std::string(32, 'c'), &lost) == EntryNotesCheck::kLost, "lost notes");
+  Check(EntryArrived(lost, key, two) && EntryArrived(lost, "cfg.menu.more", one) && lost.arrived.count(rule) == 0, "then every row counts as arrived");
+  NoteEntryPlan({step(two, kEntryUnsure)}, &lost);
+  Check(EntryArrived(lost, key, two) && !EntryArrived(lost, key, one), "as it is at the next plan, and not after an edit");
+
+  EntryNotes only = notes;  // the vault was changed: where the node came from is known, and no base is
+  only.entries.clear();
+  Check(CheckEntryNotes(EntryCheckpoint{std::string(32, 'b'), 3}, std::vector<std::string>(), std::string(32, 'c'), &only) == EntryNotesCheck::kLost && EntryArrived(only, key, two),
+        "nor is one forgotten that is not in the vault");
+
+  EntryNotes distrusted = notes;
+  DistrustEntryFile("menus.toml", {"cfg.menu.more"}, &distrusted);
+  Check(EntryArrived(distrusted, key, two) && EntryArrived(distrusted, "cfg.menu.more", one), "two saves, and nobody knows the later");
+  for (const auto& [now, arrived] : {std::pair(one, true), std::pair(two, false)}) {
+    EntryNotes cut = wrote(one);
+    SettleEntryIntent("menus.toml", Hash("text"), EntryCut::kNotKnown, {{key, now}}, &cut);
+    Check(EntryArrived(cut, key, now) == arrived, "a write that was cut short, and the file has another text now");
+  }
+  EntryNotes not_made = wrote(one);
+  not_made.arrived[key] = two;
+  SettleEntryIntent("menus.toml", Hash("text"), EntryCut::kNotMade, {{key, two}}, &not_made);
+  Check(EntryArrived(not_made, key, two) && !EntryArrived(not_made, key, one), "one that was not made leaves what was");
+}
+
 using Texts = std::map<std::string, std::string>;  // a file: row key -> canonical value
 
 struct Crash {};
-const char kFile[] = "layout.toml", kFolder[] = "/config";
+const char kFolder[] = "/config";
+// Half of the runs are over menu nodes: a group, two rows in it and a node beside it. There the group that would go while something in it stays is asked about, and where each version of the
+// file came from has to be known.
+bool g_menus = false;
+std::string FileInRun() { return g_menus ? "menus.toml" : "layout.toml"; }
 
 struct HubEntry {
   int device = 0;
@@ -818,7 +973,8 @@ std::string HashOf(const std::optional<Texts>& file) { return file ? Hash(TextOf
 
 const std::vector<std::string>& Keys() {
   static const std::vector<std::string>* const keys = new std::vector<std::string>{"cfg.panel.a", "cfg.panel.b", "cfg.panel.c", "cfg.panel.d"};
-  return *keys;
+  static const std::vector<std::string>* const menus = new std::vector<std::string>{"cfg.menu.a", "cfg.menu.a.b", "cfg.menu.a.c", "cfg.menu.d"};
+  return g_menus ? *menus : *keys;
 }
 // An older build does not know the field "b", nor the last key. A value with "!" is a mistake for every build.
 bool Knows(int build, const std::string& key) { return build > 0 || key != Keys().back(); }
@@ -875,6 +1031,7 @@ struct Computer {
     bool back;      // it was taken back, so it is sent once more if the row is still as it was
   };
   std::map<std::string, Made> made;  // the last command
+  std::map<std::string, std::pair<std::string, int>> came;  // what sync wrote into the file last, by entry, and `edits` then
   // Over the real transport only.
   std::set<std::string> taken_back;  // entries whose last command was taken back
   struct Line {
@@ -951,7 +1108,7 @@ class World {
     if (net_) AllTheSame();
   }
 
-  int commands = 0, writes = 0, questions = 0, crashes = 0, lates = 0, drops = 0, put_backs = 0, settles = 0, unproven = 0, held_first = 0, rewrites = 0, losses = 0, late_answers = 0, both_kept = 0, too_full = 0;
+  int commands = 0, writes = 0, questions = 0, crashes = 0, lates = 0, drops = 0, put_backs = 0, settles = 0, unproven = 0, held_first = 0, rewrites = 0, losses = 0, late_answers = 0, both_kept = 0, too_full = 0, arrivals = 0, groups_asked = 0;
   int refusals = 0, lost_requests = 0, stops = 0, snapshots = 0, older_builds = 0, waited = 0, taken_back = 0, taken_at_once = 0;
 
  private:
@@ -1045,7 +1202,7 @@ class World {
     EntryNotes notes;
     if (!computer.beside.empty() && computer.notes_file) ReadEntryNotes(*computer.notes_file, &notes);
     for (const auto& [name, paper] : computer.beside) {
-      const auto intent = notes.intents.find(kFile);
+      const auto intent = notes.intents.find(FileInRun());
       if (computer.orphans.count(name) || (intent != notes.intents.end() && intent->second.temp == name)) found.insert(paper.save);
     }
     for (const int save : computer.saves) Say(found.count(save) != 0, computer, "", "a save of the person's is gone, or hidden");
@@ -1583,7 +1740,7 @@ class World {
     other.truth = std::exchange(computer.truth, computer.file->truth);
   }
   void Settle(Computer& computer) {
-    const auto found = computer.notes.intents.find(kFile);
+    const auto found = computer.notes.intents.find(FileInRun());
     if (found == computer.notes.intents.end()) return;
     ++settles;
     const EntryIntent intent = found->second;
@@ -1607,7 +1764,7 @@ class World {
       std::set<std::string> keys;
       for (const auto& [key, version] : here) keys.insert(key);
       for (const auto& [key, value] : beside->second) keys.insert(key);
-      DistrustEntryFile(kFile, keys, &computer.notes);
+      DistrustEntryFile(FileInRun(), keys, &computer.notes);
       Save(computer);
     }
     if (there) {
@@ -1623,7 +1780,7 @@ class World {
       }
       Tick();
     }
-    SettleEntryIntent(kFile, HashOf(computer.file), cut, here, &computer.notes);
+    SettleEntryIntent(FileInRun(), HashOf(computer.file), cut, here, &computer.notes);
     Save(computer, [&] {
       for (const auto& [key, version] : intent.entries) {
         const auto note = computer.notes.entries.find(key);
@@ -1663,13 +1820,13 @@ class World {
     intent.from_file = computer.file ? FileId(*computer.file) : std::string();
     intent.to_file = FileId(next);
     intent.folder = kFolder;
-    computer.notes.intents[kFile] = intent;
+    computer.notes.intents[FileInRun()] = intent;
     // A stop before the notes name it: it stays on the disk, and nothing ever looks at it (a known limit: no file is removed for its name).
     Save(computer, [&] { computer.beside[temp].stray = false; });
     auto give_up = [&] {
       computer.beside.erase(temp);
       Tick();
-      computer.notes.intents.erase(kFile);
+      computer.notes.intents.erase(FileInRun());
       Save(computer);
     };
     if (!resting_ && Chance(3)) SaysAgain(computer, seen);
@@ -1697,6 +1854,9 @@ class World {
       computer.truth = computer.file->truth;
       computer.beside.erase(temp);
     }
+    if (as_judged) {
+      for (const auto& [key, version] : intent.entries) computer.came[key] = {version, computer.edits[key]};
+    }
     Tick();
     if (!as_judged) {
       auto stop = [&] {  // here more often than elsewhere: a save is beside the file, or two are there
@@ -1716,7 +1876,7 @@ class World {
     ++writes;
     Trace("wrote", computer, "");
     Tick();
-    FinishEntryIntent(kFile, &computer.notes);
+    FinishEntryIntent(FileInRun(), &computer.notes);
     Save(computer);
   }
 
@@ -1802,6 +1962,11 @@ class World {
       if (step.action == Action::kSend) Say(Fits(computer.rows, step.key, *EntryRow(step.value)), computer, step.key, "a command that does not fit");
       if (step.action == Action::kSendDeletion) Say(Fits(computer.rows, step.key, *EntryDeletionRow(step.record)), computer, step.key, "a deletion that does not fit");
       too_full += step.reason == kEntryVaultFull;
+      if (g_menus && step.key == "cfg.menu.a" && step.action == Action::kRemove && !step.note.answer) {
+        const bool alone = std::all_of(steps.begin(), steps.end(), [&](const EntryStep& other) { return other.key.rfind("cfg.menu.a.", 0) != 0 || input.here.count(other.key) == 0 || other.action == Action::kRemove; });
+        Say(alone, computer, step.key, "a group goes, and something in it stays");
+      }
+      groups_asked += g_menus && step.key == "cfg.menu.a" && step.question == Question::kDiffers && step.record == kEntryDeleted && step.here == step.note.base;
       if (step.reason == kEntryVaultFull) {
         const auto here = input.here.find(step.key);
         Say(!Fits(computer.rows, step.key, here != input.here.end() ? *EntryRow(here->second.value) : *EntryDeletionRow(step.record)), computer, step.key, "it is said that the vault is full, and there is room");
@@ -1848,9 +2013,20 @@ class World {
       }
     }
   }
+  // Nothing that came from another computer passes for this one's own, whatever stopped or was lost: not one edit was made to it since.
+  void CameStays(const Computer& computer) {
+    for (const auto& [key, came] : computer.came) {
+      const std::string now = VersionIn(computer.file, key);
+      const auto edits = computer.edits.find(key);
+      if (!g_menus || now.empty() || now != came.first || (edits != computer.edits.end() && edits->second != came.second)) continue;
+      Say(EntryArrived(computer.notes, key, now), computer, key, "what arrived is taken for this computer's own");
+      ++arrivals;
+    }
+  }
   void TryPass(Computer& computer) {
     try {
       Pass(computer);
+      CameStays(computer);
     } catch (const Crash&) {
       ++crashes;
       Trace("crash", computer, "");
@@ -1913,10 +2089,14 @@ class World {
 
 void TestSimulation(unsigned runs) {
   g_section = "simulation";
+  long arrivals = 0, groups_asked = 0;
   long commands = 0, writes = 0, questions = 0, crashes = 0, lates = 0, drops = 0, put_backs = 0, settles = 0, unproven = 0, held_first = 0, rewrites = 0, losses = 0, late_answers = 0, both_kept = 0, too_full = 0, taken_back = 0;
   for (unsigned seed = 1; seed <= runs; ++seed) {
+    g_menus = seed / 2 % 2 == 1;
     World world(seed, seed % 2 ? 2 : 3, seed % 3 == 0);
     world.Run();
+    arrivals += world.arrivals;
+    groups_asked += world.groups_asked;
     commands += world.commands;
     writes += world.writes;
     questions += world.questions;
@@ -1934,6 +2114,8 @@ void TestSimulation(unsigned runs) {
     too_full += world.too_full;
     taken_back += world.taken_back;
   }
+  std::printf("simulation: %ld times what arrived was known as such, %ld times a group was asked about for what is in it\n", arrivals, groups_asked);
+  if (runs >= 500) Check(arrivals > 1000 && groups_asked > 20, "the runs over menus had what they are for");
   std::printf("simulation: %u runs, %ld commands, %ld writes, %ld answers, %ld crashes, %ld late commands, %ld dropped, %ld writes settled, %ld saves put back, %ld rows like a command that was never made, %ld entries held at the first look, %ld rows written again as they were, %ld notes lost, %ld answers too late, %ld times two saves, %ld entries held for the size, %ld commands taken back\n", runs, commands, writes, questions,
               crashes, lates, drops, settles, put_backs, unproven, held_first, rewrites, losses, late_answers, both_kept, too_full, taken_back);
   if (runs >= 500) Check(commands > 1000 && writes > 1000 && questions > 500 && crashes > 500 && lates > 20 && drops > 50 && settles > 50 && put_backs > 50 && unproven > 0 && held_first > 20 && rewrites > 500 && losses > 100 && late_answers > 100 && both_kept > 100 && too_full > 100 && taken_back > 100, "the simulation met every case");
@@ -1959,6 +2141,7 @@ void TestRealSimulation(unsigned runs) {
   g_section = "simulation over the real transport";
   long commands = 0, writes = 0, questions = 0, crashes = 0, lates = 0, rewrites = 0, refusals = 0, lost = 0, stops = 0, snapshots = 0, older = 0, waited = 0, taken_back = 0, taken_at_once = 0;
   for (unsigned seed = 1; seed <= runs; ++seed) {
+    g_menus = seed / 2 % 2 == 1;
     World world(seed, seed % 2 ? 2 : 3, seed % 3 == 0, RealNet());
     world.Run();
     commands += world.commands;
@@ -1986,6 +2169,7 @@ void TestRealSimulation(unsigned runs) {
 int main(int argc, char** argv) {
   if (argc > 2) {  // one seed
     const unsigned seed = static_cast<unsigned>(std::atoi(argv[2]));
+    g_menus = seed / 2 % 2 == 1;
     World(seed, seed % 2 ? 2 : 3, seed % 3 == 0, std::string(argv[1]) == "real" ? RealNet() : nullptr).Run();
     return g_failures == 0 ? 0 : 1;
   }
@@ -1994,6 +2178,8 @@ int main(int argc, char** argv) {
   TestPlanMore();
   TestNotes();
   TestSettle();
+  TestGroups();
+  TestArrivals();
   TestSimulation(argc > 1 ? static_cast<unsigned>(std::atoi(argv[1])) : 1500);
   TestRealSimulation(24);
   std::printf("%d checks, %d failures\n", g_checks, g_failures);

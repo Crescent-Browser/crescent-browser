@@ -4,6 +4,7 @@
 //     by the time it answers; a first entry makes the folder and the file;
 //   * a write of Settings' between the read and the write is kept, and the next pass has both;
 //   * a link, a hard link, a linked folder, a run that may not change the person's files, a safe-mode start and a file that does not sync are left alone, with a reason;
+//   * menus.toml is read with commands.jsonc as it is on the disk at that moment, and an entry that cannot be written changes neither the file nor the notes;
 //   * a write that was cut short is settled before anything is read, but only in the very folder it was begun in: not while that is gone, nor in another one at its path; of two saves neither is lost, the one that is not in place is in config-backups/saves/;
 //   * the file that was replaced is in config-backups/replaced/, the very one, so an editor that has it open loses nothing;
 //   * a plan is not written into another folder that has taken the path, also with the same file in it;
@@ -294,6 +295,56 @@ void LeftAlone(World& w, const std::string& name, const std::string& file = kFil
   step.here = Version("\"compact\"");
   const crescent::ConfigEntryNotes sent = w.NoteSend(forced, step, file);
   Check(!sent.problem.empty() && sent.notes == sync::EntryNotes(), name + ": not sent");
+}
+
+// menus.toml is read with the commands that are on the disk now, not with those of the last load: what a name does can have changed a moment ago.
+void TheCommandsAreReadFirst() {
+  World w;
+  constexpr char kMenus[] = "menus.toml";
+  constexpr char kDocs[] = "cfg.menu.docs";
+  Write(w.Config().AppendASCII("commands.jsonc"), "{\"commands\": [{\"id\": \"user.docs\", \"title\": \"Docs\", \"url\": \"https://docs.example.com/\"}]}");
+  Write(w.Config().AppendASCII(kMenus), "[menu.docs]\ncommand = \"user.docs\"\n");
+  ConfigServiceOptions options = w.Options();
+  options.debounce = base::Hours(1);  // no edit is read by itself
+  w.Start(std::move(options));
+  const ConfigEntriesRead read = w.ReadFile(kMenus);
+  Check(read.problem.empty() && read.settled && read.file.listing.here.contains(kDocs) && read.file.listing.here.at(kDocs).problem.empty(), "the entry may be sent");
+  if (!read.file.listing.here.contains(kDocs)) return;
+  sync::EntryStep step;
+  step.key = kDocs;
+  step.action = sync::EntryStep::Action::kSend;
+  step.value = read.file.listing.here.at(kDocs).value;
+  step.here = Version(step.value);
+  const crescent::ConfigEntryNotes noted = w.NoteSend(read, step, kMenus);
+  Check(!noted.changed, "it may go");
+  // The vault pulls, and asks once more right before the command is made.
+  const std::function<bool()> last = crescent::ConfigEntryStillSends(w.Config(), kMenus, read.file.folder, read.notes.marker, step, base::MakeRefCounted<crescent::ConfigEntriesCancel>(std::in_place, false), noted.commands);
+  Check(last(), "nothing changed during the pull");
+  Write(w.Config().AppendASCII("commands.jsonc"), "{\"commands\": [{\"id\": \"user.docs\", \"title\": \"Docs\", \"run\": [\"/usr/bin/true\"]}]}");
+  Check(!last(), "its command became one that starts a program during the pull: it is not sent");
+  const crescent::ConfigEntryNotes sent = w.NoteSend(read, step, kMenus);
+  Check(sent.problem.empty() && sent.changed, "its command starts a program now: it is not sent");
+  const ConfigEntriesRead again = w.ReadFile(kMenus);
+  Check(again.file.listing.here.contains(kDocs) && again.file.listing.here.at(kDocs).problem == sync::kEntryNamesProgram, "and it is held back, with the reason");
+}
+
+// What cannot be written says why, and leaves the notes and the folder's marker as they are: it would be tried again at every pass.
+void WhatIsHeldChangesNothing() {
+  World w;
+  constexpr char kMenus[] = "menus.toml";
+  Write(w.Config().AppendASCII(kMenus), "# mine\n");
+  w.Start(w.Options());
+  const ConfigEntriesRead read = w.ReadFile(kMenus);
+  const std::string notes = Read(w.NotesFile());
+  sync::EntryStep step;
+  step.key = "cfg.menu.docs";
+  step.action = sync::EntryStep::Action::kTake;
+  step.value = "{\"command\":\"user.docs\"}";
+  step.record = Version(step.value);
+  const ConfigEntriesWritten written = w.WriteSteps(read, {step}, kMenus);
+  Check(written.problem.empty() && written.result.outcome == sync::EntryWrite::kNothing && written.result.held == std::map<std::string, std::string>{{"cfg.menu.docs", sync::kEntryUnknownCommand}},
+        "an entry of a command that is not here is held");
+  Check(Read(w.Config().AppendASCII(kMenus)) == "# mine\n" && Read(w.NotesFile()) == notes, "and nothing is changed for it");
 }
 
 void WhatIsLeftAlone() {
@@ -1356,6 +1407,8 @@ int main(int argc, char** argv) {
   AChangeArrives();
   TheFirstEntry();
   SettingsWritesInBetween();
+  TheCommandsAreReadFirst();
+  WhatIsHeldChangesNothing();
   WhatIsLeftAlone();
   CutShort();
   TheNotesOnTheDiskCount();

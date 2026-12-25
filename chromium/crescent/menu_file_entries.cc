@@ -22,9 +22,7 @@ void MenuFileEntries::Attach(ConfigService* service) {
   service_ = service;
   if (!service) return;
   service->AddObserver(this);
-  if (const config::MenusResolved* resolved = service->menus_resolved()) {
-    if (Apply(*resolved)) subscribers_.Notify();
-  }
+  Apply();
 }
 
 void MenuFileEntries::Detach(ConfigService* service) {
@@ -39,6 +37,7 @@ void MenuFileEntries::ResetForTesting() {
   if (service_) service_->RemoveObserver(this);
   service_ = nullptr;
   resolved_ = config::MenusResolved();
+  arrived_.clear();
   subscribers_.Notify();
 }
 
@@ -49,18 +48,32 @@ base::CallbackListSubscription MenuFileEntries::Subscribe(base::RepeatingClosure
 
 void MenuFileEntries::OnConfigFileChanged(const std::string& file, const config::Value&, const config::FileStatus&) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
-  if (file != config::kMenusFileName || !service_) return;
+  // commands.jsonc too: an entry that starts a program from now on may be one that a node from another computer names.
+  if ((file != config::kMenusFileName && file != config::kCommandsFileName) || !service_) return;
   // The service resolved the file once, on its own sequence, before it told anyone. A file that does not parse keeps its last good menus (the service's value is that);
   // an edit that changes nothing tells nobody.
-  if (const config::MenusResolved* resolved = service_->menus_resolved()) {
-    if (Apply(*resolved)) subscribers_.Notify();
-  }
+  Apply();
 }
 
-bool MenuFileEntries::Apply(const config::MenusResolved& resolved) {
-  if (resolved == resolved_) return false;
-  resolved_ = resolved;
-  return true;
+void MenuFileEntries::Apply() {
+  const config::MenusResolved* const resolved = service_->menus_resolved();
+  if (!resolved) return;
+  config::MenusResolved in_use = MenusInUse(*resolved, service_->arrived_menu_nodes(), Commands());
+  if (in_use == resolved_ && service_->arrived_menu_nodes() == arrived_) return;
+  resolved_ = std::move(in_use);
+  arrived_ = service_->arrived_menu_nodes();
+  subscribers_.Notify();
+}
+
+std::span<const config::CommandEntry> MenuFileEntries::Commands() const {
+  const config::CommandsResolved* const commands = service_ ? service_->commands_resolved() : nullptr;
+  return commands ? std::span<const config::CommandEntry>(commands->entries) : std::span<const config::CommandEntry>();
+}
+
+bool MenuFileEntries::MayRun(std::string_view id) const {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  const config::MenuNode* const node = resolved_.Find(id);
+  return node && !MenuNodeHeldBack(*node, arrived_, Commands());
 }
 
 }  // namespace crescent

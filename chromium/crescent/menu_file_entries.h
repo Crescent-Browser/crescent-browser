@@ -11,11 +11,16 @@
 // it, and the bar then lists its rows and groups, found by the text typed, in the order of the menu. Backspace in an empty field goes up one level and Escape leaves the
 // menu. A row names a command or an entry of commands.jsonc and is listed only when the ordinary lists of that bar would offer it here and now.
 //
+// With entry sync a node can come from another computer. It may name only what starts no program here, and commands.jsonc says what a name does: so a row of one that starts a program is listed
+// with the reason and does nothing, and an override of one is as if it were not there (MayRun, MenusInUse).
+//
 // Everything that decides what the bar shows or does is plain functions in crescent/menu_bar.h (tested in menus_file_smoke, command_bar_smoke and
 // settings_actions_smoke); everything else runs on the UI thread. The nodes are checked once, on the config service's file sequence (ConfigService::menus_resolved); nothing here checks them again.
 #ifndef CRESCENT_MENU_FILE_ENTRIES_H_
 #define CRESCENT_MENU_FILE_ENTRIES_H_
 
+#include <set>
+#include <span>
 #include <string>
 #include <string_view>
 
@@ -45,11 +50,17 @@ class MenuFileEntries : public ConfigObserver {
   void ResetForTesting();
 
   // The nodes that read cleanly, and what is wrong with the rest of the file. Empty with no config folder (safe mode, or none chosen): only the shipped default is
-  // read, and it has no menus.
+  // read, and it has no menus. Without the overrides that came from another computer and are about something that can start a program here (MenusInUse).
   const config::MenusResolved& resolved() const { return resolved_; }
   const config::MenuNode* OverrideOf(std::string_view id) const { return MenuOverride(&resolved_, id); }
 
-  // `callback` runs after the nodes or their warnings changed.
+  // Whether the row `id` may be run now: it is there, and does not come from another computer with a command that can start a program (MenuNodeHeldBack). Asked when the row is listed and
+  // again when it is run, each time of commands.jsonc as it is then. With no service nothing is known of the commands, so none that names an entry may.
+  bool MayRun(std::string_view id) const;
+  // ArrivedOverridesText of the menus in use, for Settings.
+  std::string ArrivedOverrides() const { return ArrivedOverridesText(resolved_, arrived_); }
+
+  // `callback` runs after the nodes, their warnings or what is known of where they came from changed.
   base::CallbackListSubscription Subscribe(base::RepeatingClosure callback);
 
   // ConfigObserver
@@ -60,11 +71,14 @@ class MenuFileEntries : public ConfigObserver {
   MenuFileEntries();
   ~MenuFileEntries() override;
 
-  // Returns whether the nodes or their warnings are different from before.
-  bool Apply(const config::MenusResolved& resolved);
+  // Takes the menus of `service_`, and tells whoever listens when they are different from before.
+  void Apply();
+  // The entries of commands.jsonc as they are now; none with no service.
+  std::span<const config::CommandEntry> Commands() const;
 
   raw_ptr<ConfigService> service_ = nullptr;
   config::MenusResolved resolved_;
+  std::set<std::string> arrived_;  // ConfigService::arrived_menu_nodes
   base::RepeatingClosureList subscribers_;
   SEQUENCE_CHECKER(sequence_checker_);
 };

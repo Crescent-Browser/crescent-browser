@@ -8,6 +8,8 @@
 
 #include <algorithm>
 #include <initializer_list>
+#include <set>
+#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -18,6 +20,7 @@
 #include "base/strings/utf_string_conversions.h"
 #include "crescent/command_bar_rank.h"
 #include "crescent/command_bar_scope.h"
+#include <native/core/config/commands_map.h>
 #include <native/core/config/menus_map.h>
 
 namespace crescent {
@@ -28,6 +31,19 @@ inline constexpr char16_t kMenuHiddenMark[] = u"Hidden from the command bar";
 // The empty group's one line, and what a row of a search entry says it waits for ("Search Docs: type what to search").
 inline constexpr char16_t kMenuEmptyNote[] = u"Nothing in this menu yet";
 inline constexpr char16_t kUserCommandNeedsText[] = u"type what to search";
+
+// What a row says that came from another computer and names what can start a program here: Return on it does nothing.
+inline constexpr char16_t kMenuRowHeldText[] = u"came from another computer, so it may not start a program";
+
+// ---- What came from another computer (docs/plans/v0.2/entry-sync.md 5.2) ----
+
+// Whether `node` may do nothing here: it came from another computer (its id is in `arrived`, ConfigService::arrived_menu_nodes) and its command can start a program, or nothing can be said of it,
+// with the entries of commands.jsonc as they are now. That file is this computer's own and can change at any time, so this is asked when a row is listed and again when it is run.
+bool MenuNodeHeldBack(const config::MenuNode& node, const std::set<std::string>& arrived, std::span<const config::CommandEntry> entries);
+// The menus in use: without the overrides that are held back. One that arrived must not give a program another name, another alias, or take it out of sight.
+config::MenusResolved MenusInUse(const config::MenusResolved& menus, const std::set<std::string>& arrived, std::span<const config::CommandEntry> entries);
+// What another computer renamed or hid here, as a sentence for Settings, 10 commands at most. Empty when there is nothing. `menus`: the ones in use.
+std::string ArrivedOverridesText(const config::MenusResolved& menus, const std::set<std::string>& arrived);
 
 // ---- Names ----
 

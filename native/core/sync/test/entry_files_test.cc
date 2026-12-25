@@ -20,6 +20,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <sstream>
 #include <string>
 #include <utility>
@@ -581,7 +582,8 @@ void TestWriting() {
     Check(computer.adapter->Takes(*ParseEntryKey(spacing.key), spacing.value), "one good value");
     const EntryWriteResult result = WriteEntryFile(folder, computer.config, Provider().table(), *computer.adapter, ReadEntryFile(folder, *computer.adapter), {size, spacing}, [] { return true; },
                                                    computer.Aside(), computer.Saver(), &notes);
-    Check(result.outcome == EntryWrite::kNothing && result.held.size() == 2 && Get(computer.file) == text, "a value that is a mistake is never written");
+    Check(result.held == std::map<std::string, std::string>{{size.key, kEntryNotEditable}} && Get(computer.file).find("huge") == std::string::npos, "a value that is a mistake is never written");
+    Check(result.outcome == EntryWrite::kWritten && ReadEntryFile(folder, *computer.adapter).listing.here[spacing.key].value == spacing.value, "and does not hold the good one");
   }
   {  // The folder is on the disk before the notes say that the write is done.
     Computer computer;
@@ -1479,6 +1481,28 @@ void TestTheMarkerIsLast() {
 }
 
 // A command is made from what the file says at that moment.
+// What the commands are is compared by the files' bytes: the last look before a menu entry is sent.
+void TestCommandFiles() {
+  Computer computer;
+  const std::string commands = computer.config + "/commands.jsonc", local = computer.config + "/local/commands.jsonc";
+  const auto now = [&] { return EntryCommandFiles(Provider().table(), computer.config); };
+  std::set<std::string> seen = {now()};
+  const auto another = [&](const std::string& what) { Check(seen.insert(now()).second && now() == now(), what + " is told apart: " + now()); };
+  Put(commands, R"({"commands": [{"id": "user.docs", "title": "Docs", "url": "https://docs.example/"}]})");
+  another("a file that came");
+  Put(commands, R"({"commands": [{"id": "user.docs", "title": "Docs", "run": ["/usr/bin/true"]}]})");
+  another("a page that became a program");
+  stdfs::create_directory(computer.config + "/local");
+  Put(local, "{}");
+  another("the local file");
+  stdfs::rename(commands, computer.config + "/elsewhere");
+  another("one that went");
+  stdfs::create_symlink("elsewhere", commands);
+  Check(!seen.insert(now()).second, "a link is what it leads to");
+  Put(computer.config + "/elsewhere", "{}");
+  another("another text behind the link");
+}
+
 void TestStillAsPlanned() {
   Computer computer;
   StartWith(&computer, kOld);
@@ -1574,6 +1598,7 @@ int main() {
   TestASaveIsPutBackAllTheSame();
   TestTheMarkerIsLast();
   TestStillAsPlanned();
+  TestCommandFiles();
   TestNotesFile();
   TestSettling();
   TestAnotherFolder();

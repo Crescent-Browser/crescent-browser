@@ -13,6 +13,7 @@
 #include "base/values.h"
 #include "components/prefs/pref_service.h"
 #include "crescent/config_service.h"
+#include "crescent/link_file_routes.h"
 #include "crescent/workspace_prefs.h"
 
 namespace crescent {
@@ -24,10 +25,7 @@ sync::EntryKept ReadKept(const PrefService* local) {
   sync::EntryKept kept;
   if (!local || !local->FindPreference(kEntrySyncPref)) return kept;
   const base::DictValue& stored = local->GetDict(kEntrySyncPref);
-  const std::string* const id = stored.FindString("id");
-  const std::string* const count = stored.FindString("count");
-  int64_t number = 0;
-  if (id && !id->empty() && count && base::StringToInt64(*count, &number)) kept.checkpoint = sync::EntryCheckpoint{*id, number};
+  kept.checkpoint = ReadEntryCheckpoint(local);
   if (const std::string* const vault = stored.FindString("vault")) kept.vault = *vault;
   if (const base::ListValue* const left = stored.FindList("left")) {
     for (const base::Value& file : *left) {
@@ -60,7 +58,7 @@ EntrySyncHost::Options& EntrySyncHost::Options::operator=(Options&&) = default;
 EntrySyncHost::Options::~Options() = default;
 
 EntrySyncHost::EntrySyncHost(Options options)
-    : options_(std::move(options)), kept_(ReadKept(options_.local_state)), host_(provider_.table(), kept_), told_(host_.view()) {}
+    : options_(std::move(options)), kept_(ReadKept(options_.local_state)), host_(provider_.table(), kept_, sync::EntryFileAdapters(FileRouteNormalizer())), told_(host_.view()) {}
 
 EntrySyncHost::~EntrySyncHost() { Cancel(); }
 
@@ -113,7 +111,7 @@ void EntrySyncHost::CarryOut(int run, sync::EntryTask task) {
   if (task.kind == Kind::kAsk) {
     std::function<bool()> still_wanted = [cancel = cancel_] { return !cancel->data.load(); };
     // With a file it is a command of what that file says, and the vault pulls before it makes one. What the person edits or undoes meanwhile is not sent.
-    if (!task.file.empty()) still_wanted = ConfigEntryStillSends(config->config_folder(), task.file, task.folder, task.marker, task.change.step, cancel_);
+    if (!task.file.empty()) still_wanted = ConfigEntryStillSends(config->config_folder(), task.file, task.folder, task.marker, task.change.step, cancel_, commands_);
     options_.call.Run(std::move(still_wanted), task.action, task.args, base::BindOnce(&EntrySyncHost::OnAnswer, weak_.GetWeakPtr(), run));
     return;
   }
@@ -170,6 +168,7 @@ void EntrySyncHost::OnWritten(int run, ConfigEntriesWritten written) {
 
 void EntrySyncHost::OnNoted(int run, ConfigEntryNotes noted) {
   if (run != run_) return;
+  commands_ = std::move(noted.commands);
   sync::EntryNoted done;
   done.problem = std::move(noted.problem);
   done.changed = noted.changed;

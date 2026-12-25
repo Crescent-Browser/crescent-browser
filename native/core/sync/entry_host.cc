@@ -5,7 +5,9 @@
 #include <set>
 #include <utility>
 
+#include "native/core/config/secret_scan.h"
 #include "native/core/sync/crypto.h"
+#include "native/core/sync/entry_tables.h"
 #include "native/core/sync/json.h"
 
 namespace crescent::sync {
@@ -15,14 +17,12 @@ namespace {
 using Action = EntryStep::Action;
 using Question = EntryStep::Question;
 
-constexpr char kNotSettled[] = "An earlier change of settings.toml could not be finished yet. Nothing in it syncs until it is.";
 constexpr char kCannotPlan[] = "What this computer and your others have could not be compared.";
 constexpr char kRowsNotRead[] = "Your customizations cannot be read from your library now. An update of Crescent may be needed.";
-constexpr char kNotesLost[] = "What Crescent remembered of your synced settings was missing or old, so it asks about every setting that differs.";
-constexpr char kFolderChanged[] = "Your config folder is another one than before, or an older copy of it, so Crescent asks about every setting that differs.";
+constexpr char kNotesLost[] = "What Crescent remembered of your synced customizations was missing or old, so it asks about each one that differs.";
+constexpr char kFolderChanged[] = "Your config folder is another one than before, or an older copy of it, so Crescent asks about each customization that differs.";
 
 bool Takes(const EntryStep& step) { return step.action == Action::kTake || step.action == Action::kRemove; }
-bool Sends(const EntryStep& step) { return step.action == Action::kSend || step.action == Action::kSendDeletion; }
 
 Json ParseLoose(const std::string& text) {
   ParseOptions options;
@@ -47,43 +47,43 @@ bool PassesByItself(const std::string& error) {
   return all->count(error) != 0;
 }
 
-std::string FileProblem(EntryFileState state) {
+std::string FileProblem(EntryFileState state, const std::string& file) {
   switch (state) {
     case EntryFileState::kReady:
     case EntryFileState::kNotThere:
       return {};
     case EntryFileState::kNotPlain:
-      return "settings.toml is a link, or not a file of your own, so nothing in it syncs.";
+      return file + " is a link, or not a file of your own, so nothing in it syncs.";
     case EntryFileState::kUnreadable:
-      return "settings.toml could not be read, so nothing in it syncs.";
+      return file + " could not be read, so nothing in it syncs.";
     case EntryFileState::kTooLarge:
-      return "settings.toml is too large, so nothing in it syncs.";
+      return file + " is too large, so nothing in it syncs.";
     case EntryFileState::kDoesNotParse:
-      return "settings.toml has a mistake that stops Crescent from reading it. Nothing in it syncs until it is fixed.";
+      return file + " has a mistake that stops Crescent from reading it. Nothing in it syncs until it is fixed.";
   }
   return {};
 }
 
-std::string WriteProblem(EntryWrite outcome) {
+std::string WriteProblem(EntryWrite outcome, const std::string& file) {
   switch (outcome) {
     case EntryWrite::kWritten:
     case EntryWrite::kNothing:
     case EntryWrite::kChanged:
       return {};
     case EntryWrite::kNotPlain:
-      return "settings.toml is a link, or not a file of your own, so a change from your other computers is not written.";
+      return file + " is a link, or not a file of your own, so a change from your other computers is not written.";
     case EntryWrite::kReadOnly:
-      return "settings.toml is read-only, so a change from your other computers is not written.";
+      return file + " is read-only, so a change from your other computers is not written.";
     case EntryWrite::kNoCopy:
-      return "A copy of settings.toml could not be kept, so a change from your other computers is not written.";
+      return "A copy of " + file + " could not be kept, so a change from your other computers is not written.";
     case EntryWrite::kNotNoted:
-      return "What Crescent remembers of your synced settings could not be saved, so nothing syncs.";
+      return "What Crescent remembers of your synced customizations could not be saved, so nothing syncs.";
     case EntryWrite::kNoExchange:
     case EntryWrite::kNoFlush:
       return "The disk of your config folder has no safe way to replace a file, so a change from your other computers is not written.";
     case EntryWrite::kUnsettled:
     case EntryWrite::kFailed:
-      return "settings.toml could not be written, so a change from your other computers waits.";
+      return file + " could not be written, so a change from your other computers waits.";
   }
   return {};
 }
@@ -97,11 +97,67 @@ std::string Join(const std::vector<std::string>& items) {
   return all;
 }
 
+// The first `most` bytes of a text, and never half a character.
+std::string Cut(const std::string& text, size_t most) {
+  if (text.size() <= most) return text;
+  size_t end = most;
+  while (end > 0 && (static_cast<unsigned char>(text[end]) & 0xC0) == 0x80) --end;
+  return text.substr(0, end) + "…";
+}
+
+constexpr size_t kMostShown = 60;  // bytes of one value, or of one name
+
 // A version as a person reads it: the word without its quotes.
 std::string Readable(const std::string& value) {
   if (value.empty()) return "deleted";
   const Json json = ParseLoose(value);
-  return json.is_string() ? "“" + json.as_string() + "”" : value;
+  return json.is_string() ? "“" + Cut(json.as_string(), kMostShown) + "”" : Cut(value, kMostShown);
+}
+
+// The same for a table, against the other version: the fields in which they differ, a few of them. A field that only the other one has is said to be missing.
+std::string Readable(const std::string& value, const std::string& other) {
+  constexpr size_t kMostFields = 3;
+  const Json json = ParseLoose(value);
+  if (!json.is_object()) return Readable(value);
+  const Json others = ParseLoose(other);
+  std::vector<std::string> fields;
+  for (const auto& [key, field] : json.members()) {
+    const Json* const same = others.is_object() ? others.Get(key) : nullptr;
+    if (!same || CanonicalJson(*same) != CanonicalJson(field)) fields.push_back(key + " " + Readable(CanonicalJson(field)));
+  }
+  if (others.is_object()) {
+    for (const auto& [key, field] : others.members()) {
+      if (!json.Get(key)) fields.push_back("no " + key);
+    }
+  }
+  std::string all;
+  for (size_t i = 0; i < fields.size() && i < kMostFields; ++i) all += (i ? ", " : "") + fields[i];
+  if (fields.size() > kMostFields) all += ", …";
+  return all.empty() ? "nothing in it" : all;
+}
+
+std::string NameOf(const EntryShown& entry) { return Cut(entry.name.empty() ? entry.id : entry.name, kMostShown + 48); }  // (a menu's id, at most 48 bytes, stays whole)
+
+EntryKind KindOf(const EntryShown& entry) {
+  const std::optional<EntryKey> key = ParseEntryKey(entry.key);
+  return key ? key->kind : EntryKind::kSetting;
+}
+// "1 rule", "3 rules".
+std::string Counted(size_t count, EntryKind kind) {
+  std::string word = "entr";
+  if (kind == EntryKind::kSetting) word = "setting";
+  if (kind == EntryKind::kRule) word = "rule";
+  if (kind == EntryKind::kMenu) word = "menu entr";
+  const bool entry = word.ends_with("entr");
+  return std::to_string(count) + " " + word + (entry ? (count == 1 ? "y" : "ies") : count == 1 ? "" : "s");
+}
+
+// The names, as many as a card can hold. (config-status.json has them all.)
+std::string SomeNames(const std::vector<EntryShown>& entries, size_t from, size_t most) {
+  std::vector<std::string> names;
+  for (size_t i = from; i < entries.size() && i < from + most; ++i) names.push_back(NameOf(entries[i]));
+  const size_t left = entries.size() - std::min(entries.size(), from + most);
+  return Join(names) + (left ? " and " + std::to_string(left) + " more" : std::string());
 }
 
 }  // namespace
@@ -148,6 +204,7 @@ EntryPreparation PrepareEntryNotes(const std::string& vault, const std::string& 
     }
     ForgetEntries(&next);
     for (const std::string& key : known) next.entries[key].base = kEntryUnsure;
+    DistrustArrivals(&next);
     prepared.folder_changed = true;
   }
   if (!EntryMarkerHolds(next, found)) {
@@ -223,14 +280,25 @@ std::string EntryReasonText(const std::string& reason, const std::string& id) {
   if (reason == kEntryHasMistake) text = "Has a mistake, so it is not sent.";
   if (reason == kEntryNewerRecord) text = "Your other computer’s version needs a newer Crescent.";
   if (reason == kEntryNotEditable) text = "Written in a way Crescent does not change.";
+  if (reason == kEntryUnknownCommand) text = "Names a command that is not on this computer.";
+  if (reason == kEntryNoGroup) text = "The group it is in is missing, or is held back itself.";
+  if (reason == kEntryTooMany) text = "Past the most entries that Crescent reads from this file.";
+  if (reason == kEntryProgramStays) text = "Taken out on your other computers. It names a program on this computer, so it stays here.";
+  if (reason == kEntryHoldsRows) text = "No group any more on your other computers, but entries in it are still here. Take those out of it in menus.toml, and this follows.";
   return text.empty() ? text : id + ": " + text;
 }
 
 std::string EntryCountText(const EntryView& view) {
-  if (view.entries.empty()) return {};
-  const auto synced = std::count_if(view.entries.begin(), view.entries.end(), [](const EntryShown& entry) { return entry.synced; });
-  const auto waiting = static_cast<std::ptrdiff_t>(view.entries.size()) - synced;
-  return "Settings: " + std::to_string(synced) + " synced" + (waiting ? ", " + std::to_string(waiting) + " waiting" : std::string());
+  std::string text;
+  for (const auto& [kind, label] : {std::pair(EntryKind::kSetting, "Settings: "), std::pair(EntryKind::kRule, "Rules: "), std::pair(EntryKind::kMenu, "Menus: ")}) {
+    size_t synced = 0, waiting = 0;
+    for (const EntryShown& entry : view.entries) {
+      if (KindOf(entry) == kind) ++(entry.synced ? synced : waiting);
+    }
+    if (synced + waiting == 0) continue;
+    text += (text.empty() ? "" : "\n") + std::string(label) + std::to_string(synced) + " synced" + (waiting ? ", " + std::to_string(waiting) + " waiting" : std::string());
+  }
+  return text;
 }
 
 std::vector<EntryShown> EntriesAsked(const EntryView& view, Question question) {
@@ -241,23 +309,32 @@ std::vector<EntryShown> EntriesAsked(const EntryView& view, Question question) {
   return asked;
 }
 
+std::vector<EntryShown> EntriesAsked(const EntryView& view, Question question, EntryKind kind) {
+  std::vector<EntryShown> asked = EntriesAsked(view, question);
+  std::erase_if(asked, [kind](const EntryShown& entry) { return KindOf(entry) != kind; });
+  return asked;
+}
+
 std::string EntryQuestionText(const std::vector<EntryShown>& asked) {
+  constexpr size_t kMostWhole = 10, kMostNamed = 40;  // with both versions, and by the name alone
   if (asked.empty()) return {};
   const bool one = asked.size() == 1;
   const bool gone = asked.front().question == Question::kGone;
   std::vector<std::string> each;
-  for (const EntryShown& entry : asked) {
-    const std::string others = Readable(entry.record_value) + (gone ? " on your others" : "");
-    each.push_back(gone ? entry.id + " (" + others + ")" : entry.id + " (" + Readable(entry.value) + " here, " + others + " on your others)");
+  for (size_t i = 0; i < asked.size() && i < kMostWhole; ++i) {
+    const EntryShown& entry = asked[i];
+    const std::string others = Readable(entry.record_value, entry.value) + " on your others)";
+    each.push_back(NameOf(entry) + " (" + (gone ? std::string() : Readable(entry.value, entry.record_value) + " here, ") + others);
   }
-  const std::string count = std::to_string(asked.size()) + (one ? " setting is " : " settings are ");
-  return count + (gone ? "gone from settings.toml here: " : "different on this computer and on your others: ") + Join(each);
+  if (asked.size() > kMostWhole) each.push_back(SomeNames(asked, kMostWhole, kMostNamed));
+  const EntryKind kind = KindOf(asked.front());
+  return Counted(asked.size(), kind) + (one ? " is " : " are ") + (gone ? "gone from " + EntryFileName({kind, std::string()}) + " here: " : "different on this computer and on your others: ") + Join(each);
 }
 
+std::string EntryStatusId(const EntryShown& entry) { return KindOf(entry) == EntryKind::kSetting ? entry.id : config::IdWithoutSecret(entry.key.substr(4)); }  // without "cfg."
+
 std::string EntryAnswerDescription(const std::vector<EntryShown>& asked) {
-  std::vector<std::string> ids;
-  for (const EntryShown& entry : asked) ids.push_back(entry.id);
-  return ids.empty() ? std::string() : "For " + Join(ids);
+  return asked.empty() ? std::string() : "For " + SomeNames(asked, 0, 10);
 }
 
 std::vector<std::string> EntryLines(const EntryView& view) {
@@ -267,13 +344,26 @@ std::vector<std::string> EntryLines(const EntryView& view) {
   } else if (!view.paused) {
     if (view.waiting) lines.push_back("Waits until your Hub can be reached.");
     if (!view.problem.empty()) lines.push_back(view.problem);
+    std::map<std::pair<EntryKind, std::string>, std::vector<EntryShown>> held;
     for (const EntryShown& entry : view.entries) {
-      if (std::string text = EntryReasonText(entry.reason, entry.id); !text.empty()) lines.push_back(std::move(text));
+      if (!entry.reason.empty()) held[{KindOf(entry), entry.reason}].push_back(entry);
+    }
+    std::set<std::pair<EntryKind, std::string>> said;
+    for (const EntryShown& entry : view.entries) {
+      constexpr size_t kMostLines = 3, kMostNamed = 10;
+      const std::pair<EntryKind, std::string> which = {KindOf(entry), entry.reason};
+      const auto same = held.find(which);
+      const bool one = same == held.end() || same->second.size() <= kMostLines;
+      if (!one && !said.insert(which).second) continue;
+      std::string text = EntryReasonText(entry.reason, one ? NameOf(entry) : Counted(same->second.size(), which.first));
+      if (text.empty()) continue;
+      if (!one && entry.reason == kEntryOnItsWay) text = Counted(same->second.size(), which.first) + " are still on their way to your other computers.";
+      lines.push_back(text + (one ? std::string() : " " + SomeNames(same->second, 0, kMostNamed)));
     }
     lines.insert(lines.end(), view.notices.begin(), view.notices.end());
   }
   for (const std::string& file : view.left) {
-    lines.push_back("A change of settings.toml was cut short in another config folder. A save of yours may be in " + file);
+    lines.push_back("A change of a config file was cut short in another config folder. A save of yours may be in " + file);
   }
   if (!view.saves.empty()) lines.push_back("Saves of yours that are not in place, kept in your config folder: " + Join(view.saves));
   return lines;
@@ -281,7 +371,10 @@ std::vector<std::string> EntryLines(const EntryView& view) {
 
 // ---- The passes ----
 
-EntryHost::EntryHost(const crescent_crypto* crypto, EntryKept kept) : crypto_(crypto), adapter_(MakeSettingsAdapter()), kept_(std::move(kept)) { view_.left = kept_.left; }
+EntryHost::EntryHost(const crescent_crypto* crypto, EntryKept kept) : EntryHost(crypto, std::move(kept), MakeSettingsAdapter()) {}
+EntryHost::EntryHost(const crescent_crypto* crypto, EntryKept kept, std::unique_ptr<EntryAdapter> adapter) : crypto_(crypto), adapter_(std::move(adapter)), kept_(std::move(kept)) {
+  view_.left = kept_.left;
+}
 EntryHost::~EntryHost() = default;
 
 bool EntryHost::Goes(const EntryPlace& place) const {
@@ -326,6 +419,7 @@ EntryTask EntryHost::LookOff(const EntryPlace& place) {
   writes_ = RecordRetries();
   commands_ = RecordRetries();
   answers_.clear();
+  held_.clear();
   write_problem_.clear();
   if (kept_.vault.empty() || !place.available || place.held) return End(std::nullopt);
   return Ask(Stage::kOffStatus, "status", "{}");
@@ -403,7 +497,7 @@ EntryTask EntryHost::Answered(const std::string& answer, const EntryPlace& place
     if (!ReadEntryRecords(answer, {}, &vault)) return End(std::nullopt);
     for (const auto& [key, record] : vault.records) {
       const std::optional<EntryKey> entry = ParseEntryKey(key);
-      if (entry && record.waiting && !record.waiting->empty()) view_.on_its_way.push_back(entry->id);
+      if (entry && record.waiting && !record.waiting->empty()) view_.on_its_way.push_back(config::IdWithoutSecret(entry->id));
     }
     return End(view_.on_its_way.empty() ? std::nullopt : std::optional<int64_t>(kEntryLookEveryMillis));
   }
@@ -500,8 +594,16 @@ EntryTask EntryHost::OnRows(const std::string& answer, int64_t now_ms) {
 
   sends_.clear();
   next_ = 0;
+  // A menu group goes out before what is in it, and is deleted after it: another computer is not left with rows without a group, or asked about a group that goes with all it has.
+  std::vector<const EntryStep*> ordered;
   for (const EntryStep& step : steps_) {
-    if (!Sends(step)) continue;
+    if (step.action == Action::kSend) ordered.push_back(&step);
+  }
+  for (auto step = steps_.rbegin(); step != steps_.rend(); ++step) {
+    if (step->action == Action::kSendDeletion) ordered.push_back(&*step);
+  }
+  for (const EntryStep* const out : ordered) {
+    const EntryStep& step = *out;
     if (!commands_.May(step.key, step.here + "/" + step.record, now_ms)) {
       view_.waiting = away_;
     } else if (sends_.size() < kEntriesSentPerPass) {
@@ -529,14 +631,21 @@ void EntryHost::ShowSteps(const std::vector<EntryStep>& steps, const EntryVault&
     EntryShown shown;
     shown.key = step.key;
     const std::optional<EntryKey> key = ParseEntryKey(step.key);
-    shown.id = key ? key->id : step.key;
+    shown.id = config::IdWithoutSecret(key ? key->id : step.key);
     shown.synced = step.synced;
     shown.question = step.question;
     shown.reason = step.reason == kEntryVaultFull && step.note.sent ? kEntryLibraryFull : step.reason;
+    if (const auto held = held_.find(step.key); Takes(step) && held != held_.end() && held->second.first == step.record) shown.reason = held->second.second;
+    const auto in_file = look_.file.listing.here.find(step.key);
+    const auto in_vault = vault.records.find(step.key);
+    const bool named_here = in_file != look_.file.listing.here.end() && !in_file->second.value.empty();
+    // By its id alone where a text of it looks like a secret: the title can be that text.
+    const bool secret = in_file != look_.file.listing.here.end() && in_file->second.problem == kEntryHoldsSecret;
+    shown.name = EntryName(step.key, secret ? std::string() : named_here ? in_file->second.value : in_vault != vault.records.end() ? in_vault->second.value : std::string());
     if (step.question != Question::kNone) {
       asks = true;
-      if (const auto here = look_.file.listing.here.find(step.key); here != look_.file.listing.here.end()) shown.value = here->second.value;
-      if (const auto record = vault.records.find(step.key); record != vault.records.end()) shown.record_value = record->second.value;
+      if (in_file != look_.file.listing.here.end()) shown.value = in_file->second.value;
+      if (in_vault != vault.records.end()) shown.record_value = in_vault->second.value;
       shown.here = step.here;
       shown.record = step.record;
       shown.record_seq = step.record_seq;
@@ -576,7 +685,7 @@ EntryTask EntryHost::Read(EntryLook look, const EntryPlace& place, int64_t now_m
   if (look_.folder_changed) Say(kFolderChanged);
   Say(look_.set_aside);
   if (!Goes(place)) return End(kEntryLookSoonMillis);
-  view_.problem = !look_.problem.empty() ? look_.problem : !look_.settled ? kNotSettled : FileProblem(look_.file.state);
+  view_.problem = !look_.problem.empty() ? look_.problem : !look_.settled ? "An earlier change of " + file() + " could not be finished yet. Nothing in it syncs until it is." : FileProblem(look_.file.state, file());
   if (!view_.problem.empty()) {
     view_.waiting = false;
     if (look_.file.state != EntryFileState::kReady) view_.entries.clear();
@@ -606,7 +715,7 @@ EntryTask EntryHost::Written(EntryWritten written, const EntryPlace& place, int6
       if (Takes(step)) what += step.key + "=" + step.record + ";";
     }
     writes_.Failed(file, what + PayloadOf(look_.file), now_ms);
-    view_.problem = write_problem_ = WriteProblem(written.result.outcome);
+    view_.problem = write_problem_ = WriteProblem(written.result.outcome, file);
     // What goes out does not wait for the write: the next pass leaves the write out for a while.
     return End(kEntryLookSoonMillis);
   }
@@ -615,6 +724,7 @@ EntryTask EntryHost::Written(EntryWritten written, const EntryPlace& place, int6
     write_problem_.clear();
     view_.problem.clear();
   }
+  if (!withheld_) held_.clear();
   for (const EntryStep& step : steps_) {
     // (Not one that was given since the plan was made: the next one has it.)
     const auto planned = planned_answers_.find(step.key), pressed = answers_.find(step.key);
@@ -624,6 +734,7 @@ EntryTask EntryHost::Written(EntryWritten written, const EntryPlace& place, int6
     if (!shown || !Takes(step)) continue;
     if (held != written.result.held.end()) {
       shown->reason = held->second;
+      held_[step.key] = {step.record, held->second};
     } else if (written.result.outcome == EntryWrite::kWritten) {
       shown->synced = true;
     }

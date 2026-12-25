@@ -295,6 +295,10 @@ Every table may have `hidden` and `aliases`. A group and a row may have `order`:
 
 A title is 1 to 200 bytes on one line. An alias is one word, and a table has at most 3. They follow the rules of `commands.jsonc`.
 
+### On your other computers
+
+With **Sync my customizations** on, your menus are the same on your computers. An entry whose command starts a program stays here, and one that came from another computer starts none. See [Sync your customizations](sync-customizations.md#rules-and-menus).
+
 ### In the command bar
 
 Type `@actions`. Your groups come first, then Crescent's actions. Press Return or Tab on a group to go in. You can also type one of its aliases and press Tab. The bar then lists what is in the group, and what you type finds a row by its title, by the command's own name, or by the name Crescent gave the command before you renamed it.

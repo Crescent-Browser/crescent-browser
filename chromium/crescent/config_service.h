@@ -266,6 +266,11 @@ struct ConfigServiceOptions {
   base::RepeatingCallback<void(int phase)> before_replace_for_testing;
   // Tests only: runs on the file sequence inside MoveShortcuts once it has read the file, before the write reads it again.
   base::RepeatingClosure before_move_write_for_testing;
+  // Entry sync's notes (crescent/config_entries.h), and what Local State keeps of them, `id` and `count` of sync::EntryCheckpoint (no id: nothing). They say which nodes of menus.toml came from
+  // another computer. Empty: none did. Not on Windows, where nothing arrives.
+  base::FilePath entry_notes_file;
+  std::string entry_notes_id;
+  int64_t entry_notes_count = 0;
   // The mode that was on when the browser last ran (crescent/mode_pref.h); empty: none, and empty in safe mode.
   std::string active_mode;
   // Keeps which mode is on, for the next start. Run on the UI thread at each change. None: it is not kept.
@@ -608,6 +613,9 @@ class ConfigService {
   // commands.jsonc, whose entries a row may name), delivered with menus.toml's value. local/menus.toml has its own status while it is there, and its
   // own last good values. Null before the first load. With no config folder (safe mode, or none chosen) it holds the shipped default alone, which has no menus.
   const config::MenusResolved* menus_resolved() const { return menus_.has_value() ? &*menus_ : nullptr; }
+  // The ids of the nodes of it that came from another computer and are as they came, and that local/menus.toml does not write (sync::ArrivedMenuNodes), delivered with menus.toml's value, and
+  // again when the notes of entry sync say something else. Whoever shows or runs one asks first whether it starts a program (crescent/menu_file_entries.h).
+  const std::set<std::string>& arrived_menu_nodes() const { return arrived_menu_nodes_; }
 
   // live-folders.toml as the file sequence resolved it (config::ResolveLiveFolders, once for each change of the file), delivered with the file's value. Null before the first
   // load. With no config folder (safe mode, or none chosen) it holds the shipped default alone, which declares none. local/live-folders.toml is read by
@@ -687,6 +695,7 @@ class ConfigService {
   base::Time keys_read_time_;
   bool keys_older_in_use_ = false;
   std::optional<config::MenusResolved> menus_;
+  std::set<std::string> arrived_menu_nodes_;
   std::optional<config::LiveFoldersResolved> live_folders_;
   std::optional<config::RulesResolved> rules_;             // the person's own
   std::optional<config::LayoutResolved> layout_;          // the person's own

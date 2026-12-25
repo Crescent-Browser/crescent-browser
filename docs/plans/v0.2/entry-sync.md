@@ -130,6 +130,8 @@ A pass sends at most 20 entries and looks again soon. Each costs a few round tri
 - Settings names it: "Rule `figma` is still on its way to your other computers."
 - If the person goes back to an older Crescent before it was delivered, the older guard refuses it. That computer then sends nothing more, pins and tabs included, until Crescent is updated again. On the Hub's own computer nothing holds it: the older build can send it as it was made. This cannot be removed without a change to the older build. The release notes say to let sync finish first.
 
+**A menu entry whose command became a program meanwhile** follows the same rule. Until the command is made, the last look also compares `commands.jsonc` and `local/commands.jsonc` with the ones the entry was read with (`EntryCommandFiles`). When either is another one, nothing is made and all is planned again. A command that is in the queue already, after a push that failed, still goes out later. That is no risk for the others: the row holds the name of a command and not what it does, and the computer that receives it asks its own commands (5.2).
+
 **Turning the switch off** says: "What was already sent stays on your other computers." If one command waits, the line above follows.
 
 ### 1.5 The contract
@@ -408,7 +410,7 @@ Most of these settings belong to a Profile until the person writes them into the
 
 Not plain are `run`, `provider`, an `open` with a path, and a chain that has or names one. `CommandRunsProgram` (`config/commands_map.cc:1906`) is close but does not count an `open` with a path, so this is a new check beside it.
 
-**The check is built** (`config/program_check.h`, called by nothing yet). It answers "no program", "a program" with the way there, or "not known", which counts as a program. It holds back four of Crescent's own commands that the list above lets through: `superboost.toggle_site` (a SuperBoost may hold a script), `url.email` (opens the mail app), `page.go_home` (the Home page is a setting or a launch flag, and can be a file) and `mode.off` (what a mode brings is not looked at, as for a `mode` step). A mod's panel is held back too. It does not count what this computer does by itself at an event, such as the person's own hooks: a rule that moves a page to another Space can set off `space-switched`, as a click can.
+**The check is built** (`config/program_check.h`), and is asked in the three places below. It answers "no program", "a program" with the way there, or "not known", which counts as a program. It holds back four of Crescent's own commands that the list above lets through: `superboost.toggle_site` (a SuperBoost may hold a script), `url.email` (opens the mail app), `page.go_home` (the Home page is a setting or a launch flag, and can be a file) and `mode.off` (what a mode brings is not looked at, as for a `mode` step). A mod's panel is held back too. It does not count what this computer does by itself at an event, such as the person's own hooks: a rule that moves a page to another Space can set off `space-switched`, as a click can.
 
 **What "a program" means here (decided 2026-12-23).** It is the person's: a command line, a script of the config folder, a hook, an app, a mod's or a SuperBoost's own code. Crescent's own page code is part of the browser and does not count, such as the picker of `superboost.zap` and the reader of `snapshot.take`.
 
@@ -421,6 +423,8 @@ It is asked three times:
 3. **When it is used.** `commands.jsonc` can change later, so that a harmless name becomes a program. The bar asks when it lists the row (`browser/command_bar.cc:1945`) and again when the row is run, beside the question whether programs may run (`browser/command_actions.cc:359`). It then says "This menu entry came from another computer, and the command runs a program here."
 
 For the third, the notes remember the version sync wrote. While the entry still has that hash, it counts as arrived. Once the person edits it here, it is theirs. If the notes cannot be read, every row counts as arrived. An override that arrived does not rename or hide an entry that is not plain.
+
+**Built** (row 6), with these words for the third: the row's title says "came from another computer, so it may not start a program", and Return does nothing. The mark is `EntryNotes::arrived`, beside the bases and not one of them: it outlives the vault, and the first edit here ends it. A command that is missing here and one that starts a program here both hold a row that arrives, and it is written by itself once `commands.jsonc` allows it.
 
 **Panels.** `open_at_start` is taken out before the hash is made, ignored in a record, and kept as it is here. It is the one field that is not raw. **Widgets** travel only with `source = "mod:…"` or `hidden`; one with `exec` is held at both ends. The core holds this already (`EntryMayTravel` in `sync/entry_sync.h`), when a command is made, before it is sent and for a row that arrives. An entry of this computer that does not travel has the reason `STAYS_HERE`. **Modes** travel only if every setting in them is on the list of 5.1 and every widget passes this rule. Which mode is on never travels. This is in SPEC 6.15 already, so that no client sends another mode before row 7 is built.
 
@@ -436,7 +440,7 @@ It can send deletions for everything. An entry not changed here then goes, and t
 
 ### 5.4 Secrets
 
-The nine settings hold no free text, so the first step needs no scanner. Rules and menus do: every string of an entry goes through `LooksLikeSecret` before it is sent. A hit holds the entry and names it, never the text. The scanner is not on this branch **(U)**.
+The nine settings hold no free text, so the first step needs no scanner. Rules and menus do: every string of an entry goes through `LooksLikeSecret` before it is sent. The id goes through it too, for every kind, since the key of the row says it: such an entry is held here, and a row with such an id is not taken. A hit holds the entry and names it, never the text: Settings and `config-status.json` have the first four characters of such an id. **Built** (`config/secret_scan.h`), and asked by both adapters.
 
 ## 6. In the browser
 
@@ -465,8 +469,15 @@ One card under Theme sync in Settings › Account:
 
 **Built** so for `settings.toml`, with three lines more, and a focus that stays on its button while the card is drawn again: what is not known ("What Crescent remembered … was missing or old, so it asks"), the newest 20 saves that are in `config-backups/saves/` (the folder is read again only when it changed), and, after the switch went off, the names of what may still arrive.
 
+**Row 6 added** a line and the two questions for each file, the names of the commands that another computer renamed or hid, and, where more than three entries of a file are held for one reason, one line for all of them. A question names ten entries with their values and forty more by name.
+
 | Held because | Words |
 | --- | --- |
+| a menu entry names a command that is not here | "Names a command that is not on this computer." |
+| it was removed elsewhere and names a program here by now | "Taken out on your other computers. It names a program on this computer, so it stays here." |
+| its group is missing or held | "The group it is in is missing, or is held back itself." |
+| past what the file's reader reads | "Past the most entries that Crescent reads from this file." |
+| a group that is none any more on the others, with entries in it here | "No group any more on your other computers, but entries in it are still here. Take those out of it in menus.toml, and this follows." |
 | over one row | "Too large to sync." |
 | past the cap | "You have reached the limit for synced customizations." |
 | names a program or a path | "Names a program on this computer." |
@@ -487,7 +498,7 @@ Lines include tests and are guesses **(U)**.
 | **3** | Core: `entryRecords`, `entryCommand`, the line in the guard, for replica and Hub. `entryRecords` gives each row its journal number, whether a command of this computer's for it is not back yet, and the versions replaced unseen (2.1). The first and the last are kept beside the state: a stored state has neither. If that cannot be read, the story is unknown and all else goes on. All three must be filled in; what is left out is unknown and is asked. A row that was loaded gets the number of the state it was loaded with, never 0. A key that was sent and has no row gets a record too, or nobody says whether its command waits. `entryCommand` takes the name of the attempt (1.4) and keeps it with the command, and `waiting` is that name: "" when nothing waits, "?" for a command of ours whose name is not known. **Built** (`sync/entry_rows.h`), with `seen` for a row whose story is not known whole (2.1), and with commands that are taken back (1.4) | 500 | 1, 2 | build, **not merge**: it opens the guard |
 | **4** | Files: the config service's write through `PublishFile`, backups, settling an intent, the settings adapter with its list | 700 | 1 | **build and merge** |
 | **5** | Browser: the entry sync object, the change in the theme host, the switch, the card, the questions, the computer record. It keeps the checkpoint in the preferences after every answer, and never lets it go back for one id. It names the keys of the rows, and of the commands that wait. It renews the marker before the first plan. It drops a take when the row's journal number is another one than in the plan (`EntryStep::record_seq`), and plans the file again. The card lists `config-backups/saves/`. **Built** (`sync/entry_host.h`, `browser/entry_sync_host.h`). The rows are asked for again after the file was read, so a plan is always made from the rows of that moment, and a take cannot be older than its row | 1,100 | 3, 4 | build, **not merge.** With it settings sync: **the first useful step** |
-| **6** | Rules and menus: two adapters, the plain check in three places, the scanner, the Remove button. The check itself and `local/menus.toml` are built | 1,000 | 5, the two editors, the scanner | only the check and `local/menus.toml` |
+| **6** | Rules and menus: two adapters, the plain check in three places, the scanner, the Remove button. **Built** (`sync/entry_tables.h`, `sync/entry_hosts.h`). "Remove" is the answer "Remove on all computers" to the question about an entry that is gone from its file; there is no button for one that is still in it | 1,000 | 5, the two editors, the scanner | only the check and `local/menus.toml` |
 | **7** | Panels, mod widgets, modes | 700 | 6 | no |
 
 Rows 1 and 4 can be merged at once, and nothing calls them. If time runs out, stop after 5 or after 6.
@@ -518,12 +529,11 @@ Not planned in rows. What must be true first:
 | --- | --- | --- |
 | 1 | May `packages/protocol/` get section 6.15, its vectors and the changed lines of 1.5? | **Yes.** Rows 2, 3, 5, 6 and 7 wait for it. **Allowed, and built** |
 | 2 | Do the three Peek switches join the nine settings? They open nothing by themselves, but they decide where a clicked link opens | **Not in the first step.** Adding a key later is one line |
-| 3 | May a menu entry that arrives rename or hide one of Crescent's own commands? It is what many will use menus for. A bad computer could give "Close Window" the name "New Tab" | **Yes**, and Settings lists what another computer renamed. If no, overrides stay local and row 6 is smaller |
+| 3 | May a menu entry that arrives rename or hide one of Crescent's own commands? It is what many will use menus for. A bad computer could give "Close Window" the name "New Tab" | **Yes**, and Settings lists what another computer renamed. If no, overrides stay local and row 6 is smaller. **Built as recommended**; the owner has not said it yet. To turn it round, hold every override in `MenusAdapter::List` and `Takes` |
 
 ## 10. Not verified
 
-- Rows 1, 3, 4 and 5 were built and their core tests run. The parts of rows 4 and 5 in the browser were not built with Chromium. Rows 6 and 7 were not begun, except the plain check.
-- The names and exact behaviour of the two editors and of the scanner.
+- Rows 1 and 3 to 6 were built and their core tests run. The parts of rows 4, 5 and 6 in the browser were not built with Chromium. Row 7 was not begun.
 - How long 20 commands take, and whether a Hub limits their rate.
 - What an older build shows when its queue stops on an entry command.
 - That a Hub of today ignores a parameter it does not know on `POST /v2/ops` (1.5).

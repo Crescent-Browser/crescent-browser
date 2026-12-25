@@ -1,7 +1,7 @@
 <!-- Copyright 2026 Crescent Authors. MIT License. -->
 # Sync your customizations
 
-Crescent can keep some settings of [`settings.toml`](config-folder.md#settingstoml) the same on your computers, through your personal Hub. When you change one in the file here, it changes in the file there.
+Crescent can keep some settings of [`settings.toml`](config-folder.md#settingstoml), your [rules](rules.md) and your [menus](commands.md#your-own-menus) the same on your computers, through your personal Hub. When you change one in its file here, it changes in the file there.
 
 It is off until you turn it on, on each computer: **Settings > Account > Sync my customizations**. Only that switch turns it on. There is no line for it in `settings.toml`, and no command, script, mod or shared file can press it.
 
@@ -9,7 +9,7 @@ It works on macOS and Linux. Windows does not have it yet. Your own themes have 
 
 ## What syncs
 
-Nine settings, all of them about how Crescent looks:
+Every rule of `rules.toml`, every table of `menus.toml`, and nine settings. The settings are all about how Crescent looks:
 
 | In `settings.toml` | What it is |
 | --- | --- |
@@ -20,13 +20,28 @@ Nine settings, all of them about how Crescent looks:
 | `sidebar.side`, `sidebar.edge_reveal` | the side of the sidebar, and whether it opens from the window's edge |
 | `peek.size`, `peek.dim` | the size of Peek, and how dark the page behind it gets |
 
-Only what is written in `settings.toml` syncs. A choice that you made in Settings and that is not in the file stays in its Profile.
+Only what is written in the file syncs. A choice that you made in Settings and that is not in the file stays in its Profile.
 
-**Nothing else leaves this computer this way.** Not your comments, the order of the lines, the other settings, nor anything that names a program, a file or a folder. A setting that is not in the table does not sync, even if another computer sends one.
+**Nothing else leaves this computer this way.** Not your comments, the order in the file, the other settings, the files in `local/`, nor anything that names a program, a file or a folder. A setting that is not in the table does not sync, even if another computer sends one.
+
+### Rules and menus
+
+Each rule and each table of `menus.toml` goes by itself. A group and the entries in it are separate, so you can change one here and another there.
+
+* **A new one is written at the end of the file there.** The order in the file is not synced. If it matters, give the rules or entries an `order`.
+* **A rule that arrives works as if you had typed it.** It uses names of Spaces, folders and Profiles. If a name is not there on that computer, that part of the rule does nothing, as always.
+* **`commands.jsonc` does not sync.** A menu entry that names an entry of yours, such as `user.board`, waits until the other computer has an entry with that id. It then arrives by itself.
+* **What starts a program stays here.** A menu entry is not sent when its command runs a program or a script, opens a file or an app, or is a chain with such a step. A few of Crescent's own commands count too, such as the ones that turn a SuperBoost or a mode on or off.
+* **What looks like a password or a key stays here**, for example an address with a token in it. The name of the table counts too.
+* **`local/rules.toml` and `local/menus.toml` never sync.** Use them for what is for one computer.
+
+A menu entry that came from another computer starts no program here, whatever happens later. Say `user.board` opens a page when the entry arrives, and you then change `user.board` to run a script. The entry in the menu now says that it came from another computer and may not start a program, and Return on it does nothing. To use it, make it yours: change something in its table in `menus.toml`, such as its title. The command itself, its key and its alias work as before.
+
+Another computer of yours can also give one of Crescent's commands another name, or hide it from the command bar. Settings lists those under the switch, so you can see who called it that.
 
 ## How it goes
 
-A change is sent when the file has been left alone for 10 seconds, and it arrives when the other computer next looks: every 30 seconds while the Hub answers. Only the value changes there. Its comments and everything else in the file stay.
+A change is sent when the file has been left alone for 10 seconds, and it arrives when the other computer next looks: every 30 seconds while the Hub answers. Only the value, the rule or the table changes there. The comments and everything else in the file stay. When a rule or a table goes, a comment right above it, or at the end of one of its lines, goes with it. The file as it was is in `config-backups/`.
 
 * The file as it was is kept in [`config-backups/`](config-folder.md#config-backups-and-sync-marker).
 * The change is in [Changes](changes.md) as **sync**, and you can undo it there. An undo is an edit like any other, so it goes to your other computers too.
@@ -35,16 +50,18 @@ A change is sent when the file has been left alone for 10 seconds, and it arrive
 
 ## When Crescent asks
 
-Crescent never decides by the time of a change. It asks in **Settings > Account**, and until you answer, nothing is written or sent for that setting.
+Crescent never decides by the time of a change. It asks in **Settings > Account**, and until you answer, nothing is written or sent for that setting, rule or table. Each file has its own questions.
 
 **It is different here and there.** You changed it on two computers, or it differed when you turned sync on. The question shows both values.
 
 * **Use the others'** changes it on this computer.
 * **Use this computer's** changes it on your other computers.
 
+Crescent also asks this about a group of `menus.toml` that another computer took out while something in it stays here, for example an entry that you changed. The group and what is in it are then one question.
+
 **It is gone from the file here.** You took the line out.
 
-* **Remove on all computers** takes it out of the file everywhere. The setting is then what each Profile has, or the default.
+* **Remove on all computers** takes it out of the file everywhere. A setting is then what each Profile has, or the default.
 * **Put them back** writes it into the file here again.
 
 An answer is for exactly the values that you see. If one of them changes before you press the button, nothing happens and Crescent asks again. A question is answered once: with Settings open in two windows, the first press counts.
@@ -67,13 +84,21 @@ It also stands still in [safe mode](config-folder.md), while your Hub is being m
 
 | Settings says | What it means |
 | --- | --- |
-| Settings: 7 synced, 1 waiting | how many of the nine are in the file and the same everywhere |
+| Settings: 7 synced, 1 waiting | how many of the nine are in the file and the same everywhere. Rules and Menus have a line of their own |
 | Waits until your Hub can be reached. | it is sent later, by itself |
 | A change was being written in the config folder that had this name before … | Crescent was stopped while it wrote, and since then another folder has taken the place of that one. Put the first one back. If it is gone for good, quit Crescent and delete `Crescent Entry Sync.json` in Crescent's data folder: Crescent then asks about everything that differs |
 | Has a mistake, so it is not sent. | Crescent cannot read the value; `crescent config check` says why |
+| Names a program on this computer. | the menu entry's command starts a program, so the entry stays here |
+| Taken out on your other computers. It names a program on this computer … | your other computers do not take out what starts a program here; take it out of `menus.toml` yourself if you do not want it |
+| Looks like it holds a secret. | take the secret out, and it is sent. If it is in the name of the table, Settings shows only its first characters: `ghp_…` |
+| Names a command that is not on this computer. | add the entry to `commands.jsonc` here, or correct the name |
+| The group it is in is missing, or is held back itself. | it follows when its group is there |
+| Past the most entries that Crescent reads from this file. | 200 rules, or 500 tables in `menus.toml` |
+| No group any more on your other computers, but entries in it are still here. | the group was removed there, or its table became an entry. Move the entries out of it in `menus.toml`, or remove them. Then it changes here too, by itself |
+| From your other computers: tab.archive is called “Done” | another computer renamed or hid this command; change it in `menus.toml` |
 | Your other computer's version needs a newer Crescent. | update Crescent here |
 | Written in a way Crescent does not change. | for example a whole section on one line in braces; write it as in the example file |
 | You have reached the limit for synced customizations. | take some out on all computers |
 | Your library is full, so this was not synced. | remove something large that syncs, and it goes |
 
-`config-status.json` in Crescent's data folder has the same under `entrySync`: each setting with `synced` and, where there is one, a `reason` and a `message`; the names that are asked about in `differs` and `gone`; and `problem`. It has no values.
+`config-status.json` in Crescent's data folder has the same under `entrySync`: each setting, rule (`rule.figma`) and table (`menu.work.ci`) with `synced` and, where there is one, a `reason` and a `message`; the names that are asked about in `differs` and `gone`; and `problem`. It has no values.

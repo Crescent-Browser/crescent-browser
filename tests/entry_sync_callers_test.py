@@ -61,7 +61,7 @@ class EntrySyncCallersTest(unittest.TestCase):
         self.assertEqual(makers, {"desktop.cc": 3, "desktop_replica.cc": 3, "entry_rows.cc": 1})
 
     def test_one_object_runs_the_state_machine(self):
-        self.assertEqual(naming(r"\bEntryHost\b", lambda name: name.startswith(CORE)), [BROWSER + "entry_sync_host.h"])
+        self.assertEqual(naming(r"\bEntryHosts?\b", lambda name: name.startswith(CORE)), [BROWSER + "entry_sync_host.h"])
         self.assertEqual(naming(r"make_unique<EntrySyncHost>|\bnew EntrySyncHost\b", is_test), [BROWSER + "theme_sync_browser.cc"])
         self.assertEqual(naming(r"\bAskReplicaForEntries\(", lambda name: name.startswith(CORE) or is_test(name)), [BROWSER + "config_sync_glue.cc"])
 

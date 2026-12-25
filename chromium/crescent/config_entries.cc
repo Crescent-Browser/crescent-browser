@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <functional>
 #include <iterator>
+#include <map>
 #include <utility>
 
 #include "base/files/file_util.h"
@@ -14,7 +15,13 @@
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/string_util.h"
 #include "base/time/time.h"
+#include "base/values.h"
+#include "components/prefs/pref_service.h"
 #include "crescent/config_sync_files.h"
+#include "crescent/link_file_routes.h"
+#include "crescent/workspace_prefs.h"
+#include <native/core/config/menus_map.h>
+#include <native/core/config/rules_map.h>
 #include <native/core/config/settings_map.h>
 #include <native/core/fs/fs.h>
 #include <native/core/sync/entry_host.h>
@@ -31,8 +38,8 @@ constexpr char kFolderAway[] = "The config folder is not there, so nothing in it
 constexpr char kFolderReplaced[] = "Another config folder was put in the place of this one. It is looked at again shortly.";
 constexpr char kMarkerNotRead[] = "Crescent’s marker in the config folder (.sync-marker) could not be read, so it cannot be told which folder this is";
 constexpr char kMarkerNotWritten[] = "Crescent’s marker in the config folder (.sync-marker) could not be written. Is the folder read-only?";
-constexpr char kNotesNotKnown[] = "What Crescent remembers of your synced settings is missing or old, and it is not known yet what your other computers have";
-constexpr char kNotesNotSaved[] = "What Crescent remembers of your synced settings could not be saved";
+constexpr char kNotesNotKnown[] = "What Crescent remembers of your synced customizations is missing or old, and it is not known yet what your other computers have";
+constexpr char kNotesNotSaved[] = "What Crescent remembers of your synced customizations could not be saved";
 
 // The notes on the disk. The folder was chosen by the browser, and may be reached through a link of the person's; the file itself may not be one.
 class NotesFile {
@@ -47,13 +54,13 @@ class NotesFile {
       case sync::EntryNotesRead::kOk:
         return {};
       case sync::EntryNotesRead::kNewer:
-        return "What Crescent remembers of your synced settings was written by a later version";
+        return "What Crescent remembers of your synced customizations was written by a later version";
       case sync::EntryNotesRead::kDamaged:
-        return "What Crescent remembers of your synced settings is damaged";
+        return "What Crescent remembers of your synced customizations is damaged";
       case sync::EntryNotesRead::kUnreadable:
         break;
     }
-    return "What Crescent remembers of your synced settings could not be read";
+    return "What Crescent remembers of your synced customizations could not be read";
   }
   bool Save(sync::EntryNotes* notes) const { return sync::SaveEntryNotesFile(folder_, name_, notes); }
 
@@ -227,14 +234,40 @@ ConfigEntriesWritten& ConfigEntriesWritten::operator=(const ConfigEntriesWritten
 ConfigEntriesWritten& ConfigEntriesWritten::operator=(ConfigEntriesWritten&&) = default;
 ConfigEntriesWritten::~ConfigEntriesWritten() = default;
 
-std::unique_ptr<sync::EntryAdapter> ConfigEntryAdapter(const std::string& file) {
-  return file == config::kSettingsFileName ? sync::MakeSettingsAdapter() : nullptr;
+std::unique_ptr<sync::EntryAdapter> ConfigEntryAdapter(const std::string& file, sync::EntryCommands commands) {
+  if (file == config::kSettingsFileName) return sync::MakeSettingsAdapter();
+  if (file == config::kRulesFileName) return sync::MakeRulesAdapter(FileRouteNormalizer());
+  if (file == config::kMenusFileName) return sync::MakeMenusAdapter(std::move(commands));
+  return nullptr;
+}
+
+bool ReadWithCommands(const std::string& file) { return file == config::kMenusFileName; }
+
+std::optional<sync::EntryCheckpoint> ReadEntryCheckpoint(const PrefService* local_state) {
+  if (!local_state || !local_state->FindPreference(kEntrySyncPref)) return std::nullopt;
+  const base::DictValue& stored = local_state->GetDict(kEntrySyncPref);
+  const std::string* const id = stored.FindString("id");
+  const std::string* const count = stored.FindString("count");
+  int64_t number = 0;
+  if (!id || id->empty() || !count || !base::StringToInt64(*count, &number)) return std::nullopt;
+  return sync::EntryCheckpoint{*id, number};
+}
+
+std::set<std::string> ArrivedConfigMenuNodes(const base::FilePath& notes_file, const std::optional<sync::EntryCheckpoint>& checkpoint, const config::Value& shared, const config::Value& local) {
+  sync::EntryNotes notes;
+  bool known = NotesFile(notes_file).Load(&notes).empty();
+  if (known) {
+    const sync::EntryNotesCheck check = sync::CheckEntryNotes(checkpoint, std::nullopt, std::string(), &notes);
+    known = check == sync::EntryNotesCheck::kGood || check == sync::EntryNotesCheck::kFirstUse;
+  }
+  const sync::providers::OpenSslCrypto provider;
+  return sync::ArrivedMenuNodes(sync::Crypto(provider.table()), known ? &notes : nullptr, shared, local);
 }
 
 ConfigEntriesRead ReadConfigEntries(const base::FilePath& config_folder, const std::string& file, const base::FilePath& notes_file, const ConfigEntriesKnown& known, ConfigSaves* saves,
-                                    const ConfigEntriesCancel* cancel) {
+                                    const ConfigEntriesCancel* cancel, const sync::EntryCommands& commands) {
   ConfigEntriesRead read;
-  const std::unique_ptr<sync::EntryAdapter> adapter = ConfigEntryAdapter(file);
+  const std::unique_ptr<sync::EntryAdapter> adapter = ConfigEntryAdapter(file, commands);
   if (!adapter) {
     read.problem = file + kNoAdapter;
     return read;
@@ -308,15 +341,16 @@ ConfigEntriesWritten WriteConfigEntries(const base::FilePath& config_folder,
                                         const std::string& file,
                                         const base::FilePath& notes_file,
                                         const ConfigEntriesRead& read,
-                                        const std::vector<sync::EntryStep>& steps,
-                                        const ConfigEntriesCancel* cancel) {
+                                        const std::vector<sync::EntryStep>& planned_steps,
+                                        const ConfigEntriesCancel* cancel,
+                                        const sync::EntryCommands& commands) {
   ConfigEntriesWritten written;
   if (GivenUp(cancel)) {
     written.result.outcome = sync::EntryWrite::kChanged;
     written.result.detail = "the pass that planned this was given up";
     return written;
   }
-  const std::unique_ptr<sync::EntryAdapter> adapter = ConfigEntryAdapter(file);
+  const std::unique_ptr<sync::EntryAdapter> adapter = ConfigEntryAdapter(file, commands);
   if (!adapter) {
     written.problem = file + kNoAdapter;
     return written;
@@ -343,6 +377,9 @@ ConfigEntriesWritten WriteConfigEntries(const base::FilePath& config_folder,
     written.result.detail = "the config folder came or went since the plan was made";
     return written;
   }
+  const sync::providers::OpenSslCrypto crypto;
+  std::map<std::string, std::string> held;
+  const std::vector<sync::EntryStep> steps = sync::WritableEntrySteps(crypto.table(), *adapter, read.file, planned_steps, &held);
   sync::EntryNotes planned = written.notes;
   // (Notes without a marker are of a folder that was not there at the read. It is marked at the next one.)
   const bool moves = sync::EntryBasesMove(steps, planned);
@@ -373,6 +410,7 @@ ConfigEntriesWritten WriteConfigEntries(const base::FilePath& config_folder,
   }
   if (std::ranges::none_of(steps, &ChangesTheFile)) {  // and no folder is made for nothing
     written.result.outcome = sync::EntryWrite::kNothing;
+    written.result.held = std::move(held);
     return written;
   }
   if (opened == fs::OpenResult::kMissing && base::CreateDirectory(config_folder)) folder = fs::Folder::Open(config_folder.value(), &opened);
@@ -380,12 +418,12 @@ ConfigEntriesWritten WriteConfigEntries(const base::FilePath& config_folder,
     written.problem = kFolderClosed;
     return written;
   }
-  const sync::providers::OpenSslCrypto crypto;
   std::string not_marked;  // the read that settles it says it, if it still is so then
   written.result = sync::WriteEntryFile(
       folder, config_folder.value(), crypto.table(), *adapter, read.file, steps, [&] { return KeepConfigCopy(config_folder, file, base::Time::Now(), &folder).Ok(); },
       Aside(config_folder, file, folder, &written.set_aside), [&kept](sync::EntryNotes* next) { return kept.Save(next); }, &written.notes,
       [cancel] { return !GivenUp(cancel); }, Marks(config_folder, folder, &not_marked));
+  written.result.held.merge(held);
   return written;
 }
 
@@ -395,9 +433,10 @@ ConfigEntryNotes NoteConfigEntrySend(const base::FilePath& config_folder,
                                      const std::optional<sync::EntryCheckpoint>& checkpoint,
                                      const std::optional<fs::Identity>& read_from,
                                      const sync::EntryNoteChange& change,
-                                     const ConfigEntriesCancel* cancel) {
+                                     const ConfigEntriesCancel* cancel,
+                                     const sync::EntryCommands& commands) {
   ConfigEntryNotes noted;
-  const std::unique_ptr<sync::EntryAdapter> adapter = ConfigEntryAdapter(file);
+  const std::unique_ptr<sync::EntryAdapter> adapter = ConfigEntryAdapter(file, commands);
   if (!adapter) {
     noted.problem = file + kNoAdapter;
     return noted;
@@ -423,15 +462,17 @@ std::function<bool()> ConfigEntryStillSends(const base::FilePath& config_folder,
                                             const std::optional<fs::Identity>& read_from,
                                             const sync::RecordMarker& marker,
                                             const sync::EntryStep& step,
-                                            scoped_refptr<ConfigEntriesCancel> cancel) {
-  return [config_folder, file, read_from, marker, step, cancel] {
+                                            scoped_refptr<ConfigEntriesCancel> cancel,
+                                            sync::EntryCommands commands) {
+  return [config_folder, file, read_from, marker, step, cancel, commands = std::move(commands)] {
     if (GivenUp(cancel.get())) return false;
-    const std::unique_ptr<sync::EntryAdapter> adapter = ConfigEntryAdapter(file);
+    const std::unique_ptr<sync::EntryAdapter> adapter = ConfigEntryAdapter(file, commands);
     fs::Folder folder;
     std::optional<sync::RecordMarker> found;
     std::string problem;
     if (!adapter || !OpenMarked(config_folder, &folder, &found, &problem)) return false;
     const sync::providers::OpenSslCrypto crypto;
+    if (ReadWithCommands(file) && sync::EntryCommandFiles(crypto.table(), config_folder.value()) != commands.files) return false;
     return sync::EntryLastLook(crypto.table(), *adapter, folder, found, read_from, step, marker);
   };
 }

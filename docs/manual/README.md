@@ -18,7 +18,7 @@
 * [Code that comes from elsewhere](code-from-elsewhere.md): where a mod, SuperBoost or script from another place waits, what you are shown before you approve it, and what approving does.
 * [Changes to your config files, and undo](changes.md): what changed and who changed it, how to take a change back, what is kept and how to forget it.
 
-* [Sync your customizations](sync-customizations.md): keep nine settings of `settings.toml` the same on your computers.
+* [Sync your customizations](sync-customizations.md): keep your rules, your menus and nine settings the same on your computers.
 * [Share your setup](share-setup.md): put themes, SuperBoosts, mods, commands and keys in one file for somebody else, and add from a file that somebody gave you.
 * [When Crescent stops unexpectedly](crash-note.md): the crash note, what is in it and what never is, and how to find the cause.
 * [The command line](cli.md): start here with the `crescent` tool. Tabs, reading and acting on pages, throwaway sessions, pictures, what you are asked, how to stop a script, and exit codes.
