@@ -1569,6 +1569,12 @@
     "residency_smoke.cc": {
       "provenance": "crescent"
     },
+    "row_glide.cc": {
+      "provenance": "crescent"
+    },
+    "row_glide.h": {
+      "provenance": "crescent"
+    },
     "row_join.cc": {
       "provenance": "crescent"
     },

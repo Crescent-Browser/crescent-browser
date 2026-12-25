@@ -1871,6 +1871,43 @@ std::vector<removals::Marker> PendingPinMarkers(Profile* profile) {
   return out;
 }
 
+namespace {
+// A pin made or removed is in the session file within a moment, not after the session's 2.5 s save timer: a browser killed in between
+// (a crash, a power cut, a force quit) must not lose it. After the movement has started: this is not on the way to the first frame.
+// One request per Profile at a time, and a Profile is written early at most once a second however many pins change (a sync round or an
+// import of 500 pins writes about once a second while it lasts; each write appends only the commands since the last).
+struct EarlySave {
+  base::TimeTicks last;
+  bool queued = false;
+};
+std::map<const Profile*, EarlySave>& EarlySaves() {
+  static base::NoDestructor<std::map<const Profile*, EarlySave>> saves;
+  return *saves;
+}
+void SaveSessionSoon(Profile* profile) {
+  EarlySave& save = EarlySaves()[profile];
+  if (save.queued) return;
+  save.queued = true;
+  const base::TimeDelta delay = std::max(base::Milliseconds(100), base::Seconds(1) - (base::TimeTicks::Now() - save.last));
+  base::SingleThreadTaskRunner::GetCurrentDefault()->PostDelayedTask(
+      FROM_HERE,
+      base::BindOnce(
+          [](const Profile* key, base::WeakPtr<Profile> profile) {
+            if (!profile) {
+              EarlySaves().erase(key);
+              return;
+            }
+            EarlySave& save = EarlySaves()[key];
+            save.queued = false;
+            save.last = base::TimeTicks::Now();
+            if (auto* service = SessionServiceFactory::GetForProfileIfExisting(profile.get()))
+              service->SaveNowAndReply(base::DoNothing());
+          },
+          profile, profile->GetWeakPtr()),
+      delay);
+}
+}  // namespace
+
 void NotifyPinChanged(content::WebContents* contents, PinChangeKind kind) {
   if (!contents) return;
   Profile* profile = Profile::FromBrowserContext(contents->GetBrowserContext());
@@ -1890,6 +1927,7 @@ void NotifyPinChanged(content::WebContents* contents, PinChangeKind kind) {
   } else if (PinReportReplaces(same->kind, same->facts.pinned, kind, note.facts.pinned)) {
     *same = std::move(note);
   }
+  if (kind == PinChangeKind::kPin || kind == PinChangeKind::kPinnedHere) SaveSessionSoon(profile);
   // A moment later: the tab strip has settled (a tab made a pin is moved into
   // the pinned part after the stash is written), and a burst is one pass.
   PostFlush(base::Milliseconds(150));

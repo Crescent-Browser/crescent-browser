@@ -43,6 +43,7 @@
 #include "crescent/pin_state.h"
 #include "crescent/window_pins.h"
 #include "base/functional/bind.h"
+#include "base/trace_event/trace_event.h"
 #include "base/scoped_observation.h"
 #include "chrome/browser/profiles/profile_manager.h"
 #include "chrome/browser/profiles/profile_manager_observer.h"
@@ -370,6 +371,7 @@ void UpdateDockIcon(Profile* profile) {
 #endif
 }
 void PlayInteractionFeedback(Profile* profile, bool reorder) {
+  TRACE_EVENT0("views", "Crescent.PlayInteractionFeedback");
 #if BUILDFLAG(IS_MAC)
   if (!profile) return;
   const auto [sound, haptic] = InteractionFeedbackOptions(profile->GetPrefs(), reorder);
