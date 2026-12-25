@@ -1019,11 +1019,13 @@ bool RecoverLostIds(const crescent::sync::PublishSnapshot& snapshot, const std::
       }
     }
     if (!unsure) continue;
-    // Something the record has was not found, and there is something here of that kind that nobody knows, or a deletion of a thing nobody knows: they may be the same.
+    // Something the record has was not found, and there is something here of that kind that nobody knows, or a deletion of a thing nobody knows: they may be the same. Not so, while the ids are there, for a
+    // thing with an id of this browser's own making ("<Profile>_<its id here>"): it would be here under that id, so it is simply gone.
+    const auto made_here = [&](const std::string& id) { return id.starts_with(profile + "_") && base::Uuid::ParseLowercase(id.substr(profile.size() + 1)).is_valid(); };
     const auto marked = marked_things.find(profile);
     const bool unknown_deletion = marked != marked_things.end() && marked->second.size() > named_found.size();
     for (const auto& one : lost) {
-      if (found.contains(one.first)) continue;
+      if (found.contains(one.first) || (!ids.lost() && made_here(one.first))) continue;
       if (unknown_deletion || std::ranges::any_of(fresh, [&](const auto& here) { return here.second->type == one.second->type && !taken.contains(here.first); })) unsure->insert(profile);
     }
   }

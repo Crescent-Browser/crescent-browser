@@ -414,8 +414,8 @@ inline bool IsRealSpace(const crescent::sync::PublishSnapshot& snapshot, const c
 // may have made since: such a node stays separate (it is sent as a new thing, and the Hub's own comes back here as at a first join; at worst a second copy, never two things taken for one). A round in which the
 // ids were not lost matches nothing, since no node of the browser has the id of a thing the Hub has. Nothing is changed in the browser, nothing is sent: the caller saves `ids` and ends the round
 // (docs/plans/removals-without-questions.md, 7.8). `snapshot` is the browser as it reads now (covered Profiles only), `profiles` the Hub Profiles this computer speaks for. True when `ids` changed.
-// `unsure`, when given, gets the Profiles of which something the record has was not found again while something here is unknown: that may be the same thing under another id. Of a Profile that is only listed the
-// Spaces are looked at.
+// `unsure`, when given, gets the Profiles of which something the record has was not found again while something here is unknown: that may be the same thing under another id (not a thing
+// with an id of this browser's own making, while the ids are there). Of a Profile that is only listed the Spaces are looked at.
 bool RecoverLostIds(const crescent::sync::PublishSnapshot& snapshot, const std::set<std::string>& profiles, NodeIds& ids, const std::map<std::string, crescent::sync::HubNode>& hub, const std::string& record,
                     const std::map<std::string, std::set<std::string>>& marked_things, base::FunctionRef<void(base::DictValue)> trace, std::set<std::string>* unsure = nullptr);
 // RecoverLostIds, Profile by Profile, in every round: ids.json may be lost, or a day old (a copy that was put back). `all`: everything that can be read, with or without a window (once in each run, and while

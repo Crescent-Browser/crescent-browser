@@ -2184,6 +2184,19 @@ void LostIdsAreMatchedByIdAlone() {
       unknown_space.covered = {"99999999-9999-4999-8999-999999999999"};
       Check(RecoverIdsByProfile(unknown_space, unknown_space.covered, {kProfile}, unknown, hub, record_text, {}, trace) && unknown.unrecovered() == std::set<std::string>{kProfile}, "and one that lacks a Space and has an unknown one waits for its window");
       Check(!RecoverIdsByProfile(unknown_space, unknown_space.covered, {kProfile}, unknown, hub, record_text, {}, trace), "which is said once: the next round changes nothing");
+      // A page of this browser's own making that is gone with no note is gone: what is new beside it does not wait. With the whole file lost it might be the same page, and waits.
+      const std::string own = std::string(kProfile) + "_77777777-7777-4777-8777-777777777777";
+      crescent::sync::Published own_record = crescent::sync::Published::Parse(record_text);
+      own_record.entries[own] = own_record.entries[hub_pin];
+      auto own_hub = hub;
+      own_hub[own] = own_hub[hub_pin];
+      const PublishSnapshot beside = snapshot_with({node(hub_space, "space", kProfile, "Reading", ""), node(hub_pin, "pin", std::string(kProfile) + "_" + hub_space, "A", "https://example.com/a"), node("pin-since", "pin", std::string(kProfile) + "_" + hub_space, "B", "https://example.com/b")});
+      for (const bool lost_whole : {false, true}) {
+        NodeIds some;
+        some.set_lost(lost_whole);
+        RecoverIdsByProfile(beside, {}, {kProfile}, some, own_hub, own_record.Serialize(), {}, trace);
+        Check(some.unrecovered().empty() != lost_whole, lost_whole ? "with the file lost, one page gone and one new: the Profile waits" : "with the ids there, a page of its own that is gone and a new one: it goes on");
+      }
       NodeIds whole;
       whole.set_lost(true);
       RecoverIdsByProfile(all, {}, {kProfile}, whole, hub, record_text, marked, trace);
