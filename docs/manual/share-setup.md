@@ -47,10 +47,11 @@ You can close the window while it is adding. It goes on, and the line in Setting
 
 ## If something does not work
 
+* **There is no Share your setup in Settings** on Windows. Crescent for Windows can neither make such a file nor add from one yet.
 * **The buttons are off** in [safe mode](config-folder.md#safe-mode), and in a copy of Crescent that was started with its own `--user-data-dir` and uses your usual config folder. The line below them says which. They are not shown in a private or a Guest window.
 * **"Nothing can be shared now"** means that Crescent could not find out where your home folder is, for example because the server that knows the accounts does not answer. It cannot look for the path in your files then. Try again later.
 * **"… is in place, but the disk did not confirm that it is saved"** means that the item was added, and that a crash or a power cut now could take it back. Look whether it is still there when your computer has started again.
-* **"… cannot be used"** means that the file is damaged, was changed by hand in a wrong way, or is larger than 16 MB. Nothing of it is read then.
+* **"… cannot be used"** means that the file is damaged, was changed by hand in a wrong way, is larger than 16 MB, has more than 200 items, or has more than 500 files in one theme or SuperBoost. Nothing of it is read then.
 * **A command with an alias is refused, or a theme is, because something is not known.** Crescent must know the search words and themes of all your Profiles, so that nothing new gets in their way. The search words of a Profile are known only when it is open. Open a window of each Profile and try again.
 * **A window names a folder called `.crescent-adding-…`** in `themes/` or `superboosts/`. Crescent stopped while it was adding something. It removes such a folder by itself when nothing but its own files is in it. This one has something else in it, or a file that was changed or cut short, so it stays. Look at it, and remove it yourself. Until then nothing in it is used.
 * **A mistake in one of your config files** can stop commands and keys from being added. The reason names the file. See [When something is wrong](config-folder.md#when-something-is-wrong).

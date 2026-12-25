@@ -24,6 +24,8 @@ Each file is optional. A file holds only what you want different; everything els
 
 Changes are picked up while Crescent runs, [themes](themes.md#change-a-theme-while-crescent-runs) included. There is no need to restart.
 
+Below, each file says when Crescent writes it. One thing holds for all of them: when you take a change back in **Settings > Advanced > Changes**, Crescent writes the older text into the file ([Changes](changes.md#taking-a-change-back)).
+
 ### themes/
 
 Your own themes, one folder each: `themes/<name>/crescent.toml`. See [Themes](themes.md).
@@ -38,7 +40,7 @@ Templates that turn your theme into files other apps read: `themed/<name>.tpl`, 
 
 ### modes/
 
-Settings, rules and widgets that are turned on together, one file each: `modes/<name>.toml`. See [Modes](modes.md). Crescent never writes in this folder.
+Settings, rules and widgets that are turned on together, one file each: `modes/<name>.toml`. See [Modes](modes.md). Crescent writes in this folder only for what your other computers send while you [sync your customizations](sync-customizations.md#modes), and when you take a change back in [Changes](changes.md).
 
 ### settings.toml
 
@@ -99,7 +101,7 @@ pin_to = "Work/Reviews"
 tag = ["+work"]
 ```
 
-The whole file is described in [Rules](rules.md). A rule that sets `space` comes before `links.toml`. Crescent writes `rules.toml` only for **Copy example** and **Reset…** (when you ask) and when a new version's migration replaces an example you have not changed (see [Updates](#updates)).
+The whole file is described in [Rules](rules.md). A rule that sets `space` comes before `links.toml`. Crescent writes `rules.toml` only for **Copy example** and **Reset…** (when you ask), for what your other computers send while you [sync your customizations](sync-customizations.md#rules-and-menus), and when a new version's migration replaces an example you have not changed (see [Updates](#updates)).
 
 ### layout.toml
 
@@ -140,9 +142,9 @@ Type `gh crescent` in the command bar and press Return. That is a `url` entry.
 
 `open` names a page and where it goes (`tab`, `background`, `split` or `window`, and a Space's name), or a file or folder (`{path:name}`, `{home}`, `~/…` or a full path). `steps` is a short list of Crescent's own commands, other entries and small objects, run one after another. `run` is your own program, with no shell, named as `scripts/name`, `{path:name}` or a full path, never a bare name such as `gh`. The four run, from the command bar and from a key. A fifth kind, `provider` (live results), lists what your own program prints as you type after its alias in the command bar; it has no key. `crescent config check` checks all five. A `{path:name}` this computer does not have is kept, and the check says to choose that folder in [`local/paths.toml`](#localpathstoml). See [Commands](commands.md) for what each kind does and what a notice says.
 
-A program in `scripts/` starts only while **Run my programs** is on (Settings > Advanced > Programs) and it meets the rules in [Programs Crescent runs](programs.md). Commands (`run` entries) and Live Folders filled by a program ([Live Folders](live-folders.md)) start them. Nothing looks a program up on `PATH`. The note [scripts/README](../../chromium/crescent/defaults/scripts/README) that comes with Crescent says where a script goes and what it gets. Crescent ships no scripts and never writes into `scripts/`.
+A program in `scripts/` starts only while **Run my programs** is on (Settings > Advanced > Programs) and it meets the rules in [Programs Crescent runs](programs.md). Commands (`run` entries) and Live Folders filled by a program ([Live Folders](live-folders.md)) start them, and so do your [pages](pages.md) while they are shown. Nothing looks a program up on `PATH`. The note [scripts/README](../../chromium/crescent/defaults/scripts/README) that comes with Crescent says where a script goes and what it gets. Crescent ships no scripts and never writes into `scripts/`.
 
-Settings never changes this file. Crescent writes it only for **Copy example** and **Reset…** (when you ask) and when a new version's migration replaces an example you have not changed (see [Updates](#updates)).
+Crescent writes `commands.jsonc` only for **Copy example** and **Reset…** (when you ask), when you press **Add**, **Change** or **Remove** for a [command of another computer](sync-customizations.md#commands), when you add a command from a [shared file](share-setup.md#add-from-a-file), and when a new version's migration replaces an example you have not changed (see [Updates](#updates)).
 
 ### menus.toml
 
@@ -201,7 +203,7 @@ Your own keyboard shortcuts, one line for each key:
 "Mod+Shift+J" = ""          # this key does nothing
 ```
 
-[Keyboard shortcuts](keybindings.md#your-own-file) describes the whole file: sections for each system, the key names, presets, and the keys the system keeps. **Settings > Shortcuts** shows these keys and writes its changes here, into this computer's own section ([how](keybindings.md#the-file-and-settings--shortcuts)).
+[Keyboard shortcuts](keybindings.md#your-own-file) describes the whole file: sections for each system, the key names, presets, and the keys the system keeps. **Settings > Shortcuts** shows these keys and writes its changes here, into this computer's own section ([how](keybindings.md#the-file-and-settings--shortcuts)). Keys that you add from a [shared file](share-setup.md#add-from-a-file) are written here too.
 
 ### pages/ and pages.toml
 
@@ -340,7 +342,7 @@ notes   = "~/Documents/Notes"
 
 A name is lowercase letters, digits, `-` and `_`, starting with a letter or digit, at most 32 bytes. At most 100 names. A value is an absolute path or starts with `~/`. A path cannot contain `..`.
 
-Nothing in the browser uses a place yet. `crescent config check` reports a name or a path it will not accept. An unknown `{path:name}` in a later file is left unused until this computer has that name, rather than failing the whole file.
+A place can be used where a file of yours names a folder, a file or a program: in a [command](commands.md) that opens a file or runs a program, and in a [download rule](downloads.md), for example. The page about each file says where it may stand. `crescent config check` reports a name or a path it will not accept. An entry with a `{path:name}` that this computer does not have waits until you add the name here. The rest of its file still works.
 
 ### local/themed.toml
 

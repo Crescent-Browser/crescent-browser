@@ -1,5 +1,19 @@
 # Implementation status — 2026-11-13
 
+## The manual says what the code does (2026-12-25, branch `v0.2/manual-corrections`)
+
+**Only the manual and the shipped skills changed. No code did.** Each correction was read against the code; nothing was tried in a running browser.
+
+- **Who writes a file:** `config-folder.md`, `commands.md` and the skills name sync, shared files and an undo beside **Copy example** and **Reset…**.
+- **What is used now:** places of `local/paths.toml`, rules in a mode, download rules, and the theme's variables on a page with a SuperBoost. The pages said "not yet" or "never".
+- **Limits that were not said:** a sync question (ten entries whole, forty names, one answer for all), a shared file (200 items, 500 files in one), the script activity in Settings (ten groups of eight lines), `pages.toml` (64 entries), `page.toml` (64 KiB), `unwatched` (20,000 addresses of a site), a redirect from a secret address (same origin), and the 10 MiB that all boosts share.
+- **What is deleted and what stays:** a removed mod's saved data goes; a removed boost's stays.
+- **Smaller:** `get html` is not among the requests that work, `Mod+Alt+N` in the `"chrome"` preset, the source "shared file" in Changes, and the list of files that `crescent config check` reads.
+
+**Checks.** `npm test` (886), the Python tests (1,128, 11 skipped; one fails, the ad-hoc pipeline of `build_release_test`, which this change does not touch), `tools/check-provenance.mjs`, and every link in the changed manual pages. **`crescent_cli`, which compares `agents.md` and `cli.md` with the tool, was not built or run.**
+
+**Left for the code.** The comment of the example `defaults/pages/morning/page.toml` says that `{secret:NAME}` addresses are not built; they are. The headers of `pages_map.h` and `commands_map.h` have similar old lines. `crescent commands --json` lists "It was read." for `get html`, which always answers `unsupported`.
+
 ## The browser reads all of `local/` (2026-12-25, `docs/plans/v0.2/files-and-rules.md` 0.4, branch `v0.2/local-overlays`)
 
 **`local/commands.jsonc`, `local/live-folders.toml` and `local/downloads.toml` count in the browser now, as `local/menus.toml`, `local/rules.toml` and `local/layout.toml` did.** The core is tested. **Nothing of the browser's part was compiled with Chromium, no smoke ran, and the live check never ran.** A syntax check against Chromium's own headers was clean for the changed sources and smokes, but not done for `command_bar.cc`, `settings_view.cc`, `download_rules.cc` and `live_folders.cc`. `packages/protocol/` and `crescent_sync.h` did not change.

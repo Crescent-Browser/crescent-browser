@@ -110,7 +110,7 @@ Crescent never decides by the time of a change. It asks in **Settings > Account*
 
 It never asks about something that stays on this computer: what starts a program, a mode with a setting that does not sync, or what looks like a secret. Whatever your other computers do with it, it stays here as it is, and Settings says why.
 
-**It is different here and there.** You changed it on two computers, or it differed when you turned sync on. The question shows both values.
+**It is different here and there.** You changed it on two computers, or it differed when you turned sync on. The question shows both versions.
 
 * **Use the others'** changes it on this computer.
 * **Use this computer's** changes it on your other computers.
@@ -122,7 +122,16 @@ Crescent also asks this about a group of `menus.toml` that another computer took
 * **Remove on all computers** takes it out of the file everywhere. A setting is then what each Profile has, or the default.
 * **Put them back** writes it into the file here again.
 
-An answer is for exactly the values that you see. If one of them changes before you press the button, nothing happens and Crescent asks again. A question is answered once: with Settings open in two windows, the first press counts.
+**One answer is for all that the question names.** All the rules that differ are one question, and all the rules that are gone are another. It is the same for settings, menus, panels, widgets and modes. You cannot answer for one rule and not for the next. To do that, edit the file yourself first, so that the rule is the same on both computers.
+
+**A long question is cut short.** It shows the first ten with what they say, then the names of up to forty more, and then only how many are left. A long text is cut and ends with “…”. Where a table differs, it shows at most three of the lines that differ. Your answer still holds for all of them, also for what is not shown. To read everything before you answer:
+
+* The names of all are in `config-status.json`, under `entrySync`, in `differs` and `gone` ([Messages](#messages)).
+* What this computer has is in its own file, such as `rules.toml`. What the others have is in the same file on the other computer.
+
+Commands are not cut like this: each one has its own card, which shows all of it.
+
+An answer is for exactly the versions that the question was made from. If one of them changes before you press the button, nothing happens and Crescent asks again. A question is answered once: with Settings open in two windows, the first press counts.
 
 Crescent also asks about everything that differs, and about everything that your other computers have and the file here lacks, after you put back an older copy of your config folder or put another folder in its place, and when it lost its own notes. The first time you turn sync on it does not ask about what is missing here: it writes it into the file. Commands always wait.
 

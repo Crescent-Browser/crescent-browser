@@ -282,7 +282,7 @@ There are limits to this promise:
 crescent log
 ```
 
-It prints the last 200 things that scripts asked for, also those that were refused: when, which program, what, and whether it was allowed. **Settings › Advanced › Scripts** shows them too. The log holds no typed text, no page text and no full address. More is in [The script log](agents.md#the-script-log).
+It prints the last 200 things that scripts asked for, also those that were refused: when, which program, what, and whether it was allowed. **Settings › Advanced › Scripts** shows the newest of them: ten groups at most, one for each run of a script, with at most eight lines in each. A longer group ends with how many more there are. The log holds no typed text, no page text and no full address. More is in [The script log](agents.md#the-script-log).
 
 ## Changes to your config folder
 

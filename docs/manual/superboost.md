@@ -128,7 +128,7 @@ A script in its own world has a `crescent` object. Calls return promises.
 | --- | --- |
 | `crescent.vars` (the `[vars]` of `boost.toml`) | nothing |
 | `crescent.theme.get()` | nothing |
-| `crescent.storage.get(key)`, `.set(key, value)`, `.remove(key)` | nothing. Each boost has its own, up to 1 MiB |
+| `crescent.storage.get(key)`, `.set(key, value)`, `.remove(key)` | nothing. Each boost has its own, up to 1 MiB, and all boosts of a Profile together have 10 MiB |
 | `crescent.spaces.list()`, `.getActive()` | `spaces.read` |
 | `crescent.spaces.switch(id)` | `spaces.switch` |
 | `crescent.tabs.list()`, `.getSpace(id)` | `tabs.read` |
@@ -137,6 +137,8 @@ A script in its own world has a `crescent` object. Calls return promises.
 | `crescent.pins.add({tabId, folder})` | `pins.write` |
 | `crescent.folders.list()` | `folders.read` |
 | `crescent.onCommand.addListener(name => …)` | nothing |
+
+**What a boost has saved stays when you remove the boost.** It is kept in the Profile under the boost's folder name, and it goes on taking room of the 10 MiB. A boost that you later give the same folder name finds it again. To delete it, let the script call `crescent.storage.remove(key)` for each key before you remove the folder.
 
 The limit on how often Crescent is asked to open, pin or switch is one for all boosts together.
 

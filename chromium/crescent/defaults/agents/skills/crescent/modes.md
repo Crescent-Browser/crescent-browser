@@ -10,7 +10,7 @@ title = "Focus"                  # optional; the file's name otherwise
 [settings.sidebar]               # settings of settings.toml, except those listed below
 side = "right"
 
-[rule.quiet-x]                   # a rule, written as in rules.toml (the browser does not apply rules yet)
+[rule.quiet-x]                   # a rule, written as in rules.toml
 site = "x.com"
 keep_loaded = false
 

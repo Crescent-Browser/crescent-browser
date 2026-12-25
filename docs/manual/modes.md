@@ -32,7 +32,7 @@ hidden = true
 ```
 
 * **Settings.** A setting the mode writes wins over `settings.toml` and over what each Profile chose. Settings shows "Set by the mode Focus" under it and its control is off. A setting the mode does not write is yours as usual.
-* **Rules.** A rule with the id of one of yours takes its place. `disabled = true` switches yours off. The mode's other rules come before all of yours. As [rules](rules.md) says, the browser does not act on rules yet.
+* **Rules.** A rule with the id of one of yours takes its place. `disabled = true` switches yours off. The mode's other rules come before all of yours.
 * **Widgets.** A widget with the id of one of yours takes its place; a new one is added; `hidden = true` hides one. The limits of `layout.toml` hold, and what is over them is left out of the mode. A mode cannot run a program, so `exec` is refused.
 * **Nothing else.** A mode holds no key, command, menu, download rule or panel, and no code. What else is written is ignored and listed as a warning.
 
