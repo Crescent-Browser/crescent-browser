@@ -126,6 +126,12 @@ test('review fixes: every copy surface uses the one rule', () => {
   assert.match(crescent('keyboard_parity.cc'), /GURL CopyableTabAddress\(tabs::TabInterface\* tab\)[\s\S]*IsStashed\(contents\)[\s\S]*SavedURL\(contents\)/);
 });
 
+test('a script and a command with steps hear that a page has no link to copy', () => {
+  const run = crescent('command_bar.cc');
+  const byId = run.slice(run.indexOf('CommandByIdResult RunCommandById('), run.indexOf('void SwitchModeInWindow('));
+  assert.match(byId, /if \(IsCopyLinkCommand\(target->command\) && !CurrentPageHasLink\(browser\)\) return CommandByIdResult::kDisabled;[\s\S]*ExecuteCommand\(/);
+});
+
 test('the field follows the row\'s title colours (a row that turns active after the first click)', () => {
   assert.match(rename, /void RefreshInk\(\) \{[\s\S]*tab->IsActivated\(\)[\s\S]*tab->IsActivated\(\) && colors \? colors->GetColor\(id\) : label->GetEnabledColor\(\)[\s\S]*host->SetInk\(ink_\)/);
   assert.match(rename, /ink_timer_\.Start\(/);

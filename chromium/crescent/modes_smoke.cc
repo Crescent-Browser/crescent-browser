@@ -302,6 +302,24 @@ void EditsWhileOn() {
   Check(run.service->status_line().text.find("modes/focus.toml: the mode is off") != std::string::npos, "and the status line: " + run.service->status_line().text);
 }
 
+// The watcher waits a second for a file that an editor is replacing. A reload the person asked for does not: its answer is what is there now.
+void AReloadDoesNotWaitForADeletedMode() {
+  Files files;
+  Prefs prefs;
+  Write(files.Settings(), kSettingsText);
+  Write(files.Mode("focus"), kFocusText);
+  Run run(files, prefs);
+  Check(WaitUntil([&] { return run.Has("focus"); }), "read");
+  base::DeleteFile(files.Mode("focus"));
+  bool answered = false, there = true;
+  run.service->ReloadAllThen(base::BindLambdaForTesting([&] {
+    answered = true;
+    there = run.Has("focus");
+  }));
+  Check(WaitUntil([&] { return answered; }), "the reload answers");
+  Check(!there, "and the deleted mode is not in its answer");
+}
+
 void Restarts() {
   Files files;
   Prefs prefs;
@@ -411,6 +429,7 @@ int RunAll() {
   NoModesFolder();
   OnAndOff();
   EditsWhileOn();
+  AReloadDoesNotWaitForADeletedMode();
   Restarts();
   LinkToNowhere();
   LimitsAtTheStart();

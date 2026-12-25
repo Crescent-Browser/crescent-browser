@@ -17,6 +17,7 @@
 #include <vector>
 
 #include "base/at_exit.h"
+#include "base/command_line.h"
 #include "base/values.h"
 #include "cc/paint/paint_flags.h"
 #include "crescent/command_bar_look.h"
@@ -491,8 +492,9 @@ void CheckText() {
   Require(crescent::CommandBarLookText(look) == u"panel #102030; radius 13; outline #ffffff/41 1; line colors:#010203,#040506 1.5 all; selection edge", "its colours, place and row");
 }
 
-int main() {
+int main(int argc, char** argv) {
   base::AtExitManager at_exit;
+  base::CommandLine::Init(argc, argv);
   crescent::LoadShippedThemesForTesting();
   CheckWhose();
   CheckDefaults();

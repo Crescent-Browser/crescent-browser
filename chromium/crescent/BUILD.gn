@@ -1821,7 +1821,7 @@ executable("live_script_smoke") {
 executable("script_widgets_smoke") {
   testonly = true
   sources = [ "script_widgets_smoke.cc" ]
-  deps = [ ":config_service", "//base", "//base/test:test_support" ]
+  deps = [ ":config_service", "//base", "//base:i18n", "//base/test:test_support" ]
 }
 executable("links_file_smoke") {
   testonly = true

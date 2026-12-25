@@ -21,6 +21,7 @@
 #include "base/files/scoped_temp_dir.h"
 #include "base/functional/bind.h"
 #include "base/functional/callback.h"
+#include "base/i18n/icu_util.h"
 #include "base/memory/raw_ptr.h"
 #include "base/run_loop.h"
 #include "base/strings/string_number_conversions.h"
@@ -585,6 +586,7 @@ int main(int argc, char** argv) {
   // Not this computer's own desktop theme.
   base::CommandLine::ForCurrentProcess()->AppendSwitchASCII(crescent::kOmarchyStateDirSwitch, "/nonexistent/omarchy");
   TestTimeouts::Initialize();
+  Check(base::i18n::InitializeICU(), "ICU starts (the times are written with it)");
   OneRunForEveryWindow();
   NothingWhileNoWindowShowsIt();
   NobodyLeftToRunFor();

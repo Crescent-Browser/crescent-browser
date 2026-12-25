@@ -200,6 +200,12 @@ try {
   });
   await check('aClickOpensItsPage', async () => {
     assert.ok(!(await pages()).includes(page), 'the page was open before the click');
+    // A row has its text a moment before it has its place, and a press on a row of no size is none.
+    await waitFor(() => withViews(async ui => {
+      const find = node => nameOf(node) === 'WidgetRowView' ? [node] : (node.children || []).flatMap(find);
+      const rows = find((await ui.send('DOM.getDocument')).root);
+      return rows.length === 2 && Number(await property(ui, rows[1].nodeId, 'Height')) > 0;
+    }), 'the line has no place in the sidebar');
     await withViews(async ui => {
       const find = node => nameOf(node) === 'WidgetRowView' ? [node] : (node.children || []).flatMap(find);
       const rows = find((await ui.send('DOM.getDocument')).root);

@@ -152,8 +152,8 @@ try {
   // The entries of a file, and the keys that name them, are in use a moment after the file is read, and nothing outside says when. So a key is pressed again until it opens `page`.
   const pressed = async (name, page) => {
     const [windows, native] = name === 'F9' ? [120, 101] : [121, 109];
-    const seen = [];
-    for (let attempt = 0; attempt < 8; ++attempt) {
+    const seen = [], until = Date.now() + 25000;
+    for (let attempt = 0; Date.now() < until; ++attempt) {
       const from = served.length;
       await send('Target.activateTarget', {targetId: blank});
       for (const type of ['rawKeyDown', 'keyUp']) {
@@ -165,6 +165,7 @@ try {
       seen.push(...opened());
       if (page && opened().includes('/' + page)) return seen;
       if (!page && attempt === 2) return seen;
+      await sleep(500);  // the page as it was before the edit opens at once
     }
     throw new Error(`Ctrl+Shift+${name} did not open ${page}; it opened ${JSON.stringify(seen)}`);
   };

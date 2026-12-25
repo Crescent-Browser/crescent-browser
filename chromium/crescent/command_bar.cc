@@ -3,6 +3,7 @@
 #include "crescent/content_blocking_site.h"
 #include "crescent/command_bar.h"
 #include "crescent/link_copy.h"
+#include "crescent/keyboard_parity.h"
 #include "crescent/last_tab_navigation.h"
 
 #include "chrome/browser/ui/color/chrome_color_id.h"
@@ -4465,6 +4466,8 @@ CommandByIdResult RunCommandById(BrowserWindowInterface* browser, std::string_vi
     ShowModesInCommandBar(browser);
   } else {
     if (!chrome::IsCommandEnabled(browser, target->command)) return CommandByIdResult::kDisabled;
+    // Its key runs on every page and says when there is nothing to copy; here the next step or the script must not go on with the old clipboard.
+    if (IsCopyLinkCommand(target->command) && !CurrentPageHasLink(browser)) return CommandByIdResult::kDisabled;
     chrome::ExecuteCommand(browser, target->command);
   }
   return CommandByIdResult::kRan;

@@ -9,6 +9,7 @@
 #include "crescent/notices.h"
 #include "crescent/peek.h"
 #include "crescent/plan_end_gate.h"
+#include "crescent/row_rename.h"
 #include "crescent/mod_panel_hooks.h"
 #include "crescent/native_menu_shortcuts_mac.h"
 #include "crescent/settings_icons.h"
@@ -282,9 +283,9 @@ class BrowserHoldDelegate final : public KeyHoldMonitor::Delegate {
     NSWindow* window = NSApp.active ? NSApp.keyWindow : nil;
     if (!window || window.attachedSheet || NSApp.modalWindow || views::MenuController::GetActiveInstance() || OpenRecorders() > 0 || Sequences().waiting()) return nil;
     if (!RunsFileKeys(window)) return nil;
-    // These two are in the browser's own window, or leave the keyboard with it.
+    // These are in the browser's own window, or leave the keyboard with it.
     auto* browser = BrowserOf(window);
-    return PeekShows(browser) || PermissionQuestionShows(browser) ? nil : window;
+    return PeekShows(browser) || PermissionQuestionShows(browser) || IsRenamingInWindow(browser) ? nil : window;
   }
   base::RepeatingCallback<bool(const std::string&)> AbsentIn(NSWindow* window) override {
     auto* browser = BrowserOf(window);

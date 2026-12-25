@@ -410,11 +410,21 @@ bool CopyCleanLink(BrowserWindowInterface* browser, content::WebContents* conten
   return true;
 }
 
+namespace {
+// A Peek over the page shows its own page: that is the address the person sees.
+content::WebContents* SeenPage(BrowserWindowInterface* browser) {
+  content::WebContents* shown = ShownPeekPage(browser);
+  return shown ? shown : browser->GetTabStripModel()->GetActiveWebContents();
+}
+}  // namespace
+
+bool CurrentPageHasLink(BrowserWindowInterface* browser) {
+  return browser && !CopyableAddress(SeenPage(browser)).is_empty();
+}
+
 void CopyCurrentPageLink(BrowserWindowInterface* browser, bool markdown) {
   if (!browser) return;
-  // A Peek over the page shows its own page: that is the address the person sees.
-  content::WebContents* shown = ShownPeekPage(browser);
-  const std::string text = CopyText(shown ? shown : browser->GetTabStripModel()->GetActiveWebContents(), markdown);
+  const std::string text = CopyText(SeenPage(browser), markdown);
   if (text.empty()) {
     // A page with no link says so; the key does nothing else (it must not fall to another command).
     if (auto* controller = ToastController::From(browser)) {
