@@ -22,6 +22,8 @@
 #include "crescent/workspace_registry.h"
 #include "crescent/sidebar_outline.h"
 #include "crescent/folder_registry.h"
+#include "crescent/browser_import.h"
+#include "crescent/imported_state.h"
 
 namespace crescent::phone_sync {
 namespace {
@@ -267,7 +269,7 @@ CollectedSpace CollectedSpaceOf(const base::DictValue& record) {
     const std::string* found = record.FindString(key);
     return found ? *found : std::string();
   };
-  return {text("id"), text("name"), text("icon"), record.FindBool(kSpaceStandInKey).value_or(false), StandInInheritedPins(record)};
+  return {text("id"), text("name"), text("icon"), record.FindBool(kSpaceStandInKey).value_or(false), StandInInheritedPins(record), text(kSpaceHubIdKey)};
 }
 
 bool StandInIsClaimed(const CollectedProfile& profile, const CollectedSpace& space) {
@@ -352,9 +354,7 @@ std::optional<CollectedProfile> ParseWindowlessProfile(std::string_view preferen
   }
   // The folders and the kept pins, for a send that speaks for a Profile with no window. Only when everything needed to say what the Profile has is there and valid: a Space, a registry and folder list that
   // read, and a kept list (a Profile that never kept one says nothing of its pins). A Profile whose last Space was deleted on purpose is listed as before.
-  const base::Value* imported = crescent->Find("imported_library");
-  const bool no_import_under_way = !imported || (imported->is_dict() && imported->GetDict().empty());  // (its pages not made yet are the Profile's too, and only a window reads them)
-  if (out && !out->emptied_on_purpose && !out->spaces.empty() && !out->unfinished_first && no_import_under_way) {
+  if (out && !out->emptied_on_purpose && !out->spaces.empty() && !out->unfinished_first) {
     const base::ListValue* kept = crescent->FindList("kept_pins");
     const base::DictValue* registry_dict = registry && registry->is_dict() ? &registry->GetDict() : nullptr;
     const base::Value* folders_value = crescent->Find("sidebar_folders");
@@ -392,7 +392,9 @@ std::optional<CollectedProfile> ParseWindowlessProfile(std::string_view preferen
         pin.snooze_until_ms = snooze;
         out->kept_read.push_back(std::move(pin));
       }
-      out->windowless_read = true;
+      // An import's library stays in the preferences for good. Its pages that are not pins yet are the Profile's too, and only a window makes them: until then the Profile is not read without one.
+      const base::Value* imported = crescent->Find("imported_library");
+      out->windowless_read = !imported || (imported->is_dict() && (imported->GetDict().empty() || (IsValidImportedLibrary(imported->GetDict()) && PendingImportedPins(imported->GetDict(), {}, seen).empty())));
     }
   }
   return out;
@@ -667,7 +669,8 @@ void SetOpenTabFields(const ShareSettings& settings, crescent::sync::PublishSnap
   snapshot->device_platform = ThisPlatform();
 }
 
-uint64_t SnapshotKey(const crescent::sync::PublishSnapshot& snapshot, bool with_pin_titles) {
+uint64_t SnapshotKey(const crescent::sync::PublishSnapshot& snapshot, bool with_pin_titles, bool with_open_tabs) {
+  const bool tabs = with_open_tabs && snapshot.open_tabs;
   std::string text;
   for (const std::string& id : snapshot.covered) {
     text += "C" + id + "\n";
@@ -686,7 +689,7 @@ uint64_t SnapshotKey(const crescent::sync::PublishSnapshot& snapshot, bool with_
     }
   }
   for (const crescent::sync::PublishNode& n : snapshot.nodes) {
-    if (n.type == "tab" && !snapshot.open_tabs) {
+    if (n.type == "tab" && !tabs) {
       continue;  // not shared: the open tabs are no part of what is sent, and the churn of a person browsing must not start a send that has nothing to send
     }
     // The snooze is in both keys: it is part of what a pin is, and a snooze changed on its own (the person's, or a phone's brought in) must be sent without waiting for something else to
@@ -695,7 +698,7 @@ uint64_t SnapshotKey(const crescent::sync::PublishSnapshot& snapshot, bool with_
             ((n.type == "pin" || n.type == "tab") && !with_pin_titles ? std::string() : n.title) + "\t" + (n.snooze ? base::NumberToString(*n.snooze) : std::string("-")) + "\n";
   }
   // Whether this computer shares its open tabs, and under what name, are part of what is sent.
-  if (snapshot.open_tabs) {
+  if (tabs) {
     text += "O\t" + snapshot.device_name + "\t" + snapshot.device_platform + "\n";
     for (const std::string& id : snapshot.no_open_tabs) {
       text += "N" + id + "\n";
@@ -951,7 +954,7 @@ bool RecordHasThings(const std::string& record) {
 }
 
 bool RecoverLostIds(const crescent::sync::PublishSnapshot& snapshot, const std::set<std::string>& profiles, NodeIds& ids, const std::map<std::string, crescent::sync::HubNode>& hub, const std::string& record_text,
-                    const std::map<std::string, std::set<std::string>>& marked_things, base::FunctionRef<void(base::DictValue)> trace) {
+                    const std::map<std::string, std::set<std::string>>& marked_things, base::FunctionRef<void(base::DictValue)> trace, std::set<std::string>* unsure) {
   const crescent::sync::Published record = crescent::sync::Published::Parse(record_text);
   const std::map<std::string, std::string> profile_of = ProfilesOfNodes(snapshot);
   std::set<std::string> have;
@@ -971,16 +974,18 @@ bool RecoverLostIds(const crescent::sync::PublishSnapshot& snapshot, const std::
       lost.emplace_back(id, &entry);
     }
     if (lost.empty()) continue;
+    std::set<std::string> found;  // of those, the ones that were found again
     // A thing the person deleted has no node here to match: an open marker names its browser id. Same rule as below, an id and nothing else.
     if (const auto named = marked_things.find(profile); named != marked_things.end()) {
       for (const auto& one : lost) {
         for (const std::string& thing : named->second) {
           bool same = thing == base::ToLowerASCII(one.first);
           for (int salt = 0; salt < 3 && !same; ++salt) same = thing == AdoptedRawId(profile, one.first, salt);
-          if (!same || one.second->type != "pin") continue;
+          if (!same) continue;
           ids.Keep(profile, thing, one.first);
+          found.insert(one.first);
           changed = true;
-          trace(base::DictValue().Set("event", "ids-recovered").Set("how", "marker").Set("type", "pin").Set("space", one.first));
+          trace(base::DictValue().Set("event", "ids-recovered").Set("how", "marker").Set("type", one.second->type).Set("space", one.first));
         }
       }
     }
@@ -1004,11 +1009,13 @@ bool RecoverLostIds(const crescent::sync::PublishSnapshot& snapshot, const std::
         if (!same) continue;
         ids.Keep(profile, fresh[i].first, one.first);
         taken.insert(fresh[i].first);
+        found.insert(one.first);
         changed = true;
         trace(base::DictValue().Set("event", "ids-recovered").Set("how", "id").Set("type", fresh[i].second->type).Set("space", one.first));
         break;
       }
     }
+    if (unsure && found.size() < lost.size()) unsure->insert(profile);
   }
   return changed;
 }
@@ -1022,10 +1029,11 @@ bool RecoverIdsByProfile(const crescent::sync::PublishSnapshot& all, const std::
     std::erase_if(want, [&](const std::string& profile) { return !windowed.contains(profile); });
   }
   if (want.empty()) return false;
-  bool changed = RecoverLostIds(all, want, ids, hub, record_text, marked_things, trace);
+  std::set<std::string> unsure;
+  const bool changed = RecoverLostIds(all, want, ids, hub, record_text, marked_things, trace, &unsure);
   std::set<std::string> left = ids.lost() ? profiles : ids.unrecovered();
   for (const std::string& profile : want) {
-    if (all.covered.contains(profile)) left.erase(profile);
+    if (all.covered.contains(profile) && (windowed.contains(profile) || !unsure.contains(profile))) left.erase(profile);
   }
   return ids.SetUnrecovered(std::move(left)) || changed;
 }

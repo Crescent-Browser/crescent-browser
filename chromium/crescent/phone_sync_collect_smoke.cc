@@ -531,7 +531,7 @@ void ReorderedSpaces() {
   int64_t now = 0;
   const auto sends = [&gate, &now](const PublishSnapshot& s) {
     for (int look = 0; look < 10; ++look, now += 5000) {
-      if (gate.Observe(SnapshotKey(s), SnapshotKey(s, false), now) == PublishGate::Look::kSend) {
+      if (gate.Observe(SnapshotKey(s), SnapshotKey(s, false), SnapshotKey(s, false, false), now) == PublishGate::Look::kSend) {
         gate.Done(false, 0, false);
         return true;
       }
@@ -1007,7 +1007,7 @@ void ShareChoice() {
 void Gate() {
   using Look = PublishGate::Look;
   constexpr uint64_t A = 11, B = 22, TA = 111, TB = 222;  // snapshot keys, and the structures they have
-  const auto at = [](PublishGate& gate, uint64_t key, uint64_t structure, int seconds) { return gate.Observe(key, structure, int64_t{seconds} * 1000); };
+  const auto at = [](PublishGate& gate, uint64_t key, uint64_t structure, int seconds) { return gate.Observe(key, structure, structure, int64_t{seconds} * 1000); };
 
   {
     PublishGate gate;
@@ -1396,13 +1396,39 @@ void HeldFoldersAreNotCollected() {
 // A look right after a window closed sends at once what is unsent: no holding still, no gap.
 void AnUrgedGate() {
   PublishGate gate;
-  Check(gate.Observe(1, 1, 0) == PublishGate::Look::kNothing, "a new snapshot first holds still");
+  Check(gate.Observe(1, 1, 1, 0) == PublishGate::Look::kNothing, "a new snapshot first holds still");
   gate.Urge();
-  Check(gate.Observe(2, 2, 10) == PublishGate::Look::kSend, "urged, it goes at once");
+  Check(gate.Observe(2, 2, 2, 10) == PublishGate::Look::kSend, "urged, it goes at once");
   gate.Done(false, 0, false);
   gate.Urge();
-  Check(gate.Observe(2, 2, 20) == PublishGate::Look::kNothing, "what is already there is not sent again");
-  Check(gate.Observe(3, 3, 30) == PublishGate::Look::kNothing, "and the next change holds still as ever");
+  Check(gate.Observe(2, 2, 2, 20) == PublishGate::Look::kNothing, "what is already there is not sent again");
+  Check(gate.Observe(3, 3, 3, 30) == PublishGate::Look::kNothing, "and the next change holds still as ever");
+  // Offline: the prompt send fails. What was urgent goes as soon as the wait is over, though an open tab has another address at every look.
+  PublishGate offline;
+  offline.Urge();
+  uint64_t tabs = 100;
+  const auto busy = [&](uint64_t library) { ++tabs; return offline.Observe(tabs, tabs, library, static_cast<int64_t>(tabs) * 5000); };
+  Check(busy(7) == PublishGate::Look::kSend, "the window that closed is sent for at once");
+  offline.Done(true, 0, false);
+  int looks = 1;
+  while (busy(7) != PublishGate::Look::kSend && looks < 50) ++looks;
+  Check(looks == PublishGate::kBackoffLooks + 1, "after a failure it is sent at the first look after the wait: " + std::to_string(looks));
+  offline.Done(false, 0, false);
+}
+
+// Open tabs that never hold still do not hold back what the person did to the library, and alone they start nothing.
+void TabsDoNotHoldBackTheLibrary() {
+  PublishGate gate;
+  uint64_t tabs = 100;
+  int64_t now = 0;
+  const auto look = [&](uint64_t library) { ++tabs; now += 5000; return gate.Observe(tabs, tabs, library, now); };
+  const auto looks_until_sent = [&](uint64_t library) { int n = 1; while (look(library) != PublishGate::Look::kSend && n < 50) ++n; return n; };
+  Check(looks_until_sent(1) == PublishGate::kStableLooks + 1, "a pin made while a tab changes its address at every look is sent once the library has held still");
+  gate.Done(false, 0, false);
+  Check(looks_until_sent(1) == 50, "with the library sent, tabs that never hold still are not sent for");
+  Check(looks_until_sent(2) <= PublishGate::kStableLooks + 2, "and the next change to the library goes all the same");
+  gate.Done(true, 0, false);
+  Check(looks_until_sent(2) <= PublishGate::kBackoffLooks + PublishGate::kStableLooks + 2, "also after a send that failed");
 }
 
 // A read of an unloaded Profile's file is used only while it is still of the Profile as it is.
@@ -1418,6 +1444,14 @@ void ReadsOfAProfileThatLoads() {
   reads.Written("p");
   Check(reads.MayRead("p") && !reads.MayKeep("p", while_loaded) && reads.MayKeep("p", reads.Begin("p")), "and only a read begun after the write counts");
   Check(reads.MayKeep("q", reads.Begin("q")), "another Profile is not touched");
+  // It unloads, loads and unloads again before the first write is done: the first write's reply does not make the file of the second one readable.
+  reads.Unloading("p");
+  reads.Loaded("p");
+  reads.Unloading("p");
+  reads.Written("p");
+  Check(!reads.MayRead("p"), "with two writes on their way the first one done is not enough");
+  reads.Written("p");
+  Check(reads.MayRead("p"), "both are");
 }
 
 // A Profile with no window that has its pins kept is read from its Preferences file with its folders and pins, and a send speaks for it (PublishSnapshot::windowless).
@@ -1444,7 +1478,16 @@ void WindowlessProfilesThatKeepPins() {
   };
   Check(says_nothing({registry, folders, "\"kept_pins\":null"}) && says_nothing({registry, folders}), "a Profile that kept no list says nothing of its pins (listed as before)");
   Check(says_nothing({"\"spaces_removed\":true", registry, kept}), "one whose last Space was deleted on purpose is listed as before");
-  Check(says_nothing({registry, "\"imported_library\":{\"version\":1,\"tabs\":[]}", kept}), "one with an import not finished is not read without a window: its pages are not tabs yet");
+  // An import's library stays in the preferences for good; what counts is whether a page of it still waits to become a pin.
+  const auto imported = [&](const std::string& id, bool made) {
+    return std::string("\"imported_library\":{\"version\":1,\"spaces\":[{\"id\":\"") + kHome + "\",\"name\":\"Home\"}],\"nodes\":[{\"id\":\"" + id + "\",\"kind\":\"tab\",\"category\":\"saved\",\"space_id\":\"" + kHome +
+           "\",\"url\":\"https://example.com/i\",\"title\":\"I\",\"openable\":true" + (made ? ",\"materialized\":true" : "") + "}]}";
+  };
+  const std::string page = "cccccccc-0000-4000-8000-000000000001";
+  Check(says_nothing({registry, imported(page, false), kept}), "one with an import not finished is not read without a window: its page is not a pin yet");
+  Check(says_nothing({registry, "\"imported_library\":{\"version\":1,\"tabs\":[]}", kept}), "nor one whose import library cannot be read");
+  const std::optional<CollectedProfile> done = ParseWindowlessProfile(doc({registry, imported(page, true), kept}), "x");
+  Check(done && done->windowless_read, "one whose imported pages have all been made is read like any other, though the import's library is still there");
   Check(says_nothing({registry, "\"sidebar_folders\":{\"version\":1,\"folders\":[{\"id\":\"" + folder + "\",\"name\":\"X\",\"space_id\":\"nowhere\",\"parent_id\":\"\"}]}", kept}),
         "a folder list that does not fit the registry cannot be read as it is: not covered");
   if (!read) return;
@@ -2110,6 +2153,15 @@ void LostIdsAreMatchedByIdAlone() {
       Check(kept && kept->unrecovered() == lost.unrecovered(), "and is kept with the ids");
       lost.set_lost(false);
       Check(!RecoverIdsByProfile(all, {}, two, lost, hub, record_text, {}, trace) && !lost.unrecovered().empty(), "a read with no window of it recovers nothing");
+      // Read with no window, and something the record has is not found again (here the pin): what is unknown may be the same thing under another id, so the Profile waits for its window.
+      NodeIds closed;
+      closed.set_lost(true);
+      RecoverIdsByProfile(all, {}, {kProfile}, closed, hub, record_text, {}, trace);
+      Check(closed.unrecovered() == std::set<std::string>{kProfile} && closed.HubId(kProfile, hub_space) == hub_space, "one read with no window that lacks something waits, with what was found bound");
+      NodeIds whole;
+      whole.set_lost(true);
+      RecoverIdsByProfile(all, {}, {kProfile}, whole, hub, record_text, marked, trace);
+      Check(whole.unrecovered().empty(), "and one of which everything was found (the pin by its marker) does not");
     }
     Check(!RecoverLostIds(snapshot_with({}), profiles, none, hub, record_text, {{kProfile, {"another-thing"}}}, trace) && none.empty(), "a marker that names something else binds nothing");  // (a snapshot with no node of its own: the Space `s` has is bound by its id, which is another check)
   }
@@ -2163,6 +2215,7 @@ int main(int argc, char** argv) {
   WindowlessProfilesThatKeepPins();
   ReadsOfAProfileThatLoads();
   AnUrgedGate();
+  TabsDoNotHoldBackTheLibrary();
   MovedSpaces();
   DeletedCover();
   TwoProfiles();

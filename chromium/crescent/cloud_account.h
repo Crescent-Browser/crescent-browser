@@ -240,8 +240,15 @@ class CloudAccount : public base::SupportsUserData::Data {
   static std::vector<AccountCandidate> Candidates();
   // The folder of the account's Profile by Candidates(), "" when there is none or they are of several accounts.
   static std::string AccountProfileFolderNow() { return AccountProfileFolder(Candidates()); }
-  // The folders that sync reads and sends nothing of just now: managed by an organization, or signed in to an account other than the one syncing here (`host`: the Hub's owner when it is known).
+  // The folders that sync reads and sends nothing of just now: managed by an organization, signed in to an account other than the one syncing here (`host`: the Hub's owner when it is known), or signed in
+  // to another one since they were put in this account's library (FoldersSignedInElsewhere).
   static std::set<std::string> FoldersNeverSynced(bool host);
+  // The folders that were signed in to another account since they were put in the library of the account syncing here (cloud_account_policy.h). Their link ends; the person can add them again.
+  static std::set<std::string> FoldersSignedInElsewhere(bool host);
+  // The folders that are signed in now to an account other than the one syncing here.
+  static std::set<std::string> FoldersOfOtherAccountsNow(bool host) { return FoldersOfOtherAccounts(ActiveAccount(host, Candidates()), Candidates()); }
+  // The person put the Profile of this folder in the library here: what it was signed in to before counts no more.
+  static void TakenIntoLibrary(const std::string& folder);
   // Asked at every window that opens (cheap when there is nothing to do): when sync is set up on this computer (a pairing is saved or it hosts a Hub) and the Profile the account is recorded on is not loaded, it is
   // loaded with no window, so that sync starts with the browser and not with a window of that Profile. A failed load rests (LaunchLoadRest). A no-op for a person who does not sync.
   static void StartAtLaunch();
@@ -250,6 +257,8 @@ class CloudAccount : public base::SupportsUserData::Data {
   static void LoadAccountProfileAtLaunch();
   static void RetryLaunchLoad(base::TimeDelta delay);
   static void OnAccountProfileLoaded(std::string folder, Profile* profile);
+  static std::string ActiveAccount(bool host, const std::vector<AccountCandidate>& candidates);
+  static bool ForgetFolder(const char* pref, const std::string& folder);  // true when Local State had it
   class SocialAttempt;
   class DeletedProfiles;
   enum class Phase { kNotLoaded, kLoading, kSignedOut, kSignedIn, kSigningOut };
@@ -424,10 +433,7 @@ class CloudAccount : public base::SupportsUserData::Data {
   // The same for every loaded Profile: one that signs in, signs out or closes changes what the others do.
   static void RefreshSyncHolds();
   std::unique_ptr<ScopedProfileKeepAlive> sync_hold_;
-  // The loader's own hold on the account's Profile at launch, until HoldProfileForSync has it (or it was not the account's after all).
-  std::unique_ptr<ScopedProfileKeepAlive> launch_hold_;
-  base::OneShotTimer release_launch_hold_timer_;
-  void ReleaseLaunchHold();
+  bool loaded_at_launch_ = false;  // LoadAccountProfileAtLaunch loaded this Profile, with no window
   bool link_busy_ = false;     // a look (and its answer) is under way
   base::TimeTicks link_started_;
   base::OneShotTimer link_timer_;

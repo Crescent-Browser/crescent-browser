@@ -639,7 +639,16 @@ void RealMacRun() {
   }
   crescent::sync::PublishSnapshot none_left = looked;
   Check(!LeaveOut(&none_left, {"pa", "pb"}), "with every Profile left out nothing may be sent");
-  Check(LeaveOut(&looked, {"pb"}) && looked.covered == std::set<std::string>{"pa"} && looked.removed_spaces.size() == 1 && looked.removed_spaces.count("s1") && looked.emptied.empty() && looked.nodes.size() == 5 && looked.nodes.back().id == "space-pb", "one that could not be written is left out, the other is sent");
+  looked.windowless = {"pb"};
+  Check(LeaveOut(&looked, {"pb"}) && looked.covered == std::set<std::string>{"pa"} && looked.windowless.empty() && looked.removed_spaces.size() == 1 && looked.removed_spaces.count("s1") && looked.emptied.empty() && looked.nodes.size() == 3 &&
+            std::ranges::none_of(looked.nodes, [](const auto& node) { return node.id == "pb" || node.parent == "pb" || node.parent == "today:space-pb"; }), "one that could not be written, or is another account's, is left out whole: not a Space, not a name; the other is sent");
+  {
+    // A Profile that is only listed stays listed when another one is left out (a Space moved into it is then seen to have moved).
+    crescent::sync::PublishSnapshot three = none_left;
+    for (const char* id : {"pa", "pb", "pc"}) three.nodes.push_back({.id = id, .type = "profile", .parent = "root"});
+    three.covered = {"pa", "pb"};
+    Check(LeaveOut(&three, {"pb"}) && std::ranges::any_of(three.nodes, [](const auto& node) { return node.id == "pc"; }) && std::ranges::none_of(three.nodes, [](const auto& node) { return node.id == "pb"; }), "a Profile that is only listed is still listed");
+  }
   Check(looked.removals.size() == 1 && looked.removals.count("n1") && looked.removed_pins.size() == 1 && looked.removed_pins.count("pa") && looked.no_open_tabs == std::set<std::string>{"pa"}, "(finding 2) what the person deleted from a Profile that could not be written is not sent: its markers, pin notes and tab-less mark go with it, those of the other stay");
   {
     // A plan whose first actions cannot be made: what was reported "not done" goes to the end, the others keep their order, and a container removal waits behind its contents.
@@ -2282,7 +2291,10 @@ void ProfileLinesAndFailures() {
   Check(line({}).state == S::kOnlyHere && line({.linked = true, .has_window = true, .kept_apart = true}).summary == "Only on this computer", "a Profile the library does not hold, or one kept apart, is only on this computer");
   Check(line({.linked = true, .has_window = true, .managed = true}).state == S::kNotSynced && line({.linked = true, .managed = true}).detail == "An organization manages it.", "a managed Profile says why it is not synced");
   Check(line({.linked = true, .other_account = true}).detail == "It is signed in to a different account." && line({.linked = true, .temporary = true}).state == S::kNotSynced, "so does one of another account, or a temporary one");
-  Check(line({.linked = true, .has_window = true, .accounts_differ = true}).detail == "Profiles here are signed in to different accounts.", "and every Profile when the accounts differ");
+  Check(line({.linked = true, .has_window = true, .accounts_differ = true}).state == S::kNotSynced, "and every Profile when the accounts differ");
+  Check(AccountsDifferText({{"Work", "a@example.com"}, {"Side", ""}}) == "Sync is stopped: Work (a@example.com) and Side are signed in to different accounts. Sign out in one of them to go on.", "which is said with the Profiles' names");
+  Check(line({.has_window = true, .was_elsewhere = true}).state == S::kOnlyHere && line({.linked = true, .was_elsewhere = true}).detail == "It was signed in to a different account.", "one that was signed in to another account is only on this computer, and says why");
+  Check(SendsWhatIsHere(RoundReason::kLocalChange) && SendsWhatIsHere(RoundReason::kRequested) && SendsWhatIsHere(RoundReason::kOwed) && SendsWhatIsHere(RoundReason::kCoverage) && !SendsWhatIsHere(RoundReason::kPull), "a round that failed owes a send when it was to send");
   Check(line({.linked = true, .has_window = true, .refused = true}).state == S::kNotSynced && line({.linked = true, .refused = true}).detail.find("Crescent Cloud refused") == 0, "a Profile whose last send was refused says so, with the library's name");
   f = open;
   f.stopped = true;

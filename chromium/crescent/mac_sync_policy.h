@@ -450,6 +450,8 @@ inline bool AnswersUsedBy(bool plan_ok, size_t planned) {
 }
 
 enum class RoundReason { kNone, kPull, kLocalChange, kRequested, kOwed, kCoverage };
+// Whether a round of this kind was to send what is here, not only to bring in what is new. One that failed before it could is owed (MacSync::EndRound).
+inline bool SendsWhatIsHere(RoundReason reason) { return reason != RoundReason::kNone && reason != RoundReason::kPull; }
 struct RoundFacts {
   bool busy = false;                  // a round is under way (never two at once)
   int64_t now_ms = 0, last_pull_ms = -1, not_before_ms = 0;
@@ -690,6 +692,7 @@ struct ProfileSyncFacts {
   bool change_pending = false;        // something changed here has not been sent yet
   bool held = false;                  // something of it that looks changed here waits to be settled (a Profile with no window)
   bool accounts_differ = false;       // the Profiles of this computer are signed in to different accounts: nothing syncs
+  bool was_elsewhere = false;         // it was signed in to a different account since it was put in this library: its link has ended
 };
 struct ProfileSyncLine {
   ProfileSyncState state = ProfileSyncState::kOnlyHere;
@@ -702,7 +705,8 @@ inline ProfileSyncLine ProfileSyncLineOf(const ProfileSyncFacts& f, std::string_
   if (f.temporary) return {S::kNotSynced, "Not synced", "It is removed when its last window closes."};
   if (f.managed) return {S::kNotSynced, "Not synced", "An organization manages it."};
   if (f.other_account) return {S::kNotSynced, "Not synced", "It is signed in to a different account."};
-  if (f.accounts_differ) return {S::kNotSynced, "Not synced", "Profiles here are signed in to different accounts."};
+  if (f.accounts_differ) return {S::kNotSynced, "Not synced", ""};  // (why is said once, with the Profiles' names: AccountsDifferText)
+  if (f.was_elsewhere) return {S::kOnlyHere, "Only on this computer", "It was signed in to a different account."};
   if (f.kept_apart || !f.linked) return {S::kOnlyHere, "Only on this computer", ""};
   if (f.stopped) return {S::kNotSynced, "Waiting for " + std::string(library), ""};
   if (f.refused) return {S::kNotSynced, "Not synced just now", std::string(library) + " refused the last change. It tries again in a few minutes."};
@@ -713,6 +717,16 @@ inline ProfileSyncLine ProfileSyncLineOf(const ProfileSyncFacts& f, std::string_
   }
   if (f.read_without_window && settled) return {S::kSentOnly, "Waiting for a window", "Your changes are sent. New ones arrive when you open it."};
   return {S::kWaitingForWindow, "Waiting for a window", f.read_without_window ? "Open it to finish syncing." : "Open it to bring in your library."};
+}
+
+// Profiles of this computer are signed in to different accounts: nothing syncs, and Settings says why and what ends it. `signed_in`: each signed-in Profile's name and its account ("" when not known).
+inline std::string AccountsDifferText(const std::vector<std::pair<std::string, std::string>>& signed_in) {
+  std::string who;
+  for (size_t i = 0; i < signed_in.size(); ++i) {
+    if (i) who += i + 1 == signed_in.size() ? " and " : ", ";
+    who += signed_in[i].first + (signed_in[i].second.empty() ? std::string() : " (" + signed_in[i].second + ")");
+  }
+  return "Sync is stopped: " + who + " are signed in to different accounts. Sign out in one of them to go on.";
 }
 
 // The reason a pull failed, said as it is. "Unreachable" is for a request that got no answer; a refusal or a fault of this computer says what it was. `error` is the code the sync core gave.

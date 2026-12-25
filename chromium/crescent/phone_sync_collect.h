@@ -39,6 +39,7 @@ struct CollectedSpace {
   std::string id, name, icon;
   bool stand_in = false;  // a Space kept only as a place to open pages in (workspace_registry.h: kSpaceStandInKey): not published until a pin, a folder, a name or an icon of the person's is in it
   std::set<std::string> inherited_pins;  // a stand-in's pins that the browser put in it because their own Space was lost (workspace_registry.h: kSpaceStandInPinsKey): none of them makes it the person's
+  std::string hub_id;  // the Hub's Space it was bound to when it was linked, as its own record keeps it (workspace_registry.h: kSpaceHubIdKey), "" for any other
 };
 struct CollectedFolder {
   std::string id, name;
@@ -88,21 +89,25 @@ class ReadGenerations {
     const auto found = generation_.find(profile);
     return found == generation_.end() ? 0 : found->second;
   }
-  bool MayRead(const std::string& profile) const { return !writing_.contains(profile); }
+  bool MayRead(const std::string& profile) const {
+    const auto found = writing_.find(profile);
+    return found == writing_.end() || found->second == 0;
+  }
   bool MayKeep(const std::string& profile, uint64_t begun) const { return MayRead(profile) && Begin(profile) == begun; }
   void Loaded(const std::string& profile) { ++generation_[profile]; }
   void Unloading(const std::string& profile) {
     ++generation_[profile];
-    writing_.insert(profile);
+    ++writing_[profile];
   }
+  // One write is on disk. (A Profile that unloads, loads and unloads again has two on their way: nothing is read until both are.)
   void Written(const std::string& profile) {
     ++generation_[profile];
-    writing_.erase(profile);
+    --writing_[profile];
   }
 
  private:
   std::map<std::string, uint64_t> generation_;
-  std::set<std::string> writing_;
+  std::map<std::string, int> writing_;  // the last writes of the Profile that are not on disk yet
 };
 inline ReadGenerations::ReadGenerations() = default;
 inline ReadGenerations::~ReadGenerations() = default;
@@ -353,7 +358,8 @@ void SetOpenTabFields(const ShareSettings& settings, crescent::sync::PublishSnap
 // Tells two snapshots apart: the same value for the same nodes in the same order. `with_pin_titles` false leaves the titles of pins and of open tabs out: a page title can change at every look, and
 // what has to hold still before a snapshot is sent is the structure (what is where), not those. An open tab's address is structure (a redirect and a quick navigation settle into the last one,
 // and a person browsing steadily is sent once they pause), and so is this computer's name and whether it shares; when a tab was last in front is not in it.
-uint64_t SnapshotKey(const crescent::sync::PublishSnapshot& snapshot, bool with_pin_titles = true);
+// `with_open_tabs` false leaves out everything of the open tabs too: what is left is the library (Profiles, Spaces, folders, pins, deletions).
+uint64_t SnapshotKey(const crescent::sync::PublishSnapshot& snapshot, bool with_pin_titles = true, bool with_open_tabs = true);
 
 // A Space moved to another Profile, as the ids say (crescent/space_menu.cc): the Hub's id of each node stays, so that the move is a move and not a Space closed in one Profile and made in
 // another (docs/plans/profile-delete-and-snooze-integration.md, step 2). The ids of the receiving Profile are the browser's own (a Space and folders keep theirs unless taken there; the
@@ -408,15 +414,17 @@ inline bool IsRealSpace(const crescent::sync::PublishSnapshot& snapshot, const c
 // may have made since: such a node stays separate (it is sent as a new thing, and the Hub's own comes back here as at a first join; at worst a second copy, never two things taken for one). A round in which the
 // ids were not lost matches nothing, since no node of the browser has the id of a thing the Hub has. Nothing is changed in the browser, nothing is sent: the caller saves `ids` and ends the round
 // (docs/plans/removals-without-questions.md, 7.8). `snapshot` is the browser as it reads now (covered Profiles only), `profiles` the Hub Profiles this computer speaks for. True when `ids` changed.
+// `unsure`, when given, gets the Profiles of which something the record has was not found again: what is unknown here may be the same thing under another id.
 bool RecoverLostIds(const crescent::sync::PublishSnapshot& snapshot, const std::set<std::string>& profiles, NodeIds& ids, const std::map<std::string, crescent::sync::HubNode>& hub, const std::string& record,
-                    const std::map<std::string, std::set<std::string>>& marked_things, base::FunctionRef<void(base::DictValue)> trace);
+                    const std::map<std::string, std::set<std::string>>& marked_things, base::FunctionRef<void(base::DictValue)> trace, std::set<std::string>* unsure = nullptr);
 // RecoverLostIds, Profile by Profile. `all`: everything that can be read, with or without a window; `windowed`: what a window reads. With the ids lost, all of `profiles` are recovered from `all`, and
-// those it does not have are remembered (NodeIds::unrecovered); later, one of those is recovered when a window reads it. True when the ids changed (they are then to be kept again).
+// those it does not have are remembered (NodeIds::unrecovered), and so is one read with no window of which not everything was found again (sent, it could be made twice); later, one of those is recovered
+// when a window reads it. True when the ids changed (they are then to be kept again).
 bool RecoverIdsByProfile(const crescent::sync::PublishSnapshot& all, const std::set<std::string>& windowed, const std::set<std::string>& profiles, NodeIds& ids,
                          const std::map<std::string, crescent::sync::HubNode>& hub, const std::string& record_text, const std::map<std::string, std::set<std::string>>& marked_things,
                          base::FunctionRef<void(base::DictValue)> trace);
-// The things (by Profile id, the browser's ids of pins) that an open deletion marker names and that are bound to no Hub id yet: a pin the person deleted has no node to match, so recovery matches these as well
-// (RecoverLostIds). From the loaded Profiles' preferences and the pin removals not yet written.
+// The things (by Profile id, the browser's ids of pins, folders and Spaces) that an open deletion marker names and that are bound to no Hub id yet: a thing the person deleted has no node to match, so recovery
+// matches these as well (RecoverLostIds). From the preferences of every Profile, loaded or read from the disk, and the pin removals not yet written.
 std::map<std::string, std::set<std::string>> UnboundMarkedThings();
 // Ids lost: a Space whose own record names the Hub's Space it was bound to (workspace_registry.h: kSpaceHubIdKey) is bound to it again, when the Hub still has that Space live under the Profile and nothing else is bound to it.
 // Exact only. True when anything was bound.
@@ -479,6 +487,14 @@ inline std::set<std::string> WindowedCovered(const crescent::sync::PublishSnapsh
     if (!snapshot.windowless.contains(id)) windowed.insert(id);
   }
   return windowed;
+}
+
+// For a send: a Profile that has a window but was not reached by an apply round since it can be read (`applied`: the Profiles that were) may be behind the Hub, like one with no window, so it is sent for by the
+// same rule (PublishSnapshot::windowless): only what is provably a change made here goes, and the rest follows once a round has reached it.
+inline void ReadAsWithNoWindow(crescent::sync::PublishSnapshot* snapshot, const std::set<std::string>& applied) {
+  for (const crescent::sync::PublishNode& node : snapshot->nodes) {  // (a deleted Profile is covered with nothing in it, and is not one of these)
+    if (node.type == "profile" && snapshot->covered.contains(node.id) && !applied.contains(node.id)) snapshot->windowless.insert(node.id);
+  }
 }
 
 // Runs the plan's actions in order with `run`, which makes one in the browser and says whether it did. `done[i]` is whether action i was made. An action whose Profile the round did not read

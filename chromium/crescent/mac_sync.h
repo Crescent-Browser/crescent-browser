@@ -114,8 +114,16 @@ class MacSync : private net::NetworkChangeNotifier::NetworkChangeObserver, priva
   struct ProfileLine {
     std::string folder, name;
     ProfileSyncLine line;
+    bool may_add = false;  // its link ended, and the person can put it in the library again (AddProfileBack)
+    std::string id;        // the Hub Profile it holds the id of, "" when none
   };
   std::vector<ProfileLine> ProfileLines(bool host) const;
+  // For the QA traces: what Settings says of each Profile, told when it changes ({"event":"profiles"}); null when it is as it was.
+  std::optional<base::DictValue> QaProfileLines(bool host);
+  // Why nothing syncs when Profiles here are signed in to different accounts (mac_sync_policy.h: AccountsDifferText), "" when they are not.
+  std::string AccountsDiffer() const;
+  // The person puts a Profile whose link had ended in the library again (ProfileLine::may_add): what is in it and what the library has of it come together, as at a first link.
+  void AddProfileBack(const std::string& folder, bool host, base::WeakPtr<BrowserWindowInterface> window);
   base::CallbackListSubscription Subscribe(base::RepeatingClosure callback) { return callbacks_.Add(std::move(callback)); }
 
   // Called when the joining Mac's replica is launched (desktop_sync_join.cc: StartIfEnabled); idempotent. The loop itself rests until this Mac has joined its Hub.
@@ -381,10 +389,11 @@ class MacSync : private net::NetworkChangeNotifier::NetworkChangeObserver, priva
   std::string other_vault_;  // the vault the rows were read from
   void ProjectOtherComputers();
   void TakeOtherMembers(uint64_t asked_under, ReadResult& read);
+  bool windowless_scanned_ = false;     // they have been read once
   bool refreshing_windowless_ = false;  // the Preferences files of the linked Profiles that are not loaded are being read (RefreshWindowlessLinked)
   void RefreshWindowlessLinked();
  public:
-  // The last window of a Profile was closed: a round is asked for now, so that what was changed there goes within seconds and not at the next looks.
+  // The last window of a Profile was closed, or a Profile that unloaded after that has been read again: a round is asked for now, so that what was changed there goes within seconds and not at the next looks.
   void WindowClosed();
 
  private:
@@ -392,6 +401,7 @@ class MacSync : private net::NetworkChangeNotifier::NetworkChangeObserver, priva
   // something that is not sent yet.
   std::set<std::string> sent_profiles_, held_profiles_;
   bool change_pending_ = false;
+  std::string qa_lines_;
   bool qa_edits_pending_ = false;
   std::string qa_edits_text_;  // edits read from the QA file, made when no round is under way
   phone_sync::PublishGate gate_;

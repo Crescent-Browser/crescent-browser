@@ -4,6 +4,7 @@
 #include "crescent/cloud_account.h"
 #include "crescent/hooks_browser.h"
 #include "crescent/phone_sync.h"
+#include "crescent/phone_sync_collector.h"
 #include "crescent/profile_id_service.h"
 #include "crescent/space_menu.h"
 #include "chrome/browser/ui/tabs/crescent_stash.h"
@@ -449,7 +450,9 @@ class LastWindowWatch : public BrowserCollectionObserver {
  public:
   static void Start() {
     static base::NoDestructor<LastWindowWatch> watch;  // lives as long as the browser
-    if (!watch->browsers_.IsObserving()) watch->browsers_.Observe(GlobalBrowserCollection::GetInstance());
+    if (watch->browsers_.IsObserving()) return;
+    watch->browsers_.Observe(GlobalBrowserCollection::GetInstance());
+    phone_sync::WhenClosedProfileIsRead(base::BindRepeating(&LastWindowWatch::SendNow));
   }
   // A Profile that was loaded with no window has one now (crescent/blocking_pack.h).
   void OnBrowserCreated(BrowserWindowInterface* browser) override {
@@ -458,23 +461,24 @@ class LastWindowWatch : public BrowserCollectionObserver {
   void OnBrowserClosed(BrowserWindowInterface* browser) override {
     Profile* profile = browser ? browser->GetProfile() : nullptr;
     if (!profile || !profile->IsRegularProfile() || browser->GetType() != BrowserWindowInterface::TYPE_NORMAL) return;
-    // Once the close is done, and twice more after: the Profile may unload between, and is then read again once its last write is on disk.
-    for (const int after : {500, 3000, 8000}) {
-      base::SingleThreadTaskRunner::GetCurrentDefault()->PostDelayedTask(FROM_HERE, base::BindOnce(&LastWindowWatch::Look, base::Unretained(this), profile->GetPath()), base::Milliseconds(after));
-    }
+    // Once the close is done. A Profile that unloads before or after that is told of when what it last wrote has been read again (phone_sync_collector.h: WhenClosedProfileIsRead).
+    base::SingleThreadTaskRunner::GetCurrentDefault()->PostDelayedTask(FROM_HERE, base::BindOnce(&LastWindowWatch::Look, base::Unretained(this), profile->GetPath()), base::Milliseconds(500));
   }
 
  private:
   friend class base::NoDestructor<LastWindowWatch>;
   LastWindowWatch() = default;
   void Look(base::FilePath path) {
-    if (browser_shutdown::HasShutdownStarted() || browser_shutdown::IsTryingToQuit()) return;  // (the next start sends)
     bool open = false;
     ForEachCurrentBrowserWindowInterfaceOrderedByActivation([&](BrowserWindowInterface* window) {
       open = open || (window->GetType() == BrowserWindowInterface::TYPE_NORMAL && !window->IsDeleteScheduled() && window->GetProfile()->GetPath() == path);
       return !open;
     });
-    if (open) return;
+    auto* manager = g_browser_process ? g_browser_process->profile_manager() : nullptr;
+    if (!open && manager && manager->GetProfileByPath(path)) SendNow();
+  }
+  static void SendNow() {
+    if (browser_shutdown::HasShutdownStarted() || browser_shutdown::IsTryingToQuit()) return;  // (the next start sends)
     crescent::mac_sync::MacSync::Get()->WindowClosed();
     phone_sync::PhoneSync::Get()->WindowClosed();
   }
