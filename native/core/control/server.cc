@@ -33,7 +33,7 @@ constexpr auto kArrives = std::to_array<Arrives>({
     {"get.styles", "4.8"},
 });
 
-constexpr auto kAnswered = std::to_array<std::string_view>({"status", "log", "config.reload", "theme.check", "theme.render", "theme.look", "mods.list", "mods.add", "mods.update", "commands.list", "commands.run", "tabs.list",
+constexpr auto kAnswered = std::to_array<std::string_view>({"status", "log", "config.reload", "theme.check", "theme.render", "theme.look", "mode.list", "mode.set", "mods.list", "mods.add", "mods.update", "commands.list", "commands.run", "tabs.list",
                                                             "spaces.list", "pins.list", "folders.list", "tabs.open", "tabs.close",
                                                             "tabs.archive", "tabs.mute", "spaces.new", "spaces.switch", "tabs.move", "pins.add",
                                                             "pin", "pins.move", "folders.new", "folders.move", "open", "back", "forward",
@@ -446,6 +446,7 @@ std::optional<Error> CheckRequest(const Request& request, std::span<const Profil
   if (std::optional<Error> error = CheckPageArgs(request)) return error;
   if (std::optional<Error> error = CheckModArgs(request)) return error;
   if (std::optional<Error> error = CheckLookArgs(request)) return error;
+  if (std::optional<Error> error = CheckModeArgs(request)) return error;
   if (verb->name != "commands.run") {
     // A list asked for with its addresses needs the grant to read them, and is asked like anything that needs one.
     *capability = AsksForAddresses(request) ? "tabs.read" : verb->capability;
@@ -454,7 +455,7 @@ std::optional<Error> CheckRequest(const Request& request, std::span<const Profil
   // The command decides what `commands run` needs.
   const std::string& id = request.args.Get("id")->as_string();
   const std::optional<CommandClass> command_class = ClassOf(id);
-  if (!command_class) return MakeError(ErrorCode::kUnknownCommand, "No command has that id. keybindings.reference.toml, in the app's defaults folder, lists them.");
+  if (!command_class) return MakeError(ErrorCode::kUnknownCommand, "No command has that id. `crescent commands list` lists them.");
   const std::optional<std::string_view> needed = CapabilityForCommand(id);
   if (!needed) return MakeError(ErrorCode::kNeverAllowed, "No script may run " + id + ".");
   // Closing is the script's own tabs' business (tab close, tabs close), never a command's: the browser's handlers would take a tab out of a split view, or a
@@ -481,6 +482,32 @@ std::string_view VerdictFor(std::string_view error_code) {
 
 // ---- What the verbs answer ----
 
+std::optional<Error> CheckModeArgs(const Request& request) {
+  if (request.verb != "mode.set") return std::nullopt;
+  const std::string& mode = request.args.Get("mode")->as_string();
+  if (mode == config::kModeOff || config::IsModeId(mode)) return std::nullopt;
+  return MakeError(ErrorCode::kBadArgs, "A mode is named by its file in modes/, without .toml: lowercase letters, digits and hyphens. The word off turns modes off.");
+}
+
+Json ModesData(std::span<const config::Mode> modes, const std::string& selected, bool safe_mode) {
+  Json list = Json::MakeArray();
+  bool read = false;
+  for (const config::Mode& mode : modes) {
+    const bool on = mode.id == selected;
+    read = read || on;
+    Json item = Json::MakeObject();
+    item.Set("id", mode.id);
+    item.Set("title", crescent::fs::DisplayName(mode.title));
+    item.Set("on", on);
+    list.Push(std::move(item));
+  }
+  Json out = Json::MakeObject();
+  out.Set("modes", std::move(list));
+  if (!selected.empty()) out.Set(read ? "active" : "notRead", selected);
+  out.Set("safeMode", safe_mode);
+  return out;
+}
+
 Json CommandsListData() {
   Json commands = Json::MakeArray();
   for (const config::CommandInfo& command : config::Commands()) {
@@ -489,6 +516,7 @@ Json CommandsListData() {
     item.Set("id", std::string(command.id));
     item.Set("name", std::string(command.description));
     item.Set("class", command_class == CommandClass::kSafe ? "safe" : command_class == CommandClass::kAsk ? "ask" : "never");
+    item.Set("forScripts", command_class && *command_class != CommandClass::kNever && !NotForScriptsToRun(command.id));
     commands.Push(std::move(item));
   }
   Json out = Json::MakeObject();
@@ -496,7 +524,7 @@ Json CommandsListData() {
   return out;
 }
 
-Json ReloadData(const std::string& folder, const std::string& folder_error, std::span<const config::FileStatus> files, const config::StatusLine& summary) {
+Json ReloadData(const std::string& folder, const std::string& folder_error, bool folder_exists, std::span<const config::FileStatus> files, const config::StatusLine& summary) {
   Json list = Json::MakeArray();
   for (const config::FileStatus& file : files) {
     Json item = Json::MakeObject();
@@ -516,10 +544,13 @@ Json ReloadData(const std::string& folder, const std::string& folder_error, std:
     if (file.more_warnings) item.Set("moreWarnings", static_cast<int64_t>(file.more_warnings));
     list.Push(std::move(item));
   }
+  // A folder that is not there is not one with no files in it.
+  const std::string none = !folder_error.empty() ? folder_error : folder_exists ? std::string() : "There is no config folder " + folder + ", or Crescent cannot open it. No file of yours was read.";
   Json out = Json::MakeObject();
   out.Set("folder", crescent::fs::DisplayName(folder));
-  out.Set("ok", folder_error.empty() && (summary.kind == config::StatusLine::Kind::kAllLoaded || summary.kind == config::StatusLine::Kind::kNoFiles));
-  out.Set("summary", crescent::fs::DisplayName(folder_error.empty() ? summary.text : folder_error));
+  out.Set("folderExists", folder_error.empty() && folder_exists);
+  out.Set("ok", none.empty() && (summary.kind == config::StatusLine::Kind::kAllLoaded || summary.kind == config::StatusLine::Kind::kNoFiles));
+  out.Set("summary", crescent::fs::DisplayName(none.empty() ? summary.text : none));
   out.Set("files", std::move(list));
   return out;
 }

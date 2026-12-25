@@ -11,9 +11,12 @@ crescent mods validate mods/alex.pomodoro  # the browser's own check, with the k
 crescent mods list                         # every mod in mods/, whether it can be loaded, and whether it is on (when Crescent runs)
 crescent mods add <folder | https git url>   # puts a mod where the person reviews it; only they can approve it
 crescent mods update <id>                    # fetches it again from where it came from, for review
+crescent mods remove <id> --yes             # moves mods/<id> to config-backups/; Crescent deletes what the mod saved
 ```
 
 `mods add` and `mods update` need the running browser and the person's permission (they allow it there the first time). Neither installs or turns on anything: tell the person to open Settings › Mods and press Review.
+
+`mods remove` moves the folder, and Crescent then deletes what the mod saved in every Profile, which cannot be undone. Ask the person first, say that, and only then run it with `--yes`. Do not delete a mod's folder yourself.
 
 Start from `crescent mods new <id>`. The id is `<user>.<name>`, each of 1 to 32 of `a-z`, `0-9` and `-`, and it is also the folder's name. Ids that start with `crescent.` are for the mods Crescent ships; do not use one. `--kind` is `panel` (the default), `sidebar_widget`, `start_page` or `page`. Edit the files it made, then run `crescent mods validate` on the folder after every edit. Exit 0 means no error; a warning means one thing is ignored or odd, so read it.
 
@@ -68,7 +71,7 @@ What can be called now, and what each call needs. Nothing else is there yet. Eve
 
 * `widgets.set` fills a line the manifest declares. `text` is at most 80 characters, `badge` 4, `tooltip` 200, `tone` `normal`, `accent` or `warn`; an empty text and badge take the line away; at most 120 calls in 10 seconds. The line shows only where `layout.toml` places it (`[widget.<id>]`, `slot`, `source = "mod:<mod id>/<widget id>"`), and the text is gone after a restart until the mod sends it again.
 * `pages.setSection` fills a `kind = "mod"` section of one of the person's pages that names this mod; `data` is what a page's script prints, at most 64 KiB.
-* A `page` entry of a mod is checked and listed, but nothing in this version opens it. A `start_page` opens from `pages.toml` (`page` or `default = "mod:<mod id>"`).
+* `page` is a list of the mod's own pages. The command `mods.page.<mod id>`, by the first page's title, opens that page in a tab or goes to the tab that has it, while the mod is on. The others are reached by links from it. A `start_page` opens from `pages.toml` (`page` or `default = "mod:<mod id>"`).
 
 * History calls see only the sites in `crescent.history_hosts` (and names under them), the last 90 days of this Profile on this computer; at most 20 calls in 10 seconds. `BUSY: ...` means history was deleted during the call.
 * There are no events for tabs, pins or folders. Read them when you need them.

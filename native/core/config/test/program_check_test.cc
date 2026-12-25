@@ -257,6 +257,8 @@ void ModPanels() {
     CheckId(id, {}, std::string("program: ") + id + " is a mod's panel, which runs the mod's code", id);
   }
   CheckId("mods.panel.", {}, std::string("not known: mods.panel.") + kMissing, "a panel of no mod");
+  CheckId("mods.page.someone.notes", {}, "program: mods.page.someone.notes is a mod's page, which runs the mod's code", "a mod's page");
+  CheckId("mods.page.notes", {}, std::string("not known: mods.page.notes") + kMissing, "a page of no mod");
 }
 
 void Nodes() {

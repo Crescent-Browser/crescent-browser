@@ -17,6 +17,8 @@
 //   tabsLeftOpen        `close --tabs` leaves a page that asks before it is left, says so in `tabsLeft`, and ends with 0.
 //   spaceTabsRefused    space-tabs.sh prints no list and ends with 4 when nobody allows it. (This waits for a minute.)
 //   manualLists         the manual's commands about tabs, Spaces, pins and folders that ask nobody.
+//   modesAndFiles       the skill's lists of commands and modes, a mode that is turned on and off by the tool, and a mode's file that `config reload` reads before it
+//                       answers. A file with a mistake makes it end with 1.
 //   skillThrowaway      the throwaway session of the skill.
 //   manualPage          the manual's commands that open a throwaway session, read a page, act on the sample form, take its picture and end the sessions.
 // The assisted run adds spaceTabs: the list of space-tabs.sh, after a person allowed it.
@@ -236,6 +238,31 @@ try {
       assert.deepEqual([pins.length, pins[0].folderPath], [1, 'Reviews'], JSON.stringify(pins));
       await lines(named);  // commands run sidebar.toggle
       await lines(only(shellBlocks(manual, 'The log')));
+    });
+
+    await check('modesAndFiles', async () => {
+      const tool = (...args) => run(join(bin, 'crescent'), args);
+      const reload = shellBlocks(manual, 'Tabs, Spaces, pins and folders').at(-1);
+      assert.ok(reload.includes('config reload'), reload);
+      const file = join(config, 'modes/focus.toml');
+      await mkdir(dirname(file), {recursive: true});
+      await writeFile(file, 'title = "Quiet hours"\n');
+      await lines(reload);
+      assert.deepEqual((await json('mode', 'list')).modes, [{id: 'focus', title: 'Quiet hours', on: false}], 'read before it answered');
+      assert.equal((await tool('mode', 'set', 'focus')).exit, 0);
+      assert.equal((await json('mode', 'list')).active, 'focus');
+      assert.equal((await tool('mode', 'set', 'none')).exit, 1, 'no such mode');
+      assert.equal((await json('mode', 'list')).active, 'focus', 'and the one that is on stays on');
+      assert.equal((await tool('mode', 'off')).exit, 0);
+      assert.equal((await json('mode', 'list')).active, undefined);
+      await writeFile(file, 'title = \n');
+      const ran = await tool('config', 'reload');
+      assert.equal(ran.exit, 1, JSON.stringify(ran));
+      assert.ok(ran.stdout.includes('focus.toml'), ran.stdout);
+      await rm(file);
+      await lines(only(shellBlocks(skillPage, 'Commands, modes and files')));
+      const {commands} = await json('commands', 'list');
+      assert.deepEqual([commands.find(c => c.id === 'tab.new')?.forScripts, commands.find(c => c.id === 'app.quit')?.forScripts], [true, false]);
     });
 
     await check('skillThrowaway', async () => {

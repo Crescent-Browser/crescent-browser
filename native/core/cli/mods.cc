@@ -1,20 +1,24 @@
 // Copyright 2026 Crescent Authors. MIT License.
-// `crescent mods validate`, `mods list` and `mods new`: a mod's manifest and files checked the way the browser checks them, the mods in the config folder, and a small
-// working mod to start from.
+// `crescent mods validate`, `mods list`, `mods new` and `mods remove`: a mod's manifest and files checked the way the browser checks them, the mods in the config folder, a
+// small working mod to start from, and a mod's folder moved out of mods/.
 //
 // Nothing here decides what is right. A folder's files are read into the data native/core/config/mod_manifest.h wants (ReadModFolder), and the report is made of
 // its answer, so the tool and the browser cannot disagree. What is left to this file is the file system (listing a folder, reading what is in it, making a new mod
-// with exclusive creation) and the words. `validate` and `list` never write; `new` writes only a folder of its own under mods/.
+// with exclusive creation) and the words. `validate` and `list` never write; `new` writes only a folder of its own under mods/,
+// and `remove` moves one folder to config-backups/ and deletes nothing: that the mod's saved data goes is the browser's doing, when the folder is gone.
 //
 // Whether a mod is turned on is kept by the browser, in the Profile, never in the config folder, and only a click in Crescent's own window turns one on. This tool
 // has no verb for that; `list` asks a running browser which are on.
 #include <algorithm>
 #include <cerrno>
+#include <chrono>
+#include <cstdint>
 #include <ostream>
 
 #include "native/core/cli/cli.h"
 #include "native/core/cli/commands.h"
 #include "native/core/config/code_item.h"
+#include "native/core/config/config_undo.h"
 #include "native/core/config/loader.h"
 #include "native/core/config/mod_folder_read.h"
 #include "native/core/config/mod_manifest.h"
@@ -458,6 +462,73 @@ int RunModsNew(const Invocation& invocation, Context& context) {
     for (const std::string& name : written) context.out << "  " << name << "\n";
     context.out << "Check it with: crescent mods validate " << ShownName(folder) << "\n"
                 << "It is switched off. A person turns it on in Crescent, where its permissions are shown first.\n";
+  }
+  return kExitOk;
+}
+
+// ---- crescent mods remove ----
+
+int RunModsRemove(const Invocation& invocation, Context& context) {
+  const bool json = invocation.Flag("json");
+  const std::string id = invocation.positionals.empty() ? std::string() : invocation.positionals[0];
+  const auto refuse = [&](int code, const std::string& why) {
+    if (json) {
+      context.out << EscapeJsonFormatChars(JsonFailure("mods remove", code, why));
+    } else {
+      context.err << "crescent mods remove: " << ShownName(why) << "\n";
+    }
+    return code;
+  };
+  if (const std::string bad = CheckCodeItemId(CodeKind::kMod, id); !bad.empty()) return refuse(kExitProblem, "Nothing was moved: " + bad + ".");
+  std::string config_folder, why;
+  const Folder config_root = OpenConfigFolder(invocation, context.env, &config_folder, &why);
+  if (!config_root.ok()) return refuse(kExitNoFolder, why);
+
+  // As in `mods new`: the config folder is opened once, then mods/ in it, with no link followed, and the folder is moved by its name in that.
+  const std::string mods = Join(config_folder, kModsFolderName);
+  const std::string folder = Join(mods, id);
+  OpenResult opened = OpenResult::kFailed;
+  int error = 0;
+  const Folder mods_folder = config_root.OpenChild(kModsFolderName, &opened, &error);
+  if (opened == OpenResult::kMissing) return refuse(kExitProblem, "Nothing was moved: there is no mod " + id + " in " + mods + ".");
+  if (!mods_folder.ok()) {
+    return refuse(kExitProblem, "Nothing was moved: " + mods +
+                                    (opened == OpenResult::kLink        ? " is a link, and a mod is not removed behind one."
+                                     : opened == OpenResult::kNotFolder ? " is not a folder."
+                                                                        : " could not be opened (" + ErrnoText(error) + ")."));
+  }
+  // The name as the folder has it: where the case of letters does not count, another name would be found too.
+  error = 0;
+  const std::vector<std::string> names = mods_folder.Names(&error);
+  if (std::find(names.begin(), names.end(), id) == names.end()) {
+    return refuse(kExitProblem, "Nothing was moved: " + (error != 0 ? mods + " could not be listed (" + ErrnoText(error) + ")." : "there is no mod " + id + " in " + mods + "."));
+  }
+  EntryStat seen;
+  if (const PathKind kind = mods_folder.StatOfEntry(id, &seen, &error); kind != PathKind::kFolder) {
+    return refuse(kExitProblem, "Nothing was moved: " + folder +
+                                    (kind == PathKind::kInaccessible ? " could not be looked at (" + ErrnoText(error) + ")."
+                                     : kind == PathKind::kLink       ? std::string(" is a link, which Crescent does not load. Remove it yourself.")
+                                                                     : std::string(" is not a folder. Remove it yourself.")));
+  }
+  if (!invocation.Flag("yes")) {
+    return refuse(kExitProblem, "Nothing was moved. " + folder + " would go to config-backups/, and Crescent would unload the mod and delete what it saved, in every Profile. "
+                                "The files can be put back; what it saved cannot. Run it again with --yes to do it.");
+  }
+  if (context.before_change) context.before_change(folder);
+  std::string kept;
+  const int64_t now = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
+  if (const std::string failed = MoveFolderToConfigBackups(config_root, kModsFolderName, mods_folder, id, {seen.device, seen.inode}, now, &kept); !failed.empty()) {
+    return refuse(kExitProblem, "Nothing was moved, and " + folder + " is as it was: " + failed + ".");
+  }
+  const std::string moved_to = Join(config_folder, kept);
+  if (json) {
+    context.out << EscapeJsonFormatChars("{\n  \"version\": 1,\n  \"command\": \"mods remove\",\n  \"ok\": true,\n  \"exitCode\": 0,\n  \"id\": " + JsonString(id) + ",\n  \"folder\": " +
+                                         JsonString(folder) + ",\n  \"movedTo\": " + JsonString(moved_to) + ",\n  \"savedDataGoes\": true\n}\n");
+  } else {
+    context.out << "Moved " << ShownName(folder) << " to " << ShownName(moved_to) << "\n"
+                << "Crescent unloads the mod and deletes what it saved, in each Profile: in a moment where it is open, else when it is opened next. That cannot be undone.\n"
+                << "To have the mod again, move the folder back. It is switched off then, and starts with nothing saved. A Profile that was not opened in between keeps its switch and "
+                   "what the mod saved there.\n";
   }
   return kExitOk;
 }

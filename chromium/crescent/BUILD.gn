@@ -2266,6 +2266,8 @@ if (!is_win) {
       "native/core/control/run_dir.h",
       "native/core/control/script_log.cc",
       "native/core/control/script_log.h",
+      "native/core/control/script_runs.cc",
+      "native/core/control/script_runs.h",
       "native/core/control/script_opening.cc",
       "native/core/control/script_opening.h",
       "native/core/control/server.cc",

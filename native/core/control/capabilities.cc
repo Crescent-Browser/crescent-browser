@@ -15,13 +15,13 @@ namespace {
 using enum CapabilityDefault;
 
 constexpr auto kCapabilities = std::to_array<CapabilityInfo>({
-    {"status", kGranted, false, "status, instances, commands list, log"},
+    {"status", kGranted, false, "status, instances, commands list, mode list, log"},
     {"config.reload", kGranted, false, "config reload"},
     {"structure.read", kGranted, false, "Spaces, folders and pins by name and structure, without a pin's address or title"},
     {"open", kGranted, false, "open an address in a new tab; the tabs of a session, closing those it opened"},
     {"spaces.write", kGranted, false, "create a Space, switch Space"},
     {"pins.add", kGranted, false, "add a pin, create a folder"},
-    {"commands.safe", kGranted, false, "commands run for ids of class safe"},
+    {"commands.safe", kGranted, false, "commands run for ids of class safe; mode set"},
     {"tabs.read", kPrompt, false, "the addresses and titles of tabs and pins"},
     {"tabs.close", kPrompt, false, "close and archive tabs the person had open"},
     {"tabs.adopt", kPrompt, false, "hand one tab the person has open to a page session"},

@@ -6,6 +6,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <utility>
 
 #include "base/files/file_path.h"
 #include "base/functional/bind.h"
@@ -14,6 +15,7 @@
 #include "base/strings/utf_string_conversions.h"
 #include "base/task/sequenced_task_runner.h"
 #include "base/time/time.h"
+#include "base/values.h"
 #include "build/build_config.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
@@ -38,6 +40,7 @@
 #include "ui/base/class_property.h"
 #include "ui/views/view.h"
 #include "ui/views/widget/widget.h"
+#include "url/gurl.h"
 #if !BUILDFLAG(IS_WIN)
 #include "crescent/mods_service.h"
 #endif
@@ -84,6 +87,30 @@ std::vector<PanelMod> RunningPanelMods(Profile* profile) {
     if (!extension) continue;
     const std::string* title = extension->manifest()->FindStringPath("crescent.entries.panel.title");
     mods.push_back({status.id, status.extension_id, title ? *title : status.name});
+  }
+#endif
+  return mods;
+}
+
+// The mods that are on, running and have a page, by id, each with the first page its manifest names. None for a Profile that loads no mods.
+std::vector<PageMod> RunningPageMods(Profile* profile) {
+  std::vector<PageMod> mods;
+#if !BUILDFLAG(IS_WIN)
+  if (!profile || profile->IsOffTheRecord()) return mods;
+  ModsService* service = ModsService::Get(profile);
+  const ModsEngine* engine = service ? service->engine() : nullptr;
+  extensions::ExtensionRegistry* registry = extensions::ExtensionRegistry::Get(profile);
+  if (!engine || !registry) return mods;
+  for (const ModStatus& status : engine->Statuses()) {
+    if (!status.running || std::ranges::find(status.kinds, config::ModKind::kPage) == status.kinds.end()) continue;
+    // What Chromium runs now says which file it is, not the folder, which may have changed since.
+    const extensions::Extension* extension = registry->enabled_extensions().GetByID(status.extension_id);
+    const base::Value* entry = extension ? extension->manifest()->FindPath("crescent.entries.page") : nullptr;
+    const auto* pages = entry ? entry->GetIfList() : nullptr;
+    const auto* page = pages && !pages->empty() ? pages->front().GetIfDict() : nullptr;
+    const std::string* path = page ? page->FindString("path") : nullptr;
+    const std::string* title = page ? page->FindString("title") : nullptr;
+    if (path && !path->empty()) mods.push_back({status.id, title ? *title : status.name, extension->GetResourceURL(*path).spec()});
   }
 #endif
   return mods;
@@ -179,7 +206,14 @@ void OnPanelModsChanged(Profile* profile) {
 
 std::vector<PanelCommand> ModPanelCommandsFor(BrowserWindowInterface* browser) {
   Profile* profile = browser->GetProfile();
-  return ModPanelCommands(RunningPanelMods(profile), profile->IsOffTheRecord());
+  std::vector<PanelCommand> commands = ModPanelCommands(RunningPanelMods(profile), profile->IsOffTheRecord());
+  for (PanelCommand& page : ModPageCommands(RunningPageMods(profile), profile->IsOffTheRecord())) commands.push_back(std::move(page));
+  return commands;
+}
+
+std::string ModPageAddress(BrowserWindowInterface* browser, const std::string& id) {
+  Profile* profile = browser->GetProfile();
+  return ModPageToOpen(id, RunningPageMods(profile), profile->IsOffTheRecord());
 }
 
 base::CallbackListSubscription SubscribeToModPanels(BrowserWindowInterface* browser, base::RepeatingClosure changed) {
@@ -298,7 +332,7 @@ base::RepeatingCallback<bool(const std::string&)> ModPanelKeyAbsentFor(BrowserWi
           return !SuperBoostHasCommand(active ? active->GetContents() : nullptr, target);
         }
         Profile* profile = window->GetProfile();
-        return config::IsModPanelCommandId(target) && ModPanelKeyAbsent(target, RunningPanelMods(profile), profile->IsOffTheRecord());
+        return config::IsModCommandId(target) && ModPanelKeyAbsent(target, RunningPanelMods(profile), RunningPageMods(profile), profile->IsOffTheRecord());
       },
       base::Unretained(browser));  // run at once, by the caller that has the window
 }

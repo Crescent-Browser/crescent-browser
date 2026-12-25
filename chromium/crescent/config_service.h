@@ -588,9 +588,9 @@ class ConfigService {
   void SetLiveFolderStatuses(std::vector<config::LiveFolderStatus> folders);
   // The mods of one Profile, for config-status.json (`mods`): what `profile` had before is replaced. Safe to call before the first load.
   void SetModStatuses(std::string profile, std::vector<config::ModStatusEntry> mods);
-  // The mods of one Profile that are on with a side panel, by mod id (mod_panel_ids.h): what `profile` had before is replaced. From the first call, keybindings.toml,
-  // menus.toml and layout.toml take the id of a panel of such a mod only, and they are read again at each change.
-  void SetModPanels(std::string profile, std::vector<std::string> mods);
+  // The mods of one Profile that are on with a side panel, and those on with a page, by mod id (mod_panel_ids.h): what `profile` had before is replaced. From the first call, keybindings.toml,
+  // menus.toml and layout.toml take the id of a panel or a page of such a mod only, and they are read again at each change.
+  void SetModPanels(std::string profile, std::vector<std::string> mods, std::vector<std::string> pages);
   // A program ended (or could not be started). The runner (crescent/script_runner.h) tells this. The run is shown on the entry that declares that very program (same
   // kind, id, declaring file and the real path of the program, every link followed, which is worked out for the entry when the status is written: config::LastRunIsOf), so a
   // `local/` entry that replaces a shared one with another program, or a `scripts/` link that was pointed at another folder, does not show the other program's run. A run
@@ -651,6 +651,9 @@ class ConfigService {
   // Turns the mode `id` on in place of the one that is on; an empty `id` turns modes off. False, and nothing changes, for an id with no mode that has been read.
   // Applied before it returns: observers hear OnModeChanged, then Subscribe callbacks run.
   bool SetActiveMode(const std::string& id);
+  // The same for a person or a script that names a mode, or config::kModeOff, and hears why nothing changed.
+  enum class ModeSwitch { kSwitched, kSafeMode, kDoesNotRead, kMissing };
+  ModeSwitch SwitchMode(const std::string& id);
   // `base` (rules.toml with local/rules.toml, resolved) with the active mode's rules laid over it. Whatever acts on the rules asks through this.
   config::RulesResolved RulesWithMode(const config::RulesResolved& base) const;
 

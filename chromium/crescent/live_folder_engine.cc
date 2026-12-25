@@ -386,9 +386,11 @@ void LiveFolderEngine::RunFeed(LiveFolderProfile& profile, const std::string& fo
 bool LiveFolderEngine::RunScript(LiveFolderProfile& profile, const std::string& folder_id, const config::LiveFolderEntry& entry, bool force) {
   const base::FilePath declared_in = host_->DeclaringFile(entry.file);
   if (declared_in.empty()) return false;
-  // Recorded also while the entry waits for a place of this computer, so that the place being chosen again is a change.
+  // Recorded also while the entry waits for a place of this computer, so that the place being chosen, or moved, is a change.
   const std::string input = config::LiveRunInput(entry);
   const bool changed = SetLiveRunInput(folder_id, input);
+  // The old program, if it still waits, does not start: its answer would be dropped.
+  if (const auto found = runs_.find(folder_id); changed && found != runs_.end() && found->second.program) host_->CancelProgramUnlessStarted(found->second.program_run);
   if (entry.inert || entry.argv.empty()) return changed;
   // Run my programs is off (or this system runs none): no run, so no failure, and no longer wait when it can run again.
   if (!host_->ProgramsRefusal().empty()) return changed;
@@ -400,7 +402,7 @@ bool LiveFolderEngine::RunScript(LiveFolderProfile& profile, const std::string& 
   request.kind = ScriptKind::kLiveFolder;
   request.id = entry.id;
   request.declared_in = declared_in;
-  request.argv = entry.argv;
+  request.argv = config::LiveRunArguments(entry);
   request.secrets = entry.secrets;
   const uint64_t program_run =
       host_->RunProgram(std::move(request), base::BindOnce(&LiveFolderEngine::ScriptRan, weak_.GetWeakPtr(), folder_id, entry.id, input, token));
@@ -424,6 +426,11 @@ void LiveFolderEngine::ScriptRan(std::string folder_id, std::string entry_id, st
   const std::unique_ptr<LiveFolderProfile> profile = host_->FindProfile(run->profile);
   if (!profile || config::LiveRunWasNotMade(result.skipped, result.cancelled)) {
     AbandonLiveRun(folder_id);
+    // What it runs changed while it waited: the new program is due at once.
+    if (const config::LiveFolderEntry* now = LiveFolderFileEntries::Get().Find(entry_id); profile && now && config::LiveRunInput(*now) != input) {
+      Refresh(*profile);
+      return;
+    }
     // The runner's queue was full: what asked for the run still wants it, at the next tick.
     if (result.skipped == config::kTooManyRefreshesMessage) MakeLiveRunDue(folder_id);
     if (profile) RedrawIfNoticesChanged(*profile);

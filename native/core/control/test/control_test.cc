@@ -41,6 +41,7 @@
 #include "native/core/control/protocol.h"
 #include "native/core/control/run_dir.h"
 #include "native/core/control/script_log.h"
+#include "native/core/control/script_runs.h"
 #include "native/core/control/server.h"
 #include "native/core/control/server_files.h"
 #include "native/core/control/verbs.h"
@@ -367,7 +368,7 @@ void VerbTable(const std::string& lock_path) {
   // What each verb needs, for the ones section 3.3 names a capability for.
   const std::map<std::string, std::string> capabilities = {
       {"status", "status"},          {"instances", "status"},     {"log", "status"},              {"commands.list", "status"},     {"config.reload", "config.reload"},
-      {"theme.check", "status"},     {"theme.render", "config.reload"}, {"theme.look", "status"},
+      {"theme.check", "status"},     {"theme.render", "config.reload"}, {"theme.look", "status"}, {"mode.list", "status"}, {"mode.set", "commands.safe"},
       {"commands.run", "commands.safe"}, {"tabs.list", "structure.read"}, {"tabs.open", "open"},   {"tabs.close", "tabs.close"},    {"tabs.archive", "tabs.close"},
       {"tabs.move", "organize"},     {"tabs.mute", "organize"},   {"spaces.list", "structure.read"}, {"spaces.new", "spaces.write"}, {"spaces.switch", "spaces.write"},
       {"pins.list", "structure.read"}, {"pins.add", "pins.add"},  {"pin", "organize"},            {"pins.move", "organize"},       {"folders.list", "structure.read"},
@@ -1766,6 +1767,33 @@ void Dispatch() {
     CheckHas(text, "\"alreadyWaiting\":true", "mods add says the version was there");
     CheckHas(text, "Nothing runs until you approve it there", "mods add says who approves");
   }
+  // Modes: what a mode's file can be called, or "off"; nobody is asked, as for `commands run mode.off`.
+  CheckEq(check("mode.list", Json::MakeObject()).capability, "status", "mode list");
+  for (const char* good : {"focus", "deep-work", "off"}) CheckEq(check("mode.set", Object({{"mode", good}})).capability, "commands.safe", std::string("mode set ") + good);
+  for (const char* bad : {"", "Focus", "../focus", "-x", "focus.toml", "a b"}) CheckEq(code(check("mode.set", Object({{"mode", bad}}))), "bad_args", std::string("no mode's name: ") + bad);
+  CheckEq(code(check("mode.set", Json::MakeObject())), "bad_args", "mode set needs a mode");
+  {
+    std::vector<crescent::config::Mode> modes(2);
+    modes[0].id = modes[0].title = "deep";
+    modes[1].id = "focus";
+    modes[1].title = "Focus";
+    std::string text;
+    Check(WriteJson(ModesData(modes, "focus", false), &text), "mode list is written");
+    CheckEq(text, R"({"modes":[{"id":"deep","title":"deep","on":false},{"id":"focus","title":"Focus","on":true}],"active":"focus","safeMode":false})", "one is on");
+    text.clear();
+    Check(WriteJson(ModesData(modes, "gone", false), &text) && Has(text, "\"notRead\":\"gone\"") && !Has(text, "active"), "one that was chosen and does not read is not on: " + text);
+    text.clear();
+    Check(WriteJson(ModesData({}, "", true), &text), "nothing");
+    CheckEq(text, R"({"modes":[],"safeMode":true})", "safe mode");
+    const Json listed = CommandsListData();
+    std::map<std::string, std::string> said;
+    for (const Json& item : listed.Get("commands")->items()) {
+      said[item.Get("id")->as_string()] = item.Get("class")->as_string() + (item.Get("forScripts")->as_bool() ? " yes" : " no");
+    }
+    CheckEq(said["tab.new"] + "," + said["url.copy_clean"] + "," + said["app.quit"] + "," + said["tab.archive"] + "," + said["split.create"], "safe yes,ask yes,never no,ask no,safe no",
+            "commands list says what a script may run");
+    for (const auto& [id, line] : said) Check(line.ends_with(" yes") == code(check("commands.run", Object({{"id", id.c_str()}}))).empty(), id + ": as commands run has it");
+  }
   CheckEq(code(check("no.such", Json::MakeObject())), "unknown_verb", "a word that is no verb");
   CheckEq(code(check("status", Object({{"extra", true}}))), "bad_args", "an argument it does not take");
   CheckEq(code(check("tabs.close", Object({{"extra", true}}))), "bad_args", "the arguments before the grant");
@@ -1822,7 +1850,7 @@ void Dispatch() {
     const std::string name(verb.name);
     Check(FindCapability(verb.capability) != nullptr, name + " has a capability");
     const bool answered = BrowserAnswers(name);
-    const std::set<std::string> built = {"status",    "log",         "config.reload", "theme.check",   "theme.render", "theme.look", "commands.list", "commands.run", "tabs.list",
+    const std::set<std::string> built = {"status",    "log",         "config.reload", "theme.check",   "theme.render", "theme.look", "mode.list", "mode.set", "commands.list", "commands.run", "tabs.list",
                                          "spaces.list", "pins.list", "folders.list",  "tabs.open",     "tabs.close",   "tabs.archive",
                                          "tabs.mute", "spaces.new",  "spaces.switch", "tabs.move",    "pins.add",     "pin",
                                          "pins.move", "folders.new", "folders.move", "open",          "back",         "forward",
@@ -1921,15 +1949,20 @@ void Answers() {
   broken.more_warnings = 2;
   std::vector<crescent::config::FileStatus> files = {loaded};
   std::string out;
-  Check(WriteJson(ReloadData("/tmp/x", "", files, crescent::config::SummarizeStatus(files)), &out), "a reload is written");
-  Check(Has(out, "\"folder\":\"/tmp/x\",\"ok\":true") && Has(out, "\"name\":\"settings.toml\",\"state\":\"ok\""), "all loaded: " + out);
-  Check(WriteJson(ReloadData("/tmp/x", "it cannot be read", files, crescent::config::SummarizeStatus(files)), &out), "a folder error");
+  Check(WriteJson(ReloadData("/tmp/x", "", true, files, crescent::config::SummarizeStatus(files)), &out), "a reload is written");
+  Check(Has(out, "\"folder\":\"/tmp/x\",\"folderExists\":true,\"ok\":true") && Has(out, "\"name\":\"settings.toml\",\"state\":\"ok\""), "all loaded: " + out);
+  Check(WriteJson(ReloadData("/tmp/x", "it cannot be read", true, files, crescent::config::SummarizeStatus(files)), &out), "a folder error");
   Check(Has(out, "\"ok\":false") && Has(out, "it cannot be read"), "a folder error is not ok, whatever its files: " + out);
   files.push_back(broken);
-  Check(WriteJson(ReloadData("/tmp/x", "", files, crescent::config::SummarizeStatus(files)), &out), "with a problem");
+  Check(WriteJson(ReloadData("/tmp/x", "", true, files, crescent::config::SummarizeStatus(files)), &out), "with a problem");
   Check(Has(out, "\"ok\":false") && Has(out, "line 3, column 4: expected a value") && Has(out, "a warning") && Has(out, "\"moreWarnings\":2"), "it says what: " + out);
-  Check(WriteJson(ReloadData("", "there is no home folder", {}, {}), &out), "no folder");
+  Check(WriteJson(ReloadData("", "there is no home folder", false, {}, {}), &out), "no folder");
   Check(Has(out, "\"ok\":false") && Has(out, "there is no home folder"), "it says why: " + out);
+  // WriteJson adds to what is there, so each of these has a text of its own.
+  std::string empty, gone;
+  Check(WriteJson(ReloadData("/tmp/x", "", true, {}, {}), &empty) && Has(empty, "\"folderExists\":true,\"ok\":true"), "an empty folder is no mistake: " + empty);
+  Check(WriteJson(ReloadData("/tmp/x", "", false, {}, {}), &gone), "a folder that is not there");
+  Check(Has(gone, "\"folderExists\":false,\"ok\":false") && Has(gone, "There is no config folder /tmp/x"), "is one, and it says so: " + gone);
 
   // What `theme render` answers: each template and target, its state and why, and ok only when none is in error.
   {
@@ -2884,6 +2917,60 @@ void RecentLog() {
   const std::vector<LogGroup> odd = GroupLog(forged);
   Check(odd.size() == 1 && !Has(odd[0].rows[0].verb, "\xe2\x80\xae") && !Has(odd[0].rows[0].at, "\n"), "a written line cannot reorder or break the words");
   Check(kRecentLogLines == 200, "200 lines");
+}
+
+// "Stop this script": which connections and page sessions are of one group of the log.
+void RunsOfAScript() {
+  g_section = "runs of a script";
+  const auto request = [](const std::string& cause) {
+    Request made;
+    made.verb = "status";
+    made.cause = cause;
+    return made;
+  };
+  LogContext sent;
+  sent.pid = 9;
+  Check(RunOf(request("r-1"), 7) == ScriptRun{"r-1", 0} && RunOf(request("r-1"), 7) == RunOf(request("r-1"), 8), "a cause is one run, whatever the process");
+  Check(RunOf(request(""), 7) == ScriptRun{"", 7} && !(RunOf(request(""), 7) == RunOf(request(""), 8)), "without one, a process is");
+  // What the log leaves out of a line, and so out of a group, is no name for a run either.
+  for (const std::string& odd : {std::string("two words"), std::string(65, 'a'), std::string("a\nb")}) {
+    const std::vector<std::string> line = {LogLine(sent, request(odd))};
+    const std::vector<LogGroup> groups = GroupLog(line);
+    Check(groups.size() == 1 && RunOf(groups[0]) == ScriptRun{"", 9} && RunOf(groups[0]) == RunOf(request(odd), 9), "a cause the log does not keep: the group and the request are one run");
+  }
+  const std::vector<std::string> named = {LogLine(sent, request("r-1"))};
+  Check(RunOf(GroupLog(named).at(0)) == RunOf(request("r-1"), 4), "a group of a cause");
+
+  using Names = std::vector<std::string>;
+  const ScriptRun one{"r-1", 0}, two{"r-2", 0}, process{"", 7};
+  ScriptRuns runs;
+  Check(runs.ConnectionsOf(one).empty() && runs.SessionsOf(one).empty(), "nothing yet");
+  runs.Called("c-a", one);
+  runs.Called("c-b", one);
+  runs.Called("c-b", two);
+  runs.Called("c-c", process);
+  runs.Used("session:1", one);
+  runs.Used("session:2", two);
+  Check(runs.ConnectionsOf(one) == Names{"c-a", "c-b"} && runs.ConnectionsOf(two) == Names{"c-b"} && runs.ConnectionsOf(process) == Names{"c-c"}, "each run's connections");
+  Check(runs.SessionsOf(one) == Names{"session:1"} && runs.SessionsOf(two) == Names{"session:2"} && runs.SessionsOf(process).empty(), "and sessions");
+  Check(runs.ConnectionsOf({"", 0}).empty(), "a run with neither is none of them");
+  runs.ConnectionClosed("c-a");
+  runs.ConnectionClosed("c-a");
+  runs.SessionEnded("session:1");
+  Check(runs.ConnectionsOf(one) == Names{"c-b"} && runs.SessionsOf(one).empty() && runs.SessionsOf(two).size() == 1, "what closed or ended is forgotten, alone");
+  // A connection that changes its cause for each request is remembered for the newest.
+  for (size_t i = 0; i < kMaxRunsKept; ++i) runs.Called("c-b", {"n-" + std::to_string(i), 0});
+  Check(runs.ConnectionsOf(one).empty() && runs.ConnectionsOf({"n-0", 0}) == Names{"c-b"}, "at most that many runs of one connection, the newest");
+  runs.Called("c-b", {"n-0", 0});
+  runs.Called("c-b", {"last", 0});
+  Check(runs.ConnectionsOf({"n-0", 0}).size() == 1 && runs.ConnectionsOf({"n-1", 0}).empty(), "one that comes back counts as new");
+  runs.Clear();
+  Check(runs.ConnectionsOf(process).empty() && runs.SessionsOf(two).empty(), "the channel closed");
+
+  Check(Has(ScriptStoppedText(1, 0), "Stopped: Crescent closed 1 connection, and took back"), "one connection: " + ScriptStoppedText(1, 0));
+  Check(Has(ScriptStoppedText(2, 1), "closed 2 connections and ended 1 script session, and"), "both: " + ScriptStoppedText(2, 1));
+  Check(Has(ScriptStoppedText(0, 2), "Stopped: Crescent ended 2 script sessions, and"), "sessions alone: " + ScriptStoppedText(0, 2));
+  CheckEq(ScriptStoppedText(0, 0), "This script was not connected any more. Nothing had to be stopped.", "neither");
 }
 
 // ---- The read verbs' lists (listing.h) ----
@@ -4243,6 +4330,7 @@ void SessionState() {
   PageSession* other = sessions.Start("Default", "two", "key-2", 1000);
   Check(other && sessions.Add(*other, "d", "D", "", false) == 0, "a tab of one session is not another's");
   Check(sessions.HolderOf("d") == session && !sessions.HolderOf("zz"), "who holds a tab");
+  Check(sessions.ByHolder(other->holder()) == other && !sessions.ByHolder("") && !sessions.ByHolder("session:99"), "the session of a grant");
   Check(sessions.Start("Default", "three", "k", 1000) && sessions.Start("Default", "four", "k", 1000), "four sessions");
   Check(!sessions.Start("Default", "five", "k", 1000), "and no fifth");
   Check(sessions.Start("Profile 1", "five", "k", 1000) && sessions.CountOf("Default") == kMaxSessionsPerProfile && sessions.size() == 5, "counted by Profile");
@@ -6254,6 +6342,7 @@ int main(int argc, char** argv) {
   StaleFiles();
   ScriptLog();
   RecentLog();
+  RunsOfAScript();
   StarterInTheLog();
   SystemItem();
   GrantsFiles();

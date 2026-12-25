@@ -894,6 +894,7 @@ class FakeBrowser : public crescent::LiveFolderHost {
   }
   // The runner answers a cancelled run later, as a test does with Cancelled().
   void CancelProgram(uint64_t run) override { cancelled.push_back(run); }
+  void CancelProgramUnlessStarted(uint64_t run) override { unless_started.push_back(run); }
   // Tells every refused run that it was refused.
   void AnswerRefused() {
     std::vector<FakeRun> told = std::move(refused);
@@ -1007,6 +1008,7 @@ class FakeBrowser : public crescent::LiveFolderHost {
   std::vector<FakeRun> refused;  // refused by the queue and not told yet
   config::ProgramQueue queue;
   std::vector<uint64_t> cancelled;
+  std::vector<uint64_t> unless_started;
   uint64_t last_run = 0;
   int started = 0;
   std::string refusal;
@@ -2071,6 +2073,28 @@ void APlaceChosenAgainRunsAtOnce() {
   Check(browser.started == 2, "with the place chosen again it runs at once, not after `every`");
 }
 
+// A program that waits in the runner while its entry changes does not start, and the new one is asked for at once.
+void AChangeCancelsTheProgramThatWaits() {
+  UseFile(kTwo);
+  FakeBrowser browser;
+  FakeProfileState& personal = browser.AddProfile("Personal", {"Home", "Work"});
+  browser.AddWindow(personal);
+  browser.Refresh(personal);
+  Check(browser.runs.size() == 2 && browser.Waiting("reading") == 1, "two programs are asked for");
+  const uint64_t old = browser.last_run;
+  config::LiveFoldersResolved file = Entries(kTwo);
+  file.entries[1].argv = {"scripts/moved"};
+  crescent::LiveFolderFileEntries::Get().SetResolvedForTesting(file);
+  browser.Refresh(personal);
+  Check(browser.unless_started == std::vector<uint64_t>{old} && browser.cancelled.empty(), "the old one is cancelled if it still waits, the other goes on");
+  browser.Refresh(personal);
+  Check(browser.unless_started.size() == 1 && browser.started == 2, "once");
+  browser.Answer("reading", Cancelled());
+  Check(browser.started == 3 && browser.Waiting("reading") == 1 && browser.runs.back().argv == std::vector<std::string>{"scripts/moved"}, "and the new one is asked for at once");
+  browser.Answer("review", Cancelled());
+  Check(browser.started == 3, "a run that was cancelled without a change is not asked for again at once");
+}
+
 // More folders due than the runner holds: the refused ones have not failed, and are asked for again at the next tick.
 void AFullQueueIsNoFailure() {
   std::string file;
@@ -2315,6 +2339,34 @@ void TheServiceAndTheStatusFile() {
     CHECK(base::DeleteFile(local));
     Check(WaitUntil([&] { return !entries.Find("mine") && entries.Find("review") && entries.Find("review")->argv == std::vector<std::string>{"scripts/prs"}; }), "without the file the shared entries are back");
     Check(entries.Find("review") && entries.Find("review")->file == "live-folders.toml", "declared by the shared file");
+
+    // A program that is named by a place of local/paths.toml waits for that place, and says so. It is started from there, and again when the place is another one.
+    crescent::ResetLiveRunStatesForTesting();
+    FakeBrowser placed;
+    placed.config_folder = options.config_folder;
+    FakeProfileState& third = placed.AddProfile("Personal", {"Work"});
+    placed.AddWindow(third);
+    placed.Refresh(third);
+    placed.Answer("review", Lists({"a"}));
+    const std::string folder = FolderOf(third, "review");
+    CHECK(base::WriteFile(file, "[live.review]\nname = \"Review\"\nspace = \"Work\"\nrun = [\"{path:tools}/prs\", \"-v\"]\n"));
+    Check(WaitUntil([&] { return entries.Find("review") && entries.Find("review")->inert; }), "a place this computer does not have is waited for");
+    const std::string choose = "choose a folder for `tools` on this computer";
+    Check(WaitUntil([&] { return StatusText(StatusItem(status, "programs", "review", "live_folder"), "skipped") == choose; }), "the status says for which");
+    placed.Refresh(third);
+    Check(placed.runs.empty(), "nothing runs");
+    Check(placed.Notice(third, folder).tooltip == base::UTF8ToUTF16("Not updating: " + choose), "and the folder says why");
+    const base::FilePath paths = options.config_folder.AppendASCII("local").AppendASCII("paths.toml");
+    CHECK(base::WriteFile(paths, "[paths]\ntools = \"/opt/tools\"\n"));
+    Check(WaitUntil([&] { return entries.Find("review") && entries.Find("review")->place == "/opt/tools/prs"; }), "the place is taken from local/paths.toml, with no change of live-folders.toml");
+    placed.Refresh(third);
+    Check(placed.runs.size() == 1 && placed.runs[0].argv == std::vector<std::string>({"/opt/tools/prs", "-v"}), "and the program is started from there at once");
+    Check(placed.Notice(third, folder).tooltip.empty(), "with nothing more to say");
+    placed.Answer("review", Lists({"a"}));
+    CHECK(base::WriteFile(paths, "[paths]\ntools = \"/opt/other\"\n"));
+    Check(WaitUntil([&] { return entries.Find("review") && entries.Find("review")->place == "/opt/other/prs"; }), "a place that moved is followed");
+    placed.Refresh(third);
+    Check(placed.runs.size() == 1 && placed.runs[0].argv.front() == "/opt/other/prs", "and its program runs at once");
     entries.Detach(&service);
   }
   entries.ResetForTesting();
@@ -2369,6 +2421,7 @@ int main(int argc, char** argv) {
   AnItemPutBackStaysThePersons();
   AnItemRemovedOnAPhoneStaysRemoved();
   APlaceChosenAgainRunsAtOnce();
+  AChangeCancelsTheProgramThatWaits();
   AFullQueueIsNoFailure();
   TheMenuOffersAnEntryWhereItsFolderGoes();
   AMovedSpacesFeedStaysAFeedOnlyWhenEveryTabMoved();

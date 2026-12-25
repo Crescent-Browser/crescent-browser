@@ -37,6 +37,8 @@ max_items = 25                      # optional: 1 to 50, default 25
 
 A table that is wrong in any way is ignored on its own, with one warning ("live.review: every must be from 5m to 24h"), and every other table still applies. At most 50 tables are used. Settings never changes this file. Crescent writes it only for **Copy example** and **Reset…** when you ask.
 
+**A program that is somewhere else on each computer.** Write `run = ["{path:tools}/prs-to-review"]`, and say in [`local/paths.toml`](config-folder.md#localpathstoml) of each computer where `tools` is. A computer that has no such name does not run the program. Its folder keeps what it has and says "Not updating: choose a folder for `tools` on this computer". When you add the name, or change where it leads, the program runs at once.
+
 ## What the program prints
 
 JSON on its standard output, at most 256 KiB, in either shape:

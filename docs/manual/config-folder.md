@@ -69,7 +69,7 @@ Two names Crescent keeps for itself.
 * `config-backups/<file>/<date and time>/`: a file as it was before [sync](sync-customizations.md) changed something in it. The newest 10 of each file stay.
 * `config-backups/replaced/<file>/<date and time>/`: your file from before an [undo](changes.md) or a change of sync, the very file that was there. The newest 10 of each file stay; an older one goes after 30 days, counted from the last time that it was saved.
 * `config-backups/saves/`: a file that you or your editor saved at the very moment of an undo or of a change that sync made, when it could not keep its own place. You are told when that happens.
-* `config-backups/<file or folder>/<date and time>/`: a mod, a SuperBoost or a script from before you [approved another version](code-from-elsewhere.md) of it, the newest 10 of each.
+* `config-backups/<file or folder>/<date and time>/`: a mod, a SuperBoost or a script from before you [approved another version](code-from-elsewhere.md) of it, the newest 10 of each. A mod that you took out with [`crescent mods remove`](mods.md) is there too.
 
 `.sync-marker` is there when you [sync your customizations](sync-customizations.md). It is a small file with a random id that says which folder this is, so that a copy of the folder restored from a backup is not mistaken for the one that was synced. Neither is a config file: Crescent never reads them as settings, never syncs them, and `crescent config check` does not report them. While `.sync-marker` is being written, Crescent makes a file named `.sync-marker.new-` and sixteen letters and digits beside it; a crash can leave one behind, and it is safe to delete. If you keep this folder in a dotfiles repository, you can leave both out of it.
 

@@ -99,7 +99,7 @@ ModsService::~ModsService() = default;
 ModsService* ModsService::Get(Profile* profile) { return ModsServiceFactory::GetForProfile(profile); }
 
 void ModsService::Shutdown() {
-  if (ConfigService* config = ConfigService::Get(); config && engine_) config->SetModPanels(profile_->GetPath().BaseName().AsUTF8Unsafe(), {});
+  if (ConfigService* config = ConfigService::Get(); config && engine_) config->SetModPanels(profile_->GetPath().BaseName().AsUTF8Unsafe(), {}, {});
   if (profile_) ForgetModStartPages(profile_->GetPath().AsUTF8Unsafe());
   mods_subscription_ = base::CallbackListSubscription();
   registry_observation_.Reset();
@@ -178,20 +178,22 @@ base::CallbackListSubscription ModsService::SubscribeToChanges(base::RepeatingCl
   return engine_ ? engine_->AddChangedCallback(std::move(changed)) : base::CallbackListSubscription();
 }
 
-// The config service is told at once which mods' panels are on: a key or a menu row of one that was turned off stops with it.
+// The config service is told at once which mods' panels and pages are on: a key or a menu row of one that was turned off stops with it.
 void ModsService::OnEngineChanged() {
   StatusLater();
   PublishStartPages(std::string());
   if (!engine_->has_scan()) return;
   std::vector<std::string> panels;
+  std::vector<std::string> pages;
   for (const ModStatus& status : engine_->Statuses()) {
+    if (status.running && std::ranges::find(status.kinds, config::ModKind::kPage) != status.kinds.end()) pages.push_back(status.id);
     if (std::ranges::find(status.kinds, config::ModKind::kPanel) == status.kinds.end()) continue;
     if (!start_noted_ && status.on) on_at_start_.push_back(status.id);
     if (status.running) panels.push_back(status.id);
   }
   start_noted_ = true;
   if (!g_first_scan) g_first_scan = base::TimeTicks::Now();
-  if (ConfigService* config = ConfigService::Get()) config->SetModPanels(profile_->GetPath().BaseName().AsUTF8Unsafe(), std::move(panels));
+  if (ConfigService* config = ConfigService::Get()) config->SetModPanels(profile_->GetPath().BaseName().AsUTF8Unsafe(), std::move(panels), std::move(pages));
   if (g_panels_changed) g_panels_changed(profile_);
 }
 

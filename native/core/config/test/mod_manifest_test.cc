@@ -319,6 +319,19 @@ void GoodMod() {
   Check(Base(With("\"name\": \"Pomodoro\"", "\"name\": \"Pomodor\xc3\xb3 \xe2\x9d\xa4\xef\xb8\x8f\"")).Read().ok, "a name may have an accent and an emoji");
   // A leading slash names the same file.
   Check(Base(With(R"("default_path": "panel.html")", R"("default_path": "/panel.html")")).Read().ok, "a file may be written with a leading slash");
+  // A page is opened by its address: a name that is another file's there is refused, also when the file is there. A % that is only a % is not.
+  const auto named = [](const std::string& key, const std::string& before, const std::string& name) {
+    Dir dir = Base(With("\"" + key + "\": \"" + before + "\"", "\"" + key + "\": \"" + name + "\""));
+    dir.files[name] = "x";
+    return dir.Read();
+  };
+  for (const char* name : {"stats#daily.html", "stats?daily.html", "stats%41.html", "stats%2f.html"}) {
+    Refused(named("path", "stats.html", name), ModProblemCode::kEntry, "crescent.entries.page[0].path", "its address would name another file", name);
+    Refused(named("default_path", "panel.html", name), ModProblemCode::kEntry, "side_panel.default_path", "its address would name another file", name);
+  }
+  Refused(named("service_worker", "worker.js", "a#b.js"), ModProblemCode::kEntry, "background.service_worker", "its address would name another file", "a worker");
+  Check(named("path", "stats.html", "100% mine.html").ok && named("path", "stats.html", "100%.html").ok, "a % of its own is allowed");
+  Check(named("icon", "icons/timer.svg", "icons/a#b.svg").ok, "and an icon, which is read as a file, may have a #");
   // The order kinds are written in does not matter.
   const ModReading shuffled = Base(With(R"("kinds": ["panel", "sidebar_widget", "start_page", "page"])", R"("kinds": ["page", "start_page", "sidebar_widget", "panel"])")).Read();
   Check(shuffled.ok && shuffled.manifest->kinds == m.kinds, "kinds are kept in the order of the enum");
@@ -492,6 +505,8 @@ void Refusals() {
       {"start page that is not html", With("\"path\": \"start.html\"", "\"path\": \"start.js\""), ModProblemCode::kEntry, "crescent.entries.start_page.path", ".html"},
       {"start page that goes up", With("\"path\": \"start.html\"", "\"path\": \"../start.html\""), ModProblemCode::kEntry, "crescent.entries.start_page.path", "goes up"},
       {"start page with a backslash", With("\"path\": \"start.html\"", "\"path\": \"a\\\\start.html\""), ModProblemCode::kEntry, "crescent.entries.start_page.path", "backslash"},
+      {"start page with a ? in its name", With("\"path\": \"start.html\"", "\"path\": \"start?a.html\""), ModProblemCode::kEntry, "crescent.entries.start_page.path",
+       "name another file"},
       {"start page that is not there", With("\"path\": \"start.html\"", "\"path\": \"nostart.html\""), ModProblemCode::kEntry, "crescent.entries.start_page.path",
        "not one of the mod's files"},
       {"start page with a long title", With("\"path\": \"start.html\"", "\"path\": \"start.html\", \"title\": \"" + std::string(101, 't') + "\""), ModProblemCode::kEntry,

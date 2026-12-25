@@ -17,7 +17,7 @@ A mod is a folder in `mods/` of the person's config folder: a Chrome MV3 extensi
 | `panel` | A side panel beside the page | `side_panel.default_path`, `sidePanel` |
 | `sidebar_widget` | A line in the sidebar (at most 8) | a `background` worker, `widgets` |
 | `start_page` | A new tab's page | `entries.start_page.path` |
-| `page` | Pages of the mod's own (checked and listed; nothing opens them yet) | `entries.page` |
+| `page` | Pages of the mod's own, the first opened by a command | `entries.page` |
 
 One mod may have several.
 
@@ -126,6 +126,8 @@ default = "mod:alex.pomodoro"
 ```
 
 A panel opens with the command **Pomodoro panel** (`mods.panel.alex.pomodoro`), from the command bar or a key in `keybindings.toml`.
+
+A page (`crescent.entries.page`) opens in a tab with a command that has the page's title (`mods.page.alex.pomodoro`), from the same places. With more than one page the command opens the first, so link to the others from it.
 
 ## 5. Check it
 

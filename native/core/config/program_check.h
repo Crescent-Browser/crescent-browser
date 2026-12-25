@@ -14,7 +14,7 @@
 // What counts is what the entry itself does:
 //   * a `run`, as an entry or as a step, and a `provider`: any program, a script of scripts/ or a hook of hooks/ named by its path included
 //   * an `open` with a path: a file or a folder goes to the app the system has for it, and the file may be a program or an app
-//   * a mod's panel (mods.panel.*): a mod's code
+//   * a mod's panel or page (mods.panel.*, mods.page.*): a mod's code
 //   * superboost.toggle_site: a SuperBoost may hold a script. url.email: the page's address goes to the mail app
 // A chain is followed through every entry it names, to any depth, whatever ResolveCommands would refuse today (a chain cannot name a chain there). It ends on a circle:
 // each id is looked at once. A circle with nothing else in it starts nothing.

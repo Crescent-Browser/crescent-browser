@@ -21,6 +21,9 @@ CRESCENT_VERB("status", "status", kRead, "status", "", "", "Say what browser is 
 CRESCENT_VERB("instances", "instances", kRead, "status", "", "", "List the running browsers", Args())
 CRESCENT_VERB("log", "log", kRead, "status", "", "", "Show what scripts have done", Args())
 CRESCENT_VERB("config.reload", "config reload", kWrite, "config.reload", "", "", "Read the config folder again now", Args())
+// A mode is the person's own file. `mode.off` is a command of class safe, so turning one on or off needs what such a command needs.
+CRESCENT_VERB("mode.list", "mode list", kRead, "status", "", "", "List the modes, and say which one is on", Args())
+CRESCENT_VERB("mode.set", "mode set", kWrite, "commands.safe", "", "", "Turn a mode on in place of the one that is on, or none with the word off", Args(Need("mode", kString)))
 CRESCENT_VERB("theme.check", "theme check", kRead, "status", "", "", "Say what the theme templates would write, and write nothing", Args(May("template", kString)))
 CRESCENT_VERB("theme.render", "theme render", kWrite, "config.reload", "", "", "Render the theme templates now, to themed/out/ and to the files local/themed.toml names",
               Args(May("template", kString)))
@@ -30,7 +33,7 @@ CRESCENT_VERB("mods.list", "mods list", kRead, "status", "", "", "Say which mods
 // Code from elsewhere goes to quarantine and nowhere else: a person reviews it in Crescent's own window, and no verb approves it or turns it on.
 CRESCENT_VERB("mods.add", "mods add", kWrite, "mods.add", "", "", "Put a mod from a folder or a git address where a person reviews it", Args(Need("source", kString)))
 CRESCENT_VERB("mods.update", "mods update", kWrite, "mods.add", "", "", "Fetch a mod again from where it came from, for a person to review", Args(Need("id", kString)))
-CRESCENT_VERB("commands.list", "commands list", kRead, "status", "", "", "List every command with its run class", Args())
+CRESCENT_VERB("commands.list", "commands list", kRead, "status", "", "", "List every command of Crescent's own with its run class", Args())
 CRESCENT_VERB("commands.run", "commands run", kWrite, "commands.safe", "", "", "Run a command by its id", Args(Need("id", kString), May("window", kString)))
 
 // ---- Crescent's own things ----

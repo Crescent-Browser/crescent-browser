@@ -137,6 +137,7 @@ void TestMenus() {
   Lists(*menus, "[menu.a]\ncommand = \"user.docs\"\n[menu.b]\ncommand = \"user.build\"\n[menu.c]\ncommand = \"user.both\"\n[menu.d]\ncommand = \"user.find\"\n[menu.e]\ncommand = \"url.email\"\n[menu.user.build]\ntitle = \"Make\"\n[menu.user.docs]\ntitle = \"D\"\n",
         {"a", "b=NAMES_PROGRAM", "c=NAMES_PROGRAM", "d=NAMES_PROGRAM", "e=NAMES_PROGRAM", "user.build=NAMES_PROGRAM", "user.docs"}, "what can start a program, by the row or by its new name");
   Lists(*menus, "[menu.a]\ncommand = \"mods.panel.me.notes\"\n[menu.mods.panel.me.notes]\ntitle = \"N\"\n", {"a=NAMES_PROGRAM", "mods.panel.me.notes=NAMES_PROGRAM"}, "a mod's panel, whether or not it is on");
+  Lists(*menus, "[menu.a]\ncommand = \"mods.page.me.notes\"\n[menu.mods.page.me.notes]\ntitle = \"N\"\n", {"a=NAMES_PROGRAM", "mods.page.me.notes=NAMES_PROGRAM"}, "a mod's page");
   Lists(*menus, "[menu.a]\ntitle = \"key ghp_0123456789abcdefghijklmnopqrstuvwxyz\"\n", {"a=HOLDS_SECRET"}, "a text that looks like a secret");
   Lists(*menus, "[menu.tab.archive]\n[menu.a]\n[menu.tab]\n[menu.b.c]\n", {}, "a table with nothing in it is no entry");
   Check(menus->List("[menu.tab.archive]\n[menu.a]\n[menu.tab]\n[menu.b.c]\n")->warnings == 0, "and says nothing that counts");

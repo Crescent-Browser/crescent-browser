@@ -85,7 +85,7 @@ A `provider` entry is the one kind a key does not run: it runs only after its al
 
 A key has no command bar to show why an entry did not run, so a notice says it: "Standup is still running", "Standup stopped at step 2: split.create is not available now", "Note: Turn on Run my programs in Settings > Advanced". A private or guest window says "Note is not offered in a private window" for an entry that would give `{url}`, `{host}` or `{title}` to a program ([which ones](commands.md#private-and-guest-windows)). [Commands](commands.md) says what each kind does.
 
-A line may also name a mod's side panel: `mods.panel.<mod id>`, `mods.panel.close` or `mods.panel.toggle_last` (for example `"Mod+Ctrl+Alt+9" = "mods.panel.alex.pomodoro"`). While the mod is off the line does nothing, the key keeps what it did, and `config-status.json` says why. The same goes for a Profile where the mod is not on, and for a Private window: there the key is as if the file did not bind it. Settings > Shortcuts does not list these commands.
+A line may also name a mod's side panel: `mods.panel.<mod id>`, `mods.panel.close` or `mods.panel.toggle_last` (for example `"Mod+Ctrl+Alt+9" = "mods.panel.alex.pomodoro"`). `mods.page.<mod id>` opens the mod's own page in the same way. While the mod is off the line does nothing, the key keeps what it did, and `config-status.json` says why. The same goes for a Profile where the mod is not on, and for a Private window: there the key is as if the file did not bind it. Settings > Shortcuts does not list these commands.
 
 ### Presets
 

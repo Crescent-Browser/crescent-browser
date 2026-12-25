@@ -226,6 +226,7 @@
 #include "crescent/control_service.h"
 #include "native/core/control/grants.h"
 #include "native/core/control/script_log.h"
+#include "native/core/control/script_runs.h"
 #endif
 #if BUILDFLAG(IS_MAC)
 #include "ui/base/hit_test.h"
@@ -5296,6 +5297,7 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
     Header(u"Recent script activity");
     auto* recent = Card();
     if (script_log_stale_) ReadScriptLog();
+    if (!script_stopped_.empty()) Note(recent, script_stopped_);
     if (script_log_.empty()) Note(recent, script_log_read_ ? u"No script has asked for anything." : u"Reading…");
     constexpr size_t kRunsShown = 10;
     constexpr size_t kLinesShown = 8;
@@ -5311,6 +5313,13 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
         row->AddSubtitle(text);
       }
       if (run.rows.size() > kLinesShown) row->AddSubtitle(base::StrCat({u"and ", base::NumberToString16(run.rows.size() - kLinesShown), u" more"}));
+      // Only while there is something to stop: most runs are over when the person looks.
+      const control::ScriptRun script = control::RunOf(run);
+      if (!service->HasScript(script)) continue;
+      auto* stop = row->AddChildView(std::make_unique<views::LabelButton>(base::BindRepeating(&SettingsView::StopScript, weak_.GetWeakPtr(), script), u"Stop this script"));
+      StyleButton(stop);
+      stop->SetTooltipText(u"Closes the connections and sessions of this run. One that another run used too is closed for both.");
+      stop->GetViewAccessibility().SetName(base::StrCat({u"Stop this script: ", base::UTF8ToUTF16(control::LogGroupTitle(run))}));
     }
     Action(recent, u"The newest run first.", u"Refresh", base::BindRepeating(&SettingsView::RefreshScriptLog, weak_.GetWeakPtr()), u"Refresh script activity");
   }
@@ -5334,7 +5343,17 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
         },
         weak_.GetWeakPtr()));
   }
+  // Closes the connections of one run of the log, ends its page sessions and takes back what it was allowed once or for them (ControlService::StopScript).
+  void StopScript(const control::ScriptRun& script) {
+    auto* service = ControlService::OfBrowser();
+    if (!service) return;
+    script_stopped_ = base::UTF8ToUTF16(service->StopScript(script));
+    GetViewAccessibility().AnnouncePolitely(script_stopped_);
+    script_log_stale_ = true;  // it has the lines of what was stopped
+    QueueSelect(kPageAdvanced);
+  }
   void RefreshScriptLog() {
+    script_stopped_.clear();
     script_log_stale_ = true;
     QueueSelect(kPageAdvanced);
   }
@@ -7491,6 +7510,7 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
   std::vector<control::LogGroup> script_log_;
   bool script_log_read_ = false;
   bool script_log_stale_ = true;
+  std::u16string script_stopped_;  // what the last "Stop this script" did, until Refresh
   // Settings > Advanced > Changes.
   static constexpr size_t kConfigChangesStep = 20;
   base::CallbackListSubscription changes_subscription_;  // listed again when something was recorded

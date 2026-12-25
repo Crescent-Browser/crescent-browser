@@ -236,7 +236,7 @@ bool ReadOnClick(const Value& value, const EntryIds& ids, WidgetEntry* entry, st
     entry->on_click = std::string(text);
     return true;
   }
-  if (FindCommand(text) != nullptr || ids.runs.contains(text) || (!ids.mods_known && IsModPanelCommandId(text))) {
+  if (FindCommand(text) != nullptr || ids.runs.contains(text) || (!ids.mods_known && IsModCommandId(text))) {
     entry->click = WidgetClick::kCommand;
     entry->on_click = std::string(text);
     return true;
@@ -245,8 +245,8 @@ bool ReadOnClick(const Value& value, const EntryIds& ids, WidgetEntry* entry, st
     *note = "on_click names " + ShownText(text) + ", which is a provider; it runs only after its alias in the command bar, so a click does nothing";
     return true;
   }
-  if (IsModPanelCommandId(text)) {
-    *problem = ModPanelNotOnText(text) + ", so on_click cannot name " + Quoted(text);
+  if (IsModCommandId(text)) {
+    *problem = ModCommandNotOnText(text) + ", so on_click cannot name " + Quoted(text);
     return false;
   }
   *problem = "on_click names " + Quoted(text) + ", which is not a command or an entry of commands.jsonc";

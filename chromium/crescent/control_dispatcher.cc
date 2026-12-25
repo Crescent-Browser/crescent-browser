@@ -131,6 +131,8 @@ void ControlDispatcher::Dispatch(ControlCall call, base::OnceCallback<void(std::
   pending.started = base::TimeTicks::Now();
   pending.reply = std::move(reply);
 
+  runs_.Called(pending.call.connection, control::RunOf(pending.call.line.request.value_or(control::Request()), pending.call.pid));
+
   control::Reply answer;
   answer.id = pending.call.line.id;
   if (!pending.call.line.request) {
@@ -436,6 +438,13 @@ void ControlDispatcher::Answered(uint64_t ticket, control::PromptChoice choice, 
       return ShowNext();
     }
   }
+  // What is allowed for a page session belongs to the run that asked, also when nothing of it runs next (reading only, for an ask to control; a caller that did not
+  // wait): there is a Stop for it while the session goes on.
+  const control::GrantGate::Waiting* const front = grants_->gate().Front();
+  const auto asked = asks_.find(ticket);
+  if (choice == control::PromptChoice::kOnce && front && front->ticket == ticket && !front->ask.session.empty() && asked != asks_.end()) {
+    runs_.Used(front->ask.session, control::RunOf(asked->second.request, asked->second.facts.pid));
+  }
   // The dialog is the browser's own, so this is the person.
   const std::vector<control::GrantGate::Settled> settled = grants_->Answer({command::ActorType::kUser, "prompt"}, ticket, choice, NowMs(), access);
   Settle(choice, settled);
@@ -510,6 +519,7 @@ void ControlDispatcher::TimedOut(uint64_t ticket) {
 
 void ControlDispatcher::ConnectionClosed(const std::string& connection) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  runs_.ConnectionClosed(connection);
   std::erase_if(loading_, [&connection](const auto& item) { return item.second.call.connection == connection; });
   // A page that is loading goes on: what was done is logged, and nobody is left to read the reply.
   std::vector<Navigating> left;
@@ -553,6 +563,7 @@ void ControlDispatcher::DropAll() {
   CancelReads([](const Reading&) { return true; }, control::MakeError(control::ErrorCode::kConnectionLost, "The channel closed before the page was read."));
   EndLook(control::MakeError(control::ErrorCode::kConnectionLost, "The channel closed before the theme was drawn."));
   pages_.EndAll();  // CloseAll() has ended what they were allowed
+  runs_.Clear();
   ShowSessions();
   ShowNext();
 }
@@ -630,6 +641,8 @@ void ControlDispatcher::Run(Pending pending) {
     return;
   } else if (request.verb == "config.reload") {
     answer.error = control::MakeError(control::ErrorCode::kInternal, "This Crescent has no config service to read the folder with.");
+  } else if (request.verb == "mode.list" || request.verb == "mode.set") {
+    answer = AnswerModes(request);
   } else if (request.verb == "theme.check" || request.verb == "theme.render") {
     // The pass the browser runs for a reload or a theme change, for files the person named in local/themed.toml: the capability is config.reload's. The arguments are the
     // verb's own (a template), and a Replace is not one.
@@ -658,6 +671,36 @@ void ControlDispatcher::Run(Pending pending) {
     answer.error = control::NotBuiltYet(*verb);
   }
   Finish(std::move(pending), std::move(answer));
+}
+
+control::Reply ControlDispatcher::AnswerModes(const control::Request& request) {
+  control::Reply answer;
+  answer.id = request.id;
+  if (!config_) {
+    answer.error = control::MakeError(control::ErrorCode::kInternal, "This Crescent has no config service to read the modes with.");
+    return answer;
+  }
+  const std::string before = config_->active_mode_id();
+  if (request.verb == "mode.set") {
+    const std::string mode = request.args.Get("mode")->as_string();
+    switch (config_->SwitchMode(mode)) {
+      case ConfigService::ModeSwitch::kSwitched:
+        break;
+      case ConfigService::ModeSwitch::kSafeMode:
+        answer.error = control::MakeError(control::ErrorCode::kNotFound, "Crescent is in safe mode, where no mode is read.");
+        return answer;
+      case ConfigService::ModeSwitch::kDoesNotRead:
+        answer.error = control::MakeError(control::ErrorCode::kMalformedValue, config::ModeFileName(mode) + " does not read. `crescent config check` says why.");
+        return answer;
+      case ConfigService::ModeSwitch::kMissing:
+        answer.error = control::MakeError(control::ErrorCode::kNotFound, "There is no mode " + mode + ". `crescent mode list` lists them.");
+        return answer;
+    }
+  }
+  answer.ok = true;
+  answer.data = control::ModesData(config_->modes(), config_->active_mode_id(), config_->safe_mode_on());
+  if (request.verb == "mode.set") answer.data.Set("changed", config_->active_mode_id() != before);
+  return answer;
 }
 
 void ControlDispatcher::ModAddDone(Pending pending, std::string error, control::ModAdded added) {
@@ -788,7 +831,8 @@ void ControlDispatcher::Reloaded(Pending pending) {
   answer.id = pending.call.line.id;
   if (config_) {
     answer.ok = true;
-    answer.data = control::ReloadData(config_->config_folder().AsUTF8Unsafe(), config_->folder_error(), config_->statuses(), config_->status_line());
+    answer.data = control::ReloadData(config_->config_folder().AsUTF8Unsafe(), config_->folder_error(), config_->folder_exists(), config_->statuses(),
+                                      config_->status_line());
   } else {
     answer.error = control::MakeError(control::ErrorCode::kInternal, "Crescent is quitting.");
   }
@@ -946,6 +990,10 @@ void ControlDispatcher::RunPage(Pending pending) {
       control::RunPageVerb(request, plan, pending.place, facts, pages_, *host_, *host_, ReadsFor(pending), NowMs(), &pending.acted);
   // A tab is handed over once for each time the person allows it.
   if (adopt) grants_->gate().Spend(allowed);
+  // The session is this run's when the call showed its secret, or started it.
+  if (const control::PageSession* const used = pages_.Find(pending.place, request.session); used && (pending.about.empty() || pending.session == used->holder())) {
+    runs_.Used(used->holder(), control::RunOf(request, pending.call.pid));
+  }
   EndSessions(result.ended);
   ShowSessions();
   if (result.read && result.reply.ok) return StartRead(std::move(pending), std::move(result.reply), std::move(*result.read));
@@ -1086,6 +1134,7 @@ void ControlDispatcher::EndSessions(const std::vector<std::string>& holders) {
   std::vector<Pending> refused;
   bool asks_gone = false;
   for (const std::string& holder : holders) {
+    runs_.SessionEnded(holder);
     // What still waits for the stored grants would be planned again once they are read, and make the session anew.
     for (auto at = loading_.begin(); at != loading_.end();) {
       if (at->second.about != holder) {
@@ -1250,6 +1299,31 @@ void ControlDispatcher::StopSessions() {
   EndSessions(pages_.EndAll());
   ShowSessions();
   ShowNext();
+}
+
+ControlDispatcher::RunStopped::RunStopped() = default;
+ControlDispatcher::RunStopped::RunStopped(RunStopped&&) = default;
+ControlDispatcher::RunStopped::~RunStopped() = default;
+
+ControlDispatcher::RunStopped ControlDispatcher::StopRun(const control::ScriptRun& run) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  RunStopped stopped;
+  stopped.connections = runs_.ConnectionsOf(run);
+  for (const std::string& holder : runs_.SessionsOf(run)) {
+    const control::PageSession* const session = pages_.ByHolder(holder);
+    if (!session) continue;
+    ++stopped.sessions;
+    const std::string place = session->profile_dir;
+    const std::string name = session->name;
+    // The session first: what CancelSession answers must find none to go on in.
+    pages_.End(place, name);
+    CancelSession(control::OwnerOf(place), name);
+    EndSessions({holder});
+  }
+  for (const std::string& connection : stopped.connections) ConnectionClosed(connection);
+  ShowSessions();
+  ShowNext();
+  return stopped;
 }
 
 }  // namespace crescent

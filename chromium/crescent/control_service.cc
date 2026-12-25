@@ -3,6 +3,7 @@
 
 #include <unistd.h>
 
+#include <algorithm>
 #include <utility>
 
 #include "base/base64url.h"
@@ -150,6 +151,8 @@ void ControlService::Enable() {
 void ControlService::Disable() {
   ++generation_;
   listener_.Reset();
+  closing_.clear();
+  stopping_.clear();
   dispatcher_->DropAll();  // the connections are gone: their prompts and "Allow once" grants with them
   files_.AsyncCall(&ControlFiles::Remove).WithArgs(token_);
   state_ = State::kOff;
@@ -207,13 +210,20 @@ void ControlService::Hello(base::OnceCallback<void(control::HelloData)> reply) {
 void ControlService::Request(uint64_t generation, ControlCall call, base::OnceCallback<void(std::string)> reply) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   // A request posted before Stop all was pressed acts on nothing, though it arrives after.
-  if (generation != generation_ || call.stops != stops_->count()) return;
+  if (generation != generation_ || call.stops != stops_->count() || closing_.contains(call.connection)) return;
+  // Nor does one of a script that was stopped meanwhile: its connection was not known to be the script's.
+  if (const control::ScriptRun run = control::RunOf(call.line.request.value_or(control::Request()), call.pid); std::ranges::find(stopping_, run) != stopping_.end()) {
+    closing_.insert(call.connection);
+    if (!listener_.is_null()) listener_.AsyncCall(&ControlListener::CloseThese).WithArgs(std::vector<std::string>{call.connection});
+    return;
+  }
   dispatcher_->Dispatch(std::move(call), std::move(reply));
 }
 
 void ControlService::Closed(uint64_t generation, std::string connection) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   if (generation != generation_) return;
+  closing_.erase(connection);
   dispatcher_->ConnectionClosed(connection);
 }
 
@@ -254,6 +264,27 @@ void ControlService::StopAllScripts() {
   stops_->Stop();
   if (!listener_.is_null()) listener_.AsyncCall(&ControlListener::CloseConnections);
   dispatcher_->StopSessions();
+}
+
+std::string ControlService::StopScript(const control::ScriptRun& run) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  const ControlDispatcher::RunStopped stopped = dispatcher_->StopRun(run);
+  closing_.insert(stopped.connections.begin(), stopped.connections.end());
+  if (!listener_.is_null()) {
+    stopping_.push_back(run);
+    // The answer comes after everything the listener's thread had posted before.
+    listener_.AsyncCall(&ControlListener::CloseThese)
+        .WithArgs(stopped.connections)
+        .Then(base::BindOnce(&ControlService::StopSeen, weak_.GetWeakPtr(), generation_, run));
+  }
+  return control::ScriptStoppedText(stopped.connections.size(), stopped.sessions);
+}
+
+void ControlService::StopSeen(uint64_t generation, const control::ScriptRun& run) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  if (generation != generation_) return;
+  // One entry for each stop: another may be under way.
+  if (const auto found = std::ranges::find(stopping_, run); found != stopping_.end()) stopping_.erase(found);
 }
 
 void ControlService::ReadRecentLog(base::OnceCallback<void(std::vector<std::string>)> done) {

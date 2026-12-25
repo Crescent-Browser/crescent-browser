@@ -116,6 +116,7 @@ class Walk {
     const std::string_view id = found_[at].id;
     if (FindCommand(id) != nullptr) return Note(at, StepOfRegistry(id));
     if (IsModPanelCommandId(id)) return Note(at, {ProgramAnswer::kProgram, "is a mod's panel, which runs the mod's code"});
+    if (IsModPageCommandId(id)) return Note(at, {ProgramAnswer::kProgram, "is a mod's page, which runs the mod's code"});
     const auto [first, last] = by_id_.equal_range(id);
     if (first == last) return Note(at, {ProgramAnswer::kNotKnown, "is not a command or an entry of commands.jsonc"});
     for (auto entry = first; entry != last; ++entry) LookAtEntry(at, entries_[entry->second]);

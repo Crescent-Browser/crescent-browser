@@ -521,6 +521,10 @@ void PanelTables() {
   CheckEq(Joined(off.warnings), "widget.w: the mod alex.timer is not on with a panel, so on_click cannot name \"mods.panel.alex.timer\"", "");
   Check(ResolveLayout(ParseOrDie(click), on).widgets.size() == 1, "one that is on");
   Check(ResolveLayout(ParseOrDie(Widget("w", "sidebar.top", "on_click = \"mods.panel:known\"\n")), on).widgets.empty(), "the marker is no id");
+  // Its own page, in the same way.
+  const std::string page = Widget("w", "sidebar.top", "on_click = \"mods.page.alex.timer\"\n");
+  Check(Resolve(page).warnings.empty() && Resolve(page).widgets.size() == 1, "a page, nothing known: taken");
+  CheckEq(Joined(ResolveLayout(ParseOrDie(page), on).warnings), "widget.w: the mod alex.timer is not on with a page, so on_click cannot name \"mods.page.alex.timer\"", "on with a panel only");
 }
 
 WidgetOutput Read(const std::string& output) { return ReadWidgetOutput(output); }

@@ -1,5 +1,5 @@
 // Copyright 2026 Crescent Authors. MIT License.
-// The rules of mods' side panels (mod_panels_policy.h): which commands there are for the mods that run, what a press does, what goes when a mod goes, the room and
+// The rules of mods' side panels and pages (mod_panels_policy.h): which commands there are for the mods that run, what a press does, what goes when a mod goes, the room and
 // the places of a panel in each arrangement of the window, and what layout.toml opens at start.
 #include <algorithm>
 #include <string>
@@ -12,6 +12,7 @@ namespace {
 
 using crescent::ArrangeModPanel;
 using crescent::DecideModPanelPress;
+using crescent::PageMod;
 using crescent::PanelAct;
 using crescent::PanelArrangement;
 using crescent::PanelCommand;
@@ -20,6 +21,8 @@ using crescent::PanelPress;
 namespace config = crescent::config;
 
 std::vector<PanelMod> Two() { return {{"alex.notes", "nnnn", "Notes"}, {"alex.timer", "tttt", "Pomodoro"}}; }
+
+std::vector<PageMod> Pages() { return {{"alex.notes", "All notes", "chrome-extension://nnnn/all.html"}, {"alex.stats", "Focus stats", "chrome-extension://ssss/stats.html"}}; }
 
 std::string Listed(const std::vector<PanelCommand>& commands) {
   std::string out;
@@ -35,6 +38,25 @@ void Commands() {
         "mods.panel.alex.notes=Notes panel;mods.panel.close=Close mod panel;mods.panel.toggle_last=Toggle last mod panel;");
   CHECK(crescent::ModPanelCommands({}, false).empty());
   CHECK(crescent::ModPanelCommands(Two(), true).empty());  // a Private window
+}
+
+// The commands of the mods' own pages: by the page's title, for the mods that are on, and nothing in a Private window.
+void PageCommands() {
+  CHECK(Listed(crescent::ModPageCommands(Pages(), false)) == "mods.page.alex.notes=All notes;mods.page.alex.stats=Focus stats;");
+  CHECK(crescent::ModPageCommands({}, false).empty());
+  CHECK(crescent::ModPageCommands(Pages(), true).empty());
+  CHECK(crescent::ModPageToOpen("mods.page.alex.stats", Pages(), false) == "chrome-extension://ssss/stats.html");
+  CHECK(crescent::ModPageToOpen("mods.page.alex.gone", Pages(), false).empty());
+  CHECK(crescent::ModPageToOpen("mods.panel.alex.stats", Pages(), false).empty());
+  CHECK(crescent::ModPageToOpen("mods.page.alex.stats", Pages(), true).empty());
+  // The tab that has the page, wherever in it the person is; not another page of the mod, and not a longer name.
+  const std::string page = "chrome-extension://ssss/stats.html";
+  CHECK(crescent::ShowsModPage(page, page));
+  CHECK(crescent::ShowsModPage(page + "?week=3", page) && crescent::ShowsModPage(page + "#week", page));
+  CHECK(!crescent::ShowsModPage("chrome-extension://ssss/stats.html5", page));
+  CHECK(!crescent::ShowsModPage("chrome-extension://ssss/panel.html", page));
+  CHECK(!crescent::ShowsModPage("chrome-extension://nnnn/stats.html", page));
+  CHECK(!crescent::ShowsModPage("", "") && !crescent::ShowsModPage("about:blank", ""));
 }
 
 bool Is(const PanelPress& press, PanelAct act, const std::string& extension, const std::string& mod) {
@@ -77,13 +99,18 @@ void Presses() {
 
 // A key is bound only where the mod it names is on.
 void Keys() {
-  CHECK(!crescent::ModPanelKeyAbsent("mods.panel.alex.timer", Two(), false));
-  CHECK(!crescent::ModPanelKeyAbsent("mods.panel.close", Two(), false));
-  CHECK(crescent::ModPanelKeyAbsent("mods.panel.alex.gone", Two(), false));
-  CHECK(crescent::ModPanelKeyAbsent("mods.panel.alex.timer", {}, false));
-  CHECK(crescent::ModPanelKeyAbsent("mods.panel.toggle_last", {}, false));
-  CHECK(crescent::ModPanelKeyAbsent("mods.panel.alex.timer", Two(), true));  // a Private window
-  CHECK(!crescent::ModPanelKeyAbsent("user.board", {}, false));              // not a mod's panel: not this rule's
+  CHECK(!crescent::ModPanelKeyAbsent("mods.panel.alex.timer", Two(), Pages(), false));
+  CHECK(!crescent::ModPanelKeyAbsent("mods.panel.close", Two(), Pages(), false));
+  CHECK(crescent::ModPanelKeyAbsent("mods.panel.alex.gone", Two(), Pages(), false));
+  CHECK(crescent::ModPanelKeyAbsent("mods.panel.alex.timer", {}, Pages(), false));
+  CHECK(crescent::ModPanelKeyAbsent("mods.panel.toggle_last", {}, Pages(), false));
+  CHECK(crescent::ModPanelKeyAbsent("mods.panel.alex.timer", Two(), Pages(), true));  // a Private window
+  CHECK(!crescent::ModPanelKeyAbsent("user.board", {}, Pages(), false));              // not a mod's panel: not this rule's
+  // A page's key goes by the pages alone.
+  CHECK(!crescent::ModPanelKeyAbsent("mods.page.alex.stats", {}, Pages(), false));
+  CHECK(crescent::ModPanelKeyAbsent("mods.page.alex.stats", Two(), {}, false));
+  CHECK(crescent::ModPanelKeyAbsent("mods.page.alex.timer", Two(), Pages(), false));  // on with a panel only
+  CHECK(crescent::ModPanelKeyAbsent("mods.page.alex.stats", Two(), Pages(), true));   // a Private window
   CHECK(crescent::ModPanelWidthName("alex.timer") == "crescent.mod.alex.timer");
 }
 
@@ -218,6 +245,7 @@ void AtStart() {
 
 int main() {
   Commands();
+  PageCommands();
   Presses();
   Keys();
   Arrangements();

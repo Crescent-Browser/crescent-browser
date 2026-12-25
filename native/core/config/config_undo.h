@@ -131,6 +131,12 @@ inline constexpr int64_t kUndoCopyDays = 30;
 // config-backups/ of the open config folder, made if it is missing. Not ok, with `why`: no undo is possible.
 fs::Folder OpenConfigBackups(const fs::Folder& root, std::string* why);
 
+// Moves the folder `name` out of `from`, which is the folder `place` of the open config folder `root`: itself, by one rename, to config-backups/<place>/<name>/<UTC time>/<name>, where the
+// version that an approved one replaced is kept too. Empty, with where it is now, below the config folder, in *kept. Else why not, and the folder is where it was.
+// `seen` is the folder that was looked at: another folder, a link or a file in its place by then is left alone.
+std::string MoveFolderToConfigBackups(const fs::Folder& root, const std::string& place, const fs::Folder& from, const std::string& name, const fs::Identity& seen, int64_t now_ms,
+                                      std::string* kept);
+
 // Tells the recorder what an undo is about to write and remove. Before CarryOutUndo, on the recorder's sequence.
 void NoteUndo(HistoryRecorder* recorder, const UndoPlan& plan);
 

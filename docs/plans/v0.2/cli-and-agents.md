@@ -282,7 +282,7 @@ The file holds "always" grants alone. A site cannot be allowed "always" (open qu
 - `verdict` is `ok`, `error`, `denied`, `asked` (a prompt was shown; `code` then says how it ended), or `not_loaded` (refused because the stored grants had not been read: nobody was asked and nothing was decided).
 - A line of `commands run` also has `command`, the id, when it is one of the registry's.
 - **No content.** Never typed text, page text, full addresses, script source or results. `fill` and `type` record the length; `eval` records the length and a SHA-256; `open` records the site only.
-- Settings shows the last 200 lines grouped by `cause`, with "Stop this script" (closes that client's connections and ends its "this time" grants). `crescent log --json` prints the same lines. PR 4.3 built the list in Settings and PR 4.4 `crescent log`, which leaves `site` out without `tabs.read`; "Stop this script" is not built yet.
+- Settings shows the last 200 lines grouped by `cause`, with "Stop this script" (closes that client's connections and ends its "this time" grants). `crescent log --json` prints the same lines. PR 4.3 built the list in Settings and PR 4.4 `crescent log`, which leaves `site` out without `tabs.read`; "Stop this script" came after 0.2's other parts (`docs/implementation-status.md`).
 - It never syncs (**F** sync-design 2.3 row 21: tier D).
 
 ### 2.8 Cookies, passwords and sync keys

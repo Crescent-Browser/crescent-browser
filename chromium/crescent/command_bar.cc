@@ -321,7 +321,7 @@ constexpr int kUserCommandAction = -2152;
 constexpr int kMenuNoteAction = -2153;
 // A row a provider's program printed, or what stands for it while there is none ("searching…", "no answer"): crescent/command_providers.h.
 constexpr int kProviderRowAction = -2154;
-// A mod's panel command (mod_panels.h): `user_id` is its id.
+// The command of a mod's panel or page (mod_panels.h): `user_id` is its id.
 constexpr int kModPanelAction = -2155;
 // A command of a boost whose script runs on the page in front (crescent/superboost_script_policy.h); `user_id` is its id.
 constexpr int kBoostCommandAction = -2156;
@@ -404,13 +404,16 @@ bool GuestWindow(BrowserWindowInterface* browser) { return browser->GetProfile()
 std::string SwitchMode(const std::string& id) {
   ConfigService* service = ConfigService::Get();
   if (!service) return "modes are not ready yet";
-  if (service->safe_mode_on()) return "modes are off in safe mode";
-  if (service->SetActiveMode(id == config::kModeOff ? std::string() : id)) return std::string();
-  const std::string file = config::ModeFileName(id);
-  const bool broken = std::ranges::any_of(service->statuses(), [&](const config::FileStatus& status) {
-    return status.name == file && status.state != config::FileState::kOk && status.state != config::FileState::kMissing;
-  });
-  return broken ? base::StrCat({file, " does not read"}) : base::StrCat({"there is no mode ", id});
+  switch (service->SwitchMode(id)) {
+    case ConfigService::ModeSwitch::kSwitched:
+      return std::string();
+    case ConfigService::ModeSwitch::kSafeMode:
+      return "modes are off in safe mode";
+    case ConfigService::ModeSwitch::kDoesNotRead:
+      return base::StrCat({config::ModeFileName(id), " does not read"});
+    case ConfigService::ModeSwitch::kMissing:
+      return base::StrCat({"there is no mode ", id});
+  }
 }
 
 // What the bar's mode rows show: which mode is on, and each mode's title.
@@ -1997,7 +2000,7 @@ std::vector<Row> CommandBar::ActionRows(std::u16string_view query, size_t limit,
     }
   }
   const size_t before_file = rows.size();
-  // The panels of the mods that are on. menus.toml can rename or hide one like an action; with nothing typed they are listed in @actions only.
+  // The panels and pages of the mods that are on. menus.toml can rename or hide one like an action; with nothing typed they are listed in @actions only.
   for (const PanelCommand& command : ModPanelCommandsFor(browser)) {
     if (query.empty() && scope_ != BarScope::kActions) break;
     const config::MenuNode* over = MenuOverride(&menus, command.id);
@@ -2053,7 +2056,7 @@ MenuRowFacts CommandBar::MenuFactsFor(const config::MenuNode& node) const {
   MenuRowFacts facts;
   const config::MenusResolved& menus = MenuFileEntries::Get().resolved();
   const config::MenuNode* over = MenuOverride(&menus, node.command);
-  if (node.target == config::MenuTarget::kEntry && config::IsModPanelCommandId(node.command)) {
+  if (node.target == config::MenuTarget::kEntry && config::IsModCommandId(node.command)) {
     for (const PanelCommand& command : ModPanelCommandsFor(browser_.get())) {
       if (command.id != node.command) continue;
       const std::u16string own = base::UTF8ToUTF16(command.title);
@@ -2116,7 +2119,7 @@ size_t CommandBar::AppendMenuRows(std::string_view group, std::u16string_view qu
       row.detail = u"Menu";
       row.hint = u"Tab";
       row.icon = Icon(vector_icons::kSearchIcon);
-    } else if (listed.node->target == config::MenuTarget::kEntry && config::IsModPanelCommandId(listed.node->command)) {
+    } else if (listed.node->target == config::MenuTarget::kEntry && config::IsModCommandId(listed.node->command)) {
       row.kind = RowKind::kAction;
       row.command = kModPanelAction;
       row.user_id = listed.node->command;
@@ -3581,14 +3584,16 @@ void CommandBar::RunModeRow(std::string id) {
                      window, std::move(id)));
 }
 
-// A mod's panel command: the bar closes first, as for an action. `id` is a copy: closing may take the row with it.
+void RunModCommand(BrowserWindowInterface* browser, const std::string& id);
+
+// The command of a mod's panel or page: the bar closes first, as for an action. `id` is a copy: closing may take the row with it.
 void CommandBar::RunModPanelRow(std::string id) {
   auto window = browser_;
   Close(/*committed=*/false);
   base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
       FROM_HERE, base::BindOnce(
                      [](base::WeakPtr<BrowserWindowInterface> window, const std::string& id) {
-                       if (window && IsNormalWindow(window.get())) RunModPanelCommand(window.get(), id);
+                       if (window && IsNormalWindow(window.get())) RunModCommand(window.get(), id);
                      },
                      window, std::move(id)));
 }
@@ -3706,6 +3711,52 @@ void ActivateInItsSpace(base::WeakPtr<BrowserWindowInterface> window,
   if (!window || !tab || !IsInWindow(window.get(), tab.get())) return;
   auto* model = window->GetTabStripModel();
   if (model->GetActiveTab() != tab.get()) model->ActivateTabAt(model->GetIndexOfTab(tab.get()));
+}
+
+// A mod's own page (mod_panel_ids.h): the tab of this Profile that has it, this window's first, else a new tab. A pin that is snoozed stays asleep.
+void OpenModPage(BrowserWindowInterface* browser, const std::string& id) {
+  if (browser->GetProfile()->IsOffTheRecord()) return;
+  const std::string page = ModPageAddress(browser, id);
+  if (page.empty()) {
+    ShowTextNotice(browser, base::UTF8ToUTF16(base::StrCat({"The mod ", config::ModOfPageCommandId(id), " is not on with a page"})));
+    return;
+  }
+  const auto tab_in = [&page](BrowserWindowInterface* window) -> tabs::TabInterface* {
+    for (auto* tab : *window->GetTabStripModel()) {
+      if (ShowsModPage(PageURL(tab).spec(), page) && !IsTabAsleep(tab)) return tab;
+    }
+    return nullptr;
+  };
+  tabs::TabInterface* found = tab_in(browser);
+  ForEachCurrentBrowserWindowInterfaceOrderedByActivation([&](BrowserWindowInterface* window) {
+    if (!found && window != browser && window->GetProfile() == browser->GetProfile() && IsNormalWindow(window) && !window->IsDeleteScheduled()) found = tab_in(window);
+    return !found;
+  });
+  if (found) {
+    // An unloaded copy of a pin that is open in another window: that page, as from the bar (SwitchToTab).
+    if (auto* twin = LoadedTwinElsewhere(found->GetBrowserWindowInterface(), found)) found = twin;
+    auto window = found->GetBrowserWindowInterface()->GetWeakPtr();
+    const auto tab = found->GetWeakPtr();
+    const bool elsewhere = window.get() != browser;
+    for (auto* pane : SplitPages(found)) LoadStashed(pane->GetContents());
+    ActivateInItsSpace(window, tab);
+    if (window && elsewhere && window->GetWindow()) window->GetWindow()->Activate();
+    if (window) RefreshSpaces(window.get());
+    return;
+  }
+  auto* active = browser->GetTabStripModel()->GetActiveTab();
+  NavigateParams params(browser, GURL(page), ui::PAGE_TRANSITION_AUTO_TOPLEVEL);
+  // Over a Space's empty state the page opens there, as from the bar.
+  params.disposition = active && IsSpaceFiller(active) ? WindowOpenDisposition::kCurrentTab : WindowOpenDisposition::kNewForegroundTab;
+  ::Navigate(&params);
+}
+
+void RunModCommand(BrowserWindowInterface* browser, const std::string& id) {
+  if (config::IsModPageCommandId(id)) {
+    OpenModPage(browser, id);
+  } else {
+    RunModPanelCommand(browser, id);
+  }
 }
 
 bool IsUntouchedBlankPane(tabs::TabInterface* tab) {
@@ -4271,9 +4322,9 @@ std::string RunCommandEntry(BrowserWindowInterface* browser, const config::Comma
 
 void RunCommandFileEntry(BrowserWindowInterface* browser, const std::string& id) {
   if (!IsNormalWindow(browser)) return;
-  // A key of keybindings.toml bound to a mod's panel (mod_panel_ids.h).
-  if (config::IsModPanelCommandId(id)) {
-    RunModPanelCommand(browser, id);
+  // A key of keybindings.toml bound to a mod's panel or page (mod_panel_ids.h).
+  if (config::IsModCommandId(id)) {
+    RunModCommand(browser, id);
     return;
   }
   // A key bound to a boost's command: nothing where no boost that runs on the page has it.

@@ -215,6 +215,13 @@ void ModPanels() {
   Check(shut.keys.empty() && Warned(shut, "line 2", "no mod's panel is on"), "toggle_last with none on" + All(shut));
   Check(Resolve("[all]\n\"Mod+Ctrl+Alt+9\" = \"mods.panel:known\"\n").keys.empty(), "the marker is no id");
   Check(Resolve("[all]\n\"Mod+Ctrl+Alt+9\" = \"mods.panel.timer\"\n").keys.empty(), "nor is half a mod id");
+  // A mod's own page: by the same list, apart from the panel of the same mod.
+  const std::string page = "[all]\n\"Mod+Ctrl+Alt+9\" = \"mods.page.alex.timer\"\n";
+  Check(At(Resolve(page), "Mod+Ctrl+Alt+9") == "mods.page.alex.timer", "nothing known of mods: any mod's page is taken");
+  Check(At(ResolveKeybindings(page, Os::kMac, std::vector<std::string>{"mods.panel:known", "mods.page.alex.timer"}), "Mod+Ctrl+Alt+9") == "mods.page.alex.timer", "a page that is on");
+  const KeybindingsResolved no_page = ResolveKeybindings(page, Os::kMac, on);
+  Check(no_page.keys.empty() && Warned(no_page, "line 2", "the mod alex.timer is not on with a page, so \"mods.page.alex.timer\" is not used"), "on with a panel only" + All(no_page));
+  Check(Resolve("[all]\n\"Mod+Ctrl+Alt+9\" = \"mods.page.timer\"\n").keys.empty(), "a page of half a mod id");
 }
 
 void Adding() {

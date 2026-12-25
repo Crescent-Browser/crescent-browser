@@ -83,6 +83,20 @@ class LocalMenusWiringTest(unittest.TestCase):
         self.assertIn("!LocalOverlayOf(file).empty() || layout_changed || menus_changed", after_change)
         self.assertIn("status_changed = status_changed || entry.status != before || !overlay.empty();", self.body("Reload"))
 
+    def test_the_program_of_a_live_folder_follows_its_place(self):
+        # {path:name} in live-folders.toml: read with the places of local/paths.toml, and again when that file changes, on both ways a change is seen.
+        body = self.body("LoadOne")
+        live = body[body.index("name == config::kLiveFoldersFileName"):]
+        self.assertIn("const config::CommandContext places = ProgramPlaces(); config::CombinedLiveFolders combined = config::CombineLiveFolderFiles(output.merged, overlay->output.merged, &places);", live)
+        after_change = self.body("ReloadAfterChange")
+        self.assertIn("const bool live_changed = changed && file == config::kPathsFileName && LoadOne(config::kLiveFoldersFileName);", after_change)
+        self.assertIn("if (live_changed) AddUpdate(&batch, config::kLiveFoldersFileName);", after_change)
+        reload = self.body("Reload")
+        self.assertIn("const bool live_stale = name == config::kLiveFoldersFileName && changed.contains(config::kPathsFileName);", reload)
+        self.assertIn("&& !live_stale &&", reload)
+        engine = source.strip_comments((ROOT / "chromium/crescent/live_folder_engine.cc").read_text())
+        self.assertIn("request.argv = config::LiveRunArguments(entry);", engine, "the runner knows no place of local/paths.toml")
+
 
 if __name__ == "__main__":
     unittest.main()

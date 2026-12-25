@@ -21,8 +21,8 @@
 // placeholder that does not exist, a step that is not well formed, ...) is ignored and reported as one warning ("entry 3: ..."; the status line and Settings put
 // "commands.jsonc: " in front, as the file's name goes in front of the other files' warnings); every other entry still applies.
 //
-// A provider is an entry with a `provider` object instead (docs/plans/v0.2/files-and-rules.md, item b): the command bar will run the person's own program as they type
-// and show what it prints as rows. It takes at least one alias, and at most one of `open`, `run` and `steps` for what Return does with a chosen row (with none of them,
+// A provider is an entry with a `provider` object instead (docs/plans/v0.2/files-and-rules.md, item b): the command bar runs the person's own program as they type
+// and shows what it prints as rows. It takes at least one alias, and at most one of `open`, `run` and `steps` for what Return does with a chosen row (with none of them,
 // the row's value must be an http(s) address, and Return opens it); `url` is not written with it. Return's templates may use {query}, {value} and {label}: not the page's
 // {url}, {host} or {title}. The object has `run` (the program, with {query} and nothing else but a leading {path:name}) and the optional `min_chars` (0 to 20, default 1),
 // `timeout_ms` (200 to 10,000, default 2,000), `cache_seconds` (0 to 3,600, default 30) and `max_rows` (1 to 20, default 6). The command bar runs it once the alias, a
@@ -30,8 +30,8 @@
 // it.
 //
 // `url` is an http(s) page. `open`, `steps` and `run` are parsed, checked and resolved here and left with an empty `url`. The browser runs all five kinds
-// (chromium/crescent/command_actions.h); a key and a menu row run four of them, not a provider (CommandRunsFromKey). A path whose `{path:name}` is not in local/paths.toml stays in the list, inert, with a status. A `mode` step comes with modes, in a
-// later version: it is refused now.
+// (chromium/crescent/command_actions.h); a key and a menu row run four of them, not a provider (CommandRunsFromKey). A path whose `{path:name}` is not in local/paths.toml stays in the list, inert, with a status. A `mode`
+// step turns a mode on, or the one that is on off.
 //
 // Which entries are kept (DecideList in commands_map.cc: one pass for each rule, so it is linear in the size of the file and the same every time):
 //   1. Each entry is read on its own first. An entry with a shape or field error is refused; it holds no id and takes no place.
@@ -416,6 +416,7 @@ struct ProgramNameRead {
   bool inert = false;
   std::string inert_code;
   std::string status;
+  std::string place;  // the full path of a program that is written with a {path:name} `context` has; else empty
 };
 ProgramNameRead ReadProgramName(std::string_view program, const CommandContext* context = nullptr);
 

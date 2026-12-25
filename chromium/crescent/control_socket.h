@@ -61,6 +61,8 @@ class ControlListener : public ControlConnection::Owner {
   void CheckLockout();
   // Closes every connection taken before Stop all was last pressed. The socket goes on listening, and one that was waiting to be taken then is taken as new.
   void CloseConnections();
+  // Closes the connections with these ids (ControlCall::connection) that are still open.
+  void CloseThese(const std::vector<std::string>& connections);
 
   // For tests.
   bool accepting() const { return server_.is_valid(); }

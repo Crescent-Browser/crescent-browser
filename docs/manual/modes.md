@@ -56,6 +56,7 @@ A mode only changes what the browser holds in memory, so that off, a crash and a
 | The commands | **Turn Mode Off** (`mode.off`) and **Show Modes** (`mode.show`, which opens the bar listing them) |
 | A key | `"Mod+Alt+F" = "mode:focus"` in [`keybindings.toml`](keybindings.md): on, and off again. A mode that is not there, or does not read, gives a notice that says so. |
 | A chain | `{ "mode": "focus" }` or `{ "mode": "off" }` as a step in [`commands.jsonc`](commands.md) |
+| [The command line](cli.md) | `crescent mode set focus` and `crescent mode off`. `crescent mode list` lists them, with `--json` for a program. |
 | The sidebar | While a mode is on, a pill at the foot of the sidebar names it. A click lists the modes and **Off**. |
 | Settings | **Advanced > Mode** |
 

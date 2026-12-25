@@ -83,6 +83,7 @@ struct LiveFolderEntry {
   bool inert = false;       // the program is {path:name} and this computer has no such place: the entry waits (it is not a mistake)
   std::string inert_code;   // kInertNoPath when inert, else empty
   std::string status;       // for an inert entry: "choose a folder for `finance` on this computer"
+  std::string place;        // for a program written with a {path:name} this computer has: its full path, which is what is started; else empty
   std::string file = kLiveFoldersFileName;  // the file that declares it: this one, or kLocalLiveFoldersFileName
   bool operator==(const LiveFolderEntry&) const = default;
 };
@@ -224,8 +225,10 @@ void MakeLiveScheduleDue(LiveSchedule& schedule);
 // True when it changed. The first input of a folder is not a change.
 bool SetLiveScheduleInput(LiveSchedule& schedule, std::string input);
 // Everything of an entry that changes what is run or where its answer goes: the program and its arguments, the Space, the Profile, how many items are kept, and whether it
-// waits for a place of this computer. The name and `every` are not in it.
+// waits for a place of this computer or where that place is. The name and `every` are not in it.
 std::string LiveRunInput(const LiveFolderEntry& entry);
+// The program and its arguments as the runner is given them: argv, with the program's place on this computer in it. The runner knows no name of local/paths.toml.
+std::vector<std::string> LiveRunArguments(const LiveFolderEntry& entry);
 
 // Whether a result of the runner is of a run that was never made: cancelled, refused because Run my programs is off, programs do not run on this system or too many
 // refreshes wait, or dropped because the browser quits. Nothing is recorded for it, and it is not a failure. `skipped` is the runner's sentence, empty for a run that started.

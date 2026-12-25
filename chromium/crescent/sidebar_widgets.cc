@@ -122,10 +122,8 @@ void RunProgramWidgetClick(base::WeakPtr<BrowserWindowInterface> window, const c
 void RunWidgetClick(BrowserWindowInterface* browser, const config::WidgetRow& row) {
   switch (row.click) {
     case config::ModWidgetClick::kPanel:
-      // The command of the mod's panel. A Crescent with no such command says so.
-      if (RunCommandById(browser, config::ModPanelCommandId(row.mod_id)) != CommandByIdResult::kRan) {
-        ShowTextNotice(browser, u"This mod's panel cannot be opened now");
-      }
+      // The command of the mod's panel, as from a key: it is not in the registry that RunCommandById knows. A panel that cannot be opened says why.
+      RunCommandFileEntry(browser, config::ModPanelCommandId(row.mod_id));
       break;
     case config::ModWidgetClick::kOpen: {
       // The manifest allows https only (mod_manifest.cc); asked again here, as the browser reads the address.

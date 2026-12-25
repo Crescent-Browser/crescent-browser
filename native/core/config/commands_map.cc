@@ -1071,6 +1071,7 @@ ProgramNameRead ReadProgramName(std::string_view program, const CommandContext* 
   read.inert = place.inert;
   read.inert_code = place.inert_code;
   read.status = place.status;
+  if (read.ok && !read.inert && program.starts_with("{path:")) read.place = ResolvePlace(program, InputsOf(context), PlaceUse::kProgram).path;
   return read;
 }
 

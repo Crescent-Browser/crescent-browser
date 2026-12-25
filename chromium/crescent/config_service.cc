@@ -1939,13 +1939,15 @@ class ConfigService::Worker {
     if (status_written_) WriteStatusFile();
   }
 
-  void SetModPanels(std::string profile, std::vector<std::string> mods) {
+  void SetModPanels(std::string profile, std::vector<std::string> mods, std::vector<std::string> pages) {
     DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
     const bool known = !mod_panels_.empty();
     const std::set<std::string> before = PanelMods();
+    const std::set<std::string> pages_before = PageMods();
     mod_panels_[profile] = std::move(mods);
+    mod_pages_[profile] = std::move(pages);
     // Before the first load there is nothing to read again; that load uses them.
-    if ((known && PanelMods() == before) || !entries_[config::kLayoutFileName].loaded) return;
+    if ((known && PanelMods() == before && PageMods() == pages_before) || !entries_[config::kLayoutFileName].loaded) return;
     UpdateBatch batch;
     batch.folder_exists = folder_exists_;
     for (const char* name : {config::kKeybindingsFileName, config::kMenusFileName, config::kLayoutFileName}) {
@@ -2195,7 +2197,7 @@ class ConfigService::Worker {
     return result;
   }
 
-  // Every known file, what others name first: local/paths.toml (the place of a widget's program) and commands.jsonc (keybindings.toml, menus.toml and layout.toml may
+  // Every known file, what others name first: local/paths.toml (the place of a program) and commands.jsonc (keybindings.toml, menus.toml and layout.toml may
   // name its entries).
   static std::vector<std::string> LoadOrder() {
     std::vector<std::string> order = {config::kPathsFileName, config::kCommandsFileName};
@@ -2229,7 +2231,7 @@ class ConfigService::Worker {
   config::CommandKeyIds CommandEntryKeyIds(bool with_entries = true) {
     config::CommandKeyIds ids;
     if (const auto& commands = entries_[config::kCommandsFileName].commands; commands && with_entries) ids = config::KeyIdsOf(commands->entries);
-    // The panels of the mods that are on, once a mods service has said which (mod_panel_ids.h). Until then every mod panel's id is taken.
+    // The panels and pages of the mods that are on, once a mods service has said which (mod_panel_ids.h). Until then every such id is taken.
     if (!mod_panels_.empty()) {
       ids.runs.emplace_back(config::kModPanelsKnown);
       const std::set<std::string> mods = PanelMods();
@@ -2238,6 +2240,7 @@ class ConfigService::Worker {
         ids.runs.emplace_back(config::kModPanelCloseId);
         ids.runs.emplace_back(config::kModPanelToggleLastId);
       }
+      for (const std::string& mod : PageMods()) ids.runs.push_back(config::ModPageCommandId(mod));
     }
     return ids;
   }
@@ -2257,6 +2260,13 @@ class ConfigService::Worker {
     return all;
   }
 
+  // The mods with a page on in any Profile.
+  std::set<std::string> PageMods() const {
+    std::set<std::string> all;
+    for (const auto& [profile, mods] : mod_pages_) all.insert(mods.begin(), mods.end());
+    return all;
+  }
+
   void ReloadAfterChange(const std::string& file) {
     const config::FileStatus before = entries_[file].status;
     const bool changed = LoadOne(file);
@@ -2269,6 +2279,8 @@ class ConfigService::Worker {
     const bool layout_changed = changed && (file == config::kCommandsFileName || file == config::kPathsFileName) && LoadOne(config::kLayoutFileName);
     // ...and the folder or the app a download rule names.
     const bool downloads_changed = changed && file == config::kPathsFileName && LoadOne(config::kDownloadsFileName);
+    // ...and the program of a Live Folder.
+    const bool live_changed = changed && file == config::kPathsFileName && LoadOne(config::kLiveFoldersFileName);
     const bool exists = FolderExists();
     const bool linked = FolderLinked();
     const bool read_only = !FolderWritable();
@@ -2284,8 +2296,9 @@ class ConfigService::Worker {
       if (menus_changed) AddUpdate(&batch, config::kMenusFileName);
       if (layout_changed) AddUpdate(&batch, config::kLayoutFileName);
       if (downloads_changed) AddUpdate(&batch, config::kDownloadsFileName);
+      if (live_changed) AddUpdate(&batch, config::kLiveFoldersFileName);
       // A change of a local/ overlay alone changes the status document without the shared file's status changing.
-      Publish(std::move(batch), folder_changed || entries_[file].status != before || !LocalOverlayOf(file).empty() || layout_changed || menus_changed || downloads_changed ||
+      Publish(std::move(batch), folder_changed || entries_[file].status != before || !LocalOverlayOf(file).empty() || layout_changed || menus_changed || downloads_changed || live_changed ||
                                     (keys_changed && entries_[config::kKeybindingsFileName].status != keys_before));
     }
     WriteMovedKeyLines();
@@ -2658,8 +2671,9 @@ class ConfigService::Worker {
     return changed;
   }
 
-  // The places a widget's program may be named by, as the runner takes them: this computer's home and local/paths.toml. A name that is in neither stays inert.
-  config::CommandContext WidgetPlaces() {
+  // The places the program of a widget or a Live Folder may be named by, as the runner takes them: this computer's home and local/paths.toml. A name that is in neither
+  // stays inert.
+  config::CommandContext ProgramPlaces() {
     config::CommandContext places;
     places.windows = CurrentOs() == config::Os::kWindows;
     places.home = CommandHomeFolder();
@@ -2782,11 +2796,11 @@ class ConfigService::Worker {
       downloads = std::move(combined.resolved);
     } else if (name == config::kLiveFoldersFileName) {
       // live-folders.toml with local/live-folders.toml laid over it, each problem said by the file that has it (CombineLiveFolderFiles).
-      // Each table is checked on its own, as commands.jsonc's entries are, with the same context: a {path:name} that this check cannot place is not a warning here.
+      // Each table is checked on its own. A program may name a place of local/paths.toml, which is read before this file: one that this computer lacks is not a warning here,
+      // the folder says it.
       overlay = ReadOne(config::kLocalLiveFoldersFileName, &entries_[config::kLocalLiveFoldersFileName]);
-      config::CommandContext command_context;
-      command_context.windows = CurrentOs() == config::Os::kWindows;
-      config::CombinedLiveFolders combined = config::CombineLiveFolderFiles(output.merged, overlay->output.merged, &command_context);
+      const config::CommandContext places = ProgramPlaces();
+      config::CombinedLiveFolders combined = config::CombineLiveFolderFiles(output.merged, overlay->output.merged, &places);
       output.status.warnings = std::move(combined.shared.warnings);
       output.status.more_warnings = combined.shared.more_warnings;
       overlay->output.status.warnings = std::move(combined.local.warnings);
@@ -2797,7 +2811,7 @@ class ConfigService::Worker {
       // Each table is checked on its own. A click may name an entry of commands.jsonc, and a program a place of local/paths.toml: both are read before this file.
       overlay = ReadOne(config::kLocalLayoutFileName, &entries_[config::kLocalLayoutFileName]);
       const config::CommandKeyIds key_ids = CommandEntryKeyIds();
-      const config::CommandContext places = WidgetPlaces();
+      const config::CommandContext places = ProgramPlaces();
       config::CombinedLayout combined = config::CombineLayoutFiles(output.merged, overlay->output.merged, key_ids.runs, key_ids.waits, &places);
       output.status.warnings = std::move(combined.shared.warnings);
       output.status.more_warnings = combined.shared.more_warnings;
@@ -2910,15 +2924,16 @@ class ConfigService::Worker {
                                    changed.contains(config::kCommandsFileName);
       // layout.toml is also read again for a place of local/paths.toml, and for local/layout.toml, which is read with it.
       const bool layout_stale = name == config::kLayoutFileName && changed.contains(config::kPathsFileName);
-      // downloads.toml names places too.
+      // downloads.toml and live-folders.toml name places too.
       const bool downloads_stale = name == config::kDownloadsFileName && changed.contains(config::kPathsFileName);
+      const bool live_stale = name == config::kLiveFoldersFileName && changed.contains(config::kPathsFileName);
       // And a file with a local/ overlay, when that changed.
       const std::string overlay = LocalOverlayOf(name);
       const bool overlay_stale = !overlay.empty() && FileChanged(overlay);
       // A file behind a linked local/ that a look found different from what was read (LocalFileDiffers): its fingerprint may be what it was. The look kept no text:
       // this read is of the file as it is now, and the flag is cleared by the read that answers it (ReadOne).
       const bool distrusted = distrusted_.contains(name) || (!overlay.empty() && distrusted_.contains(overlay));
-      if (only_changed && entry.loaded && !entries_changed && !layout_stale && !downloads_stale && !overlay_stale && !distrusted && (path.empty() || MakeFingerprint(path) == entry.fingerprint)) continue;
+      if (only_changed && entry.loaded && !entries_changed && !layout_stale && !downloads_stale && !live_stale && !overlay_stale && !distrusted && (path.empty() || MakeFingerprint(path) == entry.fingerprint)) continue;
       const config::FileStatus before = entry.status;
       if (LoadOne(name)) {
         changed.insert(name);
@@ -4030,6 +4045,7 @@ class ConfigService::Worker {
   std::vector<config::LiveFolderStatus> live_folder_statuses_;
   std::map<std::string, std::vector<config::ModStatusEntry>> mod_statuses_;  // by Profile folder
   std::map<std::string, std::vector<std::string>> mod_panels_;                // the panel mods that are on, by Profile folder
+  std::map<std::string, std::vector<std::string>> mod_pages_;                 // the same for the mods with a page; set with mod_panels_
   std::map<std::string, config::ProgramLastRun> last_program_runs_;
   std::map<base::FilePath, std::unique_ptr<HeardWatcher>> hook_watchers_;  // by the target of a linked hooks folder
   std::map<std::string, ModeEntry> mode_entries_;                          // by the mode's id
@@ -4208,9 +4224,9 @@ void ConfigService::SetModStatuses(std::string profile, std::vector<config::ModS
   worker_.AsyncCall(&Worker::SetModStatuses).WithArgs(std::move(profile), std::move(mods));
 }
 
-void ConfigService::SetModPanels(std::string profile, std::vector<std::string> mods) {
+void ConfigService::SetModPanels(std::string profile, std::vector<std::string> mods, std::vector<std::string> pages) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
-  worker_.AsyncCall(&Worker::SetModPanels).WithArgs(std::move(profile), std::move(mods));
+  worker_.AsyncCall(&Worker::SetModPanels).WithArgs(std::move(profile), std::move(mods), std::move(pages));
 }
 
 void ConfigService::ReportProgramRun(config::ProgramLastRun last) {
@@ -4681,6 +4697,16 @@ bool ConfigService::SetActiveMode(const std::string& id) {
   TellModeChanged();
   subscribers_.Notify();
   return true;
+}
+
+ConfigService::ModeSwitch ConfigService::SwitchMode(const std::string& id) {
+  if (safe_mode_on()) return ModeSwitch::kSafeMode;
+  if (SetActiveMode(id == config::kModeOff ? std::string() : id)) return ModeSwitch::kSwitched;
+  const std::string file = config::ModeFileName(id);
+  const bool there = std::ranges::any_of(statuses(), [&file](const config::FileStatus& status) {
+    return status.name == file && status.state != config::FileState::kOk && status.state != config::FileState::kMissing;
+  });
+  return there ? ModeSwitch::kDoesNotRead : ModeSwitch::kMissing;
 }
 
 config::RulesResolved ConfigService::RulesWithMode(const config::RulesResolved& base) const {

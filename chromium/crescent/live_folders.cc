@@ -311,6 +311,7 @@ class ChromeLiveFolders : public LiveFolderHost, public BrowserCollectionObserve
     return ScriptRunner::Get().Run(std::move(request), std::move(done));
   }
   void CancelProgram(uint64_t run) override { ScriptRunner::Get().Cancel(run); }
+  void CancelProgramUnlessStarted(uint64_t run) override { ScriptRunner::Get().CancelUnlessStarted(run); }
   std::string ProgramsRefusal() override { return ScriptRunner::Get().StartRefusal(); }
   base::FilePath DeclaringFile(const std::string& file) override { return LiveFolderFileEntries::Get().DeclaringFile(file); }
   base::TimeTicks Ticks() override { return base::TimeTicks::Now(); }
