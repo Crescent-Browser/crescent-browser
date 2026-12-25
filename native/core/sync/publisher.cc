@@ -345,6 +345,19 @@ std::string RemovalOf(const PublishSnapshot& now, const std::string& id, const P
   }
   return std::string();
 }
+// Whether a thing of a Profile with no window (PublishSnapshot::windowless) waits for one. Such a Profile is read from what is on disk, which may be behind the Hub, so only what can be shown to be
+// a change made here is sent: a thing that neither the record nor the Hub has (it is new), or a thing the Hub still shows exactly as the record says it was told (nobody else changed it since, so
+// what differs in the browser was changed here). Anything else (no record entry for what the Hub has, one it dropped, a place or text the Hub has since changed) waits, and the apply side settles
+// it when a window opens. `there`: the Hub's node, nullptr when it has none.
+bool WaitsForAWindow(const Published::Entry* old, const HubNode* there, bool tree_known) {
+  if (!tree_known) return true;
+  if (!there) return old != nullptr;
+  if (!old || old->gone_at) return true;
+  const std::string& meta = old->seen_meta.empty() ? old->meta : old->seen_meta;
+  if (old->type == "profile") return there->meta != meta;  // (a Profile's place is never written by a joined computer)
+  const std::string& content = old->seen_content.empty() ? old->content : old->seen_content;
+  return there->parent != old->parent || there->pos != old->pos || there->meta != meta || there->content != content;
+}
 // Whether the browser's lacking the record's entry `id` says nothing of the person having removed it (publisher.h: PublishSnapshot::pins_kept, ::removals_noted): a pin of a Profile that is read,
 // and a folder or Space when the host notes every removal, that nothing says was removed here.
 bool LostNode(const PublishSnapshot& now, const std::string& id, const Published::Entry& e) {
@@ -1968,6 +1981,24 @@ PublishPlan PlanPublish(const PublishSnapshot& now_given, const Published& recor
         if (const auto kept = before.entries.find(item.node.id); kept != before.entries.end()) after.entries[item.node.id] = kept->second;
         continue;
       }
+      // A thing of a Profile with no window that may be behind the Hub (WaitsForAWindow): nothing is written and the record keeps what it had. What is new in it is still sent, when the Hub has it.
+      if (now.windowless.count(item.node.type == "profile" ? item.node.id : level.owner)) {
+        const auto known = before.entries.find(item.node.id);
+        const HubNode* there = nullptr;
+        if (hub) {
+          if (const auto found_there = hub->find(item.node.id); found_there != hub->end()) there = &found_there->second;
+        }
+        const Published::Entry* told = known != before.entries.end() ? &known->second : nullptr;
+        if (WaitsForAWindow(told, there, view.known())) {
+          if (told) after.entries[item.node.id] = *told;
+          const std::string inside_owner = item.node.type == "profile" ? item.node.id : level.owner;
+          if (there && item.node.type != "pin") {
+            queue.push_back({item.node.id, item.node.type, inside_owner, item.node.id});
+            if (item.node.type == "profile") queue.push_back({FavKey(item.node.id), "fav", inside_owner, FavKey(item.node.id)});
+          }
+          continue;
+        }
+      }
       // This device's own open tab that the browser has as a pin now (Cmd+D): its place is worked out as any pin's, and the ops are the open-tab planner's to send (see `own_held`).
       const bool releasing = own_held.count(item.node.id) > 0 && item.node.type == "pin";
       if (own_held.count(item.node.id) && !releasing) continue;  // (a folder or Space with a row of this device's id: nothing here writes it)
@@ -2307,6 +2338,11 @@ PublishPlan PlanPublish(const PublishSnapshot& now_given, const Published& recor
       continue;
     }
     if (held.count(id) || own_held.count(id) || !in_scope(id)) {  // (an open tab, another computer's or this one's, is not the browser's to drop or trash)
+      after.entries[id] = e;
+      continue;
+    }
+    // A Profile with no window says nothing of what it merely lacks (its read may be behind): only a removal with its own note goes, and the record keeps everything else exactly as it was.
+    if (now.windowless.count(e.owner) && RemovalOf(now, id, e).empty()) {
       after.entries[id] = e;
       continue;
     }

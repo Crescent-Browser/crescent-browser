@@ -6990,16 +6990,82 @@ void WindowlessProfileSpeaksForPinsNotTabs() {
   gone.no_open_tabs = {"prof2"};
   const PublishPlan closed = PlanPublish(Dev(gone), Published::Parse(r.record), "br0wser1");
   Check(closed.closed.count("t2") == 1, "a last window closed while the browser went on closes its rows");
-  // A pin the person removed there is trashed; one that is only missing from the read is let go and never trashed.
+  // A pin the person removed there is trashed; one that is only missing from the read is left exactly as it was.
   PublishSnapshot removed = one;
   std::erase_if(removed.nodes, [](const PublishNode& n) { return n.id == "p9"; });
   PublishPlan lost = PlanPublish(Dev(removed), Published::Parse(r.record), "br0wser1");
-  Check(Count(lost, "node.trash") == 0 && lost.released.count("p9") == 1, "a pin the read lacks, with no note of its removal, is lost and not trashed");
+  Check(Count(lost, "node.trash") == 0 && lost.released.empty() && lost.after.entries.count("p9") == 1, "a pin the read lacks, with no note of its removal, is neither trashed nor let go of");
   removed.removed_pins = {{"prof2", {"p9"}}};
-  PublishPlan unpinned = PlanPublish(Dev(removed), Published::Parse(r.record), "br0wser1");
+  const std::map<std::string, std::string> parents_now = HubParents(host.hub->Call("tree", Json::MakeObject()));
+  const std::map<std::string, HubNode> nodes_now = HubNodes(host.hub->Call("tree", Json::MakeObject()));
+  PublishPlan unpinned = PlanPublish(Dev(removed), Published::Parse(r.record), "br0wser1", &parents_now, &nodes_now);
   Check(Count(unpinned, "node.trash") == 1, "one the person unpinned goes");
   // SnapshotOfProfiles keeps the mark for the Profiles it keeps.
   Check(SnapshotOfProfiles(one, {"prof2"}).windowless == std::set<std::string>{"prof2"} && SnapshotOfProfiles(one, {"prof"}).windowless.empty(), "a send for one Profile keeps its mark");
+}
+
+// A Profile with no window is read from what is on disk, which may be behind the Hub: it sends only what can be shown to be a change made here (a thing the Hub never had, a removal with its
+// note, a field that differs from a record whose own word the Hub still has). Anything else waits for a window, where the apply side settles it first.
+void WindowlessProfileWaitsWhenUnsure() {
+  g_scenario = "a Profile with no window waits when it is not sure";
+  Host host;
+  const HubCall call = CallOn(&host);
+  auto windowless = [](PublishSnapshot s) {
+    s.covered = {"prof1"};
+    s.windowless = {"prof1"};
+    s.pins_kept = true;
+    return s;
+  };
+  PublishSnapshot old = Basic();
+  old.pins_kept = true;
+  PublishResult first = PublishNow(old, "", "", call);
+  Check(first.error.empty(), "the library is on the Hub: " + first.error);
+  // Another computer changes a title, a place and a Space's name.
+  auto others = [&](Json op) {
+    Json ops = Json::MakeArray();
+    ops.Push(std::move(op));
+    Check(Ok(host.Command(PhoneCommand(std::move(ops)))), "the other computer's change is applied");
+  };
+  PhoneSetsContent(&host, "pin1", "https://example.com/a", "Newer elsewhere", 0);
+  Json move = Json::MakeObject();
+  move.Set("op", "node.move"); move.Set("id", "pin2"); move.Set("parent", "space2"); move.Set("pos", "m");
+  others(std::move(move));
+  Json rename = Json::MakeObject();
+  Json meta = Json::MakeObject();
+  meta.Set("name", "Renamed elsewhere");
+  rename.Set("op", "node.setMeta"); rename.Set("id", "space1"); rename.Set("meta", std::move(meta));
+  others(std::move(rename));
+  auto hub = [&] { return HubNodes(host.hub->Call("tree", Json::MakeObject())); };
+  auto unchanged = [&](const std::map<std::string, HubNode>& now, const std::map<std::string, HubNode>& before, const std::string& id) {
+    return now.count(id) && now.at(id).parent == before.at(id).parent && now.at(id).meta == before.at(id).meta && now.at(id).content == before.at(id).content;
+  };
+  const std::map<std::string, HubNode> newer = hub();
+  // 1. The record is gone (published.json missing): what the Hub holds is not written over; what it never had still goes.
+  PublishSnapshot added = windowless(old);
+  added.nodes.push_back(Pin("pin9", "space2", "https://example.com/new"));
+  PublishResult lost = PublishNow(added, "", "", call);
+  std::map<std::string, HubNode> after = hub();
+  Check(lost.error.empty() && unchanged(after, newer, "pin1") && unchanged(after, newer, "pin2") && unchanged(after, newer, "space1"), "with no record, an old read writes over nothing newer: " + lost.error);
+  Check(after.count("pin9") == 1, "and the pin made here reaches the Hub");
+  // 2. The record is there but the Hub has moved on since: the same things wait, and a change made here to something nobody else touched goes.
+  PublishSnapshot edited = windowless(old);
+  for (PublishNode& n : edited.nodes) {
+    if (n.id == "pin1") n.title = "Changed here too";
+    if (n.id == "pin3") n.title = "Changed here only";
+    if (n.id == "space1") n.name = "Renamed here too";
+  }
+  PublishResult sent = PublishNow(edited, first.record, "", call);
+  after = hub();
+  Check(sent.error.empty() && unchanged(after, newer, "pin1") && unchanged(after, newer, "pin2") && unchanged(after, newer, "space1"), "what another computer changed since the record waits: " + sent.error);
+  Check(after.at("pin3").content.find("Changed here only") != std::string::npos, "a change to a thing nobody else touched is sent");
+  // 3. A pin the read lacks, with no note of its removal, is neither trashed nor let go of: the record keeps it, so a later window does not send the Hub's newer text over as a new one.
+  PublishSnapshot without = windowless(old);
+  std::erase_if(without.nodes, [](const PublishNode& n) { return n.id == "pin3"; });
+  const PublishPlan missing = PlanPublish(without, Published::Parse(first.record), "br0wser1");
+  Check(Count(missing, "node.trash") == 0 && missing.released.empty() && missing.after.entries.count("pin3") == 1, "a pin an old read lacks is left exactly as it was");
+  // With the tree of the Hub not readable, nothing of such a Profile is sent over what may be there.
+  const PublishPlan blind = PlanPublish(edited, Published::Parse(first.record), "br0wser1");
+  Check(blind.ops == 0, "with no tree to check against, nothing of a Profile with no window is sent");
 }
 
 void CompactionCadence() {
@@ -9839,6 +9905,7 @@ int main() {
     OpenTabsSkipsWhatItShould();
     OpenTabsProfileWithNoWindow();
     WindowlessProfileSpeaksForPinsNotTabs();
+    WindowlessProfileWaitsWhenUnsure();
     OpenTabsLimits();
     OpenTabsLimitCountsSavedPages();
     OpenTabsGateCountsSavedPages();
@@ -9997,6 +10064,7 @@ int main() {
   OpenTabsSkipsWhatItShould();
   OpenTabsProfileWithNoWindow();
   WindowlessProfileSpeaksForPinsNotTabs();
+  WindowlessProfileWaitsWhenUnsure();
   CompactionCadence();
   OpenTabsLimits();
   OpenTabsLimitCountsSavedPages();
