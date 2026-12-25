@@ -42,6 +42,9 @@ class ThemeSyncHost {
   // Where this computer stands. Asked before each look and again before each change.
   struct Place {
     bool on = false;         // the [sync] themes switch
+    // "Sync my customizations" is on. With the themes switch off, a pass then does the account link's part alone (adopts, refreshes and judges it, for entry_sync_host.h) and stops
+    // before any theme is read, sent or written: this host is the one that keeps the link.
+    bool link_on = false;
     bool available = false;  // a personal Hub runs here, or this computer has joined one, and this run may write the config folder
     bool held = false;       // the Hub is being moved: nothing is read, written or sent
     // A joined computer plans from what it last pulled (the replica's copy of the vault), and says when that pull was ASKED of the Hub. The first pass after a Move plans only
@@ -90,6 +93,7 @@ class ThemeSyncHost {
 
   struct View {
     bool on = false;
+    bool link_on = false;  // Place::link_on: `link` and what follows it are told for that switch too
     bool available = false;
     sync::ThemeStandings standings;       // what to say of each theme
     std::vector<std::string> ask_delete;  // themes whose deletion waits for the person's answer
@@ -155,7 +159,8 @@ class ThemeSyncHost {
   bool HoldsForFreshPull(const Place& place) const;
 
  private:
-  void TurnOff(const Place& place);
+  // Whether something is still to be written for it: a task has it then, and OnTurnedOff follows.
+  bool TurnOff(const Place& place);
   void OnTurnedOff(std::unique_ptr<ThemeSyncPass> pass);
   void OnStatus(int run, std::string answer);
   // The Move, in steps: the switch, the hub and the link are fine to begin (MovePlaceOk); the Hub's own vault is read where it cannot be told at once (OnMoveVault); the checks are
@@ -206,7 +211,7 @@ class ThemeSyncHost {
   std::unique_ptr<ThemeSyncPass> NewPass();
   // `completed`: only the final save of a pass (OnSaved); any other end disarms.
   void End(bool completed = false);
-  // Off, unavailable or held now; any of these disarms.
+  // Off, unavailable or held now; any of these disarms. (For a `link_only_` pass, off is both switches off.)
   bool Stopped();
   void Show(View view);
 
@@ -239,6 +244,7 @@ class ThemeSyncHost {
   // each write of the pass and does nothing more once it is set. A later pass has its own.
   scoped_refptr<base::RefCountedData<std::atomic<bool>>> cancel_;
   bool bound_ = false;  // party_ is the party of the pass under way
+  bool link_only_ = false;  // that pass was begun with the themes switch off, for Place::link_on: it ends after the gate
   bool queued_ = false;      // `status` said that something waits in the replica's queue: this pass flushes it first
   // A Move is waiting for the storage to say it holds the new owner: no pass starts and none goes past the gate meanwhile (in memory only).
   bool moving_ = false;

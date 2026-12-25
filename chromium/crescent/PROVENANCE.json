@@ -885,6 +885,15 @@
     "drag_source_policy.h": {
       "provenance": "crescent"
     },
+    "entry_sync_host.cc": {
+      "provenance": "crescent"
+    },
+    "entry_sync_host.h": {
+      "provenance": "crescent"
+    },
+    "entry_sync_smoke.cc": {
+      "provenance": "crescent"
+    },
     "extension_import_plan.cc": {
       "provenance": "crescent"
     },

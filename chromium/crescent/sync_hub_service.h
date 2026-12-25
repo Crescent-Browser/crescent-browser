@@ -145,6 +145,8 @@ class SyncHubService {
   // (else, when listening on every interface, the machine's own private addresses; else the address it listens on), at most seven or eight of them, on the port the service
   // listens on, and a bonjour route while the responder says the advertisement is registered ({"ok":false,"error":"NO_ROUTE"} when there is none).
   std::string Call(const std::string& action, const std::string& args_json = "{}");
+  // The same (DesktopHub::CallTextWhile): `still_wanted` (may be empty) is asked on the service's thread, right before "entryCommand" makes its command.
+  std::string CallWhile(const std::string& action, const std::string& args_json, const std::function<bool()>& still_wanted);
 
  private:
   struct State;
@@ -158,8 +160,8 @@ class SyncHubService {
   // The addresses this Hub listens on, "ipv4:port" (what GET /v2/locate signs, SPEC 10.7): the private addresses of this machine's Wi-Fi and Ethernet ports NOW (LocateHosts, within what the listener
   // is bound to), on the port it listens on. Empty before the listener is up.
   std::vector<std::string> ListeningEndpoints() const;
-  std::string CallWithLink(scoped_refptr<Link> link, const std::string& action, const std::string& args_json);
-  std::string CallResolved(scoped_refptr<Link> link, const std::string& action, const std::string& args_json);  // posts to the host thread and waits
+  std::string CallWithLink(scoped_refptr<Link> link, const std::string& action, const std::string& args_json, const std::function<bool()>& still_wanted);
+  std::string CallResolved(scoped_refptr<Link> link, const std::string& action, const std::string& args_json, const std::function<bool()>& still_wanted);  // posts to the host thread and waits
 
   SyncHubServiceOptions options_;
   EventSink events_;

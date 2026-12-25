@@ -159,26 +159,26 @@ base::FilePath BackupsOf(const base::FilePath& config_folder, const std::vector<
 }
 
 // The names in `folder` are on the disk. A file system that cannot say so is no failure here: entry sync does not write on one.
-bool FlushFolder(const base::FilePath& folder) {
-  fs::OpenResult opened = fs::OpenResult::kFailed;
-  const fs::Folder open = fs::Folder::Open(folder.value(), &opened);
-  if (!open.ok()) return false;
-  const int error = open.Flush();
+bool Flushed(const fs::Folder& folder) {
+  const int error = folder.Flush();
   return error == 0 || error == ENOTSUP;
 }
 
-}  // namespace
-#endif  // BUILDFLAG(IS_POSIX)
+// The marker as text, or empty: only what ReadFolderMarker reads back as this marker. A generation of 16 digits or more (or a folder that is no id) would be read as no marker at all.
+std::string MarkerText(const sync::RecordMarker& marker) {
+  if (marker.empty()) return {};
+  const std::string text = sync::FormatRecordMarker(marker);
+  const std::optional<sync::RecordMarker> back = sync::ParseRecordMarker(text);
+  return back && *back == marker ? text : std::string();
+}
+std::string MarkerTempName() { return sync::kConfigMarkerTempPrefix + base::HexEncode(base::RandBytesAsVector(kTempRandomBytes)); }
 
-FolderMarkerRead ReadFolderMarker(const base::FilePath& config_folder) {
+// What the read of the marker says of it.
+FolderMarkerRead MarkerRead(fs::ReadOutcome outcome, const std::string& text, int error) {
   FolderMarkerRead read;
   read.kind = FolderMarkerRead::Kind::kError;
-#if BUILDFLAG(IS_POSIX)
-  // A config folder that is a link (or cannot be looked at) says nothing of which folder this is: the folder it leads to may be another's.
-  if (!UsableConfigFolder(config_folder)) return read;
-  std::string text;
-  // The file itself: a link, or a file with another name, is not read for the marker of this folder (it answers for another one).
-  switch (fs::ReadOwnRegularFile(config_folder.AppendASCII(sync::kConfigMarkerName).value(), kMaxMarkerBytes, &text, &read.error)) {
+  read.error = error;
+  switch (outcome) {
     case fs::ReadOutcome::kOk:
       if (std::optional<sync::RecordMarker> parsed = sync::ParseRecordMarker(text)) {
         read.kind = FolderMarkerRead::Kind::kPresent;
@@ -195,25 +195,76 @@ FolderMarkerRead ReadFolderMarker(const base::FilePath& config_folder) {
     case fs::ReadOutcome::kFailed:
       break;
   }
+  return read;
+}
+
+// config-backups/ of the open config folder and each of `names` below it, the last one last, made if need be. Empty when one cannot be used: a link, a file in the way, or one that cannot be
+// looked at. Nothing is made then that was not there, but for the folders above it.
+std::vector<fs::Folder> OpenBackups(const fs::Folder& config, const std::vector<std::string>& names) {
+  std::vector<fs::Folder> chain;
+  for (size_t level = 0; level <= names.size(); ++level) {
+    const std::string name = level == 0 ? std::string(sync::kConfigBackupsFolderName) : names[level - 1];
+    const fs::Folder& above = level == 0 ? config : chain.back();
+    fs::OpenResult opened = fs::OpenResult::kFailed;
+    fs::Folder folder = above.OpenChild(name, &opened);
+    if (opened == fs::OpenResult::kMissing && above.MakeFolder(name, 0700) == 0) folder = above.OpenChild(name, &opened);
+    if (!folder.ok()) return {};
+    chain.push_back(std::move(folder));
+  }
+  return chain;
+}
+
+}  // namespace
+#endif  // BUILDFLAG(IS_POSIX)
+
+FolderMarkerRead ReadFolderMarker(const base::FilePath& config_folder) {
+#if BUILDFLAG(IS_POSIX)
+  // A config folder that is a link (or cannot be looked at) says nothing of which folder this is: the folder it leads to may be another's.
+  if (UsableConfigFolder(config_folder)) {
+    std::string text;
+    int error = 0;
+    // The file itself: a link, or a file with another name, is not read for the marker of this folder (it answers for another one).
+    const fs::ReadOutcome outcome = fs::ReadOwnRegularFile(config_folder.AppendASCII(sync::kConfigMarkerName).value(), kMaxMarkerBytes, &text, &error);
+    return MarkerRead(outcome, text, error);
+  }
 #else
   (void)config_folder;
 #endif
+  FolderMarkerRead read;
+  read.kind = FolderMarkerRead::Kind::kError;
+  return read;
+}
+
+FolderMarkerRead ReadFolderMarker(const fs::Folder& folder) {
+#if BUILDFLAG(IS_POSIX)
+  if (folder.ok()) {  // no link was followed to it (fs::Folder::Open)
+    std::string text;
+    int error = 0;
+    unsigned long names = 0;
+    unsigned long long size = 0;
+    const fs::ReadOutcome outcome = folder.ReadEntry(sync::kConfigMarkerName, kMaxMarkerBytes, &text, &error, &names, &size);
+    return MarkerRead(outcome, text, error);
+  }
+#else
+  (void)folder;
+#endif
+  FolderMarkerRead read;
+  read.kind = FolderMarkerRead::Kind::kError;
   return read;
 }
 
 bool WriteFolderMarker(const base::FilePath& config_folder, const sync::RecordMarker& marker) {
 #if BUILDFLAG(IS_POSIX)
   if (marker.empty() || !UsableConfigFolder(config_folder) || Look(config_folder).is != Is::kFolder) return false;  // not there, a link, not a folder, or not looked at
-  // Only what ReadFolderMarker reads back as this marker: a generation of 16 digits or more (or a folder that is no id) would be read as no marker at all.
-  const std::string text = sync::FormatRecordMarker(marker);
-  if (std::optional<sync::RecordMarker> back = sync::ParseRecordMarker(text); !back || *back != marker) return false;
+  const std::string text = MarkerText(marker);
+  if (text.empty()) return false;
   const base::FilePath name = config_folder.AppendASCII(sync::kConfigMarkerName);
   // What ReadFolderMarker would call an error is not written over: a link may lead to another folder's marker, a second name is a copy in a folder that is not this one.
   const Looked there = Look(name);
   if (there.is != Is::kAbsent && !(there.is == Is::kFile && there.names == 1)) return false;
   // Written beside its name and then renamed over it (one rename), so a name this code owns is what a cut-short write leaves. The name is this call's own (made new, never
   // shared): what another writer, or a crash, left is not this call's to remove, and is not renamed into place.
-  const base::FilePath temp = config_folder.AppendASCII(sync::kConfigMarkerTempPrefix + base::HexEncode(base::RandBytesAsVector(kTempRandomBytes)));
+  const base::FilePath temp = config_folder.AppendASCII(MarkerTempName());
   bool made = false;
   if (!CreateExclusive(temp, 0644, text, &made) || fs::Rename(temp.value(), name.value()) != 0) {
     if (made) base::DeleteFile(temp);  // the file this call made
@@ -223,6 +274,43 @@ bool WriteFolderMarker(const base::FilePath& config_folder, const sync::RecordMa
 #else
   (void)config_folder;
   (void)marker;
+  return false;
+#endif
+}
+
+bool WriteFolderMarker(const fs::Folder& folder, const sync::RecordMarker& marker) {
+#if BUILDFLAG(IS_POSIX)
+  const std::string text = MarkerText(marker);
+  if (text.empty() || !folder.ok()) return false;
+  // As above: a link, a second name, or one that cannot be read is not written over.
+  std::string there;
+  int error = 0;
+  unsigned long names = 0;
+  unsigned long long size = 0;
+  const fs::ReadOutcome found = folder.ReadEntry(sync::kConfigMarkerName, kMaxMarkerBytes, &there, &error, &names, &size);
+  if (found != fs::ReadOutcome::kOk && found != fs::ReadOutcome::kAbsent) return false;
+  const std::string temp = MarkerTempName();
+  bool made = false;
+  if (folder.WriteNewFile(temp, 0644, text, &made) != 0 || folder.RenameEntry(temp, sync::kConfigMarkerName) != 0) {
+    if (made) folder.Unlink(temp);
+    return false;
+  }
+  return true;
+#else
+  (void)folder;
+  (void)marker;
+  return false;
+#endif
+}
+
+bool FolderIsAt(const fs::Folder& folder, const base::FilePath& path) {
+#if BUILDFLAG(IS_POSIX)
+  const std::optional<fs::Identity> id = folder.Id();
+  fs::OpenResult opened = fs::OpenResult::kFailed;
+  return id && fs::Folder::Open(path.value(), &opened).Id() == id;
+#else
+  (void)folder;
+  (void)path;
   return false;
 #endif
 }
@@ -249,11 +337,13 @@ bool RenewFolderMarker(const base::FilePath& config_folder, const std::optional<
 #endif
 }
 
-ConfigCopy KeepConfigCopy(const base::FilePath& config_folder, const std::string& item, base::Time now) {
+ConfigCopy KeepConfigCopy(const base::FilePath& config_folder, const std::string& item, base::Time now, const fs::Folder* in) {
   ConfigCopy result;  // kFailed
 #if BUILDFLAG(IS_POSIX)
   const std::optional<std::vector<std::string>> names = ParseItem(item);
   if (!names || !UsableConfigFolder(config_folder)) return result;
+  auto elsewhere = [&] { return in && !FolderIsAt(*in, config_folder); };
+  if (elsewhere()) return result;
 
   // The folders above the item are folders, or not there (then there is nothing to keep). A link, a file or a folder that cannot be looked at is never read through.
   base::FilePath source = config_folder;
@@ -286,6 +376,7 @@ ConfigCopy KeepConfigCopy(const base::FilePath& config_folder, const std::string
       return result;
   }
 
+  if (elsewhere()) return result;
   const base::FilePath backups = BackupsOf(config_folder, *names);
   if (backups.empty()) return result;
   const std::optional<std::vector<sync_files::BackupName>> there = sync_files::ListBackups(backups);
@@ -321,52 +412,142 @@ ConfigCopy KeepConfigCopy(const base::FilePath& config_folder, const std::string
     base::DeletePathRecursively(staging);  // this code's own folder, from the line above
     return result;
   }
-  if (sure) sync_files::DropOldBackups(backups, path, sync::kConfigBackupsKept, tree.front().folder ? Is::kFolder : Is::kFile, {names->back()});  // (the item itself is the first)
+  fs::OpenResult opened = fs::OpenResult::kFailed;
+  const fs::Folder all = fs::Folder::Open(backups.value(), &opened);
+  if (!all.ok()) sure = false;
+  if (elsewhere()) return result;  // else `all` is of the caller's folder
+  if (sure) sync_files::DropOldBackups(backups, path, sync::kConfigBackupsKept, tree.front().folder ? Is::kFolder : Is::kFile, {names->back()}, std::nullopt, &all);  // (the item itself is the first)
   result.kind = ConfigCopy::Kind::kMade;
   result.name = path.BaseName().AsUTF8Unsafe();
 #else
   (void)config_folder;
   (void)item;
   (void)now;
+  (void)in;
 #endif
   return result;
 }
 
-std::string MoveToConfigBackups(const base::FilePath& config_folder, const std::string& name, const std::string& item, ConfigMoved what, base::Time now) {
+std::string MoveToConfigBackups(const base::FilePath& config_folder, const std::string& name, const std::string& item, ConfigMoved what, base::Time now, const fs::Folder* in) {
 #if BUILDFLAG(IS_POSIX)
   std::optional<std::vector<std::string>> names = ParseItem(item);
   if (!names || name.empty() || name == "." || name == ".." || name.find('/') != std::string::npos || !UsableConfigFolder(config_folder)) return {};
-  const base::FilePath source = config_folder.AppendASCII(name);
-  if (const Is is = Look(source).is; is == Is::kAbsent || is == Is::kUnknown) return {};
+  fs::Folder opened_here;
+  if (!in) {
+    fs::OpenResult opened = fs::OpenResult::kFailed;
+    opened_here = fs::Folder::Open(config_folder.value(), &opened);
+    in = &opened_here;
+  }
+  if (!in->ok() || !FolderIsAt(*in, config_folder)) return {};
+  if (const fs::PathKind kind = in->Kind(name); kind == fs::PathKind::kAbsent || kind == fs::PathKind::kInaccessible) return {};
   names->insert(names->begin(), what == ConfigMoved::kReplaced ? kReplacedFolder : kSavesFolder);
-  const base::FilePath backups = BackupsOf(config_folder, *names);
-  if (backups.empty()) return {};
-  const base::FilePath path = sync_files::NewBackupPath(backups, now);
-  // The folder is made new, so nothing is in the way of the rename. If that fails the folder is empty, and rmdir removes no other.
-  if (path.empty() || mkdir(path.value().c_str(), 0700) != 0) return {};
-  bool flushed = true;
-  base::FilePath above = backups;
-  for (size_t level = 0; flushed && level <= names->size(); ++level, above = above.DirName()) flushed = FlushFolder(above);  // down to config-backups/
-  const std::string moved = path.AppendASCII(names->back()).value();
-  if (!flushed || fs::Rename(source.value(), moved) != 0) {
-    rmdir(path.value().c_str());
+  const std::vector<fs::Folder> chain = OpenBackups(*in, *names);
+  if (chain.empty()) return {};
+  base::FilePath backups = config_folder.AppendASCII(sync::kConfigBackupsFolderName);
+  for (const std::string& part : *names) backups = backups.AppendASCII(part);
+  const base::FilePath path = sync_files::NewBackupPath(backups, now);  // only a name: it is made in the open folder, and never over another
+  // The folder is made new, so nothing is in the way of the rename. If that fails the folder is empty, and nothing else is removed.
+  const std::string stamp = path.BaseName().value();
+  if (path.empty() || chain.back().MakeFolder(stamp, 0700) != 0) return {};
+  fs::OpenResult opened = fs::OpenResult::kFailed;
+  const fs::Folder made = chain.back().OpenChild(stamp, &opened);
+  const bool flushed = made.ok() && std::all_of(chain.rbegin(), chain.rend(), &Flushed);  // down to config-backups/
+  // One step from the one open folder into the other. The same way back.
+  const base::FilePath source = config_folder.AppendASCII(name), target = path.AppendASCII(names->back());
+  auto move = [&](bool back) {
+    const int error = back ? made.MoveEntryTo(names->back(), *in, name) : in->MoveEntryTo(name, made, names->back());
+    if (error != ENOTSUP) return error == 0;
+    if (!FolderIsAt(*in, config_folder) || !FolderIsAt(made, path)) return false;
+    return fs::Rename((back ? target : source).value(), (back ? source : target).value()) == 0;
+  };
+  if (!flushed || !move(/*back=*/false)) {
+    chain.back().RemoveFolder(stamp);
     return {};
   }
-  if (!FlushFolder(path)) {
+  if (!Flushed(made)) {
     // The caller flushes the config folder next, and the disk would then have the file nowhere for certain. (`name` was free since the rename: Crescent alone gives such names.)
-    if (fs::Rename(moved, source.value()) == 0) rmdir(path.value().c_str());
+    if (move(/*back=*/true)) chain.back().RemoveFolder(stamp);
     return {};
   }
-  if (what == ConfigMoved::kReplaced) sync_files::DropOldBackups(backups, path, kConfigReplacedKept, Is::kFile, {names->back()}, now - base::Days(kConfigReplacedDays));
+  if (what == ConfigMoved::kReplaced) sync_files::DropOldBackups(backups, path, kConfigReplacedKept, Is::kFile, {names->back()}, now - base::Days(kConfigReplacedDays), &chain.back());
   std::string below = sync::kConfigBackupsFolderName;
   for (const std::string& part : *names) below += "/" + part;
-  return below + "/" + path.BaseName().AsUTF8Unsafe() + "/" + names->back();
+  return below + "/" + stamp + "/" + names->back();
 #else
   (void)config_folder;
   (void)name;
   (void)item;
   (void)what;
   (void)now;
+  (void)in;
+  return {};
+#endif
+}
+
+ConfigSaves::ConfigSaves() = default;
+ConfigSaves::~ConfigSaves() = default;
+
+std::vector<std::string> ConfigSaves::List(const base::FilePath& config_folder, const std::string& item) {
+#if BUILDFLAG(IS_POSIX)
+  std::optional<std::vector<std::string>> names = ParseItem(item);
+  if (!names || !UsableConfigFolder(config_folder)) return {};
+  const std::string last = names->back();
+  names->insert(names->begin(), {std::string(sync::kConfigBackupsFolderName), std::string(kSavesFolder)});
+  // Opened once for all that is asked below. A link on the way is not followed.
+  fs::OpenResult opened = fs::OpenResult::kFailed;
+  fs::Folder folder = fs::Folder::Open(config_folder.value(), &opened);
+  std::string below;
+  for (const std::string& name : *names) {
+    if (!folder.ok()) return {};
+    folder = folder.OpenChild(name, &opened);
+    below += name + "/";
+  }
+  if (!folder.ok()) return {};
+  // Of a folder, a file or whatever has the name. Empty when it cannot be told: that is never the same as anything.
+  auto stamp = [](const fs::Folder& above, const std::string& name) {
+    fs::EntryStat stat;
+    const fs::PathKind kind = above.StatOfEntry(name, &stat);
+    if (kind == fs::PathKind::kAbsent || kind == fs::PathKind::kInaccessible) return std::string();
+    return base::NumberToString(static_cast<int>(kind)) + "." + base::NumberToString(stat.device) + "." + base::NumberToString(stat.inode) + "." + base::NumberToString(stat.modified_ns) + "." +
+           base::NumberToString(stat.changed_ns);
+  };
+  const std::string now = stamp(folder, ".");
+  if (now.empty()) return {};
+  const std::string path = config_folder.AppendASCII(below).value();
+  if (folder_ == path && now == stamp_ && std::ranges::all_of(looked_, [&](const auto& one) { return !one.second.empty() && stamp(folder, one.first) == one.second; })) return saves_;
+  ++reads_;
+  folder_.clear();
+  looked_.clear();
+  saves_.clear();
+  stamp_ = now;
+  int error = 0;
+  const std::vector<std::string> there = folder.Names(&error);
+  if (error != 0) return {};
+  std::vector<sync_files::BackupName> times;
+  for (const std::string& name : there) {
+    if (std::optional<sync_files::BackupName> time = sync_files::ParseBackupName(name)) times.push_back(std::move(*time));
+  }
+  std::ranges::sort(times, std::ranges::greater());
+  bool sure = true;
+  for (const sync_files::BackupName& time : times) {
+    if (saves_.size() == kConfigSavesListed || looked_.size() == kConfigSavesLookedAt) break;
+    const std::string name = time.text();
+    looked_.emplace_back(name, stamp(folder, name));  // also one with nothing to list: it is not looked into again before it changes
+    const fs::Folder one = folder.OpenChild(name, &opened);
+    if (!one.ok()) {
+      sure = sure && (opened == fs::OpenResult::kLink || opened == fs::OpenResult::kNotFolder);
+      continue;
+    }
+    const fs::PathKind kind = one.Kind(last);
+    sure = sure && kind != fs::PathKind::kInaccessible;
+    // One that the person took the file out of is not listed.
+    if (kind != fs::PathKind::kAbsent && kind != fs::PathKind::kInaccessible) saves_.push_back(below + name + "/" + last);
+  }
+  if (sure) folder_ = path;
+  return saves_;
+#else
+  (void)config_folder;
+  (void)item;
   return {};
 #endif
 }

@@ -105,6 +105,11 @@ inline constexpr char kThemeDefaultsVersionPref[] = "crescent.theme.defaults_ver
 inline constexpr char kDeadSpacesPref[] = "crescent.dead_spaces";
 // Local State: "Sync my themes" (issue #281), a choice of this computer. Its home is settings.toml ([sync] themes; native/core/config/settings_map.cc).
 inline constexpr char kSyncThemesPref[] = "crescent.sync.themes";
+// Local State: "Sync my customizations" (docs/plans/v0.2/entry-sync.md 6.1). Off until the person turns it on in Crescent's own window (settings_view.cc, and nothing else writes it). It has
+// no key in settings.toml, so that no file, command, mod or bundle can turn it on, and sync does not carry it.
+inline constexpr char kSyncCustomizationsPref[] = "crescent.sync.customizations";
+// Local State: what entry sync keeps beside its notes (entry_sync_host.cc): which notes it had last, the vault of the last pass, and files a write may have left in another config folder.
+inline constexpr char kEntrySyncPref[] = "crescent.entry_sync";
 // Local State: whether this browser listens for the `crescent` tool and other programs of the person's (control_service.h). Its home is settings.toml
 // ([scripts] control). Off unless the file turns it on.
 inline constexpr char kControlEnabledPref[] = "crescent.control.enabled";
@@ -120,6 +125,8 @@ inline constexpr char kProgramsAllowedPref[] = "crescent.programs.allowed";
 inline constexpr char kLookSyncPref[] = "crescent.look_sync";
 inline void RegisterSetupAndMovePrefs(PrefRegistrySimple* registry) {
   registry->RegisterBooleanPref(kSyncThemesPref, false);
+  registry->RegisterBooleanPref(kSyncCustomizationsPref, false);
+  registry->RegisterDictionaryPref(kEntrySyncPref);
   registry->RegisterBooleanPref(kControlEnabledPref, false);
   registry->RegisterBooleanPref(kProgramsAllowedPref, false);
   registry->RegisterStringPref(kActiveModePref, std::string());  // which mode of modes/ is on

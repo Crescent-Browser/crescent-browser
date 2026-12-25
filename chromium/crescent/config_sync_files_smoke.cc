@@ -1056,6 +1056,121 @@ void MovedAside(const base::FilePath& root) {
   Check(crescent::MoveToConfigBackups(linked, beside, item, ConfigMoved::kSave, Start()).empty() && Read(source) == "a file", "aside: not through a linked folder");
 }
 
+// The caller has opened the config folder, and at some moment another one gets its place. Nothing of that one is copied, moved or removed, and nothing is put into it.
+void AnotherFolderTakesThePlace(const base::FilePath& root) {
+  using crescent::ConfigMoved;
+  if (!crescent::fs::FaultsAvailable()) return;
+  const std::string beside = ".crescent-tmp-0123456789abcdef";
+  const std::string item = "settings.toml";
+  int number = 0;
+  struct Two {
+    base::FilePath config, other, away;
+    crescent::fs::Folder open;
+    std::string before;  // of the other folder
+    bool swapped = false;
+    void Swap() {
+      if (std::exchange(swapped, true)) return;
+      CHECK(base::Move(config, away) && base::Move(other, config));
+    }
+    base::FilePath First() const { return swapped ? away : config; }
+    std::string Other() const { return Snapshot(swapped ? config : other); }
+  };
+  auto two = [&] {
+    Two made;
+    made.config = Fresh(root, "place-" + std::to_string(++number));
+    made.other = made.config.DirName().AppendASCII("other");
+    made.away = made.config.DirName().AppendASCII("away");
+    CHECK(Write(made.config.AppendASCII(item), "mine") && Write(made.config.AppendASCII(beside), "a file"));
+    CHECK(Write(made.other.AppendASCII(item), "of another") && Write(made.other.AppendASCII(beside), "another file"));
+    // The other one has more old copies than are kept, so a copy or a move there would remove some.
+    TwelveCopies(made.other, item, item);
+    TwelveCopies(made.other, "replaced/" + item, item);
+    crescent::fs::OpenResult opened = crescent::fs::OpenResult::kFailed;
+    made.open = crescent::fs::Folder::Open(made.config.value(), &opened);
+    CHECK(made.open.ok());
+    made.before = Snapshot(made.other);
+    return made;
+  };
+  const base::Time now = Start() + base::Days(100);
+
+  for (const ConfigMoved what : {ConfigMoved::kReplaced, ConfigMoved::kSave}) {
+    const std::string name = what == ConfigMoved::kReplaced ? "place: replaced" : "place: a save";
+    {
+      Two w = two();
+      Check(!crescent::MoveToConfigBackups(w.config, beside, item, what, now, &w.open).empty() && !Exists(w.config.AppendASCII(beside)), name + ": the very folder: moved");
+      w = two();
+      w.Swap();
+      const std::string first = Snapshot(w.away);
+      Check(crescent::MoveToConfigBackups(w.config, beside, item, what, now, &w.open).empty() && w.Other() == w.before && Snapshot(w.away) == first, name + ": another folder is there: nothing is moved in either");
+    }
+    // At each question to the file system in turn; where the system has no such rename, too.
+    for (const bool by_path : {false, true}) {
+      bool ended = false;
+      for (int at = 0; !ended && at < 400; ++at) {
+        Two w = two();
+        int asked = 0;
+        bool refused = false;
+        const crescent::fs::FaultHook hook = [&](const std::string& op, const std::string&) {
+          if (asked++ == at) w.Swap();
+          return by_path && op == "rename" && !std::exchange(refused, true) ? ENOTSUP : 0;
+        };
+        std::string moved;
+        {
+          const crescent::fs::ScopedFaults faults(&hook);
+          moved = crescent::MoveToConfigBackups(w.config, beside, item, what, now, &w.open);
+        }
+        ended = !w.swapped;
+        const std::string when = name + (by_path ? ", by the path" : "") + ", at " + std::to_string(at);
+        Check(w.Other() == w.before, when + ": the other folder is as it was");
+        Check(moved.empty() ? Read(w.First().AppendASCII(beside)) == "a file" : Read(w.First().Append(moved)) == "a file", when + ": the file is where the answer says, in the folder that was opened");
+      }
+      Check(ended, name + ": every question was one to stop at");
+    }
+  }
+  bool ended = false;
+  for (int at = 0; !ended && at < 2000; ++at) {
+    Two w = two();
+    int asked = 0;
+    const crescent::fs::FaultHook hook = [&](const std::string&, const std::string&) {
+      if (asked++ == at) w.Swap();
+      return 0;
+    };
+    ConfigCopy copy;
+    {
+      const crescent::fs::ScopedFaults faults(&hook);
+      copy = crescent::KeepConfigCopy(w.config, item, now, &w.open);
+    }
+    ended = !w.swapped;
+    if (ended) Check(copy.kind == Kind::kMade, "place: a copy of the very folder is made");
+    const base::FilePath theirs = w.swapped ? w.config : w.other;
+    Check(Copies(theirs, item).size() >= 12 && Read(theirs.AppendASCII(item)) == "of another", "place: a copy at " + std::to_string(at) + ": nothing of the other folder goes");
+  }
+  Check(ended, "place: every question of a copy was one to stop at");
+  {
+    Two w = two();
+    w.Swap();
+    Check(crescent::KeepConfigCopy(w.config, item, now, &w.open).kind == Kind::kFailed && w.Other() == w.before, "place: no copy is made of another folder's file");
+    w = two();
+    const crescent::fs::FaultHook hook = [&](const std::string& op, const std::string& at) {
+      if (op == "read" && at == w.config.AppendASCII(item).value()) w.Swap();
+      return 0;
+    };
+    const crescent::fs::ScopedFaults faults(&hook);
+    Check(crescent::KeepConfigCopy(w.config, item, now, &w.open).kind == Kind::kFailed && w.swapped && w.Other() == w.before, "place: nor one into it, when it came while the file was read");
+  }
+  {
+    Two w = two();
+    bool renamed = false;
+    const crescent::fs::FaultHook hook = [&](const std::string& op, const std::string& at) {
+      if (renamed && op == "open" && at == w.config.value()) w.Swap();
+      renamed = renamed || op == "rename";
+      return 0;
+    };
+    const crescent::fs::ScopedFaults faults(&hook);
+    Check(crescent::KeepConfigCopy(w.config, item, now, &w.open).kind == Kind::kFailed && w.swapped && w.Other() == w.before, "place: and no old copy of it goes");
+  }
+}
+
 #endif  // BUILDFLAG(IS_POSIX)
 
 }  // namespace
@@ -1082,6 +1197,7 @@ int main(int argc, char** argv) {
   CopyDataCannotBeWritten(root);
   NamesAndNumbers(root);
   MovedAside(root);
+  AnotherFolderTakesThePlace(root);
 #endif
   printf("%d checks, %d failures\n", g_checks, g_failures);
   return g_failures == 0 ? 0 : 1;

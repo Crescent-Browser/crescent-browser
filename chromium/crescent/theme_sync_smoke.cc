@@ -1473,7 +1473,8 @@ void PausedQueueStaysQueued(base::test::TaskEnvironment& tasks, const base::File
   const sync::Json queued = sync::ParseJson(j.joined->replica->CallText("command", sync::CanonicalJson(args)));
   Check(Hub::Ok(queued), "a theme command waits in B's replica");
   auto pending = [&] {
-    const sync::Json* count = j.joined->replica->Status().Get("pending");
+    const sync::Json status = j.joined->replica->Status();
+    const sync::Json* count = status.Get("pending");
     return count && count->is_int() ? count->as_int() : -1;
   };
   Check(pending() == 1, "one change waits");
@@ -3988,6 +3989,120 @@ void MoveTheThemes(base::test::TaskEnvironment& tasks, const base::FilePath& roo
   Check(!base::PathExists(j.config.AppendASCII("theme-backups")), "still no backup");
 }
 
+// "Sync my customizations" alone (Place::link_on, docs/plans/v0.2/entry-sync.md): this host keeps the account link for it, and touches no theme. The link is adopted, refreshed, paused and
+// moved as with the themes switch; no theme is asked for, sent, written, or remembered as in step.
+void OnlyTheLink(base::test::TaskEnvironment& tasks, const base::FilePath& root) {
+  Hub h1, h2;
+  Computer other(&h1, root.AppendASCII("other"));
+  other.account = "acct-a";
+  other.place.on = true;
+  other.Save("reef", "Reef");
+  other.Start();
+  Computer j(&h1, root.AppendASCII("j"));
+  j.Join();
+  j.account = "acct-a";
+  j.Save("harbor", "Harbor");
+  j.Start();
+  Settle(tasks);
+  Check(j.link.kind == sync::ConfigOwnerRead::Kind::kAbsent && j.asked.empty() && !j.host->view().link_on, "both switches off: no link is made and nothing is asked");
+
+  auto no_themes = [&](const std::string& when) {
+    Check(j.asked["themeRecords"] == 0 && j.asked["command"] == 0 && j.asked["flush"] == 0 && !j.Has("reef") && !h1.Has("harbor") && !h2.Has("harbor") && !j.Marker() && j.host->view().standings.empty() &&
+              !j.host->view().on,
+          when + ": no theme is asked for, sent, written or shown");
+  };
+  j.place.link_on = true;
+  j.host->Look();
+  Settle(tasks);
+  Check(j.link.owner == sync::ConfigOwner{"acct-a", h1.Vault()} && j.link_writes == 1, "customizations on: the link is adopted");
+  Check(j.host->view().link_on && j.host->view().available && j.host->view().link == sync::ConfigLinkState::kSame && j.host->view().problem.empty(), "and judged");
+  no_themes("adopted");
+  int changes = 0;
+  const base::CallbackListSubscription heard = j.host->Subscribe(base::BindRepeating([](int* count) { ++*count; }, &changes));
+  j.asked.clear();
+  Settle(tasks);
+  Check(j.asked["status"] >= 3 && changes == 0, "it is judged again every half minute, and Settings is not drawn anew for that: " + std::to_string(changes));
+
+  // Another account's Hub: paused, with the question, and the Move.
+  j.account = "acct-b";
+  j.Repoint(&h2);
+  Settle(tasks);
+  Check(j.host->view().link == sync::ConfigLinkState::kOther && j.host->view().link_on && j.host->view().owner_account == "acct-a" && j.host->view().party_vault == h2.Vault(), "on another account's Hub it is paused");
+  no_themes("paused");
+  Check(Move(tasks, j, sync::ConfigParty{"acct-b", h2.Vault()}) == ThemeSyncHost::MoveResult::kMoved, "the Move takes with this switch alone");
+  Settle(tasks);
+  Check(j.disk_link.owner == sync::ConfigOwner{"acct-b", h2.Vault()} && j.host->view().link == sync::ConfigLinkState::kSame, "and the new link is in force");
+  no_themes("moved");
+
+  // The themes switch goes off while a pass of the themes is at work, and nobody has looked since: the other switch does not carry that pass on.
+  Computer second(&h2, root.AppendASCII("second"));
+  second.account = "acct-b";
+  second.place.on = true;
+  second.Save("reef", "Reef");
+  second.Start();
+  Settle(tasks);
+  j.on_records = base::BindOnce([](Computer* computer) { computer->place.on = false; }, base::Unretained(&j));
+  j.Switch(true);
+  base::RunLoop().RunUntilIdle();
+  Check(h2.Has("reef") && !j.on_records && !j.Has("reef"), "a pass of the themes ends with their switch");
+
+  // The themes switch comes on beside it, and goes off again.
+  j.Switch(true);
+  Settle(tasks);
+  Check(j.host->view().on && h2.Live("harbor", "Harbor") && j.Synced("harbor"), "with the themes switch on the themes sync");
+  j.Switch(false);
+  j.host->Look();
+  j.asked.clear();
+  Settle(tasks);
+  Check(!j.host->view().on && j.host->view().link_on && j.host->view().link == sync::ConfigLinkState::kSame && j.host->view().standings.empty() && !j.Memory().on, "off: the themes stop, and their notes say so");
+  j.Save("harbor", "Harbor 2");
+  Settle(tasks);
+  Check(j.asked["status"] > 0 && j.asked["themeRecords"] == 0 && j.asked["command"] == 0 && h2.Live("harbor", "Harbor"), "the link is still judged, and no theme leaves");
+  j.place.link_on = false;
+  j.host->Look();
+  Settle(tasks);
+  j.asked.clear();
+  Settle(tasks);
+  Check(j.asked.empty() && !j.host->view().link_on, "both off: nothing is asked any more");
+}
+
+// Looks that come while the link is being adopted (a file of the config folder was saved, an answer of the Hub) do not end that pass.
+void OnlyTheLinkWhileLookedAt(base::test::TaskEnvironment& tasks, const base::FilePath& root) {
+  Hub hub;
+  Computer j(&hub, root.AppendASCII("j"));
+  j.Join();
+  j.account = "acct-a";
+  j.place.link_on = true;
+  j.manual = base::MakeRefCounted<base::TestSimpleTaskRunner>();
+  j.Start();
+  for (int i = 0; i < 10 && j.link.kind == sync::ConfigOwnerRead::Kind::kAbsent; ++i) {
+    for (int step = 0; step < 100 && !j.manual->HasPendingTask(); ++step) tasks.FastForwardBy(base::Milliseconds(50));
+    Check(j.manual->HasPendingTask(), "the pass waits for its file task");
+    j.host->Look();
+    j.manual->RunPendingTasks();
+    base::RunLoop().RunUntilIdle();
+  }
+  Check(j.link.owner == sync::ConfigOwner{"acct-a", hub.Vault()} && j.asked["status"] <= 3, "the link is adopted all the same: " + std::to_string(j.asked["status"]));
+}
+
+// A Move that the disk does not confirm pauses this switch too.
+void OnlyTheLinkUnconfirmed(base::test::TaskEnvironment& tasks, const base::FilePath& root) {
+  Hub h1, h2;
+  Computer j(&h1, root.AppendASCII("j"));
+  j.Join();
+  j.account = "acct-a";
+  j.place.link_on = true;
+  j.Start();
+  Settle(tasks);
+  j.account = "acct-b";
+  j.Repoint(&h2);
+  Settle(tasks);
+  j.link_disk_lost = true;
+  Check(Move(tasks, j, sync::ConfigParty{"acct-b", h2.Vault()}) == ThemeSyncHost::MoveResult::kNotStored, "the disk does not hold the new owner");
+  Settle(tasks);
+  Check(j.host->view().move_unconfirmed && j.host->MoveBlocks() && j.host->view().link != sync::ConfigLinkState::kSame, "and that is said, and holds what looks at the link");
+}
+
 // The party changes under the dialog: nothing is written, and the card is drawn again (the caller's part).
 void MoveForAChangedParty(base::test::TaskEnvironment& tasks, const base::FilePath& root) {
   Hub h1, h2, h3;
@@ -5194,6 +5309,9 @@ int main(int argc, char** argv) {
   MoveForAChangedParty(tasks, root.AppendASCII("move-changed"));
   MoveWithAThemeRemovedMeanwhile(tasks, root.AppendASCII("move-removed"));
   MoveLostWithTheDisk(tasks, root.AppendASCII("move-lost"));
+  OnlyTheLink(tasks, root.AppendASCII("only-the-link"));
+  OnlyTheLinkWhileLookedAt(tasks, root.AppendASCII("only-the-link-while-looked-at"));
+  OnlyTheLinkUnconfirmed(tasks, root.AppendASCII("only-the-link-unconfirmed"));
   for (const int outcome : {0, 1, 2, 3}) {
     MoveUnconfirmedRunsNothing(tasks, root.AppendASCII("move-unconfirmed-" + std::to_string(outcome)), /*malformed_no_notes=*/false, outcome, /*landed=*/false);
   }

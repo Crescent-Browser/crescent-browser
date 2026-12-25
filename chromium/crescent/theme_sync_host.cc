@@ -734,7 +734,7 @@ base::CallbackListSubscription ThemeSyncHost::Subscribe(base::RepeatingClosure c
 
 void ThemeSyncHost::Show(View view) {
   // Said for the rest of the run wherever the card is drawn from, once theme sync is on and a Hub or pairing is there to be paused on.
-  view.move_unconfirmed = move_unconfirmed_ && view.on && view.available;
+  view.move_unconfirmed = move_unconfirmed_ && (view.on || view.link_on) && view.available;
   if (view == view_) return;
   view_ = std::move(view);
   subscribers_.Notify();
@@ -768,7 +768,7 @@ bool ThemeSyncHost::HoldsForFreshPull(const Place& place) const {
 
 bool ThemeSyncHost::Stopped() {
   const Place place = PlaceNow();
-  const bool stopped = !place.on || !place.available || place.held;
+  const bool stopped = !(place.on || (link_only_ && place.link_on)) || !place.available || place.held;
   // Seen here as in a look: the run is broken, also if all is back before the next look.
   if (stopped) Disarm();
   return stopped;
@@ -804,7 +804,8 @@ void ThemeSyncHost::Look() {
   // Every condition that breaks the run is taken here, before any early return: a pass that is under way (`busy_`) does not hide it.
   if (!place.on) {
     ++offs_;
-    Disarm();  // a switch that was off breaks the run, also if it is on again before a pass has seen it
+    // A switch that was off breaks the run, also if it is on again before a pass has seen it. A pass that only looks after the link was begun with it off, and goes on.
+    if (!busy_ || !link_only_) Disarm();
   }
   if (!place.available) Disarm();  // signed out, or no Hub, also if it is back before the answer that is awaited
   if (place.held) Disarm();       // the Hub is being moved
@@ -824,12 +825,14 @@ void ThemeSyncHost::Look() {
     loaded_ = false;
   }
   if (!place.on) {
-    TurnOff(place);
-    return;
+    const bool writes = TurnOff(place);
+    if (!place.link_on) return;
+    if (writes) return;  // OnTurnedOff looks again
   }
   if (!timer_.IsRunning()) timer_.Start(FROM_HERE, kLookEvery, base::BindRepeating(&ThemeSyncHost::Look, base::Unretained(this)));
   View view = view_;
-  view.on = true;
+  view.on = place.on;
+  view.link_on = place.link_on;
   view.available = place.available;
   if (!place.available) {
     view.link = sync::ConfigLinkState::kNoParty;
@@ -849,11 +852,12 @@ void ThemeSyncHost::Look() {
   started_ = base::TimeTicks::Now();
   cancel_ = base::MakeRefCounted<base::RefCountedData<std::atomic<bool>>>(std::in_place, false);
   bound_ = false;
+  link_only_ = !place.on;
   asked_party_ = CurrentParty();
   options_.call.Run("status", "{}", base::BindOnce(&ThemeSyncHost::OnStatus, weak_.GetWeakPtr(), run_));
 }
 
-void ThemeSyncHost::TurnOff(const Place& place) {
+bool ThemeSyncHost::TurnOff(const Place& place) {
   timer_.Stop();
   soon_.Stop();
   due_.Stop();
@@ -862,10 +866,20 @@ void ThemeSyncHost::TurnOff(const Place& place) {
   refuse_ = false;
   View view;
   view.available = place.available;
+  if (place.link_on) {
+    // The link is judged for the other switch: what was said of it stays until the next judgement.
+    view.link_on = true;
+    view.link = view_.link;
+    view.link_newer = view_.link_newer;
+    view.owner_account = view_.owner_account;
+    view.party_account = view_.party_account;
+    view.party_vault = view_.party_vault;
+    if (!view_.on) view.problem = view_.problem;
+  }
   Show(std::move(view));
   quiet_ = sync::ThemeQuietTime();
   // (Notes that were not saved as off, though they are off here, are written again.)
-  if (loaded_ && !memory_.on && !saved_.on && memory_.confirmed.empty() && (memory_.taking.empty() || !place.available)) return;
+  if (loaded_ && !memory_.on && !saved_.on && memory_.confirmed.empty() && (memory_.taking.empty() || !place.available)) return false;
   busy_ = true;
   started_ = base::TimeTicks::Now();
   std::unique_ptr<ThemeSyncPass> pass = NewPass();
@@ -873,6 +887,7 @@ void ThemeSyncHost::TurnOff(const Place& place) {
   pass->may_write = place.available;
   options_.file_runner->PostTaskAndReplyWithResult(FROM_HERE, base::BindOnce(&TurnOffOnFiles, std::move(pass)),
                                                    base::BindOnce(&ThemeSyncHost::OnTurnedOff, weak_.GetWeakPtr()));
+  return true;
 }
 
 void ThemeSyncHost::OnTurnedOff(std::unique_ptr<ThemeSyncPass> pass) {
@@ -888,6 +903,12 @@ void ThemeSyncHost::OnTurnedOff(std::unique_ptr<ThemeSyncPass> pass) {
     Show(std::move(view));
   }
   if (pass->wrote && options_.wrote_themes) options_.wrote_themes.Run();
+  const Place place = PlaceNow();
+  if (!place.on && place.link_on) {
+    // The link's part, which waited for this. Notes that could not be turned off are tried again with the timer, not at once.
+    if (pass->off_saved) again_ = true;
+    if (!timer_.IsRunning()) timer_.Start(FROM_HERE, kLookEvery, base::BindRepeating(&ThemeSyncHost::Look, base::Unretained(this)));
+  }
   End();
 }
 
@@ -944,7 +965,7 @@ void ThemeSyncHost::PartyMayHaveChanged() {
 // What a Move needs of the place and the dialog before anything else: the switch is on, a Hub or pairing is there and not being moved, the link can be read and written, and the dialog
 // named a vault (a stopped Hub has an empty one, which would match any).
 bool ThemeSyncHost::MovePlaceOk(const Place& place, const sync::ConfigParty& named) const {
-  return place.on && place.available && !place.held && options_.link.read && options_.link.write_durable && !named.vault.empty();
+  return (place.on || place.link_on) && place.available && !place.held && options_.link.read && options_.link.write_durable && !named.vault.empty();
 }
 
 void ThemeSyncHost::MoveToParty(const sync::ConfigParty& named, base::OnceCallback<void(MoveResult)> done) {
@@ -1090,7 +1111,6 @@ void ThemeSyncHost::SeeParty(const sync::ConfigParty& party) {
 
 void ThemeSyncHost::StopWithProblem(const char* problem) {
   View view = view_;
-  view.on = true;
   view.available = true;
   view.link = sync::ConfigLinkState::kNoParty;
   view.standings.clear();
@@ -1204,7 +1224,12 @@ void ThemeSyncHost::Proceed(sync::ConfigLinkState state, const sync::ConfigOwner
   view.owner_account = owner.kind == sync::ConfigOwnerRead::Kind::kPresent ? owner.owner.account : std::string();
   view.party_account = party.account;
   view.party_vault = party.vault;
+  if (link_only_) view.problem.clear();
   Show(std::move(view));
+  if (link_only_) {  // the link was all there was to do
+    End();
+    return;
+  }
   // The pass runs under this link, bound to its party: what an earlier try left waiting in the replica's queue (a change made while the Hub was down) is sent first.
   // The call is pinned to the vault like a command, so the replica refuses it (WRONG_VAULT) if another pairing is open by now. A paused pass never gets here. With
   // nothing waiting (nearly always) the pass goes straight to the records, with the same calls as without a flush.
@@ -1243,7 +1268,8 @@ void ThemeSyncHost::Pause(sync::ConfigLinkState state, const sync::ConfigOwnerRe
   confirm_.clear();
   refuse_ = false;
   View view;
-  view.on = true;
+  view.on = view_.on;
+  view.link_on = view_.link_on;
   view.available = true;
   view.link = state;
   view.link_newer = owner.kind == sync::ConfigOwnerRead::Kind::kUnreadable && owner.newer;
@@ -1251,6 +1277,10 @@ void ThemeSyncHost::Pause(sync::ConfigLinkState state, const sync::ConfigOwnerRe
   view.party_account = party.account;
   view.party_vault = party.vault;
   Show(std::move(view));
+  if (link_only_) {  // the notes of the themes were turned off before this pass began
+    End();
+    return;
+  }
   // Every paused pass looks at the notes ON DISK, not at what is remembered of them here: a write that failed earlier (or was lost) is made again.
   started_ = base::TimeTicks::Now();
   std::unique_ptr<ThemeSyncPass> pass = NewPass();

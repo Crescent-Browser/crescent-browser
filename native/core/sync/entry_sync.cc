@@ -292,9 +292,9 @@ bool ReadNote(const Json& json, EntryNote* note) {
 
 bool ReadIntent(const Json& json, std::string* file, EntryIntent* intent) {
   const Json* entries = json.is_object() ? json.Get("entries") : nullptr;
-  if (!Shape(&json, 8) || !Text(json, "file", file) || file->empty() || !Text(json, "from", &intent->from) || !(intent->from.empty() || IsHash(intent->from)) ||
+  if (!Shape(&json, 9) || !Text(json, "file", file) || file->empty() || !Text(json, "from", &intent->from) || !(intent->from.empty() || IsHash(intent->from)) ||
       !Text(json, "to", &intent->to) || !IsHash(intent->to) || !Text(json, "temp", &intent->temp) || !IsEntryTempName(intent->temp) ||
-      !Text(json, "fromFile", &intent->from_file) || !Text(json, "toFile", &intent->to_file) || !Text(json, "folder", &intent->folder) || !entries || !entries->is_object()) {
+      !Text(json, "fromFile", &intent->from_file) || !Text(json, "toFile", &intent->to_file) || !Text(json, "folder", &intent->folder) || !Text(json, "folderId", &intent->folder_id) || !entries || !entries->is_object()) {
     return false;
   }
   for (const auto& [key, version] : entries->members()) {
@@ -551,6 +551,7 @@ std::string WriteEntryNotes(const EntryNotes& notes) {
       one.Set("fromFile", intent.from_file);
       one.Set("toFile", intent.to_file);
       one.Set("folder", intent.folder);
+      one.Set("folderId", intent.folder_id);
       one.Set("entries", std::move(versions));
       intents.Push(std::move(one));
     }

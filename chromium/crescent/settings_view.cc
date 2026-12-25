@@ -2538,8 +2538,9 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
           }, weak_.GetWeakPtr()));
         }
       }
-      if (state->FindPreference(kSyncThemesPref)) {
-        local_changes_.Add(kSyncThemesPref, base::BindRepeating([](base::WeakPtr<SettingsView> view) {
+      for (const char* name : {kSyncThemesPref, kSyncCustomizationsPref}) {
+        if (!state->FindPreference(name)) continue;
+        local_changes_.Add(name, base::BindRepeating([](base::WeakPtr<SettingsView> view) {
           if (view && view->section_ == kPageAccount) view->QueueSelect(kPageAccount);
         }, weak_.GetWeakPtr()));
       }
@@ -3373,7 +3374,8 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
           if (std::string_view(name) == prefs::kConfirmToQuitEnabled)
             prefs = g_browser_process->local_state();
 #endif
-          if (std::string_view(name) == kProgramsAllowedPref) prefs = g_browser_process->local_state();  // the browser's own, never a file
+          // The browser's own, never a file.
+          if (std::string_view(name) == kProgramsAllowedPref || std::string_view(name) == kSyncCustomizationsPref) prefs = g_browser_process->local_state();
           const auto* pref = prefs ? prefs->FindPreference(name) : nullptr;
           if (pref && pref->IsUserModifiable() && pref->GetValue()->is_bool())
             prefs->SetBoolean(name, button->GetIsOn());
@@ -4118,6 +4120,14 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
     // And the Mode row: switching the mode draws the page again.
     const views::View* const mode_row = moved ? nullptr : body_->GetViewByID(kModeSettingViewId);
     const bool mode_focused = mode_row && mode_row->HasFocus();
+#if !BUILDFLAG(IS_WIN)
+    // And the card of entry sync, which is drawn again whenever something arrives, and when a question is answered.
+    int entry_sync_focused = 0;
+    for (const int id : {kEntrySyncSwitchViewId, kEntrySyncUseOthersViewId, kEntrySyncUseHereViewId, kEntrySyncRemoveViewId, kEntrySyncPutBackViewId}) {
+      const views::View* const control = moved ? nullptr : body_->GetViewByID(id);
+      if (control && control->HasFocus()) entry_sync_focused = id;
+    }
+#endif
     body_->RemoveAllChildViews();
     switch (section) {
       case kPageGeneral: GeneralPage(); break;
@@ -4144,6 +4154,13 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
     if (scroll_) scroll_->ScrollToOffset(gfx::PointF(0, scroll_y));
     if (tab_focused && shortcut_tabs_ && sub_ < shortcut_tabs_->children().size()) shortcut_tabs_->children()[sub_]->RequestFocus();
     if (views::View* const again = mode_focused ? body_->GetViewByID(kModeSettingViewId) : nullptr) again->RequestFocus();
+#if !BUILDFLAG(IS_WIN)
+    if (entry_sync_focused) {
+      views::View* control = body_->GetViewByID(entry_sync_focused);
+      if (!control) control = body_->GetViewByID(kEntrySyncSwitchViewId);  // the question is gone
+      if (control) control->RequestFocus();
+    }
+#endif
 #if BUILDFLAG(IS_MAC)
     if (move_focused && hosted_move_card_) {
       hosted_move_wants_focus_ = false;
@@ -4221,6 +4238,59 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
           u"in your config folder. Linked theme folders stay on this computer.",
           true);
   }
+
+#if !BUILDFLAG(IS_WIN)
+  // One answer of the card below. The focus stays on it when the page is drawn again, and what it is about can be heard: its name alone does not say which settings.
+  void EntrySyncButton(views::View* button, int id, const std::vector<sync::EntryShown>& asked) {
+    button->SetID(id);
+    button->GetViewAccessibility().SetDescription(base::UTF8ToUTF16(sync::EntryAnswerDescription(asked)));
+  }
+  // "Sync my customizations" (docs/plans/v0.2/entry-sync.md 6; crescent/entry_sync_host.h): the switch, which no file has, what syncs and what does not and why, and the two questions.
+  // Every text and both questions come from native/core/sync/entry_host.h.
+  void EntrySyncCard() {
+    if (browser_->GetProfile()->IsOffTheRecord() || browser_->GetProfile()->IsGuestSession()) return;
+    PrefService* local = g_browser_process->local_state();
+    if (!local || !local->FindPreference(kSyncCustomizationsPref)) return;
+    Header(u"Customizations");
+    auto* card = Card();
+    auto* toggle = Bool(card, kEntrySyncSwitchName, local, kSyncCustomizationsPref);
+    toggle->SetID(kEntrySyncSwitchViewId);
+    if (const std::u16string unavailable = EntrySyncUnavailableReason(); !unavailable.empty()) {
+      if (!local->GetBoolean(kSyncCustomizationsPref)) toggle->SetEnabled(false);  // it can always be switched off
+      Note(card, unavailable);
+    }
+    // The account link is one for both switches. Theme sync's card has its note and its question while that one is on.
+    const ThemeSyncHost::View link_state = ThemeSyncState();
+    if (link_state.link_on && !link_state.on) {
+      const ConfigLinkTexts link = ConfigLinkTextsFor(ThemeSyncLinkText(link_state, ProfileAccountId()));
+      if (!link.note.empty()) Note(card, link.note);
+      if (!link.button.empty()) Action(card, link.row, link.button, base::BindRepeating(&SettingsView::ConfirmMoveThemes, weak_.GetWeakPtr()));
+      if (link.note.empty() && !link_state.problem.empty()) Note(card, base::UTF8ToUTF16(link_state.problem));
+    }
+    const sync::EntryView state = EntrySyncState();
+    const bool paused = state.on && (state.paused || link_state.move_unconfirmed);
+    if (!paused) {
+      if (const std::string count = sync::EntryCountText(state); !count.empty()) Note(card, base::UTF8ToUTF16(count));
+      using Question = sync::EntryStep::Question;
+      if (const std::vector<sync::EntryShown> asked = sync::EntriesAsked(state, Question::kDiffers); !asked.empty()) {
+        Note(card, base::UTF8ToUTF16(sync::EntryQuestionText(asked)));
+        EntrySyncButton(Action(card, u"Change them on this computer.", u"Use the others’", EntrySyncAnswer(asked, /*use_here=*/false)), kEntrySyncUseOthersViewId, asked);
+        EntrySyncButton(Action(card, u"Change them on your other computers.", u"Use this computer’s", EntrySyncAnswer(asked, /*use_here=*/true)), kEntrySyncUseHereViewId, asked);
+      }
+      if (const std::vector<sync::EntryShown> asked = sync::EntriesAsked(state, Question::kGone); !asked.empty()) {
+        Note(card, base::UTF8ToUTF16(sync::EntryQuestionText(asked)));
+        EntrySyncButton(Action(card, u"Take them out of settings.toml everywhere.", u"Remove on all computers", EntrySyncAnswer(asked, /*use_here=*/true)), kEntrySyncRemoveViewId, asked);
+        EntrySyncButton(Action(card, u"Write them into settings.toml here again.", u"Put them back", EntrySyncAnswer(asked, /*use_here=*/false)), kEntrySyncPutBackViewId, asked);
+      }
+      for (const std::string& line : sync::EntryLines(state)) Note(card, base::UTF8ToUTF16(line));
+    }
+    Label(body_,
+          u"With this on, the looks you set in settings.toml are the same on your computers. When you take one out, Crescent asks before it removes it from your other computers. "
+          u"Nothing that names a program, a path or a secret is sent. Replaced files are kept in config-backups, in your config folder, and Changes can undo what arrived. What was already sent stays on your other "
+          u"computers when you turn this off.",
+          true);
+  }
+#endif
 
   // Every boost folder of superboosts/ in the config folder: what it is for, why it is as it is, and its switch (crescent/superboost_policy.h). The Library's Boosts for a site are
   // separate. A Private or Guest window has no SuperBoosts.
@@ -4497,11 +4567,15 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
       if (!plan) HostedMoveOfferCard();
       VpnCard();
       ThemeSyncCard();
+      EntrySyncCard();
     }
 #else
     if (phone_sync::kPhoneSyncAvailable) {
       PhoneSyncCard();  // (no VpnCard: the VPN route is only built on macOS, vpn_route.h)
       ThemeSyncCard();
+#if !BUILDFLAG(IS_WIN)
+      EntrySyncCard();
+#endif
     }
 #endif
     Header(u"Profile");

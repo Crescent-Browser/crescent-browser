@@ -1,0 +1,742 @@
+// Copyright 2026 Crescent Authors. MIT License.
+#include "native/core/sync/entry_host.h"
+
+#include <algorithm>
+#include <set>
+#include <utility>
+
+#include "native/core/sync/crypto.h"
+#include "native/core/sync/json.h"
+
+namespace crescent::sync {
+
+namespace {
+
+using Action = EntryStep::Action;
+using Question = EntryStep::Question;
+
+constexpr char kNotSettled[] = "An earlier change of settings.toml could not be finished yet. Nothing in it syncs until it is.";
+constexpr char kCannotPlan[] = "What this computer and your others have could not be compared.";
+constexpr char kRowsNotRead[] = "Your customizations cannot be read from your library now. An update of Crescent may be needed.";
+constexpr char kNotesLost[] = "What Crescent remembered of your synced settings was missing or old, so it asks about every setting that differs.";
+constexpr char kFolderChanged[] = "Your config folder is another one than before, or an older copy of it, so Crescent asks about every setting that differs.";
+
+bool Takes(const EntryStep& step) { return step.action == Action::kTake || step.action == Action::kRemove; }
+bool Sends(const EntryStep& step) { return step.action == Action::kSend || step.action == Action::kSendDeletion; }
+
+Json ParseLoose(const std::string& text) {
+  ParseOptions options;
+  options.strict_keys = false;
+  try {
+    return ParseJson(text, options);
+  } catch (...) {
+    return Json();
+  }
+}
+std::string Text(const Json& object, const char* key) {
+  const Json* value = object.is_object() ? object.Get(key) : nullptr;
+  return value && value->is_string() ? value->as_string() : std::string();
+}
+bool AnswerOk(const Json& answer) {
+  const Json* ok = answer.is_object() ? answer.Get("ok") : nullptr;
+  return ok && ok->is_bool() && ok->as_bool();
+}
+// The vault has these answers for a while, and nothing is wrong: it is moved or replaced, a first load runs, or this computer is being connected.
+bool PassesByItself(const std::string& error) {
+  static const std::set<std::string>* const all = new std::set<std::string>{"", "WRONG_VAULT", "NOT_LINKED", "NOT_CONNECTED", "QUEUE_BUSY", "MOVING", "MOVE_IN_PROGRESS", "HUB_MOVED"};
+  return all->count(error) != 0;
+}
+
+std::string FileProblem(EntryFileState state) {
+  switch (state) {
+    case EntryFileState::kReady:
+    case EntryFileState::kNotThere:
+      return {};
+    case EntryFileState::kNotPlain:
+      return "settings.toml is a link, or not a file of your own, so nothing in it syncs.";
+    case EntryFileState::kUnreadable:
+      return "settings.toml could not be read, so nothing in it syncs.";
+    case EntryFileState::kTooLarge:
+      return "settings.toml is too large, so nothing in it syncs.";
+    case EntryFileState::kDoesNotParse:
+      return "settings.toml has a mistake that stops Crescent from reading it. Nothing in it syncs until it is fixed.";
+  }
+  return {};
+}
+
+std::string WriteProblem(EntryWrite outcome) {
+  switch (outcome) {
+    case EntryWrite::kWritten:
+    case EntryWrite::kNothing:
+    case EntryWrite::kChanged:
+      return {};
+    case EntryWrite::kNotPlain:
+      return "settings.toml is a link, or not a file of your own, so a change from your other computers is not written.";
+    case EntryWrite::kReadOnly:
+      return "settings.toml is read-only, so a change from your other computers is not written.";
+    case EntryWrite::kNoCopy:
+      return "A copy of settings.toml could not be kept, so a change from your other computers is not written.";
+    case EntryWrite::kNotNoted:
+      return "What Crescent remembers of your synced settings could not be saved, so nothing syncs.";
+    case EntryWrite::kNoExchange:
+    case EntryWrite::kNoFlush:
+      return "The disk of your config folder has no safe way to replace a file, so a change from your other computers is not written.";
+    case EntryWrite::kUnsettled:
+    case EntryWrite::kFailed:
+      return "settings.toml could not be written, so a change from your other computers waits.";
+  }
+  return {};
+}
+
+// How the quiet time and the retries know the text of the file.
+std::string PayloadOf(const EntryFile& file) { return file.state == EntryFileState::kReady ? "text:" + file.text : "none"; }
+
+std::string Join(const std::vector<std::string>& items) {
+  std::string all;
+  for (const std::string& item : items) all += (all.empty() ? "" : ", ") + item;
+  return all;
+}
+
+// A version as a person reads it: the word without its quotes.
+std::string Readable(const std::string& value) {
+  if (value.empty()) return "deleted";
+  const Json json = ParseLoose(value);
+  return json.is_string() ? "“" + json.as_string() + "”" : value;
+}
+
+}  // namespace
+
+// ---- Before a plan ----
+
+RecordMarker NextEntryMarker(const EntryNotes& notes, const std::optional<RecordMarker>& found, const std::string& fresh_id) {
+  RecordMemory memory;  // the same rule as for the theme folders
+  memory.marker = notes.marker;
+  return NextRecordMarker(memory, found, fresh_id);
+}
+
+EntryPreparation PrepareEntryNotes(const std::string& vault, const std::string& device, const std::string& config_folder, const std::vector<std::string>& told, bool folder_there,
+                                   const std::optional<RecordMarker>& found, const std::string& fresh_id, const std::vector<std::string>& row_keys, EntryNotes* notes) {
+  EntryPreparation prepared;
+  EntryNotes next = *notes;
+  std::vector<std::string> left;
+  BindEntryNotes(&next, vault, device, config_folder, &left);
+  for (const std::string& file : left) {
+    if (std::find(told.begin(), told.end(), file) == told.end()) prepared.left_behind.push_back(file);
+  }
+  if (!prepared.left_behind.empty()) {
+    prepared.kind = EntryPreparation::Kind::kTell;
+    return prepared;
+  }
+  if (!folder_there) {
+    // Without a marker the notes are of the time before there was a folder, or of another one.
+    if (!next.marker.empty() && !next.entries.empty()) {
+      prepared.kind = EntryPreparation::Kind::kFolderGone;
+      return prepared;
+    }
+    *notes = std::move(next);
+    return prepared;
+  }
+  if (EntryFolderChanged(next, found)) {
+    // Forgotten would mean "never here", and what this folder lacks would be written into it. Rows do not vanish, so each may have been here too.
+    std::set<std::string> known;
+    for (const auto& [key, note] : next.entries) known.insert(key);
+    for (const auto& [file, intent] : next.intents) {
+      for (const auto& [key, version] : intent.entries) known.insert(key);
+    }
+    for (const std::string& key : row_keys) {
+      if (key.size() > sizeof(kEntryPrefix) - 1 && key.starts_with(kEntryPrefix)) known.insert(key);
+    }
+    ForgetEntries(&next);
+    for (const std::string& key : known) next.entries[key].base = kEntryUnsure;
+    prepared.folder_changed = true;
+  }
+  if (!EntryMarkerHolds(next, found)) {
+    next.marker = NextEntryMarker(next, found, fresh_id);
+    prepared.marker = next.marker;
+  }
+  *notes = std::move(next);
+  return prepared;
+}
+
+bool EntryMarkerHolds(const EntryNotes& notes, const std::optional<RecordMarker>& found) {
+  return !notes.marker.empty() && found && found->folder == notes.marker.folder && found->generation >= notes.marker.generation;
+}
+
+bool EntrySendHolds(const crescent_crypto* crypto, const EntryAdapter& adapter, const fs::Folder& folder, const std::optional<RecordMarker>& found, const std::optional<fs::Identity>& read_from,
+                    const EntryStep& step, const EntryNotes& notes) {
+  if (notes.intents.contains(adapter.FileName())) return false;
+  EntryFile now;
+  now.state = EntryFileState::kNotThere;
+  if (!folder.ok()) return !read_from && EntryStillAsPlanned(crypto, now, step);
+  if (!read_from || folder.Id() != read_from) return false;
+  if (!notes.marker.empty() && !EntryMarkerHolds(notes, found)) return false;
+  now = ReadEntryFile(folder, adapter);
+  return EntryStillAsPlanned(crypto, now, step);
+}
+
+bool EntryLastLook(const crescent_crypto* crypto, const EntryAdapter& adapter, const fs::Folder& folder, const std::optional<RecordMarker>& found, const std::optional<fs::Identity>& read_from,
+                   const EntryStep& step, const RecordMarker& marker) {
+  EntryNotes notes;
+  notes.marker = marker;
+  return EntrySendHolds(crypto, adapter, folder, found, read_from, step, notes);
+}
+
+bool EntryBasesMove(const std::vector<EntryStep>& steps, const EntryNotes& notes) {
+  return std::any_of(steps.begin(), steps.end(), [&notes](const EntryStep& step) {
+    const auto note = notes.entries.find(step.key);
+    return step.note.base != (note == notes.entries.end() ? std::string() : note->second.base);
+  });
+}
+
+void ChangeEntryNote(const EntryNoteChange& change, EntryNotes* notes) {
+  if (change.kind == EntryNoteChange::Kind::kSend) {
+    NoteEntrySend(change.step, change.state_bytes, notes);
+  } else {
+    NoteEntrySent(change.step, change.attempt, change.made, notes);
+  }
+}
+
+std::string AskReplicaForEntries(const std::function<std::string(const std::string&, const std::string&)>& call,
+                                 const std::function<std::string(const std::string&, const std::string&)>& link, const std::string& action, const std::string& args) {
+  const std::string answer = AskReplicaForRecords(call, action, args);
+  if (action != "entryCommand" || Text(ParseLoose(answer), "error") != "NOT_LINKED") return answer;
+  const Json status = ParseLoose(call("status", "{}"));
+  const std::string local = Text(status, "localProfile"), remote = Text(status, "remoteProfile");
+  const Json* const links = status.is_object() ? status.Get("links") : nullptr;
+  if (local.empty() || remote.empty() || !links || !links->is_array() || links->items().size() != 1) return answer;
+  const Json& only = links->items().front();
+  if (Text(only, "local") != local || Text(only, "remote") != remote || !AnswerOk(ParseLoose(link(local, remote)))) return answer;
+  return AskReplicaForRecords(call, action, args);
+}
+
+// ---- What Settings shows ----
+
+std::string EntryReasonText(const std::string& reason, const std::string& id) {
+  if (reason == kEntryOnItsWay) return id + " is still on its way to your other computers.";
+  std::string text;
+  if (reason == kEntryTooLarge) text = "Too large to sync.";
+  if (reason == kEntryVaultFull) text = "You have reached the limit for synced customizations.";
+  if (reason == kEntryLibraryFull) text = "Your library is full, so this was not synced.";
+  if (reason == kEntryNamesProgram) text = "Names a program on this computer.";
+  if (reason == kEntryHoldsSecret) text = "Looks like it holds a secret. Take it out, and this syncs.";
+  if (reason == kEntryStaysHere) text = "Holds something that stays on this computer.";
+  if (reason == kEntryHasMistake) text = "Has a mistake, so it is not sent.";
+  if (reason == kEntryNewerRecord) text = "Your other computer’s version needs a newer Crescent.";
+  if (reason == kEntryNotEditable) text = "Written in a way Crescent does not change.";
+  return text.empty() ? text : id + ": " + text;
+}
+
+std::string EntryCountText(const EntryView& view) {
+  if (view.entries.empty()) return {};
+  const auto synced = std::count_if(view.entries.begin(), view.entries.end(), [](const EntryShown& entry) { return entry.synced; });
+  const auto waiting = static_cast<std::ptrdiff_t>(view.entries.size()) - synced;
+  return "Settings: " + std::to_string(synced) + " synced" + (waiting ? ", " + std::to_string(waiting) + " waiting" : std::string());
+}
+
+std::vector<EntryShown> EntriesAsked(const EntryView& view, Question question) {
+  std::vector<EntryShown> asked;
+  for (const EntryShown& entry : view.entries) {
+    if (question != Question::kNone && entry.question == question) asked.push_back(entry);
+  }
+  return asked;
+}
+
+std::string EntryQuestionText(const std::vector<EntryShown>& asked) {
+  if (asked.empty()) return {};
+  const bool one = asked.size() == 1;
+  const bool gone = asked.front().question == Question::kGone;
+  std::vector<std::string> each;
+  for (const EntryShown& entry : asked) {
+    const std::string others = Readable(entry.record_value) + (gone ? " on your others" : "");
+    each.push_back(gone ? entry.id + " (" + others + ")" : entry.id + " (" + Readable(entry.value) + " here, " + others + " on your others)");
+  }
+  const std::string count = std::to_string(asked.size()) + (one ? " setting is " : " settings are ");
+  return count + (gone ? "gone from settings.toml here: " : "different on this computer and on your others: ") + Join(each);
+}
+
+std::string EntryAnswerDescription(const std::vector<EntryShown>& asked) {
+  std::vector<std::string> ids;
+  for (const EntryShown& entry : asked) ids.push_back(entry.id);
+  return ids.empty() ? std::string() : "For " + Join(ids);
+}
+
+std::vector<std::string> EntryLines(const EntryView& view) {
+  std::vector<std::string> lines;
+  if (!view.on) {
+    for (const std::string& id : view.on_its_way) lines.push_back(EntryReasonText(kEntryOnItsWay, id));
+  } else if (!view.paused) {
+    if (view.waiting) lines.push_back("Waits until your Hub can be reached.");
+    if (!view.problem.empty()) lines.push_back(view.problem);
+    for (const EntryShown& entry : view.entries) {
+      if (std::string text = EntryReasonText(entry.reason, entry.id); !text.empty()) lines.push_back(std::move(text));
+    }
+    lines.insert(lines.end(), view.notices.begin(), view.notices.end());
+  }
+  for (const std::string& file : view.left) {
+    lines.push_back("A change of settings.toml was cut short in another config folder. A save of yours may be in " + file);
+  }
+  if (!view.saves.empty()) lines.push_back("Saves of yours that are not in place, kept in your config folder: " + Join(view.saves));
+  return lines;
+}
+
+// ---- The passes ----
+
+EntryHost::EntryHost(const crescent_crypto* crypto, EntryKept kept) : crypto_(crypto), adapter_(MakeSettingsAdapter()), kept_(std::move(kept)) { view_.left = kept_.left; }
+EntryHost::~EntryHost() = default;
+
+bool EntryHost::Goes(const EntryPlace& place) const {
+  if (cancelled_ || !Open(place) || !SameParty(bound_, place.party)) return false;
+  const ConfigLinkState link = JudgeConfigLink(place.owner, bound_);
+  return link == ConfigLinkState::kSame || link == ConfigLinkState::kSameNewVault;
+}
+
+EntryTask EntryHost::Look(const EntryPlace& place, int64_t now_ms) {
+  (void)now_ms;
+  view_.on = place.on;
+  view_.available = place.available;
+  if (busy()) {
+    again_ = true;
+    if (!(place == pass_place_)) cancelled_ = true;  // for good, also when it stands there again before the next answer
+    return EntryTask();
+  }
+  pass_place_ = place;
+  cancelled_ = false;
+  look_in_.reset();
+  sent_ = false;
+  if (!place.on) return LookOff(place);
+  view_.on_its_way.clear();
+  if (!Open(place)) {
+    // What was found last stays while the Hub does not answer: it is as true as it was.
+    view_.waiting = place.available;
+    if (!place.available) view_.entries.clear();
+    return End(kEntryLookEveryMillis);
+  }
+  asked_ = place.party;
+  return Ask(Stage::kStatus, "status", "{}");
+}
+
+// Nothing of the file and nothing is sent. What was given to the queue before can still go out, and that is said.
+EntryTask EntryHost::LookOff(const EntryPlace& place) {
+  EntryView view;
+  view.available = place.available;
+  view.left = kept_.left;
+  view.on_its_way = view_.on_its_way;
+  view_ = std::move(view);
+  quiet_ = RecordQuietTime();
+  writes_ = RecordRetries();
+  commands_ = RecordRetries();
+  answers_.clear();
+  write_problem_.clear();
+  if (kept_.vault.empty() || !place.available || place.held) return End(std::nullopt);
+  return Ask(Stage::kOffStatus, "status", "{}");
+}
+
+EntryTask EntryHost::Ask(Stage stage, const std::string& action, const std::string& args) {
+  stage_ = stage;
+  EntryTask task;
+  task.kind = EntryTask::Kind::kAsk;
+  task.action = action;
+  task.args = args;
+  return task;
+}
+
+EntryTask EntryHost::ReadTask() {
+  stage_ = Stage::kRead;
+  EntryTask task;
+  task.kind = EntryTask::Kind::kRead;
+  task.file = adapter_->FileName();
+  task.vault = bound_.vault;
+  task.device = device_;
+  task.checkpoint = kept_.checkpoint;
+  task.row_keys = row_keys_;
+  task.told = kept_.left;
+  return task;
+}
+
+EntryTask EntryHost::End(std::optional<int64_t> look_in) {
+  stage_ = Stage::kIdle;
+  look_in_ = std::exchange(again_, false) ? std::optional<int64_t>(0) : look_in;
+  return EntryTask();
+}
+
+void EntryHost::GiveUp() {
+  if (stage_ == Stage::kRead) ++folder_looks_;  // what the read found, a folder that was put back among it, is not heard
+  End(0);
+}
+
+void EntryHost::Keep(const EntryNotes& notes) {
+  if (notes.id.empty()) return;
+  if (kept_.checkpoint && kept_.checkpoint->id == notes.id && kept_.checkpoint->count >= notes.count) return;
+  kept_.checkpoint = EntryCheckpoint{notes.id, notes.count};
+}
+
+void EntryHost::KeepSaved(const EntryNotes& notes) {
+  if (kept_.checkpoint && kept_.checkpoint->id == notes.id) Keep(notes);
+}
+
+// An older copy that was put back has the marker's id too, and a copy of now has the very marker. So neither says that the answers are for this folder.
+std::string EntryHost::FolderShown() const {
+  const std::optional<fs::Identity>& id = look_.file.folder;
+  return look_.notes.config_folder + "\n" + (id ? std::to_string(id->device) + "." + std::to_string(id->inode) : std::string()) + "\n" + look_.notes.marker.folder + "\n" + std::to_string(folder_looks_);
+}
+
+void EntryHost::Say(const std::string& notice) {
+  if (!notice.empty() && std::find(view_.notices.begin(), view_.notices.end(), notice) == view_.notices.end()) view_.notices.push_back(notice);
+}
+
+EntryTask EntryHost::Answered(const std::string& answer, const EntryPlace& place, int64_t now_ms) {
+  const Stage stage = stage_;
+  if (stage == Stage::kCommand) return OnCommand(answer, place, now_ms);
+  if (stage == Stage::kOffStatus || stage == Stage::kOffRows) {
+    if (place.on || !place.available || place.held) return End(place.on ? std::optional<int64_t>(0) : std::nullopt);
+    if (stage == Stage::kOffStatus) {
+      const Json status = ParseLoose(answer);
+      const std::string args = PinToVault("{}", kept_.vault);
+      if (!AnswerOk(status) || Text(status, "vault") != kept_.vault || args.empty()) {
+        view_.on_its_way.clear();
+        return End(std::nullopt);
+      }
+      return Ask(Stage::kOffRows, "entryRecords", args);
+    }
+    EntryVault vault;
+    view_.on_its_way.clear();
+    if (!ReadEntryRecords(answer, {}, &vault)) return End(std::nullopt);
+    for (const auto& [key, record] : vault.records) {
+      const std::optional<EntryKey> entry = ParseEntryKey(key);
+      if (entry && record.waiting && !record.waiting->empty()) view_.on_its_way.push_back(entry->id);
+    }
+    return End(view_.on_its_way.empty() ? std::nullopt : std::optional<int64_t>(kEntryLookEveryMillis));
+  }
+  if (cancelled_) return End(kEntryLookSoonMillis);
+  if (stage == Stage::kStatus) return OnStatus(answer, place);
+  if (!Goes(place)) return End(kEntryLookSoonMillis);
+  if (stage == Stage::kFlush) {
+    if (Text(ParseLoose(answer), "error") == "WRONG_VAULT") return End(kEntryLookSoonMillis);
+    return Ask(Stage::kKeys, "entryRecords", PinToVault("{}", bound_.vault));
+  }
+  if (stage == Stage::kKeys || stage == Stage::kRows) return OnRows(answer, now_ms);
+  return End(kEntryLookEveryMillis);
+}
+
+EntryTask EntryHost::OnStatus(const std::string& answer, const EntryPlace& place) {
+  const Json status = ParseLoose(answer);
+  const std::string vault = Text(status, "vault"), device = Text(status, "device");
+  if (!AnswerOk(status) || vault.empty() || device.empty() || !Open(place)) {
+    view_.waiting = true;
+    return End(kEntryLookEveryMillis);
+  }
+  // One party for the whole pass: the account that is open now with the vault that answered. A pairing that changed between the question and the answer is none.
+  bound_ = ConfigParty{place.party.account, vault};
+  if (!SameParty(bound_, asked_) || !SameParty(bound_, place.party)) return End(kEntryLookSoonMillis);
+  view_.paused = !Goes(place);
+  if (view_.paused) {
+    view_.entries.clear();
+    view_.problem.clear();
+    view_.waiting = false;
+    return End(kEntryLookEveryMillis);
+  }
+  device_ = device;
+  kept_.vault = vault;
+  const std::string pinned = PinToVault("{}", vault);
+  if (pinned.empty()) return End(kEntryLookEveryMillis);
+  // `entryCommand` makes nothing while anything waits, and does not send it.
+  const Json* core = status.Get("core");
+  const Json* pending = core && core->is_object() ? core->Get("pending") : nullptr;
+  if (pending && pending->is_int() && pending->as_int() > 0) return Ask(Stage::kFlush, "flush", pinned);
+  return Ask(Stage::kKeys, "entryRecords", pinned);
+}
+
+EntryTask EntryHost::OnRows(const std::string& answer, int64_t now_ms) {
+  EntryVault vault;
+  if (!ReadEntryRecords(answer, stage_ == Stage::kRows ? look_.notes.entries : EntryNoteMap(), &vault) || vault.vault != bound_.vault) {
+    const std::string error = Text(ParseLoose(answer), "error");
+    view_.waiting = PassesByItself(error);
+    view_.problem = view_.waiting ? std::string() : kRowsNotRead;
+    return End(kEntryLookEveryMillis);
+  }
+  if (stage_ == Stage::kKeys) {
+    row_keys_ = vault.row_keys;
+    return ReadTask();
+  }
+
+  // The rows are those of this moment, asked for after the file was read: what is planned now is what is done.
+  const std::string file = adapter_->FileName();
+  EntryPlanInput input;
+  input.usable = true;
+  input.here = look_.file.listing.here;
+  auto here = [&](const std::string& key) {
+    const std::optional<EntryKey> entry = ParseEntryKey(key);
+    return entry && EntryFileName(*entry) == file;
+  };
+  for (const auto& [key, record] : vault.records) {
+    if (here(key)) input.records[key] = record;
+  }
+  RefuseUnusableRecords(*adapter_, &input.records);
+  for (const auto& [key, note] : look_.notes.entries) {
+    if (here(key)) input.notes[key] = note;
+  }
+  // What was said of another vault or another folder is not said of this one.
+  std::erase_if(answers_, [this](const auto& pressed) { return pressed.second.vault != bound_.vault || pressed.second.folder != FolderShown(); });
+  planned_answers_ = answers_;
+  for (const auto& [key, pressed] : answers_) input.notes[key].answer = pressed.answer;
+  input.size = size_ = vault.size;
+  steps_ = PlanEntries(crypto_, input);
+  if (steps_.empty() && !(input.here.empty() && input.records.empty() && input.notes.empty())) {
+    view_.problem = kCannotPlan;
+    return End(kEntryLookEveryMillis);
+  }
+  view_.waiting = false;
+  ShowSteps(steps_, vault);
+
+  // A write that failed is not made again at once. Meanwhile the rest goes on without it.
+  std::string what;
+  for (const EntryStep& step : steps_) {
+    if (Takes(step)) what += step.key + "=" + step.record + ";";
+  }
+  if (what.empty()) write_problem_.clear();
+  withheld_ = !what.empty() && !writes_.May(file, what + PayloadOf(look_.file), now_ms);
+  if (withheld_) std::erase_if(steps_, &Takes);
+  view_.problem = write_problem_;
+
+  sends_.clear();
+  next_ = 0;
+  for (const EntryStep& step : steps_) {
+    if (!Sends(step)) continue;
+    if (!commands_.May(step.key, step.here + "/" + step.record, now_ms)) {
+      view_.waiting = away_;
+    } else if (sends_.size() < kEntriesSentPerPass) {
+      sends_.push_back(step);
+    }
+  }
+  stage_ = Stage::kWrite;
+  EntryTask task;
+  task.kind = EntryTask::Kind::kWrite;
+  task.file = file;
+  task.steps = steps_;
+  return task;
+}
+
+EntryShown* EntryHost::Shown(const std::string& key) {
+  const auto found = std::find_if(view_.entries.begin(), view_.entries.end(), [&key](const EntryShown& entry) { return entry.key == key; });
+  return found == view_.entries.end() ? nullptr : &*found;
+}
+
+void EntryHost::ShowSteps(const std::vector<EntryStep>& steps, const EntryVault& vault) {
+  const std::vector<EntryShown> before = std::exchange(view_.entries, {});
+  bool asks = false;
+  for (const EntryStep& step : steps) {
+    if (!step.synced && step.question == Question::kNone && step.action == Action::kNone && step.reason.empty()) continue;  // deleted on both sides
+    EntryShown shown;
+    shown.key = step.key;
+    const std::optional<EntryKey> key = ParseEntryKey(step.key);
+    shown.id = key ? key->id : step.key;
+    shown.synced = step.synced;
+    shown.question = step.question;
+    shown.reason = step.reason == kEntryVaultFull && step.note.sent ? kEntryLibraryFull : step.reason;
+    if (step.question != Question::kNone) {
+      asks = true;
+      if (const auto here = look_.file.listing.here.find(step.key); here != look_.file.listing.here.end()) shown.value = here->second.value;
+      if (const auto record = vault.records.find(step.key); record != vault.records.end()) shown.record_value = record->second.value;
+      shown.here = step.here;
+      shown.record = step.record;
+      shown.record_seq = step.record_seq;
+      shown.vault = bound_.vault;
+      shown.folder = FolderShown();
+      // The very same question keeps its id, so that a button that was drawn before this pass still answers it.
+      const auto same = std::find_if(before.begin(), before.end(), [&shown](const EntryShown& other) {
+        return other.question_id != 0 && other.key == shown.key && other.question == shown.question && other.here == shown.here && other.record == shown.record && other.record_seq == shown.record_seq &&
+               other.vault == shown.vault && other.folder == shown.folder;
+      });
+      shown.question_id = same == before.end() ? ++questions_ : same->question_id;
+    }
+    view_.entries.push_back(std::move(shown));
+  }
+  if (!asks) view_.notices.clear();  // they say why something is asked
+}
+
+EntryTask EntryHost::Read(EntryLook look, const EntryPlace& place, int64_t now_ms) {
+  look_ = std::move(look);
+  if (look_.folder_changed || look_.notes_lost) ++folder_looks_;  // everything is asked anew: no answer from before is for it
+  if (cancelled_ && !look_.problem.empty()) return End(kEntryLookSoonMillis);  // it was not read any more
+  if (look_.problem.empty() && look_.tell.empty()) Keep(look_.notes);
+  if (!look_.tell.empty()) {
+    // Kept first, and read again: only then the notes forget them.
+    for (const std::string& file : look_.tell) {
+      if (std::find(kept_.left.begin(), kept_.left.end(), file) != kept_.left.end()) return End(kEntryLookEveryMillis);
+      kept_.left.push_back(file);
+    }
+    view_.left = kept_.left;
+    if (!Goes(place)) return End(kEntryLookSoonMillis);
+    return ReadTask();
+  }
+  if (look_.problem.empty()) kept_.left = look_.left;
+  view_.left = kept_.left;
+  view_.saves = look_.saves;
+  if (look_.notes_lost) Say(kNotesLost);
+  if (look_.folder_changed) Say(kFolderChanged);
+  Say(look_.set_aside);
+  if (!Goes(place)) return End(kEntryLookSoonMillis);
+  view_.problem = !look_.problem.empty() ? look_.problem : !look_.settled ? kNotSettled : FileProblem(look_.file.state);
+  if (!view_.problem.empty()) {
+    view_.waiting = false;
+    if (look_.file.state != EntryFileState::kReady) view_.entries.clear();
+    return End(kEntryLookEveryMillis);
+  }
+  view_.problem = write_problem_;
+  // A file that changed less than the quiet time ago is left alone whole. The first look counts as a change.
+  std::map<std::string, RecordEntry> files;
+  files[adapter_->FileName()].payload = PayloadOf(look_.file);
+  if (!quiet_.Apply(&files, {}, now_ms).empty()) return End(quiet_.NextDue(now_ms).value_or(kRecordQuietMillis));
+  return Ask(Stage::kRows, "entryRecords", PinToVault("{}", bound_.vault));
+}
+
+EntryTask EntryHost::Written(EntryWritten written, const EntryPlace& place, int64_t now_ms) {
+  const std::string file = adapter_->FileName();
+  if (written.problem.empty()) KeepSaved(written.notes);
+  Say(written.set_aside);
+  if (written.result.outcome == EntryWrite::kWritten) quiet_.Wrote(file, "text:" + written.result.text, now_ms);
+  if (!written.problem.empty()) {
+    view_.problem = written.problem;
+    return End(kEntryLookEveryMillis);
+  }
+  if (written.result.outcome == EntryWrite::kChanged) return End(kEntryLookSoonMillis);
+  if (written.result.outcome != EntryWrite::kWritten && written.result.outcome != EntryWrite::kNothing) {
+    std::string what;
+    for (const EntryStep& step : steps_) {
+      if (Takes(step)) what += step.key + "=" + step.record + ";";
+    }
+    writes_.Failed(file, what + PayloadOf(look_.file), now_ms);
+    view_.problem = write_problem_ = WriteProblem(written.result.outcome);
+    // What goes out does not wait for the write: the next pass leaves the write out for a while.
+    return End(kEntryLookSoonMillis);
+  }
+  if (!withheld_) {
+    writes_.Done(file);
+    write_problem_.clear();
+    view_.problem.clear();
+  }
+  for (const EntryStep& step : steps_) {
+    // (Not one that was given since the plan was made: the next one has it.)
+    const auto planned = planned_answers_.find(step.key), pressed = answers_.find(step.key);
+    if (planned != planned_answers_.end() && pressed != answers_.end() && pressed->second == planned->second) answers_.erase(pressed);
+    EntryShown* const shown = Shown(step.key);
+    const auto held = written.result.held.find(step.key);
+    if (!shown || !Takes(step)) continue;
+    if (held != written.result.held.end()) {
+      shown->reason = held->second;
+    } else if (written.result.outcome == EntryWrite::kWritten) {
+      shown->synced = true;
+    }
+  }
+  return Send(place, now_ms);
+}
+
+EntryTask EntryHost::Send(const EntryPlace& place, int64_t now_ms) {
+  if (next_ == sends_.size()) return Finish(now_ms);
+  if (!Goes(place)) return End(kEntryLookSoonMillis);
+  stage_ = Stage::kNoteSend;
+  EntryTask task;
+  task.kind = EntryTask::Kind::kNote;
+  task.checkpoint = kept_.checkpoint;
+  task.file = adapter_->FileName();
+  task.folder = look_.file.folder;
+  task.change.kind = EntryNoteChange::Kind::kSend;
+  task.change.step = sends_[next_];
+  task.change.state_bytes = size_.state_bytes;
+  return task;
+}
+
+EntryTask EntryHost::Noted(EntryNoted noted, const EntryPlace& place, int64_t now_ms) {
+  if (!noted.problem.empty()) {
+    view_.problem = noted.problem;
+    return End(kEntryLookEveryMillis);
+  }
+  if (noted.changed) return End(kEntryLookSoonMillis);  // edited or undone since it was read: nothing of this plan goes out any more, and nothing was saved
+  KeepSaved(noted.notes);
+  if (stage_ == Stage::kNoteAnswer) return AfterCommand(place, now_ms);
+  const EntryStep& step = sends_[next_];
+  const auto note = noted.notes.entries.find(step.key);
+  std::string args;
+  // (When it cannot be made after all, or the ground is gone, what was noted says that a command may have been made, and the rows say that none was.)
+  if (!Goes(place) || note == noted.notes.entries.end() || !note->second.sent) return End(kEntryLookSoonMillis);
+  attempt_ = note->second.sent->attempt;
+  if (!EntryCommandArguments(step, bound_.vault, attempt_, &args)) {
+    commands_.Failed(step.key, step.here + "/" + step.record, now_ms);
+    return End(kEntryLookSoonMillis);
+  }
+  EntryTask task = Ask(Stage::kCommand, "entryCommand", args);
+  task.file = adapter_->FileName();
+  task.folder = look_.file.folder;
+  task.marker = noted.notes.marker;
+  task.change.step = step;
+  return task;
+}
+
+// The answer is noted whatever became of the switch or the party meanwhile: it is the one of this command, which named its vault.
+EntryTask EntryHost::OnCommand(const std::string& answer, const EntryPlace& place, int64_t now_ms) {
+  result_ = ReadEntryCommandAnswer(answer);
+  if (!result_.made) return AfterCommand(place, now_ms);  // not known: the rows will say
+  stage_ = Stage::kNoteAnswer;
+  EntryTask task;
+  task.kind = EntryTask::Kind::kNote;
+  task.checkpoint = kept_.checkpoint;
+  task.change.kind = EntryNoteChange::Kind::kAnswer;
+  task.change.step = sends_[next_];
+  task.change.attempt = attempt_;
+  task.change.made = *result_.made;
+  return task;
+}
+
+EntryTask EntryHost::AfterCommand(const EntryPlace& place, int64_t now_ms) {
+  const EntryStep& step = sends_[next_];
+  const std::string what = step.here + "/" + step.record;
+  EntryShown* const shown = Shown(step.key);
+  if (result_.made.value_or(false)) {
+    sent_ = true;
+    commands_.Done(step.key);
+    away_ = false;
+    if (!result_.confirmed) {
+      // It waits, and every other one would have to wait behind it.
+      view_.waiting = true;
+      return Finish(now_ms);
+    }
+    if (shown) shown->synced = true;
+    ++next_;
+    return Send(place, now_ms);
+  }
+  if (cancelled_ || result_.error == kEntryNotWanted) return End(kEntryLookSoonMillis);
+  commands_.Failed(step.key, what, now_ms);
+  if (result_.error == "VAULT_FULL") {
+    if (shown) shown->reason = kEntryVaultFull;
+    ++next_;
+    return Send(place, now_ms);
+  }
+  if (result_.error == "STALE_RECORD") {
+    sent_ = true;  // the row is another one by now: plan again
+  } else {
+    view_.waiting = away_ = true;
+  }
+  return Finish(now_ms);
+}
+
+EntryTask EntryHost::Finish(int64_t now_ms) {
+  std::optional<int64_t> next = kEntryLookEveryMillis;
+  if (sent_) next = kEntryLookSoonMillis;
+  for (const std::optional<int64_t>& due : {quiet_.NextDue(now_ms), writes_.NextDue(now_ms), commands_.NextDue(now_ms)}) {
+    if (due) next = std::min(*next, *due);
+  }
+  return End(next);
+}
+
+void EntryHost::Answer(const std::vector<EntryShown>& asked, bool use_here) {
+  if (!view_.on) return;
+  for (const EntryShown& entry : asked) {
+    EntryShown* const shown = Shown(entry.key);
+    if (!shown || shown->question_id == 0 || shown->question_id != entry.question_id) continue;
+    answers_[entry.key] = Pressed{EntryAnswer{shown->here, shown->record, shown->record_seq, use_here}, shown->vault, shown->folder};
+    shown->question = Question::kNone;
+    shown->question_id = 0;
+  }
+}
+
+}  // namespace crescent::sync

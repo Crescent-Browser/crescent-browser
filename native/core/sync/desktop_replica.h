@@ -189,6 +189,10 @@ class DesktopReplica {
   // `command` (queued after the guard below; it does NOT sync, `sync` does) and `sync` (a pull, then the outbox). Any other action is UNKNOWN_ACTION: a joined Mac has no host
   // actions. {ok:false, error, message} for a refusal; NOT_LINKED when a command touches a node outside the linked Profiles, UNSAFE_OP for an op a joined Mac may not make.
   std::string CallText(const std::string& action, const std::string& args_json);
+  // The same. `still_wanted` (may be empty) is asked by `entryCommand` alone, on this sequence, after its pull and right before the command is made, and once more after the pull of
+  // the sync that sends it. False: nothing is made, or what was made is taken back before it leaves, and the answer is NOT_WANTED. A command that this sync could not send waits, and goes out later
+  // whatever becomes of the caller.
+  std::string CallTextWhile(const std::string& action, const std::string& args_json, const std::function<bool()>& still_wanted);
 
   // The owner explicitly selects a dedicated, empty regular local Profile.
   // Bind to a Hub Profile ID after bootstrap. Matching names have no effect.
@@ -230,7 +234,7 @@ class DesktopReplica {
   // every node under a linked Profile. `at_send`: the check made again before the command goes out, against the view
   // as it is then (a node already in the Trash cannot be placed any more, so the node-level checks were made when the command was queued).
   std::string GeneralRefusal(const Json& ops, bool at_send) const;
-  Json MakeEntry(const Json& args);  // the action `entryCommand`
+  Json MakeEntry(const Json& args, const std::function<bool()>& still_wanted);  // the action `entryCommand`
   std::set<std::string> LinkedRemotes() const;
   std::map<std::string, HubNode> ProfileNodes() const;
   HttpResponse Send(const DesktopHubRoute& route, const HttpRequest& request);

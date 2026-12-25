@@ -4,18 +4,25 @@
 //     by the time it answers; a first entry makes the folder and the file;
 //   * a write of Settings' between the read and the write is kept, and the next pass has both;
 //   * a link, a hard link, a linked folder, a run that may not change the person's files, a safe-mode start and a file that does not sync are left alone, with a reason;
-//   * a write that was cut short is settled before anything is read, also when the folder is gone; of two saves neither is lost, the one that is not in place is in config-backups/saves/;
+//   * a write that was cut short is settled before anything is read, but only in the very folder it was begun in: not while that is gone, nor in another one at its path; of two saves neither is lost, the one that is not in place is in config-backups/saves/;
 //   * the file that was replaced is in config-backups/replaced/, the very one, so an editor that has it open loses nothing;
 //   * a plan is not written into another folder that has taken the path, also with the same file in it;
+//   * right before a send the file, its folder and the marker are looked at once more: what was edited, undone or put back since the read is not noted, and so not sent;
 //   * notes that are missing or old, by the caller's checkpoint, make every difference a question, and nothing is done with them before the rows are known;
 //   * the notes that count are the ones on the disk: a read that is queued before the answer to a write has them as that write left them, a plan from older ones is not written, and notes
 //     that cannot be used stop everything;
+//   * bound to a vault, a computer and a folder, the notes and the folder's marker (.sync-marker) say together which folder this is: a base moves only with a new marker, and an older copy
+//     of the folder is known as one, so what it lacks is asked; a file that may have been left in another folder is told before the notes forget it;
+//   * another folder that gets the place at any call of a look or a write keeps its marker and its file, and the next look knows it for another one;
+//   * the saves that are listed are the newest twenty, and their folder is read again only when it changed;
+//   * what was written is in the history as sync's change; a read or a write that was given up is not made; a step that only sends makes no folder;
 //   * the nine settings that sync arrive with a mode on, in a real reload: no hook and no template runs, and appearance.mode runs both.
 // What the core does with files at every stop and failure is entry_files_test.cc's. Everything lives in temporary folders, with a HOME of its own.
 #include <unistd.h>
 
 #include <algorithm>
 #include <chrono>
+#include <functional>
 #include <iostream>
 #include <map>
 #include <memory>
@@ -50,7 +57,9 @@
 #include "components/prefs/pref_service_factory.h"
 #include "components/prefs/testing_pref_store.h"
 #include "crescent/config_entries.h"
+#include "crescent/config_history.h"
 #include "crescent/config_service.h"
+#include "crescent/config_sync_files.h"
 #include "crescent/file_settings.h"
 #include "crescent/hook_events.h"
 #include "crescent/theme_test_support.h"
@@ -60,6 +69,8 @@
 #include <native/core/config/hooks.h>
 #include <native/core/config/places.h>
 #include <native/core/config/settings_map.h>
+#include <native/core/fs/fs.h>
+#include <native/core/sync/entry_host.h>
 #include <native/core/sync/providers/openssl_crypto.h>
 
 namespace {
@@ -137,9 +148,9 @@ struct World {
     now.rows = std::vector<std::string>{kSize};
     return now;
   }
-  ConfigEntriesRead ReadFile(const std::string& file = kFile) {
+  ConfigEntriesRead ReadFile(const std::string& file = kFile, scoped_refptr<crescent::ConfigEntriesCancel> cancel = nullptr) {
     std::optional<ConfigEntriesRead> got;
-    service->ReadEntries(file, NotesFile(), Known(), base::BindLambdaForTesting([&](ConfigEntriesRead read) { got = std::move(read); }));
+    service->ReadEntries(file, NotesFile(), Known(), std::move(cancel), base::BindLambdaForTesting([&](ConfigEntriesRead read) { got = std::move(read); }));
     Check(WaitUntil([&] { return got.has_value(); }), "an answer to the read arrives");
     return got.value_or(ConfigEntriesRead());
   }
@@ -172,11 +183,27 @@ struct World {
     input.notes = read.notes.entries;
     return sync::PlanEntries(provider.table(), input);
   }
-  ConfigEntriesWritten WriteSteps(const ConfigEntriesRead& read, std::vector<sync::EntryStep> steps, const std::string& file = kFile) {
+  ConfigEntriesWritten WriteSteps(const ConfigEntriesRead& read, std::vector<sync::EntryStep> steps, const std::string& file = kFile,
+                                  scoped_refptr<crescent::ConfigEntriesCancel> cancel = nullptr) {
     std::optional<ConfigEntriesWritten> got;
-    service->WriteEntries(file, NotesFile(), read, std::move(steps), base::BindLambdaForTesting([&](ConfigEntriesWritten written) { got = std::move(written); }));
+    service->WriteEntries(file, NotesFile(), read, std::move(steps), std::move(cancel), base::BindLambdaForTesting([&](ConfigEntriesWritten written) { got = std::move(written); }));
     Check(WaitUntil([&] { return got.has_value(); }), "an answer to the write arrives");
     return got.value_or(ConfigEntriesWritten());
+  }
+  // What is asked right before the command for `step`, planned from `read`.
+  crescent::ConfigEntryNotes NoteSend(const ConfigEntriesRead& read, const sync::EntryStep& step, const std::string& file = kFile, scoped_refptr<crescent::ConfigEntriesCancel> cancel = nullptr) {
+    sync::EntryNoteChange change;
+    change.kind = sync::EntryNoteChange::Kind::kSend;
+    change.step = step;
+    std::optional<crescent::ConfigEntryNotes> got;
+    service->NoteEntrySend(file, NotesFile(), Known().checkpoint, read.file.folder, std::move(change), std::move(cancel), base::BindLambdaForTesting([&](crescent::ConfigEntryNotes noted) { got = std::move(noted); }));
+    Check(WaitUntil([&] { return got.has_value(); }), "an answer to the look before a send arrives");
+    return got.value_or(crescent::ConfigEntryNotes());
+  }
+  // The config folder's identity, as an intent keeps it.
+  std::string FolderId() const {
+    crescent::fs::OpenResult opened = crescent::fs::OpenResult::kFailed;
+    return sync::EntryFolderId(crescent::fs::Folder::Open(Config().value(), &opened));
   }
   // In step with the old text.
   void Agree() const {
@@ -263,6 +290,10 @@ void LeftAlone(World& w, const std::string& name, const std::string& file = kFil
   step.value = "\"large\"";
   const ConfigEntriesWritten written = w.WriteSteps(forced, {step}, file);
   Check(!written.problem.empty() && written.result.outcome != sync::EntryWrite::kWritten && Read(w.File()) == before && w.Copies().empty(), name + ": not written");
+  step.action = sync::EntryStep::Action::kSend;
+  step.here = Version("\"compact\"");
+  const crescent::ConfigEntryNotes sent = w.NoteSend(forced, step, file);
+  Check(!sent.problem.empty() && sent.notes == sync::EntryNotes(), name + ": not sent");
 }
 
 void WhatIsLeftAlone() {
@@ -310,6 +341,14 @@ void WhatIsLeftAlone() {
   {
     World w;
     Write(w.File(), kOld);
+    ConfigServiceOptions options = w.Options();
+    options.persons_folder_elsewhere = true;
+    w.Start(std::move(options));
+    LeftAlone(w, "the config folder of another run");
+  }
+  {
+    World w;
+    Write(w.File(), kOld);
     w.Start(w.Options());
     LeftAlone(w, "a file whose entries do not sync", "links.toml");
   }
@@ -321,7 +360,7 @@ void CutShort() {
   auto cut = [&](World& w) {
     w.Agree();
     sync::EntryNotes noted = w.Kept();
-    noted.intents[kFile] = sync::EntryIntent{Version(kOld), Version(kNew), kBeside, {{kSize, Version("\"large\"")}}, "", "", w.Config().value()};
+    noted.intents[kFile] = sync::EntryIntent{Version(kOld), Version(kNew), kBeside, {{kSize, Version("\"large\"")}}, "", "", w.Config().value(), w.FolderId()};
     w.Keep(std::move(noted));
   };
   {
@@ -347,6 +386,20 @@ void CutShort() {
     Check(read.settled && read.file.text == kSaved && Read(w.File()) == kSaved && !base::PathExists(w.Config().AppendASCII(kBeside)), "the person's save is put back");
     Check(w.TabSize() == "compact" && w.Kept().intents.empty() && w.Copies("replaced") == std::vector<std::string>{std::string("settings.toml:") + kNew}, "and the service has read it");
   }
+  {  // The switch went off, or a move began, while the read was under way.
+    World w;
+    Write(w.File(), kNew);
+    Write(w.Config().AppendASCII(kBeside), kSaved);
+    cut(w);
+    const sync::EntryNotes notes = w.Kept();
+    crescent::ConfigSaves saves;
+    const auto cancel = base::MakeRefCounted<crescent::ConfigEntriesCancel>(std::in_place, true);
+    const ConfigEntriesRead given_up = crescent::ReadConfigEntries(w.Config(), kFile, w.NotesFile(), w.Known(), &saves, cancel.get());
+    Check(!given_up.settled && !given_up.file.Usable() && Read(w.File()) == kNew && Read(w.Config().AppendASCII(kBeside)) == kSaved && w.Kept() == notes && notes.intents.size() == 1,
+          "given up right before the save is put back: nothing is moved, and the record of the write stays");
+    cancel->data.store(false);
+    Check(crescent::ReadConfigEntries(w.Config(), kFile, w.NotesFile(), w.Known(), &saves, cancel.get()).settled && Read(w.File()) == kSaved && w.Kept().intents.empty(), "the next look puts it back");
+  }
   {  // The folder is on a disk that is not there for a while.
     World w;
     Write(w.File(), kNew);
@@ -362,6 +415,41 @@ void CutShort() {
     const ConfigEntriesRead back = w.ReadFile();
     Check(back.settled && back.file.text == kSaved && Read(w.File()) == kSaved && w.Kept().intents.empty(), "with the person's save, which is put back");
   }
+  {  // Another folder is at the same path, even with the same text, and with the marker or without: the write was not begun in that one.
+    for (const bool marked : {false, true}) {
+      const std::string name = marked ? "a copy with the marker" : "another folder";
+      World w;
+      Write(w.File(), kNew);
+      Write(w.Config().AppendASCII(kBeside), kSaved);
+      cut(w);
+      sync::EntryNotes bound = w.Kept();
+      bound.vault = "vault";
+      bound.device = "device";
+      bound.config_folder = w.Config().value();
+      bound.marker = sync::RecordMarker{std::string(32, 'c'), 4};
+      const std::string marker = sync::FormatRecordMarker(bound.marker);
+      w.Keep(std::move(bound));
+      const base::FilePath away = w.Home().AppendASCII("away");
+      Check(base::Move(w.Config(), away) && Write(w.File(), kNew) && Write(w.Config().AppendASCII(kBeside), kSaved), name);
+      if (marked) Write(w.Config().AppendASCII(sync::kConfigMarkerName), marker);
+      w.Start(w.Options());
+      const sync::EntryNotes notes = w.Kept();
+      ConfigEntriesKnown known = w.Known();
+      known.place.emplace();
+      known.place->vault = "vault";
+      known.place->device = "device";
+      w.known = known;
+      const ConfigEntriesRead read = w.ReadFile();
+      Check(read.problem.find("put it back") != std::string::npos && !read.settled && read.tell.empty() && w.Kept() == notes && notes.intents.size() == 1, name + ": the record of the write stays, and it is said: " + read.problem);
+      Check(Read(w.File()) == kNew && Read(w.Config().AppendASCII(kBeside)) == kSaved && w.Copies("saves").empty() &&
+                Read(w.Config().AppendASCII(sync::kConfigMarkerName)) == (marked ? marker : std::string()),
+            name + ": nothing in it is touched");
+      Check(base::DeletePathRecursively(w.Config()) && base::Move(away, w.Config()), "the first one is back");
+      Write(w.Config().AppendASCII(sync::kConfigMarkerName), marker);
+      const ConfigEntriesRead back = w.ReadFile();
+      Check(back.settled && Read(w.File()) == kSaved && w.Kept().intents.empty(), name + ": with the first one it is settled");
+    }
+  }
   {  // Another config folder.
     World w;
     Write(w.File(), kNew);
@@ -373,18 +461,19 @@ void CutShort() {
     const base::FilePath other = w.Home().AppendASCII("other");
     Write(other.AppendASCII(kFile), kOld);
     const sync::EntryNotes notes = w.Kept();
-    Check(!crescent::ReadConfigEntries(other, kFile, w.NotesFile(), w.Known()).settled && w.Kept() == notes, "notes of another folder are not used, and stay");
+    crescent::ConfigSaves saves;
+    Check(!crescent::ReadConfigEntries(other, kFile, w.NotesFile(), w.Known(), &saves).settled && w.Kept() == notes, "notes of another folder are not used, and stay");
     std::vector<std::string> left_behind;
     auto bind = [&](const base::FilePath& folder) {
       return crescent::ChangeConfigEntryNotes(w.NotesFile(), w.Known().checkpoint,
                                               base::BindLambdaForTesting([&](sync::EntryNotes* now) { sync::BindEntryNotes(now, "vault", "device", folder.value(), &left_behind); }));
     };
     Check(bind(other).problem.empty() && left_behind == std::vector<std::string>{w.Config().AppendASCII(kBeside).value()}, "the person can be told where the save may be");
-    const ConfigEntriesRead read = crescent::ReadConfigEntries(other, kFile, w.NotesFile(), w.Known());
+    const ConfigEntriesRead read = crescent::ReadConfigEntries(other, kFile, w.NotesFile(), w.Known(), &saves);
     Check(read.settled && read.file.text == kOld && read.notes.entries.empty() && Read(w.File()) == kNew && base::PathExists(w.Config().AppendASCII(kBeside)), "and the other folder has its own start");
     // Notes without an intent say no more of another folder.
-    Check(!crescent::ReadConfigEntries(w.Config(), kFile, w.NotesFile(), w.Known()).settled && bind(w.Config()).problem.empty() &&
-              crescent::ReadConfigEntries(w.Config(), kFile, w.NotesFile(), w.Known()).settled && left_behind.size() == 1,
+    Check(!crescent::ReadConfigEntries(w.Config(), kFile, w.NotesFile(), w.Known(), &saves).settled && bind(w.Config()).problem.empty() &&
+              crescent::ReadConfigEntries(w.Config(), kFile, w.NotesFile(), w.Known(), &saves).settled && left_behind.size() == 1,
           "nor back again");
   }
 }
@@ -399,15 +488,16 @@ void TheNotesOnTheDiskCount() {
   // The read is asked for before the write has answered, as an observer of the reload would.
   std::optional<ConfigEntriesWritten> written;
   std::optional<ConfigEntriesRead> behind;
-  w.service->WriteEntries(kFile, w.NotesFile(), read, steps, base::BindLambdaForTesting([&](ConfigEntriesWritten result) { written = std::move(result); }));
-  w.service->ReadEntries(kFile, w.NotesFile(), w.Known(), base::BindLambdaForTesting([&](ConfigEntriesRead result) { behind = std::move(result); }));
+  w.service->WriteEntries(kFile, w.NotesFile(), read, steps, nullptr, base::BindLambdaForTesting([&](ConfigEntriesWritten result) { written = std::move(result); }));
+  w.service->ReadEntries(kFile, w.NotesFile(), w.Known(), nullptr, base::BindLambdaForTesting([&](ConfigEntriesRead result) { behind = std::move(result); }));
   Check(!written && WaitUntil([&] { return written && behind; }), "both answer");
   if (!written || !behind) return;
   Check(written->result.outcome == sync::EntryWrite::kWritten && behind->notes == written->notes && behind->notes.entries.at(kSize).base == Version("\"large\""), "the read behind has the notes of the write");
 
   steps.front().value = "\"compact\"";
   const ConfigEntriesWritten late = w.WriteSteps(read, steps);
-  Check(late.result.outcome == sync::EntryWrite::kChanged && late.result.settled && Read(w.File()) == kNew && late.notes == written->notes, "a plan from the notes of before is not written");
+  Check(late.result.outcome == sync::EntryWrite::kChanged && late.result.settled && Read(w.File()) == kNew, "a plan from the notes of before is not written");
+  Check(late.notes == sync::EntryNotes(), "and its answer has no notes: nobody checked the ones that are there");
 
   std::optional<crescent::ConfigEntryNotes> changed;
   w.service->ChangeEntryNotes(w.NotesFile(), w.Known().checkpoint, base::BindLambdaForTesting([](sync::EntryNotes* notes) { notes->vault = "another"; }),
@@ -418,7 +508,605 @@ void TheNotesOnTheDiskCount() {
   Write(w.NotesFile(), "");
   const ConfigEntriesRead damaged = w.ReadFile();
   Check(!damaged.problem.empty() && !damaged.settled, "damaged notes are not no notes");
-  Check(!w.WriteSteps(read, steps).problem.empty() && Read(w.File()) == kNew && Read(w.NotesFile()).empty(), "and nothing is written, in the file or over them");
+  Check(w.WriteSteps(read, steps).notes == sync::EntryNotes() && !w.WriteSteps(read, steps).problem.empty() && Read(w.File()) == kNew && Read(w.NotesFile()).empty(), "and nothing is written, in the file or over them");
+}
+
+ConfigEntriesKnown At(ConfigEntriesKnown known, const std::string& vault, std::vector<std::string> told = {}) {
+  known.place.emplace();
+  known.place->vault = vault;
+  known.place->device = "device";
+  known.place->told = std::move(told);
+  return known;
+}
+
+// The marker and the notes, which belong together.
+void TheFolderIsKnown() {
+  World w;
+  Write(w.File(), kOld);
+  w.Start(w.Options());
+  w.known = At(ConfigEntriesKnown(), "vault");
+  w.known->rows.emplace();
+  const ConfigEntriesRead first = w.ReadFile();
+  crescent::FolderMarkerRead marker = crescent::ReadFolderMarker(w.Config());
+  Check(first.settled && first.problem.empty() && !first.folder_changed && !first.notes_lost && first.notes.vault == "vault" && first.notes.config_folder == w.Config().value(), "the notes are of this place");
+  Check(marker.kind == crescent::FolderMarkerRead::Kind::kPresent && marker.marker == first.notes.marker && w.Kept() == first.notes, "the folder has a marker, and the notes on the disk have the same");
+  auto known = [&](const std::string& vault) {
+    ConfigEntriesKnown now;
+    now.checkpoint = sync::EntryCheckpoint{w.Kept().id, w.Kept().count};
+    now.rows = std::vector<std::string>{kSize};
+    return At(std::move(now), vault);
+  };
+  w.known = known("vault");
+  const std::string old_marker = Read(w.Config().AppendASCII(sync::kConfigMarkerName));
+  Check(w.ReadFile().notes == first.notes && Read(w.Config().AppendASCII(sync::kConfigMarkerName)) == old_marker, "a read that finds all as it was writes nothing");
+
+  // The first plan: the same on both sides, so the file stays and the base moves.
+  ConfigEntriesRead read = w.ReadFile();
+  const ConfigEntriesWritten agreed = w.WriteSteps(read, w.Plan(read, "\"compact\""));
+  marker = crescent::ReadFolderMarker(w.Config());
+  Check(agreed.result.outcome == sync::EntryWrite::kNothing && agreed.notes.entries.at(kSize).base == Version("\"compact\"") && Read(w.File()) == kOld, "the same on both sides is noted");
+  Check(marker.marker == agreed.notes.marker && marker.marker != first.notes.marker && w.Kept() == agreed.notes, "with a new marker");
+  w.known = known("vault");
+  read = w.ReadFile();
+  const ConfigEntriesWritten taken = w.WriteSteps(read, w.Plan(read, "\"large\""));
+  Check(taken.result.outcome == sync::EntryWrite::kWritten && Read(w.File()) == kNew && crescent::ReadFolderMarker(w.Config()).marker == taken.notes.marker, "a take renews it too");
+
+  // An older copy of the folder is put back.
+  Write(w.Config().AppendASCII(sync::kConfigMarkerName), old_marker);
+  Write(w.File(), kOld);
+  w.known = known("vault");
+  const ConfigEntriesRead older = w.ReadFile();
+  Check(older.settled && older.folder_changed && older.notes.entries.size() == 1 && older.notes.entries.at(kSize).base == sync::kEntryUnsure && crescent::ReadFolderMarker(w.Config()).marker == older.notes.marker,
+        "an older copy of the folder is known as one: what was in common is unsure");
+  const std::vector<sync::EntryStep> asked = w.Plan(older, "\"large\"");
+  Check(asked.size() == 1 && asked.front().question == sync::EntryStep::Question::kDiffers, "so what differs is asked");
+
+  // And one that is so old that it lacks the setting: asked, and not filled in as at the first use.
+  Write(w.Config().AppendASCII(sync::kConfigMarkerName), old_marker);
+  Write(w.File(), "# mine\n");
+  w.known = known("vault");
+  const ConfigEntriesRead lacks = w.ReadFile();
+  const std::vector<sync::EntryStep> gone = w.Plan(lacks, "\"large\"");
+  Check(lacks.folder_changed && gone.size() == 1 && gone.front().question == sync::EntryStep::Question::kGone && gone.front().action == sync::EntryStep::Action::kNone, "what an older copy lacks is asked");
+  // Rows that came to the vault since are asked as well, and without the rows nothing is said of them.
+  Write(w.Config().AppendASCII(sync::kConfigMarkerName), old_marker);
+  w.known = known("vault");
+  w.known->rows = std::vector<std::string>{kSize, "cfg.set.peek.dim"};
+  Check(w.ReadFile().notes.entries.size() == 2, "of every row the vault has");
+  w.known = known("vault");
+  w.known->rows.reset();
+  const sync::EntryNotes no_rows = w.Kept();
+  Check(!w.ReadFile().problem.empty() && w.Kept() == no_rows, "and with no word of the rows nothing is done");
+  Write(w.File(), kOld);
+
+  // The folder is exchanged between the read and the write.
+  w.known = known("vault");
+  read = w.ReadFile();
+  const sync::EntryNotes before = w.Kept();
+  Write(w.Config().AppendASCII(sync::kConfigMarkerName), old_marker);
+  const ConfigEntriesWritten late = w.WriteSteps(read, w.Plan(read, "\"compact\""));
+  Check(late.result.outcome == sync::EntryWrite::kChanged && w.Kept() == before && Read(w.File()) == kOld, "with another marker by now nothing is noted or written");
+
+  // So it is with a copy that has the very marker: what is noted would be of the file that was read, and that one is not there.
+  w.known = known("vault");
+  read = w.ReadFile();
+  const sync::EntryNotes unmoved = w.Kept();
+  const std::string its_marker = Read(w.Config().AppendASCII(sync::kConfigMarkerName));
+  Check(base::Move(w.Config(), w.Home().AppendASCII("aside")) && Write(w.File(), kNew) && Write(w.Config().AppendASCII(sync::kConfigMarkerName), its_marker), "a copy, with another setting");
+  Check(w.WriteSteps(read, w.Plan(read, "\"compact\"")).result.outcome == sync::EntryWrite::kChanged && w.Kept() == unmoved, "another folder with the same marker is another one");
+  Check(base::DeletePathRecursively(w.Config()) && base::Move(w.Home().AppendASCII("aside"), w.Config()), "the first one is back");
+
+  // Another vault.
+  w.known = known("another");
+  const ConfigEntriesRead another = w.ReadFile();
+  Check(another.settled && another.notes.vault == "another" && another.notes.entries.empty(), "another vault has nothing in common with this folder yet");
+
+  // A marker that cannot be read is no answer.
+  const base::FilePath name = w.Config().AppendASCII(sync::kConfigMarkerName);
+  Check(base::DeleteFile(name) && base::CreateDirectory(name), "something else has the marker's name");
+  const sync::EntryNotes unmarked = w.Kept();
+  w.known = known("another");
+  const ConfigEntriesRead unread = w.ReadFile();
+  Check(unread.problem.find("could not be read") != std::string::npos && !unread.settled && w.Kept() == unmarked, "then nothing is done: " + unread.problem);
+  Check(base::DeleteFile(name), "it goes");
+
+  // No folder, with something in common.
+  w.known = known("another");
+  read = w.ReadFile();
+  Check(w.WriteSteps(read, w.Plan(read, "\"compact\"")).notes.entries.size() == 1, "the same on both sides again");
+  const sync::EntryNotes kept = w.Kept();
+  Check(base::Move(w.Config(), w.Home().AppendASCII("away")), "the folder goes");
+  w.known = known("another");
+  const ConfigEntriesRead away = w.ReadFile();
+  Check(!away.problem.empty() && !away.settled && w.Kept() == kept && !base::PathExists(w.Config()), "a folder that is not there is not one without settings: " + away.problem);
+}
+
+void WhatWasLeftIsTold() {
+  constexpr char kBeside[] = ".crescent-tmp-0123456789abcdef";
+  World w;
+  Write(w.File(), kOld);
+  w.Start(w.Options());
+  const base::FilePath old_folder = w.Home().AppendASCII("old");
+  const std::string left = old_folder.AppendASCII(kBeside).value();
+  Write(old_folder.AppendASCII(kBeside), "a save");
+  w.Agree();
+  sync::EntryNotes noted = w.Kept();
+  noted.vault = "vault";
+  noted.device = "device";
+  noted.config_folder = old_folder.value();
+  noted.intents[kFile] = sync::EntryIntent{Version(kOld), Version(kNew), kBeside, {{kSize, Version("\"large\"")}}, "", "", old_folder.value(), "1.2"};
+  w.Keep(std::move(noted));
+  const sync::EntryNotes before = w.Kept();
+  const ConfigEntriesKnown here = w.Known();
+  w.known = At(here, "vault");
+  const ConfigEntriesRead tells = w.ReadFile();
+  Check(tells.tell == std::vector<std::string>{left} && !tells.settled && w.Kept() == before && crescent::ReadFolderMarker(w.Config()).kind == crescent::FolderMarkerRead::Kind::kAbsent,
+        "it is told first, and nothing else is done");
+  w.known = At(here, "vault", {left});
+  const ConfigEntriesRead told = w.ReadFile();
+  Check(told.settled && told.tell.empty() && told.left == std::vector<std::string>{left} && w.Kept().intents.empty(), "once it was told the notes are taken to this folder, and it is still there");
+  w.known = At(w.Kept().id.empty() ? here : ConfigEntriesKnown(), "vault", {left});
+  w.known->checkpoint = sync::EntryCheckpoint{w.Kept().id, w.Kept().count};
+  w.known->rows.emplace();
+  Check(base::Move(old_folder, w.Home().AppendASCII("unplugged")) && w.ReadFile().left == std::vector<std::string>{left}, "also while its folder is not there: it may come back");
+  Check(base::Move(w.Home().AppendASCII("unplugged"), old_folder) && base::DeleteFile(old_folder.AppendASCII(kBeside)) && w.ReadFile().left.empty(), "until the file is gone from there");
+}
+
+void TheSavesAreListed() {
+  World w;
+  Write(w.File(), kOld);
+  w.Start(w.Options());
+  w.known = At(ConfigEntriesKnown(), "vault");
+  w.known->rows.emplace();
+  Check(w.ReadFile().saves.empty(), "no save is out of place");
+  crescent::ConfigSaves list;
+  Check(list.List(w.Config(), kFile).empty() && list.reads() == 0, "and no folder is read for it");
+  const base::Time noon = base::Time::Now();
+  std::vector<std::string> made;  // the newest first
+  auto set_aside = [&](int number) {
+    const std::string name = "save" + std::to_string(number);
+    Write(w.Config().AppendASCII(name), name);
+    made.insert(made.begin(), crescent::MoveToConfigBackups(w.Config(), name, kFile, crescent::ConfigMoved::kSave, noon + base::Seconds(number / 2)));  // two of each time
+  };
+  const auto newest = [&](size_t count) { return std::vector<std::string>(made.begin(), made.begin() + static_cast<std::ptrdiff_t>(std::min(count, made.size()))); };
+  for (int number = 0; number < 2; ++number) set_aside(number);
+  Write(w.Config().AppendASCII("three"), "three");
+  Check(!crescent::MoveToConfigBackups(w.Config(), "three", kFile, crescent::ConfigMoved::kReplaced, noon).empty(), "a replaced file is kept too");
+  Check(list.List(w.Config(), kFile) == made && Read(w.Config().AppendASCII(made.front())) == "save1", "the saves are listed by where they are, the newest first, and no replaced file");
+  for (int number = 2; number < 25; ++number) set_aside(number);
+  const std::vector<std::string> twenty = list.List(w.Config(), kFile);
+  Check(twenty.size() == 20 && twenty == newest(20) && Read(w.Config().AppendASCII(twenty.front())) == "save24", "of more than twenty the newest are");
+
+  // The folder is read again only when something in it changed.
+  const int reads = list.reads();
+  Check(list.List(w.Config(), kFile) == twenty && list.List(w.Config(), kFile) == twenty && list.reads() == reads, "nothing changed: it is not read again");
+  Check(base::DeleteFile(w.Config().AppendASCII(made.front())), "the person takes the newest");
+  made.erase(made.begin());
+  Check(list.List(w.Config(), kFile) == newest(20) && list.reads() == reads + 1, "one that the person took is not listed, and the next one is");
+  Check(base::DeletePathRecursively(w.Config().AppendASCII(made.back()).DirName()), "and the oldest, with its folder");
+  Check(list.List(w.Config(), kFile) == newest(20) && list.reads() == reads + 2, "a change of the folder itself is seen");
+  set_aside(60);
+  Check(list.List(w.Config(), kFile) == newest(20) && list.reads() == reads + 3 && w.ReadFile().saves == newest(20), "and a new one is there");
+  Check(crescent::ConfigSaves().List(w.Config(), "links.toml").empty() && list.List(w.Config(), "links.toml").empty() && list.List(w.Config(), kFile) == newest(20), "another file has its own");
+  const base::FilePath saves = w.Config().AppendASCII(sync::kConfigBackupsFolderName).AppendASCII("saves");
+  Check(base::Move(saves, w.Home().AppendASCII("elsewhere")) && base::CreateSymbolicLink(w.Home().AppendASCII("elsewhere"), saves) && list.List(w.Config(), kFile).empty(), "and no link is followed");
+}
+
+// What has a date for its name and holds no save is looked at once, and no more of them than a fixed number.
+void TheListOfTheSavesIsBounded() {
+  World w;
+  const base::FilePath saves = w.Config().AppendASCII(sync::kConfigBackupsFolderName).AppendASCII("saves").AppendASCII(kFile);
+  // The later the greater the number: 2027-01-01, at so many hours and minutes.
+  const auto name = [](int number) {
+    const auto two = [](int value) { return std::string(value < 10 ? "0" : "") + std::to_string(value); };
+    return "20270101-" + two(number / 60) + two(number % 60) + "00-000";
+  };
+  const auto path = [&](int number) { return "config-backups/saves/settings.toml/" + name(number) + "/settings.toml"; };
+  const auto save = [&](int number) { Write(w.Config().AppendASCII(path(number)), "a save"); };
+  for (const int number : {1, 2, 3}) save(number);
+  // A plain file, a link, an empty folder, and one with something else in it.
+  Write(saves.AppendASCII(name(10)), "a file");
+  Check(base::CreateSymbolicLink(saves.AppendASCII(name(1)), saves.AppendASCII(name(11))) && base::CreateDirectory(saves.AppendASCII(name(12))), "names that hold nothing");
+  Write(saves.AppendASCII(name(13)).AppendASCII("notes.txt"), "the person's own");
+  crescent::ConfigSaves list;
+  int asked = 0;
+  const crescent::fs::FaultHook hook = [&](const std::string& op, const std::string&) {
+    asked += op != "readdir";
+    return 0;
+  };
+  const crescent::fs::ScopedFaults faults(&hook);
+  const auto listed = [&] {
+    asked = 0;
+    return list.List(w.Config(), kFile);
+  };
+  const std::vector<std::string> three = {path(3), path(2), path(1)};
+  Check(listed() == three && list.reads() == 1, "the saves are listed, and nothing else");
+  Check(listed() == three && listed() == three && list.reads() == 1, "and what holds none is not looked into again");
+  Check(base::DeleteFile(saves.AppendASCII(name(10))) && listed() == three && list.reads() == 2, "a name that goes is a change");
+  save(12);
+  Check(listed() == std::vector<std::string>({path(12), path(3), path(2), path(1)}) && list.reads() == 3, "so is a save that comes into an empty folder");
+  // Many of them: fifty more, and the saves are still among the newest sixty.
+  for (int number = 100; number < 150; ++number) Check(base::CreateDirectory(saves.AppendASCII(name(number))), "an empty folder");
+  Check(listed().size() == 4 && list.reads() == 4, "behind fifty that are empty they are still found");
+  for (int number = 150; number < 1100; ++number) {
+    if (!base::CreateDirectory(saves.AppendASCII(name(number)))) Check(false, "an empty folder");
+  }
+  Check(listed().empty() && list.reads() == 5, "of a thousand only the newest are looked at");
+  Check(!crescent::fs::FaultsAvailable() || (asked > 60 && asked < 400), "each once: " + std::to_string(asked));
+  Check(listed().empty() && list.reads() == 5 && (!crescent::fs::FaultsAvailable() || (asked > 60 && asked < 80)), "and as long as nothing changes a round costs one question for each of those: " + std::to_string(asked));
+  save(2000 - 600);
+  Check(listed() == std::vector<std::string>{path(1400)} && list.reads() == 6, "a new save is seen all the same");
+}
+
+// Right before each command the file is looked at once more.
+void TheSendIsLookedAt() {
+  constexpr char kNone[] = "# mine\n";
+  auto in_step = [](World& w) {
+    Write(w.File(), kOld);
+    w.Start(w.Options());
+    w.known = At(ConfigEntriesKnown(), "vault");
+    w.known->rows.emplace();
+    ConfigEntriesRead read = w.ReadFile();
+    w.WriteSteps(read, w.Plan(read, "\"compact\""));  // the same on both sides
+    w.known = At(ConfigEntriesKnown(), "vault");
+    w.known->checkpoint = sync::EntryCheckpoint{w.Kept().id, w.Kept().count};
+    w.known->rows = std::vector<std::string>{kSize};
+  };
+  auto step_of = [](const char* here, sync::EntryStep::Action action) {
+    sync::EntryStep step;
+    step.key = kSize;
+    step.action = action;
+    step.here = *here ? Version(here) : std::string();
+    step.record = Version("\"compact\"");
+    step.record_seq = 1;
+    return step;
+  };
+  const sync::EntryStep value = step_of("\"large\"", sync::EntryStep::Action::kSend), removal = step_of("", sync::EntryStep::Action::kSendDeletion);
+  struct Late {
+    const char* name;
+    const char* read;  // the file at the read
+    const char* then;  // and at the send
+    raw_ptr<const sync::EntryStep> step;
+    bool goes;
+  };
+  const std::vector<Late> all = {{"a value that is still there", kNew, kNew, &value, true},
+                                 {"with another line edited", kNew, "# mine\n[appearance]\ntab_size = \"large\"\n[peek]\ndim = \"strong\"\n", &value, true},
+                                 {"a value that was undone", kNew, kOld, &value, false},
+                                 {"a value that was taken out", kNew, kNone, &value, false},
+                                 {"a removal that still is one", kNone, kNone, &removal, true},
+                                 {"a removal that was undone", kNone, kOld, &removal, false},
+                                 {"a file with a mistake", kNone, "[appearance\n", &removal, false}};
+  for (const Late& late : all) {
+    World w;
+    in_step(w);
+    Write(w.File(), late.read);
+    const ConfigEntriesRead read = w.ReadFile();
+    Write(w.File(), late.then);
+    const sync::EntryNotes before = w.Kept();
+    const std::string name = late.name;
+    auto token = base::MakeRefCounted<crescent::ConfigEntriesCancel>(std::in_place, false);
+    const std::function<bool()> last = crescent::ConfigEntryStillSends(w.Config(), kFile, read.file.folder, read.notes.marker, *late.step, token);
+    Check(last() == late.goes, name + ": the last look, after the pull, says the same");
+    const crescent::ConfigEntryNotes noted = w.NoteSend(read, *late.step);
+    Check(last() == late.goes, name + ": also once it is noted");
+    token->data.store(true);
+    Check(!last(), name + ": and nothing is sent for a pass that was given up");
+    if (late.goes) {
+      Check(noted.problem.empty() && !noted.changed && noted.notes == w.Kept() && noted.notes.entries.at(kSize).sent && noted.notes.count > before.count, name + ": it is noted, and may be sent");
+    } else {
+      Check(noted.problem.empty() && noted.changed && noted.notes == sync::EntryNotes() && w.Kept() == before, name + ": nothing is noted, so nothing is sent");
+    }
+  }
+  World w;
+  in_step(w);
+  Write(w.File(), kNew);
+  const ConfigEntriesRead read = w.ReadFile();
+  const sync::EntryNotes before = w.Kept();
+  const std::function<bool()> last = crescent::ConfigEntryStillSends(w.Config(), kFile, read.file.folder, read.notes.marker, value, base::MakeRefCounted<crescent::ConfigEntriesCancel>(std::in_place, false));
+  Check(last(), "all is as it was read");
+  auto left_out = [&](const std::string& name) {
+    const crescent::ConfigEntryNotes noted = w.NoteSend(read, value);
+    Check(noted.problem.empty() && noted.changed && w.Kept() == before, name + ": nothing is sent from it");
+    Check(!last(), name + ": nor after the pull");
+  };
+  auto given_up = base::MakeRefCounted<crescent::ConfigEntriesCancel>(std::in_place, true);
+  Check(w.NoteSend(read, value, kFile, given_up).changed && w.Kept() == before, "nor for a pass that was given up");
+  const base::FilePath mark = w.Config().AppendASCII(sync::kConfigMarkerName), aside = w.Home().AppendASCII("aside");
+  const std::string marker = Read(mark);
+  Check(base::Move(w.Config(), aside) && Write(w.File(), kNew) && Write(mark, marker), "a copy of the folder");
+  left_out("a copy in the folder's place");
+  Check(base::DeletePathRecursively(w.Config()), "none");
+  left_out("no folder");
+  Check(base::Move(aside, w.Config()) && base::DeleteFile(mark), "the same folder without its marker");
+  left_out("a folder without the marker");
+  Check(base::CreateDirectory(mark), "something else has the marker's name");
+  const crescent::ConfigEntryNotes unread = w.NoteSend(read, value);
+  Check(!unread.problem.empty() && unread.notes == sync::EntryNotes() && w.Kept() == before, "a marker that cannot be read is a problem");
+  Check(!last(), "and nothing is sent then");
+  Check(base::DeleteFile(mark) && Write(mark, marker) && !w.NoteSend(read, value).changed && w.Kept() != before, "with all as it was it goes");
+  // Notes that the caller cannot vouch for.
+  w.known->checkpoint = sync::EntryCheckpoint{std::string(32, 'f'), 1};
+  const crescent::ConfigEntryNotes foreign = w.NoteSend(read, value);
+  Check(!foreign.problem.empty() && foreign.notes == sync::EntryNotes(), "other notes are not changed, and not handed back");
+}
+
+// A look that is reached only after its pass was given up changes nothing.
+void AReadGivenUp() {
+  World w;
+  Write(w.File(), kOld);
+  w.Start(w.Options());
+  w.known = At(ConfigEntriesKnown(), "vault");
+  w.known->rows.emplace();
+  auto cancel = base::MakeRefCounted<crescent::ConfigEntriesCancel>(std::in_place, true);
+  const ConfigEntriesRead refused = w.ReadFile(kFile, cancel);
+  Check(!refused.problem.empty() && !refused.settled && !base::PathExists(w.NotesFile()) && !base::PathExists(w.Config().AppendASCII(sync::kConfigMarkerName)), "no notes and no marker are made");
+  cancel->data.store(false);
+  Check(w.ReadFile(kFile, cancel).settled && base::PathExists(w.NotesFile()), "one that was not is");
+}
+
+void OneWrite() {
+  World w;
+  Write(w.File(), kOld);
+  w.Agree();
+  ConfigServiceOptions options = w.Options();
+  options.history_data_folder = w.Data();
+  w.Start(std::move(options));
+  const ConfigEntriesRead read = w.ReadFile();
+  auto cancel = base::MakeRefCounted<crescent::ConfigEntriesCancel>(std::in_place, true);
+  const sync::EntryNotes before = w.Kept();
+  const ConfigEntriesWritten refused = w.WriteSteps(read, w.Plan(read, "\"large\""), kFile, cancel);
+  Check(refused.problem.empty() && refused.result.outcome == sync::EntryWrite::kChanged && Read(w.File()) == kOld && w.Kept() == before, "a write that was given up is not made, and not noted");
+  cancel->data.store(false);
+  Check(w.WriteSteps(read, w.Plan(read, "\"large\""), kFile, cancel).result.outcome == sync::EntryWrite::kWritten && Read(w.File()) == kNew, "one that was not is");
+  std::string newest;
+  Check(WaitUntil([&] {
+          const crescent::ConfigHistoryRows rows = crescent::ReadConfigHistoryRows(w.Data(), 1);
+          newest = rows.rows.empty() ? "nothing" : rows.rows.front().files + " by " + rows.rows.front().source;
+          return !rows.rows.empty();
+        }) && newest == "settings.toml by sync",
+        "and the history has it as sync's: " + newest);
+}
+
+void SendingMakesNoFolder() {
+  World w;
+  w.Start(w.Options());
+  w.known = At(ConfigEntriesKnown(), "vault");
+  w.known->rows.emplace();
+  const ConfigEntriesRead read = w.ReadFile();
+  Check(read.settled && read.file.state == sync::EntryFileState::kNotThere && read.notes.marker.empty(), "no folder, and so no marker");
+  sync::EntryStep step;
+  step.key = kSize;
+  step.action = sync::EntryStep::Action::kSendDeletion;
+  const ConfigEntriesWritten written = w.WriteSteps(read, {step});
+  Check(written.result.outcome == sync::EntryWrite::kNothing && !base::PathExists(w.Config()), "a step that only sends makes no folder");
+}
+
+// The marker is renewed when the file has its new text, and not before: no moment has the old settings with the marker of now, which a backup of it would pass by.
+void TheMarkerIsLast() {
+  if (!crescent::fs::FaultsAvailable()) return;  // an official build
+  World w;
+  Write(w.File(), kOld);
+  w.Start(w.Options());
+  w.known = At(ConfigEntriesKnown(), "vault");
+  w.known->rows.emplace();
+  auto know = [&] {
+    w.known = At(ConfigEntriesKnown(), "vault");
+    w.known->checkpoint = sync::EntryCheckpoint{w.Kept().id, w.Kept().count};
+    w.known->rows = std::vector<std::string>{kSize};
+  };
+  ConfigEntriesRead read = w.ReadFile();
+  Check(w.WriteSteps(read, w.Plan(read, "\"compact\"")).result.outcome == sync::EntryWrite::kNothing, "in step");
+  know();
+  read = w.ReadFile();
+  const base::FilePath name = w.Config().AppendASCII(sync::kConfigMarkerName);
+  const std::string old_marker = Read(name);
+
+  // Every state of the folder, as the file system is asked for each thing. The marker's rename fails at first.
+  std::vector<std::pair<std::string, std::string>> states;
+  bool fails = true;
+  const crescent::fs::FaultHook hook = [&](const std::string& op, const std::string& path) {
+    const std::pair<std::string, std::string> now{Read(w.File()), Read(name)};
+    if (states.empty() || states.back() != now) states.push_back(now);
+    return fails && op == "rename" && path.find(sync::kConfigMarkerTempPrefix) != std::string::npos ? EIO : 0;
+  };
+  crescent::ConfigSaves saves;
+  auto settle = [&] {
+    know();
+    const crescent::fs::ScopedFaults faults(&hook);
+    return crescent::ReadConfigEntries(w.Config(), kFile, w.NotesFile(), w.Known(), &saves);
+  };
+  ConfigEntriesWritten written;
+  {
+    const crescent::fs::ScopedFaults faults(&hook);
+    written = crescent::WriteConfigEntries(w.Config(), kFile, w.NotesFile(), read, w.Plan(read, "\"large\""), /*cancel=*/nullptr);
+  }
+  Check(written.result.outcome == sync::EntryWrite::kWritten && !written.result.settled && Read(w.File()) == kNew && Read(name) == old_marker, "the file is written, and the marker could not be");
+  Check(w.Kept().intents.size() == 1 && w.Kept().entries.at(kSize).base == Version("\"compact\"") && written.notes == w.Kept(), "so the notes still have the write as under way");
+  const ConfigEntriesRead unmarked = settle();
+  Check(!unmarked.settled && unmarked.problem.find("could not be written") != std::string::npos && w.Kept().intents.size() == 1, "nothing is planned as long as it cannot, and that is said: " + unmarked.problem);
+  fails = false;
+  const ConfigEntriesRead settled = settle();
+  Check(settled.settled && settled.problem.empty() && !settled.folder_changed && settled.notes == w.Kept() && settled.notes.intents.empty() && settled.notes.entries.at(kSize).base == Version("\"large\""),
+        "the next look finishes it");
+  Check(crescent::ReadFolderMarker(w.Config()).marker == settled.notes.marker && Read(name) != old_marker, "with a new marker");
+
+  // The same without a failure, back to the old value.
+  const std::string before = Read(name);
+  states.clear();
+  {
+    const crescent::fs::ScopedFaults faults(&hook);
+    written = crescent::WriteConfigEntries(w.Config(), kFile, w.NotesFile(), settled, w.Plan(settled, "\"compact\""), /*cancel=*/nullptr);
+  }
+  Check(written.result.outcome == sync::EntryWrite::kWritten && written.result.settled && crescent::ReadFolderMarker(w.Config()).marker == written.notes.marker, "a write renews it");
+  Check(states == std::vector<std::pair<std::string, std::string>>{{kNew, before}, {kOld, before}, {kOld, Read(name)}}, "the file first, and then the marker: " + std::to_string(states.size()));
+
+  // A copy of the folder, with the very marker, gets the place after the file was written: the marker of that one stays.
+  know();
+  read = w.ReadFile();
+  const std::string third = Read(name);
+  const base::FilePath copy = w.Home().AppendASCII("copy"), away = w.Home().AppendASCII("away");
+  Write(copy.AppendASCII(kFile), kOld);
+  Write(copy.AppendASCII(sync::kConfigMarkerName), third);
+  {
+    bool exchanged = false, swapped = false;
+    const crescent::fs::FaultHook hook_copy = [&](const std::string& op, const std::string& path) {
+      exchanged = exchanged || op == "exchange";
+      // (The flush of the config folder after the old file is in config-backups/ is the last thing before the marker.)
+      if (exchanged && !swapped && op == "fsync" && path == w.Config().value()) swapped = base::Move(w.Config(), away) && base::Move(copy, w.Config());
+      return 0;
+    };
+    const crescent::fs::ScopedFaults faults(&hook_copy);
+    written = crescent::WriteConfigEntries(w.Config(), kFile, w.NotesFile(), read, w.Plan(read, "\"large\""), /*cancel=*/nullptr);
+    Check(swapped, "a copy has the place");
+  }
+  Check(written.result.outcome == sync::EntryWrite::kWritten && !written.result.settled && Read(name) == third && Read(w.File()) == kOld && w.Kept().intents.size() == 1, "the marker of another folder is not renewed");
+  Check(base::DeletePathRecursively(w.Config()) && base::Move(away, w.Config()), "the first one is back");
+  Check(settle().settled && Read(w.File()) == kNew && Read(name) != third, "and is marked then");
+  know();
+  read = w.ReadFile();
+  Check(w.WriteSteps(read, w.Plan(read, "\"compact\"")).result.settled, "and back to the old value");
+
+  // An older copy was put back, and the notes cannot be saved: the old marker stays until they say that the folder is another.
+  know();
+  Write(w.File(), kNew);
+  Write(name, before);
+  const sync::EntryNotes noted = w.Kept();
+  {
+    const crescent::fs::FaultHook no_notes = [&](const std::string& op, const std::string& path) { return op == "rename" && path.find("notes.json") != std::string::npos ? EIO : 0; };
+    const crescent::fs::ScopedFaults faults(&no_notes);
+    const ConfigEntriesRead unsaved = crescent::ReadConfigEntries(w.Config(), kFile, w.NotesFile(), w.Known(), &saves);
+    Check(!unsaved.problem.empty() && !unsaved.settled && Read(name) == before && w.Kept() == noted, "notes that could not be saved leave the marker as it was: " + unsaved.problem);
+  }
+  const ConfigEntriesRead changed = settle();
+  Check(changed.settled && changed.folder_changed && changed.notes.entries.at(kSize).base == sync::kEntryUnsure && crescent::ReadFolderMarker(w.Config()).marker == changed.notes.marker, "so the next look still sees it");
+  fails = true;
+  Write(name, before);
+  const ConfigEntriesRead twice = settle();
+  Check(twice.folder_changed && !twice.settled && !twice.problem.empty() && w.Kept().marker == twice.notes.marker && Read(name) == before, "notes that were saved without the marker");
+  fails = false;
+  Check(settle().folder_changed, "see it again too");
+}
+
+// Another folder gets the place of the config folder while a write is made: nothing of it is copied or moved, and what the write left is settled when the first one is back.
+void AnotherFolderDuringAWrite() {
+  if (!crescent::fs::FaultsAvailable()) return;  // an official build
+  for (const std::string& at : {std::string("fsync"), std::string("exchange")}) {
+    World w;
+    Write(w.File(), kOld);
+    w.Agree();
+    w.Start(w.Options());
+    const ConfigEntriesRead read = w.ReadFile();
+    const base::FilePath other = w.Home().AppendASCII("other"), away = w.Home().AppendASCII("away");
+    Write(other.AppendASCII(kFile), kNew);
+    std::string beside;
+    const crescent::fs::FaultHook hook = [&](const std::string& op, const std::string& path) {
+      if (op != at || !beside.empty()) return 0;
+      // (Its own file with the very name, so that a move by the path would take it.)
+      beside = op == "exchange" ? base::FilePath(path).BaseName().value() : "none";
+      Write(other.AppendASCII(beside), "of another");
+      Check(base::Move(w.Config(), away) && base::Move(other, w.Config()), at + ": another folder has the place");
+      return 0;
+    };
+    ConfigEntriesWritten written;
+    {
+      const crescent::fs::ScopedFaults faults(&hook);
+      written = crescent::WriteConfigEntries(w.Config(), kFile, w.NotesFile(), read, w.Plan(read, "\"large\""), /*cancel=*/nullptr);
+    }
+    Check(Read(w.File()) == kNew && Read(w.Config().AppendASCII(beside)) == "of another" && !base::PathExists(w.Config().AppendASCII(sync::kConfigBackupsFolderName)), at + ": nothing in it is touched");
+    Check(base::Move(w.Config(), other) && base::Move(away, w.Config()), at + ": the first one is back");
+    if (at == "fsync") {
+      Check(written.result.outcome == sync::EntryWrite::kNoCopy && Read(w.File()) == kOld && w.Kept().intents.empty(), "without a copy of the very file nothing is written");
+    } else {
+      Check(written.result.outcome == sync::EntryWrite::kWritten && !written.result.settled && w.Kept().intents.size() == 1, "what was replaced could not be moved, and the notes know it");
+      const ConfigEntriesRead back = w.ReadFile();
+      Check(back.settled && Read(w.File()) == kNew && w.Copies("replaced") == std::vector<std::string>{std::string("settings.toml:") + kOld}, "it is moved when the folder is back");
+    }
+  }
+}
+
+// An older copy of the folder gets its place at each call of the file system after the folder's marker was looked at. The copy keeps its own marker and gets no other file, the notes are not
+// saved for it while the marker is written, and what is read or written is never a mix of the two. The next look knows it for what it is.
+void AFolderInThePlaceGetsNoMarker() {
+  if (!crescent::fs::FaultsAvailable()) return;  // an official build
+  for (const std::string& way : {std::string("a first look"), std::string("a look"), std::string("a look at a changed folder"), std::string("a plan with nothing to write"), std::string("a take")}) {
+    int during_the_marker = 0;
+    bool ended = false;
+    for (int at = 1; !ended; ++at) {
+      const std::string name = way + ", call " + std::to_string(at);
+      World w;
+      Write(w.File(), kOld);
+      const base::FilePath marker = w.Config().AppendASCII(sync::kConfigMarkerName), other = w.Home().AppendASCII("other");
+      crescent::ConfigSaves saves;
+      auto look = [&] {
+        ConfigEntriesKnown known = At(ConfigEntriesKnown(), "vault");
+        if (const sync::EntryNotes kept = w.Kept(); !kept.id.empty()) known.checkpoint = sync::EntryCheckpoint{kept.id, kept.count};
+        known.rows = way == "a first look" ? std::vector<std::string>() : std::vector<std::string>{kSize};
+        return crescent::ReadConfigEntries(w.Config(), kFile, w.NotesFile(), known, &saves);
+      };
+      auto write = [&](const ConfigEntriesRead& read, const std::string& value) { return crescent::WriteConfigEntries(w.Config(), kFile, w.NotesFile(), read, w.Plan(read, value), /*cancel=*/nullptr); };
+      ConfigEntriesRead read;
+      std::string older;
+      if (way != "a first look") {
+        read = look();
+        older = Read(marker);
+        if (way != "a plan with nothing to write") {
+          write(read, "\"compact\"");
+          read = look();
+          Check(Read(marker) != older, name + ": the copy is an older one");
+        } else {
+          older.replace(0, 1, older[0] == 'a' ? "b" : "a");  // (there is no older one yet: another folder's)
+        }
+        Write(other.AppendASCII(sync::kConfigMarkerName), older);
+      }
+      if (way == "a look at a changed folder") Write(marker, std::string(32, 'c') + " 1\n");
+      Write(other.AppendASCII(kFile), kNew);
+      const sync::EntryNotes before = w.Kept();
+      int calls = 0;
+      bool seen = false, swapped = false, in_the_marker = false;
+      const crescent::fs::FaultHook hook = [&](const std::string& op, const std::string& path) {
+        if (seen && !swapped && ++calls == at) {
+          swapped = base::Move(w.Config(), w.Home().AppendASCII("away")) && base::Move(other, w.Config());
+          in_the_marker = op == "rename" && path.find(sync::kConfigMarkerTempPrefix) != std::string::npos;
+        }
+        seen = seen || path == marker.value();
+        return 0;
+      };
+      ConfigEntriesRead got;
+      ConfigEntriesWritten written;
+      const bool writes = way == "a plan with nothing to write" || way == "a take";
+      {
+        const crescent::fs::ScopedFaults faults(&hook);
+        if (writes) written = write(read, way == "a take" ? "\"large\"" : "\"compact\"");
+        else got = look();
+      }
+      ended = !swapped;
+      if (ended) {
+        Check(at > 5, name + ": there were calls");
+        continue;
+      }
+      Check(Read(marker) == older && base::PathExists(marker) == !older.empty() && Read(w.File()) == kNew, name + ": the folder that is there now is as it was");
+      base::FileEnumerator all(w.Config(), true, base::FileEnumerator::FILES);
+      int files = 0;
+      for (base::FilePath path = all.Next(); !path.empty(); path = all.Next()) ++files;
+      // (A copy that is kept of the old text can land in it: it is no file of the person's.)
+      Check(files == (older.empty() ? 1 : 2) || way == "a take", name + ": with no other file: " + std::to_string(files));
+      if (!writes) Check(!got.settled || got.file.text == kOld, name + ": the notes of one folder do not go with the file of the other");
+      if (in_the_marker) {
+        ++during_the_marker;
+        const std::string& problem = writes ? written.problem : got.problem;
+        if (way == "a take") {
+          Check(!written.result.settled && w.Kept().intents.size() == 1 && w.Kept().marker == before.marker, name + ": the write stays under way in the notes");
+        } else {
+          Check(problem.find("in the place of this one") != std::string::npos, name + ": and that is said: " + problem);
+          if (way != "a look at a changed folder") Check(w.Kept() == before, name + ": the notes are as they were");
+        }
+      }
+      if (w.Kept().entries.empty()) continue;  // nothing was in common yet
+      const ConfigEntriesRead next = look();
+      Check(next.folder_changed || !next.settled, name + ": the next look does not take it for the first one");
+    }
+    Check(during_the_marker == (way == "a look" ? 0 : 1), way + ": also while the marker is written: " + std::to_string(during_the_marker));
+  }
 }
 
 // The notes are gone, or are the ones of before, and the person had taken the entry out.
@@ -457,12 +1145,12 @@ void AnotherFolder() {
   const ConfigEntriesRead read = w.ReadFile();
   const std::vector<sync::EntryStep> steps = w.Plan(read, "\"large\"");
   Check(base::Move(w.Config(), w.Home().AppendASCII("before")) && Write(w.File(), kOld), "another folder, with the same file");
-  const ConfigEntriesWritten written = crescent::WriteConfigEntries(w.Config(), kFile, w.NotesFile(), read, steps);
+  const ConfigEntriesWritten written = crescent::WriteConfigEntries(w.Config(), kFile, w.NotesFile(), read, steps, /*cancel=*/nullptr);
   Check(written.result.outcome == sync::EntryWrite::kChanged && written.result.settled && Read(w.File()) == kOld && w.Copies("replaced").empty(), "is not written into");
   Check(base::DeletePathRecursively(w.Config()), "gone");
   ConfigEntriesRead again = read;
   again.notes = w.Kept();
-  Check(crescent::WriteConfigEntries(w.Config(), kFile, w.NotesFile(), again, steps).result.outcome == sync::EntryWrite::kChanged && !base::PathExists(w.Config()), "and a folder that went is not made again for it");
+  Check(crescent::WriteConfigEntries(w.Config(), kFile, w.NotesFile(), again, steps, /*cancel=*/nullptr).result.outcome == sync::EntryWrite::kChanged && !base::PathExists(w.Config()), "and a folder that went is not made again for it");
 }
 
 // The nine settings arrive in one write while a mode is on, through the real config service, the file's layer above a Profile's preferences, real hook scripts and the real service of the
@@ -671,6 +1359,17 @@ int main(int argc, char** argv) {
   WhatIsLeftAlone();
   CutShort();
   TheNotesOnTheDiskCount();
+  TheFolderIsKnown();
+  WhatWasLeftIsTold();
+  TheSavesAreListed();
+  TheListOfTheSavesIsBounded();
+  TheSendIsLookedAt();
+  AReadGivenUp();
+  OneWrite();
+  SendingMakesNoFolder();
+  TheMarkerIsLast();
+  AnotherFolderDuringAWrite();
+  AFolderInThePlaceGetsNoMarker();
   LostNotes();
   AnotherFolder();
   NineArriveWithAModeOn();

@@ -19,6 +19,10 @@
 #include "base/files/file_path.h"
 #include "base/time/time.h"
 
+namespace crescent::fs {
+class Folder;
+}
+
 namespace crescent::sync_files {
 
 // ---- Every question this code asks of the file system ----
@@ -60,9 +64,10 @@ base::FilePath NewBackupPath(const base::FilePath& backups, base::Time now);
 // with one of them of that kind counts, and only such a one is dropped: one that a stop left empty is no copy, and neither is a folder or a link called settings.toml. If that cannot
 // be told of one, nothing is dropped. With `before`, one made at that time or later stays too, however many there are.
 // Of a copy that is dropped only those entries are removed (of an item that is a folder, that folder with all that is in it), and then its own folder when it is empty. What else
-// is there stays, in the folder it is in. All of it goes from the open folder of copies, so no link is followed on the way.
+// is there stays, in the folder it is in. All of it goes from the open folder of copies, so no link is followed on the way. `of` (may be null) is that folder, when the caller has it open: nothing
+// is dropped when another one is at the path once the copies there were looked at.
 void DropOldBackups(const base::FilePath& backups, const base::FilePath& made, size_t kept, Is kind, const std::vector<std::string>& holds,
-                    std::optional<base::Time> before = std::nullopt);
+                    std::optional<base::Time> before = std::nullopt, const fs::Folder* of = nullptr);
 
 }  // namespace crescent::sync_files
 

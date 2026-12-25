@@ -41,7 +41,7 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
 endif()
 target_link_libraries(crescent_sync_core PRIVATE crescent_config_core)
 if(UNIX)
-  target_sources(crescent_sync_core PRIVATE desktop_transport.cc entry_files.cc)
+  target_sources(crescent_sync_core PRIVATE desktop_transport.cc entry_files.cc entry_host.cc)
   target_link_libraries(crescent_sync_core PUBLIC crescent_fs_core)  # entry_files.h: the file layer, POSIX only
 endif()
 target_include_directories(crescent_sync_core PUBLIC ${CRESCENT_REPO_ROOT})
@@ -149,6 +149,12 @@ if(OpenSSL_FOUND AND NOT WIN32)
   target_sources(crescent_sync_entry_files_test PRIVATE $<TARGET_OBJECTS:crescent_fs_faults>)
   target_compile_options(crescent_sync_entry_files_test PRIVATE ${CRESCENT_STRICT})
   add_test(NAME crescent_sync_entry_files COMMAND crescent_sync_entry_files_test)
+  # Its passes (entry_host.h): computers with real files and a real Hub, driven one task at a time.
+  add_executable(crescent_sync_entry_host_test test/entry_host_test.cc)
+  target_link_libraries(crescent_sync_entry_host_test PRIVATE crescent_sync_test_crypto)
+  target_sources(crescent_sync_entry_host_test PRIVATE $<TARGET_OBJECTS:crescent_fs_faults>)
+  target_compile_options(crescent_sync_entry_host_test PRIVATE ${CRESCENT_STRICT})
+  add_test(NAME crescent_sync_entry_host COMMAND crescent_sync_entry_host_test)
 
   # Site icon records and the icon sync plan (SPEC 6.12, icon_sync.h).
   add_executable(crescent_sync_icon_test test/icon_sync_test.cc)

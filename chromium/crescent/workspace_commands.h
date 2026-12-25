@@ -223,6 +223,12 @@ inline constexpr int kSpaceRowScrollViewID = 2188;  // The row's scroll area.
 inline constexpr int kSidebarFooterViewID = 2186;
 inline constexpr int kModePillViewID = 2202;  // The mode that is on, hidden while none is.
 inline constexpr int kModeSettingViewId = 2247;  // Settings > Advanced > Mode: the popup, found again to keep the focus.
+// Settings > Customizations, for the same: the switch, and the buttons of the two questions.
+inline constexpr int kEntrySyncSwitchViewId = 2248;
+inline constexpr int kEntrySyncUseOthersViewId = 2249;
+inline constexpr int kEntrySyncUseHereViewId = 2250;
+inline constexpr int kEntrySyncRemoveViewId = 2251;
+inline constexpr int kEntrySyncPutBackViewId = 2252;
 std::unique_ptr<views::View> CreateSpaceSwitcher(BrowserWindowInterface* browser);
 void RefreshSpaceSwitcher(BrowserWindowInterface* browser);
 // The person scrolled the row (its scroll area's contents): it no longer brings the shown Space's icon into view by itself.

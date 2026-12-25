@@ -87,7 +87,8 @@ struct PublishRequest {
   bool keep_withdrawn = false;
   bool flush_to_drive = false;  // the new file is flushed as far as Folder::Flush goes, for a caller to whom the order on the disk matters
   bool may_link = true;         // step 5 may link and unlink where there is no rename that does not replace. false: `kNoExchange`, and nothing is written
-  // Tests only: runs after the last look and just before the exchange, rename or no-replace rename, with the temporary file's name. False makes the call fail there.
+  // Runs after the last look and just before the exchange, rename or no-replace rename, with the temporary file's name. False makes the call fail there: for a caller whose reason to write
+  // can go until then, and for tests.
   std::function<bool(const std::string& temp_name)> before_publish;
   // Runs after the temporary file is written, with its name, before step 4. False makes the call fail there (`kFailed`, the entry as it was). For a caller that must have on
   // record what is about to happen, and under which name (native/core/sync/entry_files.cc), and for tests.

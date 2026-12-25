@@ -1,5 +1,102 @@
 # Implementation status — 2026-11-13
 
+## Entry sync: the browser (2026-12-24, `docs/plans/v0.2/entry-sync.md` row 5, branch `v0.2/entry-sync-browser`)
+
+**With this row, settings sync.** It is built on row 3, so it is **not merged** until the owner allows the change of the specification (row 2). **Nothing of it was compiled with Chromium, and the live check never ran.** What could be tried without Chromium was: see Checks.
+
+**What was built.**
+- **The switch**, Settings > Account > **Sync my customizations**. It is off, and it is kept in Local State (`crescent.sync.customizations`). Only the button in Settings writes it. There is no key in `settings.toml`, no command, no action for mods and scripts.
+- **The passes** (`native/core/sync/entry_host.{h,cc}`, pure). A machine that gives one task at a time and is told the place anew with every answer. A pass: the vault's status, the queue sent if anything waits, the keys of the rows, the file and the notes, the rows once more, the write, the notes of what is sent, one command, the notes of what came of it. The rows are asked for again after the file was read. So a take is always from the row as it is then, and the number of a question's row is compared with the one that the person saw.
+- **The object in the browser** (`browser/entry_sync_host.{h,cc}`). It carries the tasks out: questions to the vault on the replica's sequence, files on the config service's.
+- **The card**: one line for the file, what is held and why, the two questions with their values and two buttons each, saves that are not in place, and what may still arrive after the switch went off.
+- **The theme host** keeps the account link when only this switch is on, and stops before the themes (`Place::link_on`). It stays the only one that adopts the link and offers a Move.
+- **The computer record** names `customizations` in `on`. The level `cfg` stays 1: nothing reads it.
+- **`config-status.json`** has `entrySync`: names, reasons, problems, no values.
+- **The history** has the kind "sync". The change is recorded with the text that was written, and not with what the file has a moment later.
+- **Who may ask.** `tests/entry_sync_callers_test.py` replaces `entry_sync_not_wired_test.py`. It fails when a file other than `entry_host` names the two actions, when anything but Settings writes the switch, and when a new place makes, answers or writes for entry sync.
+
+**After the review (2026-12-24).**
+- **What is sent is looked at right before.** Before, a plan that only sent was never compared with the file again, so a line that was put back after the read was still removed on all computers. Now the folder, its marker and the entry itself are checked on the config service's sequence before each command, also between two of one pass (`EntrySendHolds`). If anything differs, nothing goes out and all is planned again.
+- **One token for each pass.** Before, a task that was already posted could make a command or write a file after the switch went off. The token is shared by the UI, the config and the replica sequences. The switch, another link or party, a time-out and the end of the browser set it. It is asked right before the exchange of a file, and in the replica after its pull, right before the command is made (`CallTextWhile`, answer `NOT_WANTED`). A command that is in the queue by then follows the rule of the queue: it still goes out, and the card names it.
+- **A write that refused gives no notes.** The machine then keeps what it had. Its checkpoint moves only by notes that were checked, or by a save that was confirmed.
+- **An older copy of the config folder is asked about.** Before, what it lacked was taken for "never here" and written into it. The two are told apart by the notes: they had something in common with the vault for this path, and the marker that was found is missing, another or older. Then everything known and every row is unsure. With nothing in common it is the first use, which fills in without a question.
+- **An open write names its folder by device and number**, not only by path. In another folder at that path nothing is touched, the record stays, and the card says so.
+- **An answer is for one question**, by an id. The first press counts. A press for a question that was answered, or that is another one by now, does nothing. Found with it: a press between a plan and the end of its write was lost.
+- **The card** puts the focus back by the control's id, or on the switch when the question is gone. The answers have descriptions with the names of the settings. The text says that Crescent asks before it removes a setting from other computers.
+- **The list of saves** has the newest 20, and the folder is read again only when it changed.
+
+**After the second check (2026-12-24).**
+- **An edit during the pull is seen.** The vault pulls before it makes a command, and once more before it sends it. Only the token was asked after that, so a line that was put back in that time was still removed elsewhere. Now the file, its folder and the marker are looked at again after each of the two pulls (`EntryLastLook`, `EntryRows::HoldTo`), on the vault's own sequence. It waits for no other sequence. A command that was made and is not wanted any more is taken back: it goes out as one without an effect.
+- **Settling a write that was cut short asks the token** before it exchanges the files. If the pass was given up, the record stays for the next time.
+- **A move gives the pass up at once.** Entry sync now hears the notices of the Hub here and of a joined computer's sync. Both come before the freeze is queued. They come often, so nothing happens unless the place is another one than when the pass began (`PlaceMayHaveChanged`).
+- **The marker comes last.** A backup that is made during a write has the old marker, and is asked about when it is put back. Found with it: when an older copy was noticed and the notes could not be saved, the marker was new already, and the next look noticed nothing. Now the notes come first there.
+- **A folder that was put back ends every answer** that was given before, also when the read that found it timed out.
+- **The checkpoint moves only after the look at `changed`.**
+- **The copies go from the open folder.** A folder that takes the path during a write keeps all of its files (`MoveToConfigBackups`, `KeepConfigCopy`, `DropOldBackups`).
+- **The list of saves is bounded.** It looks at the newest 60 names with a date, and at one without a save in it only once.
+
+**After the third check (2026-12-24).**
+- **The Hub's own computer looks twice too.** Only a joined computer asked again after the second pull. An edit in that time was not seen on the Hub's own computer, and the older value went out.
+- **A no holds when the disk fails.** A command that was refused at the second look, and could not be taken back on the disk, was sent by the next ordinary sync. Now this process never sends it, and tries again to take it back. After a restart it goes out as something sent before the edit, and the edit follows it.
+- **The marker is written into the open folder**, and never by the path. Before the notes are saved the folder must still be the one at the path. Found with it: a folder that got the place between the look at the marker and the read of the file was read with the notes of the first one, so its old settings looked like edits.
+- **An answer is for one very folder.** A copy with the same marker is another one, and is asked anew.
+- **A write that puts a save of the person's back does not ask the token.** That is on purpose: given up there, the save would stay out of its place, and with the switch off for a long time.
+
+**Undo and sync.** An undo is an edit like any other. It is found after the quiet time, goes to the other computers, and they take it without a question when they had not changed the setting. It does not come back: a base moves with each write, so what was just taken is not sent, and what was just sent is not taken. The machine's test, a browser smoke and the live check each do this.
+
+**Changed in rows 1, 3 and 4**, each in its own commit:
+- `EntryWriteResult::text`: a write says what it wrote. The history and the quiet time need it.
+- `AskReplicaForEntries`: a computer bound by an early build answers `NOT_LINKED` until the same pair is accepted once more. This does it, once, for a single binding only.
+- `CallTextWhile` and `CallWhile` on the replica and the Hub's own computer: a command can be given up until the moment it is made.
+- `EntryIntent::folder_id`, and `WriteEntryFile` asks right before the exchange whether the write is still wanted.
+- `EntryMarkerHolds`: right before a base moves, the folder must still have its marker. Before, a folder exchanged between the read and the write was only noticed when the two had bases in common.
+
+**Found on the way.**
+- A pass of the theme host that did only the link's part cancelled itself and never adopted the link. The stand-in found it. It would have meant: with only this switch on, nothing ever syncs.
+- A pointer into a value that was gone, in `theme_sync_smoke`. It was there before.
+
+**Checks.**
+- `crescent_sync_entry_host` (new): three computers with real files and a real Hub. The switch, both questions, answers to values that changed, undo, a stop at every task, the link, another folder and another vault, a full library, a lost request, and seeded runs that must end with all computers equal and nothing on its way.
+- `entry_sync_smoke` (new), `config_entries_smoke`, `theme_sync_smoke` and `config_link_smoke` were run **against a stand-in of Chromium's `base` and preferences** with the real core. That says nothing about threads, about Views or about the build. All browser files were type-checked with Chromium's own headers, `settings_view.cc` only as an extract with the card.
+- `tests/entry_sync_wiring.test.mjs` holds the lines that no smoke reaches.
+- `tools/chromium-entry-sync-live-smoke.mjs`: two browsers, a headless Hub. Only its syntax was checked.
+
+**Built otherwise than planned, and cuts.**
+- **No `[sync] customizations` in `settings.toml`.** The plan had one. A file can be written by a script.
+- **Rows are asked for twice in a pass**, instead of a comparison of numbers before the write. A row that is written in the moment between the second answer and the write is taken in the next pass.
+- **Not on Windows.** Replacing a file safely is not built there.
+- **One file, nine settings.** Rules, menus and the rest are rows 6 and 7.
+- **The folder of another run** (a copy started beside the browser with the person's own folder) reads the switch as off.
+- **The list of saves that are not in place** is kept in Local State as well, and can miss one if the computer loses power at that moment. The files in `config-backups/saves/` are there all the same, and the card lists those.
+- **The card has no list of what arrived.** Changes has it.
+
+**Limits.**
+- An answer "use the others'" for one version, when a third has come meanwhile: the person gave up the local value, the replaced file is kept, and the third version is an ordinary later change.
+- A copied data folder takes the switch with it, as it does every setting; the new computer still has to be connected by a person.
+- An edit after the last look at the file, which is right before the command goes out, is an edit after a send. The next pass sends it.
+- A command that waits because the Hub cannot be reached follows the rule of the queue. The file is not looked at again when it goes out later.
+- A Hub that is turned off says so when it has stopped, not when it begins to. A command that was queued before is still made by it.
+- A folder with many saves: one that has 60 newer dated names before it is not listed. It is in `config-backups/saves/` all the same.
+- A device can have another number after a restart. So for an open write the same folder number and one of the write's own two files are enough. If the folder is gone for good, nothing of the file syncs until it is back, another path is used, or the notes are deleted. The manual says how.
+- When another question takes the place of an answered one under the same button, the focus stays on that button.
+
+**To look at in a real build**, because no smoke reaches it:
+- the card in light, dark and narrow windows, and that a button keeps the focus while the card is drawn again;
+- what VoiceOver says for the answer buttons, and where the focus is after an answer;
+- the switch off while a change waits because the Hub is away: the card names it, and it goes out when the Hub is back;
+- the switch off, and the browser quit, at the moment a change is being sent or written;
+- a press on a question whose value changes at that moment: nothing is written, and the question is asked anew;
+- the switch on while theme sync is off, with an account that was never adopted;
+- Settings of a private and of a Guest window: no card;
+- a Move of the Hub while a question is open;
+- quit while a write waits.
+
+**What later rows need.** Row 6 gives `EntryHost` a second adapter. It knows one file, so the pass must go over the files, and the marker and the notes are shared by them. The label of a question is made from the entry's id: a rule will need a better one. The text of the specification can name the switch `customizations`; no vector changes.
+
+## Entry sync: the commands in the core (2026-12-23, `docs/plans/v0.2/entry-sync.md` row 3, branch `v0.2/entry-sync-commands`)
+
+**This branch opens the guard.** A joined computer can now send an entry row, if something asks it to. So it is built and **not merged** until the owner allows the change of the specification (row 2). In this row nothing in the browser asked for it, and a test (`entry_sync_not_wired_test.py`) held that. Row 5, above, took that test away.
+
 ## Entry sync: the specification and its vectors (2026-12-24, `docs/plans/v0.2/entry-sync.md` row 2, branch `v0.2/entry-sync-spec`)
 
 **The protocol names the entry rows now.** The owner has allowed the change of `packages/protocol/`. Nothing on the wire changed, no version number changed, and no existing vector changed. Three things in the core did (below).

@@ -113,6 +113,9 @@ class Net {
     return Ok(computer.replica->Open());
   }
   std::string Text(size_t i, const std::string& action, const std::string& args = "{}") { return i == 0 ? hub->CallText(action, args) : computers[i].replica->CallText(action, args); }
+  std::string TextWhile(size_t i, const std::string& action, const std::string& args, const std::function<bool()>& still_wanted) {
+    return i == 0 ? hub->CallTextWhile(action, args, still_wanted) : computers[i].replica->CallTextWhile(action, args, still_wanted);
+  }
   Json Call(size_t i, const std::string& action, const Json& args = Json::MakeObject()) { return ParseJson(Text(i, action, CanonicalJson(args)), Loose()); }
   bool Sync(size_t i) {
     const Json synced = Call(i, "sync");

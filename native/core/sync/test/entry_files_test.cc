@@ -425,6 +425,7 @@ void TestWriting() {
     const Computer::Pass pass = computer.Run();
     struct stat info;
     Check(pass.write->outcome == EntryWrite::kWritten && pass.write->settled && pass.write->held.empty() && Get(computer.file) == kNew, "a changed value is written, and no other byte");
+    Check(pass.write->text == kNew, "and the answer has the very text");
     Check(stat(computer.file.c_str(), &info) == 0 && (info.st_mode & 0777) == 0640 && Get(computer.root + "/copy") == kOld && computer.copies == 1, "its bits stay, and the old text is kept");
     Check(computer.Notes().entries.at(kSize) == EntryNote{Hash("\"large\"")} && computer.Notes().intents.empty() && computer.Clean(), "the base is the new version");
     const int saves = computer.saves;
@@ -451,6 +452,7 @@ void TestWriting() {
   // Refusals: every byte and every base stays, and nothing is left beside the file.
   auto refused = [](Computer& computer, EntryWrite outcome, const std::string& text, const std::string& name) {
     const Computer::Pass pass = computer.Run();
+    Check(pass.write && pass.write->text.empty(), name + ": no text is said to be written");
     Check(pass.write && pass.write->outcome == outcome, name + ": the answer is " + std::to_string(pass.write ? static_cast<int>(pass.write->outcome) : -1));
     Check(Get(computer.file) == text, name + ": the file is as it was");
     Check(computer.Notes().intents.empty() && computer.Notes().entries.at(kSize).base == Hash("\"compact\"") && pass.write->settled, name + ": the base stays");
@@ -630,7 +632,7 @@ void TestWriting() {
     const Computer::Pass pass = refused(computer, EntryWrite::kNoFlush, kOld, "a volume that cannot flush a folder");
     Check(computer.copies == 0 && computer.Clean(), "not even a copy, or a file beside");
     EntryNotes notes = computer.Notes();
-    notes.intents["settings.toml"] = EntryIntent{Hash(kOld), Hash(kNew), ".crescent-tmp-0123456789abcdef", {{kSize, Hash("\"large\"")}}, "", "", computer.config};
+    notes.intents["settings.toml"] = EntryIntent{Hash(kOld), Hash(kNew), ".crescent-tmp-0123456789abcdef", {{kSize, Hash("\"large\"")}}, "", "", computer.config, EntryFolderId(computer.Open())};
     Put(computer.file, kNew);
     Check(computer.Settle(&notes) && notes.intents.empty() && notes.entries.at(kSize).base == kEntryUnsure && notes.entries.at(kSide).base == kEntryUnsure, "it is settled, and everything is asked");
   }
@@ -991,7 +993,7 @@ void TestNothingIsRemoved() {
     ReadyToTake(&computer);
     EntryNotes notes = computer.Notes();
     const std::string beside = ".crescent-tmp-0123456789abcdef";
-    notes.intents["settings.toml"] = EntryIntent{Hash(kOld), Hash(kNew), beside, {{kSize, Hash("\"large\"")}}, "", "", computer.config};
+    notes.intents["settings.toml"] = EntryIntent{Hash(kOld), Hash(kNew), beside, {{kSize, Hash("\"large\"")}}, "", "", computer.config, EntryFolderId(computer.Open())};
     Put(computer.notes_path, WriteEntryNotes(notes));
     Put(computer.file, in_place);
     Put(computer.config + "/" + beside, second);
@@ -1098,7 +1100,7 @@ void TestSettling() {
     StartWith(computer, kOld);
     computer->records[kSize] = RecordOf(kSize, "\"large\"");
     EntryNotes notes = computer->Notes();
-    notes.intents["settings.toml"] = EntryIntent{Hash(kOld), Hash(kNew), temp, {{kSize, Hash("\"large\"")}}, "", "", computer->config};
+    notes.intents["settings.toml"] = EntryIntent{Hash(kOld), Hash(kNew), temp, {{kSize, Hash("\"large\"")}}, "", "", computer->config, EntryFolderId(computer->Open())};
     Put(computer->notes_path, WriteEntryNotes(notes));
     Put(computer->file, file);
     if (beside) Put(computer->config + "/" + temp, *beside);
@@ -1113,6 +1115,20 @@ void TestSettling() {
     Check(settle(&computer) && computer.Clean() && computer.Moved("saves") == std::vector<std::string>{"[peek]\ndim = \"strong\"\n"}, "what came there by an exchange is a person's, and is set aside");
     const EntryNotes notes = computer.Notes();
     Check(notes.entries.at(kSize).base == kEntryUnsure && notes.entries.at(kSide).base == kEntryUnsure && notes.entries.at(kDim).base == kEntryUnsure, "every entry of either text is unsure, and every one of before");
+  }
+  {  // The save is put back, and what is beside it then cannot be read. The new text does not get the name again.
+    Computer computer;
+    cut_short(&computer, kNew, "# a save\n", beside_name);
+    {
+      bool exchanged = false;
+      const fs::FaultHook hook = [&](const std::string& op, const std::string& path) {
+        exchanged |= op == "exchange";
+        return exchanged && op == "open" && path == computer.config + "/" + beside_name ? EIO : 0;
+      };
+      const Faults faults(&hook);
+      Check(!settle(&computer) && exchanged && Get(computer.file) == "# a save\n" && computer.Notes().intents.size() == 1, "what is beside the save cannot be read: the save keeps the name");
+    }
+    Check(settle(&computer) && Get(computer.file) == "# a save\n" && computer.Clean() && computer.Notes().intents.empty(), "and the next look settles it");
   }
   {  // The new text has the name, and it is not the new file: the person saved it. That is the second of two saves, and what no notes knew is unsure too.
     Computer computer;
@@ -1134,7 +1150,7 @@ void TestSettling() {
     StartWith(&computer, kNew);
     if (temp != "settings.toml") Put(computer.config + "/" + temp, kOld);
     EntryNotes notes;
-    notes.intents["settings.toml"] = EntryIntent{Hash(kOld), Hash(kNew), temp, {{kSize, Hash("\"large\"")}}, "", "", computer.config};
+    notes.intents["settings.toml"] = EntryIntent{Hash(kOld), Hash(kNew), temp, {{kSize, Hash("\"large\"")}}, "", "", computer.config, EntryFolderId(computer.Open())};
     Check(WriteEntryNotes(notes).empty(), temp + ": a name that Crescent never gives is not kept");
     Check(computer.Settle(&notes) && Get(computer.config + "/" + temp) == (temp == "settings.toml" ? kNew : kOld), temp + ": and not touched");
   }
@@ -1211,7 +1227,7 @@ void TestAnotherFolder() {
   Computer computer;
   StartWith(&computer, kOld);
   EntryNotes notes = computer.Notes();
-  notes.intents["settings.toml"] = EntryIntent{Hash(kOld), Hash(kNew), beside, {{kSize, Hash("\"large\"")}}, "", "", computer.config};
+  notes.intents["settings.toml"] = EntryIntent{Hash(kOld), Hash(kNew), beside, {{kSize, Hash("\"large\"")}}, "", "", computer.config, EntryFolderId(computer.Open())};
   Put(computer.notes_path, WriteEntryNotes(notes));
   Put(computer.file, kNew);
   Put(computer.config + "/" + beside, save);
@@ -1226,8 +1242,264 @@ void TestAnotherFolder() {
   fs::OpenResult opened;
   Check(!SettleEntryFile(fs::Folder::Open(other, &opened), other, Provider().table(), *computer.adapter, computer.Aside(), computer.Saver(), &notes) && notes == before && computer.Notes() == before,
         "another folder: the intent stays");
+  // Another folder that has the very path of the old one: its file is not the write's, and what lies beside it is not either.
+  stdfs::create_directory(computer.config);
+  Put(computer.file, kOld);
+  Put(computer.config + "/" + beside, "of another\n");
+  Check(!computer.Settle(&notes) && notes == before && computer.Notes() == before && Get(computer.file) == kOld && Get(computer.config + "/" + beside) == "of another\n",
+        "another folder at the same path: the intent stays, and nothing there is touched");
+  Check(!computer.Run().settled && computer.Notes() == before && Get(computer.file) == kOld, "and nothing is planned there");
+  stdfs::remove_all(computer.config);
   stdfs::rename(computer.root + "/away", computer.config);
   Check(computer.Settle(&notes) && Get(computer.file) == save && computer.Clean() && computer.Notes().intents.empty(), "the folder is back: so is the save");
+}
+
+// What the intent says of its folder, and how it is known again.
+void TestTheFolderOfAnIntent() {
+  const std::string beside = ".crescent-tmp-0123456789abcdef";
+  Computer computer;
+  StartWith(&computer, kOld);
+  Put(computer.config + "/" + beside, kNew);
+  const fs::Folder folder = computer.Open();
+  const std::string id = EntryFolderId(folder), inode = id.substr(id.find('.') + 1), restarted = std::to_string(folder.Id()->device + 1) + "." + inode;
+  auto file_id = [&](const std::string& name) {
+    fs::EntryStat info;
+    Check(folder.StatOfEntry(name, &info) == fs::PathKind::kFile, name);
+    return std::to_string(info.inode) + "." + std::to_string(info.modified_ns);
+  };
+  const EntryIntent intent{Hash(kOld), Hash(kNew), beside, {}, file_id("settings.toml"), file_id(beside), computer.config, id};
+  auto with = [&](const std::string& folder_id) {
+    EntryIntent changed = intent;
+    changed.folder_id = folder_id;
+    return changed;
+  };
+  Check(EntryIntentIsHere(folder, "settings.toml", intent), "the very folder");
+  Check(!EntryIntentIsHere(folder, "settings.toml", with("")), "an intent that does not say it is of no folder");
+  Check(!EntryIntentIsHere(folder, "settings.toml", with(std::to_string(folder.Id()->device) + ".1")), "another folder of the same disk");
+  Check(EntryIntentIsHere(folder, "settings.toml", with(restarted)), "the disk has another number since the restart: the write's own files are there");
+  Put(computer.config + "/x", kNew);
+  stdfs::rename(computer.config + "/x", computer.config + "/" + beside);
+  Check(EntryIntentIsHere(folder, "settings.toml", with(restarted)), "one of them does");
+  Put(computer.config + "/x", kOld);
+  stdfs::rename(computer.config + "/x", computer.file);
+  Check(!EntryIntentIsHere(folder, "settings.toml", with(restarted)), "with neither it is not known to be this folder");
+  Check(EntryIntentIsHere(folder, "settings.toml", intent), "and the very folder needs none of them");
+  EntryIntent none = with(restarted);
+  none.from_file.clear();
+  none.to_file.clear();
+  Check(!EntryIntentIsHere(folder, "settings.toml", none), "a write that knew neither file");
+  Check(!EntryIntentIsHere(fs::Folder(), "settings.toml", intent), "no folder");
+
+  // A write says it, and a write that was cut short is settled by it.
+  Computer writes;
+  ReadyToTake(&writes);
+  std::string said;
+  writes.at_save = [&](const std::string& when) {
+    if (when == "after" && !writes.Notes().intents.empty()) said = writes.Notes().intents.begin()->second.folder_id;
+  };
+  Check(writes.Run().write->outcome == EntryWrite::kWritten && said == EntryFolderId(writes.Open()) && !said.empty(), "the write says its folder");
+}
+
+// The switch can go off, or the pass be given up, until the moment of the exchange.
+void TestGivenUp() {
+  for (const bool there : {true, false}) {
+    Computer computer;
+    ReadyToTake(&computer);
+    if (!there) {
+      stdfs::remove(computer.file);
+      computer.Agree();
+      EntryNotes empty = computer.Notes();
+      empty.entries.clear();
+      Put(computer.notes_path, WriteEntryNotes(empty));
+    }
+    const std::string name = there ? "a file that is there" : "a new file";
+    const EntryFile seen = ReadEntryFile(computer.Open(), *computer.adapter);
+    EntryPlanInput input;
+    input.usable = true;
+    input.here = seen.listing.here;
+    input.records = computer.records;
+    input.notes = computer.Notes().entries;
+    const std::vector<EntryStep> steps = PlanEntries(Provider().table(), input);
+    EntryNotes notes = computer.Notes();
+    const EntryNotes before = notes;
+    int asked = 0;
+    bool noted_first = false;
+    auto write = [&](bool wanted) {
+      return WriteEntryFile(computer.Open(), computer.config, Provider().table(), *computer.adapter, seen, steps, [&] { return computer.Copy(); }, computer.Aside(), computer.Saver(), &notes, [&, wanted] {
+        ++asked;
+        noted_first = computer.Notes().intents.size() == 1;
+        return wanted;
+      });
+    };
+    const EntryWriteResult given_up = write(false);
+    Check(given_up.outcome == EntryWrite::kChanged && given_up.settled && asked == 1 && noted_first, name + ": asked once, right before the exchange");
+    Check((there ? Get(computer.file) == kOld : !There(computer.file)) && computer.Clean(), name + ": nothing is written, and nothing is left beside it");
+    Check(notes.intents.empty() && notes.entries == before.entries && computer.Notes() == notes, name + ": the notes say that nothing was written");
+    Check(write(true).outcome == EntryWrite::kWritten && asked == 2 && Get(computer.file).find("large") != std::string::npos, name + ": while it is wanted, it is written");
+  }
+}
+
+// Settling exchanges the files too, and asks right before it.
+void TestSettlingGivenUp() {
+  const std::string beside = ".crescent-tmp-0123456789abcdef", save = "[sidebar]\nside = \"right\"\n";
+  Computer computer;
+  StartWith(&computer, kOld);
+  EntryNotes notes = computer.Notes();
+  notes.intents["settings.toml"] = EntryIntent{Hash(kOld), Hash(kNew), beside, {{kSize, Hash("\"large\"")}}, "", "", computer.config, EntryFolderId(computer.Open())};
+  Put(computer.notes_path, WriteEntryNotes(notes));
+  Put(computer.file, kNew);
+  Put(computer.config + "/" + beside, save);
+  const EntryNotes before = notes;
+  int asked = 0, exchanged = 0;
+  const fs::FaultHook hook = [&](const std::string& op, const std::string&) {
+    exchanged += op == "exchange";
+    return 0;
+  };
+  const Faults faults(&hook);
+  auto settle = [&](bool wanted) {
+    return SettleEntryFile(computer.Open(), computer.config, Provider().table(), *computer.adapter, computer.Aside(), computer.Saver(), &notes, [&, wanted] {
+      ++asked;
+      Check(exchanged == 0, "asked before the exchange");
+      return wanted;
+    });
+  };
+  Check(!settle(false) && asked == 1 && exchanged == 0, "given up right before the exchange");
+  Check(Get(computer.file) == kNew && Get(computer.config + "/" + beside) == save && computer.Moved("saves").empty() && computer.Moved("replaced").empty(), "nothing is moved");
+  Check(notes == before && computer.Notes() == before, "and the intent stays");
+  Check(settle(true) && asked == 2 && exchanged == 1 && Get(computer.file) == save && computer.Clean() && computer.Notes().intents.empty(), "the next time the save is put back");
+}
+
+// But a write that has to put a save back itself does not ask: the save would stay out of its place until a next pass, and there may be none.
+void TestASaveIsPutBackAllTheSame() {
+  const std::string first = std::string(kOld) + "# first\n", second = std::string(kOld) + "# second\n";
+  {  // The write is made, a save came right before it, the first try to put it back fails, and by then the pass is given up.
+    Computer computer;
+    ReadyToTake(&computer);
+    const EntryFile seen = ReadEntryFile(computer.Open(), *computer.adapter);
+    EntryPlanInput input;
+    input.usable = true;
+    input.here = seen.listing.here;
+    input.records = computer.records;
+    input.notes = computer.Notes().entries;
+    EntryNotes notes = computer.Notes();
+    int exchanges = 0;
+    const fs::FaultHook hook = [&](const std::string& op, const std::string&) {
+      if (op != "exchange") return 0;
+      if (++exchanges == 1) Put(computer.file, first);
+      return exchanges == 2 ? EIO : 0;
+    };
+    const Faults faults(&hook);
+    const EntryWriteResult result = WriteEntryFile(computer.Open(), computer.config, Provider().table(), *computer.adapter, seen, PlanEntries(Provider().table(), input), [&] { return computer.Copy(); }, computer.Aside(),
+                                                   computer.Saver(), &notes, [&] { return exchanges == 0; });
+    Check(exchanges == 3 && Get(computer.file) == first && computer.Clean(), "the save is in its place, with the pass given up: " + Get(computer.file));
+    Check(result.outcome == EntryWrite::kChanged || result.outcome == EntryWrite::kFailed, "and nothing says that it was written");
+    Check(result.settled && notes.intents.empty() && computer.Notes() == notes, "nothing is left to do");
+  }
+  {  // Settling: a later save comes right before the exchange, which is then taken back.
+    const std::string beside = ".crescent-tmp-0123456789abcdef";
+    Computer computer;
+    StartWith(&computer, kOld);
+    EntryNotes notes = computer.Notes();
+    notes.intents["settings.toml"] = EntryIntent{Hash(kOld), Hash(kNew), beside, {{kSize, Hash("\"large\"")}}, "", "", computer.config, EntryFolderId(computer.Open())};
+    Put(computer.notes_path, WriteEntryNotes(notes));
+    Put(computer.file, kNew);
+    Put(computer.config + "/" + beside, first);
+    int exchanges = 0;
+    const fs::FaultHook hook = [&](const std::string& op, const std::string&) {
+      if (op == "exchange" && ++exchanges == 1) Put(computer.file, second);
+      return 0;
+    };
+    const Faults faults(&hook);
+    Check(!SettleEntryFile(computer.Open(), computer.config, Provider().table(), *computer.adapter, computer.Aside(), computer.Saver(), &notes, [&] { return exchanges == 0; }), "two saves: the next look decides");
+    Check(exchanges == 2 && Get(computer.file) == second && Get(computer.config + "/" + beside) == first, "and until then the later one has the name, with the pass given up");
+  }
+}
+
+// The folder's marker is the last to change: after the file and a flush, before the notes, and when it cannot be renewed the intent stays for the next time.
+void TestTheMarkerIsLast() {
+  for (const bool settles : {false, true}) {
+    const std::string name = settles ? "a write that was cut short" : "a write";
+    Computer computer;
+    ReadyToTake(&computer);
+    const std::vector<EntryStep> steps = [&] {
+      EntryPlanInput input;
+      input.usable = true;
+      input.here = ReadEntryFile(computer.Open(), *computer.adapter).listing.here;
+      input.records = computer.records;
+      input.notes = computer.Notes().entries;
+      return PlanEntries(Provider().table(), input);
+    }();
+    const EntryFile seen = ReadEntryFile(computer.Open(), *computer.adapter);
+    EntryNotes notes = computer.Notes();
+    const RecordMarker marker{std::string(32, 'c'), 7};
+    std::string order;
+    bool can = false;
+    const MarkEntryFolder mark = [&](EntryNotes* next) {
+      order += "mark ";
+      Check(Get(computer.file) == kNew && next->intents.empty() && next->entries.at(kSize).base == Hash("\"large\""), name + ": the file has its new text by then, and the notes are the next ones");
+      if (can) next->marker = marker;
+      return can;
+    };
+    if (settles) {
+      notes.intents["settings.toml"] = EntryIntent{Hash(kOld), Hash(kNew), ".crescent-tmp-0123456789abcdef", {{kSize, Hash("\"large\"")}}, "", "", computer.config, EntryFolderId(computer.Open())};
+      Put(computer.notes_path, WriteEntryNotes(notes));
+      Put(computer.file, kNew);
+    }
+    computer.at_save = [&](const std::string& when) { order += when == "before" ? "save " : ""; };
+    const fs::FaultHook hook = [&](const std::string& op, const std::string& path) {
+      if (op == "exchange") order += "exchange ";
+      if (op == "fsync" && path == computer.config) order += "flush ";
+      return 0;
+    };
+    const Faults faults(&hook);
+    auto settle = [&] { return SettleEntryFile(computer.Open(), computer.config, Provider().table(), *computer.adapter, computer.Aside(), computer.Saver(), &notes, nullptr, mark); };
+    if (settles) {
+      Check(!settle() && order == "flush mark ", name + ": without a marker it is not settled: " + order);
+    } else {
+      const EntryWriteResult written = WriteEntryFile(computer.Open(), computer.config, Provider().table(), *computer.adapter, seen, steps, [&] { return computer.Copy(); }, computer.Aside(), computer.Saver(), &notes,
+                                                      nullptr, mark);
+      Check(written.outcome == EntryWrite::kWritten && !written.settled && order.ends_with("exchange flush mark "), name + ": without a marker it is not settled: " + order);
+    }
+    Check(notes.intents.size() == 1 && notes.entries.at(kSize).base == Hash("\"compact\"") && notes == computer.Notes(), name + ": the notes still say that it is under way");
+    order.clear();
+    can = true;
+    Check(settle() && order == "flush mark flush save ", name + ": and the next look finishes it: " + order);
+    Check(notes.intents.empty() && notes.entries.at(kSize).base == Hash("\"large\"") && notes.marker == marker && notes == computer.Notes(), name + ": with the new marker in the notes");
+  }
+  {  // Nothing was written, so no base moves, and the marker stays.
+    Computer computer;
+    ReadyToTake(&computer);
+    EntryNotes notes = computer.Notes();
+    notes.intents["settings.toml"] = EntryIntent{Hash(kOld), Hash(kNew), ".crescent-tmp-0123456789abcdef", {{kSize, Hash("\"large\"")}}, "", "", computer.config, EntryFolderId(computer.Open())};
+    Put(computer.config + "/.crescent-tmp-0123456789abcdef", kNew);
+    int marks = 0;
+    Check(SettleEntryFile(computer.Open(), computer.config, Provider().table(), *computer.adapter, computer.Aside(), computer.Saver(), &notes, nullptr, [&](EntryNotes*) { return ++marks == 0; }) && marks == 0,
+          "a write that was not made leaves the marker");
+  }
+}
+
+// A command is made from what the file says at that moment.
+void TestStillAsPlanned() {
+  Computer computer;
+  StartWith(&computer, kOld);
+  auto now = [&] { return ReadEntryFile(computer.Open(), *computer.adapter); };
+  EntryStep value, absent;
+  value.key = absent.key = kSize;
+  value.here = Hash("\"compact\"");
+  auto as_planned = [&](const EntryStep& step) { return EntryStillAsPlanned(Provider().table(), now(), step); };
+  Check(as_planned(value) && !as_planned(absent), "the value is there");
+  Put(computer.file, "# more\n" + std::string(kOld) + "\n[peek]\ndim = false\n");
+  Check(as_planned(value), "what else is in the file does not matter");
+  Put(computer.file, kNew);
+  Check(!as_planned(value) && !as_planned(absent), "another value");
+  Put(computer.file, "[appearance]\ntab_size = 7\n");
+  Check(!as_planned(value) && !as_planned(absent), "a value with a mistake is neither the old one nor absent");
+  Put(computer.file, "[sidebar]\nside = \"right\"\n");
+  Check(!as_planned(value) && as_planned(absent), "it was taken out");
+  stdfs::remove(computer.file);
+  Check(!as_planned(value) && as_planned(absent), "without a file it is absent");
+  Put(computer.file, "[appearance\n");
+  Check(!as_planned(value) && !as_planned(absent), "a file that cannot be read says nothing");
 }
 
 // Two saves, and the later one has the old text again, or the very text that was written. It is a save all the same: with the first one in place nobody knows which of the two is wanted.
@@ -1296,6 +1568,12 @@ int main() {
   TestTwoSaves();
   TestLateChanges();
   TestNothingIsRemoved();
+  TestTheFolderOfAnIntent();
+  TestGivenUp();
+  TestSettlingGivenUp();
+  TestASaveIsPutBackAllTheSame();
+  TestTheMarkerIsLast();
+  TestStillAsPlanned();
   TestNotesFile();
   TestSettling();
   TestAnotherFolder();

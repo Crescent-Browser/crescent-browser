@@ -125,6 +125,8 @@ class SyncReplicaService {
   std::unique_ptr<sync::HostedWatchRequest> PrepareHostedWatch();
   // The same HubCall facade the Hub Mac's publisher uses (DesktopReplica::CallText): status, tree, command, sync. "sync" and "command" have the longer pass.
   std::string CallText(const std::string& action, const std::string& args_json);
+  // The same (DesktopReplica::CallTextWhile): `still_wanted` (may be empty) is asked right before "entryCommand" makes its command, after its pull, and again before it is sent.
+  std::string CallTextWhile(const std::string& action, const std::string& args_json, const std::function<bool()>& still_wanted);
   std::string LinkProfile(const std::string& local_folder, const std::string& remote_profile);
   std::string UnlinkProfile(const std::string& local_folder);
   // {ok, present, profile, name}: what the Hub Mac recorded about itself (hub.mac); {ok, links:[{local, remote}]}.

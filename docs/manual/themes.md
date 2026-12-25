@@ -433,6 +433,8 @@ A theme stays on the computer it is written on, unless you [sync your themes](#s
 
 ## Sync your themes
 
+This is for your own themes. Some settings of `settings.toml` have [a switch of their own](sync-customizations.md).
+
 Crescent can keep your own themes the same on your computers, through your personal Hub. It is off until you turn it on, and you turn it on on each computer: **Settings > Account > Sync my themes** (in [`settings.toml`](config-folder.md#settingstoml): `themes = true` under `[sync]`). The computer must run your Hub or be connected to it. Turning it on deletes nothing.
 
 Cards of synced themes say **synced** on a Profile's page. A change is sent once the theme's folder has been left alone for 10 seconds, and the other computer gets it when it next reaches the Hub. Crescent looks when your config folder changes, and every 30 seconds in any case. Which theme a Profile or Space uses is not synced.

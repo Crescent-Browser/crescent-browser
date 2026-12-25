@@ -73,6 +73,8 @@ void TheMapItself() {
   }
   Check(FindSetting("appearance", "nope") == nullptr, "unknown key");
   Check(FindSetting("nope", "mode") == nullptr, "unknown section");
+  // "Sync my customizations" is a click in Settings and never a line of a file: no key has the name, and none leads to the preference.
+  Check(FindSetting("sync", "customizations") == nullptr && FindSettingByPref("crescent.sync.customizations") == nullptr, "no file switches entry sync on");
   Check(FindSettingByPref("crescent.nope") == nullptr, "unknown pref");
   // The table, in words
   struct Row { const char* path; const char* pref; };

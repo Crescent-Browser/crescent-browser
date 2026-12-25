@@ -982,6 +982,104 @@ void TestNoRow() {
   Check(vault.size.entry_bytes == 0, "nothing counts yet");
 }
 
+// The caller can give a command up until the moment it is made: also while the pull before it runs.
+void TestNotWanted() {
+  Scene scene("not wanted");
+  Net& net = scene.net;
+  scene.Sends(1, kKey, kA);
+  scene.SyncAll("a row");
+  for (const size_t i : {size_t{0}, size_t{1}}) {
+    const std::string name = "computer " + std::to_string(i);
+    const std::string args = net.Arguments(net.StepOver(net.Vault(i), kKey, kB), net.NewAttempt());
+    const int64_t head = net.Head();
+    // The joined one is given up by a request of its pull. The Hub's own computer makes none.
+    bool wanted = i != 0;
+    int asked = 0;
+    net.computers[i].tap = [&wanted](const HttpRequest&) {
+      wanted = false;
+      return Net::Fate::kPass;
+    };
+    const std::function<bool()> still_wanted = [&] {
+      ++asked;
+      return wanted;
+    };
+    const EntryCommandResult refused = ReadEntryCommandAnswer(net.TextWhile(i, "entryCommand", args, still_wanted));
+    net.computers[i].tap = nullptr;
+    Check(refused.made == false && refused.error == kEntryNotWanted && asked == 1, name + ": given up before it is made, it is not made: " + refused.error);
+    Check(net.Sync(i) && net.Head() == head && scene.Record(i).waiting == std::string(), name + ": and nothing of it goes out later");
+    Check(Ok(ParseJson(net.TextWhile(i, "entryRecords", "{}", still_wanted))) && asked == 1, name + ": nothing else asks");
+    wanted = true;
+    Check(ReadEntryCommandAnswer(net.TextWhile(i, "entryCommand", args, still_wanted)).confirmed && net.Head() == head + 1, name + ": wanted, it is made");
+    scene.Sends(i, kKey, kA);
+    scene.SyncAll(name);
+  }
+  // Given up while the sync that sends it pulls once more: the command is made by then, and it is taken back before it leaves. What goes out changes nothing.
+  for (const std::string& value : {std::string(kB), std::string()}) {
+    const std::string name = value.empty() ? "a deletion" : "a value";
+    const EntryStep step = net.StepOver(net.Vault(1), kKey, value);
+    int requests = 0, asked = 0;
+    net.computers[1].tap = [&](const HttpRequest&) {
+      ++requests;
+      return Net::Fate::kPass;
+    };
+    int at = 0;  // the request behind which it was asked first: whether the command may be made
+    const EntryCommandResult back = ReadEntryCommandAnswer(net.TextWhile(1, "entryCommand", net.Arguments(step, net.NewAttempt()), [&] {
+      if (++asked == 1) at = requests;
+      return requests == at;
+    }));
+    net.computers[1].tap = nullptr;
+    Check(back.made == false && back.error == kEntryNotWanted && asked == 2 && requests > at, name + ": given up during the second pull, it is taken back: " + back.error);
+    scene.SyncAll(name);
+    Check(scene.Record(0).version == step.record && scene.Record(1).waiting == std::string(), name + ": the row is as it was, for everybody");
+    Check(ReadEntryCommandAnswer(net.TextWhile(1, "entryCommand", net.Arguments(net.StepOver(net.Vault(1), kKey, value), net.NewAttempt()), [] { return true; })).confirmed, name + ": wanted, it goes");
+    scene.Sends(1, kKey, kA);
+    scene.SyncAll(name);
+  }
+}
+
+// The Hub's own computer looks twice too: the Hub takes the command only after a pull more. And a no that could not be saved, on either computer, is still a no.
+void TestNotWantedAtTheEnd() {
+  for (const size_t i : {size_t{0}, size_t{1}}) {
+    for (const std::string& value : {std::string(kB), std::string()}) {
+      for (const std::string& way : {std::string("saved"), std::string("not saved"), std::string("not saved, and opened anew"), std::string("not saved, and started again")}) {
+        const std::string name = "computer " + std::to_string(i) + (value.empty() ? ", a deletion, " : ", a value, ") + way;
+        Scene scene(name);
+        Net& net = scene.net;
+        scene.Sends(1, kKey, kA);
+        scene.SyncAll("a row");
+        const EntryStep step = net.StepOver(net.Vault(i), kKey, value);
+        const int64_t head = net.Head();
+        int asked = 0;
+        const EntryCommandResult back = ReadEntryCommandAnswer(net.TextWhile(i, "entryCommand", net.Arguments(step, net.NewAttempt()), [&] {
+          if (++asked == 1) return true;
+          if (way != "saved") net.computers[i].store->FailAfter(0);
+          return false;
+        }));
+        Check(asked == 2, name + ": asked before it is made, and before the Hub has it: " + std::to_string(asked));
+        if (way == "saved") {
+          Check(back.made == false && back.error == kEntryNotWanted, name + ": it is taken back: " + back.error);
+          Check(net.Sync(i) && net.Head() == head + 1, name + ": only its number is used");
+        } else {
+          Check(back.made == true && !back.confirmed && net.Head() == head, name + ": it is in the queue, and nothing left: " + back.error);
+          for (int more = 0; more < 2; ++more) Check(!net.Sync(i) && net.Head() == head, name + ": as long as it cannot be taken back, nothing leaves");
+          net.computers[i].store->FailAfter(-1);
+          if (way != "not saved") {
+            if (way == "not saved, and started again") EntryRows::ForgetGivenUpForTesting();
+            Check(net.Open(i), name + ": opened");
+          }
+          Check(net.Sync(i) && net.Head() == head + 1 && scene.Record(i).waiting == std::string(), name + ": then the queue goes on");
+        }
+        scene.SyncAll(name);
+        // Nobody knows of the no in a new process, so the command goes by the rule of the queue: its row was not written since.
+        const bool goes = way == "not saved, and started again";
+        for (const size_t one : {size_t{0}, size_t{1}}) Check((scene.Record(one).version == step.record) == !goes, name + ": what the row is in the end");
+        Check(scene.Record(i).taken_back == !goes, name + ": and whether it was taken back is known");
+        scene.SameState(name);
+      }
+    }
+  }
+}
+
 // Every request of `entryCommand` and of the next sync lost before or after the Hub saw it, or the last thing before a crash.
 void TestFaults() {
   int landed = 0, waited = 0, refused = 0, unknown = 0;
@@ -2285,6 +2383,8 @@ int main(int argc, char**) {
   run(TestOldBinding);
   run(TestUnreadable);
   run(TestNoRow);
+  run(TestNotWanted);
+  run(TestNotWantedAtTheEnd);
   run(TestFaults);
   run(TestStorage);
   run(TestLyingStore);

@@ -1708,7 +1708,7 @@ Json DesktopReplica::UnlinkProfile(const std::string& local_profile) {
 }
 
 // docs/plans/v0.2/entry-sync.md 1.4. All of it is one call on this sequence, so nothing of this computer's comes between the pull and the command.
-Json DesktopReplica::MakeEntry(const Json& args) {
+Json DesktopReplica::MakeEntry(const Json& args, const std::function<bool()>& still_wanted) {
   EntryOrder order;
   if (const std::string refused = ReadEntryOrder(args, &order); !refused.empty()) return Fail(refused);
   if (order.vault != core_->vault()) return Fail("WRONG_VAULT");
@@ -1721,17 +1721,22 @@ Json DesktopReplica::MakeEntry(const Json& args) {
     return r;
   }
   if (!Ready()) return Fail("NOT_READY");
+  if (still_wanted && !still_wanted()) return Fail(kEntryNotWanted);  // the pull can have taken long
   Json made = MakeEntryCommand(order, core_.get(), &entry_rows_);
   if (!True(made, "ok")) return made;
   // It is durable from here on, so whatever becomes of the sync, the answer says that it was made.
+  entry_rows_.HoldTo(Str(made, "commandId"), still_wanted);  // the sync pulls once more before it sends
   const Json synced = Sync();
-  // The row was written between the two pulls, and the command never left.
+  entry_rows_.Release();
+  // The row was written between the two pulls, or the caller gave the command up there, and it never left.
   if (const std::string why = entry_rows_.WhyTakenBack(Str(made, "commandId")); !why.empty()) return Fail(why);
   made.Set("state", True(synced, "ok") && True(synced, "complete") ? "confirmed" : "waiting");
   return made;
 }
 
-std::string DesktopReplica::CallText(const std::string& action, const std::string& args_json) {
+std::string DesktopReplica::CallText(const std::string& action, const std::string& args_json) { return CallTextWhile(action, args_json, nullptr); }
+
+std::string DesktopReplica::CallTextWhile(const std::string& action, const std::string& args_json, const std::function<bool()>& still_wanted) {
   auto refuse = [](const std::string& code, const std::string& message = std::string()) {
     Json r = Fail(code);
     if (!message.empty()) r.Set("message", message);
@@ -1786,7 +1791,7 @@ std::string DesktopReplica::CallText(const std::string& action, const std::strin
       if (!Ready() || !core_->replica_) return refuse("NOT_READY");
       return CanonicalJson(EntryRecordsAnswer(*crypto_, core_->vault(), *core_->replica_, entry_rows_));
     }
-    if (action == "entryCommand") return CanonicalJson(MakeEntry(args));
+    if (action == "entryCommand") return CanonicalJson(MakeEntry(args, still_wanted));
     if (action == "iconRecords") {
       if (!Ready() || !core_->replica_) return refuse("NOT_READY");
       const Json* held = args.Get("held");

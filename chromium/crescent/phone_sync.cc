@@ -2669,15 +2669,21 @@ void PhoneSync::OnPurged(RecordOutcome outcome) {
   FinishRecordOp();
 }
 
-void PhoneSync::Call(const std::string& action, const std::string& args_json, base::OnceCallback<void(std::string)> reply) {
+void PhoneSync::Call(const std::string& action, const std::string& args_json, base::OnceCallback<void(std::string)> reply) { CallHubWhile(action, args_json, nullptr, std::move(reply)); }
+
+void PhoneSync::CallHubWhile(const std::string& action, const std::string& args_json, std::function<bool()> still_wanted, base::OnceCallback<void(std::string)> reply) {
   if (!holder_) {
     std::move(reply).Run("{\"error\":\"NOT_RUNNING\",\"ok\":false}");
     return;
   }
   runner_->PostTaskAndReplyWithResult(
       FROM_HERE,
-      base::BindOnce([](Holder* holder, std::string action, std::string args) { return holder->service ? holder->service->Call(action, args) : std::string("{\"error\":\"NOT_RUNNING\",\"ok\":false}"); },
-                     holder_.get(), action, args_json),
+      base::BindOnce(
+          [](Holder* holder, std::string action, std::string args, std::function<bool()> still_wanted) {
+            if (still_wanted && !still_wanted()) return std::string("{\"error\":\"NOT_WANTED\",\"ok\":false}");
+            return holder->service ? holder->service->CallWhile(action, args, still_wanted) : std::string("{\"error\":\"NOT_RUNNING\",\"ok\":false}");
+          },
+          holder_.get(), action, args_json, std::move(still_wanted)),
       std::move(reply));
 }
 

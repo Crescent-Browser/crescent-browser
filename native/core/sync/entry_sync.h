@@ -208,7 +208,8 @@ struct EntryIntent {
   std::map<std::string, std::string> entries;  // the entries that change, by row key, with their new versions
   // Which file is which (entry_files.cc): a file with the old or the new text that is not the very file is a later save of that text. Empty: not known, or there was no file.
   std::string from_file = {}, to_file = {};
-  std::string folder = {};  // the config folder it was begun in, by its path: what is in another one says nothing of it
+  std::string folder = {};     // the config folder it was begun in, by its path: what is in another one says nothing of it
+  std::string folder_id = {};  // and which folder that was, "device.inode": another one can have the path by now (entry_files.h EntryIntentIsHere)
   bool operator==(const EntryIntent&) const = default;
 };
 struct EntryNotes {

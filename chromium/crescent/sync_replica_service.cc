@@ -522,11 +522,13 @@ std::unique_ptr<sync::HostedWatchRequest> SyncReplicaService::PrepareHostedWatch
   return nullptr;
 }
 
-std::string SyncReplicaService::CallText(const std::string& action, const std::string& args_json) {
+std::string SyncReplicaService::CallText(const std::string& action, const std::string& args_json) { return CallTextWhile(action, args_json, nullptr); }
+
+std::string SyncReplicaService::CallTextWhile(const std::string& action, const std::string& args_json, const std::function<bool()>& still_wanted) {
   if (!state_ || *cancelled_) return kNotReady;
   try {
     state_->deadline = Clock::now() + (action == "sync" ? std::chrono::seconds(20) : kPassLimit);
-    return state_->replica->CallText(action, args_json);
+    return state_->replica->CallTextWhile(action, args_json, still_wanted);
   } catch (...) {
     return kInternal;
   }
