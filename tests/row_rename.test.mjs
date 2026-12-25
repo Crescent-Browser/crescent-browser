@@ -127,7 +127,23 @@ test('review fixes: every copy surface uses the one rule', () => {
 });
 
 test('the field follows the row\'s title colours (a row that turns active after the first click)', () => {
-  assert.match(rename, /void RefreshInk\(\) \{[\s\S]*tab->IsActivated\(\)[\s\S]*tab->IsActivated\(\) && colors \? colors->GetColor\(id\) : label->GetEnabledColor\(\)[\s\S]*host->SetInk\(ink_\)/);
+  assert.match(rename, /void RefreshInk\(\) \{[\s\S]*tab->IsActivated\(\)[\s\S]*const SkColor ink = label->GetEnabledColor\(\);[\s\S]*host->SetInk\(ink_\)/);
   assert.match(rename, /ink_timer_\.Start\(/);
   assert.match(rename, /void Layout\(\) \{\n\s*RefreshInk\(\);/);
+});
+
+test('a folder pin on a fill (selected, in front, or just pressed) has the colours of a tab\'s own row there', () => {
+  const show = folders.slice(folders.indexOf('  void ShowMark(int mark)'), folders.indexOf('  // The press shows the row as the page in front'));
+  assert.match(show, /SetEnabledTextColors\([\s\S]*Ink\(\)[\s\S]*SetTextColor\(STATE_DISABLED,[\s\S]*UpdateImage\(\);[\s\S]*row_icon_stale_ = true;\n\s*UpdateRowButton\(\);/);
+  assert.match(show, /Ink\(\) const \{ return shown_mark_ == 0 \? kColorTabForegroundInactiveFrameActive : kColorTabForegroundActiveFrameActive; \}/);
+  assert.match(show, /GetDefaultFaviconModel\(kColorTabBackgroundActiveFrameActive\)/, 'the globe is the tab\'s');
+  assert.match(folders, /press_marked_ = true;\n\s*ShowMark\(2\);/);
+  assert.match(folders, /SetPinRowButtonIcon\(row_button_\.get\(\), kind, colors \? colors->GetColor\(Ink\(\)\)/);
+});
+
+test('nothing at startup reads a saved folder without looking at it first', () => {
+  const live = crescent('live_folders.cc');
+  const startup = live.slice(live.indexOf('void RefreshLiveFolders('));
+  assert.equal((startup.match(/SidebarFolderRecord\(value\)/g) || []).length, 2);
+  assert.doesNotMatch(startup, /value\.GetDict\(\)/);
 });

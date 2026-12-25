@@ -132,12 +132,16 @@ struct MenuAnswersKey {
 };
 inline constexpr MenuAnswersKey kMacKeysTheMenuAnswers[] = {{"window.toggle_fullscreen", "Mod+Ctrl+F"}, {"zoom.in", "Mod+Equal"}};
 
+// Their menu key is in the hidden table as well: a menu item takes no key while it is greyed, whatever greyed it, and Copy URL's keys copy all the same (the
+// command itself says when a page has no link).
+inline constexpr std::string_view kMacMenuKeysAlsoHidden[] = {"url.copy_clean", "url.copy_markdown"};
+
 // AcceleratorsCocoa's map: each command of the registry gets its menu key from there, or none. `web_app`: the keys of a web app's menus.
 void UseRegistryMenuKeys(std::map<int, ui::Accelerator>& menu, bool web_app);
 // The three that differ in a web app's menus, which have no sidebar: Close Window takes Close Tab's key and Save Page As the sidebar's.
 void UseRegistryWebAppMenuKeys(std::map<int, ui::Accelerator>& menu, bool web_app);
 
-// The registry's macOS keys that no menu answers and that are held with something.
+// The registry's macOS keys that no menu answers and that are held with something, and those of kMacMenuKeysAlsoHidden.
 std::vector<RegistryKey> MacHiddenKeys();
 
 #if BUILDFLAG(IS_MAC)
