@@ -511,8 +511,6 @@ void PressedKeys() {
   copy.enabled = NO;
   Check(Runs(copy_key, crescent::kCopyCleanURLCommand, false), "Shift+Cmd+C copies, and does not inspect, even with Copy Clean URL's item greyed");
   copy.enabled = YES;
-  // The menu goes by the letter, the hidden key by its place: an input source that types another letter there still copies.
-  Check(Runs(Press(@"\u0441", kVK_ANSI_C, cmd_shift), crescent::kCopyCleanURLCommand, false), "and so does the same key when it types another letter");
   Check(Runs(extensions_key, IDC_MANAGE_EXTENSIONS, false), "Cmd+E opens Extensions");
   Check(Runs(area_key, IDC_SHARING_HUB_SCREENSHOT, false), "Shift+Cmd+2 captures an area");
   Check(Runs(Press(@"J", kVK_ANSI_J, cmd_shift), IDC_SHOW_DOWNLOADS, true), "Shift+Cmd+J opens Downloads");

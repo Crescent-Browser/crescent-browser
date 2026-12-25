@@ -132,8 +132,8 @@ struct MenuAnswersKey {
 };
 inline constexpr MenuAnswersKey kMacKeysTheMenuAnswers[] = {{"window.toggle_fullscreen", "Mod+Ctrl+F"}, {"zoom.in", "Mod+Equal"}};
 
-// Their menu key is in the hidden table as well: a menu item takes no key while it is greyed or while the pressed letter is not the one it shows, and Copy URL's
-// keys copy all the same (the command itself says when a page has no link).
+// Their menu key is in the hidden table as well: a menu item takes no key while it is greyed, whatever greyed it, and Copy URL's keys copy all the same (the
+// command itself says when a page has no link).
 inline constexpr std::string_view kMacMenuKeysAlsoHidden[] = {"url.copy_clean", "url.copy_markdown"};
 
 // AcceleratorsCocoa's map: each command of the registry gets its menu key from there, or none. `web_app`: the keys of a web app's menus.
