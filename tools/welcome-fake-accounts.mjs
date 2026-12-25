@@ -17,8 +17,7 @@ export const FAKE_ACCOUNT = {
 };
 
 // `link`: a function that gives a Hub's pairing code. With it the account's library is on that Hub: a computer that asks to join (POST /api/link) is handed the code (GET /api/link/<id>).
-export async function startFakeAccounts({providers = [], link} = {}) {
-  const account = FAKE_ACCOUNT;
+export async function startFakeAccounts({providers = [], link, account = FAKE_ACCOUNT} = {}) {
   const hub = {role: 'none', initialized: false, ready: false, relationship: randomUUID(), hosting: 'personal'};
   const row = () => hub.role === 'none' ? {role: 'none', initialized: false, ready: false}
     : {role: hub.role, initialized: hub.initialized, ready: hub.ready, relationship: hub.relationship, hosting: hub.hosting,
