@@ -117,6 +117,7 @@ async function newProfile(name, {ads = true, prefs = {}} = {}) {
     crescent: {content_blocking: {ads_and_trackers: ads, cookie_banners: true}, shortcut_overrides: {version: 2, bindings: F9}}}));
   return profile;
 }
+const REAL_MANIFEST = 'https://github.com/Crescent-Browser/crescent-blocking-pack/releases/latest/download/pack-manifest.json', REAL_ID = 'kgoodemfahkljoiegjggjhkhkckffipa';
 let latest = null;                                       // for the message of a failed run
 const start = async (profile, {switches = true, extraArgs = []} = {}) => latest = await H.launch(profile, {resolver, background: false, externalProviders: true,
   extraArgs: ['--enable-logging=stderr', '--vmodule=blocking_pack*=1', ...(switches ? [`--crescent-blocking-pack-id=${PACK_ID}`,
@@ -167,19 +168,26 @@ try {
   const v1 = await pack('1.0.0'), v2 = await pack('1.0.1'), mute = await pack('1.0.2', {mute: true}), v4 = await pack('1.0.3'), foreign = await pack('1.0.4', {newKey: true}), mislabelled = await pack('1.0.5', {inside: '1.0.0'});
   const record = async profile => JSON.parse(await readFile(join(profile.udd, 'Crescent Blocking Pack', 'pack.json'), 'utf8'));
 
-  // --- 1. Dormant: without a pack id nothing is asked for, written or installed.
+  // --- 1. Without the test's switches: the pinned address is asked for, which this copy cannot reach. Until a pack comes, the blocker in the app does the work.
   {
     serve(v1, 1);
-    const profile = await newProfile('dormant');
+    const profile = await newProfile('pinned');
     const browser = await start(profile, {switches: false});
     await floorBack(browser);
-    await sleep(75000);                                    // the first check would come after a minute
-    assert.equal(hits.filter(h => h.path.startsWith('/pack')).length, 0);
-    assert.ok(!(await readFile(browser.netlog, 'utf8')).includes('crescent-blocking-pack'), 'nor from the real address');
-    await assert.rejects(stat(join(profile.udd, 'Crescent Blocking Pack')));
     assert.equal(await adsReached(browser), 0, 'the blocker in the app does the work');
-    ok('WITHOUT_A_PINNED_PACK_NOTHING_IS_FETCHED_AND_THE_BLOCKER_IN_THE_APP_WORKS');
-    await stop(browser);
+    await sleep(75000);                                    // the first check comes after a minute
+    assert.equal(hits.filter(h => h.path.startsWith('/pack')).length, 0);
+    await assert.rejects(stat(join(profile.udd, 'Crescent Blocking Pack', 'pack.json')));
+    assert.equal(await adsReached(browser), 0, 'and still does');
+    await stop(browser);                                   // the log is whole only then
+    assert.ok((await readFile(browser.netlog, 'utf8')).includes(REAL_MANIFEST), 'the real address');
+    ok('THE_PINNED_ADDRESS_IS_ASKED_FOR_AND_THE_BLOCKER_IN_THE_APP_WORKS_UNTIL_A_PACK_COMES');
+    const quiet = await start(profile, {switches: false, extraArgs: ['--disable-background-networking']});
+    await sleep(75000);
+    assert.equal(await adsReached(quiet), 0, 'it is still there, and blocks');
+    await stop(quiet);
+    assert.ok(!(await readFile(quiet.netlog, 'utf8')).includes(REAL_MANIFEST), 'not in an automated test');
+    ok('AUTOMATED_TESTS_DO_NOT_ASK_FOR_THE_REAL_PACK');
   }
   // --- 2. With ad blocking off nothing is fetched either.
   {
@@ -341,7 +349,8 @@ try {
     browser = await start(profile);
     await waitFor(() => packVersion(browser), {timeout: 15000, what: 'the silent pack to be tried again'});
     await waitFor(async () => !(await packVersion(browser)), {timeout: START_MS + 60000, step: 1000, what: 'it to be switched off again'});
-    assert.equal(await floorRules(browser), ALL_RULES);
+    await floorBack(browser);                              // its worker may only just be starting, and has no answer yet
+    assert.equal(await adsReached(browser), 0);
     ok('THE_NEXT_START_TRIES_A_SILENT_PACK_AGAIN');
     serve(v4, 7);
     await handedOver(browser);
@@ -392,7 +401,7 @@ try {
     const outside = new Set();
     for (const path of netlogs) {
       const text = await readFile(path, 'utf8');
-      for (const [url] of text.matchAll(/https?:\/\/[^"\\ ]+/g)) if (url.includes(PACK_ID)) outside.add(url);
+      for (const [url] of text.matchAll(/https?:\/\/[^"\\ ]+/g)) if (url.includes(PACK_ID) || url.includes(REAL_ID)) outside.add(url);
     }
     assert.deepEqual([...outside], [], 'an address that names the pack');
     ok('NO_REQUEST_NAMES_THE_PACK');
