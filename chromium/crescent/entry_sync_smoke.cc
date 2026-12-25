@@ -9,6 +9,7 @@
 //   * off again, nothing more leaves or arrives; a write that is still queued when the switch, the Hub or the account goes is not made, and neither is a command that waits on the vault's
 //     sequence, also when the browser ends;
 //   * an answer that never comes is given up after a while, and a late one is not heard;
+//   * a rule and a menu entry arrive as a setting does, one that names a program stays, and the service knows which entries came from another computer, also right after a start;
 //   * what is kept in Local State is there after a restart, and a file that may have been left in another config folder is there before the notes forget it.
 // Everything lives in temporary folders, with a HOME of its own.
 #include <functional>
@@ -16,6 +17,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -109,6 +111,11 @@ struct Computer {
     options.home_folder = dir.GetPath().AppendASCII("home");
     options.history_data_folder = Data();
     options.debounce = base::Milliseconds(100);
+    options.entry_notes_file = Notes();
+    if (const std::optional<sync::EntryCheckpoint> kept = crescent::ReadEntryCheckpoint(local.get())) {
+      options.entry_notes_id = kept->id;
+      options.entry_notes_count = kept->count;
+    }
     service = std::make_unique<ConfigService>(std::move(options));
     service->Start();
     tasks->RunUntilIdle();
@@ -597,6 +604,63 @@ void AnotherFolder(base::test::TaskEnvironment* tasks) {
   Check(w.b.host->view().left.empty() && w.b.local->GetDict(crescent::kEntrySyncPref).FindList("left")->empty(), "then nothing more is said");
 }
 
+// The two other files, under the same switch.
+void RulesAndMenus(base::test::TaskEnvironment* tasks) {
+  World w(tasks);
+  const auto file = [](const Computer& computer, const char* name) { return computer.Config().AppendASCII(name); };
+  const auto commands = [](const std::string& docs) {
+    return "{\"commands\": [{\"id\": \"user.docs\", \"title\": \"Docs\", " + docs + "}, {\"id\": \"user.build\", \"title\": \"Build\", \"run\": [\"/usr/bin/true\"]}]}";
+  };
+  constexpr char kMine[] = "# mine\n[menu.docs]\ncommand = \"user.docs\"  # the docs\n\n[menu.plain]\ncommand = \"tab.duplicate\"\n\n[menu.build]\ncommand = \"user.build\"\n";
+  for (Computer* computer : {&w.a, &w.b}) Check(base::WriteFile(file(*computer, "commands.jsonc"), commands("\"url\": \"https://docs.example.com/\"")), "the commands");
+  Check(base::WriteFile(file(w.b, "menus.toml"), "# theirs\n") && base::CreateDirectory(w.a.Config().AppendASCII("local")) &&
+            base::WriteFile(w.a.Config().AppendASCII("local").AppendASCII("menus.toml"), "[menu.here]\ncommand = \"tab.duplicate\"\n"),
+        "files of their own");
+  w.InStep();
+  Check(base::WriteFile(file(w.a, "rules.toml"), "# mine\n[rule.quiet]\ncontains = \"/nopeek\"  # here\npeek = false\n") && base::WriteFile(file(w.a, "menus.toml"), kMine), "the person saves");
+  w.a.service->ReloadAll();
+  w.Settle();
+  w.Settle();
+  const std::string rules = Read(file(w.b, "rules.toml")), menus = Read(file(w.b, "menus.toml"));
+  Check(rules.find("[rule.quiet]") != std::string::npos && rules.find("mine") == std::string::npos && rules.find("# here") == std::string::npos, "the rule arrives, and no comment: " + rules);
+  Check(w.b.service->rules_resolved() && w.b.service->rules_resolved()->rules.size() == 1, "and is in use");
+  Check(menus.starts_with("# theirs\n") && menus.find("[menu.docs]") != std::string::npos && menus.find("[menu.plain]") != std::string::npos && menus.find("build") == std::string::npos &&
+            menus.find("here") == std::string::npos,
+        "of the menus, what names no program and is not in local/: " + menus);
+  Check(Read(file(w.a, "menus.toml")) == kMine, "the file they came from is as it was");
+  Check(w.b.Newest() == "menus.toml by sync" || w.b.Newest() == "rules.toml by sync", "the history has them as sync's: " + w.b.Newest());
+  Check(sync::EntryCountText(w.a.host->view()) == "Settings: 1 synced\nRules: 1 synced\nMenus: 2 synced, 1 waiting", "each file is counted: " + sync::EntryCountText(w.a.host->view()));
+  bool said = false;
+  for (const std::string& line : sync::EntryLines(w.a.host->view())) said |= line.find("build: Names a program") != std::string::npos;
+  Check(said, "and what stays says why");
+  const std::set<std::string> arrived = {"docs", "plain"};
+  Check(w.b.service->arrived_menu_nodes() == arrived && w.a.service->arrived_menu_nodes().empty(), "the computer they arrived at knows which came from another");
+
+  // Its command starts a program there from now on. The row stays as it is, and nothing is sent for that.
+  w.b.asked.clear();
+  Check(base::WriteFile(file(w.b, "commands.jsonc"), commands("\"run\": [\"/usr/bin/true\"]")), "another command");
+  w.b.service->ReloadAll();
+  w.Settle();
+  Check(w.b.Asked("entryCommand") == 0 && Read(file(w.b, "menus.toml")) == menus && Read(file(w.a, "menus.toml")) == kMine, "a command that changes is no change of the menus");
+  Check(w.b.service->arrived_menu_nodes() == arrived, "and the row still came from another computer");
+  w.b.Stop();
+  w.b.Start();
+  Check(w.b.service->arrived_menu_nodes() == arrived, "which is known at the start, before any look");
+
+  // Taken out, it is asked about, and goes everywhere.
+  w.b.place.on = true;
+  w.b.host->Look();
+  Check(base::WriteFile(file(w.a, "rules.toml"), "# mine\n"), "the rule is taken out");
+  w.a.service->ReloadAll();
+  w.Settle();
+  const std::vector<sync::EntryShown> gone = w.a.Questions(Question::kGone);
+  Check(gone.size() == 1 && gone.front().key == "cfg.rule.quiet" && Read(file(w.b, "rules.toml")) == rules, "a rule that is gone is asked about");
+  w.a.host->AnswerTo(gone, /*use_here=*/true).Run();
+  w.Settle();
+  w.Settle();
+  Check(Read(file(w.b, "rules.toml")).find("quiet") == std::string::npos && w.b.service->rules_resolved()->rules.empty(), "and removed on the other computer");
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -624,6 +688,7 @@ int main(int argc, char** argv) {
   NoAnswer(&tasks);
   ARestart(&tasks);
   AnotherFolder(&tasks);
+  RulesAndMenus(&tasks);
   std::cout << g_checks << " checks, " << g_failures << " failures" << std::endl;
   return g_failures == 0 ? 0 : 1;
 }

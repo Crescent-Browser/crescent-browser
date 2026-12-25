@@ -22,6 +22,7 @@
 #include "base/timer/timer.h"
 #include "crescent/config_entries.h"
 #include <native/core/sync/entry_host.h>
+#include <native/core/sync/entry_hosts.h>
 #include <native/core/sync/providers/openssl_crypto.h>
 
 class PrefService;
@@ -56,7 +57,7 @@ class EntrySyncHost {
   ~EntrySyncHost();
 
   // Something may have changed: the switch, the config folder, the link, the party. Looks now, or as soon as the pass under way is over. When this computer stands elsewhere than when that pass
-  // was begun, the pass is given up (sync::EntryHost::cancelled), with every task of it that still waits.
+  // was begun, the pass is given up (sync::EntryHosts::cancelled), with every task of it that still waits.
   void Look();
   // For a notice that comes often, as each round of a joined computer does: gives the pass under way up when this computer stands elsewhere by now, before anything that is queued after the
   // notice, and else does nothing. (Every step asks for the place again anyway. This is for what is queued already.)
@@ -85,11 +86,12 @@ class EntrySyncHost {
   Options options_;
   const sync::providers::OpenSslCrypto provider_;
   sync::EntryKept kept_;  // as it is in Local State
-  sync::EntryHost host_;
+  sync::EntryHosts host_;  // one pass of it is a look at each file that has entries
   sync::EntryView told_;
   base::RepeatingClosureList subscribers_;
   int run_ = 0;  // the answer to an earlier task is not heard
   ConfigEntriesRead read_;  // what the next write is planned from
+  sync::EntryCommands commands_;  // what the file of the next command was read with
   scoped_refptr<ConfigEntriesCancel> cancel_;  // of the pass under way, or of the last one
   base::OneShotTimer next_look_, watch_;
   base::WeakPtrFactory<EntrySyncHost> weak_{this};

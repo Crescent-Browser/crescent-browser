@@ -6,7 +6,9 @@
 #include <utility>
 
 #include "native/core/config/entry_id.h"
+#include "native/core/config/menus_map.h"
 #include "native/core/config/mode_ids.h"
+#include "native/core/config/secret_scan.h"
 #include "native/core/sync/bytes.h"
 
 namespace crescent::sync {
@@ -139,6 +141,11 @@ EntryStep StepFor(const Crypto& crypto, const EntryPlanInput& input, const std::
     step.reason = kEntryNewerRecord;
     return step;
   }
+  // The id is in the key of the row, so it would be said with it. It is held here and there, whatever the entry holds.
+  if ((here || record.kind == EntryRecord::Kind::kLive) && !config::LooksLikeSecret(key).empty()) {
+    step.reason = kEntryHoldsSecret;
+    return step;
+  }
   if (record.waiting && !record.waiting->empty()) {
     if (step.note.sent && step.note.sent->attempt == *record.waiting) step.note.sent->queued = true;
     step.reason = kEntryOnItsWay;
@@ -218,6 +225,10 @@ EntryStep StepFor(const Crypto& crypto, const EntryPlanInput& input, const std::
       step.question = step.here.empty() ? Question::kGone : Question::kDiffers;
       break;
     case Way::kTake:
+      if (!live && here && here->problem == kEntryNamesProgram && !step.note.answer) {
+        step.reason = kEntryProgramStays;  // another computer does not take out what starts a program here
+        break;
+      }
       step.action = live ? Action::kTake : Action::kRemove;
       step.value = record.value;
       break;
@@ -310,7 +321,8 @@ bool ReadNotesOfThisVersion(const Json& json, EntryNotes* notes) {
   const Json* marker = json.Get("marker");
   const Json* entries = json.Get("entries");
   const Json* intents = json.Get("intents");
-  if (!Shape(&json, 10) || !Text(json, "id", &notes->id) || !(notes->id.empty() || IsNotesId(notes->id)) || !Number(json, "count", &notes->count) ||
+  const Json* arrived = json.Get("arrived");
+  if (!Shape(&json, arrived ? 11 : 10) || (arrived && !arrived->is_object()) || !Text(json, "id", &notes->id) || !(notes->id.empty() || IsNotesId(notes->id)) || !Number(json, "count", &notes->count) ||
       !Number(json, "attempts", &notes->attempts) || !Text(json, "vault", &notes->vault) || !Text(json, "device", &notes->device) || !Text(json, "configFolder", &notes->config_folder) || !Shape(marker, 2) ||
       !Text(*marker, "folder", &notes->marker.folder) || !Number(*marker, "generation", &notes->marker.generation) || !entries || !entries->is_object() || !intents ||
       !intents->is_array()) {
@@ -319,12 +331,50 @@ bool ReadNotesOfThisVersion(const Json& json, EntryNotes* notes) {
   for (const auto& [key, value] : entries->members()) {
     if (!IsRowKey(key) || !ReadNote(value, &notes->entries[key])) return false;
   }
+  for (const auto& [key, version] : arrived ? arrived->members() : std::vector<Json::Member>()) {
+    if (!IsRowKey(key) || !version.is_string() || !(IsHash(version.as_string()) || version.as_string() == kEntryUnsure)) return false;
+    notes->arrived[key] = version.as_string();
+  }
   for (const Json& value : intents->items()) {
     std::string file;
     EntryIntent intent;
     if (!ReadIntent(value, &file, &intent) || !notes->intents.emplace(file, std::move(intent)).second) return false;
   }
   return true;
+}
+
+// The kinds of which it matters where an entry came from.
+bool TellsArrivals(const std::string& key) {
+  const std::optional<EntryKey> parsed = ParseEntryKey(key);
+  return parsed && parsed->kind == EntryKind::kMenu;
+}
+// The file has, or may have, this version from another computer.
+void NoteArrival(const std::string& key, const std::string& version, EntryNotes* notes) {
+  if (!TellsArrivals(key)) return;
+  if (version == kEntryDeleted) {
+    notes->arrived.erase(key);
+  } else {
+    notes->arrived[key] = version;
+  }
+}
+
+// A group of the person's own menus that a plan would take out: it stays until what is in it goes too (see PlanEntries). Under a first part of Crescent's own there are no groups.
+void AskForGroups(const EntryPlanInput& input, std::vector<EntryStep>* steps) {
+  std::set<std::string> removed;
+  for (const EntryStep& step : *steps) {
+    if (step.action == EntryStep::Action::kRemove) removed.insert(step.key);
+  }
+  for (EntryStep& step : *steps) {
+    if (step.action != EntryStep::Action::kRemove || step.note.answer) continue;  // (after an answer the file layer holds it: kEntryHoldsRows)
+    const std::optional<EntryKey> key = ParseEntryKey(step.key);
+    if (!key || key->kind != EntryKind::kMenu || config::IsReservedMenuName(std::string_view(key->id).substr(0, key->id.find('.')))) continue;
+    const std::string inside = step.key + ".";
+    const bool stays = std::any_of(input.here.begin(), input.here.end(), [&](const auto& entry) { return entry.first.starts_with(inside) && removed.count(entry.first) == 0; });
+    if (!stays) continue;
+    step.action = EntryStep::Action::kNone;
+    step.question = EntryStep::Question::kDiffers;
+    step.value.clear();
+  }
 }
 
 void KeepNote(const std::string& key, const EntryNote& note, EntryNotes* notes) {
@@ -499,6 +549,7 @@ std::vector<EntryStep> PlanEntries(const crescent_crypto* table, const EntryPlan
       }
       steps.push_back(std::move(step));
     }
+    AskForGroups(input, &steps);
   } catch (...) {
     steps.clear();
   }
@@ -569,6 +620,11 @@ std::string WriteEntryNotes(const EntryNotes& notes) {
     file.Set("marker", std::move(marker));
     file.Set("entries", std::move(entries));
     file.Set("intents", std::move(intents));
+    if (!notes.arrived.empty()) {
+      Json arrived = Json::MakeObject();
+      for (const auto& [key, version] : notes.arrived) arrived.Set(key, version);
+      file.Set("arrived", std::move(arrived));
+    }
     std::string text = CanonicalJson(file);
     // What would not be read back is not written: it would stop entry sync for good.
     EntryNotes back;
@@ -609,6 +665,8 @@ EntryNotesCheck CheckEntryNotes(const std::optional<EntryCheckpoint>& checkpoint
   for (const std::string& key : *row_keys) {
     if (IsRowKey(key)) kept.entries[key].base = kEntryUnsure;
   }
+  kept.arrived = std::move(notes->arrived);
+  DistrustArrivals(&kept);
   kept.intents = std::move(notes->intents);
   for (auto& [file, intent] : kept.intents) intent.entries.clear();  // the file beside is still to be put right
   *notes = std::move(kept);
@@ -649,8 +707,35 @@ bool EntryFolderChanged(const EntryNotes& notes, const std::optional<RecordMarke
   return RecordFolderChanged(memory, found);
 }
 
+bool EntryArrived(const EntryNotes& notes, const std::string& key, const std::string& version) {
+  if (!TellsArrivals(key)) return false;
+  const auto known = notes.arrived.find(key);
+  if (known != notes.arrived.end() && (known->second == version || known->second == kEntryUnsure)) return true;
+  // A write that was begun and is not settled: the file may have it already.
+  return std::any_of(notes.intents.begin(), notes.intents.end(), [&](const auto& intent) {
+    const auto entry = intent.second.entries.find(key);
+    return entry != intent.second.entries.end() && entry->second == version;
+  });
+}
+
+void DistrustArrivals(EntryNotes* notes) {
+  for (const auto& [key, note] : notes->entries) NoteArrival(key, kEntryUnsure, notes);
+  for (auto& [key, version] : notes->arrived) version = kEntryUnsure;
+}
+
 void NoteEntryPlan(const std::vector<EntryStep>& steps, EntryNotes* notes) {
-  for (const EntryStep& step : steps) KeepNote(step.key, step.note, notes);
+  for (const EntryStep& step : steps) {
+    KeepNote(step.key, step.note, notes);
+    const auto arrived = notes->arrived.find(step.key);
+    if (arrived == notes->arrived.end()) continue;
+    if (step.here.empty()) {
+      if (step.note.base == kEntryDeleted) notes->arrived.erase(arrived);  // gone everywhere
+    } else if (arrived->second == kEntryUnsure) {
+      arrived->second = step.here;
+    } else if (arrived->second != step.here) {
+      notes->arrived.erase(arrived);  // edited here
+    }
+  }
 }
 
 std::string NoteEntrySend(const EntryStep& step, int64_t state_bytes, EntryNotes* notes) {
@@ -681,7 +766,10 @@ void NoteEntrySent(const EntryStep& step, const std::string& attempt, bool queue
 void FinishEntryIntent(const std::string& file, EntryNotes* notes) {
   const auto found = notes->intents.find(file);
   if (found == notes->intents.end()) return;
-  for (const auto& [key, version] : found->second.entries) notes->entries[key] = EntryNote{version};
+  for (const auto& [key, version] : found->second.entries) {
+    notes->entries[key] = EntryNote{version};
+    NoteArrival(key, version, notes);
+  }
   notes->intents.erase(found);
 }
 
@@ -695,7 +783,10 @@ void DistrustEntryFile(const std::string& file, const std::set<std::string>& key
     for (const auto& [key, version] : intent->second.entries) all.insert(key);
     intent->second.entries.clear();  // a stop from here on must not take the write for done: SettleEntryIntent would note its versions again
   }
-  for (const std::string& key : all) notes->entries[key] = EntryNote{std::string(kEntryUnsure)};
+  for (const std::string& key : all) {
+    notes->entries[key] = EntryNote{std::string(kEntryUnsure)};
+    NoteArrival(key, kEntryUnsure, notes);
+  }
 }
 
 void SettleEntryIntent(const std::string& file, const std::string& text_hash, EntryCut cut, const std::map<std::string, std::string>& here, EntryNotes* notes) {
@@ -719,6 +810,7 @@ void SettleEntryIntent(const std::string& file, const std::string& text_hash, En
       const auto entry = here.find(key);
       const std::string now = entry == here.end() ? std::string(kEntryDeleted) : entry->second;
       notes->entries[key] = EntryNote{now == version ? version : std::string(kEntryUnsure)};
+      if (now == version) NoteArrival(key, version, notes);
     }
   }
   notes->intents.erase(found);

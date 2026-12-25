@@ -479,6 +479,18 @@ const char* SecretKindText(SecretKind kind) {
   return "";
 }
 
+std::string IdWithoutSecret(std::string_view id) {
+  if (LooksLikeSecret(id).empty()) return std::string(id);
+  std::string shown;
+  for (size_t from = 0; from <= id.size();) {
+    const std::string_view part = id.substr(from, id.find('.', from) - from);
+    const bool secret = !LooksLikeSecret(part).empty();
+    shown += (from == 0 ? "" : ".") + std::string(part.substr(0, secret ? 4 : part.size())) + (secret ? "\u2026" : "");
+    from += part.size() + 1;
+  }
+  return LooksLikeSecret(shown).empty() ? shown : std::string(id.substr(0, 4)) + "\u2026";  // (a secret with dots in it)
+}
+
 std::vector<SecretFinding> LooksLikeSecret(std::string_view text) {
   text = text.substr(0, kMaxSecretScanBytes);
   std::vector<SecretFinding> findings;

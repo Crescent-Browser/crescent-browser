@@ -63,6 +63,16 @@ std::map<std::string, std::string> VersionsOf(const Crypto& crypto, const EntryL
   return versions;
 }
 
+// Why another entry than those of `changes` is held back in `after` and was not in `before`: a menu group that lost its title or its place takes its rows with it. Empty: none is.
+std::string NewlyHeld(const EntryListing& before, const EntryListing& after, const std::map<std::string, std::string>& changes) {
+  for (const auto& [key, entry] : after.here) {
+    if (entry.problem.empty() || changes.count(key) != 0) continue;
+    const auto had = before.here.find(key);
+    if (had != before.here.end() && had->second.problem.empty()) return entry.problem;
+  }
+  return std::string();
+}
+
 // Whether `after` is `before` with exactly `changes` made, as the reader of the file sees it.
 bool OnlyThese(const Crypto& crypto, const EntryListing& before, const EntryListing& after, const std::map<std::string, std::string>& changes) {
   if (after.warnings > before.warnings) return false;
@@ -76,6 +86,7 @@ bool OnlyThese(const Crypto& crypto, const EntryListing& before, const EntryList
     const auto entry = after.here.find(key);
     if (entry == after.here.end() || !entry->second.problem.empty()) return false;
   }
+  if (!NewlyHeld(before, after, changes).empty()) return false;
   return VersionsOf(crypto, after) == expected;
 }
 
@@ -101,26 +112,71 @@ struct Candidate {
   std::string text;
   EntryIntent intent;
 };
+// The steps that change the file, in an order that never leaves a menu row without its group on the way: what goes, the deepest first, and then what comes, a group before its rows.
+std::vector<const EntryStep*> InOrder(const EntryAdapter& adapter, const std::vector<EntryStep>& steps) {
+  std::vector<const EntryStep*> removals, takes;
+  for (const EntryStep& step : steps) {
+    const std::optional<EntryKey> key = ParseEntryKey(step.key);
+    if (!key || !adapter.Owns(*key)) continue;
+    if (step.action == EntryStep::Action::kRemove) removals.push_back(&step);
+    if (step.action == EntryStep::Action::kTake) takes.push_back(&step);
+  }
+  const auto before = [](const EntryStep* a, const EntryStep* b) { return a->key < b->key; };
+  std::sort(removals.begin(), removals.end(), [&before](const EntryStep* a, const EntryStep* b) { return before(b, a); });
+  std::sort(takes.begin(), takes.end(), before);
+  removals.insert(removals.end(), takes.begin(), takes.end());
+  return removals;
+}
+
+// One step after another, each judged by the reader, for a file where not all of them can be made: the others are not held for the ones that cannot.
+Candidate OneByOne(const Crypto& crypto, const EntryAdapter& adapter, std::string text, EntryListing now, const std::vector<const EntryStep*>& steps, std::map<std::string, std::string>* held) {
+  Candidate made;
+  made.text = std::move(text);
+  for (const EntryStep* step : steps) {
+    const bool take = step->action == EntryStep::Action::kTake;
+    std::optional<std::string> next = adapter.Edit(made.text, *ParseEntryKey(step->key), take ? std::optional<std::string>(step->value) : std::nullopt);
+    std::optional<EntryListing> after = next ? adapter.List(*next) : std::nullopt;
+    std::string reason = kEntryNotEditable;
+    if (after) {
+      const std::map<std::string, std::string> change = {{step->key, take ? EntryVersion(crypto, step->value) : std::string(kEntryDeleted)}};
+      if (OnlyThese(crypto, now, *after, change)) {
+        made.text = std::move(*next);
+        made.intent.entries.insert(change.begin(), change.end());
+        now = std::move(*after);
+        continue;
+      }
+      const auto entry = after->here.find(step->key);
+      const std::string others = NewlyHeld(now, *after, change);
+      if (take && entry != after->here.end() && !entry->second.problem.empty() && entry->second.problem != kEntryHasMistake) {
+        reason = entry->second.problem;
+      } else if (!others.empty()) {
+        reason = others == kEntryNoGroup ? std::string(kEntryHoldsRows) : others;
+      }
+    }
+    (*held)[step->key] = std::move(reason);
+  }
+  return made;
+}
+
 std::optional<Candidate> CandidateFor(const Crypto& crypto, const EntryAdapter& adapter, const EntryFile& seen, const std::vector<EntryStep>& steps, std::map<std::string, std::string>* held) {
   const bool present = seen.state == EntryFileState::kReady;
   Candidate made;
   made.text = present ? seen.text : config::NewFileHeader(adapter.FileName());
-  for (const EntryStep& step : steps) {
-    const bool take = step.action == EntryStep::Action::kTake;
-    if (!take && step.action != EntryStep::Action::kRemove) continue;
-    const std::optional<EntryKey> key = ParseEntryKey(step.key);
-    if (!key || !adapter.Owns(*key)) continue;
-    std::optional<std::string> text = adapter.Edit(made.text, *key, take ? std::optional<std::string>(step.value) : std::nullopt);
-    if (!text) {
-      (*held)[step.key] = kEntryNotEditable;
-      continue;
-    }
+  const std::string old_text = made.text;
+  const std::vector<const EntryStep*> ordered = InOrder(adapter, steps);
+  bool all = true;
+  for (const EntryStep* step : ordered) {
+    const bool take = step->action == EntryStep::Action::kTake;
+    std::optional<std::string> text = adapter.Edit(made.text, *ParseEntryKey(step->key), take ? std::optional<std::string>(step->value) : std::nullopt);
+    all = text.has_value();
+    if (!all) break;
     made.text = std::move(*text);
-    made.intent.entries[step.key] = take ? EntryVersion(crypto, step.value) : std::string(kEntryDeleted);
+    made.intent.entries[step->key] = take ? EntryVersion(crypto, step->value) : std::string(kEntryDeleted);
   }
+  const std::optional<EntryListing> after = all ? adapter.List(made.text) : std::nullopt;
+  if (!after || !OnlyThese(crypto, seen.listing, *after, made.intent.entries)) made = OneByOne(crypto, adapter, old_text, seen.listing, ordered, held);
   if (made.intent.entries.empty()) return std::nullopt;
-  const std::optional<EntryListing> after = adapter.List(made.text);
-  if (!after || made.text == seen.text || !OnlyThese(crypto, seen.listing, *after, made.intent.entries)) {
+  if (made.text == seen.text) {
     for (const auto& [key, version] : made.intent.entries) (*held)[key] = kEntryNotEditable;
     return std::nullopt;
   }
@@ -161,6 +217,30 @@ EntryFile ReadEntryFile(const fs::Folder& folder, const EntryAdapter& adapter) {
     file.state = EntryFileState::kDoesNotParse;
   }
   return file;
+}
+
+std::vector<EntryStep> WritableEntrySteps(const crescent_crypto* crypto, const EntryAdapter& adapter, const EntryFile& seen, std::vector<EntryStep> steps, std::map<std::string, std::string>* held) {
+  held->clear();
+  if (!seen.Usable()) return steps;
+  try {
+    CandidateFor(Crypto(crypto), adapter, seen, steps, held);
+  } catch (...) {
+    held->clear();  // the write will say it
+  }
+  for (EntryStep& step : steps) {
+    if (held->count(step.key) != 0) step.action = EntryStep::Action::kNone;
+  }
+  return steps;
+}
+
+std::string EntryCommandFiles(const crescent_crypto* crypto, const std::string& config_folder) {
+  std::string files;
+  for (const char* const name : {"commands.jsonc", "local/commands.jsonc"}) {
+    std::string bytes;
+    const fs::ReadOutcome outcome = fs::ReadRegularFile(config_folder + "/" + name, config::kMaxUserFileBytes, &bytes);
+    files += std::to_string(static_cast<int>(outcome)) + (outcome == fs::ReadOutcome::kOk ? EntryVersion(Crypto(crypto), bytes) : std::string()) + ".";
+  }
+  return files;
 }
 
 bool EntryStillAsPlanned(const crescent_crypto* crypto, const EntryFile& now, const EntryStep& step) {

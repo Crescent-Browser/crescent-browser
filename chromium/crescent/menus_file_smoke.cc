@@ -16,6 +16,8 @@
 //   * entries of commands.jsonc take the override's title, aliases and `hidden` in the rows the bar finds;
 //   * with no config folder (safe mode) there are no menus, whatever the unread folder holds;
 //   * the shipped default (--shipped-defaults=<path>) sets nothing and its examples are good menus;
+//   * a row and an override that came from another computer do nothing when their command can start a program here, also when commands.jsonc says so only later, and with notes that cannot be
+//     believed every row counts as one that came;
 //   * the browser's own start (ConfigService::StartBrowserService) attaches the menus.
 #include <stdint.h>
 #include <stdio.h>
@@ -25,6 +27,7 @@
 #include <algorithm>
 #include <chrono>
 #include <limits>
+#include <set>
 #include <string>
 #include <thread>
 #include <utility>
@@ -45,6 +48,7 @@
 #include "base/test/task_environment.h"
 #include "base/test/test_timeouts.h"
 #include "base/time/time.h"
+#include "build/build_config.h"
 #include "crescent/command_bar_rank.h"
 #include "crescent/command_file_entries.h"
 #include "crescent/config_service.h"
@@ -55,6 +59,11 @@
 #include "crescent/settings_shortcut_catalog.h"
 #include "url/gurl.h"
 #include <native/core/config/jsonc.h>
+
+#if !BUILDFLAG(IS_WIN)
+#include <native/core/sync/entry_sync.h>
+#include <native/core/sync/providers/openssl_crypto.h>
+#endif
 
 namespace {
 
@@ -1002,6 +1011,93 @@ void TheTestsNameCommandsOfTheRealCatalog() {
   Check(copy != std::end(crescent::kSettingsShortcutCommands) && copy->label == u"Copy Clean URL", "…and its label is the one the tests expect");
 }
 
+// What came from another computer (menu_bar.h): a row or an override of a command that can start a program here does nothing, whoever wrote commands.jsonc and whenever.
+void WhatArrivedStartsNoProgram() {
+  const auto commands = [](const std::string& docs) {
+    return config::ResolveCommands(config::ParseJsonc("{\"commands\": [{\"id\": \"user.docs\", \"title\": \"Docs\", " + docs + "}, {\"id\": \"user.build\", \"title\": \"Build\", \"run\": [\"/usr/bin/true\"]}]}").value,
+                                   crescent::CommandSiteNormalizer())
+        .entries;
+  };
+  const std::vector<config::CommandEntry> page = commands("\"url\": \"https://docs.example.com/\""), program = commands("\"run\": [\"/usr/bin/true\"]");
+  Check(page.size() == 2 && program.size() == 2, "the entries read");
+  const config::MenusResolved menus = Resolve("[menu.docs]\ncommand = \"user.docs\"\n[menu.build]\ncommand = \"user.build\"\n[menu.plain]\ncommand = \"tab.duplicate\"\n[menu.home]\ncommand = \"page.go_home\"\n"
+                                              "[menu.user.build]\ntitle = \"Documents\"\n[menu.user.docs]\nhidden = true\n[menu.tab.archive]\ntitle = \"Done\"\n[menu.tab.duplicate]\naliases = [\"dd\"]\n",
+                                              {"user.docs", "user.build"}, {});
+  Check(menus.nodes.size() == 8, "the menus read: " + NodeIds(menus));
+  const std::set<std::string> all = {"docs", "build", "plain", "home", "user.build", "user.docs", "tab.archive", "tab.duplicate"};
+  const auto held = [&](const std::set<std::string>& arrived, const std::vector<config::CommandEntry>& entries) {
+    std::string ids;
+    for (const config::MenuNode& node : menus.nodes) {
+      if (crescent::MenuNodeHeldBack(node, arrived, entries)) ids += (ids.empty() ? "" : " ") + node.id;
+    }
+    return ids;
+  };
+  Check(held({}, program).empty(), "the person's own menus are never held back");
+  Check(held(all, page) == "build home user.build", "of what arrived, what starts a program or may: " + held(all, page));
+  Check(held(all, program) == "docs build home user.build user.docs", "and one whose command starts a program from now on: " + held(all, program));
+  Check(held(all, {}) == "docs build home user.build user.docs", "one that names an entry that is not there says nothing of what it does");
+  const config::MenusResolved in_use = crescent::MenusInUse(menus, all, page);
+  Check(!in_use.OverrideOf("user.build") && in_use.OverrideOf("user.docs") && in_use.OverrideOf("tab.archive") && in_use.Find("build"), "another computer cannot give a program another name; its rows stay, and say why they do nothing");
+  Check(!crescent::MenusInUse(menus, all, program).OverrideOf("user.docs"), "nor take it out of sight");
+  Check(crescent::MenusInUse(menus, {}, program) == menus, "the person's own overrides stay");
+  Check(crescent::ArrivedOverridesText(in_use, all) ==
+            "From your other computers: user.docs is hidden from the command bar; tab.archive is called \u201cDone\u201d; tab.duplicate has other aliases. Change this in menus.toml.",
+        "Settings says what another computer renamed or hid: " + crescent::ArrivedOverridesText(in_use, all));
+  Check(crescent::ArrivedOverridesText(menus, {}).empty() && crescent::ArrivedOverridesText(menus, {"docs", "plain"}).empty(), "and nothing of the person's own, nor of rows");
+}
+
+#if !BUILDFLAG(IS_WIN)
+// The same through the service: it knows by the notes of entry sync what arrived, and follows commands.jsonc.
+void TheNotesSayWhatArrived() {
+  World w;
+  const std::string docs_page = "{\"commands\": [{\"id\": \"user.docs\", \"title\": \"Docs\", \"url\": \"https://docs.example.com/\"}]}";
+  Write(w.Commands(), docs_page);
+  Write(w.Menus(), "[menu.docs]\ncommand = \"user.docs\"\n[menu.mine]\ncommand = \"user.docs\"\ntitle = \"Mine\"\n[menu.user.docs]\ntitle = \"Papers\"\n");
+  const crescent::sync::providers::OpenSslCrypto provider;
+  crescent::sync::EntryNotes notes;
+  notes.id = std::string(32, 'a');
+  notes.count = 7;
+  notes.arrived["cfg.menu.docs"] = crescent::sync::EntryVersion(crescent::sync::Crypto(provider.table()), "{\"command\":\"user.docs\"}");
+  notes.arrived["cfg.menu.user.docs"] = crescent::sync::EntryVersion(crescent::sync::Crypto(provider.table()), "{\"title\":\"Papers\"}");
+  ConfigServiceOptions options = w.Options();
+  options.entry_notes_file = w.UserData().AppendASCII("notes.json");
+  options.entry_notes_id = notes.id;
+  options.entry_notes_count = notes.count;
+  Write(options.entry_notes_file, crescent::sync::WriteEntryNotes(notes));
+  {
+    Attached attached(options);
+    MenuFileEntries& menus = MenuFileEntries::Get();
+    Check(attached.service.arrived_menu_nodes() == std::set<std::string>{"docs", "user.docs"}, "two came from another computer");
+    Check(menus.MayRun("docs") && menus.MayRun("mine") && menus.OverrideOf("user.docs") && !menus.ArrivedOverrides().empty(), "a page is no program");
+    int notified = 0;
+    base::CallbackListSubscription subscription = menus.Subscribe(base::BindRepeating([](int* count) { ++*count; }, &notified));
+    Write(w.Commands(), "{\"commands\": [{\"id\": \"user.docs\", \"title\": \"Docs\", \"run\": [\"/usr/bin/true\"]}]}");
+    Check(WaitUntil([&] { return !menus.MayRun("docs"); }), "its command starts a program now: the row that arrived does nothing");
+    Check(menus.MayRun("mine") && !menus.OverrideOf("user.docs") && menus.ArrivedOverrides().empty() && notified > 0, "the person's own row runs it, by its own name, and whoever lists them hears of it");
+    // Edited here, it is the person's own.
+    Write(w.Menus(), "[menu.docs]\ncommand = \"user.docs\"\ntitle = \"Edited\"\n[menu.mine]\ncommand = \"user.docs\"\ntitle = \"Mine\"\n");
+    Check(WaitUntil([&] { return menus.MayRun("docs"); }), "a row that was edited here runs");
+  }
+  // Notes that are not the last ones, that are damaged, or that are gone: every row counts as one that arrived.
+  Write(options.entry_notes_file, crescent::sync::WriteEntryNotes(notes));
+  const auto all = [&](const std::string& why, const ConfigServiceOptions& with) {
+    Attached attached(with);
+    Check(attached.service.arrived_menu_nodes() == std::set<std::string>{"docs", "mine"} && !MenuFileEntries::Get().MayRun("mine"), why);
+  };
+  ConfigServiceOptions later = options;
+  later.entry_notes_count = 8;
+  all("older notes than there were", later);
+  Write(options.entry_notes_file, "{");
+  all("damaged notes", options);
+  Check(base::DeleteFile(options.entry_notes_file), "the notes go");
+  all("notes that are gone", options);
+  ConfigServiceOptions never = options;
+  never.entry_notes_id.clear();
+  Attached attached(never);
+  Check(attached.service.arrived_menu_nodes().empty() && MenuFileEntries::Get().MayRun("mine"), "where nothing was ever synced, nothing arrived");
+}
+#endif
+
 void StartBrowserServiceAttachesTheMenus() {
   World w;
   base::CommandLine* command_line = base::CommandLine::ForCurrentProcess();
@@ -1067,6 +1163,10 @@ int main(int argc, char** argv) {
   ThisComputersMenusReachTheBar();
   NoFolderMeansNoMenus();
   ShippedDefaultSetsNothing();
+  WhatArrivedStartsNoProgram();
+#if !BUILDFLAG(IS_WIN)
+  TheNotesSayWhatArrived();
+#endif
   StartBrowserServiceAttachesTheMenus();
   printf("menus file: %d checks, %d failures\n", g_checks, g_failures);
   return g_failures == 0 ? 0 : 1;

@@ -430,7 +430,7 @@ The person's own menus and the names they give Crescent's commands (v0.2 step 3,
 
 ## Can it start a program? (`program_check.h`)
 
-`CheckMenuNode(node, entries)`, `CheckRule(rule)` and `CheckCommandId(id, entries)` answer "no program", "a program" or "not known", with the ids that lead there and a sentence. `MayStartProgram` is the question to ask: "not known" counts as a program. It is for entry sync (`docs/plans/v0.2/entry-sync.md` 5.2), where a row that came from another computer may not start anything here, and for shared files (`bundle.h`), which ask it now. Entry sync does not yet.
+`CheckMenuNode(node, entries)`, `CheckRule(rule)` and `CheckCommandId(id, entries)` answer "no program", "a program" or "not known", with the ids that lead there and a sentence. `MayStartProgram` is the question to ask: "not known" counts as a program. It is for entry sync (`docs/plans/v0.2/entry-sync.md` 5.2), where a row that came from another computer may not start anything here (`native/core/sync/entry_tables.h`, and the command bar), and for shared files (`bundle.h`).
 
 * **A program:** `run` and `provider`, as an entry or a step; an `open` with a path; a mod's panel; `superboost.toggle_site` (a SuperBoost may hold a script); `url.email` (the mail app).
 * **A program is the person's:** a command line, a script of the config folder, a hook, an app, a mod's or a SuperBoost's own code. Crescent's own page code, such as the picker of `superboost.zap` and the reader of `snapshot.take`, is part of the browser and does not count.

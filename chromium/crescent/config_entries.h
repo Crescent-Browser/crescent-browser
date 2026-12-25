@@ -12,6 +12,7 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -22,6 +23,9 @@
 #include <native/core/sync/entry_adapter.h>
 #include <native/core/sync/entry_files.h>
 #include <native/core/sync/entry_sync.h>
+#include <native/core/sync/entry_tables.h>
+
+class PrefService;
 
 namespace crescent {
 
@@ -97,6 +101,7 @@ struct ConfigEntryNotes {
   std::string problem;   // why the change was not made, or may not have been; nothing that depends on it may be done then
   bool changed = false;  // NoteConfigEntrySend: the setting, the folder or its marker is not as it was at the read any more, or the pass was given up. Nothing was noted: make no command
   sync::EntryNotes notes;  // as they are on the disk now. Empty with a problem and with `changed`: nobody may take the checkpoint from notes that were not checked
+  sync::EntryCommands commands;  // ConfigService::NoteEntrySend: what the file was read with, for ConfigEntryStillSends
 };
 struct ConfigEntriesWritten {
   ConfigEntriesWritten();
@@ -112,8 +117,18 @@ struct ConfigEntriesWritten {
   sync::EntryNotes notes;  // as they are on the disk now. Empty when they are not the ones of the read: those were not checked
 };
 
-// The adapter of a config file whose entries sync; null for every other file.
-std::unique_ptr<sync::EntryAdapter> ConfigEntryAdapter(const std::string& file);
+// The adapter of a config file whose entries sync; null for every other file. `commands`: those of this computer now, which menus.toml is read with; no other file needs them.
+std::unique_ptr<sync::EntryAdapter> ConfigEntryAdapter(const std::string& file, sync::EntryCommands commands = {});
+
+// Whether what an entry of `file` may do is decided by the commands of this computer. Then no command for one is made once the files of the commands are others than the ones it was read with.
+bool ReadWithCommands(const std::string& file);
+
+// The notes' file, in the user data directory, and what Local State (kEntrySyncPref) keeps of them: none when there is nothing that can be read.
+inline constexpr char kEntryNotesFileName[] = "Crescent Entry Sync.json";
+std::optional<sync::EntryCheckpoint> ReadEntryCheckpoint(const PrefService* local_state);
+// The nodes of menus.toml that came from another computer (sync::ArrivedMenuNodes), by the notes on the disk. All of them when the notes are not there although there were some, are damaged, older
+// than the checkpoint or of a later version, or cannot be read. None before the first use. `shared` and `local`: the two files as they are in use. Blocking.
+std::set<std::string> ArrivedConfigMenuNodes(const base::FilePath& notes_file, const std::optional<sync::EntryCheckpoint>& checkpoint, const config::Value& shared, const config::Value& local);
 
 // The work of ConfigService::ReadEntries, WriteEntries, NoteEntrySend and ChangeEntryNotes, without its checks of the folder. Blocking. `notes_file` is in a folder of the browser's own, which is there. A
 // file that is not there, or is older than the checkpoint, is lost notes (or the first use); one that is damaged, of a later version or cannot be read is a problem, and nothing is done.
@@ -122,16 +137,19 @@ std::unique_ptr<sync::EntryAdapter> ConfigEntryAdapter(const std::string& file);
 // in it. That is a problem, and nothing is changed: not the notes, and not the folder that is there. With `known.place` the rows have to be known as well. `saves` keeps the list of the saves.
 // `cancel` is asked right before settling exchanges the files; once it is set, the write that was cut short is settled another time.
 ConfigEntriesRead ReadConfigEntries(const base::FilePath& config_folder, const std::string& file, const base::FilePath& notes_file, const ConfigEntriesKnown& known, ConfigSaves* saves,
-                                    const ConfigEntriesCancel* cancel = nullptr);
+                                    const ConfigEntriesCancel* cancel = nullptr, const sync::EntryCommands& commands = {});
 // `read`: what the steps were planned from, its file and its notes. When the notes are others by now, or another folder is at the path, nothing is written and the outcome is kChanged. The
-// notes of the steps are taken over (NoteEntryPlan) and saved first, also when no step changes the file. When a base moves, the folder's marker is renewed too, so that an older copy of the
-// folder is known as one later: before those notes for what is in step already (sync::EntryBasesMove), and after the file for what is written into it (sync::MarkEntryFolder). Once `cancel` is set (it may be null) nothing is noted or written: it is asked at the start and right before the exchange.
+// notes of the steps are taken over (NoteEntryPlan) and saved first, also when no step changes the file. A change that cannot be written is left out before that (sync::WritableEntrySteps) and is in
+// `result.held`, so that one that is held for good does not renew the notes and the marker at every pass. When a base moves, the folder's marker is renewed too, so that an older copy of the
+// folder is known as one later: before those notes for what is in step already (sync::EntryBasesMove), and after the file for what is written into it (sync::MarkEntryFolder). Once `cancel` is
+// set (it may be null) nothing is noted or written: it is asked at the start and right before the exchange.
 ConfigEntriesWritten WriteConfigEntries(const base::FilePath& config_folder,
                                         const std::string& file,
                                         const base::FilePath& notes_file,
                                         const ConfigEntriesRead& read,
                                         const std::vector<sync::EntryStep>& steps,
-                                        const ConfigEntriesCancel* cancel);
+                                        const ConfigEntriesCancel* cancel,
+                                        const sync::EntryCommands& commands = {});
 // Right before each command: notes that it is about to be made (sync::EntryNoteChange::kSend), when `file` still says what the step was made from, in the folder it was read from
 // (sync::EntrySendHolds). Only then there is an attempt to make the command with.
 ConfigEntryNotes NoteConfigEntrySend(const base::FilePath& config_folder,
@@ -140,15 +158,18 @@ ConfigEntryNotes NoteConfigEntrySend(const base::FilePath& config_folder,
                                      const std::optional<sync::EntryCheckpoint>& checkpoint,
                                      const std::optional<fs::Identity>& read_from,
                                      const sync::EntryNoteChange& change,
-                                     const ConfigEntriesCancel* cancel);
+                                     const ConfigEntriesCancel* cancel,
+                                     const sync::EntryCommands& commands = {});
 // The same look once more (sync::EntryLastLook), for the vault, which asks it on its own sequence after it has pulled and right before it makes and sends the command. False once `cancel` is set, too.
-// It opens the folder and reads the file each time, and waits for no other sequence. Never on the UI thread.
+// For a file that is read with the commands (ReadWithCommands) it is false, too, when commands.jsonc or local/commands.jsonc is another one by now than `commands` says: what an entry starts may be
+// another thing, and the next pass looks at it again. It opens the folder and reads the file each time, and waits for no other sequence. Never on the UI thread.
 std::function<bool()> ConfigEntryStillSends(const base::FilePath& config_folder,
                                             const std::string& file,
                                             const std::optional<fs::Identity>& read_from,
                                             const sync::RecordMarker& marker,
                                             const sync::EntryStep& step,
-                                            scoped_refptr<ConfigEntriesCancel> cancel);
+                                            scoped_refptr<ConfigEntriesCancel> cancel,
+                                            sync::EntryCommands commands = {});
 // For a command that was answered, or another vault. Notes that are not the ones of the checkpoint are not changed: ReadConfigEntries
 // comes first.
 ConfigEntryNotes ChangeConfigEntryNotes(const base::FilePath& notes_file, const std::optional<sync::EntryCheckpoint>& checkpoint, base::OnceCallback<void(sync::EntryNotes* notes)> change);

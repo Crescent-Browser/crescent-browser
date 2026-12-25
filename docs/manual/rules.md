@@ -102,6 +102,10 @@ A link that arrives while Crescent is still starting waits for the rules to be r
 
 **Settings > Links > Copy as Rules** puts the routes of `links.toml` on the clipboard as rules, ready to paste at the end of `rules.toml`; afterwards, take the routes out of `links.toml`. It is off, and says why, when a route names a Space name that two Spaces of an open Profile share, or when `links.toml` has a mistake.
 
+## On your other computers
+
+With **Sync my customizations** on, your rules are the same on your computers. See [Sync your customizations](sync-customizations.md#rules-and-menus). The order in the file does not sync, so give rules an `order` where it matters.
+
 ## This computer only
 
 `local/rules.toml` is laid over `rules.toml`. A rule there replaces the shared rule with the same id as a whole, and the rules of the local file come after the shared ones.

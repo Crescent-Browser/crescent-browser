@@ -268,8 +268,8 @@ The same simulation then runs over the real `entryRecords` and `entryCommand` (`
 store failed, late and crossing commands, each answer of the Hub to the envelope in a command's place, restarts, an older build in between, a compaction, malformed rows, a full vault, and commands that something else put in the queue.
 The keys, the rows, what may be sent and the command with no effect are SPEC 6.15. `crescent_sync_vectors` holds them to `vectors/entry-records.json` (`test/vectors_more.cc`).
 
-`entry_adapter.h` (in `desktop_sources.txt`) is what one kind of entry adds: which entries a file's text holds, which values its reader takes, and how one entry is changed and no other byte. `MakeSettingsAdapter` is the only
-one: `settings.toml` with the nine settings. `entry_files.h` (POSIX, it links `native/core/fs`) reads such a file, writes what a plan takes through `fs::PublishFile`, and settles a write that was cut short. Before the
+`entry_adapter.h` (in `desktop_sources.txt`) is what one kind of entry adds: which entries a file's text holds, which values its reader takes, and how one entry is changed and no other byte. `MakeSettingsAdapter` is the one of
+`settings.toml` with the nine settings; those of `rules.toml` and `menus.toml` are in `entry_tables.h` (below). `entry_files.h` (POSIX, it links `native/core/fs`) reads such a file, writes what a plan takes through `fs::PublishFile`, and settles a write that was cut short. Before the
 exchange the notes hold the intent, with the name of the file beside; `SettleEntryFile` acts on that record alone, and only in the very config folder the record names, by path and by device and number (`EntryIntentIsHere`): while that is not there, or another one is, the intent stays. The caller's order is settle, read, plan, note and save, write, all on the config folder's file sequence.
 `WriteEntryFile` asks right before the exchange whether the write is still wanted, and so does `SettleEntryFile` before it exchanges. The folder's marker is renewed last (`MarkEntryFolder`): after the file and a flush, right before the notes that drop the intent. `EntryStillAsPlanned` says whether an entry still is in the file what a command for it was planned from.
 `EntryWriteResult::settled == false` means that `SettleEntryFile` has to run before the next plan. No file that had the name is removed: the old one, and a save of the person's that is not in place, go to the caller's `set_aside`, which
@@ -283,6 +283,19 @@ computer and the folder before a plan, `EntryMarkerHolds` says right before a ba
 the computer stands in is given up for good (`cancelled`; `BegunElsewhere` is for a caller with frequent notices), and an answer of the person's is for one question, by its id. The browser's half,
 `chromium/crescent/entry_sync_host.h`, only carries the tasks out. `test/entry_host_test.cc` (`crescent_sync_entry_host`, `sync_entry_host_smoke`) runs three computers with real files over a real Hub: the switch, both
 questions, undo, stops at every task, another folder and another vault, and a seeded run of edits, answers, undos and restarts that must end with all of them equal and nothing going back and forth.
+
+`entry_tables.h` (in `desktop_sources.txt`) has the adapters of the files whose entries are tables. `MakeRulesAdapter`: one `cfg.rule.<id>` for each `[rule.<id>]`. `MakeMenusAdapter`: one `cfg.menu.<path>` for each node of
+`menus.toml`, with its own fields alone; a table inside it is a node of its own. Both use the files' own readers to find what holds an entry back, `program_check.h` for a command that can start a program, `secret_scan.h` for a
+text that looks like a secret, and `SetTable` and `RemoveTable` to change one table and no other byte. A menus adapter is made with the commands of the moment (`EntryCommands`), so make one for each look. `Takes` refuses a
+record for good only for what no `commands.jsonc` could mend. The rest is found by the trial of the new text and holds the change until it is mended.
+`test/entry_tables_test.cc` (`crescent_sync_entry_tables`, `sync_entry_tables_smoke`) has each refusal and random files, compared with a second reader of the lines.
+
+**Where a menu entry came from.** `EntryNotes::arrived` keeps, for menu nodes only, the version that sync wrote. `EntryArrived` says whether an entry still has it, and `ArrivedMenuNodes` gives the ids for the two files as they are
+in use. An edit by the person ends it. It is written before the file is (with the intent), so there is no moment with the entry and without the mark. With notes that are lost, of a later format or older than the checkpoint, every node counts.
+
+`entry_hosts.h` (POSIX) runs the passes of all the files: one `EntryHost` for each, one after another, as one pass to the browser, with one token and one view. A file that cannot be read or written ends its own pass and no
+other. In one file, entries that cannot be written do not hold the others (`WritableEntrySteps`), and a group is written before what is in it. `test/entry_hosts_test.cc` (`crescent_sync_entry_hosts`, `sync_entry_hosts_smoke`)
+runs two and three computers with real files over a real Hub.
 
 `config_link.h` (also in `desktop_sources.txt`) says whose vault a computer's config folder syncs with: `JudgeConfigLink(owner, party)` (same, same account on a new vault, another account or Hub, unreadable link),
 `AdoptedOwner` (the first account in use while theme sync is on, from what the theme memory says), and `PinToVault`. `DesktopHub` and `DesktopReplica` take an optional `"vault"` in the arguments of `command` and

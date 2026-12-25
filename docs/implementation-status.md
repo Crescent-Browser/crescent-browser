@@ -1,5 +1,69 @@
 # Implementation status — 2026-11-13
 
+## Entry sync: rules and menus (2026-12-24, `docs/plans/v0.2/entry-sync.md` row 6, branch `v0.2/entry-sync-rules`)
+
+**Rules and menus sync now, under the same switch.** It is built on row 5. **Nothing of it was built with Chromium, no smoke of the browser ran, and the live check never ran.** `packages/protocol/` and `crescent_sync.h` did not change.
+
+**What was built.**
+- **Two adapters** (`native/core/sync/entry_tables.{h,cc}`, pure). Each `[rule.<id>]` is `cfg.rule.<id>`, each node of `menus.toml` is `cfg.menu.<path>` with its own fields. They use the file's own reader, the table editor, the program check and the scanner.
+- **The passes of all files** (`native/core/sync/entry_hosts.{h,cc}`). One `EntryHost` for each file, one after another. To the browser it is one pass with one token. A file that cannot be read or written holds its own entries only.
+- **Where a menu entry came from** (`EntryNotes::arrived`). The version that sync wrote is kept, and goes with the first edit here. Lost, old or unreadable notes make every node count as arrived.
+- **The check in three places.** When an entry is sent and when it arrives: in the adapter. When it is used: `MenuFileEntries::MayRun`, asked by the command bar when it lists the row and again when the row is run, with `commands.jsonc` as it is then. A held row says why in its title.
+- **Renames that arrived** are listed in Settings, also with the switch off. An override that arrived does not rename or hide a command that can start a program.
+- **The card** has a line and the two questions for each file. Entries are named by the rule's id or by the row's title and path. With many entries it stays short: one line for each reason, ten entries with values in a question, then names, then a number.
+
+**Changed in rows 1, 4 and 5.**
+- **One entry that cannot be written no longer holds the others of its file.** Before, one bad row held every take of `settings.toml`. When the whole new text is not what was planned, the steps are tried one by one (`WritableEntrySteps`).
+- **The planner asks about a group that was removed elsewhere while something in it stays here.** The question is about the group, and it is not written again and again.
+- **Two reasons for one file and four new ones** in `EntryReasonText`; the count has one line for each file; `EntriesAsked` takes a kind.
+- **`config-status.json`** names rules and menus as `rule.<id>` and `menu.<path>`. Settings keep their names.
+
+**Checks.**
+- `crescent_sync_entry_tables` (new): each refusal, random files against a second reader that knows only lines, and that no other byte changes.
+- `crescent_sync_entry_hosts` (new): two and three computers with real files over a real Hub. Parents and children in every order, a group removed while a child was edited, a node in both files, a command that becomes a program after its row arrived, a file that cannot be read, 200 rules, and seeded runs that must end equal and with nothing on its way.
+- `crescent_sync_entry` and `crescent_sync_entry_files` were extended: rules and menus in the simulation, and arrivals through crashes and lost notes.
+- `menus_file_smoke`, `config_entries_smoke` and `entry_sync_smoke` have new parts. **They were not run.** They, and every browser file that changed but `settings_view.cc` and `command_bar.cc`, were type-checked with Chromium's own headers, with stand-ins for the generated ones. Of those two, the changed blocks were type-checked as an extract.
+- `tests/entry_sync_wiring.test.mjs` holds the lines that no smoke reaches.
+- `tools/chromium-entry-sync-live-smoke.mjs` has five new checks: a rule that arrives and works, a menu entry that arrives and is shown, one that names a program and stays, one whose command becomes a program, and nothing of a comment or of `local/` leaves. Only its syntax was checked.
+
+**Built otherwise than planned, and cuts.**
+- **No "Remove" button for an entry that is still in its file.** Take it out of the file; Crescent then asks, and "Remove on all computers" is the button.
+- **A held row has no message of its own when Return is pressed.** Its title says why.
+- **Question 3 of the plan is built as recommended**: an override that arrives may rename and hide. The owner has not answered it.
+- **Not on Windows**, as row 5.
+
+**Limits.**
+- **The order in the file is not synced.** A new entry goes to the end. The first rule that matches wins, so two computers can differ until the rules have an `order`.
+- **What is in a held group is sent all the same**, and waits on the other computer until the group is there.
+- **A group that became a row elsewhere** while entries in it are still here is held with its reason and not asked about.
+- **An edit that is undone** makes an arrived entry the person's own.
+- **The first use with a file that is already there** counts its entries as the person's own, also when they were copied from another computer.
+- **A second copy of Crescent on the same config folder**, with a data folder of its own, does not know what arrived.
+- **Each round asks the vault for the rows of each file**, so up to three times as often as before.
+- **A plain key that no reader knows in a table of `menus.toml`** is shown as an entry with a mistake, beside the table it is in.
+- **A web address that arrives can lead to an app** if the person allowed that site to open it always (5.2).
+
+**After the review (2026-12-24).**
+- **The commands are compared right before a send.** The last look, after the pull, asks whether `commands.jsonc` and `local/commands.jsonc` still have the bytes the entry was read with (`EntryCommandFiles`). If not, nothing goes out and all is planned again. A command that is in the queue already still goes out: the receiving computer asks its own commands.
+- **The id is scanned for a secret too**, of every kind and in both directions (in the planner). Such an id is never shown whole (`IdWithoutSecret`).
+- **Another computer does not take out an entry that names a program here** (`PROGRAM_STAYS`).
+- **A group that is none any more elsewhere**: Settings says what to do. It is still not a question.
+- **A table of `menus.toml` with nothing in it is no entry.** Before, `[menu.tab]` above the last override under it kept that override from being removed. The empty table stays in the file, and `crescent config check` then warns about it.
+
+**To look at in a real build.**
+- the card with questions for two files, in light, dark and narrow windows, with 200 entries, and that a button keeps the focus;
+- a held row in the bar: its look, VoiceOver, and Return on it;
+- a change of `commands.jsonc` while the bar is open and shows the row;
+- the note of renamed commands, after a rename that came from the other computer;
+- a rule that arrives for the next link, without a restart;
+- how long a first sync of 200 rules takes.
+
+**What row 7 needs.**
+- An adapter in `EntryFileAdapters` and in `ConfigEntryAdapter`, a label in `EntryCountText`, the kind in the card's loop, `kEntrySyncLastViewId` larger by 4 for each file, and a name in `EntryName`. The wiring test counts these.
+- `ParseEntryKey`, `EntryFileName` and the shapes know its kinds already. A mode is one file for each entry; every adapter so far is one file with many.
+- `arrived` is kept for menu nodes only (`TellsArrivals`). A widget or a mode that names something of this computer needs it too, or must not be able to start anything.
+- `open_at_start` of a panel is taken out before the version is made, and is kept as it is here. No adapter has a field like that yet, and SPEC 6.15 needs the line.
+
 ## Entry sync: the browser (2026-12-24, `docs/plans/v0.2/entry-sync.md` row 5, branch `v0.2/entry-sync-browser`)
 
 **With this row, settings sync.** It is built on row 3, so it is **not merged** until the owner allows the change of the specification (row 2). **Nothing of it was compiled with Chromium, and the live check never ran.** What could be tried without Chromium was: see Checks.

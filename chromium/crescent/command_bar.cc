@@ -285,6 +285,7 @@ struct Row {
   std::string space_id;   // kSpace, kFolder
   std::string folder_id;  // kFolder; kPendingSplit: the saved split view's id in the import
   std::u16string keyword; // kScope: the scope it enters
+  std::string menu_node;   // kAction: the row of menus.toml it is, by its id; asked about again when it runs (MenuFileEntries::MayRun)
   std::string menu_group;  // kScope: the group of menus.toml it enters (crescent/menu_file_entries.h), instead of a keyword scope
   std::string user_id;       // kAction from commands.jsonc: the entry's id
   std::u16string user_text;  // ... and, for a template, the text typed after its alias
@@ -2162,6 +2163,14 @@ size_t CommandBar::AppendMenuRows(std::string_view group, std::u16string_view qu
       row.hint = ShortcutText(browser, target->command, target->left);
       row.icon = spec != Actions().end() ? Icon(*spec->icon) : Icon(vector_icons::kKeyboardIcon);
     }
+    if (row.kind == RowKind::kAction) {
+      row.menu_node = listed.node->id;
+      // It came from another computer, and starts a program here: the row says so, and does nothing.
+      if (!MenuFileEntries::Get().MayRun(row.menu_node)) {
+        row.runnable = false;
+        row.title = listed.title + u": " + kMenuRowHeldText;
+      }
+    }
     rows->push_back(std::move(row));
     found->push_back(listed.score);
     ++added;
@@ -3324,6 +3333,11 @@ void CommandBar::RunRow(int index) {
       return;
     case RowKind::kAction:
       if (row.command == kMenuNoteAction) return;  // "Nothing in this menu yet" is no command
+      // A row of menus.toml that came from another computer: what its command does is asked again, of commands.jsonc as it is now.
+      if (!row.menu_node.empty() && !MenuFileEntries::Get().MayRun(row.menu_node)) {
+        if (row.runnable) BuildRows(BarRefresh::kElsewhere);  // it was listed as one that runs
+        return;
+      }
       if (row.command == kModPanelAction) {
         RunModPanelRow(row.user_id);
       } else if (row.command == kModeRowAction) {

@@ -90,6 +90,7 @@
 #include "base/strings/utf_string_conversions.h"
 #include "base/strings/strcat.h"
 #include "base/strings/string_number_conversions.h"
+#include "base/strings/string_split.h"
 #include "base/task/single_thread_task_runner.h"
 #include "base/task/thread_pool.h"
 #include "base/json/json_writer.h"
@@ -4123,7 +4124,7 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
 #if !BUILDFLAG(IS_WIN)
     // And the card of entry sync, which is drawn again whenever something arrives, and when a question is answered.
     int entry_sync_focused = 0;
-    for (const int id : {kEntrySyncSwitchViewId, kEntrySyncUseOthersViewId, kEntrySyncUseHereViewId, kEntrySyncRemoveViewId, kEntrySyncPutBackViewId}) {
+    for (int id = kEntrySyncSwitchViewId; id <= kEntrySyncLastViewId; ++id) {
       const views::View* const control = moved ? nullptr : body_->GetViewByID(id);
       if (control && control->HasFocus()) entry_sync_focused = id;
     }
@@ -4270,23 +4271,31 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
     const sync::EntryView state = EntrySyncState();
     const bool paused = state.on && (state.paused || link_state.move_unconfirmed);
     if (!paused) {
-      if (const std::string count = sync::EntryCountText(state); !count.empty()) Note(card, base::UTF8ToUTF16(count));
+      for (const std::string& count : base::SplitString(sync::EntryCountText(state), "\n", base::KEEP_WHITESPACE, base::SPLIT_WANT_NONEMPTY)) Note(card, base::UTF8ToUTF16(count));
       using Question = sync::EntryStep::Question;
-      if (const std::vector<sync::EntryShown> asked = sync::EntriesAsked(state, Question::kDiffers); !asked.empty()) {
-        Note(card, base::UTF8ToUTF16(sync::EntryQuestionText(asked)));
-        EntrySyncButton(Action(card, u"Change them on this computer.", u"Use the others’", EntrySyncAnswer(asked, /*use_here=*/false)), kEntrySyncUseOthersViewId, asked);
-        EntrySyncButton(Action(card, u"Change them on your other computers.", u"Use this computer’s", EntrySyncAnswer(asked, /*use_here=*/true)), kEntrySyncUseHereViewId, asked);
-      }
-      if (const std::vector<sync::EntryShown> asked = sync::EntriesAsked(state, Question::kGone); !asked.empty()) {
-        Note(card, base::UTF8ToUTF16(sync::EntryQuestionText(asked)));
-        EntrySyncButton(Action(card, u"Take them out of settings.toml everywhere.", u"Remove on all computers", EntrySyncAnswer(asked, /*use_here=*/true)), kEntrySyncRemoveViewId, asked);
-        EntrySyncButton(Action(card, u"Write them into settings.toml here again.", u"Put them back", EntrySyncAnswer(asked, /*use_here=*/false)), kEntrySyncPutBackViewId, asked);
+      // Each file asks for itself: what is chosen for a setting says nothing of a rule.
+      int at = 0;
+      for (const sync::EntryKind kind : {sync::EntryKind::kSetting, sync::EntryKind::kRule, sync::EntryKind::kMenu}) {
+        const std::u16string file = base::UTF8ToUTF16(sync::EntryFileName({kind, std::string()}));
+        if (const std::vector<sync::EntryShown> asked = sync::EntriesAsked(state, Question::kDiffers, kind); !asked.empty()) {
+          Note(card, base::UTF8ToUTF16(sync::EntryQuestionText(asked)));
+          EntrySyncButton(Action(card, u"Change them on this computer.", u"Use the others’", EntrySyncAnswer(asked, /*use_here=*/false)), at + kEntrySyncUseOthersViewId, asked);
+          EntrySyncButton(Action(card, u"Change them on your other computers.", u"Use this computer’s", EntrySyncAnswer(asked, /*use_here=*/true)), at + kEntrySyncUseHereViewId, asked);
+        }
+        if (const std::vector<sync::EntryShown> asked = sync::EntriesAsked(state, Question::kGone, kind); !asked.empty()) {
+          Note(card, base::UTF8ToUTF16(sync::EntryQuestionText(asked)));
+          EntrySyncButton(Action(card, u"Take them out of " + file + u" everywhere.", u"Remove on all computers", EntrySyncAnswer(asked, /*use_here=*/true)), at + kEntrySyncRemoveViewId, asked);
+          EntrySyncButton(Action(card, u"Write them into " + file + u" here again.", u"Put them back", EntrySyncAnswer(asked, /*use_here=*/false)), at + kEntrySyncPutBackViewId, asked);
+        }
+        at += kEntrySyncFileViewIds;
       }
       for (const std::string& line : sync::EntryLines(state)) Note(card, base::UTF8ToUTF16(line));
     }
+    // Also with the switch off: what arrived before is still in menus.toml.
+    if (const std::string renamed = MenuFileEntries::Get().ArrivedOverrides(); !renamed.empty()) Note(card, base::UTF8ToUTF16(renamed));
     Label(body_,
-          u"With this on, the looks you set in settings.toml are the same on your computers. When you take one out, Crescent asks before it removes it from your other computers. "
-          u"Nothing that names a program, a path or a secret is sent. Replaced files are kept in config-backups, in your config folder, and Changes can undo what arrived. What was already sent stays on your other "
+          u"With this on, the looks you set in settings.toml, your rules in rules.toml and your menus in menus.toml are the same on your computers. "
+          u"When you take one out, Crescent asks before it removes it from your other computers. Nothing in the folder local is sent, and nothing that names a program, a path or a secret. Replaced files are kept in config-backups, in your config folder, and Changes can undo what arrived. What was already sent stays on your other "
           u"computers when you turn this off.",
           true);
   }

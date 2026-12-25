@@ -51,15 +51,17 @@ test('the switch is a row of Settings that writes Local State, and is never disa
 test('each button answers for the entries that are drawn above it', () => {
   // EntriesAsked, the text and both buttons have the same list, so what the person read is what is answered.
   for (const [question, here, theirs, hereId, theirsId] of [['kDiffers', 'Use this computer’s', 'Use the others’', 'UseHere', 'UseOthers'], ['kGone', 'Remove on all computers', 'Put them back', 'Remove', 'PutBack']]) {
-    const part = body(card, `EntriesAsked(state, Question::${question}); !asked.empty()`, '\n      }\n');
+    const part = body(card, `EntriesAsked(state, Question::${question}, kind); !asked.empty()`, '\n        }\n');
     inOrder(part, 'EntryQuestionText(asked)');
-    const button = (label, use_here, id) => assert.ok(part.includes(`u"${label}", EntrySyncAnswer(asked, /*use_here=*/${use_here})), kEntrySync${id}ViewId, asked);`), label);
+    const button = (label, use_here, id) => assert.ok(part.includes(`u"${label}", EntrySyncAnswer(asked, /*use_here=*/${use_here})), at + kEntrySync${id}ViewId, asked);`), label);
     button(here, true, hereId);
     button(theirs, false, theirsId);
     assert.equal(part.match(/EntrySyncButton\(Action\(/g).length, 2);
     assert.equal(part.match(/Action\(/g).length, 2);
   }
   assert.equal(settings.match(/EntrySyncAnswer\(/g).length, 4, 'and nothing else answers');
+  // Each file asks for itself, with buttons of its own.
+  inOrder(card, 'int at = 0;', 'for (const sync::EntryKind kind : {sync::EntryKind::kSetting, sync::EntryKind::kRule, sync::EntryKind::kMenu}) {', 'Question::kDiffers, kind)', 'Question::kGone, kind)', 'at += kEntrySyncFileViewIds;');
   assert.match(card, /const bool paused = state\.on && \(state\.paused \|\| link_state\.move_unconfirmed\);\n\s*if \(!paused\) \{/, 'no question while the link is');
   assert.doesNotMatch(card, /\.left\b|\.value\b/, 'the files and values are named by the core\'s texts');
 });
@@ -67,10 +69,11 @@ test('each button answers for the entries that are drawn above it', () => {
 test('the focus stays on the control that has it, or goes to the switch, and an answer says what it is for', () => {
   const ids = ['Switch', 'UseOthers', 'UseHere', 'Remove', 'PutBack'].map(name => `kEntrySync${name}ViewId`);
   const numbers = ids.map(id => read('chromium/crescent/workspace_commands.h').match(new RegExp(`inline constexpr int ${id} = (\\d+);`))[1]);
-  assert.equal(new Set(numbers).size, 5);
+  assert.deepEqual(numbers.map(Number), [2248, 2249, 2250, 2251, 2252], 'the switch, then the four of a file');
+  assert.match(read('chromium/crescent/workspace_commands.h'), /kEntrySyncFileViewIds = 4;\ninline constexpr int kEntrySyncLastViewId = 2260;/, 'three files');
   assert.match(body(settings, 'void EntrySyncButton('), /button->SetID\(id\);\n\s*button->GetViewAccessibility\(\)\.SetDescription\(base::UTF8ToUTF16\(sync::EntryAnswerDescription\(asked\)\)\);/);
   inOrder(card, 'Bool(card, kEntrySyncSwitchName', 'toggle->SetID(kEntrySyncSwitchViewId);');
-  inOrder(settings, `for (const int id : {${ids.join(', ')}}) {`, 'moved ? nullptr : body_->GetViewByID(id);', 'if (control && control->HasFocus()) entry_sync_focused = id;', 'body_->RemoveAllChildViews();',
+  inOrder(settings, 'for (int id = kEntrySyncSwitchViewId; id <= kEntrySyncLastViewId; ++id) {', 'moved ? nullptr : body_->GetViewByID(id);', 'if (control && control->HasFocus()) entry_sync_focused = id;', 'body_->RemoveAllChildViews();',
     'views::View* control = body_->GetViewByID(entry_sync_focused);', 'if (!control) control = body_->GetViewByID(kEntrySyncSwitchViewId);', 'if (control) control->RequestFocus();');
 });
 
@@ -124,7 +127,7 @@ test('one token for each pass: every task of it has it, and it is set when the g
   const out = body(host, 'void EntrySyncHost::CarryOut(', '\n}\n');
   for (const call of [/still_wanted = \[cancel = cancel_\] \{ return !cancel->data\.load\(\); \};/, /options_\.call\.Run\(std::move\(still_wanted\), /, /config->ReadEntries\([^\n]*, cancel_, /, /config->WriteEntries\([^\n]*, cancel_, /, /config->NoteEntrySend\([^\n]*, cancel_, /]) assert.match(out, call);
   assert.doesNotMatch(body(out, 'config->ChangeEntryNotes(', ';\n'), /cancel_/, 'what became of a command is noted all the same');
-  inOrder(out, 'if (!task.file.empty()) still_wanted = ConfigEntryStillSends(config->config_folder(), task.file, task.folder, task.marker, task.change.step, cancel_);', 'options_.call.Run(');
+  inOrder(out, 'if (!task.file.empty()) still_wanted = ConfigEntryStillSends(config->config_folder(), task.file, task.folder, task.marker, task.change.step, cancel_, commands_);', 'options_.call.Run(');
 });
 
 test('the token is looked at right before the exchange, and by the vault right before a command is made', () => {
@@ -132,7 +135,9 @@ test('the token is looked at right before the exchange, and by the vault right b
   const write = body(entries, 'ConfigEntriesWritten WriteConfigEntries(', '\n}\n');
   inOrder(write, 'if (GivenUp(cancel))', 'sync::WriteEntryFile(', '[cancel] { return !GivenUp(cancel); }');
   inOrder(body(entries, 'ConfigEntryNotes NoteConfigEntrySend(', '\n}\n'), 'sync::EntrySendHolds(', '!GivenUp(cancel)', 'if (holds) sync::ChangeEntryNote(change, notes);');
-  inOrder(body(entries, 'std::function<bool()> ConfigEntryStillSends(', '\n}\n'), 'if (GivenUp(cancel.get())) return false;', 'OpenMarked(', 'return sync::EntryLastLook(');
+  inOrder(body(entries, 'std::function<bool()> ConfigEntryStillSends(', '\n}\n'), 'if (GivenUp(cancel.get())) return false;', 'OpenMarked(',
+    'if (ReadWithCommands(file) && sync::EntryCommandFiles(crypto.table(), config_folder.value()) != commands.files) return false;', 'return sync::EntryLastLook(');
+  inOrder(body(service, 'sync::EntryCommands CommandsFor(', '\n  }\n'), 'commands.files = sync::EntryCommandFiles(', 'ReloadAfterChange(config::kCommandsFileName)', 'commands.entries = resolved->entries;');
   const ask = body(glue, 'void Ask(std::function<bool()> still_wanted', '\n}\n');
   inOrder(ask, 'given_up() ? std::string(kNotWanted) : replica->CallTextWhile(what, with, still_wanted)', 'given_up() ? std::string(kNotWanted) : replica->LinkProfile(local, remote)', 'action, args, still_wanted)',
     'CallHubWhile("status", "{}", still_wanted, base::BindOnce(&DeliverHubFlush, args, still_wanted,', 'CallHubWhile(action, args, std::move(still_wanted),');
@@ -148,10 +153,10 @@ test('the token is looked at right before the exchange, and by the vault right b
 
 test('a write is made and recorded on the config folder\'s sequence, and so is the look before a send', () => {
   const look = body(service, 'ConfigEntriesRead ReadEntries(std::string file', '\n  }\n\n');
-  inOrder(look, 'EntriesProblem(', 'cancel->data.load()', 'ReadConfigEntries(options_.config_folder, file, notes_file, known, &saves_, cancel.get())');
+  inOrder(look, 'EntriesProblem(', 'cancel->data.load()', 'ReadConfigEntries(options_.config_folder, file, notes_file, known, &saves_, cancel.get(), CommandsFor(file))');
   const write = body(service, 'ConfigEntriesWritten WriteEntries(std::string file', '\n  }\n\n');
-  inOrder(write, 'EntriesProblem(', 'WriteConfigEntries(options_.config_folder, file, notes_file, read, steps, cancel.get())', 'NoteWrite(', 'config::HistorySource::kSync');
-  inOrder(body(service, 'ConfigEntryNotes NoteEntrySend(std::string file', '\n  }\n\n'), 'EntriesProblem(', 'NoteConfigEntrySend(options_.config_folder, file, notes_file, checkpoint, read_from, change, cancel.get())');
+  inOrder(write, 'EntriesProblem(', 'WriteConfigEntries(options_.config_folder, file, notes_file, read, steps, cancel.get(), CommandsFor(file))', 'NoteWrite(', 'config::HistorySource::kSync');
+  inOrder(body(service, 'ConfigEntryNotes NoteEntrySend(std::string file', '\n  }\n\n'), 'EntriesProblem(', 'commands = CommandsFor(file);', 'NoteConfigEntrySend(options_.config_folder, file, notes_file, checkpoint, read_from, change, cancel.get(), commands)', 'noted.commands = std::move(commands);');
   assert.match(body(service, 'void ConfigService::NoteEntrySend(', '\n}\n'), /worker_\.AsyncCall\(&Worker::NoteEntrySend\)/);
   assert.match(body(service, 'void ConfigService::WriteEntries(', '\n}\n'), /worker_\.AsyncCall\(&Worker::WriteEntries\)/);
   assert.match(service, /persons_folder_elsewhere[^\n]*\n?[^\n]*return/, 'refused there too, whoever asks');
@@ -160,5 +165,32 @@ test('a write is made and recorded on the config folder\'s sequence, and so is t
 test('nothing of the values, the account or a path is in config-status.json', () => {
   const report = body(browser, 'void ReportEntries(ConfigService* config) {');
   assert.doesNotMatch(report, /\.value|record_value|account|\.left|\.saves/);
-  assert.match(report, /report->entries\.push_back\(\{entry\.id, entry\.synced, entry\.reason, sync::EntryReasonText\(entry\.reason, entry\.id\)\}\)/);
+  assert.match(report, /report->entries\.push_back\(\{sync::EntryStatusId\(entry\), entry\.synced, entry\.reason, sync::EntryReasonText\(entry\.reason, sync::EntryStatusId\(entry\)\)\}\)/);
+  assert.doesNotMatch(report, /\.name\b/, 'a title is a value');
+});
+
+const entryFile = code(read('chromium/crescent/menu_file_entries.cc'));
+const bar = code(read('chromium/crescent/command_bar.cc'));
+
+test('menus.toml is read with the commands as they are on the disk, and an entry that cannot be written is left out before the notes', () => {
+  inOrder(body(service, 'sync::EntryCommands CommandsFor(const std::string& file) {'), 'if (FileChanged(config::kCommandsFileName)) ReloadAfterChange(config::kCommandsFileName);', 'commands.entries = resolved->entries;', 'commands.ids = CommandEntryKeyIds();');
+  inOrder(body(entries, 'ConfigEntriesWritten WriteConfigEntries(', '\n}\n'), 'sync::WritableEntrySteps(', 'sync::EntryBasesMove(steps, planned)', 'sync::NoteEntryPlan(steps, &planned);', 'written.result.held = std::move(held);', 'sync::WriteEntryFile(',
+    'written.result.held.merge(held);');
+});
+
+test('where a menu entry came from is known at every load, and again after every look at the notes', () => {
+  assert.match(service, /arrived = ArrivedNow\(output\.merged, overlay->output\.merged\);/);
+  for (const from of ['ConfigEntriesRead ReadEntries(std::string file', 'ConfigEntriesWritten WriteEntries(std::string file']) inOrder(body(service, from, '\n  }\n\n'), 'KeepCheckpoint(notes_file, ', 'ReloadAfterChange(file);', 'LookAtArrivals();');
+  assert.match(service, /options\.entry_notes_file = user_data_dir\.AppendASCII\(kEntryNotesFileName\);/);
+  const known = body(entries, 'std::set<std::string> ArrivedConfigMenuNodes(', '\n}\n');
+  assert.match(known, /known \? &notes : nullptr/, 'notes that cannot be read, or are not the last ones: every node counts');
+});
+
+test('a row that came from another computer is asked about when it is listed and when it is run', () => {
+  inOrder(body(bar, 'size_t CommandBar::AppendMenuRows(', '\n}\n'), 'row.menu_node = listed.node->id;', 'if (!MenuFileEntries::Get().MayRun(row.menu_node)) {', 'row.runnable = false;');
+  const run = body(bar, 'void CommandBar::RunRow(int index) {', '\n}\n');
+  inOrder(run, 'if (!row.menu_node.empty() && !MenuFileEntries::Get().MayRun(row.menu_node)) {', 'return;', 'RunModPanelRow(', 'RunUserCommand(row);', 'RunAction(');
+  assert.equal(bar.match(/menus_resolved\(\)/g), null, 'the bar reads the menus in use only');
+  inOrder(body(entryFile, 'void MenuFileEntries::Apply() {', '\n}\n'), 'MenusInUse(*resolved, service_->arrived_menu_nodes(), Commands())', 'subscribers_.Notify();');
+  assert.match(entryFile, /file != config::kMenusFileName && file != config::kCommandsFileName/, 'and again when a command changes');
 });
