@@ -11,7 +11,7 @@
 // Usage: node tools/chromium-mac-sync-qa.mjs <browser binary> --dev-hub <crescent_dev_hub binary> [--headed] [--empty-registry | --own-library | --own-library-keep | --rejoin]
 import assert from 'node:assert/strict';
 import {execFileSync, spawn} from 'node:child_process';
-import {randomUUID} from 'node:crypto';
+import {createHash, randomUUID} from 'node:crypto';
 import {mkdtemp, mkdir, readFile, rm, writeFile} from 'node:fs/promises';
 import {createServer} from 'node:net';
 import {networkInterfaces, tmpdir} from 'node:os';
@@ -93,7 +93,7 @@ const ONLY = `${P}_${rawOnly}`;
 async function startBrowser() {
   await rm(join(profile, 'DevToolsActivePort'), {force: true});
   browser = launchTestBrowser(binary, profile, null, 'Default', [
-    '--crescent-join-hub-qa', '--crescent-join-hub-qa-pair=' + files.code, '--crescent-mac-sync-qa=' + files.trace, '--crescent-mac-sync-qa-edits=' + files.edits,
+    '--crescent-join-hub-qa', '--crescent-check-removals', '--crescent-join-hub-qa-pair=' + files.code, '--crescent-mac-sync-qa=' + files.trace, '--crescent-mac-sync-qa-edits=' + files.edits, '--crescent-check-removals',
     ...(headed ? [] : ['--headless=new']), '--disable-features=SystemNotifications,MacAppCodeSignClone',
     // Page-level test: the choice is answered through Welcome's own message from a tab. The app never opens Welcome as a tab (it moves one out); this switch only turns that guard off.
     '--crescent-allow-welcome-tab',
@@ -204,8 +204,9 @@ try {
     assert.equal(nodes.get(ONLY).name, 'Only here');
   } else {
     assert.ok(events.some(e => e.event === 'link' && e.starter === true), 'a starter Profile links with no question');
-    // The first window of a Profile gives it its first Space (a Profile made with "Add Profile" used to have none): by the time it is linked it has exactly one, with or without a registry on disk.
-    assert.equal(events.find(e => e.event === 'link')?.spaces, 1, 'the Profile had its first Space when it was linked' + (emptyRegistry ? ' (the first window made it: the registry was empty on disk)' : ''));
+    // The Profile has one real Space when it is linked, or, with the registry empty on disk, none: the link then gives it a stand-in Home (a Space only to open pages in, never sent: workspace_registry.h kSpaceStandInKey) that is bound to the
+    // Hub's first Space (BindStandIns). What matters is the end state, asserted above (exactly the Hub's two Spaces, no third) and below (nothing sent, nothing doubled).
+    assert.equal(events.find(e => e.event === 'link')?.spaces, emptyRegistry ? 0 : 1, emptyRegistry ? 'with the registry empty on disk the Profile had no real Space when it was linked (its stand-in Home is made by the link)' : 'the Profile had its first Space when it was linked');
     assert.ok(!events.some(e => e.event === 'phase' && e.phase === 3), 'the choice was never shown');
   }
   await pauseFor('library-arrived');
@@ -562,20 +563,30 @@ try {
   await until(async () => { const t = await hubTree(); return wave2.slice(0, 50).every(w => t.get(w.id)?.parent === home); }, '"Keep them" put the 50 pages back on the Hub', 90000);
   assert.ok(await inState(n => wave2.every(w => n.has(w.id))), 'and the browser still has them');
 
-  // B3, what this Mac would send: a browser that lost most of a Profile's pages does not tell the Hub until the person says so.
-  await edit([{op: 'remove', type: 'pin', id: wave2[0].id}].concat(wave2.slice(1, 50).map(w => ({op: 'remove', type: 'pin', id: w.id}))));
-  await until(async () => (await trace()).some(e => e.event === 'published' && e.held >= 1), 'the send that would trash 49 pages was held', 90000);
-  await pause(10000);
-  assert.ok((await hubTree()).get(wave2[1].id).parent === home, 'nothing reached the Hub while the question waits');
-  await pauseFor('held-send');
-  await edit([{op: 'answer', direction: 'send', profile: P, remove: false}]);  // "Bring them back here"
-  await until(() => inState(n => wave2.every(w => n.has(w.id))), '"Bring them back here" brought the pages back from the Hub', 90000);
-  assert.ok((await hubTree()).get(wave2[1].id).parent === home, 'and the Hub never lost them');
-  const sent = (await trace()).length;
-  await edit(wave2.slice(0, 40).map(w => ({op: 'remove', type: 'pin', id: w.id})));
-  await until(async () => (await trace()).slice(sent).some(e => e.event === 'published' && e.held >= 1), 'the same removal was held again', 90000);
-  await edit([{op: 'answer', direction: 'send', profile: P, remove: true}]);  // "Remove them everywhere"
-  await until(async () => { const t = await hubTree(); return wave2.slice(0, 40).every(w => t.get(w.id)?.parent === 'trash'); }, '"Remove them everywhere" trashed the 40 on the Hub', 90000);
+  // B3, what this Mac would send: its own large deletion goes at once, with no question (docs/plans/removals-without-questions.md, 7.1 and 7.10): the edit stands for the person's, so each page has a marker.
+  const sentBefore = (await trace()).length;
+  await edit(wave2.slice(0, 49).map(w => ({op: 'remove', type: 'pin', id: w.id})));
+  await until(async () => { const t = await hubTree(); return wave2.slice(0, 49).every(w => t.get(w.id)?.parent === 'trash'); }, 'the 49 pages this Mac deleted went to the Hub\'s Trash at once, with no question', 90000);
+  // (The trace of a send says ops, error, refused and undeclared; "held" is no field of it any more, so nothing is asked of that. What must hold: no send of these was refused, none failed, and no marker left a list unexplained.)
+  { const all = await trace(), undeclaredBefore = Math.max(0, ...all.slice(0, sentBefore).filter(e => e.event === 'published').map(e => e.undeclared ?? 0));
+    const sends = all.slice(sentBefore).filter(e => e.event === 'published');
+    assert.ok(sends.some(e => e.ops > 0), 'the deletion was sent');
+    assert.ok(!sends.some(e => e.error || e.refused > 0 || (e.undeclared ?? 0) > undeclaredBefore), 'and no send was refused or failed, and nothing left a list without a marker saying why: ' + JSON.stringify(sends.filter(e => e.error || e.refused > 0 || (e.undeclared ?? 0) > undeclaredBefore))); }
+  assert.ok((await hubTree()).get(wave2[49].id)?.parent === home, 'the page that was not deleted is still on the Hub');
+  // What the Hub brings in with the mark of a deletion a person made (removals.h: MakeRemovalPos) goes at once too, of any size; the same removal with no mark waited above.
+  // The mark of a deletion (native/core/sync/removals.cc: MakeRemovalPos): "rmark", the deletion's id as hex digits (padded with NULs to 10 bytes), the first 16 hex digits of the SHA-256 of the Profile's Hub id, "z".
+  const markPos = deletion => 'rmark' + Buffer.from(deletion.padEnd(10, '\0'), 'latin1').toString('hex') + createHash('sha256').update(P).digest('hex').slice(0, 16) + 'z';
+  // The same reading the core makes (IsRemovalPos / ReadRemovalPos / RemovalPosProfileTag): asserted before the mark's effect is tested, so that an unmarked removal can never stand in for a marked one.
+  const readsAsMark = pos => /^rmark((?:[0-9a-f]{2}){10,40})([0-9a-f]{16})z$/.test(pos) && RegExp.$2 === createHash('sha256').update(P).digest('hex').slice(0, 16);
+  const wave4 = bulkPins(home, 70, 'four');
+  command(wave4.map(w => ({...w.op, id: w.id})));
+  await until(() => inState(n => wave4.every(w => n.has(w.id))), 'the next 70 pages reached the browser', 90000);
+  const markedAt = (await trace()).length;
+  const marks = wave4.slice(0, 50).map((w, i) => markPos('qa-marked-' + i));  // (a distinct deletion for each page)
+  assert.ok(marks.every(readsAsMark) && new Set(marks).size === 50, 'the marks the test makes are marks the core reads, for this Profile, one for each page');
+  command(wave4.slice(0, 50).map((w, i) => ({op: 'node.trash', id: w.id, pos: marks[i]})));
+  await until(() => inState(n => wave4.slice(0, 50).every(w => !n.has(w.id)) && wave4.slice(50).every(w => n.has(w.id))), 'a removal of 50 pages that carries the mark of a deletion went at once', 90000);
+  assert.ok(!(await trace()).slice(markedAt).some(e => e.event === 'applied' && e.held >= 1), 'with no question');
 
   // A big library arrives in rounds of 150 actions (kActionsAtOnce), and a look at it is measured (reviewer note b).
   const wave3 = bulkPins(home, 400, 'three');
@@ -616,7 +627,9 @@ try {
   await startBrowser();
   await pause(15000);
   assert.equal((await hubTree()).size, hubSizeBefore, 'reopening sent nothing');
-  console.error('MAC_SYNC_QA_PHASE_B_PASS: Spaces follow the Trash both ways, a Profile\'s last one too and with no window brought forward, mass removals wait (both directions, both answers), the Hub\'s other Profiles were made at the first join, Add, a Profile that is gone was let go of, long poll latency ' + latency + ' ms');
+  console.error('MAC_SYNC_QA_PHASE_B_PASS: Spaces follow the Trash both ways, a Profile\'s last one too and with no window brought forward, what the Hub removes with no mark waits (both answers), what it removes with a mark and what this Mac deletes goes at once, the Hub\'s other Profiles were made at the first join, Add, a Profile that is gone was let go of, long poll latency ' + latency + ' ms');
+  // The check of 7.1 runs in this run (--crescent-check-removals): no id left a list of the browser without a marker or a named reason, in the whole run.
+  { const undeclared = Math.max(0, ...(await trace()).filter(e => e.event === 'published').map(e => e.undeclared ?? 0)); assert.equal(undeclared, 0, `${undeclared} id(s) left a list with no marker and no named reason`); }
   console.log('MAC_SYNC_QA_PASS' + (ownLibrary ? ' (own library, merge)' : emptyRegistry ? ' (empty registry)' : '') + ': paired, a Profile linked to the Hub Mac\'s Profile (a starter Profile with no question), the Hub\'s library arrived (the starter Space is the Hub\'s first), the browser\'s own pin, folder and rename arrived in the Hub, the Hub\'s pin, rename and deletion arrived in the browser, reopened with nothing doubled or sent again');
 } catch (error) {
   console.error(hubLog.join('').slice(-3000));

@@ -68,7 +68,8 @@ class DesktopHub {
   //   "revoke"      {"device"}                      the device's id, or a prefix of it that names one other active device
   //   "command"     {"command":{"actor","ops"..}}   a change of the desktop's tree: through the core, then to the Hub. With "foldersHold":[ids], a condition of the one
   //                                                 who asks (not part of the command): CHANGED, and nothing done, when a folder it trashes holds anything else
-  //   "tree"        {"parent"?}                     the children of a node, or the whole view when none is named
+  //   "tree"        {"parent"?}                     the children of a node, or the whole view when none is named, with "evidence": {"hidden","purged","closed"} (removals.h: what the confirmed state shows of removals)
+  //   "confirmedTree" -> the same state without this computer's own commands still waiting (RepairRemovals reads it)
   //   "themeRecords" -> {"ok":true,"records":{"theme.<id>":..,"theme.<id>:<i>":..},"seqs":{"<id>":n},"queued":[..],"stateBytes":n,"stateBudget":n}: the view's theme records alone
   //                     (theme_sync.h ThemeRecordsAnswer, SPEC 6.11). NOT_READY while there is no whole state to read.
   //   "iconRecords" {"held"?:true} -> {"ok":true,"records":{"icon.<img>":..,"iconpage.<page>":..},"queued":[..],"stateBytes":n,"stateBudget":n[,"held":[<page>..],"whole":true]}: the view's site icon

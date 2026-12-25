@@ -46,6 +46,9 @@ struct ApplyAction {
                   // whose Profile this plan also puts in an order (a kOrder), `order` is that order: its pages are kept under the first of it (ArchiveSpaceOf). Else it is empty.
     kUnpin,       // another computer made `id` (a pin this computer published, or a page this computer has open) its open tab (SPEC 6.10, owner decision 2026-12-09): the pin leaves Pinned and the page
                   // stays open in Today, in the same Space, as this computer's own open tab under an id of its own (the Hub's `id` is the other computer's row now, and never published again from here)
+    kRemoveEmpty, // `id` (a Space or folder) that the Hub has in the Trash WITH ITS OWN MARK (the person deleted it elsewhere, removals-own-mark.md): its contents were removed first, each on its own, and what an
+                  // orphan or a thing not sent was is moved out by the ordinary moves of this plan. The host removes it ONLY when, at that moment, it finds nothing in it any more: no window, no kept pin, no imported
+                  // page, no folder. Otherwise the action is not done, and the next round plans it again. Nothing in the plan is trusted for this: the executor looks. (A Space: as kRemove, through Delete Space.)
     kOrder,       // the list `parent` (a profile: its Spaces; a Space or folder: its folders and pins; "fav:<profile>": its Favorites) is to be in the order `order`. Members the
                   // browser has that `order` does not name (what cannot be published: an address that is not a web page) keep their place after the member before them.
   };
@@ -83,7 +86,7 @@ inline std::string ArchiveSpaceOf(const ApplyAction& removal, const std::functio
 
 struct ApplySkip {
   std::string id;
-  std::string reason;  // BROWSER_CHANGED, NOT_REPRESENTED (a place or a change the browser has no home for), OTHER_PROFILE, NO_PARENT, CYCLE, BAD_TEXT, BAD_URL, NO_NAME,
+  std::string reason;  // ABSENT (the Hub's tree lacks it and nothing says it was removed: kept, and sent again), BROWSER_CHANGED, NOT_REPRESENTED (a place or a change the browser has no home for), OTHER_PROFILE, NO_PARENT, CYCLE, BAD_TEXT, BAD_URL, NO_NAME,
                        // KEPT (a Space or Profile a phone deleted: the browser keeps it, and the Hub gets it back), KEPT_PURGED (the same, but the Hub has purged it: it cannot come back),
                        // EMPTY_MADE_UP_HOME (the Hub's pristine Home: not made), DELETED_HERE (a Space the person deleted here: not made again)
 };
@@ -156,11 +159,18 @@ struct ApplyOptions {
   // the Space must be in the Hub's own Trash (never merely missing from a tree) and the Hub must show the Profile with no live Space. The host deletes it as Delete Space does (its pages, Today tabs included,
   // in the Archive), and the Profile is left with no Space. Off, a Profile's last Space is kept and the Hub gets it back (the host must be able to delete it).
   bool last_space_follows_trash = false;
+  // What the confirmed state shows of removals (removals.h: RemovalEvidenceOfAnswer, from the same answer of "tree" as the nodes): with it, a node of the browser is removed only on evidence that it
+  // was removed (7.7): it is in the Hub's Trash in the confirmed state, or its id was purged, or an operation of another device removed it (tab.close, tab.forget). A node that is merely absent
+  // from the tree (a creation the Hub refused as STATE_FULL, a restored vault, this computer's own command lost with its store) is kept, and the record lets go of it (ApplyPlan::record, `forget`):
+  // the publisher sends it again. Not set (or not known): today's behaviour, an absent node is a removed one.
+  std::optional<RemovalEvidence> evidence;
 };
 
 // A "home-<profile>" the Hub has that nobody has claimed: named Home, no icon or theme, and nothing in it, under it in Today or in its Archive (what an older build made up for a Profile with no Space). The one rule
 // of the applier (never made a Space), of a Mac that links (never a Space to bind a starter to) and of the Hub's count of live Spaces.
 bool IsPristineHome(const std::string& id, const std::map<std::string, HubNode>& hub);
+// The first live Space of `profile` on the Hub, in the Hub's order (IsHubSpaceOf: never a made-up or untouched Home), "" when it has none: the Space the host binds a stand-in Home to.
+std::string FirstLiveSpaceOf(const std::string& profile, const std::map<std::string, HubNode>& hub);
 // Whether the Hub node `id` is a Space of the Profile `profile` that counts: a live Space under it, a pristine "home-<profile>" excepted. What a Mac that links looks at to bind its starter Space.
 bool IsHubSpaceOf(const std::string& id, const std::string& profile, const std::map<std::string, HubNode>& hub);
 
@@ -179,7 +189,8 @@ Published RecordAfterApply(const ApplyPlan& plan, const Published& before, const
 
 // ---- For a host that cannot unwind (the browser's own code is built without exceptions) ----
 
-// The Hub's answer to "tree" (DesktopHub::CallText) as HubNodes: empty when it is not an answer with a tree. Never throws.
+// The Hub's answer to "tree" (DesktopHub::CallText) as HubNodes: empty when it is not an answer with a tree. Never throws. (The evidence of removals.h comes from the same text:
+// RemovalEvidenceOfAnswer; a host that reads the answer for ApplyOptions::evidence passes it on.)
 std::map<std::string, HubNode> HubNodesOfAnswer(const std::string& tree_answer);
 
 // The same, and in the same parse of the answer, the open tabs the other devices hold (OtherDevicesTabs, publisher.h) into `other`: what the sidebar's "On your other computers" shows,

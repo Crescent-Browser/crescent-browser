@@ -426,10 +426,10 @@ index 22fe33a44c..e9588cbceb 100644
      "//ui/base:features",
    ]
 diff --git a/chrome/browser/ui/browser_command_controller.cc b/chrome/browser/ui/browser_command_controller.cc
-index 63d9acc51f..606368640c 100644
+index e22927ed6c..992b14be2d 100644
 --- a/chrome/browser/ui/browser_command_controller.cc
 +++ b/chrome/browser/ui/browser_command_controller.cc
-@@ -738,7 +738,14 @@ bool BrowserCommandController::IsReservedCommandOrKey(
+@@ -729,7 +729,14 @@ bool BrowserCommandController::IsReservedCommandOrKey(
  
    // Arc-parity keys (Ctrl+1–9, Ctrl+Shift splits, Opt+Cmd arrows) reach the
    // page when they cannot act, e.g. with one Space or no split.
@@ -445,7 +445,7 @@ index 63d9acc51f..606368640c 100644
    return crescent::IsCrescentWindowCommand(command_id) ||
           IsReservedCommand(command_id);
  }
-@@ -1466,7 +1473,18 @@ void BrowserCommandController::UpdateCommandsForIncognitoAvailability() {
+@@ -1458,7 +1465,18 @@ void BrowserCommandController::UpdateCommandsForIncognitoAvailability() {
  
    if (!IsShowingMainUI()) {
      command_updater_->UpdateCommandEnabled(IDC_IMPORT_SETTINGS, false);
@@ -730,12 +730,12 @@ index 515e31ba90..863e61291e 100644
                              browser_view_->GetLocationBar()->Bounds().bottom();
    }
 diff --git a/chrome/browser/ui/views/frame/BUILD.gn b/chrome/browser/ui/views/frame/BUILD.gn
-index 435af88d36..8401f05682 100644
+index d9235e31ed..3972533c6a 100644
 --- a/chrome/browser/ui/views/frame/BUILD.gn
 +++ b/chrome/browser/ui/views/frame/BUILD.gn
 @@ -764,6 +764,9 @@ source_set("browser_view") {
      sources += [ "//crescent/settings_platform_mac.mm", "//crescent/floating_sidebar_mac.mm", "//crescent/tab_switcher_mac.mm", "//crescent/now_playing_mac.mm", "//crescent/quick_window_hotkey_mac.mm", "//crescent/page_bar_mac.mm", "//crescent/cloud_social_auth_mac.h", "//crescent/cloud_social_auth_mac.mm" ]
-     frameworks = [ "Carbon.framework", "Cocoa.framework", "CoreGraphics.framework", "CoreServices.framework", "ServiceManagement.framework" ]
+     frameworks = [ "AudioToolbox.framework", "Carbon.framework", "Cocoa.framework", "CoreGraphics.framework", "CoreServices.framework", "ServiceManagement.framework" ]
    }
 +  if (is_win) {
 +    sources += [ "//crescent/input_state_win.cc", "//crescent/quick_window_hotkey_win.cc" ]
@@ -1164,10 +1164,10 @@ index e731b2c4c1..7a3db669f9 100644
    // views::FrameView:
    gfx::Rect GetBoundsForClientView() const override;
 diff --git a/chrome/browser/ui/views/frame/browser_view.cc b/chrome/browser/ui/views/frame/browser_view.cc
-index 4681fc3fde..fc3b639058 100644
+index 895136c59e..c2faa85af4 100644
 --- a/chrome/browser/ui/views/frame/browser_view.cc
 +++ b/chrome/browser/ui/views/frame/browser_view.cc
-@@ -20,6 +20,7 @@
+@@ -21,6 +21,7 @@
  #include "chrome/browser/ui/views/tabs/common/tab_group_view.h"
  #include "chrome/browser/ui/views/frame/browser_view.h"
  #include "crescent/peek.h"
@@ -1175,7 +1175,7 @@ index 4681fc3fde..fc3b639058 100644
  #include "crescent/plan_end_gate.h"
  #include "crescent/quick_window.h"
  #include "base/task/single_thread_task_runner.h"
-@@ -3931,9 +3932,15 @@ bool BrowserView::CanActivate() const {
+@@ -3934,9 +3935,15 @@ bool BrowserView::CanActivate() const {
  }
  
  std::u16string BrowserView::GetWindowTitle() const {
@@ -1192,7 +1192,7 @@ index 4681fc3fde..fc3b639058 100644
    if (crescent::IsQuickWindow(browser_.get())) {
      title.append(u" — Little Crescent");
    }
-@@ -4886,12 +4893,23 @@ views::CloseRequestResult BrowserView::OnWindowCloseRequested() {
+@@ -4891,12 +4898,23 @@ views::CloseRequestResult BrowserView::OnWindowCloseRequested() {
      return views::CloseRequestResult::kCannotClose;
    }
  
@@ -1643,10 +1643,10 @@ index 432dd10978..49d4d81f13 100644
      deps += [ "//ui/ozone" ]
    }
 diff --git a/chrome/browser/ui/views/tabs/common/tab_strip_view.cc b/chrome/browser/ui/views/tabs/common/tab_strip_view.cc
-index 661561403b..53ee96961b 100644
+index 6f28b7f1a9..aba1fe00b7 100644
 --- a/chrome/browser/ui/views/tabs/common/tab_strip_view.cc
 +++ b/chrome/browser/ui/views/tabs/common/tab_strip_view.cc
-@@ -889,6 +889,11 @@ void TabStripView::EnsureViewsVisibleInViewportPostLayout(
+@@ -891,6 +891,11 @@ void TabStripView::EnsureViewsVisibleInViewportPostLayout(
    for (views::View* view : {target_views_tracker_->primary_view(),
                              target_views_tracker_->secondary_view()}) {
      if (view && Contains(view) && scroll_view->contents()->Contains(view)) {
@@ -1658,7 +1658,7 @@ index 661561403b..53ee96961b 100644
        gfx::Rect view_bounds = GetBoundsInScrollViewContents(view, scroll_view);
        if (!has_valid_views) {
          combined_bounds = view_bounds;
-@@ -980,7 +985,14 @@ void TabStripView::EnsureViewsVisibleInViewportPostLayout(
+@@ -982,7 +987,14 @@ void TabStripView::EnsureViewsVisibleInViewportPostLayout(
            ? gfx::PointF(0, static_cast<float>(diff_avoid_overflow_gradient))
            : gfx::PointF(static_cast<float>(diff_avoid_overflow_gradient), 0);
  

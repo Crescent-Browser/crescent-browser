@@ -10,7 +10,7 @@
 //   4. both browsers quit when asked and started again are still in step, and so after the Hub was gone for a while;
 //   5. ended by force in the middle of work, neither side loses anything it had;
 //   6. with its session files and its saved list of pins damaged, neither side loses a pin;
-//   7. a removal of most of a Profile waits for an answer on the computer that would send it and on the one that would apply it, both ways;
+//   7. a deletion of most of a Profile's pins reaches the other computer with no question, both ways, and takes no other pin along;
 //   8. a computer whose Profile has a library of its own is asked to merge or keep it, and each answer does what it says.
 // Usage: node tools/windows-sync-qa.mjs <chrome.exe> <scratch folder>
 // The run's folder is left in the scratch folder, with each side's traces and the browsers' output.
@@ -18,6 +18,7 @@ import {execFile, spawn} from 'node:child_process';
 import {randomUUID} from 'node:crypto';
 import {createWriteStream} from 'node:fs';
 import {access, mkdir, mkdtemp, readdir, readFile, rename, rm, writeFile} from 'node:fs/promises';
+import {hostname} from 'node:os';
 import {join, resolve} from 'node:path';
 import {setTimeout as pause} from 'node:timers/promises';
 import {promisify} from 'node:util';
@@ -33,7 +34,7 @@ const dir = await mkdtemp(join(resolve(process.argv[3]), 'sync-qa-'));
 const at = (...parts) => join(dir, ...parts);
 const run = promisify(execFile);
 
-// Mass removals are held from 26 pages that are also more than a quarter of the Profile.
+// More than 25 pages and more than a quarter of the Profile: what older versions asked about.
 const kMany = 40, kRemoved = 30;
 // mac_sync.h: View::Phase::kChoose, as the joined computer's trace numbers it.
 const kChoosePhase = 3;
@@ -238,7 +239,9 @@ async function main() {
     await sees(client, m => m.has(reading) && m.has(home) && m.has(secondPin) && pins.every(p => m.has(p)), 'the Hub\'s library did not arrive', 240000);
     await inStep('the two libraries differ after the join');
     const device = await until(async () => (await hubState())?.devices?.find(d => d.platform), 'the Hub never named the joined computer');
-    if (device.platform !== 'windows' || /\bmac\b/i.test(device.name)) throw Error('the Hub knows the joined computer as ' + JSON.stringify(device));
+    // With no name typed in Settings the computer is called what its system calls it.
+    const own = hostname();
+    if (device.platform !== 'windows' || /\bmac\b/i.test(device.name) || (Buffer.byteLength(own) <= 64 && device.name !== own)) throw Error('the Hub knows the joined computer as ' + JSON.stringify(device));
     console.log(`     the Hub calls it "${device.name}" (${device.platform})`);
   });
 
@@ -439,44 +442,21 @@ async function main() {
     await inStep('the two libraries differ with the many pins');
     return many;
   }
-  const answer = (direction, agreed) => ({op: 'answer', direction, profile, remove: agreed});
-  const hubHolds = direction => until(async () => (await hubState())?.held?.some(h => h.direction === direction && h.profile === profile), `the Hub did not ask about the removal it would ${direction}`);
-  const clientHolds = (event, from) => until(async () => (await lines(client.trace)).slice(from).some(e => e.event === event && e.held > 0), `the joined computer did not hold the removal (${event})`);
-  const stillHas = async (side, pinsThere, why) => {
-    await pause(20000);
-    const nodes = byId(await nodesOf(side));
-    const missing = pinsThere.filter(p => !nodes.has(p)).length;
-    if (missing) throw Error(`${why}: ${missing} of ${pinsThere.length} are gone`);
-  };
-  const gone = (side, removed, kept) => sees(side, m => removed.every(p => !m.has(p)) && kept.every(p => m.has(p)), `the removal that was agreed to did not reach the ${side.name} computer`, 240000);
-
-  await check('many pins removed on the joined computer wait for an answer there and on the Hub', async () => {
-    const many = await bulk('Bulk one'), removed = many.slice(0, kRemoved), kept = many.slice(kRemoved);
-    const from = (await lines(client.trace)).length;
-    await ask(client, removed.map(p => remove('pin', p)));
-    await clientHolds('published', from);
-    await stillHas(hub, removed, 'the joined computer told the Hub without an answer');
-    await ask(client, [answer('send', true)]);
-    await hubHolds('apply');
-    await stillHas(hub, removed, 'the Hub removed them without an answer');
-    await ask(hub, [answer('apply', true)]);
-    await gone(hub, removed, kept);
-    await inStep('the two libraries differ after the agreed removal');
-  });
-
-  await check('many pins removed on the Hub wait for an answer there and on the joined computer', async () => {
-    const many = await bulk('Bulk two'), removed = many.slice(0, kRemoved), kept = many.slice(kRemoved);
-    const from = (await lines(client.trace)).length;
-    await ask(hub, removed.map(p => remove('pin', p)));
-    await hubHolds('send');
-    await stillHas(client, removed, 'the joined computer lost them before the Hub was answered');
-    await ask(hub, [answer('send', true)]);
-    await clientHolds('applied', from);
-    await stillHas(client, removed, 'the joined computer removed them without an answer');
-    await ask(client, [answer('apply', true)]);
-    await gone(client, removed, kept);
-    await inStep('the two libraries differ after the agreed removal');
-  });
+  // What a person deletes goes from every computer without a question, however much it is (docs/plans/removals-without-questions.md).
+  async function deletedAtOnce(from, to, name) {
+    const many = await bulk(name), removed = many.slice(0, kRemoved), kept = many.slice(kRemoved);
+    const line = (await lines(client.trace)).length;
+    await ask(from, removed.map(p => remove('pin', p)));
+    await sees(to, m => removed.every(p => !m.has(p)) && kept.every(p => m.has(p)), `the many deleted pins did not go from the ${to.name} computer, or took others along`, 120000);
+    await inStep('the two libraries differ after the many deletions');
+    await pause(15000);  // (nothing comes back, and nothing else goes)
+    await inStep('the two libraries differ a while after the many deletions');
+    const now = byId(await nodesOf(hub));
+    if (removed.some(p => now.has(p)) || kept.some(p => !now.has(p))) throw Error('a deleted pin came back, or another one went');
+    if ((await hubState())?.held?.length || (await lines(client.trace)).slice(line).some(e => e.held > 0)) throw Error('a question was asked about what the person deleted');
+  }
+  await check('many pins deleted on the joined computer go from the Hub too, with no question', () => deletedAtOnce(client, hub, 'Bulk one'));
+  await check('many pins deleted on the Hub go from the joined computer too, with no question', () => deletedAtOnce(hub, client, 'Bulk two'));
 
   await quit(client);
 
