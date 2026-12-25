@@ -795,12 +795,40 @@ const uiScenarios = {
     command([{op: 'tab.forget', device: holder}]);
     record('lost_row', 'the request is taken back', !!await until(async () => (await requests()).length === 0, 'no request is left', 60000).catch(() => false));
     // (right after other answers it is part of their one notice)
-    const words = ['was closed on Study Mac already', '1 closed already on Study Mac'];
-    const said = await Promise.any(words.map(w => B.waitFor(w, 8000).then(() => w))).catch(() => '');
+    const said = await Promise.any(['was closed on Study Mac already', 'closed already on Study Mac'].map(w => B.waitFor(w, 8000))).then(e => e.label ?? e.title, () => '');
     record('lost_row', 'and B says that the page was closed', !!said, said);
     await startBrowser();
     await pause(9000);
     record('lost_row', 'A keeps the tab', await isOpen(called('Seeds to buy')));
+  },
+  async notices() {
+    // Answers that come one after the other, while the notice before is there, as it goes, and after: each is told.
+    await ensureRunning();
+    const titles = ['Oats', 'Barley', 'Rye', 'Wheat', 'Millet', 'Maize'];
+    for (const title of titles) await listed(called(title));
+    await B.waitFor('Maize, on Study Mac', 60000);
+    await stopBrowser();
+    for (const title of titles) for (let attempt = 0; ; attempt++) {  // (a menu goes when another program comes to the front)
+      try { await B.menuOf(title); await B.choose('Archive on Study Mac…', 'Archive'); break; } catch (error) { if (attempt === 3) throw error; await pause(1500); }
+    }
+    const waiting = await until(async () => { const r = await requests(); return r.length === titles.length ? r : null; }, 'the requests are in the vault', 20000);
+    await pause(8500);  // (longer than notices are put together)
+    const spaces = (process.env.SPACES ?? '3000,3300,3600,4000,5000').split(',').map(Number);
+    let told = 0;
+    for (const [key, value] of waiting) {
+      const t0 = Date.now(), seen = [];
+      put(key, {...value, answer: 'refused:gone', answered_at: Date.now()});
+      told++;
+      const until_ = t0 + (spaces[told - 1] ?? 5000);
+      while (Date.now() < until_) {
+        const all = (await B.elements('Study Mac')).map(e => e.label ?? e.title ?? '').filter(x => x.includes('already'));
+        const now = [...new Set(all)].join(' | ');
+        if (now !== seen.at(-1)?.[1]) { seen.push([Date.now() - t0, now]); if (process.env.SHOTS) B.picture(`n-${told}-${Date.now() - t0}`).catch(() => {}); }
+        await pause(50);
+      }
+      record('notices', `answer ${told} is told`, seen.some(([, now]) => now.includes(told === 1 ? 'was closed' : `${told} pages closed`)), JSON.stringify(seen));
+    }
+    await startBrowser();
   },
   async place() {
     await ensureRunning();
