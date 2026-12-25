@@ -1249,7 +1249,7 @@ portable_cpp("sync_core") {
     "native/core/sync/json.h", "native/core/sync/kit.h", "native/core/sync/locate_budget.h", "native/core/sync/look_sync.h", "native/core/sync/membership.h", "native/core/sync/model.h",
     "native/core/sync/pairing.h", "native/core/sync/pos.h", "native/core/sync/publisher.h", "native/core/sync/record_host.h", "native/core/sync/record_sync.h", "native/core/sync/replica.h",
     "native/core/sync/store.h", "native/core/sync/sweep_report.h", "native/core/sync/theme_host.h", "native/core/sync/theme_sync.h", "native/core/sync/transport.h",
-    "native/core/sync/entry_adapter.h", "native/core/sync/entry_sync.h",
+    "native/core/sync/entry_adapter.h", "native/core/sync/entry_rows.h", "native/core/sync/entry_sync.h",
   ]
   deps = [ ":config_core" ]  # theme_sync.cc checks theme folders with it
   public_deps = [ ":sync_json" ]
@@ -2805,7 +2805,14 @@ portable_cpp("sync_record_smoke") {
 portable_cpp("sync_entry_smoke") {
   kind = "executable"
   testonly = true
-  sources = [ "native/core/sync/test/entry_sync_test.cc" ]
+  sources = [ "native/core/sync/test/entry_net.h", "native/core/sync/test/entry_sync_test.cc" ]
+  deps = [ ":sync_crypto" ]
+}
+# The replica's half: `entryRecords` and `entryCommand` over a real Hub, joined computers and an older one.
+portable_cpp("sync_entry_rows_smoke") {
+  kind = "executable"
+  testonly = true
+  sources = [ "native/core/sync/test/entry_net.h", "native/core/sync/test/entry_rows_test.cc" ]
   deps = [ ":sync_crypto" ]
 }
 # Its files: the settings adapter, and reads and writes of real files that are stopped and made to fail at every call (the fault hook of fs_core; an official build has none).
@@ -3073,6 +3080,7 @@ group("sync_core_smokes") {
     ":sync_theme_smoke",
     ":sync_record_smoke",
     ":sync_entry_smoke",
+    ":sync_entry_rows_smoke",
     ":sync_config_link_smoke",
     ":sync_dev_record_smoke",
     ":config_link_smoke",

@@ -241,6 +241,7 @@ bool DesktopReplica::LoadIdentity() {
   core_ = std::make_unique<DeviceCore>(config_.crypto, config_.store);
   // A library on Crescent Cloud keeps the record its sweep is reported from (sweep_report.h).
   if (hosted) core_->set_record(&sweep_record_);
+  core_->set_rows(&entry_rows_);
   const KeyPair key = crypto_->ImportScalar(scalar);
   if (key.public_key == hub_key || DeviceIdOf(*crypto_, key.public_key) != Str(state_, "device")) {
     crypto_->Release(key.handle);
@@ -1420,6 +1421,10 @@ std::string DesktopReplica::PushRefusal(const HttpRequest& request) const {
   if (queued == core_->pending_.end()) return "UNSAFE_QUEUED_CAPTURE";
   const Json* ops = queued->second.command.Get("ops");
   if (!ops || !ops->is_array()) return "UNSAFE_QUEUED_CAPTURE";
+  // An entry row goes out only in a command that `entryCommand` made, whatever else holds for this queue. (SPEC does not name these rows yet: row 2 of docs/plans/v0.2/entry-sync.md. Its
+  // vectors are to hold EntryOpsAllowed.) One that was taken back changes nothing anywhere, and its number has to be used.
+  if (TouchesEntryRows(*ops)) return entry_rows_.Made(queued->second.command) ? "" : "UNSAFE_OP";
+  if (IsEntryTakenBack(*crypto_, queued->second.command)) return {};
   // Only the founder setup method can queue this reserved command.
   if (True(state_, "founder") && id == kHostedProfileCommand) return {};
   // Queued while this computer was itself the Hub, before it uploaded the vault: no link rule applied to them then. Held to one now they would wait for ever.
@@ -1533,12 +1538,12 @@ std::string HolderOf(const State& view, const std::string& id) {
 }  // namespace
 
 std::string DesktopReplica::GeneralRefusal(const Json& ops, bool at_send) const {
-  // The one collection a joined computer writes: theme records (SPEC 6.11), site icon puts (6.12), look puts (6.13) and its own computer record (6.14). A command
+  // The one collection a joined computer writes: theme records (SPEC 6.11), site icon puts (6.12), look puts (6.13), its own computer record (6.14) and one entry row. A command
   // with any collection op is a theme command through and through, or an icon command through and through (puts only: the Hub computer alone deletes), or a
   // look command through and through, or exactly one put of its own `dev.<device>` row and nothing else, or it is refused; it touches no node, so the rule is
   // the same at both moments.
   // A later build may only widen this rule. A queued command it refuses at send time holds back every later one, and cannot simply be dropped: the Hub takes this
-  // device's commands with consecutive numbers (SPEC 3.1), and one it may already have accepted cannot be given other bytes.
+  // device's commands with consecutive numbers (SPEC 3.1), and one it may already have accepted cannot be given other bytes. (An entry row is another matter: DeviceCore::SettleOutbox.)
   // The open tabs of this computer (SPEC 6.10, docs/device-open-tabs.md) are the other thing it writes, and only its own: a device's label under its own key (`devices`), the closing of
   // its own open tab, and `tab.forget` of itself. They may share a command with node ops (the publisher batches by size), so they are told apart op by op; a command with any other
   // collection op is a theme command through and through, or it is refused.
@@ -1648,7 +1653,15 @@ Json DesktopReplica::LinkProfile(const std::string& local_profile, const std::st
   try {
     const std::vector<Link> links = LinkedProfiles();
     for (const Link& link : links) {
-      if (link.local == local_profile && link.remote == remote_profile) return Ok();
+      if (link.local == local_profile && link.remote == remote_profile) {
+        // A single binding of an earlier build is a link, and has no floor yet. From here on the general rule holds, as after any link.
+        if (!state_.Has("guardFloor")) {
+          Json state = state_;
+          state.Set("guardFloor", core_->next_device_seq_ - 1);
+          SaveRelationship(std::move(state));
+        }
+        return Ok();
+      }
       if (link.local == local_profile || link.remote == remote_profile) return Fail("ALREADY_LINKED");
     }
     const auto nodes = core_->replica_->confirmed().nodes;
@@ -1692,6 +1705,30 @@ Json DesktopReplica::UnlinkProfile(const std::string& local_profile) {
   } catch (const ProtocolError& error) {
     return Fail(error.code());
   }
+}
+
+// docs/plans/v0.2/entry-sync.md 1.4. All of it is one call on this sequence, so nothing of this computer's comes between the pull and the command.
+Json DesktopReplica::MakeEntry(const Json& args) {
+  EntryOrder order;
+  if (const std::string refused = ReadEntryOrder(args, &order); !refused.empty()) return Fail(refused);
+  if (order.vault != core_->vault()) return Fail("WRONG_VAULT");
+  // Without a link the queue is held to the older rule (PushRefusal), and the row would wait in it for ever and hold up all that follows.
+  if (!state_.Has("guardFloor") || LinkedProfiles().empty()) return Fail("NOT_LINKED");
+  const Json pulled = SyncPull();
+  if (!True(pulled, "ok") || !True(pulled, "complete")) {
+    Json r = Fail("NOT_CONNECTED");
+    r.Set("message", SyncRefusal(pulled));
+    return r;
+  }
+  if (!Ready()) return Fail("NOT_READY");
+  Json made = MakeEntryCommand(order, core_.get(), &entry_rows_);
+  if (!True(made, "ok")) return made;
+  // It is durable from here on, so whatever becomes of the sync, the answer says that it was made.
+  const Json synced = Sync();
+  // The row was written between the two pulls, and the command never left.
+  if (const std::string why = entry_rows_.WhyTakenBack(Str(made, "commandId")); !why.empty()) return Fail(why);
+  made.Set("state", True(synced, "ok") && True(synced, "complete") ? "confirmed" : "waiting");
+  return made;
 }
 
 std::string DesktopReplica::CallText(const std::string& action, const std::string& args_json) {
@@ -1741,6 +1778,15 @@ std::string DesktopReplica::CallText(const std::string& action, const std::strin
       if (!Ready() || !core_->replica_) return refuse("NOT_READY");
       return CanonicalJson(DevRecordsAnswer(core_->replica_->confirmed(), core_->replica_->pending()));
     }
+    if (action == "entryRecords") {
+      if (const Json* vault = args.Get("vault")) {
+        if (!vault->is_string()) return refuse("BAD_ARGS", "vault must be a string");
+        if (vault->as_string() != core_->vault()) return refuse("WRONG_VAULT", "the records asked for are of another vault");
+      }
+      if (!Ready() || !core_->replica_) return refuse("NOT_READY");
+      return CanonicalJson(EntryRecordsAnswer(*crypto_, core_->vault(), *core_->replica_, entry_rows_));
+    }
+    if (action == "entryCommand") return CanonicalJson(MakeEntry(args));
     if (action == "iconRecords") {
       if (!Ready() || !core_->replica_) return refuse("NOT_READY");
       const Json* held = args.Get("held");

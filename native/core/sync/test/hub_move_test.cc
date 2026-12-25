@@ -24,6 +24,7 @@
 #include "native/core/sync/apply.h"
 #include "native/core/sync/desktop.h"
 #include "native/core/sync/desktop_replica.h"
+#include "native/core/sync/entry_rows.h"
 #include "native/core/sync/hub_client.h"
 #include "native/core/sync/pos.h"
 #include "native/core/sync/providers/openssl_crypto.h"
@@ -726,6 +727,33 @@ struct Cluster {
   }
 };
 
+// The rows of entry sync, and what is kept beside the state of them (entry_rows.h), as `text` answers `entryRecords`.
+EntryVault EntriesOf(const std::string& text) {
+  EntryVault vault;
+  Check(ReadEntryRecords(text, {}, &vault), "the entry rows: " + text);
+  return vault;
+}
+// The arguments of `entryCommand` for a new value over the row of `key` as it is in `vault`.
+std::string EntryArguments(World* w, const EntryVault& vault, const std::string& key, const std::string& value, int number) {
+  EntryStep step;
+  step.key = key;
+  step.action = EntryStep::Action::kSend;
+  step.value = value;
+  step.here = EntryVersion(Crypto(w->provider->table()), value);
+  if (const auto row = vault.records.find(key); row != vault.records.end()) {
+    step.record = row->second.version;
+    step.record_seq = row->second.seq;
+  }
+  std::string args;
+  Check(EntryCommandArguments(step, vault.vault, std::string(32, 'a') + "." + std::to_string(number), &args), "the arguments for " + key);
+  return args;
+}
+bool SameEntries(const EntryVault& a, const EntryVault& b, const std::string& key) {
+  const auto one = a.records.find(key), two = b.records.find(key);
+  return one != a.records.end() && two != b.records.end() && one->second.version == two->second.version && one->second.seq == two->second.seq && one->second.seq > 0 &&
+         one->second.unseen == two->second.unseen && one->second.seen == two->second.seen;
+}
+
 void RoundTrip() {
   Cluster c; c.scene = "round trip"; c.Build();
   c.ma.Edit(); c.ma.Edit(); c.mb.Edit();
@@ -733,6 +761,19 @@ void RoundTrip() {
   Check(c.p->MakePin("pp1", "pa_s1").Get("ok") != nullptr, "the phone makes a pin");
   Check(Ok(c.p->client->Sync()), "and sends it");
   c.Settle();
+  // An entry row, written over by the phone, which had not seen it, and then once more by A: what is known of that goes with the move.
+  const std::string entry = "cfg.panel.notes";
+  Check(ReadEntryCommandAnswer(c.a.hub->CallText("entryCommand", EntryArguments(&c.a, EntriesOf(c.a.hub->CallText("entryRecords", "{}")), entry, "{\"a\":1}", 1))).confirmed, "A sends an entry");
+  Json put = Json::MakeObject();
+  put.Set("op", "collection.put"); put.Set("collection", "settings"); put.Set("key", entry); put.Set("value", *EntryRow("{\"a\":2}")); put.Set("scope", "all");
+  Json actor = Json::MakeObject(), late = Json::MakeObject(), ops = Json::MakeArray();
+  actor.Set("type", "user"); ops.Push(put); late.Set("actor", actor); late.Set("ops", ops);
+  Check(Ok(c.p->core->Command(late)) && Ok(c.p->client->Sync()), "the phone writes over it");
+  c.Settle();
+  Check(ReadEntryCommandAnswer(c.a.hub->CallText("entryCommand", EntryArguments(&c.a, EntriesOf(c.a.hub->CallText("entryRecords", "{}")), entry, "{\"a\":4}", 3))).confirmed, "A sends it again");
+  c.Settle();
+  const EntryVault rows = EntriesOf(c.a.hub->CallText("entryRecords", "{}"));
+  Check(SameEntries(rows, EntriesOf(c.b.join->CallText("entryRecords", "{}")), entry) && !rows.records.at(entry).unseen && rows.records.at(entry).seen.size() == 1, "both know the row, and what was seen of it since");
   const std::string before = c.HubHash(&c.a);
   const size_t file_count = c.a.files.List().size();
   MoveRun run(&c.a, &c.b, c.p.get());
@@ -742,6 +783,8 @@ void RoundTrip() {
   Check(c.a.join && !c.a.hub, "A is a joined computer now");
   Check(Int(run.record, "index") == 1 && Int(run.record, "upTo") == c.b.hub->hub()->hub().head(), "the record is the first, at the head");
   Check(c.HubHash(&c.b) == before, "B's Hub is A's state, byte for byte");
+  Check(SameEntries(rows, EntriesOf(c.b.hub->CallText("entryRecords", "{}")), entry), "B's Hub knows the entry rows as before");
+  Check(SameEntries(rows, EntriesOf(c.a.join->CallText("entryRecords", "{}")), entry), "and so does A, as a joined computer");
   // The first rounds send nothing: B publishes as a Hub (its own record), A runs as a joined computer (the Hub's record).
   const Counts first_hub = HubRound(&c.b, c.hub_mac, false);
   Check(first_hub.actions == 0 && first_hub.ops == 0, "the promoted Hub's first publish and apply make nothing (" + std::to_string(first_hub.actions) + " actions, " + std::to_string(first_hub.ops) + " ops)");
@@ -758,6 +801,10 @@ void RoundTrip() {
   c.hub_mac->Edit(); c.client_mac->Edit();
   c.Settle(6);
   c.Same("after more edits");
+  Check(ReadEntryCommandAnswer(c.a.join->CallText("entryCommand", EntryArguments(&c.a, rows, entry, "{\"a\":3}", 2))).confirmed, "A sends an entry through the new Hub, over the row as it knew it before the move");
+  c.Settle();
+  const EntryVault after = EntriesOf(c.b.hub->CallText("entryRecords", "{}"));
+  Check(SameEntries(after, EntriesOf(c.a.join->CallText("entryRecords", "{}")), entry) && after.records.at(entry).seq > rows.records.at(entry).seq, "and both know it");
   Check(c.a.join->Status().Get("phase") && S(c.a.join->Status(), "phase") == "ready", "A is ready");
 }
 
@@ -838,7 +885,7 @@ void Refusals() {
   const Json blocked = c.p->client->Sync();
   Check(!(blocked.Get("complete") && blocked.Get("complete")->as_bool()), "the frozen Hub takes no write");
   Check(c.a.HubTree().count("pr2") == 0, "pr2 is not in the journal");
-  for (const char* action : {"pairingCode", "approve", "revoke", "recoveryKit", "command", "purge", "compact"}) {
+  for (const char* action : {"pairingCode", "approve", "revoke", "recoveryKit", "command", "entryCommand", "purge", "compact"}) {
     Json args = Json::MakeObject();
     args.Set("device", "x"); args.Set("pairingId", "x"); args.Set("routes", Json::MakeArray()); args.Set("command", Json::MakeObject()); args.Set("profile", "p"); args.Set("through", 1); args.Set("head", 1); args.Set("commands", Json::MakeArray());
     const Json r = c.a.Call(action, args);

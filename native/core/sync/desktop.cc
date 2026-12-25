@@ -492,6 +492,7 @@ Json DesktopHub::Open(const Bytes& scalar) {
     }
     crypto_ = std::move(crypto);
     core_ = std::move(core);
+    core_->set_rows(&entry_rows_);
     hub_ = std::move(hub);
     server_ = std::make_unique<HubServer>(crypto_.get(), hub_.get(), core_.get(), config_.software, config_.events);
 
@@ -926,6 +927,32 @@ Json ActiveMembers(const std::vector<Json>& chain_records) {
 Json DesktopHub::Members() const { return ActiveMembers(core_->chain_records()); }
 Json DesktopHub::MembersOf(const std::vector<Json>& records) { return ActiveMembers(records); }
 
+// docs/plans/v0.2/entry-sync.md 1.4, on the Hub's own computer: the Hub is in this process, so being level with it takes the place of the pull. Nothing is sent before
+// the look: what waits is QUEUE_BUSY, whether or not the Hub would take it.
+Json DesktopHub::MakeEntry(const Json& args) {
+  EntryOrder order;
+  if (const std::string refused = ReadEntryOrder(args, &order); !refused.empty()) return Failure(refused);
+  if (order.vault != core_->vault()) return Failure("WRONG_VAULT", "the command was planned for another vault");
+  const auto complete = [](const Json& synced) {
+    const Json* all = synced.Get("complete");
+    return IsOk(synced) && all && all->is_bool() && all->as_bool();
+  };
+  const Json level = server_->Pull(Now());
+  const Json* caught_up = level.Get("caughtUp");
+  if (!IsOk(level) || !caught_up || !caught_up->as_bool()) return Failure("NOT_CONNECTED", StrOf(level, "error"));
+  Json made = MakeEntryCommand(order, core_.get(), &entry_rows_);
+  if (!IsOk(made)) return made;
+  // It is durable from here on, so whatever becomes of the sync, the answer says that it was made.
+  bool confirmed = false;
+  try {
+    confirmed = complete(server_->Sync(Now()));
+  } catch (...) {
+    confirmed = false;
+  }
+  made.Set("state", confirmed ? "confirmed" : "waiting");
+  return made;
+}
+
 Json DesktopHub::Call(const std::string& action, const Json& raw_args) {
   if (!opened_) return Failure("NOT_READY");
   const Json args = ArgsOf(raw_args);
@@ -933,7 +960,7 @@ Json DesktopHub::Call(const std::string& action, const Json& raw_args) {
     if (action == "sweepFiles") return SweepFiles(*core_, *server_, *hub_, config_.blobs, config_.device_store, Now());  // (it refuses while any move is under way, frozen or not)
     // While a move has frozen the Hub (SPEC 8.9) nothing that adds a device, removes one, makes a Recovery Kit or writes the journal from this computer is done: the new Hub is
     // seeded from the checkpoint made at the freeze and would not have it.
-    const bool writes_vault = action == "pairingCode" || action == "approve" || action == "revoke" || action == "recoveryKit" || action == "command" || action == "purge" || action == "compact";
+    const bool writes_vault = action == "pairingCode" || action == "approve" || action == "revoke" || action == "recoveryKit" || action == "command" || action == "entryCommand" || action == "purge" || action == "compact";
     if (hub_->hub().frozen() && writes_vault) return Failure("MOVING", "the Hub is being moved to another computer");
     // The same while the vault moves to Crescent Cloud, and after it has moved: HUB_MOVED or MOVE_IN_PROGRESS.
     if (const std::string fence = hub_->hub().HostingFence(); !fence.empty() && writes_vault) return Failure(fence, "the vault is moving to or from Crescent Cloud");
@@ -1042,6 +1069,7 @@ Json DesktopHub::Call(const std::string& action, const Json& raw_args) {
         if (vault->as_string() != core_->vault()) return Failure("WRONG_VAULT", "the command was planned for another vault");
       }
       const Json* ops = command->Get("ops");
+      if (ops && TouchesEntryRows(*ops)) return Failure("UNSAFE_OP", "an entry row is written with entryCommand");
       if (ops && ops->is_array() && args.Get("seen")) {
         const Replica* replica = core_->replica();
         if (!replica) return Failure("NOT_READY");
@@ -1098,6 +1126,19 @@ Json DesktopHub::Call(const std::string& action, const Json& raw_args) {
       if (!replica || core_->vault().empty() || (blocked && !blocked->is_null()) || (bootstrap && bootstrap->as_bool())) return Failure("NOT_READY");
       return DevRecordsAnswer(replica->confirmed(), replica->pending());
     }
+    if (action == "entryRecords") {
+      if (const Json* vault = args.Get("vault")) {
+        if (!vault->is_string()) return Failure("BAD_ARGS", "vault must be a string");
+        if (vault->as_string() != core_->vault()) return Failure("WRONG_VAULT", "the records asked for are of another vault");
+      }
+      const Json status = core_->Status();
+      const Json* blocked = status.Get("blocked");
+      const Json* bootstrap = status.Get("needsBootstrap");
+      const Replica* replica = core_->replica();
+      if (!replica || core_->vault().empty() || (blocked && !blocked->is_null()) || (bootstrap && bootstrap->as_bool())) return Failure("NOT_READY");
+      return EntryRecordsAnswer(*crypto_, core_->vault(), *replica, entry_rows_);
+    }
+    if (action == "entryCommand") return MakeEntry(args);
     if (action == "iconRecords") {
       const Json status = core_->Status();
       const Json* blocked = status.Get("blocked");

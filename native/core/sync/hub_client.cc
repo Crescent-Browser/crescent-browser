@@ -285,7 +285,8 @@ Json HubClient::Sync(bool push) {
       drained = true;  // a pull only: the outbox is not looked at
       break;
     }
-    // then send the outbox in deviceSeq order
+    // then send the outbox in deviceSeq order, without what must not have its effect any more after this pull
+    core_->SettleOutbox();
     const Json out = core_->OutboxNext(limits.batch);
     if (out.Get("envelopes")->items().empty()) { drained = true; break; }
     for (const Json& e : out.Get("envelopes")->items()) {

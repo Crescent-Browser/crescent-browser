@@ -27,6 +27,7 @@ Json ParseStored(const std::string& text) { return ParseJson(text, Relaxed()); }
 Json Ok() { Json r = Json::MakeObject(); r.Set("ok", true); return r; }
 std::string StrOf(const Json& o, const char* key) { const Json* v = o.Get(key); return v && v->is_string() ? v->as_string() : std::string(); }
 int64_t IntOf(const Json& o, const char* key) { const Json* v = o.Get(key); return v && v->is_int() ? v->as_int() : 0; }
+constexpr char kRowsKey[] = "rows";  // in core.state, which a host protects: the hash of a short value gives the value away
 Json IdList(const std::vector<std::string>& ids) { Json a = Json::MakeArray(); for (const std::string& i : ids) a.Push(Json(i)); return a; }
 
 }  // namespace
@@ -103,6 +104,19 @@ void DeviceCore::BuildReplica(const Json& state, int64_t cursor, int64_t floor) 
   if (state.is_object()) replica_->LoadSnapshot(state, cursor, floor);
   else replica_->LoadSnapshot(SerializeState(State()), 0, floor);
   for (const auto& kv : pending_) replica_->mutable_pending().push_back({kv.second.command, kv.second.base_seq});
+  if (rows_) rows_->Rebuilt(replica_->confirmed(), replica_->cursor());
+}
+
+void DeviceCore::set_rows(RowWatch* rows) {
+  rows_ = rows;
+  LoadRows();
+}
+void DeviceCore::LoadRows() {
+  if (!rows_) return;
+  std::optional<std::string> kept;
+  // What cannot be read (a sealed value that does not open) is a story that is not known, and nothing else: the state and the queue are read by themselves. The next save writes it anew.
+  if (rows_kept_) try { kept = store_.Get("core.state", kRowsKey); } catch (const ProtocolError&) {}
+  rows_->Load(replica_->confirmed(), replica_->cursor(), kept);
 }
 
 // A pairing is kept in the store once the phone may still need to read its outcome: it is approved, denied or staged for the journal.
@@ -117,9 +131,9 @@ void DeviceCore::Load() {
   saved_records_ = 0; saved_keys_.clear(); saved_pending_.clear(); saved_ids_.clear(); dirty_pending_.clear(); state_dirty_ = true; k_ = 0;
   hub_move_index_ = 0; hub_move_hash_ = kZeroHash; rebase_after_move_ = false;
   needs_bootstrap_ = false; last_snapshot_.reset(); blocked_.reset(); member_in_flight_.reset(); pending_kit_.reset(); phone_pairing_.reset(); hub_public_.clear(); hosting_index_ = 0; hosting_hash_.clear();
-  hosted_hub_ = false;
+  hosted_hub_ = false; rows_kept_ = false;
   joiners_.clear(); session_.reset(); snapshot_dirty_ = false; joiners_dirty_ = false; saved_joiners_.clear();
-  if (!meta) { role_ = "none"; vault_.clear(); next_device_seq_ = 1; reader_floor_ = 2; mutated_ = false; BuildReplica(Json(), 0, 2); return; }
+  if (!meta) { role_ = "none"; vault_.clear(); next_device_seq_ = 1; reader_floor_ = 2; mutated_ = false; BuildReplica(Json(), 0, 2); LoadRows(); return; }
   device_id_ = StrOf(*meta, "device");
   stored_public_ = DecodeBase64(StrOf(*meta, "publicKey"), 65, 65);
   vault_ = StrOf(*meta, "vault");
@@ -138,6 +152,7 @@ void DeviceCore::Load() {
   hub_move_index_ = IntOf(*meta, "hubMoveIndex");
   hub_move_hash_ = StrOf(*meta, "hubMoveHash");
   if (hub_move_hash_.empty()) hub_move_hash_ = kZeroHash;
+  rows_kept_ = IntOf(*meta, "rowsKept") == 1;
   rebase_after_move_ = meta->Has("rebaseAfterMove") && meta->Get("rebaseAfterMove")->is_bool() && meta->Get("rebaseAfterMove")->as_bool();
   if (const Json* b = meta->Get("blocked")) if (!b->is_null()) blocked_ = *b;
   if (const Json* m = meta->Get("memberInFlight")) if (!m->is_null()) member_in_flight_ = *m;
@@ -166,6 +181,7 @@ void DeviceCore::Load() {
   const std::optional<Json> confirmed = store_.GetJson("core.state", "confirmed");
   if (confirmed) BuildReplica(*confirmed, IntOf(*meta, "cursor"), reader_floor_);
   else BuildReplica(Json(), 0, reader_floor_);
+  LoadRows();
   state_dirty_ = false;
   mutated_ = false;
 }
@@ -189,10 +205,13 @@ void DeviceCore::Save(const CaptureReceipt* receipt, const std::vector<CaptureRe
   meta.Set("pendingKit", pending_kit_ ? *pending_kit_ : Json());
   meta.Set("phonePairing", phone_pairing_ ? *phone_pairing_ : Json());
   meta.Set("cursor", replica_->cursor());
+  const bool with_rows = rows_ && !vault_.empty();
+  if (with_rows) meta.Set("rowsKept", 1);
   store_.Begin();
   try {
     store_.PutJson("core.meta", "state", meta);
     if (state_dirty_) store_.PutJson("core.state", "confirmed", SerializeState(replica_->confirmed()));  // the state alone: a wrapper would cost a level of depth
+    if (with_rows) if (const std::optional<std::string> kept = rows_->ToSave(*replica_)) store_.Put("core.state", kRowsKey, *kept);
     if (snapshot_dirty_ && last_snapshot_) store_.PutJson("core.snapshot", "last", *last_snapshot_);
     if (joiners_dirty_) {
       for (const std::string& id : saved_joiners_) if (!StoredJoiner(id)) store_.Del("core.pairings", id);
@@ -228,6 +247,7 @@ void DeviceCore::Save(const CaptureReceipt* receipt, const std::vector<CaptureRe
   saved_pending_.clear();
   for (const auto& kv : pending_) saved_pending_.insert(kv.first);
   dirty_pending_.clear();
+  if (with_rows) { rows_->Saved(); rows_kept_ = true; }
   state_dirty_ = false;
   snapshot_dirty_ = false;
   if (joiners_dirty_) {
@@ -451,11 +471,30 @@ Json DeviceCore::CommandWithReceipt(const Json& input, const CaptureReceipt* rec
   }
 }
 
-Json DeviceCore::OutboxNext(int max) const {
+void DeviceCore::SettleOutbox() {
+  if (!rows_ || !replica_) return;
+  try {
+    for (auto& [seq, entry] : pending_) {
+      if (entry.delivered) continue;
+      std::optional<Json> instead = rows_->Instead(crypto_, *replica_, {entry.command, entry.base_seq});
+      if (!instead) continue;
+      mutated_ = true;
+      const std::string id = StrOf(entry.command, "id");
+      for (Replica::Pending& waits : replica_->mutable_pending()) if (StrOf(waits.command, "id") == id) waits.command = *instead;
+      entry.command = std::move(*instead);
+      entry.envelope = SealEntry(entry, seq, KnownEpoch());
+      dirty_pending_.insert(seq);
+    }
+    if (mutated_) Save();
+  } catch (...) { Reload(); throw; }
+}
+
+Json DeviceCore::OutboxNext(int max, bool level) const {
   Json envelopes = Json::MakeArray();
   int n = 0;
   for (const auto& kv : pending_) {
     if (kv.second.delivered) continue;
+    if (!level && rows_ && rows_->Asks(kv.second.command)) break;
     if (n++ >= max) break;
     envelopes.Push(kv.second.envelope);
   }
@@ -570,7 +609,12 @@ Json DeviceCore::ApplyJournal(const Json& input) {
       const auto node = state.nodes.find(change.id);
       if (node != state.nodes.end()) record_->Changed(node->second, seq);
     };
-    replica_->Remote(*entries, open, on_member, on_change);
+    Replica::CommandFn on_command;
+    if (rows_) on_command = [&](const State& state, const Json& command, const ApplyContext& context, bool applied) {
+      if (applied) rows_->Applied(crypto_, state, context);
+      else rows_->Applying(crypto_, state, command);
+    };
+    replica_->Remote(*entries, open, on_member, on_change, on_command);
     if (record_) record_->Applied(cursor_before, replica_->cursor());
     // pending entries the journal has confirmed are gone from the replica: drop ours too
     std::set<std::string> still;

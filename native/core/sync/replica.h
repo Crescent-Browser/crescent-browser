@@ -26,6 +26,8 @@ class Replica {
   using MemberFn = std::function<void(const Json& record, int64_t seq)>;
   // Told of each node of the confirmed tree that the entry at `seq` changed, as model.h's ApplyObserver reports it.
   using ChangeFn = std::function<void(int64_t seq, const State& state, const ApplyObserver::Change& change)>;
+  // Told of each command before and after it is applied to the confirmed state (not of an entry that holds no valid command: it changes nothing).
+  using CommandFn = std::function<void(const State& state, const Json& command, const ApplyContext& context, bool applied)>;
 
   // `allow_opened`: accept entries that carry an already-opened `command` (the rebase vectors do). A device syncing from a Hub must NOT: an opened entry
   // skips every signature, key and reader check. `local_ids`: command ids made on this device that survived a restart (persisted with the outbox).
@@ -37,7 +39,8 @@ class Replica {
   bool Local(const Json& command);
   // Hub order. An entry is {seq, kind:"op", envelope}, {seq, kind:"member", record}, or already opened: {seq, device, baseSeq, command, minReaderVersion?}.
   // A pending command leaves the queue when an entry of THIS device carries its id.
-  void Remote(const Json& entries, const Opener& open, const MemberFn& on_member = nullptr, const ChangeFn& on_change = nullptr);
+  void Remote(const Json& entries, const Opener& open, const MemberFn& on_member = nullptr, const ChangeFn& on_change = nullptr,
+              const CommandFn& on_command = nullptr);
   State View() const;
 
   void set_device(std::string device) { device_ = std::move(device); }  // the device id is known once the key is set

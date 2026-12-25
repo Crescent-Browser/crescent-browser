@@ -561,8 +561,9 @@ Json HubServer::HostingAbort(const Json& refusal, const Bytes& destination) {
 
 // ---- the desktop's own actions ----
 // The desktop's queued envelopes, up to 50, to its Hub; `any` says there were some. True when one was not accepted: nothing after it is sent now.
-bool HubServer::SendOutbox(int* sent, bool* any, int64_t now) {
-  const Json out = desktop_->OutboxNext(50);
+bool HubServer::SendOutbox(int* sent, bool* any, bool level, int64_t now) {
+  if (level) desktop_->SettleOutbox();
+  const Json out = desktop_->OutboxNext(50, level);
   if (!out.Get("envelopes")) return false;
   for (const Json& e : out.Get("envelopes")->items()) {
     *any = true;
@@ -576,43 +577,63 @@ bool HubServer::SendOutbox(int* sent, bool* any, int64_t now) {
 
 Json HubServer::LearnMembership() { return desktop_->LearnMembership(hub_->hub().records()); }
 
-Json HubServer::Sync(int64_t now) {
-  int sent = 0;
+Json HubServer::Pull(int64_t now) {
   int64_t applied = 0;
   Json result = Json::MakeObject();
   const std::string me = desktop_->device_id();
+  bool caught_up = false;
+  for (int page = 0; page < 64 && !caught_up; ++page) {
+    const Json pulled = hub_->Call("pull", Args({Json(me), Json(desktop_->cursor()), Json(1000)}), now);
+    if (!IsOk(pulled)) { result.Set("ok", false); result.Set("error", *pulled.Get("error")); return result; }
+    if (pulled.Get("entries")->items().empty()) { caught_up = true; break; }
+    Json in = Json::MakeObject();
+    in.Set("entries", *pulled.Get("entries"));
+    const Json applied_result = desktop_->ApplyJournal(in);
+    if (!IsOk(applied_result)) { result.Set("ok", false); result.Set("error", *applied_result.Get("error")); result.Set("message", *applied_result.Get("message")); return result; }
+    applied += IntOf(applied_result, "applied");
+    hub_->Call("ack", Args({Json(me), Json(desktop_->cursor())}), now);
+    std::vector<std::string> changed;
+    for (const Json& c : applied_result.Get("changed")->items()) changed.push_back(c.as_string());
+    // A device's label changed (a rename of a computer): no node did, and the host's sidebar shows the label, so it looks again (the list of nodes is empty then).
+    const Json* labels = applied_result.Get("devices");
+    const bool labels_changed = labels && labels->is_bool() && labels->as_bool();
+    if (events_.state_changed && (!changed.empty() || labels_changed)) events_.state_changed(changed, *applied_result.Get("conflicts"));
+    if (!applied_result.Get("blocked")->is_null()) {  // the desktop cannot read an entry: say which, and stop here (the caller must not act on a replica that is behind)
+      result.Set("blocked", *applied_result.Get("blocked"));
+      break;
+    }
+    if (desktop_->cursor() >= IntOf(pulled, "head")) caught_up = true;
+  }
+  result.Set("ok", true); result.Set("applied", applied); result.Set("caughtUp", caught_up);
+  return result;
+}
+
+Json HubServer::Sync(int64_t now) {
+  int sent = 0;
+  int64_t applied = 0;
   bool caught_up = false, drained = false;
+  // One pull; true when Sync ends with it, and `result` is then the answer.
+  Json result;
+  const auto pull = [&] {
+    result = Pull(now);
+    if (!IsOk(result)) return true;
+    applied += IntOf(result, "applied");
+    caught_up = result.Get("caughtUp")->as_bool();
+    if (!result.Has("blocked")) return false;
+    // The content stops there; who has access does not. The records journaled behind the entry are learned, and what that sealed again is sent.
+    bool any = false;
+    if (IsOk(LearnMembership())) SendOutbox(&sent, &any, /*level=*/false, now);
+    result.Set("complete", false); result.Set("sent", sent); result.Set("applied", applied);
+    return true;
+  };
   for (int round = 0; round < 8 && !drained; ++round) {
     bool any = false;
-    const bool stopped = SendOutbox(&sent, &any, now);
-    caught_up = false;
-    for (int page = 0; page < 64 && !caught_up; ++page) {
-      const Json pulled = hub_->Call("pull", Args({Json(me), Json(desktop_->cursor()), Json(1000)}), now);
-      if (!IsOk(pulled)) { result.Set("ok", false); result.Set("error", *pulled.Get("error")); return result; }
-      if (pulled.Get("entries")->items().empty()) { caught_up = true; break; }
-      Json in = Json::MakeObject();
-      in.Set("entries", *pulled.Get("entries"));
-      const Json applied_result = desktop_->ApplyJournal(in);
-      if (!IsOk(applied_result)) { result.Set("ok", false); result.Set("error", *applied_result.Get("error")); result.Set("message", *applied_result.Get("message")); return result; }
-      applied += IntOf(applied_result, "applied");
-      hub_->Call("ack", Args({Json(me), Json(desktop_->cursor())}), now);
-      std::vector<std::string> changed;
-      for (const Json& c : applied_result.Get("changed")->items()) changed.push_back(c.as_string());
-      // A device's label changed (a rename of a computer): no node did, and the host's sidebar shows the label, so it looks again (the list of nodes is empty then).
-      const Json* labels = applied_result.Get("devices");
-      const bool labels_changed = labels && labels->is_bool() && labels->as_bool();
-      if (events_.state_changed && (!changed.empty() || labels_changed)) events_.state_changed(changed, *applied_result.Get("conflicts"));
-      if (!applied_result.Get("blocked")->is_null()) {  // the desktop cannot read an entry: say which, and stop here (the caller must not act on a replica that is behind)
-        result.Set("blocked", *applied_result.Get("blocked"));
-        // The content stops there; who has access does not. The records journaled behind the entry are learned, and what that sealed again is sent.
-        if (IsOk(LearnMembership())) SendOutbox(&sent, &any, now);
-        result.Set("ok", true); result.Set("caughtUp", false); result.Set("complete", false); result.Set("sent", sent); result.Set("applied", applied);
-        return result;
-      }
-      if (desktop_->cursor() >= IntOf(pulled, "head")) caught_up = true;
-    }
+    // The first round comes before any pull, so it ends at a command that has to be looked at on the state of the Hub's head (RowWatch::Asks). The next one goes on there.
+    const bool level = caught_up;
+    const bool stopped = SendOutbox(&sent, &any, level, now);
+    if (pull()) return result;
     if (desktop_->OutboxNext(1).Get("envelopes")->items().empty()) drained = true;
-    else if (stopped || !any) break;  // a send that was not accepted, and nothing new to try: the caller retries later
+    else if (stopped || (level && !any)) break;  // a send that was not accepted, and nothing new to try: the caller retries later
   }
   result.Set("ok", true); result.Set("sent", sent); result.Set("applied", applied);
   result.Set("caughtUp", caught_up); result.Set("complete", caught_up && drained);

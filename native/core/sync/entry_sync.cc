@@ -140,7 +140,7 @@ EntryStep StepFor(const Crypto& crypto, const EntryPlanInput& input, const std::
       step.note.sent.reset();
     } else if (NotWrittenSince(sent, record, step.record)) {
       const bool same_here = sent.version == (step.here.empty() ? std::string(kEntryDeleted) : step.here);
-      if (!sent.queued || !same_here) {
+      if (!sent.queued || !same_here || record.taken_back) {
         step.note.sent.reset();
       } else if (input.size.state_bytes >= sent.state_bytes) {
         step.reason = kEntryVaultFull;  // it arrived and was dropped: again only after an edit, or when the state is smaller than it has been since
@@ -163,7 +163,7 @@ EntryStep StepFor(const Crypto& crypto, const EntryPlanInput& input, const std::
   }
 
   const std::string base = step.note.base;
-  auto unseen = [&record](const std::string& version) { return !record.unseen || record.unseen->count(version) != 0; };
+  auto unseen = [&record](const std::string& version) { return record.unseen ? record.unseen->count(version) != 0 : record.seen.count(version) == 0; };
   enum class Way { kSend, kTake, kAsk } way = Way::kAsk;
   if (step.record.empty()) {
     way = Way::kSend;  // whatever the base is. It is kept all the same: rows do not vanish, so a missing one says the vault was not read whole

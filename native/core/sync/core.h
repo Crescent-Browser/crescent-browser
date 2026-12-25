@@ -35,15 +35,36 @@ constexpr const char* kSecretSpaces[] = {"core.keys", "core.meta", "core.state",
 
 // What a member that reports the hosted vault's sweep keeps of the journal entries it applies (SPEC 8.8, the reporter's duties; sweep_report.h). The core tells it which nodes
 // each entry created or changed and has it saved inside the transaction that saves the cursor, so neither is ever kept without the other, and nothing is acknowledged before both are.
-class EntryRecord {
+class JournalRecord {
  public:
-  virtual ~EntryRecord() = default;
+  virtual ~JournalRecord() = default;
   // A node of the confirmed tree that the entry at `seq` created or changed, as that change left it.
   virtual void Changed(const Node& node, int64_t seq) = 0;
   // Every entry after `after` up to `through` has been applied, and Changed was told what each did.
   virtual void Applied(int64_t after, int64_t through) = 0;
   // Inside the store transaction that saves `cursor` in the journal `journal` names (a vault at one place; a move changes it). Throws to undo the whole save.
   virtual void Save(Store& store, const std::string& journal, int64_t cursor) = 0;
+};
+
+// What a desktop keeps of some rows beside the state (entry_rows.h), which a stored state does not hold: it is told of each command of the journal, and what it keeps is saved with the
+// cursor, in one transaction. A core without one, and a build that knows none, write the store without the mark that says so, and then nothing that was kept is believed.
+class RowWatch {
+ public:
+  virtual ~RowWatch() = default;
+  // The core was loaded from its store. `kept`: what ToSave gave with this very state; none: nothing is known of the rows but the state.
+  virtual void Load(const State& confirmed, int64_t cursor, const std::optional<std::string>& kept) = 0;
+  // The replica was made anew from another state (a snapshot). The commands that wait are still the same.
+  virtual void Rebuilt(const State& confirmed, int64_t cursor) = 0;
+  // Before and after the replica applies one command of the journal.
+  virtual void Applying(const Crypto& crypto, const State& confirmed, const Json& command) = 0;
+  virtual void Applied(const Crypto& crypto, const State& confirmed, const ApplyContext& context) = 0;
+  // What is to be kept now, or none when the store has it already. Saved: it is on the disk.
+  virtual std::optional<std::string> ToSave(const Replica& replica) = 0;
+  virtual void Saved() = 0;
+  // Whether a queued command is one that is looked at once more before it is sent (SettleOutbox), so that it waits while the replica is not level with the Hub.
+  virtual bool Asks(const Json& command) const = 0;
+  // What goes out in the place of a queued command that must not have its effect any more, with the same id; none: the command itself.
+  virtual std::optional<Json> Instead(const Crypto& crypto, const Replica& replica, const Replica::Pending& waits) = 0;
 };
 
 class DeviceCore {
@@ -55,7 +76,9 @@ class DeviceCore {
   DeviceCore& operator=(const DeviceCore&) = delete;
 
   // The record of what entries name, for a host that reports the hosted vault's sweep; it must outlive the core. Without one nothing is kept.
-  void set_record(EntryRecord* record) { record_ = record; }
+  void set_record(JournalRecord* record) { record_ = record; }
+  // Loads it at once. It must outlive the core.
+  void set_rows(RowWatch* rows);
   // Which journal the cursor is a position in: the vault, and the moves of it this device has followed.
   std::string JournalName() const;
 
@@ -97,7 +120,12 @@ class DeviceCore {
   // ---- commands and delivery (SPEC 7) ----
   // {"id"?,"actor","cause"?,"at"?,"ops"} -> {"ok":true,"commandId","deviceSeq","existing"?}
   Json Command(const Json& command);
-  Json OutboxNext(int max) const;
+  std::string NewId() const;  // a fresh id, for a command whose maker has to know it first
+  // Right after a pull that reached the Hub's head, and before OutboxNext: a queued command that RowWatch::Instead takes back is sealed again under its own deviceSeq and id with what goes
+  // in its place. The Hub had not taken it (it would be in the journal), and its number has to be used, or nothing behind it could go. Throws STORAGE or CRYPTO, with nothing changed.
+  void SettleOutbox();
+  // `level`: false when the replica may be behind the Hub: then it ends before the first command that RowWatch::Asks about.
+  Json OutboxNext(int max, bool level = true) const;
   Json OutboxResult(const std::string& command_id, const Json& receipt);
   Json ApplyJournal(const Json& entries);
   // The chain of membership records as the Hub holds it, learned ahead of the content: for a replica stopped at an entry it cannot read, who has access and under which key
@@ -176,6 +204,7 @@ class DeviceCore {
   void Save(const CaptureReceipt* receipt = nullptr, const std::vector<CaptureReceipt>* rows = nullptr);  // the whole device state, one transaction
   // Takes a longer chain that was checked to extend the known one: its keys, a waiting change it holds, this device's revocation.
   void Adopt(const std::vector<Json>& membership);
+  void LoadRows();
   void Reload();                     // drop memory, read the store again (after a failed save)
   void BuildReplica(const Json& state, int64_t cursor, int64_t floor);
   Json Fail(const std::string& code, const std::string& message) const;
@@ -193,12 +222,13 @@ class DeviceCore {
   std::map<int64_t, Bytes> LearnFrom(const std::vector<Json>& records) const;
   void Learn();
   Json SealEntry(const PendingEntry& e, int64_t device_seq, int64_t epoch) const;
-  std::string NewId() const;
   Json BoundedConflicts(size_t after_seq) const;
 
   Crypto crypto_;
   Store store_;
-  EntryRecord* record_ = nullptr;
+  JournalRecord* record_ = nullptr;
+  RowWatch* rows_ = nullptr;
+  bool rows_kept_ = false;                   // the store was last written by a build with a RowWatch, so what that kept is of this very state
   KeyPair key_;
   bool has_key_ = false;
   std::string device_id_, vault_, role_ = "none";

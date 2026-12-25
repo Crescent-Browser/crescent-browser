@@ -1,6 +1,6 @@
 # Entry sync: customizations between a person's own computers
 
-Design for the sync parts of steps 5 and 9 of `docs/plans/customization-v0.2.md`. Rows 1 and 4 of section 7 are built, and nothing calls them. Where building them showed that a point does not work, the text below says what was built.
+Design for the sync parts of steps 5 and 9 of `docs/plans/customization-v0.2.md`. Rows 1 and 4 of section 7 are built, and nothing calls them. Row 3 is built on a branch of its own, which opens the guard, and it waits for row 2. Where building them showed that a point does not work, the text below says what was built.
 
 - A claim about existing code has a file and a line. It was read, not run.
 - **(U)** marks a guess, or something that was not checked.
@@ -39,7 +39,11 @@ This is not the shape of theme records, which have a head and base64 parts (`syn
 
 ### 1.2 The guard
 
-A joined computer may send only what `GeneralRefusal` lets through (`sync/desktop_replica.cc:1550`). It gets one more case, `EntryOpsAllowed(ops)`: **exactly one op**, a put, with a known kind, a valid id, scope `all`, one of the two shapes, and within the size. The theme rule is no example here: it allows many ops in one command (`sync/record_sync.cc:513`).
+A joined computer may send only what its guard lets through (`PushRefusal`, `sync/desktop_replica.cc`). It gets one more case, only at the moment of sending: a command that `entryCommand` made here. That is asked in two ways. The name of its attempt was kept with it, and the whole command is to the letter the one that is made (`EntryRows::Made`): **exactly one op** (`EntryOpsAllowed`), a put, with a known kind, a valid id, scope `all`, one of the two shapes, and within the size. The theme rule is no example here: it allows many ops in one command (`sync/record_sync.cc:513`).
+
+A command about entry rows alone that is not such a one, for example from another build, is taken back (1.4), so it holds nothing up. One that also names something else is refused and kept, as every unknown command is. No build ever queued one.
+
+`command`, the action that queues everything else, refuses every op on a `cfg.` row, on the Hub's own computer too. So only `entryCommand` can queue one, and it asks the questions of 1.4 first.
 
 ### 1.3 The size
 
@@ -61,7 +65,7 @@ In the last case the entry is not the cause: the next pin would have been refuse
 
 ### 1.4 One command at a time
 
-A queued command is durable and cannot be taken back: it has a number in this computer's sequence (`sync/core.cc:439`, `sync/desktop_replica.cc:1540`). So it is made as late as possible.
+A queued command is durable and has a number in this computer's sequence, which must be used before anything behind it can go. So it is made as late as possible, and looked at once more before it is sent ("Taken back", below).
 
 **What can be asked today:**
 
@@ -73,12 +77,16 @@ No action today joins these. Today's `command` queues whether or not the Hub ans
 
 1. The vault must be the one the plan was made for, else `WRONG_VAULT`.
 2. `EntryOpsAllowed`, else `UNSAFE_OP`.
-3. Pull. If it is not `complete`, `NOT_CONNECTED`.
+3. On a joined computer at least one Profile must be linked, else `NOT_LINKED`: without a link the queue lets no such command out, and it would block all that follows. Then pull. If that is not `complete`, `NOT_CONNECTED`.
 4. `pending` must be 0, else `QUEUE_BUSY`.
 5. The row must still be what the plan saw, by its version **and its journal number** (`EntryStep::record_seq`), else `STALE_RECORD`. The same version written once more is another row: an answer to delete it was not about that one. The computer record has the same check (`sync/desktop_replica.cc:1782`).
 6. The cap of 1.3, else `VAULT_FULL`.
 7. Make the command, then sync.
 8. Answer `confirmed` only if that sync is `complete`. Else `waiting`.
+
+Its arguments are `{"vault","attempt","command","over","overSeq"}` and nothing else. The command is `{"actor","ops"}` as `EntryCommand` makes it, with no id and no time of the caller's (`EntryCommandArguments` in `sync/entry_rows.h`).
+
+After a refusal of the steps above the command was not made. After any other error (`STORAGE`, `CRYPTO`, `INTERNAL`) it is not known, and the caller calls neither half of `NoteEntrySent` (`ReadEntryCommandAnswer` says which it is).
 
 **The answer is a hint, not the truth.** It can be lost, a full vault drops an accepted command, and another computer's command can cross it. So the notes remember the command before it is made (`EntrySent` in `sync/entry_sync.h`: what was sent, over which version and journal number of the row, and the size of the state). The next look at the rows says what became of it:
 
@@ -94,13 +102,26 @@ No action today joins these. Today's `command` queues whether or not the Hub ans
 
 Without this, a lost answer, followed by an edit that put the old value back, looked like "not changed here", and the record overwrote the edit.
 
-After a refusal in steps 1 to 6 nothing was queued. On the Hub's own computer there is no pull: the Hub runs in the same process, and a failed sync already answers `syncError` (`sync/desktop.cc:1031`).
+After a refusal in steps 1 to 6 nothing was queued. On the Hub's own computer the pull is from the Hub in the same process. It sends nothing either: what waits there is `QUEUE_BUSY`, whether or not the Hub would take it.
+
+**Taken back.** The first request of a command can be lost. Then another computer writes the row, this one comes back, pulls that write, and would still send the old command over it. So after every pull that reached the Hub's head, and right before anything is sent, a command that waits is asked the questions of steps 5 and 6 again: was the row written since the command was made, can it still be read, is there room? If the answer is no, and the journal does not have the command, it is taken back:
+
+- **Its number is used all the same**, by a command with no effect: the deletion of a row that cannot be there, under a theme's key made from the command's id. The Hub reads no command, so it takes this one. Every reducer does nothing for it and notes nothing, and it needs no newer reader. Every guard there has been lets it out. Pins and tabs behind it go on.
+- **It keeps the command's id.** If the old request was still under way and arrives first, the Hub refuses the other one with `COMMAND_REUSED`. The next pull brings the old command back, and it leaves the queue. If it arrives second, the Hub refuses it. Either way the number is used once.
+- `entryRecords` says so (`takenBack`), until the row is written or the next command for it is made. Without that, a row that is as it was would look as if a full vault had dropped the command. The plan then judges the entry anew: it is asked about, or sent again.
+- When this happens inside `entryCommand`, between its two pulls, the answer is the refusal: `STALE_RECORD` or `VAULT_FULL`, and the command was not made.
+- A command whose attempt is not known (an older Crescent ran in between, or what is kept beside the state was lost) is taken back too, and planned again.
+- After a long absence the vault comes as a snapshot, and the row's number is that of the snapshot. So a command that waited longer than the journal reaches is always taken back, and the person is asked.
+
+**The limit.** The Hub cannot ask any of this. A write that reaches it between that last pull and the command is still replaced unseen. The time for it is one request, not days. The computers that hold the replaced version are asked (2.1). Only a condition that the Hub checks can close this (row 2).
+
+**A Hub that is moving** takes no command but its own computer's. That computer sees it first, and answers `MOVING` or `MOVE_IN_PROGRESS`. A joined computer cannot see it: pulls go on as always (`sync/hub.cc`, `Hub::Pull` asks neither `RefuseWhenHosting` nor `RefuseWhenFrozen`), `hello` and `handover` do not say it, and `move/status` answers "aborted" to every device but the one that takes the role (`sync/hub_server.cc`, `HandleMove`). Only `ack` is refused, and only during a move to or from Crescent Cloud. So an entry can be queued then. It waits with everything else, since a pin would be refused too, and is looked at again when the Hub takes commands once more.
 
 A pass sends at most 20 entries and looks again soon. Each costs a few round trips, so a first sync of 200 rules takes minutes **(U)**.
 
 **What remains.** Crescent can crash, or the connection can drop, between steps 7 and 8. Then **one** command waits in the queue.
 
-- It is sent at the next connection, also if the switch is off by then. It goes only to its own vault: the queue belongs to that pairing.
+- It is sent at the next connection, or taken back if the row was written meanwhile. It is sent also if the switch is off by then. It goes only to its own vault: the queue belongs to that pairing.
 - Settings names it: "Rule `figma` is still on its way to your other computers."
 - If the person goes back to an older Crescent before it was delivered, the older guard refuses it. That computer then sends nothing more, pins and tabs included, until Crescent is updated again. This cannot be removed without a change to the older build. The release notes say to let sync finish first.
 
@@ -112,6 +133,9 @@ SPEC:325 says a joined desktop "sends of the collections only this". With entry 
 
 | Where | Change |
 | --- | --- |
+| SPEC:79, SPEC:81 (3.3) | A device resends the exact bytes, and may seal a command again only when the epoch moved on. One more case: after a pull to the head that does not have the command, it may seal **a command with no effect** under the same `commandId` and `deviceSeq` (1.4). Both Hubs and both reducers take it today; the text does not name it |
+| SPEC 8.2, SPEC 10 | **A condition checked by the Hub**, for the limit in 1.4. The Hub cannot read a command, so it can only be about numbers. The smallest form seems to be a parameter of the request and not of the envelope: `POST /v2/ops?ifHead=<n>` is refused, with nothing stored, when the Hub's head is no longer n. The journal and the readers do not change **(U)** |
+| SPEC 8.9 | A Hub that holds writes says so in the answer to a pull, so that a joined computer can wait before it queues (1.4). Not needed for safety |
 | SPEC:325, SPEC:359 | Name the entry rows of 6.15. The first also misses the look rows today |
 | SPEC, a new 6.15 before `:408` | The kinds, keys, two shapes, sizes, who may send, what a reader ignores |
 | SPEC:395 | `cfg` 2: this computer speaks entry rows. `customizations` is a switch name; it fits the pattern |
@@ -141,7 +165,13 @@ For each id there are three states: **here** (in the file), **record** (in the v
 | here = base, and a command that had not seen this version replaced it | **Asked**: see below |
 | the record is not usable here | Nothing is sent or taken: 4.4 |
 
-**Commands that did not see each other.** A command can wait in a queue for days, and two computers can send at the same moment. The later one then replaces a version its writer never saw, and the third computer, or the first, would take it without a question. The journal shows this: the command's `baseSeq` is below the number of the row it replaces, and another device wrote that. So a record carries the versions that were replaced in this way (`EntryRecord::unseen`), and a computer whose base is one of them is asked. Row 3 supplies them.
+**Commands that did not see each other.** A command can wait in a queue for days, and two computers can send at the same moment. The later one then replaces a version its writer never saw, and the third computer, or the first, would take it without a question. The journal shows this: the command's `baseSeq` is below the number of the row it replaces, and another device wrote that.
+
+**Such a write breaks the chain.** What was seen before it proves nothing any more. A has X. B read X and wrote Y. C's command, made before X was there, writes Z over Y. B had seen X, but C had not, and Z is C's. So after such a write no earlier version counts as seen, and every computer whose base is one of them is asked, also one where nobody edited anything. That is a question more than needed when C had seen X and only missed Y. The simpler rule was taken, because such writes are rare now (1.4). From that write on, what is seen counts again.
+
+So a record says either that every writer had seen what was there (`EntryRecord::unseen` is there and empty), or it lists what was seen since (`seen`). A base among those is followed, and any other is asked. `entryRecords` supplies them. The planner still takes a list of versions in `unseen`, as in row 1; the core no longer fills one in.
+
+**When the story of a row is not known whole.** A computer that took a row from a snapshot has not seen how it came to be: one that just joined, or one that was away longer than the journal reaches (90 days). So has one where an older Crescent ran in between. Its record then has no `unseen`, but `seen`: the versions it does know to have been replaced by somebody who had seen them. A base among those is followed. Any other is asked. Without `seen`, a computer that joined late would be asked about every change of the others for ever.
 
 A base without a row counts as no base. It is kept in the notes, because rows never vanish. An entry made again after its deletion was synced is sent: its base says "deleted", and the record still does.
 
@@ -170,6 +200,7 @@ So missing entries, however many, delete nothing by themselves, and there is no 
 | Case | What happens |
 | --- | --- |
 | Off for months | Unchanged entries follow the vault. Entries changed on both sides are asked |
+| Off for longer than the journal reaches (90 days) | The vault comes as a snapshot. Every entry whose row changed meanwhile is asked, also if it is unchanged here: whether its version was replaced unseen is not known |
 | Renamed id | The new one is sent. The old one is asked about as gone |
 | Two computers made one id | Equal values: in step. Else asked |
 | The file does not parse, is a link, cannot be read, is over 1 MiB | Nothing is sent, taken or asked for this file. Other files go on |
@@ -426,8 +457,8 @@ Lines include tests and are guesses **(U)**.
 | Row | What | Lines | Needs | Before the owner's word? |
 | --- | --- | --- | --- | --- |
 | **1** | Core, pure: the two shapes, the sizes, the planner of 2.1, the notes with the intent, `EntryOpsAllowed` as a function nobody calls yet | 900 | – | **build and merge** |
-| **2** | SPEC 6.15, vectors, the JavaScript reference; the core reads the vectors | 450 | the shapes of 1 | **no.** This is the row that waits |
-| **3** | Core: `entryRecords`, `entryCommand`, the line in the guard, for replica and Hub. `entryRecords` gives each row its journal number, whether a command of this computer's for it is not back yet, and the versions replaced unseen (2.1). The first and the last are kept beside the state: a stored state has neither. All three must be filled in; what is left out is unknown and is asked. A row that was loaded gets the number of the state it was loaded with, never 0. A key that was sent and has no row gets a record too, or nobody says whether its command waits. `entryCommand` takes the name of the attempt (1.4) and keeps it with the command, and `waiting` is that name: "" when nothing waits, "?" for a command of ours whose name is not known | 500 | 1, 2 | build, **not merge**: it opens the guard |
+| **2** | SPEC 6.15 and the other changes of 1.5, vectors, the JavaScript reference; the core reads the vectors | 450 | the shapes of 1 | **no.** This is the row that waits |
+| **3** | Core: `entryRecords`, `entryCommand`, the line in the guard, for replica and Hub. `entryRecords` gives each row its journal number, whether a command of this computer's for it is not back yet, and the versions replaced unseen (2.1). The first and the last are kept beside the state: a stored state has neither. If that cannot be read, the story is unknown and all else goes on. All three must be filled in; what is left out is unknown and is asked. A row that was loaded gets the number of the state it was loaded with, never 0. A key that was sent and has no row gets a record too, or nobody says whether its command waits. `entryCommand` takes the name of the attempt (1.4) and keeps it with the command, and `waiting` is that name: "" when nothing waits, "?" for a command of ours whose name is not known. **Built** (`sync/entry_rows.h`), with `seen` for a row whose story is not known whole (2.1), and with commands that are taken back (1.4) | 500 | 1, 2 | build, **not merge**: it opens the guard |
 | **4** | Files: the config service's write through `PublishFile`, backups, settling an intent, the settings adapter with its list | 700 | 1 | **build and merge** |
 | **5** | Browser: the entry sync object, the change in the theme host, the switch, the card, the questions, the computer record. It keeps the checkpoint in the preferences after every answer, and never lets it go back for one id. It names the keys of the rows, and of the commands that wait. It renews the marker before the first plan. It drops a take when the row's journal number is another one than in the plan (`EntryStep::record_seq`), and plans the file again. The card lists `config-backups/saves/` | 1,100 | 3, 4 | build, **not merge.** With it settings sync: **the first useful step** |
 | **6** | Rules and menus: two adapters, the plain check in three places, the scanner, the Remove button. The check itself and `local/menus.toml` are built | 1,000 | 5, the two editors, the scanner | only the check and `local/menus.toml` |
@@ -465,9 +496,11 @@ Not planned in rows. What must be true first:
 
 ## 10. Not verified
 
-- Rows 1 and 4 were built and their core tests run. Their part in the browser was not built or run, and nothing of the other rows was.
+- Rows 1, 3 and 4 were built and their core tests run. The part of row 4 in the browser was not built or run, and nothing of the other rows was.
 - The names and exact behaviour of the two editors and of the scanner.
 - How long 20 commands take, and whether a Hub limits their rate.
 - What an older build shows when its queue stops on an entry command.
+- That a Hub of today ignores a parameter it does not know on `POST /v2/ops` (1.5).
+- How often two computers really cross at the Hub, so how often the broken chain of 2.1 costs a question.
 - That a third object beside the theme host needs no more of it than 6.1 says.
 - The sizes in section 7.

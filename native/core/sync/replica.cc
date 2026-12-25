@@ -22,7 +22,7 @@ bool Replica::Local(const Json& command) {
   return true;
 }
 
-void Replica::Remote(const Json& entries, const Opener& open, const MemberFn& on_member, const ChangeFn& on_change) {
+void Replica::Remote(const Json& entries, const Opener& open, const MemberFn& on_member, const ChangeFn& on_change, const CommandFn& on_command) {
   blocked_.reset();  // a resubmitted entry is validated again: the block clears only if it now succeeds
   auto confirm = [&](const std::string& device, const std::string& id) {
     if (device != device_) return;
@@ -88,7 +88,9 @@ void Replica::Remote(const Json& entries, const Opener& open, const MemberFn& on
     context.seq = seq; context.device = device; context.base_seq = base_seq; context.min_reader_version = min_reader;
     ApplyObserver observer;
     if (on_change) observer.changed = [&](const State& state, const ApplyObserver::Change& change) { on_change(seq, state, change); };
+    if (on_command) on_command(confirmed_, command, context, false);
     ApplyCommand(&confirmed_, command, context, on_change ? &observer : nullptr);
+    if (on_command) on_command(confirmed_, command, context, true);
     cursor_ = seq;
     reader_floor_ = std::max(reader_floor_, min_reader);
     confirm(device, command.Get("id")->as_string());

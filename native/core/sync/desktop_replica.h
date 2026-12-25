@@ -11,6 +11,7 @@
 #include <string_view>
 #include <vector>
 
+#include "native/core/sync/entry_rows.h"
 #include "native/core/sync/hub_client.h"
 #include "native/core/sync/publisher.h"
 #include "native/core/sync/sweep_report.h"
@@ -183,6 +184,8 @@ class DesktopReplica {
   // The same facade DesktopHub::CallText gives the publisher, with this device's own answers: `status`, `tree` (the view: confirmed state with this device's waiting commands),
   // `themeRecords` (the view's theme records alone, theme_sync.h ThemeRecordsAnswer; NOT_READY until the first bootstrap is done and while blocked), `iconRecords` (the same for site
   // icon records, icon_sync.h IconRecordsAnswer, SPEC 6.12), `configRecords` (the same for the computer records, dev_record.h DevRecordsAnswer, SPEC 6.14),
+  // `entryRecords` (the rows of entry sync, entry_rows.h EntryRecordsAnswer; `vault` optional) and `entryCommand` (docs/plans/v0.2/entry-sync.md 1.4: one entry row, made only right after
+  // a pull that reached the Hub, while nothing else waits and the row is still the one that was planned over; then a sync; entry_rows.h EntryCommandArguments and ReadEntryCommandAnswer),
   // `command` (queued after the guard below; it does NOT sync, `sync` does) and `sync` (a pull, then the outbox). Any other action is UNKNOWN_ACTION: a joined Mac has no host
   // actions. {ok:false, error, message} for a refusal; NOT_LINKED when a command touches a node outside the linked Profiles, UNSAFE_OP for an op a joined Mac may not make.
   std::string CallText(const std::string& action, const std::string& args_json);
@@ -223,10 +226,11 @@ class DesktopReplica {
   std::string CaptureState(const std::string& id, int64_t device_seq) const;
   std::string PushRefusal(const HttpRequest& request) const;
   // The general rule for what a linked joined computer may send (commands made through CallText): only node.create, node.move, node.setMeta, node.setContent and node.trash, or,
-  // alone in their command, the collection ops that write theme records (theme_sync.h: ThemeOpsAllowed) site icon puts (icon_sync.h: IconOpsAllowed), or one put of its own computer record (dev_record.h: DevOpsAllowed); never node.purge, another collection op or the Trash of a Profile;
+  // alone in their command, the collection ops that write theme records (theme_sync.h: ThemeOpsAllowed) site icon puts (icon_sync.h: IconOpsAllowed), one put of its own computer record (dev_record.h: DevOpsAllowed), or, only at send time, one entry row (entry_sync.h: EntryOpsAllowed; `entryCommand` alone queues one); never node.purge, another collection op or the Trash of a Profile;
   // every node under a linked Profile. `at_send`: the check made again before the command goes out, against the view
   // as it is then (a node already in the Trash cannot be placed any more, so the node-level checks were made when the command was queued).
   std::string GeneralRefusal(const Json& ops, bool at_send) const;
+  Json MakeEntry(const Json& args);  // the action `entryCommand`
   std::set<std::string> LinkedRemotes() const;
   std::map<std::string, HubNode> ProfileNodes() const;
   HttpResponse Send(const DesktopHubRoute& route, const HttpRequest& request);
@@ -241,6 +245,7 @@ class DesktopReplica {
   std::unique_ptr<Crypto> crypto_;
   std::unique_ptr<Store> store_;
   SweepRecord sweep_record_;  // told by core_ of what each entry names (hosted only), so it is destroyed after it
+  EntryRows entry_rows_;      // the same: told by core_ of every command, and saved with its cursor
   std::unique_ptr<DeviceCore> core_;
   std::unique_ptr<HubClient> client_;
   Json state_;
