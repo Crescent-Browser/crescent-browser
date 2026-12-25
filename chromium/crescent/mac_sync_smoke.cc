@@ -2265,6 +2265,8 @@ void ProfileLinesAndFailures() {
   Check(line({.linked = true, .has_window = true, .managed = true}).state == S::kNotSynced && line({.linked = true, .managed = true}).detail == "An organization manages it.", "a managed Profile says why it is not synced");
   Check(line({.linked = true, .other_account = true}).detail == "It is signed in to a different account." && line({.linked = true, .temporary = true}).state == S::kNotSynced, "so does one of another account, or a temporary one");
   Check(line({.linked = true, .has_window = true, .refused = true}).state == S::kNotSynced && line({.linked = true, .refused = true}).detail.find("Crescent Cloud refused") == 0, "a Profile whose last send was refused says so, with the library's name");
+  Check(line({.linked = true, .has_window = true, .stopped = true}).summary == "Waiting for Crescent Cloud", "no Profile is called synced while nothing goes to or from the library");
+  Check(line({.linked = true, .has_window = true, .kept_apart = true, .stopped = true}).summary == "Only on this computer", "one kept here is still only here");
   for (const ProfileSyncFacts& f : {ProfileSyncFacts{.linked = true, .has_window = true}, ProfileSyncFacts{.managed = true}, ProfileSyncFacts{.linked = true, .refused = true}, ProfileSyncFacts{}}) {
     const ProfileSyncLine one = line(f);
     Check(one.summary.find("Mac") == std::string::npos && one.detail.find("Mac") == std::string::npos, "the words never say Mac");

@@ -1204,6 +1204,7 @@ std::vector<MacSync::ProfileLine> MacSync::ProfileLines(bool host) const {
     facts.read_without_window = !facts.has_window && phone_sync::WindowlessReadable(folder, profile);
     facts.refused = refused_names.contains(name);
     facts.not_all_here = not_all_here.contains(name);
+    facts.stopped = !host && (view_.phase == View::Phase::kHubSilent || view_.phase == View::Phase::kError);
     // A Profile signed in to another account than this computer's is not the library's.
     if (profile && !account.empty()) {
       auto* own = cloud::CloudAccount::ForProfile(profile);

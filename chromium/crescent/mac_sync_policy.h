@@ -685,6 +685,7 @@ struct ProfileSyncFacts {
   bool temporary = false;             // it goes when its last window closes
   bool refused = false;               // the last send of it was refused, and it rests a few minutes
   bool not_all_here = false;          // the library has pages that it cannot show yet
+  bool stopped = false;               // nothing is going to or from the library just now (it does not answer, or sync hit a fault: the card says which)
 };
 struct ProfileSyncLine {
   ProfileSyncState state = ProfileSyncState::kOnlyHere;
@@ -697,6 +698,7 @@ inline ProfileSyncLine ProfileSyncLineOf(const ProfileSyncFacts& f, std::string_
   if (f.managed) return {S::kNotSynced, "Not synced", "An organization manages it."};
   if (f.other_account) return {S::kNotSynced, "Not synced", "It is signed in to a different account."};
   if (f.kept_apart || !f.linked) return {S::kOnlyHere, "Only on this computer", ""};
+  if (f.stopped) return {S::kNotSynced, "Waiting for " + std::string(library), ""};
   if (f.refused) return {S::kNotSynced, "Not synced just now", std::string(library) + " refused the last change. It tries again in a few minutes."};
   if (f.has_window) return {S::kSynced, "Synced", f.not_all_here ? "Some pages do not fit here yet." : ""};
   if (f.read_without_window) return {S::kSentOnly, "Waiting for a window", "Your changes are sent. New ones arrive when you open it."};
