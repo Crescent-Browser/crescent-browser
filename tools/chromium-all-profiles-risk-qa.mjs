@@ -2,7 +2,7 @@
 // What a Profile with no window must never do (docs/plans/all-profiles-sync.md, section 9): send over newer data, speak for another account, use a read that is out of date, write the Profile's lists,
 // or duplicate things whose ids were lost; and that sync goes on, or stops, with the right account. Starts as chromium-account-launch-qa.mjs does: a signed-in computer joined to its account's Hub, two Profiles.
 // macOS only, throwaway data. With --look <program> the browser has real windows, and at each state of Settings > Account worth a picture the program is run with that state's name and the browser's process id.
-// Usage: node tools/chromium-all-profiles-risk-qa.mjs <browser binary> --dev-hub <crescent_dev_hub binary> [--look <program>] [--only readonly,ids,deleted-place,own-form,imported,marker,crash,stale-record,takes-over,cache,pack,account,left-account,delete-account-profile]
+// Usage: node tools/chromium-all-profiles-risk-qa.mjs <browser binary> --dev-hub <crescent_dev_hub binary> [--look <program>] [--only readonly,ids,ids-old,deleted-place,own-form,imported,marker,crash,stale-record,takes-over,cache,pack,account,left-account,delete-account-profile]
 import {execFileSync, spawn} from 'node:child_process';
 import {createHash, generateKeyPairSync, randomUUID, sign} from 'node:crypto';
 import {cp, mkdtemp, mkdir, readFile, readdir, rm, stat, writeFile} from 'node:fs/promises';
@@ -261,6 +261,34 @@ try {
     command([{op: 'node.setMeta', id: lib[1].space, meta: {name: 'Home space'}}]);  // (as the browser has it: with a window and no record this computer's own text is set over the Hub's, which is not what is looked at here)
     await until(async () => (await hubTree()).get(lib[1].space)?.meta?.name === 'Home space', 'the name is back');
     await runUntilSent(second, 30);
+  }
+
+  if (wants('ids-old')) {
+    // ids.json is a day old (both copies, put back from a backup): it does not know the Space, the folders and the pins of another device's making that came since. The second Profile has no window: read with its
+    // pins, and only listed. Then a window opens. And what is really new in it is still sent with no window.
+    const kept = await readFile(paths.prefs(second), 'utf8');
+    for (const listed of [false, true]) {
+      const what = listed ? 'a Profile that is only listed' : 'a Profile read with no window';
+      const was = await shape();
+      if (listed) await writePrefs(second, c => { delete c.kept_pins; });
+      let forgotten = 0;
+      for (const file of await syncFiles(/(^|\/)ids[^/]*\.json/)) {
+        const text = JSON.parse(await readFile(file, 'utf8'));
+        for (const [key, id] of Object.entries(text.ids)) if (key.startsWith(H[1]) && id.startsWith('phone-')) { delete text.ids[key]; forgotten++; }
+        await writeFile(file, JSON.stringify(text));
+      }
+      const url = 'https://example.com/new-with-old-ids';
+      if (!listed) await writePrefs(second, c => { c.kept_pins.push(pinOnDisk(url, {space: c.workspace_registry.spaces[0].id})); });
+      await runUntilSent('Default');
+      const others = async () => changes(was, await shape()).filter(d => !d.includes(url) && !d.includes('Page 0-'));  // (a page that a window shows gets its own title)
+      let diff = await others();
+      record(`[ids-old] with ids.json a day old, ${what} makes nothing twice and changes nothing: Spaces, folders and pins`, forgotten > 5 && diff.length === 0, `${forgotten} forgotten ${diff.slice(0, 4).join(' | ')}`);
+      if (!listed) record('[ids-old] and what is new in it is sent', await hubHasUrl(url));
+      if (listed) await writeFile(paths.prefs(second), kept);
+      await runUntilSent(second, 35);
+      diff = await others();
+      record('[ids-old] and nor does the window that opens after', diff.length === 0, diff.slice(0, 4).join(' | '));
+    }
   }
 
   if (wants('deleted-place')) {

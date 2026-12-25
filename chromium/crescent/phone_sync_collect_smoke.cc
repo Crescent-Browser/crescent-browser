@@ -2157,7 +2157,33 @@ void LostIdsAreMatchedByIdAlone() {
       NodeIds closed;
       closed.set_lost(true);
       RecoverIdsByProfile(all, {}, {kProfile}, closed, hub, record_text, {}, trace);
-      Check(closed.unrecovered() == std::set<std::string>{kProfile} && closed.HubId(kProfile, hub_space) == hub_space, "one read with no window that lacks something waits, with what was found bound");
+      Check(closed.unrecovered().empty() && closed.HubId(kProfile, hub_space) == hub_space, "one read with no window that only lacks something goes on, with what was found bound: there is nothing in it that could be that thing");
+      const PublishSnapshot other_pin = snapshot_with({node(hub_space, "space", kProfile, "Reading", ""), node("pin-since", "pin", std::string(kProfile) + "_" + hub_space, "B", "https://example.com/b")});
+      NodeIds unsure;
+      unsure.set_lost(true);
+      RecoverIdsByProfile(other_pin, {}, {kProfile}, unsure, hub, record_text, {}, trace);
+      Check(unsure.unrecovered() == std::set<std::string>{kProfile} && unsure.HubId(kProfile, hub_space) == hub_space, "one that has an unknown pin too waits: that may be the same pin under another id");
+      NodeIds deletion;
+      deletion.set_lost(true);
+      RecoverIdsByProfile(all, {}, {kProfile}, deletion, hub, record_text, {{kProfile, {"another-thing"}}}, trace);
+      Check(deletion.unrecovered() == std::set<std::string>{kProfile}, "and so does one with a deletion of something unknown");
+      // ids.json a day old (put back from a copy): it is there, and does not know what was adopted since. Found again in a Profile with a window and in one with none; of one that is only listed, the Spaces.
+      for (const bool window : {true, false}) {
+        NodeIds old;
+        const std::set<std::string> windowed = window ? std::set<std::string>{kProfile} : std::set<std::string>();
+        const PublishSnapshot both = snapshot_with({node(hub_space, "space", kProfile, "Reading", ""), node(hub_pin, "pin", std::string(kProfile) + "_" + hub_space, "A", "https://example.com/a")});
+        Check(RecoverIdsByProfile(both, windowed, {kProfile}, old, hub, record_text, {}, trace) && old.HubId(kProfile, hub_space) == hub_space && old.HubId(kProfile, hub_pin) == hub_pin && old.unrecovered().empty(),
+              window ? "ids a day old: what the browser adopted since is bound again" : "ids a day old, and no window: the same");
+      }
+      NodeIds old;
+      PublishSnapshot only_listed = snapshot_with({node(hub_space, "space", kProfile, "Reading", "")});
+      only_listed.covered = {"99999999-9999-4999-8999-999999999999"};
+      Check(RecoverIdsByProfile(only_listed, only_listed.covered, {kProfile}, old, hub, record_text, {}, trace) && old.HubId(kProfile, hub_space) == hub_space && old.unrecovered().empty(), "ids a day old, a Profile that is only listed: its Space is bound again");
+      NodeIds unknown;
+      PublishSnapshot unknown_space = snapshot_with({node("made-since", "space", kProfile, "Reading", "")});
+      unknown_space.covered = {"99999999-9999-4999-8999-999999999999"};
+      Check(RecoverIdsByProfile(unknown_space, unknown_space.covered, {kProfile}, unknown, hub, record_text, {}, trace) && unknown.unrecovered() == std::set<std::string>{kProfile}, "and one that lacks a Space and has an unknown one waits for its window");
+      Check(!RecoverIdsByProfile(unknown_space, unknown_space.covered, {kProfile}, unknown, hub, record_text, {}, trace), "which is said once: the next round changes nothing");
       NodeIds whole;
       whole.set_lost(true);
       RecoverIdsByProfile(all, {}, {kProfile}, whole, hub, record_text, marked, trace);
@@ -2193,7 +2219,8 @@ void LostIdsAreMatchedByIdAlone() {
     Check(!RecoverLostIds(s, profiles, ids, hub, record_text, {}, trace), "a Space the person deleted is not recovered");
     PublishSnapshot unread = snapshot_with({node(hub_space, "space", kProfile, "Reading", "")});
     unread.covered.clear();
-    Check(!RecoverLostIds(unread, profiles, ids, hub, record_text, {}, trace), "a Profile that was not read is not looked at");
+    unread.nodes.push_back(node(hub_pin, "pin", std::string(kProfile) + "_" + hub_space, "A", "https://example.com/a"));
+    Check(RecoverLostIds(unread, profiles, ids, hub, record_text, {}, trace) && ids.HubId(kProfile, hub_space) == hub_space && !ids.IsBound(kProfile, hub_pin), "of a Profile that was not read only the Spaces are looked at");
   }
 }
 

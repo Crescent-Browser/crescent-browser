@@ -464,6 +464,7 @@ void PhoneSync::TurnOnAs(keychain_retry::Ask ask) {
   view_ = View();
   other_feed_->Clear();
   claims_scanned_ = false;  // each run reads the Profile folders afresh before it shows another computer's tabs
+  ids_checked_ = false;
   claims_known_ = false;
   Begin(/*turned_on_by_person=*/true, ask);
 }
@@ -1318,6 +1319,7 @@ void PhoneSync::NoteClaims(bool scan_finished) {
   const bool known_now = crescent::other_computers::ClaimsKnown(scanned, claims.unknown);
   const bool reproject = crescent::other_computers::ReprojectOnClaims(known_before, known_now, last_claims_, claims.ids);
   claims_scanned_ = scanned;
+  if (scanned && !ids_checked_) apply_again_ = true;  // (a round looks at the ids with what was read)
   claims_known_ = known_now;
   last_claims_ = std::move(claims.ids);
   if (reproject) other_feed_->Project();
@@ -1352,7 +1354,8 @@ void PhoneSync::SendCommitted(uint64_t hub_generation, crescent::sync::PublishSn
       if (known == folder && std::ranges::any_of(snapshot.nodes, [&](const crescent::sync::PublishNode& node) { return node.id == id; })) unwritten_profiles.insert(id);
     }
   }
-  if (!unwritten_profiles.empty()) LOG(WARNING) << "phone sync: " << unwritten_profiles.size() << " Profile(s) are left out (not written, or not this account's); nothing of theirs is sent";
+  if (!ids_checked_) unwritten_profiles.merge(NotFromAWindow(snapshot));
+  if (!unwritten_profiles.empty()) LOG(WARNING) << "phone sync: " << unwritten_profiles.size() << " Profile(s) are left out (not written, not this account's, or not looked at yet); nothing of theirs is sent";
   if (!mass_removal::LeaveOut(&snapshot, unwritten_profiles)) {  // nothing is left to send: it waits, and the gate asks again
     PublishOutcome unwritten;
     unwritten.error = "PREFS_NOT_SAVED";
@@ -1728,9 +1731,10 @@ void PhoneSync::OnApplyRead(ApplyRead read) {
     std::set<std::string> speaks_for;
     for (const auto& [id, folder] : profile_folders_) speaks_for.insert(id);
     const bool restored = node_ids_.lost() && RestoreSpaceBindings(node_ids_, read.hub);  // (a Space's own record names the Hub's Space it was bound to)
-    const bool recover = node_ids_.lost() || !node_ids_.unrecovered().empty();
-    const crescent::sync::PublishSnapshot all = recover ? LookPublishSnapshot(nullptr, &node_ids_, nullptr, &excluded, /*windowless=*/true) : crescent::sync::PublishSnapshot();
-    if ((recover && RecoverIdsByProfile(all, snapshot.covered, speaks_for, node_ids_, read.hub, read.record, UnboundMarkedThings(), [this](base::DictValue event) { Qa(std::move(event)); })) || restored) {
+    const bool everything = node_ids_.lost() || !node_ids_.unrecovered().empty() || (!ids_checked_ && claims_scanned_);
+    const crescent::sync::PublishSnapshot all = everything ? LookPublishSnapshot(nullptr, &node_ids_, nullptr, &excluded, /*windowless=*/true) : crescent::sync::PublishSnapshot();
+    ids_checked_ = ids_checked_ || claims_scanned_;
+    if (RecoverIdsByProfile(everything ? all : snapshot, snapshot.covered, everything ? speaks_for : snapshot.covered, node_ids_, read.hub, read.record, UnboundMarkedThings(), [this](base::DictValue event) { Qa(std::move(event)); }) || restored) {
       node_ids_.set_lost(false);
       SaveNodeIds();
       apply_again_ = true;

@@ -961,12 +961,14 @@ bool RecoverLostIds(const crescent::sync::PublishSnapshot& snapshot, const std::
   for (const crescent::sync::PublishNode& node : snapshot.nodes) have.insert(node.id);
   const auto kind = [](const std::string& type) { return type == "space" || type == "folder" || type == "pin"; };
   bool changed = false;
+  std::set<std::string> listed;  // the Profiles that are here but not read: of those only the Spaces are known
+  for (const crescent::sync::PublishNode& node : snapshot.nodes) if (node.type == "profile" && !snapshot.covered.contains(node.id)) listed.insert(node.id);
   for (const std::string& profile : profiles) {
-    if (!snapshot.covered.contains(profile)) continue;
+    if (!snapshot.covered.contains(profile) && !listed.contains(profile)) continue;
     // The record's things the browser has no node for, that the Hub has live and nobody deleted.
     std::vector<std::pair<std::string, const crescent::sync::Published::Entry*>> lost;
     for (const auto& [id, entry] : record.entries) {
-      if (entry.gone_at != 0 || entry.owner != profile || !kind(entry.type) || have.contains(id)) continue;
+      if (entry.gone_at != 0 || entry.owner != profile || !kind(entry.type) || have.contains(id) || (listed.contains(profile) && entry.type != "space")) continue;
       const auto on_hub = hub.find(id);
       if (on_hub == hub.end() || on_hub->second.parent == "trash" || snapshot.removals.contains(id) || snapshot.removed_spaces.contains(id)) continue;
       const auto removed = snapshot.removed_pins.find(profile);
@@ -974,7 +976,7 @@ bool RecoverLostIds(const crescent::sync::PublishSnapshot& snapshot, const std::
       lost.emplace_back(id, &entry);
     }
     if (lost.empty()) continue;
-    std::set<std::string> found;  // of those, the ones that were found again
+    std::set<std::string> found, named_found;  // of those, the ones that were found again; the things of the markers that were
     // A thing the person deleted has no node here to match: an open marker names its browser id. Same rule as below, an id and nothing else.
     if (const auto named = marked_things.find(profile); named != marked_things.end()) {
       for (const auto& one : lost) {
@@ -984,6 +986,7 @@ bool RecoverLostIds(const crescent::sync::PublishSnapshot& snapshot, const std::
           if (!same) continue;
           ids.Keep(profile, thing, one.first);
           found.insert(one.first);
+          named_found.insert(thing);
           changed = true;
           trace(base::DictValue().Set("event", "ids-recovered").Set("how", "marker").Set("type", one.second->type).Set("space", one.first));
         }
@@ -1015,7 +1018,14 @@ bool RecoverLostIds(const crescent::sync::PublishSnapshot& snapshot, const std::
         break;
       }
     }
-    if (unsure && found.size() < lost.size()) unsure->insert(profile);
+    if (!unsure) continue;
+    // Something the record has was not found, and there is something here of that kind that nobody knows, or a deletion of a thing nobody knows: they may be the same.
+    const auto marked = marked_things.find(profile);
+    const bool unknown_deletion = marked != marked_things.end() && marked->second.size() > named_found.size();
+    for (const auto& one : lost) {
+      if (found.contains(one.first)) continue;
+      if (unknown_deletion || std::ranges::any_of(fresh, [&](const auto& here) { return here.second->type == one.second->type && !taken.contains(here.first); })) unsure->insert(profile);
+    }
   }
   return changed;
 }
@@ -1023,17 +1033,13 @@ bool RecoverLostIds(const crescent::sync::PublishSnapshot& snapshot, const std::
 bool RecoverIdsByProfile(const crescent::sync::PublishSnapshot& all, const std::set<std::string>& windowed, const std::set<std::string>& profiles, NodeIds& ids,
                          const std::map<std::string, crescent::sync::HubNode>& hub, const std::string& record_text, const std::map<std::string, std::set<std::string>>& marked_things,
                          base::FunctionRef<void(base::DictValue)> trace) {
-  std::set<std::string> want = profiles;
-  if (!ids.lost()) {
-    want = ids.unrecovered();
-    std::erase_if(want, [&](const std::string& profile) { return !windowed.contains(profile); });
-  }
-  if (want.empty()) return false;
   std::set<std::string> unsure;
-  const bool changed = RecoverLostIds(all, want, ids, hub, record_text, marked_things, trace, &unsure);
+  const bool changed = RecoverLostIds(all, profiles, ids, hub, record_text, marked_things, trace, &unsure);
   std::set<std::string> left = ids.lost() ? profiles : ids.unrecovered();
-  for (const std::string& profile : want) {
-    if (all.covered.contains(profile) && (windowed.contains(profile) || !unsure.contains(profile))) left.erase(profile);
+  for (const std::string& profile : profiles) {
+    if (windowed.contains(profile)) left.erase(profile);
+    else if (unsure.contains(profile)) left.insert(profile);
+    else if (all.covered.contains(profile)) left.erase(profile);
   }
   return ids.SetUnrecovered(std::move(left)) || changed;
 }

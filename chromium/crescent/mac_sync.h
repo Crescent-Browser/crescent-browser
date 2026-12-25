@@ -390,6 +390,7 @@ class MacSync : private net::NetworkChangeNotifier::NetworkChangeObserver, priva
   void ProjectOtherComputers();
   void TakeOtherMembers(uint64_t asked_under, ReadResult& read);
   bool windowless_scanned_ = false;     // they have been read once
+  bool ids_checked_ = false;            // ids.json was looked at with them too (RecoverIdsByProfile): until then nothing of a Profile with no window is sent
   bool refreshing_windowless_ = false;  // the Preferences files of the linked Profiles that are not loaded are being read (RefreshWindowlessLinked)
   void RefreshWindowlessLinked();
  public:

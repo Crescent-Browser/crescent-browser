@@ -1350,6 +1350,7 @@ void MacSync::RefreshWindowlessLinked() {
     if (!self) return;
     self->refreshing_windowless_ = false;
     self->windowless_scanned_ = true;
+    if (!self->ids_checked_) self->requested_ = true;  // (a round looks at the ids with what was read)
   }, weak_.GetWeakPtr()));
 }
 
@@ -2980,10 +2981,11 @@ void MacSync::ApplyStep(uint64_t id) {
   }
   // Things the record says this computer has on the Hub, which the browser has under other ids (ids.json lost, or a day old): matched with the browser's own, the ids saved, and nothing sent in this round.
   const bool restored = r.ids.lost() && phone_sync::RestoreSpaceBindings(r.ids, r.hub);  // (a Space's own record names the Hub's Space it was bound to)
-  // Over everything that can be read, with a window or not (a Profile with no window is sent too): what cannot be read now waits for its own window.
-  const bool recover = r.ids.lost() || !r.ids.unrecovered().empty();
-  const sync::PublishSnapshot all = recover ? phone_sync::LookPublishSnapshot(nullptr, &r.ids, &folders, nullptr, /*windowless=*/true) : sync::PublishSnapshot();
-  if ((recover && phone_sync::RecoverIdsByProfile(all, snapshot.covered, remotes, r.ids, r.hub, r.record, phone_sync::UnboundMarkedThings(), [this](base::DictValue event) { Qa(std::move(event)); })) || restored) {
+  // Over everything that can be read, with a window or not (a Profile with no window is sent too), while something is to be made again and once in each run: what cannot be read now waits for its own window.
+  const bool everything = r.ids.lost() || !r.ids.unrecovered().empty() || (!ids_checked_ && windowless_scanned_);
+  const sync::PublishSnapshot all = everything ? phone_sync::LookPublishSnapshot(nullptr, &r.ids, &folders, nullptr, /*windowless=*/true) : sync::PublishSnapshot();
+  ids_checked_ = ids_checked_ || windowless_scanned_;
+  if (phone_sync::RecoverIdsByProfile(everything ? all : snapshot, snapshot.covered, everything ? remotes : snapshot.covered, r.ids, r.hub, r.record, phone_sync::UnboundMarkedThings(), [this](base::DictValue event) { Qa(std::move(event)); }) || restored) {
     r.ids.set_lost(false);
     SaveStandIns(id);
     return;
@@ -3338,6 +3340,11 @@ void MacSync::SendStep(uint64_t id) {
     return;
   }
   sync::PublishSnapshot snapshot = phone_sync::CollectPublishSnapshot(nullptr, &r.ids, &folders, nullptr, /*windowless=*/true);
+  const std::set<std::string> not_looked_at = ids_checked_ ? std::set<std::string>() : phone_sync::NotFromAWindow(snapshot);
+  if (!mass_removal::LeaveOut(&snapshot, not_looked_at)) {
+    EndRound(id, false);  // (the next round looks at them: RefreshWindowlessLinked)
+    return;
+  }
   phone_sync::ReadAsWithNoWindow(&snapshot, r.apply_covered);
   phone_sync::SetOpenTabFields(phone_sync::ShareStore::Get()->settings(), &snapshot);
   const sync::Published sent_record = sync::Published::Parse(r.record);
@@ -3366,7 +3373,7 @@ void MacSync::SendStep(uint64_t id) {
   SetPhase(View::Phase::kSyncing);
   const bool merge = merge_actor_pending_;
   auto send = base::BindOnce(
-      [](base::WeakPtr<MacSync> self, uint64_t id, sync::PublishSnapshot snapshot, bool merge, std::set<std::string> unwritten) {
+      [](base::WeakPtr<MacSync> self, uint64_t id, sync::PublishSnapshot snapshot, bool merge, bool all_looked_at, std::set<std::string> unwritten) {
         if (!self || !self->round_ || self->round_->id != id) return;
         if (!unwritten.empty()) LOG(WARNING) << "sync: " << unwritten.size() << " Profile(s) could not be written; nothing of theirs is sent";
         // Asked again now that the writes are done: whose a folder is may have changed.
@@ -3382,10 +3389,10 @@ void MacSync::SendStep(uint64_t id) {
                                                                       sent.left_out = !whole;
                                                                       if (self) self->OnSent(id, std::move(sent));
                                                                     },
-                                                                    self, id, unwritten.empty())))
+                                                                    self, id, all_looked_at && unwritten.empty())))
           self->EndRound(id, true);
       },
-      weak_.GetWeakPtr(), id, std::move(snapshot), merge);
+      weak_.GetWeakPtr(), id, std::move(snapshot), merge, not_looked_at.empty());
   // What the record may say was sent is on disk first: a pin, Space or folder the record names and the next start lacks reads as removed
   // (native/core/sync/publisher.h: PublishSnapshot::pins_kept). A write that failed holds the send (crescent/prefs_on_disk.h).
   FlushPinSync();
