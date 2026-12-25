@@ -22,6 +22,9 @@
 #include "crescent/hover_intent_policy.h"
 #include "ui/display/screen.h"
 #include "crescent/page_icon.h"
+#include "chrome/browser/favicon/favicon_utils.h"
+#include "chrome/browser/ui/tab_ui_helper.h"
+#include "chrome/browser/ui/tabs/tab_favicon_theming.h"
 #include "ui/views/controls/progress_bar.h"
 #include "base/strings/string_number_conversions.h"
 #include "crescent/settings_features.h"
@@ -571,7 +574,8 @@ bool RecentRuleAbove(BrowserWindowInterface* browser, std::string id) {
     const auto* record = FindSidebarFolder(data, id);
     if (!record) return false;
     if (ReadFolderSort(*record) == FolderSort::kRecent) return true;
-    id = *record->FindString("parent_id");
+    const auto* parent = record->FindString("parent_id");
+    id = parent ? *parent : std::string();
   }
   return false;
 }
@@ -1009,16 +1013,13 @@ class FolderPinButton : public views::LabelButton, public views::ContextMenuCont
     description_ = tab->IsActivated() ? u"Active pinned tab" : unloaded_row ? u"Unloaded pinned tab" : u"Pinned tab";
     GetViewAccessibility().SetDescription(description_);
     GetViewAccessibility().SetName(u"Open pin: " + label);
-    // A split view's row is drawn as one shape behind its pages: none of them has a mark of its own.
-    if (!in_split_row && (tab->IsActivated() || tab->IsSelected()))
-      SetBackground(views::CreateRoundedRectBackground(tab->IsActivated()
-          ? kColorTabBackgroundActiveFrameActive : kColorTabBackgroundSelectedFrameActive, kRowRadius));
     SetTooltipText(label);
     set_context_menu_controller(this);
     if (!in_split_row) { TRACE_EVENT0("views", "Crescent.PinRow.Create.Button"); CreateRowButton(); }
     icon_url_ = tab->GetContents()->GetVisibleURL();
     icon_size_ = FaviconSizeOf(tab->GetContents());
     mark_ = MarkOf(tab);
+    if (mark_ != 0) ShowMark(mark_);
     // A split view's pages are made again with it (BlockKey keeps all they show); a single pin takes the changes in place.
     if (rows_ && !in_split_row && !tab->IsSplit()) {
       rows_->Add(handle_, this);
@@ -1056,7 +1057,7 @@ class FolderPinButton : public views::LabelButton, public views::ContextMenuCont
     if (mark != mark_) {
       mark_ = mark;
       press_marked_ = false;  // the page is in front now: the mark is no guess any more
-      ApplyMark();
+      ShowMark(mark_);
     }
     GetViewAccessibility().SetIsSelected(tab->IsSelected());
     const bool unloaded_row = PinRowButtonOf(tab) == PinRowButton::kRemove;
@@ -1074,12 +1075,33 @@ class FolderPinButton : public views::LabelButton, public views::ContextMenuCont
     auto* driver = favicon::ContentFaviconDriver::FromWebContents(contents);
     return driver && driver->FaviconIsValid() && !driver->GetFavicon().IsEmpty() ? driver->GetFavicon().Size() : gfx::Size();
   }
-  // The row's background for what it is (`mark_`).
-  void ApplyMark() {
-    if (mark_ == 0) SetBackground(nullptr);
-    else SetBackground(views::CreateRoundedRectBackground(
-        mark_ == 2 ? kColorTabBackgroundActiveFrameActive : kColorTabBackgroundSelectedFrameActive, kRowRadius));
+  // Draws the row as what `mark` says (MarkOf): its fill, and on a fill the title, the icon and the button in the colours a tab's own row has there.
+  void ShowMark(int mark) {
+    shown_mark_ = mark;
+    // A split view's row is drawn as one shape behind its pages: none of them has a fill of its own.
+    if (!in_split_row_)
+      SetBackground(mark == 0 ? nullptr : views::CreateRoundedRectBackground(
+          mark == 2 ? kColorTabBackgroundActiveFrameActive : kColorTabBackgroundSelectedFrameActive, kRowRadius));
+    SetEnabledTextColors(mark == 0 ? std::nullopt : std::make_optional<ui::ColorVariant>(Ink()));
+    // (a button's title has this one while the window is not in front; a tab's row keeps its own there)
+    SetTextColor(STATE_DISABLED, mark == 0 ? ui::ColorVariant(ui::kColorLabelForegroundDisabled) : ui::ColorVariant(Ink()));
+    UpdateImage();
+    row_icon_stale_ = true;
+    UpdateRowButton();
     SchedulePaint();
+  }
+  // The colour of what is drawn on the row.
+  ui::ColorId Ink() const { return shown_mark_ == 0 ? kColorTabForegroundInactiveFrameActive : kColorTabForegroundActiveFrameActive; }
+  // On a fill, the globe and a browser page's icon are the ones a tab's own row shows (TabIcon).
+  gfx::ImageSkia GetImage(ButtonState state) const override {
+    const auto& icon = GetImageModel(STATE_NORMAL);
+    const ui::ColorProvider* colors = GetColorProvider();
+    if (shown_mark_ == 0 || !icon || !colors || !tab_) return views::LabelButton::GetImage(state);
+    if (icon->IsVectorIcon() && icon->GetVectorIcon().vector_icon() == &vector_icons::kGlobeIcon)
+      return favicon::GetDefaultFaviconModel(kColorTabBackgroundActiveFrameActive).Rasterize(colors);
+    TabUIHelper* helper = TabUIHelper::From(tab_.get());
+    if (icon->IsImage() && helper && helper->ShouldThemifyFavicon()) return tabs::ThemeFaviconForTab(icon->Rasterize(colors), *colors);
+    return views::LabelButton::GetImage(state);
   }
   // The press shows the row as the page in front at once, inside the press, not after the click's work (opening the page, laying the
   // window out): what the release does follows. A press that is no click (a drag, the pointer let go elsewhere) takes it back.
@@ -1089,12 +1111,11 @@ class FolderPinButton : public views::LabelButton, public views::ContextMenuCont
         IsSelectionModifierDown(event))
       return;
     press_marked_ = true;
-    SetBackground(views::CreateRoundedRectBackground(kColorTabBackgroundActiveFrameActive, kRowRadius));
-    SchedulePaint();
+    ShowMark(2);
   }
   void UnmarkPress() {
     if (!std::exchange(press_marked_, false)) return;
-    ApplyMark();
+    ShowMark(mark_);
   }
   // 0 none, 1 selected, 2 in front (a split view's row is drawn as one shape behind its pages: no mark of their own).
   static int MarkOf(tabs::TabInterface* tab) { return tab->IsActivated() ? 2 : tab->IsSelected() ? 1 : 0; }
@@ -1122,8 +1143,6 @@ class FolderPinButton : public views::LabelButton, public views::ContextMenuCont
     row_button_->set_focus_changed(base::BindRepeating([](FolderPinButton* row) { row->UpdateRowButton(); }, base::Unretained(this)));
     row_button_->SetHasInkDropActionOnClick(true);
     views::InkDrop::Get(row_button_.get())->SetMode(views::InkDropHost::InkDropMode::ON);
-    // Without a color of its own the hover circle is Chromium's placeholder: red.
-    views::InkDrop::Get(row_button_.get())->SetBaseColor(kColorTabForegroundInactiveFrameActive);  // the icon's
     views::InstallCircleHighlightPathGenerator(row_button_.get());
     // Laid out always, drawn and hit while the row shows it (PinRowButtonView).
     row_button_->GetViewAccessibility().SetIsIgnored(true);
@@ -1155,8 +1174,9 @@ class FolderPinButton : public views::LabelButton, public views::ContextMenuCont
       row_kind_ = kind;
       row_icon_stale_ = false;
       const ui::ColorProvider* colors = GetColorProvider();
-      SetPinRowButtonIcon(row_button_.get(), kind,
-                          colors ? colors->GetColor(kColorTabForegroundInactiveFrameActive) : SK_ColorGRAY);
+      SetPinRowButtonIcon(row_button_.get(), kind, colors ? colors->GetColor(Ink()) : SK_ColorGRAY);
+      // Without a color of its own the hover circle is Chromium's placeholder: red.
+      views::InkDrop::Get(row_button_.get())->SetBaseColor(Ink());  // the icon's
       row_button_->GetViewAccessibility().SetName(std::u16string(PinRowButtonName(kind)));
       RefreshShortcutTooltip(row_button_.get());
     }
@@ -1306,8 +1326,7 @@ class FolderPinButton : public views::LabelButton, public views::ContextMenuCont
           theme && theme->preferred_contrast() == ui::NativeTheme::PreferredContrast::kMore;
       cc::PaintFlags flags;
       flags.setAntiAlias(true);
-      flags.setColor(SkColorSetA(GetColorProvider()->GetColor(kColorTabForegroundInactiveFrameActive),
-                                 SplitRowHoverAlpha(contrast)));
+      flags.setColor(SkColorSetA(GetColorProvider()->GetColor(Ink()), SplitRowHoverAlpha(contrast)));
       canvas->DrawRoundRect(gfx::RectF(GetLocalBounds()), kRowRadius, flags);
     }
   }
@@ -1409,6 +1428,7 @@ class FolderPinButton : public views::LabelButton, public views::ContextMenuCont
   GURL icon_url_;
   gfx::Size icon_size_;
   int mark_ = 0;
+  int shown_mark_ = 0;  // what the row is drawn as: `mark_`, or a press shown before the click did anything (ShowMark)
   bool press_marked_ = false;  // pressed and shown as the page in front before the click did anything (MarkPress)
   std::u16string description_;
   std::u16string spoken_;  // what a snooze indicator adds to the name ("due", "snoozed, 2h left")
@@ -2272,7 +2292,8 @@ class CrescentFolderPanel : public views::View, public views::ViewObserver, publ
       const auto* record = FindSidebarFolder(data, at);
       if (!record) return false;
       if (IsSidebarFolderCollapsed(*record) || (with_rule && ReadFolderSort(*record) != FolderSort::kManual)) return true;
-      at = *record->FindString("parent_id");
+      const auto* parent = record->FindString("parent_id");
+      at = parent ? *parent : std::string();
     }
     return false;
   }
@@ -5084,9 +5105,8 @@ std::map<std::string, std::string> FolderParents(const base::DictValue& data) {
   std::map<std::string, std::string> out;
   if (const auto* folders = data.FindList("folders"))
     for (const auto& value : *folders) {
-      const auto* id = value.GetDict().FindString("id");
-      const auto* parent = value.GetDict().FindString("parent_id");
-      if (id) out[*id] = parent ? *parent : std::string();
+      const auto* record = SidebarFolderRecord(value);
+      if (record) out[*record->FindString("id")] = *record->FindString("parent_id");
     }
   return out;
 }
@@ -5094,7 +5114,7 @@ std::map<std::string, std::string> FolderParents(const base::DictValue& data) {
 base::DictValue* MutableFolder(base::DictValue& data, std::string_view id) {
   if (auto* folders = data.FindList("folders"))
     for (auto& value : *folders)
-      if (const auto* key = value.GetDict().FindString("id"); key && *key == id) return &value.GetDict();
+      if (const auto* record = SidebarFolderRecord(value); record && *record->FindString("id") == id) return &value.GetDict();
   return nullptr;
 }
 

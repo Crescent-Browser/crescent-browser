@@ -358,10 +358,9 @@ void RefreshLiveFolders(BrowserWindowInterface* window) {
   const auto* list = folders.FindList("folders");
   if (!list) return;
   for (const auto& value : *list) {
-    const auto& folder = value.GetDict();
-    const auto* feed = folder.FindString(kLiveFeedKey);
-    const auto* id = folder.FindString("id");
-    if (feed && id && IsFeedAddress(GURL(*feed))) RefreshFolder(window, *id, GURL(*feed), /*force=*/false);
+    const auto* folder = SidebarFolderRecord(value);
+    const auto* feed = folder ? folder->FindString(kLiveFeedKey) : nullptr;
+    if (feed && IsFeedAddress(GURL(*feed))) RefreshFolder(window, *folder->FindString("id"), GURL(*feed), /*force=*/false);
   }
 }
 
@@ -374,17 +373,18 @@ void FillLiveFolders(BrowserWindowInterface* window) {
   const auto* list = window->GetProfile()->GetPrefs()->GetDict(kSidebarFoldersPref).FindList("folders");
   if (!list) return;
   for (const auto& value : *list) {
-    const auto& folder = value.GetDict();
-    const auto* space = folder.FindString("space_id");
-    if (!folder.FindString(kLiveFeedKey) || !space || !HasSpaceID(registry, *space)) continue;
+    const auto* folder = SidebarFolderRecord(value);
+    if (!folder || !folder->FindString(kLiveFeedKey)) continue;
+    const std::string& space = *folder->FindString("space_id");
+    if (!HasSpaceID(registry, space)) continue;
     // A window restored with some of the items keeps the user's closures.
-    const auto items = StoredItems(folder);
+    const auto items = StoredItems(*folder);
     std::set<std::string> ids;
     for (const auto& item : items) ids.insert(item.identity);
     bool has_any = false;
     for (auto* tab : *window->GetTabStripModel())
       if (ids.contains(TabArchiveIdentity(tab->GetContents()))) { has_any = true; break; }
-    if (!has_any) FillWindow(window, *space, items);
+    if (!has_any) FillWindow(window, space, items);
   }
 }
 
