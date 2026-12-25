@@ -42,6 +42,7 @@ export function onlyLocalHosts(mapped = []) {
 }
 export const ONLY_LOCAL_HOSTS = onlyLocalHosts();
 
+// `profile`: null for a start as the person's own, which opens the Profiles that were open last.
 // `addresses`: what the command line asks the browser to open; none for a start that only restores its session.
 //
 // The config folder (settings.toml and the other files of ~/.config/crescent) belongs to the person, not to a data directory, and a test with its own
@@ -62,7 +63,7 @@ export function launchTestBrowser(app, dataDirectory, extension, profile = 'Defa
   }
   const removeConfigDirectory = () => ownConfigDirectory ? rm(ownConfigDirectory, {recursive: true, force: true}).catch(() => {}) : Promise.resolve();
   const child = spawn(app, [
-    `--user-data-dir=${dataDirectory}`, `--profile-directory=${profile}`,
+    `--user-data-dir=${dataDirectory}`, ...(profile ? [`--profile-directory=${profile}`] : []),
     ...(extension ? [`--load-extension=${extension}`] : []), '--remote-debugging-port=0',
     '--remote-debugging-address=127.0.0.1', '--use-mock-keychain',
     '--no-first-run', '--no-default-browser-check', ...(options.backgroundNetworking ? [] : ['--disable-background-networking']),

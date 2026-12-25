@@ -367,10 +367,10 @@ index 9f57d54c46..91325836b2 100644
  }
  #endif  // BUILDFLAG(IS_WIN)
 diff --git a/chrome/browser/ui/startup/startup_browser_creator_impl.cc b/chrome/browser/ui/startup/startup_browser_creator_impl.cc
-index 4f96f2427b..2df8a67dfa 100644
+index 17d00fa566..8a68f58588 100644
 --- a/chrome/browser/ui/startup/startup_browser_creator_impl.cc
 +++ b/chrome/browser/ui/startup/startup_browser_creator_impl.cc
-@@ -63,6 +63,7 @@
+@@ -64,6 +64,7 @@
  #include "components/sessions/core/session_constants.h"
  #include "crescent/archive_keys.h"
  #include "crescent/crash_recovery.h"
@@ -378,9 +378,9 @@ index 4f96f2427b..2df8a67dfa 100644
  #include "services/network/public/cpp/shared_url_loader_factory.h"
  #include "content/public/common/referrer.h"
  #include "content/public/browser/navigation_entry.h"
-@@ -117,6 +118,14 @@
- 
- namespace {
+@@ -134,6 +135,14 @@ void CrescentBackUpLastSession(Profile* profile) {
+           base::Time::Now(), size_t{2}));
+ }
  
 +#if BUILDFLAG(IS_WIN)
 +// Crescent: a command line that says itself where its links go is followed.
@@ -393,7 +393,7 @@ index 4f96f2427b..2df8a67dfa 100644
  // Utility functions ----------------------------------------------------------
  
  // On ChromeOS Ash check the previous apps launching history info to decide
-@@ -575,6 +584,20 @@ BrowserWindowInterface* StartupBrowserCreatorImpl::OpenTabsInBrowser(
+@@ -592,6 +601,20 @@ BrowserWindowInterface* StartupBrowserCreatorImpl::OpenTabsInBrowser(
  void StartupBrowserCreatorImpl::DetermineURLsAndLaunch(
      chrome::startup::IsProcessStartup process_startup,
      bool restore_tabbed_browser) {
@@ -414,7 +414,7 @@ index 4f96f2427b..2df8a67dfa 100644
    const bool is_incognito_or_guest = profile_->IsOffTheRecord();
    bool is_post_crash_launch = HasPendingUncleanExit(profile_);
  
-@@ -741,6 +764,14 @@ StartupBrowserCreatorImpl::DetermineStartupTabs(
+@@ -765,6 +788,14 @@ StartupBrowserCreatorImpl::DetermineStartupTabs(
      bool whats_new_enabled) {
    StartupTabs tabs =
        provider.GetCommandLineTabs(*command_line_, cur_dir_, profile_);

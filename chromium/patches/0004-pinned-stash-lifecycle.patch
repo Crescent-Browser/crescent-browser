@@ -1093,6 +1093,127 @@ index 247c0069bf..462af84269 100644
 +  RegisterExtendedInfoHandler("crescent.lastTabBlank", std::make_unique<LastTabBlankInfo>());
 +#endif
 +}
+diff --git a/chrome/browser/sessions/chrome_tab_restore_service_client.cc b/chrome/browser/sessions/chrome_tab_restore_service_client.cc
+index 70e4f616b8..efb52b0a2f 100644
+--- a/chrome/browser/sessions/chrome_tab_restore_service_client.cc
++++ b/chrome/browser/sessions/chrome_tab_restore_service_client.cc
+@@ -122,6 +122,12 @@ bool ChromeTabRestoreServiceClient::HasLastSession() {
+   // shutdown. Both of which won't have notified us of the browser close so
+   // that we need to load the windows from session service (which will have
+   // saved them).
++  // Crescent: a session that comes back by itself is not one of closed windows.
++  if (ExitTypeService* exit_type_service =
++          ExitTypeService::GetInstanceForProfile(profile_);
++      exit_type_service && exit_type_service->CrescentReopensAfterCrash()) {
++    return false;
++  }
+   return (!profile_->restored_last_session() && session_service &&
+           (exit_type == ExitType::kCrashed ||
+            exit_type == ExitType::kForcedShutdown));
+diff --git a/chrome/browser/sessions/exit_type_service.cc b/chrome/browser/sessions/exit_type_service.cc
+index 5b36888d9f..1c062f9f4f 100644
+--- a/chrome/browser/sessions/exit_type_service.cc
++++ b/chrome/browser/sessions/exit_type_service.cc
+@@ -4,6 +4,7 @@
+ 
+ #include "chrome/browser/sessions/exit_type_service.h"
+ 
++#include "base/command_line.h"
+ #include "base/containers/flat_set.h"
+ #include "base/memory/ptr_util.h"
+ #include "base/memory/raw_ptr.h"
+@@ -20,10 +21,12 @@
+ #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+ #include "chrome/browser/ui/browser_window/public/create_browser_window.h"
+ #include "chrome/browser/ui/browser_window/public/profile_browser_collection.h"
++#include "chrome/browser/ui/startup/startup_browser_creator.h"
+ #include "chrome/browser/ui/tabs/tab_strip_model.h"
+ #include "chrome/browser/ui/tabs/tab_strip_model_observer.h"
+ #include "chrome/common/pref_names.h"
+ #include "components/prefs/pref_service.h"
++#include "crescent/crash_recovery.h"
+ 
+ namespace {
+ 
+@@ -204,9 +207,34 @@ ExitTypeService::ExitTypeService(Profile* profile)
+                                   kPrefExitTypeCrashed);
+   if (waiting_for_user_to_ack_crash_) {
+     browser_tab_observer_ = std::make_unique<BrowserTabObserverImpl>(this);
++    crescent_asks_first_ = crescent::AsksBeforeReopening(
++        profile_->GetPrefs()->GetInteger(crescent::kQuickStopsPref));
++  } else {
++    profile_->GetPrefs()->ClearPref(crescent::kQuickStopsPref);
+   }
+ }
+ 
++bool ExitTypeService::CrescentReopensAfterCrash() const {
++  return last_session_exit_type_ == ExitType::kCrashed &&
++         !crescent_asks_first_ &&
++         StartupBrowserCreator::GetSessionStartupPref(
++             *base::CommandLine::ForCurrentProcess(), profile_)
++             .ShouldRestoreLastSession();
++}
++
++void ExitTypeService::CrescentWillReopen() {
++  // Counted, and written, before anything is restored: what is restored may be
++  // what stops the browser.
++  PrefService* const prefs = profile_->GetPrefs();
++  prefs->SetInteger(crescent::kQuickStopsPref,
++                    prefs->GetInteger(crescent::kQuickStopsPref) + 1);
++  prefs->CommitPendingWrite();
++  crescent_lasted_timer_.Start(
++      FROM_HERE, crescent::kStartLasted,
++      base::BindOnce(&PrefService::ClearPref, base::Unretained(prefs),
++                     crescent::kQuickStopsPref));
++}
++
+ void ExitTypeService::CheckUserAckedCrash() {
+   // Once shutdown has started the state this checks may be torn down. During
+   // tear down we shouldn't run the callbacks, as the user did not really ack
+diff --git a/chrome/browser/sessions/exit_type_service.h b/chrome/browser/sessions/exit_type_service.h
+index 18f458a611..75a15a7542 100644
+--- a/chrome/browser/sessions/exit_type_service.h
++++ b/chrome/browser/sessions/exit_type_service.h
+@@ -12,6 +12,7 @@
+ #include "base/callback_list.h"
+ #include "base/functional/callback_forward.h"
+ #include "base/memory/raw_ptr.h"
++#include "base/timer/timer.h"
+ #include "components/keyed_service/core/keyed_service.h"
+ 
+ class Profile;
+@@ -104,6 +105,18 @@ class ExitTypeService : public KeyedService {
+     return waiting_for_user_to_ack_crash_;
+   }
+ 
++  // Crescent: whether the last session of a Profile that crashed comes back by
++  // itself, as after a quit: the setting for the start says so, and the last
++  // starts did not each stop within moments (crescent/crash_recovery.h). If not,
++  // Chromium asks ("Restore pages?"). The answer holds until the browser quits.
++  bool CrescentReopensAfterCrash() const;
++
++  // Crescent: called before that restore begins, and once it has (when it has
++  // nothing to bring back, the usual window is there instead). From then on the
++  // session is saved again: once the restore is done, if one is running.
++  void CrescentWillReopen();
++  void CrescentDidReopen() { OnTabAddedToNonStartupBrowser(); }
++
+   void SetLastSessionExitTypeForTest(ExitType type) {
+     last_session_exit_type_ = type;
+   }
+@@ -168,6 +181,12 @@ class ExitTypeService : public KeyedService {
+ 
+   // Callbacks run once the user acknowledges the crash.
+   std::vector<base::OnceClosure> crash_ack_callbacks_;
++
++  // Crescent: too many starts in a row stopped within moments.
++  bool crescent_asks_first_ = false;
++
++  // Crescent: runs once this start has lasted.
++  base::OneShotTimer crescent_lasted_timer_;
+ };
+ 
+ #endif  // CHROME_BROWSER_SESSIONS_EXIT_TYPE_SERVICE_H_
 diff --git a/chrome/browser/sessions/session_restore.cc b/chrome/browser/sessions/session_restore.cc
 index 5d9598ac08..caa6490fbc 100644
 --- a/chrome/browser/sessions/session_restore.cc
@@ -1763,7 +1884,7 @@ index cf92997e44..81983d6acf 100644
    }
    performance_manager::policies::ScheduleLoadForRestoredTabs(
 diff --git a/chrome/browser/sessions/session_service.cc b/chrome/browser/sessions/session_service.cc
-index e94028737f..04659de6ec 100644
+index e94028737f..4b1d675b11 100644
 --- a/chrome/browser/sessions/session_service.cc
 +++ b/chrome/browser/sessions/session_service.cc
 @@ -15,8 +15,10 @@
@@ -1817,7 +1938,7 @@ index e94028737f..04659de6ec 100644
    DestroyCommandStorageManager();
  
    // Certain code paths explicitly destroy the SessionService as part of
-@@ -233,7 +254,14 @@ bool SessionService::ShouldRestore(BrowserWindowInterface* browser) {
+@@ -233,7 +254,18 @@ bool SessionService::ShouldRestore(BrowserWindowInterface* browser) {
  #if BUILDFLAG(IS_MAC)
        // On OSX, a new window should not start a new session if it was opened
        // from the dock or the menubar.
@@ -1825,15 +1946,19 @@ index e94028737f..04659de6ec 100644
 +      // Crescent: but one asked for after the last window was closed gets that
 +      // window's tabs back (RestoreIfNecessary). |move_on_new_browser_|, or
 +      // the service before this one, says there was such a window, not one of
-+      // an earlier run; while saving is off the file holds nothing of it.
++      // an earlier run; while saving is off, after a crash, the file holds the
++      // windows of the run that crashed, which come back too.
 +      && (!app_controller_mac::IsOpeningNewWindow() ||
-+          (!browser && is_saving_enabled() && profile()->IsRegularProfile() &&
-+           (move_on_new_browser_ ||
-+            ProfilesClosedInThisRun().contains(profile()->GetPath()))))
++          (!browser && profile()->IsRegularProfile() &&
++           (is_saving_enabled()
++                ? move_on_new_browser_ ||
++                      ProfilesClosedInThisRun().contains(profile()->GetPath())
++                : ExitTypeService::GetInstanceForProfile(profile())
++                      ->CrescentReopensAfterCrash())))
  #endif  // BUILDFLAG(IS_MAC)
    ) {
      return true;
-@@ -608,6 +636,35 @@ bool SessionService::RestoreIfNecessary(const StartupTabs& startup_tabs,
+@@ -608,6 +640,35 @@ bool SessionService::RestoreIfNecessary(const StartupTabs& startup_tabs,
      sessions::TabRestoreService* tab_restore_service =
          TabRestoreServiceFactory::GetForProfileIfExisting(profile());
  
@@ -4031,7 +4156,7 @@ index 94d977bdfc..c84a944eb0 100644
    if (ObsoleteSystem::IsObsoleteNowOrSoon()) {
      PrefService* local_state = g_browser_process->local_state();
 diff --git a/chrome/browser/ui/startup/startup_browser_creator.cc b/chrome/browser/ui/startup/startup_browser_creator.cc
-index ca15bbc79a..73098eaaa0 100644
+index ca15bbc79a..0c87086b6f 100644
 --- a/chrome/browser/ui/startup/startup_browser_creator.cc
 +++ b/chrome/browser/ui/startup/startup_browser_creator.cc
 @@ -4,6 +4,7 @@
@@ -4050,8 +4175,22 @@ index ca15bbc79a..73098eaaa0 100644
        fre_service->OpenFirstRunIfNeeded(base::BindOnce(
            &OpenNewWindowForFirstRun, command_line, profile, cur_dir,
            first_run_tabs_, process_startup, is_first_run));
+@@ -1743,6 +1745,13 @@ bool StartupBrowserCreator::ActivatedProfile() {
+ }
+ 
+ bool HasPendingUncleanExit(Profile* profile) {
++  // Crescent: a Profile whose last session comes back by itself starts as after
++  // a quit: its windows with all their tabs, and nothing to answer.
++  if (const ExitTypeService* exit_type_service =
++          ExitTypeService::GetInstanceForProfile(profile->GetOriginalProfile());
++      exit_type_service && exit_type_service->CrescentReopensAfterCrash()) {
++    return false;
++  }
+   return ExitTypeService::GetLastSessionExitType(profile) ==
+              ExitType::kCrashed &&
+          !ProfileLaunchObserver::HasBeenLaunchedAndBrowserOpen(profile) &&
 diff --git a/chrome/browser/ui/startup/startup_browser_creator_impl.cc b/chrome/browser/ui/startup/startup_browser_creator_impl.cc
-index 23a56131e3..4f96f2427b 100644
+index 23a56131e3..17d00fa566 100644
 --- a/chrome/browser/ui/startup/startup_browser_creator_impl.cc
 +++ b/chrome/browser/ui/startup/startup_browser_creator_impl.cc
 @@ -2,6 +2,7 @@
@@ -4079,7 +4218,15 @@ index 23a56131e3..4f96f2427b 100644
  #include "base/time/time.h"
  #include "base/version.h"
  #include "build/build_config.h"
-@@ -55,6 +59,18 @@
+@@ -33,6 +37,7 @@
+ #include "chrome/browser/profiles/keep_alive/scoped_profile_keep_alive.h"
+ #include "chrome/browser/profiles/profile.h"
+ #include "chrome/browser/profiles/profile_io_data.h"
++#include "chrome/browser/sessions/exit_type_service.h"
+ #include "chrome/browser/sessions/session_restore.h"
+ #include "chrome/browser/sessions/session_service.h"
+ #include "chrome/browser/sessions/session_service_factory.h"
+@@ -55,6 +60,18 @@
  #include "chrome/browser/ui/tabs/shared_tab_group_version_upgrade_modal.h"
  #include "chrome/browser/ui/tabs/tab_enums.h"
  #include "chrome/browser/ui/tabs/tab_strip_model.h"
@@ -4098,7 +4245,30 @@ index 23a56131e3..4f96f2427b 100644
  #include "chrome/browser/ui/toasts/api/toast_id.h"
  #include "chrome/browser/ui/toasts/toast_controller.h"
  #include "chrome/browser/ui/ui_features.h"
-@@ -436,6 +452,35 @@ BrowserWindowInterface* StartupBrowserCreatorImpl::OpenTabsInBrowser(
+@@ -101,6 +118,22 @@
+ 
+ namespace {
+ 
++// Crescent: keeps a copy of the last session's files before a start after an
++// unclean exit writes over them (crescent/crash_recovery.h; the newest two stay).
++void CrescentBackUpLastSession(Profile* profile) {
++  base::ThreadPool::PostTask(
++      FROM_HERE,
++      {base::MayBlock(), base::TaskPriority::USER_VISIBLE,
++       base::TaskShutdownBehavior::CONTINUE_ON_SHUTDOWN},
++      base::BindOnce(
++          base::IgnoreResult(&crescent::BackUpLastSession), profile->GetPath(),
++          base::FilePath(sessions::kSessionsDirectory),
++          std::vector<base::FilePath>{
++              base::FilePath(sessions::kSessionsDirectory),
++              base::FilePath(sessions::kEncryptedSessionsDirectory)},
++          base::Time::Now(), size_t{2}));
++}
++
+ // Utility functions ----------------------------------------------------------
+ 
+ // On ChromeOS Ash check the previous apps launching history info to decide
+@@ -436,6 +469,35 @@ BrowserWindowInterface* StartupBrowserCreatorImpl::OpenTabsInBrowser(
        continue;
      }
  
@@ -4134,7 +4304,7 @@ index 23a56131e3..4f96f2427b 100644
      int add_types = first_tab ? AddTabTypes::ADD_ACTIVE : AddTabTypes::ADD_NONE;
      add_types |= AddTabTypes::ADD_FORCE_INDEX;
      if (tab.type == StartupTab::Type::kPinned) {
-@@ -468,8 +513,39 @@ BrowserWindowInterface* StartupBrowserCreatorImpl::OpenTabsInBrowser(
+@@ -468,8 +530,39 @@ BrowserWindowInterface* StartupBrowserCreatorImpl::OpenTabsInBrowser(
  #endif  // BUILDFLAG(ENABLE_RLZ)
  
      Navigate(&params);
@@ -4174,32 +4344,46 @@ index 23a56131e3..4f96f2427b 100644
    if (!browser->GetTabStripModel()->GetActiveWebContents() &&
        !process_headless_commands) {
      // TODO(sky): this is a work around for 110909. Figure out why it's needed.
-@@ -600,6 +676,35 @@ void StartupBrowserCreatorImpl::DetermineURLsAndLaunch(
+@@ -502,6 +595,23 @@ void StartupBrowserCreatorImpl::DetermineURLsAndLaunch(
+   const bool is_incognito_or_guest = profile_->IsOffTheRecord();
+   bool is_post_crash_launch = HasPendingUncleanExit(profile_);
+ 
++  // Crescent: after a crash the last session comes back by itself, as after a
++  // quit (ExitTypeService::CrescentReopensAfterCrash). Every Profile, also one
++  // opened later: a person who goes between the Spaces of several has them in
++  // windows that are hidden, where no question would be seen.
++  ExitTypeService* const exit_type_service =
++      is_incognito_or_guest ? nullptr
++                            : ExitTypeService::GetInstanceForProfile(profile_);
++  base::ScopedClosureRunner did_reopen;
++  if (exit_type_service && exit_type_service->waiting_for_user_to_ack_crash() &&
++      exit_type_service->CrescentReopensAfterCrash()) {
++    CrescentBackUpLastSession(profile_);
++    exit_type_service->CrescentWillReopen();
++    did_reopen.ReplaceClosure(
++        base::BindOnce(&ExitTypeService::CrescentDidReopen,
++                       base::Unretained(exit_type_service)));
++  }
++
+   // Defer adding info bars until the browser window is ready. The observer
+   // will delete itself once the infobars are added.
+   // It is safe to store Profile* in the callback as callback will be destroyed
+@@ -600,6 +710,25 @@ void StartupBrowserCreatorImpl::DetermineURLsAndLaunch(
    BrowserWindowInterface* browser = RestoreOrCreateBrowser(
        tabs, behavior, restore_options, process_startup, is_post_crash_launch);
  
-+  // Crescent: a start after an unclean exit shows the "Restore pages?" bubble
-+  // over an empty window, and the session service writes nothing until it is
-+  // answered. Pins are saved items and do not wait for it: put them back now,
-+  // unloaded, in the windows they were in. The bubble's Restore then adds only
-+  // what is not there, and Close leaves the pins to be saved. Sync does not
-+  // publish the Profile until this is done (crescent/profile_restoring.h). A
-+  // copy of the last session's files is kept first (the newest two stay).
++  // Crescent: a start after an unclean exit whose session does not come back by
++  // itself (above) shows the "Restore pages?" bubble over an empty window, and
++  // the session service writes nothing until it is answered. Pins are saved
++  // items and do not wait for it: put them back now, unloaded, in the windows
++  // they were in. The bubble's Restore then adds only what is not there, and
++  // Close leaves the pins to be saved. Sync does not publish the Profile until
++  // this is done (crescent/profile_restoring.h).
 +  if (browser &&
 +      crescent::RestoresPinsAtCrashedStart(is_post_crash_launch,
 +                                           is_incognito_or_guest) &&
 +      SessionServiceFactory::GetForProfileForSessionRestore(profile_)) {
-+    base::ThreadPool::PostTask(
-+        FROM_HERE,
-+        {base::MayBlock(), base::TaskPriority::USER_VISIBLE,
-+         base::TaskShutdownBehavior::CONTINUE_ON_SHUTDOWN},
-+        base::BindOnce(
-+            base::IgnoreResult(&crescent::BackUpLastSession),
-+            profile_->GetPath(), base::FilePath(sessions::kSessionsDirectory),
-+            std::vector<base::FilePath>{
-+                base::FilePath(sessions::kSessionsDirectory),
-+                base::FilePath(sessions::kEncryptedSessionsDirectory)},
-+            base::Time::Now(), size_t{2}));
++    CrescentBackUpLastSession(profile_);
 +    SessionRestore::RestoreSession(
 +        profile_, browser,
 +        SessionRestore::SYNCHRONOUS | SessionRestore::RESTORE_BROWSER |
@@ -8785,10 +8969,21 @@ index 9bb548b2e1..f817afabf1 100644
    content::ContextMenuParams params_;
    const raw_ptr<content::WebContents, DanglingUntriaged> source_web_contents_;
 diff --git a/components/sessions/core/command_storage_manager.cc b/components/sessions/core/command_storage_manager.cc
-index ecc8ce78cf..7eecd361b4 100644
+index ecc8ce78cf..a95a7ed12c 100644
 --- a/components/sessions/core/command_storage_manager.cc
 +++ b/components/sessions/core/command_storage_manager.cc
-@@ -591,7 +591,22 @@ base::FilePath CommandStorageManager::GetBackendDirectoryForTesting(
+@@ -36,7 +36,9 @@ namespace {
+ 
+ // Delay between when a command is received, and when we save it to the
+ // backend.
+-constexpr base::TimeDelta kSaveDelay = base::Milliseconds(2500);
++// Crescent: half a second, not 2.5: what the person opened or closed just before
++// a crash should be so after it.
++constexpr base::TimeDelta kSaveDelay = base::Milliseconds(500);
+ 
+ std::vector<std::unique_ptr<SessionCommand>> DeepCopyCommands(
+     const std::vector<std::unique_ptr<SessionCommand>>& commands) {
+@@ -591,7 +593,22 @@ base::FilePath CommandStorageManager::GetBackendDirectoryForTesting(
                                          : kSessionsDirectory);
  }
  
