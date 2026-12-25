@@ -184,6 +184,7 @@ try {
     ok('THE_PINNED_ADDRESS_IS_ASKED_FOR_AND_THE_BLOCKER_IN_THE_APP_WORKS_UNTIL_A_PACK_COMES');
     const quiet = await start(profile, {switches: false, extraArgs: ['--disable-background-networking']});
     await sleep(75000);
+    assert.equal(await adsReached(quiet), 0, 'it is still there, and blocks');
     await stop(quiet);
     assert.ok(!(await readFile(quiet.netlog, 'utf8')).includes(REAL_MANIFEST), 'not in an automated test');
     ok('AUTOMATED_TESTS_DO_NOT_ASK_FOR_THE_REAL_PACK');
