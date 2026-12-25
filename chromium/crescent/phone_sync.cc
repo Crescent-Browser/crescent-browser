@@ -174,6 +174,7 @@ struct PhoneSync::PublishOutcome {
   std::map<std::string, std::string> marker_refused;     // marker id -> why the plan left it (PublishResult::refused): it stays and is tried again; BAD_MARKER is a fault of ours
   size_t markers_open = 0;                               // the markers of what was sent that have not ended (not carried out, not kept): the gate sends again, later
   std::set<std::string> carried_out;                     // the markers this send's deletions came to (the Hub has the thing in the Trash or purged), and the ones the Hub kept: both end (crescent/removal_prefs.h)
+  std::set<std::string> spoken_for, waiting;             // the Profiles (the Hub's ids) this send spoke for, and those with a change that waits for a window (PublishResult::waiting)
 };
 
 // What an operation on the record answered (ForgetDeletedProfile, UnmarkDeletedProfile, PurgeNow).
@@ -1387,6 +1388,8 @@ void PhoneSync::SendCommitted(uint64_t hub_generation, crescent::sync::PublishSn
               outcome.error = result.error;
             }
             outcome.ops = result.ops;
+            outcome.spoken_for = snapshot.covered;
+            outcome.waiting = result.waiting;
             outcome.skipped = result.skipped;
             outcome.apply_owed = result.apply_owed;
             outcome.purged_profiles = result.purged_profiles;
@@ -1420,6 +1423,13 @@ void PhoneSync::SaveProfileFolders() {
 void PhoneSync::OnPublished(PublishOutcome outcome) {
   // Ops that were sent may not all have been taken: the next pass says (it has none when they were). The gate counts the passes, so one the Hub keeps refusing is not sent for ever.
   publish_gate_.Done(!outcome.error.empty() || outcome.left_out, outcome.ops, outcome.markers_open > 0);
+  if (outcome.error.empty()) {
+    for (const std::string& profile : outcome.spoken_for) {
+      sent_profiles_.insert(profile);
+      held_profiles_.erase(profile);
+    }
+    held_profiles_.insert(outcome.waiting.begin(), outcome.waiting.end());
+  }
   AfterSend(outcome);
   if (outcome.ops > 0 && QaBehaviourOn()) apply_again_ = true;  // (QA only: a look at what the Hub holds after every send that sent something, for the trace)
   if (apply_again_) {

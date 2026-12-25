@@ -4700,7 +4700,7 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
         if (view.finding_hub) Note(card, base::UTF8ToUTF16(crescent::rediscovery::StatusLine(true)));
         else if (view.local_network_denied) Note(card, base::UTF8ToUTF16(crescent::rediscovery::LocalNetworkDeniedLine()));
         else if (!HostedFollow::Get()->view().waiting)  // (a library that moved has its own sentence at the top of the card: FollowWaitingRow)
-          Note(card, base::UTF8ToUTF16(crescent::mac_sync::PullFailureLine(view.error, view.pull_answered, hosted ? "Crescent Cloud" : "Your Hub")));
+          Note(card, base::UTF8ToUTF16(crescent::mac_sync::PullFailureLine(view.error, hosted ? "Crescent Cloud" : "Your Hub")));
         sync_now();
         return;
       case Phase::kNeedsWindow:
@@ -5002,7 +5002,7 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
       if (problem.empty() && !waiting) {
         const auto sync_view = crescent::mac_sync::MacSync::Get()->view();
         Note(card, sync_view.phase == crescent::mac_sync::View::Phase::kHubSilent
-                       ? base::UTF8ToUTF16(crescent::mac_sync::PullFailureLine(sync_view.error, sync_view.pull_answered, "Crescent Cloud"))
+                       ? base::UTF8ToUTF16(crescent::mac_sync::PullFailureLine(sync_view.error, "Crescent Cloud"))
                    : replica.reach == DesktopSyncJoin::View::Reach::kSilent
                        ? u"Crescent Cloud is unreachable. This computer keeps its changes and tries again."
                        : u"Your encrypted library syncs over the internet.");

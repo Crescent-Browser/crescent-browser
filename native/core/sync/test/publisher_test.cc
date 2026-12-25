@@ -7058,6 +7058,7 @@ void WindowlessProfileWaitsWhenUnsure() {
   after = hub();
   Check(sent.error.empty() && unchanged(after, newer, "pin1") && unchanged(after, newer, "pin2") && unchanged(after, newer, "space1"), "what another computer changed since the record waits: " + sent.error);
   Check(after.at("pin3").content.find("Changed here only") != std::string::npos, "a change to a thing nobody else touched is sent");
+  Check(sent.waiting == std::set<std::string>{"prof1"} && PublishNow(windowless(old), "", "", call).waiting.count("prof1") == 1, "and the Profile is told to be waiting");
   // 3. A pin the read lacks, with no note of its removal, is neither trashed nor let go of: the record keeps it, so a later window does not send the Hub's newer text over as a new one.
   PublishSnapshot without = windowless(old);
   std::erase_if(without.nodes, [](const PublishNode& n) { return n.id == "pin3"; });

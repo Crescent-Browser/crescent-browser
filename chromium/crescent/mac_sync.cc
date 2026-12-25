@@ -730,6 +730,7 @@ MacSync::SendResult SendTask(sync::PublishSnapshot snapshot, bool merge, SyncRep
   const sync::PublishActor merge_actor{"sync", "mac-link"};
   // One Profile whose command is refused must not stop the others: each is then sent alone, and the refused one is named.
   std::vector<std::string> refused;
+  const std::set<std::string> spoken_for = snapshot.covered;
   const sync::PublishResult result = sync::PublishNowIsolated(snapshot, record_text, std::string(), call, merge ? &merge_actor : nullptr, &refused, base::Time::Now().InMillisecondsSinceUnixEpoch());
   for (const std::string& profile : refused) out.refused.push_back({profile, mass_removal::NameIn(snapshot, profile)});
   if (result.changed && !WriteWhole(file, result.record)) {
@@ -739,6 +740,10 @@ MacSync::SendResult SendTask(sync::PublishSnapshot snapshot, bool merge, SyncRep
   }
   out.ops = result.ops;
   out.apply_owed = result.apply_owed;
+  for (const std::string& profile : spoken_for) {
+    if (std::find(refused.begin(), refused.end(), profile) == refused.end()) out.spoken_for.insert(profile);
+  }
+  out.waiting = result.waiting;
   out.purged_profiles = result.purged_profiles;
   out.purged_ids = result.purged_ids;
   out.carried_out = result.carried_out;
@@ -1187,6 +1192,8 @@ std::vector<MacSync::ProfileLine> MacSync::ProfileLines(bool host) const {
     return one ? one->AccountId() : std::string();
   }();
   const std::set<std::string> refused_names(view_.refused.begin(), view_.refused.end());
+  const phone_sync::ProfileClaims claims = host ? phone_sync::ProfileIdClaims() : phone_sync::ProfileClaims();
+  const bool accounts_differ = !cloud::CloudAccount::Candidates().empty() && cloud::CloudAccount::AccountProfileFolderNow().empty();
   std::set<std::string> not_all_here;
   for (const View::Unplaced& unplaced : view_.unplaced) not_all_here.insert(unplaced.name);
   const std::string library = DesktopSyncJoin::Get()->view().hosted ? "Crescent Cloud" : host ? "This computer" : "your Hub";
@@ -1205,6 +1212,22 @@ std::vector<MacSync::ProfileLine> MacSync::ProfileLines(bool host) const {
     facts.refused = refused_names.contains(name);
     facts.not_all_here = not_all_here.contains(name);
     facts.stopped = !host && (view_.phase == View::Phase::kHubSilent || view_.phase == View::Phase::kError);
+    facts.accounts_differ = accounts_differ;
+    // (The Hub computer reads and sends itself: what its Settings can prove is what it reads.)
+    std::string remote;
+    for (const auto& [linked_folder, linked_remote] : links_) {
+      if (linked_folder == folder) remote = linked_remote;
+    }
+    if (host) {
+      // (The Hub computer has no links: its Profile's id is the one the folder holds.)
+      for (const auto& [id, folders] : claims.ids) {
+        if (folders.contains(folder)) remote = id;
+      }
+    }
+    phone_sync::PhoneSync* hub = phone_sync::PhoneSync::Get();
+    facts.sent = (host ? hub->SentProfiles() : sent_profiles_).contains(remote);
+    facts.held = (host ? hub->HeldProfiles() : held_profiles_).contains(remote);
+    facts.change_pending = host ? hub->ChangePending() : change_pending_ || view_.unsent > 0;
     // A Profile signed in to another account than this computer's is not the library's.
     if (profile && !account.empty()) {
       auto* own = cloud::CloudAccount::ForProfile(profile);
@@ -1318,6 +1341,7 @@ void MacSync::Tick() {
       const uint64_t structure = phone_sync::SnapshotKey(snapshot, /*with_pin_titles=*/false);
       look_key = key;
       observed = "nothing";
+      change_pending_ = key != gate_.sent_key();
       if (gate_.Observe(key, structure, now) == phone_sync::PublishGate::Look::kSend) {
         local_change_ready_ = true;
         observed = "send";
@@ -1493,7 +1517,6 @@ void MacSync::OnRead(uint64_t id, ReadResult read) {
     // What the pull applied before it stopped may have been a revocation: the members the replica now has are applied (the rows are not read again: the tree was not read).
     TakeOtherMembers(r.pairing, read);
     // The Hub did not answer (or answered with something this Mac cannot use): nothing is sent, nothing is queued, and the next try waits.
-    view_.pull_answered = read.pull_answered;
     if (view_.phase != View::Phase::kChoose && view_.phase != View::Phase::kUpdateHub) SetPhase(View::Phase::kHubSilent, read.pull_error);
     Qa(base::DictValue().Set("event", "pull").Set("ok", false).Set("error", read.pull_error));
     HubRediscovery::Get()->PullDone(read.pull_answered, read.pull_error);  // (a Hub that did not answer may have moved: it is looked for on the local network)
@@ -2137,6 +2160,8 @@ void MacSync::PairingClosed() {
   library_working_ = false;
   library_decided_ = false;
   library_rests_.clear();
+  sent_profiles_.clear();
+  held_profiles_.clear();
   ++pairing_generation_;  // a read still under way was asked of the pairing that is gone: OnRead refuses it
   RemovalLedger::Get()->Unbind();  // (removals.json is of that pairing's vault)
   HubRediscovery::Get()->PairingClosed();  // (a look for the Hub of the pairing that closed ends with it)
@@ -3363,6 +3388,12 @@ void MacSync::OnSent(uint64_t id, SendResult sent) {
   }
   if (!failed) {
     merge_actor_pending_ = false;
+    for (const std::string& profile : sent.spoken_for) {
+      sent_profiles_.insert(profile);
+      held_profiles_.erase(profile);
+    }
+    held_profiles_.insert(sent.waiting.begin(), sent.waiting.end());
+    change_pending_ = false;  // (the next look says if there is more)
     SetPhase(View::Phase::kUpToDate);
   } else {
     SetPhase(sent.error.rfind("SYNC_FAILED", 0) == 0 || sent.error == "HUB_UNREADABLE_TREE" ? View::Phase::kHubSilent : View::Phase::kError, sent.error);

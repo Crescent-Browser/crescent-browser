@@ -1991,6 +1991,9 @@ PublishPlan PlanPublish(const PublishSnapshot& now_given, const Published& recor
         const Published::Entry* told = known != before.entries.end() ? &known->second : nullptr;
         if (WaitsForAWindow(told, there, view.known())) {
           if (told) after.entries[item.node.id] = *told;
+          if (!told || told->gone_at || told->meta != item.meta || (item.node.type != "profile" && (told->parent != level.key || told->content != item.content))) {
+            plan.waiting.insert(item.node.type == "profile" ? item.node.id : level.owner);
+          }
           const std::string inside_owner = item.node.type == "profile" ? item.node.id : level.owner;
           if (there && item.node.type != "pin") {
             queue.push_back({item.node.id, item.node.type, inside_owner, item.node.id});
@@ -2884,6 +2887,7 @@ PublishResult PublishNow(const PublishSnapshot& given, const std::string& record
     }
     // What the plan itself found protected is kept too (the union: neither overwrites the other).
     result.kept.insert(plan.kept.begin(), plan.kept.end());
+    result.waiting = plan.waiting;
     for (const std::string& marker : result.carried_out) result.kept.erase(marker);
     result.refused = plan.refused;
   } catch (...) {
@@ -2961,6 +2965,7 @@ PublishResult PublishNowIsolated(const PublishSnapshot& snapshot, const std::str
       total.apply_owed = total.apply_owed || one.apply_owed;
       total.carried_out.insert(one.carried_out.begin(), one.carried_out.end());
       total.kept.insert(one.kept.begin(), one.kept.end());
+      total.waiting.insert(one.waiting.begin(), one.waiting.end());
       total.refused.insert(one.refused.begin(), one.refused.end());
       total.purged_profiles.insert(total.purged_profiles.end(), one.purged_profiles.begin(), one.purged_profiles.end());
       total.purged_ids.insert(total.purged_ids.end(), one.purged_ids.begin(), one.purged_ids.end());

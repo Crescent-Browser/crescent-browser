@@ -116,7 +116,7 @@ test('a computer that cannot be reached is said once, with Try Again, in Setting
   assert.ok(row.includes('WaitingText(follow.computer)') && row.includes('kTryAgainText') && row.includes('HostedFollow::Get()->Asked()') && row.includes('Subscribe('));
   assert.ok(body(settings, 'void JoinHubCard(views::View* card)').includes('FollowWaitingRow(card)'));
   assert.ok(body(settings, 'void HostedCard(views::View* card, cloud::CloudAccount* hosted)').includes('FollowWaitingRow(card)'));
-  assert.match(settings, /else if \(!HostedFollow::Get\(\)->view\(\)\.waiting\)[^\n]*\n\s*Note\(card, base::UTF8ToUTF16\(crescent::mac_sync::PullFailureLine\(view\.error, view\.pull_answered, hosted \? "Crescent Cloud"/);
+  assert.match(settings, /else if \(!HostedFollow::Get\(\)->view\(\)\.waiting\)[^\n]*\n\s*Note\(card, base::UTF8ToUTF16\(crescent::mac_sync::PullFailureLine\(view\.error, hosted \? "Crescent Cloud"/);
   assert.ok(sidebar.includes('facts.moved_waiting = base::UTF8ToUTF16(hosted_follow::WaitingText(follow.computer))'));
   assert.ok(sidebar.includes('HostedFollow::Get()->Subscribe(changed)'));
   // The sentences are the policy header's.

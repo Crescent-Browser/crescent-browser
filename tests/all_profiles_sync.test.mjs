@@ -61,7 +61,9 @@ test('a Profile with no window is read only when its kept list is there, and nev
 test('the account starts with the browser, from any window, and the loader lets go', () => {
   assert.ok(services.includes('cloud::CloudAccount::StartAtLaunch();'));
   const load = body(account, 'void CloudAccount::LoadAccountProfileAtLaunch(');
-  assert.ok(load.includes('sync_set_up') && load.includes('LoadsAccountProfileAtLaunch(folder, facts)') && load.includes('IsFirstRunOpen') && load.includes('IsEphemeral') && load.includes('IsProfileDirectoryMarkedForDeletion') && load.includes('LaunchLoadRest') === false);
+  assert.ok(load.includes('sync_set_up') && load.includes('LoadsAccountProfileAtLaunch(folder, facts)') && load.includes('IsFirstRunOpen') && load.includes('AccountProfileFolder(Candidates())') && load.includes('ProfileFolderUsable(folder)'));
+  const usable = body(account, 'bool ProfileFolderUsable(');
+  assert.ok(usable.includes('IsEphemeral') && usable.includes('IsProfileDirectoryMarkedForDeletion') && usable.includes('UserAcceptedAccountManagement'));
   assert.ok(body(account, 'void CloudAccount::OnAccountProfileLoaded(').includes('LaunchLoadRest(++g_launch_load_failures)'));
   assert.ok(body(account, 'void CloudAccount::HoldProfileForSync()').includes('launch_hold_.reset()'));
   assert.ok(body(account, 'void CloudAccount::ReleaseLaunchHold()').includes('launch_hold_.reset()'));
@@ -70,6 +72,7 @@ test('the account starts with the browser, from any window, and the loader lets 
 
 test('Settings lists every Profile and says the real reason a pull failed, in plain words', () => {
   assert.ok(settings.includes('ProfileSyncRows(card, /*host=*/false)') && settings.includes('ProfileSyncRows(card, /*host=*/true)'));
-  assert.ok(settings.includes('PullFailureLine(view.error, view.pull_answered'));
+  assert.ok(settings.includes('PullFailureLine(view.error, hosted'));
+  assert.ok(body(macSync, 'std::vector<MacSync::ProfileLine> MacSync::ProfileLines(').includes('facts.sent = '), '"Synced" comes from what a send did');
   assert.ok(!/ Mac\b/.test(policy.slice(policy.indexOf('// ---- What Settings > Account says of each Profile'))), 'the words never say Mac');
 });

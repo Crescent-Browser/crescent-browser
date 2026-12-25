@@ -674,7 +674,7 @@ inline std::optional<HubMacValue> MakeHubMacValue(std::string_view profile_id, s
 
 // ---- What Settings > Account says of each Profile, and of a failure (docs/plans/all-profiles-sync.md, step 6) ----
 // Every Profile of this computer is listed with what is true of it, in a few words. "Computer", never "Mac".
-enum class ProfileSyncState { kSynced, kSentOnly, kWaitingForWindow, kOnlyHere, kNotSynced };
+enum class ProfileSyncState { kSynced, kSyncing, kSentOnly, kWaitingForWindow, kOnlyHere, kNotSynced };
 struct ProfileSyncFacts {
   bool linked = false;                // this computer keeps it in step with the library (a Hub Profile is linked to it, or the Hub computer reads it)
   bool has_window = false;
@@ -686,36 +686,44 @@ struct ProfileSyncFacts {
   bool refused = false;               // the last send of it was refused, and it rests a few minutes
   bool not_all_here = false;          // the library has pages that it cannot show yet
   bool stopped = false;               // nothing is going to or from the library just now (it does not answer, or sync hit a fault: the card says which)
+  bool sent = false;                  // a send that spoke for it has gone through in this run
+  bool change_pending = false;        // something changed here has not been sent yet
+  bool held = false;                  // something of it that looks changed here waits to be settled (a Profile with no window)
+  bool accounts_differ = false;       // the Profiles of this computer are signed in to different accounts: nothing syncs
 };
 struct ProfileSyncLine {
   ProfileSyncState state = ProfileSyncState::kOnlyHere;
   std::string summary;  // two or three words: "Synced", "Waiting for a window"
   std::string detail;   // a short sentence when there is something to add, else ""
 };
+// "Synced" and "Your changes are sent" are said only of a Profile that a send has spoken for and that has nothing left to send.
 inline ProfileSyncLine ProfileSyncLineOf(const ProfileSyncFacts& f, std::string_view library) {
   using S = ProfileSyncState;
   if (f.temporary) return {S::kNotSynced, "Not synced", "It is removed when its last window closes."};
   if (f.managed) return {S::kNotSynced, "Not synced", "An organization manages it."};
   if (f.other_account) return {S::kNotSynced, "Not synced", "It is signed in to a different account."};
+  if (f.accounts_differ) return {S::kNotSynced, "Not synced", "Profiles here are signed in to different accounts."};
   if (f.kept_apart || !f.linked) return {S::kOnlyHere, "Only on this computer", ""};
   if (f.stopped) return {S::kNotSynced, "Waiting for " + std::string(library), ""};
   if (f.refused) return {S::kNotSynced, "Not synced just now", std::string(library) + " refused the last change. It tries again in a few minutes."};
-  if (f.has_window) return {S::kSynced, "Synced", f.not_all_here ? "Some pages do not fit here yet." : ""};
-  if (f.read_without_window) return {S::kSentOnly, "Waiting for a window", "Your changes are sent. New ones arrive when you open it."};
-  return {S::kWaitingForWindow, "Waiting for a window", "Open it to bring in your library."};
+  const bool settled = f.sent && !f.change_pending && !f.held;
+  if (f.has_window) {
+    if (!settled) return {S::kSyncing, "Syncing", ""};
+    return {S::kSynced, "Synced", f.not_all_here ? "Some pages do not fit here yet." : ""};
+  }
+  if (f.read_without_window && settled) return {S::kSentOnly, "Waiting for a window", "Your changes are sent. New ones arrive when you open it."};
+  return {S::kWaitingForWindow, "Waiting for a window", f.read_without_window ? "Open it to finish syncing." : "Open it to bring in your library."};
 }
 
-// The reason a pull failed, said as it is. "Unreachable" is for a request that got no answer; a refusal or a fault says what it was. `error` is the code the sync core gave.
-inline std::string PullFailureLine(std::string_view error, bool answered, std::string_view library) {
+// The reason a pull failed, said as it is. "Unreachable" is for a request that got no answer; a refusal or a fault of this computer says what it was. `error` is the code the sync core gave.
+inline std::string PullFailureLine(std::string_view error, std::string_view library) {
   const std::string who(library);
-  if (!answered || error.empty() || error == "NO_ANSWER" || error == "UNAVAILABLE") {
-    return who + " is unreachable. This computer keeps its changes and tries again.";
-  }
   if (error == "NOT_THIS_HUB") return "The computer that answered is not the one that holds your library. This computer keeps its changes and looks again.";
   if (error == "HUB_TOO_OLD") return "Update Crescent Browser on the computer that holds your library.";
   if (error == "DEVICE_REVOKED") return "This computer was removed from your library.";
   if (error == "STORAGE_FULL") return who + " has no room left for your library.";
-  if (error == "NOT_READY" || error == "INTERNAL") return "This computer could not read its own sync files just now. It tries again.";
+  if (error == "NOT_READY" || error == "INTERNAL" || error == "STORE_UNREADABLE" || error == "CRYPTO" || error == "BAD_CONFIG") return "This computer could not read its own sync files just now. It tries again.";
+  if (error.empty() || error == "NO_ANSWER" || error == "UNAVAILABLE") return who + " is unreachable. This computer keeps its changes and tries again.";
   return who + " answered, but this computer could not use the answer (" + std::string(error) + "). It tries again.";
 }
 

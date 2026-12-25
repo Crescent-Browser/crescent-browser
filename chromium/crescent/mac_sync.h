@@ -72,7 +72,6 @@ struct View {
   Phase phase = Phase::kOff;
   std::string hub_name;      // the Hub Mac's name ("Mac mini"), "" until it says
   std::string error;         // a code, for Settings to put in words
-  bool pull_answered = false;  // with kHubSilent: the library answered (the error is then a refusal or a fault, not a silence)
   std::string profile_name;  // the Profile that is linked (or to be linked)
   int hub_nodes = 0;         // the Hub's Spaces, folders and pins of the linked Profile
   int made_here = 0;         // of them, how many this Mac has
@@ -384,6 +383,10 @@ class MacSync : private net::NetworkChangeNotifier::NetworkChangeObserver, priva
   void TakeOtherMembers(uint64_t asked_under, ReadResult& read);
   bool refreshing_windowless_ = false;  // the Preferences files of the linked Profiles that are not loaded are being read (RefreshWindowlessLinked)
   void RefreshWindowlessLinked();
+  // What the last sends proved, for what Settings says of each Profile: the Hub's ids of those a send has spoken for, of those with a change that waits to be settled, and whether the last look saw
+  // something that is not sent yet.
+  std::set<std::string> sent_profiles_, held_profiles_;
+  bool change_pending_ = false;
   bool qa_edits_pending_ = false;
   std::string qa_edits_text_;  // edits read from the QA file, made when no round is under way
   phone_sync::PublishGate gate_;

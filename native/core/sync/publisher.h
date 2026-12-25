@@ -241,6 +241,8 @@ struct PublishPlan {
   // Open tabs that change kind with the same id (SPEC 6.10, Cmd+D): `pinned` are this device's open tabs that the browser has as pins now (moved to their place with no `hold`, which is what
   // makes a pin of one), `opened` are the pins that became this device's open tabs (moved to Today with `hold`). Confirm puts the record back as it was for one the Hub did not take.
   std::set<std::string> pinned, opened;
+  // The Profiles with no window (PublishSnapshot::windowless) that have something which looks changed here and could not be sent: it waits for a window.
+  std::set<std::string> waiting;
   std::set<std::string> released;  // dropped by the browser and left where the Hub has them, under another live Profile: out of the record, for apply.h to bring in
   // Dropped with a node that comes back into a Profile the snapshot cannot read (same generation): left on the Hub where it is, and live in the record again, as that Profile's (id -> Profile).
   std::map<std::string, std::string> revived;
@@ -340,6 +342,7 @@ struct PublishResult {
                          // tree could not be read and the record is not empty: nothing is sent, since it would go over what a phone has done; the next call tries again),
                          // COMMAND_REFUSED:<code> (the Hub refused a command: the rest is not sent), SYNC_FAILED:<code> (the Hub took the commands but could not deliver them, or not all
                          // of them: code INCOMPLETE; they are kept, and the next call delivers them), or INTERNAL. `record` is still the record to keep for what did go through.
+  std::set<std::string> waiting;  // as PublishPlan::waiting
   std::string record;    // Published::Serialize of what to keep (Confirm of the plan against the tree read after the commands)
   size_t ops = 0;        // ops in the commands the Hub took
   size_t skipped = 0;    // nodes of the snapshot that cannot be published

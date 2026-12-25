@@ -130,6 +130,10 @@ class PhoneSync : private ProfileDeletionObserver {
   // The Profile folders a Hub computer must not read for publishing (held pairs, a damaged list, a Hub link under way): the site icon pass leaves them out as the
   // publish does (mac_sync_policy.h, "Held folders"). Empty on a computer that is not the Hub.
   std::set<std::string> FoldersNotToRead() const { return ExcludedFolders(); }
+  // What the sends of this run proved, for what Settings says of each Profile: those one has spoken for, those with a change that waits for a window, and whether something is not sent yet.
+  const std::set<std::string>& SentProfiles() const { return sent_profiles_; }
+  const std::set<std::string>& HeldProfiles() const { return held_profiles_; }
+  bool ChangePending() const { return publish_gate_.in_flight() || publish_gate_.sent_key() == 0; }
   // The Hub's ids of the browser's nodes, as the last round left them.
   const NodeIds& node_ids() const { return node_ids_; }
 
@@ -406,6 +410,7 @@ class PhoneSync : private ProfileDeletionObserver {
   std::map<std::string, base::TimeTicks> window_after_;  // folder -> not before: one seen for the first time, or whose window could not be made
   std::set<std::string> window_settled_;         // the folders that have, had or were given a window
   base::RepeatingTimer publish_check_;  // what the browser has, looked at every five seconds while on, and sent to the Hub once it has held still
+  std::set<std::string> sent_profiles_, held_profiles_;
   crescent::phone_sync::PublishGate publish_gate_;  // when what the browser has is sent (phone_sync_gate.h)
   std::map<std::string, int> unplaced_rounds_;  // per Profile: apply rounds in a row that skipped something the browser has no place for (unplaced_policy.h)
   crescent::phone_sync::ApplyCoverage apply_coverage_;  // the Profiles that have had a phone's changes brought in since they could be read

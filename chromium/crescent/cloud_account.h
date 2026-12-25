@@ -238,6 +238,8 @@ class CloudAccount : public base::SupportsUserData::Data {
   static base::FilePath AccountProfilePath();
   // Every Profile that is signed in as far as this browser knows, loaded or recorded (cloud_account_policy.h: SessionCandidates).
   static std::vector<AccountCandidate> Candidates();
+  // The folder of the account's Profile by Candidates(), "" when there is none or they are of several accounts.
+  static std::string AccountProfileFolderNow() { return AccountProfileFolder(Candidates()); }
   // The folders that sync reads and sends nothing of just now: managed by an organization, or signed in to an account other than the one syncing here (`host`: the Hub's owner when it is known).
   static std::set<std::string> FoldersNeverSynced(bool host);
   // Asked at every window that opens (cheap when there is nothing to do): when sync is set up on this computer (a pairing is saved or it hosts a Hub) and the Profile the account is recorded on is not loaded, it is

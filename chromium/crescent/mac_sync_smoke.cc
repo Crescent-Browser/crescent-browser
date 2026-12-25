@@ -2256,27 +2256,48 @@ void FirstPullRejoinById() {
 void ProfileLinesAndFailures() {
   using S = ProfileSyncState;
   const auto line = [](ProfileSyncFacts f) { return ProfileSyncLineOf(f, "Crescent Cloud"); };
-  Check(line({.linked = true, .has_window = true}).state == S::kSynced && line({.linked = true, .has_window = true}).summary == "Synced", "a linked Profile with a window is synced");
-  Check(line({.linked = true, .has_window = true, .not_all_here = true}).detail == "Some pages do not fit here yet.", "and says when the library has pages it cannot show yet");
-  const auto sent = line({.linked = true, .read_without_window = true});
-  Check(sent.state == S::kSentOnly && sent.summary == "Waiting for a window" && sent.detail.find("sent") != std::string::npos, "one with no window that is read from its preferences sends, and waits for a window to bring in");
-  Check(line({.linked = true}).state == S::kWaitingForWindow && line({.linked = true}).summary == "Waiting for a window", "one that cannot be read with no window waits for one");
-  Check(line({.linked = false}).state == S::kOnlyHere && line({.linked = true, .has_window = true, .kept_apart = true}).summary == "Only on this computer", "a Profile the library does not hold, or one kept apart, is only on this computer");
+  const ProfileSyncFacts open{.linked = true, .has_window = true, .sent = true};
+  Check(line(open).state == S::kSynced && line(open).summary == "Synced", "a linked Profile with a window that a send has spoken for is synced");
+  ProfileSyncFacts f = open;
+  f.sent = false;
+  Check(line(f).summary == "Syncing", "no send has spoken for it: not synced yet");
+  f = open;
+  f.change_pending = true;
+  Check(line(f).summary == "Syncing", "something is not sent yet");
+  f = open;
+  f.held = true;
+  Check(line(f).summary == "Syncing", "something waits to be settled");
+  f = open;
+  f.not_all_here = true;
+  Check(line(f).detail == "Some pages do not fit here yet.", "and says when the library has pages it cannot show yet");
+  const ProfileSyncFacts closed{.linked = true, .read_without_window = true, .sent = true};
+  Check(line(closed).state == S::kSentOnly && line(closed).summary == "Waiting for a window" && line(closed).detail.find("are sent") != std::string::npos, "one with no window whose changes a send has taken says so");
+  f = closed;
+  f.sent = false;
+  Check(line(f).state == S::kWaitingForWindow && line(f).detail == "Open it to finish syncing.", "not until a send has");
+  f = closed;
+  f.held = true;
+  Check(line(f).detail == "Open it to finish syncing.", "and not while a change waits for a window");
+  Check(line({.linked = true}).state == S::kWaitingForWindow && line({.linked = true}).detail == "Open it to bring in your library.", "one that cannot be read with no window waits for one");
+  Check(line({}).state == S::kOnlyHere && line({.linked = true, .has_window = true, .kept_apart = true}).summary == "Only on this computer", "a Profile the library does not hold, or one kept apart, is only on this computer");
   Check(line({.linked = true, .has_window = true, .managed = true}).state == S::kNotSynced && line({.linked = true, .managed = true}).detail == "An organization manages it.", "a managed Profile says why it is not synced");
   Check(line({.linked = true, .other_account = true}).detail == "It is signed in to a different account." && line({.linked = true, .temporary = true}).state == S::kNotSynced, "so does one of another account, or a temporary one");
+  Check(line({.linked = true, .has_window = true, .accounts_differ = true}).detail == "Profiles here are signed in to different accounts.", "and every Profile when the accounts differ");
   Check(line({.linked = true, .has_window = true, .refused = true}).state == S::kNotSynced && line({.linked = true, .refused = true}).detail.find("Crescent Cloud refused") == 0, "a Profile whose last send was refused says so, with the library's name");
-  Check(line({.linked = true, .has_window = true, .stopped = true}).summary == "Waiting for Crescent Cloud", "no Profile is called synced while nothing goes to or from the library");
-  Check(line({.linked = true, .has_window = true, .kept_apart = true, .stopped = true}).summary == "Only on this computer", "one kept here is still only here");
-  for (const ProfileSyncFacts& f : {ProfileSyncFacts{.linked = true, .has_window = true}, ProfileSyncFacts{.managed = true}, ProfileSyncFacts{.linked = true, .refused = true}, ProfileSyncFacts{}}) {
-    const ProfileSyncLine one = line(f);
-    Check(one.summary.find("Mac") == std::string::npos && one.detail.find("Mac") == std::string::npos, "the words never say Mac");
+  f = open;
+  f.stopped = true;
+  Check(line(f).summary == "Waiting for Crescent Cloud", "no Profile is called synced while nothing goes to or from the library");
+  for (const ProfileSyncFacts& one : {open, closed, ProfileSyncFacts{.managed = true}, ProfileSyncFacts{.linked = true, .refused = true}, ProfileSyncFacts{}}) {
+    Check(line(one).summary.find("Mac") == std::string::npos && line(one).detail.find("Mac") == std::string::npos, "the words never say Mac");
   }
-  Check(PullFailureLine("", false, "Crescent Cloud") == "Crescent Cloud is unreachable. This computer keeps its changes and tries again.", "a request with no answer is unreachable");
-  Check(PullFailureLine("NO_ANSWER", true, "Your Hub").find("unreachable") != std::string::npos && PullFailureLine("UNAVAILABLE", true, "Your Hub").find("unreachable") != std::string::npos, "so are the codes that stand for none");
-  Check(PullFailureLine("NOT_READY", true, "Crescent Cloud").find("unreachable") == std::string::npos && PullFailureLine("NOT_READY", true, "Crescent Cloud").find("sync files") != std::string::npos, "a fault of this computer is not called unreachable");
-  Check(PullFailureLine("STORAGE_FULL", true, "Crescent Cloud") == "Crescent Cloud has no room left for your library." && PullFailureLine("HUB_TOO_OLD", true, "Your Hub").find("Update") == 0, "a refusal says what it was");
-  Check(PullFailureLine("SOMETHING_NEW", true, "Your Hub").find("(SOMETHING_NEW)") != std::string::npos && PullFailureLine("SOMETHING_NEW", true, "Your Hub").find("unreachable") == std::string::npos, "a code it does not know is shown, and is not called unreachable");
-  Check(PullFailureLine("DEVICE_REVOKED", true, "Your Hub").find("removed") != std::string::npos, "a computer the library removed says so");
+  Check(PullFailureLine("", "Crescent Cloud") == "Crescent Cloud is unreachable. This computer keeps its changes and tries again.", "a request with no answer is unreachable");
+  Check(PullFailureLine("NO_ANSWER", "Your Hub").find("unreachable") != std::string::npos && PullFailureLine("UNAVAILABLE", "Your Hub").find("unreachable") != std::string::npos, "so are the codes that stand for none");
+  for (const char* local : {"NOT_READY", "INTERNAL", "STORE_UNREADABLE"}) {
+    Check(PullFailureLine(local, "Crescent Cloud").find("unreachable") == std::string::npos && PullFailureLine(local, "Crescent Cloud").find("sync files") != std::string::npos, "a fault of this computer is not called unreachable");
+  }
+  Check(PullFailureLine("STORAGE_FULL", "Crescent Cloud") == "Crescent Cloud has no room left for your library." && PullFailureLine("HUB_TOO_OLD", "Your Hub").find("Update") == 0, "a refusal says what it was");
+  Check(PullFailureLine("SOMETHING_NEW", "Your Hub").find("(SOMETHING_NEW)") != std::string::npos && PullFailureLine("SOMETHING_NEW", "Your Hub").find("unreachable") == std::string::npos, "a code it does not know is shown, and is not called unreachable");
+  Check(PullFailureLine("DEVICE_REVOKED", "Your Hub").find("removed") != std::string::npos, "a computer the library removed says so");
 }
 
 int main() {
