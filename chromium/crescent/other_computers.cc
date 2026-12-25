@@ -1,5 +1,6 @@
 // Copyright 2026 Crescent Authors. MIT License.
-// "On your other computers" in the sidebar (crescent/other_computers.h). The rules are crescent/other_computers_policy.h; this file only draws them and opens a page.
+// "On your other computers" in the sidebar (crescent/other_computers.h). The rules are crescent/other_computers_policy.h; this file only draws them, opens a page, and asks before one is
+// archived where it is open (crescent/archive_elsewhere.h).
 #include "crescent/other_computers.h"
 
 #include <algorithm>
@@ -30,6 +31,8 @@
 #include "chrome/browser/ui/navigator/browser_navigator_params.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/browser/ui/views/frame/browser_view.h"
+#include "crescent/archive_elsewhere.h"
+#include "crescent/archive_elsewhere_text.h"
 #include "crescent/page_icon.h"
 #include "crescent/phone_sync_collector.h"
 #include "crescent/sidebar_keys.h"
@@ -38,9 +41,13 @@
 #include "crescent/tab_appearance.h"
 #include "crescent/url_display.h"
 #include "crescent/workspace_commands.h"
+#include "components/constrained_window/constrained_window_views.h"
+#include "components/vector_icons/vector_icons.h"
+#include "ui/base/base_window.h"
 #include "ui/base/clipboard/scoped_clipboard_writer.h"
 #include "ui/base/metadata/metadata_header_macros.h"
 #include "ui/base/metadata/metadata_impl_macros.h"
+#include "ui/base/models/dialog_model.h"
 #include "ui/base/models/image_model.h"
 #include "ui/menus/simple_menu_model.h"
 #include "ui/events/keycodes/keyboard_codes.h"
@@ -48,6 +55,8 @@
 #include "ui/compositor/layer.h"
 #include "ui/gfx/canvas.h"
 #include "ui/gfx/geometry/rect_f.h"
+#include "ui/gfx/paint_vector_icon.h"
+#include "ui/gfx/scoped_canvas.h"
 #include "ui/native_theme/native_theme.h"
 #include "ui/views/accessibility/view_accessibility.h"
 #include "ui/views/border.h"
@@ -159,20 +168,85 @@ void Grayscale(views::View* view) {
 constexpr int kSectionInset = 12, kRowLead = 8, kRowRadius = 8;
 // The device icon at a row's end, and the room it takes there (centred where the sidebar's rows have their button).
 constexpr int kDeviceIconSize = 14, kDeviceIconTail = 9, kDeviceIconRoom = kDeviceIconSize + kDeviceIconTail + 6;
+// The "×" that takes the icon's place while the pointer or the keyboard is on the row; the icon moves left by this much.
+constexpr int kCrossSize = 20, kCrossIconSize = 14, kCrossStep = 22;
+// Where a row's title starts: after the page's icon.
+constexpr int kTitleStart = kRowLead + 24;
+
+// The question before a tab is archived on the computer that has it. Escape, Cancel and closing it change nothing.
+void AskBeforeArchiving(base::WeakPtr<BrowserWindowInterface> window, ArchiveElsewhereAsk ask, const std::string& shown_url) {
+  if (!window || !window->GetWindow()) return;
+  auto model = ui::DialogModel::Builder()
+                   .SetInternalName("CrescentArchiveElsewhere")
+                   .SetTitle(base::UTF8ToUTF16(archive_elsewhere::AskTitle(ask.title, ask.name)))
+                   .AddParagraph(ui::DialogModelLabel(base::UTF8ToUTF16(archive_elsewhere::AskBody(ask.name))))
+                   .AddOkButton(base::BindOnce(
+                                    [](base::WeakPtr<BrowserWindowInterface> window, ArchiveElsewhereAsk ask, std::string shown_url) {
+                                      // (the tab may have closed, or moved on, while the question was open)
+                                      if (window && StillOffered(window.get(), ask.device, ask.tab, shown_url)) AskArchiveElsewhere(ask);
+                                    },
+                                    window, ask, shown_url),
+                                ui::DialogModel::Button::Params().SetLabel(u"Archive"))
+                   .AddCancelButton(base::DoNothing())
+                   .Build();
+  constrained_window::ShowBrowserModal(std::move(model), window->GetWindow()->GetNativeWindow());
+}
+
+// The "×" at a row's end. It says when the keyboard comes or goes, as the row shows it only then or under the pointer.
+class ArchiveCross : public views::Button {
+  METADATA_HEADER(ArchiveCross, views::Button)
+
+ public:
+  ArchiveCross(PressedCallback callback, const std::string& name, base::RepeatingClosure focus_changed) : views::Button(std::move(callback)), focus_changed_(std::move(focus_changed)) {
+    SetTooltipText(base::UTF8ToUTF16(archive_elsewhere::CrossText(name)));
+    GetViewAccessibility().SetName(base::UTF8ToUTF16(archive_elsewhere::CrossText(name)));
+  }
+  void OnFocus() override {
+    views::Button::OnFocus();
+    focus_changed_.Run();
+  }
+  void OnBlur() override {
+    views::Button::OnBlur();
+    focus_changed_.Run();
+  }
+  void PaintButtonContents(gfx::Canvas* canvas) override {
+    if (!GetColorProvider()) return;
+    const SkColor ink = GetColorProvider()->GetColor(kColorTabForegroundInactiveFrameActive);
+    if (GetState() == STATE_HOVERED || GetState() == STATE_PRESSED) {
+      const ui::NativeTheme* theme = GetNativeTheme();
+      cc::PaintFlags flags;
+      flags.setAntiAlias(true);
+      flags.setColor(SkColorSetA(ink, SplitPartHighlightAlpha(theme && theme->preferred_contrast() == ui::NativeTheme::PreferredContrast::kMore)));
+      canvas->DrawRoundRect(gfx::RectF(GetLocalBounds()), 5, flags);
+    }
+    gfx::ScopedCanvas scoped(canvas);
+    canvas->Translate(gfx::Vector2d((width() - kCrossIconSize) / 2, (height() - kCrossIconSize) / 2));
+    gfx::PaintVectorIcon(canvas, vector_icons::kCloseIcon, kCrossIconSize, ink);
+  }
+
+ private:
+  base::RepeatingClosure focus_changed_;
+};
+BEGIN_METADATA(ArchiveCross)
+END_METADATA
 
 // One page of another computer: grey, with its icon and title, and the icon of the device that has it. Return opens none (the sidebar's rows, crescent/sidebar_keys.h). Its menu: Open, Copy Link, Pin.
+// With the pointer or the keyboard on it, a "×" that archives the page where it is open. While that waits, a second line says so, with Undo; it also says why a page was kept.
 class OtherComputerRow : public views::LabelButton, public views::ContextMenuController, public ui::SimpleMenuModel::Delegate {
   METADATA_HEADER(OtherComputerRow, views::LabelButton)
 
  public:
   // `menus` counts the open menus of the section (a menu is balanced once, whether it ended, never started, or was reset); `balanced` tells the section a menu was balanced.
-  OtherComputerRow(BrowserWindowInterface* window, std::string device, std::string id, std::string url, const std::u16string& title, const std::string& label,
-                   const std::string& date, bool phone, std::shared_ptr<other_computers::MenuTally> menus, base::RepeatingClosure balanced)
+  // `offer` is what the row offers for its page there, and `list_width` how wide the list is now, for the lines of its note.
+  OtherComputerRow(BrowserWindowInterface* window, std::string device, std::string id, std::string url, std::string vault_url, const std::u16string& title, const std::string& label,
+                   const std::string& date, bool phone, const ArchiveElsewhereRow& offer, int list_width, std::shared_ptr<other_computers::MenuTally> menus, base::RepeatingClosure balanced)
       : LabelButton(views::Button::PressedCallback(), title),
         window_(window->GetWeakPtr()),
         device_(std::move(device)),
         id_(std::move(id)),
         url_(std::move(url)),
+        vault_url_(std::move(vault_url)),
+        name_(label),
         menu_(this),
         menus_(std::move(menus)),
         balanced_(std::move(balanced)) {
@@ -184,21 +258,51 @@ class OtherComputerRow : public views::LabelButton, public views::ContextMenuCon
     MarkSidebarTabRow(this);
     SetTextSubpixelRenderingEnabled(false);
     SetHorizontalAlignment(gfx::ALIGN_LEFT);
-    SetBorder(views::CreateEmptyBorder(gfx::Insets::TLBR(3, kRowLead, 3, kDeviceIconRoom)));
     // Which device has the page: a computer's or a phone's icon, with its name when the pointer rests on it. A click on it is a click on the row.
     device_icon_ = AddChildView(std::make_unique<views::ImageView>(
         ui::ImageModel::FromVectorIcon(phone ? kMobileIcon : kDesktopWindowsIcon, kColorTabForegroundInactiveFrameActive, kDeviceIconSize)));
     device_icon_->SetTooltipText(base::UTF8ToUTF16(other_computers::DeviceTooltip(label, date)));
     device_icon_->GetViewAccessibility().SetIsIgnored(true);  // (the row's own name says it)
     SetNotifyEnterExitOnChild(true);
-    SetMinSize(gfx::Size(0, SidebarRowHeight()));  // As the sidebar's other rows (Settings > Appearance > Tab size).
+    const bool waiting = offer.state == ArchiveElsewhereRow::State::kWaiting;
+    if (offer.state == ArchiveElsewhereRow::State::kMayAsk) {
+      cross_ = AddChildView(std::make_unique<ArchiveCross>(base::BindRepeating(&OtherComputerRow::AskToArchive, base::Unretained(this)), label,
+                                                           base::BindRepeating(&OtherComputerRow::ScheduleEnd, base::Unretained(this))));
+      cross_->SetVisible(false);
+    }
+    int room = kDeviceIconRoom;
+    if (waiting) {
+      device_icon_->SetVisible(false);  // (the note names the computer)
+      undo_ = AddChildView(std::make_unique<views::LabelButton>(base::BindRepeating(&UndoArchiveElsewhere, id_), u"Undo"));
+      undo_->SetBorder(views::CreateEmptyBorder(gfx::Insets::VH(2, 4)));
+      undo_->SetEnabledTextColors(kColorTabForegroundInactiveFrameActive);
+      undo_->GetViewAccessibility().SetName(base::UTF8ToUTF16(archive_elsewhere::UndoText(base::UTF16ToUTF8(title))));
+      room = undo_->GetPreferredSize().width() + kDeviceIconTail;
+    }
+    const std::string note = waiting ? archive_elsewhere::WaitingText(label) : offer.note;
+    int note_height = 0;
+    if (!note.empty()) {
+      note_ = AddChildView(std::make_unique<views::Label>(base::UTF8ToUTF16(note)));
+      note_->SetFontList(note_->font_list().DeriveWithSizeDelta(-2));
+      note_->SetEnabledColor(kColorTabForegroundInactiveFrameActive);
+      note_->SetHorizontalAlignment(gfx::ALIGN_LEFT);
+      note_->SetMultiLine(true);
+      note_->SetMaxLines(3);
+      note_->SetCanProcessEventsWithinSubtree(false);  // a click on it is a click on the row
+      note_->GetViewAccessibility().SetIsIgnored(true);  // (the row's own name says it)
+      note_width_ = std::max(60, list_width - kTitleStart - (waiting ? room + 4 : kDeviceIconTail));
+      note_height = note_->GetHeightForWidth(note_width_) + 3;
+    }
+    room_ = room;
+    SetBorder(views::CreateEmptyBorder(gfx::Insets::TLBR(3, kRowLead, 3 + note_height, room)));
+    SetMinSize(gfx::Size(0, SidebarRowHeight() + note_height));  // As the sidebar's other rows (Settings > Appearance > Tab size).
     // Another device's tab: dimmed, as a page that is not loaded is.
     SetPaintToLayer();
     layer()->SetFillsBoundsOpaquely(false);
     layer()->SetOpacity(other_computers::kRowOpacity);
     // The page's address without a user name or password.
     SetTooltipText(base::UTF8ToUTF16(DisplaySpec(GURL(url_))));
-    GetViewAccessibility().SetName(base::UTF8ToUTF16(other_computers::RowAccessibleName(base::UTF16ToUTF8(title), label, date)));
+    GetViewAccessibility().SetName(base::UTF8ToUTF16(other_computers::RowAccessibleName(base::UTF16ToUTF8(title), label, date) + (note.empty() ? "" : ". " + note)));
     if (window_) LoadPageIcon(this, window_->GetProfile(), nullptr, GURL(url_), &icon_tasks_);
   }
 
@@ -217,7 +321,29 @@ class OtherComputerRow : public views::LabelButton, public views::ContextMenuCon
   }
   void Layout(PassKey) override {
     LayoutSuperclass<views::LabelButton>(this);
-    device_icon_->SetBounds(width() - kDeviceIconTail - kDeviceIconSize, (height() - kDeviceIconSize) / 2, kDeviceIconSize, kDeviceIconSize);  // (mirrored by the view system)
+    title_ = label()->bounds();
+    PlaceEnd();
+  }
+
+  void OnMouseEntered(const ui::MouseEvent& event) override {
+    views::LabelButton::OnMouseEntered(event);
+    UpdateEnd();
+  }
+  void OnMouseExited(const ui::MouseEvent& event) override {
+    views::LabelButton::OnMouseExited(event);
+    ScheduleEnd();
+  }
+  void OnFocus() override {
+    views::LabelButton::OnFocus();
+    UpdateEnd();
+  }
+  void OnBlur() override {
+    views::LabelButton::OnBlur();
+    ScheduleEnd();
+  }
+  void AddedToWidget() override {
+    views::LabelButton::AddedToWidget();
+    ScheduleEnd();  // (a row made anew under a resting pointer)
   }
 
   KeyClickAction GetKeyClickActionForEvent(const ui::KeyEvent& event) override {
@@ -277,12 +403,51 @@ class OtherComputerRow : public views::LabelButton, public views::ContextMenuCon
   void Run(bool pin) {
     if (StillThere()) OpenHere(window_, url_, pin);
   }
+  void AskToArchive() {
+    if (!StillThere()) return;
+    AskBeforeArchiving(window_, {device_, id_, vault_url_, base::UTF16ToUTF8(std::u16string(GetText())), name_, window_->GetProfile()->GetPath().BaseName().AsUTF8Unsafe(), ActiveSpace(window_.get())}, url_);
+  }
+
+  // The "×" is there while the pointer or the keyboard is on the row or on it. Looked at after the event: the keyboard is on neither while it goes from one to the other.
+  void ScheduleEnd() {
+    if (cross_) base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE, base::BindOnce(&OtherComputerRow::UpdateEnd, weak_.GetWeakPtr()));
+  }
+  void UpdateEnd() {
+    if (!cross_) return;
+    const bool shown = IsMouseHovered() || HasFocus() || cross_->HasFocus();
+    if (shown == cross_->GetVisible()) return;
+    cross_->SetVisible(shown);
+    PlaceEnd();
+  }
+  // Places what is at the row's end, without a layout of the sidebar around it: this happens under the pointer. (Mirrored by the view system.)
+  void PlaceEnd() {
+    const int line = height() - GetInsets().bottom() + 3;  // the title's own line
+    const int step = cross_ && cross_->GetVisible() ? kCrossStep : 0;
+    device_icon_->SetBounds(width() - kDeviceIconTail - kDeviceIconSize - step, (line - kDeviceIconSize) / 2, kDeviceIconSize, kDeviceIconSize);
+    if (cross_) cross_->SetBounds(width() - kDeviceIconTail - kDeviceIconSize - (kCrossSize - kDeviceIconSize) / 2, (line - kCrossSize) / 2, kCrossSize, kCrossSize);
+    gfx::Rect title = title_;
+    title.set_width(std::max(0, std::min(title.width(), width() - room_ - step - title.x())));
+    label()->SetBoundsRect(title);
+    if (undo_) {
+      const gfx::Size size = undo_->GetPreferredSize();
+      undo_->SetBounds(width() - kDeviceIconTail - size.width() + 4, (height() - size.height()) / 2, size.width(), size.height());
+    }
+    if (note_) note_->SetBounds(title_.x(), line - 3, note_width_, height() - line);
+  }
+
   base::WeakPtr<BrowserWindowInterface> window_;
   std::string device_, id_, url_;
+  std::string vault_url_;  // the page's address as the vault has it
+  std::string name_;       // what the row's computer is called here
   ui::SimpleMenuModel menu_;
   std::shared_ptr<other_computers::MenuTally> menus_;
   base::RepeatingClosure balanced_;
   raw_ptr<views::ImageView> device_icon_ = nullptr;
+  raw_ptr<ArchiveCross> cross_ = nullptr;     // for a page that can be archived there
+  raw_ptr<views::LabelButton> undo_ = nullptr;  // while that waits
+  raw_ptr<views::Label> note_ = nullptr;      // the second line
+  int note_width_ = 0, room_ = 0;             // the note's, and what the row's end takes from the title
+  gfx::Rect title_;                           // where the title is with nothing but the device's icon beside it
   uint64_t token_ = 0;  // the open menu of this row that has not been balanced, 0 for none
   base::CancelableTaskTracker icon_tasks_;
   std::unique_ptr<views::MenuRunner> runner_;
@@ -329,6 +494,7 @@ class OtherComputersSection : public views::View {
     SetID(kOtherComputersViewId);
     SetLayoutManager(std::make_unique<views::BoxLayout>(views::BoxLayout::Orientation::kVertical, gfx::Insets::VH(0, kSectionInset), SidebarRowGap()));
     subscription_ = Store::Get().Subscribe(base::BindRepeating(&OtherComputersSection::ScheduleUpdate, base::Unretained(this)));
+    archive_subscription_ = SubscribeArchiveElsewhere(base::BindRepeating(&OtherComputersSection::ScheduleUpdate, base::Unretained(this)));
     SetVisible(false);
   }
 
@@ -386,9 +552,18 @@ class OtherComputersSection : public views::View {
     signature += std::to_string(SidebarRowHeight()) + "/" + std::to_string(SidebarRowGap());
     for (const Group& group : section.groups) {
       signature += "|" + group.device + "|" + group.label + (group.phone ? "p" : "") + (group.stale ? "s" : "") + std::to_string(group.updated_at);
-      for (const Row& row : group.rows) signature += "\n" + row.id + "\t" + row.url + "\t" + row.title;
+      for (const Row& row : group.rows) {
+        const ArchiveElsewhereRow offer = ArchiveElsewhereRowOf(group.device, row.id, group.stale);
+        signature += "\n" + row.id + "\t" + row.url + "\t" + row.title + "\t" + std::to_string(static_cast<int>(offer.state)) + offer.note;
+        if (offer.state == ArchiveElsewhereRow::State::kWaiting || !offer.note.empty()) signature += "\t" + std::to_string(ListWidth());  // (its lines are made for a width)
+      }
     }
     return signature;
+  }
+
+  int ListWidth() const { return (width() > 0 ? width() : 240) - 2 * kSectionInset; }
+  void OnBoundsChanged(const gfx::Rect& before) override {
+    if (before.width() != width()) ScheduleUpdate();
   }
 
   static void DismissMenus(views::View* view) {
@@ -419,8 +594,9 @@ class OtherComputersSection : public views::View {
             ? base::UTF16ToUTF8(base::TimeFormatShortDate(base::Time::FromMillisecondsSinceUnixEpoch(group.updated_at))) : std::string();
         for (const Row& row : group.rows) {
           const std::string title = other_computers::RowTitle(row.title, row.url);
-          list->AddChildView(std::make_unique<OtherComputerRow>(window_.get(), group.device, row.id, row.url, base::UTF8ToUTF16(title), group.label, date, group.phone,
-                                                                menus_, base::BindRepeating(&OtherComputersSection::MenuBalanced, weak_.GetWeakPtr())));
+          list->AddChildView(std::make_unique<OtherComputerRow>(window_.get(), group.device, row.id, row.url, row.vault_url, base::UTF8ToUTF16(title), group.label, date, group.phone,
+                                                                ArchiveElsewhereRowOf(group.device, row.id, group.stale), ListWidth(), menus_,
+                                                                base::BindRepeating(&OtherComputersSection::MenuBalanced, weak_.GetWeakPtr())));
         }
       }
       scroll->SetContents(std::move(list));
@@ -450,6 +626,7 @@ class OtherComputersSection : public views::View {
   std::shared_ptr<other_computers::MenuTally> menus_ = std::make_shared<other_computers::MenuTally>();  // the row menus that are really open (never a count of "asked to open")
   std::string signature_;
   base::CallbackListSubscription subscription_;
+  base::CallbackListSubscription archive_subscription_;  // what the rows offer changed
   base::WeakPtrFactory<OtherComputersSection> weak_{this};
 };
 BEGIN_METADATA(OtherComputersSection)

@@ -110,6 +110,15 @@
     "arc_import.h": {
       "provenance": "crescent"
     },
+    "archive_elsewhere.cc": {
+      "provenance": "crescent"
+    },
+    "archive_elsewhere.h": {
+      "provenance": "crescent"
+    },
+    "archive_elsewhere_text.h": {
+      "provenance": "crescent"
+    },
     "archive_expiry_history.h": {
       "provenance": "crescent"
     },

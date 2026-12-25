@@ -104,9 +104,12 @@ inline constexpr char kDeadSpacesPref[] = "crescent.dead_spaces";
 inline constexpr char kSyncThemesPref[] = "crescent.sync.themes";
 // Local State: per library, what this computer and the vault last agreed each look is (look_sync.h: LookMemory), key -> [this computer's fingerprint, the record's].
 inline constexpr char kLookSyncPref[] = "crescent.look_sync";
+// Local State: per library, what this computer handled and asked for of the archive requests between computers (archive_request.h: ArchiveMemory, as text).
+inline constexpr char kArchiveRequestsPref[] = "crescent.archive_requests";
 inline void RegisterSetupAndMovePrefs(PrefRegistrySimple* registry) {
   registry->RegisterBooleanPref(kSyncThemesPref, false);
   registry->RegisterDictionaryPref(kLookSyncPref);
+  registry->RegisterDictionaryPref(kArchiveRequestsPref);
   registry->RegisterListPref(kPendingSpaceMovesPref);
   registry->RegisterStringPref(kHubInstallationPref, "");
   registry->RegisterStringPref(kPlanEndPref, "");

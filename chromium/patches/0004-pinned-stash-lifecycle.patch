@@ -7697,7 +7697,7 @@ diff --git a/chrome/browser/ui/toasts/api/toast_id.cc b/chrome/browser/ui/toasts
 index b8bf3d0cb8..4060fec92c 100644
 --- a/chrome/browser/ui/toasts/api/toast_id.cc
 +++ b/chrome/browser/ui/toasts/api/toast_id.cc
-@@ -143,6 +143,18 @@ std::string_view GetToastName(ToastId toast_id) {
+@@ -143,6 +143,20 @@ std::string_view GetToastName(ToastId toast_id) {
        return "TtcMicrophoneMuted";
      case ToastId::kTtcPermissionDenied:
        return "TtcPermissionDenied";
@@ -7713,6 +7713,8 @@ index b8bf3d0cb8..4060fec92c 100644
 +      return "CrescentSnapshot";
 +    case ToastId::kCrescentSplitLinks:
 +      return "CrescentSplitLinks";
++    case ToastId::kCrescentArchive:
++      return "CrescentArchive";
    }
  
    NOTREACHED();
@@ -7720,7 +7722,7 @@ diff --git a/chrome/browser/ui/toasts/api/toast_id.h b/chrome/browser/ui/toasts/
 index 9dccfd3a0b..122f7a05f8 100644
 --- a/chrome/browser/ui/toasts/api/toast_id.h
 +++ b/chrome/browser/ui/toasts/api/toast_id.h
-@@ -89,7 +89,19 @@ enum class ToastId {
+@@ -89,7 +89,21 @@ enum class ToastId {
    kGlic = 66,
    kTtcMicrophoneMuted = 67,
    kTtcPermissionDenied = 68,
@@ -7737,7 +7739,9 @@ index 9dccfd3a0b..122f7a05f8 100644
 +  kCrescentSnapshot = 73,
 +  // Crescent: a split's "Copy Split Links" confirmation.
 +  kCrescentSplitLinks = 74,
-+  kMaxValue = kCrescentSplitLinks,
++  // Crescent: what became of a tab archived on another computer.
++  kCrescentArchive = 75,
++  kMaxValue = kCrescentArchive,
  };
  // LINT.ThenChange(/tools/metrics/histograms/metadata/toasts/enums.xml:ToastId)
  
@@ -7759,7 +7763,7 @@ index 77b520e599..3ad170662f 100644
  #include <memory>
  #include <optional>
  #include <string>
-@@ -57,6 +64,14 @@
+@@ -57,6 +64,15 @@
  
  DEFINE_USER_DATA(ToastController);
  
@@ -7767,14 +7771,15 @@ index 77b520e599..3ad170662f 100644
 +// Crescent's own toasts use the theme's panel and mark.
 +bool IsCrescentToast(ToastId id) {
 +  return id == ToastId::kCrescentURLCopied || id == ToastId::kCrescentZoom ||
-+         id == ToastId::kCrescentPressAgain || id == ToastId::kCrescentCapture;
++         id == ToastId::kCrescentPressAgain || id == ToastId::kCrescentCapture ||
++         id == ToastId::kCrescentArchive;
 +}
 +}  // namespace
 +
  ToastParams::ToastParams(ToastId id) : toast_id(id) {}
  ToastParams::ToastParams(ToastParams&& other) noexcept = default;
  ToastParams& ToastParams::operator=(ToastParams&& other) noexcept = default;
-@@ -138,6 +153,29 @@ std::optional<ToastId> ToastController::GetCurrentToastId() const {
+@@ -138,6 +154,29 @@ std::optional<ToastId> ToastController::GetCurrentToastId() const {
    return currently_showing_toast_id_;
  }
  
@@ -7804,7 +7809,7 @@ index 77b520e599..3ad170662f 100644
  bool ToastController::MaybeShowToast(ToastParams params) {
    if (!CanShowToast(params.toast_id)) {
      RecordToastFailedToShow(params.toast_id);
-@@ -311,6 +349,13 @@ void ToastController::ShowToast(ToastParams params) {
+@@ -311,6 +350,13 @@ void ToastController::ShowToast(ToastParams params) {
        current_toast_spec->has_menu();
    base::TimeDelta timeout =
        is_actionable ? kToastWithActionTimeout : kToastDefaultTimeout;
@@ -7818,7 +7823,7 @@ index 77b520e599..3ad170662f 100644
  
    toast_close_timer_.Start(
        FROM_HERE, timeout,
-@@ -388,9 +433,36 @@ void ToastController::CreateToast(ToastParams params,
+@@ -388,9 +434,36 @@ void ToastController::CreateToast(ToastParams params,
      toast_view->AddMenu(std::move(params.menu_model));
    }
  
@@ -7901,7 +7906,7 @@ index 8fbff9ee94..dbad787b50 100644
  #if BUILDFLAG(ENTERPRISE_CONTENT_ANALYSIS)
  #include "chrome/browser/enterprise/connectors/analysis/copy_warning_delegate_tracker.h"
  #endif  // BUILDFLAG(ENTERPRISE_CONTENT_ANALYSIS)
-@@ -97,6 +100,61 @@ void ToastService::RegisterToasts() {
+@@ -97,6 +100,67 @@ void ToastService::RegisterToasts() {
                                    IDS_LINK_COPIED_TOAST_BODY)
            .Build());
  
@@ -7920,6 +7925,12 @@ index 8fbff9ee94..dbad787b50 100644
 +                }
 +              }))
 +          .AddCloseButton()
++          .Build());
++
++  toast_registry_->RegisterToast(
++      ToastId::kCrescentArchive,
++      ToastSpecification::Builder(kDesktopWindowsIcon,
++                                  IDS_LINK_COPIED_TOAST_BODY)
 +          .Build());
 +
 +  // Crescent: every link of a split copied; sharing would send only one page.

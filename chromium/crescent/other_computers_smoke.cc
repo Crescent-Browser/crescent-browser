@@ -17,6 +17,7 @@
 #else
 #include "base/check.h"
 #include "base/i18n/icu_util.h"
+#include "crescent/archive_elsewhere_text.h"
 #include "crescent/other_computers_policy.h"
 #include "crescent/phone_sync_collect.h"
 #include <native/core/sync/apply.h>
@@ -661,6 +662,26 @@ void ACopyOfAProfileFolder() {
   Check(HeldByAnotherFolder(claims, {"Default"}, "id-a", "Profile 2") == IdHeld::kYes, "one that holds it wins over one that is unread");
 }
 
+#ifndef CRESCENT_RULES_ONLY
+// A tab archived on the computer that has it (crescent/archive_elsewhere.h): the question and the answers in words.
+void ArchivedElsewhereInWords() {
+  using namespace crescent::archive_elsewhere;
+  Check(AskTitle("Soup", "Study Mac") == "Archive “Soup” on Study Mac?", "the question");
+  Check(AskBody("Study Mac") == "It is open on Study Mac. Archiving it closes the page there too.", "what it does");
+  Check(WaitingText("Study Mac") == "Will be archived when Study Mac is online", "the row that waits");
+  Check(AnswerText("refused:unsaved", "it", "Study Mac") == "Study Mac kept it open. It may have unsaved changes.", "a page with something to lose");
+  Check(AnswerText("done", Quoted("Soup"), "Study Mac") == "“Soup” was archived on Study Mac.", "done");
+  std::set<std::string> all;
+  for (const char* why : {"done", "refused:gone", "refused:moved", "refused:pinned", "refused:split", "refused:twice", "refused:unsaved", "refused:used", "refused:kept", "refused:late"}) all.insert(AnswerText(why, "it", "Study Mac"));
+  Check(all.size() == 10, "each answer has words of its own");
+  Check(AnswerText("refused:somethingnew", "it", "X") == AnswerText("refused:kept", "it", "X"), "an answer this version does not know");
+  Check(!StaysOpen("done") && !StaysOpen("refused:gone") && !StaysOpen("refused:pinned") && StaysOpen("refused:unsaved") && StaysOpen("refused:late"), "whether the row stays to say it");
+  const std::string moon(60, 'a'), cut = ShortTitle(moon + "éééééééééééééééé");
+  Check(cut.size() <= kMaxTitleShown + 3 && cut.ends_with("é…"), "a long title is cut between characters");
+  Check(ShortTitle("Soup") == "Soup", "a short one is not");
+}
+#endif
+
 int main() {
 #ifndef CRESCENT_RULES_ONLY
   CHECK(base::i18n::InitializeICU());  // GURL's IDNA tables: an international host name is turned into punycode with ICU
@@ -683,6 +704,7 @@ int main() {
   HostBindsProfilesToFolders();
   IncompletePullMembership();
   MenuOpenWhileTheSectionChanges();
+  ArchivedElsewhereInWords();
 #endif
   HostShowsNothingBeforeTheFirstScan();
   ClaimsChangeProjectsAgain();
