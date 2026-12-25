@@ -36,7 +36,11 @@ const files = {code: join(dir, 'code.txt'), trace: join(dir, 'trace.jsonl'), edi
 const profileDir = join(dir, 'profile'), profileDirB = join(dir, 'profileB');
 let browserB;
 // Pages of this computer's own, for Today tabs.
-const site = createHttpServer((req, res) => res.writeHead(200, {'content-type': 'text/html'}).end(`<!doctype html><title>${req.url}</title><p>synthetic</p>`));
+const site = createHttpServer((req, res) => {
+  const links = /^\/links\/(\d+)\?n=(\d+)$/.exec(req.url);
+  const body = links ? Array.from({length: Number(links[2])}, (_, n) => `<p><a id="l${n}" href="/today/${links[1]}/${n}">page ${n}</a></p>`).join('') : '<p>synthetic</p>';
+  res.writeHead(200, {'content-type': 'text/html'}).end(`<!doctype html><title>${req.url}</title>${body}`);
+});
 await new Promise(r => site.listen(0, '127.0.0.1', r));
 const siteOrigin = `http://127.0.0.1:${site.address().port}`;
 const NAMES = ['Work', 'Home', 'Side project', 'Tiny'];
@@ -147,11 +151,16 @@ async function send(file, list) {
 // The edit, and that it was really made (a Profile with no window takes none: then the scenario did not happen, and says so). An operation (close-windows, open-window) answers with no actions.
 const answers = async (file, n) => (await traceOf(file)).filter(e => e.event === 'qa-edits' && e.edits === n);
 async function edit(list, ms = 90000) {
-  const seen = (await answers(files.trace, list.length)).length;
-  await send(files.edits, list);
-  await until(async () => (await answers(files.trace, list.length)).length > seen, 'the browser made the edit ' + JSON.stringify(list).slice(0, 120), ms);
-  const made = (await answers(files.trace, list.length)).at(-1).made;
-  if (made < list.length) throw Error(`the harness edit was not made (${made} of ${list.length}): ${JSON.stringify(list).slice(0, 160)}`);
+  // (nothing made at all: the Profile's window may still be opening, or the start not settled; asked again for a while)
+  for (let attempt = 0; ; attempt++) {
+    const seen = (await answers(files.trace, list.length)).length;
+    await send(files.edits, list);
+    await until(async () => (await answers(files.trace, list.length)).length > seen, 'the browser made the edit ' + JSON.stringify(list).slice(0, 120), ms, 200);
+    const made = (await answers(files.trace, list.length)).at(-1).made;
+    if (made >= list.length) return;
+    if (made > 0 || attempt >= 15) throw Error(`the harness edit was not made (${made} of ${list.length}): ${JSON.stringify(list).slice(0, 160)}`);
+    await pause(2000);
+  }
 }
 const closedCount = async () => (await trace()).filter(e => e.event === 'qa-closed-windows').length;
 // The last window of Profile k closed, as the person closes it. Fails when there was no window to close.
@@ -164,8 +173,10 @@ async function closeWindows(k, ms = 30000) {
   if (!count) throw Error(`Profile ${k} had no window to close`);
 }
 async function openWindow(k) {
+  const seen = (await answers(files.trace, 0)).length;
   await opNoWait([{op: 'open-window', profile: lib[k].local}]);
-  await pause(4000);
+  await until(async () => (await answers(files.trace, 0)).length > seen, 'the browser was asked to open the Profile', 90000, 200);
+  await pause(2500);
   closedProfiles.delete(k);
 }
 // A quit as the person quits: asked, and given the time it takes. True when the browser ended by itself.
@@ -193,7 +204,7 @@ async function folderOf(k, root = profileDir) {
 async function stopBrowser() { await browser.stop(); await pause(1500); }
 async function killBrowser() { await browser.kill(); await pause(1500); }
 
-// ---- Today tabs: pages opened in each Profile, from a page of its own (a link opened in a new tab). A headless browser takes no second process's request, so it is asked of a page. ----
+// ---- Today tabs: pages opened in each Profile as new tabs. (A headless browser takes no second process's request, and a page's window.open opens a Peek.) ----
 async function pageTargets() {
   try {
     const [port, path] = (await readFile(join(profileDir, 'DevToolsActivePort'), 'utf8')).trim().split('\n');
@@ -213,20 +224,29 @@ async function makeTodayTabs(each = 3) {
   for (let k = 1; k < 4; k++) { await closeWindows(k); await openWindow(k); }  // (real windows, as the person has: the first pull's own are never shown)
   const got = await pageTargets();
   const contexts = [...new Set(got.list.map(t => t.browserContextId))];
+  // A Profile's blank tab is sent to a page of links, and each link is clicked with Command held: a background tab of that Profile, as the person makes one.
+  const refused = [];
   for (const [c, context] of contexts.entries()) {
-    const target = got.list.find(t => t.browserContextId === context);
-    const {sessionId} = await got.cdp.send('Target.attachToTarget', {targetId: target.targetId, flatten: true});
-    for (let n = 0; n < each; n++) {
-      const path = `/today/${c}/${n}`;
-      await got.cdp.send('Runtime.evaluate', {expression: `window.open(${JSON.stringify(siteOrigin + path)}, '_blank', 'noopener')`, userGesture: true}, sessionId);
-      todayMade.push(path);
-      await pause(700);
-    }
+    const target = got.list.find(t => t.browserContextId === context && (t.url === 'about:blank' || /^(chrome|crescent):\/\/(newtab|new-tab-page)/.test(t.url)));
+    if (!target) { refused.push('no blank tab'); continue; }
+    try {
+      const {sessionId} = await got.cdp.send('Target.attachToTarget', {targetId: target.targetId, flatten: true});
+      await got.cdp.send('Page.enable', {}, sessionId);
+      await got.cdp.send('Page.navigate', {url: `${siteOrigin}/links/${c}?n=${each}`}, sessionId);
+      await pause(1500);
+      for (let n = 0; n < each; n++) {
+        const point = (await got.cdp.send('Runtime.evaluate', {expression: `(() => { const r = document.getElementById('l${n}').getBoundingClientRect(); return {x: r.x + 5, y: r.y + 5}; })()`, returnByValue: true}, sessionId)).result.value;
+        for (const type of ['mousePressed', 'mouseReleased']) await got.cdp.send('Input.dispatchMouseEvent', {type, ...point, button: 'left', clickCount: 1, modifiers: 4}, sessionId);
+        todayMade.push(`/today/${c}/${n}`);
+        await pause(900);
+      }
+    } catch (error) { refused.push(String(error.message).slice(0, 120)); }
   }
+  if (refused.length) log('Today pages refused:', refused.join(' | '));
   got.cdp.close();
   await pause(5000);
   const open = await openTabs();
-  record('setup', `Today tabs opened in ${contexts.length} Profiles`, contexts.length === 4 && todayMade.every(p => open.includes(p)), `${open.length} of ${todayMade.length}`);
+  record('setup', `Today tabs opened in ${contexts.length} Profiles`, contexts.length === 4 && todayMade.length === 4 * each && todayMade.every(p => open.includes(p)), `${todayMade.filter(p => open.includes(p)).length} of ${todayMade.length}, ${contexts.length} Profiles with a window`);
 }
 async function todayCheck(scenarioName) {
   for (let k = 0; k < 4; k++) if (closedProfiles.has(k)) await openWindow(k);
@@ -434,8 +454,8 @@ const specOf = (what, k, round = 0) => {
     note: () => added.set(url, k), test: live => [...live.values()].some(n => n.type === 'pin' && urlOf(n) === url), disk: c => JSON.stringify(c.kept_pins ?? []).includes(url)}; }
   if (what === 'rename') { const name = `${NAMES[k]} renamed ${Math.floor(Math.random() * 1000)}`; return {edit: [{op: 'rename', type: 'space', id: lib[k].space, profile: H[k], name}], test: live => nameOf(live.get(lib[k].space) ?? {}) === name,
     disk: c => JSON.stringify(c.workspace_registry ?? {}).includes(name)}; }
-  if (what === 'move') { const id = pickPin(k, 6 + 20 * round), to = lib[k].folders[round] ?? lib[k].space; return {edit: [{op: 'move', type: 'pin', id, profile: H[k], parent: to}], test: live => live.get(id)?.parent === to}; }
-  if (what === 'unpin') { const id = pickPin(k, 11 + 20 * round); return {edit: [{op: 'remove', type: 'pin', id, profile: H[k]}], note: () => expectedGone.add(id), test: live => !live.has(id),
+  if (what === 'move') { const id = pickPin(k, 6 + 18 * round), to = lib[k].folders[round] ?? lib[k].space; return {edit: [{op: 'move', type: 'pin', id, profile: H[k], parent: to}], test: live => live.get(id)?.parent === to}; }
+  if (what === 'unpin') { const id = pickPin(k, 12 + 18 * round); return {edit: [{op: 'remove', type: 'pin', id, profile: H[k]}], note: () => expectedGone.add(id), test: live => !live.has(id),
     disk: c => !(c.kept_pins ?? []).some(p => id.endsWith(p.id))}; }
   if (what === 'delete-folder') { const f = lib[k].folders.at(-1 - round); return {edit: [{op: 'remove', type: 'folder', id: f, profile: H[k]}], before: async () => descendants((await hubLive()).live, f), test: live => !live.has(f),
     disk: c => !JSON.stringify(c.sidebar_folders ?? {}).includes(f.split('_')[1])}; }
@@ -496,10 +516,10 @@ const scenarios = {
       const id = `${H[k]}_${randomUUID()}`; ids.push(id);
       ops.push(create(id, 'pin', lib[k].space, pos(9000 + k), {url: `https://example.com/b/${k}`, title: `B added ${k}`}));
       ops.push({op: 'node.setMeta', id: lib[k].space, meta: {name: `${NAMES[k]} by B`}});
-      const r = lib[k].pins[2], d = lib[k].pins[4];
+      const r = lib[k].pins[3], d = lib[k].pins[9];
       ops.push({op: 'node.setContent', id: r, content: {url: `https://example.com/b/renamed/${k}`, title: `B renamed ${k}`}}); renamed.push([r, `https://example.com/b/renamed/${k}`]);
       ops.push({op: 'node.trash', id: d, pos: markPos('b' + k + randomUUID().slice(0, 6), H[k])}); deleted.push(d); expectedGone.add(d);
-      if (lib[k].folders.length) { const m = lib[k].pins[8]; const to = lib[k].folders[0]; ops.push({op: 'node.move', id: m, parent: to, pos: pos(9900 + k)}); moved.push([m, to]); }
+      if (lib[k].folders.length) { const m = lib[k].pins[21]; const to = lib[k].folders[0]; ops.push({op: 'node.move', id: m, parent: to, pos: pos(9900 + k)}); moved.push([m, to]); }
     }
     command(ops);
     await pause(30000);
@@ -528,7 +548,7 @@ const scenarios = {
     if (closedProfiles.has(1)) await openWindow(1);
     await edit([{op: 'create', type: 'pin', id: randomUUID(), profile: H[1], parent: lib[1].space, url: 'https://example.com/offline/a', title: 'Added on A offline'}]);
     added.set('https://example.com/offline/a', 1);
-    const gone = lib[1].pins[13];
+    const gone = lib[1].pins[33];
     await edit([{op: 'remove', type: 'pin', id: gone, profile: H[1]}]);
     expectedGone.add(gone);
     await pause(1000);
@@ -560,7 +580,7 @@ const scenarios = {
     await compare('two-computers', 120000);
     // And the other way: B has no window of Profile 1, A removes and pins there and closes it; B opens it afterwards.
     await editB([{op: 'close-windows', profile: await folderOfB(1)}]).catch(() => {});
-    const gone = lib[1].pins[17], url = 'https://example.com/on-a/after-b-closed';
+    const gone = lib[1].pins[36], url = 'https://example.com/on-a/after-b-closed';
     await edit([{op: 'create', type: 'pin', id: randomUUID(), profile: H[1], parent: lib[1].space, url, title: 'Pinned on A'}, {op: 'remove', type: 'pin', id: gone, profile: H[1]}]);
     added.set(url, 1); expectedGone.add(gone);
     await pause(1000);
