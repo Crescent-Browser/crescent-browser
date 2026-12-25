@@ -147,12 +147,6 @@ std::vector<RegistryKey> MacHiddenKeys() {
       if (key && key->modifiers() != 0 && !(key->modifiers() & ui::EF_FUNCTION_DOWN)) keys.push_back({*number, *key});
     }
   }
-  // A greyed menu item takes no key, so these are reached only while the holder cannot run.
-  for (const config::MacFallbackKey& fallback : config::MacFallbackKeys()) {
-    const auto number = CommandNumber(fallback.id);
-    const auto key = ReadChord(fallback.chord, config::Os::kMac);
-    if (number && key) keys.push_back({*number, *key});
-  }
   return keys;
 }
 
