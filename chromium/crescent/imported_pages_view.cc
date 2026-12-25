@@ -5,6 +5,7 @@
 #include "crescent/browser_import.h"
 #include "crescent/other_device_file_policy.h"
 #include "crescent/imported_state.h"
+#include "crescent/removal_prefs.h"
 #include "crescent/split_layout.h"
 #include "crescent/split_row_policy.h"
 #include "crescent/sidebar_keys.h"
@@ -222,7 +223,7 @@ void RemoveImported(base::WeakPtr<BrowserWindowInterface> window,std::string id)
         // Re-read after native unpin observers; do not overwrite their changes.
         library=prefs->GetDict(kImportedLibraryPref).Clone();
         // (The reparenting of a split row's other pages is committed with the removal, not lost with the working copy.)
-        if(ApplyRemovedRow(library,id,removed)) prefs->SetDict(kImportedLibraryPref,std::move(library));
+        if(ApplyRemovedRow(library,id,removed)) SetImportedLibrary(prefs,std::move(library),removals::Why::kPersonDeleted);
         RefreshSpaces(window.get(),false);
       },window,id),ui::DialogModel::Button::Params().SetLabel(u"Remove"))
       .AddCancelButton(base::DoNothing()).Build();

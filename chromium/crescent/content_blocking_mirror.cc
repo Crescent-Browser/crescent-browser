@@ -31,6 +31,7 @@
 #include "extensions/browser/api/storage/storage_area_namespace.h"
 #include "extensions/browser/api/storage/storage_frontend.h"
 #include "extensions/browser/disable_reason.h"
+#include "extensions/browser/extension_prefs.h"
 #include "extensions/browser/extension_registrar.h"
 #include "extensions/browser/extension_registry.h"
 #include "extensions/browser/extension_registry_observer.h"
@@ -58,7 +59,7 @@ class Mirror : public base::SupportsUserData::Data, public extensions::Extension
     local_.Add(kBlockCookieBannersPref, base::BindRepeating(&Mirror::Changed, base::Unretained(this)));
     profile_.Init(user_prefs::UserPrefs::Get(context));
     profile_.Add(kBlockingSitesOffPref, base::BindRepeating(&Mirror::Changed, base::Unretained(this)));
-    if (BlockingPackId().empty()) {  // dormant: the floor alone, as if the pack did not exist
+    if (BlockingPackId().empty()) {  // no pack is pinned: the floor alone, as if the pack did not exist
       Write();
       return;
     }
@@ -76,6 +77,11 @@ class Mirror : public base::SupportsUserData::Data, public extensions::Extension
   bool Available() const { return !detached_ && registry_ && registry_->enabled_extensions().Contains(kBlockingExtensionId); }
 
   base::CallbackListSubscription AddAvailabilityCallback(base::RepeatingClosure callback) { return availability_.Add(std::move(callback)); }
+
+  std::string PackInCharge() const {
+    const extensions::Extension* pack = ThePack();
+    return pack && handover_.pack_blocks() ? pack->VersionString() : std::string();
+  }
 
   std::optional<ContentBlockingWrite> LastWrite() const {
     if (seq_ == 0) return std::nullopt;
@@ -122,11 +128,14 @@ class Mirror : public base::SupportsUserData::Data, public extensions::Extension
   }
 
  private:
-  // The switch is the whole browser's and may have gone off while this Profile was closed: that took the pack out of charge here too (blocking_handover.h).
+  // The switch is the whole browser's and may have gone off while this Profile was closed: that took the pack out of charge here too (blocking_handover.h). And a pack that is not
+  // installed blocks nothing, whatever was so last time: an older Crescent may have taken it away in between, for example.
   static bool PackBlockedLastTime(content::BrowserContext* context, PrefService* local_state) {
     if (BlockingPackId().empty()) return false;
     PrefService* prefs = user_prefs::UserPrefs::Get(context);
-    if (prefs->GetBoolean(kBlockingPackBlocksPref) && !AdsAndTrackersBlocked(local_state)) prefs->SetBoolean(kBlockingPackBlocksPref, false);
+    if (!prefs->GetBoolean(kBlockingPackBlocksPref)) return false;
+    const bool installed = extensions::ExtensionPrefs::Get(context)->GetInstalledExtensionInfo(BlockingPackId()).has_value();
+    if (!installed || !AdsAndTrackersBlocked(local_state)) prefs->SetBoolean(kBlockingPackBlocksPref, false);
     return prefs->GetBoolean(kBlockingPackBlocksPref);
   }
 
@@ -314,6 +323,11 @@ base::CallbackListSubscription SubscribeToContentBlockingAvailability(content::B
   AttachContentBlockingMirror(context, local_state);
   auto* mirror = MirrorOf(context);
   return mirror ? mirror->AddAvailabilityCallback(std::move(on_change)) : base::CallbackListSubscription();
+}
+
+std::string BlockingPackInCharge(content::BrowserContext* context) {
+  auto* mirror = MirrorOf(context);
+  return mirror ? mirror->PackInCharge() : std::string();
 }
 
 std::optional<ContentBlockingWrite> LastContentBlockingWrite(content::BrowserContext* context) {

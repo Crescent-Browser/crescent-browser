@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "crescent/profile_delete_policy.h"
+#include "crescent/removal_markers.h"
 #include "crescent/window_pins_policy.h"
 
 class BrowserWindowInterface;
@@ -129,13 +130,18 @@ struct RetainedPin {
   // Its snooze as the Profile knows it (crescent/snooze_policy.h): 0 awake, else the wake time in milliseconds since the Unix epoch (a due pin keeps its time until it is opened, dismissed
   // or woken). Kept with the pin so that a tab made from it again is asleep as it was, and so that phone sync can tell a pin that sleeps from one that was never snoozed.
   int64_t snooze_until_ms = 0;
+  // Where the pin belongs when its tab stands somewhere else only because that place was gone at a start (PinsToBringBack put it at the top of a Space): its own Space and folder. Kept with the pin, so that it
+  // survives restarts; empty for a pin that stands where it belongs. It ends when the pin is moved (the tab no longer stands where it was put).
+  std::string own_space, own_folder;
 };
 
 // A retained pin as a Space's move gives it to the receiving Profile and compares it before the old Profile loses it: every field the Profile keeps. Every member is bound by name, so a field added
 // to RetainedPin stops this compiling until it is taken here (and in space_menu.cc's capture, which builds the pin to create from the same fields).
 inline PinRecord RetainedPinRecord(const RetainedPin& pin, size_t position) {
-  const auto& [identity, space, folder, url, title, name, emoji, added_ms, split, favorite, snooze_until_ms] = pin;
+  const auto& [identity, space, folder, url, title, name, emoji, added_ms, split, favorite, snooze_until_ms, own_space, own_folder] = pin;
   (void)space;
+  (void)own_space;
+  (void)own_folder;
   (void)split;  // (the split view is compared as a membership, with the Space's other splits: MoveContent::splits)
   PinRecord record;
   record.identity = identity;
@@ -159,24 +165,37 @@ inline PinRecord RetainedPinRecord(const RetainedPin& pin, size_t position) {
 std::optional<std::vector<RetainedPin>> RetainedProfilePins(Profile* profile);
 // Every record the Profile keeps, one whose identity an open tab holds included (RetainedProfilePins leaves that one for the reader to take from the window): what is asked when the tab is about to be closed.
 std::vector<RetainedPin> SavedProfilePins(Profile* profile);
-// The page of the pin `identity` stays open as an ordinary tab and is about to be given another identity: noted with the pin's removal (kUnpinnedTabsPref), so that a
-// restore after a crash brings the tab back.
-void NotePinLeftOpen(content::WebContents* contents, const std::string& identity);
-// Whether session restore brought a pin of the Profile back under an identity that the pass still to run may swap for the saved one (kept_pins.h: PutBackMayRename). What
-// sends or applies the Profile's pins waits, as it does while the Profile is restoring: the Hub would get the pin twice, and then one of the two in its Trash.
-bool RestoredPinsAwaitPutBack(Profile* profile);
-// The identities of the pins removed from the Profile here (workspace_registry.h: kRemovedPinsPref), those not yet written included.
+// The identities of the pins an older build noted as removed from the Profile (workspace_registry.h: kRemovedPinsPref). No longer written: a removal is a marker (removal_prefs.h).
 std::set<std::string> RemovedProfilePins(Profile* profile);
+// The markers of the pins removed here that the Profile's preferences do not hold yet (the next pass of the kept pins writes them).
+std::vector<removals::Marker> PendingPinMarkers(Profile* profile);
 // The layout of a split view the Profile keeps pins of, by the id a RetainedPin's `split` names it by; nullopt when it keeps none.
 std::optional<split_tabs::SplitTabVisualData> RetainedSplitLayout(Profile* profile, const std::string& split);
 
 // The person deleted a Space (`space`), or a folder and its subfolders (`folders`, `space` empty): the pins there were closed on purpose, which is not a window lacking them, so the
 // Profile no longer keeps them (they would otherwise read as pins whose Space has gone and be moved to another Space instead of trashed).
-void ForgetRetainedPins(Profile* profile, std::string_view space, const std::set<std::string>& folders);
+void ForgetRetainedPins(Profile* profile, std::string_view space, const std::set<std::string>& folders, removals::Why why);
+
+// Reports of pin changes made while this is alive carry its reason (every pane of a split view, every deferred report): an unpin made by the apply round or by a Space's deletion is not the person's. A report
+// made with none alive is the person's own unpin in a window.
+class ScopedPinReason {
+ public:
+  explicit ScopedPinReason(removals::Why why);
+  ~ScopedPinReason();
+  ScopedPinReason(const ScopedPinReason&) = delete;
+  ScopedPinReason& operator=(const ScopedPinReason&) = delete;
+
+ private:
+  std::optional<removals::Why> previous_;
+};
+
+// A pin the start put back in another place than the one it had, because its folder or Space was gone (PinsToBringBack): the kept pin remembers its own place (RetainedPin::own_space, own_folder) while its tab
+// stands where it was put, so that sync does not read it for a move the person made (the Hub still has it where it was), also after restarts. It ends when the pin is anywhere else, whoever moved it.
+void NotePinPutElsewhere(Profile* profile, const std::string& identity, const std::string& own_space, const std::string& own_folder, const std::string& space, const std::string& folder);
 
 // One pin the person closed on purpose, by a command that does it for them (deleting a Space or a folder, moving a Space to another Profile, a feed item that has left its folder): it is
 // no longer one of the Profile's pins either.
-void ForgetRetainedPin(Profile* profile, const std::string& identity);
+void ForgetRetainedPin(Profile* profile, const std::string& identity, removals::Why why);
 // The same for the reports of that pin still waiting for the pass (NotifyPinChanged) whose page has gone and that say it is a pin (an edit made just before its window closed): the pass would read
 // them as the person's word and make the pin the Profile's again beside the open tab it became. A report of the unpin itself, and one whose page is still open, stay (window_pins_policy.h).
 void ForgetQueuedPinReports(Profile* profile, const std::string& identity);
@@ -188,7 +207,7 @@ void RehomeRetainedPins(Profile* profile, std::string_view from, std::string_vie
 // The same, for a pinned tab about to be closed by such a command. A page with a beforeunload handler stays, still pinned, until it or the person answers ("Leave site?"), and a pin a
 // window holds that the Profile does not keep is kept again (RetainPin): so the tab is marked as closing, the pin is forgotten now and again when the page is gone, and the person
 // keeping the page ("Stay") makes it an ordinary pin again.
-void ForgetPinWhenClosed(content::WebContents* contents);
+void ForgetPinWhenClosed(content::WebContents* contents, removals::Why why);
 
 // Whether a pinned tab is being closed that way and has not been kept: what the Profile has pinned leaves it out.
 bool IsPinClosing(content::WebContents* contents);

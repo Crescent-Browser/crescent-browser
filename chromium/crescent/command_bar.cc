@@ -2,6 +2,7 @@
 #include "crescent/subtle_scroll.h"
 #include "crescent/content_blocking_site.h"
 #include "crescent/command_bar.h"
+#include "crescent/link_copy.h"
 #include "crescent/last_tab_navigation.h"
 
 #include "chrome/browser/ui/color/chrome_color_id.h"
@@ -351,6 +352,15 @@ GURL PageURL(tabs::TabInterface* tab) {
   }
   GURL url = contents->GetLastCommittedURL();
   if (url.is_empty()) url = contents->GetVisibleURL();
+  if (url.is_empty() && tab->IsPinned()) url = SavedURL(contents);
+  return url;
+}
+
+// The address the bar starts with for the page: the one the page bar shows (a page that is loading shows its new address), and an unloaded pin's saved one.
+GURL ShownPageURL(tabs::TabInterface* tab) {
+  auto* contents = tab->GetContents();
+  if (tab->IsPinned() && (IsStashed(contents) || IsPinUnloaded(tab))) return PageURL(tab);
+  GURL url = ShownAddress(contents->GetVisibleURL(), contents->GetLastCommittedURL());
   if (url.is_empty() && tab->IsPinned()) url = SavedURL(contents);
   return url;
 }
@@ -1032,6 +1042,8 @@ class CommandBar : public AutocompleteController::Observer,
   void AppendZeroStateRows(std::vector<Row>* rows);
   void AppendTypedRows(std::vector<Row>* rows);
   Row MatchRow(const AutocompleteMatch& match) const;
+  AutocompleteMatch SiteMatch(const GURL& page, const std::string& site) const;
+  std::optional<AutocompleteMatch> TypedSearch(TemplateURLService* service) const;
   Row TabRow(tabs::TabInterface* tab, bool zero_state) const;
   std::vector<Row> ActionRows(std::u16string_view query, size_t limit,
                               std::vector<int>* scores) const;
@@ -1171,7 +1183,7 @@ CommandBar::CommandBar(CommandBarHost* host, BrowserWindowInterface* browser,
       accent_((Palette() = MakePalette(browser)).accent),
       scheme_classifier_(browser->GetProfile()) {
   if (mode_ == Mode::kCurrentURL && targets_.target) {
-    const GURL url = PageURL(targets_.target.get());
+    const GURL url = ShownPageURL(targets_.target.get());
     if (!IsNewTabLike(url)) prefill_ = DisplayURL(url);
   }
   user_text_ = prefill_;
@@ -1440,7 +1452,7 @@ void CommandBar::StartQuery(bool prevent_inline) {
     input_.set_allow_exact_keyword_match(false);
   }
   if (mode_ == Mode::kCurrentURL && targets_.target) {
-    input_.set_current_url(PageURL(targets_.target.get()));
+    input_.set_current_url(ShownPageURL(targets_.target.get()));
     input_.set_current_title(TabTitle(targets_.target.get()));
   }
   autocomplete_->Start(input_);
@@ -1450,6 +1462,54 @@ void CommandBar::OnResultChanged(AutocompleteController* controller, bool) {
   if (closing_ || !field_) return;
   BuildRows();
   MaybeInlineAutocomplete();
+}
+
+// Whether a suggestion is a page the person has been on or kept, and not one the search engine proposes.
+bool IsOwnPage(const AutocompleteMatch& match) {
+  using Type = AutocompleteMatch::Type;
+  switch (match.type) {
+    case Type::kHistoryUrl:
+    case Type::kHistoryTitle:
+    case Type::kHistoryBody:
+    case Type::kHistoryKeyword:
+    case Type::kBookmarkTitle:
+    case Type::kOpenTab:
+      return true;
+    default:
+      return false;
+  }
+}
+
+// The search for what was typed, with the default engine, as Chromium's own row for it is.
+std::optional<AutocompleteMatch> CommandBar::TypedSearch(TemplateURLService* service) const {
+  const TemplateURL* engine = service ? service->GetDefaultSearchProvider() : nullptr;
+  if (!engine || !engine->SupportsReplacement(service->search_terms_data())) return std::nullopt;
+  std::u16string terms;
+  base::TrimWhitespace(user_text_, base::TRIM_ALL, &terms);
+  AutocompleteMatch match;
+  match.type = AutocompleteMatch::Type::kSearchWhatYouTyped;
+  match.relevance = kCommandBarSearchScore;
+  match.keyword = engine->keyword();
+  match.search_terms_args = std::make_unique<TemplateURLRef::SearchTermsArgs>(terms);
+  match.destination_url = GURL(engine->url_ref().ReplaceSearchTerms(*match.search_terms_args, service->search_terms_data(), nullptr));
+  if (!match.destination_url.is_valid()) return std::nullopt;
+  match.contents = match.fill_into_edit = terms;
+  match.contents_class.emplace_back(0, ACMatchClassification::NONE);
+  match.transition = ui::PAGE_TRANSITION_GENERATED;
+  return match;
+}
+
+// The site itself, when the person has pages of it and none is its first page: "youtube" with pinned videos only. Opened from here it is typed, so from then on the history offers it.
+AutocompleteMatch CommandBar::SiteMatch(const GURL& page, const std::string& site) const {
+  AutocompleteMatch match;
+  match.type = AutocompleteMatch::Type::kHistoryUrl;
+  match.destination_url = WithoutUserInfo(page).GetWithEmptyPath();  // (never with a name or password of the page it comes from: the row is learned)
+  match.contents = base::UTF8ToUTF16(site);
+  match.contents_class.emplace_back(0, ACMatchClassification::URL);
+  match.fill_into_edit = match.contents;
+  match.transition = ui::PAGE_TRANSITION_TYPED;
+  if (match.contents.starts_with(base::i18n::ToLower(user_text_))) match.inline_autocompletion = match.contents.substr(user_text_.size());
+  return match;
 }
 
 Row CommandBar::MatchRow(const AutocompleteMatch& match) const {
@@ -1484,6 +1544,8 @@ Row CommandBar::TabRow(tabs::TabInterface* tab, bool zero_state) const {
   if (tab->IsPinned()) {
     const bool stashed = IsStashed(tab->GetContents()) || IsPinUnloaded(tab);
     row.detail = stashed ? Joined(u"Stashed", space) : (space.empty() ? HostLabel(PageURL(tab)) : space);
+    // Found by typing: its site too, which may be all that matched ("youtube" finds a video with a name of its own).
+    if (!zero_state && (stashed || !space.empty())) row.detail = Joined(HostLabel(PageURL(tab)), row.detail);
     row.hint = stashed ? kOpenHint : kSwitchHint;
   } else {
     row.detail = zero_state ? Joined(space, Ago(tab->GetContents()->GetLastActiveTime()))
@@ -1750,6 +1812,17 @@ void CommandBar::AppendTypedRows(std::vector<Row>* rows) {
   auto* model = browser_->GetTabStripModel();
   std::vector<Row> candidates;
   std::vector<int> scores;
+  // The sites that what was typed is the beginning of: how many pages of each the person has, and one of them (a secure one if there is one).
+  std::map<std::string, int> site_pages;
+  std::map<std::string, GURL> site_page;
+  const auto note_site = [&](const GURL& url) {
+    const std::string site = scoped ? std::string() : CommandBarSite(query, url);
+    if (site.empty()) return site;
+    ++site_pages[site];
+    GURL& page = site_page[site];
+    if (!page.is_valid() || (url.SchemeIs("https") && !page.SchemeIs("https"))) page = url;
+    return site;
+  };
   std::map<const tabs::TabInterface*, size_t> by_tab;
   auto add_tab = [&](tabs::TabInterface* tab, int score) {
     // Either page of a split view is that split view: one result, scored by its best page.
@@ -1823,6 +1896,7 @@ void CommandBar::AppendTypedRows(std::vector<Row>* rows) {
   // "Switch to Tab" for that tab instead of a duplicate "Open" row.
   auto* service = TemplateURLServiceFactory::GetForProfile(browser_->GetProfile());
   bool first = true;
+  std::optional<size_t> search;  // the row that searches for what was typed
   auto scope_row = [](const KeywordChoice& choice) {
     Row row;
     row.kind = RowKind::kScope;
@@ -1847,6 +1921,15 @@ void CommandBar::AppendTypedRows(std::vector<Row>* rows) {
         candidates.push_back(scope_row(*choice));
         scores.push_back(match.relevance);
       }
+      continue;
+    }
+    // The search for what was typed keeps its own row, whatever kind it comes as (a search made before comes as history) and also when its results are open in a tab.
+    if (!scoped && AutocompleteMatch::IsSearchType(match.type) && match.type != AutocompleteMatch::Type::kSearchOtherEngine && !match.from_keyword && CommandBarFold(match.contents) == query) {
+      if (search) continue;  // the same search again ("YouTube, video sharing company")
+      search = candidates.size();
+      candidates.push_back(MatchRow(match));
+      scores.push_back(match.relevance);
+      first = false;
       continue;
     }
     int score = match.relevance;
@@ -1891,8 +1974,51 @@ void CommandBar::AppendTypedRows(std::vector<Row>* rows) {
     }
     // A typed address of a page of a split view not made yet gives that split view (above), not also a plain row that would open the page alone.
     if (std::ranges::any_of(pending_split_urls, [&](const std::string& url) { return SameURL(match.destination_url, GURL(url)); })) continue;
+    if (IsOwnPage(match)) note_site(match.destination_url);
     candidates.push_back(MatchRow(match));
     scores.push_back(score);
+  }
+  // Chromium leaves the search out now and then (its suggestions may rank it away): the bar always has one.
+  if (!scoped && !search && !query.empty() && !user_text_.starts_with(u"@")) {
+    if (const auto match = TypedSearch(service)) {
+      search = candidates.size();
+      candidates.push_back(MatchRow(*match));
+      scores.push_back(match->relevance);
+    }
+  }
+  // The site whose name was typed has a row of its own, and its other pages do not fill the list (command_bar_rank.h).
+  if (!scoped) {
+    std::vector<std::string> pages(candidates.size());
+    for (size_t i = 0; i < candidates.size(); ++i) {
+      const Row& row = candidates[i];
+      // A split view is a page of the site when either of its pages is.
+      std::vector<GURL> urls = row.split_favicon_urls;
+      if ((row.kind == RowKind::kPin || row.kind == RowKind::kTab) && row.tab) {
+        if (row.tab->IsSplit()) for (auto* page : SplitPages(row.tab.get())) urls.push_back(PageURL(page));
+        else urls.push_back(PageURL(row.tab.get()));
+      }
+      for (const GURL& url : urls)
+        if (pages[i].empty()) pages[i] = note_site(url);
+    }
+    const auto [site, score] = CommandBarBestSite(query, site_pages);
+    if (!site.empty()) {
+      bool listed = false;
+      for (size_t i = 0; i < candidates.size(); ++i) {
+        const Row& row = candidates[i];
+        const bool page = (row.kind == RowKind::kPin || row.kind == RowKind::kTab) && row.tab && !row.tab->IsSplit();
+        if (!page && (row.kind != RowKind::kMatch || AutocompleteMatch::IsSearchType(row.match.type))) continue;
+        if (!CommandBarIsSitePage(page ? PageURL(row.tab.get()) : row.match.destination_url, site)) continue;
+        scores[i] = std::max(scores[i], score);
+        pages[i].clear();
+        listed = true;
+      }
+      if (!listed) {
+        candidates.push_back(MatchRow(SiteMatch(site_page[site], site)));
+        scores.push_back(score);
+        pages.emplace_back();
+      }
+    }
+    CommandBarThinSites(&scores, pages);
   }
   // Crescent's own @ scopes, offered as "@" is typed.
   if (!scoped && user_text_.starts_with(u"@"))
@@ -1905,6 +2031,7 @@ void CommandBar::AppendTypedRows(std::vector<Row>* rows) {
   // Actions only when the typed text matches them. The best action and the
   // best Space or folder always keep a row (they come first in their lists).
   std::vector<size_t> reserved;
+  if (search) reserved.push_back(*search);
   std::vector<int> action_scores;
   auto actions = scoped ? std::vector<Row>() : ActionRows(query, 3, &action_scores);
   if (!actions.empty()) reserved.push_back(candidates.size());
@@ -1920,8 +2047,9 @@ void CommandBar::AppendTypedRows(std::vector<Row>* rows) {
     candidates.push_back(std::move(places[i]));
     scores.push_back(place_scores[i]);
   }
-  for (size_t index : CommandBarMergeOrderKeeping(scores, max_rows_, reserved))
-    rows->push_back(std::move(candidates[index]));
+  std::vector<size_t> order = CommandBarMergeOrderKeeping(scores, max_rows_, reserved);
+  if (search) CommandBarKeepSearchNear(&order, *search);
+  for (size_t index : order) rows->push_back(std::move(candidates[index]));
 }
 
 void CommandBar::BuildRows() {
@@ -2011,6 +2139,8 @@ void CommandBar::MaybeInlineAutocomplete() {
     const auto* match = autocomplete_->result().default_match();
     if (match && match->destination_url == rows_[0].match.destination_url)
       completion = match->inline_autocompletion;
+    else if (!rows_[0].match.provider)  // the bar's own row for a site (SiteMatch)
+      completion = rows_[0].match.inline_autocompletion;
   }
   if (!shown.empty() && field_->GetText() == user_text_ + shown) {
     if (shown == completion) {

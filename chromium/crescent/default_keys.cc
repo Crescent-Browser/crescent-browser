@@ -137,7 +137,8 @@ std::vector<RegistryKey> MacHiddenKeys() {
     if (!number) continue;
     const bool menu_runs_first = std::ranges::find(kMacMenuKeyCommands, command.id) != std::end(kMacMenuKeyCommands) && !MacMenuOnlyShowsKey(*number);
     const auto chords = config::SplitChords(command.macos);
-    for (size_t i = menu_runs_first ? 1 : 0; i < chords.size(); ++i) {
+    const bool also_hidden = std::ranges::find(kMacMenuKeysAlsoHidden, command.id) != std::end(kMacMenuKeysAlsoHidden);
+    for (size_t i = menu_runs_first && !also_hidden ? 1 : 0; i < chords.size(); ++i) {
       if (std::ranges::any_of(kMacKeysTheMenuAnswers,
                               [&](const MenuAnswersKey& menu) { return menu.id == command.id && menu.chord == chords[i]; })) {
         continue;
@@ -146,12 +147,6 @@ std::vector<RegistryKey> MacHiddenKeys() {
       // A key held with nothing is GetAcceleratorList's, and the hidden table cannot name Fn.
       if (key && key->modifiers() != 0 && !(key->modifiers() & ui::EF_FUNCTION_DOWN)) keys.push_back({*number, *key});
     }
-  }
-  // A greyed menu item takes no key, so these are reached only while the holder cannot run.
-  for (const config::MacFallbackKey& fallback : config::MacFallbackKeys()) {
-    const auto number = CommandNumber(fallback.id);
-    const auto key = ReadChord(fallback.chord, config::Os::kMac);
-    if (number && key) keys.push_back({*number, *key});
   }
   return keys;
 }

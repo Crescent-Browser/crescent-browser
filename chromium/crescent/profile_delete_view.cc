@@ -445,8 +445,9 @@ State ReadState(Profile* profile) {
   state.content.spaces.insert(state.spaces.begin(), state.spaces.end());
   if (state.spaces.empty()) state.content.spaces.insert("(an empty Home)");
   if (const base::ListValue* records = prefs->GetDict(kSidebarFoldersPref).FindList("folders")) {
-    for (const base::Value& record : *records) {
-      if (const std::string* id = record.GetDict().FindString("id")) state.content.folders.insert(*id);
+    for (const base::Value& value : *records) {
+      const base::DictValue* record = value.GetIfDict();
+      if (const std::string* id = record ? record->FindString("id") : nullptr) state.content.folders.insert(*id);
     }
   }
   state.content.pins = std::move(pin_ids);

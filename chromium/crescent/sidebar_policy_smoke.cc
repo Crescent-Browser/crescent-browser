@@ -57,6 +57,7 @@
 #include "crescent/split_widths.h"
 #include "crescent/start_page_policy.h"
 #include "crescent/subtle_scroll_policy.h"
+#include "crescent/row_rename_policy.h"
 #include "crescent/sidebar_drop_resolver.h"
 #include "crescent/sidebar_row_drop.h"
 #include "crescent/sidebar_visible_band.h"
@@ -4832,6 +4833,21 @@ void WindowPinsSync() {
     CHECK(PinReportReplaces(PinChangeKind::kPinnedHere, true, PinChangeKind::kPin, false));
     CHECK(PinReportReplaces(PinChangeKind::kPinnedHere, true, PinChangeKind::kEdit, true));
   }
+  {
+    // Review 2: a cancelled close leaves nothing behind; the newest attempt's own pin and reason count, in both orders.
+    using crescent::removals::Why;
+    crescent::PinClosingState a;
+    a.Begin("pin-1", Why::kApplied);
+    a.Cancel();
+    CHECK(!a.Gone());
+    a.Begin("pin-2", Why::kPersonDeleted);  // the person's attempt after another computer's was cancelled
+    CHECK(a.Gone() && a.Gone()->first == "pin-2" && a.Gone()->second == Why::kPersonDeleted);
+    crescent::PinClosingState b;
+    b.Begin("pin-1", Why::kPersonDeleted);
+    b.Cancel();
+    b.Begin("pin-1", Why::kApplied);  // another computer's attempt after the person's was cancelled
+    CHECK(b.Gone() && b.Gone()->second == Why::kApplied && !crescent::removals::WritesMarker(b.Gone()->second));
+  }
   std::cout << "WINDOW_PINS_SYNC_PASS\n";
   // A split view's row (crescent/split_row.h).
   {
@@ -5705,32 +5721,130 @@ void MoveToPolicy() {
   CHECK(crescent::MoveRecentFor({}, live).empty());
   // The Move To submenu's Space entries. A pin in Work's Clients folder:
   crescent::MoveFacts pin;
+  pin.profile = "P1";
   pin.space = "work";
   pin.folder = "clients";
   pin.any_pinned = pin.all_pinned = true;
-  CHECK(crescent::MovePinTopEnabled(pin, "work", false));       // in a folder: the top level of its Space is a move
-  CHECK(crescent::MovePinTopEnabled(pin, "home", false));
-  CHECK(!crescent::MoveKeepTodayShown(pin, "home", false));     // a pin never goes back to Today
-  CHECK_EQ(crescent::MoveCurrentFolder(pin, "work"), std::string("clients"));
-  CHECK_EQ(crescent::MoveCurrentFolder(pin, "home"), std::string());
+  CHECK(crescent::MovePinTopEnabled(pin, "P1", "work", false));       // in a folder: the top level of its Space is a move
+  CHECK(crescent::MovePinTopEnabled(pin, "P1", "home", false));
+  CHECK(!crescent::MoveKeepTodayShown(pin, "P1", "home", false));     // a pin never goes back to Today
+  CHECK_EQ(crescent::MoveCurrentFolder(pin, "P1", "work"), std::string("clients"));
+  CHECK_EQ(crescent::MoveCurrentFolder(pin, "P1", "home"), std::string());
   // A pin already at the top level of Work: nothing to move, unless it is to be reminded.
   crescent::MoveFacts top = pin;
   top.folder.clear();
-  CHECK(!crescent::MovePinTopEnabled(top, "work", false));
-  CHECK(crescent::MovePinTopEnabled(top, "work", true));
-  CHECK(crescent::MovePinTopEnabled(top, "home", false));
+  CHECK(!crescent::MovePinTopEnabled(top, "P1", "work", false));
+  CHECK(crescent::MovePinTopEnabled(top, "P1", "work", true));
+  CHECK(crescent::MovePinTopEnabled(top, "P1", "home", false));
   // A Today tab: "Keep in Today" in another Space only, and not with a reminder (a reminder pins).
   crescent::MoveFacts today;
+  today.profile = "P1";
   today.space = "work";
-  CHECK(!crescent::MoveKeepTodayShown(today, "work", false));
-  CHECK(crescent::MoveKeepTodayShown(today, "home", false));
-  CHECK(!crescent::MoveKeepTodayShown(today, "home", true));
-  CHECK(crescent::MovePinTopEnabled(today, "work", false));
+  CHECK(!crescent::MoveKeepTodayShown(today, "P1", "work", false));
+  CHECK(crescent::MoveKeepTodayShown(today, "P1", "home", false));
+  CHECK(!crescent::MoveKeepTodayShown(today, "P1", "home", true));
+  CHECK(crescent::MovePinTopEnabled(today, "P1", "work", false));
   // Tabs pinned in different places have no current folder.
   crescent::MoveFacts mixed = pin;
   mixed.uniform = false;
-  CHECK_EQ(crescent::MoveCurrentFolder(mixed, "work"), std::string());
-  CHECK(crescent::MovePinTopEnabled(mixed, "work", false));
+  CHECK_EQ(crescent::MoveCurrentFolder(mixed, "P1", "work"), std::string());
+  CHECK(crescent::MovePinTopEnabled(mixed, "P1", "work", false));
+  // A Space of another Profile with the same id (a restored or imported Profile may hold one) is another Space: the
+  // tab is not "here" in it, its top level is a place to go to, its folder is not the tab's folder, and Today may keep the tab.
+  CHECK(crescent::MoveHere(top, "P1", "work"));
+  CHECK(!crescent::MoveHere(top, "P2", "work"));
+  CHECK(crescent::MovePinTopEnabled(top, "P2", "work", false));
+  CHECK_EQ(crescent::MoveCurrentFolder(pin, "P2", "work"), std::string());
+  CHECK(crescent::MoveKeepTodayShown(today, "P2", "work", false));
+  CHECK(!crescent::MoveKeepTodayShown(today, "P1", "work", false));
+  // The list: the footer row's order, every Space of every Profile once; Profiles whose Spaces are not known are left out.
+  using crescent::MoveRowEntry;
+  const std::vector<MoveRowEntry> row = {{"P2", "a"}, {"P1", "work"}, {"P3", ""}, {"P1", "home"}, {"P4", "z"}, {"P2", "a"}};
+  CHECK((crescent::MoveListedSpaces(row, "P1", {"work", "home"}) ==
+         std::vector<MoveRowEntry>{{"P2", "a"}, {"P1", "work"}, {"P1", "home"}, {"P4", "z"}}));
+  // A row without the tab's own Profile: its Spaces first, as the menu always had them.
+  CHECK((crescent::MoveListedSpaces({{"P2", "a"}}, "P1", {"work", "home"}) ==
+         std::vector<MoveRowEntry>{{"P1", "work"}, {"P1", "home"}, {"P2", "a"}}));
+  // One Profile: exactly its own Spaces.
+  CHECK((crescent::MoveListedSpaces({{"P1", "work"}, {"P1", "home"}}, "P1", {"work", "home"}) ==
+         std::vector<MoveRowEntry>{{"P1", "work"}, {"P1", "home"}}));
+  CHECK(crescent::MoveListedSpaces({}, "P1", {}).empty());
+  // Which Spaces are places: not drafts; another Profile's only when loaded and ordinary.
+  CHECK(crescent::MoveSpaceListed(false, true, true, true));
+  CHECK(!crescent::MoveSpaceListed(true, true, true, true));
+  CHECK(crescent::MoveSpaceListed(false, false, true, true));
+  CHECK(!crescent::MoveSpaceListed(false, false, false, true));
+  CHECK(!crescent::MoveSpaceListed(false, false, true, false));
+  CHECK(crescent::MoveSpacePickable(true, false));
+  CHECK(crescent::MoveSpacePickable(false, true));
+  CHECK(!crescent::MoveSpacePickable(false, false));
+  // Its name: "Work  —  Home" in another Profile, else just the name.
+  CHECK(crescent::MoveSpaceTitle(u"Work", u"Home", true) == u"Work  \u2014  Home");
+  CHECK(crescent::MoveSpaceTitle(u"Work", u"Home", false) == u"Work");
+  CHECK(crescent::MoveSpaceTitle(u"Work", u"", true) == u"Work");
+  // The window follows a move to another Profile unless it is a reminder or the move stays in the Profile.
+  CHECK(crescent::MoveWindowFollows(true, false));
+  CHECK(!crescent::MoveWindowFollows(true, true));
+  CHECK(!crescent::MoveWindowFollows(false, false));
+  // The page it opens on: the one that was in front, else the first awake; none when all sleep.
+  using crescent::MovedPage;
+  CHECK(crescent::MovePageToShow({{false, false}, {true, false}, {false, false}}) == std::optional<size_t>(1));
+  CHECK(crescent::MovePageToShow({{false, true}, {true, true}, {false, false}}) == std::optional<size_t>(2));
+  CHECK(crescent::MovePageToShow({{false, false}, {false, false}}) == std::optional<size_t>(0));
+  CHECK(!crescent::MovePageToShow({{true, true}, {false, true}}).has_value());
+  CHECK(!crescent::MovePageToShow({}).has_value());
+  // A copied row is looked at again before it is removed: any change in a page, a folder or the set of pages is a take-back; a window opened meanwhile (one more copy in the same state) is not.
+  {
+    using crescent::RowContent;
+    using crescent::RowPageState;
+    const std::string page_state = RowPageState("http://a/", true, "s", "f", "Name", "E", 0);
+    RowContent copied;
+    copied.pages["id1"] = {page_state};
+    copied.folders["f"] = "{name:Reading}";
+    RowContent now = copied;
+    CHECK(!crescent::RowChangedSinceCopy(copied, now));
+    now.pages["id1"] = {page_state};  // another window's copy in the same state
+    CHECK(!crescent::RowChangedSinceCopy(copied, now));
+    for (const std::string& changed : {RowPageState("http://a/b", true, "s", "f", "Name", "E", 0),     // navigated
+                                       RowPageState("http://a/", false, "s", "f", "Name", "E", 0),    // unpinned
+                                       RowPageState("http://a/", true, "t", "f", "Name", "E", 0),     // another Space
+                                       RowPageState("http://a/", true, "s", "g", "Name", "E", 0),     // another folder
+                                       RowPageState("http://a/", true, "s", "f", "New", "E", 0),      // renamed
+                                       RowPageState("http://a/", true, "s", "f", "Name", "F", 0),     // another emoji
+                                       RowPageState("http://a/", true, "s", "f", "Name", "E", 5)}) {  // put to sleep
+      now = copied;
+      now.pages["id1"] = {changed};
+      CHECK(crescent::RowChangedSinceCopy(copied, now));
+    }
+    now = copied;
+    now.pages["id1"] = {page_state, RowPageState("http://a/", true, "s", "f", "Other", "E", 0)};  // a copy in one window differs
+    CHECK(crescent::RowChangedSinceCopy(copied, now));
+    now = copied;
+    now.pages.erase("id1");  // closed
+    CHECK(crescent::RowChangedSinceCopy(copied, now));
+    now = copied;
+    now.pages["id2"] = {page_state};  // added
+    CHECK(crescent::RowChangedSinceCopy(copied, now));
+    now = copied;
+    now.folders["f"] = "{name:Renamed}";
+    CHECK(crescent::RowChangedSinceCopy(copied, now));
+    now = copied;
+    now.folders["g"] = "{}";
+    CHECK(crescent::RowChangedSinceCopy(copied, now));
+  }
+  // The command ids: a Space's row and the two fixed items are always kept, and the tab's own Profile is not starved by the others.
+  {
+    const auto alone = crescent::MoveSpaceIdBudget(10000, 3, 0);
+    CHECK_EQ(alone.per_own, size_t{(10000 - 2 - 3) / 3});
+    CHECK_EQ(alone.per_other, size_t{0});
+    const auto both = crescent::MoveSpaceIdBudget(10000, 1, 4);
+    CHECK_EQ(both.per_own, size_t{(10000 - 2 - 5) / 2});
+    CHECK(both.per_other * 4 + both.per_own + 5 + 2 <= 10000);
+    CHECK(both.per_own >= (10000 - 7) / 2 - 1);
+    const auto tiny = crescent::MoveSpaceIdBudget(5, 3, 3);
+    CHECK_EQ(tiny.per_own, size_t{0});
+    CHECK_EQ(tiny.per_other, size_t{0});
+  }
   std::cout << "MOVE_TO_PASS\n";
 }
 
@@ -6465,7 +6579,8 @@ void SpaceDeletePolicy() {
     CHECK(!UnloadedPageShowsNothing(true, false, false));  // a saved data: document or extension page
     CHECK(!UnloadedPageShowsNothing(true, true, true) && !UnloadedPageShowsNothing(false, false, true));  // a page on its way in
     // Every refused deletion of a Space another computer made is asked for again, not only a Profile's last.
-    CHECK(SyncDeletionWaits(true, false) && !SyncDeletionWaits(true, true) && !SyncDeletionWaits(false, false));
+    CHECK(SyncDeletionWaits(true, false, false) && !SyncDeletionWaits(true, false, true) && !SyncDeletionWaits(false, false, false));
+    CHECK(SyncDeletionWaits(false, true, false) && !SyncDeletionWaits(false, true, true));  // (a marked Space or folder that has to be empty is asked for again too)
     // Sync asks for a Profile's last Space to go every round; the same Space is tried once in a few minutes (no repeated note, nothing worked out again), and again after a clock that went back.
     CHECK(MaySyncTryDeletion(0, 1000));
     CHECK(!MaySyncTryDeletion(1000, 1000 + 1) && !MaySyncTryDeletion(1000, 1000 + kSyncDeletionRetryMs - 1) && MaySyncTryDeletion(1000, 1000 + kSyncDeletionRetryMs) && MaySyncTryDeletion(5000, 1000));
@@ -7166,12 +7281,60 @@ void SidebarRefreshPolicy() {
   }
 }
 
+// Renaming a tab in its row: when a click starts it, and what saving does.
+void RowRename() {
+  crescent::RowPress press;
+  press.left_only = true;
+  press.click_count = 2;
+  CHECK(crescent::PressStartsRename(press));
+  auto changed = [&](auto edit) { crescent::RowPress p = press; edit(p); return crescent::PressStartsRename(p); };
+  CHECK(!changed([](crescent::RowPress& p) { p.click_count = 1; }));  // the first click only selects
+  CHECK(!changed([](crescent::RowPress& p) { p.click_count = 3; }));
+  CHECK(!changed([](crescent::RowPress& p) { p.left_only = false; }));
+  CHECK(!changed([](crescent::RowPress& p) { p.modifier = true; }));  // selecting several rows
+  CHECK(!changed([](crescent::RowPress& p) { p.vertical = false; }));  // tabs on top
+  CHECK(!changed([](crescent::RowPress& p) { p.favorite = true; }));  // a tile has no title
+  CHECK(!changed([](crescent::RowPress& p) { p.in_split = true; }));
+  CHECK(crescent::ReleaseStartsRename(true, true, false));
+  CHECK(!crescent::ReleaseStartsRename(true, true, true));
+  CHECK(!crescent::ReleaseStartsRename(true, false, false));
+  CHECK(!crescent::ReleaseStartsRename(false, true, false));
+
+  CHECK(crescent::CleanRowName(u"  Docs \t\n for me  ") == u"Docs    for me");
+  CHECK(crescent::CleanRowName(u"   ").empty());
+  CHECK(crescent::CleanRowName(u"😀 Plans") == u"😀 Plans");
+  std::u16string long_name(255, u'a');
+  long_name += u"😀";  // the emoji's two units pass the limit: it goes whole
+  CHECK_EQ(crescent::CleanRowName(long_name).size(), size_t{255});
+  CHECK_EQ(crescent::CleanRowName(std::u16string(300, u'b')).size(), crescent::kMaxRowName);
+
+  // Saving: unchanged text changes nothing (a page with no name keeps its title), a new text is the name, an empty one takes the name away.
+  CHECK(!crescent::RowRenameFor(u"Page title", u"Page title", u"").change);
+  CHECK(!crescent::RowRenameFor(u" Page title ", u"Page title", u"").change);
+  CHECK(!crescent::RowRenameFor(u"Work", u"Work", u"Work").change);
+  auto renamed = crescent::RowRenameFor(u"Work", u"Page title", u"");
+  CHECK(renamed.change && renamed.name == u"Work");
+  auto cleared = crescent::RowRenameFor(u"", u"Work", u"Work");
+  CHECK(cleared.change && cleared.name.empty());
+  CHECK(!crescent::RowRenameFor(u"", u"Page title", u"").change);  // there is no name to take away
+  CHECK(crescent::RowRenameFor(u"x", u"", u"").change);  // an untitled page
+
+  // The row's own start of the title stays outside the field.
+  CHECK(crescent::RowTitlePrefix(u"/ Docs", u"Docs") == u"/ ");
+  CHECK(crescent::RowTitlePrefix(u"😀 Docs", u"Docs") == u"😀 ");
+  CHECK(crescent::RowTitlePrefix(u"Docs", u"Docs").empty());
+  CHECK(crescent::RowTitlePrefix(u"Loading", u"Docs").empty());
+  CHECK(crescent::RowTitlePrefix(u"Docs", u"").empty());
+  std::cout << "ROW_RENAME_PASS\n";
+}
+
 int main() {
   // Link routing canonicalizes international hosts (IDNA needs ICU data).
   CHECK(base::i18n::InitializeICU());
   crescent::LoadShippedThemesForTesting();  // the names, shades and defaults the browser reads at startup
   CollapsedFolders();
   HoverIntent();
+  RowRename();
   FloatingSidebar();
   SidebarOutline();
   VisibleBand();

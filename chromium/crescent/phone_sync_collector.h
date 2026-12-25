@@ -9,9 +9,11 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <vector>
 
-#include "base/files/file_path.h"
 #include "base/functional/callback.h"
+#include "base/functional/function_ref.h"
+#include "base/values.h"
 
 #include <native/core/sync/publisher.h>
 
@@ -33,15 +35,47 @@ namespace crescent::phone_sync {
 crescent::sync::PublishSnapshot CollectPublishSnapshot(std::map<std::string, std::string>* folders, const NodeIds* ids, const std::set<std::string>* only_folders,
                                                        const std::set<std::string>* excluded_folders);
 
+// The same for a look that decides something (what the gate keys on, a check before a deletion): it binds no marker and flushes nothing, so that only a send makes a binding.
+crescent::sync::PublishSnapshot LookPublishSnapshot(std::map<std::string, std::string>* folders, const NodeIds* ids, const std::set<std::string>* only_folders,
+                                                    const std::set<std::string>* excluded_folders);
+
+// A line for each QA trace that is switched on (the joined computer's, the Hub's); nothing, and no object made, when neither is.
+void TraceHomeEvent(base::DictValue line);
+
+// Whether the record has `id` as a node this computer still has (not one it dropped, which the Hub has in the Trash or has since brought back).
+bool HasLiveEntry(const crescent::sync::Published& published, const std::string& id);
+// The first Space, by position, of the Hub's Profile `remote` ("" for none): the one a stand-in or a starter Space stands for. `held`: one another Profile here still has (moved on the Hub, not here yet) is never
+// taken, one Hub id being one node.
+std::string FirstHubSpace(const std::string& remote, const std::map<std::string, crescent::sync::HubNode>& hub, base::FunctionRef<bool(const std::string&)> held);
+
+// A Profile of this browser (its folder in the user data directory) and the Hub Profile it is.
+struct StandInProfile {
+  std::string folder, remote;
+};
+// A Profile that lost its Spaces has a stand-in Home (workspace_registry.h: kSpaceStandInKey), never sent while it is untouched. Once the Hub's Profile has a Space, the stand-in becomes that one (the first the Hub
+// has that the Profile does not have): ids and `record` are changed so that nothing of it is sent as a new Space (docs/plans/removals-without-questions.md, 7.9). The same on a joined computer (its linked Profiles)
+// and on the computer that hosts the Hub (all its Profiles). True when `ids` or `record` changed: the caller saves the ids, then the record, and ends the round with nothing changed in the browser and nothing sent.
+// `trace` gets the QA lines: each binding, and why a stand-in was not bound (once for each reason a folder gives).
+bool BindStandIns(const std::vector<StandInProfile>& profiles, NodeIds& ids, const std::map<std::string, crescent::sync::HubNode>& hub, std::string& record, base::FunctionRef<void(base::DictValue)> trace);
+
+// After a round: the orphans of the Profiles `profiles` (what is still under a Space, folder or split that is in the Trash with a mark: docs/plans/removals-without-questions.md, 7.4 point 4) are moved to
+// their live place by the commands of RescueOrphans, which are made here through `call` (the Hub's "command" and "sync"), from the Hub's "tree" and "confirmedTree" and the record. `state` is what the
+// caller keeps between calls (in memory only) and gets back. `waiting` is the number of orphans seen now: the caller looks again within a minute while there are some. Blocks: not on the UI thread.
+struct RescueRun {
+  size_t waiting = 0;
+  size_t commands = 0;
+  std::string error;
+  crescent::sync::RescueState state;
+};
+RescueRun RescueOrphansNow(const crescent::sync::HubCall& call, const std::string& record_text, const std::set<std::string>& profiles, crescent::sync::RescueState state);
+
 // How many pins the Profile has (what the snapshot would list of it: the pins its windows hold, the ones it keeps and an import's not made yet) and how many of them are Favorites, for the
 // dialog that deletes it; nullopt for a Profile with no window open that the browser keeps no pins for (never opened since it started): not known, not 0.
 std::optional<PinCounts> CountProfilePins(Profile* profile);
 
-// The Profile's id for the Hub (its crescent.profile_id pref), made now when it has none.
+// The Profile's id for the Hub (its crescent.profile_id pref) as it is: "" until the Profile's id is settled (profile_id_service.h: the one place that makes or restores it, after looking at the file in the
+// Profile's folder). A caller with "" waits or skips and asks again: it never goes on with an empty id.
 std::string ProfileSyncIdOf(PrefService* prefs);
-// The same id as it is: "" when the Profile has none. Nothing is made, so that a reading of a Profile that is not the browser's to give an id yet (one made for a Hub Profile and not linked) cannot make
-// up another one.
-std::string ProfileSyncIdIfAny(PrefService* prefs);
 
 // The Profile's name and emoji exactly as the collector reports them for its node (ReadProfile and AppendProfile): the same name source (the Profile's attributes first, else its name pref), "Profile"
 // for a blank name (phone_sync_collect.h: ProfileNodeName), and the same emoji pref. The Hub link's seed takes the form it keeps from this and from nothing else (hub_link_policy.h: SeedBrowserText),
@@ -68,8 +102,6 @@ void RefreshWindowlessProfiles(base::OnceClosure done);
 // this computer's open tabs is sent or taken away from the Hub on the strength of it (phone_sync_collect.h: OwnTabsWithoutCoverage). UI thread only.
 bool BrowserIsQuitting();
 bool AnyProfileRestoring();
-// The loaded Profile in `path` is one a snapshot leaves out for now: still restoring, or with a restored pin the put-back pass may rename. UI thread only.
-bool ProfilePinsUnread(const base::FilePath& path);
 
 }  // namespace crescent::phone_sync
 

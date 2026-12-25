@@ -1,0 +1,149 @@
+// Copyright 2026 Crescent Authors. MIT License.
+// Source guards for renaming a tab in its sidebar row (owner request 2026-12-25) and for Shift+Cmd+C copying the page you see. The rules are in
+// row_rename_policy.h and link_copy.h and are checked natively by sidebar_policy_smoke (ROW_RENAME_PASS) and link_copy_smoke (COPY_ADDRESS_PASS);
+// the browser cannot be built on every machine that runs these tests.
+import assert from 'node:assert/strict';
+import {readFileSync, readdirSync} from 'node:fs';
+import {fileURLToPath} from 'node:url';
+import {dirname, resolve} from 'node:path';
+import test from 'node:test';
+
+const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const read = path => readFileSync(resolve(root, path), 'utf8').replace(/\r\n/g, '\n');
+const crescent = name => read(`chromium/crescent/${name}`);
+const rename = crescent('row_rename.cc');
+const folders = crescent('folder_views.cc');
+const tabs6 = read('chromium/patches/0006-sidebar-and-window-views.patch');
+const patch4 = read('chromium/patches/0004-pinned-stash-lifecycle.patch');
+
+test('the policy limits agree with SetPinName', () => {
+  assert.match(crescent('row_rename_policy.h'), /kMaxRowName = 256/);
+  assert.match(crescent('pin_state.h'), /if \(value\.size\(\) > 256\) return false;/);
+});
+
+test('the field saves with Return, drops with Escape, and keeps every key', () => {
+  assert.match(rename, /VKEY_RETURN\) \{\n\s*Finish\(\/\*save=\*\/true/);
+  assert.match(rename, /VKEY_ESCAPE\) \{\n\s*Finish\(\/\*save=\*\/false/);
+  assert.match(rename, /event\.key_code\(\) == ui::VKEY_TAB \|\|/, 'Tab moves no focus');
+  assert.match(rename, /class RenameHost : public views::View[\s\S]*bool OnKeyPressed\(const ui::KeyEvent& event\) override \{ return true; \}/, 'a key the field does not use stops at its parent');
+  assert.match(rename, /field->GetViewAccessibility\(\)\.SetName\(u"Tab name"\)/);
+});
+
+test('the name is saved as the dialog saves it, on the tab held by a weak pointer', () => {
+  assert.match(rename, /base::WeakPtr<tabs::TabInterface> tab_;/);
+  assert.match(rename, /SetPinName\(tab, result\.name\)/);
+  assert.match(rename, /NotifyTabUIChanged\(tab, TabChangeType::kAll\)/);
+  assert.match(rename, /RowRenameFor\(typed, initial_, PinName\(tab->GetContents\(\)\)\)/, 'unchanged text changes nothing');
+});
+
+test('a row that is made again takes the field back, and a lost row saves the text', () => {
+  assert.match(rename, /void RowGone\(RenameRow\* row\)/);
+  assert.match(rename, /draft_ = field->GetText\(\);\n\s*selection_ = field->GetSelectedRange\(\);/);
+  assert.match(rename, /orphan_timer_\.Start/);
+  assert.match(rename, /for \(RenameRow\* row : Rows\(\)\) \{\n\s*if \(row->RenameTab\(\) == tab && IsUsable\(row\) && Attach\(row\)\) return;/);
+});
+
+test('a click elsewhere saves; the window going to the background does not end the field', () => {
+  assert.match(rename, /if \(!field->GetWidget\(\)->IsActive\(\) \|\| field->HasFocus\(\)\) return;/);
+});
+
+test('a pin row of a folder renames on the second click, not in a split view, not while dragging', () => {
+  assert.match(folders, /class FolderPinButton : public views::LabelButton, public views::ContextMenuController,\n\s*public views::ViewTargeterDelegate, public RenameRow/);
+  assert.match(folders, /if \(in_split_row_ \|\| one_icon_ \|\| !tab_ \|\| !window_ \|\| tab_->IsSplit\(\)/);
+  assert.match(folders, /rename_press_ = RenameTab\(\) && PressStartsRename\(press\);/);
+  const release = folders.slice(folders.indexOf('void OnMouseReleased(const ui::MouseEvent& event) override {\n    if (ClosesRow(event))'));
+  assert.ok(release.indexOf('drag_.Released()') < release.indexOf('RequestRowRename(this)'), 'a drag returns before the rename');
+  assert.match(folders, /if \(!rename_prefix_\) SetText\(label\);/, 'a title change keeps the field clear');
+});
+
+test('a Today tab and a pin on its own (TabView) rename the same way', () => {
+  assert.match(tabs6, /class TabView::CrescentRenameRow : public crescent::RenameRow/);
+  assert.match(tabs6, /tab_view_->IsCrescentFavorite\(\) \|\| tab_view_->split_/);
+  assert.match(tabs6, /title_->SetText\(crescent_rename_prefix_ \? \*crescent_rename_prefix_ : title\)/);
+  assert.match(tabs6, /crescent::RequestRowRename\(crescent_rename_row_\.get\(\)\)/);
+  assert.match(tabs6, /"\/\/crescent\/row_rename\.cc" \]/);
+});
+
+test('Rename Tab… in a menu uses the row when it is shown, else the dialog', () => {
+  assert.match(patch4, /if \(!crescent::BeginRowRenameFor\(tab\.get\(\)\)\)\n\+\s*ShowCrescentPinFieldDialog\(tab\.get\(\), CrescentPinField::kName\)/);
+});
+
+test('every new file is listed', () => {
+  const provenance = JSON.parse(crescent('PROVENANCE.json')).files;
+  for (const name of ['row_rename.cc', 'row_rename.h', 'row_rename_policy.h']) assert.ok(provenance[name], name);
+  const build = crescent('BUILD.gn');
+  assert.match(build, /public = \[ "row_rename\.h", "row_rename_policy\.h"/);
+  assert.match(build, /"row_rename_policy\.h", "space_title_row_policy\.h"/);
+});
+
+test('Copy URL runs on every page: no fallback key and no committed-equals-visible condition', () => {
+  for (const file of ['native/core/config/command_registry_table.h', 'native/core/config/command_registry.cc', 'chromium/crescent/default_keys.cc', 'chromium/crescent/settings_shortcuts.cc'])
+    assert.doesNotMatch(read(file), /FALLBACK_KEY|MacFallbackKey/, file);
+  const enabled = patch4.slice(patch4.indexOf('+  if (crescent::IsCopyLinkCommand(id)) {'), patch4.indexOf('+  if (id == crescent::kClearTodayCommand) {'));
+  assert.ok(enabled.length > 40 && !/GetVisibleURL|GetLastCommittedURL/.test(enabled));
+  const keys = crescent('keyboard_parity.cc');
+  assert.match(keys, /ShownAddress\(contents->GetVisibleURL\(\), contents->GetLastCommittedURL\(\)\)/);
+  assert.match(keys, /This page has no link to copy/);
+  for (const file of readdirSync(resolve(root, 'chromium/crescent')).filter(name => /^(page_bar|command_bar)\.cc$/.test(name)))
+    assert.doesNotMatch(crescent(file), /GetLastCommittedURL\(\) == url/, file);
+});
+
+test('review fixes: a typed name is saved before a command, a window close or a split', () => {
+  assert.match(rename, /void CommitRowRename\(\) \{\n\s*if \(Session\* session = CurrentSession\(\)\.get\(\)\) session->Finish\(\/\*save=\*\/true/);
+  for (const edit of ['IDC_CUT', 'IDC_COPY', 'IDC_PASTE']) assert.match(rename, new RegExp('case ' + edit + ':'), edit + ' runs in the field itself');
+  assert.match(patch4, /DCHECK\(IsCommandEnabled\(id\)\)[^\n]*\n[^\n]*\n\+  \/\/ Crescent: a name being typed[\s\S]{0,260}crescent::CommitRowRenameForCommand\(id\);\n\+  \/\/ Crescent window commands/, 'before Split Right, Close Tab, Clear Today, Quit');
+  assert.match(tabs6, /void BrowserView::Close\(\) \{\n\+  \/\/ Crescent:[^\n]*\n\+  crescent::CommitRowRename\(\);/, 'quitting and commands close through Close()');
+  assert.match(patch4, /application_lifetime_desktop\.cc[\s\S]*void CloseAllBrowsers\(\) \{\n\+  \/\/ Crescent: quitting[^\n]*\n\+  \/\/[^\n]*\n\+  crescent::CommitRowRename\(\);/, 'quitting');
+  assert.match(tabs6, /OnWindowCloseRequested\(\) \{\n\+  \/\/ Crescent: a name being typed[^\n]*\n\+  crescent::CommitRowRename\(\);/);
+});
+
+test('review fixes: the saved name is flushed to the pin sync at once', () => {
+  assert.match(rename, /RefreshSpaces\(browser, \/\*follow_active=\*\/false\);[^}]*FlushPinSync\(\);/);
+});
+
+test('review fixes: the field leaves its session cleanly and a new row takes it at once', () => {
+  assert.equal((rename.match(/set_controller\(nullptr\)/g) || []).length, 3, 'ForgetField, RemoveField, Orphan');
+  const orphan = rename.slice(rename.indexOf('void Orphan() {'), rename.indexOf('void NoRow()'));
+  assert.match(orphan, /row->RenameView\(\) != going && row->RenameTab\(\) == tab && IsUsable\(row\) && Attach\(row\)\) return;[\s\S]*orphan_timer_\.Start/);
+});
+
+test('review fixes: a dragged press is no rename, also on capture loss', () => {
+  assert.match(tabs6, /crescent_rename_press_ && views::View::ExceededDragThreshold\(event\.location\(\) - crescent_rename_press_point_\)\) \{\n\+    crescent_rename_press_ = false;/);
+  assert.match(tabs6, /void TabView::OnMouseCaptureLost\(\) \{\n\+  crescent_rename_press_ = false;/);
+});
+
+test('review fixes: every copy surface uses the one rule', () => {
+  const peek = crescent('peek.cc');
+  assert.match(peek, /source != browser->GetTabStripModel\(\)->GetActiveTab\(\)\) return nullptr;/, 'only the active tab\'s own Peek');
+  const bar = crescent('command_bar.cc');
+  assert.match(bar, /GURL ShownPageURL\(tabs::TabInterface\* tab\)[\s\S]*ShownAddress\(contents->GetVisibleURL\(\), contents->GetLastCommittedURL\(\)\)/);
+  assert.match(bar, /const GURL url = ShownPageURL\(targets_\.target\.get\(\)\);/);
+  assert.match(bar, /input_\.set_current_url\(ShownPageURL\(/);
+  const panel = crescent('page_bar_panel.cc');
+  assert.match(panel, /const GURL url = CopyableAddress\(page\);/);
+  assert.match(panel, /link->SetEnabled\(!url\.is_empty\(\)\);/);
+  assert.match(patch4, /links\.push_back\(crescent::CopyableTabAddress\(tab\)\);/);
+  assert.match(crescent('keyboard_parity.cc'), /GURL CopyableTabAddress\(tabs::TabInterface\* tab\)[\s\S]*IsStashed\(contents\)[\s\S]*SavedURL\(contents\)/);
+});
+
+test('the field follows the row\'s title colours (a row that turns active after the first click)', () => {
+  assert.match(rename, /void RefreshInk\(\) \{[\s\S]*tab->IsActivated\(\)[\s\S]*const SkColor ink = label->GetEnabledColor\(\);[\s\S]*host->SetInk\(ink_\)/);
+  assert.match(rename, /ink_timer_\.Start\(/);
+  assert.match(rename, /void Layout\(\) \{\n\s*RefreshInk\(\);/);
+});
+
+test('a folder pin on a fill (selected, in front, or just pressed) has the colours of a tab\'s own row there', () => {
+  const show = folders.slice(folders.indexOf('  void ShowMark(int mark)'), folders.indexOf('  // The press shows the row as the page in front'));
+  assert.match(show, /SetEnabledTextColors\([\s\S]*Ink\(\)[\s\S]*SetTextColor\(STATE_DISABLED,[\s\S]*UpdateImage\(\);[\s\S]*row_icon_stale_ = true;\n\s*UpdateRowButton\(\);/);
+  assert.match(show, /Ink\(\) const \{ return shown_mark_ == 0 \? kColorTabForegroundInactiveFrameActive : kColorTabForegroundActiveFrameActive; \}/);
+  assert.match(show, /GetDefaultFaviconModel\(kColorTabBackgroundActiveFrameActive\)/, 'the globe is the tab\'s');
+  assert.match(folders, /press_marked_ = true;\n\s*ShowMark\(2\);/);
+  assert.match(folders, /SetPinRowButtonIcon\(row_button_\.get\(\), kind, colors \? colors->GetColor\(Ink\(\)\)/);
+});
+
+test('nothing at startup reads a saved folder without looking at it first', () => {
+  const live = crescent('live_folders.cc');
+  const startup = live.slice(live.indexOf('void RefreshLiveFolders('));
+  assert.equal((startup.match(/SidebarFolderRecord\(value\)/g) || []).length, 2);
+  assert.doesNotMatch(startup, /value\.GetDict\(\)/);
+});

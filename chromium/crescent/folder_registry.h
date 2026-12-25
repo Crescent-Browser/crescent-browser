@@ -11,6 +11,13 @@ inline constexpr char kSidebarFoldersPref[] = "crescent.sidebar_folders";
 inline constexpr char kLocalWelcomeFolderKey[] = "local_welcome";
 inline constexpr size_t kMaxSidebarFolders = 2048;
 inline constexpr size_t kMaxSidebarFolderDepth = 32;
+// The record of one saved entry: a dictionary with the four fields every folder has. Null for a damaged entry. One such entry makes the whole list invalid
+// (IsValidSidebarFolders), so nothing writes the list while it is there; whoever reads the list without asking that passes the entry over, and it stays saved as it is.
+inline const base::DictValue* SidebarFolderRecord(const base::Value& value) {
+  const auto* record = value.GetIfDict();
+  return record && record->FindString("id") && record->FindString("name") && record->FindString("space_id") && record->FindString("parent_id")
+      ? record : nullptr;
+}
 using SidebarFolderIndex = std::map<std::string, const base::DictValue*>;
 inline SidebarFolderIndex IndexSidebarFolders(const base::DictValue& data) {
   SidebarFolderIndex index;
@@ -20,23 +27,23 @@ inline SidebarFolderIndex IndexSidebarFolders(const base::DictValue& data) {
   return index;
 }
 using SidebarFolderChildren = std::map<std::string, std::vector<const base::DictValue*>>;
-// Built once from validated data per render; traversal visits each folder once.
+// Built once per render; traversal visits each folder once.
 inline SidebarFolderChildren IndexSidebarFolderChildren(const base::DictValue& data, std::string_view space) {
   SidebarFolderChildren children;
   if (const auto* folders = data.FindList("folders")) for (const auto& value : *folders) {
-    const auto& record = value.GetDict();
-    if (*record.FindString("space_id") == space) children[*record.FindString("parent_id")].push_back(&record);
+    const auto* record = SidebarFolderRecord(value);
+    if (record && *record->FindString("space_id") == space) children[*record->FindString("parent_id")].push_back(record);
   }
   return children;
 }
-// Snapshot from validated data. Collapsed folders still own their pins, which
+// Collapsed folders still own their pins, which
 // must not leak back into the native tab list. Rebuild once per sidebar pass.
 inline std::set<std::string> IndexSidebarFolderIDs(const base::DictValue& data,
                                                 std::string_view space) {
   std::set<std::string> ids;
   if (const auto* folders = data.FindList("folders")) for (const auto& value : *folders) {
-    const auto& record = value.GetDict();
-    if (*record.FindString("space_id") == space) ids.insert(*record.FindString("id"));
+    const auto* record = SidebarFolderRecord(value);
+    if (record && *record->FindString("space_id") == space) ids.insert(*record->FindString("id"));
   }
   return ids;
 }
@@ -94,6 +101,36 @@ inline bool IsValidSidebarFolders(const base::DictValue& data, const base::DictV
     }
   }
   return true;
+}
+// The list without the folders that cannot be placed: their Space is not in the registry, or the folder they are in is not kept. nullopt when there is nothing to let go of (the list is
+// fine), the registry cannot be read, or what is left would still not be valid. A list with a damaged entry is left alone too: only entries that can be read are let go of.
+inline std::optional<base::DictValue> SidebarFoldersWithoutLostSpaces(const base::DictValue& folders, const base::DictValue& registry) {
+  if (folders.empty() || (!registry.empty() && !IsValidWorkspaceRegistry(registry))) return std::nullopt;
+  if (!registry.empty() && IsValidSidebarFolders(folders, registry)) return std::nullopt;
+  const auto* records = folders.FindList("folders");
+  if (!records || !std::ranges::all_of(*records, [](const base::Value& value) { return !!SidebarFolderRecord(value); })) return std::nullopt;
+  std::set<std::string> kept;
+  for (bool grew = true; grew;) {
+    grew = false;
+    for (const auto& value : *records) {
+      const auto& record = value.GetDict();
+      const auto& id = *record.FindString("id");
+      const auto& parent = *record.FindString("parent_id");
+      if (kept.contains(id) || !HasSpaceID(registry, *record.FindString("space_id")) || (!parent.empty() && !kept.contains(parent))) continue;
+      kept.insert(id);
+      grew = true;
+    }
+  }
+  base::ListValue left;
+  for (const auto& value : *records)
+    if (kept.contains(*value.GetDict().FindString("id"))) left.Append(value.Clone());
+  base::DictValue repaired;
+  if (!left.empty()) {
+    repaired.Set("version", 1);
+    repaired.Set("folders", std::move(left));
+  }
+  if (!repaired.empty() && !IsValidSidebarFolders(repaired, registry)) return std::nullopt;
+  return repaired;
 }
 inline bool HasWritableSidebarFolders(PrefService* prefs) {
   const auto* pref = prefs->FindPreference(kSidebarFoldersPref);

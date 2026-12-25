@@ -1754,7 +1754,12 @@ std::string DesktopReplica::CallText(const std::string& action, const std::strin
       r.Set("members", ActiveMembers(core_->chain_records()));
       return CanonicalJson(r);
     }
-    if (action == "tree") return CanonicalJson(core_->ViewJson());
+    if (action == "tree") {
+      Json view = core_->ViewJson();
+      if (core_->replica_) view.Set("evidence", core_->RemovalEvidenceJson());  // (removals.h: what the confirmed state shows of removals)
+      return CanonicalJson(view);
+    }
+    if (action == "confirmedTree") return CanonicalJson(core_->ConfirmedViewJson());
     if (action == "themeRecords") {
       // Not during a bootstrap: records half arrived would read as themes that were never sent.
       if (!Ready() || !core_->replica_) return refuse("NOT_READY");

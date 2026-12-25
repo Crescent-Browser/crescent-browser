@@ -1518,6 +1518,15 @@
     "profile_handoff.h": {
       "provenance": "crescent"
     },
+    "profile_id_file.h": {
+      "provenance": "crescent"
+    },
+    "profile_id_service.cc": {
+      "provenance": "crescent"
+    },
+    "profile_id_service.h": {
+      "provenance": "crescent"
+    },
     "profile_look.h": {
       "provenance": "crescent"
     },
@@ -1560,6 +1569,24 @@
     "recovery_kit_name.h": {
       "provenance": "crescent"
     },
+    "removal_file.h": {
+      "provenance": "crescent"
+    },
+    "removal_ledger.h": {
+      "provenance": "crescent"
+    },
+    "removal_markers.h": {
+      "provenance": "crescent"
+    },
+    "removal_markers_smoke.cc": {
+      "provenance": "crescent"
+    },
+    "removal_prefs.cc": {
+      "provenance": "crescent"
+    },
+    "removal_prefs.h": {
+      "provenance": "crescent"
+    },
     "replica_slots.h": {
       "provenance": "crescent"
     },
@@ -1587,7 +1614,22 @@
     "residency_smoke.cc": {
       "provenance": "crescent"
     },
+    "row_glide.cc": {
+      "provenance": "crescent"
+    },
+    "row_glide.h": {
+      "provenance": "crescent"
+    },
     "row_join.cc": {
+      "provenance": "crescent"
+    },
+    "row_rename.cc": {
+      "provenance": "crescent"
+    },
+    "row_rename.h": {
+      "provenance": "crescent"
+    },
+    "row_rename_policy.h": {
       "provenance": "crescent"
     },
     "safe_browsing_availability.h": {

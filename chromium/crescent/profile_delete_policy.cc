@@ -570,11 +570,10 @@ SendWithNoWindowRule SendWithNoWindow() {
   return {BeforeDelete::kGoOnBehind, true};
 }
 
-SyncBeforeDelete SyncStateBeforeDelete(SyncView view, bool turned_on, int waits, bool unread) {
+SyncBeforeDelete SyncStateBeforeDelete(SyncView view, bool turned_on, int waits) {
   switch (view) {
     case SyncView::kOn:
-      if (!unread) return SyncBeforeDelete::kSend;
-      return waits >= kStartWaits ? SyncBeforeDelete::kBehind : SyncBeforeDelete::kWait;
+      return SyncBeforeDelete::kSend;
     case SyncView::kError:
       return SyncBeforeDelete::kBehind;
     case SyncView::kStarting:
@@ -597,15 +596,6 @@ std::u16string BehindNote() {
          u"A Space you moved to another Profile in the last few minutes, if it had not been sent yet, is lost with the deleted Profile 30 days from now unless phone sync sends it first; "
          u"the next good send does. And a page that phone sync still shows, which this computer had dropped, can keep the deleted Profile from being removed from phone sync: "
          u"delete it again after phone sync has sent successfully. Phone sync sends again as soon as it can. Nothing else is at risk.";
-}
-
-std::string ResolveDeletedProfileId(const std::string& folder, const std::string& loaded_id, const std::map<std::string, std::string>& known_folders, const std::string& preferences_id) {
-  const auto valid = [](const std::string& id) { return base::Uuid::ParseLowercase(id).is_valid(); };
-  if (valid(loaded_id)) return loaded_id;
-  for (const auto& [id, known] : known_folders) {
-    if (known == folder && valid(id)) return id;
-  }
-  return valid(preferences_id) ? preferences_id : std::string();
 }
 
 DeletedList UnlistedNukedProfiles(const std::vector<std::string>& chromium_folders, const std::map<std::string, std::string>& known_folders, const DeletedList& listed) {
@@ -803,6 +793,52 @@ bool IsPlainFolderName(std::string_view folder) {
   return true;
 }
 
+std::string SerializeAsked(const std::vector<AskedDeletion>& asked) {
+  base::ListValue list;
+  for (const AskedDeletion& one : asked) list.Append(base::DictValue().Set("id", one.id).Set("folder", one.folder));
+  return base::WriteJson(base::DictValue().Set("v", 1).Set("deletions", std::move(list))).value_or(std::string());
+}
+
+std::vector<AskedDeletion> ParseAsked(std::string_view text) {
+  std::vector<AskedDeletion> out;
+  const std::optional<base::DictValue> parsed = base::JSONReader::ReadDict(text, base::JSON_PARSE_RFC);
+  const base::ListValue* list = parsed ? parsed->FindList("deletions") : nullptr;
+  if (!list) return out;
+  for (const base::Value& value : *list) {
+    const base::DictValue* entry = value.GetIfDict();
+    const std::string* id = entry ? entry->FindString("id") : nullptr;
+    const std::string* folder = entry ? entry->FindString("folder") : nullptr;
+    if (!id || !folder || !base::Uuid::ParseLowercase(*id).is_valid() || !IsPlainFolderName(*folder)) continue;
+    AskedDeletion one{*id, *folder};
+    if (std::find(out.begin(), out.end(), one) == out.end()) out.push_back(std::move(one));
+  }
+  return out;
+}
+
+std::string VerifiedProfileId(const std::string& loaded, const std::string& preferences_file, const std::string& id_file) {
+  std::string id;
+  for (const std::string* source : {&loaded, &preferences_file, &id_file}) {
+    if (!base::Uuid::ParseLowercase(*source).is_valid()) continue;
+    if (!id.empty() && id != *source) return std::string();
+    id = *source;
+  }
+  return id;
+}
+
+std::optional<AskedDeletion> AskedEntryFor(const std::vector<AskedDeletion>& asked, const std::string& id, const std::string& folder) {
+  for (const AskedDeletion& one : asked) {
+    if (!id.empty() && one.id == id && one.folder == folder) return one;
+  }
+  return std::nullopt;
+}
+
+bool AskedEntryIsSettled(const AskedDeletion& entry, bool folder_is_this_profile_now, bool folder_on_disk, bool record_readable, const std::map<std::string, std::string>& known_folders, const DeletedList& acknowledged) {
+  if (std::any_of(acknowledged.begin(), acknowledged.end(), [&](const DeletedProfile& profile) { return profile.id == entry.id && !profile.waiting; })) return true;
+  if (folder_is_this_profile_now) return true;
+  if (!record_readable || folder_on_disk) return false;
+  return !known_folders.contains(entry.id);
+}
+
 std::string SerializeDeletedList(const DeletedList& list) {
   base::ListValue profiles;
   for (const DeletedProfile& p : list) {
@@ -831,7 +867,7 @@ std::optional<DeletedList> ParseDeletedList(std::string_view text) {
     if (!id || !folder || !base::Uuid::ParseLowercase(*id).is_valid() || !IsPlainFolderName(*folder)) {
       return std::nullopt;
     }
-    AddDeleted(&out, {*id, *folder, entry->FindBool("p").value_or(false), entry->FindBool("w").value_or(false)});
+    AddDeleted(&out, {.id = *id, .folder = *folder, .purged = entry->FindBool("p").value_or(false), .waiting = entry->FindBool("w").value_or(false)});
   }
   return out;
 }

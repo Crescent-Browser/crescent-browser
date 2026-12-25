@@ -200,7 +200,7 @@ void ApplyFeed(Window window, std::string folder_id, std::string feed_title, std
   }
   // Items that left the feed close in every window. The Profile stops keeping their pins whether or not a window holds one (window_pins.h): a window may hold only some of the folder's items.
   for (const std::string& identity : previous)
-    if (!current_ids.contains(identity)) ForgetRetainedPin(profile, identity);
+    if (!current_ids.contains(identity)) ForgetRetainedPin(profile, identity, removals::Why::kPersonDeleted);  // (an item that left its feed: its page is deleted here, and so everywhere)
   std::vector<base::WeakPtr<content::WebContents>> stale;
   for (auto* browser : ProfileWindows(profile))
     for (auto* tab : *browser->GetTabStripModel()) {
@@ -215,7 +215,7 @@ void ApplyFeed(Window window, std::string folder_id, std::string feed_title, std
     auto* model = tab->GetBrowserWindowInterface()->GetTabStripModel();
     const int index = model->GetIndexOfWebContents(contents.get());
     if (index == TabStripModel::kNoTab) continue;
-    if (tab->IsPinned()) ForgetPinWhenClosed(contents.get());  // also while its page asks whether to leave (window_pins.h)
+    if (tab->IsPinned()) ForgetPinWhenClosed(contents.get(), removals::Why::kPersonDeleted);  // also while its page asks whether to leave (window_pins.h)
     model->CloseWebContentsAt(index, TabCloseTypes::CLOSE_NONE);
   }
   for (auto& value : *folders.FindList("folders")) {
@@ -358,10 +358,9 @@ void RefreshLiveFolders(BrowserWindowInterface* window) {
   const auto* list = folders.FindList("folders");
   if (!list) return;
   for (const auto& value : *list) {
-    const auto& folder = value.GetDict();
-    const auto* feed = folder.FindString(kLiveFeedKey);
-    const auto* id = folder.FindString("id");
-    if (feed && id && IsFeedAddress(GURL(*feed))) RefreshFolder(window, *id, GURL(*feed), /*force=*/false);
+    const auto* folder = SidebarFolderRecord(value);
+    const auto* feed = folder ? folder->FindString(kLiveFeedKey) : nullptr;
+    if (feed && IsFeedAddress(GURL(*feed))) RefreshFolder(window, *folder->FindString("id"), GURL(*feed), /*force=*/false);
   }
 }
 
@@ -374,17 +373,18 @@ void FillLiveFolders(BrowserWindowInterface* window) {
   const auto* list = window->GetProfile()->GetPrefs()->GetDict(kSidebarFoldersPref).FindList("folders");
   if (!list) return;
   for (const auto& value : *list) {
-    const auto& folder = value.GetDict();
-    const auto* space = folder.FindString("space_id");
-    if (!folder.FindString(kLiveFeedKey) || !space || !HasSpaceID(registry, *space)) continue;
+    const auto* folder = SidebarFolderRecord(value);
+    if (!folder || !folder->FindString(kLiveFeedKey)) continue;
+    const std::string& space = *folder->FindString("space_id");
+    if (!HasSpaceID(registry, space)) continue;
     // A window restored with some of the items keeps the user's closures.
-    const auto items = StoredItems(folder);
+    const auto items = StoredItems(*folder);
     std::set<std::string> ids;
     for (const auto& item : items) ids.insert(item.identity);
     bool has_any = false;
     for (auto* tab : *window->GetTabStripModel())
       if (ids.contains(TabArchiveIdentity(tab->GetContents()))) { has_any = true; break; }
-    if (!has_any) FillWindow(window, *space, items);
+    if (!has_any) FillWindow(window, space, items);
   }
 }
 
