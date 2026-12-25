@@ -1,5 +1,7 @@
 # Crescent Browser
 
+[![Crescent Browser: the everyday fast browser you can customize to your needs, on Mac and iPhone](docs/assets/readme-hero.png)](https://crescentbrowser.com)
+
 Crescent Browser is an open-source Chromium browser with a vertical sidebar, Spaces
 for every part of your day, separate Profiles and split view. It is built to be an
 everyday browser you can customize to your needs, and to keep your library in sync

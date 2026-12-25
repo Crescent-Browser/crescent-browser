@@ -3724,7 +3724,9 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
       banners->SetID(2231);
       AddRowChip(banners, vector_icons::kCookieIcon, SkColorSetRGB(232, 133, 38));
       Label(blocking, BlockCookieBannersCaution(), true)->SetID(2232);
-      Label(body_, BlockingSettingsScope(), true)->SetID(2233);
+      std::u16string scope = BlockingSettingsScope();
+      if (const std::string lists = BlockingPackInCharge(browser_->GetProfile()->GetOriginalProfile()); !lists.empty()) scope += u" Lists: " + base::UTF8ToUTF16(lists) + u".";
+      Label(body_, scope, true)->SetID(2233);
     } else {
       Label(blocking, BlockingUnavailableNote(), true)->SetID(2234);
     }
@@ -4141,15 +4143,13 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
     social_cancelling_ = true;
     account->CancelSocialAuth();  // the answer, "cancelled", ends it (SocialSignInEnded)
   }
-  // A mass removal that waits for the person (mass_removal_policy.h): what is held, and the two answers. `who`: what removed it (the apply side), `to`: who would be told (the send side).
-  void HeldRows(views::View* card, const std::vector<mass_removal::Held>& held, const std::string& who, const std::string& to, bool on_hub_mac,
+  // A removal that waits for the person (mass_removal_policy.h): what is held, and the two answers. `who`: what removed it.
+  void HeldRows(views::View* card, const std::vector<mass_removal::Held>& held, const std::string& who,
                 base::RepeatingCallback<void(mass_removal::Held, bool)> answer) {
     for (const mass_removal::Held& one : held) {
-      Note(card, base::UTF8ToUTF16(mass_removal::Question(one, one.direction == mass_removal::Direction::kApply ? who : to, on_hub_mac)));
-      Action(card, base::UTF8ToUTF16(mass_removal::RemoveHint(one.direction)), base::UTF8ToUTF16(mass_removal::RemoveLabel(one.direction)),
-             base::BindRepeating(answer, one, true));
-      Action(card, base::UTF8ToUTF16(mass_removal::KeepHint(one.direction)), base::UTF8ToUTF16(mass_removal::KeepLabel(one.direction)),
-             base::BindRepeating(answer, one, false));
+      Note(card, base::UTF8ToUTF16(mass_removal::Question(one, who)));
+      Action(card, base::UTF8ToUTF16(mass_removal::RemoveHint()), base::UTF8ToUTF16(mass_removal::RemoveLabel()), base::BindRepeating(answer, one, true));
+      Action(card, base::UTF8ToUTF16(mass_removal::KeepHint()), base::UTF8ToUTF16(mass_removal::KeepLabel()), base::BindRepeating(answer, one, false));
     }
   }
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
@@ -4175,7 +4175,8 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
 
   void BindJoinProfile(const std::string& remote) {
     if (EmptyProfileForJoin()) {
-      DesktopSyncJoin::Get()->BindQaProfile(phone_sync::ProfileSyncIdOf(ProfilePrefs()), remote);
+      // (a Profile whose id is not settled yet binds nothing: the person presses again a moment later)
+      if (const std::string local = phone_sync::ProfileSyncIdOf(ProfilePrefs()); !local.empty()) DesktopSyncJoin::Get()->BindQaProfile(local, remote);
     }
   }
 
@@ -4624,8 +4625,8 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
       Action(card, base::UTF8ToUTF16(notice.text), u"Dismiss",
              base::BindRepeating([](std::string id) { crescent::mac_sync::MacSync::Get()->DismissNotice(id); }, notice.id));
     }
-    // A removal that waits for the person (a Hub that removed most of a Profile, or a Mac that lost most of its pages).
-    HeldRows(card, view.held, view.hub_name.empty() ? holder : view.hub_name, view.hub_name.empty() ? holder : view.hub_name, /*on_hub_mac=*/false,
+    // A removal that waits for the person (a Hub that removed most of a Profile with no mark that a person did it).
+    HeldRows(card, view.held, view.hub_name.empty() ? holder : view.hub_name,
              base::BindRepeating([](mass_removal::Held shown, bool remove) { crescent::mac_sync::MacSync::Get()->AnswerHeld(std::move(shown), remove); }));
     // Hub Profiles this Mac has no Profile for: an Add row each. A Profile that was made for one and has no window yet says so.
     for (const auto& profile : view.addable) {
@@ -4869,7 +4870,7 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
       }
       if (qa && (state.phase == "projectProfile" || state.phase == "ready")) {
         const auto local = phone_sync::ProfileSyncIdOf(ProfilePrefs());
-        if (local == state.local_profile) {
+        if (!local.empty() && local == state.local_profile) {
           Label(card, u"Hub Profile preview · revision " + base::NumberToString16(state.cursor));
           for (const auto& node : state.nodes) {
             Note(card, base::UTF8ToUTF16(node.type + " · " + node.label));
@@ -5270,7 +5271,7 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
              base::BindRepeating([](std::string id) { phone_sync::PhoneSync::Get()->Revoke(id); }, state.phones[i].id));
     }
     for (const std::string& line : state.unplaced) Note(card, base::UTF8ToUTF16(line));  // syncing, but not getting everything: never silent
-    HeldRows(card, state.held, "a phone or another " CRESCENT_PEER, "your Hub", /*on_hub_mac=*/true,
+    HeldRows(card, state.held, "a phone or another " CRESCENT_PEER,
              base::BindRepeating([](mass_removal::Held shown, bool remove) { phone_sync::PhoneSync::Get()->AnswerHeld(std::move(shown), remove); }));
     vpn_card_mode_ = VpnCardMode::kHost;  // (shown as its own card after this one: VpnCard)
     // The Hub of an account has no Turn Off: it is where every Mac and phone of the account syncs (owner decision 2026-12-06). The row is only a status then.

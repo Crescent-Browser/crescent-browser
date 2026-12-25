@@ -213,7 +213,7 @@ inline bool SiteCommandAvailable(const GURL& url, bool ads_and_trackers, bool co
 // it is done. A request to reload is satisfied only by an acknowledgment of the LATEST write (not of its own: a later toggle may have changed the rules again), it is cancelled
 // by a newer request for the same page, it is dropped if the page has become another document, and it ends at kReloadWaitMs whatever arrives then: the page is reloaded on the
 // acknowledgment, never before it, and not at all if none comes in time (it stays as it was shown).
-inline constexpr int kReloadWaitMs = 3000;   // how long the browser waits for the acknowledgment
+inline constexpr int kReloadWaitMs = 8000;   // how long the browser waits for the acknowledgment: it takes a third of a second, and far longer on a computer that is out of breath
 inline constexpr int kReloadPollMs = 100;    // how often it looks
 
 // Does the acknowledgment name this change or a later one of the same run of the browser? (A number from an earlier run says nothing.)

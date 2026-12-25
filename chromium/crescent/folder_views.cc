@@ -69,6 +69,7 @@
 #include "base/functional/bind.h"
 #include "base/i18n/rtl.h"
 #include "base/memory/weak_ptr.h"
+#include "base/task/sequenced_task_runner.h"
 #include "base/task/single_thread_task_runner.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/browser_window.h"
@@ -129,6 +130,9 @@
 #include "chrome/browser/ui/views/tabs/hovercard/tab_hover_card_controller.h"
 #include "chrome/browser/ui/views/tabs/hovercard/hover_card_update_type.h"
 #include "crescent/keyboard_parity.h"
+#include "crescent/row_glide.h"
+#include "crescent/row_rename.h"
+#include "crescent/row_rename_policy.h"
 #include "crescent/sidebar_row_drop.h"
 #include "crescent/sidebar_header_policy.h"
 #include "crescent/drag_source_policy.h"
@@ -766,9 +770,7 @@ void ShowCreateFolder(BrowserWindowInterface* browser, std::string space = std::
   if (!CanUseFolders(browser)) return;
   auto* prefs = browser->GetProfile()->GetPrefs();
   if (prefs->GetDict(kWorkspaceRegistryPref).empty()) {
-    base::DictValue registry;
-    if (!InitializeWorkspaceRegistry(registry)) return;
-    prefs->SetDict(kWorkspaceRegistryPref, std::move(registry));
+    if (GiveProfileItsFirstSpace(browser->GetProfile(), "folder").empty()) return;
     RefreshSpaces(browser);
   }
   if (space.empty() || !HasSpaceID(prefs->GetDict(kWorkspaceRegistryPref), space)) space = ActiveSpace(browser);
@@ -955,7 +957,7 @@ BEGIN_METADATA(PinRowButtonView)
 END_METADATA
 
 class FolderPinButton : public views::LabelButton, public views::ContextMenuController,
-                        public views::ViewTargeterDelegate {
+                        public views::ViewTargeterDelegate, public RenameRow {
   METADATA_HEADER(FolderPinButton, views::LabelButton)
  public:
   // `in_split_row`: one of the pages of a FolderSplitRow, which draws behind them.
@@ -1024,6 +1026,7 @@ class FolderPinButton : public views::LabelButton, public views::ContextMenuCont
     }
   }
   ~FolderPinButton() override {
+    RenameRowRemoved(this);
     if (row_button_) row_button_->set_focus_changed(base::RepeatingClosure());
     if (registered_ && rows_) rows_->Remove(handle_, this);
   }
@@ -1037,7 +1040,7 @@ class FolderPinButton : public views::LabelButton, public views::ContextMenuCont
     bool name_changed = false;
     if (label != base_label_) {
       base_label_ = label;
-      SetText(label);
+      if (!rename_prefix_) SetText(label);  // (a field is on the row: it keeps the start of the title only)
       SetTooltipText(label);
       name_changed = true;
     }
@@ -1187,6 +1190,30 @@ class FolderPinButton : public views::LabelButton, public views::ContextMenuCont
     UpdateRowButton();
   }
   tabs::TabInterface* tab() const { return tab_.get(); }
+  // crescent::RenameRow: a double click renames a pin on its own in place. A page of a split view is not renamed (its name is not its own to
+  // change, pin_state.h CanEditPageLook), nor a row of the collapsed sidebar.
+  views::View* RenameView() override { return this; }
+  views::Label* RenameLabel() override { return label(); }
+  tabs::TabInterface* RenameTab() override {
+    if (in_split_row_ || one_icon_ || !tab_ || !window_ || tab_->IsSplit() || tab_->GetBrowserWindowInterface() != window_.get()) return nullptr;
+    return tab_.get();
+  }
+  gfx::Rect RenameArea() override {
+    if (one_icon_) return gfx::Rect();
+    const int start = label()->x();
+    int end = width() - 6;
+    if (indicator_ && indicator_->GetVisible()) end = std::min(end, indicator_->x() - 2);
+    if (row_button_ && row_button_->drawn()) end = std::min(end, row_button_->x() - 2);
+    return gfx::Rect(start, 0, std::max(0, end - start), height());
+  }
+  void SetRenamePrefix(std::optional<std::u16string> prefix) override {
+    rename_prefix_ = std::move(prefix);
+    SetText(rename_prefix_ ? *rename_prefix_ : base_label_);
+  }
+  void AddedToWidget() override {
+    views::LabelButton::AddedToWidget();
+    RenameRowAdded(this);
+  }
   std::u16string AccessibleName() const {
     return u"Open pin: " + base_label_ + (spoken_.empty() ? std::u16string() : u", " + spoken_);
   }
@@ -1309,6 +1336,12 @@ class FolderPinButton : public views::LabelButton, public views::ContextMenuCont
   TRACE_EVENT0("views", "Crescent.PinRow.MousePressed");
     // A middle click on a split view's row closes it, as on the tab strip's rows.
     if (ClosesRow(event)) return true;
+    RowPress press;
+    press.left_only = event.IsOnlyLeftMouseButton();
+    press.click_count = event.GetClickCount();
+    press.modifier = event.IsShiftDown() || event.IsControlDown() || event.IsAltDown() || event.IsCommandDown();
+    press.in_split = in_split_row_ || (tab_ && tab_->IsSplit());
+    rename_press_ = RenameTab() && PressStartsRename(press);
     drag_.Pressed(event);
     MarkPress(event);
     return views::LabelButton::OnMousePressed(event);
@@ -1328,6 +1361,7 @@ class FolderPinButton : public views::LabelButton, public views::ContextMenuCont
             tab_->GetContents(), TabCloseTypes::CLOSE_USER_GESTURE | TabCloseTypes::CLOSE_CREATE_HISTORICAL_TAB);
       return;
     }
+    const bool rename = std::exchange(rename_press_, false) && HitTestPoint(event.location());
     if (drag_.Released()) {
       UnmarkPress();
       SetState(STATE_NORMAL);
@@ -1336,7 +1370,10 @@ class FolderPinButton : public views::LabelButton, public views::ContextMenuCont
     // (the click's work can remove this row)
     const auto self = weak_.GetWeakPtr();
     views::LabelButton::OnMouseReleased(event);
-    if (self) UnmarkPress();  // (a click that opened the page has made the mark its own: UpdateState)
+    if (!self) return;
+    UnmarkPress();  // (a click that opened the page has made the mark its own: UpdateState)
+    // The second click of a double click: the first one selected or opened the page as always; this one renames.
+    if (rename) RequestRowRename(this);
   }
   void OnMouseCaptureLost() override {
     drag_.Cancel();
@@ -1363,6 +1400,8 @@ class FolderPinButton : public views::LabelButton, public views::ContextMenuCont
   bool one_icon_ = false;     // SetOneIcon
   gfx::Insets open_insets_;   // the row's own, while it is one icon
   std::u16string base_label_;
+  std::optional<std::u16string> rename_prefix_;  // a name field is on the row: its title shows only this
+  bool rename_press_ = false;                     // the press that is down is a double click that renames
   // What the row showed last, so that a change is only a change.
   base::WeakPtr<PinRows> rows_;
   const int32_t handle_;
@@ -2208,6 +2247,17 @@ class CrescentFolderPanel : public views::View, public views::ViewObserver, publ
             weak_.GetWeakPtr(), selection.new_contents->GetWeakPtr()));
   }
   // The rows of single pins bring themselves up to date: the one in front, the selected ones, titles, loaded or not.
+  // The row that shows the pin of tab `handle` (null when its folder is shut or it has none here).
+  FolderPinButton* RowOf(int32_t handle) { return rows_.Find(handle); }
+  // The bottom of the header kept on top of the list (Favorites and the Space's title), on the screen: it covers the rows scrolled under
+  // it. The pinned container's backdrop of that header is there exactly while it is kept on top. None while the list is at its top.
+  std::optional<int> HeaderBottomInScreen() const {
+    if (parent()) {
+      for (const views::View* child : parent()->children())
+        if (child->GetVisible() && std::string_view(child->GetClassName()) == "CrescentHeaderBackdrop") return child->GetBoundsInScreen().bottom();
+    }
+    return std::nullopt;
+  }
   void RefreshRows() {
     TabLayoutBatch batch;
     for (const auto& [handle, row] : rows_.rows()) row->UpdateState();
@@ -3302,6 +3352,19 @@ void RefreshFoldersPanel(BrowserWindowInterface* browser) {
   // The section of other computers' tabs follows the window's Space (crescent/other_computers.h).
   RefreshOtherComputers(browser);
   if (auto* panel = views::AsViewClass<CrescentFolderPanel>(view->GetViewByID(kFoldersPanelID))) panel->Schedule();
+}
+std::optional<int> SidebarHeaderBottomInScreen(BrowserWindowInterface* browser) {
+  auto* view = BrowserView::GetBrowserViewForBrowser(browser);
+  auto* panel = view ? views::AsViewClass<CrescentFolderPanel>(view->GetViewByID(kFoldersPanelID)) : nullptr;
+  return panel ? panel->HeaderBottomInScreen() : std::nullopt;
+}
+std::optional<gfx::Rect> FolderRowBoundsInScreen(BrowserWindowInterface* browser, tabs::TabInterface* tab) {
+  auto* view = BrowserView::GetBrowserViewForBrowser(browser);
+  if (!view || !tab) return std::nullopt;
+  auto* panel = views::AsViewClass<CrescentFolderPanel>(view->GetViewByID(kFoldersPanelID));
+  FolderPinButton* row = panel ? panel->RowOf(tab->GetHandle().raw_value()) : nullptr;
+  if (!row || !row->IsDrawn() || row->height() <= 0) return std::nullopt;
+  return row->GetBoundsInScreen();
 }
 void RefreshFolderRow(BrowserWindowInterface* browser, tabs::TabInterface* tab) {
   // Only a pin has a row here; a Today tab's title ticking is none of the folders' business.
@@ -5256,6 +5319,7 @@ bool PlaceRowInSpace(BrowserWindowInterface* browser, const std::string& active,
 
 void ApplyRowDrop(base::WeakPtr<BrowserWindowInterface> window, base::WeakPtr<tabs::TabInterface> dragged,
                   std::string folder, std::string from_list, RowDragTarget target) {
+  const ScopedRowDrop dropping;
   if (!window || !CanUseFolders(window.get()) || target.kind == RowDragTarget::Kind::kNone) return;
   auto* browser = window.get();
   auto* model = browser->GetTabStripModel();
@@ -6079,6 +6143,17 @@ struct TabsDropPlan {
   base::WeakPtr<tabs::TabInterface> before, after;
 };
 
+// QA only (sidebar_bench.cc): a drag by the line let go, applied as the strip applies it once the drag has ended (posted): `today`, the row
+// goes to the top of Today, else last among the Space's pins.
+void PostBenchDrop(tabs::TabInterface* tab, bool today) {
+  if (!tab) return;
+  auto plan = std::make_shared<TabsDropPlan>();
+  plan->today = today;
+  base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+      FROM_HERE, base::BindOnce(&ApplyTabsDrop, std::vector<base::WeakPtr<tabs::TabInterface>>{tab->GetWeakPtr()},
+                                std::shared_ptr<const TabsDropPlan>(std::move(plan))));
+}
+
 bool DropsByLine(const std::vector<tabs::TabInterface*>& dragged) {
   if (dragged.empty() || !dragged.front()) return false;
   BrowserWindowInterface* browser = dragged.front()->GetBrowserWindowInterface();
@@ -6161,6 +6236,7 @@ SidebarDropTarget UpdateTabsDrop(views::View* region, const gfx::Point& point_in
 }
 
 void ApplyTabsDrop(std::vector<base::WeakPtr<tabs::TabInterface>> weak_tabs, std::shared_ptr<const TabsDropPlan> plan) {
+  const ScopedRowDrop dropping;
   if (!plan) return;
   std::vector<tabs::TabInterface*> tabs;
   for (const auto& weak : weak_tabs)

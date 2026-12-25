@@ -28,9 +28,9 @@ inline constexpr char kKeptPinsPref[] = "crescent.kept_pins";
 // The identities of the pins removed from the Profile on this computer (a list, newest last, the last 4096): what tells sync a removal from a pin the last session lost
 // (native/core/sync/publisher.h: PublishSnapshot::removed_pins).
 inline constexpr char kRemovedPinsPref[] = "crescent.removed_pins";
-// Of those, the pages an unpin left open, as a list of {"pin": identity, "tab": session tab id}, newest last, the last 4096: a session written before the unpin brings
-// that tab back as an ordinary one (crash_recovery.h MakeUnpinned).
-inline constexpr char kUnpinnedTabsPref[] = "crescent.unpinned_tabs";
+// The deletions the person made here that sync has not finished with (crescent/removal_markers.h): a list of {"id","thing","type"[,"vault","hub"]}. A pin, folder or Space is trashed on the other
+// computers only when one names it.
+inline constexpr char kRemovalMarkersPref[] = "crescent.removal_markers";
 inline constexpr size_t kMaxSpaces = 1024;
 inline std::optional<std::u16string> NormalizeSpaceName(std::u16string_view value) {
   std::u16string name;
@@ -76,11 +76,60 @@ inline bool HasSpaceID(const base::DictValue& data, std::string_view id) {
 // until the person renames it, gives it an icon, or puts a pin or a folder in it (phone_sync_collect.cc), so that a Mac that joins an empty Profile does not make it a Space on every computer.
 inline constexpr char kSpaceStandInKey[] = "standin";
 inline bool IsStandInSpaceRecord(const base::DictValue& record) { return record.FindBool(kSpaceStandInKey).value_or(false); }
+// The Hub's id of a Space that a link bound to the Hub's own (the starter Space that became the Hub Profile's first): kept in the Space's own record, so that ids.json lost does not leave the Space doubled. Exact
+// only: used when the id is the live Space of the Hub's own Profile, never by name or address. A reader that does not know the key (an older version, a copied folder) ignores it, as it does "standin".
+inline constexpr char kSpaceHubIdKey[] = "hub_id";
+inline bool SetSpaceHubId(base::DictValue& registry, std::string_view raw, std::string_view hub_id) {
+  base::ListValue* spaces = registry.FindList("spaces");
+  if (!spaces) return false;
+  for (base::Value& value : *spaces) {
+    base::DictValue* record = value.GetIfDict();
+    const std::string* id = record ? record->FindString("id") : nullptr;
+    if (!id || *id != raw) continue;
+    const std::string* have = record->FindString(kSpaceHubIdKey);
+    if (have && *have == hub_id) return false;
+    record->Set(kSpaceHubIdKey, std::string(hub_id));
+    return true;
+  }
+  return false;
+}
+// The pins the browser put into a stand-in because the Space they were in was lost (the kept pins that come back into the first Space): they are not the person's own pins in it, so they do not make it theirs
+// (phone_sync_collect.cc: StandInIsClaimed). A list of the pins' identities, in the stand-in's record; it goes with the flag.
+inline constexpr char kSpaceStandInPinsKey[] = "standin_pins";
+inline std::set<std::string> StandInInheritedPins(const base::DictValue& record) {
+  std::set<std::string> out;
+  if (const base::ListValue* list = record.FindList(kSpaceStandInPinsKey)) {
+    for (const base::Value& value : *list) if (value.is_string()) out.insert(value.GetString());
+  }
+  return out;
+}
+// True when `space` is a stand-in of `registry` and its list of such pins changed.
+inline bool NoteStandInInheritedPins(base::DictValue& registry, std::string_view space, const std::set<std::string>& identities) {
+  base::ListValue* spaces = registry.FindList("spaces");
+  if (!spaces) return false;
+  for (base::Value& value : *spaces) {
+    base::DictValue* record = value.GetIfDict();
+    const std::string* id = record ? record->FindString("id") : nullptr;
+    if (!id || *id != space || !IsStandInSpaceRecord(*record)) continue;
+    std::set<std::string> all = StandInInheritedPins(*record);
+    const size_t before = all.size();
+    all.insert(identities.begin(), identities.end());
+    if (all.size() == before) return false;
+    base::ListValue list;
+    for (const std::string& identity : all) list.Append(identity);
+    record->Set(kSpaceStandInPinsKey, std::move(list));
+    return true;
+  }
+  return false;
+}
 // Whether nothing of this Space is the person's: it is as the browser made it (NewSpaceRecord: an id and the name Home), with or without the stand-in flag, which the person did not choose. A name,
 // an icon, a colour or a look of their own makes it theirs.
 inline bool IsUntouchedSpaceRecord(const base::DictValue& record) {
   const std::string* name = record.FindString("name");
-  return name && *name == "Home" && record.size() == (record.contains(kSpaceStandInKey) ? 3u : 2u);
+  // (What sync notes in the record is not the person's either: the flag, the pins put into a stand-in, the Hub's id of the Space.)
+  size_t own = record.size();
+  for (const char* noted : {kSpaceStandInKey, kSpaceStandInPinsKey, kSpaceHubIdKey}) own -= record.contains(noted) ? 1u : 0u;
+  return name && *name == "Home" && own == 2u;
 }
 // The registry record's flag for a Space that is still being made (the sidebar's Create a Space panel owns it: space_create_policy.h). A draft is invisible to everything but that one panel:
 // no list, chooser or destination (Export, Move to, Delete, sync, the native menus) offers it or lands in it.
@@ -152,6 +201,13 @@ inline bool InitializeWorkspaceRegistry(base::DictValue& data) {
   draft.Set("spaces", std::move(spaces));
   data = std::move(draft);
   return true;
+}
+// A Home made for a Profile that has been read for the Hub before (it has its sync id) and has no Space with no mark that the person deleted the last one: its Spaces were lost, not deleted. The Home is a stand-in (not sent
+// while it is untouched, bound to the first Space the Hub has: docs/plans/removals-without-questions.md, 7.9). Every place that makes a first Home for a Profile that may be one of those calls this.
+inline void MarkStandInIfSpacesWereLost(base::DictValue& fresh_registry, bool has_sync_id, bool spaces_removed) {
+  if (!has_sync_id || spaces_removed) return;
+  base::ListValue* spaces = fresh_registry.FindList("spaces");
+  if (spaces && spaces->size() == 1 && spaces->front().is_dict()) spaces->front().GetDict().Set("standin", true);
 }
 inline bool RenameSpace(base::DictValue& data, std::string_view id,
                         std::u16string_view value) {

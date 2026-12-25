@@ -249,7 +249,7 @@ class Deleting : public std::enable_shared_from_this<Deleting> {
 
   void Start() {
     // Sent first, so that a page moved into the Profile a moment ago, and never sent, is not left to the Profile that is deleted.
-    phone_sync::PhoneSync::Get()->SendBeforeDeletion(path_, base::BindOnce(&Deleting::AfterSend, shared_from_this()));
+    phone_sync::PhoneSync::Get()->SendBeforeDeletion(base::BindOnce(&Deleting::AfterSend, shared_from_this()));
   }
 
  private:

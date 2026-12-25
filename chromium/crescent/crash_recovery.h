@@ -23,14 +23,6 @@
 #include "base/files/file_path.h"
 #include "base/time/time.h"
 
-class Profile;
-namespace sessions {
-struct SessionWindow;
-}
-namespace content {
-class WebContents;
-}
-
 namespace crescent {
 
 // One tab of a saved session window, as far as recovery is concerned.
@@ -85,83 +77,11 @@ class PresentPins {
     if (!tab.identity.empty()) return keys_.contains("i\n" + tab.identity);
     return !tab.url.empty() && keys_.contains("u\n" + tab.space_id + "\n" + tab.url);
   }
-  // A pin removed from the Profile since the session was written (unpinned, closed, removed on another computer): it does not come back as a pin, in any window.
-  void Removed(const std::string& identity) {
-    if (!identity.empty()) removed_.insert(identity);
-  }
-  bool IsRemoved(const RecoveryTab& tab) const { return removed_.contains(tab.identity); }
-  // A removed pin whose page an unpin left open, by its tab's id in the session: that one tab of the saved session is an ordinary tab now (MakeUnpinned).
-  void Unpinned(const std::string& identity, int session_tab) {
-    if (!identity.empty()) unpinned_.insert({identity, session_tab});
-  }
-  bool WasUnpinned(const std::string& identity, int session_tab) const { return unpinned_.contains({identity, session_tab}); }
-  // A saved tab that this run's pins-only start has put back: what became of the tab since is what it is, so the Restore that follows does not make it again (MakeUnpinned).
-  void PutBack(int session_tab) { put_back_.insert(session_tab); }
-  bool WasPutBack(int session_tab) const { return put_back_.contains(session_tab); }
-  bool empty() const { return keys_.empty() && removed_.empty(); }
+  bool empty() const { return keys_.empty(); }
 
  private:
-  std::set<std::string> keys_, removed_;
-  std::set<std::pair<std::string, int>> unpinned_;
-  std::set<int> put_back_;
+  std::set<std::string> keys_;
 };
-
-// The keys of a saved tab's data that only a pin has (chrome/browser/ui/tabs/crescent_stash.h, which this does not see; window_pins.cc checks they are the same).
-inline constexpr char kRecoverySavedURLKey[] = "crescent.saved_url.v1";
-inline constexpr char kRecoveryKeptPinKey[] = "crescent.kept_pin.v1";
-inline constexpr char kRecoveryStashedKey[] = "crescent.stashed.v1";
-inline constexpr char kRecoveryFavoriteKey[] = "crescent.favorite.v1";
-inline constexpr char kRecoveryFolderKey[] = "crescent.folder_id.v1";
-inline constexpr char kRecoverySnoozeKey[] = "crescent.snooze_until.v1";
-inline constexpr char kRecoveryPinAddedKey[] = "crescent.pin_added.v1";
-inline constexpr char kRecoveryPinOpenedKey[] = "crescent.pin_opened.v1";
-
-// The session was written while a page was still a pin and the person unpinned it just before a crash: its saved tab is made the ordinary tab the unpin left, with its
-// history. It keeps its name and emoji and waits to be pinned again at its saved address, as after any unpin (crescent_stash.cc SetPinned), and takes an identity of
-// its own when restored: the pin's is a removed one.
-void MakeUnpinned(sessions::SessionWindow& window, const PresentPins& present);
-
-// Tells `present` the pins removed from `profile` that a saved session may still hold, an unpin still waiting to be carried out included. Every restore asks it
-// (chrome/browser/sessions/session_restore.cc); it is defined with the window pins (window_pins.cc).
-void AddRemovedPins(Profile* profile, PresentPins* present);
-// Says a pin was brought back by a session restore, which tells it from one made since (kept_pins.h). `pins_only_from`: after the start that restores the pins only,
-// the id the tab had in that session, which stays the one to recover until the crash question is answered; 0 otherwise. Defined with the window pins too.
-void NotePinRestored(content::WebContents* contents, int pins_only_from);
-// The same for a tab that is not pinned. One of a session older than the pin that has its identity gets one of its own at once: moved to another Space with the pin's, it would read as
-// the pin being unpinned.
-void NoteTabRestored(content::WebContents* contents);
-
-// What a tab the pins-only start put back was in the session it came from, which stays the one to recover until the crash question is answered.
-struct SessionOrigin {
-  int tab = 0;           // its id there
-  std::string identity;  // its pin's identity there
-  std::string pin;       // the identity of that pin now: the put-back pass may have given it the saved one (kept_pins.h)
-};
-
-// The notes (pin identity, session tab id) of a tab an unpin of `identity` leaves open (kUnpinnedTabsPref): as it is now, and as the session it was put back from has
-// it (`restored_from`: id now -> that), which is all a second crash before the question is answered leaves to know it by.
-inline std::vector<std::pair<std::string, int>> UnpinNotes(const std::string& identity, int tab, const std::map<int, SessionOrigin>& restored_from) {
-  std::vector<std::pair<std::string, int>> notes = {{identity, tab}};
-  if (const auto from = restored_from.find(tab); from != restored_from.end()) notes.emplace_back(from->second.identity, from->second.tab);
-  return notes;
-}
-
-// A renamed pin that is gone (`gone`: the identities being noted as removed) is gone under the identity the session to recover has it by too.
-inline void AddFormerIdentities(std::set<std::string>& gone, const std::map<int, SessionOrigin>& restored_from) {
-  std::set<std::string> former;
-  for (const auto& [tab, from] : restored_from)
-    if (from.pin != from.identity && gone.contains(from.pin)) former.insert(from.identity);
-  gone.merge(former);
-}
-
-// Tells `present` the saved tabs the pins-only start of this run put back in the Profile (`restored_from`: id now -> what it was in that session). A pin renamed since
-// is there under its new identity: the saved entry, with the old one, is not a second pin to make.
-inline void AddPutBack(PresentPins& present, const std::map<int, SessionOrigin>& restored_from) {
-  for (const auto& [tab, from] : restored_from) {
-    present.PutBack(from.tab);
-    if (from.pin != from.identity) present.Add(from.identity, std::string(), std::string());
-  }
-}
 
 // Which tabs of a saved window to restore, in order. The panes of a split view
 // are kept or skipped together: the split is skipped when any pane of it is
@@ -188,7 +108,7 @@ inline std::vector<bool> TabsToRestore(const std::vector<RecoveryTab>& tabs,
       held = splits[tab.split].second;
     }
     const bool wanted = mode == RecoveryMode::kAll || pinned == (mode == RecoveryMode::kPinsOnly);
-    keep.push_back(wanted && !held && !(pinned && present.IsRemoved(tab)));
+    keep.push_back(wanted && !held);
   }
   return keep;
 }
