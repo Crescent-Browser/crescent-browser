@@ -26,7 +26,7 @@ void ArchiveElsewhereRoundApplied();
 struct ArchiveElsewhereRow {
   enum class State { kPlain, kMayAsk, kWaiting };
   State state = State::kPlain;
-  std::string note;  // why the page was kept, for a day after the answer; "" for none
+  std::string note;  // what its computer answered: why the page was kept, for a day; that it was archived, until the row goes; "" for none
   bool operator==(const ArchiveElsewhereRow&) const = default;
 };
 // `silent`: the row's computer is shown as not heard of for a while.

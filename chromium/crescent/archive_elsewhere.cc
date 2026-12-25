@@ -78,7 +78,8 @@ constexpr base::TimeDelta kLookEvery = base::Seconds(5);
 constexpr base::TimeDelta kAskAgain = base::Minutes(2);       // the vault is asked again without a reason
 constexpr base::TimeDelta kAnswerWithin = base::Minutes(1);
 constexpr base::TimeDelta kPullAgain = base::Seconds(30);     // after a pull that did not reach the end of the journal
-constexpr base::TimeDelta kNoteShown = base::Days(1);
+constexpr base::TimeDelta kNoteShown = base::Days(1);         // why a page was kept, on its row
+constexpr base::TimeDelta kGoingShown = base::Minutes(1);    // that it was archived, until its row goes: the other computer tells of the closed tab a moment later
 constexpr base::TimeDelta kSoundJustEnded = base::Minutes(1);
 
 struct Place {
@@ -300,7 +301,10 @@ class ArchiveElsewhere {
     if (!Enabled() || !known_) return row;
     const sync::ArchiveOffer offer = sync::ArchiveOfferOf(records_, memory_, device, tab, silent, NowSinceEpoch());
     row.state = offer == sync::ArchiveOffer::kAsk ? ArchiveElsewhereRow::State::kMayAsk : offer == sync::ArchiveOffer::kWaiting ? ArchiveElsewhereRow::State::kWaiting : ArchiveElsewhereRow::State::kPlain;
-    if (const auto note = notes_.find(tab); note != notes_.end() && offer != sync::ArchiveOffer::kWaiting && base::Time::Now() - note->second.second < kNoteShown) row.note = note->second.first;
+    if (const auto note = notes_.find(tab); note != notes_.end() && row.state != ArchiveElsewhereRow::State::kWaiting) {
+      row.note = note->second.text;
+      if (note->second.going) row.state = ArchiveElsewhereRow::State::kPlain;  // (nothing is asked of a row that is about to go)
+    }
     return row;
   }
 
@@ -381,6 +385,8 @@ class ArchiveElsewhere {
       ++run_;  // (an answer that never came: a later one is not this pass's any more)
       asking_ = false;
     }
+    const base::Time now = base::Time::Now();
+    if (std::erase_if(notes_, [now](const auto& note) { return now - note.second.said >= (note.second.going ? kGoingShown : kNoteShown); }) > 0) Changed();
     const Place place = WhereThisComputerStands();
     if (!place.available) {
       if (known_) {
@@ -580,7 +586,8 @@ class ArchiveElsewhere {
     for (const sync::ArchiveRequest& request : plan.told) {
       const sync::ArchiveAsked& asked = memory_.asked[request.key];
       Tell(archive_elsewhere::AnswerText(request.answer, archive_elsewhere::Quoted(asked.title), asked.name));
-      if (archive_elsewhere::StaysOpen(request.answer)) notes_[request.tab] = {archive_elsewhere::AnswerText(request.answer, "it", asked.name), base::Time::Now()};
+      const bool going = !archive_elsewhere::StaysOpen(request.answer);
+      notes_[request.tab] = {archive_elsewhere::AnswerText(request.answer, going ? "It" : "it", asked.name), base::Time::Now(), going};
     }
     // What is told is done with, once a page that was archived is in the Archive here too (its Profile may not be open now).
     std::erase_if(memory_.asked, [&](const auto& entry) { return !entry.second.request.answer.empty() && (entry.second.request.answer != "done" || ListInArchiveHere(entry.second)); });
@@ -627,7 +634,12 @@ class ArchiveElsewhere {
   sync::ArchiveRecords records_;
   sync::ArchiveMemory memory_;
   std::set<std::string> sending_;
-  std::map<std::string, std::pair<std::string, base::Time>> notes_;  // tab -> why it was kept, and when that was said
+  struct Note {
+    std::string text;
+    base::Time said;
+    bool going = false;  // the page is closed there, or a pin: its row goes
+  };
+  std::map<std::string, Note> notes_;  // by tab: what its computer answered
   base::WeakPtrFactory<ArchiveElsewhere> weak_{this};
 };
 

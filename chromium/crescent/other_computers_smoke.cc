@@ -671,6 +671,7 @@ void ArchivedElsewhereInWords() {
   Check(WaitingText("Study Mac") == "Will be archived when Study Mac is online", "the row that waits");
   Check(AnswerText("refused:unsaved", "it", "Study Mac") == "Study Mac kept it open. It may have unsaved changes.", "a page with something to lose");
   Check(AnswerText("done", Quoted("Soup"), "Study Mac") == "“Soup” was archived on Study Mac.", "done");
+  Check(AnswerText("done", "It", "Study Mac") == "It was archived on Study Mac." && AnswerText("refused:pinned", "It", "Study Mac") == "Study Mac kept it open. It is pinned there now.", "on the page's own row");
   std::set<std::string> all;
   for (const char* why : {"done", "refused:gone", "refused:moved", "refused:pinned", "refused:split", "refused:twice", "refused:unsaved", "refused:used", "refused:kept", "refused:late"}) all.insert(AnswerText(why, "it", "Study Mac"));
   Check(all.size() == 10, "each answer has words of its own");

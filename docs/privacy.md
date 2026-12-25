@@ -197,6 +197,10 @@ person's name. For this it travels sealed, as the tabs do, so the Hub or Crescen
 ciphertext only. (Separately, and as before, a signed-in Mac tells the accounts service
 its name, so that the account can list the person's computers.)
 
+When a person archives a tab that is open on another of their computers, the request (which tab, a hash of
+its address, which computer asked and when) and its answer travel the same way, sealed. Both are deleted
+once the answer has been read, or after a week.
+
 A signed-in phone also reads its account each time the app is opened, which says
 where a Crescent Cloud plan stands. After its library has moved, it reads the
 published records of the move, and, when the library went to a computer, may ask
