@@ -7,7 +7,8 @@
 // tabs, in their windows, in every Profile (ExitTypeService,
 // chrome/browser/sessions). Chromium would ask first, in each Profile's window,
 // and write no session until it is answered; a person who goes between the Spaces
-// of several Profiles has most of those windows hidden, and would lose their tabs.
+// of several Profiles has those windows one behind the other, answers the one in
+// front, and would lose the tabs of the others.
 //
 // It still asks ("Restore pages?") when the last starts each stopped within
 // moments, as what comes back may be what stops the browser, and when the setting

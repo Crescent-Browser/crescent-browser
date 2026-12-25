@@ -4230,7 +4230,7 @@ index ca15bbc79a..603882775c 100644
               ExitType::kCrashed &&
           !ProfileLaunchObserver::HasBeenLaunchedAndBrowserOpen(profile) &&
 diff --git a/chrome/browser/ui/startup/startup_browser_creator_impl.cc b/chrome/browser/ui/startup/startup_browser_creator_impl.cc
-index 23a56131e3..17d00fa566 100644
+index 23a56131e3..e3056dd122 100644
 --- a/chrome/browser/ui/startup/startup_browser_creator_impl.cc
 +++ b/chrome/browser/ui/startup/startup_browser_creator_impl.cc
 @@ -2,6 +2,7 @@
@@ -4390,8 +4390,8 @@ index 23a56131e3..17d00fa566 100644
  
 +  // Crescent: after a crash the last session comes back by itself, as after a
 +  // quit (ExitTypeService::CrescentReopensAfterCrash). Every Profile, also one
-+  // opened later: a person who goes between the Spaces of several has them in
-+  // windows that are hidden, where no question would be seen.
++  // opened later: a person who goes between the Spaces of several has a window
++  // for each, one behind the other, and would be asked in every one.
 +  ExitTypeService* const exit_type_service =
 +      is_incognito_or_guest ? nullptr
 +                            : ExitTypeService::GetInstanceForProfile(profile_);
