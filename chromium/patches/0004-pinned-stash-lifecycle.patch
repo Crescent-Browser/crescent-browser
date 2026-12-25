@@ -8739,7 +8739,7 @@ index e359e9cc62..340d0f9001 100644
        previous_state == State::kBeforeUnloadConfirmed) {
      CHECK(!on_close_confirmed.is_null());
 diff --git a/chrome/browser/ui/views/session_crashed_bubble_view.cc b/chrome/browser/ui/views/session_crashed_bubble_view.cc
-index fa9552d6ac..00b9b8c897 100644
+index fa9552d6ac..ebd7e35a1b 100644
 --- a/chrome/browser/ui/views/session_crashed_bubble_view.cc
 +++ b/chrome/browser/ui/views/session_crashed_bubble_view.cc
 @@ -60,6 +60,8 @@
@@ -8751,7 +8751,7 @@ index fa9552d6ac..00b9b8c897 100644
  
  namespace {
  
-@@ -112,6 +114,15 @@ class SessionCrashedBubbleDelegate : public ui::DialogModelDelegate {
+@@ -112,6 +114,24 @@ class SessionCrashedBubbleDelegate : public ui::DialogModelDelegate {
  
    ~SessionCrashedBubbleDelegate() override { g_instance_for_test = nullptr; }
  
@@ -8760,14 +8760,23 @@ index fa9552d6ac..00b9b8c897 100644
 +  void CrescentRestoreOnceLasted(BrowserWindowInterface* browser) {
 +    crescent_lasted_timer_.Start(
 +        FROM_HERE, crescent::kStartLasted,
-+        base::BindOnce(&SessionCrashedBubbleDelegate::RestorePreviousSession,
-+                       base::Unretained(this), browser));
++        base::BindOnce(
++            [](SessionCrashedBubbleDelegate* bubble,
++               BrowserWindowInterface* browser) {
++              // Not when the person has gone on, with a new window: the pages are
++              // in the Archive then, and may have been opened from there.
++              if (ExitTypeService::GetInstanceForProfile(browser->GetProfile())
++                      ->waiting_for_user_to_ack_crash()) {
++                bubble->RestorePreviousSession(browser);
++              }
++            },
++            base::Unretained(this), browser));
 +  }
 +
    void OpenStartupPages(BrowserWindowInterface* browser) {
      if (RejectActionIfBrowserClosing(browser)) {
        return;
-@@ -183,6 +194,7 @@ class SessionCrashedBubbleDelegate : public ui::DialogModelDelegate {
+@@ -183,6 +203,7 @@ class SessionCrashedBubbleDelegate : public ui::DialogModelDelegate {
    }
  
    bool ignored_ = true;
@@ -8775,7 +8784,7 @@ index fa9552d6ac..00b9b8c897 100644
    std::unique_ptr<ExitTypeService::CrashedLock> crashed_lock_;
  };
  
-@@ -234,6 +246,15 @@ views::BubbleDialogDelegate* ShowBubbleImpl(BrowserWindowInterface* browser,
+@@ -234,6 +255,15 @@ views::BubbleDialogDelegate* ShowBubbleImpl(BrowserWindowInterface* browser,
        std::make_unique<SessionCrashedBubbleDelegate>(browser->GetProfile());
    SessionCrashedBubbleDelegate* bubble_delegate = bubble_delegate_unique.get();
  
@@ -8791,7 +8800,7 @@ index fa9552d6ac..00b9b8c897 100644
    ui::DialogModel::Builder dialog_builder(std::move(bubble_delegate_unique));
    dialog_builder
        .SetTitle(l10n_util::GetStringUTF16(IDS_SESSION_CRASHED_BUBBLE_TITLE))
-@@ -242,7 +263,9 @@ views::BubbleDialogDelegate* ShowBubbleImpl(BrowserWindowInterface* browser,
+@@ -242,7 +272,9 @@ views::BubbleDialogDelegate* ShowBubbleImpl(BrowserWindowInterface* browser,
        .SetDialogDestroyingCallback(
            base::BindOnce(&SessionCrashedBubbleDelegate::OnWindowClosing,
                           base::Unretained(bubble_delegate)))
@@ -9158,7 +9167,7 @@ index 9bb548b2e1..f817afabf1 100644
    content::ContextMenuParams params_;
    const raw_ptr<content::WebContents, DanglingUntriaged> source_web_contents_;
 diff --git a/components/sessions/core/command_storage_manager.cc b/components/sessions/core/command_storage_manager.cc
-index ecc8ce78cf..04357f9954 100644
+index ecc8ce78cf..98b4ae158a 100644
 --- a/components/sessions/core/command_storage_manager.cc
 +++ b/components/sessions/core/command_storage_manager.cc
 @@ -36,7 +36,12 @@ namespace {
@@ -9175,7 +9184,18 @@ index ecc8ce78cf..04357f9954 100644
  
  std::vector<std::unique_ptr<SessionCommand>> DeepCopyCommands(
      const std::vector<std::unique_ptr<SessionCommand>>& commands) {
-@@ -358,13 +363,19 @@ void CommandStorageManager::StartSaveTimer() {
+@@ -184,6 +189,10 @@ base::Value CommandToDebugValue(const SessionCommand& command) {
+ 
+ }  // namespace
+ 
++bool CommandStorageManagerDelegate::CrescentWaitsToSave() {
++  return false;
++}
++
+ CommandStorageManager::CommandStorageManager(
+     SessionType type,
+     const base::FilePath& path,
+@@ -358,13 +367,19 @@ void CommandStorageManager::StartSaveTimer() {
          FROM_HERE,
          base::BindOnce(&CommandStorageManager::Save,
                         weak_factory_for_timer_.GetWeakPtr()),
@@ -9196,7 +9216,7 @@ index ecc8ce78cf..04357f9954 100644
    // Inform the delegate that we will save the commands now, giving it the
    // opportunity to append more commands.
    delegate_->OnWillSaveCommands();
-@@ -431,6 +442,20 @@ void CommandStorageManager::Save() {
+@@ -431,6 +446,20 @@ void CommandStorageManager::Save() {
      commands_since_reset_ = 0;
      pending_reset_ = false;
    }
@@ -9217,7 +9237,7 @@ index ecc8ce78cf..04357f9954 100644
  }
  
  bool CommandStorageManager::HasPendingSave() const {
-@@ -591,8 +616,32 @@ base::FilePath CommandStorageManager::GetBackendDirectoryForTesting(
+@@ -591,8 +620,32 @@ base::FilePath CommandStorageManager::GetBackendDirectoryForTesting(
                                          : kSessionsDirectory);
  }
  
@@ -9279,16 +9299,31 @@ index ef742bc3c2..b88de0ae0c 100644
  
  #if DCHECK_IS_ON()
 diff --git a/components/sessions/core/command_storage_manager_delegate.h b/components/sessions/core/command_storage_manager_delegate.h
-index 44b66e450d..871edc5940 100644
+index 44b66e450d..17202c3ce5 100644
 --- a/components/sessions/core/command_storage_manager_delegate.h
 +++ b/components/sessions/core/command_storage_manager_delegate.h
-@@ -17,6 +17,10 @@ class CommandStorageManagerDelegate {
+@@ -5,11 +5,13 @@
+ #ifndef COMPONENTS_SESSIONS_CORE_COMMAND_STORAGE_MANAGER_DELEGATE_H_
+ #define COMPONENTS_SESSIONS_CORE_COMMAND_STORAGE_MANAGER_DELEGATE_H_
+ 
++#include "components/sessions/core/sessions_export.h"
++
+ namespace sessions {
+ 
+ // The CommandStorageManagerDelegate decouples the CommandStorageManager from
+ // chrome/content dependencies.
+-class CommandStorageManagerDelegate {
++class SESSIONS_EXPORT CommandStorageManagerDelegate {
+  public:
+   CommandStorageManagerDelegate() = default;
+ 
+@@ -17,6 +19,10 @@ class CommandStorageManagerDelegate {
    // is usually only used by unit tests.
    virtual bool ShouldUseDelayedSave() = 0;
  
 +  // Crescent: true while nothing may be written yet: what there is so far is not
 +  // the whole session. The commands are kept, and it is asked again later.
-+  virtual bool CrescentWaitsToSave() { return false; }
++  virtual bool CrescentWaitsToSave();
 +
    // Called when commands are about to be written to disc.
    virtual void OnWillSaveCommands() {}
