@@ -703,6 +703,7 @@ void ArchiveRequestVectors(const Crypto& crypto) {
   Eq<int64_t>(static_cast<int64_t>(kMaxOpenArchiveRequests), Int(limits, "open"), "open requests");
   Eq<int64_t>(kArchiveRequestAgeMs, Int(limits, "ageMs"), "age");
   Eq<int64_t>(kArchiveSkewMs, Int(limits, "skewMs"), "clocks");
+  Eq<int64_t>(kArchiveClockMs, Int(limits, "clockMs"), "two computers");
   Eq<int64_t>(kArchiveSilentMs, Int(limits, "silentMs"), "silent");
   Eq<int64_t>(kArchiveRenewMs, Int(limits, "renewMs"), "renewed");
   Eq<int64_t>(kArchiveUsedMs, Int(limits, "usedMs"), "used lately");
@@ -714,6 +715,11 @@ void ArchiveRequestVectors(const Crypto& crypto) {
   for (const Json& k : At(v, "keys").items()) {
     ArchiveRequest request;
     Report(ReadArchiveRequest(crypto, Str(k, "key"), At(k, "value"), &request) == ArchiveRead::kOpen && ArchiveRequestKey(crypto, request) == Str(k, "key"), "key: " + Str(k, "name"));
+  }
+  for (const Json& a : At(v, "asks").items()) {
+    ArchiveRequest request;
+    const bool open = ReadArchiveRequest(crypto, Str(a, "key"), At(a, "value"), &request) == ArchiveRead::kOpen;
+    Report(open && CanonicalJson(*ParseJson(ArchiveAskCommand(request)).Get("command")) == CanonicalJson(At(a, "command")) && CanonicalJson(*ParseJson(ArchiveNeverCommand(request)).Get("command")) == CanonicalJson(At(a, "never")), "asks: " + Str(a, "name"));
   }
   for (const Json& r : At(v, "reads").items()) {
     const Json& expect = At(r, "expect");
@@ -765,6 +771,7 @@ void ArchiveRequestVectors(const Crypto& crypto) {
     answer.Set("members", std::move(members));
     answer.Set("records", std::move(records));
     answer.Set("queued", Json::MakeArray());
+    answer.Set("deleting", Json::MakeArray());
     answer.Set("tabs", Json::MakeArray());
     answer.Set("names", Json::MakeObject());
     ArchiveRecords read;

@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { check } from '../src/schemas.mjs';
-import { archiveHolderStep, archiveInDate, archiveIsDead, archiveMayAsk, archiveOpsAllowed, archiveRequestKey, archiveUrlHash, parseArchiveKey, readArchiveRecords, readArchiveRequest } from '../src/archive-requests.mjs';
+import { archiveAskCommand, archiveHolderStep, archiveInDate, archiveIsDead, archiveMayAsk, archiveNeverCommand, archiveOpsAllowed, archiveRequestKey, archiveUrlHash, parseArchiveKey, readArchiveRecords, readArchiveRequest } from '../src/archive-requests.mjs';
 import { archiveRequests } from '../scripts/vectors/archiverequests.mjs';
 import { vectors } from './helpers.mjs';
 
@@ -24,6 +24,16 @@ test('archive request vectors: hashes and keys', () => {
   assert.equal(new Set(v.keys.map((k) => k.key)).size, v.keys.length, 'each request has a key of its own');
 });
 
+test('archive request vectors: a request is one command, however often it is sent', () => {
+  for (const a of v.asks) {
+    assert.deepEqual(a.command, archiveAskCommand(a.key, a.value), a.name);
+    assert.deepEqual(a.never, archiveNeverCommand(a.key), a.name);
+    assert.equal(a.never.id, a.command.id, a.name);
+    for (const body of [a.command, a.never]) assert.deepEqual(check('command.json', { v: 2, cause: body.id, ...body }), [], a.name);
+  }
+  assert.equal(new Set(v.asks.map((a) => a.command.id)).size, v.asks.length);
+});
+
 test('archive request vectors: what a reader makes of records', () => {
   for (const r of v.reads) {
     assert.deepEqual(readArchiveRecords(r.records), r.expect, r.name);
@@ -42,7 +52,7 @@ test('archive request vectors: times', () => {
 
 test('archive request vectors: what the computer that has the tab does', () => {
   for (const s of v.steps) assert.equal(archiveHolderStep(s.input), s.expect, s.name);
-  assert.deepEqual(v.steps.filter((s) => s.expect === 'archive').map((s) => s.name), ['a tab as it was asked for', 'from less than an hour ahead', 'used at the very time it was asked for']);
+  assert.deepEqual(v.steps.filter((s) => s.expect === 'archive').map((s) => s.name), ['a tab as it was asked for', 'from ten minutes ahead', 'used ten minutes before it was asked for']);
 });
 
 test('archive request vectors: what a joined desktop may send', () => {

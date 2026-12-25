@@ -10,6 +10,7 @@ export const ARCHIVE_LIMITS = {
   open: 100, // open requests in a vault
   ageMs: 7 * 24 * 60 * 60 * 1000, // an older request is dropped by both
   skewMs: 60 * 60 * 1000, // what two clocks may differ by
+  clockMs: 10 * 60 * 1000, // what two computers that sync may differ by: each is at most five minutes from the Hub's clock (SPEC 10.1)
   silentMs: 14 * 24 * 60 * 60 * 1000, // a computer that has not said for this long that it can do it is not asked
   renewMs: 3 * 24 * 60 * 60 * 1000, // how often it says so
   usedMs: 5 * 60 * 1000, // a tab used this recently is not closed
@@ -98,7 +99,7 @@ export function archiveHolderStep({ key, value, self, members, now, handled, fre
   if (!tab.today) return 'refused:kept';
   if (archiveUrlHash(tab.url) !== value.url_hash) return 'refused:moved';
   if (tab.lose) return `refused:${tab.lose}`;
-  if (tab.usedLately || tab.usedAt > value.at) return 'refused:used';
+  if (tab.usedLately || tab.usedAt > value.at - ARCHIVE_LIMITS.clockMs || value.at > now + ARCHIVE_LIMITS.clockMs) return 'refused:used'; // (`at` is the other computer's clock)
   return tab.archivable ? 'archive' : 'refused:kept';
 }
 
@@ -113,6 +114,10 @@ export function archiveIsDead(key, value, { members, firstSeen, now }) {
 
 const command = (ops) => ({ actor: { type: 'user', name: ARCHIVE_ACTOR }, ops });
 export const archivePutCommand = (key, value) => command([{ op: 'collection.put', collection: 'settings', key, value, scope: 'all' }]);
+// A new request: its command's id is made from its key, so that it is made once however often it is sent (SPEC 6.6a).
+export const archiveAskCommand = (key, value) => ({ id: `archive-${key.slice('closetab.'.length)}`, ...archivePutCommand(key, value) });
+// Undo of a request of its own: before the deletion, one under the request's own command id, so that a request that was never queued cannot be made afterwards.
+export const archiveNeverCommand = (key) => ({ id: `archive-${key.slice('closetab.'.length)}`, ...archiveDeleteCommand([key]) });
 export const archiveDeleteCommand = (keys) => command(keys.map((key) => ({ op: 'collection.delete', collection: 'settings', key })));
 
 // What the joined desktop `self` may send: a request of its own, an answer to one that names it, what it can do under its own key, and the deletion of any of these records.

@@ -98,10 +98,11 @@ const unanswered = async key => { const value = (await vault()).settings[key]; r
 // ---- computer A ----
 let browser, driver, session;
 const usual = {used: 2};
-async function startBrowser({without = '', used = usual.used, front, idle = 9999, screen = 'on', args = []} = {}) {
+// (`clock`: how much two clocks may differ, in seconds; null: the ten minutes of the rule, which every tab made for a test would fall into)
+async function startBrowser({without = '', used = usual.used, front, idle = 9999, screen = 'on', clock = 0, args = []} = {}) {
   await rm(join(profileDir, 'DevToolsActivePort'), {force: true});
   browser = launchTestBrowser(binaryA, profileDir, extension, 'Default', ['--crescent-join-hub-qa', '--crescent-join-hub-qa-pair=' + files.code, '--crescent-mac-sync-qa=' + files.trace, '--crescent-mac-sync-qa-edits=' + files.edits,
-    `--crescent-archive-elsewhere-qa-used-seconds=${used}`, `--crescent-archive-elsewhere-qa-idle-seconds=${idle}`, `--crescent-archive-elsewhere-qa-screen=${screen}`, ...(front === undefined ? [] : [`--crescent-archive-elsewhere-qa-front-seconds=${front}`]), ...(without ? ['--crescent-archive-elsewhere-qa-without=' + without] : []), '--headless=new', '--disable-features=MacAppCodeSignClone,DisableLoadExtensionCommandLineSwitch', ...args]);
+    `--crescent-archive-elsewhere-qa-used-seconds=${used}`, `--crescent-archive-elsewhere-qa-idle-seconds=${idle}`, `--crescent-archive-elsewhere-qa-screen=${screen}`, ...(clock === null ? [] : [`--crescent-archive-elsewhere-qa-clock-seconds=${clock}`]), ...(front === undefined ? [] : [`--crescent-archive-elsewhere-qa-front-seconds=${front}`]), ...(without ? ['--crescent-archive-elsewhere-qa-without=' + without] : []), '--headless=new', '--disable-features=MacAppCodeSignClone,DisableLoadExtensionCommandLineSwitch', ...args]);
   await connect();
   await until(async () => (await events('state')).length > seenStates, 'A synced after its start', 90000);
   running = true;
@@ -641,6 +642,62 @@ const scenarios = {
       await startBrowser();
     }
   },
+  async clock() {
+    // With the rule's real ten minutes: a use just before the request may have been after it, by the other computer's clock.
+    await restart({clock: null});
+    const t = await listed(page());
+    await inBrowser(`chrome.tabs.update(${t.id}, {active: true})`);
+    await openTab(page(), true);
+    await pause(usual.used * 1000 + 1500);
+    const a = ask(t.row);
+    record('clock', 'a tab used a moment before it was asked for is kept', await answered(a.key) === 'refused:used' && await isOpen(t.url));
+    del(a.key);
+    await pause(65000);
+    const b = ask(t.row, {at: Date.now() + 9 * 60000});
+    const said = await answered(b.key);
+    record('clock', 'one used more than ten minutes before it is archived (by a clock nine minutes ahead)', said === 'done' && !(await isOpen(t.url)), said);
+    del(b.key);
+    const u = await listed(page()), c = ask(u.row, {at: Date.now() + 15 * 60000});
+    record('clock', 'a request from further ahead than two clocks can be is refused', await answered(c.key) === 'refused:used' && await isOpen(u.url));
+    del(c.key);
+  },
+  async files() {
+    // What stays on the disk, and for how long.
+    const file = join(profileDir, 'Local State'), read = async (at = file) => JSON.parse(await readFile(at, 'utf8')).crescent ?? {};
+    await restart({idle: 0});
+    await openTab(page(), true);
+    await pause(25000);
+    const quit = Date.now();
+    await stopBrowser();
+    const last = Math.max(...Object.values((await read()).tab_use.last).map(Number));
+    record('files', 'the last minute of use is written at a quit', quit - last < 9000, `${((quit - last) / 1000).toFixed(1)} s before it`);
+    const state = JSON.parse(await readFile(file, 'utf8')), one = days => ({began: 0, sent: true, request: {...requestFor({id: 'profile_tab', held: {device: 'AAAAAAAAAAAAAAAAAAGone'}, content: {url: 'https://example.com/secret'}}).value, at: Date.now() - days * DAY}});
+    const asked = days => ({...one(days), title: `Title of day ${days}`, url: 'https://example.com/secret', name: 'Old Mac', folder: 'Profile 9', space: 's', undone: false});
+    state.crescent.archive_requests = {...state.crescent.archive_requests, 'library-left': JSON.stringify({v: 1, handled: [one(9), one(1)], asked: [asked(9), asked(1)], broken: {}, missing: {}}), 'library-old': JSON.stringify({v: 1, handled: [], asked: [asked(9)], broken: {}, missing: {}})};
+    state.crescent.tab_use.last['an-old-tab'] = String(Date.now() - 9 * DAY);
+    await writeFile(file, JSON.stringify(state));
+    await startBrowser();
+    await pause(8000);
+    await stopBrowser();
+    const now = await read(), text = JSON.stringify(now.archive_requests ?? {});
+    record('files', 'another library: what is past its time goes, the rest stays', !text.includes('Title of day 9') && text.includes('Title of day 1') && !('library-old' in now.archive_requests));
+    record('files', 'an old time goes from the disk too', !('an-old-tab' in now.tab_use.last) && Object.keys(now.tab_use.last).length > 0);
+    // A browser that has no library notes no times.
+    const alone = join(dir, 'alone');
+    await mkdir(join(alone, 'Default'), {recursive: true, mode: 0o700});
+    await writeFile(join(alone, 'Default', 'Preferences'), JSON.stringify({crescent: {onboarding: {completed: true}}}));
+    await callIt(alone, 'Attic');
+    const third = launchTestBrowser(binaryA, alone, extension, 'Default', ['--headless=new', '--crescent-archive-elsewhere-qa-idle-seconds=0', '--crescent-archive-elsewhere-qa-screen=on', '--disable-features=MacAppCodeSignClone,DisableLoadExtensionCommandLineSwitch']);
+    const address = await until(async () => { const text = await readFile(join(alone, 'DevToolsActivePort'), 'utf8').catch(() => ''); return text.includes('\n') && text.trim().split('\n'); }, 'the third browser is there', 60000);
+    const cdp = await until(() => connectCDP(`ws://127.0.0.1:${address[0]}${address[1]}`).catch(() => null), 'it answers');
+    await pause(15000);
+    cdp.send('Browser.close').catch(() => {});
+    await Promise.race([third.exited, pause(30000)]);
+    try { cdp.close(); } catch {}
+    await third.stop();
+    record('files', 'a computer with no library keeps no times', !('tab_use' in await read(join(alone, 'Local State'))), Object.keys(await read(join(alone, 'Local State'))).filter(k => /archive|tab_use/.test(k)).join(' '));
+    await startBrowser();
+  },
   async off() {
     // The feature switched off: this computer takes back what it said, and does nothing.
     await restart();
@@ -666,7 +723,7 @@ async function startB() {
   const scheme = flag('--scheme') ?? 'light';
   if (!B) {
     B = new AskingWindow({binary, profile: profileB, other: 'Study Mac', cua: flag('--cua'), pictures, scheme,
-      args: [`--crescent-config-dir=${join(dir, 'configB')}`, '--crescent-join-hub-qa', '--crescent-join-hub-qa-pair=' + files.code, '--crescent-mac-sync-qa=' + join(dir, 'traceB.jsonl'), '--crescent-archive-elsewhere-qa-used-seconds=2']});
+      args: [`--crescent-config-dir=${join(dir, 'configB')}`, '--crescent-join-hub-qa', '--crescent-join-hub-qa-pair=' + files.code, '--crescent-mac-sync-qa=' + join(dir, 'traceB.jsonl'), '--crescent-archive-elsewhere-qa-used-seconds=2', '--crescent-archive-elsewhere-qa-clock-seconds=0']});
     await mkdir(join(profileB, 'Default'), {recursive: true, mode: 0o700});
     await writeFile(join(profileB, 'Default', 'Preferences'), JSON.stringify({crescent: {onboarding: {completed: true}, theme: {id: 'afterglow', defaults_version: 2, options: {afterglow: {custom1: '#CDDA7F', custom2: '#82A2DC', scheme}}},
       workspace_registry: {version: 1, spaces: [{id: randomUUID(), name: 'Space 1'}]}}}));
@@ -793,10 +850,11 @@ const uiScenarios = {
     await B.waitFor('Archiving on Study Mac…', 10000);
     const [[key]] = await until(async () => { const r = await requests(); return r.length ? r : null; }, 'the request is in the vault', 20000), {holder} = (await vault()).settings[key];
     command([{op: 'tab.forget', device: holder}]);
-    record('lost_row', 'the request is taken back', !!await until(async () => (await requests()).length === 0, 'no request is left', 60000).catch(() => false));
-    // (right after other answers it is part of their one notice)
-    const said = await Promise.any(['was closed on Study Mac already', 'closed already on Study Mac'].map(w => B.waitFor(w, 8000))).then(e => e.label ?? e.title, () => '');
-    record('lost_row', 'and B says that the page was closed', !!said, said);
+    await pause(60000);
+    record('lost_row', 'the row may come back: a minute later the request still stands', (await requests()).length === 1);
+    record('lost_row', 'the request is taken back', !!await until(async () => (await requests()).length === 0, 'no request is left', 420000).catch(() => false));
+    const said = await B.waitFor('no longer listed on Study Mac', 8000).then(e => e.label ?? e.title, () => '');
+    record('lost_row', 'and B says that it is no longer listed', !!said, said);
     await startBrowser();
     await pause(9000);
     record('lost_row', 'A keeps the tab', await isOpen(called('Seeds to buy')));
@@ -829,6 +887,46 @@ const uiScenarios = {
       record('notices', `answer ${told} is told`, seen.some(([, now]) => now.includes(told === 1 ? 'was closed' : `${told} pages closed`)), JSON.stringify(seen));
     }
     await startBrowser();
+  },
+  async quits() {
+    // B quit at the worst moments. What its own file says then is written here by hand: that its request had not left, and that it was taken back.
+    await ensureRunning();
+    const page = 'Garden plan', file = join(profileB, 'Local State');
+    await B.waitFor(`${page}, on Study Mac`, 60000);
+    await stopBrowser();
+    const askAndQuit = async change => {
+      await B.menuOf(page);
+      await B.choose('Archive on Study Mac…', 'Archive');
+      const [[key]] = await until(async () => { const r = await requests(); return r.length ? r : null; }, 'the request is in the vault', 20000);
+      await pause(3000);
+      await B.stop();
+      const state = JSON.parse(await readFile(file, 'utf8'));
+      let changed = 0;
+      for (const [library, text] of Object.entries(state.crescent.archive_requests)) {
+        const memory = JSON.parse(text);
+        for (const one of memory.asked) if (one.title === page) { Object.assign(one, change); changed++; }
+        state.crescent.archive_requests[library] = JSON.stringify(memory);
+      }
+      if (changed !== 1) throw Error(changed + ' requests in the file of B');
+      await writeFile(file, JSON.stringify(state));
+      return key;
+    };
+    const first = await askAndQuit({sent: false});
+    del(first);  // another computer takes it back
+    await until(async () => (await requests()).length === 0, 'it was taken back');
+    await startB();
+    let came = false;
+    for (let i = 0; i < 30; i++) { await pause(1000); came = came || (await requests()).length > 0; }
+    record('quits', 'a request that was taken back elsewhere is not sent again', !came);
+    await B.open();
+    await askAndQuit({undone: true});
+    record('quits', '(the deletion had not left)', (await requests()).length === 1);
+    await startB();
+    record('quits', 'an Undo made right before a quit is carried out after it', !!await until(async () => (await requests()).length === 0, 'the request is gone', 60000).catch(() => false));
+    await startBrowser();
+    await pause(9000);
+    record('quits', 'A, back online, keeps the tab', await isOpen(called(page)));
+    await B.open();
   },
   async place() {
     await ensureRunning();

@@ -2,9 +2,11 @@
 // Archive requests (archive_request.h, SPEC 6.14): the memory on disk, both sides' plans, what a row offers, and two computers played against one vault, for every rule once with it and once
 // without: a scenario that ends the same without its rule proves nothing. The records themselves are held by vectors/archive-requests.json (vectors_more.cc); the guard in place is
 // desktop_replica_test.cc.
+#include <algorithm>
 #include <cstdio>
 #include <functional>
 #include <map>
+#include <random>
 #include <set>
 #include <string>
 #include <vector>
@@ -12,6 +14,7 @@
 #include "native/core/sync/archive_request.h"
 #include "native/core/sync/json.h"
 #include "native/core/sync/providers/openssl_crypto.h"
+#include "native/core/sync/replica.h"
 
 using namespace crescent::sync;
 
@@ -163,6 +166,7 @@ struct World {
     const ArchiveAskerPlan plan = PlanArchiveAsker(records, memory, {}, reach, now);
     std::vector<std::string> remove = plan.remove;
     pull_wanted = plan.pull;
+    memory.missing = plan.missing;
     for (const ArchiveRequest& request : plan.withdraw) {
       told.push_back(request.answer);
       memory.asked[request.key].undone = true;
@@ -292,6 +296,7 @@ void Damaged() {
   full.asked[request.key] = {request, "Täfel \"x\"", kUrl, "Study", "Profile 1", "s", true, true};
   full.handled[request.key] = {request, kNow, true};
   full.handled[request.key].request.answer = "refused:unsaved";
+  full.missing[request.key] = kNow;
   Check(ReadArchiveMemory(g_crypto, WriteArchiveMemory(full)) == full, "everything comes back from the disk");
 }
 
@@ -372,6 +377,18 @@ void RulesMatter() {
          w.settings[late] = older;
          w.Holder();
        }},
+      {"used just after it was asked for, by a clock that is nine minutes behind", [](ArchiveRules& r) { r.since = false; }, [](World& w) {
+         w.Ask(kKitchen);
+         w.tabs[0].used_at = w.now - 9 * 60 * 1000;
+         w.now += kArchiveHourMs;
+         w.Holder();
+       }},
+      {"asked for by a clock that is far ahead", [](ArchiveRules& r) { r.since = false; }, [](World& w) {
+         w.now += 50 * 60 * 1000;
+         w.Ask(kKitchen);
+         w.now -= 50 * 60 * 1000;
+         w.Holder();
+       }},
       {"used a moment ago", [](ArchiveRules& r) { r.used = false; }, [](World& w) { w.Ask(kKitchen); w.tabs[0].used = true; w.Holder(); }},
   };
   for (const Case& c : cases) {
@@ -413,7 +430,15 @@ void LostItsRow() {
   w.Asker(kKitchen, /*reach=*/false);
   Check(w.told.empty() && w.pull_wanted && w.settings.size() == 1, "nothing is done on what an old read says: the Hub is asked first");
   w.Asker(kKitchen);
-  Check(w.told == Told{"refused:gone"} && w.settings.empty() && !w.pull_wanted, "taken back, and said");
+  Check(w.told.empty() && w.settings.size() == 1 && !w.pull_wanted, "one complete read without the row is not enough: it may be on its way back");
+  w.now += kArchiveMissingMs - 1;
+  w.Asker(kKitchen);
+  Check(w.told.empty() && w.settings.size() == 1, "nor is a second one right after it");
+  w.now += 1;
+  w.Asker(kKitchen, /*reach=*/false);
+  Check(w.told.empty() && w.pull_wanted, "nor an old read some minutes later");
+  w.Asker(kKitchen);
+  Check(w.told == Told{"refused:unlisted"} && w.settings.empty() && !w.pull_wanted, "taken back, and said, after a second complete read some minutes later");
   Check(w.Memory(kKitchen).asked.at(key).undone, "remembered as taken back, not forgotten");
   w.Asker(kKitchen);
   Check(w.told.size() == 1, "said once");
@@ -426,15 +451,27 @@ void LostItsRow() {
   late.Ask(kKitchen);
   late.Holder(true, /*die=*/true);
   late.Asker(kKitchen);
-  late.now += kArchiveClosingMs;
+  late.now += kArchiveMissingMs;
+  late.Asker(kKitchen);
   late.Holder();
   late.Asker(kKitchen);
-  Check(late.told == Told({"refused:gone", "done"}) && late.here.size() == 1 && late.settings.empty(), "a late done is told, and the page listed here");
-  World pinned;
-  pinned.Ask(kKitchen);
-  pinned.tabs[0].pinned = true;
-  pinned.Asker(kKitchen);
-  Check(pinned.told == Told{"refused:pinned"} && pinned.settings.empty(), "a tab that is a pin now");
+  Check(late.told == Told({"refused:unlisted", "done"}) && late.here.size() == 1 && late.settings.empty(), "a late done is told, and the page listed here");
+  // The row was away for a moment only (the computer with the tab started again): the request stands, and the count starts anew.
+  World back;
+  back.Ask(kKitchen);
+  const auto there = back.tabs;
+  back.tabs.erase(back.tabs.begin());
+  back.Asker(kKitchen);
+  back.tabs = there;
+  back.now += kArchiveMissingMs;
+  back.Asker(kKitchen);
+  Check(back.told.empty() && back.settings.size() == 1 && back.Memory(kKitchen).missing.empty(), "a row that came back");
+  back.tabs[0].pinned = true;
+  back.Asker(kKitchen);
+  Check(back.told.empty() && back.settings.size() == 1, "gone again: from the start");
+  back.now += kArchiveMissingMs;
+  back.Asker(kKitchen);
+  Check(back.told == Told{"refused:unlisted"} && back.settings.empty(), "a tab that is a pin now has no row either");
 }
 
 void Dead() {
@@ -520,6 +557,31 @@ void Plans() {
   Check(PlanArchiveAsker(records, memory, {}, true, kNow).resend.empty(), "nor when it was taken back");
   memory.asked[request.key].undone = false;
   memory.asked[request.key].sent = true;
+  // The key is seen in the vault, or on its way to it: it was queued, whatever the disk says.
+  memory.asked[request.key].sent = false;
+  ArchiveRecords seen = records;
+  seen.requests[request.key] = request;
+  seen.tabs[kTab] = {kProfile, kStudy};
+  Check(PlanArchiveAsker(seen, memory, {}, false, kNow).seen == Told{request.key} && PlanArchiveAsker(seen, memory, {}, false, kNow).resend.empty(), "seen in the vault");
+  seen.requests.clear();
+  seen.queued = {request.key};
+  Check(PlanArchiveAsker(seen, memory, {}, false, kNow).seen == Told{request.key}, "or waiting for the Hub");
+  // Taken back, and still there: deleted again until it is gone, whoever asked and also while the request itself still waits.
+  memory.asked[request.key].undone = true;
+  Check(PlanArchiveAsker(seen, memory, {}, false, kNow).remove == Told{request.key}, "taken back while the request waits for the Hub");
+  seen.deleting = {request.key};
+  Check(PlanArchiveAsker(seen, memory, {}, false, kNow).remove.empty(), "not twice while the deletion waits");
+  seen = records;
+  ArchiveRequest theirs = MakeArchiveRequest(g_crypto, kTab, kStudy, kUrl, kAttic, kNow);
+  seen.requests = {{request.key, request}, {theirs.key, theirs}};
+  memory.asked[theirs.key] = {.request = theirs, .undone = true};
+  Check(PlanArchiveAsker(seen, memory, {}, false, kNow).remove.size() == 2, "and one that another computer made");
+  memory.asked[theirs.key].undone = false;
+  seen.requests.clear();
+  Check(PlanArchiveAsker(seen, memory, {}, false, kNow).resend.empty(), "nobody makes another computer's request again");
+  memory.asked.erase(theirs.key);
+  memory.asked[request.key].undone = false;
+  memory.asked[request.key].sent = true;
   // Somebody else's requests are nobody's business here.
   const ArchiveRequest other = MakeArchiveRequest(g_crypto, kTab, kStudy, kUrl, kAttic, kNow - 9 * kArchiveDayMs);
   records.requests[other.key] = other;
@@ -546,6 +608,294 @@ void Plans() {
         "what became of the tab");
 }
 
+// Nothing about a request stays longer than 8 days, told or not.
+void Pruned() {
+  g_section = "what is kept, and for how long";
+  ArchiveMemory memory;
+  for (const int64_t days : {0, 7, 9}) {
+    const ArchiveRequest one = MakeArchiveRequest(g_crypto, kTab, kStudy, kUrl, kKitchen, kNow - days * kArchiveDayMs);
+    memory.asked[one.key] = {one, "Soup", kUrl, "Study", "Profile 7", "space", false, true};
+    memory.asked[one.key].request.answer = "done";  // (its Profile was not opened since)
+    memory.handled[one.key] = {one, one.at, true};
+    memory.missing[one.key] = one.at;
+    memory.broken[one.key] = one.at;
+  }
+  const ArchiveMemory kept = PruneArchiveMemory(memory, kNow);
+  Check(kept.asked.size() == 2 && kept.handled.size() == 2 && kept.missing.size() == 2 && kept.broken.size() == 3, "what is 9 days old goes, what is 7 stays; a broken record is counted for longer");
+  Check(PruneArchiveMemory(memory, kNow + 60 * kArchiveDayMs) == ArchiveMemory(), "and in the end everything");
+  Check(PruneArchiveMemory(ReadArchiveMemory(g_crypto, "x"), kNow).damaged, "a damaged one stays damaged");
+}
+
+// ---- Undo, through whatever happens ----
+//
+// Two computers that ask and take back, the one that has the tab, and the Hub between them, with the real replica (its queue and the ids it made are one transaction on disk, as in core.cc) and the
+// real plans. What the browser keeps in memory, the calls that wait for the sync core and its answers are lost when it stops, and its own file is only as new as its last write. The order of events
+// is random.
+struct StormRules {
+  bool own_id = true;       // a request's command id is made from its key
+  bool never = true;        // an Undo makes sure that a request that was not queued yet never is
+  bool replan = true;       // an Undo is planned again until the record is gone
+  bool others = true;       // the Undo of another computer's request is remembered
+};
+struct Storm {
+  struct Computer {
+    explicit Computer(const std::string& name) : name(name), core(name, /*allow_opened=*/true) {}
+    std::string name;
+    Replica core;                      // on disk, with its queue
+    ArchiveMemory memory;              // the browser's, in memory
+    std::string disk;                  // and as last written
+    ArchiveRecords seen;               // the last read
+    std::vector<std::string> calls;    // posted to the sync core, not run yet
+    std::vector<std::string> answers;  // keys whose command went well, not heard yet
+    std::set<std::string> sending;
+    std::set<std::string> pressed;     // taken back by the person at this computer since it started
+    bool up = true, online = true;
+  };
+  explicit Storm(uint64_t seed, const StormRules& r) : random(seed), rules(r) {}
+
+  std::mt19937_64 random;
+  StormRules rules;
+  int64_t now = kNow;
+  int ids = 0;
+  Computer kitchen{kKitchen}, attic{kAttic}, study{kStudy};
+  Json journal = Json::MakeArray();
+  std::set<std::string> receipts;
+  std::set<std::string> deleted;   // requests whose deletion the Hub has
+  std::set<std::string> lasting;   // taken back, and on that computer's disk
+  std::set<std::string> archived;  // by request
+  bool open = true;
+  int broken_promises = 0;
+
+  int Roll(int sides) { return static_cast<int>(random() % static_cast<uint64_t>(sides)); }
+
+  void Deliver(Computer& c) {
+    if (!c.online) return;
+    for (const Replica::Pending& pending : c.core.pending()) {
+      const std::string id = pending.command.Get("id")->as_string();
+      if (!receipts.insert(c.name + " " + id).second) continue;  // (its receipt was lost: taken once)
+      Json entry = Json::MakeObject();
+      entry.Set("seq", static_cast<int64_t>(journal.items().size()) + 1);
+      entry.Set("device", c.name);
+      entry.Set("baseSeq", pending.base_seq);
+      entry.Set("command", pending.command);
+      journal.Push(std::move(entry));
+      for (const Json& op : pending.command.Get("ops")->items()) {
+        if (op.Get("op")->as_string() == "collection.delete") deleted.insert(op.Get("key")->as_string());
+      }
+    }
+  }
+  bool Pull(Computer& c) {
+    if (!c.online) return false;
+    Deliver(c);
+    c.core.Remote(journal, nullptr);
+    return true;
+  }
+  // The sync core takes the oldest call: queued on its disk at once, sent if the Hub is there.
+  void Work(Computer& c) {
+    if (!c.up || c.calls.empty()) return;
+    const std::string args = c.calls.front();
+    c.calls.erase(c.calls.begin());
+    Json command = *ParseJson(args).Get("command");
+    const Json* own = command.Get("id");
+    const std::string id = own && rules.own_id ? own->as_string() : "c" + std::to_string(++ids);
+    command.Set("v", 2);
+    command.Set("id", id);
+    command.Set("cause", id);
+    const bool made = c.core.Local(command);
+    for (const Json& op : command.Get("ops")->items()) {
+      const std::string key = op.Get("key")->as_string();
+      if (op.Get("op")->as_string() == "collection.delete") {
+        if (made) Lasting(c, key);
+      }
+      else c.answers.push_back(key);
+    }
+    if (Roll(2)) Deliver(c);
+  }
+  void Lasting(const Computer& c, const std::string& key) {
+    if (c.pressed.contains(key)) lasting.insert(key);
+  }
+  void Hear(Computer& c) {
+    if (!c.up || c.answers.empty()) return;
+    const std::string key = c.answers.front();
+    c.answers.erase(c.answers.begin());
+    c.sending.erase(key);
+    if (const auto one = c.memory.asked.find(key); one != c.memory.asked.end()) one->second.sent = true;
+  }
+  void Write(Computer& c) {
+    if (!c.up) return;
+    c.disk = WriteArchiveMemory(c.memory);
+    for (const std::string& key : c.pressed) Lasting(c, key);
+  }
+  void Stop(Computer& c, bool kill) {
+    if (!c.up) return;
+    if (!kill) Write(c);
+    c.up = false;
+    c.calls.clear();
+    c.answers.clear();
+    c.sending.clear();
+    c.pressed.clear();
+  }
+  void Start(Computer& c) {
+    if (c.up) return;
+    c.up = true;
+    c.memory = ReadArchiveMemory(g_crypto, c.disk);
+    c.seen = {};
+  }
+  ArchiveRecords Read(Computer& c) {
+    Json members = Json::MakeArray();
+    for (const std::string& name : {kKitchen, kAttic, kStudy}) {
+      Json one = Json::MakeObject();
+      one.Set("device", name);
+      one.Set("role", "member");
+      members.Push(std::move(one));
+    }
+    ArchiveRecords records;
+    Check(ReadArchiveRecords(g_crypto, CanonicalJson(ArchiveRecordsAnswer(c.core.confirmed(), c.core.pending(), c.name, std::move(members))), &records), "the answer reads");
+    if (open) records.tabs[kTab] = {kProfile, kStudy};
+    return records;
+  }
+  // The browser of a computer that asks looks at the vault.
+  void Look(Computer& c, bool reach) {
+    if (!c.up) return;
+    const bool fresh = reach && Pull(c);
+    c.seen = Read(c);
+    const ArchiveAskerPlan plan = PlanArchiveAsker(c.seen, c.memory, c.sending, fresh, now);
+    std::vector<std::string> remove;
+    for (const std::string& key : plan.remove) {
+      const auto one = c.memory.asked.find(key);
+      if (rules.replan || one == c.memory.asked.end() || !one->second.undone) remove.push_back(key);
+    }
+    c.memory.missing = plan.missing;
+    for (const std::string& key : plan.seen) c.memory.asked[key].sent = true;
+    for (const ArchiveRequest& request : plan.withdraw) {
+      c.memory.asked[request.key].undone = true;
+      remove.push_back(request.key);
+    }
+    for (const ArchiveRequest& request : plan.told) {
+      c.memory.asked.erase(request.key);
+      remove.push_back(request.key);
+    }
+    for (const std::string& key : plan.forget) c.memory.asked.erase(key);
+    for (const ArchiveRequest& request : plan.resend) {
+      c.sending.insert(request.key);
+      c.calls.push_back(ArchiveAskCommand(request));
+    }
+    if (const std::string args = ArchiveDeleteCommand(remove); !args.empty()) c.calls.push_back(args);
+  }
+  void Ask(Computer& c) {
+    if (!c.up || !open || !OpenArchiveRequests(c.seen, c.memory, kTab, now).empty()) return;
+    const ArchiveRequest request = MakeArchiveRequest(g_crypto, kTab, kStudy, kUrl, c.name, now);
+    c.memory.asked[request.key] = {request, "Soup", kUrl, "Study", "Default", "space", false, false};
+    c.sending.insert(request.key);
+    if (Roll(4)) Write(c);
+    c.calls.push_back(ArchiveAskCommand(request));
+  }
+  void Undo(Computer& c) {
+    if (!c.up) return;
+    const std::vector<std::string> keys = OpenArchiveRequests(c.seen, c.memory, kTab, now);
+    if (keys.empty()) return;
+    c.pressed.insert(keys.begin(), keys.end());
+    for (const std::string& key : keys) {
+      if (const auto mine = c.memory.asked.find(key); mine != c.memory.asked.end()) {
+        mine->second.undone = true;
+        if (rules.never) c.calls.push_back(ArchiveNeverCommand(mine->second.request));
+      }
+      else if (rules.others) c.memory.asked[key] = {.request = c.seen.requests.at(key), .undone = true};
+      else c.seen.requests.erase(key);
+    }
+    c.calls.push_back(ArchiveDeleteCommand(keys));
+    if (Roll(4)) Write(c);
+  }
+  // The computer with the tab: acts on what it reads right after a pull, its key on disk first.
+  void Hold() {
+    if (!study.up || !Pull(study)) return;
+    const ArchiveRecords records = Read(study);
+    const ArchiveHolderPlan plan = PlanArchiveHolder(records, study.memory, now);
+    std::vector<ArchiveRequest> say = plan.answer;
+    for (const ArchiveRequest& request : plan.look) {
+      const ArchiveTab has{.ready = true, .count = open ? 1 : 0, .today = true, .url = kUrl, .archivable = true};
+      const std::string step = ArchiveHolderStep(g_crypto, request, records, now, study.memory.handled.contains(request.key), true, has);
+      if (step.empty() || step == "wait") continue;
+      ArchiveHandled one{request, now, false};
+      one.request.answer = step == "archive" ? "done" : step;
+      study.memory.handled[request.key] = one;
+      Write(study);
+      if (step == "archive") {
+        open = false;
+        archived.insert(request.key);
+        if (deleted.contains(request.key)) ++broken_promises;
+      }
+      say.push_back(one.request);
+    }
+    if (const std::string args = ArchivePutCommand(say, now); !args.empty()) {
+      study.calls.push_back(args);
+      while (!study.calls.empty()) Work(study);
+      for (const ArchiveRequest& request : say) study.memory.handled[request.key].sent = true;
+    }
+  }
+  // `late`: the computer with the tab is away until everything else has come to rest.
+  void Run(bool late) {
+    for (int step = 0, steps = 10 + Roll(50); step < steps; ++step) {
+      now += 1000;
+      Computer& c = Roll(2) ? kitchen : attic;
+      switch (Roll(14)) {
+        case 0: case 1: Ask(c); break;
+        case 2: case 3: Undo(c); break;
+        case 4: case 5: case 6: Work(c); break;
+        case 7: Hear(c); break;
+        case 8: Write(c); break;
+        case 9: Stop(c, /*kill=*/Roll(2) == 0); break;
+        case 10: Start(c); break;
+        case 11: c.online = !c.online; break;
+        default: Look(c, Roll(2) == 0); break;
+      }
+      if (!late && Roll(8) == 0) Hold();
+    }
+    for (Computer* c : {&kitchen, &attic}) {
+      Start(*c);
+      c->online = true;
+    }
+    for (int round = 0; round < 8; ++round) {
+      for (Computer* c : {&kitchen, &attic}) {
+        now += 1000;
+        Look(*c, true);
+        while (!c->calls.empty()) Work(*c);
+        while (!c->answers.empty()) Hear(*c);
+        Deliver(*c);
+      }
+    }
+    const std::set<std::string> before = archived;
+    for (int i = 0; i < 3; ++i) Hold();
+    // Everything is at rest and everybody was heard: what was taken back and had not been carried out by then never is.
+    for (const std::string& key : archived) broken_promises += !before.contains(key) && lasting.contains(key);
+  }
+};
+
+void UndoHolds() {
+  g_section = "Undo, in any order of events";
+  constexpr int kRuns = 2500;
+  // The first run in which the promise is broken, or kRuns.
+  const auto first_broken = [](const StormRules& rules, int* archived = nullptr, int* undone = nullptr) {
+    for (int run = 0; run < kRuns; ++run) {
+      Storm storm(static_cast<uint64_t>(run) + 1, rules);
+      storm.Run(/*late=*/run % 2 == 0);
+      if (storm.broken_promises > 0) return run;
+      if (archived) *archived += !storm.archived.empty();
+      if (undone) *undone += !storm.lasting.empty();
+    }
+    return kRuns;
+  };
+  int archived = 0, undone = 0;
+  const int broken = first_broken({}, &archived, &undone);
+  Check(broken == kRuns, "never archived after an Undo that could reach the computer with the tab; run " + std::to_string(broken));
+  Check(archived > kRuns / 4 && undone > kRuns / 4, "requests are carried out, and taken back: " + std::to_string(archived) + ", " + std::to_string(undone));
+  // Each part taken out breaks it.
+  Check(first_broken({.own_id = false}) < kRuns, "a request sent again under another command id");
+  Check(first_broken({.never = false}) < kRuns, "an Undo of a request that was not queued yet");
+  Check(first_broken({.replan = false}) < kRuns, "an Undo that is not planned again");
+  Check(first_broken({.others = false}) < kRuns, "an Undo of another computer's request that is not remembered");
+}
+
 }  // namespace
 
 int main() {
@@ -561,6 +911,8 @@ int main() {
   Dead();
   Offers();
   Plans();
+  Pruned();
+  UndoHolds();
   std::printf("archive_request_test: %d checks, %d failures\n", g_checks, g_failures);
   return g_failures == 0 ? 0 : 1;
 }

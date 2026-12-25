@@ -1021,6 +1021,20 @@ void ArchiveRequestsTravel() {
   CHECK_TEST(True(host.Call("command", Object({{"command", *ParseJson(ArchivePutCommand({answered}, now)).Get("command")}}))) && True(mac.replica->SyncPull(), "complete"));
   CHECK_TEST(of_mac().requests.at(request.key).answer == "done");
   CHECK_TEST(True(mac.Command(ops(ArchiveDeleteCommand({request.key})))) && True(mac.replica->Sync(), "complete") && of_hub().requests.empty());
+  // The same request sent again after somebody took it back: made once, so it stays gone; also after a new start.
+  const ArchiveRequest once = MakeArchiveRequest(crypto, tab, hub, "https://example.com/", self, now + 1);
+  CHECK_TEST(True(ParseJson(mac.replica->CallText("command", ArchiveAskCommand(once)))) && True(mac.replica->Sync(), "complete") && of_hub().requests.contains(once.key));
+  CHECK_TEST(True(host.Call("command", ParseJson(ArchiveDeleteCommand({once.key})))) && of_hub().requests.empty());
+  CHECK_TEST(True(ParseJson(mac.replica->CallText("command", ArchiveAskCommand(once))), "existing") && True(mac.replica->Sync(), "complete") && of_hub().requests.empty() && of_mac().queued.empty());
+  // Taken back before it was even queued: it is never made.
+  const ArchiveRequest never = MakeArchiveRequest(crypto, tab, hub, "https://example.com/", self, now + 3);
+  CHECK_TEST(!ParseJson(mac.replica->CallText("command", ArchiveNeverCommand(never))).Has("existing") && True(ParseJson(mac.replica->CallText("command", ArchiveAskCommand(never))), "existing"));
+  CHECK_TEST(True(mac.replica->Sync(), "complete") && of_hub().requests.empty());
+  // Both on their way: the last one counts.
+  const ArchiveRequest twice = MakeArchiveRequest(crypto, tab, hub, "https://example.com/", self, now + 2);
+  CHECK_TEST(True(ParseJson(mac.replica->CallText("command", ArchiveAskCommand(twice)))) && of_mac().queued.contains(twice.key) && of_mac().deleting.empty());
+  CHECK_TEST(True(ParseJson(mac.replica->CallText("command", ArchiveDeleteCommand({twice.key})))) && of_mac().deleting == std::set<std::string>{twice.key});
+  CHECK_TEST(True(mac.replica->Sync(), "complete") && True(mac.replica->SyncPull(), "complete") && of_hub().requests.empty() && of_mac().deleting.empty());
   // The other way round: the joined computer has the tab.
   ArchiveRequest back = MakeArchiveRequest(crypto, "t2", self, "https://example.com/2", hub, now);
   CHECK_TEST(True(host.Call("command", Object({{"command", *ParseJson(ArchivePutCommand({back}, now)).Get("command")}}))) && True(mac.replica->SyncPull(), "complete"));

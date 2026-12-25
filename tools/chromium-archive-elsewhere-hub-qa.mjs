@@ -64,7 +64,7 @@ class Computer {
   constructor(id, name) { Object.assign(this, {id, name, root: join(dir, id), profile: join(dir, id, 'profile')}); }
   args() {
     return ['--crescent-config-dir=' + join(this.root, 'config'), ONLY_LOCAL_HOSTS, '--crescent-import-source-root=' + join(this.root, 'sources'), '--crescent-accounts-origin=' + origin, '--crescent-phone-sync-qa=' + join(this.root, 'phone-sync.jsonl'),
-      '--crescent-mac-sync-qa=' + join(this.root, 'mac-sync.jsonl'), '--crescent-join-prompt-qa=allow', '--crescent-archive-elsewhere-qa-used-seconds=2', '--crescent-archive-elsewhere-qa-idle-seconds=9999', '--crescent-archive-elsewhere-qa-screen=on'];
+      '--crescent-mac-sync-qa=' + join(this.root, 'mac-sync.jsonl'), '--crescent-join-prompt-qa=allow', '--crescent-archive-elsewhere-qa-used-seconds=2', '--crescent-archive-elsewhere-qa-clock-seconds=0', '--crescent-archive-elsewhere-qa-idle-seconds=9999', '--crescent-archive-elsewhere-qa-screen=on'];
   }
   async prepare() {
     for (const folder of ['sources', 'downloads', 'profile/Default', 'profile/Crescent Share']) await mkdir(join(this.root, folder), {recursive: true, mode: 0o700});

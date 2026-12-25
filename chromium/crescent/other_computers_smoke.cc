@@ -687,11 +687,19 @@ void ArchivedElsewhereInWords() {
   Check(AnswerText("refused:somethingnew", "it", "X") == AnswerText("refused:kept", "it", "X"), "an answer this version does not know");
   Check(!StaysOpen("done") && !StaysOpen("refused:gone") && !StaysOpen("refused:pinned") && StaysOpen("refused:unsaved") && StaysOpen("refused:late"), "whether the row stays to say it");
   // Several at once.
-  const Told soup{"done", "Soup", "Study Mac"}, plan{"done", "Plan", "Study Mac"}, letter{"refused:unsaved", "Letter", "Study Mac"}, trains{"refused:gone", "Trains", "Attic"};
+  const Told soup{"1", "done", "Soup", "Study Mac"}, plan{"2", "done", "Plan", "Study Mac"}, letter{"3", "refused:unsaved", "Letter", "Study Mac"}, trains{"4", "refused:gone", "Trains", "Attic"};
   Check(SummaryText({soup}) == "“Soup” was archived on Study Mac.", "one is said in full");
   Check(SummaryText({soup, plan}) == "2 pages archived on Study Mac.", "two of a kind");
   Check(SummaryText({soup, plan, letter}) == "2 pages archived, 1 kept open on Study Mac.", "two kinds");
   Check(SummaryText({soup, letter, trains}) == "1 page archived, 1 closed already, 1 kept open on your other computers.", "several computers");
+  // Its row was gone, and then its computer said that it had archived it: one page, once.
+  std::vector<Told> told;
+  AddTold(&told, {"1", "refused:unlisted", "Soup", "Study Mac"});
+  Check(SummaryText(told) == "“Soup” is no longer listed on Study Mac." && !StaysOpen("refused:unlisted"), "no row there any more: only what is known");
+  AddTold(&told, {"2", "refused:unlisted", "Plan", "Study Mac"});
+  Check(SummaryText(told) == "2 pages no longer listed on Study Mac.", "two of them");
+  AddTold(&told, soup);
+  Check(told.size() == 2 && SummaryText(told) == "1 page archived, 1 no longer listed on Study Mac.", "a later word takes the place of the earlier one");
   Check(TakenText({{"Soup", "Kitchen Mac"}}) == "Archived from Kitchen Mac: Soup" && TakenText({{"Soup", "Kitchen Mac"}, {"Plan", "Kitchen Mac"}}) == "Archived from Kitchen Mac: 2 pages" &&
             TakenText({{"Soup", "Kitchen Mac"}, {"Plan", "Attic"}}) == "Archived from your other computers: 2 pages", "the notice on the computer that had them");
   const std::string moon(60, 'a'), cut = ShortTitle(moon + "éééééééééééééééé");
@@ -713,6 +721,8 @@ void PagesInUse() {
   Check(UseOfTouch(now, true, now - 1000) == 0 && UseOfTouch(now, true, now - 2 * minute) == now, "the touch that wakes it is no use; one two minutes later is");
   Check(UseOfTouch(now, false, 0) == 0, "nor is one while the screen is locked");
   Check(NextRetryMs(0) == minute && NextRetryMs(minute) == 2 * minute && NextRetryMs(50 * minute) == 60 * minute, "a minute, doubling, at most an hour");
+  Check(IsHomeProfile("work", true, "work") && !IsHomeProfile("home", true, "work") && !IsHomeProfile("work", false, "work"), "the Profile a tab is in");
+  Check(!IsHomeProfile("", true, "work") && !IsHomeProfile("", true, ""), "one that has no id yet is not known to be: the request waits");
   // Forms, as Blink writes them.
   using State = std::vector<std::optional<std::u16string>>;
   Check(!FormStateHasText({}), "no form");

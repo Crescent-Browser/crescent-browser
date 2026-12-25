@@ -8,6 +8,7 @@
 #include <set>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace crescent::archive_elsewhere {
@@ -45,13 +46,14 @@ inline std::string WaitingText(std::string_view name, int64_t asked, int64_t now
 }
 
 // Whether the page is still an open tab there, so that its row stays and says why.
-inline bool StaysOpen(std::string_view answer) { return answer != "done" && answer != "refused:gone" && answer != "refused:pinned"; }
+inline bool StaysOpen(std::string_view answer) { return answer != "done" && answer != "refused:gone" && answer != "refused:pinned" && answer != "refused:unlisted"; }
 
 // The answer in words. `what`: the page, quoted, or "it" ("It" for a page that is closed) on the page's own row.
 inline std::string AnswerText(std::string_view answer, const std::string& what, const std::string& name) {
   const std::string kept = name + " kept " + (what == "It" ? "it" : what) + " open. ";
   if (answer == "done") return what + " was archived on " + name + ".";
   if (answer == "refused:gone") return what + " was closed on " + name + " already.";
+  if (answer == "refused:unlisted") return what + " is no longer listed on " + name + ".";  // (this computer's own finding: it cannot know why)
   if (answer == "refused:moved") return kept + "That tab shows another page now.";
   if (answer == "refused:pinned") return kept + "It is pinned there now.";
   if (answer == "refused:split") return kept + "It is in a split view there.";
@@ -68,26 +70,37 @@ inline std::string Pages(size_t count) { return std::to_string(count) + (count =
 
 // Several answers at once are one notice.
 struct Told {
-  std::string answer, title, name;
+  std::string key, answer, title, name;  // `key`: the request's
 };
+// A later word about the same request takes the place of the earlier one: a page counts once.
+inline void AddTold(std::vector<Told>* told, Told one) {
+  for (Told& before : *told) {
+    if (before.key != one.key) continue;
+    before = std::move(one);
+    return;
+  }
+  told->push_back(std::move(one));
+}
 inline std::string SummaryText(const std::vector<Told>& told) {
   if (told.empty()) return std::string();
   if (told.size() == 1) return AnswerText(told[0].answer, Quoted(told[0].title), told[0].name);
   std::set<std::string> names;
-  size_t done = 0, gone = 0;
+  size_t done = 0, gone = 0, unlisted = 0;
   for (const Told& one : told) {
     names.insert(one.name);
     done += one.answer == "done";
     gone += one.answer == "refused:gone";
+    unlisted += one.answer == "refused:unlisted";
   }
   const std::string where = names.size() == 1 ? *names.begin() : "your other computers";
-  const size_t kept = told.size() - done - gone;
+  const size_t kept = told.size() - done - gone - unlisted;
   std::string text;
   const auto add = [&](size_t count, const std::string& words) {
     if (count) text += (text.empty() ? "" : ", ") + (text.empty() ? Pages(count) : std::to_string(count)) + " " + words;
   };
   add(done, "archived");
   add(gone, "closed already");
+  add(unlisted, "no longer listed");
   add(kept, "kept open");
   return text + " on " + where + ".";
 }

@@ -202,13 +202,19 @@ its address, which computer asked and when) and its answer travel the same way, 
 once the answer has been read, or after a week. On the computers themselves, in the browser's own settings file:
 
 - **The one that asked** keeps the page's title and address and the other computer's name until the answer
-  has been told, and for at most 8 days when the request was taken back. An archived page is then listed in
-  its Archive, with the other computer's name, as long as any archived tab.
+  has been told and the page is listed in its own Archive, and never for more than 8 days after the request
+  was made. An archived page is then listed in its Archive, with the other computer's name, as long as any
+  archived tab.
+- **Any computer where a request was taken back** keeps which one it was (no title and no address, unless it
+  also made it) for at most 8 days, so that it stays taken back.
 - **The one that had the tab** keeps which requests it handled (no title and no address) for 8 days, and the
   name of the computer that asked with the page's Archive entry.
-- **A computer that shares its open tabs** keeps when each tab was last used, for at most 8 days, so that an
-  old request never closes a page that was used since. Only the tab's own random id and the time are kept,
-  and they never leave the computer.
+- **A computer that has a library and shares its open tabs** keeps when each tab was last used, for at most
+  8 days, so that an old request never closes a page that was used since. Only the tab's own random id and
+  the time are kept, and they never leave the computer.
+
+These limits also hold for a library the computer has left and for one that no longer shares its open tabs.
+What is past its time is deleted when the browser starts and once a day while it runs.
 
 None of this is kept while the feature is off, as it is in the released versions so far.
 

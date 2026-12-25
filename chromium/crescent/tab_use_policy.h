@@ -65,6 +65,9 @@ inline bool FormStateHasText(const std::vector<std::optional<std::u16string>>& s
   return false;
 }
 
+// Whether a Profile that has a window here is the one a tab is in. One with no id yet (`sync_id` "") is not known to be: a tab that is not in it is not a tab that was closed.
+inline bool IsHomeProfile(std::string_view sync_id, bool shared, std::string_view wanted) { return shared && !sync_id.empty() && sync_id == wanted; }
+
 // How long to wait after a write that failed (a full disk) before the next one: a minute, doubling, at most an hour.
 inline int64_t NextRetryMs(int64_t last) { return std::clamp<int64_t>(last * 2, 60 * 1000, 60 * 60 * 1000); }
 

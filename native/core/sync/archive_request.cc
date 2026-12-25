@@ -82,11 +82,12 @@ Json ValueOf(const ArchiveRequest& request, int64_t answered_at) {
   return value;
 }
 
-std::string CommandArgs(Json ops) {
+std::string CommandArgs(Json ops, const std::string& id = std::string()) {
   Json actor = Json::MakeObject();
   actor.Set("type", "user");
   actor.Set("name", kArchiveRequestActor);
   Json command = Json::MakeObject();
+  if (!id.empty()) command.Set("id", id);
   command.Set("actor", std::move(actor));
   command.Set("ops", std::move(ops));
   Json args = Json::MakeObject();
@@ -102,6 +103,16 @@ Json PutOp(const std::string& key, Json value) {
   op.Set("value", std::move(value));
   return op;
 }
+
+Json DeleteOp(const std::string& key) {
+  Json op = Json::MakeObject();
+  op.Set("op", "collection.delete");
+  op.Set("collection", "settings");
+  op.Set("key", key);
+  return op;
+}
+// The id of the command that makes a request.
+std::string AskId(const ArchiveRequest& request) { return "archive-" + request.key.substr(sizeof(kArchiveRequestPrefix) - 1); }
 
 // Where the tab `id` is in the state: nothing when there is no such node.
 std::optional<ArchiveRow> RowOfTab(const State& state, const std::string& id) {
@@ -190,22 +201,26 @@ Json ArchiveRecordsAnswer(const State& confirmed, const std::vector<Replica::Pen
   if (const auto devices = confirmed.collections.find("devices"); devices != confirmed.collections.end()) {
     for (const auto& [device, row] : devices->second) names.Set(device, Str(row.value, "name"));
   }
-  std::set<std::string> queued;
+  std::map<std::string, bool> queued;  // key -> whether its last op is a delete
   for (const Replica::Pending& pending : waiting) {
     const Json* ops = pending.command.Get("ops");
     if (!ops || !ops->is_array()) continue;
     for (const Json& op : ops->items()) {
-      if (Str(op, "collection") == "settings" && Str(op, "key").starts_with(kArchiveRequestPrefix)) queued.insert(Str(op, "key"));
+      if (Str(op, "collection") == "settings" && Str(op, "key").starts_with(kArchiveRequestPrefix)) queued[Str(op, "key")] = Str(op, "op") == "collection.delete";
     }
   }
-  Json keys = Json::MakeArray();
-  for (const std::string& key : queued) keys.Push(key);
+  Json keys = Json::MakeArray(), deleting = Json::MakeArray();
+  for (const auto& [key, deleted] : queued) {
+    keys.Push(key);
+    if (deleted) deleting.Push(key);
+  }
   Json answer = Json::MakeObject();
   answer.Set("ok", true);
   answer.Set("device", self);
   answer.Set("members", std::move(members));
   answer.Set("records", std::move(records));
   answer.Set("queued", std::move(keys));
+  answer.Set("deleting", std::move(deleting));
   answer.Set("tabs", std::move(tabs));
   answer.Set("names", std::move(names));
   return answer;
@@ -242,9 +257,10 @@ bool ReadArchiveRecords(const Crypto& crypto, const std::string& answer, Archive
     const Json parsed = ParseJson(answer);
     const Json* records = parsed.Get("records");
     const Json* queued = parsed.Get("queued");
+    const Json* deleting = parsed.Get("deleting");
     const Json* tabs = parsed.Get("tabs");
     const Json* names = parsed.Get("names");
-    if (!records || !records->is_object() || !queued || !queued->is_array() || !tabs || !tabs->is_array() || !names || !names->is_object()) return false;
+    if (!records || !records->is_object() || !queued || !queued->is_array() || !deleting || !deleting->is_array() || !tabs || !tabs->is_array() || !names || !names->is_object()) return false;
     for (const auto& [key, value] : records->members()) {
       if (IsArchiveRequestKey(key)) {
         ArchiveRequest request;
@@ -259,6 +275,9 @@ bool ReadArchiveRecords(const Crypto& crypto, const std::string& answer, Archive
     }
     for (const Json& key : queued->items()) {
       if (key.is_string()) read.queued.insert(key.as_string());
+    }
+    for (const Json& key : deleting->items()) {
+      if (key.is_string()) read.deleting.insert(key.as_string());
     }
     for (const Json& one : tabs->items()) {
       const auto text = [&](size_t at) { return one.items()[at].is_string() ? one.items()[at].as_string() : std::string(); };
@@ -287,16 +306,18 @@ std::string ArchiveHolderStep(const Crypto& crypto, const ArchiveRequest& reques
   if (rules.pin && !tab.today) return "refused:kept";
   if (const std::string hash = ArchiveUrlHash(crypto, tab.url); rules.address && (hash.empty() || hash != request.url_hash)) return "refused:moved";
   if (rules.lose && !tab.lose.empty()) return "refused:" + tab.lose;
-  if ((rules.used && tab.used_lately) || (rules.since && tab.used_at > request.at)) return "refused:used";
+  // `at` is the other computer's clock: what may have been after it by this one's counts as after it, and a request from further ahead than two clocks can be says nothing.
+  if ((rules.used && tab.used_lately) || (rules.since && (tab.used_at > request.at - kArchiveClockMs || request.at > now + kArchiveClockMs))) return "refused:used";
   return tab.archivable ? "archive" : "refused:kept";
 }
 
 std::string WriteArchiveMemory(const ArchiveMemory& memory) {
   try {
     if (memory.damaged) return "damaged";  // (stays one until it has been dealt with)
-    if (memory.handled.empty() && memory.asked.empty() && memory.broken.empty()) return std::string();
-    Json handled = Json::MakeArray(), asked = Json::MakeArray(), broken = Json::MakeObject();
+    if (memory.handled.empty() && memory.asked.empty() && memory.broken.empty() && memory.missing.empty()) return std::string();
+    Json handled = Json::MakeArray(), asked = Json::MakeArray(), broken = Json::MakeObject(), missing = Json::MakeObject();
     for (const auto& [key, seen] : memory.broken) broken.Set(key, seen);
+    for (const auto& [key, since] : memory.missing) missing.Set(key, since);
     for (const auto& [key, one] : memory.handled) {
       Json item = Json::MakeObject();
       item.Set("request", ValueOf(one.request, 0));
@@ -321,6 +342,7 @@ std::string WriteArchiveMemory(const ArchiveMemory& memory) {
     out.Set("handled", std::move(handled));
     out.Set("asked", std::move(asked));
     out.Set("broken", std::move(broken));
+    out.Set("missing", std::move(missing));
     return CanonicalJson(out);
   } catch (...) {
     return "damaged";
@@ -363,15 +385,26 @@ ArchiveMemory ReadArchiveMemory(const Crypto& crypto, const std::string& text) {
       one.sent = Flag(item, "sent");
       memory.asked[one.request.key] = std::move(one);
     }
-    if (const Json* broken = parsed.Get("broken"); broken && broken->is_object()) {
-      for (const auto& [key, seen] : broken->members()) {
-        if (seen.is_int()) memory.broken[key] = seen.as_int();
+    for (const auto& [name, times] : {std::pair("broken", &memory.broken), std::pair("missing", &memory.missing)}) {
+      const Json* kept = parsed.Get(name);
+      if (!kept || !kept->is_object()) continue;
+      for (const auto& [key, at] : kept->members()) {
+        if (at.is_int()) (*times)[key] = at.as_int();
       }
     }
     return memory;
   } catch (...) {
     return damaged;
   }
+}
+
+ArchiveMemory PruneArchiveMemory(ArchiveMemory memory, int64_t now) {
+  const auto old = [&](const auto& entry) { return entry.second.request.at < now - kArchiveForgetMs || entry.second.request.at > now + kArchiveForgetMs; };
+  std::erase_if(memory.handled, old);
+  std::erase_if(memory.asked, old);
+  std::erase_if(memory.missing, [&](const auto& entry) { return entry.second < now - kArchiveForgetMs || entry.second > now + kArchiveForgetMs; });
+  std::erase_if(memory.broken, [&](const auto& entry) { return entry.second < now - kArchiveDeadMs - kArchiveForgetMs; });  // (PlanArchiveDead deletes the record first)
+  return memory;
 }
 
 ArchiveHolderPlan PlanArchiveHolder(const ArchiveRecords& records, const ArchiveMemory& memory, int64_t now, const ArchiveRules& rules) {
@@ -437,19 +470,33 @@ ArchiveAskerPlan PlanArchiveAsker(const ArchiveRecords& records, const ArchiveMe
       else plan.remove.push_back(key);
       continue;
     }
-    if (asked != memory.asked.end() && asked->second.undone) continue;  // (being taken back)
+    if (asked != memory.asked.end() && asked->second.undone) continue;  // (being taken back: below)
     const auto row = records.tabs.find(request.tab);
     if (row != records.tabs.end() && row->second.holder == request.holder) continue;
-    if (!fresh) {
-      plan.pull = true;
+    // No row: it may be on its way back (a window that opens again, a computer that starts). Gone only when a complete read some minutes later says so too.
+    const auto known = memory.missing.find(key);
+    const int64_t since = known == memory.missing.end() || known->second > now ? 0 : known->second;
+    const bool wait = since != 0 && now - since < kArchiveMissingMs;
+    if (wait || !fresh) {
+      if (since != 0) plan.missing[key] = since;
+      plan.pull = plan.pull || !wait;
+      continue;
+    }
+    if (since == 0) {
+      plan.missing[key] = now;
       continue;
     }
     plan.withdraw.push_back(request);
-    plan.withdraw.back().answer = row == records.tabs.end() ? "refused:gone" : "refused:pinned";
+    plan.withdraw.back().answer = "refused:unlisted";
   }
   for (const auto& [key, asked] : memory.asked) {
+    const auto there = records.requests.find(key);
+    const bool queued = records.queued.contains(key);
+    if (!asked.sent && !asked.undone && (there != records.requests.end() || queued)) plan.seen.push_back(key);
+    // Taken back, whoever asked, and still there: the browser quit before the deletion was even queued, or it could not be.
+    if (asked.undone && asked.request.answer.empty() && !records.deleting.contains(key) && (queued || (there != records.requests.end() && there->second.answer.empty()))) plan.remove.push_back(key);
     if (records.requests.contains(key) || records.queued.contains(key) || sending.contains(key) || !asked.request.answer.empty()) continue;
-    if (!asked.sent && !asked.undone && ArchiveRequestInDate(asked.request.at, now)) {
+    if (!asked.sent && !asked.undone && asked.request.asked_by == records.self && ArchiveRequestInDate(asked.request.at, now)) {
       plan.resend.push_back(asked.request);
       continue;
     }
@@ -505,6 +552,25 @@ ArchiveOffer ArchiveOfferOf(const ArchiveRecords& records, const ArchiveMemory& 
   return open.size() >= kMaxOpenArchiveRequests ? ArchiveOffer::kNone : ArchiveOffer::kAsk;
 }
 
+std::string ArchiveAskCommand(const ArchiveRequest& request) {
+  try {
+    Json ops = Json::MakeArray();
+    ops.Push(PutOp(request.key, ValueOf(request, 0)));
+    return CommandArgs(std::move(ops), AskId(request));
+  } catch (...) {
+    return std::string();
+  }
+}
+std::string ArchiveNeverCommand(const ArchiveRequest& request) {
+  try {
+    Json ops = Json::MakeArray();
+    ops.Push(DeleteOp(request.key));
+    return CommandArgs(std::move(ops), AskId(request));
+  } catch (...) {
+    return std::string();
+  }
+}
+
 std::string ArchivePutCommand(const std::vector<ArchiveRequest>& requests, int64_t now) {
   try {
     Json ops = Json::MakeArray();
@@ -535,11 +601,7 @@ std::string ArchiveDeleteCommand(const std::vector<std::string>& keys) {
     Json ops = Json::MakeArray();
     for (const std::string& key : keys) {
       if (ops.items().size() >= kMaxArchiveCommandOps) break;
-      Json op = Json::MakeObject();
-      op.Set("op", "collection.delete");
-      op.Set("collection", "settings");
-      op.Set("key", key);
-      ops.Push(std::move(op));
+      ops.Push(DeleteOp(key));
     }
     return ops.items().empty() ? std::string() : CommandArgs(std::move(ops));
   } catch (...) {

@@ -5,7 +5,7 @@ import { encode } from '../../src/cjson.mjs';
 import { hex } from '../../src/b64.mjs';
 import { sha256 } from '../../src/crypto.mjs';
 import {
-  ARCHIVE_LIMITS, archiveAnswer, archiveCan, archiveCanKey, archiveDeleteCommand, archiveHolderStep, archiveInDate, archiveIsDead, archiveMayAsk, archiveOpsAllowed, archivePutCommand, archiveRequest, archiveRequestKey,
+  ARCHIVE_LIMITS, archiveAnswer, archiveAskCommand, archiveCan, archiveCanKey, archiveDeleteCommand, archiveHolderStep, archiveInDate, archiveIsDead, archiveMayAsk, archiveNeverCommand, archiveOpsAllowed, archivePutCommand, archiveRequest, archiveRequestKey,
   archiveUrlHash, readArchiveRecords,
 } from '../../src/archive-requests.mjs';
 
@@ -15,7 +15,8 @@ const ATTIC = 'AAAAAAAAAAAAAAAAAAttic';
 const TAB = 'profile-one_tab-one';
 const URL = 'https://example.com/recipes?q=soup';
 const NOW = 1798243200000;
-const HOUR = 60 * 60 * 1000;
+const MINUTE = 60 * 1000;
+const HOUR = 60 * MINUTE;
 const DAY = 24 * HOUR;
 
 export function archiveRequests() {
@@ -83,7 +84,8 @@ export function archiveRequests() {
     ['a request of a later format', { value: { v: 2 } }, 'ignore'],
     ['older than 7 days', { ...at(NOW + 60000 - 7 * DAY), tab: { ...tab, usedAt: 0 } }, 'ignore'],
     ['from more than an hour ahead', at(NOW + 60001 + HOUR), 'ignore'],
-    ['from less than an hour ahead', at(NOW + 60000 + HOUR), 'archive'],
+    ['from more than ten minutes ahead: when it was used since is not known', at(NOW + 60001 + 10 * MINUTE), 'refused:used'],
+    ['from ten minutes ahead', at(NOW + 60000 + 10 * MINUTE), 'archive'],
     ['not read right after a pull', { fresh: false }, 'wait'],
     ['a Profile with no window', { tab: { ...tab, ready: false, count: 0 } }, 'wait'],
     ['a Profile whose tabs are still coming back', { tab: { ...tab, ready: false } }, 'wait'],
@@ -99,7 +101,8 @@ export function archiveRequests() {
     ['kept loaded by the person', { tab: { ...tab, lose: 'loaded' } }, 'refused:loaded'],
     ['used a moment ago', { tab: { ...tab, usedLately: true } }, 'refused:used'],
     ['used after it was asked for', { tab: { ...tab, usedAt: NOW + 1 } }, 'refused:used'],
-    ['used at the very time it was asked for', { tab: { ...tab, usedAt: NOW } }, 'archive'],
+    ['used just before it was asked for, by clocks that may differ', { tab: { ...tab, usedAt: NOW - 10 * MINUTE + 1 } }, 'refused:used'],
+    ['used ten minutes before it was asked for', { tab: { ...tab, usedAt: NOW - 10 * MINUTE } }, 'archive'],
     ['asked for on Monday, used on Tuesday, looked at on Wednesday', { ...at(NOW - 2 * DAY), tab: { ...tab, usedAt: NOW - DAY } }, 'refused:used'],
     ["archived for one computer, taken back out, and then another's older request arrives", { ...at(NOW - DAY), tab: { ...tab, usedAt: NOW - HOUR } }, 'refused:used'],
     ['a page the Archive cannot take', { tab: { ...tab, archivable: false } }, 'refused:kept'],
@@ -180,10 +183,12 @@ export function archiveRequests() {
     if (hex(sha256(Buffer.from(encode(serializeState(loaded))))) !== hashes.at(-1)) throw new Error('archive request vector: snapshot and tail differ from a replay');
   }
 
+  const asks = keys.slice(0, 2).map(({ name, value, key: k }) => ({ name, value, key: k, command: archiveAskCommand(k, value), never: archiveNeverCommand(k) }));
+
   return {
-    description: 'Archive request vectors (SPEC 6.14). `urls`: an address and its hash. `keys`: a request and its key. `reads`: records of the settings collection and what a reader makes of them. `dates` and `can`: which times count. `steps`: what the computer `self` does with one request (ignore, wait, archive, or its answer), given what it has of the tab. `ops`: what the joined desktop `self` may send. `dead`: whether any computer may delete a record nobody is left to clean up. `passedOn`: commands of reader version 2, applied in order at seq 1, 2, ..., and the state hash after each.',
+    description: 'Archive request vectors (SPEC 6.14). `urls`: an address and its hash. `keys`: a request and its key. `reads`: records of the settings collection and what a reader makes of them. `asks`: the command that makes a request, its id included, and the one that keeps it from being made. `dates` and `can`: which times count. `steps`: what the computer `self` does with one request (ignore, wait, archive, or its answer), given what it has of the tab. `ops`: what the joined desktop `self` may send. `dead`: whether any computer may delete a record nobody is left to clean up. `passedOn`: commands of reader version 2, applied in order at seq 1, 2, ..., and the state hash after each.',
     limits: ARCHIVE_LIMITS,
-    urls, keys, reads, dates, can, steps, ops, dead,
+    urls, keys, asks, reads, dates, can, steps, ops, dead,
     passedOn: { commands, hashes },
   };
 }

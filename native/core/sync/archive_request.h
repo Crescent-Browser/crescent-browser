@@ -32,12 +32,14 @@ inline constexpr int64_t kArchiveHourMs = 60LL * 60 * 1000;
 inline constexpr int64_t kArchiveDayMs = 24 * kArchiveHourMs;
 inline constexpr int64_t kArchiveRequestAgeMs = 7 * kArchiveDayMs;   // an older request is dropped by both
 inline constexpr int64_t kArchiveSkewMs = kArchiveHourMs;            // what two clocks may differ by
+inline constexpr int64_t kArchiveClockMs = 10 * 60 * 1000;           // what two computers that sync may differ by: each is at most five minutes from the Hub's clock (SPEC 10.1)
 inline constexpr int64_t kArchiveSilentMs = 14 * kArchiveDayMs;      // a computer that has not said for this long that it can do it is not asked
 inline constexpr int64_t kArchiveRenewMs = 3 * kArchiveDayMs;        // how often it says so
 inline constexpr int64_t kArchiveUsedMs = 5 * 60 * 1000;             // a tab used this recently is not closed
 inline constexpr int64_t kArchiveFrontMs = 30 * 60 * 1000;           // nor one in front on a screen that is on and unlocked
 inline constexpr int64_t kArchiveDeadMs = 30 * kArchiveDayMs;        // what nobody is left to clean up goes after this
 inline constexpr int64_t kArchiveForgetMs = 8 * kArchiveDayMs;       // handled keys and left-over records go after this: a request is dead by then on any clock
+inline constexpr int64_t kArchiveMissingMs = 3 * 60 * 1000;          // a row that is still gone at a complete read this long after the first is gone
 inline constexpr int64_t kArchiveClosingMs = 30 * 1000;              // a tab that is still there this long after it was closed stays
 
 // ---- The records ----
@@ -64,7 +66,7 @@ bool ArchiveRequestInDate(int64_t at, int64_t now);
 bool ArchiveMayBeAsked(int64_t can_at, int64_t now);
 
 // What the `archiveRecords` action of DesktopHub and DesktopReplica answers, from the confirmed state: {"ok":true,"device":<this one>,"members":[..],"records":{key:value},
-// "queued":[key] (what a waiting command of this computer's writes or deletes),"tabs":[[tab, <the Profile it is in>, <the device that has it open>]] (for the tabs that requests name; both ""
+// "queued":[key] (what a waiting command of this computer's writes or deletes),"deleting":[key] (those whose last waiting op is a delete),"tabs":[[tab, <the Profile it is in>, <the device that has it open>]] (for the tabs that requests name; both ""
 // for one that is there but is nobody's open tab, such as a pin),"names":{device:<what it calls itself>}}.
 Json ArchiveRecordsAnswer(const State& confirmed, const std::vector<Replica::Pending>& waiting, const std::string& self, Json members);
 // Whether the joined computer `self` may send these ops (SPEC 6.14). DesktopReplica's guard (queue and send) uses it.
@@ -79,7 +81,7 @@ struct ArchiveRecords {
   std::set<std::string> members;  // the other active members
   std::map<std::string, ArchiveRequest> requests;
   std::map<std::string, int64_t> can;  // device -> when it last said so
-  std::set<std::string> queued;
+  std::set<std::string> queued, deleting;
   std::map<std::string, ArchiveRow> tabs;
   std::map<std::string, std::string> names;
   std::set<std::string> broken;  // keys of records of these shapes that are none (never of a later format)
@@ -119,20 +121,25 @@ struct ArchiveHandled {
 struct ArchiveAsked {
   ArchiveRequest request;  // `answer`: once it is known, until it has been told and the page is in the Archive here
   std::string title, url, name, folder, space;  // `name`: the other computer's; `folder` and `space`: where the row was
+  // Taken back. A request of another computer's that was taken back here is kept too, with nothing but this: the deletion is planned again until the record is gone.
   bool undone = false;
-  bool sent = false;  // it is in the vault, or queued for it: one that is in neither was taken away there
+  // It was queued. A request that was not may be made again: its command's id is made from its key, and the sync core makes no command twice, so one that had left is not (ArchiveAskCommand).
+  bool sent = false;
   bool operator==(const ArchiveAsked&) const = default;
 };
 struct ArchiveMemory {
   std::map<std::string, ArchiveHandled> handled;
   std::map<std::string, ArchiveAsked> asked;
   std::map<std::string, int64_t> broken;  // broken records of the vault: when this computer first saw each
+  std::map<std::string, int64_t> missing;  // open requests of this computer's whose tab has no row: since when
   bool damaged = false;  // there was a memory and it could not be read: what was handled is not known, so nothing that is open now is acted on
   bool operator==(const ArchiveMemory&) const = default;
 };
 std::string WriteArchiveMemory(const ArchiveMemory& memory);
 // "" is an empty memory; anything else that is not one is a damaged one.
 ArchiveMemory ReadArchiveMemory(const Crypto& crypto, const std::string& text);
+// Without what no request can need any more: nothing about a request is kept for longer than kArchiveForgetMs after it was made, told or not.
+ArchiveMemory PruneArchiveMemory(ArchiveMemory memory, int64_t now);
 
 struct ArchiveHolderPlan {
   std::vector<ArchiveRequest> look;        // open requests to decide, oldest first
@@ -152,13 +159,15 @@ std::string ArchiveOutcome(const ArchiveTab& tab, int64_t began, int64_t now);
 
 struct ArchiveAskerPlan {
   std::vector<ArchiveRequest> told;  // answers to requests of this computer's, to remember and then delete; "refused:late" stands for one that got none in 7 days
-  std::vector<std::string> remove;   // records to delete with nothing to say
+  std::vector<std::string> remove;   // records to delete with nothing to say, and those taken back that are still there
   std::vector<std::string> forget;   // requests remembered here that are gone: never an answer
-  // Open requests of this computer's whose tab is no open tab of the holder any more: without a row nobody could take them back. Their `answer` says what to tell ("refused:gone", or
-  // "refused:pinned" for a tab that is a pin now). They are to be marked as taken back and deleted; the holder may still say that it was quicker.
+  // Open requests of this computer's whose tab was no open tab of the holder at two complete reads, kArchiveMissingMs apart: without a row nobody could take them back. Their `answer` is
+  // "refused:unlisted" (never written to the vault). They are to be marked as taken back and deleted; the holder may still say that it was quicker.
   std::vector<ArchiveRequest> withdraw;
-  std::vector<ArchiveRequest> resend;  // never left this computer (it quit at that moment)
-  bool pull = false;  // there would be some to withdraw, but the records were not read right after a pull: read again
+  std::map<std::string, int64_t> missing;  // the memory of those without a row, as it is now
+  std::vector<std::string> seen;           // requests that turn out to have been queued
+  std::vector<ArchiveRequest> resend;      // as far as is known they never left this computer (it quit at that moment): ArchiveAskCommand again
+  bool pull = false;  // a row is to be looked for, but the records were not read right after a pull: read again
 };
 // `sending`: keys whose command has not been answered by the sync core yet. `fresh`: the records were read right after a pull that reached the end of the journal.
 ArchiveAskerPlan PlanArchiveAsker(const ArchiveRecords& records, const ArchiveMemory& memory, const std::set<std::string>& sending, bool fresh, int64_t now);
@@ -180,6 +189,11 @@ std::vector<std::string> OpenArchiveRequests(const ArchiveRecords& records, cons
 
 // ---- Commands: the arguments of the `command` action ----
 
+// A new request, under a command id made from its key: however often it is sent, on this computer it is made once (SPEC 6.6a, 6.14).
+std::string ArchiveAskCommand(const ArchiveRequest& request);
+// Undo of a request made on this computer, before its deletion: a deletion under the request's own command id. When the request was never queued it takes that id, so that the request cannot be made
+// afterwards; when it was, this is not made (SPEC 6.14).
+std::string ArchiveNeverCommand(const ArchiveRequest& request);
 std::string ArchivePutCommand(const std::vector<ArchiveRequest>& requests, int64_t now);  // open ones, or answered ones
 std::string ArchiveCanCommand(const std::string& self, int64_t now);
 std::string ArchiveDeleteCommand(const std::vector<std::string>& keys);

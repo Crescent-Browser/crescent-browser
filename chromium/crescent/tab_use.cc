@@ -8,6 +8,7 @@
 #include "base/strings/string_number_conversions.h"
 #include "build/build_config.h"
 #include "chrome/browser/browser_process.h"
+#include "chrome/browser/browser_shutdown.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface_iterator.h"
@@ -36,7 +37,7 @@ constexpr int64_t kSleptMs = 60 * 1000;  // no look for this long: the computer 
 int64_t NowSinceEpoch() { return base::Time::Now().InMillisecondsSinceUnixEpoch(); }
 
 // Test builds on a throwaway keychain only: how long "a moment ago" is (--crescent-archive-elsewhere-qa-used-seconds=2, -front-seconds=20), how long nobody has touched the computer
-// (-idle-seconds=0), and what the screen is (-screen=on, -screen=locked).
+// (-idle-seconds=0), how much two clocks may differ (-clock-seconds=0), and what the screen is (-screen=on, -screen=locked).
 std::string QaValue([[maybe_unused]] const std::string& name) {
 #if !defined(OFFICIAL_BUILD)
   const base::CommandLine* command_line = base::CommandLine::ForCurrentProcess();
@@ -81,6 +82,8 @@ TabUse& TabUse::Get() {
 TabUse::TabUse() = default;
 TabUse::~TabUse() = default;
 
+bool TabUse::Following() const { return following_ || !g_browser_process->local_state()->GetDict(kTabUsePref).empty(); }
+
 void TabUse::Follow(bool on) {
   PrefService* local_state = g_browser_process->local_state();
   if (!on) {
@@ -92,6 +95,10 @@ void TabUse::Follow(bool on) {
   }
   if (following_) return;
   following_ = true;
+  // (the last minute of use is not on the disk yet)
+  on_quit_ = browser_shutdown::AddAppTerminatingCallback(base::BindOnce([] {
+    if (TabUse::Get().following_ && TabUse::Get().changed_) TabUse::Get().Save();
+  }));
   last_.clear();
   noted_ = usable_since_ = 0;
   const base::DictValue& kept = local_state->GetDict(kTabUsePref);
@@ -152,13 +159,14 @@ void TabUse::Note() {
   });
   front_ = std::move(front);
   // A request lives 7 days: nothing older is asked for.
-  std::erase_if(last_, [&](const auto& entry) { return entry.second < now - sync::kArchiveForgetMs || entry.second > now + sync::kArchiveSkewMs; });
+  if (std::erase_if(last_, [&](const auto& entry) { return entry.second < now - sync::kArchiveForgetMs || entry.second > now + sync::kArchiveSkewMs; }) > 0) changed_ = true;
   if (changed_ && base::TimeTicks::Now() - saved_ >= kSaveEvery) Save();
 }
 
 int64_t TabUse::LastUse(tabs::TabInterface* tab) const {
   const auto last = last_.find(TabArchiveIdentity(tab->GetContents()));
-  return std::max({since_, TabViewedMs(tab->GetContents()).value_or(0), last == last_.end() ? int64_t{0} : last->second});
+  // (a test may take the clocks for equal: ArchiveHolderStep counts what may be after the request by a clock that differs)
+  return QaSeconds("clock-seconds", sync::kArchiveClockMs) - sync::kArchiveClockMs + std::max({since_, TabViewedMs(tab->GetContents()).value_or(0), last == last_.end() ? int64_t{0} : last->second});
 }
 
 bool TabUse::InUse(tabs::TabInterface* tab) {

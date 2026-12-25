@@ -1,10 +1,11 @@
 {
  "protocol": 2,
- "description": "Archive request vectors (SPEC 6.14). `urls`: an address and its hash. `keys`: a request and its key. `reads`: records of the settings collection and what a reader makes of them. `dates` and `can`: which times count. `steps`: what the computer `self` does with one request (ignore, wait, archive, or its answer), given what it has of the tab. `ops`: what the joined desktop `self` may send. `dead`: whether any computer may delete a record nobody is left to clean up. `passedOn`: commands of reader version 2, applied in order at seq 1, 2, ..., and the state hash after each.",
+ "description": "Archive request vectors (SPEC 6.14). `urls`: an address and its hash. `keys`: a request and its key. `reads`: records of the settings collection and what a reader makes of them. `asks`: the command that makes a request, its id included, and the one that keeps it from being made. `dates` and `can`: which times count. `steps`: what the computer `self` does with one request (ignore, wait, archive, or its answer), given what it has of the tab. `ops`: what the joined desktop `self` may send. `dead`: whether any computer may delete a record nobody is left to clean up. `passedOn`: commands of reader version 2, applied in order at seq 1, 2, ..., and the state hash after each.",
  "limits": {
   "open": 100,
   "ageMs": 604800000,
   "skewMs": 3600000,
+  "clockMs": 600000,
   "silentMs": 1209600000,
   "renewMs": 259200000,
   "usedMs": 300000,
@@ -91,6 +92,106 @@
     "at": 1798243200000
    },
    "key": "closetab.75777553593bbb170d096adf383cff3d"
+  }
+ ],
+ "asks": [
+  {
+   "name": "the request of these vectors",
+   "value": {
+    "v": 1,
+    "tab": "profile-one_tab-one",
+    "holder": "AAAAAAAAAAAAAAAAAStudy",
+    "url_hash": "2b2f8ce19459e5012ea1404354b4b449e7b2be80dd72eab92f22c17d2abb08ae",
+    "asked_by": "AAAAAAAAAAAAAAAKitchen",
+    "at": 1798243200000
+   },
+   "key": "closetab.28e7c992602e6453069b73cd61cdd535",
+   "command": {
+    "id": "archive-28e7c992602e6453069b73cd61cdd535",
+    "actor": {
+     "type": "user",
+     "name": "archive-request"
+    },
+    "ops": [
+     {
+      "op": "collection.put",
+      "collection": "settings",
+      "key": "closetab.28e7c992602e6453069b73cd61cdd535",
+      "value": {
+       "v": 1,
+       "tab": "profile-one_tab-one",
+       "holder": "AAAAAAAAAAAAAAAAAStudy",
+       "url_hash": "2b2f8ce19459e5012ea1404354b4b449e7b2be80dd72eab92f22c17d2abb08ae",
+       "asked_by": "AAAAAAAAAAAAAAAKitchen",
+       "at": 1798243200000
+      },
+      "scope": "all"
+     }
+    ]
+   },
+   "never": {
+    "id": "archive-28e7c992602e6453069b73cd61cdd535",
+    "actor": {
+     "type": "user",
+     "name": "archive-request"
+    },
+    "ops": [
+     {
+      "op": "collection.delete",
+      "collection": "settings",
+      "key": "closetab.28e7c992602e6453069b73cd61cdd535"
+     }
+    ]
+   }
+  },
+  {
+   "name": "another tab",
+   "value": {
+    "v": 1,
+    "tab": "profile-one_tab-two",
+    "holder": "AAAAAAAAAAAAAAAAAStudy",
+    "url_hash": "2b2f8ce19459e5012ea1404354b4b449e7b2be80dd72eab92f22c17d2abb08ae",
+    "asked_by": "AAAAAAAAAAAAAAAKitchen",
+    "at": 1798243200000
+   },
+   "key": "closetab.33f955a10c56e6a297d2758a3864e18d",
+   "command": {
+    "id": "archive-33f955a10c56e6a297d2758a3864e18d",
+    "actor": {
+     "type": "user",
+     "name": "archive-request"
+    },
+    "ops": [
+     {
+      "op": "collection.put",
+      "collection": "settings",
+      "key": "closetab.33f955a10c56e6a297d2758a3864e18d",
+      "value": {
+       "v": 1,
+       "tab": "profile-one_tab-two",
+       "holder": "AAAAAAAAAAAAAAAAAStudy",
+       "url_hash": "2b2f8ce19459e5012ea1404354b4b449e7b2be80dd72eab92f22c17d2abb08ae",
+       "asked_by": "AAAAAAAAAAAAAAAKitchen",
+       "at": 1798243200000
+      },
+      "scope": "all"
+     }
+    ]
+   },
+   "never": {
+    "id": "archive-33f955a10c56e6a297d2758a3864e18d",
+    "actor": {
+     "type": "user",
+     "name": "archive-request"
+    },
+    "ops": [
+     {
+      "op": "collection.delete",
+      "collection": "settings",
+      "key": "closetab.33f955a10c56e6a297d2758a3864e18d"
+     }
+    ]
+   }
   }
  ],
  "reads": [
@@ -1038,16 +1139,52 @@
    "expect": "ignore"
   },
   {
-   "name": "from less than an hour ahead",
+   "name": "from more than ten minutes ahead: when it was used since is not known",
    "input": {
-    "key": "closetab.ec2a363d8d0a41c425da866daf20ccde",
+    "key": "closetab.69fd5b37de6eb35f0c06facf4fdaf66f",
     "value": {
      "v": 1,
      "tab": "profile-one_tab-one",
      "holder": "AAAAAAAAAAAAAAAAAStudy",
      "url_hash": "2b2f8ce19459e5012ea1404354b4b449e7b2be80dd72eab92f22c17d2abb08ae",
      "asked_by": "AAAAAAAAAAAAAAAKitchen",
-     "at": 1798246860000
+     "at": 1798243860001
+    },
+    "self": "AAAAAAAAAAAAAAAAAStudy",
+    "members": [
+     "AAAAAAAAAAAAAAAKitchen",
+     "AAAAAAAAAAAAAAAAAAttic",
+     "AAAAAAAAAAAAAAAAAStudy"
+    ],
+    "now": 1798243260000,
+    "handled": false,
+    "fresh": true,
+    "tab": {
+     "ready": true,
+     "count": 1,
+     "pinned": false,
+     "split": false,
+     "today": true,
+     "url": "https://example.com/recipes?q=soup",
+     "archivable": true,
+     "lose": "",
+     "usedLately": false,
+     "usedAt": 1798239600000
+    }
+   },
+   "expect": "refused:used"
+  },
+  {
+   "name": "from ten minutes ahead",
+   "input": {
+    "key": "closetab.d8752b69252d6017025090ec082790f8",
+    "value": {
+     "v": 1,
+     "tab": "profile-one_tab-one",
+     "holder": "AAAAAAAAAAAAAAAAAStudy",
+     "url_hash": "2b2f8ce19459e5012ea1404354b4b449e7b2be80dd72eab92f22c17d2abb08ae",
+     "asked_by": "AAAAAAAAAAAAAAAKitchen",
+     "at": 1798243860000
     },
     "self": "AAAAAAAAAAAAAAAAAStudy",
     "members": [
@@ -1614,7 +1751,7 @@
    "expect": "refused:used"
   },
   {
-   "name": "used at the very time it was asked for",
+   "name": "used just before it was asked for, by clocks that may differ",
    "input": {
     "key": "closetab.28e7c992602e6453069b73cd61cdd535",
     "value": {
@@ -1644,7 +1781,43 @@
      "archivable": true,
      "lose": "",
      "usedLately": false,
-     "usedAt": 1798243200000
+     "usedAt": 1798242600001
+    }
+   },
+   "expect": "refused:used"
+  },
+  {
+   "name": "used ten minutes before it was asked for",
+   "input": {
+    "key": "closetab.28e7c992602e6453069b73cd61cdd535",
+    "value": {
+     "v": 1,
+     "tab": "profile-one_tab-one",
+     "holder": "AAAAAAAAAAAAAAAAAStudy",
+     "url_hash": "2b2f8ce19459e5012ea1404354b4b449e7b2be80dd72eab92f22c17d2abb08ae",
+     "asked_by": "AAAAAAAAAAAAAAAKitchen",
+     "at": 1798243200000
+    },
+    "self": "AAAAAAAAAAAAAAAAAStudy",
+    "members": [
+     "AAAAAAAAAAAAAAAKitchen",
+     "AAAAAAAAAAAAAAAAAAttic",
+     "AAAAAAAAAAAAAAAAAStudy"
+    ],
+    "now": 1798243260000,
+    "handled": false,
+    "fresh": true,
+    "tab": {
+     "ready": true,
+     "count": 1,
+     "pinned": false,
+     "split": false,
+     "today": true,
+     "url": "https://example.com/recipes?q=soup",
+     "archivable": true,
+     "lose": "",
+     "usedLately": false,
+     "usedAt": 1798242600000
     }
    },
    "expect": "archive"
