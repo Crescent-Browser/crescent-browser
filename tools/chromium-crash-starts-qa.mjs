@@ -9,6 +9,12 @@
 //   o  a full disk: fewer and fewer tries, and all is saved once there is room again
 //   p  a page opened while the browser asks is there with the others once it has lasted, and after a quit
 //   q  a start has not lasted while its pages are still loading
+//   r  a Profile without pins, and one with two windows, both switched away from while the browser asks: nothing takes the
+//      front, and their pages come when the person is back (on the screen)
+//   s  a start that asks and has only pins to bring back: its row of quick stops ends too
+//   t  a web app database that cannot be read: the tabs come without it
+//   u  a window closed while its large session is being read: the session comes with the next one, after a kill or a quit
+//   v  a new window passes the question over, which goes; a page's popup does not (on the screen)
 // Synthetic pages and throwaway Profiles only; nothing is typed or clicked on the screen. macOS only.
 //   node tools/chromium-crash-starts-qa.mjs [browser binary] [report] [cases, such as hi] [rounds] [--headed]
 import assert from 'node:assert/strict';
@@ -97,27 +103,82 @@ async function shapes(person, how) {
 }
 
 const NO_WINDOW = ['--no-startup-window'];
-// A split view and a page pinned just before a kill, a start that opens no window, and a window asked for by the person.
-async function noWindow(person, ask, environment) {
-  await person.go(4, 1500);
-  await split(person, 'Profile 3', 'd-1', 'd-2');
-  await pin(person, 'd-1');
-  await pin(person, 'd-3');  // (it is in the session file, and not yet in the list of pins that is written every ten seconds)
-  const before = await shape(person, 'Profile 3');
-  assert.match(before[0], /\[d-1\* d-2\*\]/, 'not made');
-  await person.kill();
-  const counted = await person.quickStops('Profile 3');
-  person.environment = environment;
-  await person.start(false, null, NO_WINDOW);
-  await pause(3000);
-  await ask();
+
+// The windows of the browser that are on the screen, from the front to the back, and the app in front.
+const LOOK = `function run([pid]) {
+  ObjC.import('AppKit'); ObjC.import('CoreGraphics');
+  const list = ObjC.deepUnwrap(ObjC.castRefToObject($.CGWindowListCopyWindowInfo(17, 0)));
+  return JSON.stringify({app: $.NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier, windows: list.filter(w =>
+    w.kCGWindowOwnerPID === +pid && w.kCGWindowLayer === 0).map(w => ({id: w.kCGWindowNumber, width: w.kCGWindowBounds.Width}))});
+}`;
+const look = person => {
+  const {app, windows} = JSON.parse(execFileSync('/usr/bin/osascript', ['-l', 'JavaScript', '-e', LOOK, String(person.process.pid)]).toString());
+  return {app, front: windows.find(w => w.width > 500)?.id, big: windows.filter(w => w.width > 500).length, questions: windows.filter(w => w.width > 250 && w.width < 450).length};
+};
+// The next start asks at once, as after three quick stops.
+async function asksNext(person) {
+  person.counting = true;
+  for (const profile of PROFILES) {
+    const file = join(person.directory, profile, 'Preferences'), prefs = await person.preferences(profile);
+    prefs.crescent.quick_stops = 3;
+    await writeFile(file, JSON.stringify(prefs));
+  }
+}
+// How many pages of large() the file a next start would read holds.
+const lastSession = async person => (await savedTabs(person.directory, 'Default')).filter(t => t.page.startsWith('z')).length;
+// The web apps' database still opens, and cannot be read: one record more in its log, whole (LevelDB's format, with its
+// checksum), that does not hold what its key says.
+async function unreadableWebApps(store) {
+  const log = join(store, (await readdir(store)).filter(f => f.endsWith('.log')).sort().at(-1));
+  const short = text => Buffer.concat([Buffer.from([text.length]), Buffer.from(text, 'latin1')]);
+  const batch = Buffer.concat([Buffer.alloc(12), Buffer.from([1]), short('web_apps-GlobalMetadata'), short('\xff\xff\xff\xff no message')]);
+  batch.writeBigUInt64LE(1n << 40n, 0);  // (a sequence number after all others)
+  batch.writeUInt32LE(1, 8);
+  const body = Buffer.concat([Buffer.from([1]), batch]);
+  let crc = ~0;
+  for (const byte of body) { crc ^= byte; for (let i = 0; i < 8; i++) crc = crc & 1 ? (crc >>> 1) ^ 0x82f63b78 : crc >>> 1; }
+  crc = ~crc >>> 0;
+  const head = Buffer.alloc(6);
+  head.writeUInt32LE((((crc >>> 15) | (crc << 17)) + 0xa282ead8) >>> 0, 0);
+  head.writeUInt16LE(batch.length, 4);
+  const left = 32768 - (await stat(log)).size % 32768;  // (a record does not cross the end of a block)
+  await appendFile(log, Buffer.concat([Buffer.alloc(left < head.length + body.length ? left : 0), head, body]));
+}
+// Holds the reading of the last session until the returned function is called: the newest file is a pipe, which gives the browser
+// nothing until then, and then ends without being a whole session, so that the one before it is taken.
+async function holdReading(directory) {
+  const sessions = join(directory, 'Default/Sessions');
+  const last = (await readdir(sessions)).filter(f => /^Session_\d+$/.test(f)).sort().at(-1);
+  const pipe = join(sessions, 'Session_' + (BigInt(last.slice(8)) + 1n));
+  const head = (await readFile(join(sessions, last))).subarray(0, 8);
+  execFileSync('/usr/bin/mkfifo', [pipe]);
+  return async () => { await writeFile(pipe, head); await rm(pipe, {force: true}); };
+}
+async function closedWhileReading(person, how) {
+  await person[how]();
+  await large(person.directory, 300);
+  const goOn = await holdReading(person.directory);
+  await person.start(false, 'Default', NO_WINDOW);
   await person.connect();
-  await until(async () => (await person.live()).includes('d-pin'), 'no window with the pages');
+  await sendEvent(person, origin + 'link-1');
+  const page = await until(async () => (await person.targets())[0], 'the link opened no window');
+  await person.loaded('link-1');
+  await person.press('closeWindow', page);
+  await until(async () => !(await person.targets()).length, 'the window did not close');
+  await pause(1000);
+  await goOn();
   await pause(3000);
-  assert.deepEqual(await shape(person, 'Profile 3'), before);
-  assert.equal(await person.quickStops('Profile 3'), counted + 1, 'restores counted');
+  assert.equal(await lastSession(person), 300, 'the session was written over after the window closed');
+  // The next window brings the session, and all is saved from then on.
+  await sendEvent(person, origin + 'link-2');
+  await until(async () => (await person.live()).filter(p => p.startsWith('z')).length === 300, 'the next window did not bring the session', 30000);
+  await until(async () => { const pages = (await savedTabs(person.directory, 'Default')).map(t => t.page); return pages.includes('link-2') && pages.includes('z00a'); }, 'it is not saved again');
+  await person.kill();
+  await person.start(true, 'Default');
+  await until(async () => (await person.live()).filter(p => p.startsWith('z')).length === 300, 'the session is not back after the kill', 30000);
   person.done = true;
 }
+
 const CASES = [
   ['h', 'stopped 2 to 3 seconds after a start that follows a quit, three times: the fourth asks, and all is back when it lasts', async person => {
     person.counting = true;
@@ -286,6 +347,107 @@ const CASES = [
       assert.equal(await person.quickStops('Default'), 1, 'the row ended with pages still loading');
     } finally { site.delay = 0; }
     await until(async () => await person.quickStops('Default') === 0, 'the row did not end once they had loaded', 90000);
+  }, true],
+  ['r', 'the pages that come by themselves take the front from nothing', async person => {
+    // Delta has no pin left; Coral has a second window, without pins, whose pages only its session knows.
+    await person.press('pin', await person.show('d-pin'));
+    await inExtension(person, 'Profile 2', `chrome.tabs.query({}).then(ts => ts.some(t => (t.pendingUrl || t.url).includes('/two-')) ||
+      chrome.windows.create({url: ['${origin}two-1', '${origin}two-2']})).then(() => true)`);
+    await pause(2500);
+    await person.kill();
+    await asksNext(person);
+    person.shown = true;
+    await person.begun();
+    await pause(2500);
+    // At the start every Profile's window shows, one on the other: each key is pressed in a window that is named. Delta has no
+    // page of its own open, which tells its window.
+    const inWindow = letter => until(async () => {
+      const targets = await person.targets(), own = t => t.url.startsWith(origin) && t.url.slice(origin.length);
+      const others = new Set(targets.filter(t => /^[abc]/.test(own(t))).map(t => t.browserContextId));
+      const contexts = letter === 'd' ? targets.filter(t => !others.has(t.browserContextId)) : targets.filter(t => own(t) && own(t).startsWith(letter));
+      const pages = targets.filter(t => t.browserContextId === contexts[0].browserContextId);
+      const seen = await Promise.all(pages.map(t => /-pin$/.test(t.url) ? null : person.evaluate(t, 'document.visibilityState')));  // (an unloaded pin takes no keys)
+      return pages[seen.indexOf('visible')];
+    }, 'no page shows in the window of ' + letter);
+    const move = async (from, to) => { await person.press('space' + to, await inWindow(from)); await pause(1500); };
+    await person.cdp.send('Target.activateTarget', {targetId: (await inWindow('d')).targetId});
+    await pause(800);
+    await move('d', 3);
+    await move('c', 0);
+    assert.equal(look(person).big, 2, 'the windows of Delta and Coral are not hidden');  // (Beta's still shows, behind)
+    const before = look(person), moved = [];
+    const watch = async (ms, what) => {
+      for (const end = Date.now() + ms; Date.now() < end; await pause(150)) {
+        const now = look(person);
+        if (now.front !== before.front || (now.app !== before.app && now.app === person.process.pid)) { moved.push(`${what}: ${JSON.stringify(before)} -> ${JSON.stringify(now)}`); break; }
+      }
+    };
+    await watch(75000 - (Date.now() - person.since), 'while away');
+    const away = await person.live();
+    // Back to each: its pages come, and the window the person is in stays in front.
+    for (const [from, index, pages] of [['a', 4, ['d-1', 'd-2', 'd-3']], ['d', 3, ['c-1', 'c-2', 'c-3', 'two-1', 'two-2']]]) {
+      await move(from, index);
+      const now = look(person);
+      assert.notEqual(now.front, before.front, 'the switch showed no other window');
+      Object.assign(before, now);
+      const deadline = Date.now() + 16000;
+      while (Date.now() < deadline && !pages.every(p => person.now?.includes(p))) { await watch(300, 'back in ' + SPACES[index].name); person.now = await person.live(); }
+      await watch(1500, 'after the pages of ' + SPACES[index].name);
+      assert.ok(pages.every(p => person.now.includes(p)), `${SPACES[index].name}: open are ${person.now}`);
+    }
+    assert.deepEqual(moved, [], 'something took the front');
+    assert.ok(!away.some(p => /^(d-\d|two-)/.test(p)), 'pages came while the person was away: ' + away);
+    const open = today(await person.live()).sort();
+    assert.equal(new Set(open).size, open.length, 'a page came twice: ' + open);
+    assert.equal((await person.targets()).filter(t => !t.url.startsWith(origin)).length, 0, 'an empty window stayed');
+    person.note = `${look(person).big} windows at the end, front one the same throughout`;
+    person.done = true;
+  }, true],
+  ['s', 'a start that asks with pins only: the row ends', async person => {
+    for (const i of [0, 1, 2, 3, 4]) await person.closePages(i);
+    await pause(1500);
+    await person.kill();
+    await asksNext(person);
+    await person.begun('Profile 3');
+    await pause(2000);
+    await person.press('newWindow', await person.show('d-pin'));  // (passed over: nothing else is restored)
+    await until(async () => await person.quickStops('Profile 3') === 0, 'the row did not end', 95000);
+    person.done = true;
+  }, true],
+  ['t', 'a web app database that cannot be read', async person => {
+    await person.quit();
+    await unreadableWebApps(join(person.directory, 'Default/Sync Data/LevelDB'));
+    await person.begun();
+    await pause(12000);
+    await person.kill();
+    await person.start(false);
+    await person.connect().catch(() => {});
+    const start = Date.now();
+    await until(async () => { const live = await person.live(); return today(person.all()).every(p => live.includes(p)); }, 'the tabs did not come', 45000);
+    person.note = `all tabs after ${Date.now() - start} ms`;
+    await person.press('closeTab', await person.show('b-3'));
+    person.pages.b = person.pages.b.filter(p => p !== 'b-3');
+  }, true],
+  ['u', 'a window closed while its session is read, after a kill', person => closedWhileReading(person, 'kill'), true],
+  ['u', 'the same after a quit', person => closedWhileReading(person, 'quit'), true],
+  ['v', 'a new window passes the question over; a popup does not', async person => {
+    await person.kill();
+    await asksNext(person);
+    person.shown = true;
+    await person.begun('Profile 3');
+    await until(() => look(person).questions === 1, 'no question on the screen');
+    const pin = await person.show('d-pin');
+    await person.loaded('d-pin');
+    await person.evaluate(pin, "void window.open('/popup-1', 'p', 'width=700,height=500')");
+    await until(async () => (await person.live()).includes('popup-1'), 'no popup');
+    await pause(2500);
+    assert.equal(look(person).questions, 1, 'the popup passed the question over');
+    assert.equal((await person.saved(undefined, 500)).filter(w => w.startsWith('d')).join(), '', 'the popup had the session written over');
+    await person.press('newWindow', await person.show('d-pin'));
+    await until(() => look(person).questions === 0, 'the question is still there after a new window');
+    await pause(62000 - (Date.now() - person.since));
+    assert.ok(!(await person.live()).includes('d-1'), 'the pages came although the question was passed over');
+    person.done = true;
   }, true],
 ];
 

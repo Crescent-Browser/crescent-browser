@@ -9021,7 +9021,7 @@ index e359e9cc62..340d0f9001 100644
        previous_state == State::kBeforeUnloadConfirmed) {
      CHECK(!on_close_confirmed.is_null());
 diff --git a/chrome/browser/ui/views/session_crashed_bubble_view.cc b/chrome/browser/ui/views/session_crashed_bubble_view.cc
-index fa9552d6ac..bb227652c3 100644
+index fa9552d6ac..2b16f2e7fa 100644
 --- a/chrome/browser/ui/views/session_crashed_bubble_view.cc
 +++ b/chrome/browser/ui/views/session_crashed_bubble_view.cc
 @@ -15,7 +15,9 @@
@@ -9062,7 +9062,7 @@ index fa9552d6ac..bb227652c3 100644
 +  // (a switch to another Profile's Space hides it) they wait for the person to be
 +  // back.
 +  void CrescentRestoreOnceLasted(BrowserWindowInterface* browser) {
-+    base::TimeDelta wait = base::Seconds(10);
++    base::TimeDelta wait = base::Seconds(crescent_shown_at_.is_null() ? 1 : 10);
 +    if (browser->GetWindow()->IsVisible()) {
 +      if (crescent_shown_at_.is_null()) {
 +        crescent_shown_at_ = base::TimeTicks::Now();
