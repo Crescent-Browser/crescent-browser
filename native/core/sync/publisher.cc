@@ -345,18 +345,23 @@ std::string RemovalOf(const PublishSnapshot& now, const std::string& id, const P
   }
   return std::string();
 }
-// Whether a thing of a Profile with no window (PublishSnapshot::windowless) waits for one. Such a Profile is read from what is on disk, which may be behind the Hub, so only what can be shown to be
-// a change made here is sent: a thing that neither the record nor the Hub has (it is new), or a thing the Hub still shows exactly as the record says it was told (nobody else changed it since, so
-// what differs in the browser was changed here). Anything else (no record entry for what the Hub has, one it dropped, a place or text the Hub has since changed) waits, and the apply side settles
-// it when a window opens. `there`: the Hub's node, nullptr when it has none.
+// Whether the snapshot has `profile` as a window shows it. Any other Profile (read with no window, PublishSnapshot::windowless, or only listed) is as the disk has it, which may be behind the Hub.
+// (A host that does not note removals takes what one listing lacks for closed, so the next listing must be able to bring it back: there a Profile that is only listed counts as read.)
+bool FromAWindow(const PublishSnapshot& now, const std::string& profile) {
+  if (now.covered.empty()) return true;
+  return now.covered.count(profile) ? now.windowless.count(profile) == 0 : !now.removals_noted;
+}
+// Whether a thing of a Profile that is not read from a window (FromAWindow) waits for one: only what can be shown to be a change made here is sent, a thing that neither the record nor the Hub has (it is
+// new), or a thing the Hub still shows exactly as the record says it was told (nobody else changed it since, so what differs in the browser was changed here). Anything else (no record entry for what the
+// Hub has, one it dropped, a place or text the Hub has since changed) waits, and the apply side settles it when a window opens. `there`: the Hub's node, nullptr when it has none. What the Hub was given
+// is compared (Entry::meta, ::content), never the browser's own form of it (seen_*). The list of Profiles is not read from any Profile's preferences and is never behind: a Profile the record says was deleted
+// here and that is there again (a deletion called off) comes back at once, and with it what is in it, or it would be purged in time.
 bool WaitsForAWindow(const Published::Entry* old, const HubNode* there, bool tree_known) {
   if (!tree_known) return true;
   if (!there) return old != nullptr;
-  if (!old || old->gone_at) return true;
-  const std::string& meta = old->seen_meta.empty() ? old->meta : old->seen_meta;
-  if (old->type == "profile") return there->meta != meta;  // (a Profile's place is never written by a joined computer)
-  const std::string& content = old->seen_content.empty() ? old->content : old->seen_content;
-  return there->parent != old->parent || there->pos != old->pos || there->meta != meta || there->content != content;
+  if (old && old->type == "profile" && old->gone_at) return false;
+  if (!old || old->gone_at || there->parent != old->parent || there->meta != old->meta) return true;
+  return old->type != "profile" && (there->pos != old->pos || there->content != old->content);  // (a Profile's place among the others is no change of anybody's to it)
 }
 // Whether the browser's lacking the record's entry `id` says nothing of the person having removed it (publisher.h: PublishSnapshot::pins_kept, ::removals_noted): a pin of a Profile that is read,
 // and a folder or Space when the host notes every removal, that nothing says was removed here.
@@ -1008,6 +1013,25 @@ SettledContent SettleContent(std::string browser, bool snooze_known, const Publi
     out.kept_seen = browser == out.kept ? std::string() : browser;
   }
   return out;
+}
+
+// Whether something of a thing that waits for a window (WaitsForAWindow) looks changed here: what Settings tells the person. In the browser's own form of what was last told (`told`); with no entry, against
+// what the Hub shows (`there`). `key` and `pos`: where the browser has it; `displaced`: that says nothing (PublishSnapshot::displaced).
+bool ChangedHere(const Item& item, const Published::Entry* told, const HubNode* there, const std::string& key, const std::string& pos, bool displaced) {
+  if (!there) return true;  // the record knows it and the Hub does not
+  Published::Entry base;
+  if (told && !told->gone_at) {
+    base = *told;
+  } else {
+    base.parent = there->parent;
+    base.pos = pos;
+    base.meta = there->meta;
+    base.content = there->content;
+  }
+  std::string kept, kept_seen;
+  if (SettleGroup(item.meta, base.meta, base.seen_meta, base.adopt & 1, &kept, &kept_seen)) return true;
+  if (item.node.type == "profile") return false;
+  return (!displaced && (base.parent != key || base.pos != pos)) || (!item.content.empty() && SettleContent(item.content, item.node.snooze.has_value(), base, there->content, IsFavParent(key), false).send);
 }
 
 // ---- This device's open tabs (SPEC 6.10, docs/device-open-tabs.md) ----
@@ -1887,6 +1911,10 @@ PublishPlan PlanPublish(const PublishSnapshot& now_given, const Published& recor
     }
   };
 
+  // Where what was never sent in `container` goes: there, or the live place above it when it is deleted on the Hub (removals-own-mark.md, point 6).
+  const auto place_for_new = [&](const std::string& container, const std::string& owner) {
+    return now.removals_noted && hub && HiddenIn(*hub, container) ? places->Above(before, container, owner) : container;
+  };
   struct Level { std::string key, parent_type, owner, eff; };  // `owner`: the Profile this list is in; `eff`: where what was never sent goes (the key, or the live place when the key is deleted on the Hub)
   std::deque<Level> queue;
   queue.push_back({"root", "root", "", "root"});
@@ -1981,23 +2009,22 @@ PublishPlan PlanPublish(const PublishSnapshot& now_given, const Published& recor
         if (const auto kept = before.entries.find(item.node.id); kept != before.entries.end()) after.entries[item.node.id] = kept->second;
         continue;
       }
-      // A thing of a Profile with no window that may be behind the Hub (WaitsForAWindow): nothing is written and the record keeps what it had. What is new in it is still sent, when the Hub has it.
-      if (now.windowless.count(item.node.type == "profile" ? item.node.id : level.owner)) {
+      // A thing of a Profile that is not read from a window, and that may be behind the Hub (WaitsForAWindow): nothing is written and the record keeps what it had. What is new in it is still sent, when the
+      // Hub has it.
+      if (const std::string& owner = item.node.type == "profile" ? item.node.id : level.owner; !FromAWindow(now, owner)) {
         const auto known = before.entries.find(item.node.id);
+        const Published::Entry* told = known != before.entries.end() ? &known->second : nullptr;
         const HubNode* there = nullptr;
         if (hub) {
           if (const auto found_there = hub->find(item.node.id); found_there != hub->end()) there = &found_there->second;
         }
-        const Published::Entry* told = known != before.entries.end() ? &known->second : nullptr;
-        if (WaitsForAWindow(told, there, view.known())) {
+        // (Nor is a thing moved into a place that the Hub has inside it by now: which of the two moves stands is the window's to settle, and a move that makes a circle is refused with everything sent beside it.)
+        if (WaitsForAWindow(told, there, view.known()) || view.Inside(StripFav(level.key), item.node.id)) {
           if (told) after.entries[item.node.id] = *told;
-          if (!told || told->gone_at || told->meta != item.meta || (item.node.type != "profile" && (told->parent != level.key || told->content != item.content))) {
-            plan.waiting.insert(item.node.type == "profile" ? item.node.id : level.owner);
-          }
-          const std::string inside_owner = item.node.type == "profile" ? item.node.id : level.owner;
-          if (there && item.node.type != "pin") {
-            queue.push_back({item.node.id, item.node.type, inside_owner, item.node.id});
-            if (item.node.type == "profile") queue.push_back({FavKey(item.node.id), "fav", inside_owner, FavKey(item.node.id)});
+          if (now.windowless.count(owner) && ChangedHere(item, told, there, level.key, pos[k], now.displaced.count(item.node.id) > 0)) plan.waiting.insert(owner);
+          if (there && item.node.type != "pin" && !(item.node.type == "profile" && there->parent == "trash")) {
+            queue.push_back({item.node.id, item.node.type, owner, place_for_new(item.node.id, owner)});
+            if (item.node.type == "profile") queue.push_back({FavKey(item.node.id), "fav", owner, FavKey(item.node.id)});
           }
           continue;
         }
@@ -2263,13 +2290,7 @@ PublishPlan PlanPublish(const PublishSnapshot& now_given, const Published& recor
         sink = &ops;
       }
 
-      // Where what is never sent in this one goes: here, or the live place when it is deleted on the Hub.
-      std::string kids_eff = item.node.id;
-      if (now.removals_noted && hub) {
-        const auto there = hub->find(item.node.id);
-        if (there != hub->end() && item.node.type != "pin" && HiddenIn(*hub, item.node.id)) kids_eff = places->Above(before, item.node.id, owner);
-      }
-      queue.push_back({item.node.id, item.node.type, owner, kids_eff});
+      queue.push_back({item.node.id, item.node.type, owner, item.node.type == "pin" ? item.node.id : place_for_new(item.node.id, owner)});
       if (item.node.type == "profile") queue.push_back({FavKey(item.node.id), "fav", owner, FavKey(item.node.id)});
     }
   }
