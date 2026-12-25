@@ -15,6 +15,7 @@
 #include "crescent/start_page.h"
 #include "crescent/tab_appearance.h"
 #include "crescent/command_bar_scope.h"
+#include "crescent/crash_recovery.h"
 #include "crescent/crescent_export.h"
 #include "crescent/move_to_policy.h"
 #include "crescent/archive_expiry_policy.h"
@@ -156,6 +157,7 @@ inline void RegisterWorkspacePrefs(PrefRegistrySimple* registry) {
   registry->RegisterListPref(kRemovalMarkersPref);
   registry->RegisterDictionaryPref(kSplitWidthsPref);
   registry->RegisterListPref(kMoveRecentPref);
+  registry->RegisterIntegerPref(kQuickStopsPref, 0);
   registry->RegisterIntegerPref(kAutoArchiveHours, 12);
   registry->RegisterIntegerPref(kNewDocumentProvider, 0);
   registry->RegisterStringPref(kConfluenceCreateURL, "");
