@@ -37,7 +37,11 @@
 #include "chrome/browser/profiles/profile_attributes_entry.h"
 #include "chrome/browser/profiles/profile_attributes_storage.h"
 #include "chrome/browser/profiles/nuke_profile_directory_utils.h"
+#include "base/scoped_multi_source_observation.h"
+#include "base/scoped_observation.h"
 #include "chrome/browser/profiles/profile_manager.h"
+#include "chrome/browser/profiles/profile_manager_observer.h"
+#include "chrome/browser/profiles/profile_observer.h"
 #include "chrome/browser/sessions/session_restore.h"
 #include "crescent/profile_restoring.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
@@ -228,7 +232,8 @@ bool RepairFoldersWithoutSpaces(PrefService* prefs) {
 
 // nullopt when what the Profile has cannot be read as it is meant to be: a Space registry or a folder list that is there but not valid (damaged, or from a newer version) is not "no Spaces":
 // leaving it out of the snapshot leaves what the Hub was told as it is, where an empty list would have the Hub's Spaces trashed.
-std::optional<CollectedProfile> ReadProfile(Profile* profile, const std::vector<BrowserWindowInterface*>& windows, bool with_tabs = false) {
+// `read_only`: for a Profile with no window, nothing of it is written or repaired: lists that do not fit each other are not read at all.
+std::optional<CollectedProfile> ReadProfile(Profile* profile, const std::vector<BrowserWindowInterface*>& windows, bool with_tabs = false, bool read_only = false) {
   PrefService* prefs = profile->GetPrefs();
   CollectedProfile out;
   out.id = ProfileSyncIdOf(prefs);
@@ -265,7 +270,7 @@ std::optional<CollectedProfile> ReadProfile(Profile* profile, const std::vector<
   }
   // Folders whose Space is not in the registry (the registry was lost or put back older) are lost, not deleted: they are let go of here, which is no deletion (no marker), and the Hub, which still has them, brings
   // them back with their Space in an apply round. Left as they were, the Profile could not be read at all and nothing would ever come back (docs/plans/removals-without-questions.md, 7.9).
-  RepairFoldersWithoutSpaces(prefs);
+  if (!read_only) RepairFoldersWithoutSpaces(prefs);
   const base::DictValue& folders = prefs->GetDict(kSidebarFoldersPref);
   if (!folders.empty() && (!registry_ok || !IsValidSidebarFolders(folders, registry))) {
     return std::nullopt;
@@ -321,7 +326,7 @@ std::optional<CollectedProfile> ReadProfile(Profile* profile, const std::vector<
   out.removed_pins = RemovedProfilePins(profile);
   out.markers = ReadRemovalMarkers(prefs);
   for (removals::Marker& pending : PendingPinMarkers(profile)) out.markers.push_back(std::move(pending));  // (a pin removed this moment: its marker is written with the next pass of the kept pins)
-  CheckRemovals(prefs);
+  if (!read_only) CheckRemovals(prefs);
   // (A page of an import removed before it was ever a tab has its own marker, written with the removal: SetImportedLibrary. A tombstone alone is not the person's word: the apply round and the moves make them too.)
   std::set<std::string> have;  // the identities of the pins collected so far
   if (std::optional<std::vector<RetainedPin>> retained = RetainedProfilePins(profile)) {
@@ -434,7 +439,7 @@ std::optional<CollectedProfile> ReadProfile(Profile* profile, const std::vector<
   MarkImportedPins(library, &out);
   // A stand-in Space that the person has put a pin or a folder in is theirs for good: the flag goes from the registry now, not only from this snapshot (a pin removed again later does not take the Space back from the Hub).
   for (CollectedSpace& space : out.spaces) {
-    if (!space.stand_in || !StandInIsClaimed(out, space) || !prefs->IsUserModifiablePreference(kWorkspaceRegistryPref)) continue;
+    if (read_only || !space.stand_in || !StandInIsClaimed(out, space) || !prefs->IsUserModifiablePreference(kWorkspaceRegistryPref)) continue;
     {
       size_t pins_there = 0;
       for (const CollectedPin& one : out.pins) if (!one.favorite && one.space == space.id) ++pins_there;
@@ -480,6 +485,45 @@ std::map<base::FilePath, DiskRead>& DiskReads() {
   static base::NoDestructor<std::map<base::FilePath, DiskRead>> reads;
   return *reads;
 }
+ReadGenerations& Generations() {
+  static base::NoDestructor<ReadGenerations> generations;
+  return *generations;
+}
+// Told of every Profile that loads and unloads, so that no read of a file from before is used (ReadGenerations). UI thread only; never destroyed.
+class ProfileReads : public ProfileManagerObserver, public ProfileObserver {
+ public:
+  static void Start() {
+    static base::NoDestructor<ProfileReads> reads;
+    reads->Observe();
+  }
+  void OnProfileAdded(Profile* profile) override {
+    Generations().Loaded(profile->GetPath().AsUTF8Unsafe());
+    DiskReads().erase(profile->GetPath());
+    if (!profiles_.IsObservingSource(profile)) profiles_.AddObservation(profile);
+  }
+  void OnProfileManagerDestroying() override { manager_.Reset(); }
+  void OnProfileWillBeDestroyed(Profile* profile) override {
+    profiles_.RemoveObservation(profile);
+    if (profile->IsOffTheRecord()) return;
+    const base::FilePath path = profile->GetPath();
+    Generations().Unloading(path.AsUTF8Unsafe());
+    DiskReads().erase(path);
+    profile->GetPrefs()->CommitPendingWrite(base::BindOnce([](base::FilePath path) { Generations().Written(path.AsUTF8Unsafe()); }, path));
+  }
+
+ private:
+  friend class base::NoDestructor<ProfileReads>;
+  ProfileReads() = default;
+  void Observe() {
+    auto* manager = g_browser_process ? g_browser_process->profile_manager() : nullptr;
+    if (!manager || manager_.IsObserving()) return;
+    manager_.Observe(manager);
+    for (Profile* profile : manager->GetLoadedProfiles()) OnProfileAdded(profile);
+  }
+  base::ScopedObservation<ProfileManager, ProfileManagerObserver> manager_{this};
+  base::ScopedMultiSourceObservation<Profile, ProfileObserver> profiles_{this};
+};
+
 // The Profiles (their ids) that had a window the browser read in this run. UI thread only.
 std::set<std::string>& ProfilesThatHadAWindow() {
   static base::NoDestructor<std::set<std::string>> had;
@@ -588,7 +632,7 @@ void FinishKeptPins(CollectedProfile* profile) {
 std::optional<CollectedProfile> ReadLoadedWithoutWindowForSend(Profile* profile) {
   PrefService* prefs = profile->GetPrefs();
   if (crescent::ProfileIsRestoring(profile) || prefs->GetBoolean(kProfileSpacesRemovedPref) || !RetainedProfilePins(profile)) return std::nullopt;
-  std::optional<CollectedProfile> read = ReadProfile(profile, {}, /*with_tabs=*/false);
+  std::optional<CollectedProfile> read = ReadProfile(profile, {}, /*with_tabs=*/false, /*read_only=*/true);
   if (!read || read->spaces.empty() || read->unfinished_first) return std::nullopt;
   const bool quitting = browser_shutdown::HasShutdownStarted() || browser_shutdown::IsTryingToQuit();
   read->windowless_read = true;
@@ -617,11 +661,13 @@ bool AnyProfileRestoring() {
 }
 
 void RefreshWindowlessProfiles(base::OnceClosure done) {
+  ProfileReads::Start();
   auto* manager = g_browser_process->profile_manager();
   struct Job {
     base::FilePath path;
     crescent::other_computers::FileStamp known;  // the file as the last read of it saw it (an invalid stamp when it has none)
     crescent::other_computers::ClaimRead last_claim;  // what the last read of this folder gave (kNotRead when it has none)
+    uint64_t begun;  // ReadGenerations: the read is thrown away if the Profile has been loaded since
   };
   std::vector<Job> jobs;
   std::set<base::FilePath> unloaded;
@@ -632,9 +678,10 @@ void RefreshWindowlessProfiles(base::OnceClosure done) {
         continue;
       }
       unloaded.insert(path);
+      if (!Generations().MayRead(path.AsUTF8Unsafe())) continue;  // (what it wrote when it unloaded is still on its way to the disk)
       const auto known = DiskReads().find(path);
       jobs.push_back({path, known != DiskReads().end() ? known->second.stamp : crescent::other_computers::FileStamp(),
-                      known != DiskReads().end() ? known->second.claim : crescent::other_computers::ClaimRead::kNotRead});
+                      known != DiskReads().end() ? known->second.claim : crescent::other_computers::ClaimRead::kNotRead, Generations().Begin(path.AsUTF8Unsafe())});
     }
   }
   std::erase_if(DiskReads(), [&](const auto& entry) { return !unloaded.contains(entry.first); });
@@ -645,6 +692,7 @@ void RefreshWindowlessProfiles(base::OnceClosure done) {
   struct Result {
     base::FilePath path;
     DiskRead read;
+    uint64_t begun = 0;
   };
   base::ThreadPool::PostTaskAndReplyWithResult(
       FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_VISIBLE},
@@ -654,7 +702,7 @@ void RefreshWindowlessProfiles(base::OnceClosure done) {
             for (const Job& job : jobs) {
               using crescent::other_computers::ClaimRead;
               using crescent::other_computers::ReadClaimAgain;
-              Result result{job.path, {}};
+              Result result{job.path, {}, job.begun};
               const base::FilePath file_path = job.path.AppendASCII("Preferences");
               // A file that is not there claims nothing (known); one that is there and cannot be opened, read or parsed is NOT known to claim nothing: it is retried by every scan, since giving the
               // read permission back, or finishing a copy, may leave the modification time as it was.
@@ -695,6 +743,7 @@ void RefreshWindowlessProfiles(base::OnceClosure done) {
       base::BindOnce(
           [](base::OnceClosure done, std::vector<Result> results) {
             for (Result& result : results) {
+              if (!Generations().MayKeep(result.path.AsUTF8Unsafe(), result.begun)) continue;  // (loaded since the read began)
               if (result.read.profile && result.read.profile->windowless_read) FinishKeptPins(&*result.read.profile);
               DiskReads()[result.path] = std::move(result.read);
             }

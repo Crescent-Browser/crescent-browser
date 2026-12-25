@@ -1271,9 +1271,6 @@ void MacSync::RefreshWindowlessLinked() {
   if (refreshing_windowless_ || links_.empty()) return;
   auto* manager = g_browser_process ? g_browser_process->profile_manager() : nullptr;
   if (!manager) return;
-  bool any_unloaded = false;
-  for (const auto& [folder, remote] : links_) any_unloaded = any_unloaded || !ProfileOfFolder(folder);
-  if (!any_unloaded) return;
   refreshing_windowless_ = true;
   phone_sync::RefreshWindowlessProfiles(base::BindOnce([](base::WeakPtr<MacSync> self) {
     if (self) self->refreshing_windowless_ = false;

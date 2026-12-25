@@ -78,6 +78,35 @@ inline std::string TitleUnlessAddress(const std::string& held_title, const std::
   if (held_title.empty() || held_title == shown_address) return std::string();
   return held_title;
 }
+// Which reads of an unloaded Profile's Preferences file may be used (RefreshWindowlessProfiles). A read is of the Profile as it was: once the Profile loads, what was read of it before is thrown away;
+// a read that was begun before that is not kept when it comes back; and after it unloads nothing of it is used until what it last wrote is on disk and has been read again.
+class ReadGenerations {
+ public:
+  ReadGenerations();
+  ~ReadGenerations();
+  uint64_t Begin(const std::string& profile) const {
+    const auto found = generation_.find(profile);
+    return found == generation_.end() ? 0 : found->second;
+  }
+  bool MayRead(const std::string& profile) const { return !writing_.contains(profile); }
+  bool MayKeep(const std::string& profile, uint64_t begun) const { return MayRead(profile) && Begin(profile) == begun; }
+  void Loaded(const std::string& profile) { ++generation_[profile]; }
+  void Unloading(const std::string& profile) {
+    ++generation_[profile];
+    writing_.insert(profile);
+  }
+  void Written(const std::string& profile) {
+    ++generation_[profile];
+    writing_.erase(profile);
+  }
+
+ private:
+  std::map<std::string, uint64_t> generation_;
+  std::set<std::string> writing_;
+};
+inline ReadGenerations::ReadGenerations() = default;
+inline ReadGenerations::~ReadGenerations() = default;
+
 // A pin of a Profile's kept list as its Preferences file has it (crescent/kept_pins.h), before the browser turns it into a CollectedPin (its address as published, its title, its snooze).
 struct KeptPinRead {
   std::string identity, url, title, name, space, folder;

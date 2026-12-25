@@ -1393,6 +1393,21 @@ void HeldFoldersAreNotCollected() {
   Check(FolderMayBeRead(nullptr, &held, "default") && FolderMayBeRead(nullptr, &held, "Profile 11"), "the exclusion is by the folder's whole name");
 }
 
+// A read of an unloaded Profile's file is used only while it is still of the Profile as it is.
+void ReadsOfAProfileThatLoads() {
+  ReadGenerations reads;
+  const uint64_t first = reads.Begin("p");
+  Check(reads.MayRead("p") && reads.MayKeep("p", first), "a read of a Profile that stays unloaded is kept");
+  reads.Loaded("p");
+  Check(!reads.MayKeep("p", first), "one begun before it loaded is thrown away when it comes back");
+  const uint64_t while_loaded = reads.Begin("p");
+  reads.Unloading("p");
+  Check(!reads.MayRead("p") && !reads.MayKeep("p", while_loaded), "nothing is read while what it wrote at unload is on its way");
+  reads.Written("p");
+  Check(reads.MayRead("p") && !reads.MayKeep("p", while_loaded) && reads.MayKeep("p", reads.Begin("p")), "and only a read begun after the write counts");
+  Check(reads.MayKeep("q", reads.Begin("q")), "another Profile is not touched");
+}
+
 // A Profile with no window that has its pins kept is read from its Preferences file with its folders and pins, and a send speaks for it (PublishSnapshot::windowless).
 void WindowlessProfilesThatKeepPins() {
   const std::string work = "33333333-3333-4333-8333-333333333333";
@@ -2122,6 +2137,7 @@ int main(int argc, char** argv) {
   HeldFoldersAreNotCollected();
   WindowlessProfiles();
   WindowlessProfilesThatKeepPins();
+  ReadsOfAProfileThatLoads();
   MovedSpaces();
   DeletedCover();
   TwoProfiles();
