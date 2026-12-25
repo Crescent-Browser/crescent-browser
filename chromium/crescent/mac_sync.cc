@@ -1216,6 +1216,13 @@ std::vector<MacSync::ProfileLine> MacSync::ProfileLines(bool host) const {
   return lines;
 }
 
+// The linked folders that sync reads and sends just now: not one that is managed by an organization, or signed in to another account (cloud_account.h: FoldersNeverSynced).
+std::set<std::string> MacSync::SourceFolders() const {
+  std::set<std::string> folders = LinkedFolders();
+  for (const std::string& folder : cloud::CloudAccount::FoldersNeverSynced(/*host=*/false)) folders.erase(folder);
+  return folders;
+}
+
 Profile* MacSync::SignedInProfile() const {
   auto* manager = g_browser_process->profile_manager();
   if (!manager) return nullptr;
@@ -1301,7 +1308,7 @@ void MacSync::Tick() {
   // than 1% of the thread. The cost is in the QA trace (lookMicros).
   if (!links_.empty() && now >= not_before_ms_ && now >= next_look_ms_) {
     const base::TimeTicks began = base::TimeTicks::Now();
-    const std::set<std::string> folders = LinkedFolders();
+    const std::set<std::string> folders = SourceFolders();
     RefreshWindowlessLinked();
     // (With the ids as the last round left them: the saved pages are keyed by the Hub's id of a row, and a tab whose id was remapped must be looked at under that id, as the send names it.)
     sync::PublishSnapshot snapshot = phone_sync::LookPublishSnapshot(nullptr, &ids_cache_, &folders, nullptr, /*windowless=*/true);
@@ -2849,7 +2856,7 @@ void MacSync::SaveStandIns(uint64_t id) {
 
 void MacSync::ApplyStep(uint64_t id) {
   Round& r = *round_;
-  const std::set<std::string> folders = LinkedFolders();
+  const std::set<std::string> folders = SourceFolders();
   if (folders.empty()) {
     EndRound(id, false);
     return;
@@ -3211,7 +3218,7 @@ void MacSync::SendStep(uint64_t id) {
   }
   const bool wanted = r.gate_pending || r.kind == RoundReason::kLocalChange || r.kind == RoundReason::kOwed || r.kind == RoundReason::kRequested || r.kind == RoundReason::kCoverage || r.send_owed || send_owed_ ||
                       merge_actor_pending_;
-  const std::set<std::string> folders = LinkedFolders();
+  const std::set<std::string> folders = SourceFolders();
   // Everything the Hub has is in the browser now (the last apply chunk of the round, also a round that brought only settings): site icon records the vault holds are given to pages that have
   // none, and icons this Mac has that the vault lacks are written (crescent/site_icon_sync.h). It looks later, on its own turn, so it does not hold this round.
   SiteIconSyncRoundApplied();
@@ -3268,6 +3275,14 @@ void MacSync::SendStep(uint64_t id) {
       [](base::WeakPtr<MacSync> self, uint64_t id, sync::PublishSnapshot snapshot, bool merge, std::set<std::string> unwritten) {
         if (!self || !self->round_ || self->round_->id != id) return;
         if (!unwritten.empty()) LOG(WARNING) << "sync: " << unwritten.size() << " Profile(s) could not be written; nothing of theirs is sent";
+        // Asked again now that the writes are done: whose a folder is may have changed, and a Profile that has opened a window since it was read is applied to before anything of it is sent.
+        const std::set<std::string> never = cloud::CloudAccount::FoldersNeverSynced(/*host=*/false);
+        for (const auto& [folder, remote] : self->links_) {
+          Profile* profile = self->ProfileOfFolder(folder);
+          const bool opened = snapshot.covered.contains(remote) && profile && WindowOfProfile(profile) && !self->round_->apply_covered.contains(remote);
+          if (never.contains(folder) || opened) unwritten.insert(remote);
+          if (opened) self->requested_ = true;  // (the next round applies first, then sends)
+        }
         if (!mass_removal::LeaveOut(&snapshot, unwritten)) {
           self->EndRound(id, true);
           return;
@@ -3355,7 +3370,7 @@ void MacSync::OnSent(uint64_t id, SendResult sent) {
   if (!sent.purged_ids.empty() || !sent.purged_profiles.empty()) {
     // An id the Hub has purged can never be used again: what had it gets another (the Profile's own, a purged Profile, is the Hub Mac's to settle: nothing is sent for it).
     std::map<std::string, std::string> profile_of;
-    const std::set<std::string> folders = LinkedFolders();
+    const std::set<std::string> folders = SourceFolders();
     const sync::PublishSnapshot snapshot = phone_sync::CollectPublishSnapshot(nullptr, &r.ids, &folders, nullptr);
     profile_of = phone_sync::ProfilesOfNodes(snapshot);
     const auto reissue = phone_sync::ReissuePurged({}, sent.purged_ids, profile_of, &r.ids, [] { return base::Uuid::GenerateRandomV4().AsLowercaseString(); });
@@ -4408,7 +4423,7 @@ base::DictValue MacSync::PullFacts() {
 // What the collector reads of the linked Profiles now (what sync sees of the browser): the nodes, with their ids as the Hub has them.
 void MacSync::QaState(const phone_sync::NodeIds& ids) {
   if (!QaOn()) return;
-  const std::set<std::string> folders = LinkedFolders();
+  const std::set<std::string> folders = SourceFolders();
   if (folders.empty()) return;
   const sync::PublishSnapshot snapshot = phone_sync::LookPublishSnapshot(nullptr, &ids, &folders, nullptr, /*windowless=*/true);  // (a Profile with no window is what sync sees of it)
   base::ListValue nodes;
@@ -4472,7 +4487,7 @@ void MacSync::ProcessQaEdits(std::string text) {
   qa_edits_text_.clear();
   const auto parsed = base::JSONReader::Read(text, base::JSON_PARSE_RFC);
   if (!parsed || !parsed->is_list()) return;
-  const std::set<std::string> folders = LinkedFolders();
+  const std::set<std::string> folders = SourceFolders();
   sync::PublishSnapshot snapshot = phone_sync::LookPublishSnapshot(nullptr, &ids_cache_, &folders, nullptr);
   sync::ApplyPlan plan;
   const std::string profile = links_.empty() ? std::string() : links_.front().second;

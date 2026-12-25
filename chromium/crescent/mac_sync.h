@@ -169,6 +169,7 @@ class MacSync : private net::NetworkChangeNotifier::NetworkChangeObserver, priva
   Profile* AccountProfile() const { return SignedInProfile(); }
   // The folders (names in the user data directory) of the Profiles this Mac keeps in step with its Hub: the only ones it reads and sends (site icon sync asks, on every pass).
   std::set<std::string> LinkedFolders() const;
+  std::set<std::string> SourceFolders() const;
   // The Hub's ids of the browser's nodes, as the last round left them.
   const phone_sync::NodeIds& node_ids() const { return ids_cache_; }
   // Whether `profile` (not signed in itself) belongs to the account signed in on another Profile of this Mac (mac_sync_policy.h: ProfileAccountLine). Settings > Account and Welcome never offer such a

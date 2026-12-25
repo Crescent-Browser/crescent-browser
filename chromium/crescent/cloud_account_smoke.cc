@@ -1083,6 +1083,15 @@ void AccountProfileChoice() {
   CHECK(!LoadsAccountProfileAtLaunch("Default", {.sync_set_up = true, .unusable = true}));  // (ephemeral, managed, being deleted, gone)
   CHECK(LaunchLoadRest(1) == base::Seconds(15) && LaunchLoadRest(2) == base::Seconds(30) && LaunchLoadRest(3) == base::Seconds(60));
   CHECK(LaunchLoadRest(20) == base::Minutes(10));
+  // One list from the record and the loaded sessions: a Profile that signed in to another account since it was linked is that, loaded or not.
+  const auto usable = [](const std::string& folder) { return folder != "Deleted"; };
+  const std::vector<AccountCandidate> list = SessionCandidates({{"Default", "a", false}, {"Profile 1", "a", false}, {"Deleted", "a", false}}, {{"Profile 1", "b", false}}, usable);
+  CHECK(list.size() == 2 && AccountProfileFolder(list) == "");  // (two accounts: none is chosen, whether or not the second is loaded)
+  CHECK(FoldersOfOtherAccounts("a", list) == std::set<std::string>{"Profile 1"});
+  CHECK(FoldersOfOtherAccounts("", list) == (std::set<std::string>{"Default", "Profile 1"}));
+  // An unusable Profile is left out before one is picked, so the next of the account is.
+  CHECK(AccountProfileFolder(SessionCandidates({{"Default", "a", false}, {"Profile 2", "a", false}}, {}, [](const std::string& folder) { return folder != "Default"; })) == "Profile 2");
+  CHECK(MayBeHostedSource(true, false, "", "a") && MayBeHostedSource(false, true, "a", "a") && !MayBeHostedSource(false, true, "b", "a") && !MayBeHostedSource(false, false, "a", "a") && !MayBeHostedSource(false, true, "", ""));
 }
 
 int main() {

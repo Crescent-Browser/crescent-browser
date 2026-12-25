@@ -204,8 +204,12 @@ class CloudAccount::DeletedProfiles : public ProfileManagerObserver {
   }
   void OnProfileMarkedForPermanentDeletion(Profile* profile) override {
     for (CloudAccount* account : LiveAccounts()) {
-      if (account->profile_ == profile) account->sync_hold_.reset();
+      if (account->profile_ == profile) {
+        account->sync_hold_.reset();
+        account->launch_hold_.reset();
+      }
     }
+    RetryLaunchLoad(base::Seconds(1));  // (it may have been the account's Profile: another one of the account takes over)
   }
   void OnProfileManagerDestroying() override { observation_.Reset(); }
 
@@ -240,19 +244,80 @@ void CloudAccount::HoldProfileForSync() {
   if (sync_hold_) launch_hold_.reset();  // (the account's own hold has the Profile now)
 }
 
+namespace {
+bool ProfileFolderUsable(const std::string& folder) {
+  auto* manager = g_browser_process ? g_browser_process->profile_manager() : nullptr;
+  if (!manager || folder.empty()) return false;
+  const base::FilePath path = manager->user_data_dir().Append(base::FilePath::FromUTF8Unsafe(folder));
+  const ProfileAttributesEntry* entry = manager->GetProfileAttributesStorage().GetProfileAttributesWithPath(path);
+  return entry && !entry->IsOmitted() && !entry->IsEphemeral() && !IsProfileDirectoryMarkedForDeletion(path) && entry->GetIsManaged() != signin::Tribool::kTrue &&
+         !entry->UserAcceptedAccountManagement();
+}
+}  // namespace
+
 // static
-base::FilePath CloudAccount::AccountProfilePath() {
-  std::vector<AccountCandidate> signed_in;
+std::vector<AccountCandidate> CloudAccount::Candidates() {
+  std::vector<AccountCandidate> loaded;
   for (const CloudAccount* account : LiveAccounts()) {
     if (!account->session_ || (account->phase_ != Phase::kSignedIn && account->phase_ != Phase::kSigningOut)) continue;
-    signed_in.push_back({account->profile_->GetPath().BaseName().AsUTF8Unsafe(), account->session_->account_id, account->HostsHubHere()});
+    loaded.push_back({account->profile_->GetPath().BaseName().AsUTF8Unsafe(), account->session_->account_id, account->HostsHubHere()});
   }
-  const std::string folder = AccountProfileFolder(signed_in);
+  auto* local = g_browser_process ? g_browser_process->local_state() : nullptr;
+  std::vector<AccountCandidate> recorded = local ? RecordedCandidates(local->GetDict(kProfileAccountsPref)) : std::vector<AccountCandidate>();
+  // A Profile that is loaded and has read that it is signed out says so: an old record of it counts for nothing.
+  for (const CloudAccount* account : LiveAccounts()) {
+    if (account->phase_ != Phase::kSignedOut) continue;
+    const std::string folder = account->profile_->GetPath().BaseName().AsUTF8Unsafe();
+    std::erase_if(recorded, [&](const AccountCandidate& one) { return one.folder == folder; });
+  }
+  return SessionCandidates(recorded, loaded, &ProfileFolderUsable);
+}
+
+// static
+base::FilePath CloudAccount::AccountProfilePath() {
+  const std::string folder = AccountProfileFolder(Candidates());
   if (folder.empty()) return base::FilePath();
   for (const CloudAccount* account : LiveAccounts()) {
-    if (account->session_ && account->profile_->GetPath().BaseName().AsUTF8Unsafe() == folder) return account->profile_->GetPath();
+    if (account->session_ && (account->phase_ == Phase::kSignedIn || account->phase_ == Phase::kSigningOut) && account->profile_->GetPath().BaseName().AsUTF8Unsafe() == folder) {
+      return account->profile_->GetPath();
+    }
   }
-  return base::FilePath();
+  return base::FilePath();  // (the account's Profile is not loaded yet: nothing syncs through another one meanwhile)
+}
+
+// static
+std::set<std::string> CloudAccount::FoldersNeverSynced(bool host) {
+  std::set<std::string> out;
+  auto* manager = g_browser_process ? g_browser_process->profile_manager() : nullptr;
+  auto* local = g_browser_process ? g_browser_process->local_state() : nullptr;
+  if (!manager || !local) return out;
+  for (const ProfileAttributesEntry* entry : manager->GetProfileAttributesStorage().GetAllProfilesAttributes()) {
+    if (entry->GetIsManaged() == signin::Tribool::kTrue || entry->UserAcceptedAccountManagement()) out.insert(entry->GetPath().BaseName().AsUTF8Unsafe());
+  }
+  const std::vector<AccountCandidate> candidates = Candidates();
+  if (candidates.empty()) return out;
+  std::string active = host ? local->GetString(kHubOwnerPref) : std::string();
+  if (active.empty()) {
+    const std::string folder = AccountProfileFolder(candidates);
+    for (const AccountCandidate& one : candidates) {
+      if (one.folder == folder) active = one.account_id;
+    }
+    if (!folder.empty() && active.empty()) return out;  // (one older session with no account id: the only Profile there is)
+  }
+  out.merge(FoldersOfOtherAccounts(active, candidates));
+  return out;
+}
+
+namespace {
+base::OneShotTimer& LaunchRetryTimer() {
+  static base::NoDestructor<base::OneShotTimer> timer;
+  return *timer;
+}
+}  // namespace
+
+// static
+void CloudAccount::RetryLaunchLoad(base::TimeDelta delay) {
+  if (!browser_shutdown::HasShutdownStarted()) LaunchRetryTimer().Start(FROM_HERE, delay, base::BindOnce(&CloudAccount::LoadAccountProfileAtLaunch));
 }
 
 namespace {
@@ -274,23 +339,15 @@ void CloudAccount::LoadAccountProfileAtLaunch() {
   // Nothing to do for a person who does not sync: no pairing and no Hub on this computer.
   const bool sync_set_up = !local->GetDict(kAccountReplicasPref).empty() || !local->GetString(kAccountReplicaPref).empty() || !local->GetString(kHubOwnerPref).empty();
   if (!sync_set_up) return;
-  // Profiles that are loaded and signed in decide first (one may host the Hub); the folders recorded at sign-in say the rest.
-  std::vector<AccountCandidate> candidates = RecordedCandidates(local->GetDict(kProfileAccountsPref));
-  for (const CloudAccount* account : LiveAccounts()) {
-    if (!account->session_ || account->phase_ != Phase::kSignedIn) continue;
-    const std::string folder = account->profile_->GetPath().BaseName().AsUTF8Unsafe();
-    std::erase_if(candidates, [&](const AccountCandidate& one) { return one.folder == folder; });
-    candidates.push_back({folder, account->session_->account_id, account->HostsHubHere()});
-  }
-  const std::string folder = AccountProfileFolder(candidates);
+  // Unusable Profiles are left out before one is picked, so that the next one of the account is.
+  const std::string folder = AccountProfileFolder(Candidates());
   const base::FilePath path = manager->user_data_dir().Append(base::FilePath::FromUTF8Unsafe(folder));
   LaunchLoadFacts facts;
   facts.sync_set_up = true;
   facts.welcome_open = ProfilePicker::IsFirstRunOpen();
   facts.loaded = !folder.empty() && manager->GetProfileByPath(path);
   facts.resting = base::TimeTicks::Now() < g_launch_load_rests_until;
-  const ProfileAttributesEntry* entry = folder.empty() ? nullptr : manager->GetProfileAttributesStorage().GetProfileAttributesWithPath(path);
-  facts.unusable = !entry || entry->IsOmitted() || entry->IsEphemeral() || IsProfileDirectoryMarkedForDeletion(path) || entry->GetIsManaged() == signin::Tribool::kTrue || entry->UserAcceptedAccountManagement();
+  facts.unusable = !ProfileFolderUsable(folder);
   if (!LoadsAccountProfileAtLaunch(folder, facts)) return;
   g_launch_load_running = true;
   manager->LoadProfileByPath(path, /*incognito=*/false, base::BindOnce(&CloudAccount::OnAccountProfileLoaded, folder));
@@ -300,13 +357,16 @@ void CloudAccount::LoadAccountProfileAtLaunch() {
 void CloudAccount::OnAccountProfileLoaded(std::string folder, Profile* profile) {
   g_launch_load_running = false;
   if (!profile || browser_shutdown::HasShutdownStarted()) {
-    g_launch_load_rests_until = base::TimeTicks::Now() + LaunchLoadRest(++g_launch_load_failures);
+    const base::TimeDelta rest = LaunchLoadRest(++g_launch_load_failures);
+    g_launch_load_rests_until = base::TimeTicks::Now() + rest;
+    RetryLaunchLoad(rest + base::Seconds(1));  // (tried again by itself: a window may never open)
     return;
   }
   g_launch_load_failures = 0;
   phone_sync::TraceHomeEvent(base::DictValue().Set("event", "account-launch").Set("folder", folder));  // (the QA traces only)
   CloudAccount* account = ForProfile(profile);
   if (!account) return;
+  DeletedProfiles::Watch();
   // The loader holds the Profile until its own account hold has it, and lets go when it turns out not to be signed in (or not the account's): then it unloads as any Profile does.
   account->launch_hold_ = ScopedProfileKeepAlive::TryAcquire(profile, ProfileKeepAliveOrigin::kBackgroundSync);
   account->StartLinking();
@@ -396,6 +456,11 @@ std::vector<base::FilePath> CloudAccount::SameAccountPaths() const {
 
 bool CloudAccount::AnotherProfileUsesThisAccount() const {
   if (!session_ || session_->account_id.empty()) return false;
+  // (Also one that is not loaded and is recorded as signed in to it: its pairing is the same.)
+  const std::string own = profile_->GetPath().BaseName().AsUTF8Unsafe();
+  for (const AccountCandidate& one : Candidates()) {
+    if (one.folder != own && one.account_id == session_->account_id) return true;
+  }
   for (const CloudAccount* account : LiveAccounts()) {
     // (A Profile whose sign-out failed still holds the account's session and pairing, so it counts here.)
     if (account != this && account->phase_ == Phase::kSignedIn && account->session_ && account->session_->account_id == session_->account_id) return true;
@@ -433,7 +498,14 @@ void CloudAccount::ForgetRecordedAccount() const {
 }
 
 int CloudAccount::ProfilesSignedInToThisAccount() const {
-  return static_cast<int>(SameAccountPaths().size());
+  // The loaded ones that can keep the Hub, and those that are not loaded and are recorded as signed in to this account.
+  int count = static_cast<int>(SameAccountPaths().size());
+  if (!session_ || session_->account_id.empty()) return count;
+  for (const AccountCandidate& one : Candidates()) {
+    const bool loaded = std::ranges::any_of(LiveAccounts(), [&](const CloudAccount* account) { return account->phase_ != Phase::kNotLoaded && account->profile_->GetPath().BaseName().AsUTF8Unsafe() == one.folder; });
+    if (!loaded && one.account_id == session_->account_id) ++count;
+  }
+  return count;
 }
 
 bool CloudAccount::LinksPhonesHere() const {
@@ -2142,7 +2214,8 @@ bool CloudAccount::MayAddHostedProfile(Profile* profile) const {
   auto* source_account = ForProfile(profile);
   // A local Profile can be added here only by an explicit action from
   // that Profile. A different signed-in account keeps its own library.
-  if (!source_account || source_account->View().kind != AccountView::Kind::kSignedOut ||
+  if (!source_account ||
+      !MayBeHostedSource(source_account->View().kind == AccountView::Kind::kSignedOut, source_account->View().kind == AccountView::Kind::kSignedIn, source_account->AccountId(), AccountId()) ||
       crescent::mac_sync::MacSync::Get()->IsLinkedProfile(profile)) return false;
   auto* manager = g_browser_process->profile_manager();
   auto* entry = manager ? manager->GetProfileAttributesStorage().GetProfileAttributesWithPath(profile->GetPath()) : nullptr;

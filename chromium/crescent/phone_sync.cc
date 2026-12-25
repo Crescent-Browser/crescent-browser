@@ -751,6 +751,7 @@ void PhoneSync::WhenFoldersLoaded(base::OnceClosure then) {
 
 std::set<std::string> PhoneSync::ExcludedFolders() const {
   std::set<std::string> out = held_folders_;
+  out.merge(cloud::CloudAccount::FoldersNeverSynced(/*host=*/true));  // (managed by an organization, or signed in to another account than the Hub's)
   auto* manager = g_browser_process ? g_browser_process->profile_manager() : nullptr;
   for (const std::string& folder : crescent::hub_link::HeldByState(hub_link_state_)) out.insert(folder);
   if ((held_unreadable_ || link_unreadable_) && manager) {
@@ -3834,23 +3835,14 @@ void PhoneSync::PublishVpnRoute(const std::string& provider, const std::string& 
 void PhoneSync::PublishHubMac() {
 #if BUILDFLAG(IS_MAC)
   if (view_.kind != View::Kind::kOn || hub_mac_publishing_ || !holder_) return;
-  // The Profile that hosts the Hub is the one the account is signed in on; with none signed in, or Profiles of different accounts, nothing is said (a joined Mac then does not link by itself).
-  // Two Profiles signed in to the same account: the one the account service says hosts the Hub (the first by folder name when both do).
-  if (!cloud::CloudAccount::SignedInProfilesShareOneAccount()) return;
+  // The Profile that hosts the Hub is the account's Profile (cloud_account_policy.h: AccountProfileFolder), the same one sync uses; with none, or several accounts, nothing is said (a joined computer then
+  // does not link by itself).
   auto* manager = g_browser_process->profile_manager();
   if (!manager) return;
-  Profile* profile = nullptr;
-  cloud::CloudAccount* account = nullptr;
-  for (const base::FilePath& path : cloud::CloudAccount::SignedInPaths(/*include_signing_out=*/false)) {
-    Profile* candidate = manager->GetProfileByPath(path);
-    auto* candidate_account = candidate ? cloud::CloudAccount::ForProfile(candidate) : nullptr;
-    if (!candidate_account || !candidate_account->IsOnboardingHost()) continue;
-    if (!profile || candidate->GetPath().BaseName().AsUTF8Unsafe() < profile->GetPath().BaseName().AsUTF8Unsafe()) {
-      profile = candidate;
-      account = candidate_account;
-    }
-  }
-  if (!account) return;
+  const base::FilePath path = cloud::CloudAccount::AccountProfilePath();
+  Profile* profile = path.empty() ? nullptr : manager->GetProfileByPath(path);
+  auto* account = profile ? cloud::CloudAccount::ForProfile(profile) : nullptr;
+  if (!account || !account->IsOnboardingHost()) return;
   const auto value = crescent::mac_sync::MakeHubMacValue(ProfileSyncIdOf(profile->GetPrefs()), crescent::ComputerName());
   if (!value) return;
   const std::string wanted = value->profile + "\n" + value->name;

@@ -12,6 +12,7 @@
 #include <algorithm>
 #include <array>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -210,6 +211,32 @@ inline std::vector<AccountCandidate> RecordedCandidates(const base::DictValue& r
     if (id.is_string() && !id.GetString().empty()) out.push_back({folder, id.GetString(), false});
   }
   return out;
+}
+// One list from what is recorded and what is loaded (a loaded session is newer than the record), of the Profiles that can be used at all (`usable`: in the list of Profiles, not ephemeral, omitted,
+// managed by an organization or being deleted). Every question about "which account" is asked of this one list, so that it has one answer whichever windows are open: a Profile that is signed in to
+// another account is that whether or not it is loaded.
+template <class Usable>
+inline std::vector<AccountCandidate> SessionCandidates(const std::vector<AccountCandidate>& recorded, const std::vector<AccountCandidate>& loaded, const Usable& usable) {
+  std::vector<AccountCandidate> out;
+  for (const AccountCandidate& one : loaded) {
+    if (usable(one.folder)) out.push_back(one);
+  }
+  for (const AccountCandidate& one : recorded) {
+    if (usable(one.folder) && std::none_of(loaded.begin(), loaded.end(), [&](const AccountCandidate& other) { return other.folder == one.folder; })) out.push_back(one);
+  }
+  return out;
+}
+// The folders that hold a session of an account other than `active`: nothing of them is read or sent. With no active account (none is chosen: several accounts), every signed-in folder.
+inline std::set<std::string> FoldersOfOtherAccounts(const std::string& active, const std::vector<AccountCandidate>& candidates) {
+  std::set<std::string> out;
+  for (const AccountCandidate& one : candidates) {
+    if (active.empty() || one.account_id != active) out.insert(one.folder);
+  }
+  return out;
+}
+// Whether a Profile may be put in the library the account's computer syncs: it is signed out, or signed in to that same account.
+inline bool MayBeHostedSource(bool signed_out, bool signed_in, const std::string& its_account, const std::string& account) {
+  return signed_out || (signed_in && !account.empty() && its_account == account);
 }
 // Whether the browser loads the account's Profile at its start, with no window: sync is set up on this computer (a pairing is saved, or it hosts a Hub), a Profile is named, it is not loaded
 // already, the first-run flow is not open, and its last try is not resting.

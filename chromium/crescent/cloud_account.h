@@ -14,6 +14,7 @@
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -235,12 +236,17 @@ class CloudAccount : public base::SupportsUserData::Data {
   static bool SignedInProfilesShareOneAccount();
   // The loaded signed-in Profile that is the account's here (cloud_account_policy.h: AccountProfileFolder), empty when there is none or they are of several accounts. Sync uses this one.
   static base::FilePath AccountProfilePath();
+  // Every Profile that is signed in as far as this browser knows, loaded or recorded (cloud_account_policy.h: SessionCandidates).
+  static std::vector<AccountCandidate> Candidates();
+  // The folders that sync reads and sends nothing of just now: managed by an organization, or signed in to an account other than the one syncing here (`host`: the Hub's owner when it is known).
+  static std::set<std::string> FoldersNeverSynced(bool host);
   // Asked at every window that opens (cheap when there is nothing to do): when sync is set up on this computer (a pairing is saved or it hosts a Hub) and the Profile the account is recorded on is not loaded, it is
   // loaded with no window, so that sync starts with the browser and not with a window of that Profile. A failed load rests (LaunchLoadRest). A no-op for a person who does not sync.
   static void StartAtLaunch();
 
  private:
   static void LoadAccountProfileAtLaunch();
+  static void RetryLaunchLoad(base::TimeDelta delay);
   static void OnAccountProfileLoaded(std::string folder, Profile* profile);
   class SocialAttempt;
   class DeletedProfiles;
