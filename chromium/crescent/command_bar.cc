@@ -4087,9 +4087,9 @@ class WindowCommandHost final : public CommandActionsHost {
 
   config::CommandContext Places() const override { return CommandPlaces(browser_.get()); }
 
-  base::FilePath DeclaredIn() const override {
-    ConfigService* service = ConfigService::Get();
-    return service && !service->config_folder().empty() ? service->config_folder().AppendASCII(config::kCommandsFileName) : base::FilePath();
+  base::FilePath DeclaredIn(const std::string& file) const override {
+    const base::FilePath folder = ConfigFolder();
+    return folder.empty() ? folder : folder.AppendASCII(file);
   }
 
   std::string ProgramsRefusal() const override { return config::ProgramStartRefusal(ThisOs(), ScriptRunner::Get().allowed()); }
@@ -4133,13 +4133,13 @@ class WindowCommandHost final : public CommandActionsHost {
     }
     // What the path is is looked at off this thread, and the system, which can take a while, opens it: the answer comes when it has.
     const base::FilePath file = base::FilePath::FromUTF8Unsafe(request.path);
-    base::ThreadPool::PostTaskAndReplyWithResult(FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_VISIBLE}, base::BindOnce(&LookAtCommandPath, file, DeclaredIn()),
+    base::ThreadPool::PostTaskAndReplyWithResult(FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_VISIBLE}, base::BindOnce(&LookAtCommandPath, file, ConfigFolder(), request.file),
                                                  base::BindOnce(&WindowCommandHost::OpenKnownPath, browser_, file, std::move(done)));
   }
 
-  void LookAtPaths(std::vector<base::FilePath> paths, base::OnceCallback<void(std::vector<CommandPathFacts>)> done) override {
+  void LookAtPaths(std::vector<CommandPathAsked> paths, base::OnceCallback<void(std::vector<CommandPathFacts>)> done) override {
     base::ThreadPool::PostTaskAndReplyWithResult(FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_VISIBLE},
-                                                 base::BindOnce(&LookAtCommandPaths, std::move(paths), DeclaredIn()), std::move(done));
+                                                 base::BindOnce(&LookAtCommandPaths, std::move(paths), ConfigFolder()), std::move(done));
   }
 
   uint64_t RunProgram(ScriptRequest request, base::OnceCallback<void(ScriptResult)> done) override { return ScriptRunner::Get().Run(std::move(request), std::move(done)); }
@@ -4149,6 +4149,11 @@ class WindowCommandHost final : public CommandActionsHost {
   }
 
  private:
+  static base::FilePath ConfigFolder() {
+    ConfigService* service = ConfigService::Get();
+    return service ? service->config_folder() : base::FilePath();
+  }
+
   // A window that can still be acted on: it is there, and is not closing.
   static bool IsOpenWindow(BrowserWindowInterface* browser) {
     return browser && IsNormalWindow(browser) && !browser->IsDeleteScheduled() && !browser->GetTabStripModel()->closing_all();

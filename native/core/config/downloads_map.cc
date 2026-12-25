@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <array>
 #include <bit>
+#include <set>
 #include <span>
 #include <utility>
 
@@ -692,7 +693,10 @@ std::string DownloadsCapWarning(size_t ignored) {
   return "only the first " + std::to_string(kMaxDownloadRules) + " rules are used; the other " + std::to_string(ignored) + " are ignored";
 }
 
-DownloadsResolved ResolveDownloads(const Value& merged, const PatternNormalizer& normalizer, const PlaceInputs* places) {
+namespace {
+
+// `also_used`: of the rules past the limit, those whose places are looked at all the same.
+DownloadsResolved Resolve(const Value& merged, const PatternNormalizer& normalizer, const PlaceInputs* places, const std::set<std::string>& also_used) {
   DownloadsResolved result;
   Warnings warnings;
   const auto finish = [&]() {
@@ -726,6 +730,7 @@ DownloadsResolved ResolveDownloads(const Value& merged, const PatternNormalizer&
       continue;
     }
     if (result.rules.size() >= kMaxDownloadRules) {
+      if (places != nullptr && also_used.contains(id)) CheckPlaces(rule, *places, label, &warnings);
       result.dropped.push_back(id);
       continue;
     }
@@ -737,6 +742,67 @@ DownloadsResolved ResolveDownloads(const Value& merged, const PatternNormalizer&
   }
   std::stable_sort(result.rules.begin(), result.rules.end(), [](const DownloadRule& a, const DownloadRule& b) { return a.order < b.order; });
   return finish();
+}
+
+}  // namespace
+
+DownloadsResolved ResolveDownloads(const Value& merged, const PatternNormalizer& normalizer, const PlaceInputs* places) { return Resolve(merged, normalizer, places, {}); }
+
+CombinedDownloads CombineDownloadFiles(const Value& shared, const Value& local, const PatternNormalizer& normalizer, const PlaceInputs* places) {
+  constexpr size_t kMaxNamed = 20;
+  const std::string_view kind = OverlayKindKey(kDownloadsFileName);
+  const Value* shared_rules = shared.IsTable() ? shared.Find(kind) : nullptr;
+  const Value* local_rules = local.IsTable() ? local.Find(kind) : nullptr;
+  const auto in = [](const Value* rules, const std::string& id) { return rules != nullptr && rules->IsTable() && rules->Find(id) != nullptr; };
+
+  CombinedDownloads combined;
+  combined.resolved = ResolveDownloads(OverlayEntries(shared, local, kind).merged, normalizer, places);
+  for (DownloadRule& rule : combined.resolved.rules) {
+    if (in(local_rules, rule.id)) rule.file = kLocalDownloadsFileName;
+  }
+  const auto of_file = [&](const Value& file, bool is_local) {
+    // A rule that the file alone has no room for can be in use: a rule of the other file took the place of an earlier one. What is wrong with its places is said too.
+    std::set<std::string> used;
+    for (const DownloadRule& rule : combined.resolved.rules) {
+      if ((rule.file == kLocalDownloadsFileName) == is_local) used.insert(rule.id);
+    }
+    DownloadsResolved alone = Resolve(file, normalizer, places, used);
+    DownloadsFileWarnings said{std::move(alone.warnings), alone.more_warnings};
+    std::vector<std::string> here;  // the ignored rules that come from this file
+    for (const std::string& id : combined.resolved.dropped) {
+      if (in(local_rules, id) == is_local) here.push_back(id);
+    }
+    // Someone who wrote a replacement has to learn that it does nothing, even when the local file is over the cap by itself.
+    const auto replaces = [&](const std::string& id) { return is_local && in(shared_rules, id); };
+    const bool override_ignored = std::any_of(here.begin(), here.end(), replaces);
+    if (!override_ignored && std::is_permutation(here.begin(), here.end(), alone.dropped.begin(), alone.dropped.end())) return said;
+    std::vector<std::string>& warnings = said.warnings;
+    if (!alone.dropped.empty()) {
+      const auto own = std::find(warnings.begin(), warnings.end(), DownloadsCapWarning(alone.dropped.size()));
+      if (own != warnings.end()) {
+        warnings.erase(own);
+      } else if (said.more_warnings > 0) {
+        --said.more_warnings;
+      }
+    }
+    if (here.empty()) return said;
+    // Every ignored replacement is named. Of the other ids the first kMaxNamed are, and the rest are counted.
+    std::string named;
+    size_t others = 0;
+    for (const std::string& id : here) {
+      if (!replaces(id) && ++others > kMaxNamed) continue;
+      named += (named.empty() ? "" : ", ") + id;
+    }
+    if (others > kMaxNamed) named += " and " + std::to_string(others - kMaxNamed) + " more";
+    // Behind the others, as in a file read alone: none of them is pushed out of the lines that are shown.
+    std::string line = std::string(kDownloadsFileName) + " and " + kLocalDownloadsFileName + " together have more than " + std::to_string(kMaxDownloadRules) + " rules; ignored from this file: " + named;
+    if (warnings.size() < kMaxDownloadsWarnings) warnings.push_back(std::move(line));
+    else ++said.more_warnings;
+    return said;
+  };
+  combined.shared = of_file(shared, false);
+  combined.local = of_file(local, true);
+  return combined;
 }
 
 bool IsDownloadKind(std::string_view type) { return !KindExtensions(type).empty(); }
@@ -782,6 +848,7 @@ std::optional<DownloadPlan> PlanDownload(const DownloadsResolved& rules, const D
     if (!RuleMatches(rule, subject)) continue;
     DownloadPlan plan;
     plan.rule_id = rule.id;
+    plan.rule_file = rule.file;
     if (!rule.folder.empty()) {
       const ResolvedPlace place = ResolvePlace(rule.folder, places, PlaceUse::kPath);
       if (!place.ok) {
@@ -852,6 +919,7 @@ bool CheckDownloadFolder(DownloadPlan* plan, const ResolvedFolder& folder, Downl
   }
   DownloadPlan refused;
   refused.rule_id = std::move(plan->rule_id);
+  refused.rule_file = std::move(plan->rule_file);
   refused.skipped = FolderNotUsed(refusal);
   *plan = std::move(refused);
   return false;
@@ -864,6 +932,7 @@ bool ConfirmDownloadFolder(DownloadPlan* plan, const ResolvedFolder& folder) {
   if (checked && folder == plan->destination) return true;
   DownloadPlan refused;
   refused.rule_id = std::move(plan->rule_id);
+  refused.rule_file = std::move(plan->rule_file);
   refused.skipped = checked ? "the folder changed after it was checked" : "the folder was not checked";
   *plan = std::move(refused);
   return false;

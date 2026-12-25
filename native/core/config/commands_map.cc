@@ -1229,7 +1229,7 @@ CommandsOverlay CheckLocalCommands(const Value& local, const std::vector<std::st
   // a later good one a repeat. Dormant while Crescent ships no commands; align it with DecideList when it ships some (README, "Entries").
   std::vector<std::string> used_crescent;
   for (size_t i = 0; i < mine->size(); ++i) {
-    CommandOrigin origin{CommandLayer::kUser, i + 1, std::string()};
+    CommandOrigin origin{CommandLayer::kLocal, i + 1, std::string()};
     const std::string* id = IdOf(mine->item(i));
     if (id != nullptr && IsDottedId(*id)) {
       const std::string_view prefix = IdPrefix(*id);
@@ -1442,6 +1442,7 @@ CommandsResolved ResolveCommands(const Value& merged, const SiteNormalizer& norm
     CommandEntry out;
     out.number = number;
     out.shipped = origin.layer == CommandLayer::kShipped;
+    out.local = origin.layer == CommandLayer::kLocal;
     out.id = *id;
     out.title = std::string(trimmed_title);
     ActionRead action;
@@ -1691,6 +1692,7 @@ CommandsResolved ResolveCommands(const Value& merged, const SiteNormalizer& norm
                  "only the first " + std::to_string(kMaxCommandEntries) + " entries are used; the other " + std::to_string(list->size() - cut) + " are ignored");
   }
   for (size_t k = 0; k < slots.size(); ++k) {
+    if (decided.by_slot[k].fate == Fate::kKept || decided.by_slot[k].fate == Fate::kBadSteps) result.placed.push_back(slots[k].entry.id);
     if (decided.by_slot[k].fate == Fate::kKept) result.entries.push_back(std::move(slots[k].entry));
   }
   return finish();

@@ -291,6 +291,7 @@ void EveryField() {
     void (*apply)(CommandEntry*);
   };
   const Change changes[] = {
+      {"the file that declares it", [](CommandEntry* e) { e->local = true; }},
       {"title", [](CommandEntry* e) { e->title += "x"; }},
       {"url", [](CommandEntry* e) { e->url += "x"; }},
       {"aliases", [](CommandEntry* e) { e->aliases.push_back("x"); }},

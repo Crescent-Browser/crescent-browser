@@ -120,6 +120,19 @@ void TargetTests() {
   Check(base::DirectoryExists(world.home.Append("Bills").Append("In")), "a missing folder is made");
   Check(target.plan && target.plan->destination.identity.Known(), "the folder has an identity");
 
+  // local/downloads.toml has a rule with the id of a shared one: its folder is where the download goes, and the plan says which file holds the rule.
+  DownloadTargetRequest here = Request(world, "folder = \"~/Bills\"\n");
+  const config::ParseResult shared = config::Parse("[download.one]\nsite = \"example.com\"\nfolder = \"~/Bills\"\n");
+  const config::ParseResult local = config::Parse("[download.one]\nsite = \"example.com\"\nfolder = \"~/Here\"\n");
+  here.rules = config::CombineDownloadFiles(shared.value, local.value).resolved;
+  target = DecideDownloadTarget(std::move(here));
+  Check(target.folder_set && target.directory == world.home.Append("Here"), "a local rule wins");
+  Check(target.plan && target.plan->rule_id == "one" && target.plan->rule_file == "local/downloads.toml", "and is known to be of the local file");
+  here = Request(world, "folder = \"~/Bills\"\n");
+  here.rules = config::CombineDownloadFiles(shared.value, config::Value()).resolved;
+  target = DecideDownloadTarget(std::move(here));
+  Check(target.directory == world.home.Append("Bills") && target.plan && target.plan->rule_file == "downloads.toml", "without the local file the shared rule is back");
+
   target = DecideDownloadTarget(Request(world, "name = \"new\"\n", "a.cpio.gz"));
   Check(!target.folder_set && target.file_name.value() == "new.cpio.gz", "a double extension stays whole");
 

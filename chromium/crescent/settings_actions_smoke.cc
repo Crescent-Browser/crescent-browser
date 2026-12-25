@@ -829,7 +829,7 @@ void KeybindingsFileTab() {
   CHECK(page_now(service.get(), false).open_folder);
 
   // Open in Editor: a document opens. A folder, a program and a file that has gone do not.
-  const auto refusal = [](const base::FilePath& path) { return crescent::KeybindingsOpenRefusal(crescent::LookAtCommandPath(path, base::FilePath())); };
+  const auto refusal = [](const base::FilePath& path) { return crescent::KeybindingsOpenRefusal(crescent::LookAtCommandPath(path, base::FilePath(), std::string())); };
   CHECK(!refusal(keys).empty());
   CHECK(!refusal(folder).empty());
   crescent::CommandPathFacts link;  // as Windows finds one

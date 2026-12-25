@@ -67,6 +67,14 @@ CommandWord TakenWord(const CommandEntry& entry, const std::optional<std::vector
 
 // Whether a text anywhere in keybindings.toml is this id: a key for a command that is not here yet is a line that does nothing, and will.
 bool NamesCommand(const Value& keybindings, std::string_view id);
+// What local/commands.jsonc here does with an id.
+enum class LocalCommand {
+  kNone,     // nothing: no entry of it has the id
+  kUsed,     // its entry is the one that is used
+  kNotUsed,  // it has an entry with the id that is not used (it has a mistake, or there are too many commands), and that takes the place of the one of commands.jsonc all the same (OverlayCommandLayers)
+};
+// `local`: the file as it is read, null when there is none. `in_use`: the entries of both files (CommandsResolved::entries).
+LocalCommand LocalCommandHere(const Value* local, const std::vector<CommandEntry>& in_use, std::string_view id);
 
 // Everything the command does, a line for each, whole and exact (ExactCodeText): "Called Search", "Opens https://example.com/?q={query}", "What you type goes where {query} is", "Answers to gh".
 std::vector<std::string> CommandLines(const CommandEntry& entry);

@@ -142,7 +142,7 @@ test('nothing that can be known stays at its default, and what is not known is n
     assert.match(fill, new RegExp(`out\\.${field} = `), field);
   }
   // The same context and the same rule for a site as commands.jsonc is read with.
-  assert.match(code(read('chromium/crescent/config_service.cc')), /config::CommandContext command_context;\s*command_context\.windows = CurrentOs\(\) == config::Os::kWindows;\s*config::CommandsResolved resolved = config::ResolveCommands\(output\.merged, CommandSiteNormalizer\(\), &output\.command_origins, &command_context\);/);
+  assert.match(code(read('chromium/crescent/config_service.cc')), /config::CommandContext command_context;\s*command_context\.windows = CurrentOs\(\) == config::Os::kWindows;\s*overlay = ReadOne\(config::kLocalCommandsFileName, [^;]*;\s*config::CombinedCommands combined = config::CombineCommandFiles\(output\.merged, output\.command_origins, overlay->output\.merged, overlay->output\.command_origins,\s*CommandSiteNormalizer\(\), &command_context\);/);
   assert.match(fill, /config::CommandContext context;\s*context\.windows = out\.os == config::Os::kWindows;/);
 });
 

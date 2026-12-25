@@ -203,6 +203,11 @@ inline constexpr char kEntryNamesHome[] = "NAMES_HOME";         // holds the pat
 inline constexpr char kEntryHomeNotKnown[] = "HOME_NOT_KNOWN";  // it is not known which folder that is, so nothing is sent
 // A rule for what leaves, and none for what is written here.
 inline bool EntryHeldFromSending(std::string_view problem) { return problem == kEntryNamesHome || problem == kEntryHomeNotKnown; }
+// Why the entry is this computer's alone: it names a program, holds what stays here, or a text that looks like a secret. Empty: it is not. No other computer changes it then, and nobody is
+// asked whether one may: "Use the others'" would take away what was never sent, and the question would show it.
+std::string EntryOwnFor(const std::string& key, const EntryHere* here);
+// The reason that is said for `own`. `gone`: the others have taken the entry out.
+std::string EntryStaysFor(const std::string& own, bool gone);
 // Of modes (entry_modes.h). Nothing at all is done with a mode that has one of the first three: its file says nothing for certain. It holds no other mode.
 inline constexpr char kEntryNotAFile[] = "NOT_A_FILE";      // a link, a folder, a file with a second name or another user's
 inline constexpr char kEntryUnreadable[] = "UNREADABLE";    // the file system failed

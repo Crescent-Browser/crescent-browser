@@ -864,6 +864,7 @@ struct FakeRun {
   std::string id;
   std::vector<std::string> argv;
   std::vector<std::string> secrets;
+  base::FilePath declared_in;
   base::OnceCallback<void(crescent::ScriptResult)> done;
 };
 
@@ -887,7 +888,7 @@ class FakeBrowser : public crescent::LiveFolderHost {
     // The runner's own queue (program_queue.h): one Live Folder program runs, so many wait, and the rest are refused, later, as the runner refuses them.
     const config::ProgramAdmitted admitted = queue.Add(++last_run, config::ScriptKind::kLiveFolder, "");
     std::vector<FakeRun>& list = admitted.admission == config::ProgramAdmission::kRefused ? refused : runs;
-    list.push_back({last_run, request.id, request.argv, request.secrets, std::move(done)});
+    list.push_back({last_run, request.id, request.argv, request.secrets, request.declared_in, std::move(done)});
     ++started;
     return last_run;
   }
@@ -904,7 +905,7 @@ class FakeBrowser : public crescent::LiveFolderHost {
     }
   }
   std::string ProgramsRefusal() override { return refusal; }
-  base::FilePath DeclaringFile() override { return declaring_file; }
+  base::FilePath DeclaringFile(const std::string& file) override { return config_folder.AppendASCII(file); }
   base::TimeTicks Ticks() override { return ticks; }
   base::Time Now() override { return now; }
   std::string ClockText(base::Time) override { return "10:42"; }
@@ -1009,7 +1010,7 @@ class FakeBrowser : public crescent::LiveFolderHost {
   uint64_t last_run = 0;
   int started = 0;
   std::string refusal;
-  base::FilePath declaring_file = base::FilePath(FILE_PATH_LITERAL("/nonexistent/config/live-folders.toml"));
+  base::FilePath config_folder = base::FilePath(FILE_PATH_LITERAL("/nonexistent/config"));
   base::TimeTicks ticks = base::TimeTicks::Now();
   base::Time now = base::Time::FromSecondsSinceUnixEpoch(1'700'300'000);
   crescent::LiveFolderEngine engine{this};
@@ -1649,6 +1650,12 @@ void AnEntryThatChangesIsRunAtOnce() {
   crescent::LiveFolderFileEntries::Get().SetResolvedForTesting(Entries("[live.review]\nname = \"Review\"\nspace = \"Work\"\nrun = [\"scripts/other\"]\nsecrets = [\"KEY\"]\n"));
   Check(browser.Answer("review", Lists({"old"})) && window->tabs.empty(), "an entry that now names a secret is another one too");
   Check(browser.runs.size() == 1 && browser.runs[0].secrets == std::vector<std::string>{"KEY"}, "and its program is run with that name");
+  // The same words, and now it is local/live-folders.toml that has them.
+  config::LiveFoldersResolved local = Entries("[live.review]\nname = \"Review\"\nspace = \"Work\"\nrun = [\"scripts/other\"]\nsecrets = [\"KEY\"]\n");
+  for (config::LiveFolderEntry& entry : local.entries) entry.file = config::kLocalLiveFoldersFileName;
+  crescent::LiveFolderFileEntries::Get().SetResolvedForTesting(std::move(local));
+  Check(browser.Answer("review", Lists({"old"})) && window->tabs.empty(), "an entry that the other file declares is another one too");
+  Check(browser.runs.size() == 1 && browser.runs[0].declared_in == browser.config_folder.AppendASCII(config::kLocalLiveFoldersFileName), "and its program is run as that file declares it");
 }
 
 void TheFullPassMakesAFolderWhoseSpaceCame() {
@@ -2233,7 +2240,7 @@ void TheServiceAndTheStatusFile() {
     service.Start();
     Check(WaitUntil([&] { return entries.Find("review") != nullptr; }), "the entries arrive from the file");
     Check(told == 1, "and the windows are told");
-    CheckText(entries.DeclaringFile().AsUTF8Unsafe(), file.AsUTF8Unsafe(), "the runner is told which file declares them");
+    CheckText(entries.DeclaringFile(entries.Find("review") ? entries.Find("review")->file : std::string()).AsUTF8Unsafe(), file.AsUTF8Unsafe(), "the runner is told which file declares them");
     // Programs of another kind stay when the Live Folders' are declared.
     config::ProgramEntry command;
     command.kind = "command";
@@ -2252,7 +2259,7 @@ void TheServiceAndTheStatusFile() {
 
     // What the engine says of the folders.
     FakeBrowser browser;
-    browser.declaring_file = entries.DeclaringFile();
+    browser.config_folder = options.config_folder;
     FakeProfileState& personal = browser.AddProfile("Personal", {"Work"});
     FakeWindowState* window = browser.AddWindow(personal);
     browser.Refresh(personal);
@@ -2281,6 +2288,33 @@ void TheServiceAndTheStatusFile() {
     Check(WaitUntil([&] { return entries.Find("reading") != nullptr && told == 2; }), "a changed file is followed, and the windows told once more");
     Check(WaitUntil([&] { return StatusItem(status, "programs", "reading", "live_folder").has_value(); }), "the new entry's program is listed");
     Check(StatusItem(status, "programs", "user.standup", "command").has_value(), "and the programs of another kind are kept");
+
+    // local/live-folders.toml: a table of its own is one more entry, and one with a shared id takes its place. Each program is declared by the file that holds it.
+    const base::FilePath local = options.config_folder.AppendASCII("local").AppendASCII("live-folders.toml");
+    CHECK(base::CreateDirectory(local.DirName()));
+    CHECK(base::WriteFile(local, "[live.review]\nname = \"Review\"\nspace = \"Work\"\nrun = [\"scripts/here\"]\n[live.mine]\nname = \"Mine\"\nspace = \"Work\"\nrun = [\"scripts/mine\"]\n"));
+    Check(WaitUntil([&] { return entries.Find("mine") != nullptr && told == 3; }), "an entry that only local/live-folders.toml has is used, and the windows told once more");
+    Check(entries.Find("review") && entries.Find("review")->argv == std::vector<std::string>{"scripts/here"} && entries.Find("reading"), "one with a shared id takes its place, and the other stays");
+    Check(WaitUntil([&] { return StatusText(StatusItem(status, "programs", "mine", "live_folder"), "file") == "local/live-folders.toml"; }), "its program is listed with the file that declares it");
+    CheckText(StatusText(StatusItem(status, "programs", "review", "live_folder"), "file"), "local/live-folders.toml", "and so is the one that takes a shared one's place");
+    CheckText(StatusText(StatusItem(status, "programs", "reading", "live_folder"), "file"), "live-folders.toml", "and the shared one with the shared file");
+    crescent::ResetLiveRunStatesForTesting();
+    FakeBrowser other;
+    other.config_folder = options.config_folder;
+    FakeProfileState& second = other.AddProfile("Personal", {"Work", "Home"});
+    other.AddWindow(second);
+    other.Refresh(second);
+    const auto declared = [&other](const std::string& id) {
+      for (const FakeRun& run : other.runs) {
+        if (run.id == id) return run.declared_in.AsUTF8Unsafe();
+      }
+      return std::string("no run");
+    };
+    CheckText(declared("mine"), local.AsUTF8Unsafe(), "a run is held to the local file");
+    CheckText(declared("reading"), file.AsUTF8Unsafe(), "and a shared one's to the shared file");
+    CHECK(base::DeleteFile(local));
+    Check(WaitUntil([&] { return !entries.Find("mine") && entries.Find("review") && entries.Find("review")->argv == std::vector<std::string>{"scripts/prs"}; }), "without the file the shared entries are back");
+    Check(entries.Find("review") && entries.Find("review")->file == "live-folders.toml", "declared by the shared file");
     entries.Detach(&service);
   }
   entries.ResetForTesting();

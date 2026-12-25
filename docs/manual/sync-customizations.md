@@ -70,7 +70,7 @@ If the file here already has the same command, there is nothing to ask.
 
 When you change a command by hand here, it is sent like everything else, and your other computers ask. When you press **Change**, the entry is written anew: a comment inside its braces goes, and every other line of the file stays.
 
-`local/commands.jsonc` never syncs. [The browser does not read it yet](config-folder.md).
+`local/commands.jsonc` never syncs. If it has an entry with the same `id`, this computer uses that one, whatever is in `commands.jsonc`, and the card says so. When that entry has a mistake, neither is used, and the card says that. It counts for your menus too: a menu entry that names a command of that file can arrive here, and one whose command starts a program here is not sent.
 
 ### Panels and widgets
 
@@ -151,7 +151,7 @@ It also stands still in [safe mode](config-folder.md), while your Hub is being m
 | Looks like it holds a secret. | take the secret out, and it is sent. If it is in the name of the table, Settings shows only its first characters: `ghp_…` |
 | Names a command that is not on this computer. | add the entry to `commands.jsonc` here, or correct the name. For a step, it is a name that is no command of Crescent |
 | The group it is in is missing, or is held back itself. | it follows when its group is there |
-| Past the most entries that Crescent reads from this file. | 200 rules, 200 commands, or 500 tables in `menus.toml`; for panels and widgets, the limits of `layout.toml` |
+| Past the most entries that Crescent reads from this file. | 200 rules, 200 commands (`commands.jsonc` and `local/commands.jsonc` together), or 500 tables in `menus.toml`; for panels and widgets, the limits of `layout.toml` |
 | Past the most modes that Crescent reads. | 32; remove one, and it follows |
 | Holds something that stays on this computer. | a widget with `exec`, a mode with a setting that does not sync, or a command with a step that turns something on that can run a program |
 | Left out on this computer. … | you pressed **Leave it out** or **Leave it as it is**. To have the command after all, write it into `commands.jsonc` yourself; if it says the same as on your other computers, both are in step |

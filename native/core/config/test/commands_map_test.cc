@@ -1884,6 +1884,21 @@ void Combined() {
   Check(a.shared.warnings.empty() && a.local.warnings.size() == 1 && a.local.warnings[0] == "entry 1: choose a folder for `missing` on this computer" && a.local.more_warnings == 0,
         "a local chain that names a shared page keeps its place note: " + Joined(a.local.warnings));
   Check(a.resolved.entries.size() == 2 && a.resolved.entries[1].id == "user.c1", "and it is in the effective list");
+  // Each entry says which file holds it: the owner check of its program looks at that file, and a card or a problem names it.
+  Check(a.resolved.entries.size() == 2 && !a.resolved.entries[0].local && a.resolved.entries[1].local, "which of them is of local/commands.jsonc");
+  Check(a.resolved.entries.size() == 2 && std::string(CommandFileOf(a.resolved.entries[0])) == "commands.jsonc" && std::string(CommandFileOf(a.resolved.entries[1])) == "local/commands.jsonc",
+        "and the file's name");
+  // A shared entry that the local file replaces is the local one, whole, after the shared ones that stay.
+  const CombinedCommands replaced = Combine(R"({"commands": [{"id": "user.page", "title": "Page", "url": "https://e.com", "aliases": ["pg"]}, {"id": "user.other", "title": "Other", "url": "https://o.com"}]})",
+                                            R"({"commands": [{"id": "user.page", "title": "Here", "url": "https://here.com"}]})");
+  Check(replaced.resolved.entries.size() == 2 && replaced.resolved.entries[0].id == "user.other" && replaced.resolved.entries[1].id == "user.page" && replaced.resolved.entries[1].local &&
+            replaced.resolved.entries[1].title == "Here" && replaced.resolved.entries[1].aliases.empty(),
+        "the local entry, and nothing of the one it replaces");
+  // With no local file the two together are the shared file alone: what the browser had before it read local/commands.jsonc.
+  const CommandsOverlay alone = OverlayCommandsChecked(ParseOrDie(kSharedPage), ParseOrDie(R"({"commands": [{"id": "user.x"}, {"id": "user.y", "title": "Y", "url": "https://y.com"}]})"));
+  const CombinedCommands missing = CombineCommandFiles(alone.merged, alone.origins, Value(), {}, SiteNormalizer(), nullptr);
+  const CommandsResolved by_itself = ResolveCommands(alone.merged, SiteNormalizer(), &alone.origins);
+  Check(missing.resolved == by_itself && missing.shared.warnings == by_itself.warnings && !by_itself.warnings.empty() && missing.local.warnings.empty(), "no local file changes nothing");
   // 21 good chains: no phantom count of the problems the files had alone.
   std::string chains;
   for (int n = 0; n < 21; ++n) chains += std::string(n ? "," : "") + Chain(n, "[\"user.page\"]");
@@ -1927,6 +1942,28 @@ void Combined() {
 }
 
 // What each file says about itself, whatever the limit of the effective list leaves out, and the same problem said once.
+// A file with nothing over it says what it says alone, in the order of its entries. (Of the entries after the one that is past the limit nothing is said.)
+void CombinedAlone(size_t mistakes) {
+  std::string entries;
+  for (size_t i = 0; i < mistakes; ++i) entries += "{\"id\": \"user.bad" + std::to_string(i) + "\", \"title\": 5}, ";
+  for (size_t i = 0; i <= kMaxCommandEntries; ++i) entries += PageEntry("user.s" + std::to_string(i)) + ", ";
+  const std::string text = "{\"commands\": [" + entries + "{\"id\": \"user.last\", \"title\": 5}]}";
+  const CommandsOverlay file = OverlayCommandsChecked(Value::MakeTable(), ParseJsonc(text).value);
+  const CommandsResolved alone = ResolveCommands(file.merged, SiteNormalizer(), &file.origins);
+  Check(alone.warnings.size() + alone.more_warnings == mistakes + 1 && (mistakes >= kMaxCommandsWarnings) == (alone.warnings.back().find("only the first") == std::string::npos),
+        "the limit comes after the mistakes before it: " + alone.warnings.back());
+  const CombinedCommands both = Combine(text, "{\"commands\": []}");
+  Check(both.shared.warnings == alone.warnings && both.shared.more_warnings == alone.more_warnings, "a shared file alone: " + both.shared.warnings.back());
+}
+
+// What is refused for its steps keeps its place; what is past the limit, or has a mistake of its own, has none.
+void Placed() {
+  std::vector<std::string> entries = {ChainEntry("user.chain", "user.gone"), "{\"id\": \"user.bad\", \"title\": 5}"};
+  for (size_t i = 0; i < kMaxCommandEntries; ++i) entries.push_back(PageEntry("user.s" + std::to_string(i)));
+  const CommandsResolved read = Resolve(ListOf(entries));
+  Check(read.entries.size() == kMaxCommandEntries - 1 && read.placed.size() == kMaxCommandEntries && read.placed.front() == "user.chain" && read.placed.back() == "user.s198", "the ids that have a place");
+}
+
 void CombinedWarnings() {
   g_section = "combined warnings";
   // 201 good shared entries and a local entry with no title: the effective list's limit leaves the local entry out, and the local file still says what is wrong with it.
@@ -2080,6 +2117,9 @@ int main(int argc, char** argv) {
   ArgumentLengths();
   KeyIds();
   Combined();
+  Placed();
+  CombinedAlone(2);
+  CombinedAlone(kMaxCommandsWarnings);
   CombinedWarnings();
   IdRulesPerLayer();
   LocalIds();

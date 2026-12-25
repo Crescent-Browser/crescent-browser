@@ -731,15 +731,71 @@ EntryStep Take(const std::string& key, const std::string& value) {
   step.value = value;
   return step;
 }
-Texts Held(const EntryAdapter& adapter, const std::string& text, const std::vector<EntryStep>& steps) {
+// `seen_by`: the reader at the time of the plan, when it was another one.
+Texts Held(const EntryAdapter& adapter, const std::string& text, const std::vector<EntryStep>& steps, const EntryAdapter* seen_by = nullptr) {
   EntryFile file;
   file.state = EntryFileState::kReady;
   file.text = text;
-  file.listing = *adapter.List(text);
+  file.listing = *(seen_by ? *seen_by : adapter).List(text);
   Texts held;
   const std::vector<EntryStep> left = WritableEntrySteps(Provider().table(), adapter, file, steps, &held);
   for (size_t i = 0; i < steps.size(); ++i) Check((left[i].action == Action::kNone) == (held.count(steps[i].key) != 0) && left[i].key == steps[i].key, "what is held does nothing, and the rest is as it was");
   return held;
+}
+
+// Between the look and the write a command became a program: its row is not taken out for another computer. The other steps are made.
+void TestACommandChangesBeforeTheWrite() {
+  const std::string page = R"({"id": "user.docs", "title": "Docs", "url": "https://docs.example/"})", program = R"({"id": "user.docs", "title": "Docs", "run": ["/usr/bin/true"]})";
+  const auto then = MakeMenusAdapter(CommandsOf("{\"commands\": [" + page + "]}")), now = MakeMenusAdapter(CommandsOf("{\"commands\": [" + program + "]}"));
+  const std::string text = "[menu.docs]\ncommand = \"user.docs\"\n[menu.tab]\ncommand = \"tab.duplicate\"\ntitle = \"T\"\n";
+  const EntryStep docs = Take("cfg.menu.docs", ""), tab = Take("cfg.menu.tab", "");
+  Check(Held(*then, text, {docs, tab}).empty(), "both can go while it is a page");
+  Check(Held(*now, text, {docs, tab}, then.get()) == Texts{{"cfg.menu.docs", kEntryProgramStays}}, "the row that starts a program by now stays, and the other goes");
+  Check(Held(*now, text, {tab}, then.get()).empty(), "and holds no step of another row");
+  Check(Held(*then, text, {docs, tab}, now.get()).empty(), "and the other way round");
+  const std::string grouped = "[menu.g]\ntitle = \"G\"\n[menu.g.docs]\ncommand = \"user.docs\"\n";
+  const Texts both = Held(*now, grouped, {Take("cfg.menu.g", ""), Take("cfg.menu.g.docs", "")}, then.get());
+  Check(both.size() == 2 && both.at("cfg.menu.g.docs") == kEntryProgramStays, "and its group stays with it");
+}
+
+// What the commands of the person's do is not known: a row that names one is not taken out until it is.
+void TestCommandsThatCannotBeRead() {
+  const std::string text = "[menu.docs]\ncommand = \"user.docs\"\n[menu.tab]\ncommand = \"tab.duplicate\"\ntitle = \"T\"\n";
+  const std::vector<EntryStep> gone = {Take("cfg.menu.docs", ""), Take("cfg.menu.tab", "")};
+  EntryCommands commands;
+  Check(Held(*MakeMenusAdapter(commands), text, gone).empty(), "a command that is on no list goes with its row");
+  commands.known = false;
+  Check(Held(*MakeMenusAdapter(commands), text, gone) == Texts{{"cfg.menu.docs", kEntryUnknownCommand}}, "one that cannot be looked up keeps it, and only it");
+}
+
+// commands.jsonc and local/commands.jsonc have one limit.
+void TestRoomForLocalCommands() {
+  const auto many = [](const std::string& start, size_t count) {
+    std::string entries;
+    for (size_t i = 0; i < count; ++i) entries += (i ? "," : "") + EntryOf("user." + start + std::to_string(i), R"("title": "T", "url": "https://a.example/")");
+    return FileOf(entries);
+  };
+  const auto with = [](const std::string& local) { return MakeCommandsAdapter(config::SiteNormalizer(), {"/Users/me"}, config::ParseJsonc(local).value); };
+  const std::string value = R"({"title":"New","url":"https://new.example/"})";
+  const EntryStep add = Take("cfg.cmd.user.new", value), other = Take("cfg.cmd.user.other", value), replace = Take("cfg.cmd.user.s0", value);
+  const size_t most = config::kMaxCommandEntries;
+  const Texts too_many = {{"cfg.cmd.user.new", kEntryTooMany}};
+  const auto full = with(many("l", most));
+  Check(Held(*full, "{}", {add}) == too_many, "local/commands.jsonc has all the room");
+  Check(Held(*with(many("l", most - 1)), "{}", {add}).empty(), "room for one");
+  Check(Held(*with(many("l", most - 1)), "{}", {add, other}) == Texts{{"cfg.cmd.user.other", kEntryTooMany}}, "and not for two");
+  Check(Held(*with(many("l", most - 2)), many("s", 2), {add}) == too_many, "the entries of both files count");
+  Check(Held(*with(many("s", most - 1)), many("s", 2), {add}).empty(), "one that is in both counts once");
+  Check(Held(*with(many("new", 1).replace(many("new", 1).find("user.new0"), 9, "user.new")), many("s", most - 1), {add}).empty(), "also the one that is added");
+  Check(Held(*full, many("s", 1), {replace}).empty(), "an entry that is there can be replaced, past the limit too");
+  Check(Held(*full, many("s", 1), {add}) == too_many, "and none added");
+  Check(Held(*full, many("s", 1), {Take("cfg.cmd.user.s0", "")}).empty(), "and one taken out");
+  std::string chained = many("l", most - 1);
+  chained.insert(chained.rfind(']'), "," + EntryOf("user.chain", R"("title": "C", "steps": ["user.gone"])"));
+  Check(Held(*with(chained), "{}", {add}) == too_many, "an entry with a step that is gone keeps its place");
+  chained.insert(chained.rfind(']'), "," + EntryOf("user.more", R"("title": "M", "url": "https://a.example/")"));
+  Check(Held(*with(chained), "{}", {add}) == too_many, "also with one more behind it that is past the limit already");
+  Lists(*full, many("s", 1), {"user.s0"}, "what is there is held for nothing");
 }
 
 void TestTrials() {
@@ -834,6 +890,9 @@ int main() {
   TestRandomFiles(Which::kLayout);
   TestRandomCommands();
   TestTrials();
+  TestACommandChangesBeforeTheWrite();
+  TestCommandsThatCannotBeRead();
+  TestRoomForLocalCommands();
   TestArrived();
   std::printf("%d checks, %d failures\n", g_checks, g_failures);
   return g_failures ? 1 : 0;

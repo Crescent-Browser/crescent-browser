@@ -574,7 +574,7 @@ void CommandsHere() {
   CheckVerdict(plan, 1, "is another command here", "the id is taken");
   CheckVerdict(plan, 2, "runs a program", "a key that starts a program only with the entries here");
   Check(!plan.Choose(All(plan), here).commands && !plan.Choose(All(plan), here).keybindings, "nothing is written");
-  // The same from local/, which the browser does not read yet.
+  // The same from local/.
   here = Empty();
   SetText(&here.local_commands, Commands({R"({"id":"user.a","title":"Deploy","run":["scripts/deploy"]})"}));
   plan = Plan({chain, a}, here, "a program in local/");

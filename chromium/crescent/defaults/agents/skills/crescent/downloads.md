@@ -3,7 +3,7 @@
 
 Rules for downloads: where a file goes, what it is called, when it is moved to the Trash, and on macOS whether it is opened.
 
-The browser applies a change to the downloads that start after you save. It does not read `local/downloads.toml` yet. On Windows only `name` works. `clean_after_days` needs `folder` or `name` in the same rule.
+The browser applies a change to the downloads that start after you save. `local/downloads.toml` is laid over this file by id, for this computer only: a rule there replaces the shared one with the same id as a whole. On Windows only `name` works. `clean_after_days` needs `folder` or `name` in the same rule.
 
 ## A rule
 

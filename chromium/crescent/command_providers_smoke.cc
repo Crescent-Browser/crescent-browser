@@ -181,7 +181,7 @@ class FakePlatform final : public CommandProvidersPlatform {
     return nullptr;
   }
   std::string ProgramsRefusal() override { return state_->refusal; }
-  base::FilePath DeclaredIn() override { return base::FilePath(FILE_PATH_LITERAL("/srv/config/commands.jsonc")); }
+  base::FilePath DeclaredIn(const std::string& file) override { return base::FilePath(FILE_PATH_LITERAL("/srv/config")).AppendASCII(file); }
   uint64_t Run(ScriptRequest request, base::OnceCallback<void(ScriptResult)> done) override {
     state_->runs.push_back({state_->runs.size() + 1, std::move(request), std::move(done)});
     return state_->runs.back().number;
@@ -310,6 +310,36 @@ void ProgramsThatCannotRun() {
   Check(answer.state == crescent::ProviderAnswer::State::kNone && answer.rows.empty(), "no remembered rows while programs cannot run");
 }
 
+// A provider of local/commands.jsonc is held to that file's owner check, and not to the shared one's.
+void AProviderOfLocalCommandsIsDeclaredThere() {
+  Field field;
+  for (config::CommandEntry& entry : field.state->entries) entry.local = entry.id == "user.tickets";
+  field.Type("t login");
+  field.state->Advance(kMoment);
+  Check(field.state->runs.size() == 1 && field.state->runs[0].request.declared_in == base::FilePath(FILE_PATH_LITERAL("/srv/config")).AppendASCII(config::kLocalCommandsFileName),
+        "its program is declared in local/commands.jsonc");
+  // The same words in the other file while the bar is open: neither the answer it waits for nor the rows it has are the new entry's.
+  const auto declare = [&field](bool local) {
+    for (config::CommandEntry& entry : field.state->entries) {
+      if (entry.id == "user.tickets") entry.local = local;
+    }
+    field.providers.FileChanged();
+    field.Type("t login");
+  };
+  declare(false);
+  Check(field.state->cancelled.size() == 1, "the run of the other file's entry is ended");
+  field.state->Advance(kMoment);
+  Check(field.state->runs.size() == 2 && field.state->runs[1].request.declared_in == base::FilePath(FILE_PATH_LITERAL("/srv/config")).AppendASCII(config::kCommandsFileName),
+        "and the program is asked again, as the shared file declares it");
+  if (field.state->runs.size() != 2) return;
+  field.state->Answer(1, "A\thttps://a.example/\n");
+  Check(field.Shown() == "A>https://a.example/", "its rows: " + field.Shown());
+  declare(true);
+  Check(field.Shown() == "Tickets: searching\xE2\x80\xA6 (off)", "which go when the file that declares it is another: " + field.Shown());
+  field.state->Advance(kMoment);
+  Check(field.state->runs.size() == 3, "and it is asked again");
+}
+
 // ---- Time, cancel and what is shown ----
 
 void TheProgramStartsAfterAPauseAndALateAnswerIsDropped() {
@@ -327,7 +357,7 @@ void TheProgramStartsAfterAPauseAndALateAnswerIsDropped() {
   if (field.state->runs.size() != 1) return;
   const ScriptRequest& request = field.state->runs[0].request;
   Check(request.kind == crescent::ScriptKind::kProvider && request.id == "user.tickets" && request.timeout == base::Milliseconds(700) &&
-            request.declared_in == base::FilePath(FILE_PATH_LITERAL("/srv/config/commands.jsonc")),
+            request.declared_in == base::FilePath(FILE_PATH_LITERAL("/srv/config")).AppendASCII(config::kCommandsFileName),
         "as a provider, under its id, with its time limit and the file that declares it");
   Check(request.secrets == std::vector<std::string>{"KEY"}, "and the names of its secrets");
   field.Type("t ab");
@@ -743,7 +773,7 @@ class FakeHost final : public CommandActionsHost {
   CommandWindowFacts Facts() const override { return facts; }
   const std::vector<config::CommandEntry>& Entries() const override { return entries; }
   config::CommandContext Places() const override { return ::Places(); }
-  base::FilePath DeclaredIn() const override { return base::FilePath(FILE_PATH_LITERAL("/srv/config/commands.jsonc")); }
+  base::FilePath DeclaredIn(const std::string& file) const override { return base::FilePath(FILE_PATH_LITERAL("/srv/config")).AppendASCII(file); }
   std::string ProgramsRefusal() const override { return programs_refusal; }
   std::string SwitchMode(const std::string& id) override {
     log.push_back("mode " + id);
@@ -757,7 +787,7 @@ class FakeHost final : public CommandActionsHost {
     log.push_back("open " + request.url.spec() + (request.in == config::OpenIn::kSplit ? " in=split" : ""));
     std::move(done).Run(std::string());
   }
-  void LookAtPaths(std::vector<base::FilePath>, base::OnceCallback<void(std::vector<CommandPathFacts>)> done) override { std::move(done).Run({}); }
+  void LookAtPaths(std::vector<crescent::CommandPathAsked>, base::OnceCallback<void(std::vector<CommandPathFacts>)> done) override { std::move(done).Run({}); }
   uint64_t RunProgram(ScriptRequest request, base::OnceCallback<void(ScriptResult)> done) override {
     std::string line = "run";
     for (const std::string& argument : request.argv) line += " [" + argument + "]";
@@ -854,6 +884,7 @@ int main(int argc, char** argv) {
   base::test::TaskEnvironment env(base::test::TaskEnvironment::TimeSource::MOCK_TIME);
   WhichProviderTheTextAsks();
   ProgramsThatCannotRun();
+  AProviderOfLocalCommandsIsDeclaredThere();
   TheProgramStartsAfterAPauseAndALateAnswerIsDropped();
   NothingStartsWhileAnInputMethodComposes();
   FailuresSayNoAnswer();

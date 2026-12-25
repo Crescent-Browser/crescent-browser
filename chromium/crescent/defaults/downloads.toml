@@ -43,8 +43,8 @@
 # itself, anything with a name that starts with a dot, your Library or AppData folder, Crescent's own folders, app bundles and system folders. A rule with a refused or
 # unknown folder does nothing, and no later rule takes its place.
 #
-# A local/downloads.toml in the config folder is laid over this file by id, for the rules that belong to one computer. Crescent reads it today in
-# `crescent config check`; the browser itself does not read local/ files yet.
+# A local/downloads.toml in the config folder is laid over this file by id, for the rules that belong to one computer. A rule there
+# replaces the one here with the same id as a whole.
 #
 # Each line below is a comment that shows what a rule looks like.
 

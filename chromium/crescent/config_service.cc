@@ -784,6 +784,13 @@ config::UserRead ReadUserFile(const base::FilePath& path, const Fingerprint& fin
   return read;
 }
 
+// The shared file that the local/ overlay `name` is laid over ("local/rules.toml" gives "rules.toml"), or empty for any other file, local/paths.toml too.
+std::string_view SharedFileOf(std::string_view name) {
+  if (!name.starts_with(config::kLocalFolderPrefix)) return std::string_view();
+  const std::string_view shared = name.substr(config::kLocalFolderPrefix.size());
+  return config::HasLocalOverlay(shared) ? shared : std::string_view();
+}
+
 bool IsProblem(const config::FileStatus& status) {
   return status.state == config::FileState::kError || status.state == config::FileState::kUnreadable || status.state == config::FileState::kTooLarge;
 }
@@ -1026,6 +1033,7 @@ struct ConfigService::FileUpdate {
   std::optional<config::LiveFoldersResolved> live;   // live-folders.toml only, likewise
   std::optional<config::LayoutResolved> layout;      // layout.toml only, likewise
   std::optional<config::RulesResolved> rules;        // rules.toml only, likewise
+  std::optional<config::DownloadsResolved> downloads;  // downloads.toml only, likewise
   std::set<std::string> arrived;                     // menus.toml only: ConfigService::arrived_menu_nodes
 };
 
@@ -1711,12 +1719,29 @@ class ConfigService::Worker {
   // was a moment ago.
   sync::EntryCommands CommandsFor(const std::string& file) {
     sync::EntryCommands commands;
+    if (file == config::kCommandsFileName) {  // the limit is of both files together, so an entry is added only where the local ones keep their room
+      if (LocalFileDiffers(config::kLocalCommandsFileName) || FileChanged(config::kLocalCommandsFileName)) ReloadAfterChange(config::kCommandsFileName);
+      commands.local = entries_[config::kLocalCommandsFileName].merged;
+    }
     if (!ReadWithCommands(file)) return commands;
     commands.files = sync::EntryCommandFiles(sync::providers::OpenSslCrypto().table(), options_.config_folder.value());  // before they are read: an edit in between is one that is seen later
-    if (FileChanged(config::kCommandsFileName)) ReloadAfterChange(config::kCommandsFileName);
-    if (const auto& resolved = entries_[config::kCommandsFileName].commands) commands.entries = resolved->entries;
-    commands.ids = CommandEntryKeyIds();
+    // local/commands.jsonc by its text (LocalFileDiffers): behind a linked local/ its fingerprint may be what it was.
+    const bool local_differs = LocalFileDiffers(config::kLocalCommandsFileName);
+    if (local_differs || FileChanged(config::kCommandsFileName) || FileChanged(config::kLocalCommandsFileName)) ReloadAfterChange(config::kCommandsFileName);
+    const bool known = !LocalCommandsUnknown();
+    if (const auto& resolved = entries_[config::kCommandsFileName].commands; resolved && known) commands.entries = resolved->entries;
+    commands.ids = CommandEntryKeyIds(/*with_entries=*/known);
+    commands.known = known;
     return commands;
+  }
+  // local/commands.jsonc is there, or may be, and nothing of it has been read since the browser started: it has a mistake or cannot be read. Or its folder leads nowhere now, whatever was read of it
+  // before: the commands stay in use, but the file may be another one by the time that the folder is back. What an id does here is then not known, since an entry there may start a program under it: no menu entry that names a command of the person's is sent, or taken from another computer.
+  bool LocalCommandsUnknown() {
+    const Entry& local = entries_[config::kLocalCommandsFileName];
+    if (local.fingerprint.folder_unreachable) return true;
+    if (local.last_good_user.has_value()) return false;
+    const config::FileState state = local.status.state;
+    return state != config::FileState::kMissing && state != config::FileState::kOk && state != config::FileState::kSymlink;
   }
 
   // The notes that a call left on the disk are the ones that count from now on, and may say something else of where a menu entry came from, also when no file changed.
@@ -1936,13 +1961,14 @@ class ConfigService::Worker {
     config::FileStatus status;
     config::Value merged;
     std::optional<config::LinksResolved> links;  // links.toml only, from `merged`
-    std::optional<config::CommandsResolved> commands;  // commands.jsonc only, from `merged`
+    std::optional<config::CommandsResolved> commands;  // commands.jsonc only, from `merged` and local/commands.jsonc's
     std::optional<config::KeybindingsResolved> keys;  // keybindings.toml only, from `keys_text` and commands.jsonc's ids
     std::string keys_text;  // keybindings.toml only: the last text that parsed (the warnings name its lines), empty when there is no file
     std::optional<config::MenusResolved> menus;  // menus.toml only, from `merged`, local/menus.toml's and commands.jsonc's ids
-    std::optional<config::LiveFoldersResolved> live;  // live-folders.toml only, from `merged`
+    std::optional<config::LiveFoldersResolved> live;  // live-folders.toml only, from `merged` and local/live-folders.toml's
     std::optional<config::LayoutResolved> layout;  // layout.toml only, from `merged` and commands.jsonc's ids
     std::optional<config::RulesResolved> rules;  // rules.toml only, from `merged` and local/rules.toml's
+    std::optional<config::DownloadsResolved> downloads;  // downloads.toml only, from `merged` and local/downloads.toml's
     std::map<std::string, std::string> places_in_force;  // local/paths.toml only, from `merged`
     std::set<std::string> arrived;  // menus.toml only: the nodes that came from another computer, from `merged`, local/menus.toml's and the notes of entry sync
     Fingerprint fingerprint;
@@ -2178,25 +2204,18 @@ class ConfigService::Worker {
     return order;
   }
 
-  // Every file that is read and watched: the known ones, and the local/ overlays the browser reads, each with its shared file.
+  // Every file that is read and watched: the known ones, and their local/ overlays, each read with its shared file.
   static std::vector<std::string> FilesRead() {
     std::vector<std::string> names(std::begin(config::kKnownFiles), std::end(config::kKnownFiles));
-    names.emplace_back(config::kLocalMenusFileName);
-    names.emplace_back(config::kLocalLayoutFileName);
-    names.emplace_back(config::kLocalRulesFileName);
+    for (const char* name : config::kKnownFiles) {
+      if (std::string overlay = LocalOverlayOf(name); !overlay.empty()) names.push_back(std::move(overlay));
+    }
     return names;
   }
 
-  // The local/ overlay the browser reads with `name`, or empty; and whether `name` is one.
-  static std::string LocalOverlayOf(std::string_view name) {
-    if (name == config::kMenusFileName) return config::kLocalMenusFileName;
-    if (name == config::kLayoutFileName) return config::kLocalLayoutFileName;
-    if (name == config::kRulesFileName) return config::kLocalRulesFileName;
-    return std::string();
-  }
-  static bool IsLocalOverlayFile(std::string_view name) {
-    return name == config::kLocalMenusFileName || name == config::kLocalLayoutFileName || name == config::kLocalRulesFileName;
-  }
+  // The local/ overlay of `name`, or empty; and whether `name` is one.
+  static std::string LocalOverlayOf(std::string_view name) { return config::HasLocalOverlay(name) ? config::LocalFileName(name) : std::string(); }
+  static bool IsLocalOverlayFile(std::string_view name) { return !SharedFileOf(name).empty(); }
 
   bool FileChanged(const std::string& name) {
     const base::FilePath path = UserPath(name);
@@ -2206,9 +2225,9 @@ class ConfigService::Worker {
   // The ids of commands.jsonc's entries, in the two lists keybindings.toml is read with. A key runs an entry only when the browser runs it from a key
   // (config::CommandRunsInBrowser: a url, an open, a steps and a run entry; a provider is not run yet). A key that names an entry that reads cleanly and that the
   // browser does not run is read, says so, and binds nothing.
-  config::CommandKeyIds CommandEntryKeyIds() {
+  config::CommandKeyIds CommandEntryKeyIds(bool with_entries = true) {
     config::CommandKeyIds ids;
-    if (const auto& commands = entries_[config::kCommandsFileName].commands) ids = config::KeyIdsOf(commands->entries);
+    if (const auto& commands = entries_[config::kCommandsFileName].commands; commands && with_entries) ids = config::KeyIdsOf(commands->entries);
     // The panels of the mods that are on, once a mods service has said which (mod_panel_ids.h). Until then every mod panel's id is taken.
     if (!mod_panels_.empty()) {
       ids.runs.emplace_back(config::kModPanelsKnown);
@@ -2248,7 +2267,6 @@ class ConfigService::Worker {
     // ...and a widget's click or the place of its program.
     const bool layout_changed = changed && (file == config::kCommandsFileName || file == config::kPathsFileName) && LoadOne(config::kLayoutFileName);
     // ...and the folder or the app a download rule names.
-    const config::FileStatus downloads_before = entries_[config::kDownloadsFileName].status;
     const bool downloads_changed = changed && file == config::kPathsFileName && LoadOne(config::kDownloadsFileName);
     const bool exists = FolderExists();
     const bool linked = FolderLinked();
@@ -2264,12 +2282,11 @@ class ConfigService::Worker {
       if (keys_changed) batch.files.push_back(MakeUpdate(config::kKeybindingsFileName));
       if (menus_changed) AddUpdate(&batch, config::kMenusFileName);
       if (layout_changed) AddUpdate(&batch, config::kLayoutFileName);
-      if (downloads_changed) batch.files.push_back(MakeUpdate(config::kDownloadsFileName));
+      if (downloads_changed) AddUpdate(&batch, config::kDownloadsFileName);
       // The widgets are listed under `programs` from what was read, so any change of it may change the status document.
       // A change of a local/ overlay alone changes the status document without the shared file's status changing.
-      Publish(std::move(batch), folder_changed || entries_[file].status != before || !LocalOverlayOf(file).empty() || layout_changed || menus_changed ||
-                                    (keys_changed && entries_[config::kKeybindingsFileName].status != keys_before) ||
-                                    (downloads_changed && entries_[config::kDownloadsFileName].status != downloads_before));
+      Publish(std::move(batch), folder_changed || entries_[file].status != before || !LocalOverlayOf(file).empty() || layout_changed || menus_changed || downloads_changed ||
+                                    (keys_changed && entries_[config::kKeybindingsFileName].status != keys_before));
     }
     WriteMovedKeyLines();
     TellKeysText();
@@ -2534,7 +2551,7 @@ class ConfigService::Worker {
 
   FileUpdate MakeUpdate(const std::string& name) {
     const Entry& entry = entries_[name];
-    return FileUpdate{name, entry.merged, entry.status, entry.links, entry.commands, entry.keys, entry.menus, entry.live, entry.layout, entry.rules, entry.arrived};
+    return FileUpdate{name, entry.merged, entry.status, entry.links, entry.commands, entry.keys, entry.menus, entry.live, entry.layout, entry.rules, entry.downloads, entry.arrived};
   }
 
   // A file's update, and after one with a local/ overlay the overlay's, when there is something to say of it.
@@ -2570,7 +2587,8 @@ class ConfigService::Worker {
     return config::UserRead();
   }
 
-  FileRead ReadOne(const std::string& name, Entry* entry) {
+  // `shipped_command_ids`: for local/commands.jsonc, the ids the shipped file defines (LayerInput).
+  FileRead ReadOne(const std::string& name, Entry* entry, const std::vector<std::string>* shipped_command_ids = nullptr) {
     const base::FilePath path = UserPath(name);
     Fingerprint fingerprint;
     config::UserRead read;
@@ -2592,6 +2610,7 @@ class ConfigService::Worker {
     const std::string text = name == config::kKeybindingsFileName ? read.text : std::string();
     input.user = std::move(read);
     input.last_good_user = entry->last_good_user.has_value() ? &*entry->last_good_user : nullptr;
+    input.shipped_command_ids = shipped_command_ids;
     config::LayerOutput output = config::LoadLayer(input);
 
     // What the loader's portable half cannot know: whether the browser may change the file, and, for settings.toml, what is wrong with the keys of a file that
@@ -2618,13 +2637,15 @@ class ConfigService::Worker {
     }
     if (!startup_read_only_ && !output.status.warnings.empty() && (!entry->loaded || output.status.warnings != entry->status.warnings)) {
       // A warning about a line of keybindings.toml says itself whether the line is used.
+      const std::string_view shared = SharedFileOf(name);
+      const std::string_view kind = shared.empty() ? std::string_view(name) : shared;
       LOG(WARNING) << "Crescent config: " << name << ": " << output.status.warnings.front()
-                   << (name == config::kCommandsFileName      ? "; that entry is ignored"
-                    : name == config::kKeybindingsFileName ? ""
-                    : name == config::kLayoutFileName || name == config::kLocalLayoutFileName ? ""
-                    : name == config::kRulesFileName || name == config::kLocalRulesFileName ? ""
-                    : name == config::kMenusFileName || name == config::kLocalMenusFileName ? "; that menu line is ignored"
-                    : name == config::kLiveFoldersFileName ? "; that live folder is ignored"
+                   << (kind == config::kCommandsFileName      ? "; that entry is ignored"
+                    : kind == config::kKeybindingsFileName ? ""
+                    : kind == config::kLayoutFileName      ? ""
+                    : kind == config::kRulesFileName       ? ""
+                    : kind == config::kMenusFileName       ? "; that menu line is ignored"
+                    : kind == config::kLiveFoldersFileName ? "; that live folder is ignored"
                                                            : "; that key is ignored");
     }
     entry->loaded = true;
@@ -2672,6 +2693,7 @@ class ConfigService::Worker {
     std::optional<config::MenusResolved> menus;
     std::optional<config::LiveFoldersResolved> live;
     std::optional<config::LayoutResolved> layout;
+    std::optional<config::DownloadsResolved> downloads;
     std::map<std::string, std::string> places_in_force;
     std::set<std::string> arrived;
     std::string keys_text;
@@ -2690,15 +2712,20 @@ class ConfigService::Worker {
     } else if (name == config::kCommandsFileName) {
       // Each entry is checked on its own, with link routing's rule for a site (crescent/command_file_entries.h); the merged value is the shipped default overlaid by the
       // user's file by the commands rule (config::OverlayCommandsChecked: the id rules are checked on each file first, and the warnings are numbered by the place in
-      // the file the entry was written in), a file that does not parse having kept its last good entries.
+      // the file the entry was written in), a file that does not parse having kept its last good entries. local/commands.jsonc is laid over it by id, and each file says
+      // what is wrong with its own entries (CombineCommandFiles).
       // The context names this computer's kind of paths (Windows or not), as `crescent config check` does; the places themselves are not given here, so an unknown
       // {path:name} stays inert and is not a warning.
       config::CommandContext command_context;
       command_context.windows = CurrentOs() == config::Os::kWindows;
-      config::CommandsResolved resolved = config::ResolveCommands(output.merged, CommandSiteNormalizer(), &output.command_origins, &command_context);
-      output.status.warnings = resolved.warnings;
-      output.status.more_warnings = resolved.more_warnings;
-      commands = std::move(resolved);
+      overlay = ReadOne(config::kLocalCommandsFileName, &entries_[config::kLocalCommandsFileName], &output.shipped_command_ids);
+      config::CombinedCommands combined = config::CombineCommandFiles(output.merged, output.command_origins, overlay->output.merged, overlay->output.command_origins,
+                                                                      CommandSiteNormalizer(), &command_context);
+      output.status.warnings = std::move(combined.shared.warnings);
+      output.status.more_warnings = combined.shared.more_warnings;
+      overlay->output.status.warnings = std::move(combined.local.warnings);
+      overlay->output.status.more_warnings = combined.local.more_warnings;
+      commands = std::move(combined.resolved);
     } else if (name == config::kKeybindingsFileName) {
       // Resolved from the text, not the merged value: the warnings name lines. A file that no longer reads keeps its last good text.
       const config::FileState state = output.status.state;
@@ -2726,32 +2753,45 @@ class ConfigService::Worker {
       menus = std::move(combined.resolved);
       arrived = ArrivedNow(output.merged, overlay->output.merged);
     } else if (name == config::kDownloadsFileName) {
+      // downloads.toml with local/downloads.toml laid over it, each problem said by the file that has it (CombineDownloadFiles). What only the browser says goes to the
+      // file that holds the rule too.
+      overlay = ReadOne(config::kLocalDownloadsFileName, &entries_[config::kLocalDownloadsFileName]);
       const config::PlaceInputs places = DownloadPlaces();
-      config::DownloadsResolved resolved = config::ResolveDownloads(output.merged, FileRouteNormalizer(), &places);
-      for (const config::DownloadRule& rule : resolved.rules) {
-        const std::string prefix = "download." + rule.id + ": ";
+      config::CombinedDownloads combined = config::CombineDownloadFiles(output.merged, overlay->output.merged, FileRouteNormalizer(), &places);
+      const auto warnings_of = [&combined](const config::DownloadRule& rule) -> std::vector<std::string>& {
+        return rule.file == config::kLocalDownloadsFileName ? combined.local.warnings : combined.shared.warnings;
+      };
+      for (const config::DownloadRule& rule : combined.resolved.rules) {
         if (rule.clean_after_days > 0 && rule.folder.empty() && rule.name.empty()) {
-          resolved.warnings.push_back(prefix + "clean_after_days: nothing is cleaned up unless the rule gives a folder or a name");
+          warnings_of(rule).push_back("download." + rule.id + ": clean_after_days: nothing is cleaned up unless the rule gives a folder or a name");
         }
       }
 #if !BUILDFLAG(IS_MAC)
-      if (std::ranges::any_of(resolved.rules, [](const config::DownloadRule& rule) { return rule.clean_after_days > 0; })) {
-        resolved.warnings.push_back("clean_after_days: nothing is moved to the Trash on this system yet");
-      }
-      if (std::ranges::any_of(resolved.rules, [](const config::DownloadRule& rule) { return !rule.open_with.empty(); })) {
-        resolved.warnings.push_back("open_with: downloads are not opened on this system yet");
+      const auto say_once = [](std::vector<std::string>& warnings, const std::string& line) {
+        if (std::ranges::find(warnings, line) == warnings.end()) warnings.push_back(line);
+      };
+      for (const config::DownloadRule& rule : combined.resolved.rules) {
+        if (rule.clean_after_days > 0) say_once(warnings_of(rule), "clean_after_days: nothing is moved to the Trash on this system yet");
+        if (!rule.open_with.empty()) say_once(warnings_of(rule), "open_with: downloads are not opened on this system yet");
       }
 #endif
-      output.status.warnings = std::move(resolved.warnings);
-      output.status.more_warnings = resolved.more_warnings;
+      output.status.warnings = std::move(combined.shared.warnings);
+      output.status.more_warnings = combined.shared.more_warnings;
+      overlay->output.status.warnings = std::move(combined.local.warnings);
+      overlay->output.status.more_warnings = combined.local.more_warnings;
+      downloads = std::move(combined.resolved);
     } else if (name == config::kLiveFoldersFileName) {
+      // live-folders.toml with local/live-folders.toml laid over it, each problem said by the file that has it (CombineLiveFolderFiles).
       // Each table is checked on its own, as commands.jsonc's entries are, with the same context: a {path:name} that this check cannot place is not a warning here.
+      overlay = ReadOne(config::kLocalLiveFoldersFileName, &entries_[config::kLocalLiveFoldersFileName]);
       config::CommandContext command_context;
       command_context.windows = CurrentOs() == config::Os::kWindows;
-      config::LiveFoldersResolved resolved = config::ResolveLiveFolders(output.merged, &command_context);
-      output.status.warnings = resolved.warnings;
-      output.status.more_warnings = resolved.more_warnings;
-      live = std::move(resolved);
+      config::CombinedLiveFolders combined = config::CombineLiveFolderFiles(output.merged, overlay->output.merged, &command_context);
+      output.status.warnings = std::move(combined.shared.warnings);
+      output.status.more_warnings = combined.shared.more_warnings;
+      overlay->output.status.warnings = std::move(combined.local.warnings);
+      overlay->output.status.more_warnings = combined.local.more_warnings;
+      live = std::move(combined.resolved);
     } else if (name == config::kLayoutFileName) {
       // The widgets are one layout of two files (CombineLayoutFiles): local/layout.toml is read with this one, keeps its own last good layer and has its own status.
       // Each table is checked on its own. A click may name an entry of commands.jsonc, and a program a place of local/paths.toml: both are read before this file.
@@ -2784,7 +2824,7 @@ class ConfigService::Worker {
     // A comment above the lines of keybindings.toml moves them all: that is news for who shows the text (LookAtKeysText), and for nobody else.
     const bool keys_moved = keys.has_value() && entry.keys.has_value() && config::SameButForLines(*keys, *entry.keys);
     const bool resolved_changed = (keys != entry.keys && !keys_moved) || menus != entry.menus || live != entry.live || layout != entry.layout ||
-                                  rules != entry.rules || places_in_force != entry.places_in_force || arrived != entry.arrived;
+                                  rules != entry.rules || downloads != entry.downloads || places_in_force != entry.places_in_force || arrived != entry.arrived;
     if (keys_moved && keys != entry.keys) keys_lines_moved_ = true;
     bool changed = Keep(name, &entry, std::move(file)) || resolved_changed;
     if (overlay) {
@@ -2804,6 +2844,7 @@ class ConfigService::Worker {
     entry.live = std::move(live);
     entry.layout = std::move(layout);
     entry.rules = std::move(rules);
+    entry.downloads = std::move(downloads);
     entry.places_in_force = std::move(places_in_force);
     entry.arrived = std::move(arrived);
     if (name == config::kKeybindingsFileName) {
@@ -2871,7 +2912,7 @@ class ConfigService::Worker {
       const bool layout_stale = name == config::kLayoutFileName && changed.contains(config::kPathsFileName);
       // downloads.toml names places too.
       const bool downloads_stale = name == config::kDownloadsFileName && changed.contains(config::kPathsFileName);
-      // And a file with a local/ overlay the browser reads, when that changed.
+      // And a file with a local/ overlay, when that changed.
       const std::string overlay = LocalOverlayOf(name);
       const bool overlay_stale = !overlay.empty() && FileChanged(overlay);
       // A file behind a linked local/ that a look found different from what was read (LocalFileDiffers): its fingerprint may be what it was. The look kept no text:
@@ -3875,13 +3916,13 @@ class ConfigService::Worker {
   void LookAtLocal() {
     DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
     ++g_local_looks;
-    const bool paths_differ = LocalFileDiffers(config::kPathsFileName);
-    const bool menus_differ = LocalFileDiffers(config::kLocalMenusFileName);
-    const bool layout_differs = LocalFileDiffers(config::kLocalLayoutFileName);
-    const bool rules_differ = LocalFileDiffers(config::kLocalRulesFileName);
+    bool differs = LocalFileDiffers(config::kPathsFileName);
+    for (const char* name : config::kKnownFiles) {
+      if (const std::string overlay = LocalOverlayOf(name); !overlay.empty() && LocalFileDiffers(overlay)) differs = true;
+    }
     const LocalFolder found = LookAtLocalFolder();
     const bool moved = !found.unsure && (!found.linked || found.followed != local_followed_);
-    if (!paths_differ && !menus_differ && !layout_differs && !rules_differ && !moved) return;
+    if (!differs && !moved) return;
     ++g_local_look_reloads;
     ScheduleReload();
   }
@@ -4561,10 +4602,7 @@ void ConfigService::OnUpdates(UpdateBatch batch) {
   const bool superboosts_changed = batch.superboosts_changed;
   for (FileUpdate& update : batch.files) {
     // A local/ overlay is listed only while it is there, after its shared file, as `crescent config check` lists it.
-    const std::string_view shared_name = update.name == config::kLocalMenusFileName    ? config::kMenusFileName
-                                         : update.name == config::kLocalLayoutFileName ? config::kLayoutFileName
-                                         : update.name == config::kLocalRulesFileName  ? config::kRulesFileName
-                                                                                       : std::string_view();
+    const std::string_view shared_name = SharedFileOf(update.name);
     if (!shared_name.empty() && update.status.state == config::FileState::kMissing) {
       std::erase_if(statuses_, [&update](const config::FileStatus& status) { return status.name == update.name; });
       merged_.erase(update.name);
@@ -4597,6 +4635,7 @@ void ConfigService::OnUpdates(UpdateBatch batch) {
     if (update.live.has_value()) live_folders_ = std::move(update.live);
     if (update.layout.has_value()) layout_ = std::move(update.layout);
     if (update.rules.has_value()) rules_ = std::move(update.rules);
+    if (update.downloads.has_value()) downloads_ = std::move(update.downloads);
   }
   const bool modes_changed = batch.modes.has_value();
   if (modes_changed) {

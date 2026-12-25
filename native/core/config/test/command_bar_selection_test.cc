@@ -189,10 +189,12 @@ config::CommandContext Places(const std::string& reports) {
   places.paths = {{"reports", reports}, {"other", "/other"}};
   return places;
 }
-std::string Runs(const std::string& id, const std::string& commands, const config::CommandContext& places = config::CommandContext()) {
+// `local`: the entry that is of local/commands.jsonc.
+std::string Runs(const std::string& id, const std::string& commands, const config::CommandContext& places = config::CommandContext(), const std::string& local = std::string()) {
   const config::ParseResult json = config::ParseJsonc("{\"commands\": [" + commands + "]}");
   Check(json.ok, "the entries parse: " + commands);
-  const config::CommandsResolved read = config::ResolveCommands(json.value);
+  config::CommandsResolved read = config::ResolveCommands(json.value);
+  for (config::CommandEntry& entry : read.entries) entry.local = entry.id == local;
   for (const config::CommandEntry& entry : read.entries) {
     if (entry.id == id) return BarEntryRuns(entry, read.entries, places);
   }
@@ -207,10 +209,12 @@ void WhatAnEntryRuns() {
   const std::string run = R"({"id": "user.a", "title": "A", "run": ["scripts/one"]})";
   Check(Runs("user.a", page) != Runs("user.a", run), "so is a program");
   Check(Runs("user.a", run) != Runs("user.a", R"({"id": "user.a", "title": "A", "run": ["scripts/two"]})"), "and another program");
+  Check(Runs("user.a", run) != Runs("user.a", run, {}, "user.a"), "and the same program declared in local/commands.jsonc");
   // A chain runs what its steps name, and one of those can change while the chain does not.
   const std::string chain = R"({"id": "user.c", "title": "C", "steps": ["user.a", "tab.new"]}, )";
   Check(Runs("user.c", chain + page) == Runs("user.c", chain + page), "a chain is what it was");
   Check(Runs("user.c", chain + page) != Runs("user.c", chain + run), "a chain whose step is a program now");
+  Check(Runs("user.c", chain + run) != Runs("user.c", chain + run, {}, "user.a"), "or a program that the other file declares now");
   Check(Runs("user.c", chain + page + R"(, {"id": "user.z", "title": "Z", "url": "https://z.example/"})") == Runs("user.c", chain + page), "an entry it does not name changes nothing");
 }
 

@@ -333,6 +333,149 @@ void TheCommandsAreReadFirst() {
   Check(again.file.listing.here.contains(kDocs) && again.file.listing.here.at(kDocs).problem == sync::kEntryNamesProgram, "and it is held back, with the reason");
 }
 
+// What a name does HERE is what counts: with local/commands.jsonc laid over, as it is on the disk now. A page that the local file makes a program is not sent, and while
+// that file has a mistake and nothing of it is known, neither is anything that names a command of the person's.
+void TheLocalCommandsCount() {
+  constexpr char kMenus[] = "menus.toml";
+  constexpr char kDocs[] = "cfg.menu.docs";
+  constexpr char kShared[] = "{\"commands\": [{\"id\": \"user.docs\", \"title\": \"Docs\", \"url\": \"https://docs.example.com/\"}]}";
+  constexpr char kProgram[] = "{\"commands\": [{\"id\": \"user.docs\", \"title\": \"Docs\", \"run\": [\"/usr/bin/true\"]}]}";
+  const auto local = [](const World& w) { return w.Config().AppendASCII("local").AppendASCII("commands.jsonc"); };
+  const auto problem = [&](World& w) {
+    const ConfigEntriesRead read = w.ReadFile(kMenus);
+    return read.file.listing.here.contains(kDocs) ? read.file.listing.here.at(kDocs).problem : std::string("not listed");
+  };
+  const auto start = [&](World& w) {
+    Write(w.Config().AppendASCII("commands.jsonc"), kShared);
+    Write(w.Config().AppendASCII(kMenus), "[menu.docs]\ncommand = \"user.docs\"\n");
+    ConfigServiceOptions options = w.Options();
+    options.debounce = base::Hours(1);  // no edit is read by itself
+    w.Start(std::move(options));
+  };
+  {
+    World w;
+    start(w);
+    const ConfigEntriesRead read = w.ReadFile(kMenus);
+    Check(read.file.listing.here.contains(kDocs) && read.file.listing.here.at(kDocs).problem.empty(), "a page: the entry may be sent");
+    if (!read.file.listing.here.contains(kDocs)) return;
+    sync::EntryStep step;
+    step.key = kDocs;
+    step.action = sync::EntryStep::Action::kSend;
+    step.value = read.file.listing.here.at(kDocs).value;
+    step.here = Version(step.value);
+    const crescent::ConfigEntryNotes noted = w.NoteSend(read, step, kMenus);
+    const std::function<bool()> last = crescent::ConfigEntryStillSends(w.Config(), kMenus, read.file.folder, read.notes.marker, step, base::MakeRefCounted<crescent::ConfigEntriesCancel>(std::in_place, false), noted.commands);
+    Check(!noted.changed && last(), "nothing changed during the pull");
+    Write(local(w), kProgram);
+    Check(!last(), "local/commands.jsonc made it a program during the pull: it is not sent");
+    Check(w.NoteSend(read, step, kMenus).changed, "nor after it");
+    Check(problem(w) == sync::kEntryNamesProgram, "and it is held back, with the reason: " + problem(w));
+    Write(local(w), "{\"commands\": [");
+    Check(problem(w) == sync::kEntryNamesProgram, "a mistake in the file leaves its last good entries, so it still is: " + problem(w));
+    Check(base::DeleteFile(local(w)) && problem(w).empty(), "without the file it is a page again: " + problem(w));
+    // An id that only the local file has is a command that is here.
+    Write(w.Config().AppendASCII("commands.jsonc"), "{\"commands\": []}");
+    Check(problem(w) == sync::kEntryUnknownCommand, "with no command it names nothing: " + problem(w));
+    Write(local(w), kShared);
+    Check(problem(w).empty(), "with one in local/commands.jsonc alone it does: " + problem(w));
+  }
+#if BUILDFLAG(IS_POSIX)
+  {
+    // A linked local/ with no commands.jsonc in it, whose folder goes away during the pull: what the id does here is not known any more.
+    World w;
+    const base::FilePath volume = w.Home().AppendASCII("volume");
+    Check(base::CreateDirectory(volume) && base::CreateDirectory(w.Config()) && base::CreateSymbolicLink(volume, w.Config().AppendASCII("local")), "a linked local/");
+    start(w);
+    const ConfigEntriesRead read = w.ReadFile(kMenus);
+    const auto found = read.file.listing.here.find(kDocs);
+    Check(found != read.file.listing.here.end() && found->second.problem.empty(), "it may be sent");
+    if (found == read.file.listing.here.end()) return;
+    sync::EntryStep step;
+    step.key = kDocs;
+    step.action = sync::EntryStep::Action::kSend;
+    step.value = found->second.value;
+    step.here = Version(step.value);
+    const crescent::ConfigEntryNotes noted = w.NoteSend(read, step, kMenus);
+    const std::function<bool()> last = crescent::ConfigEntryStillSends(w.Config(), kMenus, read.file.folder, read.notes.marker, step, base::MakeRefCounted<crescent::ConfigEntriesCancel>(std::in_place, false), noted.commands);
+    Check(!noted.changed && last(), "as long as its folder is there");
+    Check(base::DeleteFile(volume) && !last(), "and not when it leads nowhere");
+    Check(problem(w) == sync::kEntryUnknownCommand, "nor at the next pull: " + problem(w));
+  }
+  {
+    // The same after the local file was read: its last good entries are still in use, and say nothing of what the file is now. No row is sent, and none is taken out.
+    World w;
+    const base::FilePath volume = w.Home().AppendASCII("volume"), away = w.Home().AppendASCII("away");
+    Check(Write(volume.AppendASCII("commands.jsonc"), "{\"commands\": []}") && base::CreateDirectory(w.Config()) && base::CreateSymbolicLink(volume, w.Config().AppendASCII("local")), "a linked local/ with commands");
+    start(w);
+    Check(problem(w).empty(), "a page: " + problem(w));
+    Check(base::Move(volume, away) && problem(w) == sync::kEntryUnknownCommand, "its folder is away: " + problem(w));
+    const ConfigEntriesRead read = w.ReadFile(kMenus);
+    const std::string menu = Read(w.Config().AppendASCII(kMenus));
+    sync::EntryStep gone;
+    gone.key = kDocs;
+    gone.action = sync::EntryStep::Action::kRemove;
+    const ConfigEntriesWritten kept = w.WriteSteps(read, {gone}, kMenus);
+    Check(Read(w.Config().AppendASCII(kMenus)) == menu && kept.result.held.contains(kDocs), "a row that the others took out waits");
+    Check(base::Move(away, volume) && problem(w).empty(), "and it is back: " + problem(w));
+  }
+#endif
+  {
+    World w;
+    Write(local(w), "{\"commands\": [");
+    start(w);
+    Check(problem(w) == sync::kEntryUnknownCommand, "a local file with a mistake that was never read: what the id does here is not known: " + problem(w));
+    Write(local(w), "{\"commands\": []}");
+    Check(problem(w).empty(), "until it is: " + problem(w));
+  }
+}
+
+// What local/commands.jsonc says at the write, not at the read, decides about a row that the others took out, and about the room for a command.
+void TheLocalCommandsAtTheWrite() {
+  constexpr char kMenus[] = "menus.toml";
+  constexpr char kCommands[] = "commands.jsonc";
+  constexpr char kDocs[] = "cfg.menu.docs";
+  constexpr char kAdded[] = "cfg.cmd.user.new";
+  World w;
+  const base::FilePath local = w.Config().AppendASCII("local").AppendASCII(kCommands);
+  const std::string menu = "[menu.docs]\ncommand = \"user.docs\"\n", commands = "{\"commands\": [{\"id\": \"user.docs\", \"title\": \"Docs\", \"url\": \"https://docs.example.com/\"}]}";
+  Write(w.Config().AppendASCII(kMenus), menu);
+  Write(w.Config().AppendASCII(kCommands), commands);
+  ConfigServiceOptions options = w.Options();
+  options.debounce = base::Hours(1);  // no edit is read by itself
+  w.Start(std::move(options));
+
+  const ConfigEntriesRead read = w.ReadFile(kMenus);
+  const auto found = read.file.listing.here.find(kDocs);
+  Check(found != read.file.listing.here.end() && found->second.problem.empty(), "a page");
+  if (found == read.file.listing.here.end()) return;
+  sync::EntryStep gone;
+  gone.key = kDocs;
+  gone.action = sync::EntryStep::Action::kRemove;
+  gone.here = Version(found->second.value);
+  Write(local, "{\"commands\": [{\"id\": \"user.docs\", \"title\": \"Docs\", \"run\": [\"/usr/bin/true\"]}]}");
+  const ConfigEntriesWritten kept = w.WriteSteps(read, {gone}, kMenus);
+  Check(Read(w.Config().AppendASCII(kMenus)) == menu && kept.result.held.contains(kDocs) && kept.result.held.at(kDocs) == sync::kEntryProgramStays, "a program by the time of the write: the row stays");
+
+  // The commands that the steps were looked at with are not those of the disk any more when the copy has been made.
+  Check(base::DeleteFile(local), "the local file goes");
+  const ConfigEntriesRead again = w.ReadFile(kMenus);
+  sync::EntryCommands then;
+  then.files = "of a moment ago";
+  const auto write = [&] { return crescent::WriteConfigEntries(w.Config(), kMenus, w.NotesFile(), again, {gone}, /*cancel=*/nullptr, then); };
+  Check(write().result.outcome == sync::EntryWrite::kChanged && Read(w.Config().AppendASCII(kMenus)) == menu, "nothing is written by what they were");
+
+  const ConfigEntriesRead before = w.ReadFile(kCommands);
+  sync::EntryStep add;
+  add.key = kAdded;
+  add.action = sync::EntryStep::Action::kTake;
+  add.value = R"({"title":"New","url":"https://new.example.com/"})";
+  std::string many;
+  for (size_t i = 0; i < config::kMaxCommandEntries; ++i) many += (i ? ", " : "") + ("{\"id\": \"user.l" + std::to_string(i)) + "\", \"title\": \"L\", \"url\": \"https://l.example.com/\"}";
+  Write(local, "{\"commands\": [" + many + "]}");
+  const ConfigEntriesWritten full = w.WriteSteps(before, {add}, kCommands);
+  Check(Read(w.Config().AppendASCII(kCommands)) == commands && full.result.held.contains(kAdded) && full.result.held.at(kAdded) == sync::kEntryTooMany, "the local commands have all the room by the time of the write");
+}
+
 // commands.jsonc: one that arrives is a question until the plan has the person's answer.
 void ACommandArrives() {
   World w;
@@ -1551,6 +1694,8 @@ int main(int argc, char** argv) {
   TheFirstEntry();
   SettingsWritesInBetween();
   TheCommandsAreReadFirst();
+  TheLocalCommandsCount();
+  TheLocalCommandsAtTheWrite();
   ACommandArrives();
   TheHomeFolderBehindALink();
   WhatIsHeldChangesNothing();

@@ -151,6 +151,18 @@ bool NamesCommand(const Value& keybindings, std::string_view id) {
   return false;
 }
 
+LocalCommand LocalCommandHere(const Value* local, const std::vector<CommandEntry>& in_use, std::string_view id) {
+  for (const CommandEntry& entry : in_use) {
+    if (entry.id == id) return entry.local ? LocalCommand::kUsed : LocalCommand::kNone;
+  }
+  const Value* const list = local && local->IsTable() ? local->Find("commands") : nullptr;
+  for (size_t i = 0; list && list->IsArray() && i < list->size(); ++i) {
+    const Value* const own = list->item(i).IsTable() ? list->item(i).Find("id") : nullptr;
+    if (own && own->IsString() && own->string_value() == id) return LocalCommand::kNotUsed;
+  }
+  return LocalCommand::kNone;
+}
+
 std::vector<std::string> CommandLines(const CommandEntry& entry) {
   std::vector<std::string> lines = {"Called " + ExactCodeText(entry.title)};
   if (entry.kind == CommandKind::kUrl) lines.push_back("Opens " + ExactCodeText(entry.url) + kWhereByDefault);

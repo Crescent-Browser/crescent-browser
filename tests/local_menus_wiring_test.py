@@ -1,7 +1,7 @@
-"""The config service reads local/menus.toml everywhere it reads the other local/ overlays (v0.2, entry sync row 6).
+"""The config service reads every local/ overlay everywhere it reads one (v0.2: local/menus.toml of entry sync row 6 first, then all six).
 
 config_service.cc cannot run without Chromium, so config_service_smoke and menus_file_smoke say what it does. This reads the source (comments removed) and checks,
-function by function, that local/menus.toml has not been left out of one of them: the list of files that are read, the pairing with menus.toml, the load that lays one
+function by function, that no overlay has been left out of one of them: the list of files that are read, the pairing with the shared file, the load that lays one
 over the other, the look at a linked local/, and the news to the rest of the browser. It also checks that a change of an overlay alone writes config-status.json.
 """
 from pathlib import Path
@@ -13,7 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import menu_command_bar_wiring_test as source  # noqa: E402  the readers of a C++ source
 
 ROOT = Path(__file__).resolve().parents[1]
-OVERLAYS = ("kLocalMenusFileName", "kLocalLayoutFileName", "kLocalRulesFileName")
+OVERLAYS = ("kLocalCommandsFileName", "kLocalMenusFileName", "kLocalLiveFoldersFileName", "kLocalRulesFileName", "kLocalDownloadsFileName", "kLocalLayoutFileName")
 
 
 def flat(text):
@@ -28,15 +28,24 @@ class LocalMenusWiringTest(unittest.TestCase):
     def body(self, name):
         return flat(source.body_of(self.service, name))
 
-    def test_every_list_of_the_overlays_has_all_three(self):
-        for name in ("FilesRead", "LocalOverlayOf", "IsLocalOverlayFile", "LookAtLocal", "LoadOne", "ConfigService::OnUpdates"):
-            body = self.body(name)
-            for overlay in OVERLAYS:
-                self.assertIn("config::" + overlay, body, f"{name} leaves out {overlay}")
+    def test_every_overlay_is_read_and_looked_at(self):
+        # One rule says which files have an overlay (HasLocalOverlay, loader.h), and both lists are made from it.
+        self.assertIn("for (const char* name : config::kKnownFiles) { if (std::string overlay = LocalOverlayOf(name); !overlay.empty()) names.push_back(", self.body("FilesRead"))
+        self.assertIn("return config::HasLocalOverlay(name) ? config::LocalFileName(name) : std::string();", self.body("LocalOverlayOf"))
+        self.assertIn("return !SharedFileOf(name).empty();", self.body("IsLocalOverlayFile"))
 
-    def test_menus_are_paired_with_their_own_overlay(self):
-        self.assertIn("if (name == config::kMenusFileName) return config::kLocalMenusFileName;", self.body("LocalOverlayOf"))
-        self.assertIn("update.name == config::kLocalMenusFileName ? config::kMenusFileName", self.body("ConfigService::OnUpdates"))
+    def test_the_load_has_every_overlay(self):
+        body = self.body("LoadOne")
+        for overlay in OVERLAYS:
+            self.assertIn(f"overlay = ReadOne(config::{overlay}, &entries_[config::{overlay}]", body, f"LoadOne leaves out {overlay}")
+        for combine in ("CombineCommandFiles", "CombineMenuFiles", "CombineLiveFolderFiles", "CombineRuleFiles", "CombineDownloadFiles", "CombineLayoutFiles"):
+            self.assertIn(f"config::{combine}(", body, f"{combine} is what `crescent config check` uses")
+        for alone in ("ResolveCommands", "ResolveLiveFolders", "ResolveDownloads"):
+            self.assertNotIn(f"config::{alone}(", self.service, "the shared file read alone would leave its overlay out")
+
+    def test_an_overlay_is_listed_after_its_own_shared_file(self):
+        self.assertIn("const std::string_view shared_name = SharedFileOf(update.name);", self.body("ConfigService::OnUpdates"))
+        self.assertIn("return config::HasLocalOverlay(shared) ? shared : std::string_view();", self.body("SharedFileOf"))
 
     def test_the_load_lays_one_over_the_other(self):
         body = self.body("LoadOne")
@@ -46,8 +55,9 @@ class LocalMenusWiringTest(unittest.TestCase):
 
     def test_the_look_uses_what_it_found(self):
         body = self.body("LookAtLocal")
-        self.assertIn("const bool menus_differ = LocalFileDiffers(config::kLocalMenusFileName);", body)
-        self.assertIn("!menus_differ &&", body)
+        self.assertIn("bool differs = LocalFileDiffers(config::kPathsFileName);", body)
+        self.assertIn("if (const std::string overlay = LocalOverlayOf(name); !overlay.empty() && LocalFileDiffers(overlay)) differs = true;", body)
+        self.assertIn("if (!differs && !moved) return;", body)
 
     def test_a_look_that_found_something_asks_for_a_read(self):
         self.assertTrue(self.body("LookAtLocal").rstrip("} ").endswith("!moved) return; ++g_local_look_reloads; ScheduleReload();"), "the look finds a change and does not ask for a read")

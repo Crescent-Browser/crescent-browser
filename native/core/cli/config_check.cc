@@ -187,6 +187,19 @@ std::string ResolverName(const std::string& name) {
   return name;
 }
 
+// This computer's places for the rules of downloads.toml, so that a folder it does not know or would refuse is said. The tool knows no Downloads, Documents or Desktop
+// folder, so a folder that starts with one of those words is not looked at.
+PlaceInputs PlacesOf(const CommandContext* commands, Os os) {
+  PlaceInputs places;
+  places.os = os;
+  if (commands != nullptr) {
+    places.home = commands->home;
+    places.config_folder = commands->config_folder;
+    places.paths = commands->paths;
+  }
+  return places;
+}
+
 // What LoadOne in config_service.cc does for one file, with no last good layer (this is a first load) and without what only the browser knows.
 // `shipped_command_ids` is for local/commands.jsonc: the ids the shipped file defines.
 LoadedFile LoadFile(const std::string& name, const std::string& config_folder, const std::string& defaults_folder, Os os, const CommandKeyIds& key_ids,
@@ -228,7 +241,6 @@ LoadedFile LoadFile(const std::string& name, const std::string& config_folder, c
     output.status.warnings = std::move(resolved.warnings);
     output.status.more_warnings = resolved.more_warnings;
   } else if (resolved_name == kLiveFoldersFileName) {
-    // Each file says what is wrong with its own tables; a table of local/live-folders.toml that has a shared table's id replaces it, and the shared one is still read.
     LiveFoldersResolved resolved = ResolveLiveFolders(output.merged, commands);
     output.status.warnings = std::move(resolved.warnings);
     output.status.more_warnings = resolved.more_warnings;
@@ -237,15 +249,7 @@ LoadedFile LoadFile(const std::string& name, const std::string& config_folder, c
     output.status.warnings = std::move(resolved.warnings);
     output.status.more_warnings = resolved.more_warnings;
   } else if (resolved_name == kDownloadsFileName) {
-    // This computer's places, so that a folder it does not know or would refuse is said. The tool knows no Downloads, Documents or Desktop folder, so a folder
-    // that starts with one of those words is not looked at.
-    PlaceInputs places;
-    places.os = os;
-    if (commands != nullptr) {
-      places.home = commands->home;
-      places.config_folder = commands->config_folder;
-      places.paths = commands->paths;
-    }
+    const PlaceInputs places = PlacesOf(commands, os);
     DownloadsResolved resolved = ResolveDownloads(output.merged, PatternNormalizer(), commands != nullptr ? &places : nullptr);
     output.status.warnings = std::move(resolved.warnings);
     output.status.more_warnings = resolved.more_warnings;
@@ -302,50 +306,22 @@ void CombineRules(LoadedFile* shared, LoadedFile* local) {
   local->status.more_warnings = combined.local.more_warnings;
 }
 
-// downloads.toml with local/downloads.toml: each file keeps what was said about its own tables. What the cap on rules does to the two together can differ from what
-// it does to either one (a local table with a new id is one more, and one that replaces a shared table moves to the end). A file whose ignored rules differ, and a
-// local file with an ignored table that replaces a shared one, has its own count of them taken back and is told their ids, first.
-void CombineDownloads(LoadedFile* shared, LoadedFile* local) {
-  constexpr size_t kMaxNamed = 20;
-  const std::vector<std::string> together = ResolveDownloads(OverlayEntries(shared->merged, local->merged, OverlayKindKey(kDownloadsFileName)).merged).dropped;
-  const Value* shared_rules = shared->merged.Find("download");
-  const Value* local_rules = local->merged.Find("download");
-  const auto in = [](const Value* rules, const std::string& id) { return rules != nullptr && rules->IsTable() && rules->Find(id) != nullptr; };
-  for (LoadedFile* file : {shared, local}) {
-    const std::vector<std::string> alone = ResolveDownloads(file->merged).dropped;
-    std::vector<std::string> here;  // the ignored rules that come from this file
-    for (const std::string& id : together) {
-      if (in(local_rules, id) == (file == local)) here.push_back(id);
-    }
-    // Someone who wrote a replacement has to learn that it does nothing, even when the local file is over the cap by itself.
-    const auto replaces = [&](const std::string& id) { return file == local && in(shared_rules, id); };
-    const bool override_ignored = std::any_of(here.begin(), here.end(), replaces);
-    if (!override_ignored && std::is_permutation(here.begin(), here.end(), alone.begin(), alone.end())) continue;
-    std::vector<std::string>& warnings = file->status.warnings;
-    if (!alone.empty()) {
-      const auto own = std::find(warnings.begin(), warnings.end(), DownloadsCapWarning(alone.size()));
-      if (own != warnings.end()) {
-        warnings.erase(own);
-      } else if (file->status.more_warnings > 0) {
-        --file->status.more_warnings;
-      }
-    }
-    if (here.empty()) continue;
-    // Every ignored replacement is named. Of the other ids the first kMaxNamed are, and the rest are counted.
-    std::string named;
-    size_t others = 0;
-    for (const std::string& id : here) {
-      if (!replaces(id) && ++others > kMaxNamed) continue;
-      named += (named.empty() ? "" : ", ") + id;
-    }
-    if (others > kMaxNamed) named += " and " + std::to_string(others - kMaxNamed) + " more";
-    warnings.insert(warnings.begin(), std::string(kDownloadsFileName) + " and " + LocalFileName(kDownloadsFileName) + " together have more than " +
-                                          std::to_string(kMaxDownloadRules) + " rules; ignored from this file: " + named);
-    if (warnings.size() > kMaxDownloadsWarnings) {
-      warnings.pop_back();
-      ++file->status.more_warnings;
-    }
-  }
+// The shared live-folders.toml and local/live-folders.toml, read together by the one rule in CombineLiveFolderFiles (live_folders_map.h).
+void CombineLiveFolders(LoadedFile* shared, LoadedFile* local, const CommandContext* commands) {
+  CombinedLiveFolders combined = CombineLiveFolderFiles(shared->merged, local->merged, commands);
+  shared->status.warnings = std::move(combined.shared.warnings);
+  shared->status.more_warnings = combined.shared.more_warnings;
+  local->status.warnings = std::move(combined.local.warnings);
+  local->status.more_warnings = combined.local.more_warnings;
+}
+
+// The shared downloads.toml and local/downloads.toml, read together by the one rule in CombineDownloadFiles (downloads_map.h).
+void CombineDownloads(LoadedFile* shared, LoadedFile* local, const PlaceInputs* places) {
+  CombinedDownloads combined = CombineDownloadFiles(shared->merged, local->merged, PatternNormalizer(), places);
+  shared->status.warnings = std::move(combined.shared.warnings);
+  shared->status.more_warnings = combined.shared.more_warnings;
+  local->status.warnings = std::move(combined.local.warnings);
+  local->status.more_warnings = combined.local.more_warnings;
 }
 
 // The shared layout.toml and local/layout.toml, read together by the one rule in CombineLayoutFiles (layout_map.h).
@@ -1307,18 +1283,21 @@ int RunConfigCheck(const Invocation& invocation, Context& context) {
       LoadedFile loaded = name == kPathsFileName ? std::move(paths_loaded) : LoadFile(name, document.folder, report.defaults_folder, env.os, key_ids, nullptr, commands);
       if (!loaded.fs_problem.empty()) fs_problems.push_back(loaded.fs_problem);
       if (HasLocalOverlay(name)) {
-        // No shipped default. A missing local file is not listed, so a folder without one reads as it did before. Nor is one that the browser reads, behind a
-        // local/ that cannot be reached and that local/paths.toml has said: the browser keeps a status of its own for such a file only once it has seen it.
+        // No shipped default. A missing local file is not listed, so a folder without one reads as it did before. Nor is one behind a local/ that cannot be reached
+        // and that local/paths.toml has said: the browser keeps a status of its own for such a file only once it has seen it.
         const std::vector<std::string>* shipped = name == kCommandsFileName ? &loaded.shipped_command_ids : nullptr;
         LoadedFile local = LoadFile(LocalFileName(name), document.folder, "", env.os, {}, shipped, commands);
-        const bool browser_reads = name == kLayoutFileName || name == kMenusFileName || name == kRulesFileName;
-        const bool said_already = browser_reads && local.folder_unreachable && local_folder_said;
+        const bool said_already = local.folder_unreachable && local_folder_said;
         if (local.status.state != FileState::kMissing && !said_already) {
           if (!local.fs_problem.empty()) fs_problems.push_back(local.fs_problem);
           if (name == kCommandsFileName) CombineCommands(&loaded, &local, &key_ids, commands);
           else if (name == kMenusFileName) CombineMenus(&loaded, &local, key_ids);
           else if (name == kRulesFileName) CombineRules(&loaded, &local);
-          else if (name == kDownloadsFileName) CombineDownloads(&loaded, &local);
+          else if (name == kLiveFoldersFileName) CombineLiveFolders(&loaded, &local, commands);
+          else if (name == kDownloadsFileName) {
+            const PlaceInputs places = PlacesOf(commands, env.os);
+            CombineDownloads(&loaded, &local, &places);
+          }
           else if (name == kLayoutFileName) CombineLayout(&loaded, &local, key_ids, commands);
           const std::string local_name = local.status.name;
           AddLines(local.secret_warnings, &local.status.warnings);

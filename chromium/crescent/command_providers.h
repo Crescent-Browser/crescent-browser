@@ -74,8 +74,8 @@ class CommandProvidersPlatform {
   virtual const config::CommandEntry* FindEntry(const std::string& id) = 0;
   // Why programs cannot run now (config::ProgramStartRefusal), or empty.
   virtual std::string ProgramsRefusal() = 0;
-  // The file that declares the programs (commands.jsonc in the config folder).
-  virtual base::FilePath DeclaredIn() = 0;
+  // Where `file`, which declares a program (config::CommandFileOf), is: in the config folder. Empty when there is none.
+  virtual base::FilePath DeclaredIn(const std::string& file) = 0;
   // ScriptRunner::Run and ScriptRunner::Cancel. `done` is not run before Run returns.
   virtual uint64_t Run(ScriptRequest request, base::OnceCallback<void(ScriptResult)> done) = 0;
   virtual void Cancel(uint64_t run) = 0;

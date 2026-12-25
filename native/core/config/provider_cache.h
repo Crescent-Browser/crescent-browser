@@ -34,7 +34,8 @@ namespace crescent::config {
 inline constexpr size_t kMaxCachedQueriesPerProvider = 32;
 
 // Everything of an entry that can change a run or its rows, as one text: the whole stored entry (its title, address, aliases, sites, open, steps and program, every field of
-// the provider's own object, the timeout, the notice, and what was found about it), written in one canonical form with each text prefixed by its length. Not its id, which
+// the provider's own object, the timeout, the notice, and what was found about it) and which file declares it (`local`: the same words in the other file are another entry, whose
+// program is held to that file's owner check), written in one canonical form with each text prefixed by its length. Not its id, which
 // the cache keys by itself, and not its place in the file (`number`, `shipped`): moving an entry in the file changes nothing it does.
 //
 // It reads every field of CommandEntry and of the structs inside it through a structured binding, so a field added to one of them does not compile until it is written

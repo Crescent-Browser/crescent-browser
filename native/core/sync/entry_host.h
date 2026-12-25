@@ -205,9 +205,11 @@ struct EntryCommandCard {
   std::vector<std::string> lines;
   std::string take, take_row;    // the button that takes the others' version (Answer with use_here false), and what it is beside. Empty: it cannot be taken now, and `lines` says why
   std::string leave, leave_row;  // the button that does not (use_here true)
+  bool operator==(const EntryCommandCard&) const = default;
 };
-// `word`: which of its words is taken here (config::TakenWord). `key_here`: keybindings.toml here has a key for its id. `normalizer`: the browser's rule for a site, as for the adapter.
-EntryCommandCard CardOfEntryCommand(const EntryShown& entry, const config::CommandWord& word, bool key_here, const config::SiteNormalizer& normalizer);
+// `word`: which of its words is taken here (config::TakenWord). `key_here`: keybindings.toml here has a key for its id. `local_here`: what
+// local/commands.jsonc here does with its id (config::LocalCommandHere). `normalizer`: the browser's rule for a site, as for the adapter.
+EntryCommandCard CardOfEntryCommand(const EntryShown& entry, const config::CommandWord& word, bool key_here, config::LocalCommand local_here, const config::SiteNormalizer& normalizer);
 // The command that the card would write, as it is read; none when the others deleted it.
 std::optional<config::CommandEntry> EntryCommandOf(const EntryShown& entry, const config::SiteNormalizer& normalizer);
 // What config-status.json calls it, with nothing of its value: "appearance.tab_size", "rule.figma", "menu.work.ci".

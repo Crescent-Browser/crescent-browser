@@ -398,7 +398,7 @@ class RecordingWindow final : public crescent::CommandActionsHost {
     places.config_folder = "/srv/config";  // scripts/<name> resolves here
     return places;
   }
-  base::FilePath DeclaredIn() const override { return base::FilePath(); }
+  base::FilePath DeclaredIn(const std::string&) const override { return base::FilePath(); }
   std::string ProgramsRefusal() const override { return std::string(); }
   std::string SwitchMode(const std::string& id) override {
     log.push_back("mode " + id);
@@ -413,7 +413,7 @@ class RecordingWindow final : public crescent::CommandActionsHost {
     std::move(done).Run(std::string());
   }
   // No path of these entries is there.
-  void LookAtPaths(std::vector<base::FilePath> paths, base::OnceCallback<void(std::vector<crescent::CommandPathFacts>)> done) override {
+  void LookAtPaths(std::vector<crescent::CommandPathAsked> paths, base::OnceCallback<void(std::vector<crescent::CommandPathFacts>)> done) override {
     std::move(done).Run(std::vector<crescent::CommandPathFacts>(paths.size()));
   }
   uint64_t RunProgram(crescent::ScriptRequest request, base::OnceCallback<void(crescent::ScriptResult)> done) override {

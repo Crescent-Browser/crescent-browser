@@ -312,7 +312,7 @@ class ChromeLiveFolders : public LiveFolderHost, public BrowserCollectionObserve
   }
   void CancelProgram(uint64_t run) override { ScriptRunner::Get().Cancel(run); }
   std::string ProgramsRefusal() override { return ScriptRunner::Get().StartRefusal(); }
-  base::FilePath DeclaringFile() override { return LiveFolderFileEntries::Get().DeclaringFile(); }
+  base::FilePath DeclaringFile(const std::string& file) override { return LiveFolderFileEntries::Get().DeclaringFile(file); }
   base::TimeTicks Ticks() override { return base::TimeTicks::Now(); }
   base::Time Now() override { return base::Time::Now(); }
   std::string ClockText(base::Time time) override { return LiveClockText(time); }

@@ -358,6 +358,56 @@ void Limits() {
   CheckEq(Ids(both), "b c a", "local rules come after the shared ones");
   const DownloadRule* a = both.Find("a");
   Check(a != nullptr && a->folder.empty() && Joined(a->types) == "zip", "a local rule replaces the shared one as a whole");
+
+  // The two read together: the rules the browser follows and what `crescent config check` says are one result (its test has the cap's sentences).
+  g_section = "the two files together";
+  const CombinedDownloads combined = CombineDownloadFiles(shared, local);
+  CheckEq(Ids(combined.resolved), "b c a", "the same rules");
+  const auto file_of = [&combined](std::string_view id) {
+    const DownloadRule* rule = combined.resolved.Find(id);
+    return rule ? rule->file : std::string("none");
+  };
+  CheckEq(file_of("a") + " " + file_of("b") + " " + file_of("c"), "local/downloads.toml downloads.toml local/downloads.toml", "each rule says which file declares it");
+  CheckEq(Winner(combined.resolved, Subject("x.pdf")) + " " + Winner(combined.resolved, Subject("x.zip")), "b a", "a local rule decides about a download");
+  const std::optional<DownloadPlan> planned = PlanDownload(combined.resolved, Subject("x.zip"), Places());
+  CheckEq(planned ? planned->rule_file : "none", "local/downloads.toml", "and the plan says which file holds the rule that won");
+  const CombinedDownloads none = CombineDownloadFiles(shared, Value());
+  Check(none.resolved == ResolveDownloads(shared) && none.local.warnings.empty() && none.shared.warnings.empty(), "with no local file it is the shared file alone");
+  const PlaceInputs places = Places();
+  const CombinedDownloads wrong = CombineDownloadFiles(ParseOrDie("[download.a]\n[download.b]\n" + kGood), ParseOrDie("[download.a]\n" + kGood + "[download.b]\ntype = \"pdf\"\nfolder = \"{path:music}\"\n"),
+                                                       PatternNormalizer(), &places);
+  Check(wrong.shared.warnings.size() == 1 && wrong.shared.warnings[0].starts_with("download.a: "), "a shared table that is replaced still says what is wrong: " + Joined(wrong.shared.warnings));
+  CheckEq(Joined(wrong.local.warnings), "download.b: choose a folder for `music` on this computer", "the local file's own, with the places of this computer");
+  std::string full, more;
+  for (size_t i = 0; i < kMaxDownloadRules; ++i) full += "[download.s" + std::to_string(i) + "]\n" + kGood;
+  more = "[download.s0]\n" + kGood + "[download.l]\n" + kGood;
+  const CombinedDownloads full_up = CombineDownloadFiles(ParseOrDie(full), ParseOrDie(more));
+  Check(full_up.resolved.rules.size() == kMaxDownloadRules && Joined(full_up.resolved.dropped) == "l", "the cap is of the two together: " + Joined(full_up.resolved.dropped));
+  CheckEq(Joined(full_up.local.warnings), "downloads.toml and local/downloads.toml together have more than 100 rules; ignored from this file: l", "said by the file that holds the rule");
+  Check(full_up.shared.warnings.empty(), "and not by the other");
+  // The shared file has one rule too many. A local rule takes the place of an earlier one, so that last one is in use, and what is wrong with its folder is said.
+  const std::string last = "[download.last]\ntype = \"pdf\"\nfolder = \"{path:music}\"\n";
+  const auto said = [&](const Value& local_file) {
+    const CombinedDownloads both = CombineDownloadFiles(ParseOrDie(full + last), local_file, PatternNormalizer(), &places);
+    return std::string(both.resolved.Find("last") ? "used" : "ignored") + ": " + Joined(both.shared.warnings);
+  };
+  CheckEq(said(Value()), "ignored: " + DownloadsCapWarning(1), "one too many");
+  CheckEq(said(ParseOrDie("[download.s0]\n" + kGood)), "used: download.last: choose a folder for `music` on this computer", "the one that comes into use says what is wrong with it");
+  CheckEq(said(ParseOrDie("[download.s0]\nname = 1\n")), "used: download.last: choose a folder for `music` on this computer", "also when the local rule has a mistake and only frees the place");
+  // In the order of the file, also when more is wrong than is shown; and a file with no other beside it says what it says alone.
+  std::string mistakes;
+  for (size_t i = 0; i < kMaxDownloadsWarnings; ++i) mistakes += "[download.bad" + std::to_string(i) + "]\nname = 1\n";
+  const Value crowded = ParseOrDie(full + last + mistakes);
+  const CombinedDownloads freed = CombineDownloadFiles(crowded, ParseOrDie("[download.s0]\n" + kGood), PatternNormalizer(), &places);
+  Check(freed.shared.warnings.size() == kMaxDownloadsWarnings && freed.shared.warnings.front().starts_with("download.last: ") && freed.shared.more_warnings == 1, "the rule comes before the mistakes after it: " + freed.shared.warnings.front());
+  // The line about the limit of both files pushes none of them out either.
+  const CombinedDownloads crowded_local = CombineDownloadFiles(ParseOrDie(full), ParseOrDie(mistakes + "[download.l]\n" + kGood));
+  Check(crowded_local.local.warnings.size() == kMaxDownloadsWarnings && crowded_local.local.warnings.front().starts_with("download.bad0: ") &&
+            crowded_local.local.warnings.back().starts_with("download.bad19: ") && crowded_local.local.more_warnings == 1,
+        "the mistakes before it: " + crowded_local.local.warnings.front());
+  const DownloadsResolved read_alone = ResolveDownloads(crowded, PatternNormalizer(), &places);
+  const CombinedDownloads one = CombineDownloadFiles(crowded, Value(), PatternNormalizer(), &places);
+  Check(one.shared.warnings == read_alone.warnings && one.shared.more_warnings == read_alone.more_warnings && read_alone.more_warnings == 1, "a file alone");
 }
 
 void PlaceWarnings() {

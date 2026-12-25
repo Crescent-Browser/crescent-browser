@@ -160,9 +160,9 @@ bool SentFits(const EntryPlanInput& input, const std::string& key, const EntryHe
   return row && EntryFits(input.size, record.bytes, key, *row);
 }
 
-// Why the entry is this computer's alone: it names a program, holds what stays here, or a text that looks like a secret. Empty: it is not. No other computer changes it then, and nobody is
-// asked whether one may: "Use the others'" would take away what was never sent, and the question would show it.
-std::string OwnFor(const std::string& key, const EntryHere* here) {
+}  // namespace
+
+std::string EntryOwnFor(const std::string& key, const EntryHere* here) {
   if (!here || here->value.empty()) return std::string();
   for (const char* const own : {kEntryNamesProgram, kEntryStaysHere, kEntryHoldsSecret, kEntryRunsOwn, kEntryForeignSite, kEntryAddressWord}) {
     if (here->problem == own) return here->problem;
@@ -171,6 +171,10 @@ std::string OwnFor(const std::string& key, const EntryHere* here) {
   const std::optional<Json> row = EntryRow(here->value);
   return parsed && row && row->Has("value") && !EntryMayTravel(parsed->kind, *row->Get("value")) ? kEntryStaysHere : std::string();
 }
+
+std::string EntryStaysFor(const std::string& own, bool gone) { return gone && own == kEntryNamesProgram ? std::string(kEntryProgramStays) : own; }
+
+namespace {
 
 EntryStep StepFor(const Crypto& crypto, const EntryPlanInput& input, const std::string& key, const EntryHere* here, const EntryRecord& record, const EntryNote& note) {
   using Action = EntryStep::Action;
@@ -212,7 +216,7 @@ EntryStep StepFor(const Crypto& crypto, const EntryPlanInput& input, const std::
     return step;
   }
   const bool live = record.kind == EntryRecord::Kind::kLive;
-  const std::string own = OwnFor(key, here);
+  const std::string own = EntryOwnFor(key, here);
   if (!record.waiting && (record.kind != EntryRecord::Kind::kNone || step.note.sent)) {
     // Whether a command waits is not known, so nothing is done, also not what the person said before. All that is noted is that the two were the same: if an older value is put back here
     // later, it is an edit, although it is the base of now.
@@ -281,7 +285,7 @@ EntryStep StepFor(const Crypto& crypto, const EntryPlanInput& input, const std::
     return !own.empty() && (next == Way::kAsk || (next == Way::kTake && (asks || !live || step.here != base || step.note.answer)));
   };
   const auto stays = [&own, &step, live] {
-    step.reason = !live && own == kEntryNamesProgram ? std::string(kEntryProgramStays) : own;
+    step.reason = EntryStaysFor(own, !live);
     step.note.answer.reset();
     return step;
   };
