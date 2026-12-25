@@ -991,8 +991,23 @@ crescent::sync::PublishSnapshot CollectSnapshot(std::map<std::string, std::strin
         std::vector<crescent::removals::Marker> held = ReadRemovalMarkers(row.prefs.get());
         if (crescent::removals::BindMarkers(&held, noted.vault, hub_of) > 0) WriteRemovalMarkers(row.prefs.get(), held);
       }
+      // A Profile that is not loaded has no preferences to write: its bindings are kept in removals.json, and a marker is used only once the file has it (so a crash between cannot leave a send whose binding
+      // nobody kept). The first send asks for the write and leaves the marker out; the next one has it.
+      if (!row.prefs) {
+        std::map<std::string, std::string> keep;
+        for (crescent::removals::Marker& marker : row.profile.markers) {
+          if (!marker.hub.empty()) continue;
+          if (const auto bound = noted.file.bound.find(marker.id); bound != noted.file.bound.end()) {
+            marker.hub = bound->second;
+            marker.vault = noted.vault;
+          } else if (can_bind) {
+            keep[marker.id] = hub_of(marker.type, marker.thing);
+          }
+        }
+        if (!keep.empty()) ledger->KeepBindings(keep);
+      }
       // What the snapshot is made of: the markers as bound now, the ones not written yet included (a pin removed this moment: its marker comes with the next pass of the kept pins, bound the same way); the rest waits.
-      crescent::removals::BindOrWait(&row.profile.markers, can_bind, noted.vault, hub_of);
+      crescent::removals::BindOrWait(&row.profile.markers, can_bind && row.prefs, noted.vault, hub_of);
     }
     // (A Profile with no window whose last Space the person deleted is listed, not covered, and marked `emptied`: its Spaces go to the Trash, its Favorites stay: EmptiedOnPurpose.)
     // (One whose ids are still to be made again is not spoken for from a read with no window: its ids would be guesses.)
