@@ -189,6 +189,51 @@ void OneSource() {
   Check(all.find(u"this Mac") == std::u16string::npos && all.find(u"This Mac") == std::u16string::npos, "this computer, not this Mac");
 }
 
+// "Sync my customizations" has the same link: the texts name what the switches that are on sync, and nothing else.
+void WithCustomizations() {
+  ConfigLinkTextInput input = Input(S::kOther, kFirst, kNow, true);
+  input.customizations = true;
+  ConfigLinkTexts got = crescent::ConfigLinkTextsFor(input);
+  Same(got.note, u"This computer’s themes and customizations sync with first@example.test. It is now on now@example.test’s Hub, so sync is paused: nothing is sent and nothing here is changed.", "both switches: note");
+  Same(got.row, u"Add this computer’s themes and customizations to now@example.test’s computers, and theirs to this one.", "both switches: row");
+  Same(got.dialog_title, u"Sync this computer’s themes and customizations with now@example.test?", "both switches: dialog title");
+  Same(got.dialog_paragraph,
+       u"This computer’s themes and customizations are added to now@example.test’s other computers, and that account’s themes and customizations are added here. Where both have a theme "
+       u"with the same name, each computer keeps its own. Where a setting differs, Crescent asks which one to use. Nothing is deleted. The computers this one synced with before keep "
+       u"their themes and customizations, and this computer stops syncing with them.",
+       "both switches: dialog paragraph");
+  input = Input(S::kOther, u"", u"", false);
+  input.themes = false;
+  input.customizations = true;
+  got = crescent::ConfigLinkTextsFor(input);
+  Same(got.note, u"This computer’s customizations sync with a different Hub than the one it is on now, so sync is paused: nothing is sent and nothing here is changed.", "customizations alone: note");
+  Same(got.row, u"Add this computer’s customizations to the computers on this Hub, and theirs to this one.", "customizations alone: row");
+  Same(got.button, kButtonHub, "customizations alone: button");
+  Same(got.dialog_title, u"Sync this computer’s customizations with this Hub?", "customizations alone: dialog title");
+  Same(got.dialog_paragraph,
+       u"This computer’s customizations are added to the other computers on this Hub, and their customizations are added here. Where a setting differs, Crescent asks which one to use. "
+       u"Nothing is deleted. The computers this one synced with before keep their customizations, and this computer stops syncing with them.",
+       "customizations alone: dialog paragraph");
+  for (const bool themes : {false, true}) {
+    input = Input(S::kUnknown, u"", u"", false);
+    input.themes = themes;
+    input.customizations = true;
+    input.newer = true;
+    got = crescent::ConfigLinkTextsFor(input);
+    Same(got.note, u"Sync is paused: this computer’s sync link was written by a newer Crescent.", "a newer link");
+    Check(got.button.empty(), "a newer link: no button");
+    input.move_unconfirmed = true;
+    got = crescent::ConfigLinkTextsFor(input);
+    Same(got.note, u"Couldn’t confirm that the change was saved, so sync stays paused until Crescent is opened again.", "a Move that was not confirmed");
+    Check(got.button.empty(), "a Move that was not confirmed: no button");
+  }
+  input = Input(S::kSame, kFirst, kNow, true);
+  input.themes = false;
+  input.customizations = true;
+  input.profile_on_another_account = true;
+  Same(crescent::ConfigLinkTextsFor(input).note, u"This computer’s customizations sync with first@example.test.", "5.2 for customizations");
+}
+
 // The Move of 5.1: `Sync` writes the owner only for the party the dialog named.
 struct Settings {
   // As SettingsView::MoveThemes does: the check, then the write.
@@ -321,6 +366,7 @@ int main() {
   RunningInAnotherProfile();
   NothingToSay();
   OneSource();
+  WithCustomizations();
   TheMove();
   NotConfirmedAndTheSwitch();
   if (g_failures) {

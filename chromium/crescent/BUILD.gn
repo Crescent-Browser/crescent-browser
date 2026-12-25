@@ -1257,7 +1257,7 @@ portable_cpp("sync_core") {
     sources += [ "native/core/sync/desktop_transport.cc", "native/core/sync/desktop_transport.h" ]
   }
   if (!is_win) {
-    sources += [ "native/core/sync/entry_files.cc", "native/core/sync/entry_files.h" ]
+    sources += [ "native/core/sync/entry_files.cc", "native/core/sync/entry_files.h", "native/core/sync/entry_host.cc", "native/core/sync/entry_host.h" ]
     public_deps += [ ":fs_core" ]
   }
   public_configs = [ ":sync_include" ]
@@ -1722,7 +1722,7 @@ if (!is_win) {
   executable("config_entries_smoke") {
     testonly = true
     sources = [ "config_entries_smoke.cc" ]
-    deps = [ ":config_service", ":mode_pref", ":sync_core", ":sync_crypto", ":theme_test_support", ":workspace_prefs", "//base", "//base/test:test_support", "//components/prefs", "//components/prefs:test_support" ]
+    deps = [ ":config_service", ":config_sync_files", ":mode_pref", ":sync_core", ":sync_crypto", ":theme_test_support", ":workspace_prefs", "//base", "//base/test:test_support", "//components/prefs", "//components/prefs:test_support" ]
   }
 }
 executable("config_reset_smoke") {
@@ -2823,6 +2823,13 @@ if (!is_win) {
     sources = [ "native/core/sync/test/entry_files_test.cc" ]
     deps = [ ":fs_core", ":sync_crypto" ]
   }
+  # Its passes: the switch, the questions, undo, stops, folders and a Hub that does not answer, with three computers over a real Hub and real files.
+  portable_cpp("sync_entry_host_smoke") {
+    kind = "executable"
+    testonly = true
+    sources = [ "native/core/sync/test/entry_host_test.cc", "native/core/sync/test/entry_net.h" ]
+    deps = [ ":fs_core", ":sync_crypto" ]
+  }
 }
 # Whose vault this computer's config folder syncs with: the judgement and the adoption (docs/plans/v0.2/sync-phase-1.md sections 4.1 and 4.2).
 portable_cpp("sync_config_link_smoke") {
@@ -2854,6 +2861,21 @@ source_set("theme_sync_host") {
   if (!is_win) {
     public_deps += [ ":fs_core" ]  # every question to the file system goes through it (the smoke makes its calls fail through fs::ScopedFaults)
     deps += [ ":config_history" ]  # what a step of sync writes is listed as sync's
+    public_deps += [ ":entry_sync_host" ]  # theme_sync_browser.cc starts both, and the browser's views reach it through this one
+  }
+}
+# "Sync my customizations" in the browser (docs/plans/v0.2/entry-sync.md, row 5): carries out the passes of native/core/sync/entry_host.h. Not on Windows.
+if (!is_win) {
+  source_set("entry_sync_host") {
+    sources = [ "entry_sync_host.cc", "entry_sync_host.h" ]
+    public_deps = [ ":config_service", ":sync_core", ":sync_crypto", "//base" ]
+    deps = [ ":workspace_prefs", "//components/prefs" ]
+  }
+  # Two computers, each with a real config service on real files, and a real Hub between them.
+  executable("entry_sync_smoke") {
+    testonly = true
+    sources = [ "entry_sync_smoke.cc" ]
+    deps = [ ":config_service", ":entry_sync_host", ":sync_core", ":sync_crypto", ":theme_test_support", ":workspace_prefs", "//base", "//base/test:test_support", "//components/prefs", "//components/prefs:test_support" ]
   }
 }
 # What theme sync and config sync share (docs/plans/v0.2/sync-phase-1.md 3.3 and PR 5): the questions to the file system with three answers, and the folders of copies named by
@@ -2866,7 +2888,7 @@ source_set("sync_backups") {
     public_deps += [ ":fs_core" ]
   }
 }
-# Config sync's files (docs/plans/v0.2/sync-phase-1.md 3.2 and 3.3, PR 5): the root marker and config-backups/. Nothing in the browser calls them yet (steps 5 and 7 do).
+# Config sync's files (docs/plans/v0.2/sync-phase-1.md 3.2 and 3.3, PR 5): the root marker and config-backups/. Entry sync writes them (config_entries.cc).
 source_set("config_sync_files") {
   sources = [ "config_sync_files.cc", "config_sync_files.h" ]
   public_deps = [ ":sync_backups", ":sync_core", "//base" ]
@@ -3133,7 +3155,9 @@ group("sync_core_smokes") {
       ":config_sync_files_smoke",
       ":config_entries_smoke",
       ":config_history_smoke",
+      ":entry_sync_smoke",
       ":sync_entry_files_smoke",
+      ":sync_entry_host_smoke",
       ":sync_hub_service_smoke",
       ":sync_e2e_smoke",
       ":sync_host_e2e_smoke",

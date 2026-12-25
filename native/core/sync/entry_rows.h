@@ -2,7 +2,7 @@
 // Entry sync in the replica (docs/plans/v0.2/entry-sync.md, sections 1.2 to 1.4 and 2.1): what a computer keeps of the entry rows beside the state, and the two actions of DesktopHub and
 // DesktopReplica that read and write them, `entryRecords` and `entryCommand`. The shapes, the plan and the notes are entry_sync.h's.
 //
-// NOTHING IN THE BROWSER CALLS THIS YET, and nothing here sends a row by itself. The guard of a joined computer lets an entry row out only as a command that `entryCommand` made: one whose
+// The passes of entry_host.h ask for the two, and nothing here sends a row by itself (tests/entry_sync_callers_test.py). The guard of a joined computer lets an entry row out only as a command that `entryCommand` made: one whose
 // attempt was kept, and whose whole shape is the one it makes. The `command` action refuses one, on the Hub's own computer too, since it asks none of the questions below.
 //
 // A command that waits is looked at again after every pull, right before it is sent (DeviceCore::SettleOutbox): when the row was written since, cannot be read any more or has no room, the
@@ -15,6 +15,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <optional>
 #include <string>
@@ -64,7 +65,13 @@ class EntryRows : public RowWatch {
   std::string AttemptOf(const std::string& id) const;
   // The whole command is one that MakeEntryCommand made here, and its attempt was kept. The guard asks it before one goes out.
   bool Made(const Json& command) const;
-  // Why the command `id` was taken back, in this run of the process: STALE_RECORD, VAULT_FULL, or UNSAFE_OP for one that was not Made. "" when it was not.
+  // Until Release: `still_wanted` (may be empty) is asked once more for the command `id`, at each look at the queue, and it is taken back when its caller does not want it any more. A command is
+  // sent behind another pull, and what was right when it was made may not be right after that. A no is final in this process: when the taking back cannot be saved, nothing is sent, and each later
+  // look tries it again. It is not kept: one that is still in the queue at the next start of the process follows the rule of the queue, and so does one that was not asked about.
+  void HoldTo(const std::string& id, std::function<bool()> still_wanted);
+  void Release();
+  static void ForgetGivenUpForTesting();  // as if the process had started again
+  // Why the command `id` was taken back, in this run of the process: STALE_RECORD, VAULT_FULL, NOT_WANTED (HoldTo), or UNSAFE_OP for one that was not Made. "" when it was not.
   std::string WhyTakenBack(const std::string& id) const;
   // The keys whose last command was taken back, and that were not written since. A row that is as it was does not say then that the command was dropped.
   const std::vector<std::string>& taken_back() const { return taken_back_; }
@@ -96,6 +103,8 @@ class EntryRows : public RowWatch {
   // command was planned again since. (Without the mark the plan sends such an entry again too, where there is room.)
   std::vector<std::string> taken_back_;
   std::map<std::string, std::string> why_;       // command id -> why it was taken back; not kept
+  std::string held_id_;                          // HoldTo
+  std::function<bool()> held_wanted_;
   int64_t loaded_at_ = 0;                        // the number of the state the replica was made from
   // The number of the last state that was taken without what came before it: a snapshot, or one whose notes were lost. 0: every write since the vault began was read here. It is kept, so a
   // restart does not raise it. Of a key that has no row and is not in `rows_`, nothing before it is known, and a new row of such a key is not the first.
@@ -123,6 +132,9 @@ struct EntryVault {
 bool ReadEntryRecords(const std::string& answer, const EntryNoteMap& notes, EntryVault* out);
 
 // ---- entryCommand ----
+
+// The answer when the caller gave the command up before it was made, or before the sync that made it had sent it (`still_wanted` of CallTextWhile): nothing of it has an effect.
+inline constexpr char kEntryNotWanted[] = "NOT_WANTED";
 
 // The name NoteEntrySend gives: "<32 hex digits>.<number>".
 bool IsEntryAttempt(std::string_view attempt);

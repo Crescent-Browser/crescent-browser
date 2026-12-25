@@ -129,6 +129,14 @@ std::optional<Candidate> CandidateFor(const Crypto& crypto, const EntryAdapter& 
   return made;
 }
 
+// Before notes with other bases are saved. The marker is flushed too: after a power failure notes that know a later one would take the folder for an older copy.
+bool Marked(const fs::Folder& folder, const MarkEntryFolder& mark, const EntryNotes& notes, EntryNotes* next) {
+  if (!mark || next->entries == notes.entries) return true;
+  if (!mark(next)) return false;
+  const int flushed = folder.Flush();
+  return flushed == 0 || flushed == ENOTSUP;
+}
+
 }  // namespace
 
 EntryFile ReadEntryFile(const fs::Folder& folder, const EntryAdapter& adapter) {
@@ -155,8 +163,16 @@ EntryFile ReadEntryFile(const fs::Folder& folder, const EntryAdapter& adapter) {
   return file;
 }
 
+bool EntryStillAsPlanned(const crescent_crypto* crypto, const EntryFile& now, const EntryStep& step) {
+  if (!now.Usable()) return false;
+  const auto entry = now.listing.here.find(step.key);
+  if (entry == now.listing.here.end()) return step.here.empty();
+  return !step.here.empty() && entry->second.problem.empty() && !entry->second.value.empty() && EntryVersion(Crypto(crypto), entry->second.value) == step.here;
+}
+
 EntryWriteResult WriteEntryFile(const fs::Folder& folder, const std::string& config_folder, const crescent_crypto* table, const EntryAdapter& adapter, const EntryFile& seen, const std::vector<EntryStep>& steps,
-                                const std::function<bool()>& keep_copy, const SetEntryAside& set_aside, const SaveEntryNotes& save_notes, EntryNotes* notes) {
+                                const std::function<bool()>& keep_copy, const SetEntryAside& set_aside, const SaveEntryNotes& save_notes, EntryNotes* notes,
+                                const std::function<bool()>& still_wanted, const MarkEntryFolder& mark) {
   EntryWriteResult result;
   auto end = [&result](EntryWrite outcome, std::string detail = std::string()) {
     result.outcome = outcome;
@@ -186,7 +202,7 @@ EntryWriteResult WriteEntryFile(const fs::Folder& folder, const std::string& con
     if (!keep_copy()) return end(EntryWrite::kNoCopy);
 
     std::string beside;
-    bool noted = false;
+    bool noted = false, given_up = false;
     fs::PublishRequest request;
     request.name = name;
     request.text = candidate->text;
@@ -205,11 +221,17 @@ EntryWriteResult WriteEntryFile(const fs::Folder& folder, const std::string& con
       intent.from_file = FileId(folder, name);
       intent.to_file = FileId(folder, temp);
       intent.folder = config_folder;
+      intent.folder_id = EntryFolderId(folder);
+      if (intent.folder_id.empty()) return false;
       if (intent.to_file.empty() || intent.from_file.empty() != intent.from.empty()) return false;  // the file came or went, or it cannot be looked at
       beside = temp;
       next.intents[name] = std::move(intent);
       noted = save(std::move(next));
       return noted;
+    };
+    request.before_publish = [&](const std::string&) {
+      given_up = still_wanted && !still_wanted();
+      return !given_up;
     };
     const fs::PublishResult published = fs::PublishFile(folder, request);
     if (!noted) {
@@ -219,7 +241,9 @@ EntryWriteResult WriteEntryFile(const fs::Folder& folder, const std::string& con
 
     const bool written = published.verdict == fs::PublishVerdict::kWritten;
     if (published.displaced && !written) {  // exchanged, and taken back or not: what is there now decides
-      result.settled = SettleEntryFile(folder, config_folder, table, adapter, set_aside, save_notes, notes);
+      // Not asked whether the pass is still wanted. The exchange that can be left to do puts a save of the person's back in its place, and writes nothing of another computer's. With the
+      // switch off there may be no next pass for a long time, and the save would stay beside the file under a name nobody knows, with the new text in its place.
+      result.settled = SettleEntryFile(folder, config_folder, table, adapter, set_aside, save_notes, notes, /*still_wanted=*/nullptr, mark);
       return end(OutcomeOf(published), published.detail);
     }
     // The intent goes only when nothing of the write is left, and when the names are on the disk: after a power failure the old text would else look like an edit, and be sent. Else it
@@ -227,11 +251,13 @@ EntryWriteResult WriteEntryFile(const fs::Folder& folder, const std::string& con
     if (published.displaced) set_aside(beside, EntryAside::kReplaced);  // whether it is gone from there is looked at below
     EntryNotes next = *notes;
     if (written) {
+      result.text = candidate->text;
       FinishEntryIntent(name, &next);
     } else {
       next.intents.erase(name);
     }
-    result.settled = folder.Kind(beside) == fs::PathKind::kAbsent && folder.Flush() == 0 && save(std::move(next));
+    result.settled = folder.Kind(beside) == fs::PathKind::kAbsent && folder.Flush() == 0 && Marked(folder, mark, *notes, &next) && save(std::move(next));
+    if (given_up) return end(EntryWrite::kChanged, "the pass that planned this was given up");
     return end(OutcomeOf(published), published.detail);
   } catch (...) {
     result.settled = notes->intents.count(adapter.FileName()) == 0;
@@ -277,12 +303,30 @@ bool SaveEntryNotesFile(const fs::Folder& folder, const std::string& name, Entry
   return true;
 }
 
+std::string EntryFolderId(const fs::Folder& folder) {
+  const std::optional<fs::Identity> id = folder.Id();
+  return id ? std::to_string(id->device) + "." + std::to_string(id->inode) : std::string();
+}
+
+bool EntryIntentIsHere(const fs::Folder& folder, const std::string& file, const EntryIntent& intent) {
+  const std::string id = EntryFolderId(folder);
+  if (id.empty() || intent.folder_id.empty()) return false;
+  if (id == intent.folder_id) return true;
+  const auto inode = [](const std::string& of) { return of.substr(of.find('.') + 1); };
+  if (inode(id) != inode(intent.folder_id) || !IsEntryTempName(intent.temp)) return false;
+  for (const std::string& name : {file, intent.temp}) {
+    const std::string found = FileId(folder, name);
+    if (!found.empty() && (found == intent.from_file || found == intent.to_file)) return true;
+  }
+  return false;
+}
+
 bool SettleEntryFile(const fs::Folder& folder, const std::string& config_folder, const crescent_crypto* table, const EntryAdapter& adapter, const SetEntryAside& set_aside,
-                     const SaveEntryNotes& save_notes, EntryNotes* notes) {
+                     const SaveEntryNotes& save_notes, EntryNotes* notes, const std::function<bool()>& still_wanted, const MarkEntryFolder& mark) {
   const std::string name = adapter.FileName();
   const auto found = notes->intents.find(name);
   if (found == notes->intents.end()) return true;
-  if (!folder.ok() || config_folder != found->second.folder) return false;  // a disk that is not there now, or another folder: neither says what became of the write
+  if (!folder.ok() || config_folder != found->second.folder || !EntryIntentIsHere(folder, name, found->second)) return false;  // a disk that is not there now, or another folder: neither says what became of the write
   auto save = [&](EntryNotes next) {
     if (!save_notes(&next)) return false;
     *notes = std::move(next);
@@ -302,10 +346,13 @@ bool SettleEntryFile(const fs::Folder& folder, const std::string& config_folder,
     auto is_save = [&] { return beside.kind != Held::Kind::kNothing && !is_new(beside) && !beside.Is(intent.from, intent.from_file); };
     if (is_save() && is_new(file)) {
       // The new text has the name, so nothing was put back yet. If yet another save came in between, all is swapped back, and the next look decides.
+      if (still_wanted && !still_wanted()) return false;
       if (folder.ExchangeEntries(intent.temp, name) != 0) return false;
       file = LookAt(folder, crypto, name);
       beside = LookAt(folder, crypto, intent.temp);
+      if (beside.kind == Held::Kind::kUnknown) return false;  // most likely the new text, which would get the name again: as it is now, a save of the person's has it, and the next look decides
       if (!is_new(beside)) {
+        // Not asked again: given up here, the older save would stay in place of the later one.
         folder.ExchangeEntries(intent.temp, name);
         return false;
       }
@@ -337,7 +384,7 @@ bool SettleEntryFile(const fs::Folder& folder, const std::string& config_folder,
     if (flushed == ENOTSUP) cut = EntryCut::kAskAll;
     EntryNotes next = *notes;
     SettleEntryIntent(name, file.hash, cut, here, &next);
-    return save(std::move(next));
+    return Marked(folder, mark, *notes, &next) && save(std::move(next));
   } catch (...) {
     return false;
   }

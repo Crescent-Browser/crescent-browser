@@ -514,7 +514,7 @@ EntryNotes Sample() {
   EntryNote& busy = notes.entries["cfg.rule.busy"];
   busy.sent = EntrySent{kTry, Hash(kA), Hash(kB), 12, 345, true};
   busy.answer = EntryAnswer{Hash(kA), kEntryDeleted, 12, true};
-  notes.intents["layout.toml"] = EntryIntent{"", Hash("new"), ".crescent-tmp-0123456789abcdef", {{"cfg.panel.focus", Hash(kA)}, {"cfg.widget.other", kEntryDeleted}}, "", "13.35", "/config"};
+  notes.intents["layout.toml"] = EntryIntent{"", Hash("new"), ".crescent-tmp-0123456789abcdef", {{"cfg.panel.focus", Hash(kA)}, {"cfg.widget.other", kEntryDeleted}}, "", "13.35", "/config", "1.7"};
   return notes;
 }
 
@@ -525,7 +525,7 @@ void TestNotes() {
   const std::string a = Hash(kA), b = Hash(kB);
   Check(text == R"({"attempts":1,"configFolder":"/config","count":7,"device":"device-1","entries":{"cfg.rule.busy":{"answer":{"here":")" + a + R"(","record":"deleted","recordSeq":12,"useHere":true},"base":"","sent":{"attempt":")" + kTry + R"(","over":")" + b +
                     R"(","overSeq":12,"queued":true,"stateBytes":345,"version":")" + a + R"("}},"cfg.rule.gone":{"base":"deleted"},"cfg.set.peek.dim":{"base":")" + Hash("\"off\"") +
-                    R"("}},"id":")" + std::string(32, 'e') + R"(","intents":[{"entries":{"cfg.panel.focus":")" + a + R"(","cfg.widget.other":"deleted"},"file":"layout.toml","folder":"/config","from":"","fromFile":"","temp":".crescent-tmp-0123456789abcdef","to":")" + Hash("new") +
+                    R"("}},"id":")" + std::string(32, 'e') + R"(","intents":[{"entries":{"cfg.panel.focus":")" + a + R"(","cfg.widget.other":"deleted"},"file":"layout.toml","folder":"/config","folderId":"1.7","from":"","fromFile":"","temp":".crescent-tmp-0123456789abcdef","to":")" + Hash("new") +
                     R"(","toFile":"13.35"}],"marker":{"folder":")" + std::string(32, 'a') + R"(","generation":4},"v":1,"vault":"vault-1"})",
         "the file, to the byte");
   EntryNotes back;

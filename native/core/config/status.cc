@@ -132,6 +132,45 @@ std::string BuildThemeSyncJson(const ThemeSyncReport& report) {
   return out;
 }
 
+std::string BuildEntrySyncJson(const EntrySyncReport& report) {
+  std::string out = "{\"entries\": [";
+  for (size_t i = 0; i < report.entries.size(); ++i) {
+    const EntrySyncReport::Entry& entry = report.entries[i];
+    if (i > 0) out += ", ";
+    out += "{\"id\": ";
+    AppendEscaped(&out, entry.id);
+    out += ", \"synced\": ";
+    out += entry.synced ? "true" : "false";
+    if (!entry.reason.empty()) {
+      out += ", \"reason\": ";
+      AppendEscaped(&out, entry.reason);
+    }
+    if (!entry.message.empty()) {
+      out += ", \"message\": ";
+      AppendEscaped(&out, entry.message);
+    }
+    out += "}";
+  }
+  out += "]";
+  auto ids = [&out](const char* name, const std::vector<std::string>& all) {
+    if (all.empty()) return;
+    out += std::string(", \"") + name + "\": [";
+    for (size_t i = 0; i < all.size(); ++i) {
+      if (i > 0) out += ", ";
+      AppendEscaped(&out, all[i]);
+    }
+    out += "]";
+  };
+  ids("differs", report.differs);
+  ids("gone", report.gone);
+  if (!report.problem.empty()) {
+    out += ", \"problem\": ";
+    AppendEscaped(&out, report.problem);
+  }
+  out += "}";
+  return out;
+}
+
 }  // namespace
 
 std::string JsonString(std::string_view text) {
@@ -290,6 +329,7 @@ std::string BuildStatusJson(const StatusDocument& document) {
   if (!document.migrations.empty()) out += ",\n  \"migrations\": " + BuildMigrationsJson(document.migrations);
   if (!document.themes.empty()) out += ",\n  \"themes\": " + BuildThemesJson(document.themes);
   if (document.theme_sync.has_value()) out += ",\n  \"themeSync\": " + BuildThemeSyncJson(*document.theme_sync);
+  if (document.entry_sync.has_value()) out += ",\n  \"entrySync\": " + BuildEntrySyncJson(*document.entry_sync);
   if (document.config_sync.has_value()) out += ",\n  \"configSync\": " + BuildConfigSyncJson(*document.config_sync);
   if (document.themed.has_value()) out += ",\n  \"themed\": " + BuildThemedJson(*document.themed, 2);
   if (document.safe_mode.has_value() && document.safe_mode->on) out += ",\n  \"safeMode\": " + BuildSafeModeJson(*document.safe_mode);

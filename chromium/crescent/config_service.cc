@@ -94,6 +94,8 @@
 #include "base/files/scoped_file.h"
 #include "base/posix/eintr_wrapper.h"
 #include "crescent/config_entries.h"
+#include "crescent/config_sync_files.h"
+#include <native/core/sync/entry_host.h>
 #endif
 
 #if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS)
@@ -1293,6 +1295,13 @@ class ConfigService::Worker {
     if (status_written_) WriteStatusFile();
   }
 
+  void SetEntrySyncReport(std::optional<config::EntrySyncReport> report) {
+    DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+    if (report == entry_sync_) return;
+    entry_sync_ = std::move(report);
+    if (status_written_) WriteStatusFile();
+  }
+
   void SetConfigSyncReport(std::optional<config::ConfigSyncReport> report) {
     DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
     if (report == config_sync_) return;
@@ -1682,6 +1691,7 @@ class ConfigService::Worker {
   // Why entry sync leaves `file` alone; empty when it may go on.
   std::string EntriesProblem(const std::string& file) const {
     if (!options_.may_save_themes) return "This run does not change your config folder";
+    if (options_.persons_folder_elsewhere) return "This config folder is the one of another run of Crescent, so this run does not sync it";
     if (options_.config_folder.empty()) return "There is no config folder: " + options_.folder_error;
     if (!ConfigEntryAdapter(file)) return file + " has no entries that sync";
     // A second name that a crash left on the file would read as a hard link.
@@ -1689,28 +1699,42 @@ class ConfigService::Worker {
     return LinkProblem(file, MakeFingerprint(UserPath(file)));
   }
 
-  ConfigEntriesRead ReadEntries(std::string file, base::FilePath notes_file, ConfigEntriesKnown known) {
+  ConfigEntriesRead ReadEntries(std::string file, base::FilePath notes_file, ConfigEntriesKnown known, scoped_refptr<ConfigEntriesCancel> cancel) {
     DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
-    if (std::string problem = EntriesProblem(file); !problem.empty()) {
+    std::string problem = EntriesProblem(file);
+    if (problem.empty() && cancel && cancel->data.load()) problem = "This look at " + file + " was given up";  // it binds the notes, marks the folder and settles: nothing for a pass that is over
+    if (!problem.empty()) {
       ConfigEntriesRead refused;
       refused.problem = std::move(problem);
       return refused;
     }
-    ConfigEntriesRead read = ReadConfigEntries(options_.config_folder, file, notes_file, known);
+    ConfigEntriesRead read = ReadConfigEntries(options_.config_folder, file, notes_file, known, &saves_, cancel.get());
     if (FileChanged(file)) ReloadAfterChange(file);  // settling can put a save of the person's back
     return read;
   }
 
-  ConfigEntriesWritten WriteEntries(std::string file, base::FilePath notes_file, ConfigEntriesRead read, std::vector<sync::EntryStep> steps) {
+  ConfigEntriesWritten WriteEntries(std::string file, base::FilePath notes_file, ConfigEntriesRead read, std::vector<sync::EntryStep> steps, scoped_refptr<ConfigEntriesCancel> cancel) {
     DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
     if (std::string problem = EntriesProblem(file); !problem.empty()) {
       ConfigEntriesWritten refused;
       refused.problem = std::move(problem);
       return refused;
     }
-    ConfigEntriesWritten written = WriteConfigEntries(options_.config_folder, file, notes_file, read, steps);
+    ConfigEntriesWritten written = WriteConfigEntries(options_.config_folder, file, notes_file, read, steps, cancel.get());
+    if (history_ && written.result.outcome == sync::EntryWrite::kWritten) history_->NoteWrite(file, written.result.text, config::HistorySource::kSync);
     if (FileChanged(file)) ReloadAfterChange(file);
     return written;
+  }
+
+  ConfigEntryNotes NoteEntrySend(std::string file, base::FilePath notes_file, std::optional<sync::EntryCheckpoint> checkpoint, std::optional<fs::Identity> read_from, sync::EntryNoteChange change,
+                                 scoped_refptr<ConfigEntriesCancel> cancel) {
+    DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+    if (std::string problem = EntriesProblem(file); !problem.empty()) {
+      ConfigEntryNotes refused;
+      refused.problem = std::move(problem);
+      return refused;
+    }
+    return NoteConfigEntrySend(options_.config_folder, file, notes_file, checkpoint, read_from, change, cancel.get());
   }
 
   ConfigEntryNotes ChangeEntryNotes(base::FilePath notes_file, std::optional<sync::EntryCheckpoint> checkpoint, base::OnceCallback<void(sync::EntryNotes*)> change) {
@@ -3417,6 +3441,7 @@ class ConfigService::Worker {
     for (const auto& [profile, mods] : mod_statuses_) document.mods.insert(document.mods.end(), mods.begin(), mods.end());
     document.migrations = options_.migrations;
     document.theme_sync = theme_sync_;
+    document.entry_sync = entry_sync_;
     document.themed = themed_;
     document.pages_schedule = config::MergePagesSchedule(pages_schedule_);
     document.config_sync = config_sync_;
@@ -3878,6 +3903,10 @@ class ConfigService::Worker {
   std::optional<config::ThemeSyncReport> theme_sync_;
   std::map<std::string, config::PagesScheduleStatus> pages_schedule_;  // SetPagesScheduleStatus, by Profile
   std::optional<config::ThemedStatus> themed_;  // what the last pass of the theme templates did (SetThemedStatus)
+  std::optional<config::EntrySyncReport> entry_sync_;
+#if !BUILDFLAG(IS_WIN)
+  ConfigSaves saves_;  // for ReadEntries
+#endif
   std::optional<config::ConfigSyncReport> config_sync_;
   config::HooksStatus hooks_;
   std::optional<std::string> mods_stamp_;  // ModsFolderStamp at the last look; none before the first
@@ -4043,6 +4072,11 @@ void ConfigService::SetThemeSyncReport(std::optional<config::ThemeSyncReport> re
   worker_.AsyncCall(&Worker::SetThemeSyncReport).WithArgs(std::move(report));
 }
 
+void ConfigService::SetEntrySyncReport(std::optional<config::EntrySyncReport> report) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  worker_.AsyncCall(&Worker::SetEntrySyncReport).WithArgs(std::move(report));
+}
+
 void ConfigService::SetConfigSyncReport(std::optional<config::ConfigSyncReport> report) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   worker_.AsyncCall(&Worker::SetConfigSyncReport).WithArgs(std::move(report));
@@ -4191,18 +4225,34 @@ void ConfigService::RemoveValue(const std::string& file, config::Path path, Conf
 }
 
 #if !BUILDFLAG(IS_WIN)
-void ConfigService::ReadEntries(const std::string& file, const base::FilePath& notes_file, ConfigEntriesKnown known, base::OnceCallback<void(ConfigEntriesRead)> callback) {
+void ConfigService::ReadEntries(const std::string& file,
+                                const base::FilePath& notes_file,
+                                ConfigEntriesKnown known,
+                                scoped_refptr<ConfigEntriesCancel> cancel,
+                                base::OnceCallback<void(ConfigEntriesRead)> callback) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
-  worker_.AsyncCall(&Worker::ReadEntries).WithArgs(file, notes_file, std::move(known)).Then(std::move(callback));
+  worker_.AsyncCall(&Worker::ReadEntries).WithArgs(file, notes_file, std::move(known), std::move(cancel)).Then(std::move(callback));
+}
+
+void ConfigService::NoteEntrySend(const std::string& file,
+                                  const base::FilePath& notes_file,
+                                  const std::optional<sync::EntryCheckpoint>& checkpoint,
+                                  const std::optional<fs::Identity>& read_from,
+                                  sync::EntryNoteChange change,
+                                  scoped_refptr<ConfigEntriesCancel> cancel,
+                                  base::OnceCallback<void(ConfigEntryNotes)> callback) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  worker_.AsyncCall(&Worker::NoteEntrySend).WithArgs(file, notes_file, checkpoint, read_from, std::move(change), std::move(cancel)).Then(std::move(callback));
 }
 
 void ConfigService::WriteEntries(const std::string& file,
                                  const base::FilePath& notes_file,
                                  ConfigEntriesRead read,
                                  std::vector<sync::EntryStep> steps,
+                                 scoped_refptr<ConfigEntriesCancel> cancel,
                                  base::OnceCallback<void(ConfigEntriesWritten)> callback) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
-  worker_.AsyncCall(&Worker::WriteEntries).WithArgs(file, notes_file, std::move(read), std::move(steps)).Then(std::move(callback));
+  worker_.AsyncCall(&Worker::WriteEntries).WithArgs(file, notes_file, std::move(read), std::move(steps), std::move(cancel)).Then(std::move(callback));
 }
 
 void ConfigService::ChangeEntryNotes(const base::FilePath& notes_file,

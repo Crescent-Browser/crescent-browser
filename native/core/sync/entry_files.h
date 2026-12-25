@@ -39,6 +39,9 @@ struct EntryFile {
   bool Usable() const { return state == EntryFileState::kReady || state == EntryFileState::kNotThere; }  // EntryPlanInput::usable, together with the quiet time
 };
 EntryFile ReadEntryFile(const fs::Folder& folder, const EntryAdapter& adapter);
+// Whether the entry of a kSend or kSendDeletion still is in `now` what it was in the file that the step was made from: the same value, or still absent. What the rest of the file says does
+// not matter. Asked right before each command: what was edited or undone since is not published.
+bool EntryStillAsPlanned(const crescent_crypto* crypto, const EntryFile& now, const EntryStep& step);
 
 enum class EntryWrite {
   kWritten,
@@ -58,6 +61,7 @@ struct EntryWriteResult {
   std::map<std::string, std::string> held;  // by row key: entries that could not be changed, with the reason (kEntryNotEditable)
   bool settled = true;                      // false: the notes still have the intent, and SettleEntryFile has to be called before the next plan
   std::string detail;                       // for a log: the step that failed
+  std::string text;                         // kWritten: what the file holds now, for the caller's quiet time and for the history of the config files
 };
 // `notes` change only when a save said that it was done. After one that failed the disk may hold either: read them again before the next step.
 // The save raises `count` in what it is given, and a file that was saved has that.
@@ -68,6 +72,10 @@ enum class EntryAside {
   kSave,      // a save of the person's that is not in place: kept for good, and the person is told
 };
 using SetEntryAside = std::function<bool(const std::string& name, EntryAside what)>;
+// Renews the folder's marker (NextEntryMarker) and puts the new one into `next`, the notes that are saved right after it. Called only when these have other bases, and only once the file has its new
+// text and the folder is flushed: the marker comes last, so a backup made in between has the new settings with the old marker, and is asked about when it is put back. The other way round it would
+// have the old settings with the new marker, and pass for the folder as it is. False: not renewed; the intent stays, and SettleEntryFile does it the next time.
+using MarkEntryFolder = std::function<bool(EntryNotes* next)>;
 
 // The notes on the disk, one file, for the one place that keeps them. It is written whole beside its name, flushed, given the name, and then the folder is flushed. A file that is not
 // there gives empty notes and kOk. False: not saved, or not known to be; the file is whole all the same, with the old notes or the new ones.
@@ -78,14 +86,24 @@ bool SaveEntryNotesFile(const fs::Folder& folder, const std::string& name, Entry
 // Carries out the kTake and kRemove steps of this file (others are ignored). `seen`: the read the plan was made from. `keep_copy` keeps a copy of the file as it is now (config-backups/)
 // and is called before anything is written; false stops the write. The new text is read back by the adapter first: every entry that changes must have its record's version, every other
 // one the version it had, and there may be no new warning. When a save at the last moment made it take the exchange back, what is left beside the file is settled at once (SettleEntryFile).
-// `config_folder`: the path `folder` was opened by, as BindEntryNotes gets it. The intent keeps it.
+// `config_folder`: the path `folder` was opened by, as BindEntryNotes gets it. The intent keeps it. `still_wanted` (may be empty) is asked right before the file is exchanged; false: nothing is
+// written, the outcome is kChanged and nothing of the write is left. It is not asked before a save of the person's is put back. `mark` may be empty (the notes are of no marked folder).
 EntryWriteResult WriteEntryFile(const fs::Folder& folder, const std::string& config_folder, const crescent_crypto* crypto, const EntryAdapter& adapter, const EntryFile& seen, const std::vector<EntryStep>& steps,
-                                const std::function<bool()>& keep_copy, const SetEntryAside& set_aside, const SaveEntryNotes& save_notes, EntryNotes* notes);
+                                const std::function<bool()>& keep_copy, const SetEntryAside& set_aside, const SaveEntryNotes& save_notes, EntryNotes* notes, const std::function<bool()>& still_wanted = nullptr,
+                                const MarkEntryFolder& mark = nullptr);
+
+// EntryIntent::folder_id. Empty when it cannot be told.
+std::string EntryFolderId(const fs::Folder& folder);
+// Whether `folder`, opened by the intent's path, is the very folder in which the write of `file` was begun: device and inode. The number of a device can be another one after a restart, which is just
+// when an intent is settled, so with the same inode one of the write's own files counts for it: that file has its inode and its time too.
+bool EntryIntentIsHere(const fs::Folder& folder, const std::string& file, const EntryIntent& intent);
 
 // Settles the intent of this file, when there is one. Two texts of the person's, one with the name and one beside it: which is the later cannot be told after a stop, so both are kept, every
 // entry of the file is unsure, and `set_aside` tells the person. `config_folder`: as for the write. False: it cannot be settled now (something could not
-// be read, moved or saved, or the folder is not there or not the one of the intent, which then stays), so nothing may be planned for this file.
+// be read, moved or saved, or the folder is not there or not the very one of the intent, which then stays as it is), so nothing may be planned for this file.
+// Settling exchanges the files too, to put a save back that the write had taken out. `still_wanted` (may be empty) is asked right before that, as for the write; false: nothing is exchanged, and the
+// intent stays for the next time. (WriteEntryFile does not ask again when it settles its own exchange: that only puts back what it had just taken out itself.)
 bool SettleEntryFile(const fs::Folder& folder, const std::string& config_folder, const crescent_crypto* crypto, const EntryAdapter& adapter, const SetEntryAside& set_aside, const SaveEntryNotes& save_notes,
-                     EntryNotes* notes);
+                     EntryNotes* notes, const std::function<bool()>& still_wanted = nullptr, const MarkEntryFolder& mark = nullptr);
 
 }  // namespace crescent::sync

@@ -1,6 +1,12 @@
 // Copyright 2026 Crescent Authors. MIT License.
 #include "crescent/config_entries.h"
 
+#include <errno.h>
+#include <sys/stat.h>
+
+#include <algorithm>
+#include <functional>
+#include <iterator>
 #include <utility>
 
 #include "base/files/file_util.h"
@@ -11,6 +17,7 @@
 #include "crescent/config_sync_files.h"
 #include <native/core/config/settings_map.h>
 #include <native/core/fs/fs.h>
+#include <native/core/sync/entry_host.h>
 #include <native/core/sync/providers/openssl_crypto.h>
 
 namespace crescent {
@@ -18,8 +25,12 @@ namespace crescent {
 namespace {
 
 constexpr char kNoAdapter[] = " has no entries that sync";
-constexpr char kFolderGone[] = "The config folder is not there, and a change was being written in it. Put the folder back, or make a new one.";
+constexpr char kFolderGone[] = "A change was being written in the config folder that had this name before. That folder is gone, so nothing syncs until you put it back: a save of yours may be in it.";
 constexpr char kFolderClosed[] = "The config folder could not be opened";
+constexpr char kFolderAway[] = "The config folder is not there, so nothing in it syncs. Put it back, or make a new one.";
+constexpr char kFolderReplaced[] = "Another config folder was put in the place of this one. It is looked at again shortly.";
+constexpr char kMarkerNotRead[] = "Crescent’s marker in the config folder (.sync-marker) could not be read, so it cannot be told which folder this is";
+constexpr char kMarkerNotWritten[] = "Crescent’s marker in the config folder (.sync-marker) could not be written. Is the folder read-only?";
 constexpr char kNotesNotKnown[] = "What Crescent remembers of your synced settings is missing or old, and it is not known yet what your other computers have";
 constexpr char kNotesNotSaved[] = "What Crescent remembers of your synced settings could not be saved";
 
@@ -51,11 +62,11 @@ class NotesFile {
   fs::Folder folder_;
 };
 
-// Moves what a write left beside the file into config-backups/. `told` gets the sentence when it is a save of the person's.
-sync::SetEntryAside Aside(const base::FilePath& config_folder, const std::string& file, std::string* told) {
-  return [config_folder, file, told](const std::string& name, sync::EntryAside what) {
+// Moves what a write left beside the file into config-backups/ of `folder`, the open config folder, which outlives this. `told` gets the sentence when it is a save of the person's.
+sync::SetEntryAside Aside(const base::FilePath& config_folder, const std::string& file, const fs::Folder& folder, std::string* told) {
+  return [config_folder, file, &folder, told](const std::string& name, sync::EntryAside what) {
     const bool save = what == sync::EntryAside::kSave;
-    const std::string where = MoveToConfigBackups(config_folder, name, file, save ? ConfigMoved::kSave : ConfigMoved::kReplaced, base::Time::Now());
+    const std::string where = MoveToConfigBackups(config_folder, name, file, save ? ConfigMoved::kSave : ConfigMoved::kReplaced, base::Time::Now(), &folder);
     if (save && !where.empty()) {
       *told = file + " was saved twice while a change from your other computers was written, and Crescent cannot be sure which save is the later. One is in place, and the other is " + where;
     }
@@ -63,7 +74,130 @@ sync::SetEntryAside Aside(const base::FilePath& config_folder, const std::string
   };
 }
 
+std::string FreshId() { return base::ToLowerASCII(base::HexEncode(base::RandBytesAsVector(16))); }
+
+// Not only what is there: also what cannot be looked at, and what is in a folder that is not there now and may come back.
+bool MayBeThere(const std::string& file) {
+  struct stat found;
+  auto absent = [&found](const std::string& path) { return lstat(path.c_str(), &found) != 0 && (errno == ENOENT || errno == ENOTDIR); };
+  return !absent(file) || absent(base::FilePath(file).DirName().value());
+}
+
+bool GivenUp(const ConfigEntriesCancel* cancel) { return cancel && cancel->data.load(); }
+
+bool ChangesTheFile(const sync::EntryStep& step) { return step.action == sync::EntryStep::Action::kTake || step.action == sync::EntryStep::Action::kRemove; }
+
+// Puts the marker into the open `folder`, and never into one that has got its place since. False: `problem` says why. Then the notes are not saved: they would say that another one has it.
+bool Mark(const base::FilePath& config_folder, const fs::Folder& folder, const sync::RecordMarker& marker, std::string* problem) {
+  if (!WriteFolderMarker(folder, marker)) {
+    *problem = kMarkerNotWritten;
+    return false;
+  }
+  if (!FolderIsAt(folder, config_folder)) {
+    *problem = kFolderReplaced;
+    return false;
+  }
+  return true;
+}
+
+// Brings the notes to `place` and this folder, which stays open in `prepared_in`. False: `read` says why, and nothing was saved. `marker_after`: to be written into it once the notes are saved.
+bool Prepare(const base::FilePath& config_folder, const ConfigEntriesPlace& place, const std::vector<std::string>& rows, ConfigEntriesRead* read, fs::Folder* prepared_in,
+             std::optional<sync::RecordMarker>* marker_after) {
+  fs::OpenResult opened = fs::OpenResult::kFailed;
+  *prepared_in = fs::Folder::Open(config_folder.value(), &opened);
+  const fs::Folder& folder = *prepared_in;
+  if (!folder.ok() && opened != fs::OpenResult::kMissing) {
+    read->problem = kFolderClosed;
+    return false;
+  }
+  FolderMarkerRead marker;
+  if (folder.ok()) marker = ReadFolderMarker(folder);
+  if (marker.kind == FolderMarkerRead::Kind::kError) {
+    read->problem = kMarkerNotRead;
+    return false;
+  }
+  const sync::EntryPreparation prepared =
+      sync::PrepareEntryNotes(place.vault, place.device, config_folder.value(), place.told, folder.ok(), marker.Found(), FreshId(), rows, &read->notes);
+  switch (prepared.kind) {
+    case sync::EntryPreparation::Kind::kTell:
+      read->tell = prepared.left_behind;
+      return false;
+    case sync::EntryPreparation::Kind::kFolderGone:
+      read->problem = kFolderAway;
+      return false;
+    case sync::EntryPreparation::Kind::kReady:
+      break;
+  }
+  read->folder_changed = prepared.folder_changed;
+  if (prepared.folder_changed) {
+    *marker_after = prepared.marker;
+  } else if (prepared.marker && !Mark(config_folder, folder, *prepared.marker, &read->problem)) {
+    return false;
+  }
+  return true;
+}
+
+// The folder at the path now, and its marker. False: `problem` says why it cannot be told.
+bool OpenMarked(const base::FilePath& config_folder, fs::Folder* folder, std::optional<sync::RecordMarker>* found, std::string* problem) {
+  fs::OpenResult opened = fs::OpenResult::kFailed;
+  *folder = fs::Folder::Open(config_folder.value(), &opened);
+  if (!folder->ok() && opened != fs::OpenResult::kMissing) {
+    *problem = kFolderClosed;
+    return false;
+  }
+  if (!folder->ok()) return true;
+  const FolderMarkerRead marker = ReadFolderMarker(*folder);
+  if (marker.kind == FolderMarkerRead::Kind::kError) {
+    *problem = kMarkerNotRead;
+    return false;
+  }
+  *found = marker.Found();
+  return true;
+}
+
+// The marker comes last (sync::MarkEntryFolder): called when the file has its new text. Only into the very `folder` that was written into, with the marker it had.
+sync::MarkEntryFolder Marks(const base::FilePath& config_folder, const fs::Folder& folder, std::string* problem) {
+  return [config_folder, id = folder.Id(), problem](sync::EntryNotes* next) {
+    if (next->marker.empty()) return true;  // of a folder that was not there at the read: it is marked at the next one
+    fs::Folder now;
+    std::optional<sync::RecordMarker> found;
+    if (!OpenMarked(config_folder, &now, &found, problem) || !id || now.Id() != id || !sync::EntryMarkerHolds(*next, found)) return false;
+    const sync::RecordMarker marker = sync::NextEntryMarker(*next, found, FreshId());
+    if (!Mark(config_folder, now, marker, problem)) return false;
+    next->marker = marker;
+    return true;
+  };
+}
+
+// Only the notes that the checkpoint vouches for are changed, and only what was saved is given back.
+ConfigEntryNotes ChangeCheckedNotes(const base::FilePath& notes_file, const std::optional<sync::EntryCheckpoint>& checkpoint, const std::function<void(sync::EntryNotes*)>& change) {
+  ConfigEntryNotes changed;
+  const NotesFile kept(notes_file);
+  sync::EntryNotes on_disk;
+  changed.problem = kept.Load(&on_disk);
+  if (!changed.problem.empty()) return changed;
+  sync::EntryNotes next = on_disk;
+  if (sync::CheckEntryNotes(checkpoint, std::nullopt, std::string(), &next) != sync::EntryNotesCheck::kGood) {
+    changed.problem = kNotesNotKnown;
+    return changed;
+  }
+  change(&next);
+  if (next != on_disk && !kept.Save(&next)) {
+    changed.problem = kNotesNotSaved;
+    return changed;
+  }
+  changed.notes = std::move(next);
+  return changed;
+}
+
 }  // namespace
+
+ConfigEntriesPlace::ConfigEntriesPlace() = default;
+ConfigEntriesPlace::ConfigEntriesPlace(const ConfigEntriesPlace&) = default;
+ConfigEntriesPlace::ConfigEntriesPlace(ConfigEntriesPlace&&) = default;
+ConfigEntriesPlace& ConfigEntriesPlace::operator=(const ConfigEntriesPlace&) = default;
+ConfigEntriesPlace& ConfigEntriesPlace::operator=(ConfigEntriesPlace&&) = default;
+ConfigEntriesPlace::~ConfigEntriesPlace() = default;
 
 ConfigEntriesKnown::ConfigEntriesKnown() = default;
 ConfigEntriesKnown::ConfigEntriesKnown(const ConfigEntriesKnown&) = default;
@@ -97,36 +231,61 @@ std::unique_ptr<sync::EntryAdapter> ConfigEntryAdapter(const std::string& file) 
   return file == config::kSettingsFileName ? sync::MakeSettingsAdapter() : nullptr;
 }
 
-ConfigEntriesRead ReadConfigEntries(const base::FilePath& config_folder, const std::string& file, const base::FilePath& notes_file, const ConfigEntriesKnown& known) {
+ConfigEntriesRead ReadConfigEntries(const base::FilePath& config_folder, const std::string& file, const base::FilePath& notes_file, const ConfigEntriesKnown& known, ConfigSaves* saves,
+                                    const ConfigEntriesCancel* cancel) {
   ConfigEntriesRead read;
   const std::unique_ptr<sync::EntryAdapter> adapter = ConfigEntryAdapter(file);
   if (!adapter) {
     read.problem = file + kNoAdapter;
     return read;
   }
+  if (known.place) read.saves = saves->List(config_folder, file);
   const NotesFile kept(notes_file);
   read.problem = kept.Load(&read.notes);
   if (!read.problem.empty()) return read;
-  const std::string fresh_id = base::ToLowerASCII(base::HexEncode(base::RandBytesAsVector(16)));
-  switch (sync::CheckEntryNotes(known.checkpoint, known.rows, fresh_id, &read.notes)) {
+  const sync::EntryNotes on_disk = read.notes;
+  switch (sync::CheckEntryNotes(known.checkpoint, known.rows, FreshId(), &read.notes)) {
     case sync::EntryNotesCheck::kGood:
+    case sync::EntryNotesCheck::kFirstUse:
       break;
     case sync::EntryNotesCheck::kNotYet:
       read.problem = kNotesNotKnown;
       return read;
     case sync::EntryNotesCheck::kLost:
       read.notes_lost = true;
-      [[fallthrough]];
-    case sync::EntryNotesCheck::kFirstUse:
-      if (!kept.Save(&read.notes)) {
-        read.problem = kNotesNotSaved;
-        return read;
-      }
       break;
   }
+  // Before anything is changed for it: the folder at the path is the very one that the write was begun in.
+  if (const auto intent = read.notes.intents.find(file); intent != read.notes.intents.end() && intent->second.folder == config_folder.value()) {
+    fs::OpenResult opened = fs::OpenResult::kFailed;
+    const fs::Folder folder = fs::Folder::Open(config_folder.value(), &opened);
+    if (folder.ok() && !sync::EntryIntentIsHere(folder, file, intent->second)) {
+      read.problem = kFolderGone;
+      return read;
+    }
+  }
+  fs::Folder prepared_in;
+  std::optional<sync::RecordMarker> marker_after;
+  if (known.place) {
+    if (!known.rows) {
+      read.problem = kNotesNotKnown;
+      return read;
+    }
+    if (!Prepare(config_folder, *known.place, *known.rows, &read, &prepared_in, &marker_after)) return read;
+    std::ranges::copy_if(known.place->told, std::back_inserter(read.left), &MayBeThere);
+  }
+  if (read.notes != on_disk && !kept.Save(&read.notes)) {
+    read.problem = kNotesNotSaved;
+    return read;
+  }
+  if (marker_after && !Mark(config_folder, prepared_in, *marker_after, &read.problem)) return read;
   if (!read.notes.config_folder.empty() && read.notes.config_folder != config_folder.value()) return read;  // not settled: what they know is of another folder
   fs::OpenResult opened = fs::OpenResult::kFailed;
   const fs::Folder folder = fs::Folder::Open(config_folder.value(), &opened);
+  if (known.place && (folder.ok() || opened == fs::OpenResult::kMissing) && folder.Id() != prepared_in.Id()) {  // the notes were brought to the one that was there a moment ago
+    read.problem = kFolderReplaced;
+    return read;
+  }
   if (opened == fs::OpenResult::kMissing) {
     // No folder yet: no file. With an intent there was one, and it may come back with what the write left.
     read.settled = !read.notes.intents.contains(file);
@@ -139,7 +298,8 @@ ConfigEntriesRead ReadConfigEntries(const base::FilePath& config_folder, const s
     return read;
   }
   const sync::providers::OpenSslCrypto crypto;
-  read.settled = sync::SettleEntryFile(folder, config_folder.value(), crypto.table(), *adapter, Aside(config_folder, file, &read.set_aside), [&kept](sync::EntryNotes* next) { return kept.Save(next); }, &read.notes);
+  read.settled = sync::SettleEntryFile(folder, config_folder.value(), crypto.table(), *adapter, Aside(config_folder, file, folder, &read.set_aside), [&kept](sync::EntryNotes* next) { return kept.Save(next); }, &read.notes,
+                                       [cancel] { return !GivenUp(cancel); }, Marks(config_folder, folder, &read.problem));
   if (read.settled) read.file = sync::ReadEntryFile(folder, *adapter);
   return read;
 }
@@ -148,27 +308,61 @@ ConfigEntriesWritten WriteConfigEntries(const base::FilePath& config_folder,
                                         const std::string& file,
                                         const base::FilePath& notes_file,
                                         const ConfigEntriesRead& read,
-                                        const std::vector<sync::EntryStep>& steps) {
+                                        const std::vector<sync::EntryStep>& steps,
+                                        const ConfigEntriesCancel* cancel) {
   ConfigEntriesWritten written;
+  if (GivenUp(cancel)) {
+    written.result.outcome = sync::EntryWrite::kChanged;
+    written.result.detail = "the pass that planned this was given up";
+    return written;
+  }
   const std::unique_ptr<sync::EntryAdapter> adapter = ConfigEntryAdapter(file);
   if (!adapter) {
     written.problem = file + kNoAdapter;
     return written;
   }
   const NotesFile kept(notes_file);
-  written.problem = kept.Load(&written.notes);
+  sync::EntryNotes on_disk;
+  written.problem = kept.Load(&on_disk);
   if (!written.problem.empty()) return written;
-  written.result.settled = !written.notes.intents.contains(file);
+  written.result.settled = !on_disk.intents.contains(file);
   if (!read.settled || !written.result.settled) {
     written.result.outcome = sync::EntryWrite::kUnsettled;
     return written;
   }
-  if (written.notes != read.notes) {
+  if (on_disk != read.notes) {
     written.result.outcome = sync::EntryWrite::kChanged;
     written.result.detail = "the notes changed since the plan was made";
     return written;
   }
+  written.notes = std::move(on_disk);  // the ones that were checked at the read
+  fs::OpenResult opened = fs::OpenResult::kFailed;
+  fs::Folder folder = fs::Folder::Open(config_folder.value(), &opened);
+  if (folder.ok() ? !read.file.folder || folder.Id() != read.file.folder : read.file.folder && opened == fs::OpenResult::kMissing) {
+    written.result.outcome = sync::EntryWrite::kChanged;
+    written.result.detail = "the config folder came or went since the plan was made";
+    return written;
+  }
   sync::EntryNotes planned = written.notes;
+  // (Notes without a marker are of a folder that was not there at the read. It is marked at the next one.)
+  const bool moves = sync::EntryBasesMove(steps, planned);
+  if (folder.ok() && !planned.marker.empty() && (moves || std::ranges::any_of(steps, &ChangesTheFile))) {
+    const FolderMarkerRead marker = ReadFolderMarker(folder);
+    if (marker.kind == FolderMarkerRead::Kind::kError) {
+      written.problem = kMarkerNotRead;
+      return written;
+    }
+    if (!sync::EntryMarkerHolds(planned, marker.Found())) {
+      written.result.outcome = sync::EntryWrite::kChanged;
+      written.result.detail = "the config folder is another one since the plan was made";
+      return written;
+    }
+    // Only for what is in step already. What is written into the file has its own one, after the file.
+    if (moves) {
+      planned.marker = sync::NextEntryMarker(planned, marker.Found(), FreshId());
+      if (!Mark(config_folder, folder, planned.marker, &written.problem)) return written;
+    }
+  }
   sync::NoteEntryPlan(steps, &planned);
   if (planned != written.notes) {
     if (!kept.Save(&planned)) {
@@ -177,11 +371,8 @@ ConfigEntriesWritten WriteConfigEntries(const base::FilePath& config_folder,
     }
     written.notes = std::move(planned);
   }
-  fs::OpenResult opened = fs::OpenResult::kFailed;
-  fs::Folder folder = fs::Folder::Open(config_folder.value(), &opened);
-  if (folder.ok() ? !read.file.folder : read.file.folder && opened == fs::OpenResult::kMissing) {
-    written.result.outcome = sync::EntryWrite::kChanged;
-    written.result.detail = "the config folder came or went since the plan was made";
+  if (std::ranges::none_of(steps, &ChangesTheFile)) {  // and no folder is made for nothing
+    written.result.outcome = sync::EntryWrite::kNothing;
     return written;
   }
   if (opened == fs::OpenResult::kMissing && base::CreateDirectory(config_folder)) folder = fs::Folder::Open(config_folder.value(), &opened);
@@ -190,30 +381,63 @@ ConfigEntriesWritten WriteConfigEntries(const base::FilePath& config_folder,
     return written;
   }
   const sync::providers::OpenSslCrypto crypto;
+  std::string not_marked;  // the read that settles it says it, if it still is so then
   written.result = sync::WriteEntryFile(
-      folder, config_folder.value(), crypto.table(), *adapter, read.file, steps, [&] { return KeepConfigCopy(config_folder, file, base::Time::Now()).Ok(); },
-      Aside(config_folder, file, &written.set_aside), [&kept](sync::EntryNotes* next) { return kept.Save(next); }, &written.notes);
+      folder, config_folder.value(), crypto.table(), *adapter, read.file, steps, [&] { return KeepConfigCopy(config_folder, file, base::Time::Now(), &folder).Ok(); },
+      Aside(config_folder, file, folder, &written.set_aside), [&kept](sync::EntryNotes* next) { return kept.Save(next); }, &written.notes,
+      [cancel] { return !GivenUp(cancel); }, Marks(config_folder, folder, &not_marked));
   return written;
 }
 
+ConfigEntryNotes NoteConfigEntrySend(const base::FilePath& config_folder,
+                                     const std::string& file,
+                                     const base::FilePath& notes_file,
+                                     const std::optional<sync::EntryCheckpoint>& checkpoint,
+                                     const std::optional<fs::Identity>& read_from,
+                                     const sync::EntryNoteChange& change,
+                                     const ConfigEntriesCancel* cancel) {
+  ConfigEntryNotes noted;
+  const std::unique_ptr<sync::EntryAdapter> adapter = ConfigEntryAdapter(file);
+  if (!adapter) {
+    noted.problem = file + kNoAdapter;
+    return noted;
+  }
+  fs::Folder folder;
+  std::optional<sync::RecordMarker> found;
+  if (!OpenMarked(config_folder, &folder, &found, &noted.problem)) return noted;
+  const sync::providers::OpenSslCrypto crypto;
+  bool holds = false;
+  noted = ChangeCheckedNotes(notes_file, checkpoint, [&](sync::EntryNotes* notes) {
+    holds = sync::EntrySendHolds(crypto.table(), *adapter, folder, found, read_from, change.step, *notes) && !GivenUp(cancel);
+    if (holds) sync::ChangeEntryNote(change, notes);
+  });
+  if (noted.problem.empty() && !holds) {
+    noted.changed = true;
+    noted.notes = sync::EntryNotes();
+  }
+  return noted;
+}
+
+std::function<bool()> ConfigEntryStillSends(const base::FilePath& config_folder,
+                                            const std::string& file,
+                                            const std::optional<fs::Identity>& read_from,
+                                            const sync::RecordMarker& marker,
+                                            const sync::EntryStep& step,
+                                            scoped_refptr<ConfigEntriesCancel> cancel) {
+  return [config_folder, file, read_from, marker, step, cancel] {
+    if (GivenUp(cancel.get())) return false;
+    const std::unique_ptr<sync::EntryAdapter> adapter = ConfigEntryAdapter(file);
+    fs::Folder folder;
+    std::optional<sync::RecordMarker> found;
+    std::string problem;
+    if (!adapter || !OpenMarked(config_folder, &folder, &found, &problem)) return false;
+    const sync::providers::OpenSslCrypto crypto;
+    return sync::EntryLastLook(crypto.table(), *adapter, folder, found, read_from, step, marker);
+  };
+}
+
 ConfigEntryNotes ChangeConfigEntryNotes(const base::FilePath& notes_file, const std::optional<sync::EntryCheckpoint>& checkpoint, base::OnceCallback<void(sync::EntryNotes* notes)> change) {
-  ConfigEntryNotes changed;
-  const NotesFile kept(notes_file);
-  changed.problem = kept.Load(&changed.notes);
-  if (!changed.problem.empty()) return changed;
-  sync::EntryNotes next = changed.notes;
-  if (sync::CheckEntryNotes(checkpoint, std::nullopt, std::string(), &next) != sync::EntryNotesCheck::kGood) {
-    changed.problem = kNotesNotKnown;
-    return changed;
-  }
-  std::move(change).Run(&next);
-  if (next == changed.notes) return changed;
-  if (kept.Save(&next)) {
-    changed.notes = std::move(next);
-  } else {
-    changed.problem = kNotesNotSaved;
-  }
-  return changed;
+  return ChangeCheckedNotes(notes_file, checkpoint, [&change](sync::EntryNotes* notes) { std::move(change).Run(notes); });
 }
 
 }  // namespace crescent

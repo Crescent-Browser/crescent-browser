@@ -8,6 +8,7 @@
 
 #include "base/command_line.h"
 #include "base/functional/bind.h"
+#include "base/functional/callback_helpers.h"
 #include "base/no_destructor.h"
 #include "base/path_service.h"
 #include "base/strings/string_split.h"
@@ -32,6 +33,10 @@
 
 #if BUILDFLAG(IS_MAC)
 #include "crescent/desktop_sync_join.h"
+#include "crescent/mac_sync.h"
+#endif
+#if !BUILDFLAG(IS_WIN)
+#include "crescent/entry_sync_host.h"
 #endif
 
 namespace crescent {
@@ -39,6 +44,9 @@ namespace crescent {
 namespace {
 
 constexpr char kMemoryFileName[] = "Crescent Theme Sync.json";
+#if !BUILDFLAG(IS_WIN)
+constexpr char kEntryNotesFileName[] = "Crescent Entry Sync.json";
+#endif
 constexpr char kQaLinkPrefix[] = "@link=";
 
 class ThemeSync {
@@ -90,12 +98,29 @@ class ThemeSync {
     keeper.move_blocked = base::BindRepeating([](ThemeSync* self) { return self->host_ && self->host_->MoveBlocks(); }, base::Unretained(this));
     link_ = std::make_unique<ConfigSyncLink>(std::move(keeper));
     devices_changes_ = link_->Subscribe(base::BindRepeating(&ThemeSync::Changed, base::Unretained(this)));
+#if !BUILDFLAG(IS_WIN)
+    EntrySyncHost::Options entries;
+    entries.place = base::BindRepeating(&ThemeSync::EntryPlaceNow, base::Unretained(this));
+    entries.call = base::BindRepeating(&AskTheVaultWhile);
+    entries.config = base::BindRepeating(&ConfigService::Get);
+    entries.local_state = local;
+    entries.notes_file = user_data.AppendASCII(kEntryNotesFileName);
+    entries_ = std::make_unique<EntrySyncHost>(std::move(entries));
+    entry_changes_ = entries_->Subscribe(base::BindRepeating(&ThemeSync::Changed, base::Unretained(this)));
+    // A move holds the Hub here (PhoneSync::SetMoveHold), or pauses the pairing of a joined computer (MacSync::PauseForMove), and both say so before they queue the freeze: what still waits in a
+    // queue for the pass is not done then. So it is with the other reasons a place is held for: the Hub goes off, or this computer has not pulled lately.
+    hub_changes_ = phone_sync::PhoneSync::Get()->Subscribe(base::BindRepeating(&EntrySyncHost::PlaceMayHaveChanged, base::Unretained(entries_.get())));
+#if BUILDFLAG(IS_MAC)
+    pairing_changes_ = mac_sync::MacSync::Get()->Subscribe(base::BindRepeating(&EntrySyncHost::PlaceMayHaveChanged, base::Unretained(entries_.get())));
+#endif
+#endif
     // The host tells only of a change, and its first view is the default one: with the switch off and a link stored (a restart, no Hub yet) nothing would ever be said, and
     // config-status.json would have no configSync although an owner is stored (5.4). Said once here.
     Changed();
     prefs_.Init(local);
     // At once, also while a pass runs: the host remembers that sync was off.
     prefs_.Add(kSyncThemesPref, base::BindRepeating(&ThemeSync::SwitchOrLinkChanged, base::Unretained(this)));
+    prefs_.Add(kSyncCustomizationsPref, base::BindRepeating(&ThemeSync::SwitchOrLinkChanged, base::Unretained(this)));
     prefs_.Add(kConfigSyncPref, base::BindRepeating(&ThemeSync::SwitchOrLinkChanged, base::Unretained(this)));
     // The config folder's watcher: a theme saved, changed or removed is looked at now, not at the next poll.
     config_changes_ = config->Subscribe(base::BindRepeating(&ThemeSync::Look, base::Unretained(this)));
@@ -110,6 +135,9 @@ class ThemeSync {
     share_changes_ = phone_sync::ShareStore::Get()->Subscribe(base::BindRepeating(&ThemeSync::ShareMayHaveChanged, base::Unretained(this)));
     host_->Start();
     link_->Start();
+#if !BUILDFLAG(IS_WIN)
+    entries_->Look();
+#endif
   }
 
   ThemeSyncHost::View view() const { return host_ ? host_->view() : made_up_; }
@@ -127,6 +155,12 @@ class ThemeSync {
     }
   }
   bool made_up() const { return !host_ && made_up_.on; }
+#if !BUILDFLAG(IS_WIN)
+  sync::EntryView entries() const { return entries_ ? entries_->view() : sync::EntryView(); }
+  base::RepeatingClosure AnswerEntries(std::vector<sync::EntryShown> asked, bool use_here) {
+    return entries_ ? entries_->AnswerTo(std::move(asked), use_here) : base::DoNothing();
+  }
+#endif
   void Move(const sync::ConfigParty& named, base::OnceCallback<void(ThemeSyncHost::MoveResult)> done) {
     // The made-up QA view writes nothing.
     if (!host_) {
@@ -136,6 +170,7 @@ class ThemeSync {
     // Before the in-memory owner changes: a pass already asking the vault must not publish on the answer.
     if (link_) link_->Cancel();
     host_->MoveToParty(named, base::BindOnce(&ThemeSync::Moved, base::Unretained(this), std::move(done)));
+    LookAtEntries();  // it stands still while the Move runs, and a write of its that is still queued is not made
   }
   ConfigLinkTextInput LinkText(const ThemeSyncHost::View& view, const std::string& profile_account_id) const {
     ConfigLinkTextInput input;
@@ -143,6 +178,8 @@ class ThemeSync {
     input.newer = view.link_newer;
     input.party_has_account = !view.party_account.empty();
     input.move_unconfirmed = view.move_unconfirmed;
+    input.themes = view.on;
+    input.customizations = view.link_on;
     if (made_up()) {
       input.first = base::UTF8ToUTF16(made_up_first_);
       input.now = base::UTF8ToUTF16(made_up_now_);
@@ -157,11 +194,33 @@ class ThemeSync {
  private:
   void Look() {
     if (host_) host_->Look();
+    LookAtEntries();
   }
+
+  void LookAtEntries() {
+#if !BUILDFLAG(IS_WIN)
+    if (entries_) entries_->Look();
+#endif
+  }
+
+#if !BUILDFLAG(IS_WIN)
+  // Entry sync judges the link itself, as stored now, and never writes it: ThemeSyncHost adopts, refreshes and moves it.
+  sync::EntryPlace EntryPlaceNow() const {
+    const ThemeSyncHost::Place here = WhereThisComputerStands();
+    sync::EntryPlace place;
+    place.on = here.link_on;
+    place.available = here.available;
+    place.held = here.held || !host_ || host_->HoldsForFreshPull(here) || host_->MoveBlocks();
+    place.owner = ReadConfigLink(g_browser_process->local_state());
+    place.party = PartyNow();
+    return place;
+  }
+#endif
 
   void Moved(base::OnceCallback<void(ThemeSyncHost::MoveResult)> done, ThemeSyncHost::MoveResult result) {
     // Confirmed, refused or failed. A Move that is still blocking (the disk did not confirm it) leaves the keeper cancelled; every other ending starts it again.
     if (link_ && host_ && !host_->MoveBlocks()) link_->Look();
+    LookAtEntries();
     std::move(done).Run(result);
   }
 
@@ -174,6 +233,7 @@ class ThemeSync {
   void PartyMayHaveChanged() {
     if (host_) host_->PartyMayHaveChanged();
     if (link_) link_->Look();
+    LookAtEntries();
   }
 
   // The share file has been read, or the person renamed this computer: the record's name is looked at again.
@@ -189,6 +249,12 @@ class ThemeSync {
     changes_ = {};
     devices_changes_ = {};
     share_changes_ = {};
+#if !BUILDFLAG(IS_WIN)
+    hub_changes_ = {};
+    pairing_changes_ = {};
+    entry_changes_ = {};
+    entries_.reset();
+#endif
     link_.reset();
     host_.reset();
   }
@@ -230,11 +296,13 @@ class ThemeSync {
         }
       }
       config->SetThemeSyncReport(std::move(report));
-      // Listed while a link is stored or the switch is on; the last judgement, or "none" when nothing has been judged (the switch is off, or no Hub answered).
+      ReportEntries(config);
+      // Listed while a link is stored or a switch is on; the last judgement, or "none" when nothing has been judged (the switch is off, or no Hub answered).
       const PrefService* local = g_browser_process->local_state();
-      if (view.on || ReadConfigLink(local).kind != sync::ConfigOwnerRead::Kind::kAbsent) {
+      const bool on = view.on || view.link_on;
+      if (on || ReadConfigLink(local).kind != sync::ConfigOwnerRead::Kind::kAbsent) {
         config::ConfigSyncReport sync_report;
-        sync_report.link = view.on ? LinkName(view.link) : "none";
+        sync_report.link = on ? LinkName(view.link) : "none";
         if (link_) {
           for (const auto& [id, record] : link_->devices()) {
             sync_report.devices.push_back(config::ConfigSyncReport::Device{id, record.os, ConfigSyncLink::RecordName(record.name), record.cfg, record.on});
@@ -246,6 +314,33 @@ class ThemeSync {
       }
     }
     subscribers_.Notify();
+  }
+
+  // config-status.json's entrySync: ids and reasons, no value, no account and no path (the files of EntryView::left are shown in Settings only).
+  void ReportEntries(ConfigService* config) {
+#if !BUILDFLAG(IS_WIN)
+    if (!entries_) return;
+    const sync::EntryView& view = entries_->view();
+    std::optional<config::EntrySyncReport> report;
+    if (view.on) {
+      report.emplace();
+      for (const sync::EntryShown& entry : view.entries) report->entries.push_back({entry.id, entry.synced, entry.reason, sync::EntryReasonText(entry.reason, entry.id)});
+      for (const sync::EntryShown& entry : sync::EntriesAsked(view, sync::EntryStep::Question::kDiffers)) report->differs.push_back(entry.id);
+      for (const sync::EntryShown& entry : sync::EntriesAsked(view, sync::EntryStep::Question::kGone)) report->gone.push_back(entry.id);
+      report->problem = view.problem;
+      const ThemeSyncHost::View& themes = host_->view();
+      if (themes.move_unconfirmed || view.paused) {
+        ConfigLinkTextInput paused;
+        paused.themes = false;
+        paused.customizations = true;
+        paused.state = themes.link == sync::ConfigLinkState::kUnknown ? themes.link : sync::ConfigLinkState::kOther;
+        paused.newer = themes.link_newer;
+        paused.move_unconfirmed = themes.move_unconfirmed;
+        report->problem = base::UTF16ToUTF8(ConfigLinkTextsFor(paused).note);
+      }
+    }
+    config->SetEntrySyncReport(std::move(report));
+#endif
   }
 
   void MakeUp(const std::string& spec) {
@@ -291,6 +386,11 @@ class ThemeSync {
   bool started_ = false;
   std::unique_ptr<ThemeSyncHost> host_;
   std::unique_ptr<ConfigSyncLink> link_;  // this computer's record and the list of computers (config_sync_link.h)
+#if !BUILDFLAG(IS_WIN)
+  std::unique_ptr<EntrySyncHost> entries_;  // "Sync my customizations"
+  base::CallbackListSubscription entry_changes_;
+  base::CallbackListSubscription hub_changes_, pairing_changes_;  // the Hub here, and the sync of a joined computer
+#endif
   ThemeSyncHost::View made_up_;
   std::string made_up_first_, made_up_now_;  // the QA view's emails
   PrefChangeRegistrar prefs_;
@@ -323,6 +423,20 @@ std::u16string ThemeSyncUnavailableReason() {
   if (!WhereThisComputerStands().available) return u"To sync themes, turn on your personal Hub, or connect this computer to one.";
   return std::u16string();
 }
+
+#if !BUILDFLAG(IS_WIN)
+sync::EntryView EntrySyncState() { return ThemeSync::Get().entries(); }
+
+std::u16string EntrySyncUnavailableReason() {
+  const ConfigService* config = ConfigService::Get();
+  if (config && config->safe_mode_on()) return u"Crescent is in safe mode, so your customizations don’t sync.";
+  if (!MayWriteThemes() || config->persons_folder_elsewhere()) return u"This copy of Crescent doesn’t change your config folder, so it can’t sync customizations.";
+  if (!WhereThisComputerStands().available) return u"To sync customizations, turn on your personal Hub, or connect this computer to one.";
+  return std::u16string();
+}
+
+base::RepeatingClosure EntrySyncAnswer(std::vector<sync::EntryShown> asked, bool use_here) { return ThemeSync::Get().AnswerEntries(std::move(asked), use_here); }
+#endif
 
 ConfigLinkTextInput ThemeSyncLinkText(const ThemeSyncHost::View& view, const std::string& profile_account_id) {
   return ThemeSync::Get().LinkText(view, profile_account_id);

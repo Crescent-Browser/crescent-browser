@@ -9,6 +9,7 @@
 #define CRESCENT_PHONE_SYNC_H_
 
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <memory>
 #include <optional>
@@ -234,6 +235,9 @@ class PhoneSync : private ProfileDeletionObserver {
   bool IdleForMove() const;
   // One of DesktopHub::Call's actions on the running Hub, for HubMove (the answer is the Hub's JSON text; NOT_RUNNING when it is off).
   void CallHub(const std::string& action, const std::string& args_json, base::OnceCallback<void(std::string)> reply) { Call(action, args_json, std::move(reply)); }
+  // The same for a caller who can give it up: `still_wanted` (may be empty) is asked on the Hub's own sequences, before the call and right before an entry's command is made
+  // (SyncHubService::CallWhile). Once it is false nothing is asked, and the answer is NOT_WANTED.
+  void CallHubWhile(const std::string& action, const std::string& args_json, std::function<bool()> still_wanted, base::OnceCallback<void(std::string)> reply);
   // The Hub is stopped for good for this run and its folder is left as it is (the files are the next step's): the old Hub of a move, once the account says another computer is the Hub.
   // `done(true)` once the Hub's files are closed (or it was not running).
   void StopForMove(base::OnceCallback<void(bool)> done);

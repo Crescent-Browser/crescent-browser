@@ -454,7 +454,11 @@ std::string SyncHubService::Routes() const {
 }
 
 std::string SyncHubService::Call(const std::string& action, const std::string& args_json) {
-  return CallWithLink(GetLink(), action, args_json);
+  return CallWithLink(GetLink(), action, args_json, nullptr);
+}
+
+std::string SyncHubService::CallWhile(const std::string& action, const std::string& args_json, const std::function<bool()>& still_wanted) {
+  return CallWithLink(GetLink(), action, args_json, still_wanted);
 }
 
 scoped_refptr<SyncHubService::Link> SyncHubService::GetLink() {
@@ -462,7 +466,7 @@ scoped_refptr<SyncHubService::Link> SyncHubService::GetLink() {
   return link_;
 }
 
-std::string SyncHubService::CallWithLink(scoped_refptr<Link> link, const std::string& action, const std::string& args_json) {
+std::string SyncHubService::CallWithLink(scoped_refptr<Link> link, const std::string& action, const std::string& args_json, const std::function<bool()>& still_wanted) {
   if (!link) {
     return kNotRunning;
   }
@@ -475,13 +479,13 @@ std::string SyncHubService::CallWithLink(scoped_refptr<Link> link, const std::st
         return "{\"error\":\"NO_ROUTE\",\"message\":\"this machine has no local-network address to put in a pairing code\",\"ok\":false}";
       }
       args->Set("routes", std::move(*routes));
-      return CallResolved(link, action, base::WriteJson(*args).value_or("{}"));
+      return CallResolved(link, action, base::WriteJson(*args).value_or("{}"), still_wanted);
     }
   }
-  return CallResolved(link, action, args_json);
+  return CallResolved(link, action, args_json, still_wanted);
 }
 
-std::string SyncHubService::CallResolved(scoped_refptr<Link> link, const std::string& action, const std::string& args_json) {
+std::string SyncHubService::CallResolved(scoped_refptr<Link> link, const std::string& action, const std::string& args_json, const std::function<bool()>& still_wanted) {
   DCHECK(!link->runner()->BelongsToCurrentThread()) << "an event callback must not call the service: post to your own sequence";
   struct Waiter {
     base::WaitableEvent done;
@@ -493,7 +497,7 @@ std::string SyncHubService::CallResolved(scoped_refptr<Link> link, const std::st
   // caller go.
   base::ScopedClosureRunner signal(base::BindOnce([](Waiter* w) { w->done.Signal(); }, raw));
   link->runner()->PostTask(FROM_HERE, base::BindOnce(
-                                          [](scoped_refptr<Link> link, std::string action, std::string args, Waiter* w, base::ScopedClosureRunner signal) {
+                                          [](scoped_refptr<Link> link, std::string action, std::string args, std::function<bool()> still_wanted, Waiter* w, base::ScopedClosureRunner signal) {
                                             State* state = link->state();
                                             sync::DesktopHub* hub = link->hub();
                                             if (!state || !hub) return;
@@ -504,10 +508,10 @@ std::string SyncHubService::CallResolved(scoped_refptr<Link> link, const std::st
                                               const bool hub_log = state->hub_file.TruncateLog();
                                               w->answer = device_log && hub_log ? "{\"ok\":true}" : "{\"error\":\"TRUNCATE_FAILED\",\"ok\":false}";
                                             } else {
-                                              w->answer = hub->CallText(action, args);
+                                              w->answer = hub->CallTextWhile(action, args, still_wanted);
                                             }
                                           },
-                                          link, action, args_json, raw, std::move(signal)));
+                                          link, action, args_json, still_wanted, raw, std::move(signal)));
   raw->done.Wait();  // the caller's thread must be one that may block (the header says so)
   return raw->answer;
 }

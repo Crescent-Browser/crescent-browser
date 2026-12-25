@@ -281,6 +281,21 @@ struct ThemeSyncReport {
   bool operator==(const ThemeSyncReport&) const = default;
 };
 
+// "Sync my customizations" (docs/plans/v0.2/entry-sync.md 6.2) as the browser last saw it; listed only while it is on. Ids and reasons, and never a value.
+struct EntrySyncReport {
+  struct Entry {
+    std::string id;  // "appearance.tab_size"
+    bool synced = false;
+    std::string reason = {};   // entry_sync.h's words; empty when there is nothing to say
+    std::string message = {};  // the reason in plain words
+    bool operator==(const Entry&) const = default;
+  };
+  std::vector<Entry> entries = {};
+  std::vector<std::string> differs = {}, gone = {};  // the ids of the two questions that wait for the person
+  std::string problem = {};                          // why nothing can be synced now, else empty
+  bool operator==(const EntrySyncReport&) const = default;
+};
+
 // Which account's computers this config folder syncs with (docs/plans/v0.2/sync-phase-1.md 5.4). Listed while a link is stored or a sync switch is on. It never holds an account id or
 // an email: only whether the link is in force.
 struct ConfigSyncReport {
@@ -356,6 +371,7 @@ struct StatusDocument {
   std::vector<MigrationResult> migrations = {};     // what this start's migrations did (migrations.h); not listed when none ran
   std::vector<ThemeStatus> themes = {};             // the themes as they were read, shipped and the person's own (theme_files.h); not listed when none were
   std::optional<ThemeSyncReport> theme_sync = std::nullopt;
+  std::optional<EntrySyncReport> entry_sync = std::nullopt;
   std::optional<ConfigSyncReport> config_sync = std::nullopt;  // not listed when not given
   std::optional<ThemedStatus> themed = std::nullopt;  // the theme templates and their targets (themed_status.h); not listed when the browser has not run a pass
   std::optional<SafeModeStatus> safe_mode = std::nullopt;  // listed only while safe mode is on (safe_mode.h)

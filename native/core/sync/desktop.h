@@ -135,10 +135,13 @@ class DesktopHub {
   //   "sync"        the desktop's outbox to the Hub, the journal to its tree
   // Every answer has "ok"; a refusal has "error" and may carry more.
   Json Call(const std::string& action, const Json& args);
+  // The same. `still_wanted` (may be empty) is asked by "entryCommand" alone, on this sequence, right before the command is made; false: nothing is made, and the answer is NOT_WANTED.
+  Json CallWhile(const std::string& action, const Json& args, const std::function<bool()>& still_wanted);
 
   // The same, with the arguments and the answer as JSON text: for a host whose own code is not built to unwind (the browser's). Text that is not a JSON object is
   // BAD_ARGS.
   std::string CallText(const std::string& action, const std::string& args_json);
+  std::string CallTextWhile(const std::string& action, const std::string& args_json, const std::function<bool()>& still_wanted);
 
   // Events as JSON text for such a host: `sink(kind, json)` with kind "pairing" ({pairingId,name,platform,checkNumber}: ask the person) or "changed" (the desktop's own tree
   // changed through the journal: {"changed":[ids],"conflicts":[..]}), and `log` lines. Put the result in Config::events.
@@ -180,7 +183,7 @@ class DesktopHub {
   Json Members() const;
   static Json MembersOf(const std::vector<Json>& records);  // [{"device","role"}..] of the records of a vault's membership chain, as the Hub or this computer's replica has them
   int64_t Now() const;
-  Json MakeEntry(const Json& args);  // the action "entryCommand"
+  Json MakeEntry(const Json& args, const std::function<bool()>& still_wanted);  // the action "entryCommand"
   Json Unopen(Json failure);  // back to not open, so a host can try again; returns `failure`
   bool KitIsRevoked(const Json& kit) const;
   bool DeviceStoreHoldsRows() const;

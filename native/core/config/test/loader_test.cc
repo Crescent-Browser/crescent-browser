@@ -473,6 +473,22 @@ void TestStatus() {
                                     "\"deletionWaiting\": [\"a\", \"b\"], \"problem\": \"a \\\"problem\\\"\"}") != std::string::npos,
           "each theme, what waits for the person and the problem: " + BuildStatusJson(doc));
   }
+  {  // entry sync: listed only while it is on
+    StatusDocument doc;
+    Check(BuildStatusJson(doc).find("entrySync") == std::string::npos, "no entry sync: not listed");
+    doc.entry_sync = EntrySyncReport();
+    Check(BuildStatusJson(doc).find("\"entrySync\": {\"entries\": []}") != std::string::npos, "on, with nothing to say");
+    doc.entry_sync->entries = {{"appearance.tab_size", true}, {"peek.dim", false, "HAS_MISTAKE", "A \"mistake\"."}};
+    doc.entry_sync->differs = {"sidebar.side", "peek.size"};
+    doc.entry_sync->gone = {"appearance.page_frame"};
+    doc.entry_sync->problem = "a \"problem\"";
+    doc.theme_sync = ThemeSyncReport();
+    doc.config_sync = ConfigSyncReport();
+    Check(BuildStatusJson(doc).find("\"themeSync\": {\"themes\": []},\n  \"entrySync\": {\"entries\": [{\"id\": \"appearance.tab_size\", \"synced\": true}, {\"id\": \"peek.dim\", \"synced\": false, "
+                                    "\"reason\": \"HAS_MISTAKE\", \"message\": \"A \\\"mistake\\\".\"}], \"differs\": [\"sidebar.side\", \"peek.size\"], \"gone\": [\"appearance.page_frame\"], "
+                                    "\"problem\": \"a \\\"problem\\\"\"},\n  \"configSync\"") != std::string::npos,
+          "each entry, the questions and the problem: " + BuildStatusJson(doc));
+  }
   {  // config sync: the link's state, listed only when given, never an account or an email
     StatusDocument doc;
     Check(BuildStatusJson(doc).find("configSync") == std::string::npos, "no config sync: not listed");

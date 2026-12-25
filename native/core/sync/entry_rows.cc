@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <iterator>
+#include <mutex>
 #include <set>
 #include <utility>
 
@@ -182,6 +183,21 @@ EntryVaultSize SizeOf(const State& state) {
   return size;
 }
 
+// The commands whose callers gave them up (HoldTo), by id, for as long as this process runs. When the taking back could not be saved, the command as it was made is in the queue again, and the
+// next look has to take it back too, whoever has the store open then: the Hub's computer or a joined one, or a replica that was opened anew. (An id is random, and there are few of them.)
+struct GivenUpHere {
+  std::mutex lock;
+  std::set<std::string> ids;
+};
+GivenUpHere& GivenUp() {
+  static GivenUpHere* const kAll = new GivenUpHere();
+  return *kAll;
+}
+bool WasGivenUp(const std::string& id) {
+  const std::lock_guard<std::mutex> guard(GivenUp().lock);
+  return GivenUp().ids.count(id) != 0;
+}
+
 bool Queued(const DeviceCore& core, const std::string& id) {
   const Replica* replica = core.replica();
   return replica && std::any_of(replica->pending().begin(), replica->pending().end(), [&id](const Replica::Pending& one) { return Str(one.command, "id") == id; });
@@ -308,7 +324,13 @@ bool EntryRows::Asks(const Json& command) const { return OnlyEntryRows(command);
 std::optional<Json> EntryRows::Instead(const Crypto& crypto, const Replica& replica, const Replica::Pending& waits) {
   // One that names other things too was made by nobody. The guard keeps it, as it keeps every command it does not know, and what else it holds is not thrown away here.
   if (!OnlyEntryRows(waits.command)) return std::nullopt;
-  const std::string why = RefusalOf(crypto, replica, waits), id = Str(waits.command, "id");
+  const std::string id = Str(waits.command, "id");
+  std::string why = RefusalOf(crypto, replica, waits);
+  if (why.empty() && held_wanted_ && id == held_id_ && !WasGivenUp(id) && !held_wanted_()) {
+    const std::lock_guard<std::mutex> guard(GivenUp().lock);
+    GivenUp().ids.insert(id);
+  }
+  if (why.empty() && WasGivenUp(id)) why = kEntryNotWanted;
   if (why.empty()) return std::nullopt;
   why_[id] = why;
   for (const std::string& key : EntryKeysOfCommand(waits.command)) {  // also of a kind that only a later build knows, which may run here again
@@ -349,6 +371,16 @@ std::string EntryRows::RefusalOf(const Crypto& crypto, const Replica& replica, c
   if (LastWrite(key, now) > waits.base_seq) return "STALE_RECORD";
   if (now && ReadUsableRow(crypto, key, now->value, now->scope).kind == EntryRecord::Kind::kUnsupported) return "STALE_RECORD";
   return EntryFits(SizeOf(state), now ? now->size : 0, key, *op.Get("value")) ? std::string() : std::string("VAULT_FULL");
+}
+
+void EntryRows::HoldTo(const std::string& id, std::function<bool()> still_wanted) {
+  held_id_ = id;
+  held_wanted_ = std::move(still_wanted);
+}
+void EntryRows::Release() { HoldTo(std::string(), nullptr); }
+void EntryRows::ForgetGivenUpForTesting() {
+  const std::lock_guard<std::mutex> guard(GivenUp().lock);
+  GivenUp().ids.clear();
 }
 
 std::string EntryRows::WhyTakenBack(const std::string& id) const {
@@ -655,7 +687,7 @@ bool TouchesEntryRows(const Json& ops) { return !EntryKeysOf(ops).empty(); }
 EntryCommandResult ReadEntryCommandAnswer(const std::string& answer) {
   // Every one of these is given before the command is made. Any other error may have come after it.
   static const std::set<std::string>* const kNotMade =
-      new std::set<std::string>{"BAD_ARGS", "WRONG_VAULT", "UNSAFE_OP", "NOT_READY", "NOT_LINKED", "NOT_CONNECTED", "DEVICE_REVOKED", "QUEUE_BUSY", "STALE_RECORD", "VAULT_FULL", "MOVING", "MOVE_IN_PROGRESS", "HUB_MOVED"};
+      new std::set<std::string>{"BAD_ARGS", "WRONG_VAULT", "UNSAFE_OP", "NOT_READY", "NOT_LINKED", "NOT_CONNECTED", "DEVICE_REVOKED", "QUEUE_BUSY", "STALE_RECORD", "VAULT_FULL", "MOVING", "MOVE_IN_PROGRESS", "HUB_MOVED", kEntryNotWanted};
   EntryCommandResult result;
   try {
     const Json json = ParseJson(answer);

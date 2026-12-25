@@ -14,7 +14,7 @@ The newest changes are first, by day. Each line has the time, the files and who 
 | a file edit | somebody saved the file: you in an editor, a script, a coding agent |
 | while Crescent was closed | the file was another one when Crescent started again |
 | Settings | you changed something in Crescent |
-| sync | [theme sync](themes.md#sync-your-themes) brought it |
+| sync | [theme sync](themes.md#sync-your-themes) or [your synced customizations](sync-customizations.md) brought it |
 | approval | you approved [code from elsewhere](code-from-elsewhere.md) |
 | update | a new version of Crescent changed a file, as [Updates](config-folder.md#updates) says |
 | undo | you took a change back |
@@ -36,7 +36,7 @@ Both show first what would be done, file by file. Nothing happens until you pres
 
 **Files that can run something** come at the end of the list, under a line of their own: hooks, scripts, a SuperBoost's script, and files that name a program. Read them before you agree. Such a file is always shown whole, as it would be after the undo, with the changed lines marked. A tab is shown as an arrow, and an arrow of the file itself as `\u{2192}`. If the file is too long for that, it is left as it is.
 
-Afterwards a window says for each file what was done, and where the file is that was there before: in [`config-backups/`](config-folder.md#config-backups-and-sync-marker) in your config folder. Nothing is deleted. The undo is a change in the list itself, so you can take it back too. If it could not be written into the list, the window says so first.
+Afterwards a window says for each file what was done, and where the file is that was there before: in [`config-backups/`](config-folder.md#config-backups-and-sync-marker) in your config folder. Nothing is deleted. The undo is a change in the list itself, so you can take it back too. If the file has a setting that [syncs](sync-customizations.md), the undo goes to your other computers, as an edit does. If it could not be written into the list, the window says so first.
 
 **An undo switches nothing on.** Crescent treats the files as if you had edited them:
 

@@ -929,7 +929,7 @@ Json DesktopHub::MembersOf(const std::vector<Json>& records) { return ActiveMemb
 
 // docs/plans/v0.2/entry-sync.md 1.4, on the Hub's own computer: the Hub is in this process, so being level with it takes the place of the pull. Nothing is sent before
 // the look: what waits is QUEUE_BUSY, whether or not the Hub would take it.
-Json DesktopHub::MakeEntry(const Json& args) {
+Json DesktopHub::MakeEntry(const Json& args, const std::function<bool()>& still_wanted) {
   EntryOrder order;
   if (const std::string refused = ReadEntryOrder(args, &order); !refused.empty()) return Failure(refused);
   if (order.vault != core_->vault()) return Failure("WRONG_VAULT", "the command was planned for another vault");
@@ -940,20 +940,26 @@ Json DesktopHub::MakeEntry(const Json& args) {
   const Json level = server_->Pull(Now());
   const Json* caught_up = level.Get("caughtUp");
   if (!IsOk(level) || !caught_up || !caught_up->as_bool()) return Failure("NOT_CONNECTED", StrOf(level, "error"));
+  if (still_wanted && !still_wanted()) return Failure(kEntryNotWanted, "the caller gave this command up");
   Json made = MakeEntryCommand(order, core_.get(), &entry_rows_);
   if (!IsOk(made)) return made;
   // It is durable from here on, so whatever becomes of the sync, the answer says that it was made.
+  entry_rows_.HoldTo(StrOf(made, "commandId"), still_wanted);  // the sync pulls once more before the Hub takes it
   bool confirmed = false;
   try {
     confirmed = complete(server_->Sync(Now()));
   } catch (...) {
     confirmed = false;
   }
+  entry_rows_.Release();
+  if (const std::string why = entry_rows_.WhyTakenBack(StrOf(made, "commandId")); !why.empty()) return Failure(why, "the command was taken back before the Hub had it");
   made.Set("state", confirmed ? "confirmed" : "waiting");
   return made;
 }
 
-Json DesktopHub::Call(const std::string& action, const Json& raw_args) {
+Json DesktopHub::Call(const std::string& action, const Json& raw_args) { return CallWhile(action, raw_args, nullptr); }
+
+Json DesktopHub::CallWhile(const std::string& action, const Json& raw_args, const std::function<bool()>& still_wanted) {
   if (!opened_) return Failure("NOT_READY");
   const Json args = ArgsOf(raw_args);
   try {
@@ -1138,7 +1144,7 @@ Json DesktopHub::Call(const std::string& action, const Json& raw_args) {
       if (!replica || core_->vault().empty() || (blocked && !blocked->is_null()) || (bootstrap && bootstrap->as_bool())) return Failure("NOT_READY");
       return EntryRecordsAnswer(*crypto_, core_->vault(), *replica, entry_rows_);
     }
-    if (action == "entryCommand") return MakeEntry(args);
+    if (action == "entryCommand") return MakeEntry(args, still_wanted);
     if (action == "iconRecords") {
       const Json status = core_->Status();
       const Json* blocked = status.Get("blocked");
@@ -1321,7 +1327,9 @@ Json DesktopHub::Call(const std::string& action, const Json& raw_args) {
   }
 }
 
-std::string DesktopHub::CallText(const std::string& action, const std::string& args_json) {
+std::string DesktopHub::CallText(const std::string& action, const std::string& args_json) { return CallTextWhile(action, args_json, nullptr); }
+
+std::string DesktopHub::CallTextWhile(const std::string& action, const std::string& args_json, const std::function<bool()>& still_wanted) {
   Json args;
   try {
     ParseOptions options;
@@ -1335,7 +1343,7 @@ std::string DesktopHub::CallText(const std::string& action, const std::string& a
   }
   if (!args.is_object()) return CanonicalJson(Failure("BAD_ARGS", "the arguments are not an object"));
   try {
-    return CanonicalJson(Call(action, args));
+    return CanonicalJson(CallWhile(action, args, still_wanted));
   } catch (...) {
     return CanonicalJson(Failure("INTERNAL"));
   }

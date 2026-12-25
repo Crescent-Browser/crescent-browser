@@ -29,12 +29,13 @@
 // that stops loading keeps its last good version (crescent/theme_files.h, LoadThemes).
 //
 // The user's folder is never written by anything except WriteValue/RemoveValue, ChangeKeybindings, CopyExample, ResetFile and SaveTheme (each asked for by the
-// person), WriteEntries (what arrives from the vault; nothing calls it yet) and the ReadEntries that settles one that was cut short, MoveShortcuts (the one-time move of the shortcuts Settings saved before), CarryOutUndo (which the person agreed to), the removal of temporary files its own writes left, the
+// person), WriteEntries (what arrives from the vault while "Sync my customizations" is on) and the ReadEntries that settles one that was cut short, MoveShortcuts (the one-time move of the shortcuts Settings saved before), CarryOutUndo (which the person agreed to), the removal of temporary files its own writes left, the
 // migrations of a new version (native/core/config/migrations.h, by their rules) and OpenFolder's creation of the empty folder: not by the loader, not by the
 // installation of an update (which replaces only the shipped defaults folder, read-only here).
 #ifndef CRESCENT_CONFIG_SERVICE_H_
 #define CRESCENT_CONFIG_SERVICE_H_
 
+#include <atomic>
 #include <map>
 #include <memory>
 #include <optional>
@@ -79,8 +80,12 @@ class PrefService;
 
 namespace crescent {
 
+namespace fs {
+struct Identity;
+}
 namespace sync {
 struct EntryCheckpoint;
+struct EntryNoteChange;
 struct EntryNotes;
 struct EntryStep;
 }  // namespace sync
@@ -402,6 +407,8 @@ class ConfigService {
   scoped_refptr<base::SequencedTaskRunner> file_runner() const { return file_runner_; }
   // What config-status.json says of theme sync; none while it is off.
   void SetThemeSyncReport(std::optional<config::ThemeSyncReport> report);
+  // The same of "Sync my customizations"; none while it is off.
+  void SetEntrySyncReport(std::optional<config::EntrySyncReport> report);
   // What config-status.json says of the account link (configSync.link; never an account or an email); none while no link is stored and no sync switch is on.
   void SetConfigSyncReport(std::optional<config::ConfigSyncReport> report);
   const std::string& folder_error() const { return options_.folder_error; }
@@ -450,18 +457,24 @@ class ConfigService {
   void WriteBoostZap(BoostZapChange change, BoostZapCallback callback);
 
 #if !BUILDFLAG(IS_WIN)
-  // ---- Entry sync (crescent/config_entries.h; docs/plans/v0.2/entry-sync.md). Nothing calls these yet. ----
+  // ---- Entry sync (crescent/config_entries.h; docs/plans/v0.2/entry-sync.md). Only crescent/entry_sync_host.h calls these. ----
   // They run on the file sequence and reply on the UI thread. `notes_file` holds the notes: each call reads them there, so one that is asked for before the answer to another arrived has
-  // what that one left. ReadEntries and WriteEntries are refused, with the reason in `problem`: a run that may not change the person's files (may_change_files()), a safe-mode
-  // start, a file whose entries do not sync, and what ResetFile calls a link: a linked file, a hard link, a linked config folder, a file or folder of another user.
+  // what that one left. ReadEntries and WriteEntries are refused, with the reason in `problem`: a run that may not change the person's files (may_change_files()), one with
+  // the config folder of another run (persons_folder_elsewhere()), a safe-mode start, a file whose entries do not sync, and what ResetFile calls a link: a linked file, a hard link, a linked config folder, a file or folder of another user.
   // Checks the notes against what the caller knows, settles a write of `file` that was cut short, and reads the file. After each answer the caller keeps `id` and `count` of its notes as the
-  // checkpoint for the next call.
-  void ReadEntries(const std::string& file, const base::FilePath& notes_file, ConfigEntriesKnown known, base::OnceCallback<void(ConfigEntriesRead)> callback);
+  // checkpoint for the next call; notes without an id say nothing of it. Refused as well once `cancel` is set (it may be null, here and below): nothing is changed then.
+  void ReadEntries(const std::string& file, const base::FilePath& notes_file, ConfigEntriesKnown known, scoped_refptr<base::RefCountedData<std::atomic<bool>>> cancel,
+                   base::OnceCallback<void(ConfigEntriesRead)> callback);
   // Takes over the notes of the plan that was made from `read`, and writes what it takes (sync::WriteEntryFile): a copy in config-backups/ first, then the exchange that keeps a save made in the meantime. "<file>.bak" is not
   // touched. The file is read again at once, as after a write of Settings'. The caller drops a take whose row has another journal number by now than the step (sync::EntryStep::record_seq),
-  // and plans the file again.
-  void WriteEntries(const std::string& file, const base::FilePath& notes_file, ConfigEntriesRead read, std::vector<sync::EntryStep> steps,
+  // and plans the file again. What was written is in the history as sync's own change. Nothing is written once `cancel` is set: that is
+  // looked at when the task runs and once more right before the exchange.
+  void WriteEntries(const std::string& file, const base::FilePath& notes_file, ConfigEntriesRead read, std::vector<sync::EntryStep> steps, scoped_refptr<base::RefCountedData<std::atomic<bool>>> cancel,
                     base::OnceCallback<void(ConfigEntriesWritten)> callback);
+  // Right before each command, and the command is made only with what it answers: looks at `file` once more, and notes the send when the setting still has the value, or still is absent, as in
+  // the step, in the folder and with the marker of the read (`read_from`: ConfigEntriesRead::file.folder). Else `changed`, and nothing is noted. Refused where WriteEntries is.
+  void NoteEntrySend(const std::string& file, const base::FilePath& notes_file, const std::optional<sync::EntryCheckpoint>& checkpoint, const std::optional<fs::Identity>& read_from,
+                     sync::EntryNoteChange change, scoped_refptr<base::RefCountedData<std::atomic<bool>>> cancel, base::OnceCallback<void(ConfigEntryNotes)> callback);
   // Reads the notes, runs `change` on them on the file sequence, and saves them. Not when they are missing or older than the checkpoint.
   void ChangeEntryNotes(const base::FilePath& notes_file, const std::optional<sync::EntryCheckpoint>& checkpoint, base::OnceCallback<void(sync::EntryNotes*)> change,
                         base::OnceCallback<void(ConfigEntryNotes)> callback);

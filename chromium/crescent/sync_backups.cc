@@ -144,7 +144,8 @@ base::FilePath NewBackupPath(const base::FilePath& backups, base::Time now) {
   return {};
 }
 
-void DropOldBackups(const base::FilePath& backups, const base::FilePath& made, size_t kept, Is kind, const std::vector<std::string>& holds, std::optional<base::Time> before) {
+void DropOldBackups(const base::FilePath& backups, const base::FilePath& made, size_t kept, Is kind, const std::vector<std::string>& holds, std::optional<base::Time> before,
+                    const fs::Folder* of) {
 #if BUILDFLAG(IS_POSIX)
   const std::optional<std::vector<BackupName>> listed = ListBackups(backups);
   if (!listed) return;
@@ -161,8 +162,9 @@ void DropOldBackups(const base::FilePath& backups, const base::FilePath& made, s
   if (names.size() <= kept) return;
   size_t over = names.size() - kept;
   fs::OpenResult opened = fs::OpenResult::kFailed;
-  const fs::Folder all = fs::Folder::Open(backups.value(), &opened);
-  if (!all.ok()) return;
+  const fs::Folder at_path = fs::Folder::Open(backups.value(), &opened);
+  if (!at_path.ok() || (of && (!of->Id() || of->Id() != at_path.Id()))) return;
+  const fs::Folder& all = of ? *of : at_path;
   for (const BackupName& name : names) {
     if (!over || (before && name.time >= Stamp(*before))) break;  // the oldest is first
     const base::FilePath path = backups.AppendASCII(name.text());
@@ -184,6 +186,7 @@ void DropOldBackups(const base::FilePath& backups, const base::FilePath& made, s
   (void)kind;
   (void)holds;
   (void)before;
+  (void)of;
 #endif
 }
 
