@@ -15,6 +15,7 @@
 //                                            written to the secrets file: the question window opens for the device that uses it, whose Allow button --crescent-join-prompt-qa=allow then presses), {"op":"new-profile"},
 //                                            {"op":"answer","profile","remove":true|false} (a held removal), and changes made as if by the person, in the first Profile
 //                                            unless "profile" names one (phone_sync_apply.h: QaEditAction): {"op":"create"|"rename"|"remove"|"move"|"order","type","id","parent","name"|"url","title","order"}.
+//                                            {"op":"move-space","id","profile","to"} moves a Space to another Profile as its menu does (phone_sync_apply.h: QaMoveSpace); the joined computer takes it too.
 //   --crescent-phone-sync-qa-state=<file>    What the browser has, who has joined and what waits for an answer, rewritten when it changes: {"nodes":[…],"devices":[{"name","platform"}],
 //                                            "held":[{"profile","removed"}]}. No open tabs.
 // The joined computer's edits file (mac_sync.cc: ProcessQaEdits) takes the same changes and answers, {"op":"choose","choice":"merge"|"keep"} and {"op":"own-state"}; before the choice is answered

@@ -4720,6 +4720,12 @@ void MacSync::ProcessQaEdits(std::string text) {
       AddHubProfile(StringOf(*edit, "remote"), window);
       continue;
     }
+    if (op == "move-space") {
+      std::map<std::string, std::string> folder_of;
+      for (const auto& [folder, remote] : links_) folder_of[remote] = folder;
+      Qa(base::DictValue().Set("event", "qa-move-space").Set("started", phone_sync::QaMoveSpace(*edit, ids, folder_of)));
+      continue;
+    }
     sync::ApplyAction action = phone_sync::QaEditAction(*edit);
     if (action.profile.empty()) action.profile = profile;
     if (own && action.parent.empty()) action.parent = first_space;

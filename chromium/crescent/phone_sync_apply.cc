@@ -944,6 +944,24 @@ std::vector<bool> ApplyToBrowser(const ApplyPlan& plan, const crescent::sync::Pu
   return RunApplyActions(plan, snapshot, [&executor](const ApplyAction& action) { return executor.Run(action); }, refused, limit);
 }
 
+bool QaMoveSpace(const base::DictValue& edit, const NodeIds& ids, const std::map<std::string, std::string>& folders) {
+  const std::string* space = edit.FindString("id");
+  const std::string* from = edit.FindString("profile");
+  const std::string* to = edit.FindString("to");
+  auto* manager = g_browser_process->profile_manager();
+  if (!space || !from || !to || !folders.contains(*from) || !folders.contains(*to) || !manager) return false;
+  const std::optional<std::string> raw = ids.RawId(*from, *space);
+  const base::FilePath source = manager->user_data_dir().Append(base::FilePath::FromUTF8Unsafe(folders.at(*from)));
+  BrowserWindowInterface* window = nullptr;
+  ForEachCurrentBrowserWindowInterfaceOrderedByActivation([&](BrowserWindowInterface* candidate) {
+    if (candidate->GetType() == BrowserWindowInterface::TYPE_NORMAL && !candidate->IsDeleteScheduled() && candidate->GetProfile()->GetPath() == source) window = candidate;
+    return !window;
+  });
+  if (!raw || !window) return false;
+  MoveSpaceToProfile(window, *raw, manager->user_data_dir().Append(base::FilePath::FromUTF8Unsafe(folders.at(*to))), base::DoNothing());
+  return true;
+}
+
 crescent::sync::ApplyAction QaEditAction(const base::DictValue& edit) {
   const auto text = [&edit](const char* key) {
     const std::string* value = edit.FindString(key);

@@ -343,6 +343,25 @@ async function main() {
     await inStep('the two libraries differ in the second Profile');
   });
 
+  // A Space moved between two Profiles is the same Space everywhere: gone from the one, whole in the other, on both computers, and no second one is made.
+  async function movedToTheOtherProfile(from, name) {
+    const going = id(), inside = id(), loose = id(), within = id();
+    await ask(from, [space(going, name), folder(inside, going, name + ' folder'), pin(loose, going, name + '-loose', name + ' loose'), pin(within, inside, name + '-within', name + ' within')]);
+    for (const side of [hub, client]) await sees(side, m => [going, inside, loose, within].every(i => m.has(i)), `the Space to move did not reach the ${side.name} browser`);
+    await inStep('the two libraries differ with the Space to move');
+    await ask(from, [{op: 'move-space', id: going, profile, to: secondProfile}]);
+    const whole = (m, all) => m.get(going)?.parent === secondProfile && m.get(inside)?.parent === going && m.get(loose)?.parent === going && m.get(within)?.parent === inside && all.filter(n => n.name === name).length === 1;
+    for (const side of [from, from === hub ? client : hub]) await sees(side, whole, `the Space did not move on the ${side.name} browser, or is there twice`, 180000).catch(async error => {
+      const all = await nodesOf(side);
+      throw Error(`${error.message}\n    ${JSON.stringify(all.filter(n => (n.name ?? '').startsWith(name) || (n.title ?? '').startsWith(name)).map(n => [n.id, n.parent, n.name ?? n.title]))}\n    first Profile ${profile}, second ${secondProfile}, Space ${going}`);
+    });
+    await pause(30000);  // (a round that brings one back comes a little later)
+    for (const side of [hub, client]) await sees(side, whole, `the Space is there twice a while later on the ${side.name} browser`, 1000);
+    await inStep('the two libraries differ after the Space moved');
+  }
+  await check('a Space moved to the other Profile on the Hub moves on the joined computer', () => movedToTheOtherProfile(hub, 'Moved on the Hub'));
+  await check('a Space moved to the other Profile on the joined computer moves on the Hub', () => movedToTheOtherProfile(client, 'Moved on the joined computer'));
+
   await check('both browsers quit and started again are still in step', async () => {
     const before = library(await nodesOf(hub));
     await quit(client);

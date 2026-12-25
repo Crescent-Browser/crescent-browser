@@ -3807,6 +3807,10 @@ bool PhoneSync::MakeQaHubEdit(const base::DictValue& edit) {
   const std::set<std::string> excluded = ExcludedFolders();
   std::map<std::string, std::string> seen;
   const crescent::sync::PublishSnapshot snapshot = CollectPublishSnapshot(&seen, &node_ids_, nullptr, &excluded);
+  if (op == "move-space") {
+    if (!QaMoveSpace(edit, node_ids_, profile_folders_)) LOG(WARNING) << "phone sync QA: a Space could not be moved";
+    return true;
+  }
   crescent::sync::ApplyAction action = QaEditAction(edit);
   // In the Profile the change names, else the first.
   for (const auto& node : snapshot.nodes) {
