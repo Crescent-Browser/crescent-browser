@@ -383,8 +383,8 @@ IN_PROC_BROWSER_TEST_F(SpaceMoveTest, NothingOfAMoveUnderWayIsDeleted) {
     DeleteProfileAfterConfirmation(browser()->GetWindow()->GetNativeWindow(), PathOf(folder), deleted.GetCallback());
     return deleted.Get();
   };
-  RemoveSpaceNow(source, work);
-  RemoveSpaceNow(target, adopted);
+  RemoveSpaceNow(source, work, removals::Why::kPersonDeleted, /*only_if_empty=*/false);
+  RemoveSpaceNow(target, adopted, removals::Why::kPersonDeleted, /*only_if_empty=*/false);
   // Nor is it made a folder of another Space, on either side: its tabs would then stay behind and be in both Profiles.
   ExportSpaceForTesting(source, work, HomeOf(from));
   ExportSpaceForTesting(target, adopted, HomeOf(to));

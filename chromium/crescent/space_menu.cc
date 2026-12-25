@@ -4088,7 +4088,7 @@ void RepairEntry(const MoveJournalEntry& entry, std::shared_ptr<base::ScopedClos
       for (const RetainedPin& pin : *kept)
         if (pin.space == entry.adopted) copies.push_back(pin.identity);
     }
-    for (const std::string& identity : PinsToForgetOnTakeBack(copies, old_pins)) ForgetRetainedPin(target, identity);
+    for (const std::string& identity : PinsToForgetOnTakeBack(copies, old_pins)) ForgetRetainedPin(target, identity, removals::Why::kMoveTakenBack);
     FlushPinSync();
   }
   // (the settlement's last holder ends the phone sync hold: the release is kept until it is dropped)
