@@ -528,7 +528,13 @@ const uiScenarios = {
     await B.picture('1-at-rest');
     if (binaryA !== binary) {
       const none = await B.hover('Tomato soup').then(() => false, () => true);
-      record('look', 'an older A is not asked: no “×” on its rows', none && !Object.keys((await vault()).settings).some(k => k.startsWith('closetab.')));
+      const can = Object.keys((await vault()).settings).filter(k => k.startsWith('closetab.can.')), device = (await rowOf(called('Tomato soup'))).held.device;
+      record('look', 'an older A is not asked: no “×” on its rows', none && !can.includes('closetab.can.' + device), can.length + ' that can');
+      // The records of the others are in the vault all the same: the older A keeps them, and goes on syncing past them.
+      const good = requestFor(await rowOf(called('Train times')));
+      put(good.key, good.value);
+      await listed(called('Seeds to buy'));
+      record('look', 'the older A goes on syncing with a request in the vault, and does nothing about it', !!await B.waitFor('Seeds to buy, on Study Mac', 60000).catch(() => false) && await isOpen(called('Train times')) && await unanswered(good.key));
       return;
     }
     record('look', 'no “×” at rest', !(await B.seen('Archive on Study Mac')));
