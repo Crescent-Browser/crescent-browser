@@ -43,6 +43,7 @@
 #include "chrome/app/chrome_command_ids.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/browser_commands.h"
+#include "chrome/browser/ui/tabs/crescent_stash.h"
 #include "chrome/browser/ui/tabs/split_tab_metrics.h"
 #include "chrome/browser/ui/tabs/tab_strip_model_delegate.h"
 #include "components/split_tabs/split_tab_visual_data.h"
@@ -56,6 +57,7 @@
 #include "crescent/folder_registry.h"
 #include "crescent/other_computers.h"
 #include "crescent/phone_sync_collector.h"
+#include "crescent/row_rename.h"
 #include "crescent/space_menu.h"
 #include "crescent/workspace_commands.h"
 #include "crescent/workspace_registry.h"
@@ -69,6 +71,8 @@
 #include "ui/gfx/geometry/point.h"
 #include "ui/gfx/geometry/rect.h"
 #include "ui/views/accessibility/view_accessibility.h"
+#include "ui/views/controls/textfield/textfield.h"
+#include "ui/views/view_utils.h"
 #include "url/gurl.h"
 #include "ui/views/view.h"
 #include "ui/views/widget/widget.h"
@@ -167,6 +171,16 @@ void CollectTabs(views::View* view, const std::string& target, base::ListValue& 
   for (views::View* child : view->children()) CollectTabs(child, target, out);
 }
 
+// The sidebar's name fields that show (crescent/row_rename.cc RenameField).
+std::vector<views::Textfield*> NameFields(views::View* view) {
+  std::vector<views::Textfield*> fields;
+  if (!view->GetVisible()) return fields;
+  if (std::string_view(view->GetClassName()) == "RenameField") fields.push_back(static_cast<views::Textfield*>(view));
+  for (views::View* child : view->children())
+    for (views::Textfield* field : NameFields(child)) fields.push_back(field);
+  return fields;
+}
+
 // Watches a window's compositor from just before a measured action: the tab rows at the end of every main frame, when frames were
 // committed and started, and when each was presented (times in ms from the action).
 class FrameRecorder : public ui::CompositorObserver {
@@ -239,6 +253,8 @@ class SidebarBench {
     std::string target;  // the token of the page the action was about
     int target_pinned = -1;  // whether the page in front when the action began is pinned when the recording ends (-1: gone)
     base::WeakPtr<tabs::TabInterface> tab;
+    int name_fields = -1;    // name fields still shown when the recording ends
+    std::string name_after;  // the name the page in front goes by then (empty: its own title)
     std::unique_ptr<FrameRecorder> frames;  // the rows frame by frame, for a step that asks (Step::frames)
     bool frames_open = false;
     base::OnceClosure next;
@@ -754,6 +770,24 @@ class SidebarBench {
           b->target_ = "t9999s0";
           return i % 2 == 1 || b->ActivateToken(b->target_);
         }, self), pin, true});
+    // Cmd+D while a name is being typed on the row: the name is saved, the field goes, and the row glides.
+    const auto rename = [self, pin](std::string name, std::string_view cls, std::string token) {
+      return Step{name, 1,
+          base::BindRepeating([](SidebarBench* b, std::string_view cls, std::string token, int) {
+            b->target_ = token;
+            if (!b->Hover(cls, token) || !b->Click(cls, token) || !b->window_ || !b->View()) return false;
+            auto* active = b->window_->GetTabStripModel()->GetActiveTab();
+            if (!active || !BeginRowRenameFor(active)) return false;
+            auto fields = NameFields(b->View());
+            if (fields.size() != 1) return false;
+            fields.front()->SetText(base::UTF8ToUTF16(token + " typed name"));
+            return true;
+          }, self, cls, token),
+          pin, true};
+    };
+    steps_.push_back(rename("rename:today", "TabView", TodayToken(0, 2)));
+    steps_.push_back(rename("rename:pin", "TabView", PinToken(0, 3)));
+    steps_.push_back(rename("rename:folder", "FolderPinButton", PinToken(0, 6)));
     // A real key press (Cmd+D from outside) while the rows are recorded: the recording is long (--crescent-sidebar-bench-frames-ms).
     steps_.push_back({"key:wait", 1,
         base::BindRepeating([](SidebarBench* b, int) {
@@ -880,7 +914,11 @@ class SidebarBench {
           FROM_HERE,
           base::BindOnce([](base::WeakPtr<SidebarBench> bench, std::shared_ptr<Pending> p) {
             p->frames_open = false;
-            if (p->tab) p->target_pinned = p->tab->IsPinned() ? 1 : 0;
+            if (p->tab) {
+              p->target_pinned = p->tab->IsPinned() ? 1 : 0;
+              p->name_after = base::UTF16ToUTF8(PinName(p->tab->GetContents()));
+            }
+            if (bench && bench->View()) p->name_fields = static_cast<int>(NameFields(bench->View()).size());
             if (bench) bench->MaybeFinish(p, false);
           }, weak_.GetWeakPtr(), p),
           base::Milliseconds(FramesMs()));
@@ -954,6 +992,8 @@ class SidebarBench {
     sample.Set("iteration", p->iteration);
     sample.Set("target", p->target);
     sample.Set("target_pinned", p->target_pinned);
+    sample.Set("name_fields", p->name_fields);
+    sample.Set("name_after", p->name_after);
     if (p->frames) sample.Set("recording", p->frames->Take());
     sample.Set("t0_us", static_cast<double>(Us(p->t0)));
     sample.Set("handled_ms", Ms(p->handled - p->t0));
