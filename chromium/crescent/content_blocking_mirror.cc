@@ -59,7 +59,7 @@ class Mirror : public base::SupportsUserData::Data, public extensions::Extension
     local_.Add(kBlockCookieBannersPref, base::BindRepeating(&Mirror::Changed, base::Unretained(this)));
     profile_.Init(user_prefs::UserPrefs::Get(context));
     profile_.Add(kBlockingSitesOffPref, base::BindRepeating(&Mirror::Changed, base::Unretained(this)));
-    if (BlockingPackId().empty()) {  // dormant: the floor alone, as if the pack did not exist
+    if (BlockingPackId().empty()) {  // no pack is pinned: the floor alone, as if the pack did not exist
       Write();
       return;
     }

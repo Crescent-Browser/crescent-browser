@@ -30,6 +30,15 @@ The Arc and Zigzag reference screenshots and clips that the plan describes are n
 of this repository and must not be shipped as Crescent product assets. The CEF sample icon
 is not a Crescent asset.
 
+## Blocking pack
+
+Crescent Browser downloads its ad blocking pack as a separate program. It is not part of this repository or of the app, and the
+MIT License does not cover it: it is a modified copy of [uBlock Origin Lite](https://github.com/uBlockOrigin/uBOL-home),
+copyright (C) 2022-present Raymond Hill, under the GNU General Public License, version 3 or later. Every version is published with
+its licence and its complete source, the filter lists included, at
+<https://github.com/Crescent-Browser/crescent-blocking-pack/releases>. The authors of uBlock Origin do not make, endorse or
+support it.
+
 ## Chromium patches
 
 The files in `chromium/patches/` are unified diffs against the Chromium revision pinned in

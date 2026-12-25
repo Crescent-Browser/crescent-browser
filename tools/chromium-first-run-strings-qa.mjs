@@ -16,8 +16,8 @@ const app = await findTestBrowser(process.argv[2]);
 const dir = await mkdtemp(join(tmpdir(), 'crescent-fre-'));
 const headless = process.argv.includes('--headless');
 const child = spawn(app, [`--user-data-dir=${dir}`, '--use-mock-keychain', '--remote-debugging-port=0',
-  '--remote-debugging-address=127.0.0.1', '--disable-features=SystemNotifications',
-  ...(headless ? ['--headless=new', '--force-first-run', '--no-default-browser-check', '--disable-background-networking'] : [])], {stdio: 'ignore', detached: true});
+  '--remote-debugging-address=127.0.0.1', '--disable-features=SystemNotifications', '--disable-background-networking',
+  ...(headless ? ['--headless=new', '--force-first-run', '--no-default-browser-check'] : [])], {stdio: 'ignore', detached: true});
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const result = {pass: false, pages: []};
 try {

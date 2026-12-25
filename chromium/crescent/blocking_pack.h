@@ -5,8 +5,8 @@
 // The pack is installed by Chromium's own external-extension route (chromium/patches/0013-blocking-pack.patch): blocking_pack_loader.cc names the CRX file and
 // its version, and Chromium checks the file's signature against the pack's id, unpacks it and indexes its rules. The id is therefore the pin of the pack's key.
 //
-// Dormant: while kBlockingPackId is empty there is no pack. Nothing is registered, fetched or hidden, and the blocker in the app (content_blocking/) does all the
-// work. A test copy (never the release identity) may name a throwaway id with --crescent-blocking-pack-id.
+// Without a pack (none came yet, or "no pack" was published) the blocker in the app (content_blocking/) does all the work. A test copy (never the release identity)
+// may name a throwaway id with --crescent-blocking-pack-id.
 #pragma once
 
 #include <optional>
@@ -25,15 +25,15 @@ class Extension;
 
 namespace crescent {
 
-// Where the browser looks for the pack's signed description, and who may have signed it (blocking_pack_service.cc). Without a key nothing is fetched.
+// Who may have signed the pack's description (blocking_pack_service.cc). The secret half is only on the computer that checks each pack.
 struct BlockingPackKeyText {
   const char* key_id;
   const char* public_key;  // canonical base64 of the 32-byte Ed25519 key
 };
-inline constexpr BlockingPackKeyText kBlockingPackKey{"", ""};
+inline constexpr BlockingPackKeyText kBlockingPackKey{"blocking-pack-1", "aZT3f3n/GTjN5gZH/WYTHlHWVSU3tPDGyGVn5B73+WY="};
 
-// The id the pack's public key gives. Empty until the owner has published the pack and created its key.
-inline constexpr char kBlockingPackId[] = "";
+// The id the pack's public key gives. For good: another id is another extension, for which every browser needs an update of the app.
+inline constexpr char kBlockingPackId[] = "kgoodemfahkljoiegjggjhkhkckffipa";
 inline constexpr char kBlockingPackTestIdSwitch[] = "crescent-blocking-pack-id";
 inline constexpr char kBlockingPackTestUrlSwitch[] = "crescent-blocking-pack-url";  // of a manifest on a loopback server; the pack is next to it
 inline constexpr char kBlockingPackTestKeySwitch[] = "crescent-blocking-pack-key";  // "<key id>:<base64>"
