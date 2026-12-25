@@ -1,6 +1,7 @@
 // Copyright 2026 Crescent Authors. MIT License.
 #import <Cocoa/Cocoa.h>
 #include <string_view>
+#include <AudioToolbox/AudioToolbox.h>
 #include "crescent/key_hold_mac.h"
 #include "crescent/key_sequences_mac.h"
 #include "crescent/key_trigger_hooks.h"
@@ -380,7 +381,17 @@ void PlayMacInteractionFeedback(bool sound, bool haptic) {
   if (!NSApp || ![NSThread isMainThread]) return;
   // Standard macOS feedback; no Arc sound assets are copied. Unsupported
   // haptic hardware silently ignores the request through the native API.
-  if (sound) [[NSSound soundNamed:@"Pop"] play];
+  // The sound is a system sound made once from the same Pop file: NSSound's first play opened the audio output on the main thread, 309 ms,
+  // and each press after it ran 20 ms in the browser before the first frame; AudioServicesPlaySystemSound returns in 0.1 ms and plays on
+  // its own thread. (It plays at the Sound settings' alert volume, NSSound's played at the output volume.)
+  if (sound) {
+    static const SystemSoundID pop = [] {
+      SystemSoundID id = 0;
+      NSURL* url = [NSURL fileURLWithPath:@"/System/Library/Sounds/Pop.aiff"];
+      return AudioServicesCreateSystemSoundID((__bridge CFURLRef)url, &id) == noErr ? id : 0;
+    }();
+    if (pop) AudioServicesPlaySystemSound(pop);
+  }
   if (haptic) [[NSHapticFeedbackManager defaultPerformer]
       performFeedbackPattern:NSHapticFeedbackPatternAlignment
              performanceTime:NSHapticFeedbackPerformanceTimeNow];

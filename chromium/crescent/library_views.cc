@@ -2,6 +2,7 @@
 #include <iterator>
 #include "build/build_config.h"
 #include "crescent/boost_views.h"
+#include "crescent/row_glide.h"
 #include "crescent/subtle_scroll.h"
 #include "base/trace_event/trace_event.h"
 #include "crescent/space_theme_editor.h"
@@ -3514,6 +3515,7 @@ void SpacesPage::FinishRow(bool drop) {
  if(!target.list.empty()) move.open_key=to.card->FolderKey(target.list);
  // Once this event is over: the move changes the rows this release came from.
  base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE,base::BindOnce([](base::WeakPtr<SpacesPage> self,Window shown,RowMove move) {
+  const ScopedRowDrop dropping;  // a row moved by dragging its card does not glide in the sidebar (crescent/row_glide.h)
   const bool folder=move.row.kind==SpaceOutlineRow::Kind::kFolder;
   const bool from_today=move.row.kind==SpaceOutlineRow::Kind::kToday;
   std::u16string note;
