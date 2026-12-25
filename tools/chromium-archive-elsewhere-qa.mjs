@@ -466,8 +466,10 @@ const scenarios = {
       const both = await until(async () => (await driver.send('Target.getTargets')).targetInfos.filter(x => x.type === 'page' && x.url === t.url).length === 2 || null, 'both tabs are there', 20000).catch(() => false);
       await pause(4000);
       const r = ask(t.row), said = await answered(r.key).catch(() => null);
-      if (!without) record('copy', 'two tabs with one id: neither is closed', both && said === 'refused:twice', `both ${!!both}, ${said}`);
-      else record('copy', 'without the rule: one is', both && said !== 'refused:twice', `both ${!!both}, ${said}`);
+      const stay = (await driver.send('Target.getTargets')).targetInfos.filter(x => x.type === 'page' && x.url === t.url).length;
+      if (!without) record('copy', 'two tabs with one id: neither is closed', both && stay === 2 && said === 'refused:twice', `${stay} open, ${said}`);
+      // (no single tab is ever named when two have the id, so nothing can be closed; the rule itself, with and without, is in archive_request_test.cc)
+      else record('copy', 'without the rule: only that no one tab can be named keeps them', both && stay === 2 && said === 'refused:kept', `${stay} open, ${said}`);
       del(r.key);
       await stopBrowser();
       await rm(copy, {recursive: true, force: true});
