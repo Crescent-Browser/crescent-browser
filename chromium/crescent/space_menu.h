@@ -136,6 +136,12 @@ struct TodayPlace {
 std::u16string MoveRowToOtherProfile(BrowserWindowInterface* from, bool is_folder, const std::string& folder, base::WeakPtr<tabs::TabInterface> tab,
                                      BrowserWindowInterface* to, const std::string& to_space, const std::string& list, const std::string& before, bool first,
                                      base::WeakPtr<BrowserWindowInterface> notes = base::WeakPtr<BrowserWindowInterface>(), TodayPlace into_today = TodayPlace());
+// The tabs of "Move To" (one window's, pins and Today tabs) go to Space `to_space` of another Profile as ONE move, all or nothing: the same move as above for every tab, in the strip's order
+// the caller gives, and the tabs arrive at the end of `list` ("" the top level of the pins), or, when `pin` is false, in the Space's Today. `snooze_until_ms` (when not 0) puts the pins to sleep
+// there. Returns what to tell the person when the move was refused at once (nothing was changed); otherwise `done` (when given) runs once, a moment after the move is over, with whether every page
+// moved (false: all was taken back, and a note was said over `from`).
+std::u16string MoveTabsToOtherProfile(BrowserWindowInterface* from, const std::vector<base::WeakPtr<tabs::TabInterface>>& tabs, BrowserWindowInterface* to,
+                                      const std::string& to_space, const std::string& list, bool pin, int64_t snooze_until_ms, base::OnceCallback<void(bool)> done = {});
 
 // Asks, then deletes a sidebar folder with its subfolders; their pins close
 // in every window of the Profile (a Live Folder stops following its feed).

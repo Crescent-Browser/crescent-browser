@@ -10,6 +10,8 @@
 #include <algorithm>
 #include <cstddef>
 #include <map>
+#include <optional>
+#include <cstdint>
 #include <set>
 #include <string>
 #include <string_view>
@@ -45,30 +47,133 @@ struct MoveMatch {
   bool operator==(const MoveMatch&) const = default;
 };
 
-// What the tabs being moved are now: the Space of the first and, when they are
-// all pinned in one place, that place (`folder` "" is the top level; "" too when
-// they are not all pinned in one place, see `uniform` and `all_pinned`).
+// What the tabs being moved are now: the Profile (its directory name) and the Space of the
+// first and, when they are all pinned in one place, that place (`folder` "" is the top level;
+// "" too when they are not all pinned in one place, see `uniform` and `all_pinned`). A Space
+// or a folder is always matched together with its Profile: a restored or imported Profile may
+// hold the same id as another.
 struct MoveFacts {
-  std::string space, folder;
+  std::string profile, space, folder;
   bool uniform = true, any_pinned = false, all_pinned = false;
 };
 
 // "Pin at top level" of a Space: pickable unless the tabs are already pinned at
 // the top level of it (a reminder is still a reason to pick it).
-inline bool MovePinTopEnabled(const MoveFacts& facts, std::string_view space, bool remind) {
-  const bool here = facts.space == space;
+inline bool MoveHere(const MoveFacts& facts, std::string_view profile, std::string_view space) {
+  return facts.profile == profile && facts.space == space;
+}
+
+inline bool MovePinTopEnabled(const MoveFacts& facts, std::string_view profile, std::string_view space, bool remind) {
+  const bool here = MoveHere(facts, profile, space);
   return remind || !(here && facts.all_pinned && facts.uniform && facts.folder.empty());
 }
 
 // "Keep in Today": only for Today tabs, in another Space, with no reminder
 // (a reminder pins).
-inline bool MoveKeepTodayShown(const MoveFacts& facts, std::string_view space, bool remind) {
-  return !facts.any_pinned && facts.space != space && !remind;
+inline bool MoveKeepTodayShown(const MoveFacts& facts, std::string_view profile, std::string_view space, bool remind) {
+  return !facts.any_pinned && !MoveHere(facts, profile, space) && !remind;
 }
 
 // The folder the tabs are in as seen from `space`: only their own Space has one.
-inline std::string MoveCurrentFolder(const MoveFacts& facts, std::string_view space) {
-  return facts.space == space && facts.uniform && facts.all_pinned ? facts.folder : std::string();
+inline std::string MoveCurrentFolder(const MoveFacts& facts, std::string_view profile, std::string_view space) {
+  return MoveHere(facts, profile, space) && facts.uniform && facts.all_pinned ? facts.folder : std::string();
+}
+
+// One Space of the list the menu and the panel show.
+struct MoveRowEntry {
+  std::string profile, space;
+  bool operator==(const MoveRowEntry&) const = default;
+};
+
+// The Spaces to list: those of the sidebar footer's row (`row`, in its order; an entry with no Space
+// is a Profile whose Spaces are not known, and is left out), each once. When the row has none of the
+// tab's own Profile (`own`), its Spaces (`own_spaces`) come first, so the menu never lacks them. A
+// person with one Profile sees the list the menu always had.
+inline std::vector<MoveRowEntry> MoveListedSpaces(const std::vector<MoveRowEntry>& row, std::string_view own,
+                                                  const std::vector<std::string>& own_spaces) {
+  std::vector<MoveRowEntry> out;
+  const auto add = [&out](const MoveRowEntry& entry) {
+    if (!entry.space.empty() && std::ranges::find(out, entry) == out.end()) out.push_back(entry);
+  };
+  if (std::ranges::none_of(row, [&](const MoveRowEntry& entry) { return entry.profile == own && !entry.space.empty(); }))
+    for (const std::string& space : own_spaces) add({std::string(own), space});
+  for (const MoveRowEntry& entry : row) add(entry);
+  return out;
+}
+
+// Whether a Space is a place to move to: not one still being made, and (of another Profile) only
+// when that Profile is loaded, since its Spaces are not known otherwise, and is an ordinary one
+// (not a guest or private window's).
+inline bool MoveSpaceListed(bool draft, bool own_profile, bool loaded, bool ordinary) {
+  return !draft && (own_profile || (loaded && ordinary));
+}
+
+// A Space of another Profile can be chosen only while a window of that Profile is open: the pages are
+// made in it, and there is no honest way to make one that nobody sees.
+inline bool MoveSpacePickable(bool own_profile, bool profile_has_window) { return own_profile || profile_has_window; }
+inline constexpr char16_t kMoveNoWindowNote[] = u"no window open";
+
+// "Work  —  Home" for a Space of another Profile; a Space of the tab's own Profile is just its name.
+inline std::u16string MoveSpaceTitle(std::u16string_view name, std::u16string_view profile_name, bool other_profile) {
+  std::u16string title(name);
+  if (other_profile && !profile_name.empty()) title += u"  —  " + std::u16string(profile_name);
+  return title;
+}
+
+// After a move to another Profile the window goes to that Space and shows the moved page, unless the pages
+// were put there to sleep (a reminder): then it stays where it is.
+inline bool MoveWindowFollows(bool other_profile, bool remind) { return other_profile && !remind; }
+
+// One moved page, as it was in its window.
+struct MovedPage {
+  bool active = false, asleep = false;
+};
+// The page the other Profile's window opens on: the one that was in front, else the first that is awake;
+// none when all sleep.
+inline std::optional<size_t> MovePageToShow(const std::vector<MovedPage>& pages) {
+  for (size_t i = 0; i < pages.size(); ++i)
+    if (pages[i].active && !pages[i].asleep) return i;
+  for (size_t i = 0; i < pages.size(); ++i)
+    if (!pages[i].asleep) return i;
+  return std::nullopt;
+}
+
+// What a row move to another Profile copied, as it was in the old Profile, so that it can be looked at again in the task that removes it: for each page (by identity) the distinct states
+// its open copies are in (a pin is open in every window of its Profile, and a window opened meanwhile holds one more copy in the same state), and for a folder each folder's record.
+struct RowContent {
+  std::map<std::string, std::set<std::string>> pages;
+  std::map<std::string, std::string> folders;
+  bool operator==(const RowContent&) const = default;
+};
+
+// One page's state: the address that is carried, whether it is a pin, its Space and folder, its name, emoji and reminder. Not its title, which changes by itself.
+inline std::string RowPageState(std::string_view url, bool pinned, std::string_view space, std::string_view folder, std::string_view name,
+                                std::string_view emoji, int64_t snooze_until_ms) {
+  std::string out;
+  const std::string snooze = std::to_string(snooze_until_ms);  // (a local: a range-for over a braced list does not keep a temporary alive)
+  for (const std::string_view part : {url, std::string_view(pinned ? "pin" : "today"), space, folder, name, emoji, std::string_view(snooze)}) {
+    out += part;
+    out += '\x1f';
+  }
+  return out;
+}
+
+// A copied row that is not as it was copied (a page navigated, renamed, pinned or unpinned, moved, put to sleep, closed or added; a folder changed) is not removed: it is taken back.
+inline bool RowChangedSinceCopy(const RowContent& copied, const RowContent& now) { return !(copied == now); }
+
+// Command ids of the Move To menu: every Space's row and the two fixed items keep theirs, and the rest is shared, half to the Spaces of the tab's own Profile when there are
+// other Profiles' (so that a Profile with thousands of folders cannot use up what the others and Find Folder… need).
+struct MoveIdBudget {
+  size_t per_own = 0, per_other = 0;
+};
+inline MoveIdBudget MoveSpaceIdBudget(size_t total, size_t own_spaces, size_t other_spaces, size_t fixed_items = 2) {
+  MoveIdBudget out;
+  const size_t reserved = fixed_items + own_spaces + other_spaces;
+  const size_t rest = total > reserved ? total - reserved : 0;
+  const size_t own_pool = other_spaces ? rest / 2 : rest;
+  if (own_spaces) out.per_own = own_pool / own_spaces;
+  if (other_spaces) out.per_other = (rest - own_pool) / other_spaces;
+  return out;
 }
 
 // The last folders used (ids), newest first, in the Profile's preferences.
