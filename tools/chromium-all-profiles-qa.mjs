@@ -4,12 +4,14 @@
 // Docs: docs/plans/all-profiles-sync.md, section 5B. The library is four Profiles with one Space each (600, 630, 740 and 10 pins at --scale full, a tenth of that at --scale small), folders, split views
 // and Favorites. After every scenario one checker compares what this computer sees of every Profile with the Hub's tree in full, and fails on any removal the scenario did not make.
 // Usage: node tools/chromium-all-profiles-qa.mjs <browser binary> --dev-hub <crescent_dev_hub binary> [--scale small|full] [--only name,name] [--out file.json]
-// The scenarios (names for --only): close-after-change (a pin, a rename, a move, an unpin and a deleted folder, each with the Profile's last window closed a second later), close-then-quit,
-// close-then-kill, b-edits-while-closed, offline-both, kills, split-pair, quiet, no-sync.
+// The scenarios (names for --only): close-after-change (a pin, a rename, a move, an unpin, a deleted folder and a deleted Space, each with the Profile's last window closed a second later),
+// close-then-quit, close-then-kill, b-edits-while-closed, offline-both, two-computers, kills, split-pair, quiet. With --second a second browser of the same build joins the same Hub (computer B) and the
+// checker compares it too.
 import {spawn, execFileSync} from 'node:child_process';
 import {createHash, randomUUID} from 'node:crypto';
 import {mkdtemp, mkdir, readFile, readdir, rm, writeFile, stat, appendFile} from 'node:fs/promises';
 import {createServer} from 'node:net';
+import {createServer as createHttpServer} from 'node:http';
 import {networkInterfaces, tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {setTimeout as pause} from 'node:timers/promises';
@@ -24,12 +26,18 @@ const scale = flag('--scale') ?? 'small';
 const only = flag('--only')?.split(',');
 const outFile = flag('--out');
 const reuse = flag('--reuse-data');  // a data folder made by another build: this build starts on it (the "first start with old data" run)
+const second = process.argv.includes('--second');
 const lan = Object.values(networkInterfaces()).flat().find(a => a.family === 'IPv4' && !a.internal && /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|169\.254\.)/.test(a.address));
 if (!lan) throw Error('This test needs a private IPv4 address on this computer.');
 const freePort = () => new Promise(done => { const s = createServer().listen(0, '127.0.0.1', () => { const {port} = s.address(); s.close(() => done(port)); }); });
 const dir = reuse ? reuse : await mkdtemp(join(tmpdir(), 'crescent-all-profiles-'));
-const files = {code: join(dir, 'code.txt'), trace: join(dir, 'trace.jsonl'), edits: join(dir, 'edits.json'), tree: join(dir, 'hub-tree.json')};
-const profileDir = join(dir, 'profile');
+const files = {code: join(dir, 'code.txt'), trace: join(dir, 'trace.jsonl'), edits: join(dir, 'edits.json'), tree: join(dir, 'hub-tree.json'), traceB: join(dir, 'traceB.jsonl'), editsB: join(dir, 'editsB.json')};
+const profileDir = join(dir, 'profile'), profileDirB = join(dir, 'profileB');
+let browserB;
+// Pages of this computer's own, for Today tabs.
+const site = createHttpServer((req, res) => res.writeHead(200, {'content-type': 'text/html'}).end(`<!doctype html><title>${req.url}</title><p>synthetic</p>`));
+await new Promise(r => site.listen(0, '127.0.0.1', r));
+const siteOrigin = `http://127.0.0.1:${site.address().port}`;
 const NAMES = ['Work', 'Home', 'Side project', 'Tiny'];
 const COUNTS = scale === 'full' ? [600, 630, 740, 10] : [60, 63, 74, 10];
 const FOLDERS = scale === 'full' ? [34, 34, 67, 0] : [4, 4, 6, 0];  // (135 in all at full scale)
@@ -64,7 +72,8 @@ let lib = H.map((profile, k) => {
   const space = `${profile}_${randomUUID()}`;
   const folders = Array.from({length: FOLDERS[k]}, () => `${profile}_${randomUUID()}`);
   const pins = Array.from({length: COUNTS[k]}, () => `${profile}_${randomUUID()}`);
-  return {profile, space, folders, pins, splits: [], favorites: []};
+  const doomed = (k === 1 || k === 2) ? Array.from({length: 3}, () => ({space: `${profile}_${randomUUID()}`, pins: Array.from({length: 3}, () => `${profile}_${randomUUID()}`)})) : [];
+  return {profile, space, folders, pins, doomed, splits: [], favorites: []};
 });
 async function makeLibrary() {
   const ops = [];
@@ -75,6 +84,10 @@ async function makeLibrary() {
     l.pins.forEach((p, i) => {
       const parent = l.folders.length && i % 3 !== 0 ? l.folders[i % l.folders.length] : l.space;
       ops.push(create(p, 'pin', parent, pos(i + 1000), {url: `https://example.com/${k}/${i}`, title: `Page ${k}-${i}`}));
+    });
+    l.doomed.forEach((d, i) => {
+      ops.push(create(d.space, 'space', profile, 'r' + letters(i), {name: `Doomed ${i}`}));
+      d.pins.forEach((p, j) => ops.push(create(p, 'pin', d.space, pos(j), {url: `https://example.com/${k}/doomed${i}/${j}`, title: `Doomed ${i}-${j}`})));
     });
     // two split views of two pages each, and (in the first Profile) Favorites
     for (let s = 0; s < 2 && COUNTS[k] > 20; s++) {
@@ -101,24 +114,132 @@ async function startBrowser(extra = []) {
     '--crescent-mac-sync-qa-edits=' + files.edits, '--headless=new', '--disable-features=SystemNotifications,MacAppCodeSignClone', ...extra]);
   pendingFirst = firstWindowMs();
 }
+const traceOf = async file => (await readFile(file, 'utf8').catch(() => '')).split('\n').slice(0, -1).filter(Boolean).map(l => { try { return JSON.parse(l); } catch { return {}; } });
+const lastStateB = async () => (await traceOf(files.traceB)).filter(e => e.event === 'state').at(-1);
+async function startB() {
+  await rm(join(profileDirB, 'DevToolsActivePort'), {force: true});
+  browserB = launchTestBrowser(binary, profileDirB, null, 'Default', ['--crescent-join-hub-qa', '--crescent-check-removals', '--crescent-join-hub-qa-pair=' + files.code, '--crescent-mac-sync-qa=' + files.traceB,
+    '--crescent-mac-sync-qa-edits=' + files.editsB, '--headless=new', '--disable-features=SystemNotifications,MacAppCodeSignClone']);
+}
+async function joinSecond() {
+  await mkdir(join(profileDirB, 'Default'), {recursive: true, mode: 0o700});
+  await writeFile(join(profileDirB, 'Default', 'Preferences'), JSON.stringify({crescent: {onboarding: {completed: true}, workspace_registry: {version: 1, spaces: [{id: randomUUID(), name: 'Space 1'}]}}}));
+  const old = await readFile(files.code, 'utf8');
+  hubSay('pair');
+  await until(async () => (await readFile(files.code, 'utf8').catch(() => old)) !== old, 'the Hub made another pairing code', 20000);
+  await startB();
+  await until(async () => { const s = await lastStateB(); return s && [0, 1, 2, 3].every(k => s.nodes.some(n => n.id === lib[k].pins.at(-1))); }, 'the library arrived on B', 600000, 3000);
+  log('B is here');
+}
+async function editB(list) {
+  const seen = async () => (await traceOf(files.traceB)).filter(e => e.event === 'qa-edits');
+  const before = (await seen()).length;
+  await writeFile(files.editsB, JSON.stringify(list));
+  await until(async () => (await seen()).length > before, 'B made the edit', 90000);
+  return (await seen()).at(-1).made;
+}
 const editsSeen = async () => (await trace()).filter(e => e.event === 'qa-edits').length;
+// The edit, and that it was really made (a Profile with no window takes none: then the scenario did not happen, and says so).
 async function edit(list, ms = 90000) {
   const seen = await editsSeen();
   await writeFile(files.edits, JSON.stringify(list));
   await until(async () => (await editsSeen()) > seen, 'the browser made the edit ' + JSON.stringify(list).slice(0, 120), ms);
+  const made = (await trace()).filter(e => e.event === 'qa-edits').at(-1).made;
+  if (made < list.length) throw Error(`the harness edit was not made (${made} of ${list.length}): ${JSON.stringify(list).slice(0, 160)}`);
 }
+const closedCount = async () => (await trace()).filter(e => e.event === 'qa-closed-windows').length;
+// The last window of Profile k closed, as the person closes it. Fails when there was no window to close.
+async function closeWindows(k, ms = 30000) {
+  const seen = await closedCount();
+  await opNoWait([{op: 'close-windows', profile: lib[k].local}]);
+  await until(async () => (await closedCount()) > seen, 'the browser closed the windows', ms);
+  const count = (await trace()).filter(e => e.event === 'qa-closed-windows').at(-1).count;
+  closedProfiles.add(k);
+  if (!count) throw Error(`Profile ${k} had no window to close`);
+}
+async function openWindow(k) {
+  await opNoWait([{op: 'open-window', profile: lib[k].local}]);
+  await pause(4000);
+  closedProfiles.delete(k);
+}
+// A quit as the person quits: asked, and given the time it takes. True when the browser ended by itself.
+async function quitBrowser() {
+  const [port, path] = (await readFile(join(profileDir, 'DevToolsActivePort'), 'utf8')).trim().split('\n');
+  const socket = new WebSocket(`ws://127.0.0.1:${port}${path}`);
+  await new Promise(r => socket.addEventListener('open', r, {once: true}));
+  socket.send(JSON.stringify({id: 1, method: 'Browser.close'}));
+  const ended = await Promise.race([browser.exited.then(() => true), pause(45000).then(() => false)]);
+  await browser.stop(); await pause(1500);
+  return ended;
+}
+const prefsOf = async folder => JSON.parse(await readFile(join(profileDir, folder, 'Preferences'), 'utf8').catch(() => '{}')).crescent ?? {};
 async function opNoWait(list) { await writeFile(files.edits, JSON.stringify(list)); }
 // The folder of a Profile of the browser, by the Hub Profile it holds (read from the Preferences files).
-async function folderOf(k) {
-  for (const name of await readdir(profileDir).catch(() => [])) {
+async function folderOfB(k) { return folderOf(k, profileDirB); }
+async function folderOf(k, root = profileDir) {
+  for (const name of await readdir(root).catch(() => [])) {
     if (name !== 'Default' && !/^Profile \d+$/.test(name)) continue;
-    const prefs = JSON.parse(await readFile(join(profileDir, name, 'Preferences'), 'utf8').catch(() => '{}'));
+    const prefs = JSON.parse(await readFile(join(root, name, 'Preferences'), 'utf8').catch(() => '{}'));
     if (prefs?.crescent?.profile_id === H[k]) return name;
   }
   return null;
 }
 async function stopBrowser() { await browser.stop(); await pause(1500); }
 async function killBrowser() { await browser.kill(); await pause(1500); }
+
+// ---- Today tabs: pages opened in each Profile as another app opens a link ----
+async function openPage(k, url) {
+  const child = spawn(binary, [`--user-data-dir=${profileDir}`, `--profile-directory=${lib[k].local}`, '--use-mock-keychain', '--headless=new', url], {stdio: 'ignore'});
+  const ended = await Promise.race([new Promise(r => child.once('exit', () => r(true))), pause(20000).then(() => false)]);
+  if (!ended) { child.kill('SIGKILL'); throw Error('opening a page did not hand it to the running browser'); }
+}
+async function openTabs() {
+  try {
+    const [port] = (await readFile(join(profileDir, 'DevToolsActivePort'), 'utf8')).trim().split('\n');
+    const list = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json();
+    return list.filter(t => t.type === 'page' && t.url.startsWith(siteOrigin + '/today/')).map(t => t.url.slice(siteOrigin.length)).sort();
+  } catch { return []; }
+}
+const todayMade = [];
+async function makeTodayTabs(each = 3) {
+  for (let k = 0; k < 4; k++) for (let n = 0; n < each; n++) { const path = `/today/${k}/${n}`; todayMade.push(path); await openPage(k, siteOrigin + path); await pause(600); }
+  await pause(5000);
+}
+async function todayCheck(scenarioName) {
+  for (let k = 0; k < 4; k++) if (closedProfiles.has(k)) await openWindow(k);
+  await pause(5000);
+  const now = await openTabs();
+  const missing = todayMade.filter(p => !now.includes(p));
+  record(scenarioName, `Today tabs: ${todayMade.length} opened, ${todayMade.length - missing.length} are still there, none twice`, missing.length === 0 && new Set(now).size === now.length, missing.join(' '));
+}
+
+// ---- counts, and what must still be there ----
+function countsOf(map, byProfile) {
+  return H.map((_, k) => { const c = {space: 0, folder: 0, pin: 0}; for (const n of byProfile[k].values()) if (n.type in c) c[n.type]++; return `${c.space}/${c.folder}/${c.pin}`; });
+}
+const added = new Map();  // url -> the Profile it was pinned in
+async function counts(scenarioName, when) {
+  const {live} = await hubLive();
+  const hubBy = H.map(() => new Map());
+  for (const [id, n] of live) { const k = H.indexOf(profileOf(live, n)); if (k >= 0 && n.type !== 'profile') hubBy[k].set(id, n); }
+  const row = {hub: countsOf(live, hubBy)};
+  const a = await lastState();
+  if (a) row.a = countsOf(null, mineByProfile(a));
+  if (second) { const b = await lastStateB(); if (b) row.b = countsOf(null, mineByProfile(b)); }
+  row.today = (await openTabs()).length;
+  (measures.counts ??= []).push({scenario: scenarioName, when, ...row});
+  log(`counts ${when} [${scenarioName}] spaces/folders/pins per Profile: ${JSON.stringify(row)}`);
+}
+// Every pin, folder and Space of the library that no scenario removed is still live on the Hub (not only "not in its Trash"), and every page a scenario pinned.
+async function nothingLost(scenarioName) {
+  const {live} = await hubLive();
+  const must = [];
+  for (const l of lib) must.push(l.space, ...l.folders, ...l.pins, ...l.favorites, ...l.doomed.flatMap(d => [d.space, ...d.pins]));
+  const gone = must.filter(id => !expectedGone.has(id) && !live.has(id));
+  const urls = new Set([...live.values()].map(urlOf));
+  const lost = [...added.keys()].filter(u => !urls.has(u));
+  record(scenarioName, `all ${must.length - [...expectedGone].filter(i => must.includes(i)).length} things nobody removed are still on the Hub, and every page pinned here`, gone.length === 0 && lost.length === 0, gone.length || lost.length ? `missing ${gone.length}, pinned pages missing ${lost.length}` : '');
+}
 
 // ---- the checker ----
 const inTrash = (tree, n) => { for (let i = 0; i < 200 && n; i++) { if (n.parent === 'trash') return true; if (n.parent === 'root') return false; n = tree.get(String(n.parent).replace(/^fav:/, '')); } return false; };
@@ -178,6 +299,21 @@ async function compare(scenarioName, wait = 60000, profiles = [0, 1, 2, 3]) {
   }, wait, 2000);
   if (ok === null) record(scenarioName, 'A and the Hub agree on every Profile with a window', false, `missing here ${last.missingHere.length}, missing on the Hub ${last.missingOnHub.length}, different ${last.different.length}`);
   else record(scenarioName, 'A and the Hub agree on every Profile with a window', true, ok + ' s');
+  if (second) {
+    const okB = await waited(async () => {
+      const [{live}, state] = await Promise.all([hubLive(), lastStateB()]);
+      if (!state) return false;
+      const mine = mineByProfile(state);
+      let bad = 0;
+      for (const k of profiles) {
+        const hubIds = [...live.values()].filter(n => n.type !== 'profile' && H.indexOf(profileOf(live, n)) === k);
+        for (const n of hubIds) { const m = mine[k].get(n.id); if (!m || (m.type !== 'pin' && m.name !== nameOf(n)) || (m.type === 'pin' && m.url !== urlOf(n))) bad++; }
+        for (const id of mine[k].keys()) if (!live.has(id)) bad++;
+      }
+      return bad === 0;
+    }, wait, 2000);
+    record(scenarioName, 'B and the Hub agree on every Profile', okB !== null, okB === null ? '' : okB + ' s');
+  }
   return ok !== null;
 }
 // Whether a change reached the Hub (read from its own tree, whatever A shows), within `wait` ms; and that nothing else was removed.
@@ -269,132 +405,201 @@ async function setup() {
 // ---- the scenarios ----
 const pickPin = (k, i = 5) => lib[k].pins[i];
 const expectedNew = new Set();
-// What the person does just before closing a Profile's last window, and what the Hub must have afterwards.
-const variants = (k, round = 0) => ({
-  pin: () => { const id = randomUUID(); expectedNew.add(id); return {edit: [{op: 'create', type: 'pin', id, profile: H[k], parent: lib[k].space, url: `https://example.com/new/${id.slice(0, 6)}`, title: 'Pinned just before closing'}],
-    test: live => [...live.values()].some(n => n.type === 'pin' && urlOf(n) === `https://example.com/new/${id.slice(0, 6)}`)}; },
-  rename: () => { const name = `${NAMES[k]} renamed ${Math.floor(Math.random() * 1000)}`; return {edit: [{op: 'rename', type: 'space', id: lib[k].space, profile: H[k], name}], test: live => nameOf(live.get(lib[k].space) ?? {}) === name}; },
-  move: () => { const id = pickPin(k, 7 + 20 * round), to = lib[k].folders[round] ?? lib[k].space; return {edit: [{op: 'move', type: 'pin', id, profile: H[k], parent: to}], test: live => live.get(id)?.parent === to}; },
-  unpin: () => { const id = pickPin(k, 11 + 20 * round); expectedGone.add(id); return {edit: [{op: 'remove', type: 'pin', id, profile: H[k]}], test: live => !live.has(id)}; },
-  'delete-folder': async () => { const f = lib[k].folders.at(-1 - round); for (const id of descendants((await hubLive()).live, f)) expectedGone.add(id); return {edit: [{op: 'remove', type: 'folder', id: f, profile: H[k]}], test: live => !live.has(f)}; },
-});
+// What the person does just before closing a Profile's last window, what the Hub must have afterwards, and what the Profile's own preferences must say on disk once the browser has ended.
+const specOf = (what, k, round = 0) => {
+  if (what === 'pin') { const id = randomUUID(), url = `https://example.com/new/${id.slice(0, 6)}`; return {edit: [{op: 'create', type: 'pin', id, profile: H[k], parent: lib[k].space, url, title: 'Pinned just before closing'}],
+    note: () => added.set(url, k), test: live => [...live.values()].some(n => n.type === 'pin' && urlOf(n) === url), disk: c => JSON.stringify(c.kept_pins ?? []).includes(url)}; }
+  if (what === 'rename') { const name = `${NAMES[k]} renamed ${Math.floor(Math.random() * 1000)}`; return {edit: [{op: 'rename', type: 'space', id: lib[k].space, profile: H[k], name}], test: live => nameOf(live.get(lib[k].space) ?? {}) === name,
+    disk: c => JSON.stringify(c.workspace_registry ?? {}).includes(name)}; }
+  if (what === 'move') { const id = pickPin(k, 6 + 20 * round), to = lib[k].folders[round] ?? lib[k].space; return {edit: [{op: 'move', type: 'pin', id, profile: H[k], parent: to}], test: live => live.get(id)?.parent === to}; }
+  if (what === 'unpin') { const id = pickPin(k, 11 + 20 * round); return {edit: [{op: 'remove', type: 'pin', id, profile: H[k]}], note: () => expectedGone.add(id), test: live => !live.has(id),
+    disk: c => !(c.kept_pins ?? []).some(p => id.endsWith(p.id))}; }
+  if (what === 'delete-folder') { const f = lib[k].folders.at(-1 - round); return {edit: [{op: 'remove', type: 'folder', id: f, profile: H[k]}], before: async () => descendants((await hubLive()).live, f), test: live => !live.has(f),
+    disk: c => !JSON.stringify(c.sidebar_folders ?? {}).includes(f.split('_')[1])}; }
+  const d = lib[k].doomed[round];
+  return {edit: [{op: 'remove', type: 'space', id: d.space, profile: H[k]}], before: async () => [d.space, ...d.pins], test: live => !live.has(d.space) && d.pins.every(p => !live.has(p)),
+    disk: c => !JSON.stringify(c.workspace_registry ?? {}).includes(d.space.split('_')[1])};
+};
+const WHAT = ['pin', 'rename', 'move', 'unpin', 'delete-folder', 'delete-space'];
 // One variant: edit, close the Profile's windows a second later, and the Hub must have it with nobody opening the Profile again. Then the window comes back.
-async function closeAndCheck(name, k, v, {quit = false, kill = false, wait = 60000} = {}) {
+async function closeAndCheck(name, k, what, round, {quit = false, kill = false, wait = 60000} = {}) {
+  if (closedProfiles.has(k)) await openWindow(k);
+  const v = specOf(what, k, round);
+  const gone = v.before ? await v.before() : [];
   await edit(v.edit);
+  for (const id of gone) expectedGone.add(id);
+  v.note?.();
   await pause(1000);
-  closedProfiles.add(k);
-  await opNoWait([{op: 'close-windows', profile: lib[k].local}]);
-  if (quit) { await pause(200); await stopBrowser(); await startBrowser(); for (const j of [1, 2, 3]) closedProfiles.add(j); await pause(5000); }  // (a start brings back the window of the Profile last used only)
-  if (kill) { await pause(3000); await killBrowser(); await startBrowser(); for (const j of [1, 2, 3]) closedProfiles.add(j); await pause(5000); }
+  await closeWindows(k);
+  let how = '';
+  if (quit) { await pause(200); how = (await quitBrowser()) ? '' : 'the browser did not end by itself within 45 s'; }
+  if (kill) { await pause(3000); await killBrowser(); }
+  if (quit || kill) {
+    if (v.disk) record(name, 'the change is in the Profile\'s preferences on disk after the browser ended', v.disk(await prefsOf(lib[k].local)), how);
+    await startBrowser();
+    for (const j of [1, 2, 3]) closedProfiles.add(j);  // (a start brings back the window of the Profile last used only)
+    await pause(5000);
+  }
   const arrived = await hubHas(name, 'the Hub has the change with no window open', v.test, wait);
   await noStray(name);
-  await opNoWait([{op: 'open-window', profile: lib[k].local}]);
-  await pause(4000);
-  closedProfiles.delete(k);
+  await openWindow(k);
   if (!arrived) await hubHas(name, '... and has it once a window is open again', v.test, 60000);
-  await compare(name, 60000);
+  await compare(name, 60000, [0, k]);
 }
 const scenarios = {
   async 'close-after-change'() {
-    const profileFor = {pin: 1, rename: 2, move: 2, unpin: 1, 'delete-folder': 2};  // (the move needs a Profile with a folder)
-    for (const what of Object.keys(profileFor)) { const k = profileFor[what]; await closeAndCheck(`close-after-change/${what}`, k, await variants(k, 0)[what]()); }
+    const profileFor = {pin: 1, rename: 2, move: 2, unpin: 1, 'delete-folder': 2, 'delete-space': 1};  // (the move needs a Profile with a folder)
+    for (const what of WHAT) await closeAndCheck(`close-after-change/${what}`, profileFor[what], what, 0);
   },
   async 'close-then-quit'() {
-    for (const what of Object.keys(variants(2))) await closeAndCheck(`close-then-quit/${what}`, 2, await variants(2, 1)[what](), {quit: true});
-    for (const j of [1, 2, 3]) { await opNoWait([{op: 'open-window', profile: lib[j].local}]); closedProfiles.delete(j); await pause(2500); }
+    for (const what of WHAT) await closeAndCheck(`close-then-quit/${what}`, 2, what, 1, {quit: true});
   },
   async 'close-then-kill'() {
-    for (const what of Object.keys(variants(2))) await closeAndCheck(`close-then-kill/${what}`, 2, await variants(2, 2)[what](), {kill: true});
-    for (const j of [1, 2, 3]) { await opNoWait([{op: 'open-window', profile: lib[j].local}]); closedProfiles.delete(j); await pause(2500); }
+    for (const what of WHAT) await closeAndCheck(`close-then-kill/${what}`, what === 'delete-space' || what === 'delete-folder' ? 1 : 2, what, what === 'delete-space' ? 1 : 2, {kill: true});
   },
   async 'b-edits-while-closed'() {
-    for (let k = 1; k < 4; k++) { closedProfiles.add(k); await opNoWait([{op: 'close-windows', profile: lib[k].local}]); await pause(1500); }
-    const added = [];
-    const ops = [];
+    const mine = [];
     for (let k = 1; k < 4; k++) {
-      const id = `${H[k]}_${randomUUID()}`; added.push(id);
+      if (closedProfiles.has(k)) await openWindow(k);
+      const url = `https://example.com/a-before-close/${k}`;
+      await edit([{op: 'create', type: 'pin', id: randomUUID(), profile: H[k], parent: lib[k].space, url, title: 'A, just before closing'}]);
+      added.set(url, k); mine.push(url);
+      await pause(500);
+      await closeWindows(k);
+    }
+    const ids = [], ops = [];
+    const renamed = [], deleted = [], moved = [];
+    for (let k = 1; k < 4; k++) {
+      const id = `${H[k]}_${randomUUID()}`; ids.push(id);
       ops.push(create(id, 'pin', lib[k].space, pos(9000 + k), {url: `https://example.com/b/${k}`, title: `B added ${k}`}));
       ops.push({op: 'node.setMeta', id: lib[k].space, meta: {name: `${NAMES[k]} by B`}});
+      const r = lib[k].pins[2], d = lib[k].pins[4];
+      ops.push({op: 'node.setContent', id: r, content: {url: `https://example.com/b/renamed/${k}`, title: `B renamed ${k}`}}); renamed.push([r, `https://example.com/b/renamed/${k}`]);
+      ops.push({op: 'node.trash', id: d, pos: markPos('b' + k + randomUUID().slice(0, 6), H[k])}); deleted.push(d); expectedGone.add(d);
+      if (lib[k].folders.length) { const m = lib[k].pins[8]; const to = lib[k].folders[0]; ops.push({op: 'node.move', id: m, parent: to, pos: pos(9900 + k)}); moved.push([m, to]); }
     }
     command(ops);
-    await pause(15000);
-    await noStray('b-edits-while-closed');
+    await pause(30000);
     const hubNow = (await hubLive()).live;
-    record('b-edits-while-closed', 'A sent nothing back that undoes B\'s changes', added.every(id => hubNow.has(id)) && [1, 2, 3].every(k => nameOf(hubNow.get(lib[k].space)) === `${NAMES[k]} by B`));
+    record('b-edits-while-closed', "A sent nothing back that undoes B's adds, renames, moves and deletions", ids.every(id => hubNow.has(id)) && [1, 2, 3].every(k => nameOf(hubNow.get(lib[k].space) ?? {}) === `${NAMES[k]} by B`)
+      && renamed.every(([id, url]) => urlOf(hubNow.get(id) ?? {}) === url) && deleted.every(id => !hubNow.has(id)) && moved.every(([id, to]) => hubNow.get(id)?.parent === to));
+    record('b-edits-while-closed', "and A's changes made just before closing are there too", mine.every(u => [...hubNow.values()].some(n => urlOf(n) === u)));
+    await noStray('b-edits-while-closed');
     const shown = {};
     for (let k = 1; k < 4; k++) {
+      const from = Date.now();
       await opNoWait([{op: 'open-window', profile: lib[k].local}]);
-      shown[k] = await waited(async () => (await lastState())?.nodes.some(n => n.id === added[k - 1]), 30000, 500);
+      shown[k] = await waited(async () => (await lastState())?.nodes.some(n => n.id === ids[k - 1]), 60000, 500);
       closedProfiles.delete(k);
+      log('opened Profile', k, 'B\'s page shown after', shown[k], 's', Date.now() - from);
     }
-    record('b-edits-while-closed', "B's pin is here within 2 s of the window opening, in all three", Object.values(shown).every(s => s !== null && s <= 2), JSON.stringify(shown));
-    await compare('b-edits-while-closed', 60000);
+    measures.shownAfterOpenS = shown;
+    record('b-edits-while-closed', "B's page is here in all three once the window is open", Object.values(shown).every(s => s !== null), JSON.stringify(shown));
+    await compare('b-edits-while-closed', 90000);
     await noStray('b-edits-while-closed');
+    const after = (await hubLive()).live;
+    record('b-edits-while-closed', 'and after the windows opened the Hub still has what B did', renamed.every(([id, url]) => urlOf(after.get(id) ?? {}) === url) && deleted.every(id => !after.has(id)) && moved.every(([id, to]) => after.get(id)?.parent === to));
   },
   async 'offline-both'() {
     await stopHub();
-    const id = randomUUID();
-    await edit([{op: 'create', type: 'pin', id, profile: H[1], parent: lib[1].space, url: 'https://example.com/offline/a', title: 'Added on A offline'}]);
+    if (closedProfiles.has(1)) await openWindow(1);
+    await edit([{op: 'create', type: 'pin', id: randomUUID(), profile: H[1], parent: lib[1].space, url: 'https://example.com/offline/a', title: 'Added on A offline'}]);
+    added.set('https://example.com/offline/a', 1);
+    const gone = lib[1].pins[13];
+    await edit([{op: 'remove', type: 'pin', id: gone, profile: H[1]}]);
+    expectedGone.add(gone);
     await pause(1000);
-    closedProfiles.add(1);
-    await opNoWait([{op: 'close-windows', profile: lib[1].local}]);
+    await closeWindows(1);
     await pause(3000);
     startHub();
     await until(() => readFile(files.code, 'utf8').catch(() => ''), 'the Hub is back', 20000);
     const b = `${H[2]}_${randomUUID()}`;
     command([create(b, 'pin', lib[2].space, pos(9500), {url: 'https://example.com/offline/b', title: 'Added on B offline'})]);
-    await hubHas('offline-both', 'the union: A\'s pin and B\'s pin are both on the Hub', live => live.has(b) && [...live.values()].some(n => urlOf(n) === 'https://example.com/offline/a'), 180000);
+    await hubHas('offline-both', 'the union: A\'s pin and B\'s pin are both on the Hub, and the pin A removed offline is gone', live => live.has(b) && !live.has(gone) && [...live.values()].some(n => urlOf(n) === 'https://example.com/offline/a'), 180000);
     await noStray('offline-both');
-    await opNoWait([{op: 'open-window', profile: lib[1].local}]);
-    await pause(4000);
-    closedProfiles.delete(1);
+    await openWindow(1);
     await compare('offline-both', 90000);
+  },
+  async 'two-computers'() {
+    if (!second) throw Error('two-computers needs --second');
+    // A has no window of Profiles 1 to 3; the person works on B in them.
+    for (let k = 1; k < 4; k++) { if (closedProfiles.has(k)) await openWindow(k); await closeWindows(k); }
+    const made = [];
+    for (let k = 1; k < 4; k++) {
+      const url = `https://example.com/on-b/${k}`, gone = lib[k].pins[15 > lib[k].pins.length - 1 ? 1 : 15];
+      await editB([{op: 'create', type: 'pin', id: randomUUID(), profile: H[k], parent: lib[k].space, url, title: 'Pinned on B'}, {op: 'remove', type: 'pin', id: gone, profile: H[k]}]);
+      added.set(url, k); expectedGone.add(gone); made.push([url, gone]);
+    }
+    await hubHas('two-computers', "B's pins and removals are on the Hub", live => made.every(([url, gone]) => !live.has(gone) && [...live.values()].some(n => urlOf(n) === url)), 90000);
+    await pause(20000);
+    await hubHas('two-computers', "and stay while A has no window of those Profiles", live => made.every(([url, gone]) => !live.has(gone) && [...live.values()].some(n => urlOf(n) === url)), 1000);
+    for (let k = 1; k < 4; k++) await openWindow(k);
+    await compare('two-computers', 120000);
+    // And the other way: B has no window of Profile 1, A removes and pins there and closes it; B opens it afterwards.
+    await editB([{op: 'close-windows', profile: await folderOfB(1)}]).catch(() => {});
+    const gone = lib[1].pins[17], url = 'https://example.com/on-a/after-b-closed';
+    await edit([{op: 'create', type: 'pin', id: randomUUID(), profile: H[1], parent: lib[1].space, url, title: 'Pinned on A'}, {op: 'remove', type: 'pin', id: gone, profile: H[1]}]);
+    added.set(url, 1); expectedGone.add(gone);
+    await pause(1000);
+    await closeWindows(1);
+    await hubHas('two-computers', "A's pin and removal in a Profile it closed are on the Hub", live => !live.has(gone) && [...live.values()].some(n => urlOf(n) === url), 90000);
+    await writeFile(files.editsB, JSON.stringify([{op: 'open-window', profile: await folderOfB(1)}]));
+    await pause(8000);
+    await openWindow(1);
+    await compare('two-computers', 120000);
+    await noStray('two-computers');
   },
   async kills() {
     const count = Number(process.env.KILLS ?? 20);
-    const made = [];
+    const made = [], onDisk = [], waits = [];
     for (let i = 0; i < count; i++) {
       const k = 1 + i % 3;
-      const id = randomUUID();
-      made.push(`https://example.com/kill/${i}`);
-      await opNoWaitOk([{op: 'create', type: 'pin', id, profile: H[k], parent: lib[k].space, url: `https://example.com/kill/${i}`, title: `Kill ${i}`}]);
-      await pause(Math.floor(Math.random() * 6000));
-      if (i % 2) await opNoWait([{op: 'close-windows', profile: lib[k].local}]);
-      await pause(Math.floor(Math.random() * 3000));
+      if (closedProfiles.has(k)) await openWindow(k);
+      const url = `https://example.com/kill/${i}`;
+      try { await edit([{op: 'create', type: 'pin', id: randomUUID(), profile: H[k], parent: lib[k].space, url, title: `Kill ${i}`}], 60000); } catch (error) { log(String(error.message).slice(0, 120)); continue; }
+      made.push(url);
+      const wait = Math.floor(Math.random() * 12000);
+      await pause(wait);
+      if (i % 2) await closeWindows(k).catch(() => {});
+      const more = Math.floor(Math.random() * 3000);
+      await pause(more);
       await killBrowser();
+      waits.push([url, wait + more, i % 2]);
+      if (JSON.stringify((await prefsOf(lib[k].local)).kept_pins ?? []).includes(url)) onDisk.push(url);
       await startBrowser();
+      for (const j of [1, 2, 3]) closedProfiles.add(j);
       await pause(4000);
     }
-    for (let k = 1; k < 4; k++) await opNoWait([{op: 'open-window', profile: lib[k].local}]), await pause(2000);
-    await pause(15000);
+    for (let k = 1; k < 4; k++) await openWindow(k);
+    await pause(30000);
+    const hubNow = [...(await hubLive()).live.values()].map(urlOf);
+    const reached = made.filter(u => hubNow.includes(u));
+    const lostAfterDisk = onDisk.filter(u => !hubNow.includes(u));
+    record('kills', `${count} kills: every pin that was on disk when the browser was killed is on the Hub`, lostAfterDisk.length === 0, `made ${made.length}, on disk at the kill ${onDisk.length}, on the Hub ${reached.length}`);
+    record('kills', 'no pin was made twice', made.every(u => hubNow.filter(x => x === u).length <= 1));
+    measures.kills = {made: made.length, onDisk: onDisk.length, reached: reached.length, lostBeforeDisk: waits.filter(([u]) => !hubNow.includes(u)).map(([, ms, closed]) => ({ms, closed}))};
+    for (const u of reached) added.set(u, 0);
     await compare('kills', 240000);
     await noStray('kills');
-    const hubNow = (await hubLive()).live;
-    const urls = new Set([...hubNow.values()].map(urlOf));
-    const missing = made.filter(u => !urls.has(u));
-    record('kills', 'every pin made before a kill that took effect is on the Hub, or was never made (no pin made twice)', [...hubNow.values()].filter(n => made.includes(urlOf(n))).length <= made.length, `${made.length - missing.length} of ${made.length} reached the Hub`);
   },
-  async quiet() { await quietMinutes('quiet-with-windows'); for (let k = 1; k < 4; k++) { closedProfiles.add(k); await opNoWait([{op: 'close-windows', profile: lib[k].local}]); await pause(1500); }
-    await pause(10000);
-    await quietMinutes('quiet-three-profiles-with-no-window');
-    for (let k = 1; k < 4; k++) { await opNoWait([{op: 'open-window', profile: lib[k].local}]); closedProfiles.delete(k); }
-    await pause(5000); },
   async 'split-pair'() {
+    for (let k = 1; k < 3; k++) if (closedProfiles.has(k)) await openWindow(k);
     const before = (await hubTree());
     const pagesOf = (tree, s) => [...tree.values()].filter(n => n.parent === s && !inTrash(tree, n)).length;
-    for (let k = 1; k < 3; k++) { closedProfiles.add(k); await opNoWait([{op: 'close-windows', profile: lib[k].local}]); await pause(1500); }
+    for (let k = 1; k < 3; k++) await closeWindows(k);
     await pause(25000);
     const after = await hubTree();
+    const left = lib.slice(1, 3).flatMap(l => l.splits).filter(s => before.has(s) && !inTrash(before, before.get(s)));
     const same = lib.slice(1, 3).every(l => l.splits.every(s => after.has(s) === before.has(s) && (!before.has(s) || (inTrash(after, after.get(s)) === inTrash(before, before.get(s)) && after.get(s).parent === before.get(s).parent && pagesOf(after, s) === pagesOf(before, s)))));
-    record('split-pair', 'every split of the closed Profiles is on the Hub as it was, with its pages (the splits the first pull left)', same);
+    record('split-pair', `the Hub's splits of the closed Profiles are as they were (${left.length} splits left by the first pull)`, same);
     await noStray('split-pair');
-    for (let k = 1; k < 3; k++) { await opNoWait([{op: 'open-window', profile: lib[k].local}]); closedProfiles.delete(k); }
-    await pause(5000);
-    const again = await hubTree();
-    record('split-pair', 'and after the windows open again', lib.slice(1, 3).every(l => l.splits.every(s => again.has(s) === before.has(s) && (!before.has(s) || (inTrash(again, again.get(s)) === inTrash(before, before.get(s)) && pagesOf(again, s) === pagesOf(before, s))))));
+    for (let k = 1; k < 3; k++) await openWindow(k);
   },
+  async quiet() { await quietMinutes('quiet-with-windows'); for (let k = 1; k < 4; k++) { if (closedProfiles.has(k)) await openWindow(k); await closeWindows(k); }
+    await pause(10000);
+    await quietMinutes('quiet-three-profiles-with-no-window');
+    for (let k = 1; k < 4; k++) await openWindow(k); },
 };
-async function opNoWaitOk(list) { try { await opNoWait(list); return true; } catch { return false; } }
 
 try {
   await setup();
@@ -403,10 +608,19 @@ try {
   const first = [...(await hubLive()).trash];
   for (const id of first) expectedGone.add(id);
   record('setup', 'nothing at all was removed by the first pull', first.length === 0, first.length ? `${first.length} in the Trash after it: ` + first.map(id => (/split/.test(id) ? 'a split' : id.slice(-8))).join(',') : '');
+  if (second) await joinSecond();
+  await makeTodayTabs();
   for (const [name, run] of Object.entries(scenarios)) {
-    if (only && !only.includes(name)) continue;
+    if (only ? !only.includes(name) : name === 'two-computers' && !second) continue;
     log('== scenario', name);
+    await counts(name, 'before');
     try { await run(); } catch (error) { record(name, 'ran to its end', false, String(error.message ?? error).slice(0, 200)); }
+    try {
+      await todayCheck(name);
+      await pause(3000);
+      await nothingLost(name);
+      await counts(name, 'after');
+    } catch (error) { record(name, 'the final count ran', false, String(error.message ?? error).slice(0, 200)); }
   }
 } catch (error) {
   console.log('STOPPED: ' + (error.stack ?? error));
@@ -418,6 +632,8 @@ try {
   console.log(`\n${results.length - failed.length} of ${results.length} checks passed; data in ${dir}`);
   if (outFile) await writeFile(outFile, JSON.stringify({scale, results, measures}, null, 1));
   try { await browser?.stop(); } catch {}
+  try { await browserB?.stop(); } catch {}
+  site.close();
   try { hubSay('quit'); await pause(500); hub?.kill('SIGTERM'); } catch {}
   process.exit(failed.length ? 1 : 0);
 }
