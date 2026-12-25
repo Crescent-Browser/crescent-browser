@@ -403,9 +403,6 @@ FileKeymap BuildFileKeymap(const config::KeybindingsResolved& resolved, const st
     if (accelerator && number_of(binding, &key.command)) keymap.beneath[*accelerator] = key;
   }
   for (const config::KeyBinding& binding : resolved.keys) {
-    if (!binding.taken_from.empty()) {
-      if (const auto from = CommandNumber(binding.taken_from)) keymap.taken.insert(*from);
-    }
     const auto accelerator = AcceleratorForChord(binding.chord);
     if (!accelerator) continue;
     FileKey key;
@@ -516,29 +513,6 @@ const FileKey* FindFileKey(const FileKeymap& keymap, const ui::Accelerator& acce
 
 namespace {
 
-// Whether `accelerator` is a fallback key of `command` (config::MacFallbackKeys): Shift+Cmd+C for Inspect Element, reached while Copy Clean URL is greyed.
-bool IsFallbackKey(const ui::Accelerator& accelerator, int command) {
-  if (kKeySystem != config::Os::kMac) return false;
-  return std::ranges::any_of(config::MacFallbackKeys(), [&](const config::MacFallbackKey& fallback) {
-    const config::ParsedChord parsed = config::ParseKeyChord(fallback.chord, config::Os::kMac);
-    return CommandNumber(fallback.id) == command && parsed.chord && AcceleratorForChord(*parsed.chord) == accelerator;
-  });
-}
-
-// Whether a key still runs `command`: one the preset or the file gave it, or a shipped one that neither they nor a saved choice gave away or turned off.
-bool HasKey(const std::vector<ShortcutOverride>& overrides, const FileKeymap& keymap, int command) {
-  const auto taken = [&overrides](const ui::Accelerator& key) {
-    return std::ranges::any_of(overrides, [&key](const auto& item) { return item.accelerator == key; });
-  };
-  return keymap.taken.contains(command) ||  // a sequence has it: the key is not gone by the person's choice
-         std::ranges::any_of(keymap.keys, [&](const auto& entry) { return entry.second.command == command && !taken(entry.first); }) ||
-         std::ranges::any_of(DefaultKeysFor(command), [&](const ui::Accelerator& key) { return !keymap.keys.contains(key) && !taken(key); });
-}
-
-}  // namespace
-
-namespace {
-
 // Whether `accelerator` starts sequences and none of them runs in this window (`absent`): a first key of nothing is a key like any other.
 bool StartsOnlyAbsentSequences(const FileKeymap& keymap, const ui::Accelerator& accelerator, const base::RepeatingCallback<bool(const std::string&)>& absent) {
   const auto chord = ChordForAccelerator(accelerator);
@@ -578,8 +552,6 @@ ShortcutResolution ResolveBoundShortcut(const std::vector<ShortcutOverride>& ove
     if (key->kept && default_command == key->command) return {false, default_command};
     return {true, key->command};
   }
-  // A fallback key runs its command only while that has a key of its own: clearing Inspect Element's keys turns Shift+Cmd+C's fallback off too.
-  if (default_command && IsFallbackKey(accelerator, *default_command) && !HasKey(overrides, keymap, *default_command)) return {true, std::nullopt};
   return ResolveShortcut(overrides, accelerator, default_command);
 }
 

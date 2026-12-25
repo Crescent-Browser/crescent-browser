@@ -4,6 +4,7 @@
 #include <string>
 #include "base/files/file_path.h"
 #include "crescent/sidebar_commands.h"
+#include "url/gurl.h"
 
 class BrowserWindowInterface;
 namespace content { class WebContents; }
@@ -19,9 +20,18 @@ void RunKeyboardParityCommand(BrowserWindowInterface* browser, int command);
 bool ToggleFavorite(BrowserWindowInterface* browser, tabs::TabInterface* tab, std::optional<int> slot = std::nullopt);
 // Shows the "Copied Current URL" confirmation after a successful URL copy.
 void ShowCopiedURLToast(BrowserWindowInterface* browser);
-// Copies the clean link of a page that is shown as committed (as Copy URL
-// does). False when it can't be copied.
+// The link of `contents` that Copy URL copies: the address the person sees (a page the browser itself is
+// loading counts), without user name, password or tracking parameters. Empty for a page with no link
+// (a blank new tab, data:, javascript:). The one rule of the key, the menu, the command bar, the page bar's
+// button, the share sheet and Copy Split Links.
+GURL CopyableAddress(content::WebContents* contents);
+// The same for a tab that may not be loaded: a pin closed to its saved page gives that address.
+GURL CopyableTabAddress(tabs::TabInterface* tab);
+// Copies that link of `contents` for the page bar's button. False when there is none.
 bool CopyCleanLink(BrowserWindowInterface* browser, content::WebContents* contents);
+// Copy URL and Copy URL as Markdown for the window's page: writes the clipboard (marked in a private window)
+// and shows "Copied Current URL", or "This page has no link to copy" and writes nothing.
+void CopyCurrentPageLink(BrowserWindowInterface* browser, bool markdown);
 // The Go to Space command (⌃1…⌃9 by default) that goes to the icon of the
 // bottom row for Profile `profile` and Space `space_id` (empty: a Profile's one
 // icon): the Nth icon of the whole row, across Profiles; 0 past the ninth or

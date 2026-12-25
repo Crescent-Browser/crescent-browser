@@ -719,7 +719,7 @@ class Judge {
   }
 
   // What the person did with the command's keys, in words behind "is for a command whose keys were chosen here: ", or empty. A key more would undo a part of it: a command that was
-  // left without a key would have one again, and its fallback key with it.
+  // left without a key would have one again.
   std::string KeysChosen(const std::string& command, const std::vector<KeyLine>& lines, const KeybindingsResolved& now) const {
     const auto keys_of = [&command](Os os) {
       const CommandInfo* info = FindCommand(command);

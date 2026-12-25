@@ -53,6 +53,20 @@ int main(int argc, char** argv) {
     }
   }
   std::cout << "MARKDOWN_COPY_POLICY_PASS\n";
+  // Copy URL's address: what the bar shows, else the last committed one; no link for a blank page or an address that is itself the content.
+  {
+    const GURL https("https://example.test/a"), pending("https://example.test/b"), empty;
+    CHECK_EQ(crescent::ShownAddress(pending, https), pending);
+    CHECK_EQ(crescent::ShownAddress(empty, https), https);
+    CHECK_EQ(crescent::ShownAddress(GURL("not a URL"), https), https);
+    for (const char* url : {"https://example.test/", "http://127.0.0.1:8080/x", "file:///tmp/qa", "chrome://settings/", "chrome-extension://abc/page.html",
+                            "view-source:https://example.test/", "blob:https://example.test/1234", "https://user:secret@example.test/"})
+      CHECK(crescent::HasCopyableAddress(GURL(url)));
+    for (const char* url : {"", "about:blank", "data:text/html,x", "javascript:alert(1)", "not a URL", "chrome-error://chromewebdata/"})
+      CHECK(!crescent::HasCopyableAddress(GURL(url)));
+    CHECK_EQ(crescent::CleanCopyURL(GURL("https://user:secret@example.test/p?utm_source=x")).spec(), "https://example.test/p");
+  }
+  std::cout << "COPY_ADDRESS_PASS\n";
   for (const char* url : {"https://example.test/doc", "http://127.0.0.1:8080/quote"}) {
     CHECK(crescent::CanOfferQuote(GURL(url), u"Selected public text", true, false));
     CHECK(crescent::CanOfferQuote(GURL(url), u"Selected public text", false, true));

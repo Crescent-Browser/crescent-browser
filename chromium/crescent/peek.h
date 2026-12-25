@@ -76,6 +76,9 @@ bool PeekHandlesCommand(BrowserWindowInterface* browser, int command_id);
 // Whether a Peek shows in the window now, with the keyboard or without.
 bool PeekShows(BrowserWindowInterface* browser);
 
+// The page of the Peek that shows over `browser`'s active tab, null when none shows: it is the page the person sees (Copy URL copies its address).
+content::WebContents* ShownPeekPage(BrowserWindowInterface* browser);
+
 // Whether a Peek is open over this tab's page, shown or not. It closes when the page is replaced, as unloading the tab does.
 bool TabOwnsPeek(tabs::TabInterface* tab);
 

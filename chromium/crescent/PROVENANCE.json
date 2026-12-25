@@ -2226,6 +2226,15 @@
     "row_join.cc": {
       "provenance": "crescent"
     },
+    "row_rename.cc": {
+      "provenance": "crescent"
+    },
+    "row_rename.h": {
+      "provenance": "crescent"
+    },
+    "row_rename_policy.h": {
+      "provenance": "crescent"
+    },
     "rules_browser.cc": {
       "provenance": "crescent"
     },

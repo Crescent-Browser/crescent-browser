@@ -2,6 +2,7 @@
 #include "crescent/subtle_scroll.h"
 #include "crescent/content_blocking_site.h"
 #include "crescent/command_bar.h"
+#include "crescent/link_copy.h"
 #include "crescent/last_tab_navigation.h"
 
 #include "chrome/browser/ui/color/chrome_color_id.h"
@@ -551,6 +552,15 @@ GURL PageURL(tabs::TabInterface* tab) {
   }
   GURL url = contents->GetLastCommittedURL();
   if (url.is_empty()) url = contents->GetVisibleURL();
+  if (url.is_empty() && tab->IsPinned()) url = SavedURL(contents);
+  return url;
+}
+
+// The address the bar starts with for the page: the one the page bar shows (a page that is loading shows its new address), and an unloaded pin's saved one.
+GURL ShownPageURL(tabs::TabInterface* tab) {
+  auto* contents = tab->GetContents();
+  if (tab->IsPinned() && (IsStashed(contents) || IsPinUnloaded(tab))) return PageURL(tab);
+  GURL url = ShownAddress(contents->GetVisibleURL(), contents->GetLastCommittedURL());
   if (url.is_empty() && tab->IsPinned()) url = SavedURL(contents);
   return url;
 }
@@ -1487,7 +1497,7 @@ CommandBar::CommandBar(CommandBarHost* host, BrowserWindowInterface* browser,
   look_space_ = LookSpace(browser);
   look_subscription_ = SubscribeShownLookChanged(base::BindRepeating(&CommandBar::OnLookChanged, weak_.GetWeakPtr()));
   if (mode_ == Mode::kCurrentURL && targets_.target) {
-    const GURL url = PageURL(targets_.target.get());
+    const GURL url = ShownPageURL(targets_.target.get());
     if (!IsNewTabLike(url)) prefill_ = DisplayURL(url);
   }
   user_text_ = prefill_;
@@ -1813,7 +1823,7 @@ void CommandBar::StartQuery(bool prevent_inline) {
     input_.set_allow_exact_keyword_match(false);
   }
   if (mode_ == Mode::kCurrentURL && targets_.target) {
-    input_.set_current_url(PageURL(targets_.target.get()));
+    input_.set_current_url(ShownPageURL(targets_.target.get()));
     input_.set_current_title(TabTitle(targets_.target.get()));
   }
   autocomplete_->Start(input_);

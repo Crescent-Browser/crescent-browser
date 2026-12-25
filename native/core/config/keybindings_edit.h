@@ -55,10 +55,6 @@ struct CommandKey {
 // The keys that run `id` on this system, the one menus show first. `resolved` is the file as ResolveKeybindings read it.
 std::vector<CommandKey> KeysInEffect(const KeybindingsResolved& resolved, Os os, std::string_view id);
 
-// Whether the keys of `id` leave its fallback key (MacFallbackKeys) working: it has a key in effect, or a sequence is all that took one from it. Clearing or
-// moving every key of a command turns its fallback off; a sequence on the first chord must not. For the browser, once sequences act.
-bool KeepsFallbackKey(const KeybindingsResolved& resolved, Os os, std::string_view id);
-
 // What a key does with this file: the id it runs, or empty when it was turned off. None when neither the file, its preset nor the shipped keys name it.
 std::optional<std::string> HolderOfKey(const KeybindingsResolved& resolved, Os os, const KeyChord& chord);
 

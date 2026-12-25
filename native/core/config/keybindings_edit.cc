@@ -600,10 +600,6 @@ std::optional<std::string> HolderOfKey(const KeybindingsResolved& resolved, Os o
   return std::string(found->second);
 }
 
-bool KeepsFallbackKey(const KeybindingsResolved& resolved, Os os, std::string_view id) {
-  return !KeysInEffect(resolved, os, id).empty() || std::ranges::any_of(resolved.keys, [&](const KeyBinding& binding) { return binding.taken_from == id; });
-}
-
 std::vector<CommandKey> KeysInEffect(const KeybindingsResolved& resolved, Os os, std::string_view id) {
   std::vector<CommandKey> keys;
   if (id.empty()) return keys;
