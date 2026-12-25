@@ -166,7 +166,7 @@ async function closeWindows() {
   await operation({op: 'close-windows', profile: await localFolder()});
   await until(async () => (await events('qa-closed-windows')).length > seen, 'the windows closed');
 }
-const inArchive = async url => { for (const name of await readdir(join(profileDir, 'Default', 'Sessions')).catch(() => [])) if (name.startsWith('Tabs_') && (await readFile(join(profileDir, 'Default', 'Sessions', name))).includes(url)) return true; return false; };
+const inArchive = async (text, root = profileDir) => { for (const name of await readdir(join(root, 'Default', 'Sessions')).catch(() => [])) if (name.startsWith('Tabs_') && (await readFile(join(root, 'Default', 'Sessions', name))).includes(text)) return true; return false; };
 const reopenArchived = () => inBrowser('chrome.sessions.restore().then(s => s.tab ? (s.tab.url || s.tab.pendingUrl) : null)', {once: true});
 
 async function callIt(folder, name) {  // what a computer is called, as Settings keeps it
@@ -237,12 +237,16 @@ const keeps = {
     return {...t, ...ask(t.row), answer: 'refused:used'};
   },
   async ready(without) {
+    // (with no window a round of sync applies nothing, and a request could not be carried out: the vault is then read once in two minutes)
     const t = await listed(page());
     await closeWindows();
     await pause(2000);
     const looks = (await events('archive-request')).length, r = ask(t.row);
-    if (without) await answered(r.key, 60000).catch(() => null);
-    else await until(async () => (await events('archive-request')).slice(looks).filter(e => e.step === 'wait').length > 1, 'A looked at the request, twice', 60000);
+    if (without) await answered(r.key, 150000).catch(() => null);
+    else {
+      await until(async () => (await events('archive-request')).slice(looks).some(e => e.step === 'wait'), 'A looked at the request', 150000);
+      await pause(8000);
+    }
     const waits = await unanswered(r.key);
     await operation({op: 'open-window', profile: await localFolder()});
     await pause(3000);
@@ -266,7 +270,7 @@ const keeps = {
     const t = await listed(page());
     await closeWindows();
     const looks = async () => (await events('archive-request')).length, before = await looks(), r = ask(t.row);
-    await until(async () => (await looks()) > before, 'A has the request', 60000);
+    await until(async () => (await looks()) > before, 'A has the request', 150000);
     await stopHub();
     startHub(await freePort());
     await pause(1500);
@@ -549,7 +553,7 @@ const scenarios = {
     await closeWindows();
     await pause(2000);
     const r = ask(t.row), looks = async () => (await events('archive-request')).length;
-    await until(async () => (await events('archive-request')).at(-1)?.step === 'wait', 'A looked at the request');
+    await until(async () => (await events('archive-request')).at(-1)?.step === 'wait', 'A looked at the request', 150000);
     await pause(3000);
     // (each round of sync brings a look, one that searches no tab; nothing else does)
     const rounds = async () => (await events('pull')).length, before = await looks(), roundsBefore = await rounds();
@@ -784,7 +788,8 @@ const uiScenarios = {
     await B.waitFor('Seeds to buy, on Study Mac', 60000);
     // A is away, the request waits, and A's rows go (as when it closed the tab before it slept).
     await stopBrowser();
-    await B.ask('Seeds to buy', 'Archive');
+    await B.menuOf('Seeds to buy');  // (it may be past the end of what the list shows)
+    await B.choose('Archive on Study Mac…', 'Archive');
     await B.waitFor('Archiving on Study Mac…', 10000);
     const [[key]] = await until(async () => { const r = await requests(); return r.length ? r : null; }, 'the request is in the vault', 20000), {holder} = (await vault()).settings[key];
     command([{op: 'tab.forget', device: holder}]);
@@ -823,8 +828,11 @@ const uiScenarios = {
     await B.screen('7-taken');
     for (const r of asked) del(r.key);
     await B.archive();
-    record('taken', 'the Archive entry says the same', !!await B.waitFor('Archived from Kitchen Mac', 15000).catch(() => false));
-    record('taken', 'and a page archived elsewhere says where it was', !!await B.waitFor('Archived on Study Mac', 8000).catch(() => false));
+    // (what the entries say is in the picture; the driver reads their names only)
+    record('taken', 'they are in the Archive here', (await Promise.all(mine.map(title => B.waitFor('Restore: ' + title, 10000).then(() => true, () => false)))).every(Boolean));
+    record('taken', 'with who asked', !!await until(() => inArchive('Kitchen Mac', profileB), 'it is on the disk', 20000).catch(() => false));
+    const elsewhere = await B.listedInArchive();
+    record('taken', 'and each page archived elsewhere with where it was', elsewhere.length > 0 && elsewhere.every(r => r.archivedOn === 'Study Mac'), `${elsewhere.length} entries`);
     await pause(800);
     await B.picture('8-archive');
   },
