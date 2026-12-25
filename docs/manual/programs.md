@@ -3,7 +3,7 @@
 
 Some entries in your config files can name a program of yours: a command that runs something, a search provider, a Live Folder, a widget. This page is about the one switch that lets any of them run, and the rules every program must meet first.
 
-**So far three things use this: commands, Live Folders filled by a program and your pages (`script` sections, and `quotes` sections filled by a script).** A command uses it for a `run` entry of `commands.jsonc`, a `run` step of a `steps` entry ([Commands](commands.md#run)), a `provider`'s program ([Live results](commands.md#live-results-providers)) and an `open` path that starts a program ([which paths](commands.md#a-path-that-starts-a-program)). A Live Folder uses it when a program fills it ([Live Folders](live-folders.md)). A page runs its programs while it is shown ([pages](pages.md)). Widget programs are only checked, not run.
+**Four things use this: commands, Live Folders filled by a program, widgets in the sidebar and your pages (`script` sections, and `quotes` sections filled by a script).** A command uses it for a `run` entry of `commands.jsonc`, a `run` step of a `steps` entry ([Commands](commands.md#run)), a `provider`'s program ([Live results](commands.md#live-results-providers)) and an `open` path that starts a program ([which paths](commands.md#a-path-that-starts-a-program)). A Live Folder uses it when a program fills it ([Live Folders](live-folders.md)). A page runs its programs while it is shown ([pages](pages.md)). A widget runs its program at its interval while a window shows the sidebar ([Widgets](widgets.md)).
 
 ## Run my programs
 
@@ -44,7 +44,7 @@ An `open` path of `commands.jsonc` that would start a program is held to the swi
 | Provider | 2 seconds (200 ms to 10 s) | the first 64 KiB | 1 for each provider, 2 in all | a newer query replaces the one that waits |
 | Live Folder | 30 seconds | the first 256 KiB | 1 | the others queue; 64 can wait, then the next refresh is refused ("too many Live Folder refreshes are waiting") and asked for again a minute later, which is not a failure |
 | Page | 30 seconds | the first 64 KiB | 2 | the others wait; 48 can wait, then the next is refused ("too many page sections are waiting") |
-| Widget | 10 seconds | the first 8 KiB | 2 | the next tick is skipped |
+| Widget | 10 seconds | the first 8 KiB | 2 | the next one waits until one of them ends |
 
 A provider, Live Folder, page or widget program that prints more than it may keep **fails**: Crescent stops it and says "printed more than 64 KiB" (256 for a Live Folder, 8 for a widget). A command keeps the end of its output and does not fail for printing a lot.
 

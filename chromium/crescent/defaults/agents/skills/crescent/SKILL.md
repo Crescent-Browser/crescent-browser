@@ -30,7 +30,7 @@ Decide what kind of change it is, then read the guide for that file.
 | A setting that Settings also has: tab size, sidebar side, Peek, Little Crescent, search options, content blocking | `settings.toml` | [settings.md](settings.md) |
 | Links from other apps to open in a chosen Space | `links.toml` | [links.md](links.md) |
 | Rules about a site's pages (where Cmd+D pins them, Peek, archiving, staying loaded, which Space a link opens in) | `rules.toml` | [rules.md](rules.md) |
-| A line in the sidebar that a mod fills, or where a mod's panel sits. (A widget that runs your own program is checked, **not run yet**.) | `layout.toml` | The comments at the top of the shipped example, and the `crescent-make-mod` skill. While the person has **Sync my customizations** on, a panel or a mod's line changes on their other computers too; `open_at_start`, a widget with `exec` and `local/layout.toml` stay here |
+| A line in the sidebar that one of the person's programs prints or a mod fills, or where a mod's panel sits | `layout.toml` | [widgets.md](widgets.md), and the `crescent-make-mod` skill for a mod. While the person has **Sync my customizations** on, a panel or a mod's line changes on their other computers too; `open_at_start`, a widget with `exec` and `local/layout.toml` stay here |
 | A site restyled, parts of it hidden, or a script on it | `superboosts/<name>/` | [superboosts.md](superboosts.md), and the `crescent-make-boost` skill |
 | A page of their own (feeds, calendar, prices, a script) and when a new tab opens it | `pages/<name>/`, `pages.toml` | [pages.md](pages.md), and the `crescent-make-page` skill |
 | An entry in the command bar: a page, a search, an action on the current page, a page in a split or a Space, a file, a list of Crescent's own commands, your own program | `commands.jsonc` | [commands.md](commands.md) |
@@ -43,7 +43,7 @@ Decide what kind of change it is, then read the guide for that file.
 | A mod: a side panel, a sidebar line or a start page (only the person turns one on) | `mods/<id>/` | [mods.md](mods.md), and the `crescent-make-mod` skill |
 | A program to run when something happens (a download finishes, the Space changes) | `hooks/` | [hooks.md](hooks.md) |
 | A folder or a program that exists only on this computer | `local/paths.toml` | [This computer](#this-computer) |
-| A program that a command, a provider, a Live Folder or a page runs (widgets do not run one yet) | `scripts/` | [programs.md](programs.md), [commands.md](commands.md), [live-folders.md](live-folders.md) |
+| A program that a command, a provider, a Live Folder, a widget or a page runs | `scripts/` | [programs.md](programs.md), [commands.md](commands.md), [live-folders.md](live-folders.md), [widgets.md](widgets.md) |
 
 **Anything else is not supported yet.** Say so plainly, and say what the nearest supported thing is, if there is one. Do not reach for a workaround: do not edit Crescent's preferences or `Local State`, do not write browser policies, do not patch the app, and do not add an extension to fake it.
 

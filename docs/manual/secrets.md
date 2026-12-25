@@ -44,11 +44,11 @@ run = ["scripts/prs-to-review"]
 secrets = ["GIT_TOKEN"]
 ```
 
-That program's run finds the value in its environment as `CRESCENT_SECRET_GIT_TOKEN`. No other run does. `secrets` works on a command that has a `run`, a `run` step or a `provider`, on a Live Folder, and on a page's `script` section (or a `quotes` section filled by a script). At most 16 names. For a command with `steps`, each program of the entry gets them. A widget's `exec` may name them too; widget programs do not run yet.
+That program's run finds the value in its environment as `CRESCENT_SECRET_GIT_TOKEN`. No other run does. `secrets` works on a command that has a `run`, a `run` step or a `provider`, on a Live Folder, and on a page's `script` section (or a `quotes` section filled by a script). At most 16 names. For a command with `steps`, each program of the entry gets them. A [widget](widgets.md) with `exec` may name them too.
 
-If a name is not set, the program does not start, and the entry says which name is missing. After you add it, a page tries again at once. A Live Folder tries again at its next turn, or when you choose **Refresh Now** in its menu.
+If a name is not set, the program does not start, and the entry says which name is missing. After you add it, a page and a widget try again at once. A Live Folder tries again at its next turn, or when you choose **Refresh Now** in its menu.
 
-**When you replace or remove one**, what has already started keeps the value it was given: a program that runs, a request that is on its way. What starts after that gets the new value. A provider's program that runs is stopped and asked again, and the rows it gave before are forgotten. Rows that the command bar shows at that moment stay until you type.
+**When you replace or remove one**, what has already started keeps the value it was given: a program that runs, a request that is on its way. What starts after that gets the new value. A provider's program that runs is stopped and asked again, and the rows it gave before are forgotten. Rows that the command bar shows at that moment stay until you type. A widget's program that names it runs again at once, and the line stays until it answers.
 
 **Nowhere else.** `{secret:NAME}` is refused in every other place: a command's `url`, `open` or arguments, a rule, a download rule. An address that opens in a tab would show it and stay in your history, and other programs can read a program's arguments. [Hooks](config-folder.md#hooks), mods, SuperBoosts and your coding agents get no secrets.
 

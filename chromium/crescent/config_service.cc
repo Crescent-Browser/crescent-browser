@@ -59,6 +59,7 @@
 #include "crescent/hook_events.h"
 #include "crescent/hook_files.h"
 #include "crescent/script_runner.h"
+#include "crescent/script_widgets.h"
 #include "crescent/link_file_routes.h"
 #include "crescent/mode_pref.h"
 #include "crescent/program_files.h"
@@ -2283,7 +2284,6 @@ class ConfigService::Worker {
       if (menus_changed) AddUpdate(&batch, config::kMenusFileName);
       if (layout_changed) AddUpdate(&batch, config::kLayoutFileName);
       if (downloads_changed) AddUpdate(&batch, config::kDownloadsFileName);
-      // The widgets are listed under `programs` from what was read, so any change of it may change the status document.
       // A change of a local/ overlay alone changes the status document without the shared file's status changing.
       Publish(std::move(batch), folder_changed || entries_[file].status != before || !LocalOverlayOf(file).empty() || layout_changed || menus_changed || downloads_changed ||
                                     (keys_changed && entries_[config::kKeybindingsFileName].status != keys_before));
@@ -2922,7 +2922,7 @@ class ConfigService::Worker {
       const config::FileStatus before = entry.status;
       if (LoadOne(name)) {
         changed.insert(name);
-        // What changed may be the local/ overlay alone, which has a status of its own. And the widgets are listed under `programs` from layout.toml's entry.
+        // What changed may be the local/ overlay alone, which has a status of its own.
         status_changed = status_changed || entry.status != before || !overlay.empty();
       }
     }
@@ -3530,10 +3530,6 @@ class ConfigService::Worker {
     AddModesToStatus(&document);
     document.hooks = hooks_;
     document.programs = declared_programs_;
-    // The widgets of layout.toml and local/layout.toml, from the files as they were last read: nothing runs one, so no other code declares them. "widget" sorts after every declared kind.
-    if (const std::optional<config::LayoutResolved>& layout = entries_[config::kLayoutFileName].layout) {
-      for (config::ProgramEntry& program : config::LayoutProgramEntries(*layout)) document.programs.push_back(std::move(program));
-    }
     for (config::ProgramEntry& program : document.programs) {
       // The real path of the file the entry names, worked out now (this sequence may block): a link to a folder can be pointed elsewhere while the written path stays the
       // same, and a run belongs to the file it was. Empty when it cannot be worked out, and then no run is shown.
@@ -4890,6 +4886,7 @@ void ConfigService::StartBrowserService(const base::FilePath& user_data_dir) {
   CommandFileEntries::Get().Attach(service.get());
   MenuFileEntries::Get().Attach(service.get());
   LiveFolderFileEntries::Get().Attach(service.get());
+  ScriptWidgets::Get().Attach(service.get());
   HookEvents::Get().Attach(service.get());
   ScriptRunner::Get().Attach(service.get());  // after the hooks' Attach, which stops the runner it finds
   service->Start();
@@ -4917,6 +4914,7 @@ void ConfigService::StopBrowserService() {
   CommandFileEntries::Get().Detach(BrowserService().get());
   MenuFileEntries::Get().Detach(BrowserService().get());
   LiveFolderFileEntries::Get().Detach(BrowserService().get());
+  ScriptWidgets::Get().Detach(BrowserService().get());
   HookEvents::Get().Detach(BrowserService().get());
   ScriptRunner::Get().Detach(BrowserService().get());
   BrowserService().reset();

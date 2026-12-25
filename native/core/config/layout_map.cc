@@ -589,16 +589,20 @@ std::vector<std::string> LayoutPanelNotes(const LayoutResolved& resolved, std::s
   return notes;
 }
 
-std::vector<ProgramEntry> LayoutProgramEntries(const LayoutResolved& file) {
+std::vector<ProgramEntry> LayoutProgramEntries(const LayoutResolved& layout, const std::string& refusal, const std::map<std::string, std::string>& resolved,
+                                               const std::map<std::string, std::string>& refusals) {
   std::vector<ProgramEntry> programs;
-  for (const WidgetEntry& widget : file.widgets) {
+  for (const WidgetEntry& widget : layout.widgets) {
     if (!widget.mod_id.empty()) continue;  // a mod's line is no program
     ProgramEntry program;
     program.kind = ScriptKindName(ScriptKind::kWidget);
     program.id = widget.id;
     program.file = widget.file;
     program.program = widget.argv.empty() ? std::string() : widget.argv.front();
-    program.skipped = kWidgetsNotDrawnReason;
+    program.skipped = widget.hidden ? std::string(kWidgetHiddenReason) : widget.inert ? widget.status : refusal;
+    if (const auto why = refusals.find(widget.id); why != refusals.end() && program.skipped.empty()) program.skipped = why->second;
+    const auto path = resolved.find(widget.id);
+    if (path != resolved.end()) program.resolved = path->second;
     programs.push_back(std::move(program));
   }
   return programs;

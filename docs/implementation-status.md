@@ -1,5 +1,48 @@
 # Implementation status — 2026-11-13
 
+## Widgets of your own programs (2026-12-25, `docs/plans/v0.2/files-and-rules.md` (i) Widget slots, branch `v0.2/script-widgets`)
+
+**A `[widget.<id>]` of `layout.toml` with `exec` runs its program at its `interval`, and what it prints is a line in the sidebar, in one list with the mods' lines.** The core is tested. **Nothing of the browser's part was compiled with Chromium, no smoke ran as it will be built, and the live check never ran.** A syntax check against Chromium's own headers was clean for `script_widgets.cc`, its smoke and `config_service_smoke.cc`; `sidebar_widgets.cc` was checked only against stand-ins for the views; `config_service.cc`, `settings_services.cc` and `settings_view.cc` were not checked. The part of `script_widgets_smoke` with the fake runner was compiled and run with small stand-ins for Chromium's base classes, and passes there; its part with a real service and runner has never run. `packages/protocol/`, `crescent_sync.h` and the patches did not change.
+
+**What was built.**
+- **`native/core/config/script_widgets.{h,cc}`**: `ScriptWidgetSource`, the second `WidgetSource`. It says when each program is due, which windows count, what a run that ended does to its line, and what the line says. `MergedWidgetSource` puts it and the mods' source together, so order, `hidden`, a mode's layout and the limits (12, and 6 in a slot) are one rule for both.
+- **`chromium/crescent/script_widgets.{h,cc}`**: one object for the whole browser, not one for each window or Profile. It starts programs only with `ScriptRunner`, with the kind `widget` that was there already, and so by its rules: the switch, the owner check of the program and of the file that declares it (`layout.toml` or `local/layout.toml`), limits, environment, safe mode and secrets. `{path:name}` is filled in from `local/paths.toml`.
+- **When a program runs.** At once when the first window shows its slot, then at the interval, counted from the start of the run before. Not while every sidebar is hidden or every window minimised. After that, or after sleep, one run. Never two of one widget; two widgets at once, and a third waits for its turn.
+- **A failure** keeps the last text, dimmed and with a small warning sign, and the tooltip says why and since when. The next try waits twice the interval, then four times, up to an hour and never less than the interval.
+- **A change** of the program, an argument, the declaring file, the secrets or the place of `{path:name}` starts the widget anew, and an old answer is dropped. Another title, click, slot, order or interval keeps the text. A secret that changes makes its widgets run again at once.
+- **Hidden, or nobody there.** A widget that is hidden, by a mode too, has its run stopped and the answer dropped; it keeps its earlier text. When the last sidebar that shows it goes, a request that has not started yet is taken back (`ScriptRunner::CancelUnlessStarted`, new, used by nothing else); a program that already runs goes on, so that a short look at a hidden sidebar is enough to fill it.
+- **A click** opens an `http` or `https` address in a new tab, or runs a command by its id: Crescent's own, or an entry of `commands.jsonc` or `local/commands.jsonc`, which follows its own rules. It is looked at again when it is made, as for a mod's line.
+- **`config-status.json`** lists the widgets' programs as before, now with why each does not run, also when the runner refused it at the start (others can change the file, a secret is not set), and its last run. The browser declares them, as for Live Folders; the file sequence no longer does.
+- **Docs.** `docs/manual/widgets.md`, the head of the shipped `layout.toml`, and the crescent skill (`widgets.md`).
+
+**Checks.**
+- `crescent_config_script_widgets` (new, 229 checks): the schedule, the wait after failures, both clocks, which windows count, each kind of change, old answers, secrets, the switch, each text of a line, and the merged list.
+- `crescent_config_layout`: a hidden widget runs nothing. `crescent_config_mod_widgets` did not change and passes.
+- `script_widgets_smoke` (new): a fake runner, clock and windows; then a real service, its files and the real runner.
+- `config_service_smoke`: the widgets' programs in `config-status.json`, declared as the browser does it. **Not run.**
+- `tests/script_widgets_wiring.test.mjs` (new): where the browser calls this, and what the view may not do.
+- `tools/chromium-script-widgets-live-smoke.mjs` (new, **never run**, about three minutes): nothing while the switch is off, the line, a click that opens its page, the next run, a failure, an entry that goes, a table that goes while its program runs, a quit while one runs, and that nothing printed is on the disk. Its clean-up was tried with a stand-in for the browser, with one signal and with two.
+
+**Limits.**
+- **No line means more than one thing**: the program has not answered yet, the switch is off, or the place of its `{path:name}` is not known on this computer. `config-status.json` says which.
+- **With the switch off the lines go at once** and what they said is forgotten.
+- **A window behind others counts as one that shows the sidebar.** Only a hidden sidebar, a closed or a minimised window does not.
+- **What is due is looked at every 5 seconds**, so a run after sleep, or after a tick that found two running, can come that much late.
+- **A stopped program may overlap the next run for up to 5 seconds.** The runner tells the end of a stopped run when its first process has ended. What that process started, and what ignores TERM, is killed 5 seconds after the TERM. A widget that was changed may start its new run in between, as a Live Folder may. The runner has no word for the end of the group.
+- **`lastRun` after a link was pointed elsewhere.** When `scripts/<name>` is a link to a file and now leads to another one, `config-status.json` shows the run of the earlier file until the new one has run. Live Folders have the same gap; commands do not.
+- **Each new text lays the sidebar out again**, for a mod's line too: a label asks all views above it for that by itself.
+- **An edit of the script itself** is seen at the next run, not at once.
+- **The last line of a program's error output** is in `config-status.json`, as for every kind. What the widget says never is.
+- `run`, `every` and `after` of the plan stay unused. A mode's widget with `exec` stays refused, and one with `exec` does not sync.
+
+**To look at in a real build.**
+- each class (`ok`, `warning`, `critical`, `muted`) and a stale line, in light, dark and a sidebar with a theme or a Space's color;
+- a program's line beside a mod's, in both slots, and the dot in a collapsed sidebar;
+- the sidebar hidden, floating, and every window minimised: does the program run (let it write the time to a file);
+- a click for each kind: an address, a command of Crescent's, an entry that runs a program and one that takes text;
+- the switch off and on, a Private window, and sleep;
+- what VoiceOver says for a line with a class and for a stale one.
+
 ## The manual says what the code does (2026-12-25, branch `v0.2/manual-corrections`)
 
 **Only the manual and the shipped skills changed. No code did.** Each correction was read against the code; nothing was tried in a running browser.

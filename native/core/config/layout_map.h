@@ -1,6 +1,6 @@
 // Copyright 2026 Crescent Authors. MIT License.
 // layout.toml (v0.2 step 5, PR 5.7): the declaration of widget slots. The portable half: reading the `[widget.<id>]` tables, their limits and order, and reading what a
-// widget's program prints. A line of a mod (`source`) is drawn (mod_widgets.h); a program's (`exec`) is not run yet. Design: docs/plans/v0.2/files-and-rules.md, (i) Widget slots.
+// widget's program prints. The line of a mod (`source`) is mod_widgets.h's, that of a program (`exec`) script_widgets.h's. Design: docs/plans/v0.2/files-and-rules.md, (i) Widget slots.
 //
 //   [widget.prs]
 //   slot = "sidebar.top"                     # or "sidebar.bottom"
@@ -31,7 +31,7 @@
 // local/layout.toml is laid over the shared file by id (OverlayEntries, "widget": a local table replaces the shared one with the same id as a whole). Each widget says
 // which of the two files declared it (WidgetEntry::file).
 //
-// What the program of a widget prints (ReadWidgetOutput), for Step 7: the first 8 KiB of it. If, after trimming, it starts with "{", it is JSON with `text` (required, at
+// What the program of a widget prints (ReadWidgetOutput): the first 8 KiB of it. If, after trimming, it starts with "{", it is JSON with `text` (required, at
 // most 200 bytes), `tooltip` (at most 1,000 bytes, on one line: a line break at an end is not trimmed away) and `class` (one word of [a-z0-9-]{1,32}; "ok",
 // "warning", "critical" and "muted" are known and others are ignored). The JSON is RFC 8259 and nothing more, and a member written as null is refused like any other
 // value of the wrong type. Otherwise the first line is the text, whatever the later lines hold. The character rules are those of command titles: UTF-8, no control
@@ -54,6 +54,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <map>
 #include <span>
 #include <string>
 #include <string_view>
@@ -83,8 +84,8 @@ inline constexpr size_t kMaxPanels = 12;
 inline constexpr int64_t kMinPanelWidth = 360;  // Chromium's least width of a side panel's content
 inline constexpr int64_t kMaxPanelWidth = 1200;
 inline constexpr char kPanelEntryKeys[] = "mod, side, width, open_at_start and key";
-// Why a declared widget does not run, as `programs` in config-status.json says it.
-inline constexpr char kWidgetsNotDrawnReason[] = "Crescent does not run widget programs yet";
+// Why the program of a hidden widget does not run, as `programs` in config-status.json says it.
+inline constexpr char kWidgetHiddenReason[] = "the widget is hidden";
 
 enum class WidgetSlot { kSidebarTop, kSidebarBottom };
 const char* WidgetSlotName(WidgetSlot slot);  // "sidebar.top", "sidebar.bottom"
@@ -169,8 +170,11 @@ CombinedLayout CombineLayoutFiles(const Value& shared, const Value& local, std::
 // A note for each panel of `resolved` that `file` declared and whose mod is not among `on_mods` (on with a panel): the entry does nothing.
 std::vector<std::string> LayoutPanelNotes(const LayoutResolved& resolved, std::string_view file, std::span<const std::string> on_mods);
 
-// The widgets as `programs` in config-status.json lists them (program_status.h), in `resolved`'s order: each with kWidgetsNotDrawnReason, as nothing runs one yet.
-std::vector<ProgramEntry> LayoutProgramEntries(const LayoutResolved& file);
+// The program widgets as `programs` in config-status.json lists them (program_status.h), in the layout's order, with why one does not run: it is hidden, it waits for a place
+// of this computer, else `refusal` (ProgramStartRefusal: Run my programs is off, or programs do not run on this system). `resolved` holds the program's full path by widget id,
+// where it is known, and `refusals` why the runner did not start it, the same way.
+std::vector<ProgramEntry> LayoutProgramEntries(const LayoutResolved& layout, const std::string& refusal = std::string(),
+                                               const std::map<std::string, std::string>& resolved = {}, const std::map<std::string, std::string>& refusals = {});
 
 // ---- What a widget's program prints ----
 

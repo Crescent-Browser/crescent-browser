@@ -2,8 +2,8 @@
 // The lines of the sidebar's widget slot (v0.2 step 7, row 18; docs/plans/v0.2/themes-boosts-mods.md, B3 "Sidebar widget"): what a mod may put in a line
 // (chrome.crescent.widgets.set), what the browser keeps of it, and the rows that layout.toml's `source = "mod:..."` widgets give. The views only draw these rows.
 //
-// WidgetSource is where a row comes from. ModWidgetSource is the one there is: it holds the last content each mod set, keyed by the extension that set it, until the mod is
-// forgotten (it is turned off, changed or removed). A source of program widgets (`exec`) is not built.
+// WidgetSource is where a row comes from. ModWidgetSource holds the last content each mod set, keyed by the extension that set it, until the mod is forgotten (it is turned
+// off, changed or removed). The lines of the person's own programs (`exec`) are ScriptWidgetSource's (script_widgets.h), and MergedWidgetSource is the two together.
 //
 // A line is data and never markup: a text of at most kMaxWidgetTextChars characters, a badge of at most kMaxWidgetBadgeChars, a tooltip of at most kMaxWidgetTooltipChars and a
 // tone. The character rules are theme names': UTF-8 with no control character, line break, text-direction or invisible character. What breaks a rule is refused whole.
@@ -87,6 +87,12 @@ struct WidgetRow {
   std::string accessible_name;  // the title, the text, the badge and "from <mod name>"
   ModWidgetClick click = ModWidgetClick::kEvent;
   std::string open;  // the https address, for kOpen
+  // A line of the person's own program (script_widgets.h). The fields of a mod above are then empty, and the ones below are not used for a mod's line.
+  bool program = false;
+  WidgetClass mark = WidgetClass::kNone;
+  bool stale = false;  // the last run did not work: the text is an older one, or the widget's name when it never had one
+  WidgetClick program_click = WidgetClick::kNone;
+  std::string on_click;  // the address or the command's id
   bool operator==(const WidgetRow&) const = default;
   // The same row: the same place, mod and widget, and a click does the same. What it says may differ.
   bool SameAction(const WidgetRow& other) const;

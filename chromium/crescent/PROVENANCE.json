@@ -723,6 +723,9 @@
     "defaults/agents/skills/crescent/themes.md": {
       "provenance": "crescent"
     },
+    "defaults/agents/skills/crescent/widgets.md": {
+      "provenance": "crescent"
+    },
     "defaults/commands.jsonc": {
       "provenance": "crescent"
     },
@@ -2245,6 +2248,15 @@
       "provenance": "crescent"
     },
     "script_runner_smoke.cc": {
+      "provenance": "crescent"
+    },
+    "script_widgets.cc": {
+      "provenance": "crescent"
+    },
+    "script_widgets.h": {
+      "provenance": "crescent"
+    },
+    "script_widgets_smoke.cc": {
       "provenance": "crescent"
     },
     "scroll_hint_policy.h": {

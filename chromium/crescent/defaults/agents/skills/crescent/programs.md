@@ -1,7 +1,7 @@
 <!-- Copyright 2026 Crescent Authors. MIT License. -->
 # Programs that Crescent runs
 
-Some entries in the config files will name a program of the person's: a command that runs something, a search provider, a Live Folder, a widget. **So far three things use the switch**: commands (a `run` entry of `commands.jsonc`, a `run` step of a `steps` entry, a `provider`'s program, and an `open` path that would start a program; [commands.md](commands.md)), Live Folders filled by a program ([live-folders.md](live-folders.md)) and pages (`script` sections, and `quotes` filled by a script; [pages.md](pages.md)). Widget programs are only checked, not run: do not write one that you say will run.
+Some entries in the config files name a program of the person's: a command that runs something, a search provider, a Live Folder, a widget. **Four things use the switch**: commands (a `run` entry of `commands.jsonc`, a `run` step of a `steps` entry, a `provider`'s program, and an `open` path that would start a program; [commands.md](commands.md)), Live Folders filled by a program ([live-folders.md](live-folders.md)), widgets in the sidebar ([widgets.md](widgets.md)) and pages (`script` sections, and `quotes` filled by a script; [pages.md](pages.md)).
 
 This page is for what you may tell the person, and what you must never do.
 
@@ -17,7 +17,7 @@ This page is for what you may tell the person, and what you must never do.
 
 When the switch is on, a program starts only when:
 
-* the file that names it (`commands.jsonc`, `live-folders.toml`, `layout.toml`, `downloads.toml`, or the same file in `local/`; for a page its `page.toml`) is owned by the person or by root and cannot be written by anyone else, nor can the folders above it. Otherwise nothing in that file runs;
+* the file that names it (`commands.jsonc`, `live-folders.toml`, `layout.toml`, or the same file in `local/`; for a page its `page.toml`) is owned by the person or by root and cannot be written by anyone else, nor can the folders above it. Otherwise nothing in that file runs;
 * it is named in full: `scripts/<name>`, `~/...`, a place from `local/paths.toml` (`{path:name}`), or a full path. A bare name such as `python3` is refused. It is never looked up on `PATH`;
 * it is owned by the person or by root, is executable, is not writable by anyone else (nor the folders above it), and is a script that starts with `#!` or a compiled program (a binary needs no `#!`; a text file without one is refused). In `scripts/`, a name that starts with a dot or ends in `~`, `.bak`, `.swp` or `.disabled` is skipped.
 

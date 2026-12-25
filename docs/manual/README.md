@@ -6,6 +6,7 @@
 * [Commands](commands.md): `commands.jsonc`, including `open`, `steps` and `run`.
 * [Rules](rules.md): `rules.toml`, rules about pages. Which Space a link opens in, where Cmd+D pins, Peek, archiving, staying loaded.
 * [Live Folders](live-folders.md): a sidebar folder that follows a feed, or that one of your own programs fills, declared in `live-folders.toml`.
+* [Widgets](widgets.md): a line of text in the sidebar that one of your own programs prints, declared in `layout.toml`.
 * [Download rules](downloads.md): `downloads.toml`: where a download goes, what it is called, what opens it and when it is cleaned up.
 * [Programs Crescent runs](programs.md): the Run my programs switch, what a program must be before it starts, and the limits of each kind.
 * [Secrets](secrets.md): tokens, passwords and private addresses, kept by name outside your config files.

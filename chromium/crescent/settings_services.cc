@@ -47,6 +47,7 @@
 #include "crescent/command_providers.h"
 #include "crescent/config_service.h"
 #include "crescent/script_runner.h"
+#include "crescent/script_widgets.h"
 #include "crescent/workspace_prefs.h"
 #include "base/callback_list.h"
 #include "base/memory/raw_ptr.h"
@@ -472,6 +473,8 @@ class ProgramsSwitchWatch {
     CommandFileEntries::Get().DeclarePrograms();
     // Turned on, the Live Folders that waited for it run at once.
     LiveProgramsSwitchChanged();
+    // And so do the sidebar's widgets; turned off, their lines go.
+    ScriptWidgets::Get().LookSoon();
   }
   // The preferences go away with the browser: nothing may start, and the observer lets go of them.
   void Stop() {
@@ -499,6 +502,8 @@ void StartSecrets() {
       [](const std::vector<std::string>& names, base::OnceCallback<void(SecretAnswer)> done) { SecretsService::Get().Values(names, std::move(done)); }));
   // What a provider's program said with a secret is not shown once the secret is another one.
   static base::NoDestructor<base::CallbackListSubscription> providers(secrets.OnChanged(base::BindRepeating([](const std::string& name) { CommandProviders::Get().SecretChanged(name); })));
+  // And a sidebar widget that names it runs again.
+  static base::NoDestructor<base::CallbackListSubscription> widgets(secrets.OnChanged(base::BindRepeating([](const std::string& name) { ScriptWidgets::Get().SecretChanged(name); })));
 }
 #endif
 DEFINE_OWNED_UI_CLASS_PROPERTY_KEY(CrescentAutoArchive, kAutoArchive)

@@ -27,6 +27,7 @@
 #include <vector>
 
 #include "base/at_exit.h"
+#include "base/callback_list.h"
 #include "base/command_line.h"
 #include "base/environment.h"
 #include "base/files/file_enumerator.h"
@@ -1808,7 +1809,16 @@ std::string WidgetIds(const ConfigService& service) {
   return out;
 }
 
-// layout.toml (v0.2 step 5): read and checked, its widgets listed under `programs`, and nothing drawn or run.
+// Lists the widgets with programs under `programs`, now and at each change, as ScriptWidgets does for the browser's service.
+base::CallbackListSubscription DeclareWidgets(ConfigService* service) {
+  auto declare = [](ConfigService* of) {
+    if (of->layout_resolved()) of->SetDeclaredProgramsOfKind("widget", config::LayoutProgramEntries(*of->layout_resolved()));
+  };
+  declare(service);
+  return service->Subscribe(base::BindRepeating(declare, base::Unretained(service)));
+}
+
+// layout.toml (v0.2 step 5): read and checked, and its widgets listed under `programs`. (script_widgets_smoke runs them.)
 void WidgetsAreDeclared() {
   World w;
   // A setting Crescent knows, so the status line can only be a widget's warning (kDefaultsSettings names keys that are not settings).
@@ -1825,9 +1835,9 @@ void WidgetsAreDeclared() {
   Recorder recorder;
   Start(&service, &recorder);
 
-  const std::string not_drawn = ": Crescent does not run widget programs yet\n";
-  const std::string disk_listed = "widget disk layout.toml scripts/disk" + not_drawn;
-  const std::string prs_listed = "widget prs layout.toml scripts/open-prs" + not_drawn;
+  const base::CallbackListSubscription declared = DeclareWidgets(&service);
+  const std::string disk_listed = "widget disk layout.toml scripts/disk: \n";
+  const std::string prs_listed = "widget prs layout.toml scripts/open-prs: \n";
   const std::string slot_warning = "widget.bad: slot must be \"sidebar.top\" or \"sidebar.bottom\"";
   const config::FileStatus* status = StatusOf(service, "layout.toml");
   Check(status && status->state == config::FileState::kOk, "layout.toml: ok");
@@ -1838,7 +1848,7 @@ void WidgetsAreDeclared() {
   Check(WidgetIds(service) == "disk prs ", "the widgets, by their order: " + WidgetIds(service));
   const config::WidgetEntry* widget = service.layout_resolved() ? service.layout_resolved()->Find("prs") : nullptr;
   Check(widget && widget->click == config::WidgetClick::kCommand && widget->on_click == "user.board", "a click may name an entry of commands.jsonc");
-  Check(ListedPrograms(w) == disk_listed + prs_listed, "programs lists each widget with why it does not run:\n" + ListedPrograms(w));
+  Check(WaitUntil([&] { return ListedPrograms(w) == disk_listed + prs_listed; }), "programs lists each widget:\n" + ListedPrograms(w));
 
   // The programs another file declares are listed beside them.
   config::ProgramEntry command;
@@ -1853,7 +1863,7 @@ void WidgetsAreDeclared() {
   // Another program and nothing else: the file's status does not change, and the list still does.
   Write(w.Config().AppendASCII("layout.toml"), prs + "[widget.disk]\nslot = \"sidebar.bottom\"\nexec = [\"scripts/disk-free\"]\norder = -1\n" + bad);
   ReadNow(service);
-  const std::string free_listed = "widget disk layout.toml scripts/disk-free" + not_drawn;
+  const std::string free_listed = "widget disk layout.toml scripts/disk-free: \n";
   Check(WaitUntil([&] { return ListedPrograms(w) == command_listed + free_listed + prs_listed; }), "a changed program is listed:\n" + ListedPrograms(w));
 
   // commands.jsonc alone changes: the widgets are read again.
@@ -1862,7 +1872,7 @@ void WidgetsAreDeclared() {
   const std::string click_warning = "widget.prs: on_click names \"user.board\", which is not a command or an entry of commands.jsonc";
   Check(WaitUntil([&] { return WidgetIds(service) == "disk "; }), "the widget whose entry is gone is left out: " + WidgetIds(service));
   Check(StatusOf(service, "layout.toml")->warnings == std::vector<std::string>({click_warning, slot_warning}), "and says why");
-  Check(ListedPrograms(w) == command_listed + free_listed, "and is listed no more:\n" + ListedPrograms(w));
+  Check(WaitUntil([&] { return ListedPrograms(w) == command_listed + free_listed; }), "and is listed no more:\n" + ListedPrograms(w));
 
   // The same when Settings changes commands.jsonc (Reset), where the watcher has nothing left to find.
   Write(w.Config().AppendASCII("commands.jsonc"), commands);
@@ -1879,7 +1889,7 @@ void WidgetsAreDeclared() {
   };
   reset("commands.jsonc");
   Check(WidgetIds(service) == "disk ", "a reset commands.jsonc is seen by the widgets: " + WidgetIds(service));
-  Check(ListedPrograms(w) == command_listed + free_listed, "and by the list:\n" + ListedPrograms(w));
+  Check(WaitUntil([&] { return ListedPrograms(w) == command_listed + free_listed; }), "and by the list:\n" + ListedPrograms(w));
 
   // Reset of layout.toml, from a file with no warning to one with none: only the list tells the difference.
   Write(w.Config().AppendASCII("layout.toml"), disk);
@@ -1887,7 +1897,7 @@ void WidgetsAreDeclared() {
   Check(WaitUntil([&] { return ListedPrograms(w) == command_listed + disk_listed; }), "one widget and no warning:\n" + ListedPrograms(w));
   reset("layout.toml");
   Check(WidgetIds(service).empty(), "the example declares no widgets");
-  Check(ListedPrograms(w) == command_listed, "and none is listed:\n" + ListedPrograms(w));
+  Check(WaitUntil([&] { return ListedPrograms(w) == command_listed; }), "and none is listed:\n" + ListedPrograms(w));
 }
 
 // The names of config-status.json's `files`, in the document's order.
@@ -2263,9 +2273,9 @@ void WidgetsOfThisComputer() {
     return service.layout_resolved() ? service.layout_resolved()->Find(id) : nullptr;
   };
 
-  const std::string not_drawn = ": Crescent does not run widget programs yet\n";
-  const std::string prs_listed = "widget prs layout.toml scripts/open-prs" + not_drawn;
-  const std::string disk_listed = "widget disk layout.toml {path:tools}/status" + not_drawn;
+  const base::CallbackListSubscription declared = DeclareWidgets(&service);
+  const std::string prs_listed = "widget prs layout.toml scripts/open-prs: \n";
+  const std::string disk_listed = "widget disk layout.toml {path:tools}/status: choose a folder for `tools` on this computer\n";
   Check(!StatusOf(service, "local/layout.toml") && recorder.Count("local/layout.toml") == 0, "without local/layout.toml nothing is said of it");
   Check(ListedFiles(w).find("local/layout.toml") == std::string::npos, "nor in config-status.json: " + ListedFiles(w));
   Check(widget("disk") && widget("disk")->inert, "a place this computer does not have: the widget waits");
@@ -2295,12 +2305,12 @@ void WidgetsOfThisComputer() {
   // local/layout.toml appears: a hide of a shared widget, and a widget of this computer's own.
   const std::string hide = "[widget.prs]\nhidden = true\n";
   const std::string mine = "[widget.mine]\nslot = \"sidebar.top\"\nexec = [\"scripts/mine\"]\n";
-  const std::string mine_listed = "widget mine local/layout.toml scripts/mine" + not_drawn;
+  const std::string mine_listed = "widget mine local/layout.toml scripts/mine: \n";
   Write(w.Config().AppendASCII("local/layout.toml"), hide + mine);
   ReadNow(service);
   Check(WaitUntil([&] { return WidgetIds(service) == "disk mine "; }), "local/layout.toml is laid over the shared file: " + WidgetIds(service));
   Check(widget("disk") && widget("disk")->file == "layout.toml" && widget("mine") && widget("mine")->file == "local/layout.toml", "each widget says which file declared it");
-  Check(ListedPrograms(w) == disk_listed + mine_listed, "a hidden one is listed no more:\n" + ListedPrograms(w));
+  Check(WaitUntil([&] { return ListedPrograms(w) == disk_listed + mine_listed; }), "a hidden one is listed no more:\n" + ListedPrograms(w));
   const config::FileStatus* local = StatusOf(service, "local/layout.toml");
   Check(local && local->state == config::FileState::kOk && local->warnings.empty() && recorder.Count("local/layout.toml") == 1, "local/layout.toml has its own status");
   Check(ListedFiles(w).find("layout.toml local/layout.toml ") != std::string::npos, "listed after its shared file: " + ListedFiles(w));
@@ -2317,7 +2327,7 @@ void WidgetsOfThisComputer() {
   Check(StatusOf(service, "layout.toml") && StatusOf(service, "layout.toml")->warnings.empty(), "and not the shared file's");
   Write(w.Config().AppendASCII("local/layout.toml"), hide + "[widget.mine]\nslot = \"sidebar.top\"\nexec = [\"scripts/other\"]\n" + bad);
   ReadNow(service);
-  const std::string other_listed = "widget mine local/layout.toml scripts/other" + not_drawn;
+  const std::string other_listed = "widget mine local/layout.toml scripts/other: \n";
   Check(WaitUntil([&] { return ListedPrograms(w) == disk_listed + other_listed; }), "a changed local program is listed:\n" + ListedPrograms(w));
 
   // Two widgets of one `order` come in the file's order, so swapping them in local/layout.toml is a change of that file too.
@@ -2353,7 +2363,7 @@ void WidgetsOfThisComputer() {
   Check(WaitUntil([&] { return WidgetIds(service) == "prs disk "; }), "the shared file's widgets are back: " + WidgetIds(service));
   Check(!StatusOf(service, "local/layout.toml"), "and local/layout.toml has no status");
   Check(ListedFiles(w).find("local/layout.toml") == std::string::npos, "nor a line in config-status.json: " + ListedFiles(w));
-  Check(ListedPrograms(w) == prs_listed + disk_listed, "and the list is the shared file's:\n" + ListedPrograms(w));
+  Check(WaitUntil([&] { return ListedPrograms(w) == prs_listed + disk_listed; }), "and the list is the shared file's:\n" + ListedPrograms(w));
 }
 
 // A local/ that leads nowhere from the start (a volume not mounted) is said once, by local/paths.toml. local/layout.toml keeps a status and its last good widgets

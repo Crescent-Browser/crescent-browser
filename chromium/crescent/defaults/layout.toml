@@ -5,14 +5,14 @@
 # This file belongs to Crescent Browser and is replaced every time Crescent is updated. Do not edit it: the next update would replace your edit. Your own widgets
 # go in your config folder, in a file with the same name (Settings > Advanced > Open config folder).
 
-# WIDGETS OF YOUR OWN PROGRAMS ARE NOT RUN YET. A line that a mod fills (`source`, below) is drawn in the sidebar. A widget with `exec` is read and checked
-# (`crescent config check`), its program is not run and nothing of it is drawn.
+# A widget is a small line of text in the sidebar. A mod fills it (`source`, below), or one of your own programs prints it (`exec`). Programs run only while
+# Settings > Advanced > Programs > Run my programs is on, and only when you or root own the program and this file and nobody else can change them.
 
 # Updates keep your changes, Settings never writes layout.toml, and a mistake in it never stops the browser. A widget that is wrong is ignored on its own (every
 # other widget still applies) and the problem is listed in Settings > Advanced and in config-status.json, which also lists each widget under "programs". A mistake
 # in the file's writing itself (a bracket or a quote that is not closed) is different: the file cannot be read at all, and the line is named.
 #
-# A widget is a small line of text in the sidebar that a mod fills, or one of your own programs prints. Write one [widget.<id>] table for each. The id is lowercase letters,
+# Write one [widget.<id>] table for each widget. The id is lowercase letters,
 # digits, "-" and "_", starting with a letter or a digit, at most 48 characters. The only other table is [panel.<id>]: where a mod's side panel sits (mod, side, width,
 # open_at_start). Any other is refused.
 #
@@ -22,17 +22,19 @@
 #   exec      needed without `source`. The program and its arguments, a list of text in quotes. No shell and no placeholders: the first item is `scripts/<name>` (a program in your
 #             config folder's scripts folder), `~/...`, `{path:name}/...` (a place from local/paths.toml) or a full path, and the others are plain text.
 #   title     optional. The widget's name for a screen reader and the first line of its tooltip, at most 200 bytes on one line.
-#   interval  optional. How often the program runs, as a number and a unit: 30s to 24h ("30s", "5m", "1h"). Default 5m.
+#   interval  optional. How often the program runs, as a number and a unit: 30s to 24h ("30s", "5m", "1h"). Default 5m. It runs once for all windows, and only
+#             while one of them shows the sidebar. It has 10 seconds.
 #   on_click  optional. A web address (http or https; the host in plain ASCII, so a name in another script in its xn-- form), or the id of one of Crescent's
 #             commands or of an entry of commands.jsonc.
+#   secrets   optional. The names of secrets the program gets (Settings > Advanced > Secrets): ["API_TOKEN"].
 #   order     optional. A whole number, lower first; widgets with the same order keep the file's order.
-#   hidden    optional. true: not drawn. A table with only `hidden = true` hides the widget with the same id (useful in local/layout.toml).
+#   hidden    optional. true: not drawn, and its program does not run. A table with only `hidden = true` hides the widget with the same id (useful in local/layout.toml).
 #
 # At most 12 widgets, and 6 in each slot.
 #
 # What the program prints: at most 8 KiB, as UTF-8. If it starts with "{", it is JSON (no comments, no comma after the last item) with "text" (needed, at most 200
 # bytes), "tooltip" (at most 1,000 bytes, one line) and "class" (one word; "ok", "warning", "critical" and "muted" are known). None of the three may be null.
-# Otherwise the first line is the text.
+# Otherwise the first line is the text. A program that ends with anything but 0 has failed: the last text stays, marked, and the tooltip says why.
 #
 # local/layout.toml holds widgets for this computer only: a widget there replaces the one here with the same id.
 #

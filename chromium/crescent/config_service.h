@@ -581,7 +581,7 @@ class ConfigService {
   // ---- Programs ----
   // The programs the files declare, for config-status.json (`programs`), each with why it does not run, if it does not. The service adds each one's last run, from
   // ReportProgramRun. Whoever reads a file declares its kind ("command": CommandFileEntries, for the `run` entries and `run` steps of commands.jsonc; "live_folder":
-  // LiveFolderFileEntries, for live-folders.toml; the widgets of layout.toml are added by the service itself), each time it has read the entries: the programs of `kind` are replaced by those of `programs` that are of that kind,
+  // LiveFolderFileEntries, for live-folders.toml; "widget": ScriptWidgets, for layout.toml), each time it has read the entries: the programs of `kind` are replaced by those of `programs` that are of that kind,
   // and the others are left as they are. Safe to call before the first load.
   void SetDeclaredProgramsOfKind(std::string kind, std::vector<config::ProgramEntry> programs);
   // The Live Folders a program fills, for config-status.json (`liveFolders`): one item for each folder of each Profile that has one. Safe to call before the first load.
@@ -633,8 +633,8 @@ class ConfigService {
   // layout.toml and local/layout.toml as the file sequence resolved them together (config::CombineLayoutFiles), delivered with layout.toml's value: again for each change
   // of either file, of commands.jsonc (whose entries a click may name) or of local/paths.toml (whose places a program may name). Each widget says which of the two
   // files declared it. Null before the first load. With no config folder (safe mode, or none chosen) it holds the shipped default alone, which declares no widgets.
-  // local/layout.toml has its own status (statuses(), status()) while it is there, and keeps its own last good values. Nothing draws a widget or runs its program yet:
-  // config-status.json lists each one under `programs` (the service adds them itself) with why it does not run.
+  // local/layout.toml has its own status (statuses(), status()) while it is there, and keeps its own last good values. ScriptWidgets (script_widgets.h)
+  // runs the widgets' programs.
   // While a mode is on, this is the layout with the mode laid over it (config::OverlayModeLayout); everything that draws a widget reads it here.
   const config::LayoutResolved* layout_resolved() const { return effective_layout_.has_value() ? &*effective_layout_ : nullptr; }
 

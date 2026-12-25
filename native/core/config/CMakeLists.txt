@@ -432,6 +432,12 @@ target_link_libraries(crescent_config_mod_widgets_test PRIVATE crescent_config_c
 target_compile_options(crescent_config_mod_widgets_test PRIVATE ${CRESCENT_STRICT} ${CRESCENT_NO_EXCEPTIONS})
 add_test(NAME crescent_config_mod_widgets COMMAND crescent_config_mod_widgets_test)
 
+# The sidebar's lines of the person's programs: when each is due, the back-off, sleep, which windows count, what a change drops, the rows and their order beside the mods'.
+add_executable(crescent_config_script_widgets_test ${CMAKE_CURRENT_SOURCE_DIR}/test/script_widgets_test.cc)
+target_link_libraries(crescent_config_script_widgets_test PRIVATE crescent_config_core)
+target_compile_options(crescent_config_script_widgets_test PRIVATE ${CRESCENT_STRICT} ${CRESCENT_NO_EXCEPTIONS})
+add_test(NAME crescent_config_script_widgets COMMAND crescent_config_script_widgets_test)
+
 add_executable(crescent_config_command_alone_test ${CMAKE_CURRENT_SOURCE_DIR}/test/command_alone_test.cc)
 target_link_libraries(crescent_config_command_alone_test PRIVATE crescent_config_core)
 target_compile_options(crescent_config_command_alone_test PRIVATE ${CRESCENT_STRICT} ${CRESCENT_NO_EXCEPTIONS})

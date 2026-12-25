@@ -1069,6 +1069,9 @@ void CancelEndsARun() {
   uint64_t number = 0;
   const OutcomePtr running = w.Run(w.Command("trap"), &number);
   Check(WaitUntil([&] { return w.Has("trap-started"); }), "it runs");
+  ScriptRunner::Get().CancelUnlessStarted(number);
+  Settle(base::Milliseconds(300));
+  Check(!running->done && !w.Has("termed"), "CancelUnlessStarted leaves a program that runs");
   ScriptRunner::Get().Cancel(number);
   Check(WaitUntil([&] { return running->done; }, base::Seconds(10)), "and is ended");
   Check(running->result.cancelled && running->result.started && !running->result.ok(), "cancelled");
@@ -1085,6 +1088,11 @@ void CancelEndsARun() {
   Check(WaitUntil([&] { return waiting->done; }), "cancelled, it is answered");
   CheckEq(waiting->result.skipped, "cancelled", "as skipped");
   Check(!waiting->result.started, "it never started");
+  const OutcomePtr unseen = w.Run(w.Command("late"), &number);
+  Settle(base::Milliseconds(300));
+  ScriptRunner::Get().CancelUnlessStarted(number);
+  Check(WaitUntil([&] { return unseen->done; }), "CancelUnlessStarted drops one that waits");
+  CheckEq(unseen->result.skipped, "cancelled", "in the same way");
   ScriptRunner::Get().Cancel(999999);  // not a run: nothing happens
   w.Release();
   Settle(base::Milliseconds(600));

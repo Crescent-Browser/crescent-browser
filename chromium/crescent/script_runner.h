@@ -204,6 +204,8 @@ class ScriptRunner {
   uint64_t Run(ScriptRequest request, base::OnceCallback<void(ScriptResult)> done);
   // A run that waits is dropped (its callback gets skipped = "cancelled"); one that runs gets TERM, then KILL, and ends with `cancelled` set.
   void Cancel(uint64_t run);
+  // The same for a run that has no process yet; one that has goes on.
+  void CancelUnlessStarted(uint64_t run);
   // The browser quits (or the service goes): TERM to every program that runs, now and on this thread; the ones that wait are dropped; nothing starts from now on, until
   // Start or Attach. Waits for nothing. No callback is called for what was cut short. A program that ignores TERM is killed five seconds later by the runner's own
   // sequence, which stays alive until every group is gone (if the whole browser has exited by then, it cannot be).
