@@ -1,7 +1,7 @@
 // Copyright 2026 Crescent Authors. MIT License.
 // Entry sync, the pure half (entry_sync.h; docs/plans/v0.2/entry-sync.md):
 //  1. rows: the keys, the two shapes to the byte, the sizes, and the one command the guard lets through;
-//  2. the plan: every combination of what is here, in the vault and in the base, and what becomes of a command and of an answer;
+//  2. the plan: every combination of what is here, in the vault and in the base, what becomes of a command and of an answer, and the kind that asks first;
 //  3. the notes: to the byte, and every damaged form of them;
 //  4. the settling of a write that was cut short;
 //  5. a seeded simulation: two or three computers, one of an older build, a Hub that is away, refuses or drops, commands that wait and cross, crashes at every step, and people who
@@ -329,6 +329,203 @@ void TestTable() {
   }
 }
 
+// A command is asked about before it is taken, whatever is here. All else is as for every kind.
+void TestCommands() {
+  g_section = "commands";
+  const std::string key = "cfg.cmd.user.x";
+  const std::string a = R"({"title":"A","url":"https://a.example/"})", b = R"({"title":"B","url":"https://b.example/"})", c = R"({"title":"C","url":"https://c.example/"})";
+  Check(EntryAsksFirst(EntryKind::kCommand) && !EntryAsksFirst(EntryKind::kRule) && !EntryAsksFirst(EntryKind::kMode), "which kinds ask first");
+  const auto value_of = [&](char what) { return what == 'A' ? a : what == 'B' ? b : c; };
+  const auto version_of = [&](char what) { return what == 'A' || what == 'B' || what == 'C' ? Hash(value_of(what)) : VersionOf(what); };
+  const auto scene_of = [&](char here, char base, char record) {
+    EntryPlanInput input;
+    input.usable = true;
+    if (here != '-') input.here[key] = EntryHere{value_of(here), ""};
+    if (base != '-') input.notes[key].base = version_of(base);
+    if (record == '-') return input;
+    input.records[key] = record == 'd' ? Read(key, CanonicalJson(*EntryDeletionRow(Hash(c)))) : Read(key, CanonicalJson(*EntryRow(value_of(record))));
+    input.records[key].seq = 7;
+    Scene::Known(&input.records[key]);
+    return input;
+  };
+  const auto step_of = [&](const EntryPlanInput& input) {
+    const std::vector<EntryStep> steps = PlanEntries(Provider().table(), input);
+    Check(steps.size() == 1, "one step");
+    return steps.empty() ? EntryStep() : steps.front();
+  };
+  // As in TestTable, with `n` for what arrived and is asked.
+  struct Row {
+    char here, record;
+    const char* by_base;
+  };
+  const Row rows[] = {{'A', '-', "ssssss"}, {'A', 'A', "======"}, {'A', 'B', "?ns???"}, {'A', 'd', "?r??s?"}, {'-', 'A', "ngggng"}, {'-', 'B', "ngggng"}};
+  const char bases[] = {'-', 'A', 'B', 'C', 'd', 'u'};
+  for (const Row& row : rows) {
+    for (size_t i = 0; i < 6; ++i) {
+      const EntryPlanInput input = scene_of(row.here, bases[i], row.record);
+      const EntryStep step = step_of(input);
+      const std::string name = std::string("here ") + row.here + ", base " + bases[i] + ", record " + row.record;
+      const char want = row.by_base[i];
+      const Question question = want == '?' ? Question::kDiffers : want == 'g' ? Question::kGone : want == 'n' ? Question::kArrived : Question::kNone;
+      Check(step.action == (want == 's' ? Action::kSend : want == 'r' ? Action::kRemove : Action::kNone) && step.question == question && step.reason.empty() && step.synced == (want == '='), name + ": what is done");
+      if (question == Question::kNone) continue;
+      const EntryAnswer take{step.here, step.record, 7, false, false}, here{step.here, step.record, 7, true, false}, leave{step.here, step.record, 7, false, true};
+      const auto with = [&](EntryAnswer answer, const std::optional<EntryLeft>& left = std::nullopt) {
+        EntryPlanInput now = input;
+        now.notes[key].answer = std::move(answer);
+        now.notes[key].left = left;
+        return now;
+      };
+      const EntryStep taken = step_of(with(take));
+      Check(taken.action == (row.record == 'd' ? Action::kRemove : Action::kTake) && taken.question == Question::kNone && !taken.note.answer && !taken.note.left, name + ": taken, and said for this plan alone");
+      EntryPlanInput later = input;
+      later.notes[key] = taken.note;
+      Check(step_of(later).question == question, name + ": when it was not done it is asked again");
+      for (const auto& [here_then, record_then, seq] : {std::tuple(Hash(c), step.record, int64_t{7}), std::tuple(step.here, Hash(c), int64_t{7}), std::tuple(step.here, step.record, int64_t{6}), std::tuple(step.here, step.record, int64_t{0})}) {
+        for (const bool leaves : {false, true}) {
+          if (leaves && here_then == step.here && record_then == step.record) continue;  // below
+          const EntryStep other = step_of(with(EntryAnswer{here_then, record_then, seq, false, leaves}));
+          Check(other.action == Action::kNone && other.question == question && !other.note.answer && !other.note.left, name + ": an answer to another card does nothing");
+        }
+      }
+      const EntryStep left = step_of(with(leave));
+      const EntryStep kept = step_of(with(here));
+      if (want == 'n') {
+        for (const int64_t seq : {int64_t{6}, int64_t{0}}) {
+          const EntryStep again = step_of(with(EntryAnswer{step.here, step.record, seq, false, true}));
+          Check(again.reason == kEntryLeftOut && again.note.left == EntryLeft{step.here, step.record}, name + ": to leave it is said of the two versions, whoever wrote the row again");
+        }
+        Check(left.action == Action::kNone && left.question == Question::kNone && left.reason == kEntryLeftOut && !left.note.answer && left.note.left == EntryLeft{step.here, step.record} && left.note.base == step.note.base, name + ": left out");
+        Check(kept.question == question && kept.action == Action::kNone && !kept.note.answer, name + ": no answer to it sends anything");
+        EntryPlanInput again = input;
+        again.notes[key] = left.note;
+        again.records[key].seq = 9;
+        Check(step_of(again).reason == kEntryLeftOut && step_of(again).question == Question::kNone, name + ": not asked again, also when the same is written again");
+        again.records[key] = Read(key, CanonicalJson(*EntryRow(c)));
+        again.records[key].seq = 10;
+        Scene::Known(&again.records[key]);
+        const EntryStep changed = step_of(again);
+        Check(changed.action == Action::kNone && changed.question != Question::kNone && !changed.note.left, name + ": but when it changes");
+        again.notes[key] = left.note;
+        again.records = input.records;
+        again.here[key] = EntryHere{c, ""};
+        Check(step_of(again).question != Question::kNone && !step_of(again).note.left, name + ": or when this one does");
+        again.here[key] = EntryHere{value_of(row.record), ""};
+        Check(step_of(again).synced && !step_of(again).note.left, name + ": the same written by hand is in step");
+        // Somebody presses Add on a card of the time before it was left out.
+        again = with(take, left.note.left);
+        Check(step_of(again).action == Action::kTake && !step_of(again).note.left, name + ": taken after all");
+      } else {
+        Check(left.question == question && !left.note.left, name + ": what differs cannot be left");
+        Check(kept.action == (row.here == '-' ? Action::kSendDeletion : Action::kSend) && kept.note.answer, name + ": this computer's");
+      }
+      for (const bool waits : {false, true}) {  // while a command waits, or it is not known whether one does
+        EntryPlanInput busy = with(take);
+        if (waits) busy.records[key].waiting = kTry;
+        if (!waits) busy.records[key].waiting.reset();
+        const EntryStep held = step_of(busy);
+        Check(held.action == Action::kNone && !held.note.answer, name + ": a press meanwhile is not kept for later");
+      }
+    }
+  }
+  {  // What is here and never travels: nothing is asked for its name, and nothing is done.
+    for (const char* const problem : {kEntryNamesProgram, kEntryStaysHere, kEntryHoldsSecret, kEntryRunsOwn, kEntryForeignSite, kEntryAddressWord}) {
+      for (const char base : {'-', 'A', 'B', 'C', 'd'}) {
+        for (const char record : {'B', 'd'}) {
+          for (const bool pressed : {false, true}) {
+            EntryPlanInput input = scene_of('A', base, record);
+            input.here[key].problem = problem;
+            if (pressed) input.notes[key].answer = EntryAnswer{Hash(a), input.records[key].version, 7, false, false};
+            const EntryStep step = step_of(input);
+            const std::string name = std::string(problem) + ", base " + base + ", record " + record;
+            const bool gone = record == 'd' && (base != 'd' || pressed) && std::string(problem) == kEntryNamesProgram;
+            Check(step.action == Action::kNone && step.question == Question::kNone && !step.note.answer && !step.note.left, name + ": what stays here is never a question, a change or a removal");
+            Check(step.reason == (gone ? std::string(kEntryProgramStays) : std::string(problem)), name + ": and says why: " + step.reason);
+          }
+        }
+      }
+    }
+  }
+  {  // Left as it is, and then the row's history is made anew from a snapshot, or the base is not known any more: these two versions are not asked again.
+    for (const auto& [here, base] : {std::pair('A', 'A'), std::pair('A', 'C'), std::pair('A', 'u'), std::pair('-', 'u'), std::pair('-', 'A')}) {
+      EntryPlanInput input = scene_of(here, base, 'B');
+      input.records[key].seen.clear();
+      input.records[key].unseen.reset();
+      const std::string name = std::string("history made anew, here ") + here + ", base " + base;
+      Check(step_of(input).question == (here == '-' ? Question::kGone : Question::kDiffers), name + ": it would be asked");
+      const EntryLeft left{here == '-' ? std::string() : Hash(a), Hash(b)};
+      input.notes[key].left = left;
+      Check(step_of(input).question == Question::kNone && step_of(input).action == Action::kNone && step_of(input).reason == kEntryLeftOut && step_of(input).note.left == left, name + ": but it was left");
+      input.records[key] = Read(key, CanonicalJson(*EntryRow(R"({"title":"D","url":"https://d.example/"})")));  // (not the base again: then the change here is the only one)
+      input.records[key].seq = 8;
+      Scene::Known(&input.records[key]);
+      Check(step_of(input).question != Question::kNone && !step_of(input).note.left, name + ": and is asked when it changes");
+    }
+  }
+  {  // Both changed, and the one here can never be sent: it can be taken or left, and "Use this computer's" is not offered.
+    const std::string large = R"({"title":"A","url":"https://a.example/)" + std::string(20000, 'a') + R"("})";
+    for (const char* const problem : {kEntryNamesHome, kEntryHasMistake, kEntryTooMany, kEntryTooLarge}) {
+      EntryPlanInput input = scene_of('A', 'C', 'B');
+      const bool too_large = std::string(problem) == kEntryTooLarge;
+      input.here[key] = too_large ? EntryHere{large, ""} : EntryHere{a, problem};
+      const std::string version = Hash(input.here[key].value);
+      const EntryStep step = step_of(input);
+      Check(step.question == Question::kArrived && step.action == Action::kNone && step.reason == problem, std::string(problem) + ": it can be left, and says why no more: " + step.reason);
+      input.notes[key].answer = EntryAnswer{version, Hash(b), 7, true, false};
+      Check(step_of(input).question == Question::kArrived && !step_of(input).note.answer, std::string(problem) + ": what cannot be done does not close the question");
+      input.notes[key].answer = EntryAnswer{version, Hash(b), 7, false, true};
+      Check(step_of(input).reason == kEntryLeftOut && step_of(input).note.left == EntryLeft{version, Hash(b)}, std::string(problem) + ": left as it is");
+      input.notes[key].answer = EntryAnswer{version, Hash(b), 7, false, false};
+      Check(step_of(input).action == Action::kTake, std::string(problem) + ": or changed");
+    }
+  }
+  {  // Removed by the others, and what it was made into here can never be sent.
+    for (const char base : {'-', 'B', 'C', 'u'}) {
+      EntryPlanInput input = scene_of('A', base, 'd');
+      input.here[key].problem = kEntryNamesHome;
+      const std::string name = std::string("removed there, cannot be sent, base ") + base;
+      const EntryStep step = step_of(input);
+      Check(step.question == Question::kArrived && step.action == Action::kNone && step.reason == kEntryNamesHome, name + ": it can be removed or left: " + step.reason);
+      input.notes[key].answer = EntryAnswer{Hash(a), kEntryDeleted, 7, true, false};
+      Check(step_of(input).question == Question::kArrived && !step_of(input).note.answer, name + ": and not sent");
+      input.notes[key].answer = EntryAnswer{Hash(a), kEntryDeleted, 7, false, false};
+      Check(step_of(input).action == Action::kRemove, name + ": removed here too");
+      input.notes[key].answer = EntryAnswer{Hash(a), kEntryDeleted, 7, false, true};
+      const EntryStep left = step_of(input);
+      Check(left.reason == kEntryLeftOut && left.action == Action::kNone && left.note.left == EntryLeft{Hash(a), kEntryDeleted}, name + ": left as it is");
+      input.notes[key] = left.note;
+      Check(step_of(input).reason == kEntryLeftOut && step_of(input).question == Question::kNone, name + ": and not asked again");
+      input.here[key] = EntryHere{c, ""};
+      Check(step_of(input).reason != kEntryLeftOut && !step_of(input).note.left, name + ": until it is changed here");
+      input = scene_of('A', base, 'B');
+      input.here[key].problem = kEntryNamesHome;
+      input.notes[key].left = left.note.left;
+      Check(!step_of(input).note.left && step_of(input).reason != kEntryLeftOut, name + ": or there is one again");
+    }
+  }
+  {  // One that can still be replaced, and is not sent.
+    EntryPlanInput input = scene_of('A', '-', '-');
+    input.here[key].problem = kEntryNamesHome;
+    Check(step_of(input).action == Action::kNone && step_of(input).reason == kEntryNamesHome, "held with a reason");
+  }
+  {  // A secret in what arrives is not asked, since the card would show it.
+    EntryPlanInput input = scene_of('-', '-', 'A');
+    input.records[key] = Read(key, CanonicalJson(*EntryRow(R"({"title":"ghp_0123456789abcdefghijklmnopqrstuvwxyz","url":"https://a.example/"})")));
+    input.records[key].seq = 7;
+    Scene::Known(&input.records[key]);
+    Check(step_of(input).question == Question::kNone && step_of(input).action == Action::kNone && step_of(input).reason == kEntryHoldsSecret, "a secret that arrives");
+    input.here[key] = EntryHere{value_of('A'), kEntryNamesProgram};
+    Check(step_of(input).reason == kEntryNamesProgram, "and what is here says first why it stays");
+  }
+  {  // A name that no row can have.
+    EntryPlanInput input;
+    input.usable = true;
+    input.here["cfg.cmd.user." + std::string(55, 'x')] = EntryHere{"", kEntryNameTooLong};
+    const EntryStep step = step_of(input);
+    Check(step.reason == kEntryNameTooLong && step.note == EntryNote() && step.action == Action::kNone, "a name that is too long");
+  }
+}
+
 void TestPlanMore() {
   g_section = "plan";
   {  // An entry that is there and has no value.
@@ -561,6 +758,7 @@ EntryNotes Sample() {
   EntryNote& busy = notes.entries["cfg.rule.busy"];
   busy.sent = EntrySent{kTry, Hash(kA), Hash(kB), 12, 345, true};
   busy.answer = EntryAnswer{Hash(kA), kEntryDeleted, 12, true};
+  notes.entries["cfg.cmd.user.a"].left = EntryLeft{"", Hash(kB)};
   notes.intents["layout.toml"] = EntryIntent{"", Hash("new"), ".crescent-tmp-0123456789abcdef", {{"cfg.panel.focus", Hash(kA)}, {"cfg.widget.other", kEntryDeleted}}, "", "13.35", "/config", "1.7"};
   return notes;
 }
@@ -570,7 +768,7 @@ void TestNotes() {
   const EntryNotes notes = Sample();
   const std::string text = WriteEntryNotes(notes);
   const std::string a = Hash(kA), b = Hash(kB);
-  Check(text == R"({"attempts":1,"configFolder":"/config","count":7,"device":"device-1","entries":{"cfg.rule.busy":{"answer":{"here":")" + a + R"(","record":"deleted","recordSeq":12,"useHere":true},"base":"","sent":{"attempt":")" + kTry + R"(","over":")" + b +
+  Check(text == R"({"attempts":1,"configFolder":"/config","count":7,"device":"device-1","entries":{"cfg.cmd.user.a":{"base":"","left":{"here":"","record":")" + b + R"("}},"cfg.rule.busy":{"answer":{"here":")" + a + R"(","record":"deleted","recordSeq":12,"useHere":true},"base":"","sent":{"attempt":")" + kTry + R"(","over":")" + b +
                     R"(","overSeq":12,"queued":true,"stateBytes":345,"version":")" + a + R"("}},"cfg.rule.gone":{"base":"deleted"},"cfg.set.peek.dim":{"base":")" + Hash("\"off\"") +
                     R"("}},"id":")" + std::string(32, 'e') + R"(","intents":[{"entries":{"cfg.panel.focus":")" + a + R"(","cfg.widget.other":"deleted"},"file":"layout.toml","folder":"/config","folderId":"1.7","from":"","fromFile":"","temp":".crescent-tmp-0123456789abcdef","to":")" + Hash("new") +
                     R"(","toFile":"13.35"}],"marker":{"folder":")" + std::string(32, 'a') + R"(","generation":4},"v":1,"vault":"vault-1"})",
@@ -591,7 +789,7 @@ void TestNotes() {
       const Json whole = *at;
       const bool by_key = !whole.members().empty() && whole.members().front().first.compare(0, 4, "cfg.") == 0;  // a map from keys: fewer of them are other notes, not damaged ones
       for (const Json::Member& member : whole.members()) {
-        const bool optional = member.first == "sent" || member.first == "answer";
+        const bool optional = member.first == "sent" || member.first == "answer" || member.first == "left";
         if (!by_key && !optional) {
           at->Erase(member.first);
           Check(ReadEntryNotes(CanonicalJson(*root), &back) == EntryNotesRead::kDamaged, "without " + member.first);
@@ -638,6 +836,14 @@ void TestNotes() {
   Json below = root;
   below.Get("entries")->Get("cfg.rule.busy")->Get("answer")->Set("recordSeq", -1);
   Check(ReadEntryNotes(CanonicalJson(below), &back) == EntryNotesRead::kDamaged, "below 0: recordSeq");
+  for (const auto& [member, bad] : {std::pair("record", ""), std::pair("record", "x"), std::pair("here", "x")}) {
+    below = root;
+    below.Get("entries")->Get("cfg.cmd.user.a")->Get("left")->Set(member, bad);
+    Check(ReadEntryNotes(CanonicalJson(below), &back) == EntryNotesRead::kDamaged, std::string("what was left out is a version: ") + member + " " + bad);
+  }
+  below = root;
+  below.Get("entries")->Get("cfg.cmd.user.a")->Get("left")->Set("record", "deleted");
+  Check(ReadEntryNotes(CanonicalJson(below), &back) == EntryNotesRead::kOk && back.entries.at("cfg.cmd.user.a").left == EntryLeft{"", kEntryDeleted}, "a deletion can be left too");
   for (const char* number : {"count", "attempts"}) {
     below = root;
     below.Set(number, -1);
@@ -722,7 +928,7 @@ void TestNotes() {
     Check(check(from, checkpoint, false) == std::pair(EntryNotesCheck::kNotYet, from), name + ": without the rows nothing can be said");
     auto [answer, lost] = check(from, checkpoint, true);
     Check(answer == EntryNotesCheck::kLost && lost.id == fresh_id && lost.vault.empty() && lost.marker.empty() && lost.entries.count("theme.x") == 0, name + ": lost");
-    Check(lost.entries.count("cfg.rule.only_a_row") == 1 && lost.entries.size() == (from == empty ? 2u : 4u) && lost.intents.size() == from.intents.size(), name + ": what there is a row or a note of");
+    Check(lost.entries.count("cfg.rule.only_a_row") == 1 && lost.entries.size() == (from == empty ? 2u : 5u) && lost.intents.size() == from.intents.size(), name + ": what there is a row or a note of");
     for (const auto& [key, note] : lost.entries) Check(note == EntryNote{kEntryUnsure}, name + ": " + key + " is unsure");
     for (const auto& [file, intent] : lost.intents) Check(intent.entries.empty() && !intent.temp.empty(), name + ": the write is still to be put right");
     const EntryNoteMap unsure = lost.entries;
@@ -2194,6 +2400,7 @@ int main(int argc, char** argv) {
   }
   TestRows();
   TestTable();
+  TestCommands();
   TestPlanMore();
   TestNotes();
   TestSettle();

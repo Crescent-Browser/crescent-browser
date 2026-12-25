@@ -38,7 +38,10 @@ EntryHosts::File::~File() = default;
 EntryTask EntryHosts::Look(const EntryPlace& place, int64_t now_ms) {
   if (busy()) {
     active().Look(place, now_ms);  // it keeps in mind to look again, and so does the round (soonest_)
-    if (active().cancelled()) stop_ = true;
+    if (active().cancelled()) {
+      stop_ = true;
+      for (File& file : files_) file.host->ForgetPresses();  // also of a file whose turn did not come
+    }
     Show();
     return EntryTask();
   }
@@ -134,10 +137,11 @@ void EntryHosts::Show() {
   view_ = std::move(all);
 }
 
-std::vector<std::unique_ptr<EntryAdapter>> EntryFileAdapters(config::PatternNormalizer normalizer) {
+std::vector<std::unique_ptr<EntryAdapter>> EntryFileAdapters(config::PatternNormalizer normalizer, config::SiteNormalizer site_normalizer) {
   std::vector<std::unique_ptr<EntryAdapter>> all;
   all.push_back(MakeSettingsAdapter());
   all.push_back(MakeRulesAdapter(normalizer));
+  all.push_back(MakeCommandsAdapter(std::move(site_normalizer), {}));
   all.push_back(MakeMenusAdapter(EntryCommands()));
   all.push_back(MakeLayoutAdapter(EntryCommands()));
   all.push_back(MakeModesAdapter(std::move(normalizer)));

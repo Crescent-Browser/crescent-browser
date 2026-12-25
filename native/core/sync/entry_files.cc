@@ -87,7 +87,7 @@ bool OnlyThese(const Crypto& crypto, const EntryListing& before, const EntryList
     }
     expected[key] = version;
     const auto entry = after.here.find(key);
-    if (entry == after.here.end() || !entry->second.problem.empty()) return false;
+    if (entry == after.here.end() || !(entry->second.problem.empty() || EntryHeldFromSending(entry->second.problem))) return false;
   }
   if (!NewlyHeld(before, after, changes).empty()) return false;
   return VersionsOf(crypto, after) == expected;
@@ -137,9 +137,11 @@ Candidate OneByOne(const Crypto& crypto, const EntryAdapter& adapter, std::strin
   made.text = std::move(text);
   for (const EntryStep* step : steps) {
     const bool take = step->action == EntryStep::Action::kTake;
-    std::optional<std::string> next = adapter.Edit(made.text, *ParseEntryKey(step->key), take ? std::optional<std::string>(step->value) : std::nullopt);
+    const EntryKey key = *ParseEntryKey(step->key);
+    const std::optional<std::string> value = take ? std::optional<std::string>(step->value) : std::nullopt;
+    std::optional<std::string> next = adapter.Edit(made.text, key, value);
     std::optional<EntryListing> after = next ? adapter.List(*next) : std::nullopt;
-    std::string reason = kEntryNotEditable;
+    std::string reason = next ? kEntryNotEditable : adapter.WhyNot(made.text, key, value);
     if (after) {
       const std::map<std::string, std::string> change = {{step->key, take ? EntryVersion(crypto, step->value) : std::string(kEntryDeleted)}};
       if (OnlyThese(crypto, now, *after, change)) {
@@ -186,9 +188,10 @@ std::optional<Candidate> CandidateFor(const Crypto& crypto, const EntryAdapter& 
     std::vector<const EntryStep*> rest;
     std::map<std::string, std::string> out;
     for (const EntryStep* step : ordered) {
-      const std::optional<std::string> alone = adapter.Edit(old_text, *ParseEntryKey(step->key), step->action == EntryStep::Action::kTake ? std::optional<std::string>(step->value) : std::nullopt);
-      if (alone) rest.push_back(step);
-      else out[step->key] = kEntryNotEditable;
+      const EntryKey key = *ParseEntryKey(step->key);
+      const std::optional<std::string> value = step->action == EntryStep::Action::kTake ? std::optional<std::string>(step->value) : std::nullopt;
+      if (adapter.Edit(old_text, key, value)) rest.push_back(step);
+      else out[step->key] = adapter.WhyNot(old_text, key, value);
     }
     if (!out.empty() && AllTogether(crypto, adapter, old_text, seen.listing, rest, &made)) {
       held->insert(out.begin(), out.end());

@@ -232,6 +232,10 @@ inline constexpr int kEntrySyncRemoveViewId = 2251;
 inline constexpr int kEntrySyncPutBackViewId = 2252;
 inline constexpr int kEntrySyncFileViewIds = 4;
 inline constexpr int kEntrySyncLastViewId = 2272;  // six kinds
+// The two buttons of each command that waits, for as many as are shown at once.
+inline constexpr int kEntrySyncCommandViewId = 2273;
+inline constexpr int kEntrySyncCommandsShown = 5;
+inline constexpr int kEntrySyncMoreCommandsViewId = 2283;  // behind those of the last one: shows the next ones, and after the last ones the first again
 std::unique_ptr<views::View> CreateSpaceSwitcher(BrowserWindowInterface* browser);
 void RefreshSpaceSwitcher(BrowserWindowInterface* browser);
 // The person scrolled the row (its scroll area's contents): it no longer brings the shown Space's icon into view by itself.

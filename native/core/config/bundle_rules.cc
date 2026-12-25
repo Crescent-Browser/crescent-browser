@@ -43,49 +43,6 @@ std::string CheckThemeFiles(const std::vector<BundleFile>& files) {
   return std::string();
 }
 
-// The host of an address as a person can read it: plain letters, so that no other alphabet stands in for them, and nothing a browser reads in another way than it looks.
-bool HasPlainHost(std::string_view address) {
-  const size_t scheme = address.find("://");
-  if (scheme == std::string_view::npos) return false;
-  const std::string_view rest = address.substr(scheme + 3);
-  const std::string_view host = rest.substr(0, rest.find_first_of("/?#"));
-  return !host.empty() && std::all_of(host.begin(), host.end(), [](char c) {
-    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '.' || c == '-' || c == ':' || c == '[' || c == ']';
-  });
-}
-
-std::vector<std::string> AddressesOf(const CommandEntry& entry) {
-  std::vector<std::string> addresses;
-  const auto add = [&](const std::string& address) {
-    if (!address.empty()) addresses.push_back(address);
-  };
-  add(entry.url);
-  add(entry.open.url);
-  for (const CommandStep& step : entry.steps) add(step.open.url);
-  return addresses;
-}
-
-// A keyword can be written in more ways than one ("https://example.com/", "www.example.com"), and each has one of these in it. The last five are what some keyboards type for them.
-bool MayBeAnAddress(std::string_view alias) {
-  constexpr std::array<std::string_view, 8> kMarks = {".", "/", ":", "\xE3\x80\x82", "\xEF\xBC\x8E", "\xEF\xBD\xA1", "\xEF\xBC\x8F", "\xEF\xBC\x9A"};
-  return std::any_of(kMarks.begin(), kMarks.end(), [alias](std::string_view mark) { return alias.find(mark) != std::string_view::npos; });
-}
-
-// The ids that the steps of an entry name, as they are written: also of a chain that the reader refuses.
-std::vector<std::string> StepNames(const Value& value) {
-  std::vector<std::string> names;
-  const Value* steps = value.IsTable() ? value.Find("steps") : nullptr;
-  if (!steps || !steps->IsArray()) return names;
-  for (size_t i = 0; i < steps->size() && i < kMaxCommandSteps; ++i) {
-    const Value& step = steps->item(i);
-    const Value* command = step.IsTable() ? step.Find("command") : &step;
-    if (!command || !command->IsString()) continue;
-    std::string name(TrimTitleText(command->string_value()));
-    if (FindCommand(name) == nullptr && std::find(names.begin(), names.end(), name) == names.end()) names.push_back(std::move(name));
-  }
-  return names;
-}
-
 std::string Lines(std::string_view text) {
   const size_t lines = ShownLineCount(text);
   return std::to_string(lines) + (lines == 1 ? " line" : " lines");
@@ -139,6 +96,49 @@ std::string Joined(const std::vector<std::string>& parts) {
 }
 
 }  // namespace
+
+// The host of an address as a person can read it: plain letters, so that no other alphabet stands in for them, and nothing a browser reads in another way than it looks.
+bool HasPlainHost(std::string_view address) {
+  const size_t scheme = address.find("://");
+  if (scheme == std::string_view::npos) return false;
+  const std::string_view rest = address.substr(scheme + 3);
+  const std::string_view host = rest.substr(0, rest.find_first_of("/?#"));
+  return !host.empty() && std::all_of(host.begin(), host.end(), [](char c) {
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '.' || c == '-' || c == ':' || c == '[' || c == ']';
+  });
+}
+
+std::vector<std::string> AddressesOf(const CommandEntry& entry) {
+  std::vector<std::string> addresses;
+  const auto add = [&](const std::string& address) {
+    if (!address.empty()) addresses.push_back(address);
+  };
+  add(entry.url);
+  add(entry.open.url);
+  for (const CommandStep& step : entry.steps) add(step.open.url);
+  return addresses;
+}
+
+// A keyword can be written in more ways than one ("https://example.com/", "www.example.com"), and each has one of these in it. The last five are what some keyboards type for them.
+bool MayBeAnAddress(std::string_view alias) {
+  constexpr std::array<std::string_view, 8> kMarks = {".", "/", ":", "\xE3\x80\x82", "\xEF\xBC\x8E", "\xEF\xBD\xA1", "\xEF\xBC\x8F", "\xEF\xBC\x9A"};
+  return std::any_of(kMarks.begin(), kMarks.end(), [alias](std::string_view mark) { return alias.find(mark) != std::string_view::npos; });
+}
+
+// The ids that the steps of an entry name, as they are written: also of a chain that the reader refuses.
+std::vector<std::string> StepNames(const Value& value) {
+  std::vector<std::string> names;
+  const Value* steps = value.IsTable() ? value.Find("steps") : nullptr;
+  if (!steps || !steps->IsArray()) return names;
+  for (size_t i = 0; i < steps->size() && i < kMaxCommandSteps; ++i) {
+    const Value& step = steps->item(i);
+    const Value* command = step.IsTable() ? step.Find("command") : &step;
+    if (!command || !command->IsString()) continue;
+    std::string name(TrimTitleText(command->string_value()));
+    if (FindCommand(name) == nullptr && std::find(names.begin(), names.end(), name) == names.end()) names.push_back(std::move(name));
+  }
+  return names;
+}
 
 std::string Safe(std::string_view text) { return WholeCodeText(text); }
 std::string Exact(std::string_view text) { return ExactCodeText(text); }

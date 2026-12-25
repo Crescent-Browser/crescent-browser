@@ -867,6 +867,8 @@ const char* EntryKindWord(EntryKind kind) {
       return "widget";
     case EntryKind::kMode:
       return "mode";
+    case EntryKind::kCommand:
+      return "cmd";
   }
   return "";
 }

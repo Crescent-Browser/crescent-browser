@@ -481,11 +481,12 @@ void TestStatus() {
     doc.entry_sync->entries = {{"appearance.tab_size", true}, {"peek.dim", false, "HAS_MISTAKE", "A \"mistake\"."}};
     doc.entry_sync->differs = {"sidebar.side", "peek.size"};
     doc.entry_sync->gone = {"appearance.page_frame"};
+    doc.entry_sync->arrived = {"cmd.user.docs"};
     doc.entry_sync->problem = "a \"problem\"";
     doc.theme_sync = ThemeSyncReport();
     doc.config_sync = ConfigSyncReport();
     Check(BuildStatusJson(doc).find("\"themeSync\": {\"themes\": []},\n  \"entrySync\": {\"entries\": [{\"id\": \"appearance.tab_size\", \"synced\": true}, {\"id\": \"peek.dim\", \"synced\": false, "
-                                    "\"reason\": \"HAS_MISTAKE\", \"message\": \"A \\\"mistake\\\".\"}], \"differs\": [\"sidebar.side\", \"peek.size\"], \"gone\": [\"appearance.page_frame\"], "
+                                    "\"reason\": \"HAS_MISTAKE\", \"message\": \"A \\\"mistake\\\".\"}], \"differs\": [\"sidebar.side\", \"peek.size\"], \"gone\": [\"appearance.page_frame\"], \"arrived\": [\"cmd.user.docs\"], "
                                     "\"problem\": \"a \\\"problem\\\"\"},\n  \"configSync\"") != std::string::npos,
           "each entry, the questions and the problem: " + BuildStatusJson(doc));
   }

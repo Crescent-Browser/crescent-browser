@@ -43,6 +43,8 @@ class EntryAdapter {
   virtual bool Takes(const EntryKey& key, const std::string& value) const = 0;
   // The text with the entry set to `value`, or taken out (none). No byte that is not the entry's changes; none when that cannot be done.
   virtual std::optional<std::string> Edit(const std::string& text, const EntryKey& key, const std::optional<std::string>& value) const = 0;
+  // Why Edit gave none, as an EntryStep::reason: kEntryNotEditable, unless the adapter knows better.
+  virtual std::string WhyNot(const std::string& text, const EntryKey& key, const std::optional<std::string>& value) const;
 };
 
 // settings.toml, with the settings of SyncedSettings() and no others.

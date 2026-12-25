@@ -15,7 +15,7 @@
 namespace crescent::config {
 
 // Gives the person's file this entry, an object with an `id` that starts with "user.": the one that has the id is written anew in its place (comments inside it are
-// lost), else it goes behind the last one. An entry that already reads so is left as it is (changed = false).
+// lost), else it goes behind the last one. A file without a list gets one, also in the place of a null. An entry that already reads so is left as it is (changed = false).
 //
 // The entry is read by ResolveCommands first, beside the entries of the file that its steps name, and one that is refused is not written (kBadValue, with the reader's
 // words). A step that names a "user." or "crescent." entry which is not there is no reason to refuse: the entry may come later.

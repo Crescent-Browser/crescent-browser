@@ -10,6 +10,7 @@
 #include "native/core/config/mode_ids.h"
 #include "native/core/config/secret_scan.h"
 #include "native/core/sync/bytes.h"
+#include "native/core/sync/entry_tables.h"
 
 namespace crescent::sync {
 
@@ -24,7 +25,15 @@ struct KindName {
   const char* name;
 };
 constexpr KindName kKindNames[] = {{EntryKind::kSetting, "set"},  {EntryKind::kRule, "rule"},     {EntryKind::kMenu, "menu"},
-                                   {EntryKind::kPanel, "panel"},  {EntryKind::kWidget, "widget"}, {EntryKind::kMode, "mode"}};
+                                   {EntryKind::kPanel, "panel"},  {EntryKind::kWidget, "widget"}, {EntryKind::kMode, "mode"}, {EntryKind::kCommand, "cmd"}};
+
+// `user.jira`: "user", then one or more parts of a-z, 0-9 and _ with a dot before each. (A key of `settings` has at most 64 letters, and "cfg.cmd." is eight of them.)
+bool IsCommandId(std::string_view id) {
+  constexpr size_t kMostBytes = 56;
+  constexpr std::string_view kStart = "user.";
+  if (id.size() > kMostBytes || !id.starts_with(kStart) || id.back() == '.' || id.find("..") != std::string_view::npos) return false;
+  return std::all_of(id.begin(), id.end(), [](char c) { return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '.'; });
+}
 
 bool IdOk(EntryKind kind, std::string_view id) {
   switch (kind) {
@@ -36,6 +45,8 @@ bool IdOk(EntryKind kind, std::string_view id) {
       return config::IsMenuId(id);
     case EntryKind::kMode:
       return config::IsModeId(id);
+    case EntryKind::kCommand:
+      return IsCommandId(id);
     case EntryKind::kRule:
     case EntryKind::kPanel:
     case EntryKind::kWidget:
@@ -86,6 +97,29 @@ bool ModeMayTravel(const Json& mode) {
   return widgets->is_object() && std::all_of(widgets->members().begin(), widgets->members().end(), [](const Json::Member& widget) { return WidgetMayTravel(widget.second); });
 }
 
+bool OpensPath(const Json& holder) {
+  const Json* const open = holder.Get("open");
+  return open && open->is_object() && open->Has("path");
+}
+bool StepMayTravel(const Json& step) {
+  const auto own = [](const Json& id) { return id.is_string() && (id.as_string().starts_with("user.") || id.as_string().starts_with("crescent.")); };
+  if (!step.is_object()) return !own(step);
+  const Json* const command = step.Get("command");
+  return !step.Has("run") && !step.Has("mode") && !(command && own(*command)) && !OpensPath(step);
+}
+bool CommandMayTravel(const Json& command) {
+  if (!command.is_object()) return false;
+  size_t does = 0;
+  for (const auto& [name, value] : command.members()) {
+    const bool action = name == "url" || name == "open" || name == "steps";
+    if (!action && name != "title" && name != "aliases" && name != "sites" && name != "notify") return false;
+    does += action;
+  }
+  if (does != 1 || OpensPath(command)) return false;
+  const Json* const steps = command.Get("steps");
+  return !steps || !steps->is_array() || std::all_of(steps->items().begin(), steps->items().end(), &StepMayTravel);
+}
+
 EntryRecord::Kind ShapeOf(EntryKind kind, const Json& row) {
   using Kind = EntryRecord::Kind;
   if (!row.is_object()) return Kind::kUnsupported;
@@ -130,7 +164,9 @@ bool SentFits(const EntryPlanInput& input, const std::string& key, const EntryHe
 // asked whether one may: "Use the others'" would take away what was never sent, and the question would show it.
 std::string OwnFor(const std::string& key, const EntryHere* here) {
   if (!here || here->value.empty()) return std::string();
-  if (here->problem == kEntryNamesProgram || here->problem == kEntryStaysHere || here->problem == kEntryHoldsSecret) return here->problem;
+  for (const char* const own : {kEntryNamesProgram, kEntryStaysHere, kEntryHoldsSecret, kEntryRunsOwn, kEntryForeignSite, kEntryAddressWord}) {
+    if (here->problem == own) return here->problem;
+  }
   const std::optional<EntryKey> parsed = ParseEntryKey(key);
   const std::optional<Json> row = EntryRow(here->value);
   return parsed && row && row->Has("value") && !EntryMayTravel(parsed->kind, *row->Get("value")) ? kEntryStaysHere : std::string();
@@ -144,11 +180,21 @@ EntryStep StepFor(const Crypto& crypto, const EntryPlanInput& input, const std::
   step.note = note;
   step.record = record.version;
   step.record_seq = record.seq;
+  const std::optional<EntryKind> kind = EntryKindOf(key);
+  const bool asks = kind && EntryAsksFirst(*kind);
+  if (asks && here && !ParseEntryKey(key)) {  // a command whose name no row can have: nothing is known of it, and nothing is remembered
+    step.note = EntryNote();
+    step.reason = here->problem.empty() ? kEntryNameTooLong : here->problem;
+    return step;
+  }
+  // To take what arrived, or to leave it, is said for this plan alone. When it cannot be done now, it is asked again: a word that was free then, or a file that had room, is another matter later.
+  std::optional<EntryAnswer> pressed;
+  if (asks && step.note.answer && !step.note.answer->use_here) pressed = std::exchange(step.note.answer, std::nullopt);
   if (here && !here->value.empty()) step.here = EntryVersion(crypto, here->value);
   // It is there: from now on taking the entry out here is a removal, whatever holds this step, and also when no row exists yet. With no base at all a record would be put in its place later.
   if (here && step.note.base.empty()) step.note.base = kEntryUnsure;
   if (record.kind == EntryRecord::Kind::kUnsupported) {
-    step.reason = kEntryNewerRecord;
+    step.reason = record.refused ? kEntryRefusedRecord : kEntryNewerRecord;
     return step;
   }
   // The id is in the key of the row, so it would be said with it. It is held here and there, whatever the entry holds.
@@ -170,7 +216,7 @@ EntryStep StepFor(const Crypto& crypto, const EntryPlanInput& input, const std::
   if (!record.waiting && (record.kind != EntryRecord::Kind::kNone || step.note.sent)) {
     // Whether a command waits is not known, so nothing is done, also not what the person said before. All that is noted is that the two were the same: if an older value is put back here
     // later, it is an edit, although it is the base of now.
-    if (step.record.empty() || step.here == step.record || (step.here.empty() && !live)) {
+    if (asks || step.record.empty() || step.here == step.record || (step.here.empty() && !live)) {
       if (!step.record.empty() && !step.note.base.empty() && step.note.base != step.record) step.note.base = kEntryUnsure;
       step.reason = kEntryOnItsWay;
     } else if (!own.empty()) {
@@ -207,6 +253,7 @@ EntryStep StepFor(const Crypto& crypto, const EntryPlanInput& input, const std::
   if (step.here == step.record || (step.here.empty() && !live)) {
     if (!step.record.empty()) step.note.base = step.record;
     step.note.answer.reset();
+    step.note.left.reset();
     step.synced = live;
     return step;
   }
@@ -225,24 +272,60 @@ EntryStep StepFor(const Crypto& crypto, const EntryPlanInput& input, const std::
       way = Way::kSend;
     }
   }
-  if (step.note.answer) {
-    if (!step.record.empty() && step.note.answer->here == step.here && step.note.answer->record == step.record && record.seq != 0 && step.note.answer->record_seq == record.seq) {
-      way = step.note.answer->use_here ? Way::kSend : Way::kTake;
-    } else {
-      step.note.answer.reset();
-    }
-  }
-
-  // (A newer version of what this computer had from the others is taken as ever: nothing here was changed. WritableEntrySteps holds one that would name a program.)
-  if (!own.empty() && (way == Way::kAsk || (way == Way::kTake && (!live || step.here != base || step.note.answer)))) {
+  const auto holds = [&step, &record](const EntryAnswer& answer) {
+    return !step.record.empty() && answer.here == step.here && answer.record == step.record && record.seq != 0 && answer.record_seq == record.seq;
+  };
+  // (A newer version of what this computer had from the others is taken as ever: nothing here was changed. WritableEntrySteps holds one that would name a program. Of a kind that asks first it is
+  // not: it would be asked, and the question would show what is here.)
+  const auto alone = [&own, &step, &base, live, asks](Way next) {
+    return !own.empty() && (next == Way::kAsk || (next == Way::kTake && (asks || !live || step.here != base || step.note.answer)));
+  };
+  const auto stays = [&own, &step, live] {
     step.reason = !live && own == kEntryNamesProgram ? std::string(kEntryProgramStays) : own;
     step.note.answer.reset();
     return step;
+  };
+  if (asks && alone(way)) return stays();
+  // These two very versions were left as they are. That holds whatever is known of how they came about: a row's history is made anew from a snapshot, and knows less then.
+  const bool left = asks && step.note.left == EntryLeft{step.here, step.record};
+  if (!left) step.note.left.reset();
+  // What differs and cannot be sent as it is here. "Use this computer's" would close the question and change nothing anywhere.
+  const auto held_here = [&key, here] {
+    if (!here || !here->problem.empty()) return here ? here->problem : std::string();
+    const std::optional<Json> row = EntryRow(here->value);
+    return row && EntryOpsAllowed(OneOp(key, *row)) ? std::string() : std::string(kEntryTooLarge);
+  };
+  // New, or changed there alone, or it can only be taken or left (a deletion too); and it waits for the person. There is no answer to it that sends anything.
+  const bool arrived = left || (asks && ((live && way == Way::kTake) || (way == Way::kAsk && !held_here().empty())));
+  if (step.note.answer && (arrived || !holds(*step.note.answer))) step.note.answer.reset();
+  if (step.note.answer) way = step.note.answer->use_here ? Way::kSend : Way::kTake;
+  if (asks && !step.note.answer) {
+    // To leave it is said of the two versions, as the note of it is, whoever wrote the row anew since. To take it, of this very write of the row.
+    const bool valid = pressed && (pressed->leave ? arrived && pressed->here == step.here && pressed->record == step.record : holds(*pressed));
+    if (!valid) pressed.reset();
+    if (pressed && !pressed->leave) {
+      way = Way::kTake;
+      step.note.left.reset();
+    } else if (pressed || left) {
+      step.note.left = EntryLeft{step.here, step.record};
+      step.reason = kEntryLeftOut;
+      return step;
+    } else if (live && way != Way::kSend) {
+      way = Way::kAsk;
+      const std::optional<config::Value> fields = EntryTable(record.value);
+      if (!fields || EntryHoldsSecret(*fields)) {  // the question would show it, and it could not be written
+        step.reason = kEntryHoldsSecret;
+        return step;
+      }
+    }
   }
+
+  if (alone(way)) return stays();
 
   switch (way) {
     case Way::kAsk:
-      step.question = step.here.empty() ? Question::kGone : Question::kDiffers;
+      step.question = arrived ? Question::kArrived : step.here.empty() ? Question::kGone : Question::kDiffers;
+      if (arrived) step.reason = held_here();
       break;
     case Way::kTake:
       step.action = live ? Action::kTake : Action::kRemove;
@@ -312,6 +395,12 @@ bool ReadNote(const Json& json, EntryNote* note) {
       return false;
     }
     note->answer = std::move(read);
+  }
+  if (const Json* left = json.Get("left")) {
+    ++members;
+    EntryLeft read;
+    if (!Shape(left, 2) || !Text(*left, "here", &read.here) || !IsVersion(read.here) || !Text(*left, "record", &read.record) || read.record.empty() || !IsVersion(read.record)) return false;
+    note->left = std::move(read);
   }
   return json.members().size() == members;
 }
@@ -428,7 +517,19 @@ std::optional<EntryKey> ParseEntryKey(std::string_view key) {
   return std::nullopt;
 }
 
+std::optional<EntryKind> EntryKindOf(std::string_view key) {
+  for (const KindName& name : kKindNames) {
+    if (key.starts_with(std::string(kEntryPrefix) + name.name + ".")) return name.kind;
+  }
+  return std::nullopt;
+}
+
+std::string EntryIdOf(const std::string& key) { return EntryKindOf(key) ? key.substr(key.find('.', sizeof(kEntryPrefix) - 1) + 1) : key; }
+
+bool EntryAsksFirst(EntryKind kind) { return kind == EntryKind::kCommand; }
+
 bool EntryMayTravel(EntryKind kind, const Json& value) {
+  if (kind == EntryKind::kCommand) return CommandMayTravel(value);
   if (kind == EntryKind::kWidget) return WidgetMayTravel(value);
   if (kind == EntryKind::kMode) return ModeMayTravel(value);
   if (kind == EntryKind::kPanel) return value.is_object() && !value.Has("open_at_start");
@@ -455,6 +556,8 @@ std::string EntryFileName(const EntryKey& key) {
       return "layout.toml";
     case EntryKind::kMode:
       return kEntryModesFolder + key.id + ".toml";
+    case EntryKind::kCommand:
+      return "commands.jsonc";
   }
   return std::string();
 }
@@ -500,6 +603,8 @@ EntryRecord ReadEntryRow(const Crypto& crypto, const std::string& key, const Jso
       record.version = EntryVersion(crypto, record.value);
     }
     record.kind = kind;
+    const Json* const version = value.Get("v");
+    record.refused = kind == EntryRecord::Kind::kUnsupported && version && version->is_int() && version->as_int() == kEntryRowVersion && value.Has("value") && value.members().size() == 2;
   } catch (const ProtocolError&) {
     record.kind = EntryRecord::Kind::kUnsupported;
   }
@@ -606,6 +711,12 @@ std::string WriteEntryNotes(const EntryNotes& notes) {
         answer.Set("recordSeq", note.answer->record_seq);
         answer.Set("useHere", note.answer->use_here);
         one.Set("answer", std::move(answer));
+      }
+      if (note.left) {
+        Json left = Json::MakeObject();
+        left.Set("here", note.left->here);
+        left.Set("record", note.left->record);
+        one.Set("left", std::move(left));
       }
       entries.Set(key, std::move(one));
     }

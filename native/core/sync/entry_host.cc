@@ -5,7 +5,9 @@
 #include <set>
 #include <utility>
 
+#include "native/core/config/code_item.h"
 #include "native/core/config/secret_scan.h"
+#include "native/core/config/toml.h"
 #include "native/core/sync/crypto.h"
 #include "native/core/sync/entry_modes.h"
 #include "native/core/sync/entry_tables.h"
@@ -23,6 +25,35 @@ constexpr char kRowsNotRead[] = "Your customizations cannot be read from your li
 constexpr char kNotesLost[] = "What Crescent remembered of your synced customizations was missing or old, so it asks about each one that differs.";
 constexpr char kModesGone[] = "There is no modes folder in your config folder any more, so no mode syncs. Put it back. If the modes are gone for good, make an empty one, and Crescent asks about each.";
 constexpr char kFolderChanged[] = "Your config folder is another one than before, or an older copy of it, so Crescent asks about each customization that differs.";
+
+bool AsksFirst(const std::string& key) {
+  const std::optional<EntryKind> kind = EntryKindOf(key);
+  return kind && EntryAsksFirst(*kind);
+}
+
+// Why what the person said to take was not written, for the card of its question.
+std::string RefusalOf(EntryWrite outcome) {
+  switch (outcome) {
+    case EntryWrite::kWritten:
+    case EntryWrite::kNothing:
+      return {};
+    case EntryWrite::kReadOnly:
+      return kEntryReadOnly;
+    case EntryWrite::kChanged:
+      return kEntryFileChanged;
+    case EntryWrite::kNotPlain:
+      return kEntryNotAFile;
+    case EntryWrite::kNoCopy:
+      return kEntryNoCopy;
+    case EntryWrite::kNotNoted:
+    case EntryWrite::kNoExchange:
+    case EntryWrite::kNoFlush:
+    case EntryWrite::kUnsettled:
+    case EntryWrite::kFailed:
+      return kEntryNotWritten;
+  }
+  return kEntryNotWritten;
+}
 
 bool Takes(const EntryStep& step) { return step.action == Action::kTake || step.action == Action::kRemove; }
 
@@ -165,8 +196,7 @@ std::string Readable(const std::string& value, const std::string& other) {
 std::string NameOf(const EntryShown& entry) { return Cut(entry.name.empty() ? entry.id : entry.name, kMostShown + 48); }  // (a menu's id, at most 48 bytes, stays whole)
 
 EntryKind KindOf(const EntryShown& entry) {
-  const std::optional<EntryKey> key = ParseEntryKey(entry.key);
-  return key ? key->kind : EntryKind::kSetting;
+  return EntryKindOf(entry.key).value_or(EntryKind::kSetting);
 }
 // "1 rule", "3 rules".
 std::string Counted(size_t count, EntryKind kind) {
@@ -177,6 +207,7 @@ std::string Counted(size_t count, EntryKind kind) {
   if (kind == EntryKind::kPanel) word = "panel";
   if (kind == EntryKind::kWidget) word = "widget";
   if (kind == EntryKind::kMode) word = "mode";
+  if (kind == EntryKind::kCommand) word = "command";
   const bool entry = word.ends_with("entr");
   return std::to_string(count) + " " + word + (entry ? (count == 1 ? "y" : "ies") : count == 1 ? "" : "s");
 }
@@ -309,6 +340,7 @@ std::string EntryReasonText(const std::string& reason, const std::string& id) {
   if (reason == kEntryStaysHere) text = "Holds something that stays on this computer.";
   if (reason == kEntryHasMistake) text = "Has a mistake, so it is not sent.";
   if (reason == kEntryNewerRecord) text = "Your other computer’s version needs a newer Crescent.";
+  if (reason == kEntryRefusedRecord) text = "This Crescent cannot use your other computer’s version.";
   if (reason == kEntryNotEditable) text = "Written in a way Crescent does not change.";
   if (reason == kEntryUnknownCommand) text = "Names a command that is not on this computer.";
   if (reason == kEntryNoGroup) text = "The group it is in is missing, or is held back itself.";
@@ -316,6 +348,17 @@ std::string EntryReasonText(const std::string& reason, const std::string& id) {
   if (reason == kEntryProgramStays) text = "Taken out on your other computers. It names a program on this computer, so it stays here.";
   if (reason == kEntryHoldsRows) text = "No group any more on your other computers, but entries in it are still here. Take those out of it in menus.toml, and this follows.";
   if (reason == kEntrySameMod) text = "Another panel in layout.toml is for the same mod.";
+  if (reason == kEntryLeftOut) text = "Left out on this computer. Crescent asks again when it changes on your others.";
+  if (reason == kEntryNameTooLong) text = "Its name is too long to sync.";
+  if (reason == kEntryRunsOwn) text = "Runs another of your commands, so it stays on this computer.";
+  if (reason == kEntryForeignSite) text = "Opens a site whose name is not in plain letters, so it stays on this computer.";
+  if (reason == kEntryAddressWord) text = "Answers to a word with a dot, a slash or a colon, which can pass for an address, so it stays on this computer.";
+  if (reason == kEntryReadOnly) text = "The file it goes into is read-only.";
+  if (reason == kEntryFileChanged) text = "Its file was changed in the same moment.";
+  if (reason == kEntryNoCopy) text = "A copy of its file could not be kept, so nothing was changed.";
+  if (reason == kEntryNotWritten) text = "Its file could not be written.";
+  if (reason == kEntryNamesHome) text = "Holds the path of your home folder, so it stays on this computer.";
+  if (reason == kEntryHomeNotKnown) text = "Crescent could not find out where your home folder is, so it cannot tell whether this holds its path. It stays on this computer.";
   if (reason == kEntryNotAFile) text = "Its file is a link, or not a file of your own.";
   if (reason == kEntryUnreadable) text = "Its file could not be read.";
   if (reason == kEntryOtherName) text = "The name of its file has capital letters. Write it in small letters, and this syncs.";
@@ -326,14 +369,16 @@ std::string EntryReasonText(const std::string& reason, const std::string& id) {
 
 std::string EntryCountText(const EntryView& view) {
   std::string text;
-  for (const auto& [kind, label] : {std::pair(EntryKind::kSetting, "Settings: "), std::pair(EntryKind::kRule, "Rules: "), std::pair(EntryKind::kMenu, "Menus: "),
+  for (const auto& [kind, label] : {std::pair(EntryKind::kSetting, "Settings: "), std::pair(EntryKind::kRule, "Rules: "), std::pair(EntryKind::kCommand, "Commands: "), std::pair(EntryKind::kMenu, "Menus: "),
                                     std::pair(EntryKind::kPanel, "Panels: "), std::pair(EntryKind::kWidget, "Widgets: "), std::pair(EntryKind::kMode, "Modes: ")}) {
-    size_t synced = 0, waiting = 0;
+    size_t synced = 0, waiting = 0, not_synced = 0;
     for (const EntryShown& entry : view.entries) {
-      if (KindOf(entry) == kind) ++(entry.synced ? synced : waiting);
+      // What waits: for an answer, or on its way in or out. Nothing is waited for where there is a reason.
+      const bool waits = entry.question != Question::kNone || entry.reason.empty() || entry.reason == kEntryOnItsWay;
+      if (KindOf(entry) == kind) ++(entry.synced ? synced : waits ? waiting : not_synced);
     }
-    if (synced + waiting == 0) continue;
-    text += (text.empty() ? "" : "\n") + std::string(label) + std::to_string(synced) + " synced" + (waiting ? ", " + std::to_string(waiting) + " waiting" : std::string());
+    if (synced + waiting + not_synced == 0) continue;
+    text += (text.empty() ? "" : "\n") + std::string(label) + std::to_string(synced) + " synced" + (waiting ? ", " + std::to_string(waiting) + " waiting" : std::string()) + (not_synced ? ", " + std::to_string(not_synced) + " not synced" : std::string());
   }
   return text;
 }
@@ -369,6 +414,96 @@ std::string EntryQuestionText(const std::vector<EntryShown>& asked) {
   return Counted(asked.size(), kind) + (one ? " is " : " are ") + (gone ? "gone from " + file + " here: " : "different on this computer and on your others: ") + Join(each);
 }
 
+std::vector<EntryShown> EntryCommandsAsked(const EntryView& view) {
+  std::vector<EntryShown> asked;
+  for (const EntryShown& entry : view.entries) {
+    if (entry.question != Question::kNone && KindOf(entry) == EntryKind::kCommand) asked.push_back(entry);
+  }
+  return asked;
+}
+
+EntryCommandCard::EntryCommandCard() = default;
+EntryCommandCard::EntryCommandCard(const EntryCommandCard&) = default;
+EntryCommandCard::EntryCommandCard(EntryCommandCard&&) noexcept = default;
+EntryCommandCard& EntryCommandCard::operator=(const EntryCommandCard&) = default;
+EntryCommandCard& EntryCommandCard::operator=(EntryCommandCard&&) noexcept = default;
+EntryCommandCard::~EntryCommandCard() = default;
+
+std::optional<config::CommandEntry> EntryCommandOf(const EntryShown& entry, const config::SiteNormalizer& normalizer) {
+  const std::optional<config::Value> fields = EntryTable(entry.record_value);
+  return fields ? config::JudgeCommandAlone(entry.id, *fields, normalizer).entry : std::nullopt;
+}
+
+EntryCommandCard CardOfEntryCommand(const EntryShown& entry, const config::CommandWord& word, bool key_here, const config::SiteNormalizer& normalizer) {
+  using Taken = config::CommandWord::Taken;
+  EntryCommandCard card;
+  const bool deleted = entry.record_value.empty();
+  const auto lines_of = [&entry, &normalizer](const std::string& value) { return EntryCommandLines(entry.id, value, normalizer); };
+  const auto say = [&card, &lines_of](const std::string& value) {
+    const std::optional<config::Value> fields = EntryTable(value);
+    if (fields && EntryHoldsSecret(*fields)) {
+      card.lines.push_back("It is not shown, because it looks like it holds a secret.");
+      return;
+    }
+    for (std::string& line : lines_of(value)) card.lines.push_back(std::move(line));
+  };
+  if (entry.question == Question::kGone) {
+    card.lines.push_back(entry.name + (entry.was_here ? " is gone from" : " is not in") + " commands.jsonc here, and your other computers have it:");
+    say(entry.record_value);
+    card.take = entry.was_here ? "Put it back" : "Add";
+    card.take_row = entry.was_here ? "Write it into commands.jsonc here again." : "Write it into commands.jsonc here.";
+    card.leave = "Remove on all computers";
+    card.leave_row = "Take it out of commands.jsonc everywhere.";
+  } else if (entry.question == Question::kDiffers) {
+    card.lines.push_back(entry.name + (deleted ? " is deleted on your other computers, and was changed here. Here:" : " is different on this computer and on your others. Here:"));
+    say(entry.value);
+    if (!deleted) {
+      card.lines.push_back("On your other computers:");
+      say(entry.record_value);
+    }
+    card.take = "Use the others’";
+    card.take_row = "Change it on this computer.";
+    card.leave = "Use this computer’s";
+    card.leave_row = "Offer it to your other computers. Each asks before it changes.";
+  } else if (entry.value.empty()) {
+    card.lines.push_back(entry.name + " is a command on your other computers. It is not on this one until you add it:");
+    say(entry.record_value);
+    card.take = "Add";
+    card.take_row = "Write it into commands.jsonc here.";
+    card.leave = "Leave it out";
+    card.leave_row = "Crescent asks again when it changes.";
+  } else if (deleted) {
+    card.lines.push_back(entry.name + " was removed on your other computers. Here it is still:");
+    say(entry.value);
+    if (!entry.held_here.empty()) card.lines.push_back(EntryReasonText(entry.held_here, entry.id));
+    card.take = "Remove";
+    card.take_row = "Take it out of commands.jsonc here too.";
+    card.leave = "Leave it as it is";
+    card.leave_row = "Crescent asks again when it changes.";
+  } else {
+    card.lines.push_back(entry.name + " was changed on your other computers. It would be:");
+    say(entry.record_value);
+    card.lines.push_back("Here it is still:");
+    say(entry.value);
+    if (!entry.held_here.empty()) card.lines.push_back(EntryReasonText(entry.held_here, entry.id));
+    card.take = "Change";
+    card.take_row = "Change it on this computer too.";
+    card.leave = "Leave it as it is";
+    card.leave_row = "Crescent asks again when it changes.";
+  }
+  if (!entry.value.empty() && !deleted && lines_of(entry.value) == lines_of(entry.record_value)) card.lines.push_back("Both read the same. They are only written in another way.");
+  if (key_here && entry.value.empty() && !deleted) card.lines.push_back("keybindings.toml here has a key for it.");
+  if (!entry.reason.empty()) card.lines.push_back("It could not be written here. " + EntryReasonText(entry.reason, entry.id));
+  if (deleted || word.taken == Taken::kNo) return card;
+  const std::string answers = "It answers to " + config::ExactCodeText(word.word);
+  if (word.taken == Taken::kSearch) card.lines.push_back(answers + ", which is the word of a search engine here, so it cannot be written here.");
+  if (word.taken == Taken::kOther) card.lines.push_back(answers + ", and so does something else here, so it cannot be written here.");
+  if (word.taken == Taken::kNotKnown) card.lines.push_back(answers + ", and Crescent does not know yet whether a search engine here has that word. Open a window of each Profile, then look here again.");
+  card.take.clear();
+  card.take_row.clear();
+  return card;
+}
+
 std::string EntryStatusId(const EntryShown& entry) { return KindOf(entry) == EntryKind::kSetting ? entry.id : config::IdWithoutSecret(entry.key.substr(4)); }  // without "cfg."
 
 std::string EntryAnswerDescription(const std::vector<EntryShown>& asked) {
@@ -384,11 +519,12 @@ std::vector<std::string> EntryLines(const EntryView& view) {
     if (!view.problem.empty()) lines.push_back(view.problem);
     std::map<std::pair<EntryKind, std::string>, std::vector<EntryShown>> held;
     for (const EntryShown& entry : view.entries) {
-      if (!entry.reason.empty()) held[{KindOf(entry), entry.reason}].push_back(entry);
+      if (!entry.reason.empty() && entry.question == Question::kNone) held[{KindOf(entry), entry.reason}].push_back(entry);
     }
     std::set<std::pair<EntryKind, std::string>> said;
     for (const EntryShown& entry : view.entries) {
       constexpr size_t kMostLines = 3, kMostNamed = 10;
+      if (entry.question != Question::kNone) continue;  // what is said beside a question is in its card
       const std::pair<EntryKind, std::string> which = {KindOf(entry), entry.reason};
       const auto same = held.find(which);
       const bool one = same == held.end() || same->second.size() <= kMostLines;
@@ -427,7 +563,7 @@ EntryTask EntryHost::Look(const EntryPlace& place, int64_t now_ms) {
   view_.available = place.available;
   if (busy()) {
     again_ = true;
-    if (!(place == pass_place_)) cancelled_ = true;  // for good, also when it stands there again before the next answer
+    if (!(place == pass_place_)) cancelled_ = true;  // for good, also when it stands there again before the next answer. (EntryHosts forgets the presses, those of all the files.)
     return EntryTask();
   }
   pass_place_ = place;
@@ -440,6 +576,7 @@ EntryTask EntryHost::Look(const EntryPlace& place, int64_t now_ms) {
     // What was found last stays while the Hub does not answer: it is as true as it was.
     view_.waiting = place.available;
     if (!place.available) view_.entries.clear();
+    ForgetPresses();
     return End(kEntryLookEveryMillis);
   }
   asked_ = place.party;
@@ -458,6 +595,7 @@ EntryTask EntryHost::LookOff(const EntryPlace& place) {
   commands_ = RecordRetries();
   answers_.clear();
   held_.clear();
+  refused_.clear();
   write_problems_.clear();
   if (kept_.vault.empty() || !place.available || place.held) return End(std::nullopt);
   return Ask(Stage::kOffStatus, "status", "{}");
@@ -493,7 +631,29 @@ EntryTask EntryHost::End(std::optional<int64_t> look_in) {
 
 void EntryHost::GiveUp() {
   if (stage_ == Stage::kRead) ++folder_looks_;  // what the read found, a folder that was put back among it, is not heard
+  if (stage_ == Stage::kWrite) {  // Whether it was written after all, the next pass finds: then nothing is asked, and nothing is said.
+    for (const EntryStep& step : steps_) {
+      if (PressedFor(step)) Refuse(step, std::string(), kEntryNotWritten);
+    }
+  }
   End(0);
+}
+
+void EntryHost::ForgetPresses() {
+  std::erase_if(answers_, [](const auto& pressed) { return AsksFirst(pressed.first); });
+}
+
+EntryTask EntryHost::Stuck() {
+  ForgetPresses();
+  return End(kEntryLookEveryMillis);
+}
+
+// (Of the kinds that ask first a file is taken as a whole, and nothing in it is a mode.)
+bool EntryHost::PressedFor(const EntryStep& step) const { return Takes(step) && AsksFirst(step.key) && planned_answers_.contains(step.key); }
+
+void EntryHost::Refuse(const EntryStep& step, const std::string& file, const std::string& reason) {
+  refused_[step.key] = Refusal{step.here, step.record, step.record_seq, FolderShown(), file, reason};
+  sent_ = true;  // what the person said is used up, and the question comes back
 }
 
 void EntryHost::Keep(const EntryNotes& notes) {
@@ -555,13 +715,17 @@ EntryTask EntryHost::OnStatus(const std::string& answer, const EntryPlace& place
   const std::string vault = Text(status, "vault"), device = Text(status, "device");
   if (!AnswerOk(status) || vault.empty() || device.empty() || !Open(place)) {
     view_.waiting = true;
-    return End(kEntryLookEveryMillis);
+    return Stuck();
   }
   // One party for the whole pass: the account that is open now with the vault that answered. A pairing that changed between the question and the answer is none.
   bound_ = ConfigParty{place.party.account, vault};
-  if (!SameParty(bound_, asked_) || !SameParty(bound_, place.party)) return End(kEntryLookSoonMillis);
+  if (!SameParty(bound_, asked_) || !SameParty(bound_, place.party)) {
+    ForgetPresses();
+    return End(kEntryLookSoonMillis);
+  }
   view_.paused = !Goes(place);
   if (view_.paused) {
+    ForgetPresses();
     view_.entries.clear();
     view_.problem.clear();
     view_.waiting = false;
@@ -584,7 +748,7 @@ EntryTask EntryHost::OnRows(const std::string& answer, int64_t now_ms) {
     const std::string error = Text(ParseLoose(answer), "error");
     view_.waiting = PassesByItself(error);
     view_.problem = view_.waiting ? std::string() : kRowsNotRead;
-    return End(kEntryLookEveryMillis);
+    return Stuck();
   }
   if (stage_ == Stage::kKeys) {
     row_keys_ = vault.row_keys;
@@ -603,7 +767,9 @@ EntryTask EntryHost::OnRows(const std::string& answer, int64_t now_ms) {
   }
   RefuseUnusableRecords(*adapter_, &input.records);
   for (const auto& [key, note] : look_.notes.entries) {
-    if (here(key)) input.notes[key] = note;
+    if (!here(key)) continue;
+    input.notes[key] = note;
+    if (AsksFirst(key)) input.notes[key].answer.reset();  // it holds for the run it was given in (answers_)
   }
   // Of a section that is no table nothing is known: what the vault or the notes have of it is there, with a mistake, and not gone.
   auto unread = [this](const std::string& key) {
@@ -627,8 +793,9 @@ EntryTask EntryHost::OnRows(const std::string& answer, int64_t now_ms) {
   steps_ = PlanEntries(crypto_, input);
   if (steps_.empty() && !(input.here.empty() && input.records.empty() && input.notes.empty())) {
     view_.problem = kCannotPlan;
-    return End(kEntryLookEveryMillis);
+    return Stuck();
   }
+  std::erase_if(answers_, [](const auto& pressed) { return AsksFirst(pressed.first) && !pressed.second.answer.use_here; });
   view_.waiting = false;
   ShowSteps(steps_, vault);
 
@@ -692,21 +859,36 @@ void EntryHost::ShowSteps(const std::vector<EntryStep>& steps, const EntryVault&
     if (!step.synced && step.question == Question::kNone && step.action == Action::kNone && step.reason.empty()) continue;  // deleted on both sides
     EntryShown shown;
     shown.key = step.key;
-    const std::optional<EntryKey> key = ParseEntryKey(step.key);
-    shown.id = config::IdWithoutSecret(key ? key->id : step.key);
+    shown.id = config::IdWithoutSecret(EntryIdOf(step.key));
     shown.synced = step.synced;
     shown.question = step.question;
-    shown.reason = step.reason == kEntryVaultFull && step.note.sent ? kEntryLibraryFull : step.reason;
+    shown.reason = step.question != Question::kNone ? std::string() : step.reason == kEntryVaultFull && step.note.sent ? kEntryLibraryFull : step.reason;
     if (const auto held = held_.find(step.key); Takes(step) && held != held_.end() && held->second.first == step.record) shown.reason = held->second.second;
     const auto in_file = look_.file.listing.here.find(step.key);
     const auto in_vault = vault.records.find(step.key);
     const bool named_here = in_file != look_.file.listing.here.end() && !in_file->second.value.empty();
     // By its id alone where a text of it looks like a secret: the title can be that text.
-    const bool secret = in_file != look_.file.listing.here.end() && in_file->second.problem == kEntryHoldsSecret;
+    const auto holds_secret = [](const std::string& value) {
+      const std::optional<config::Value> fields = EntryTable(value);
+      return fields && EntryHoldsSecret(*fields);
+    };
+    const bool secret = (in_file != look_.file.listing.here.end() && (in_file->second.problem == kEntryHoldsSecret || holds_secret(in_file->second.value))) ||
+                        (!named_here && in_vault != vault.records.end() && holds_secret(in_vault->second.value));
     shown.name = EntryName(step.key, secret ? std::string() : named_here ? in_file->second.value : in_vault != vault.records.end() ? in_vault->second.value : std::string());
     if (step.question != Question::kNone) {
       asks = true;
       if (in_file != look_.file.listing.here.end()) shown.value = in_file->second.value;
+      shown.held_here = step.reason;
+      shown.was_here = step.note.base != kEntryUnsure;
+      if (const auto refused = refused_.find(step.key); refused != refused_.end()) {
+        Refusal& then = refused->second;
+        if (then.file.empty()) then.file = PayloadOf(look_.file);  // another program wrote the file in that moment: it is about the text that it left
+        if (then.here == step.here && then.record == step.record && then.record_seq == step.record_seq && then.folder == FolderShown() && then.file == PayloadOf(look_.file)) {
+          shown.reason = then.reason;
+        } else {
+          refused_.erase(refused);
+        }
+      }
       if (in_vault != vault.records.end()) shown.record_value = in_vault->second.value;
       shown.here = step.here;
       shown.record = step.record;
@@ -722,6 +904,10 @@ void EntryHost::ShowSteps(const std::vector<EntryStep>& steps, const EntryVault&
     }
     view_.entries.push_back(std::move(shown));
   }
+  std::erase_if(refused_, [this](const auto& refused) {  // it was about a question that is closed
+    const EntryShown* const shown = Shown(refused.first);
+    return !shown || shown->question == Question::kNone;
+  });
   if (!asks) view_.notices.clear();  // they say why something is asked
 }
 
@@ -751,7 +937,7 @@ EntryTask EntryHost::Read(EntryLook look, const EntryPlace& place, int64_t now_m
   if (!view_.problem.empty()) {
     view_.waiting = false;
     if (look_.file.state != EntryFileState::kReady) view_.entries.clear();
-    return End(kEntryLookEveryMillis);
+    return Stuck();
   }
   view_.problem = WriteProblems();
   // A file that changed less than the quiet time ago is left alone whole. The first look counts as a change.
@@ -803,7 +989,13 @@ EntryTask EntryHost::Written(EntryWritten written, const EntryPlace& place, int6
   if (written.result.outcome == EntryWrite::kWritten) quiet_.Wrote(file(), "text:" + written.result.text, now_ms);
   if (!written.problem.empty()) {
     view_.problem = written.problem;
-    return End(kEntryLookEveryMillis);
+    bool asked_again = false;
+    for (const EntryStep& step : steps_) {
+      if (!PressedFor(step)) continue;
+      Refuse(step, PayloadOf(look_.file), kEntryNotWritten);
+      asked_again = true;
+    }
+    return End(asked_again ? kEntryLookSoonMillis : kEntryLookEveryMillis);
   }
   const std::map<std::string, std::string> writes = WritesOf(steps_);
   if (written.files.empty()) {  // what is said of all of them is said of each
@@ -825,6 +1017,11 @@ EntryTask EntryHost::Written(EntryWritten written, const EntryPlace& place, int6
       write_problems_[name] = WriteProblem(result.outcome, EntryFileShown(name));
     }
   }
+  for (const EntryStep& step : steps_) {
+    const auto result = written.files.find(FileOf(step));
+    if (!PressedFor(step) || result == written.files.end()) continue;
+    if (const std::string reason = RefusalOf(result->second.outcome); !reason.empty()) Refuse(step, reason == kEntryFileChanged ? std::string() : PayloadOf(look_.file), reason);
+  }
   if (failed) view_.problem = WriteProblems();
   // What goes out does not wait for a write that failed: the next pass leaves that one out for a while.
   if (changed || failed) return End(kEntryLookSoonMillis);
@@ -836,13 +1033,17 @@ EntryTask EntryHost::Written(EntryWritten written, const EntryPlace& place, int6
   for (const EntryStep& step : steps_) {
     // (Not one that was given since the plan was made: the next one has it.)
     const auto planned = planned_answers_.find(step.key), pressed = answers_.find(step.key);
-    if (planned != planned_answers_.end() && pressed != answers_.end() && pressed->second == planned->second) answers_.erase(pressed);
+    if (planned != planned_answers_.end() && pressed != answers_.end() && pressed->second == planned->second && !(AsksFirst(step.key) && step.note.answer)) answers_.erase(pressed);
     EntryShown* const shown = Shown(step.key);
     const auto held = written.result.held.find(step.key);
     if (!shown || !Takes(step)) continue;
     const auto result = written.files.find(FileOf(step));
     if (held != written.result.held.end()) {
       shown->reason = held->second;
+      if (PressedFor(step)) {
+        Refuse(step, written.result.outcome == EntryWrite::kWritten ? "text:" + written.result.text : PayloadOf(look_.file), held->second);
+        continue;
+      }
       held_[step.key] = {step.record, held->second};
     } else if (result != written.files.end() && result->second.outcome == EntryWrite::kWritten) {
       ShowDone(step);
@@ -954,8 +1155,13 @@ void EntryHost::Answer(const std::vector<EntryShown>& asked, bool use_here) {
   if (!view_.on) return;
   for (const EntryShown& entry : asked) {
     EntryShown* const shown = Shown(entry.key);
-    if (!shown || shown->question_id == 0 || shown->question_id != entry.question_id) continue;
-    answers_[entry.key] = Pressed{EntryAnswer{shown->here, shown->record, shown->record_seq, use_here}, shown->vault, shown->folder};
+    if (!shown || shown->question_id == 0) continue;
+    const bool leave = use_here && shown->question == Question::kArrived;
+    // To leave it is said of the two versions, also when the row was written again as it was since the card was drawn.
+    const bool same = leave && entry.question == Question::kArrived && entry.here == shown->here && entry.record == shown->record && entry.vault == shown->vault && entry.folder == shown->folder;
+    if (shown->question_id != entry.question_id && !same) continue;
+    answers_[entry.key] = Pressed{EntryAnswer{shown->here, shown->record, shown->record_seq, use_here && !leave, leave}, shown->vault, shown->folder};
+    refused_.erase(entry.key);
     shown->question = Question::kNone;
     shown->question_id = 0;
   }

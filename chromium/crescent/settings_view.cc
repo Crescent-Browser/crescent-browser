@@ -28,6 +28,8 @@
 #include "crescent/cloud_account.h"
 #include "crescent/command_actions.h"
 #include "crescent/command_registry.h"
+#include "crescent/command_bar_rank.h"
+#include "crescent/command_file_entries.h"
 #include "crescent/config_service.h"
 #include "crescent/crash_note.h"
 #include "crescent/themed_service.h"
@@ -217,6 +219,7 @@
 #include "crescent/secrets_service.h"
 #include "crescent/start_slot.h"
 #include <native/core/config/code_item.h>
+#include <native/core/config/command_alone.h>
 #include <native/core/config/pages_map.h>
 #include <native/core/config/secret_uses.h>
 #include <native/core/config/secrets.h>
@@ -2408,6 +2411,26 @@ class ProfileThemeSection : public views::View {
 BEGIN_METADATA(ProfileThemeSection)
 END_METADATA
 
+#if !BUILDFLAG(IS_WIN)
+// Says once that the search engines of one open Profile changed. (The page's own observation is of the Profile of its window alone, and the notices do not say whose engines they are about.)
+class SearchEnginesWatch : public TemplateURLServiceObserver {
+ public:
+  SearchEnginesWatch(TemplateURLService* engines, base::OnceClosure changed) : changed_(std::move(changed)) { observation_.Observe(engines); }
+  SearchEnginesWatch(const SearchEnginesWatch&) = delete;
+  SearchEnginesWatch& operator=(const SearchEnginesWatch&) = delete;
+  ~SearchEnginesWatch() override = default;
+
+  void OnTemplateURLServiceChanged() override {
+    if (changed_) std::move(changed_).Run();
+  }
+  void OnTemplateURLServiceShuttingDown() override { observation_.Reset(); }
+
+ private:
+  base::OnceClosure changed_;
+  base::ScopedObservation<TemplateURLService, TemplateURLServiceObserver> observation_{this};
+};
+#endif
+
 class SettingsView : public views::View, public TemplateURLServiceObserver,
                      public ui::SelectFileDialog::Listener,
                      public ProfileManagerObserver, public ProfileObserver,
@@ -2650,6 +2673,9 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
   void OnProfileAdded(Profile* profile) override {
     ObserveProfile(profile);
     QueueProfilesRefresh();
+#if !BUILDFLAG(IS_WIN)
+    SearchWordsMayBeKnown();
+#endif
   }
   void OnProfileAdded(const base::FilePath&) override { QueueProfilesRefresh(); }
   void OnProfileIsOmittedChanged(const base::FilePath&) override { QueueProfilesRefresh(); }
@@ -2657,6 +2683,9 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
   void OnProfileWasRemoved(const base::FilePath& path, const std::u16string&) override {
     saved_space_counts_.erase(path);
     QueueProfilesRefresh();
+#if !BUILDFLAG(IS_WIN)
+    SearchWordsMayBeKnown();  // no words of it are waited for any more
+#endif
   }
   void OnProfileWillBeDestroyed(Profile* profile) override {
     // Capture fresh in-memory state before asynchronous shutdown writes.
@@ -4128,6 +4157,20 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
       const views::View* const control = moved ? nullptr : body_->GetViewByID(id);
       if (control && control->HasFocus()) entry_sync_focused = id;
     }
+    // A button of a command keeps it only while its own question is there: Return on what came into its place would install another command.
+    int64_t command_focused = 0;
+    int command_button = 0;
+    for (size_t i = 0; i < 2 * command_questions_.size(); ++i) {
+      const views::View* const control = moved ? nullptr : body_->GetViewByID(kEntrySyncCommandViewId + static_cast<int>(i));
+      if (!control || !control->HasFocus()) continue;
+      command_focused = command_questions_[i / 2];
+      command_button = static_cast<int>(i % 2);
+    }
+    if (const views::View* const more = moved ? nullptr : body_->GetViewByID(kEntrySyncMoreCommandsViewId); more && more->HasFocus()) entry_sync_focused = kEntrySyncMoreCommandsViewId;
+    command_questions_.clear();
+    search_words_loaded_.clear();
+    search_engines_watched_.clear();
+    if (moved) commands_from_ = 0;
 #endif
     body_->RemoveAllChildViews();
     switch (section) {
@@ -4156,6 +4199,10 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
     if (tab_focused && shortcut_tabs_ && sub_ < shortcut_tabs_->children().size()) shortcut_tabs_->children()[sub_]->RequestFocus();
     if (views::View* const again = mode_focused ? body_->GetViewByID(kModeSettingViewId) : nullptr) again->RequestFocus();
 #if !BUILDFLAG(IS_WIN)
+    if (command_focused) {
+      const auto place = std::find(command_questions_.begin(), command_questions_.end(), command_focused);
+      entry_sync_focused = place == command_questions_.end() ? kEntrySyncSwitchViewId : kEntrySyncCommandViewId + 2 * static_cast<int>(place - command_questions_.begin()) + command_button;
+    }
     if (entry_sync_focused) {
       views::View* control = body_->GetViewByID(entry_sync_focused);
       if (!control) control = body_->GetViewByID(kEntrySyncSwitchViewId);  // the question is gone
@@ -4246,6 +4293,75 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
     button->SetID(id);
     button->GetViewAccessibility().SetDescription(base::UTF8ToUTF16(sync::EntryAnswerDescription(asked)));
   }
+  // Which word of the command that `entry` would write does something else here, as things are now.
+  config::CommandWord WordInTheWay(const sync::EntryShown& entry) const {
+    const std::optional<config::CommandEntry> command = sync::EntryCommandOf(entry, CommandSiteNormalizer());
+    if (!command || command->aliases.empty()) return config::CommandWord();
+    const ConfigService* const service = ConfigService::Get();
+    const config::CommandsResolved* const commands = service ? service->commands_resolved() : nullptr;
+    const config::MenusResolved* const menus = service ? service->menus_resolved() : nullptr;
+    if (!commands || !menus) return config::CommandWord{config::CommandWord::Taken::kNotKnown, command->aliases.front()};
+    std::vector<config::MenuWord> menu_words;
+    for (const config::MenuNode& node : menus->nodes) {
+      for (const std::string& alias : node.aliases) menu_words.push_back({alias, node.command});
+    }
+    const config::WordFold as_the_bar = [](std::string_view word) { return base::UTF16ToUTF8(CommandBarFold(base::UTF8ToUTF16(word))); };
+    return config::TakenWord(*command, SearchWordsNow(), commands->entries, menu_words, as_the_bar);
+  }
+  // While commands are shown, the page is drawn again when the search engines of an open Profile are loaded (SearchWordsNow has asked for them) or change: one of them can have taken a word, or
+  // given it back. (A Profile that is opened later: OnProfileAdded.)
+  void FollowSearchWords() {
+    ProfileManager* const manager = g_browser_process->profile_manager();
+    if (!manager) return;
+    for (Profile* const profile : manager->GetLoadedProfiles()) {
+      TemplateURLService* const engines = profile && profile->IsRegularProfile() ? TemplateURLServiceFactory::GetForProfile(profile) : nullptr;
+      if (!engines) continue;
+      if (!engines->loaded()) search_words_loaded_.push_back(engines->RegisterOnLoadedCallback(base::BindOnce(&SettingsView::SearchWordsMayBeKnown, weak_.GetWeakPtr())));
+      search_engines_watched_.push_back(std::make_unique<SearchEnginesWatch>(engines, base::BindOnce(&SettingsView::SearchWordsMayBeKnown, weak_.GetWeakPtr())));
+    }
+  }
+  void SearchWordsMayBeKnown() {
+    if (section_ == kPageAccount && !command_questions_.empty()) QueueSelect(kPageAccount);
+  }
+  void ShowMoreCommands(size_t from) {
+    commands_from_ = from;
+    QueueSelect(kPageAccount);
+  }
+  // The person's click on what writes a command here. Its words are looked at again: something else can have taken one since the card was drawn.
+  void TakeSyncedCommand(const sync::EntryShown& entry) {
+    if (WordInTheWay(entry).taken == config::CommandWord::Taken::kNo) {
+      EntrySyncAnswer({entry}, /*use_here=*/false).Run();
+    } else {
+      QueueSelect(kPageAccount);  // the card says it now
+    }
+  }
+  // Commands that wait, each with all that it does and its own two buttons. What is written is what is read here (EntrySyncAnswer holds for these versions only).
+  void SyncedCommands(views::View* card, const sync::EntryView& state) {
+    const std::vector<sync::EntryShown> asked = sync::EntryCommandsAsked(state);
+    const ConfigService* const service = ConfigService::Get();
+    const config::Value* const keys = service ? service->merged(config::kKeybindingsFileName) : nullptr;
+    if (!asked.empty()) FollowSearchWords();
+    const size_t most = static_cast<size_t>(kEntrySyncCommandsShown);
+    if (commands_from_ >= asked.size()) commands_from_ = 0;  // those were answered
+    const size_t end = std::min(asked.size(), commands_from_ + most);
+    for (size_t i = commands_from_; i < end; ++i) {
+      const sync::EntryShown& entry = asked[i];
+      const config::CommandWord word = WordInTheWay(entry);
+      const sync::EntryCommandCard shown = sync::CardOfEntryCommand(entry, word, keys && config::NamesCommand(*keys, entry.id), CommandSiteNormalizer());
+      const int at = kEntrySyncCommandViewId + 2 * static_cast<int>(command_questions_.size());
+      command_questions_.push_back(entry.question_id);
+      for (const std::string& line : shown.lines) Note(card, base::UTF8ToUTF16(line));
+      if (!shown.take.empty()) {
+        EntrySyncButton(Action(card, base::UTF8ToUTF16(shown.take_row), base::UTF8ToUTF16(shown.take), base::BindRepeating(&SettingsView::TakeSyncedCommand, weak_.GetWeakPtr(), entry)), at, {entry});
+      }
+      EntrySyncButton(Action(card, base::UTF8ToUTF16(shown.leave_row), base::UTF8ToUTF16(shown.leave), EntrySyncAnswer({entry}, /*use_here=*/true)), at + 1, {entry});
+    }
+    if (asked.size() <= most) return;
+    const bool last = end == asked.size();
+    auto* more = Action(card, u"Commands " + base::NumberToString16(commands_from_ + 1) + u" to " + base::NumberToString16(end) + u" of the " + base::NumberToString16(asked.size()) + u" that wait.",
+                        last ? u"Show the first ones" : u"Show the next ones", base::BindRepeating(&SettingsView::ShowMoreCommands, weak_.GetWeakPtr(), last ? size_t{0} : end));
+    more->SetID(kEntrySyncMoreCommandsViewId);
+  }
   // "Sync my customizations" (docs/plans/v0.2/entry-sync.md 6; crescent/entry_sync_host.h): the switch, which no file has, what syncs and what does not and why, and the two questions.
   // Every text and both questions come from native/core/sync/entry_host.h.
   void EntrySyncCard() {
@@ -4290,14 +4406,15 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
         }
         at += kEntrySyncFileViewIds;
       }
+      SyncedCommands(card, state);
       for (const std::string& line : sync::EntryLines(state)) Note(card, base::UTF8ToUTF16(line));
     }
     // Also with the switch off: what arrived before is still in menus.toml.
     if (const std::string renamed = MenuFileEntries::Get().ArrivedOverrides(); !renamed.empty()) Note(card, base::UTF8ToUTF16(renamed));
     Label(body_,
-          u"With this on, the looks you set in settings.toml, your rules in rules.toml, your menus in menus.toml, the panels and widgets of your mods in layout.toml and your modes are the same on your "
+          u"With this on, the looks you set in settings.toml, your rules in rules.toml, your commands in commands.jsonc, your menus in menus.toml, the panels and widgets of your mods in layout.toml and your modes are the same on your "
           u"computers. Which mode is on, and whether a panel opens at the start, is up to each computer. "
-          u"When you take one out, Crescent asks before it removes it from your other computers. Nothing in the folder local is sent, and nothing that names a program, a path or a secret. Replaced files are kept in config-backups, in your config folder, and Changes can undo what arrived. What was already sent stays on your other "
+          u"A command from another computer waits until you add it here. When you take one out, Crescent asks before it removes it from your other computers. Nothing in the folder local is sent, and nothing that names a program, a path or a secret. Replaced files are kept in config-backups, in your config folder, and Changes can undo what arrived. What was already sent stays on your other "
           u"computers when you turn this off.",
           true);
   }
@@ -7185,6 +7302,12 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
   std::optional<std::string> export_data_;
   bool export_bookmarks_ = false;  // what export_data_ holds
   std::u16string export_status_;
+#if !BUILDFLAG(IS_WIN)
+  size_t commands_from_ = 0;                // the first of the commands that wait which the page shows
+  std::vector<base::CallbackListSubscription> search_words_loaded_;
+  std::vector<std::unique_ptr<SearchEnginesWatch>> search_engines_watched_;
+  std::vector<int64_t> command_questions_;  // of the commands that wait, as the page shows them: EntryShown::question_id
+#endif
   std::u16string translation_status_;
   raw_ptr<views::Textfield> shortcut_search_ = nullptr;
   base::CallbackListSubscription shortcut_search_changed_;

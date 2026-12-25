@@ -226,10 +226,12 @@ class JsoncParser {
         layout_->has_list_key = true;
         if (Has() && s_[pos_] == '[') next_list_ = &layout_->list;
       }
+      const size_t value_pos = pos_;
       Value value;
       bool is_null = false;
       if (!ParseValue(&value, &is_null, depth)) return false;
       if (record) record->parts.push_back({.begin = key_pos, .end = pos_});
+      if (record && is_null && key == layout_->list_key) layout_->list_null = value_pos;
       if (!is_null) table.Set(key, std::move(value));
       else if (strict_) table.Set(key, Value::MakeNull());
       if (!SkipBlank()) return false;

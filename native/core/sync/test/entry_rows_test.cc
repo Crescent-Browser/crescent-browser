@@ -1725,7 +1725,7 @@ void TestTravels() {
         const EntryRecord record = scene.Record(i, one.key);
         Check(record.kind == Kind::kUnsupported && record.value.empty() && record.version.empty() && record.seq == net.Head(), "it is there, and is not read: " + bad);
         const EntryStep step = PlanOf(net, i, one.good, Hash(net, one.better), {}, one.key);
-        Check(step.action == EntryStep::Action::kNone && step.question == EntryStep::Question::kNone && step.reason == kEntryNewerRecord, "the plan leaves it alone");
+        Check(step.action == EntryStep::Action::kNone && step.question == EntryStep::Question::kNone && step.reason == kEntryRefusedRecord, "the plan leaves it alone, and does not blame an older Crescent");
         args = ParseJson(net.Arguments(net.StepOver(EntryVault(), one.key, one.good), net.NewAttempt()));
         args.Set("overSeq", record.seq);
         Check(scene.RefusalOf(i, args) == "STALE_RECORD", "it is not written over");

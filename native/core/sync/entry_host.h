@@ -24,6 +24,8 @@
 #include <utility>
 #include <vector>
 
+#include "native/core/config/command_alone.h"
+#include "native/core/config/commands_map.h"
 #include "native/core/sync/config_link.h"
 #include "native/core/sync/entry_adapter.h"
 #include "native/core/sync/entry_files.h"
@@ -159,8 +161,10 @@ struct EntryShown {
   bool synced = false;
   EntryStep::Question question = EntryStep::Question::kNone;
   int64_t question_id = 0;            // of this question, while it is open: with these versions, this write of the row, this vault and this folder. No other question of a run has it
-  std::string reason;                 // EntryStep::reason
+  std::string reason;                 // EntryStep::reason. Beside a question: why it could not be written the last time that the person said so
+  std::string held_here;              // beside kArrived: why the one here cannot be sent, if it cannot
   std::string value, record_value;    // canonical JSON of the two versions, for a question; empty: deleted, or not there
+  bool was_here = true;               // kGone: it is known that the file had it
   std::string here, record;           // the versions and the row's number that an answer is bound to
   int64_t record_seq = 0;
   std::string vault, folder;          // where it was asked: the vault, and the config folder by its path, which one it is there (fs::Identity), its marker and how often it was another
@@ -181,13 +185,31 @@ struct EntryView {
 // EntryShown::reason, beside the words of entry_sync.h: the command came back and changed nothing, because the whole library is full.
 inline constexpr char kEntryLibraryFull[] = "LIBRARY_FULL";
 std::string EntryReasonText(const std::string& reason, const std::string& id);
-// "Settings: 7 synced, 1 waiting". Empty when there is nothing to count. A line for each file that has entries.
+// "Settings: 7 synced, 1 waiting, 1 not synced": waiting for an answer, or on its way; and what stays as it is, for the reason that EntryLines says. Empty when there is nothing to count. A line for each file that has entries.
 std::string EntryCountText(const EntryView& view);
 // The entries of one of the two questions, and the question with both versions of each. Empty when it is not asked.
 std::vector<EntryShown> EntriesAsked(const EntryView& view, EntryStep::Question question);
 // The same for the entries of one file: each file asks for itself.
 std::vector<EntryShown> EntriesAsked(const EntryView& view, EntryStep::Question question, EntryKind kind);
 std::string EntryQuestionText(const std::vector<EntryShown>& asked);
+// The commands with a question. Each has a card of its own, since what is written is what was read: whole, with every sign that cannot be seen written out.
+std::vector<EntryShown> EntryCommandsAsked(const EntryView& view);
+struct EntryCommandCard {
+  EntryCommandCard();
+  EntryCommandCard(const EntryCommandCard&);
+  EntryCommandCard(EntryCommandCard&&) noexcept;
+  EntryCommandCard& operator=(const EntryCommandCard&);
+  EntryCommandCard& operator=(EntryCommandCard&&) noexcept;
+  ~EntryCommandCard();
+
+  std::vector<std::string> lines;
+  std::string take, take_row;    // the button that takes the others' version (Answer with use_here false), and what it is beside. Empty: it cannot be taken now, and `lines` says why
+  std::string leave, leave_row;  // the button that does not (use_here true)
+};
+// `word`: which of its words is taken here (config::TakenWord). `key_here`: keybindings.toml here has a key for its id. `normalizer`: the browser's rule for a site, as for the adapter.
+EntryCommandCard CardOfEntryCommand(const EntryShown& entry, const config::CommandWord& word, bool key_here, const config::SiteNormalizer& normalizer);
+// The command that the card would write, as it is read; none when the others deleted it.
+std::optional<config::CommandEntry> EntryCommandOf(const EntryShown& entry, const config::SiteNormalizer& normalizer);
 // What config-status.json calls it, with nothing of its value: "appearance.tab_size", "rule.figma", "menu.work.ci".
 std::string EntryStatusId(const EntryShown& entry);
 // What a button of the question is for, for a person who hears it by itself: "For appearance.tab_size, peek.dim".
@@ -218,13 +240,17 @@ class EntryHost {
   EntryTask Noted(EntryNoted noted, const EntryPlace& place, int64_t now_ms);
   // No answer came. Whatever the task did is in the notes or in the rows, and the next pass finds it there.
   void GiveUp();
+  // The ground went, if only for a moment: the switch, the Hub, the link. What the person said to install (EntryAsksFirst) is not done after that, and is asked again.
+  // Nor is what they said to send, when it was not sent yet.
+  void ForgetPresses();
   // The pass that runs is given up: what still waits in a queue for it may not be done any more.
   bool cancelled() const { return busy() && cancelled_; }
   // Whether a pass runs that was begun in another place than this one. For a notice that comes often and mostly says nothing new: a Look for each would make a pass of each.
   bool BegunElsewhere(const EntryPlace& place) const { return busy() && !(place == pass_place_); }
 
   // The person's answer to the questions as they were shown: `asked` is what the button was drawn with. It holds for these versions and this write of the row and for nothing else. A question is
-  // answered once: a press for one that is not open any more, or was answered (in another window), does nothing.
+  // answered once: a press for one that is not open any more, or was answered (in another window), does nothing. `use_here`: nothing changes on this computer. To what arrived (kArrived) that is
+  // "Leave it out", and it is not sent anywhere; that holds for the two versions, whoever wrote the row again.
   void Answer(const std::vector<EntryShown>& asked, bool use_here);
 
   bool busy() const { return stage_ != Stage::kIdle; }
@@ -246,6 +272,7 @@ class EntryHost {
   EntryTask Ask(Stage stage, const std::string& action, const std::string& args);
   EntryTask ReadTask();
   EntryTask End(std::optional<int64_t> look_in);
+  EntryTask Stuck();  // the pass found something that has to pass or be put right first, before there was a plan
   EntryTask OnStatus(const std::string& answer, const EntryPlace& place);
   EntryTask OnRows(const std::string& answer, int64_t now_ms);
   EntryTask OnCommand(const std::string& answer, const EntryPlace& place, int64_t now_ms);
@@ -276,10 +303,21 @@ class EntryHost {
     std::string vault, folder;
     bool operator==(const Pressed&) const = default;
   };
-  std::map<std::string, Pressed> answers_;  // by key, until a plan that knew them was saved
+  // By key, until a plan that knew them was saved. Of a kind that asks first (EntryAsksFirst): what was said to take or to leave is for one plan, however that ends; and what was said to send is
+  // kept here until it is sent, and nowhere else, so that nothing is sent after the switch was off, or another run began.
+  std::map<std::string, Pressed> answers_;
   int64_t questions_ = 0;                   // how many were asked in this run: the last id
   int64_t folder_looks_ = 0;                // how often in this run the folder or the notes were found to be others, or that could not be heard: part of the place of a question
   std::map<std::string, std::pair<std::string, std::string>> held_;  // changes that could not be written the last time: the record's version, and the reason. Said until the next trial
+  // The same of what is asked first (EntryAsksFirst): said beside the question, which is open again. Only while it is, and both versions, the write of the row and the text of the file are what they were.
+  struct Refusal {
+    std::string here, record;
+    int64_t record_seq = 0;
+    std::string folder, file, reason;
+  };
+  std::map<std::string, Refusal> refused_;
+  void Refuse(const EntryStep& step, const std::string& file, const std::string& reason);
+  bool PressedFor(const EntryStep& step) const;  // the write of this step is what the person pressed for
   std::map<std::string, std::string> write_problems_;  // by file: said until it is written, or there is nothing to write into it any more
 
   // The pass.
@@ -300,7 +338,7 @@ class EntryHost {
   EntryCommandResult result_;
   bool away_ = false;      // the last command was refused because the Hub could not be reached or was busy, and none was taken since
   std::set<std::string> withheld_;  // the files whose write failed and was left out of this pass
-  bool sent_ = false;      // a command was made in this pass: the rows are looked at again soon
+  bool sent_ = false;      // a command was made in this pass, or something is asked again: the rows are looked at again soon
 };
 
 }  // namespace crescent::sync

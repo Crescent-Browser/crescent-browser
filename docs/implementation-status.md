@@ -1,5 +1,53 @@
 # Implementation status — 2026-11-13
 
+## Entry sync: commands (2026-12-24, `docs/plans/v0.2/step-9.md` rows 9.1 to 9.3, branches `v0.2/entry-sync-commands-file`, `v0.2/entry-sync-commands-fixes` and `v0.2/entry-sync-commands-fixes2`)
+
+**The entries of `commands.jsonc` that open an address or run Crescent's own commands sync now, under the same switch, and each one waits for a click.** It is built on row 7. **The first branch was built with Chromium: it compiles, `config_entries_smoke` passes, and the live check passes in all 27 steps. The second and third branches, with the fixes of two reviews, were not built with Chromium yet.** Of `packages/protocol/`, only section 6.15 changed (its sentences for commands), with its vectors and the check in the JavaScript reference. `crescent_sync.h` did not change.
+
+**What was built.**
+- **The adapter** (`MakeCommandsAdapter` in `native/core/sync/entry_tables.{h,cc}`). Each entry is `cfg.cmd.<id>`, without its `id`. One entry is judged alone, with the rules of shared files (`native/core/config/command_alone.{h,cc}`).
+- **A kind that asks first** (`EntryAsksFirst`). A command that is new or changed elsewhere is a question of its own (`Question::kArrived`), and no plan takes it without an answer. The answer holds for this version here, that version there, that write of the row, that vault and that folder.
+- **A press is used once.** It counts for one plan and is saved nowhere, and it is used up however that plan ends. If the switch, the account or the folder goes in between, also for a moment only, it is dropped (`ForgetPresses`). A write that fails, whole or in part, brings the question back with the reason, and is not tried again by itself. The reason goes when the row, the command or the file is another one.
+- **Leave it out** is kept in the notes (`EntryNote::left`) for the two versions that were shown, whatever becomes of the row's history. It writes nothing for the other computers. A command that the others removed, and that cannot be sent from here, can be left too. It is counted as "not synced", as all that waits for nothing.
+- **Use this computer's** offers the command to the others, where it waits for a click. A command that may not leave, or is too large, has **Leave it as it is** in its place.
+- **The card** shows each command whole, with **Add** or **Change** and a way to leave it, five at a time. **Show the next ones** goes on. It has the title, each step that is optional, and the sites as this browser reads them. It says when `keybindings.toml` here has a key for it, and when a word of it is taken here. The words are compared as the command bar compares them, and looked at again at the click. A word that the command already answers to here is its own. The card is drawn again when the search engines of an open Profile are known, or change.
+- **`config-status.json`** has `arrived` beside `differs` and `gone`.
+- **Commands are planned before menus**, so a menu entry that waited for its command follows by itself.
+
+**What is held, and why.** `run`, `provider`, `secrets`, `timeout`, a path, a mode, a step that names another command of the person's or one that may start a program, a site that is not in plain letters, a word that can pass for an address, a text that looks like a secret, the path of the home folder, an id over 56 bytes, an id that is there twice. One that never travels falls under the planner's rule for what is this computer's own (`OwnFor`): it is never sent, replaced, removed or asked about.
+
+**Checks.**
+- `crescent_config_command_alone` (new): each verdict, the words, the home folder, and the lines of the card: each field that changes alone changes them.
+- `crescent_config_commands_edit`: a `null` in the place of the list gets the list, and no comment is lost.
+- `crescent_sync_entry_tables`: each refusal, and 1,500 random files with comments, of which no other byte changes.
+- `crescent_sync_entry`: the question, the answer and what was left, against every here, base and record, and in the simulation.
+- `crescent_sync_entry_hosts`: two and three computers with real files over a real Hub. An edit that becomes a program between the look and the send, a folder or an account that changes between the press and the write, a full file, a menu that waits for its command, a press on an old card, a file that is read-only or changes at the write, a vault that is full, and seeded runs.
+- `crescent_sync_vectors` and the JavaScript tests: the shapes that are not allowed.
+- `config_entries_smoke` and `entry_sync_smoke` have new parts. On the first branch `config_entries_smoke` passed, and `entry_sync_smoke` failed in one check, which compared the count of all files; the second branch corrects that check. **What the second and third branches add to both was not run or compiled.** The new blocks of `settings_view.cc` and `config_entries.cc` were type-checked as an extract, with stand-ins for Chromium's types.
+- `tests/entry_sync_wiring.test.mjs` holds the lines of the card.
+- `tools/chromium-entry-sync-live-smoke.mjs` has six new checks: `commandStays`, `commandWaits`, `commandAdded`, `commandLeft`, `commandChanged`, `commandGoes`. All passed on the first branch. The second branch changed how it looks at a key, and only the syntax of that was checked. It also names each step on stderr as it ends.
+
+**Cuts and limits.**
+- **No Add all**, and no button to be asked again about a command that was left out. It is asked again when it changes. The person can also write it by hand.
+- **A comment inside an entry that is changed is lost.** All others stay. The old file is in `config-backups/`.
+- **A chain that names another command of the person's stays.**
+- **The words need every Profile to be open once**, as adding from a shared file does. Until then there is no **Add** for a command with an alias.
+- **The words are not looked at a third time** when the file is written, some seconds after the click.
+- **`local/commands.jsonc`** is not read by the browser yet. When it is, an entry there takes the place of the one with the same id, and the card has to say so.
+- **The home folder** is `HOME`, and on macOS also what the system says, each also with its links followed. So is what the system's list of users has for the account (`account_home.h`, shared with shared files). That is asked once in a run, on the config folder's sequence, and when it cannot be asked only the others count. If none is known, no command leaves, and those that arrive can still be added.
+- **A row that changes between the plan and the write** is written as the person agreed to it. The next pass asks about the new one, or removes it.
+- **An id that was misspelled in the file** is asked about as gone. Nothing is removed without the answer.
+- **A redraw of the page can move a button under the mouse**, as everywhere in Settings. The keyboard focus is safe: it stays only on the same command.
+
+**To look at in a real build.**
+- the card with one command and with seven, **Show the next ones** and where the focus is after it, with a long address, in light, dark and narrow windows;
+- a command with an alias while one Profile was never opened, and one whose alias is the word of a search engine;
+- the focus after **Add**, and VoiceOver on the two buttons;
+- a menu entry on the other computer that names the command: it arrives after **Add**;
+- an undo in Changes of a command that sync wrote.
+
+**What later rows need.** `EntryAsksFirst` is the switch for a kind that asks. SuperBoosts (9.4 to 9.6) are not built.
+
 ## Entry sync: panels, widgets and modes (2026-12-24, `docs/plans/v0.2/entry-sync.md` row 7, branch `v0.2/entry-sync-layout`)
 
 **The layout of mods and the modes sync now, under the same switch.** It is built on row 6. **Nothing of it was built with Chromium, no smoke of the browser ran, and the live check never ran.** Of `packages/protocol/`, only section 6.15 changed, with its vector and the check in the JavaScript reference. `crescent_sync.h` did not change.
@@ -58,7 +106,7 @@
 - an undo in Changes of a mode that sync removed or made;
 - a folder `modes/` that a dotfiles tool swaps while Crescent runs.
 
-**What later rows need.** Row 7 is the last of the plan. `EntryModeHands` and `ReadModeFiles` are the pattern for a kind with one file for each entry, such as SuperBoosts without a script.
+**What later rows need.** `EntryModeHands` and `ReadModeFiles` are the pattern for a kind with one file for each entry, such as SuperBoosts without a script.
 
 ## Entry sync: rules and menus (2026-12-24, `docs/plans/v0.2/entry-sync.md` row 6, branch `v0.2/entry-sync-rules`)
 
@@ -217,13 +265,9 @@
 
 **What later rows need.** Row 6 gives `EntryHost` a second adapter. It knows one file, so the pass must go over the files, and the marker and the notes are shared by them. The label of a question is made from the entry's id: a rule will need a better one. The text of the specification can name the switch `customizations`; no vector changes.
 
-## Entry sync: the commands in the core (2026-12-23, `docs/plans/v0.2/entry-sync.md` row 3, branch `v0.2/entry-sync-commands`)
-
-**This branch opens the guard.** A joined computer can now send an entry row, if something asks it to. So it is built and **not merged** until the owner allows the change of the specification (row 2). In this row nothing in the browser asked for it, and a test (`entry_sync_not_wired_test.py`) held that. Row 5, above, took that test away.
-
 ## Entry sync: the specification and its vectors (2026-12-24, `docs/plans/v0.2/entry-sync.md` row 2, branch `v0.2/entry-sync-spec`)
 
-**The protocol names the entry rows now.** The owner has allowed the change of `packages/protocol/`. Nothing on the wire changed, no version number changed, and no existing vector changed. Three things in the core did (below).
+**The protocol names the entry rows now.** Nothing on the wire changed, no version number changed, and no existing vector changed. Three things in the core did (below).
 
 **What was built.**
 - **SPEC 6.15**: the kinds and their keys, the two shapes, the sizes and the limit, what a deletion means, what a reader makes of a row, that a live row is not yet a value to install, what a mode may hold, the one command, when it is made, the command with no effect that takes the place of one that is taken back, what follows from each answer of the Hub to that one, what holds when the history of a row is missing, and what a joined computer may send.
@@ -261,7 +305,7 @@
 
 ## Entry sync: the commands in the core (2026-12-23, `docs/plans/v0.2/entry-sync.md` row 3, branch `v0.2/entry-sync-commands`)
 
-**This branch opens the guard.** A joined computer can now send an entry row, if something asks it to. So it is built and **not merged** before the specification names these rows (row 2, above). Nothing in the browser asks for it, and no computer sends such a row by itself. `tests/entry_sync_not_wired_test.py` fails when a file outside the core names the two actions. Row 5 takes that test away.
+**This branch opens the guard.** A joined computer can now send an entry row, if something asks it to. Nothing in the browser asks for it, and no computer sends such a row by itself. `tests/entry_sync_not_wired_test.py` fails when a file outside the core names the two actions. Row 5 takes that test away.
 
 **What was built** (`native/core/sync/entry_rows.{h,cc}`, for a joined computer and for the Hub's own).
 - **`entryRecords`** tells every row this build knows, as the Hub's journal has it. Each has the number of its last write, the attempt of this computer's that is on its way for it, and what is known of the versions before: that every writer had seen them, or which ones were seen. A key that was sent and has no row is there too. Keys of a kind this build does not know are named, and count for the size.

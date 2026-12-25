@@ -3,23 +3,31 @@
 
 #include <errno.h>
 #include <sys/stat.h>
+#include <unistd.h>
 
 #include <algorithm>
 #include <functional>
 #include <iterator>
 #include <map>
+#include <optional>
 #include <utility>
 
+#include "base/environment.h"
 #include "base/files/file_util.h"
+#include "base/no_destructor.h"
 #include "base/rand_util.h"
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/string_util.h"
 #include "base/time/time.h"
 #include "base/values.h"
+#include "build/build_config.h"
 #include "components/prefs/pref_service.h"
+#include "crescent/account_home.h"
+#include "crescent/command_file_entries.h"
 #include "crescent/config_sync_files.h"
 #include "crescent/link_file_routes.h"
 #include "crescent/workspace_prefs.h"
+#include <native/core/config/commands_map.h>
 #include <native/core/config/layout_map.h>
 #include <native/core/config/menus_map.h>
 #include <native/core/config/rules_map.h>
@@ -41,6 +49,26 @@ constexpr char kMarkerNotRead[] = "Crescent’s marker in the config folder (.sy
 constexpr char kMarkerNotWritten[] = "Crescent’s marker in the config folder (.sync-marker) could not be written. Is the folder read-only?";
 constexpr char kNotesNotKnown[] = "What Crescent remembers of your synced customizations is missing or old, and it is not known yet what your other computers have";
 constexpr char kNotesNotSaved[] = "What Crescent remembers of your synced customizations could not be saved";
+
+// The paths of the home folder that a command may not hold when it leaves (docs/plans/v0.2/step-9.md, section 6). None when they are not known: then no command leaves. Reads the disk: each is
+// there as it is written and as it is with its links followed, since a program can have put either one into a text.
+std::vector<std::string> HomePaths() {
+  std::vector<std::string> homes;
+  const std::string home = base::Environment::Create()->GetVar("HOME").value_or(std::string());
+  if (home.starts_with('/') && home.find_first_not_of('/') != std::string::npos) homes.push_back(home);
+#if BUILDFLAG(IS_MAC)
+  homes.push_back(base::GetHomeDir().value());  // elsewhere it is HOME again, or the folder for temporary files when there is none
+#endif
+  // HOME can be set to something else, and a text can have the path that the account has. Asked once in a run: the system's list of users can be on a server, and the file sequence waits for it.
+  static const base::NoDestructor<std::optional<std::string>> account(AccountHome(geteuid()));
+  if (*account && std::find(homes.begin(), homes.end(), **account) == homes.end()) homes.push_back(**account);
+  const std::vector<std::string> written = homes;
+  for (const std::string& path : written) {
+    const std::string resolved = base::MakeAbsoluteFilePath(base::FilePath(path)).value();
+    if (resolved.find_first_not_of('/') != std::string::npos && std::find(homes.begin(), homes.end(), resolved) == homes.end()) homes.push_back(resolved);
+  }
+  return homes;
+}
 
 // The notes on the disk. The folder was chosen by the browser, and may be reached through a link of the person's; the file itself may not be one.
 class NotesFile {
@@ -263,6 +291,7 @@ ConfigEntriesWritten::~ConfigEntriesWritten() = default;
 std::unique_ptr<sync::EntryAdapter> ConfigEntryAdapter(const std::string& file, sync::EntryCommands commands) {
   if (file == config::kSettingsFileName) return sync::MakeSettingsAdapter();
   if (file == config::kRulesFileName) return sync::MakeRulesAdapter(FileRouteNormalizer());
+  if (file == config::kCommandsFileName) return sync::MakeCommandsAdapter(CommandSiteNormalizer(), HomePaths());
   if (file == config::kMenusFileName) return sync::MakeMenusAdapter(std::move(commands));
   if (file == config::kLayoutFileName) return sync::MakeLayoutAdapter(std::move(commands));
   if (IsModes(file)) return sync::MakeModesAdapter(FileRouteNormalizer());

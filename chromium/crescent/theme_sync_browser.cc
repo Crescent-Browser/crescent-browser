@@ -324,6 +324,7 @@ class ThemeSync {
       for (const sync::EntryShown& entry : view.entries) report->entries.push_back({sync::EntryStatusId(entry), entry.synced, entry.reason, sync::EntryReasonText(entry.reason, sync::EntryStatusId(entry))});
       for (const sync::EntryShown& entry : sync::EntriesAsked(view, sync::EntryStep::Question::kDiffers)) report->differs.push_back(sync::EntryStatusId(entry));
       for (const sync::EntryShown& entry : sync::EntriesAsked(view, sync::EntryStep::Question::kGone)) report->gone.push_back(sync::EntryStatusId(entry));
+      for (const sync::EntryShown& entry : sync::EntriesAsked(view, sync::EntryStep::Question::kArrived)) report->arrived.push_back(sync::EntryStatusId(entry));
       report->problem = view.problem;
       const ThemeSyncHost::View& themes = host_->view();
       if (themes.move_unconfirmed || view.paused) {

@@ -12,6 +12,7 @@
 #include "base/strings/string_number_conversions.h"
 #include "base/values.h"
 #include "components/prefs/pref_service.h"
+#include "crescent/command_file_entries.h"
 #include "crescent/config_service.h"
 #include "crescent/link_file_routes.h"
 #include "crescent/workspace_prefs.h"
@@ -58,7 +59,7 @@ EntrySyncHost::Options& EntrySyncHost::Options::operator=(Options&&) = default;
 EntrySyncHost::Options::~Options() = default;
 
 EntrySyncHost::EntrySyncHost(Options options)
-    : options_(std::move(options)), kept_(ReadKept(options_.local_state)), host_(provider_.table(), kept_, sync::EntryFileAdapters(FileRouteNormalizer())), told_(host_.view()) {}
+    : options_(std::move(options)), kept_(ReadKept(options_.local_state)), host_(provider_.table(), kept_, sync::EntryFileAdapters(FileRouteNormalizer(), CommandSiteNormalizer())), told_(host_.view()) {}
 
 EntrySyncHost::~EntrySyncHost() { Cancel(); }
 

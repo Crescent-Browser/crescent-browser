@@ -143,6 +143,36 @@
    "key": "cfg.mode.mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm",
    "kind": "mode",
    "id": "mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm"
+  },
+  {
+   "key": "cfg.cmd.user.jira",
+   "kind": "cmd",
+   "id": "user.jira"
+  },
+  {
+   "key": "cfg.cmd.user.github_search",
+   "kind": "cmd",
+   "id": "user.github_search"
+  },
+  {
+   "key": "cfg.cmd.user.a.b.c.d.e.f",
+   "kind": "cmd",
+   "id": "user.a.b.c.d.e.f"
+  },
+  {
+   "key": "cfg.cmd.user._",
+   "kind": "cmd",
+   "id": "user._"
+  },
+  {
+   "key": "cfg.cmd.user.0",
+   "kind": "cmd",
+   "id": "user.0"
+  },
+  {
+   "key": "cfg.cmd.user.ccccccccccccccccccccccccccccccccccccccccccccccccccc",
+   "kind": "cmd",
+   "id": "user.ccccccccccccccccccccccccccccccccccccccccccccccccccc"
   }
  ],
  "badKeys": [
@@ -192,6 +222,21 @@
   "cfg.mode.a_b",
   "cfg.mode.-a",
   "cfg.mode.mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm",
+  "cfg.cmd.user",
+  "cfg.cmd.user.",
+  "cfg.cmd.jira",
+  "cfg.cmd.crescent.calculator",
+  "cfg.cmd.tab.new",
+  "cfg.cmd.User.jira",
+  "cfg.cmd.user.Jira",
+  "cfg.cmd.user.a-b",
+  "cfg.cmd.user..a",
+  "cfg.cmd.user.a.",
+  "cfg.cmd.user.a b",
+  "cfg.cmd.users.a",
+  "cfg.cmd.user.cccccccccccccccccccccccccccccccccccccccccccccccccccc",
+  "cfg.cmd.user.a\n",
+  "cfg.command.user.a",
   "theme.figma",
   "look.figma",
   "dev.figma",
@@ -745,6 +790,177 @@
    }
   },
   {
+   "name": "a command that opens an address",
+   "key": "cfg.cmd.user.jira",
+   "value": {
+    "title": "Open Jira ticket",
+    "aliases": [
+     "jira"
+    ],
+    "url": "https://jira.example/browse/{query}"
+   },
+   "version": "965cfd1884221f6af45f033573b6338708778822e6edb3b06135692217ec6318",
+   "row": {
+    "v": 1,
+    "value": {
+     "title": "Open Jira ticket",
+     "aliases": [
+      "jira"
+     ],
+     "url": "https://jira.example/browse/{query}"
+    }
+   },
+   "rowBytes": 107,
+   "bytes": 159,
+   "command": {
+    "v": 2,
+    "id": "entry-id",
+    "actor": {
+     "type": "user",
+     "name": "entry-sync"
+    },
+    "cause": "entry-id",
+    "ops": [
+     {
+      "op": "collection.put",
+      "collection": "settings",
+      "key": "cfg.cmd.user.jira",
+      "value": {
+       "v": 1,
+       "value": {
+        "title": "Open Jira ticket",
+        "aliases": [
+         "jira"
+        ],
+        "url": "https://jira.example/browse/{query}"
+       }
+      },
+      "scope": "all"
+     }
+    ]
+   }
+  },
+  {
+   "name": "a command that runs steps",
+   "key": "cfg.cmd.user.standup",
+   "value": {
+    "title": "Standup",
+    "notify": "never",
+    "steps": [
+     {
+      "open": {
+       "url": "https://linear.app/acme/standup",
+       "in": "split"
+      }
+     },
+     {
+      "wait_ms": 500
+     },
+     "split.create"
+    ]
+   },
+   "version": "7cdcb11548f2b97d8f8c6af7090088382a0a194c3658f44e5ceaa149fe5ab47f",
+   "row": {
+    "v": 1,
+    "value": {
+     "title": "Standup",
+     "notify": "never",
+     "steps": [
+      {
+       "open": {
+        "url": "https://linear.app/acme/standup",
+        "in": "split"
+       }
+      },
+      {
+       "wait_ms": 500
+      },
+      "split.create"
+     ]
+    }
+   },
+   "rowBytes": 157,
+   "bytes": 212,
+   "command": {
+    "v": 2,
+    "id": "entry-id",
+    "actor": {
+     "type": "user",
+     "name": "entry-sync"
+    },
+    "cause": "entry-id",
+    "ops": [
+     {
+      "op": "collection.put",
+      "collection": "settings",
+      "key": "cfg.cmd.user.standup",
+      "value": {
+       "v": 1,
+       "value": {
+        "title": "Standup",
+        "notify": "never",
+        "steps": [
+         {
+          "open": {
+           "url": "https://linear.app/acme/standup",
+           "in": "split"
+          }
+         },
+         {
+          "wait_ms": 500
+         },
+         "split.create"
+        ]
+       }
+      },
+      "scope": "all"
+     }
+    ]
+   }
+  },
+  {
+   "name": "a command of exactly 4096 bytes",
+   "key": "cfg.cmd.user.large",
+   "value": {
+    "title": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+    "url": "https://example.com/"
+   },
+   "version": "af146ac20d3a54b710ee626e8d13e02b0fa9d079f4ed20196c048f5572267314",
+   "row": {
+    "v": 1,
+    "value": {
+     "title": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+     "url": "https://example.com/"
+    }
+   },
+   "rowBytes": 4096,
+   "bytes": 4149,
+   "command": {
+    "v": 2,
+    "id": "entry-id",
+    "actor": {
+     "type": "user",
+     "name": "entry-sync"
+    },
+    "cause": "entry-id",
+    "ops": [
+     {
+      "op": "collection.put",
+      "collection": "settings",
+      "key": "cfg.cmd.user.large",
+      "value": {
+       "v": 1,
+       "value": {
+        "title": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "url": "https://example.com/"
+       }
+      },
+      "scope": "all"
+     }
+    ]
+   }
+  },
+  {
    "name": "a row of exactly 4096 bytes",
    "key": "cfg.rule.large",
    "value": {
@@ -1226,6 +1442,40 @@
        "v": 1,
        "deleted": true,
        "hash": "886faf3fbc9f853264de745e42584714338cc21178976b45aa9c67f19d42c2c1"
+      },
+      "scope": "all"
+     }
+    ]
+   }
+  },
+  {
+   "name": "a deleted command",
+   "key": "cfg.cmd.user.jira",
+   "deletes": "4e4ec13cc675544520816c7cf665459a2bc5c638da1d986168f57d8456df9104",
+   "row": {
+    "v": 1,
+    "deleted": true,
+    "hash": "4e4ec13cc675544520816c7cf665459a2bc5c638da1d986168f57d8456df9104"
+   },
+   "rowBytes": 96,
+   "bytes": 148,
+   "command": {
+    "v": 2,
+    "id": "entry-id",
+    "actor": {
+     "type": "user",
+     "name": "entry-sync"
+    },
+    "cause": "entry-id",
+    "ops": [
+     {
+      "op": "collection.put",
+      "collection": "settings",
+      "key": "cfg.cmd.user.jira",
+      "value": {
+       "v": 1,
+       "deleted": true,
+       "hash": "4e4ec13cc675544520816c7cf665459a2bc5c638da1d986168f57d8456df9104"
       },
       "scope": "all"
      }
@@ -2291,6 +2541,619 @@
    }
   },
   {
+   "name": "a command with an address",
+   "key": "cfg.cmd.user.docs",
+   "value": {
+    "v": 1,
+    "value": {
+     "title": "Docs",
+     "url": "https://example.com/?q={query}"
+    }
+   },
+   "scope": "all",
+   "bytes": 123,
+   "expect": {
+    "kind": "live",
+    "value": {
+     "title": "Docs",
+     "url": "https://example.com/?q={query}"
+    },
+    "version": "753e206f391c2573e84448ccb74d4cef7f66ba93d5b74ce54e60a769782acdea"
+   }
+  },
+  {
+   "name": "a command with every member it may have",
+   "key": "cfg.cmd.user.docs",
+   "value": {
+    "v": 1,
+    "value": {
+     "title": "Docs",
+     "aliases": [
+      "d"
+     ],
+     "sites": [
+      "example.com"
+     ],
+     "notify": "always",
+     "steps": [
+      "tab.new"
+     ]
+    }
+   },
+   "scope": "all",
+   "bytes": 162,
+   "expect": {
+    "kind": "live",
+    "value": {
+     "title": "Docs",
+     "aliases": [
+      "d"
+     ],
+     "sites": [
+      "example.com"
+     ],
+     "notify": "always",
+     "steps": [
+      "tab.new"
+     ]
+    },
+    "version": "4f049085fc5d8e1107ee24692e90a5b5f5552c2da65b8174acc8b920179afd28"
+   }
+  },
+  {
+   "name": "a command that opens an address in a split",
+   "key": "cfg.cmd.user.docs",
+   "value": {
+    "v": 1,
+    "value": {
+     "title": "Docs",
+     "open": {
+      "url": "https://example.com/",
+      "in": "split",
+      "space": "Work"
+     }
+    }
+   },
+   "scope": "all",
+   "bytes": 150,
+   "expect": {
+    "kind": "live",
+    "value": {
+     "title": "Docs",
+     "open": {
+      "url": "https://example.com/",
+      "in": "split",
+      "space": "Work"
+     }
+    },
+    "version": "a5748d273bfc990694f73d9ac684180c70d7caef7624054bd1157033e404aa19"
+   }
+  },
+  {
+   "name": "a command that opens an address, written short",
+   "key": "cfg.cmd.user.docs",
+   "value": {
+    "v": 1,
+    "value": {
+     "title": "Docs",
+     "open": "https://example.com/"
+    }
+   },
+   "scope": "all",
+   "bytes": 114,
+   "expect": {
+    "kind": "live",
+    "value": {
+     "title": "Docs",
+     "open": "https://example.com/"
+    },
+    "version": "7104127c9bdc598ee113c8977acf0da4773484e17c52b58b11a9800fc6996941"
+   }
+  },
+  {
+   "name": "a command with every step that may travel",
+   "key": "cfg.cmd.user.docs",
+   "value": {
+    "v": 1,
+    "value": {
+     "title": "Docs",
+     "steps": [
+      "tab.new",
+      {
+       "command": "tab.close",
+       "optional": true
+      },
+      {
+       "open": "https://example.com/"
+      },
+      {
+       "open": {
+        "url": "https://example.com/"
+       }
+      },
+      {
+       "wait_ms": 200
+      }
+     ]
+    }
+   },
+   "scope": "all",
+   "bytes": 232,
+   "expect": {
+    "kind": "live",
+    "value": {
+     "title": "Docs",
+     "steps": [
+      "tab.new",
+      {
+       "command": "tab.close",
+       "optional": true
+      },
+      {
+       "open": "https://example.com/"
+      },
+      {
+       "open": {
+        "url": "https://example.com/"
+       }
+      },
+      {
+       "wait_ms": 200
+      }
+     ]
+    },
+    "version": "ae76b0872217e7033418336ae28868a0ff2cbf2bdd9a07a0a0169f7f00b2d542"
+   }
+  },
+  {
+   "name": "a command with a step that starts a SuperBoost: the reader on each computer refuses it, and not the shape",
+   "key": "cfg.cmd.user.docs",
+   "value": {
+    "v": 1,
+    "value": {
+     "title": "Docs",
+     "steps": [
+      "superboost.toggle_site"
+     ]
+    }
+   },
+   "scope": "all",
+   "bytes": 119,
+   "expect": {
+    "kind": "live",
+    "value": {
+     "title": "Docs",
+     "steps": [
+      "superboost.toggle_site"
+     ]
+    },
+    "version": "f44fe49f493a115193f1b0448d157ccf3e1d58e28b2bcbcbf60f0bcace531418"
+   }
+  },
+  {
+   "name": "a command with a field that no reader takes: for the reader to say",
+   "key": "cfg.cmd.user.docs",
+   "value": {
+    "v": 1,
+    "value": {
+     "title": 7,
+     "url": [
+      "https://example.com/"
+     ]
+    }
+   },
+   "scope": "all",
+   "bytes": 110,
+   "expect": {
+    "kind": "live",
+    "value": {
+     "title": 7,
+     "url": [
+      "https://example.com/"
+     ]
+    },
+    "version": "4ac4ae82840e26a7edd17066d649144ecfa844f75ff30b4d72d49d006779f408"
+   }
+  },
+  {
+   "name": "a command whose steps are no list: for the reader to say",
+   "key": "cfg.cmd.user.docs",
+   "value": {
+    "v": 1,
+    "value": {
+     "title": "Docs",
+     "steps": "tab.new"
+    }
+   },
+   "scope": "all",
+   "bytes": 102,
+   "expect": {
+    "kind": "live",
+    "value": {
+     "title": "Docs",
+     "steps": "tab.new"
+    },
+    "version": "ad159f53602c6f759eb60ed6736a1a1c182192ce90fc8dd332300fdf7e39d70b"
+   }
+  },
+  {
+   "name": "a command with nothing in it",
+   "key": "cfg.cmd.user.docs",
+   "value": {
+    "v": 1,
+    "value": {}
+   },
+   "scope": "all",
+   "bytes": 70,
+   "expect": {
+    "kind": "unsupported"
+   }
+  },
+  {
+   "name": "a command that does nothing",
+   "key": "cfg.cmd.user.docs",
+   "value": {
+    "v": 1,
+    "value": {
+     "title": "Docs"
+    }
+   },
+   "scope": "all",
+   "bytes": 84,
+   "expect": {
+    "kind": "unsupported"
+   }
+  },
+  {
+   "name": "a command with its id",
+   "key": "cfg.cmd.user.docs",
+   "value": {
+    "v": 1,
+    "value": {
+     "id": "user.docs",
+     "title": "Docs",
+     "url": "https://example.com/"
+    }
+   },
+   "scope": "all",
+   "bytes": 130,
+   "expect": {
+    "kind": "unsupported"
+   }
+  },
+  {
+   "name": "a command that does two things",
+   "key": "cfg.cmd.user.docs",
+   "value": {
+    "v": 1,
+    "value": {
+     "title": "Docs",
+     "url": "https://example.com/",
+     "steps": [
+      "tab.new"
+     ]
+    }
+   },
+   "scope": "all",
+   "bytes": 133,
+   "expect": {
+    "kind": "unsupported"
+   }
+  },
+  {
+   "name": "a command that runs a program",
+   "key": "cfg.cmd.user.docs",
+   "value": {
+    "v": 1,
+    "value": {
+     "title": "Docs",
+     "run": [
+      "date"
+     ]
+    }
+   },
+   "scope": "all",
+   "bytes": 99,
+   "expect": {
+    "kind": "unsupported"
+   }
+  },
+  {
+   "name": "a command that runs a program beside its address",
+   "key": "cfg.cmd.user.docs",
+   "value": {
+    "v": 1,
+    "value": {
+     "title": "Docs",
+     "url": "https://example.com/",
+     "run": [
+      "date"
+     ]
+    }
+   },
+   "scope": "all",
+   "bytes": 128,
+   "expect": {
+    "kind": "unsupported"
+   }
+  },
+  {
+   "name": "a command with a provider",
+   "key": "cfg.cmd.user.docs",
+   "value": {
+    "v": 1,
+    "value": {
+     "title": "Docs",
+     "provider": {
+      "run": [
+       "list"
+      ]
+     }
+    }
+   },
+   "scope": "all",
+   "bytes": 112,
+   "expect": {
+    "kind": "unsupported"
+   }
+  },
+  {
+   "name": "a command with secrets",
+   "key": "cfg.cmd.user.docs",
+   "value": {
+    "v": 1,
+    "value": {
+     "title": "Docs",
+     "url": "https://example.com/",
+     "secrets": [
+      "TOKEN"
+     ]
+    }
+   },
+   "scope": "all",
+   "bytes": 133,
+   "expect": {
+    "kind": "unsupported"
+   }
+  },
+  {
+   "name": "a command with a timeout",
+   "key": "cfg.cmd.user.docs",
+   "value": {
+    "v": 1,
+    "value": {
+     "title": "Docs",
+     "url": "https://example.com/",
+     "timeout": 5
+    }
+   },
+   "scope": "all",
+   "bytes": 125,
+   "expect": {
+    "kind": "unsupported"
+   }
+  },
+  {
+   "name": "a command with a member that is not known",
+   "key": "cfg.cmd.user.docs",
+   "value": {
+    "v": 1,
+    "value": {
+     "title": "Docs",
+     "url": "https://example.com/",
+     "icon": "x"
+    }
+   },
+   "scope": "all",
+   "bytes": 124,
+   "expect": {
+    "kind": "unsupported"
+   }
+  },
+  {
+   "name": "a command that opens a path",
+   "key": "cfg.cmd.user.docs",
+   "value": {
+    "v": 1,
+    "value": {
+     "title": "Docs",
+     "open": {
+      "path": "~/notes.txt"
+     }
+    }
+   },
+   "scope": "all",
+   "bytes": 114,
+   "expect": {
+    "kind": "unsupported"
+   }
+  },
+  {
+   "name": "a command that opens an address and a path",
+   "key": "cfg.cmd.user.docs",
+   "value": {
+    "v": 1,
+    "value": {
+     "title": "Docs",
+     "open": {
+      "url": "https://example.com/",
+      "path": "~/notes.txt"
+     }
+    }
+   },
+   "scope": "all",
+   "bytes": 143,
+   "expect": {
+    "kind": "unsupported"
+   }
+  },
+  {
+   "name": "a command with a step that opens a path",
+   "key": "cfg.cmd.user.docs",
+   "value": {
+    "v": 1,
+    "value": {
+     "title": "Docs",
+     "steps": [
+      "tab.new",
+      {
+       "open": {
+        "path": "~/notes.txt"
+       }
+      }
+     ]
+    }
+   },
+   "scope": "all",
+   "bytes": 136,
+   "expect": {
+    "kind": "unsupported"
+   }
+  },
+  {
+   "name": "a command with a step that runs a program",
+   "key": "cfg.cmd.user.docs",
+   "value": {
+    "v": 1,
+    "value": {
+     "title": "Docs",
+     "steps": [
+      {
+       "run": [
+        "date"
+       ],
+       "wait": true
+      }
+     ]
+    }
+   },
+   "scope": "all",
+   "bytes": 123,
+   "expect": {
+    "kind": "unsupported"
+   }
+  },
+  {
+   "name": "a command with a step that turns a mode on",
+   "key": "cfg.cmd.user.docs",
+   "value": {
+    "v": 1,
+    "value": {
+     "title": "Docs",
+     "steps": [
+      {
+       "mode": "focus"
+      }
+     ]
+    }
+   },
+   "scope": "all",
+   "bytes": 111,
+   "expect": {
+    "kind": "unsupported"
+   }
+  },
+  {
+   "name": "a command with a step that names a command of the person's",
+   "key": "cfg.cmd.user.docs",
+   "value": {
+    "v": 1,
+    "value": {
+     "title": "Docs",
+     "steps": [
+      "user.other"
+     ]
+    }
+   },
+   "scope": "all",
+   "bytes": 107,
+   "expect": {
+    "kind": "unsupported"
+   }
+  },
+  {
+   "name": "the same, written as an object",
+   "key": "cfg.cmd.user.docs",
+   "value": {
+    "v": 1,
+    "value": {
+     "title": "Docs",
+     "steps": [
+      {
+       "command": "user.other",
+       "optional": true
+      }
+     ]
+    }
+   },
+   "scope": "all",
+   "bytes": 135,
+   "expect": {
+    "kind": "unsupported"
+   }
+  },
+  {
+   "name": "a command with a step that names a command of the file that Crescent ships",
+   "key": "cfg.cmd.user.docs",
+   "value": {
+    "v": 1,
+    "value": {
+     "title": "Docs",
+     "steps": [
+      "crescent.calculator"
+     ]
+    }
+   },
+   "scope": "all",
+   "bytes": 116,
+   "expect": {
+    "kind": "unsupported"
+   }
+  },
+  {
+   "name": "a command that is a text",
+   "key": "cfg.cmd.user.docs",
+   "value": {
+    "v": 1,
+    "value": "https://example.com/"
+   },
+   "scope": "all",
+   "bytes": 90,
+   "expect": {
+    "kind": "unsupported"
+   }
+  },
+  {
+   "name": "a deletion of a command",
+   "key": "cfg.cmd.user.docs",
+   "value": {
+    "v": 1,
+    "deleted": true,
+    "hash": "4e4ec13cc675544520816c7cf665459a2bc5c638da1d986168f57d8456df9104"
+   },
+   "scope": "all",
+   "bytes": 148,
+   "expect": {
+    "kind": "deleted"
+   }
+  },
+  {
+   "name": "a command whose name is one byte too long",
+   "key": "cfg.cmd.user.cccccccccccccccccccccccccccccccccccccccccccccccccccc",
+   "value": {
+    "v": 1,
+    "value": {
+     "title": "Docs",
+     "url": "https://example.com/"
+    }
+   },
+   "scope": "all",
+   "bytes": 161,
+   "expect": {
+    "kind": "unknown"
+   }
+  },
+  {
    "name": "a rule with a field of that name",
    "key": "cfg.rule.figma",
    "value": {
@@ -2719,6 +3582,58 @@
         "mod": "alex.notes",
         "side": "left"
        }
+      },
+      "scope": "all"
+     }
+    ]
+   },
+   {
+    "name": "a command",
+    "ops": [
+     {
+      "op": "collection.put",
+      "collection": "settings",
+      "key": "cfg.cmd.user.docs",
+      "value": {
+       "v": 1,
+       "value": {
+        "title": "Docs",
+        "url": "https://example.com/"
+       }
+      },
+      "scope": "all"
+     }
+    ]
+   },
+   {
+    "name": "a command of 4096 bytes",
+    "ops": [
+     {
+      "op": "collection.put",
+      "collection": "settings",
+      "key": "cfg.cmd.user.docs",
+      "value": {
+       "v": 1,
+       "value": {
+        "title": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "url": "https://example.com/"
+       }
+      },
+      "scope": "all"
+     }
+    ]
+   },
+   {
+    "name": "a deletion of a command",
+    "ops": [
+     {
+      "op": "collection.put",
+      "collection": "settings",
+      "key": "cfg.cmd.user.docs",
+      "value": {
+       "v": 1,
+       "deleted": true,
+       "hash": "4e4ec13cc675544520816c7cf665459a2bc5c638da1d986168f57d8456df9104"
       },
       "scope": "all"
      }
@@ -3315,6 +4230,106 @@
        "value": {
         "mod": "alex.notes",
         "open_at_start": true
+       }
+      },
+      "scope": "all"
+     }
+    ]
+   },
+   {
+    "name": "a command that runs a program",
+    "ops": [
+     {
+      "op": "collection.put",
+      "collection": "settings",
+      "key": "cfg.cmd.user.docs",
+      "value": {
+       "v": 1,
+       "value": {
+        "title": "Docs",
+        "run": [
+         "date"
+        ]
+       }
+      },
+      "scope": "all"
+     }
+    ]
+   },
+   {
+    "name": "a command with a step that runs a program",
+    "ops": [
+     {
+      "op": "collection.put",
+      "collection": "settings",
+      "key": "cfg.cmd.user.docs",
+      "value": {
+       "v": 1,
+       "value": {
+        "title": "Docs",
+        "steps": [
+         {
+          "run": [
+           "date"
+          ]
+         }
+        ]
+       }
+      },
+      "scope": "all"
+     }
+    ]
+   },
+   {
+    "name": "a command that runs another of the person's",
+    "ops": [
+     {
+      "op": "collection.put",
+      "collection": "settings",
+      "key": "cfg.cmd.user.docs",
+      "value": {
+       "v": 1,
+       "value": {
+        "title": "Docs",
+        "steps": [
+         "user.other"
+        ]
+       }
+      },
+      "scope": "all"
+     }
+    ]
+   },
+   {
+    "name": "a command of 4097 bytes",
+    "ops": [
+     {
+      "op": "collection.put",
+      "collection": "settings",
+      "key": "cfg.cmd.user.docs",
+      "value": {
+       "v": 1,
+       "value": {
+        "title": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "url": "https://example.com/"
+       }
+      },
+      "scope": "all"
+     }
+    ]
+   },
+   {
+    "name": "a command of the file that Crescent ships",
+    "ops": [
+     {
+      "op": "collection.put",
+      "collection": "settings",
+      "key": "cfg.cmd.crescent.calculator",
+      "value": {
+       "v": 1,
+       "value": {
+        "title": "Docs",
+        "url": "https://example.com/"
        }
       },
       "scope": "all"

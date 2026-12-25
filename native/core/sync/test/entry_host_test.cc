@@ -691,7 +691,7 @@ void TestRowsMove() {
   x[1].Run();
   Check(x[1].Text() == Sized("compact") && x[1].commands == 0 && x[1].AskedOf(Question::kDiffers).empty(),
         "a value that cannot be read here is not written, asked about or replaced: " + x[1].Text() + std::to_string(x[1].commands) + EntryCountText(x[1].host->view()));
-  Check(Has(EntryLines(x[1].host->view()).front(), "needs a newer Crescent"), "and it says why");
+  Check(Has(EntryLines(x[1].host->view()).front(), "This Crescent cannot use your other computer’s version."), "and it says why");
 }
 
 // ============================================================================
@@ -1514,7 +1514,7 @@ void TestTheHub() {
   z.clock += kRecordQuietMillis;
   z[1].refuse_once = "VAULT_FULL";
   z[1].Pass();
-  Check(z[1].commands == 2 && EntryCountText(z[1].host->view()) == "Settings: 1 synced, 1 waiting", "a full library: the next one is tried: " + EntryCountText(z[1].host->view()));
+  Check(z[1].commands == 2 && EntryCountText(z[1].host->view()) == "Settings: 1 synced, 1 not synced", "a full library: the next one is tried: " + EntryCountText(z[1].host->view()));
 
   // Something else waits: it goes first.
   World v;
@@ -1616,6 +1616,7 @@ void TestWords() {
   Check(EntryReasonText(kEntryHoldsSecret, "a.b") == "a.b: Looks like it holds a secret. Take it out, and this syncs.", "a secret");
   Check(EntryReasonText(kEntryStaysHere, "a.b") == "a.b: Holds something that stays on this computer.", "a widget or a mode that does not travel");
   Check(EntryReasonText(kEntryHasMistake, "a.b") == "a.b: Has a mistake, so it is not sent.", "a mistake");
+  Check(EntryReasonText(kEntryRefusedRecord, "a.b") == "a.b: This Crescent cannot use your other computer’s version.", "a value of now that is not read");
   Check(EntryReasonText(kEntryNewerRecord, "a.b") == "a.b: Your other computer’s version needs a newer Crescent.", "a newer one");
   Check(EntryReasonText("", "a.b").empty() && EntryReasonText("NO_SUCH", "a.b").empty(), "nothing to say");
   EntryView view;

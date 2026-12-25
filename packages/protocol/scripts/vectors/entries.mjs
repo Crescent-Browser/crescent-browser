@@ -17,6 +17,11 @@ const sized = (bytes, fill = 'x') => {
   const left = bytes - bytesOf(entryRow({ a: '' })), n = Math.floor(left / Buffer.byteLength(fill));
   return { a: fill.repeat(n) + 'x'.repeat(left - n * Buffer.byteLength(fill)) };
 };
+// The same for a command, which has no member "a".
+const commandOf = (bytes) => {
+  const titled = (title) => ({ title, url: 'https://example.com/' });
+  return titled('x'.repeat(bytes - bytesOf(entryRow(titled('')))));
+};
 // `n` tables, one in the other.
 const nested = (n) => (n === 1 ? {} : { a: nested(n - 1) });
 const SIDE = 'cfg.set.sidebar.side', SIZE = 'cfg.set.appearance.tab_size', RULE = 'cfg.rule.figma';
@@ -29,6 +34,7 @@ export function entryVectors() {
     'cfg.menu.tools', 'cfg.menu.tools.format.as_json', 'cfg.menu._x.1.b.c', `cfg.menu.${'m'.repeat(40)}.${'n'.repeat(7)}`,
     'cfg.panel.notes', 'cfg.widget.clock-2', `cfg.widget.${'w'.repeat(48)}`,
     'cfg.mode.focus', 'cfg.mode.deep-work', `cfg.mode.${'m'.repeat(32)}`,
+    'cfg.cmd.user.jira', 'cfg.cmd.user.github_search', 'cfg.cmd.user.a.b.c.d.e.f', 'cfg.cmd.user._', 'cfg.cmd.user.0', `cfg.cmd.user.${'c'.repeat(51)}`,
   ].map((key) => ({ key, ...parseEntryKey(key) }));
   const badKeys = [
     '', 'cfg', 'cfg.', 'cfg.set', 'cfg.set.', 'cfg.rule', 'cfg.rule.', 'cfg..a', 'Cfg.rule.a', 'cfg.Rule.a', 'cfg.rules.a', ' cfg.rule.a',
@@ -37,6 +43,8 @@ export function entryVectors() {
     'cfg.rule.Figma', 'cfg.rule.-a', 'cfg.rule._a', 'cfg.rule.a.b', 'cfg.rule.a b', 'cfg.rule.a ', 'cfg.rule.a\n', 'cfg.rule.a:0', 'cfg.rule.é', `cfg.rule.${'r'.repeat(49)}`,
     'cfg.menu.', 'cfg.menu.a-b', 'cfg.menu..a', 'cfg.menu.a.', 'cfg.menu.a..b', 'cfg.menu.a.b.c.d.e', 'cfg.menu.A', `cfg.menu.${'m'.repeat(41)}.${'n'.repeat(7)}`,
     'cfg.panel.a.b', 'cfg.widget.', 'cfg.mode.off', 'cfg.mode.a_b', 'cfg.mode.-a', `cfg.mode.${'m'.repeat(33)}`,
+    'cfg.cmd.user', 'cfg.cmd.user.', 'cfg.cmd.jira', 'cfg.cmd.crescent.calculator', 'cfg.cmd.tab.new', 'cfg.cmd.User.jira', 'cfg.cmd.user.Jira', 'cfg.cmd.user.a-b', 'cfg.cmd.user..a', 'cfg.cmd.user.a.', 'cfg.cmd.user.a b',
+    'cfg.cmd.users.a', `cfg.cmd.user.${'c'.repeat(52)}`, 'cfg.cmd.user.a\n', 'cfg.command.user.a', // commands
     'theme.figma', 'look.figma', 'dev.figma', 'snapshots.deleteBefore',
   ];
 
@@ -62,10 +70,14 @@ export function entryVectors() {
     live('a panel with tables and lists in it', 'cfg.panel.notes', { side: 'left', width: 320, open: [1, 'two', { three: false }, []] }),
     live('a widget', 'cfg.widget.clock', { slot: 'sidebar.top', source: 'mod:alex.clock/face' }),
     live('a mode, the whole file', 'cfg.mode.focus', { title: 'Focus', settings: { sidebar: { side: 'right' } }, widget: { timer: { slot: 'sidebar.top', source: 'mod:alex.pomodoro/timer' }, clock: { hidden: true } } }),
+    live('a command that opens an address', 'cfg.cmd.user.jira', { title: 'Open Jira ticket', aliases: ['jira'], url: 'https://jira.example/browse/{query}' }),
+    live('a command that runs steps', 'cfg.cmd.user.standup', { title: 'Standup', notify: 'never', steps: [{ open: { url: 'https://linear.app/acme/standup', in: 'split' } }, { wait_ms: 500 }, 'split.create'] }),
+    live('a command of exactly 4096 bytes', 'cfg.cmd.user.large', commandOf(ENTRY_LIMITS.rowBytes)),
     live('a row of exactly 4096 bytes', 'cfg.rule.large', sized(ENTRY_LIMITS.rowBytes)),
     live('59 tables one in the other, the most a row can hold', 'cfg.rule.deep', nested(59)),
     deletion('a deletion', RULE, HASH),
     deletion('a deleted setting', SIZE, entryVersion('compact')),
+    deletion('a deleted command', 'cfg.cmd.user.jira', HASH),
   ];
 
   const good = entryRow({ site: 'figma.com' });
@@ -143,6 +155,37 @@ export function entryVectors() {
       ['a panel with an open_at_start that is false', { mod: 'alex.notes', open_at_start: false }],
       ['a panel with open_at_start further in, which is no field of the panel', { mod: 'alex.notes', later: { open_at_start: true } }],
     ].map(([name, value]) => read(name, 'cfg.panel.notes', entryRow(value))),
+    ...[
+      ['a command with an address', { title: 'Docs', url: 'https://example.com/?q={query}' }],
+      ['a command with every member it may have', { title: 'Docs', aliases: ['d'], sites: ['example.com'], notify: 'always', steps: ['tab.new'] }],
+      ['a command that opens an address in a split', { title: 'Docs', open: { url: 'https://example.com/', in: 'split', space: 'Work' } }],
+      ['a command that opens an address, written short', { title: 'Docs', open: 'https://example.com/' }],
+      ['a command with every step that may travel', { title: 'Docs', steps: ['tab.new', { command: 'tab.close', optional: true }, { open: 'https://example.com/' }, { open: { url: 'https://example.com/' } }, { wait_ms: 200 }] }],
+      ['a command with a step that starts a SuperBoost: the reader on each computer refuses it, and not the shape', { title: 'Docs', steps: ['superboost.toggle_site'] }],
+      ['a command with a field that no reader takes: for the reader to say', { title: 7, url: ['https://example.com/'] }],
+      ['a command whose steps are no list: for the reader to say', { title: 'Docs', steps: 'tab.new' }],
+      ['a command with nothing in it', {}],
+      ['a command that does nothing', { title: 'Docs' }],
+      ['a command with its id', { id: 'user.docs', title: 'Docs', url: 'https://example.com/' }],
+      ['a command that does two things', { title: 'Docs', url: 'https://example.com/', steps: ['tab.new'] }],
+      ['a command that runs a program', { title: 'Docs', run: ['date'] }],
+      ['a command that runs a program beside its address', { title: 'Docs', url: 'https://example.com/', run: ['date'] }],
+      ['a command with a provider', { title: 'Docs', provider: { run: ['list'] } }],
+      ['a command with secrets', { title: 'Docs', url: 'https://example.com/', secrets: ['TOKEN'] }],
+      ['a command with a timeout', { title: 'Docs', url: 'https://example.com/', timeout: 5 }],
+      ['a command with a member that is not known', { title: 'Docs', url: 'https://example.com/', icon: 'x' }],
+      ['a command that opens a path', { title: 'Docs', open: { path: '~/notes.txt' } }],
+      ['a command that opens an address and a path', { title: 'Docs', open: { url: 'https://example.com/', path: '~/notes.txt' } }],
+      ['a command with a step that opens a path', { title: 'Docs', steps: ['tab.new', { open: { path: '~/notes.txt' } }] }],
+      ['a command with a step that runs a program', { title: 'Docs', steps: [{ run: ['date'], wait: true }] }],
+      ['a command with a step that turns a mode on', { title: 'Docs', steps: [{ mode: 'focus' }] }],
+      ["a command with a step that names a command of the person's", { title: 'Docs', steps: ['user.other'] }],
+      ["the same, written as an object", { title: 'Docs', steps: [{ command: 'user.other', optional: true }] }],
+      ['a command with a step that names a command of the file that Crescent ships', { title: 'Docs', steps: ['crescent.calculator'] }],
+    ].map(([name, value]) => read(name, 'cfg.cmd.user.docs', entryRow(value))),
+    read('a command that is a text', 'cfg.cmd.user.docs', entryRow('https://example.com/')),
+    read('a deletion of a command', 'cfg.cmd.user.docs', gone),
+    read('a command whose name is one byte too long', `cfg.cmd.user.${'c'.repeat(52)}`, entryRow({ title: 'Docs', url: 'https://example.com/' })),
     read('a rule with a field of that name', RULE, entryRow({ site: 'figma.com', open_at_start: true })),
   ];
 
@@ -167,6 +210,9 @@ export function entryVectors() {
     { name: 'a hidden widget', ops: [put('cfg.widget.clock', entryRow({ hidden: true }))] },
     { name: 'a deletion of a widget', ops: [put('cfg.widget.clock', gone)] },
     { name: 'a panel', ops: [put('cfg.panel.notes', entryRow({ mod: 'alex.notes', side: 'left' }))] },
+    { name: 'a command', ops: [put('cfg.cmd.user.docs', entryRow({ title: 'Docs', url: 'https://example.com/' }))] },
+    { name: 'a command of 4096 bytes', ops: [put('cfg.cmd.user.docs', entryRow(commandOf(4096)))] },
+    { name: 'a deletion of a command', ops: [put('cfg.cmd.user.docs', gone)] },
   ];
   const refused = [
     { name: 'no ops', ops: [] },
@@ -204,6 +250,11 @@ export function entryVectors() {
     { name: 'a mode with a widget that runs a program', ops: [put('cfg.mode.focus', entryRow({ widget: { clock: { hidden: true, exec: ['date'] } } }))] },
     { name: 'a mode with a setting that does not sync', ops: [put('cfg.mode.focus', entryRow({ settings: { appearance: { mode: 'dark' } } }))] },
     { name: 'a panel with open_at_start', ops: [put('cfg.panel.notes', entryRow({ mod: 'alex.notes', open_at_start: true }))] },
+    { name: 'a command that runs a program', ops: [put('cfg.cmd.user.docs', entryRow({ title: 'Docs', run: ['date'] }))] },
+    { name: 'a command with a step that runs a program', ops: [put('cfg.cmd.user.docs', entryRow({ title: 'Docs', steps: [{ run: ['date'] }] }))] },
+    { name: "a command that runs another of the person's", ops: [put('cfg.cmd.user.docs', entryRow({ title: 'Docs', steps: ['user.other'] }))] },
+    { name: 'a command of 4097 bytes', ops: [put('cfg.cmd.user.docs', entryRow(commandOf(4097)))] },
+    { name: 'a command of the file that Crescent ships', ops: [put('cfg.cmd.crescent.calculator', entryRow({ title: 'Docs', url: 'https://example.com/' }))] },
     { name: '60 tables one in the other', ops: [put(RULE, entryRow(nested(60)))] },
   ];
   for (const c of allowed) if (!entryOpsAllowed(c.ops)) throw new Error(`entry vector "${c.name}" should be allowed`);

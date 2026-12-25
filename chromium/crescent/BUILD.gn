@@ -914,6 +914,12 @@ source_set("themes") {
   public_deps = [ ":appearance", ":config_core", "//base", "//components/prefs" ]
   deps = [ "//base:i18n" ]
 }
+if (!is_win) {
+  # The home folder that the system has for an account (shared_files.h and config_entries.cc).
+  source_set("account_home") {
+    sources = [ "account_home.cc", "account_home.h" ]
+  }
+}
 source_set("read_regular_file") {
   sources = [ "read_regular_file.cc", "read_regular_file.h" ]
   public_deps = [ "//base" ]
@@ -1501,6 +1507,8 @@ portable_cpp("config_core") {
     "native/core/config/code_item.h",
     "native/core/config/code_trust.cc",
     "native/core/config/code_trust.h",
+    "native/core/config/command_alone.cc",
+    "native/core/config/command_alone.h",
     "native/core/config/command_bar_words.h",
     "native/core/config/command_registry.cc",
     "native/core/config/command_registry.h",
@@ -1706,7 +1714,7 @@ source_set("config_service") {
 
     # Entry sync's files (docs/plans/v0.2/entry-sync.md, section 3). Whoever passes notes and steps sees the sync core's types.
     sources += [ "config_entries.cc", "config_entries.h" ]
-    deps += [ ":config_sync_files", ":sync_crypto" ]
+    deps += [ ":account_home", ":config_sync_files", ":sync_crypto" ]
     public_deps += [ ":sync_core" ]
   }
   if (is_mac) {
@@ -1724,7 +1732,7 @@ if (!is_win) {
   executable("config_entries_smoke") {
     testonly = true
     sources = [ "config_entries_smoke.cc" ]
-    deps = [ ":config_service", ":config_sync_files", ":mode_pref", ":sync_core", ":sync_crypto", ":theme_test_support", ":workspace_prefs", "//base", "//base/test:test_support", "//components/prefs", "//components/prefs:test_support" ]
+    deps = [ ":account_home", ":config_service", ":config_sync_files", ":mode_pref", ":sync_core", ":sync_crypto", ":theme_test_support", ":workspace_prefs", "//base", "//base/test:test_support", "//components/prefs", "//components/prefs:test_support" ]
   }
 }
 executable("config_reset_smoke") {
@@ -1906,7 +1914,7 @@ if (!is_win) {
 if (!is_win) {
   source_set("shared_files") {
     sources = [ "shared_files.cc", "shared_files.h" ]
-    public_deps = [ ":config_core", "//base" ]
+    public_deps = [ ":account_home", ":config_core", "//base" ]
     deps = [
       ":code_trust",
       ":config_history",

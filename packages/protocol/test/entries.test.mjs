@@ -38,7 +38,7 @@ test('entry vectors: limits and keys', () => {
     assert.equal(k.key, `cfg.${k.kind}.${k.id}`);
     assert.match(k.key, /^[A-Za-z0-9_.:-]{1,64}$/, 'a key of the settings collection (6.4)');
   }
-  assert.deepEqual([...new Set(v.keys.map((k) => k.kind))].sort(), ['menu', 'mode', 'panel', 'rule', 'set', 'widget']);
+  assert.deepEqual([...new Set(v.keys.map((k) => k.kind))].sort(), ['cmd', 'menu', 'mode', 'panel', 'rule', 'set', 'widget']);
   for (const bad of [...v.badKeys, 7, null, undefined]) assert.equal(parseEntryKey(bad), null, String(bad));
 });
 
@@ -75,7 +75,7 @@ test('entry vectors: what a reader makes of rows', () => {
   }
   const kinds = { live: 0, deleted: 0, unsupported: 0, unknown: 0 };
   for (const r of v.reads) kinds[r.expect.kind]++;
-  assert.deepEqual(kinds, { live: 10, deleted: 4, unsupported: 48, unknown: 4 });
+  assert.deepEqual(kinds, { live: 18, deleted: 5, unsupported: 67, unknown: 5 });
   for (const name of ['a later version', 'a member more', 'a null inside a value', 'the phones scope', 'no scope']) assert.equal(named(v.reads, name).expect.kind, 'unsupported', name);
   // Whether the settings' own reader takes a value is the core's to test: this package has none. On the wire each of them is live and may be sent.
   for (const c of v.settingsReader) {

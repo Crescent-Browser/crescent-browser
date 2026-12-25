@@ -491,6 +491,8 @@ bool ReadsBack(const std::string& text, const std::vector<const Candidate*>& in_
 
 }  // namespace
 
+bool bundle_internal::HoldsHomePath(std::string_view text, const std::vector<std::string>& homes) { return Homes(homes).Find(text).has_value(); }
+
 BundleShareList ListShareable(const BundleHere& here) {
   Found found = FindAll(here);
   std::vector<size_t> all(found.candidates.size());

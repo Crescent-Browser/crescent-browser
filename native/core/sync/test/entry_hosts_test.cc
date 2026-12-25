@@ -50,7 +50,7 @@ using Kind = EntryTask::Kind;
 using Question = EntryStep::Question;
 using Strings = std::vector<std::string>;
 
-const char kSettings[] = "settings.toml", kRules[] = "rules.toml", kMenus[] = "menus.toml", kLayout[] = "layout.toml", kFocus[] = "modes/focus.toml", kDeep[] = "modes/deep.toml";
+const char kSettings[] = "settings.toml", kRules[] = "rules.toml", kMenus[] = "menus.toml", kLayout[] = "layout.toml", kCommands[] = "commands.jsonc", kFocus[] = "modes/focus.toml", kDeep[] = "modes/deep.toml";
 
 void Put(const std::string& path, const std::string& text) {
   std::ofstream out(path, std::ios::binary | std::ios::trunc);
@@ -91,17 +91,21 @@ struct Computer {
     std::error_code ignored;
     stdfs::remove_all(root, ignored);
   }
-  void Restart() { hosts = std::make_unique<EntryHosts>(net->provider.table(), kept, EntryFileAdapters(config::PatternNormalizer())); }
-  void Commands(const std::string& text) {
-    commands = EntryCommands();
-    commands.entries = config::ResolveCommands(config::ParseJsonc(text).value).entries;
-    commands.ids = config::KeyIdsOf(commands.entries);
+  void Restart() { hosts = std::make_unique<EntryHosts>(net->provider.table(), kept, EntryFileAdapters(config::PatternNormalizer(), config::SiteNormalizer())); }
+  void Commands(const std::string& text) { commands = text; }
+  // Those of commands.jsonc once there is one, as the browser reads them again for every look.
+  EntryCommands CommandsNow() const {
+    EntryCommands now;
+    now.entries = config::ResolveCommands(config::ParseJsonc(There(kCommands) ? Text(kCommands) : commands).value).entries;
+    now.ids = config::KeyIdsOf(now.entries);
+    return now;
   }
   std::unique_ptr<EntryAdapter> AdapterOf(const std::string& file) const {
     if (file == kRules) return MakeRulesAdapter(config::PatternNormalizer());
-    if (file == kLayout) return MakeLayoutAdapter(commands);
+    if (file == kLayout) return MakeLayoutAdapter(CommandsNow());
+    if (file == kCommands) return MakeCommandsAdapter(config::SiteNormalizer(), homes);
     if (file.starts_with(kEntryModesFolder)) return MakeModeAdapter(file.substr(6, file.size() - 11), config::PatternNormalizer());
-    return file == kMenus ? MakeMenusAdapter(commands) : MakeSettingsAdapter();
+    return file == kMenus ? MakeMenusAdapter(CommandsNow()) : MakeSettingsAdapter();
   }
 
   void Save(const std::string& file, const std::string& text) {
@@ -163,6 +167,8 @@ struct Computer {
   }
   EntryWritten DoWrite(const EntryTask& task) {
     EntryWritten written;
+    written.problem = write_problem;
+    if (!written.problem.empty()) return written;
     written.result.outcome = EntryWrite::kChanged;
     if (!(Notes() == last.notes)) return written;
     written.notes = last.notes;
@@ -188,7 +194,7 @@ struct Computer {
       written.result = std::move(all.result);
       written.files = std::move(all.files);
     } else {
-      written.result = WriteEntryFile(Open(config), config, net->provider.table(), *adapter, last.file, steps, [] { return true; }, Aside(), [this](EntryNotes* next) { return SaveNotes(next); }, &written.notes);
+      written.result = WriteEntryFile(Open(config), config, net->provider.table(), *adapter, last.file, steps, [this] { return copies; }, Aside(), [this](EntryNotes* next) { return SaveNotes(next); }, &written.notes);
     }
     written.result.held.insert(held.begin(), held.end());
     if (written.result.outcome == EntryWrite::kWritten) writes.push_back(task.file);
@@ -212,6 +218,11 @@ struct Computer {
     }
     if (task.action == "status" && index != 0) net->Pull(index);
     if (task.action == "flush" && index == 0) return net->Text(0, "sync");
+    if (task.action == "entryRecords" && full) {  // the library has no room
+      Json rows = ParseJson(net->Text(index, task.action, task.args), Net::Loose());
+      rows.Set("stateBudget", int64_t{1});
+      return CanonicalJson(rows);
+    }
     if (index == 0) return net->Text(0, task.action, task.args);
     return AskReplicaForRecords([this](const std::string& action, const std::string& args) { return net->Text(index, action, args); }, task.action, task.args);
   }
@@ -234,7 +245,14 @@ struct Computer {
         last = DoRead(now);
         task = hosts->Read(last, place, *clock);
       } else if (now.kind == Kind::kWrite) {
-        task = hosts->Written(DoWrite(now), place, *clock);
+        const bool silent = no_answer && now.file == kCommands;
+        EntryWritten written = silent && !lands ? EntryWritten() : DoWrite(now);
+        if (silent) {  // the browser does not wait for ever
+          hosts->GiveUp();
+          kept = hosts->kept();
+          break;
+        }
+        task = hosts->Written(std::move(written), place, *clock);
       } else {
         task = hosts->Noted(DoNote(now), place, *clock);
       }
@@ -283,10 +301,15 @@ struct Computer {
   std::string root, config;
   EntryPlace place;
   EntryKept kept;
-  EntryCommands commands;
+  std::string commands;  // while there is no commands.jsonc
+  Strings homes = {"/Users/me"};
   std::unique_ptr<EntryHosts> hosts;
   EntryLook last;
   std::function<void(const EntryTask&)> before;
+  std::string write_problem;
+  bool full = false;
+  bool copies = true;                     // of the file, before it is replaced
+  bool no_answer = false, lands = false;  // to a write of commands.jsonc, and whether it was made all the same
   std::function<void()> before_write;  // between the last look at the notes and the write
   std::function<bool()> still_wanted;
   Strings sent, writes, files;
@@ -387,7 +410,7 @@ void TestRounds() {
   w.All();
   w[1].files.clear();
   w[1].Pass();
-  Check(w[1].files == Strings{kSettings, kRules, kMenus, kLayout, kEntryModesFile}, "one file after another");
+  Check(w[1].files == Strings{kSettings, kRules, kCommands, kMenus, kLayout, kEntryModesFile}, "one file after another");
   Check(w[1].hosts->look_in() == kEntryLookEveryMillis, "with nothing to do it looks again after a while");
   // Something changed while a round was under way, perhaps in a file that it was done with.
   int looks = 0;
@@ -670,7 +693,7 @@ void TestMany() {
   w[0].Commands(R"({"commands": [{"id": "user.gone", "title": "Gone", "url": "https://gone.example/"}]})");
   w[0].Save(kMenus, menus);
   for (int i = 0; i < 6; ++i) w.All(2);
-  Check(EntryCountText(w[1].hosts->view()) == "Rules: 200 synced\nMenus: 1 synced, 200 waiting", "two hundred of each: " + EntryCountText(w[1].hosts->view()));
+  Check(EntryCountText(w[1].hosts->view()) == "Rules: 200 synced\nMenus: 1 synced, 200 not synced", "two hundred of each: " + EntryCountText(w[1].hosts->view()));
   const Strings lines = w[1].Lines();
   Check(lines.size() == 1 && lines.front() == "200 menu entries: Names a command that is not on this computer. g.r100, g.r101, g.r102, g.r103, g.r104, g.r105, g.r106, g.r107, g.r108, g.r109 and 190 more", "one line for them all" + Shown(lines));
   w[1].Save(kRules, "# none\n");
@@ -725,7 +748,7 @@ void TestLayout() {
   w.All();
   Check(w[1].Text(kLayout).ends_with("[panel.notes]\nmod = \"alex.notes\"\nwidth = 420\n\n[widget.old]\nhidden = true\n\n[widget.timer]\n" + std::string(kLine)), "a panel comes without what stays, and a program does not come: " + w[1].Text(kLayout));
   Check(!w.SentAnything("open_at_start") && !w.SentAnything("exec") && !w.SentAnything("open-prs"), "neither is sent");
-  Check(w[0].Lines() == Strings{"prs: Holds something that stays on this computer."} && EntryCountText(w[0].hosts->view()) == "Panels: 1 synced\nWidgets: 2 synced, 1 waiting", "and it is said" + Shown(w[0].Lines()) + EntryCountText(w[0].hosts->view()));
+  Check(w[0].Lines() == Strings{"prs: Holds something that stays on this computer."} && EntryCountText(w[0].hosts->view()) == "Panels: 1 synced\nWidgets: 2 synced, 1 not synced", "and it is said" + Shown(w[0].Lines()) + EntryCountText(w[0].hosts->view()));
   w.Rests("a layout");
   // Each computer opens its own at start. That is no edit, and no edit of another computer changes it.
   w[1].Save(kLayout, "[panel.notes]\nopen_at_start = false\nmod = \"alex.notes\"\nwidth = 420\n[widget.old]\nhidden = true\n[widget.timer]\n" + std::string(kLine));
@@ -845,12 +868,23 @@ void TestOwnIsNotAsked() {
       {kRules, "cfg.rule.a", "[rule.a]\nsite = \"b.c\"\npeek = true\n", "[rule.a]\nsite = \"b.c\"\npeek = true\ntitle = \"ghp_0123456789abcdefghijklmnopqrstuvwxyz\"\n", "[rule.a]\nsite = \"b.d\"\npeek = true\n",
        EntryKind::kRule, kEntryHoldsSecret},
       {kMenus, "cfg.menu.a", "[menu.a]\ncommand = \"tab.archive\"\n", "[menu.a]\ncommand = \"user.docs\"\n", "[menu.a]\ncommand = \"tab.duplicate\"\n", EntryKind::kMenu, kEntryNamesProgram},
+      {kCommands, "cfg.cmd.user.a", R"({"commands": [{"id": "user.a", "title": "A", "url": "https://a.example/"}]})", R"({"commands": [{"id": "user.a", "title": "A", "run": ["/usr/bin/true"]}]})",
+       R"({"commands": [{"id": "user.a", "title": "A", "url": "https://b.example/"}]})", EntryKind::kCommand, kEntryNamesProgram},
+      {kCommands, "cfg.cmd.user.a", R"({"commands": [{"id": "user.a", "title": "A", "url": "https://a.example/"}]})", R"({"commands": [{"id": "user.a", "title": "A", "steps": ["user.b"]}]})",
+       R"({"commands": [{"id": "user.a", "title": "A", "url": "https://b.example/"}]})", EntryKind::kCommand, kEntryRunsOwn},
+      {kCommands, "cfg.cmd.user.a", R"({"commands": [{"id": "user.a", "title": "A", "url": "https://a.example/"}]})",
+       R"({"commands": [{"id": "user.a", "title": "ghp_0123456789abcdefghijklmnopqrstuvwxyz", "url": "https://a.example/", "later": 1}]})", R"({"commands": [{"id": "user.a", "title": "A", "url": "https://b.example/"}]})", EntryKind::kCommand,
+       kEntryHoldsSecret},
   };
   for (const Own& one : all) {
     for (const bool gone : {false, true}) {
       World w;
       w[0].Save(one.file, one.shared);
       w.All();
+      if (one.kind == EntryKind::kCommand) {
+        w[1].Say(Question::kArrived, one.kind, false);
+        w.All();
+      }
       const std::string name = std::string(one.key) + ", " + one.reason + (gone ? ", gone" : ", edited");
       Check(w[1].Synced(one.key), name + ": it came");
       w[1].Commands(kProgram);
@@ -862,7 +896,7 @@ void TestOwnIsNotAsked() {
       w[0].Say(Question::kGone, one.kind, true);
       w.All();
       const std::string reason = gone && one.reason == std::string(kEntryNamesProgram) ? kEntryProgramStays : one.reason;
-      Check(w[1].Text(one.file) == one.own && w[1].ReasonOf(one.key) == reason && EntriesAsked(w[1].hosts->view(), Question::kDiffers, one.kind).empty(), name + ": it stays, and nobody is asked: " + w[1].ReasonOf(one.key));
+      Check(w[1].Text(one.file) == one.own && w[1].ReasonOf(one.key) == reason && EntriesAsked(w[1].hosts->view(), Question::kDiffers, one.kind).empty() && EntryCommandsAsked(w[1].hosts->view()).empty(), name + ": it stays, and nobody is asked: " + w[1].ReasonOf(one.key));
       w[1].Say(Question::kDiffers, one.kind, false);
       w.Rests(name);
       Check(w[1].Text(one.file) == one.own, name + ": nor later");
@@ -1114,8 +1148,624 @@ void TestModesBetween() {
 }
 
 // ============================================================================
-// 7. Chance
+// 7. The commands, which wait for a person
 // ============================================================================
+
+const char kDocs[] = "cfg.cmd.user.docs", kWiki[] = "cfg.cmd.user.wiki";
+// {"commands": [ ... ]}, one entry a line.
+std::string FileOf(const Strings& entries) {
+  std::string text = "{\n  // mine\n  \"commands\": [\n";
+  for (const std::string& entry : entries) text += "    " + entry + ",\n";
+  return text + "  ],\n}\n";
+}
+std::string DocsAt(const std::string& site) { return R"({"id": "user.docs", "title": "Docs", "url": "https://)" + site + R"(/"})"; }
+const char kWikiEntry[] = R"({"id": "user.wiki", "title": "Look it up", "aliases": ["w"], "url": "https://wiki.example/?q={query}"})";
+const char kBuildEntry[] = R"({"id": "user.build", "title": "Build", "run": ["/usr/bin/make"]})";
+const char kDocsProgram[] = R"({"id": "user.docs", "title": "Docs", "run": ["/usr/bin/true"]})";
+
+// "docs=kArrived": each command with a question.
+Strings Waiting(const Computer& computer) {
+  Strings all;
+  for (const EntryShown& entry : EntryCommandsAsked(computer.hosts->view())) {
+    all.push_back(entry.id.substr(5) + (entry.question == Question::kArrived ? " arrived" : entry.question == Question::kGone ? " gone" : " differs"));
+  }
+  return all;
+}
+std::vector<EntryShown> CardFor(const Computer& computer, const std::string& key) {
+  std::vector<EntryShown> cards = EntryCommandsAsked(computer.hosts->view());
+  std::erase_if(cards, [&](const EntryShown& entry) { return entry.key != key; });
+  return cards;
+}
+void Press(Computer& computer, const std::string& key, bool use_here) {
+  const std::vector<EntryShown> cards = CardFor(computer, key);
+  Check(cards.size() == 1, "there is a card for " + key);
+  computer.hosts->Answer(cards, use_here);
+}
+Strings CardLines(const Computer& computer, const std::string& key, const config::CommandWord& word = {}, bool key_here = false) {
+  const std::vector<EntryShown> cards = CardFor(computer, key);
+  return cards.empty() ? Strings() : CardOfEntryCommand(cards.front(), word, key_here, config::SiteNormalizer()).lines;
+}
+// Both have the command, and a person said so on the second one.
+void BothHave(World* w, const Strings& entries) {
+  (*w)[0].Save(kCommands, FileOf(entries));
+  w->All();
+  (*w)[1].hosts->Answer(EntryCommandsAsked((*w)[1].hosts->view()), false);
+  w->All();
+  Check((*w)[1].Synced(kDocs) && Waiting((*w)[1]).empty(), "both have it");
+  (*w)[1].writes.clear();
+}
+
+void TestCommands() {
+  World w;
+  w[0].Save(kCommands, FileOf({DocsAt("docs.example"), kWikiEntry, kBuildEntry}));
+  w[0].Save("local/commands.jsonc", R"({"commands": [{"id": "user.mine", "title": "Only here", "url": "https://only.example/"}]})");
+  w.All();
+  Check(Waiting(w[1]) == Strings{"docs arrived", "wiki arrived"} && !w[1].There(kCommands) && w[1].sent.empty(), "what arrives waits, and nothing is written" + Shown(Waiting(w[1])));
+  Check(!w.SentAnything("build") && !w.SentAnything("make") && !w.SentAnything("Only here") && !w.SentAnything("mine"), "a program stays, and so does local/");
+  Check(w[0].Lines() == Strings{"“Build” (user.build): Names a program on this computer."}, "and it is said why" + Shown(w[0].Lines()));
+  Check(EntryCountText(w[1].hosts->view()) == "Commands: 0 synced, 2 waiting" && w[1].Lines().empty(), "the count: " + EntryCountText(w[1].hosts->view()));
+  Check(CardLines(w[1], kWiki) == Strings{"“Look it up” (user.wiki) is a command on your other computers. It is not on this one until you add it:", "Called Look it up", "Opens https://wiki.example/?q={query} where a typed page opens", "What you type goes where {query} is", "Answers to w"},
+        "the card says all that it does" + Shown(CardLines(w[1], kWiki)));
+  w.Rests("commands that wait");
+  w[1].Restart();
+  w.All();
+  Check(Waiting(w[1]).size() == 2, "a restart asks the same");
+  Press(w[1], kWiki, false);
+  Check(Waiting(w[1]) == Strings{"docs arrived"}, "a question is answered once");
+  w.All();
+  Check(w[1].Text(kCommands) == "{\n  \"commands\": [\n    { \"id\": \"user.wiki\", \"title\": \"Look it up\", \"url\": \"https://wiki.example/?q={query}\", \"aliases\": [\"w\"] }\n  ]\n}\n" && w[1].Synced(kWiki),
+        "Add writes that one and no other: " + w[1].Text(kCommands));
+  Press(w[1], kDocs, true);
+  w.All();
+  Check(Waiting(w[1]).empty() && w[1].ReasonOf(kDocs) == kEntryLeftOut && !Has(w[1].Text(kCommands), "docs"), "Leave it out");
+  Check(EntryCountText(w[1].hosts->view()) == "Commands: 1 synced, 1 not synced", "and it does not wait: " + EntryCountText(w[1].hosts->view()));
+  Check(w[1].Lines() == Strings{"“Docs” (user.docs): Left out on this computer. Crescent asks again when it changes on your others."}, "is said" + Shown(w[1].Lines()));
+  w[1].Restart();
+  w.All();
+  Check(Waiting(w[1]).empty() && w[0].Synced(kDocs) && Has(w[0].Text(kCommands), "docs.example") && w[1].sent.empty(), "and kept, and the other computer has it still");
+  w.Rests("one that was left out");
+  w[0].Save(kCommands, FileOf({DocsAt("new.example"), kWikiEntry, kBuildEntry}));
+  w.All();
+  Check(Waiting(w[1]) == Strings{"docs arrived"} && Has(Shown(CardLines(w[1], kDocs)), "Opens https://new.example/"), "it is asked again when it changes");
+  Press(w[1], kDocs, false);
+  w.All();
+  Check(w[1].Synced(kDocs) && Has(w[1].Text(kCommands), "new.example") && w[1].Lines().empty(), "and can be added then");
+
+  // One that changes.
+  w[1].writes.clear();
+  w[0].Save(kCommands, FileOf({DocsAt("third.example"), kWikiEntry, kBuildEntry}));
+  w.All();
+  const Strings lines = CardLines(w[1], kDocs);
+  Check(Waiting(w[1]) == Strings{"docs arrived"} && Has(w[1].Text(kCommands), "new.example") && w[1].writes.empty(), "a changed one waits too, and the one here stays");
+  Check(lines == Strings{"“Docs” (user.docs) was changed on your other computers. It would be:", "Called Docs", "Opens https://third.example/ where a typed page opens", "Here it is still:", "Called Docs", "Opens https://new.example/ where a typed page opens"}, "with both" + Shown(lines));
+  Press(w[1], kDocs, true);
+  w.All();
+  Check(w[1].ReasonOf(kDocs) == kEntryLeftOut && Has(w[1].Text(kCommands), "new.example") && Has(w[0].Text(kCommands), "third.example"), "left as it is, each has its own");
+  w.Rests("one left as it is");
+  w[1].Save(kCommands, FileOf({DocsAt("mine.example"), kWikiEntry}));
+  w.All();
+  Check(Waiting(w[1]) == Strings{"docs differs"} && Has(w[0].Text(kCommands), "third.example"), "an edit here on top of that is asked, and not sent");
+  Press(w[1], kDocs, true);
+  w.All();
+  Check(Waiting(w[0]) == Strings{"docs arrived"} && Has(w[0].Text(kCommands), "third.example"), "this computer's is sent, and the first one is asked in its turn");
+  Press(w[0], kDocs, false);
+  w.All();
+  Check(w[0].Text(kCommands) == FileOf({R"({ "id": "user.docs", "title": "Docs", "url": "https://mine.example/" })", kWikiEntry, kBuildEntry}), "one text changes, and no other byte: " + w[0].Text(kCommands));
+
+  // A removal follows, when it was not changed here.
+  w[0].Save(kCommands, FileOf({kWikiEntry, kBuildEntry}));
+  w.All();
+  if (!Waiting(w[0]).empty()) Press(w[0], kDocs, true);
+  w.All();
+  Check(!Has(w[1].Text(kCommands), "user.docs") && Has(w[1].Text(kCommands), "user.wiki") && Waiting(w[1]).empty(), "what was deleted goes without a question: " + w[1].Text(kCommands));
+  w.Rests("a removal");
+  // The same command on both is nobody's question.
+  w[0].Save(kCommands, FileOf({DocsAt("same.example")}));
+  w[1].Save(kCommands, "{\"commands\": [{\"url\": \"https://same.example/\", \"title\": \"Docs\", \"id\": \"user.docs\"}]}");
+  w.All();
+  Check(w[1].Synced(kDocs) && Has(w[1].Text(kCommands), "\"title\": \"Docs\", \"id\""), "equal on both is in step");
+}
+
+// What a person pressed is for what they saw.
+void TestCommandPresses() {
+  {  // The row changes between the card and the press, and between the press and the write.
+    World w;
+    w[0].Save(kCommands, FileOf({DocsAt("docs.example")}));
+    w.All();
+    const std::vector<EntryShown> old = CardFor(w[1], kDocs);
+    w[0].Save(kCommands, FileOf({DocsAt("bad.example")}));
+    w.All();
+    w[1].hosts->Answer(old, false);
+    w.All();
+    Check(!w[1].There(kCommands) && Waiting(w[1]) == Strings{"docs arrived"} && Has(Shown(CardLines(w[1], kDocs)), "bad.example"), "an old card does nothing");
+    Press(w[1], kDocs, false);
+    w[0].Save(kCommands, FileOf({DocsAt("worse.example")}));
+    w[0].Run();
+    w.All();
+    Check(!w[1].There(kCommands) && Has(Shown(CardLines(w[1], kDocs)), "worse.example"), "nor does a press for what was changed since");
+    // The same words again, written once more: another write of the row.
+    const std::vector<EntryShown> worse = CardFor(w[1], kDocs);
+    w[0].Save(kCommands, FileOf({DocsAt("bad.example")}));
+    w.All();
+    w[0].Save(kCommands, FileOf({DocsAt("worse.example")}));
+    w.All();
+    w[1].hosts->Answer(worse, false);
+    w.All();
+    Check(!w[1].There(kCommands) && Waiting(w[1]) == Strings{"docs arrived"}, "nor for the same that was written again");
+    w[0].Save(kCommands, FileOf({}));
+    w.All();
+    if (!Waiting(w[0]).empty()) Press(w[0], kDocs, true);
+    w[0].Run();
+    Press(w[1], kDocs, false);
+    w.All();
+    Check(!Has(w[1].Text(kCommands), "worse") && Waiting(w[1]).empty(), "nor for what is gone since");
+  }
+  for (const int what : {0, 1, 2, 3, 4, 5, 6}) {  // Something happens between the press and the write.
+    World w;
+    w[0].Save(kCommands, FileOf({DocsAt("docs.example")}));
+    w[1].Save(kCommands, FileOf({}));
+    w.All();
+    const std::vector<EntryShown> drawn = CardFor(w[1], kDocs);
+    Press(w[1], kDocs, false);
+    int times = 0;
+    const auto happens = [&] {
+      if (times++ > 0) return;
+      if (what == 0) w[1].Save(kCommands, FileOf({kDocsProgram}));
+      if (what == 1) w[1].Save(kCommands, FileOf({DocsAt("own.example")}));
+      if (what == 2) {
+        stdfs::rename(w[1].config, w[1].root + "/away");
+        stdfs::copy(w[1].root + "/away", w[1].config, stdfs::copy_options::recursive);
+      }
+    };
+    if (what <= 1) w[1].before_write = happens;
+    if (what == 2) happens();
+    if (what >= 3) {
+      w[1].before = [&](const EntryTask& task) {
+        if (task.kind != Kind::kWrite || times++ > 0) return;
+        if (what == 3) w[1].place.on = false;
+        if (what == 4) w[1].place.owner.owner.account = "somebody";
+        w[1].hosts->Look(w[1].place, w.clock);
+      };
+    }
+    if (what == 5) {  // off and on again, while the round is at another file
+      w[1].before = [&](const EntryTask& task) {
+        if (task.kind != Kind::kRead || task.file != kSettings || times++ > 0) return;
+        w[1].place.on = false;
+        w[1].hosts->Look(w[1].place, w.clock);
+        w[1].place.on = true;
+      };
+    }
+    if (what == 6) {  // no round runs, and one that finds another account's link comes before the next
+      ++times;
+      w[1].place.owner.owner.account = "somebody";
+    }
+    w[1].Run();
+    Check(times >= 1 && !Has(w[1].Text(kCommands), "docs.example"), "nothing is written: " + std::to_string(what) + w[1].Text(kCommands));
+    w[1].before = nullptr;
+    w[1].before_write = nullptr;
+    w[1].place.on = true;
+    w[1].place.owner.owner.account = "person";
+    w.All();
+    Check(!Has(w[1].Text(kCommands), "docs.example"), "nor later: " + std::to_string(what));
+    if (what == 0) {
+      Check(w[1].Text(kCommands) == FileOf({kDocsProgram}) && Waiting(w[1]).empty() && w[1].ReasonOf(kDocs) == kEntryNamesProgram && w[1].sent.empty() && !w.SentAnything("usr"), "a program of that name came first: it stays, and nothing is asked");
+      continue;
+    }
+    Check(Waiting(w[1]) == Strings{what == 1 ? "docs differs" : "docs arrived"}, "it is asked again: " + std::to_string(what) + Shown(Waiting(w[1])));
+    w[1].hosts->Answer(drawn, false);
+    w.All();
+    Check(!Has(w[1].Text(kCommands), "docs.example"), "and the card of before does nothing: " + std::to_string(what));
+    Press(w[1], kDocs, false);
+    w.All();
+    Check(Has(w[1].Text(kCommands), "docs.example"), "a new press does it: " + std::to_string(what));
+  }
+  {  // It cannot be written. That is said once, and is not tried again by itself.
+    World w;
+    w[0].Save(kCommands, FileOf({DocsAt("docs.example")}));
+    const std::string full = [] {
+      Strings entries;
+      for (size_t i = 0; i < config::kMaxCommandEntries; ++i) entries.push_back(R"({"id": "user.run)" + std::to_string(i) + R"(", "title": "R", "run": ["/usr/bin/true"]})");
+      return FileOf(entries);
+    }();
+    w[1].Save(kCommands, full);
+    w.All();
+    Press(w[1], kDocs, false);
+    w.All();
+    Check(w[1].Text(kCommands) == full && w[1].writes.empty() && Waiting(w[1]) == Strings{"docs arrived"}, "no room for it");
+    Check(CardFor(w[1], kDocs).front().reason == kEntryTooMany && Has(CardLines(w[1], kDocs).back(), "It could not be written here."), "the card says why " + CardFor(w[1], kDocs).front().reason + Shown(CardLines(w[1], kDocs)));
+    w.Rests("one that cannot be written");
+    w[1].Save(kCommands, FileOf({}));
+    w.All();
+    Check(!Has(w[1].Text(kCommands), "docs"), "the old press is not carried out when there is room");
+    Press(w[1], kDocs, false);
+    w.All();
+    Check(Has(w[1].Text(kCommands), "docs.example"), "a new one is");
+  }
+  {  // Left out, and the notes are lost: it is asked, and never taken.
+    World w;
+    w[0].Save(kCommands, FileOf({DocsAt("docs.example")}));
+    w.All();
+    Press(w[1], kDocs, true);
+    w.All();
+    stdfs::remove(w[1].root + "/notes.json");
+    w.All();
+    Check(!w[1].There(kCommands) && Waiting(w[1]).size() == 1, "without the notes it is asked again" + Shown(Waiting(w[1])));
+    Check(CardOfEntryCommand(CardFor(w[1], kDocs).front(), {}, false, {}).take == "Add", "and it is not said that it was here");
+  }
+}
+
+// A press is for the plan that it was given for, however that ends.
+void TestCommandPressesThatFail() {
+  for (const std::string what : {"read-only", "changed", "no notes", "no copy", "no answer", "not read", "another vault"}) {
+    World w;
+    w[0].Save(kCommands, FileOf({DocsAt("docs.example")}));
+    w[1].Save(kCommands, FileOf({kBuildEntry}));
+    w.All();
+    Press(w[1], kDocs, false);
+    const std::string path = w[1].config + "/" + kCommands;
+    int times = 0;
+    if (what == "read-only") stdfs::permissions(path, stdfs::perms::owner_read);
+    if (what == "changed") {
+      w[1].before = [&](const EntryTask& task) {
+        if (task.kind == Kind::kWrite && task.file == kCommands && times++ == 0) w[1].Save(kCommands, FileOf({kBuildEntry, kWikiEntry}));
+      };
+    }
+    if (what == "no notes") w[1].write_problem = "The notes could not be saved.";
+    if (what == "no copy") w[1].copies = false;
+    if (what == "no answer") w[1].no_answer = true;
+    if (what == "not read") w[1].Save(kCommands, "{");
+    if (what == "another vault") w[1].place.party.vault = "none";
+    w[1].Pass();
+    if (what == "not read" || what == "another vault") {
+      w.clock += kEntryLookEveryMillis;
+      w[1].Pass();
+    }
+    w[1].write_problem.clear();
+    w[1].copies = true;
+    w[1].no_answer = false;
+    const std::string reason = what == "read-only" ? kEntryReadOnly : what == "changed" ? kEntryFileChanged : what == "no copy" ? kEntryNoCopy : what == "no notes" || what == "no answer" ? kEntryNotWritten : "";
+    w[1].Run();
+    if (!reason.empty()) {
+      Check(Waiting(w[1]) == Strings{"docs arrived"} && CardFor(w[1], kDocs).front().reason == reason && Has(CardLines(w[1], kDocs).back(), "It could not be written here."), what + ": it is asked again, and says why" + Shown(CardLines(w[1], kDocs)));
+    }
+    if (what == "read-only") stdfs::permissions(path, stdfs::perms::owner_all);
+    if (what == "not read") w[1].Save(kCommands, FileOf({kBuildEntry}));
+    w[1].place.party.vault = w.net.VaultId();
+    for (int i = 0; i < 4; ++i) {
+      w.All();
+      w.clock += int64_t{60} * 60 * 1000;
+    }
+    Check(w[1].writes.empty() && !Has(w[1].Text(kCommands), "docs.example") && Waiting(w[1]) == Strings{"docs arrived"}, what + ": and nothing is written by itself later: " + w[1].Text(kCommands));
+    Press(w[1], kDocs, false);
+    w.All();
+    Check(Has(w[1].Text(kCommands), "docs.example") && w[1].Synced(kDocs), what + ": a new press does it");
+  }
+  {  // Pressed again right after it failed: it is tried again, and does not wait for the time after which Crescent tries by itself.
+    World w;
+    w[0].Save(kCommands, FileOf({DocsAt("docs.example")}));
+    w[1].Save(kCommands, FileOf({kBuildEntry}));
+    w.All();
+    w[1].copies = false;
+    for (int i = 0; i < 6; ++i) {
+      Press(w[1], kDocs, false);
+      w[1].Pass();
+      w[1].Pass();
+      Check(Waiting(w[1]) == Strings{"docs arrived"} && CardFor(w[1], kDocs).front().reason == kEntryNoCopy, "refused, and said each time");
+    }
+    w[1].copies = true;
+    Press(w[1], kDocs, false);
+    w[1].Pass();
+    Check(Has(w[1].Text(kCommands), "docs.example"), "tried at once");
+  }
+  {  // No answer came, and it was written after all.
+    World w;
+    w[0].Save(kCommands, FileOf({DocsAt("docs.example")}));
+    w[1].Save(kCommands, FileOf({kBuildEntry}));
+    w.All();
+    Press(w[1], kDocs, false);
+    w[1].no_answer = w[1].lands = true;
+    w[1].Pass();
+    w[1].no_answer = false;
+    w.All();
+    Check(w[1].Synced(kDocs) && Waiting(w[1]).empty() && w[1].ReasonOf(kDocs).empty(), "in step, and nothing is said of it: " + w[1].ReasonOf(kDocs));
+  }
+  {  // Why it was refused is forgotten with its question: the person writes the command, and takes it out again. The two versions, the row and the file are then what they were.
+    World w;
+    w[0].Save(kCommands, FileOf({DocsAt("docs.example")}));
+    w[1].Save(kCommands, FileOf({kBuildEntry}));
+    w.All();
+    w[1].copies = false;
+    Press(w[1], kDocs, false);
+    w.All();
+    Check(CardFor(w[1], kDocs).front().reason == kEntryNoCopy, "it was refused");
+    w[1].Save(kCommands, FileOf({kBuildEntry, DocsAt("docs.example")}));
+    w.All();
+    Check(w[1].Synced(kDocs), "written by hand");
+    w[1].Save(kCommands, FileOf({kBuildEntry}));
+    w.All();
+    Check(Waiting(w[1]) == Strings{"docs gone"} && CardFor(w[1], kDocs).front().reason.empty(), "another question, and nothing is said of the first one" + Shown(Waiting(w[1])));
+  }
+  // Why it was refused is said of that write of the row and that text of the file.
+  for (const std::string what : {"nothing", "row", "file"}) {
+    World w;
+    w[0].Save(kCommands, FileOf({DocsAt("docs.example")}));
+    w[1].Save(kCommands, FileOf({kBuildEntry}));
+    w.All();
+    stdfs::permissions(w[1].config + "/" + kCommands, stdfs::perms::owner_read);
+    Press(w[1], kDocs, false);
+    w.All();
+    Check(CardFor(w[1], kDocs).front().reason == kEntryReadOnly, "it was refused");
+    if (what == "row") {
+      for (const char* site : {"other.example", "docs.example"}) {
+        w[0].Save(kCommands, FileOf({DocsAt(site)}));
+        w[0].Run();
+      }
+    }
+    if (what == "file") {
+      w[1].Remove(kCommands);
+      w[1].Save(kCommands, FileOf({kBuildEntry, kWikiEntry}));
+    }
+    w.All();
+    Check(Waiting(w[1]) == Strings{"docs arrived"} && CardFor(w[1], kDocs).front().reason == (what == "nothing" ? kEntryReadOnly : ""), what + " is another one: the reason is of before: " + CardFor(w[1], kDocs).front().reason);
+  }
+}
+
+// "Use this computer's", and it cannot be sent.
+void TestCommandsThatCannotGo() {
+  {  // Never: it holds the path of the home folder.
+    World w;
+    BothHave(&w, {DocsAt("docs.example")});
+    w[0].Save(kCommands, FileOf({DocsAt("next.example")}));
+    w[1].Save(kCommands, FileOf({R"({"id": "user.docs", "title": "Docs", "url": "https://docs.example/?at=/Users/me/x"})"}));
+    w.All();
+    Check(Waiting(w[1]) == Strings{"docs arrived"} && CardOfEntryCommand(CardFor(w[1], kDocs).front(), {}, false, {}).leave == "Leave it as it is", "it can be left, and not offered to the others");
+    Check(Has(Shown(CardLines(w[1], kDocs)), "Holds the path of your home folder") && !Has(Shown(CardLines(w[1], kDocs)), "could not be written"), "and says why" + Shown(CardLines(w[1], kDocs)));
+    const size_t sent = w[1].sent.size();
+    Press(w[1], kDocs, true);
+    w.All();
+    Check(w[1].ReasonOf(kDocs) == kEntryLeftOut && w[1].sent.size() == sent && Has(w[1].Text(kCommands), "/Users/me/x"), "left as it is");
+    w[0].Save(kCommands, FileOf({DocsAt("third.example")}));
+    w.All();
+    Check(Waiting(w[1]) == Strings{"docs arrived"}, "and asked when the others' changes");
+  }
+  for (const bool leave : {false, true}) {  // Never, and the others removed it.
+    World w;
+    BothHave(&w, {DocsAt("docs.example"), kWikiEntry});
+    w[1].Save(kCommands, FileOf({kWikiEntry, R"({"id": "user.docs", "title": "Docs", "url": "https://docs.example/?at=/Users/me/x"})"}));
+    w[0].Save(kCommands, FileOf({kWikiEntry}));
+    w[0].Run();
+    w[0].Say(Question::kGone, EntryKind::kCommand, true);
+    w.All();
+    Check(Waiting(w[1]) == Strings{"docs arrived"}, "it is asked" + Shown(Waiting(w[1])));
+    const EntryCommandCard card = CardOfEntryCommand(CardFor(w[1], kDocs).front(), {}, false, {});
+    Check(card.take == "Remove" && card.leave == "Leave it as it is" && Has(card.lines.front(), "was removed on your other computers") && Has(Shown(card.lines), "Holds the path of your home folder"), "it can be removed or left" + Shown(card.lines));
+    const size_t sent = w[1].sent.size();
+    Press(w[1], kDocs, leave);
+    w.All();
+    Check(Waiting(w[1]).empty() && w[1].sent.size() == sent && Has(w[1].Text(kCommands), "/Users/me/x") == leave && Has(w[1].Text(kCommands), "user.wiki"), leave ? "left" : "removed");
+    if (leave) {
+      Check(w[1].ReasonOf(kDocs) == kEntryLeftOut, "and it says so");
+      w[1].Restart();
+      w.All();
+      Check(Waiting(w[1]).empty() && w[1].ReasonOf(kDocs) == kEntryLeftOut, "also after a restart");
+      w[1].Save(kCommands, FileOf({kWikiEntry, DocsAt("mine.example")}));
+      w.All();
+      Check(Waiting(w[1]) == Strings{"docs differs"}, "and it is asked when it is changed here" + Shown(Waiting(w[1])));
+    }
+  }
+  {  // The row was written again as it was after the card was drawn: to leave it is of what the person read, to add it is of that write.
+    World w;
+    w[0].Save(kCommands, FileOf({DocsAt("docs.example")}));
+    w.All();
+    const std::vector<EntryShown> drawn = CardFor(w[1], kDocs);
+    for (const char* site : {"other.example", "docs.example"}) {
+      w[0].Save(kCommands, FileOf({DocsAt(site)}));
+      w.All();
+    }
+    w[1].hosts->Answer(drawn, false);
+    w.All();
+    Check(Waiting(w[1]) == Strings{"docs arrived"} && !w[1].There(kCommands), "Add on the old card does nothing");
+    w[1].hosts->Answer(drawn, true);
+    w.All();
+    Check(Waiting(w[1]).empty() && w[1].ReasonOf(kDocs) == kEntryLeftOut, "Leave it out does");
+  }
+  for (const std::string what : {"room", "switch", "restart", "account"}) {  // Not now: the library is full. What was said holds while nothing else happens.
+    World w;
+    BothHave(&w, {DocsAt("docs.example")});
+    w[0].Save(kCommands, FileOf({DocsAt("next.example")}));
+    w[0].Run();
+    w[1].Save(kCommands, FileOf({DocsAt("a.longer.name.of.mine.example")}));
+    w.All();
+    Check(Waiting(w[1]) == Strings{"docs differs"}, "both changed");
+    w[1].full = true;
+    Press(w[1], kDocs, true);
+    w.All();
+    Check(!w.SentAnything("mine.example") && w[1].ReasonOf(kDocs) == kEntryVaultFull, "there is no room: " + w[1].ReasonOf(kDocs));
+    if (what == "switch") w[1].place.on = false;
+    if (what == "account") w[1].place.owner.owner.account = "somebody";
+    if (what == "restart") w[1].Restart();
+    w[1].Run();
+    w[1].place.on = true;
+    w[1].place.owner.owner.account = "person";
+    w[1].full = false;
+    w.All();
+    Check(w.SentAnything("mine.example") == (what == "room") && Waiting(w[1]) == (what == "room" ? Strings() : Strings{"docs differs"}), what + ": what was said before is" + (what == "room" ? "" : " not") + " sent when there is room" + Shown(Waiting(w[1])));
+  }
+}
+
+// What is here, while something for its name is on the way.
+void TestCommandsThatChangeKind() {
+  {  // An edit becomes a program between the look and the send.
+    World w;
+    BothHave(&w, {DocsAt("docs.example")});
+    int times = 0;
+    w[0].Save(kCommands, FileOf({DocsAt("next.example")}));
+    w[0].before = [&](const EntryTask& task) {
+      if (task.kind == Kind::kNote && task.change.kind == EntryNoteChange::Kind::kSend && times++ == 0) w[0].Save(kCommands, FileOf({kDocsProgram}));
+    };
+    const size_t before = w[0].sent.size();
+    w.All();
+    Check(times == 1 && w[0].sent.size() == before && w[0].ReasonOf(kDocs) == kEntryNamesProgram && !w.SentAnything("usr") && !w.SentAnything("next.example"), "neither is sent");
+    Check(Has(w[1].Text(kCommands), "docs.example") && Waiting(w[1]).empty(), "the other keeps its own");
+    // It goes on the other one: the program here is not touched.
+    w[1].Save(kCommands, FileOf({}));
+    w.All();
+    if (!Waiting(w[1]).empty()) Press(w[1], kDocs, true);
+    w.All();
+    Check(w[0].Text(kCommands) == FileOf({kDocsProgram}) && Waiting(w[0]).empty(), "a removal does not reach a program");
+    w.Rests("a program where a page was");
+  }
+  {  // An edit is undone between the look and the send.
+    World w;
+    BothHave(&w, {DocsAt("docs.example")});
+    int times = 0;
+    w[0].Save(kCommands, FileOf({DocsAt("next.example")}));
+    w[0].before = [&](const EntryTask& task) {
+      if (task.kind == Kind::kNote && task.change.kind == EntryNoteChange::Kind::kSend && times++ == 0) w[0].Save(kCommands, FileOf({DocsAt("docs.example")}));
+    };
+    const size_t before = w[0].sent.size();
+    w.All();
+    Check(times == 1 && w[0].sent.size() == before && Waiting(w[1]).empty(), "an edit that was undone is not sent");
+  }
+  {  // The command goes while it waits for the Hub, and becomes a program.
+    World w;
+    BothHave(&w, {DocsAt("docs.example")});
+    w.net.computers[1].up = false;
+    w[1].Save(kCommands, FileOf({DocsAt("next.example")}));
+    w[1].Run();
+    w[1].Save(kCommands, FileOf({kDocsProgram}));
+    w[1].Run();
+    w.net.computers[1].up = true;
+    w.clock += 10 * 60 * 1000;
+    w.All();
+    Check(w[1].Text(kCommands) == FileOf({kDocsProgram}) && !w.SentAnything("usr"), "the program stays as it is, and stays here");
+    Check(!Has(w[0].Text(kCommands), "next.example"), "and the other computer has nothing new without a press");
+  }
+  {  // The path of the home folder, a secret, a long name, a site in other letters.
+    World w;
+    const std::string secret = "ghp_0123456789abcdefghijklmnopqrstuvwxyz";
+    w[0].Save(kCommands, FileOf({R"({"id": "user.home", "title": "Home", "url": "https://a.example/?at=/Users/me/x"})", R"({"id": "user.key", "title": ")" + secret + R"(", "url": "https://a.example/"})",
+                                 R"({"id": "user.)" + secret + R"(", "title": "K", "url": "https://a.example/"})", R"({"id": "user.)" + std::string(55, 'x') + R"(", "title": "Long", "url": "https://a.example/"})",
+                                 R"({"id": "user.both", "title": "Both", "steps": ["user.home"]})", R"({"id": "user.focus", "title": "Focus", "steps": [{"mode": "focus"}]})",
+                                 R"({"id": "user.runs", "title": ")" + secret + R"(", "run": ["/usr/bin/true"]})"}));
+    w.All();
+    Check(w.SentAnything("cfg.") == false && Waiting(w[1]).empty(), "none of these is sent" + Shown(w[0].Lines()));
+    Check(!Has(Shown(w[0].Lines()), secret) && w[0].Lines().size() == 7, "each has its reason, and no secret is said" + Shown(w[0].Lines()));
+    for (const EntryShown& entry : w[0].hosts->view().entries) Check(!Has(EntryStatusId(entry) + entry.name + entry.id, secret), "nor in the status");
+    w[0].homes.clear();
+    w[0].Save(kCommands, FileOf({DocsAt("docs.example")}));
+    w.All();
+    Check(w[0].ReasonOf(kDocs) == kEntryHomeNotKnown && w[0].sent.empty(), "while the home folder is not known nothing is sent");
+    // That is a rule for what leaves. What arrives can be added, and also what holds this very path.
+    w[0].homes = {"/Users/other"};
+    w[0].Save(kCommands, FileOf({DocsAt("docs.example"), R"({"id": "user.wiki", "title": "W", "url": "https://a.example/?at=/Users/me/x"})"}));
+    w[1].homes.clear();
+    w.All();
+    Press(w[1], kDocs, false);
+    w.All();
+    Check(w[1].Synced(kDocs) && Has(w[1].Text(kCommands), "docs.example"), "added where the home folder is not known" + (CardFor(w[1], kDocs).empty() ? std::string() : CardFor(w[1], kDocs).front().reason));
+    w[1].homes = {"/Users/me"};
+    Press(w[1], kWiki, false);
+    w.All();
+    Check(w[1].Synced(kWiki) && Has(w[1].Text(kCommands), "/Users/me/x"), "and one with the path that is the home folder here");
+  }
+  {  // An older build, or a program with its rights, writes what this one never sends.
+    World w;
+    const std::string secret = "ghp_0123456789abcdefghijklmnopqrstuvwxyz";
+    const auto put = [&](const std::string& key, const std::string& value) { Check(entry_test::Ok(w.net.OldSync()) && w.net.OldWrites({entry_test::Put(key, *EntryRow(value))}) && entry_test::Ok(w.net.OldSync()), "the row is written: " + key); };
+    put("cfg.cmd.user.run", R"({"run":["/usr/bin/true"],"title":"R"})");
+    put("cfg.cmd.user.steps", R"({"steps":["user.run"],"title":"S"})");
+    put("cfg.cmd.user.quit", R"({"steps":["no.such"],"title":"Q"})");
+    put("cfg.cmd.user.dot", R"({"aliases":["bank.example"],"title":"D","url":"https://a.example/"})");
+    put("cfg.cmd.user.key", R"({"title":")" + secret + R"(","url":"https://a.example/"})");
+    w.All();
+    Check(Waiting(w[1]).empty() && Waiting(w[0]).empty() && !w[1].There(kCommands), "nothing of it is asked" + Shown(Waiting(w[1])));
+    for (const char* id : {"run", "steps", "quit", "dot"}) Check(w[1].ReasonOf(std::string("cfg.cmd.user.") + id) == kEntryRefusedRecord, std::string("not a command that travels: ") + id + w[1].ReasonOf(std::string("cfg.cmd.user.") + id));
+    Check(w[1].ReasonOf("cfg.cmd.user.key") == kEntryHoldsSecret && !Has(Shown(w[1].Lines()), secret), "and a secret is not shown" + Shown(w[1].Lines()));
+  }
+}
+
+// What the card says beside each question, and why a command cannot be added now.
+void TestCommandCards() {
+  using Taken = config::CommandWord::Taken;
+  EntryShown entry;
+  entry.key = kDocs;
+  entry.id = "user.docs";
+  entry.name = "“Docs” (user.docs)";
+  entry.question = Question::kArrived;
+  entry.record_value = R"({"aliases":["d"],"title":"Docs","url":"https://docs.example/"})";
+  const config::SiteNormalizer sites = [](std::string_view text) { return std::optional<std::string>(text.starts_with("www.") ? text.substr(4) : text); };
+  const auto card = [&](Taken taken = Taken::kNo, bool key = false) { return CardOfEntryCommand(entry, {taken, taken == Taken::kNo ? "" : "d"}, key, sites); };
+  Check(card().take == "Add" && card().leave == "Leave it out" && card().lines.size() == 4, "a new one");
+  Check(card(Taken::kNo, true).lines.back() == "keybindings.toml here has a key for it.", "a key here for its name");
+  Check(card(Taken::kSearch).lines.back() == "It answers to d, which is the word of a search engine here, so it cannot be written here.", "a word of a search engine");
+  Check(card(Taken::kOther).lines.back() == "It answers to d, and so does something else here, so it cannot be written here.", "another word");
+  Check(Has(card(Taken::kNotKnown).lines.back(), "Crescent does not know yet"), "words that are not known");
+  for (const Taken taken : {Taken::kSearch, Taken::kOther, Taken::kNotKnown}) Check(card(taken).take.empty() && card(taken).take_row.empty() && card(taken).leave == "Leave it out", "no way to add it then, and one to leave it");
+  Check(EntryCommandOf(entry, sites)->aliases == Strings{"d"}, "the command that it would write");
+  entry.value = R"({"title":"Docs","url":"https://old.example/"})";
+  Check(card().take == "Change" && card().leave == "Leave it as it is" && card(Taken::kNo, true).lines.size() == 7, "a changed one; its key was there before" + Shown(card(Taken::kNo, true).lines));
+  Check(!Has(Shown(card().lines), "Both read the same"), "and it reads otherwise");
+  entry.value = R"({"aliases":["D"],"title":" Docs","url":"https://docs.example/"})";
+  Check(card().lines.back() == "Both read the same. They are only written in another way.", "two that differ in what does nothing" + Shown(card().lines));
+  entry.value = R"({"title":"Docs","sites":["www.a.example"],"url":"https://old.example/"})";
+  Check(card().lines.back() == "Only offered on a.example", "a site as the browser reads it" + Shown(card().lines));
+  entry.value = R"({"title":"Docs","url":"https://old.example/"})";
+  entry.question = Question::kDiffers;
+  Check(card().take == "Use the others’" && card().leave == "Use this computer’s" && Has(card().leave_row, "Each asks") && card().lines == Strings{"“Docs” (user.docs) is different on this computer and on your others. Here:", "Called Docs", "Opens https://old.example/ where a typed page opens", "On your other computers:", "Called Docs", "Opens https://docs.example/ where a typed page opens", "Answers to d"}, "both changed");
+  entry.record_value.clear();
+  Check(!EntryCommandOf(entry, sites) && card(Taken::kSearch).take == "Use the others’" && Has(card().lines.front(), "is deleted on your other computers, and was changed here"), "deleted there: no word stands in the way");
+  entry.record_value = R"({"title":"Docs","url":"https://docs.example/"})";
+  entry.question = Question::kGone;
+  entry.value.clear();
+  Check(card().take == "Put it back" && card().leave == "Remove on all computers" && Has(card().lines.front(), " is gone from commands.jsonc here"), "gone here");
+  entry.was_here = false;
+  Check(card().take == "Add" && !Has(card().take_row, "again") && Has(card().lines.front(), " is not in commands.jsonc here"), "not here, and it is not known that it was");
+  // Nothing that cannot be seen, or reads another way than it is, goes unsaid; and no secret is shown.
+  entry.question = Question::kArrived;
+  entry.record_value = "{\"title\":\"Docs\",\"url\":\"https://docs.example/?a=\u202egpj\u200b\"}";
+  Check(!Has(Shown(card().lines), "\u202e") && !Has(Shown(card().lines), "\u200b"), "signs that cannot be seen are written out" + Shown(card().lines));
+  entry.value = R"({"title":"Docs","url":"https://docs.example/?token=ghp_0123456789abcdefghijklmnopqrstuvwxyz"})";
+  Check(!Has(Shown(card().lines), "ghp_") && Has(Shown(card().lines), "looks like it holds a secret"), "a secret here is not shown" + Shown(card().lines));
+  for (const char* reason : {kEntryLeftOut, kEntryNameTooLong, kEntryRunsOwn, kEntryForeignSite, kEntryAddressWord, kEntryNamesHome, kEntryHomeNotKnown, kEntryReadOnly, kEntryFileChanged, kEntryNotWritten, kEntryRefusedRecord}) Check(EntryReasonText(reason, "user.a").size() > 20, std::string("each reason has words: ") + reason);
+}
+
+// Menu entries that name a command which has not been added yet, and three computers.
+void TestCommandsAndMenus() {
+  World w(2);
+  w[1].Commands("{}");
+  w[2].Commands("{}");
+  w[0].Save(kCommands, FileOf({DocsAt("docs.example")}));
+  w[0].Save(kMenus, "[menu.docs]\ncommand = \"user.docs\"\n");
+  w.All();
+  Check(w[1].ReasonOf("cfg.menu.docs") == kEntryUnknownCommand && !Has(w[1].Text(kMenus), "user.docs") && Waiting(w[1]) == Strings{"docs arrived"}, "the menu entry waits for its command");
+  w.Rests("a menu entry that waits");
+  Press(w[1], kDocs, false);
+  w[1].writes.clear();
+  w[1].Run();
+  Check(w[1].writes == Strings{kCommands, kMenus} && w[1].Synced("cfg.menu.docs"), "and comes with it, in the same round" + Shown(w[1].writes));
+  Press(w[2], kDocs, true);
+  w.All();
+  Check(w[2].ReasonOf("cfg.menu.docs") == kEntryUnknownCommand && !w[2].There(kCommands) && w[0].Synced(kDocs) && w[1].Synced(kDocs), "what one left out the others have");
+  w[1].Save(kCommands, FileOf({DocsAt("next.example")}));
+  w.All();
+  Check(Waiting(w[0]) == Strings{"docs arrived"} && Waiting(w[2]) == Strings{"docs arrived"}, "an edit of the second one asks both others");
+  Press(w[0], kDocs, false);
+  w.All();
+  Check(w[0].Synced(kDocs) && Waiting(w[2]).size() == 1 && Has(w[0].Text(kCommands), "next.example"), "each for itself");
+  // The command here becomes a program: the menu entry for it stays where it is, and an edit of it that arrives is not written over.
+  w[1].Save(kCommands, FileOf({kDocsProgram}));
+  w[0].Save(kMenus, "[menu.docs]\ncommand = \"user.docs\"\ntitle = \"The docs\"\n");
+  w.All();
+  Check(w[1].ReasonOf("cfg.menu.docs") == kEntryNamesProgram && !Has(w[1].Text(kMenus), "The docs") && !w.SentAnything("usr"), "nothing that arrives names a program here");
+  w.Rests("a program behind a menu entry");
+}
+
+// ============================================================================
+// 8. Chance
+// ============================================================================
+
+int g_added = 0;  // commands that were taken at the end of the runs
 
 void TestChance(unsigned seed) {
   std::mt19937 chance(seed);
@@ -1159,6 +1809,37 @@ void TestChance(unsigned seed) {
     }
     return text;
   };
+  const auto file_of_commands = [&](const Computer& computer) {
+    Strings entries = {R"({"id": "user.docs", "title": "Docs", "url": "https://docs.example/"})"};
+    entries.push_back(computer.index == 1 ? R"({"id": "user.odd", "title": "Odd", "run": ["/usr/bin/true"]})" : R"({"id": "user.odd", "title": "Odd", "url": "https://odd.example/"})");
+    for (const std::string id : {"p", "q"}) {
+      if (roll(3)) entries.push_back(R"({"id": "user.)" + id + R"(", "title": "T", )" + (roll(4) ? R"("url": "https://)" + std::to_string(roll(3)) + R"(.example/"})" : R"("run": ["/usr/bin/true"]})"));
+    }
+    return FileOf(entries);
+  };
+  // What a person wrote into commands.jsonc of each computer, or said yes to there. Nothing else may ever be in it.
+  std::map<size_t, std::set<std::pair<std::string, std::string>>> agreed;
+  const auto commands_in = [&](const Computer& computer) {
+    std::set<std::pair<std::string, std::string>> all;
+    if (!computer.There(kCommands)) return all;
+    const EntryListing listing = *computer.AdapterOf(kCommands)->List(computer.Text(kCommands));
+    for (const auto& [key, here] : listing.here) {
+      if (!here.value.empty()) all.emplace(key, here.value);
+    }
+    return all;
+  };
+  const auto only_agreed = [&](const Computer& computer) {
+    for (const auto& one : commands_in(computer)) Check(agreed[computer.index].count(one) == 1, "seed " + std::to_string(seed) + ": nobody agreed to " + one.first + " " + one.second);
+  };
+  const auto say_commands = [&](Computer& computer, bool always) {
+    for (const EntryShown& entry : EntryCommandsAsked(computer.hosts->view())) {
+      if (!always && roll(2)) continue;
+      const bool use_here = !always && roll(2);
+      if (!use_here) agreed[computer.index].emplace(entry.key, entry.record_value);
+      computer.hosts->Answer({entry}, use_here);
+    }
+  };
+  int added = 0;
   const auto change_modes = [&](Computer& computer) {
     const std::string file = roll(2) ? kFocus : kDeep;
     switch (roll(6)) {
@@ -1179,7 +1860,11 @@ void TestChance(unsigned seed) {
   const std::vector<EntryKind> kinds = {EntryKind::kRule, EntryKind::kMenu, EntryKind::kPanel, EntryKind::kWidget, EntryKind::kMode};
   for (int step = 0; step < 60; ++step) {
     Computer& computer = w[static_cast<size_t>(roll(size))];
-    switch (roll(11)) {
+    switch (roll(12)) {
+      case 11:
+        computer.Save(kCommands, file_of_commands(computer));
+        agreed[computer.index].merge(commands_in(computer));
+        break;
       case 8:
         computer.Save(kLayout, file_of_layout());
         break;
@@ -1202,6 +1887,8 @@ void TestChance(unsigned seed) {
         break;
       default:
         computer.Run(1 + roll(4));
+        only_agreed(computer);
+        say_commands(computer, false);
         for (const EntryKind kind : kinds) {
           for (const Question question : {Question::kDiffers, Question::kGone}) {
             if (roll(2)) computer.Say(question, kind, roll(2));
@@ -1217,10 +1904,13 @@ void TestChance(unsigned seed) {
   for (int round = 0; round < 40 && quiet < 3; ++round) {
     const size_t before = w.Work();
     w.All(1);
+    for (const auto& computer : w.computers) only_agreed(*computer);
     bool asked = false;
     for (const auto& computer : w.computers) {
-      if (EntriesAsked(computer->hosts->view(), Question::kDiffers).empty() && EntriesAsked(computer->hosts->view(), Question::kGone).empty()) continue;
+      if (EntriesAsked(computer->hosts->view(), Question::kDiffers).empty() && EntriesAsked(computer->hosts->view(), Question::kGone).empty() && EntryCommandsAsked(computer->hosts->view()).empty()) continue;
       asked = true;
+      added += static_cast<int>(EntryCommandsAsked(computer->hosts->view()).size());
+      say_commands(*computer, true);
       for (const EntryKind kind : kinds) {
         computer->Say(Question::kDiffers, kind, false);
         computer->Say(Question::kGone, kind, false);
@@ -1230,11 +1920,13 @@ void TestChance(unsigned seed) {
     quiet = asked || w.Work() != before ? 0 : quiet + 1;
   }
   Check(quiet == 3, name + ": they come to rest");
+  for (const auto& computer : w.computers) Check(Waiting(*computer).empty(), name + ": and every command was answered");
+  g_added += added;
   // What is not the same as in the vault has its reason.
   const EntryVault vault = w.net.Vault(0);
   for (const auto& computer : w.computers) {
     const std::string who = name + ", computer " + std::to_string(computer->index) + ": ";
-    for (const std::string file : {kRules, kMenus, kLayout, kFocus, kDeep}) {
+    for (const std::string file : {kRules, kCommands, kMenus, kLayout, kFocus, kDeep}) {
       const bool mode = file.starts_with("modes/");
       if (mode && !computer->There(file)) {
         const auto record = vault.records.find("cfg.mode." + file.substr(6, file.size() - 11));
@@ -1284,7 +1976,15 @@ int main(int argc, char** argv) {
   TestModesThatStay();
   TestSecretModeName();
   TestModesBetween();
+  TestCommands();
+  TestCommandPresses();
+  TestCommandPressesThatFail();
+  TestCommandsThatCannotGo();
+  TestCommandsThatChangeKind();
+  TestCommandCards();
+  TestCommandsAndMenus();
   for (unsigned seed = 1; seed <= 16; ++seed) TestChance(seed);
+  Check(g_added > 5, "chance has commands that wait: " + std::to_string(g_added));
   std::printf("%d checks, %d failures\n", g_checks, g_failures);
   return g_failures ? 1 : 0;
 }
