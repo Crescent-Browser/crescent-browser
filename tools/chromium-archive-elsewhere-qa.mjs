@@ -104,6 +104,7 @@ async function startBrowser({without = '', used = usual.used, front, idle = 9999
     `--crescent-archive-elsewhere-qa-used-seconds=${used}`, `--crescent-archive-elsewhere-qa-idle-seconds=${idle}`, `--crescent-archive-elsewhere-qa-screen=${screen}`, ...(front === undefined ? [] : [`--crescent-archive-elsewhere-qa-front-seconds=${front}`]), ...(without ? ['--crescent-archive-elsewhere-qa-without=' + without] : []), '--headless=new', '--disable-features=MacAppCodeSignClone,DisableLoadExtensionCommandLineSwitch', ...args]);
   await connect();
   await until(async () => (await events('state')).length > seenStates, 'A synced after its start', 90000);
+  running = true;
 }
 let seenStates = 0;
 const events = async name => (await readFile(files.trace, 'utf8').catch(() => '')).split('\n').filter(Boolean).flatMap(l => { try { return [JSON.parse(l)]; } catch { return []; } }).filter(e => e.event === name);
@@ -118,6 +119,7 @@ async function attach() {
 }
 // A quit as a person quits, with the time it takes: one cut short is a kill, after which a Profile's Today tabs may not come back (another matter).
 async function stopBrowser(how = 'stop') {
+  running = false;
   if (how === 'stop') {
     driver.send('Browser.close').catch(() => {});
     if (!await Promise.race([browser.exited.then(() => true), pause(60000).then(() => false)])) throw Error('the browser did not quit');
@@ -127,6 +129,8 @@ async function stopBrowser(how = 'stop') {
   seenStates = (await events('state')).length;
   await pause(500);
 }
+let running = false;
+async function ensureRunning() { if (!running) await startBrowser(); }
 async function restart(options) { await stopBrowser(); await startBrowser(options); }
 // Asked again when no answer came (a computer that builds something at the same time is slow): so an expression may run twice, unless `once`.
 async function inBrowser(expression, {once = false} = {}) {
@@ -744,6 +748,7 @@ const uiScenarios = {
     record('away', 'and B has it in its Archive', !!await until(async () => (await B.listedInArchive()).some(r => r.url === called('Train times')), 'the Archive of B has it', 60000).catch(() => false));
   },
   async kept() {
+    await ensureRunning();
     const url = called('Letter to Ada'), tab = (await tabs()).find(t => t.url === url);
     await inBrowser(`chrome.tabs.update(${tab.id}, {active: true})`);
     await pause(1500);
@@ -761,6 +766,7 @@ const uiScenarios = {
     record('kept', 'it can be asked again', !!await B.hover('Letter to Ada').catch(() => false));
   },
   async menu() {
+    await ensureRunning();
     // The same without the pointer resting on the row: from its menu. Two pages archived one right after the other are one notice.
     for (const title of ['Bread', 'Butter', 'Seeds to buy']) await listed(called(title));
     await B.waitFor('Seeds to buy, on Study Mac', 60000);
@@ -773,6 +779,9 @@ const uiScenarios = {
     record('menu', 'both are archived', !!await until(async () => !(await isOpen(called('Bread'))) && !(await isOpen(called('Butter'))), 'they closed', 40000).catch(() => false));
   },
   async lost_row() {
+    await ensureRunning();
+    if (!(await isOpen(called('Seeds to buy')))) await listed(called('Seeds to buy'));
+    await B.waitFor('Seeds to buy, on Study Mac', 60000);
     // A is away, the request waits, and A's rows go (as when it closed the tab before it slept).
     await stopBrowser();
     await B.ask('Seeds to buy', 'Archive');
@@ -786,6 +795,7 @@ const uiScenarios = {
     record('lost_row', 'A keeps the tab', await isOpen(called('Seeds to buy')));
   },
   async place() {
+    await ensureRunning();
     // A long list keeps its place when something in it changes.
     for (let n = 1; n <= 12; n++) await openTab(called(`Entry ${n}`));
     await until(() => rowOf(called('Entry 12')), 'the tabs are in the vault', 60000);
@@ -814,7 +824,7 @@ const uiScenarios = {
     for (const r of asked) del(r.key);
     await B.archive();
     record('taken', 'the Archive entry says the same', !!await B.waitFor('Archived from Kitchen Mac', 15000).catch(() => false));
-    record('taken', 'and a page archived elsewhere says where it was', !!await B.seen('Archived on Study Mac').catch(() => false));
+    record('taken', 'and a page archived elsewhere says where it was', !!await B.waitFor('Archived on Study Mac', 8000).catch(() => false));
     await pause(800);
     await B.picture('8-archive');
   },

@@ -72,10 +72,12 @@ base.save(a)`, this.file(name), part, ...[w.bounds.x - main.bounds.x, w.bounds.y
   row(title) { return this.seen(`${title}, on ${this.other}`); }
   // The pointer rests on the row of that page: its "×".
   async hover(title) {
-    const {frame: f} = await this.waitFor(`${title}, on ${this.other}`);
     await this.front();
-    await this.point(f.x + 40, f.y + 10); await pause(150); await this.point(f.x + 60, f.y + 12);
-    return until(() => this.seen(this.cross(title)), 'the × is there', 5000, 200);
+    for (let attempt = 0; ; attempt++) {  // (the list may be made anew, and the row move, while the pointer is on its way)
+      const {frame: f} = await this.waitFor(`${title}, on ${this.other}`);
+      await this.point(f.x + 40, f.y + 10); await pause(150); await this.point(f.x + 60, f.y + 12);
+      try { return await until(() => this.seen(this.cross(title)), 'the × is there', 3000, 200); } catch (error) { if (attempt >= 3) throw error; await this.point(f.x + 500, f.y); }
+    }
   }
   async question() {
     for (const w of (await this.cua('list_windows', {pid: this.pid})).windows ?? []) if (w.window_id !== this.id && w.bounds.height > 60 && await this.seen('Archiving it closes', w.window_id)) return w;
