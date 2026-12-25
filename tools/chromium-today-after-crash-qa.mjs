@@ -10,7 +10,7 @@
 //      and a page that loaded a second before the kill, which must
 //   g  the browser stops again and again soon after its start: it asks before it opens the tabs, and loses none
 // Synthetic pages and throwaway Profiles only. Commands are sent through the browser's loopback debugger, so nothing
-// is typed or clicked on the screen. Headless; macOS only (the keys carry macOS key codes).
+// is typed or clicked on the screen. Headless; on macOS and Windows.
 //   node tools/chromium-today-after-crash-qa.mjs [browser binary] [report] [cases, such as abc] [rounds] [--headed]
 import assert from 'node:assert/strict';
 import {readdir, readFile} from 'node:fs/promises';

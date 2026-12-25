@@ -1,6 +1,6 @@
 // What the live checks of a start after a crash share (chromium-today-after-crash-qa.mjs, chromium-crash-starts-qa.mjs): four
 // throwaway Profiles with five Spaces and their synthetic pages, a person who opens, closes and switches, and what is on the disk.
-// Commands are sent through the browser's loopback debugger, so nothing is typed or clicked on the screen. macOS only.
+// Commands are sent through the browser's loopback debugger, so nothing is typed or clicked on the screen.
 // Arguments of both: [browser binary] [report] [cases] [rounds] [--headed]
 import assert from 'node:assert/strict';
 import {createServer} from 'node:http';
@@ -141,7 +141,7 @@ class Run {
   async start(settle = true, profile = null, addresses = []) {
     await rm(join(this.directory, 'DevToolsActivePort'), {force: true});
     this.process = launchTestBrowser(this.binary ?? browser, this.directory, this.extension ?? null, profile,
-      [...(headed || this.shown ? [] : ['--headless=new']), '--disable-features=MacAppCodeSignClone,DisableLoadExtensionCommandLineSwitch',
+      [...(headed || this.shown ? [] : ['--headless=new']), '--disable-features=MacAppCodeSignClone,DisableLoadExtensionCommandLineSwitch,CalculateNativeWinOcclusion',
         // (the keys are kept there: each start needs the folder of the one before it)
         `--crescent-config-dir=${join(this.directory, 'config')}`, ONLY_LOCAL_HOSTS], addresses, {...process.env, ...this.environment});
     if (settle) await this.connect();
@@ -185,7 +185,7 @@ class Run {
     const session = await this.session(target ?? await this.front());
     const [, key, windowsVirtualKeyCode, nativeVirtualKeyCode] = KEYS[command];
     for (const type of ['rawKeyDown', 'keyUp'])
-      this.cdp.send('Input.dispatchKeyEvent', {type, modifiers: 2 | 8, windowsVirtualKeyCode, nativeVirtualKeyCode, key, code: key}, session).catch(() => {});
+      this.cdp.send('Input.dispatchKeyEvent', {type, modifiers: 2 | 8, windowsVirtualKeyCode, nativeVirtualKeyCode: process.platform === 'darwin' ? nativeVirtualKeyCode : windowsVirtualKeyCode, key, code: key}, session).catch(() => {});
   }
   async go(index, wait = 900) { await this.press('space' + index); await pause(wait); }
   async kill() { this.cdp?.close(); this.cdp = null; await this.process.kill(); }
@@ -257,6 +257,8 @@ export class Person extends Run {
   all = () => SPACES.flatMap(s => this.pages[s.name]);
   // Waits until the session files hold exactly the person's pages: right Space, order and pins, each once.
   async saved(expected = space => this.pages[space], ms = 9000) {
+    // On Windows a running browser keeps its session files to itself: they are written within half a second, and what they held shows at the next start.
+    if (process.platform === 'win32' && this.cdp) { await pause(Math.min(ms, 1500)); return []; }
     let wrong;
     for (const end = Date.now() + ms; ; await pause(300)) {
       wrong = [];
