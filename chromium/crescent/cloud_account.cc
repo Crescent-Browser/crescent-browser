@@ -415,7 +415,8 @@ void CloudAccount::LoadAccountProfileAtLaunch() {
   LaunchLoadFacts facts;
   facts.sync_set_up = true;
   facts.welcome_open = ProfilePicker::IsFirstRunOpen();
-  facts.loaded = !folder.empty() && manager->GetProfileByPath(path);
+  // (Loaded, and its saved session read or being read. One that something else loaded with no window, and whose session nobody has asked for, is started here as well.)
+  facts.loaded = std::ranges::any_of(LiveAccounts(), [&](const CloudAccount* account) { return account->phase_ != Phase::kNotLoaded && account->profile_->GetPath() == path; });
   facts.resting = base::TimeTicks::Now() < g_launch_load_rests_until;
   facts.unusable = !ProfileFolderUsable(folder);
   if (!LoadsAccountProfileAtLaunch(folder, facts)) return;
@@ -550,9 +551,11 @@ void CloudAccount::RecordAccount() const {
   {
     const base::ListValue* had = local->GetDict(kProfileAccountsSincePref).FindList(folder);
     if (!had || !had->contains(session_->account_id)) {
+      const bool another = had && !had->empty();
       base::DictValue since = local->GetDict(kProfileAccountsSincePref).Clone();
       since.EnsureList(folder)->Append(session_->account_id);
       local->SetDict(kProfileAccountsSincePref, std::move(since));
+      if (another) local->CommitPendingWrite();  // (another account than before: known from now on, also after a kill)
     }
   }
   const std::string* known = local->GetDict(kProfileAccountsPref).FindString(folder);
