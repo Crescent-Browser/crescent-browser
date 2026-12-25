@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <utility>
 
+#include "native/core/sync/entry_modes.h"
 #include "native/core/sync/entry_tables.h"
 
 namespace crescent::sync {
@@ -136,8 +137,10 @@ void EntryHosts::Show() {
 std::vector<std::unique_ptr<EntryAdapter>> EntryFileAdapters(config::PatternNormalizer normalizer) {
   std::vector<std::unique_ptr<EntryAdapter>> all;
   all.push_back(MakeSettingsAdapter());
-  all.push_back(MakeRulesAdapter(std::move(normalizer)));
+  all.push_back(MakeRulesAdapter(normalizer));
   all.push_back(MakeMenusAdapter(EntryCommands()));
+  all.push_back(MakeLayoutAdapter(EntryCommands()));
+  all.push_back(MakeModesAdapter(std::move(normalizer)));
   return all;
 }
 

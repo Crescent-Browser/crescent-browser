@@ -60,8 +60,8 @@ test('each button answers for the entries that are drawn above it', () => {
     assert.equal(part.match(/Action\(/g).length, 2);
   }
   assert.equal(settings.match(/EntrySyncAnswer\(/g).length, 4, 'and nothing else answers');
-  // Each file asks for itself, with buttons of its own.
-  inOrder(card, 'int at = 0;', 'for (const sync::EntryKind kind : {sync::EntryKind::kSetting, sync::EntryKind::kRule, sync::EntryKind::kMenu}) {', 'Question::kDiffers, kind)', 'Question::kGone, kind)', 'at += kEntrySyncFileViewIds;');
+  // Each kind asks for itself, with buttons of its own.
+  inOrder(card, 'int at = 0;', '{sync::EntryKind::kSetting, sync::EntryKind::kRule, sync::EntryKind::kMenu, sync::EntryKind::kPanel, sync::EntryKind::kWidget, sync::EntryKind::kMode}) {', 'Question::kDiffers, kind)', 'Question::kGone, kind)', 'at += kEntrySyncFileViewIds;');
   assert.match(card, /const bool paused = state\.on && \(state\.paused \|\| link_state\.move_unconfirmed\);\n\s*if \(!paused\) \{/, 'no question while the link is');
   assert.doesNotMatch(card, /\.left\b|\.value\b/, 'the files and values are named by the core\'s texts');
 });
@@ -69,8 +69,8 @@ test('each button answers for the entries that are drawn above it', () => {
 test('the focus stays on the control that has it, or goes to the switch, and an answer says what it is for', () => {
   const ids = ['Switch', 'UseOthers', 'UseHere', 'Remove', 'PutBack'].map(name => `kEntrySync${name}ViewId`);
   const numbers = ids.map(id => read('chromium/crescent/workspace_commands.h').match(new RegExp(`inline constexpr int ${id} = (\\d+);`))[1]);
-  assert.deepEqual(numbers.map(Number), [2248, 2249, 2250, 2251, 2252], 'the switch, then the four of a file');
-  assert.match(read('chromium/crescent/workspace_commands.h'), /kEntrySyncFileViewIds = 4;\ninline constexpr int kEntrySyncLastViewId = 2260;/, 'three files');
+  assert.deepEqual(numbers.map(Number), [2248, 2249, 2250, 2251, 2252], 'the switch, then the four of a kind');
+  assert.match(read('chromium/crescent/workspace_commands.h'), /kEntrySyncFileViewIds = 4;\ninline constexpr int kEntrySyncLastViewId = 2272;/, 'six kinds');
   assert.match(body(settings, 'void EntrySyncButton('), /button->SetID\(id\);\n\s*button->GetViewAccessibility\(\)\.SetDescription\(base::UTF8ToUTF16\(sync::EntryAnswerDescription\(asked\)\)\);/);
   inOrder(card, 'Bool(card, kEntrySyncSwitchName', 'toggle->SetID(kEntrySyncSwitchViewId);');
   inOrder(settings, 'for (int id = kEntrySyncSwitchViewId; id <= kEntrySyncLastViewId; ++id) {', 'moved ? nullptr : body_->GetViewByID(id);', 'if (control && control->HasFocus()) entry_sync_focused = id;', 'body_->RemoveAllChildViews();',
@@ -127,7 +127,7 @@ test('one token for each pass: every task of it has it, and it is set when the g
   const out = body(host, 'void EntrySyncHost::CarryOut(', '\n}\n');
   for (const call of [/still_wanted = \[cancel = cancel_\] \{ return !cancel->data\.load\(\); \};/, /options_\.call\.Run\(std::move\(still_wanted\), /, /config->ReadEntries\([^\n]*, cancel_, /, /config->WriteEntries\([^\n]*, cancel_, /, /config->NoteEntrySend\([^\n]*, cancel_, /]) assert.match(out, call);
   assert.doesNotMatch(body(out, 'config->ChangeEntryNotes(', ';\n'), /cancel_/, 'what became of a command is noted all the same');
-  inOrder(out, 'if (!task.file.empty()) still_wanted = ConfigEntryStillSends(config->config_folder(), task.file, task.folder, task.marker, task.change.step, cancel_, commands_);', 'options_.call.Run(');
+  inOrder(out, 'if (!task.file.empty()) still_wanted = ConfigEntryStillSends(config->config_folder(), task.file, task.folder, task.marker, task.change.step, cancel_, commands_, task.modes);', 'options_.call.Run(');
 });
 
 test('the token is looked at right before the exchange, and by the vault right before a command is made', () => {
@@ -156,7 +156,7 @@ test('a write is made and recorded on the config folder\'s sequence, and so is t
   inOrder(look, 'EntriesProblem(', 'cancel->data.load()', 'ReadConfigEntries(options_.config_folder, file, notes_file, known, &saves_, cancel.get(), CommandsFor(file))');
   const write = body(service, 'ConfigEntriesWritten WriteEntries(std::string file', '\n  }\n\n');
   inOrder(write, 'EntriesProblem(', 'WriteConfigEntries(options_.config_folder, file, notes_file, read, steps, cancel.get(), CommandsFor(file))', 'NoteWrite(', 'config::HistorySource::kSync');
-  inOrder(body(service, 'ConfigEntryNotes NoteEntrySend(std::string file', '\n  }\n\n'), 'EntriesProblem(', 'commands = CommandsFor(file);', 'NoteConfigEntrySend(options_.config_folder, file, notes_file, checkpoint, read_from, change, cancel.get(), commands)', 'noted.commands = std::move(commands);');
+  inOrder(body(service, 'ConfigEntryNotes NoteEntrySend(std::string file', '\n  }\n\n'), 'EntriesProblem(', 'commands = CommandsFor(file);', 'NoteConfigEntrySend(options_.config_folder, file, notes_file, checkpoint, read_from, change, cancel.get(), commands, modes_from)', 'noted.commands = std::move(commands);');
   assert.match(body(service, 'void ConfigService::NoteEntrySend(', '\n}\n'), /worker_\.AsyncCall\(&Worker::NoteEntrySend\)/);
   assert.match(body(service, 'void ConfigService::WriteEntries(', '\n}\n'), /worker_\.AsyncCall\(&Worker::WriteEntries\)/);
   assert.match(service, /persons_folder_elsewhere[^\n]*\n?[^\n]*return/, 'refused there too, whoever asks');
@@ -180,7 +180,7 @@ test('menus.toml is read with the commands as they are on the disk, and an entry
 
 test('where a menu entry came from is known at every load, and again after every look at the notes', () => {
   assert.match(service, /arrived = ArrivedNow\(output\.merged, overlay->output\.merged\);/);
-  for (const from of ['ConfigEntriesRead ReadEntries(std::string file', 'ConfigEntriesWritten WriteEntries(std::string file']) inOrder(body(service, from, '\n  }\n\n'), 'KeepCheckpoint(notes_file, ', 'ReloadAfterChange(file);', 'LookAtArrivals();');
+  for (const from of ['ConfigEntriesRead ReadEntries(std::string file', 'ConfigEntriesWritten WriteEntries(std::string file']) inOrder(body(service, from, '\n  }\n\n'), 'KeepCheckpoint(notes_file, ', 'ReadAfterEntries(file, ', 'LookAtArrivals();');
   assert.match(service, /options\.entry_notes_file = user_data_dir\.AppendASCII\(kEntryNotesFileName\);/);
   const known = body(entries, 'std::set<std::string> ArrivedConfigMenuNodes(', '\n}\n');
   assert.match(known, /known \? &notes : nullptr/, 'notes that cannot be read, or are not the last ones: every node counts');
@@ -193,4 +193,26 @@ test('a row that came from another computer is asked about when it is listed and
   assert.equal(bar.match(/menus_resolved\(\)/g), null, 'the bar reads the menus in use only');
   inOrder(body(entryFile, 'void MenuFileEntries::Apply() {', '\n}\n'), 'MenusInUse(*resolved, service_->arrived_menu_nodes(), Commands())', 'subscribers_.Notify();');
   assert.match(entryFile, /file != config::kMenusFileName && file != config::kCommandsFileName/, 'and again when a command changes');
+});
+
+test('a mode that came, changed or went is read as an edit of its file is, and the history has each file', () => {
+  inOrder(body(service, 'void ReadAfterEntries(const std::string& file, bool written) {'), 'if (file != sync::kEntryModesFile) {', 'if (FileChanged(file)) ReloadAfterChange(file);', '} else if (written || ', 'Reload(/*only_changed=*/true);');
+  const write = body(service, 'ConfigEntriesWritten WriteEntries(std::string file', '\n  }\n\n');
+  inOrder(write, 'result.removed ? std::nullopt : std::optional<std::string>(result.text), config::HistorySource::kSync', 'for (const auto& [name, result] : written.files) note(name, result);', 'ReadAfterEntries(file, written.result.outcome == sync::EntryWrite::kWritten);');
+  // Which mode is on stays on each computer: nothing of entry sync turns one on or off.
+  assert.doesNotMatch(host + entries, /SetActiveMode|SwitchMode|active_mode/);
+});
+
+test('one mode whose write was cut short holds no other', () => {
+  const write = body(entries, 'ConfigEntriesWritten WriteConfigEntries(', '\n}\n');
+  assert.match(write, /written\.result\.settled = !on_disk\.intents\.contains\(file\);/);
+  assert.doesNotMatch(write, /AnyUnsettled/);
+  const read = body(entries, 'ConfigEntriesRead ReadConfigEntries(', '\n}\n');
+  inOrder(read, 'if (opened == fs::OpenResult::kMissing) {', 'AnyUnsettled(read.notes, file)', 'std::string not_marked;', 'SettleModeFiles(', '&read.set_aside, &not_marked)');
+});
+
+test('the modes/ of the read goes with every look before a send', () => {
+  assert.match(host, /NoteEntrySend\(task\.file, options_\.notes_file, task\.checkpoint, task\.folder, task\.modes, /);
+  assert.match(entries, /EntrySendHolds\([^\n]*modes_from\)/);
+  assert.match(entries, /EntryLastLook\([^\n]*modes_from\)/);
 });

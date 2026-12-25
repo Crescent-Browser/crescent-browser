@@ -17,6 +17,7 @@
 //   * another folder that gets the place at any call of a look or a write keeps its marker and its file, and the next look knows it for another one;
 //   * the saves that are listed are the newest twenty, and their folder is read again only when it changed;
 //   * what was written is in the history as sync's change; a read or a write that was given up is not made; a step that only sends makes no folder;
+//   * all modes are read and written together, each file by itself: one that comes makes modes/, the one that is on changes in place, and one that goes is kept and turned off;
 //   * the nine settings that sync arrive with a mode on, in a real reload: no hook and no template runs, and appearance.mode runs both.
 // What the core does with files at every stop and failure is entry_files_test.cc's. Everything lives in temporary folders, with a HOME of its own.
 #include <unistd.h>
@@ -197,7 +198,7 @@ struct World {
     change.kind = sync::EntryNoteChange::Kind::kSend;
     change.step = step;
     std::optional<crescent::ConfigEntryNotes> got;
-    service->NoteEntrySend(file, NotesFile(), Known().checkpoint, read.file.folder, std::move(change), std::move(cancel), base::BindLambdaForTesting([&](crescent::ConfigEntryNotes noted) { got = std::move(noted); }));
+    service->NoteEntrySend(file, NotesFile(), Known().checkpoint, read.file.folder, read.file.modes, std::move(change), std::move(cancel), base::BindLambdaForTesting([&](crescent::ConfigEntryNotes noted) { got = std::move(noted); }));
     Check(WaitUntil([&] { return got.has_value(); }), "an answer to the look before a send arrives");
     return got.value_or(crescent::ConfigEntryNotes());
   }
@@ -397,11 +398,12 @@ void WhatIsLeftAlone() {
     w.Start(std::move(options));
     LeftAlone(w, "the config folder of another run");
   }
-  {
+  for (const char* const file : {"links.toml", "modes/focus.toml"}) {  // (a mode is read with the others, as "modes")
     World w;
     Write(w.File(), kOld);
     w.Start(w.Options());
-    LeftAlone(w, "a file whose entries do not sync", "links.toml");
+    const ConfigEntriesRead read = w.ReadFile(file);
+    Check(!read.problem.empty() && !read.settled, std::string("a file whose entries do not sync by themselves: ") + file);
   }
 }
 
@@ -568,6 +570,83 @@ ConfigEntriesKnown At(ConfigEntriesKnown known, const std::string& vault, std::v
   known.place->device = "device";
   known.place->told = std::move(told);
   return known;
+}
+
+// Every mode in one look and one write.
+void TheModesArriveAndGo() {
+  constexpr char kModes[] = "modes";
+  constexpr char kFocusKey[] = "cfg.mode.focus";
+  constexpr char kDeepKey[] = "cfg.mode.deep";
+  const auto value = [](const std::string& title) { return "{\"settings\":{\"appearance\":{\"tab_size\":\"large\"}},\"title\":\"" + title + "\"}"; };
+  World w;
+  const base::FilePath modes = w.Config().AppendASCII(kModes), focus = modes.AppendASCII("focus.toml"), deep = modes.AppendASCII("deep.toml");
+  w.Start(w.Options());
+  const ConfigEntriesRead none = w.ReadFile(kModes);
+  Check(none.problem.empty() && none.settled && none.file.state == sync::EntryFileState::kNotThere && !base::PathExists(w.Config()), "no folder, no modes, and none is made");
+  const ConfigEntriesWritten first = w.WriteSteps(none, w.Plan(none, {{kFocusKey, value("Focus")}}), kModes);
+  Check(first.problem.empty() && first.result.outcome == sync::EntryWrite::kWritten && first.result.settled && first.files.size() == 1 && first.files.contains("modes/focus.toml"), "a mode comes");
+  Check(Read(focus).starts_with("# modes/focus.toml\n# This mode came from another") && Read(focus).ends_with("\n\ntitle = \"Focus\"\n\n[settings.appearance]\ntab_size = \"large\"\n"), "with its own file: " + Read(focus));
+  int mode = 0;
+  Check(base::GetPosixFilePermissions(focus, &mode) && mode == 0600 && base::GetPosixFilePermissions(modes, &mode) && mode == 0700, "for the person alone");
+  Check(w.service->modes().size() == 1 && w.service->active_mode_id().empty(), "the service has it by the time it answers, and does not turn it on");
+
+  // It is on, the person has written into its file, and there is another one that cannot be read.
+  Check(w.service->SetActiveMode("focus"), "it can be turned on");
+  Write(focus, "# mine\n" + Read(focus));
+  Write(deep, "title = \n");
+  w.service->ReloadAll();
+  const ConfigEntriesRead read = w.ReadFile(kModes);
+  Check(read.settled && read.file.Usable() && read.modes.size() == 2 && read.file.listing.here.contains(kDeepKey) && read.file.listing.here.at(kDeepKey).problem == sync::kEntryHasMistake &&
+            read.file.listing.here.contains(kFocusKey) && read.file.listing.here.at(kFocusKey).problem.empty(),
+        "a mistake in one holds that one alone");
+  sync::EntryStep step;
+  step.key = kFocusKey;
+  step.action = sync::EntryStep::Action::kTake;
+  step.value = value("Focused");
+  step.here = Version(value("Focus"));
+  step.record = Version(step.value);
+  step.note.base = step.record;
+  const ConfigEntriesWritten changed = w.WriteSteps(read, {step}, kModes);
+  Check(changed.result.outcome == sync::EntryWrite::kWritten && Read(focus).starts_with("# mine\n") && Read(focus).find("title = \"Focused\"") != std::string::npos && Read(deep) == "title = \n", "one value changes, and no other file: " + Read(focus));
+  Check(w.service->active_mode_id() == "focus" && w.service->active_mode() && w.service->active_mode()->title == "Focused", "the mode that is on stays on, and is the new one");
+  Check(w.Copies("replaced/modes").size() == 1 && w.Copies("modes").size() == 1 && !w.Copies("modes").empty() && w.Copies("modes").front().starts_with("focus.toml:# mine\n"), "the old one is kept");
+
+  // Right before a send: the file, and the modes/ it is in.
+  const ConfigEntriesRead again = w.ReadFile(kModes);
+  step.action = sync::EntryStep::Action::kSend;
+  step.here = Version(value("Focused"));
+  Check(!w.NoteSend(again, step, "modes/focus.toml").changed, "what was read may go");
+  const std::string text = Read(focus);
+  Check(base::Move(modes, w.Home().AppendASCII("away")) && Write(focus, text), "another modes/ with the same file");
+  const crescent::ConfigEntryNotes late = w.NoteSend(again, step, "modes/focus.toml");
+  Check(late.problem.empty() && late.changed, "and not from another modes/");
+  Check(base::DeletePathRecursively(modes) && base::Move(w.Home().AppendASCII("away"), modes), "back in its place");
+
+  // It goes: kept, and off after the moment that an editor gets. A write of the other mode was cut short, and cannot be settled while its file cannot be read. That holds the other one alone.
+  crescent::fs::OpenResult opened = crescent::fs::OpenResult::kFailed;
+  sync::EntryNotes cut = w.Kept();
+  cut.intents["modes/deep.toml"] = sync::EntryIntent{Version("old"), Version("new"), ".crescent-tmp-0123456789abcdef", {{kDeepKey, Version(value("Deep"))}}, "", "", w.Config().value(),
+                                                     sync::EntryFolderId(crescent::fs::Folder::Open(modes.value(), &opened))};
+  w.Keep(std::move(cut));
+  const ConfigEntriesRead last = w.ReadFile(kModes);
+  Check(last.problem.empty() && last.settled && last.notes.intents.size() == 1, "one mode that is not settled is no problem of the look");
+  step.action = sync::EntryStep::Action::kRemove;
+  step.value.clear();
+  step.record = sync::kEntryDeleted;
+  step.note = sync::EntryNote{sync::kEntryDeleted};
+  const ConfigEntriesWritten removed = w.WriteSteps(last, {step}, kModes);
+  Check(removed.result.outcome == sync::EntryWrite::kWritten && removed.files.contains("modes/focus.toml") && removed.files.at("modes/focus.toml").removed && !base::PathExists(focus) && base::PathExists(deep), "a mode goes");
+  Check(w.Copies("replaced/modes").size() == 2, "and its file is kept");
+  Check(w.Kept().intents.size() == 1 && w.Kept().intents.contains("modes/deep.toml") && Read(deep) == "title = \n", "with the other one still open");
+  Check(WaitUntil([&] { return w.service->active_mode_id().empty(); }), "a mode that is gone is off, as when the person deletes the file");
+
+  // modes/ that is a link is left alone. (With a write that is still open it would be said that this one waits.)
+  sync::EntryNotes done = w.Kept();
+  done.intents.clear();
+  w.Keep(std::move(done));
+  Check(base::Move(modes, w.Home().AppendASCII("away")) && base::CreateSymbolicLink(w.Home().AppendASCII("away"), modes), "a linked modes/");
+  const ConfigEntriesRead linked = w.ReadFile(kModes);
+  Check(linked.problem.empty() && linked.file.state == sync::EntryFileState::kNotPlain && !linked.file.Usable(), "is not read");
 }
 
 // The marker and the notes, which belong together.
@@ -1409,6 +1488,7 @@ int main(int argc, char** argv) {
   SettingsWritesInBetween();
   TheCommandsAreReadFirst();
   WhatIsHeldChangesNothing();
+  TheModesArriveAndGo();
   WhatIsLeftAlone();
   CutShort();
   TheNotesOnTheDiskCount();

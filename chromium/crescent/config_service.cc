@@ -1703,10 +1703,12 @@ class ConfigService::Worker {
     if (!ConfigEntryAdapter(file)) return file + " has no entries that sync";
     // A second name that a crash left on the file would read as a hard link.
     RemoveOwnLeftovers();
-    return LinkProblem(file, MakeFingerprint(UserPath(file)));
+    // (A modes/ that is a link, or is no folder, is said by the pass itself, and so is each mode that is one.)
+    return LinkProblem(file, file == sync::kEntryModesFile ? Fingerprint() : MakeFingerprint(UserPath(file)));
   }
 
-  // What menus.toml is read with. commands.jsonc is read first when it was edited since: a menu entry must not be sent by what its command was a moment ago.
+  // What menus.toml and layout.toml are read with: a click of a widget can name a command too. commands.jsonc is read first when it was edited since: an entry must not be sent by what its command
+  // was a moment ago.
   sync::EntryCommands CommandsFor(const std::string& file) {
     sync::EntryCommands commands;
     if (!ReadWithCommands(file)) return commands;
@@ -1721,6 +1723,14 @@ class ConfigService::Worker {
   void KeepCheckpoint(const base::FilePath& notes_file, const std::string& problem, const sync::EntryNotes& notes) {
     entry_notes_file_ = notes_file;
     if (problem.empty() && !notes.id.empty()) entry_checkpoint_ = sync::EntryCheckpoint{notes.id, notes.count};
+  }
+  // Reads again what a call for `file` changed on the disk, as an edit of it is read.
+  void ReadAfterEntries(const std::string& file, bool written) {
+    if (file != sync::kEntryModesFile) {
+      if (FileChanged(file)) ReloadAfterChange(file);
+    } else if (written || (!modes_stamp_.empty() && ModesStamp(ListModes()) != modes_stamp_)) {  // (without a modes/ there was no stamp, and the first mode makes the folder)
+      Reload(/*only_changed=*/true);
+    }
   }
   void LookAtArrivals() {
     const Entry& menus = entries_[config::kMenusFileName];
@@ -1738,7 +1748,7 @@ class ConfigService::Worker {
     }
     ConfigEntriesRead read = ReadConfigEntries(options_.config_folder, file, notes_file, known, &saves_, cancel.get(), CommandsFor(file));
     KeepCheckpoint(notes_file, read.problem, read.notes);
-    if (FileChanged(file)) ReloadAfterChange(file);  // settling can put a save of the person's back
+    ReadAfterEntries(file, /*written=*/false);  // settling can put a save of the person's back
     LookAtArrivals();
     return read;
   }
@@ -1752,14 +1762,20 @@ class ConfigService::Worker {
     }
     ConfigEntriesWritten written = WriteConfigEntries(options_.config_folder, file, notes_file, read, steps, cancel.get(), CommandsFor(file));
     KeepCheckpoint(notes_file, written.problem, written.notes);
-    if (history_ && written.result.outcome == sync::EntryWrite::kWritten) history_->NoteWrite(file, written.result.text, config::HistorySource::kSync);
-    if (FileChanged(file)) ReloadAfterChange(file);
+    if (history_) {
+      auto note = [this](const std::string& name, const sync::EntryWriteResult& result) {
+        if (result.outcome == sync::EntryWrite::kWritten) history_->NoteWrite(name, result.removed ? std::nullopt : std::optional<std::string>(result.text), config::HistorySource::kSync);
+      };
+      if (file != sync::kEntryModesFile) note(file, written.result);
+      for (const auto& [name, result] : written.files) note(name, result);
+    }
+    ReadAfterEntries(file, written.result.outcome == sync::EntryWrite::kWritten);
     LookAtArrivals();
     return written;
   }
 
-  ConfigEntryNotes NoteEntrySend(std::string file, base::FilePath notes_file, std::optional<sync::EntryCheckpoint> checkpoint, std::optional<fs::Identity> read_from, sync::EntryNoteChange change,
-                                 scoped_refptr<ConfigEntriesCancel> cancel) {
+  ConfigEntryNotes NoteEntrySend(std::string file, base::FilePath notes_file, std::optional<sync::EntryCheckpoint> checkpoint, std::optional<fs::Identity> read_from,
+                                 std::optional<fs::Identity> modes_from, sync::EntryNoteChange change, scoped_refptr<ConfigEntriesCancel> cancel) {
     DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
     if (std::string problem = EntriesProblem(file); !problem.empty()) {
       ConfigEntryNotes refused;
@@ -1767,7 +1783,7 @@ class ConfigService::Worker {
       return refused;
     }
     sync::EntryCommands commands = CommandsFor(file);
-    ConfigEntryNotes noted = NoteConfigEntrySend(options_.config_folder, file, notes_file, checkpoint, read_from, change, cancel.get(), commands);
+    ConfigEntryNotes noted = NoteConfigEntrySend(options_.config_folder, file, notes_file, checkpoint, read_from, change, cancel.get(), commands, modes_from);
     noted.commands = std::move(commands);
     KeepCheckpoint(notes_file, noted.problem, noted.notes);
     return noted;
@@ -4291,11 +4307,12 @@ void ConfigService::NoteEntrySend(const std::string& file,
                                   const base::FilePath& notes_file,
                                   const std::optional<sync::EntryCheckpoint>& checkpoint,
                                   const std::optional<fs::Identity>& read_from,
+                                  const std::optional<fs::Identity>& modes_from,
                                   sync::EntryNoteChange change,
                                   scoped_refptr<ConfigEntriesCancel> cancel,
                                   base::OnceCallback<void(ConfigEntryNotes)> callback) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
-  worker_.AsyncCall(&Worker::NoteEntrySend).WithArgs(file, notes_file, checkpoint, read_from, std::move(change), std::move(cancel)).Then(std::move(callback));
+  worker_.AsyncCall(&Worker::NoteEntrySend).WithArgs(file, notes_file, checkpoint, read_from, modes_from, std::move(change), std::move(cancel)).Then(std::move(callback));
 }
 
 void ConfigService::WriteEntries(const std::string& file,

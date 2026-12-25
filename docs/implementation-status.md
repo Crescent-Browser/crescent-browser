@@ -1,5 +1,65 @@
 # Implementation status — 2026-11-13
 
+## Entry sync: panels, widgets and modes (2026-12-24, `docs/plans/v0.2/entry-sync.md` row 7, branch `v0.2/entry-sync-layout`)
+
+**The layout of mods and the modes sync now, under the same switch.** It is built on row 6. **Nothing of it was built with Chromium, no smoke of the browser ran, and the live check never ran.** Of `packages/protocol/`, only section 6.15 changed, with its vector and the check in the JavaScript reference. `crescent_sync.h` did not change.
+
+**What was built.**
+- **Panels and widgets** (`MakeLayoutAdapter` in `native/core/sync/entry_tables.{h,cc}`, pure). Each `[panel.<id>]` is `cfg.panel.<id>`, each `[widget.<id>]` is `cfg.widget.<id>`.
+- **`open_at_start` stays on each computer.** It is in no value and no hash, a record that has it is refused, and an update keeps the one of this file with its comment. SPEC 6.15 says so now.
+- **Modes** (`native/core/sync/entry_modes.{h,cc}`). Each `modes/<id>.toml` is `cfg.mode.<id>`, and its value is the whole file. Each has its own read, write, copy and intent. A mode that cannot be read, is a link or has a name in capital letters holds itself only.
+- **A mode's file goes with its entry** (`RemoveEntryFile`). It is moved to `config-backups/replaced/`. A save that comes in between gets its name back.
+- **A `modes/` that is missing is not a removal.** All modes wait, and Settings says so. An empty `modes/` counts: Crescent then asks about each.
+- **The browser** treats all modes as one file named `modes` in the passes. What changed is read as an edit of the files, so the mode that is on is updated in place, or goes off when it was removed. The history has each file.
+- **The card** has a line and the questions for six kinds.
+
+**What is held, and why.**
+- A widget with `exec`: it names a program. It is not sent, not taken, and not removed from elsewhere.
+- A mode with a setting that is not one of the nine, or with a widget that is no mod's line and not `hidden`. The whole mode stays.
+- A mode or a table with anything that its reader ignores or refuses. So a field that a later version would run does not arrive unseen.
+- A text or a name that looks like a secret.
+- A mode has no command, hook, key or script, and a widget that travels has no `on_click`. So nothing that arrives here can start a program, and `EntryNotes::arrived` is not needed for them. An arrival never turns a mode on.
+
+**Checks.**
+- `crescent_sync_entry_modes` (new): random files, a stop and a failure at every step of a write and of a removal, a `modes/` that is replaced between two steps, names in capital letters, 32 modes.
+- `crescent_sync_entry_tables`: the layout's refusals, random layouts, `open_at_start` with its comment.
+- `crescent_sync_entry_hosts`: two and three computers with real files over a real Hub, the layout and the modes in the seeded runs, a folder that goes and comes back, an edit between the look and the send, one mode that cannot be written beside others that can.
+- `crescent_sync_vectors` and the JavaScript tests: a panel's record with `open_at_start`.
+- `config_sync_files_smoke`, `config_entries_smoke` and `entry_sync_smoke` have new parts. **They were not run.** They and every browser file that changed but `settings_view.cc` were type-checked with Chromium's own headers, with stand-ins for the generated ones.
+- `tests/entry_sync_wiring.test.mjs` holds the lines that no smoke reaches.
+- `tools/chromium-entry-sync-live-smoke.mjs` has five new checks: `panelArrives`, `widgetStays`, `modeArrives`, `modeIsOn`, `modeGoes`. Only its syntax was checked.
+
+**Cuts and limits.**
+- **A mode that is written with dotted keys or on one line in braces** is not changed here ("Written in a way Crescent does not change"). It is still sent.
+- **One quiet time for all modes.** While one of them is being edited, the others wait too.
+- **`modes/` as a link does not sync.**
+- **A renamed mode is one that is gone and one that is new.** The first is asked about.
+- **A panel that is removed elsewhere** takes this computer's `open_at_start` with it.
+- **If `modes/` is replaced while a file in it is written**, a save that stayed in the old folder is not told about.
+- **Several modes saved twice in one look**: one is told in words, all are in the list of saves.
+- **Each round asks the vault for the rows of each of five files.**
+- **A mod that is not on the other computer**: its panel or line is in the file there, and nothing is shown.
+
+**After the review (2026-12-24).**
+- **A mode whose write was cut short holds no other mode.** Before, the browser wrote no mode at all while one was not settled.
+- **A file that was renamed by its case alone** (`focus.toml` to `Focus.toml`) after the look is not written and not taken away. The name is read once more right before. Between that and the exchange the disk has no way to ask.
+- **A mode's file that the person moves back** after a stop in the middle of a removal is not removed again. It is asked about. So a stop right before the file was taken away leads to a question too: the two look the same.
+- **What stays on this computer is never a question** and is never removed or replaced from elsewhere: a program, something local, a secret. Before, "Use the others'" could replace a widget with `exec`. A secret is also named before a mistake, because a question shows the value. One thing comes as ever: a newer version of an entry that was not changed here, unless it would name a program itself.
+- **`widget = 1` in `layout.toml` holds the widgets only**, and `panel = 1` the panels.
+- **Two changes that only work together**, such as two panels that change their mods, are not held for a third that cannot be edited.
+- **An entry that was just removed** does not count as synced any more.
+- The limits that stay are in `docs/plans/v0.2/entry-sync.md`, section 5.2.
+
+**To look at in a real build.**
+- the card with questions for all six kinds, in light, dark and narrow windows, and that a button keeps the focus;
+- a mode that is on while an update of it arrives: Settings, the pill, the sidebar;
+- the mode that is on, removed elsewhere: it goes off after about a second, and the status line says so;
+- an open panel whose side or width changes on the other computer;
+- an undo in Changes of a mode that sync removed or made;
+- a folder `modes/` that a dotfiles tool swaps while Crescent runs.
+
+**What later rows need.** Row 7 is the last of the plan. `EntryModeHands` and `ReadModeFiles` are the pattern for a kind with one file for each entry, such as SuperBoosts without a script.
+
 ## Entry sync: rules and menus (2026-12-24, `docs/plans/v0.2/entry-sync.md` row 6, branch `v0.2/entry-sync-rules`)
 
 **Rules and menus sync now, under the same switch.** It is built on row 5. **Nothing of it was built with Chromium, no smoke of the browser ran, and the live check never ran.** `packages/protocol/` and `crescent_sync.h` did not change.

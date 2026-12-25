@@ -20,6 +20,7 @@
 #include "crescent/config_sync_files.h"
 #include "crescent/link_file_routes.h"
 #include "crescent/workspace_prefs.h"
+#include <native/core/config/layout_map.h>
 #include <native/core/config/menus_map.h>
 #include <native/core/config/rules_map.h>
 #include <native/core/config/settings_map.h>
@@ -69,16 +70,19 @@ class NotesFile {
   fs::Folder folder_;
 };
 
-// Moves what a write left beside the file into config-backups/ of `folder`, the open config folder, which outlives this. `told` gets the sentence when it is a save of the person's.
+// Moves what a write left beside the file into config-backups/ of `folder`, the open config folder. It is in `from`, the open modes/, for a mode, and else (null) in `folder`. `told` gets the
+// sentence when it is a save of the person's.
+bool MoveAside(const base::FilePath& config_folder, const std::string& file, const fs::Folder& folder, const fs::Folder* from, const std::string& name, sync::EntryAside what, std::string* told) {
+  const bool save = what == sync::EntryAside::kSave;
+  const std::string where = MoveToConfigBackups(config_folder, name, file, save ? ConfigMoved::kSave : ConfigMoved::kReplaced, base::Time::Now(), &folder, from);
+  if (save && !where.empty()) {
+    *told = sync::EntryFileShown(file) + " was saved twice while a change from your other computers was written, and Crescent cannot be sure which save is the later. One is in place, and the other is " + where;
+  }
+  return !where.empty();
+}
+// `folder` outlives this.
 sync::SetEntryAside Aside(const base::FilePath& config_folder, const std::string& file, const fs::Folder& folder, std::string* told) {
-  return [config_folder, file, &folder, told](const std::string& name, sync::EntryAside what) {
-    const bool save = what == sync::EntryAside::kSave;
-    const std::string where = MoveToConfigBackups(config_folder, name, file, save ? ConfigMoved::kSave : ConfigMoved::kReplaced, base::Time::Now(), &folder);
-    if (save && !where.empty()) {
-      *told = file + " was saved twice while a change from your other computers was written, and Crescent cannot be sure which save is the later. One is in place, and the other is " + where;
-    }
-    return !where.empty();
-  };
+  return [config_folder, file, &folder, told](const std::string& name, sync::EntryAside what) { return MoveAside(config_folder, file, folder, /*from=*/nullptr, name, what, told); };
 }
 
 std::string FreshId() { return base::ToLowerASCII(base::HexEncode(base::RandBytesAsVector(16))); }
@@ -176,6 +180,28 @@ sync::MarkEntryFolder Marks(const base::FilePath& config_folder, const fs::Folde
   };
 }
 
+bool IsModes(const std::string& file) { return file == sync::kEntryModesFile; }
+
+// What is done for each mode while all of them are looked at or written. `folder`, `kept`, `cancel` and the two texts outlive it. (More than one mode with two saves in one look: the last is told, and
+// every one of them is listed, ConfigSaves.)
+sync::EntryModeHands ModeHands(const base::FilePath& config_folder, const fs::Folder& folder, const NotesFile& kept, const ConfigEntriesCancel* cancel, std::string* told, std::string* problem) {
+  sync::EntryModeHands hands;
+  hands.keep_copy = [config_folder, &folder](const std::string& file) { return KeepConfigCopy(config_folder, file, base::Time::Now(), &folder).Ok(); };
+  hands.set_aside = [config_folder, &folder, told](const fs::Folder& modes, const std::string& file, const std::string& name, sync::EntryAside what) {
+    return MoveAside(config_folder, file, folder, &modes, name, what, told);
+  };
+  hands.save_notes = [&kept](sync::EntryNotes* next) { return kept.Save(next); };
+  hands.still_wanted = [cancel] { return !GivenUp(cancel); };
+  hands.mark = Marks(config_folder, folder, problem);
+  return hands;
+}
+
+// A write of this file was begun, or of any mode, and what became of it is not known yet. Only for a folder that is not there: in one that is, each mode waits for itself (kEntryUnsettled).
+bool AnyUnsettled(const sync::EntryNotes& notes, const std::string& file) {
+  if (!IsModes(file)) return notes.intents.contains(file);
+  return std::ranges::any_of(notes.intents, [](const auto& intent) { return intent.first.starts_with(sync::kEntryModesFolder); });
+}
+
 // Only the notes that the checkpoint vouches for are changed, and only what was saved is given back.
 ConfigEntryNotes ChangeCheckedNotes(const base::FilePath& notes_file, const std::optional<sync::EntryCheckpoint>& checkpoint, const std::function<void(sync::EntryNotes*)>& change) {
   ConfigEntryNotes changed;
@@ -238,10 +264,13 @@ std::unique_ptr<sync::EntryAdapter> ConfigEntryAdapter(const std::string& file, 
   if (file == config::kSettingsFileName) return sync::MakeSettingsAdapter();
   if (file == config::kRulesFileName) return sync::MakeRulesAdapter(FileRouteNormalizer());
   if (file == config::kMenusFileName) return sync::MakeMenusAdapter(std::move(commands));
+  if (file == config::kLayoutFileName) return sync::MakeLayoutAdapter(std::move(commands));
+  if (IsModes(file)) return sync::MakeModesAdapter(FileRouteNormalizer());
+  if (const std::string id = sync::EntryModeId(file); !id.empty()) return sync::MakeModeAdapter(id, FileRouteNormalizer());
   return nullptr;
 }
 
-bool ReadWithCommands(const std::string& file) { return file == config::kMenusFileName; }
+bool ReadWithCommands(const std::string& file) { return file == config::kMenusFileName || file == config::kLayoutFileName; }
 
 std::optional<sync::EntryCheckpoint> ReadEntryCheckpoint(const PrefService* local_state) {
   if (!local_state || !local_state->FindPreference(kEntrySyncPref)) return std::nullopt;
@@ -268,11 +297,11 @@ ConfigEntriesRead ReadConfigEntries(const base::FilePath& config_folder, const s
                                     const ConfigEntriesCancel* cancel, const sync::EntryCommands& commands) {
   ConfigEntriesRead read;
   const std::unique_ptr<sync::EntryAdapter> adapter = ConfigEntryAdapter(file, commands);
-  if (!adapter) {
+  if (!adapter || !sync::EntryModeId(file).empty()) {  // (one mode alone is only looked at before a send)
     read.problem = file + kNoAdapter;
     return read;
   }
-  if (known.place) read.saves = saves->List(config_folder, file);
+  if (known.place) read.saves = IsModes(file) ? saves->ListOfFolder(config_folder, file) : saves->List(config_folder, file);
   const NotesFile kept(notes_file);
   read.problem = kept.Load(&read.notes);
   if (!read.problem.empty()) return read;
@@ -288,7 +317,7 @@ ConfigEntriesRead ReadConfigEntries(const base::FilePath& config_folder, const s
       read.notes_lost = true;
       break;
   }
-  // Before anything is changed for it: the folder at the path is the very one that the write was begun in.
+  // Before anything is changed for it: the folder at the path is the very one that the write was begun in. (Of a mode the notes know its modes/, and sync::SettleModeFiles looks at that.)
   if (const auto intent = read.notes.intents.find(file); intent != read.notes.intents.end() && intent->second.folder == config_folder.value()) {
     fs::OpenResult opened = fs::OpenResult::kFailed;
     const fs::Folder folder = fs::Folder::Open(config_folder.value(), &opened);
@@ -321,7 +350,7 @@ ConfigEntriesRead ReadConfigEntries(const base::FilePath& config_folder, const s
   }
   if (opened == fs::OpenResult::kMissing) {
     // No folder yet: no file. With an intent there was one, and it may come back with what the write left.
-    read.settled = !read.notes.intents.contains(file);
+    read.settled = !AnyUnsettled(read.notes, file);
     if (read.settled) read.file.state = sync::EntryFileState::kNotThere;
     else read.problem = kFolderGone;
     return read;
@@ -331,6 +360,12 @@ ConfigEntriesRead ReadConfigEntries(const base::FilePath& config_folder, const s
     return read;
   }
   const sync::providers::OpenSslCrypto crypto;
+  if (IsModes(file)) {
+    std::string not_marked;  // that holds the mode it was for, with its own reason, and is no problem of the others: a write and a send look at the marker themselves
+    read.settled = sync::SettleModeFiles(folder, config_folder.value(), crypto.table(), FileRouteNormalizer(), ModeHands(config_folder, folder, kept, cancel, &read.set_aside, &not_marked), &read.notes);
+    if (read.settled) read.file = sync::ReadModeFiles(folder, FileRouteNormalizer(), read.notes, known.rows.value_or(std::vector<std::string>()), &read.modes);
+    return read;
+  }
   read.settled = sync::SettleEntryFile(folder, config_folder.value(), crypto.table(), *adapter, Aside(config_folder, file, folder, &read.set_aside), [&kept](sync::EntryNotes* next) { return kept.Save(next); }, &read.notes,
                                        [cancel] { return !GivenUp(cancel); }, Marks(config_folder, folder, &read.problem));
   if (read.settled) read.file = sync::ReadEntryFile(folder, *adapter);
@@ -351,7 +386,7 @@ ConfigEntriesWritten WriteConfigEntries(const base::FilePath& config_folder,
     return written;
   }
   const std::unique_ptr<sync::EntryAdapter> adapter = ConfigEntryAdapter(file, commands);
-  if (!adapter) {
+  if (!adapter || !sync::EntryModeId(file).empty()) {
     written.problem = file + kNoAdapter;
     return written;
   }
@@ -359,7 +394,7 @@ ConfigEntriesWritten WriteConfigEntries(const base::FilePath& config_folder,
   sync::EntryNotes on_disk;
   written.problem = kept.Load(&on_disk);
   if (!written.problem.empty()) return written;
-  written.result.settled = !on_disk.intents.contains(file);
+  written.result.settled = !on_disk.intents.contains(file);  // (of the modes one can be unsettled: WriteModeFiles leaves that one out)
   if (!read.settled || !written.result.settled) {
     written.result.outcome = sync::EntryWrite::kUnsettled;
     return written;
@@ -379,7 +414,8 @@ ConfigEntriesWritten WriteConfigEntries(const base::FilePath& config_folder,
   }
   const sync::providers::OpenSslCrypto crypto;
   std::map<std::string, std::string> held;
-  const std::vector<sync::EntryStep> steps = sync::WritableEntrySteps(crypto.table(), *adapter, read.file, planned_steps, &held);
+  const std::vector<sync::EntryStep> steps = IsModes(file) ? sync::WritableModeSteps(crypto.table(), FileRouteNormalizer(), read.file, read.modes, planned_steps, &held)
+                                                           : sync::WritableEntrySteps(crypto.table(), *adapter, read.file, planned_steps, &held);
   sync::EntryNotes planned = written.notes;
   // (Notes without a marker are of a folder that was not there at the read. It is marked at the next one.)
   const bool moves = sync::EntryBasesMove(steps, planned);
@@ -419,6 +455,14 @@ ConfigEntriesWritten WriteConfigEntries(const base::FilePath& config_folder,
     return written;
   }
   std::string not_marked;  // the read that settles it says it, if it still is so then
+  if (IsModes(file)) {
+    sync::EntryModesWritten all = sync::WriteModeFiles(folder, config_folder.value(), crypto.table(), FileRouteNormalizer(), read.file, read.modes, steps,
+                                                       ModeHands(config_folder, folder, kept, cancel, &written.set_aside, &not_marked), &written.notes);
+    written.result = std::move(all.result);
+    written.files = std::move(all.files);
+    written.result.held.merge(held);
+    return written;
+  }
   written.result = sync::WriteEntryFile(
       folder, config_folder.value(), crypto.table(), *adapter, read.file, steps, [&] { return KeepConfigCopy(config_folder, file, base::Time::Now(), &folder).Ok(); },
       Aside(config_folder, file, folder, &written.set_aside), [&kept](sync::EntryNotes* next) { return kept.Save(next); }, &written.notes,
@@ -434,7 +478,8 @@ ConfigEntryNotes NoteConfigEntrySend(const base::FilePath& config_folder,
                                      const std::optional<fs::Identity>& read_from,
                                      const sync::EntryNoteChange& change,
                                      const ConfigEntriesCancel* cancel,
-                                     const sync::EntryCommands& commands) {
+                                     const sync::EntryCommands& commands,
+                                     const std::optional<fs::Identity>& modes_from) {
   ConfigEntryNotes noted;
   const std::unique_ptr<sync::EntryAdapter> adapter = ConfigEntryAdapter(file, commands);
   if (!adapter) {
@@ -447,7 +492,7 @@ ConfigEntryNotes NoteConfigEntrySend(const base::FilePath& config_folder,
   const sync::providers::OpenSslCrypto crypto;
   bool holds = false;
   noted = ChangeCheckedNotes(notes_file, checkpoint, [&](sync::EntryNotes* notes) {
-    holds = sync::EntrySendHolds(crypto.table(), *adapter, folder, found, read_from, change.step, *notes) && !GivenUp(cancel);
+    holds = sync::EntrySendHolds(crypto.table(), *adapter, folder, found, read_from, change.step, *notes, modes_from) && !GivenUp(cancel);
     if (holds) sync::ChangeEntryNote(change, notes);
   });
   if (noted.problem.empty() && !holds) {
@@ -463,8 +508,9 @@ std::function<bool()> ConfigEntryStillSends(const base::FilePath& config_folder,
                                             const sync::RecordMarker& marker,
                                             const sync::EntryStep& step,
                                             scoped_refptr<ConfigEntriesCancel> cancel,
-                                            sync::EntryCommands commands) {
-  return [config_folder, file, read_from, marker, step, cancel, commands = std::move(commands)] {
+                                            sync::EntryCommands commands,
+                                            const std::optional<fs::Identity>& modes_from) {
+  return [config_folder, file, read_from, marker, step, cancel, commands = std::move(commands), modes_from] {
     if (GivenUp(cancel.get())) return false;
     const std::unique_ptr<sync::EntryAdapter> adapter = ConfigEntryAdapter(file, commands);
     fs::Folder folder;
@@ -473,7 +519,7 @@ std::function<bool()> ConfigEntryStillSends(const base::FilePath& config_folder,
     if (!adapter || !OpenMarked(config_folder, &folder, &found, &problem)) return false;
     const sync::providers::OpenSslCrypto crypto;
     if (ReadWithCommands(file) && sync::EntryCommandFiles(crypto.table(), config_folder.value()) != commands.files) return false;
-    return sync::EntryLastLook(crypto.table(), *adapter, folder, found, read_from, step, marker);
+    return sync::EntryLastLook(crypto.table(), *adapter, folder, found, read_from, step, marker, modes_from);
   };
 }
 

@@ -11,6 +11,7 @@
 #ifndef CRESCENT_CONFIG_SYNC_FILES_H_
 #define CRESCENT_CONFIG_SYNC_FILES_H_
 
+#include <map>
 #include <optional>
 #include <string>
 #include <utility>
@@ -104,8 +105,10 @@ enum class ConfigMoved {
 };
 inline constexpr size_t kConfigReplacedKept = 10;
 inline constexpr int kConfigReplacedDays = 30;
+//
+// `from` (may be null, and only with `in`): the open folder above an `item` of two names (modes/ for `modes/focus.toml`). Then `name` is in that one, and all else is as above.
 std::string MoveToConfigBackups(const base::FilePath& config_folder, const std::string& name, const std::string& item, ConfigMoved what, base::Time now,
-                                const fs::Folder* in = nullptr);
+                                const fs::Folder* in = nullptr, const fs::Folder* from = nullptr);
 // The saves of an item that are kept there (ConfigMoved::kSave), for one that asks again and again: the folder is read only when it is another one or changed since, or one of the folders of
 // the saves did, so a save that the person took is not listed any more. A name that has nothing to list (an empty folder, a file) is remembered like the others. Of the names that are dates the newest
 // kConfigSavesLookedAt are looked at and remembered, and no more, whatever is there: a save that is older than that many is not listed. (The names themselves are read only when the folder changed, or
@@ -121,13 +124,23 @@ class ConfigSaves {
 
   // The newest kConfigSavesListed, the newest first, each by its path below the config folder. Empty when there is none, or when it cannot be looked at.
   std::vector<std::string> List(const base::FilePath& config_folder, const std::string& item);
-  int reads() const { return reads_; }  // how often the folder was read
+  // The same of every item of a folder kind together (`modes`), the newest first. Of the items, the first kConfigSavesLookedAt by name are looked at.
+  std::vector<std::string> ListOfFolder(const base::FilePath& config_folder, const std::string& kind);
+  int reads() const { return reads_; }  // how often a folder of saves was read
 
  private:
-  std::string folder_;  // the one that was read; empty: none, or it could not be told what is in it
-  std::string stamp_;   // of folder_, from before it was read
-  std::vector<std::pair<std::string, std::string>> looked_;  // the names that were looked at, each with its stamp from before that
-  std::vector<std::string> saves_;
+  struct Item {
+    Item();
+    Item(const Item&);
+    Item& operator=(const Item&);
+    ~Item();
+
+    std::string folder;  // the one that was read; empty: none, or it could not be told what is in it
+    std::string stamp;   // of `folder`, from before it was read
+    std::vector<std::pair<std::string, std::string>> looked;  // the names that were looked at, each with its stamp from before that
+    std::vector<std::string> saves;
+  };
+  std::map<std::string, Item> items_;
   int reads_ = 0;
 };
 

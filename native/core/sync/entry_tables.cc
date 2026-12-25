@@ -1,5 +1,5 @@
 // Copyright 2026 Crescent Authors. MIT License.
-// rules.toml and menus.toml for entry sync (see entry_tables.h).
+// rules.toml, menus.toml and layout.toml for entry sync (see entry_tables.h).
 #include "native/core/sync/entry_tables.h"
 
 #include <algorithm>
@@ -10,6 +10,7 @@
 
 #include "native/core/config/canonical_json.h"
 #include "native/core/config/entry_id.h"
+#include "native/core/config/layout_map.h"
 #include "native/core/config/menus_map.h"
 #include "native/core/config/mod_panel_ids.h"
 #include "native/core/config/program_check.h"
@@ -22,11 +23,14 @@ namespace {
 
 constexpr char kRule[] = "rule";
 constexpr char kMenu[] = "menu";
-constexpr size_t kMaxDepth = 16;  // of a value: a rule has two levels, a menu node one
+constexpr char kPanel[] = "panel";
+constexpr char kWidget[] = "widget";
+constexpr char kOpenAtStart[] = "open_at_start";
+constexpr size_t kMaxDepth = 16;  // of a value: a rule has two levels, a menu node, a panel and a widget one
 
 // The fields in the order the manual has them: a new table is written so, and not by the alphabet.
-constexpr std::string_view kFieldOrder[] = {"command", "site",  "contains",      "title",       "tagged", "profile", "space", "folder",
-                                            "pin_to",  "peek",  "archive_after", "keep_loaded", "tag",    "hidden",  "aliases", "order"};
+constexpr std::string_view kFieldOrder[] = {"mod",    "side",    "width", "slot",   "command", "site",          "contains",    "title", "source", "tagged",
+                                            "profile", "space",  "folder", "pin_to", "peek",    "archive_after", "keep_loaded", "tag",   "hidden", "aliases", "order"};
 
 std::optional<config::Value> ValueOf(const Json& json, size_t depth = 0) {
   if (depth > kMaxDepth) return std::nullopt;
@@ -54,25 +58,6 @@ std::optional<config::Value> ValueOf(const Json& json, size_t depth = 0) {
     table.Set(member->first, std::move(*value));
   }
   return table;
-}
-
-// The table a record or a step holds; none for anything else.
-std::optional<config::Value> TableOf(const std::string& canonical) {
-  try {
-    std::optional<config::Value> value = ValueOf(ParseJson(canonical));
-    if (value && value->IsTable()) return value;
-  } catch (const ProtocolError&) {
-  }
-  return std::nullopt;
-}
-
-bool HoldsSecret(const config::Value& value) {
-  if (value.IsString()) return !config::LooksLikeSecret(value.string_value()).empty();
-  if (!value.IsTable() && !value.IsArray()) return false;
-  for (size_t i = 0; i < value.size(); ++i) {
-    if (HoldsSecret(value.item(i))) return true;
-  }
-  return false;
 }
 
 config::Value Wrapped(const std::vector<std::string>& path, config::Value inside) {
@@ -127,10 +112,10 @@ class RulesAdapter : public EntryAdapter {
       if (table.IsTable()) here.value = config::CanonicalJson(table).value_or(std::string());
       if (here.value.empty()) {
         here.problem = kEntryHasMistake;
+      } else if (EntryHoldsSecret(table)) {  // before a mistake: that one can be asked about, and a question shows the value
+        here.problem = kEntryHoldsSecret;
       } else if (used.count(id) == 0) {
         here.problem = AloneOk(id, table) ? kEntryTooMany : kEntryHasMistake;  // the reader stops at its limit
-      } else if (HoldsSecret(table)) {
-        here.problem = kEntryHoldsSecret;
       }
       listing.warnings += used.count(id) == 0;
       listing.here[FormatEntryKey({EntryKind::kRule, id})] = std::move(here);
@@ -139,7 +124,7 @@ class RulesAdapter : public EntryAdapter {
   }
 
   bool Takes(const EntryKey& key, const std::string& value) const override {
-    const std::optional<config::Value> table = Owns(key) ? TableOf(value) : std::nullopt;
+    const std::optional<config::Value> table = Owns(key) ? EntryTable(value) : std::nullopt;
     return table && AloneOk(key.id, *table);
   }
 
@@ -147,7 +132,7 @@ class RulesAdapter : public EntryAdapter {
     if (!Owns(key)) return std::nullopt;
     const config::Path path = {kRule, key.id};
     if (!value) return Edited(config::RemoveTable(text, path, config::TablesInside::kFields));
-    const std::optional<config::Value> table = TableOf(*value);
+    const std::optional<config::Value> table = EntryTable(*value);
     if (!table) return std::nullopt;
     return Edited(config::SetTable(text, path, *table, config::TablesInside::kFields));
   }
@@ -250,12 +235,14 @@ class MenusAdapter : public EntryAdapter {
         here.problem = kEntryNamesProgram;  // the code of a mod, whether or not it is on here
       } else if (node != used.end()) {
         if (config::MayStartProgram(config::CheckMenuNode(*node->second, commands_.entries))) here.problem = kEntryNamesProgram;
+      } else if (AloneStartsProgram(id, *fields)) {
+        here.problem = kEntryNamesProgram;  // also when its group is missing
       } else if (!AloneOk(id, *fields, commands_.ids)) {
         here.problem = AloneOk(id, *fields, AnyCommand(id, *fields)) ? kEntryUnknownCommand : kEntryHasMistake;
       } else {
         here.problem = past_limit ? kEntryTooMany : kEntryNoGroup;
       }
-      if (here.problem.empty() && HoldsSecret(*fields)) here.problem = kEntryHoldsSecret;
+      if (!here.value.empty() && here.problem != kEntryNamesProgram && EntryHoldsSecret(*fields)) here.problem = kEntryHoldsSecret;
       listing.here[FormatEntryKey({EntryKind::kMenu, id})] = std::move(here);
     }
     return listing;
@@ -263,7 +250,7 @@ class MenusAdapter : public EntryAdapter {
 
   // Whatever is in commands.jsonc: a command that is missing or runs a program here holds the change, and can be mended.
   bool Takes(const EntryKey& key, const std::string& value) const override {
-    const std::optional<config::Value> table = Owns(key) ? TableOf(value) : std::nullopt;
+    const std::optional<config::Value> table = Owns(key) ? EntryTable(value) : std::nullopt;
     if (!table || table->size() == 0) return false;
     for (size_t i = 0; i < table->size(); ++i) {
       if (table->item(i).IsTable()) return false;  // a node of its own
@@ -276,7 +263,7 @@ class MenusAdapter : public EntryAdapter {
     config::Path path = {kMenu};
     for (std::string& part : PartsOf(key.id)) path.push_back(std::move(part));
     if (!value) return Edited(config::RemoveTable(text, path, config::TablesInside::kEntries));
-    const std::optional<config::Value> table = TableOf(*value);
+    const std::optional<config::Value> table = EntryTable(*value);
     if (!table) return std::nullopt;
     return Edited(config::SetTable(text, path, *table, config::TablesInside::kEntries));
   }
@@ -292,7 +279,7 @@ class MenusAdapter : public EntryAdapter {
   }
 
   // One node judged on its own, with every group above it in order.
-  static bool AloneOk(const std::string& id, const config::Value& fields, const config::CommandKeyIds& ids) {
+  static config::MenusResolved Alone(const std::string& id, const config::Value& fields, const config::CommandKeyIds& ids) {
     std::vector<std::string> path = PartsOf(id);
     const bool reserved = config::IsReservedMenuName(path.front());
     config::Value inside = fields;
@@ -302,14 +289,154 @@ class MenusAdapter : public EntryAdapter {
       table.Set(*part, std::move(inside));
       inside = std::move(table);
     }
-    const config::MenusResolved alone = config::ResolveMenus(Wrapped({kMenu}, std::move(inside)), ids.runs, ids.waits);
+    return config::ResolveMenus(Wrapped({kMenu}, std::move(inside)), ids.runs, ids.waits);
+  }
+  static bool AloneOk(const std::string& id, const config::Value& fields, const config::CommandKeyIds& ids) {
+    const config::MenusResolved alone = Alone(id, fields, ids);
     return std::none_of(alone.diagnostics.begin(), alone.diagnostics.end(), [](const config::MenuDiagnostic& problem) { return problem.kind == config::MenuDiagnosticKind::kNode; });
+  }
+  bool AloneStartsProgram(const std::string& id, const config::Value& fields) const {
+    const config::MenusResolved alone = Alone(id, fields, commands_.ids);
+    return std::any_of(alone.nodes.begin(), alone.nodes.end(), [&](const config::MenuNode& node) { return node.id == id && config::MayStartProgram(config::CheckMenuNode(node, commands_.entries)); });
+  }
+
+  const EntryCommands commands_;
+};
+
+// ---- Panels and widgets ----
+
+class LayoutAdapter : public EntryAdapter {
+ public:
+  explicit LayoutAdapter(EntryCommands commands) : commands_(std::move(commands)) {}
+  ~LayoutAdapter() override = default;
+
+  std::string FileName() const override { return config::kLayoutFileName; }
+  bool Owns(const EntryKey& key) const override { return (key.kind == EntryKind::kPanel || key.kind == EntryKind::kWidget) && config::IsEntryId(key.id); }
+
+  std::optional<EntryListing> List(const std::string& text) const override {
+    const config::ParseResult parsed = config::Parse(text);
+    if (!parsed.ok) return std::nullopt;
+    bool panels_there = false, widgets_there = false;
+    const config::Value* const panels = TablesOf(parsed.value, kPanel, &panels_there);
+    const config::Value* const widgets = TablesOf(parsed.value, kWidget, &widgets_there);
+    const config::LayoutResolved resolved = config::ResolveLayout(parsed.value, commands_.ids.runs, commands_.ids.waits);
+    EntryListing listing;
+    listing.warnings = resolved.warnings.size() + resolved.more_warnings;
+    if (panels_there && !panels) listing.unread.insert(EntryKind::kPanel);
+    if (widgets_there && !widgets) listing.unread.insert(EntryKind::kWidget);
+    for (size_t i = 0; panels && i < panels->size(); ++i) {
+      const EntryKey key = {EntryKind::kPanel, panels->key(i)};
+      if (config::IsEntryId(key.id)) listing.here[FormatEntryKey(key)] = PanelHere(key, panels->item(i), resolved);
+    }
+    for (size_t i = 0; widgets && i < widgets->size(); ++i) {
+      const EntryKey key = {EntryKind::kWidget, widgets->key(i)};
+      if (config::IsEntryId(key.id)) listing.here[FormatEntryKey(key)] = WidgetHere(key, widgets->item(i), resolved);
+    }
+    return listing;
+  }
+
+  bool Takes(const EntryKey& key, const std::string& value) const override {
+    const std::optional<config::Value> table = Owns(key) ? EntryTable(value) : std::nullopt;
+    return table && Travels(key.kind, value) && AloneOk(key, *table);
+  }
+
+  std::optional<std::string> Edit(const std::string& text, const EntryKey& key, const std::optional<std::string>& value) const override {
+    if (!Owns(key)) return std::nullopt;
+    const char* const kind = key.kind == EntryKind::kPanel ? kPanel : kWidget;
+    const config::Path path = {kind, key.id};
+    if (!value) return Edited(config::RemoveTable(text, path, config::TablesInside::kFields));
+    std::optional<config::Value> table = EntryTable(*value);
+    if (!table) return std::nullopt;
+    if (key.kind == EntryKind::kPanel) {  // this computer's own `open_at_start` stays as it is
+      const config::ParseResult parsed = config::Parse(text);
+      if (!parsed.ok) return std::nullopt;
+      bool there = false;
+      const config::Value* const panels = TablesOf(parsed.value, kPanel, &there);
+      const config::Value* const now = panels ? panels->Find(key.id) : nullptr;
+      const config::Value* const own = now && now->IsTable() ? now->Find(kOpenAtStart) : nullptr;
+      if (own) table->Set(kOpenAtStart, *own);
+    }
+    return Edited(config::SetTable(text, path, *table, config::TablesInside::kFields));
+  }
+
+ private:
+  static bool Travels(EntryKind kind, const std::string& value) {
+    try {
+      return EntryMayTravel(kind, ParseJson(value));
+    } catch (const ProtocolError&) {
+      return false;
+    }
+  }
+  // One table judged on its own: it is used, and nothing is said of it.
+  bool AloneOk(const EntryKey& key, const config::Value& table) const {
+    const bool panel = key.kind == EntryKind::kPanel;
+    const config::LayoutResolved alone = config::ResolveLayout(Wrapped({panel ? kPanel : kWidget, key.id}, table), commands_.ids.runs, commands_.ids.waits);
+    return alone.warnings.empty() && (panel ? alone.panels.size() : alone.widgets.size() + alone.hides.size()) == 1;
+  }
+
+  EntryHere PanelHere(const EntryKey& key, const config::Value& table, const config::LayoutResolved& resolved) const {
+    EntryHere here;
+    if (table.IsTable()) {
+      config::Value shared = table;
+      shared.Erase(kOpenAtStart);
+      here.value = config::CanonicalJson(shared).value_or(std::string());
+    }
+    const bool used = std::any_of(resolved.panels.begin(), resolved.panels.end(), [&key](const config::PanelEntry& panel) { return panel.id == key.id; });
+    if (here.value.empty()) {
+      here.problem = kEntryHasMistake;
+    } else if (EntryHoldsSecret(table)) {
+      here.problem = kEntryHoldsSecret;
+    } else if (!AloneOk(key, table)) {
+      here.problem = kEntryHasMistake;
+    } else if (!used) {
+      const config::Value* const mod = table.Find("mod");
+      here.problem = mod && mod->IsString() && resolved.FindPanelOfMod(mod->string_value()) ? kEntrySameMod : kEntryTooMany;
+    }
+    return here;
+  }
+
+  EntryHere WidgetHere(const EntryKey& key, const config::Value& table, const config::LayoutResolved& resolved) const {
+    EntryHere here;
+    if (table.IsTable()) here.value = config::CanonicalJson(table).value_or(std::string());
+    const bool used = resolved.Find(key.id) != nullptr || std::find(resolved.hides.begin(), resolved.hides.end(), key.id) != resolved.hides.end();
+    if (here.value.empty()) {
+      here.problem = kEntryHasMistake;
+    } else if (table.Find("exec")) {
+      here.problem = kEntryStaysHere;  // a program, whether or not the rest is in order
+    } else if (EntryHoldsSecret(table)) {
+      here.problem = kEntryHoldsSecret;
+    } else if (!AloneOk(key, table)) {
+      here.problem = kEntryHasMistake;
+    } else if (!used) {
+      here.problem = kEntryTooMany;  // of all, or of its slot
+    } else if (!Travels(key.kind, here.value)) {
+      here.problem = kEntryStaysHere;
+    }
+    return here;
   }
 
   const EntryCommands commands_;
 };
 
 }  // namespace
+
+std::optional<config::Value> EntryTable(const std::string& canonical) {
+  try {
+    std::optional<config::Value> value = ValueOf(ParseJson(canonical));
+    if (value && value->IsTable()) return value;
+  } catch (const ProtocolError&) {
+  }
+  return std::nullopt;
+}
+
+bool EntryHoldsSecret(const config::Value& value) {
+  if (value.IsString()) return !config::LooksLikeSecret(value.string_value()).empty();
+  if (!value.IsTable() && !value.IsArray()) return false;
+  for (size_t i = 0; i < value.size(); ++i) {
+    if (EntryHoldsSecret(value.item(i))) return true;
+  }
+  return false;
+}
 
 EntryCommands::EntryCommands() = default;
 EntryCommands::EntryCommands(const EntryCommands&) = default;
@@ -320,6 +447,7 @@ EntryCommands::~EntryCommands() = default;
 
 std::unique_ptr<EntryAdapter> MakeRulesAdapter(config::PatternNormalizer normalizer) { return std::make_unique<RulesAdapter>(std::move(normalizer)); }
 std::unique_ptr<EntryAdapter> MakeMenusAdapter(EntryCommands commands) { return std::make_unique<MenusAdapter>(std::move(commands)); }
+std::unique_ptr<EntryAdapter> MakeLayoutAdapter(EntryCommands commands) { return std::make_unique<LayoutAdapter>(std::move(commands)); }
 
 std::set<std::string> ArrivedMenuNodes(const Crypto& crypto, const EntryNotes* notes, const config::Value& shared, const config::Value& local) {
   std::set<std::string> arrived;
@@ -343,8 +471,8 @@ std::string EntryName(const std::string& key, const std::string& value) {
   const std::optional<EntryKey> parsed = ParseEntryKey(key);
   if (!parsed) return config::IdWithoutSecret(key);
   const std::string id = config::IdWithoutSecret(parsed->id);
-  if (parsed->kind != EntryKind::kMenu) return id;
-  const std::optional<config::Value> fields = TableOf(value);
+  if (parsed->kind != EntryKind::kMenu && parsed->kind != EntryKind::kWidget && parsed->kind != EntryKind::kMode) return id;
+  const std::optional<config::Value> fields = EntryTable(value);
   const config::Value* const title = fields ? fields->Find("title") : nullptr;
   return title && title->IsString() && !title->string_value().empty() ? "“" + title->string_value() + "” (" + id + ")" : id;
 }

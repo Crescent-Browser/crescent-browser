@@ -7,6 +7,7 @@
 
 #include "native/core/config/secret_scan.h"
 #include "native/core/sync/crypto.h"
+#include "native/core/sync/entry_modes.h"
 #include "native/core/sync/entry_tables.h"
 #include "native/core/sync/json.h"
 
@@ -20,6 +21,7 @@ using Question = EntryStep::Question;
 constexpr char kCannotPlan[] = "What this computer and your others have could not be compared.";
 constexpr char kRowsNotRead[] = "Your customizations cannot be read from your library now. An update of Crescent may be needed.";
 constexpr char kNotesLost[] = "What Crescent remembered of your synced customizations was missing or old, so it asks about each one that differs.";
+constexpr char kModesGone[] = "There is no modes folder in your config folder any more, so no mode syncs. Put it back. If the modes are gone for good, make an empty one, and Crescent asks about each.";
 constexpr char kFolderChanged[] = "Your config folder is another one than before, or an older copy of it, so Crescent asks about each customization that differs.";
 
 bool Takes(const EntryStep& step) { return step.action == Action::kTake || step.action == Action::kRemove; }
@@ -47,7 +49,25 @@ bool PassesByItself(const std::string& error) {
   return all->count(error) != 0;
 }
 
+// The modes folder as a whole. (What is wrong with one mode is its own reason.) That it is not there is none by itself: OnRows.
+std::string ModesProblem(EntryFileState state) {
+  switch (state) {
+    case EntryFileState::kReady:
+    case EntryFileState::kNotThere:
+      return {};
+    case EntryFileState::kNotPlain:
+      return "modes is a link, or not a folder, so no mode syncs.";
+    case EntryFileState::kTooLarge:
+      return "The modes folder has too many files, so no mode syncs.";
+    case EntryFileState::kUnreadable:
+    case EntryFileState::kDoesNotParse:
+      break;
+  }
+  return "The modes folder could not be read, so no mode syncs.";
+}
+
 std::string FileProblem(EntryFileState state, const std::string& file) {
+  if (file == kEntryModesFile) return ModesProblem(state);
   switch (state) {
     case EntryFileState::kReady:
     case EntryFileState::kNotThere:
@@ -90,6 +110,12 @@ std::string WriteProblem(EntryWrite outcome, const std::string& file) {
 
 // How the quiet time and the retries know the text of the file.
 std::string PayloadOf(const EntryFile& file) { return file.state == EntryFileState::kReady ? "text:" + file.text : "none"; }
+
+// The file a step is about. That of a mode is its own.
+std::string FileOf(const EntryStep& step) {
+  const std::optional<EntryKey> key = ParseEntryKey(step.key);
+  return key ? EntryFileName(*key) : std::string();
+}
 
 std::string Join(const std::vector<std::string>& items) {
   std::string all;
@@ -148,6 +174,9 @@ std::string Counted(size_t count, EntryKind kind) {
   if (kind == EntryKind::kSetting) word = "setting";
   if (kind == EntryKind::kRule) word = "rule";
   if (kind == EntryKind::kMenu) word = "menu entr";
+  if (kind == EntryKind::kPanel) word = "panel";
+  if (kind == EntryKind::kWidget) word = "widget";
+  if (kind == EntryKind::kMode) word = "mode";
   const bool entry = word.ends_with("entr");
   return std::to_string(count) + " " + word + (entry ? (count == 1 ? "y" : "ies") : count == 1 ? "" : "s");
 }
@@ -220,22 +249,23 @@ bool EntryMarkerHolds(const EntryNotes& notes, const std::optional<RecordMarker>
 }
 
 bool EntrySendHolds(const crescent_crypto* crypto, const EntryAdapter& adapter, const fs::Folder& folder, const std::optional<RecordMarker>& found, const std::optional<fs::Identity>& read_from,
-                    const EntryStep& step, const EntryNotes& notes) {
+                    const EntryStep& step, const EntryNotes& notes, const std::optional<fs::Identity>& modes_from) {
   if (notes.intents.contains(adapter.FileName())) return false;
   EntryFile now;
   now.state = EntryFileState::kNotThere;
   if (!folder.ok()) return !read_from && EntryStillAsPlanned(crypto, now, step);
   if (!read_from || folder.Id() != read_from) return false;
   if (!notes.marker.empty() && !EntryMarkerHolds(notes, found)) return false;
+  if (adapter.FileName().starts_with(kEntryModesFolder)) return ModeStillAsPlanned(folder, crypto, adapter, modes_from, step);
   now = ReadEntryFile(folder, adapter);
   return EntryStillAsPlanned(crypto, now, step);
 }
 
 bool EntryLastLook(const crescent_crypto* crypto, const EntryAdapter& adapter, const fs::Folder& folder, const std::optional<RecordMarker>& found, const std::optional<fs::Identity>& read_from,
-                   const EntryStep& step, const RecordMarker& marker) {
+                   const EntryStep& step, const RecordMarker& marker, const std::optional<fs::Identity>& modes_from) {
   EntryNotes notes;
   notes.marker = marker;
-  return EntrySendHolds(crypto, adapter, folder, found, read_from, step, notes);
+  return EntrySendHolds(crypto, adapter, folder, found, read_from, step, notes, modes_from);
 }
 
 bool EntryBasesMove(const std::vector<EntryStep>& steps, const EntryNotes& notes) {
@@ -285,12 +315,19 @@ std::string EntryReasonText(const std::string& reason, const std::string& id) {
   if (reason == kEntryTooMany) text = "Past the most entries that Crescent reads from this file.";
   if (reason == kEntryProgramStays) text = "Taken out on your other computers. It names a program on this computer, so it stays here.";
   if (reason == kEntryHoldsRows) text = "No group any more on your other computers, but entries in it are still here. Take those out of it in menus.toml, and this follows.";
+  if (reason == kEntrySameMod) text = "Another panel in layout.toml is for the same mod.";
+  if (reason == kEntryNotAFile) text = "Its file is a link, or not a file of your own.";
+  if (reason == kEntryUnreadable) text = "Its file could not be read.";
+  if (reason == kEntryOtherName) text = "The name of its file has capital letters. Write it in small letters, and this syncs.";
+  if (reason == kEntryUnsettled) text = "An earlier change of its file could not be finished yet.";
+  if (reason == kEntryTooManyModes) text = "Past the most modes that Crescent reads.";
   return text.empty() ? text : id + ": " + text;
 }
 
 std::string EntryCountText(const EntryView& view) {
   std::string text;
-  for (const auto& [kind, label] : {std::pair(EntryKind::kSetting, "Settings: "), std::pair(EntryKind::kRule, "Rules: "), std::pair(EntryKind::kMenu, "Menus: ")}) {
+  for (const auto& [kind, label] : {std::pair(EntryKind::kSetting, "Settings: "), std::pair(EntryKind::kRule, "Rules: "), std::pair(EntryKind::kMenu, "Menus: "),
+                                    std::pair(EntryKind::kPanel, "Panels: "), std::pair(EntryKind::kWidget, "Widgets: "), std::pair(EntryKind::kMode, "Modes: ")}) {
     size_t synced = 0, waiting = 0;
     for (const EntryShown& entry : view.entries) {
       if (KindOf(entry) == kind) ++(entry.synced ? synced : waiting);
@@ -328,7 +365,8 @@ std::string EntryQuestionText(const std::vector<EntryShown>& asked) {
   }
   if (asked.size() > kMostWhole) each.push_back(SomeNames(asked, kMostWhole, kMostNamed));
   const EntryKind kind = KindOf(asked.front());
-  return Counted(asked.size(), kind) + (one ? " is " : " are ") + (gone ? "gone from " + EntryFileName({kind, std::string()}) + " here: " : "different on this computer and on your others: ") + Join(each);
+  const std::string file = kind == EntryKind::kMode ? std::string(kEntryModesFolder) : EntryFileName({kind, std::string()});
+  return Counted(asked.size(), kind) + (one ? " is " : " are ") + (gone ? "gone from " + file + " here: " : "different on this computer and on your others: ") + Join(each);
 }
 
 std::string EntryStatusId(const EntryShown& entry) { return KindOf(entry) == EntryKind::kSetting ? entry.id : config::IdWithoutSecret(entry.key.substr(4)); }  // without "cfg."
@@ -420,7 +458,7 @@ EntryTask EntryHost::LookOff(const EntryPlace& place) {
   commands_ = RecordRetries();
   answers_.clear();
   held_.clear();
-  write_problem_.clear();
+  write_problems_.clear();
   if (kept_.vault.empty() || !place.available || place.held) return End(std::nullopt);
   return Ask(Stage::kOffStatus, "status", "{}");
 }
@@ -554,13 +592,11 @@ EntryTask EntryHost::OnRows(const std::string& answer, int64_t now_ms) {
   }
 
   // The rows are those of this moment, asked for after the file was read: what is planned now is what is done.
-  const std::string file = adapter_->FileName();
   EntryPlanInput input;
   input.usable = true;
-  input.here = look_.file.listing.here;
   auto here = [&](const std::string& key) {
     const std::optional<EntryKey> entry = ParseEntryKey(key);
-    return entry && EntryFileName(*entry) == file;
+    return entry && adapter_->Owns(*entry);
   };
   for (const auto& [key, record] : vault.records) {
     if (here(key)) input.records[key] = record;
@@ -568,6 +604,20 @@ EntryTask EntryHost::OnRows(const std::string& answer, int64_t now_ms) {
   RefuseUnusableRecords(*adapter_, &input.records);
   for (const auto& [key, note] : look_.notes.entries) {
     if (here(key)) input.notes[key] = note;
+  }
+  // Of a section that is no table nothing is known: what the vault or the notes have of it is there, with a mistake, and not gone.
+  auto unread = [this](const std::string& key) {
+    const std::optional<EntryKey> entry = ParseEntryKey(key);
+    if (entry && look_.file.listing.unread.count(entry->kind) != 0) look_.file.listing.here[key] = EntryHere{std::string(), kEntryHasMistake};
+  };
+  for (const auto& [key, record] : input.records) unread(key);
+  for (const auto& [key, note] : input.notes) unread(key);
+  input.here = look_.file.listing.here;
+  if (file() == kEntryModesFile && look_.file.state == EntryFileState::kNotThere && ModesAreGone(input)) {
+    view_.waiting = false;
+    view_.entries.clear();
+    view_.problem = kModesGone;
+    return End(kEntryLookEveryMillis);
   }
   // What was said of another vault or another folder is not said of this one.
   std::erase_if(answers_, [this](const auto& pressed) { return pressed.second.vault != bound_.vault || pressed.second.folder != FolderShown(); });
@@ -583,14 +633,17 @@ EntryTask EntryHost::OnRows(const std::string& answer, int64_t now_ms) {
   ShowSteps(steps_, vault);
 
   // A write that failed is not made again at once. Meanwhile the rest goes on without it.
-  std::string what;
-  for (const EntryStep& step : steps_) {
-    if (Takes(step)) what += step.key + "=" + step.record + ";";
+  const std::map<std::string, std::string> writes = WritesOf(steps_);
+  std::erase_if(write_problems_, [&writes](const auto& problem) { return writes.count(problem.first) == 0; });
+  std::set<std::string> written_to;
+  for (const auto& [file, what] : writes) written_to.insert(file);
+  writes_.Keep(written_to);
+  withheld_.clear();
+  for (const auto& [file, what] : writes) {
+    if (!writes_.May(file, what, now_ms)) withheld_.insert(file);
   }
-  if (what.empty()) write_problem_.clear();
-  withheld_ = !what.empty() && !writes_.May(file, what + PayloadOf(look_.file), now_ms);
-  if (withheld_) std::erase_if(steps_, &Takes);
-  view_.problem = write_problem_;
+  std::erase_if(steps_, [this](const EntryStep& step) { return Takes(step) && withheld_.count(FileOf(step)) != 0; });
+  view_.problem = WriteProblems();
 
   sends_.clear();
   next_ = 0;
@@ -613,7 +666,7 @@ EntryTask EntryHost::OnRows(const std::string& answer, int64_t now_ms) {
   stage_ = Stage::kWrite;
   EntryTask task;
   task.kind = EntryTask::Kind::kWrite;
-  task.file = file;
+  task.file = file();
   task.steps = steps_;
   return task;
 }
@@ -621,6 +674,15 @@ EntryTask EntryHost::OnRows(const std::string& answer, int64_t now_ms) {
 EntryShown* EntryHost::Shown(const std::string& key) {
   const auto found = std::find_if(view_.entries.begin(), view_.entries.end(), [&key](const EntryShown& entry) { return entry.key == key; });
   return found == view_.entries.end() ? nullptr : &*found;
+}
+
+// It is the same everywhere now. What was removed is not there any more, and does not count.
+void EntryHost::ShowDone(const EntryStep& step) {
+  if (step.action == Action::kRemove || step.action == Action::kSendDeletion) {
+    std::erase_if(view_.entries, [&step](const EntryShown& entry) { return entry.key == step.key; });
+  } else if (EntryShown* const shown = Shown(step.key)) {
+    shown->synced = true;
+  }
 }
 
 void EntryHost::ShowSteps(const std::vector<EntryStep>& steps, const EntryVault& vault) {
@@ -685,13 +747,13 @@ EntryTask EntryHost::Read(EntryLook look, const EntryPlace& place, int64_t now_m
   if (look_.folder_changed) Say(kFolderChanged);
   Say(look_.set_aside);
   if (!Goes(place)) return End(kEntryLookSoonMillis);
-  view_.problem = !look_.problem.empty() ? look_.problem : !look_.settled ? "An earlier change of " + file() + " could not be finished yet. Nothing in it syncs until it is." : FileProblem(look_.file.state, file());
+  view_.problem = !look_.problem.empty() ? look_.problem : !look_.settled ? Unsettled() : FileProblem(look_.file.state, file());
   if (!view_.problem.empty()) {
     view_.waiting = false;
     if (look_.file.state != EntryFileState::kReady) view_.entries.clear();
     return End(kEntryLookEveryMillis);
   }
-  view_.problem = write_problem_;
+  view_.problem = WriteProblems();
   // A file that changed less than the quiet time ago is left alone whole. The first look counts as a change.
   std::map<std::string, RecordEntry> files;
   files[adapter_->FileName()].payload = PayloadOf(look_.file);
@@ -699,32 +761,78 @@ EntryTask EntryHost::Read(EntryLook look, const EntryPlace& place, int64_t now_m
   return Ask(Stage::kRows, "entryRecords", PinToVault("{}", bound_.vault));
 }
 
+std::map<std::string, std::string> EntryHost::WritesOf(const std::vector<EntryStep>& steps) const {
+  std::map<std::string, std::string> writes;
+  for (const EntryStep& step : steps) {
+    if (Takes(step)) writes[FileOf(step)] += step.key + "=" + step.record + ";";
+  }
+  for (auto& [name, what] : writes) {
+    const auto mode = look_.modes.find(name);
+    what += PayloadOf(mode == look_.modes.end() ? look_.file : mode->second);
+  }
+  return writes;
+}
+
+std::string EntryHost::WriteProblems() const {
+  std::vector<std::string> said;
+  for (const auto& [name, problem] : write_problems_) {
+    if (std::find(said.begin(), said.end(), problem) == said.end()) said.push_back(problem);
+  }
+  std::string all;
+  for (const std::string& problem : said) all += (all.empty() ? "" : " ") + problem;
+  return all;
+}
+
+std::string EntryHost::Unsettled() const {
+  if (file() != kEntryModesFile) return "An earlier change of " + file() + " could not be finished yet. Nothing in it syncs until it is.";
+  return look_.file.state == EntryFileState::kNotThere ? kModesGone : "An earlier change of a mode could not be finished yet. No mode syncs until it is.";
+}
+
+// Whether this computer had a mode that no one has deleted since. (A row that is not there says nothing about it.)
+bool EntryHost::ModesAreGone(const EntryPlanInput& input) {
+  return std::any_of(input.notes.begin(), input.notes.end(), [&input](const auto& known) {
+    const std::string& base = known.second.base;
+    const auto record = input.records.find(known.first);
+    return !base.empty() && base != kEntryDeleted && (record == input.records.end() || record->second.kind != EntryRecord::Kind::kDeleted);
+  });
+}
+
 EntryTask EntryHost::Written(EntryWritten written, const EntryPlace& place, int64_t now_ms) {
-  const std::string file = adapter_->FileName();
   if (written.problem.empty()) KeepSaved(written.notes);
   Say(written.set_aside);
-  if (written.result.outcome == EntryWrite::kWritten) quiet_.Wrote(file, "text:" + written.result.text, now_ms);
+  if (written.result.outcome == EntryWrite::kWritten) quiet_.Wrote(file(), "text:" + written.result.text, now_ms);
   if (!written.problem.empty()) {
     view_.problem = written.problem;
     return End(kEntryLookEveryMillis);
   }
-  if (written.result.outcome == EntryWrite::kChanged) return End(kEntryLookSoonMillis);
-  if (written.result.outcome != EntryWrite::kWritten && written.result.outcome != EntryWrite::kNothing) {
-    std::string what;
-    for (const EntryStep& step : steps_) {
-      if (Takes(step)) what += step.key + "=" + step.record + ";";
+  const std::map<std::string, std::string> writes = WritesOf(steps_);
+  if (written.files.empty()) {  // what is said of all of them is said of each
+    for (const auto& [name, what] : writes) written.files[name] = written.result;
+    if (writes.empty()) written.files[file()] = written.result;
+  }
+  bool changed = false, failed = false;
+  for (const auto& [name, result] : written.files) {
+    if (result.outcome == EntryWrite::kChanged) {
+      changed = true;
+    } else if (result.outcome == EntryWrite::kWritten || result.outcome == EntryWrite::kNothing) {
+      if (withheld_.count(name) != 0) continue;  // nothing was tried for it
+      writes_.Done(name);
+      write_problems_.erase(name);
+    } else {
+      failed = true;
+      const auto what = writes.find(name);
+      writes_.Failed(name, what == writes.end() ? std::string() : what->second, now_ms);
+      write_problems_[name] = WriteProblem(result.outcome, EntryFileShown(name));
     }
-    writes_.Failed(file, what + PayloadOf(look_.file), now_ms);
-    view_.problem = write_problem_ = WriteProblem(written.result.outcome, file);
-    // What goes out does not wait for the write: the next pass leaves the write out for a while.
-    return End(kEntryLookSoonMillis);
   }
-  if (!withheld_) {
-    writes_.Done(file);
-    write_problem_.clear();
-    view_.problem.clear();
-  }
-  if (!withheld_) held_.clear();
+  if (failed) view_.problem = WriteProblems();
+  // What goes out does not wait for a write that failed: the next pass leaves that one out for a while.
+  if (changed || failed) return End(kEntryLookSoonMillis);
+  view_.problem = WriteProblems();
+  std::erase_if(held_, [this](const auto& held) {
+    const std::optional<EntryKey> key = ParseEntryKey(held.first);
+    return !key || withheld_.count(EntryFileName(*key)) == 0;
+  });
   for (const EntryStep& step : steps_) {
     // (Not one that was given since the plan was made: the next one has it.)
     const auto planned = planned_answers_.find(step.key), pressed = answers_.find(step.key);
@@ -732,11 +840,12 @@ EntryTask EntryHost::Written(EntryWritten written, const EntryPlace& place, int6
     EntryShown* const shown = Shown(step.key);
     const auto held = written.result.held.find(step.key);
     if (!shown || !Takes(step)) continue;
+    const auto result = written.files.find(FileOf(step));
     if (held != written.result.held.end()) {
       shown->reason = held->second;
       held_[step.key] = {step.record, held->second};
-    } else if (written.result.outcome == EntryWrite::kWritten) {
-      shown->synced = true;
+    } else if (result != written.files.end() && result->second.outcome == EntryWrite::kWritten) {
+      ShowDone(step);
     }
   }
   return Send(place, now_ms);
@@ -749,8 +858,9 @@ EntryTask EntryHost::Send(const EntryPlace& place, int64_t now_ms) {
   EntryTask task;
   task.kind = EntryTask::Kind::kNote;
   task.checkpoint = kept_.checkpoint;
-  task.file = adapter_->FileName();
+  task.file = FileOf(sends_[next_]);
   task.folder = look_.file.folder;
+  task.modes = look_.file.modes;
   task.change.kind = EntryNoteChange::Kind::kSend;
   task.change.step = sends_[next_];
   task.change.state_bytes = size_.state_bytes;
@@ -776,8 +886,9 @@ EntryTask EntryHost::Noted(EntryNoted noted, const EntryPlace& place, int64_t no
     return End(kEntryLookSoonMillis);
   }
   EntryTask task = Ask(Stage::kCommand, "entryCommand", args);
-  task.file = adapter_->FileName();
+  task.file = FileOf(step);
   task.folder = look_.file.folder;
+  task.modes = look_.file.modes;
   task.marker = noted.notes.marker;
   task.change.step = step;
   return task;
@@ -811,7 +922,7 @@ EntryTask EntryHost::AfterCommand(const EntryPlace& place, int64_t now_ms) {
       view_.waiting = true;
       return Finish(now_ms);
     }
-    if (shown) shown->synced = true;
+    ShowDone(step);
     ++next_;
     return Send(place, now_ms);
   }

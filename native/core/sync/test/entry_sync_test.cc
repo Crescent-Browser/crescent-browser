@@ -138,7 +138,8 @@ void TestRows() {
   }
   // A widget can run a program: only a mod's line or a hidden one travels. (Which values, and which modes, is in vectors/entry-records.json.) Here such an entry has a reason of its own.
   for (const auto& [key, value, travels] : {std::tuple{"cfg.widget.a", R"({"hidden":true})", true}, std::tuple{"cfg.widget.a", R"({"exec":"date","hidden":true})", false},
-                                            std::tuple{"cfg.mode.a", R"({"settings":{"peek":{"dim":"off"}}})", true}, std::tuple{"cfg.mode.a", R"({"settings":{"search":{"suggestions":true}}})", false}}) {
+                                            std::tuple{"cfg.mode.a", R"({"settings":{"peek":{"dim":"off"}}})", true}, std::tuple{"cfg.mode.a", R"({"settings":{"search":{"suggestions":true}}})", false},
+                                            std::tuple{"cfg.panel.a", R"({"mod":"alex.notes"})", true}, std::tuple{"cfg.panel.a", R"({"mod":"alex.notes","open_at_start":false})", false}}) {
     EntryPlanInput input;
     input.usable = true;
     input.here[key] = EntryHere{value, {}};
@@ -366,7 +367,25 @@ void TestPlanMore() {
     scene.input.here[kKey].problem = kEntryNamesProgram;
     Check(scene.Step().action == Action::kNone && scene.Step().question == Question::kNone && scene.Step().reason == kEntryProgramStays && scene.Step().note.base == VersionOf('A'), "is held for a program");
     scene.note().answer = EntryAnswer{VersionOf('A'), VersionOf('d'), 7, false};
-    Check(scene.Step().action == Action::kRemove, "unless the person said so");
+    Check(scene.Step().action == Action::kNone && scene.Step().reason == kEntryProgramStays && !scene.Step().note.answer, "also when the person had said so before it was one");
+  }
+  // What is this computer's alone is never asked about, removed or replaced by what another one did, whatever is known of the row, and also with an answer from before.
+  for (const char* const problem : {kEntryNamesProgram, kEntryStaysHere, kEntryHoldsSecret}) {
+    for (const char base : {'-', 'A', 'B', 'C', 'd', 'u'}) {
+      for (const char record : {'-', 'A', 'B', 'd'}) {
+        for (const int more : {0, 1, 2}) {  // 1: an answer for the others'. 2: whether a command waits is not known
+          Scene scene('A', base, record);
+          scene.input.here[kKey].problem = problem;
+          if (more == 1) scene.note().answer = EntryAnswer{VersionOf('A'), VersionOf(record), 7, false};
+          if (more == 2 && record != '-') scene.input.records[kKey].waiting.reset();
+          const EntryStep step = scene.Step();
+          const std::string name = std::string(problem) + ", base " + base + ", record " + record + ", " + std::to_string(more);
+          Check(step.question == Question::kNone && step.action != Action::kRemove && step.action != Action::kSend, name + ": no question, no removal, and not sent");
+          Check(step.action != Action::kTake || (base == 'A' && record == 'B' && more == 0), name + ": and only a newer version of the very same comes");
+          Check(record == 'A' || step.action == Action::kTake || step.reason == (record == 'd' && more != 2 && (base != 'd' || more == 1) && problem == std::string(kEntryNamesProgram) ? kEntryProgramStays : problem), name + ": held with its reason: " + step.reason);
+        }
+      }
+    }
   }
   {  // One the reader refuses: it is not sent, and a record can still replace it.
     Scene scene('A', 'B', 'B');

@@ -14,6 +14,11 @@
 //   menuArrives      those are in the other's menus.toml, below what the person wrote there, and in its command bar.
 //   ruleArrives      a rule written on one side arrives on the other and works there: a Shift-click that opens in Peek without it adds a tab (chromium-rules-live-smoke.mjs has the control).
 //   becomesProgram   the command of an arrived menu entry is made one that runs a program: the row in the open command bar says that it may not.
+//   panelArrives     a mod's panel written on one side arrives on the other without open_at_start, and so does a mod's widget.
+//   widgetStays      a widget with exec stays, and Settings' status says why.
+//   modeArrives      a file in modes/ arrives as a file, and is not on there.
+//   modeIsOn         a key turns it on there, an edit of it on the other side shows in the mode that is on, and the other side stays without a mode.
+//   modeGoes         the file deleted on one side is asked about; "Remove on all computers" takes it out on the other, where the mode goes off, and keeps a copy.
 //   restarted        what was edited while a browser was closed arrives after its next start.
 //   offStopsIt       switched off on one side: nothing arrives there any more, and nothing leaves it.
 //   nothingElse      all the time, the Hub had the rows of this run and no other, and no comment, no other setting, nothing of local/ and no path of either computer.
@@ -81,7 +86,7 @@ const entryRows = async () => Object.fromEntries(Object.entries((await hubState(
 const hubHas = value => waitFor(async () => { const row = (await entryRows())[SIZE]; return row && (value === null ? row.deleted === true : row.value === value); }, `The Hub does not have ${value}`, TRAVEL);
 
 // ---- The computers ----
-const KEYBINDINGS = '[all]\n"Ctrl+Shift+F9" = { command = "settings.open", priority = "browser" }\n"Ctrl+Shift+F10" = { command = "mode.show", priority = "browser" }\n';
+const KEYBINDINGS = '[all]\n"Ctrl+Shift+F9" = { command = "settings.open", priority = "browser" }\n"Ctrl+Shift+F10" = { command = "mode.show", priority = "browser" }\n"Ctrl+Shift+F11" = { command = "mode:focus", priority = "browser" }\n';
 const LOCAL = 'words-of-local-alone';
 const canary = name => `words-of-${name}-alone`;
 const settings = (name, size) => `# ${canary(name)}\n[appearance]\n${size ? `tab_size = "${size}"  # the tabs\n` : ''}\n[scripts]\ncontrol = false\n`;
@@ -93,7 +98,7 @@ async function makeComputer(name) {
   await writeFile(resolve(computer.config, 'keybindings.toml'), KEYBINDINGS);
   await writeFile(resolve(computer.config, 'settings.toml'), settings(name, 'compact'));
   // What stays, on both: a comment of the person's in each file, and what is in local/.
-  for (const other of ['rules.toml', 'menus.toml']) await writeFile(resolve(computer.config, other), `# ${canary(name)}\n`);
+  for (const other of ['rules.toml', 'menus.toml', 'layout.toml']) await writeFile(resolve(computer.config, other), `# ${canary(name)}\n`);
   await mkdir(resolve(computer.config, 'local'), {mode: 0o700});
   await writeFile(resolve(computer.config, 'local', 'rules.toml'), `[rule.stays]\ncontains = "/${LOCAL}"\npeek = false\n`);
   await writeFile(resolve(computer.config, 'local', 'menus.toml'), `[menu.stays]\ncommand = "tab.duplicate"\ntitle = "${LOCAL}"\n`);
@@ -106,7 +111,8 @@ const file = computer => resolve(computer.config, 'settings.toml');
 const textOf = computer => readFile(file(computer), 'utf8');
 const save = (computer, size) => writeFile(file(computer), settings(computer.name, size));
 const has = (computer, size) => waitFor(async () => { assert.equal(await textOf(computer), settings(computer.name, size)); return true; }, `${computer.name} does not have ${size}`, TRAVEL);
-const entrySync = async computer => JSON.parse(await readFile(resolve(computer.data, 'config-status.json'), 'utf8')).entrySync;
+const status = async computer => JSON.parse(await readFile(resolve(computer.data, 'config-status.json'), 'utf8'));
+const entrySync = async computer => (await status(computer)).entrySync;
 const changes = async computer => (await readFile(resolve(computer.data, 'config-history', 'index.jsonl'), 'utf8')).trim().split('\n').map(line => JSON.parse(line));
 const isSynced = computer => waitFor(async () => (await entrySync(computer))?.entries?.some(entry => entry.id === 'appearance.tab_size' && entry.synced), `${computer.name} does not say that it is synced`, TRAVEL);
 
@@ -126,7 +132,7 @@ async function end(computer) {
 }
 const isLinked = computer => waitFor(async () => (await readFile(computer.trace, 'utf8')).split('\n').slice(0, -1).some(line => line && JSON.parse(line).event === 'link'), computer.name + ' did not join', 120000);
 
-const KEYS = {F9: [120, 101], F10: [121, 109]};
+const KEYS = {F9: [120, 101], F10: [121, 109], F11: [122, 103]};
 async function withPages(computer, action) {
   const [port, path] = await waitFor(async () => {
     const lines = (await readFile(resolve(computer.data, 'DevToolsActivePort'), 'utf8')).trim().split('\n');
@@ -266,12 +272,12 @@ async function check(name, body) {
   const keys = Object.keys(state.collections?.settings ?? {}).filter(key => key.startsWith('cfg.'));
   try {
     assert.ok(keys.every(key => ROWS.includes(key)), 'rows ' + keys.join(', '));
-    for (const secret of [canary('one'), canary('two'), LOCAL, 'user.build', 'the tabs', '"control"', scratch]) assert.ok(!text.includes(secret), 'the Hub has ' + secret);
+    for (const secret of [canary('one'), canary('two'), LOCAL, 'user.build', 'the tabs', 'open_at_start', '/usr/bin/true', '"control"', scratch]) assert.ok(!text.includes(secret), 'the Hub has ' + secret);
   } catch (error) { failures.nothingElse = `after ${name}: ${error.message}`; throw error; }
 }
 
-const ROWS = [SIZE, 'cfg.rule.quiet', 'cfg.menu.arrived', 'cfg.menu.documents'];
-const NAMES = ['offAtFirst', 'switchedOn', 'editArrives', 'bothEdited (0 ms)', 'answered (0 ms)', 'bothEdited (4000 ms)', 'answered (4000 ms)', 'undoTravels', 'goneIsAsked', 'programStays', 'menuArrives', 'ruleArrives', 'becomesProgram', 'restarted', 'offStopsIt'];
+const ROWS = [SIZE, 'cfg.rule.quiet', 'cfg.menu.arrived', 'cfg.menu.documents', 'cfg.panel.notes', 'cfg.widget.timer', 'cfg.mode.focus'];
+const NAMES = ['offAtFirst', 'switchedOn', 'editArrives', 'bothEdited (0 ms)', 'answered (0 ms)', 'bothEdited (4000 ms)', 'answered (4000 ms)', 'undoTravels', 'goneIsAsked', 'programStays', 'menuArrives', 'ruleArrives', 'becomesProgram', 'panelArrives', 'widgetStays', 'modeArrives', 'modeIsOn', 'modeGoes', 'restarted', 'offStopsIt'];
 const all = [];
 // Every path is a page with one link that fills it.
 const pages = createPages((request, response) => {
@@ -467,6 +473,66 @@ title = "Mode: Build"
       await views.shows('Mode: Documents: came from another computer, so it may not start a program');
       assert.ok((await views.shows('Mode: Arrived')));
     });
+  });
+  await check('panelArrives', async () => {
+    await writeFile(resolve(one.config, 'layout.toml'), `# ${canary('one')}
+[panel.notes]
+mod = "alex.notes"
+open_at_start = true  # the tabs
+side = "left"
+
+[widget.timer]
+slot = "sidebar.top"
+source = "mod:alex.pomodoro/timer"
+
+[widget.build]
+slot = "sidebar.top"
+exec = ["/usr/bin/true"]
+`);
+    const text = await waitFor(async () => { const now = await readFile(resolve(two.config, 'layout.toml'), 'utf8'); return now.includes('[panel.notes]') && now.includes('[widget.timer]') && now; }, 'They are not in the file', TRAVEL);
+    assert.ok(text.startsWith(`# ${canary('two')}\n`) && text.includes('mod = "alex.notes"\nside = "left"') && text.includes('source = "mod:alex.pomodoro/timer"'), text);
+    assert.ok(!text.includes('open_at_start') && !text.includes('exec') && !text.includes('the tabs'), text);
+    assert.deepEqual((await entryRows())['cfg.panel.notes'], {v: 1, value: {mod: 'alex.notes', side: 'left'}});
+  });
+  await check('widgetStays', async () => {
+    const held = await waitFor(async () => (await entrySync(one))?.entries?.find(entry => entry.id === 'widget.build'), 'The status does not name it', TRAVEL);
+    assert.deepEqual([held.synced, held.reason], [false, 'STAYS_HERE']);
+    await sleep(SETTLED);
+    assert.equal((await entryRows())['cfg.widget.build'], undefined);
+  });
+  const mode = title => `# ${canary('one')}\ntitle = "${title}"  # the tabs\n\n[settings.sidebar]\nside = "right"\n`;
+  const modeFile = computer => resolve(computer.config, 'modes', 'focus.toml');
+  const missing = path => readFile(path).then(() => false, error => error.code === 'ENOENT');
+  await check('modeArrives', async () => {
+    await mkdir(resolve(one.config, 'modes'), {mode: 0o700});
+    await writeFile(modeFile(one), mode('Focus'));
+    const text = await waitFor(() => readFile(modeFile(two), 'utf8'), 'It has no file there', TRAVEL);
+    assert.ok(text.endsWith('\ntitle = "Focus"\n\n[settings.sidebar]\nside = "right"\n') && !text.includes('the tabs') && !text.includes(canary('one')), text);
+    assert.deepEqual((await changes(two)).at(-1).files.map(entry => entry.path), ['modes/focus.toml']);
+    await waitFor(async () => (await status(two)).files.some(each => each.name === 'modes/focus.toml'), 'The browser has not read it');
+    assert.equal((await status(two)).mode, undefined, 'a mode is on');
+  });
+  await check('modeIsOn', async () => {
+    await pressKey(two, 'F11');
+    await waitFor(async () => { const now = (await status(two)).mode; return now?.on && now.selected === 'focus' && now.title === 'Focus'; }, 'The key did not turn it on');
+    await writeFile(modeFile(one), mode('Focused'));
+    await waitFor(async () => { const now = (await status(two)).mode; return now?.on && now.title === 'Focused'; }, 'The mode that is on did not change', TRAVEL);
+    assert.equal((await status(one)).mode, undefined, 'a mode went on on the other side');
+  });
+  await check('modeGoes', async () => {
+    await rm(modeFile(one));
+    await waitFor(async () => (await entrySync(one))?.gone?.includes('mode.focus'), 'It is not asked', TRAVEL);
+    await sleep(SETTLED);
+    assert.ok((await readFile(modeFile(two), 'utf8')).includes('Focused'), 'it went before anyone answered');
+    await withSettings(one, async views => {
+      await views.page('Account', 'Customizations');
+      await views.says('gone from modes/ here');
+      await views.pressInRow('Take them out of modes/ everywhere.', 'LabelButton');
+    });
+    await waitFor(() => missing(modeFile(two)), 'It is still there', TRAVEL);
+    await waitFor(async () => !(await status(two)).mode?.on, 'The mode is still on');
+    const kept = await readdir(resolve(two.config, 'config-backups', 'replaced', 'modes', 'focus.toml'), {recursive: true});
+    assert.ok(kept.some(name => name.endsWith('focus.toml')), 'its file was not kept');
   });
   await check('restarted', async () => {
     await save(two, 'compact');

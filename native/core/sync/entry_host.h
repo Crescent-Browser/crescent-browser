@@ -19,6 +19,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -60,13 +61,14 @@ bool EntryBasesMove(const std::vector<EntryStep>& steps, const EntryNotes& notes
 bool EntryMarkerHolds(const EntryNotes& notes, const std::optional<RecordMarker>& found);
 RecordMarker NextEntryMarker(const EntryNotes& notes, const std::optional<RecordMarker>& found, const std::string& fresh_id);
 // Asked on the config folder's own sequence right before a command is noted and made: whether the folder is the very one the step was read from (`read_from`; none: it was not there), with its
-// marker, no write is unsettled, and the entry still is what it was then (EntryStillAsPlanned). `folder`: at the path now. `found`: its marker. Reads the file.
+// marker, no write is unsettled, and the entry still is what it was then (EntryStillAsPlanned). `folder`: at the path now. `found`: its marker. Reads the file. For a mode, whose `adapter` is the one of
+// its own file (MakeModeAdapter), the same is asked of modes/: `modes_from` is the one it was read from (EntryFile::modes).
 bool EntrySendHolds(const crescent_crypto* crypto, const EntryAdapter& adapter, const fs::Folder& folder, const std::optional<RecordMarker>& found, const std::optional<fs::Identity>& read_from,
-                    const EntryStep& step, const EntryNotes& notes);
+                    const EntryStep& step, const EntryNotes& notes, const std::optional<fs::Identity>& modes_from = std::nullopt);
 // The same look once more, by the vault, on its own sequence (`still_wanted` of DesktopReplica::CallTextWhile): it pulls from the Hub first, which can take long, and the person can edit or undo
 // meanwhile. `marker`: the one the notes had at the look before.
 bool EntryLastLook(const crescent_crypto* crypto, const EntryAdapter& adapter, const fs::Folder& folder, const std::optional<RecordMarker>& found, const std::optional<fs::Identity>& read_from,
-                   const EntryStep& step, const RecordMarker& marker);
+                   const EntryStep& step, const RecordMarker& marker, const std::optional<fs::Identity>& modes_from = std::nullopt);
 
 // ---- What the browser is asked to do, and what it answers ----
 
@@ -93,14 +95,15 @@ struct EntryTask {
   enum class Kind {
     kNone,   // nothing now. EntryHost::look_in says when to look again
     kAsk,    // the vault: `action` with `args`. The answer goes to Answered. An "entryCommand" is made only while EntryLastLook says so
-    kRead,   // settings.toml and the notes, on the config folder's own sequence. Read
+    kRead,   // `file` and the notes, on the config folder's own sequence. Read
     kWrite,  // `steps`, planned from the last answer to kRead. Written
     kNote,   // `change`, saved. Noted. For a kSend only when `file` still says what the step was made from (EntryStillAsPlanned), in the same `folder` with the same marker
   };
   Kind kind = Kind::kNone;
   std::string action = {}, args = {};
-  std::string file = {};
+  std::string file = {};                     // "settings.toml"; "modes" for all modes (kEntryModesFile), and "modes/focus.toml" for the one that is sent
   std::optional<fs::Identity> folder = {};  // of the read the step was made from; none: it was not there
+  std::optional<fs::Identity> modes = {};   // the same of modes/ (EntryFile::modes), for a mode
   RecordMarker marker = {};                  // of a command, and only of one: the folder's, with `file`, `folder` and `change.step`: what EntryLastLook compares
   std::string vault = {}, device = {};
   std::optional<EntryCheckpoint> checkpoint = {};
@@ -119,12 +122,14 @@ struct EntryLook {
   std::vector<std::string> saves;  // config-backups/saves/: below the config folder
   std::string set_aside;           // a sentence: a save of the person's was moved
   EntryFile file;
+  std::map<std::string, EntryFile> modes;  // for the modes: each file (EntryModeFiles)
   EntryNotes notes;
 };
 struct EntryWritten {
   std::string problem;
   std::string set_aside;
   EntryWriteResult result;
+  std::map<std::string, EntryWriteResult> files;  // for the modes: each one that was tried (EntryModesWritten). Empty: `result` is for all that was to be written
   EntryNotes notes;
 };
 struct EntryNoted {
@@ -198,7 +203,7 @@ inline constexpr int64_t kEntryLookSoonMillis = 1000;
 class EntryHost {
  public:
   EntryHost(const crescent_crypto* crypto, EntryKept kept);  // for settings.toml
-  // For the file of `adapter`. Its passes ask it for the name of the file and for EntryAdapter::Takes; the browser reads and writes with an adapter of its own.
+  // For the file of `adapter`. Its passes ask it for the name of the file and for EntryAdapter::Takes; the browser reads and writes with an adapter of its own. For the modes it is that of all of them (MakeModesAdapter).
   EntryHost(const crescent_crypto* crypto, EntryKept kept, std::unique_ptr<EntryAdapter> adapter);
   EntryHost(const EntryHost&) = delete;
   EntryHost& operator=(const EntryHost&) = delete;
@@ -253,13 +258,19 @@ class EntryHost {
   void Say(const std::string& notice);
   void ShowSteps(const std::vector<EntryStep>& steps, const EntryVault& vault);
   EntryShown* Shown(const std::string& key);
+  void ShowDone(const EntryStep& step);
+  // What the steps would write into each file, over what is in it now: how the retries know a write.
+  std::map<std::string, std::string> WritesOf(const std::vector<EntryStep>& steps) const;
+  std::string WriteProblems() const;
+  std::string Unsettled() const;
+  static bool ModesAreGone(const EntryPlanInput& input);
 
   const crescent_crypto* const crypto_;
   const std::unique_ptr<EntryAdapter> adapter_;
   EntryKept kept_;
   EntryView view_;
   RecordQuietTime quiet_;
-  RecordRetries writes_, commands_;  // a write by the file's name, a command by its key
+  RecordRetries writes_, commands_;  // a write by the file's name (each mode has its own), a command by its key
   struct Pressed {
     EntryAnswer answer;
     std::string vault, folder;
@@ -269,7 +280,7 @@ class EntryHost {
   int64_t questions_ = 0;                   // how many were asked in this run: the last id
   int64_t folder_looks_ = 0;                // how often in this run the folder or the notes were found to be others, or that could not be heard: part of the place of a question
   std::map<std::string, std::pair<std::string, std::string>> held_;  // changes that could not be written the last time: the record's version, and the reason. Said until the next trial
-  std::string write_problem_;                   // said until a write is done, or there is nothing to write any more
+  std::map<std::string, std::string> write_problems_;  // by file: said until it is written, or there is nothing to write into it any more
 
   // The pass.
   Stage stage_ = Stage::kIdle;
@@ -288,7 +299,7 @@ class EntryHost {
   std::string attempt_;
   EntryCommandResult result_;
   bool away_ = false;      // the last command was refused because the Hub could not be reached or was busy, and none was taken since
-  bool withheld_ = false;  // a write that failed was left out of this pass
+  std::set<std::string> withheld_;  // the files whose write failed and was left out of this pass
   bool sent_ = false;      // a command was made in this pass: the rows are looked at again soon
 };
 

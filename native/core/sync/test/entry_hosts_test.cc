@@ -1,5 +1,5 @@
 // Copyright 2026 Crescent Authors. MIT License.
-// Entry sync of settings.toml, rules.toml and menus.toml together (entry_hosts.h; docs/plans/v0.2/entry-sync.md, row 6): two and three computers with real files, each with its own
+// Entry sync of all the files together, and of the modes (entry_hosts.h; docs/plans/v0.2/entry-sync.md, rows 6 and 7): two and three computers with real files, each with its own
 // commands.jsonc, over a real Hub, driven one task at a time as the browser does it (chromium/crescent/config_entries.cc). What one file's passes do is entry_host_test.cc's.
 #include <unistd.h>
 
@@ -26,6 +26,7 @@
 #include "native/core/fs/fs.h"
 #include "native/core/sync/entry_files.h"
 #include "native/core/sync/entry_hosts.h"
+#include "native/core/sync/entry_modes.h"
 #include "native/core/sync/entry_tables.h"
 #include "native/core/sync/test/entry_net.h"
 
@@ -49,7 +50,7 @@ using Kind = EntryTask::Kind;
 using Question = EntryStep::Question;
 using Strings = std::vector<std::string>;
 
-const char kSettings[] = "settings.toml", kRules[] = "rules.toml", kMenus[] = "menus.toml";
+const char kSettings[] = "settings.toml", kRules[] = "rules.toml", kMenus[] = "menus.toml", kLayout[] = "layout.toml", kFocus[] = "modes/focus.toml", kDeep[] = "modes/deep.toml";
 
 void Put(const std::string& path, const std::string& text) {
   std::ofstream out(path, std::ios::binary | std::ios::trunc);
@@ -98,10 +99,17 @@ struct Computer {
   }
   std::unique_ptr<EntryAdapter> AdapterOf(const std::string& file) const {
     if (file == kRules) return MakeRulesAdapter(config::PatternNormalizer());
+    if (file == kLayout) return MakeLayoutAdapter(commands);
+    if (file.starts_with(kEntryModesFolder)) return MakeModeAdapter(file.substr(6, file.size() - 11), config::PatternNormalizer());
     return file == kMenus ? MakeMenusAdapter(commands) : MakeSettingsAdapter();
   }
 
-  void Save(const std::string& file, const std::string& text) { Put(config + "/" + file, text); }
+  void Save(const std::string& file, const std::string& text) {
+    if (file.starts_with(kEntryModesFolder)) stdfs::create_directory(config + "/modes");
+    Put(config + "/" + file, text);
+  }
+  bool There(const std::string& file) const { return stdfs::exists(stdfs::symlink_status(config + "/" + file)); }
+  void Remove(const std::string& file) { stdfs::remove(config + "/" + file); }
   std::string Text(const std::string& file) const { return Get(config + "/" + file); }
   static fs::Folder Open(const std::string& path) {
     fs::OpenResult opened;
@@ -120,6 +128,14 @@ struct Computer {
       return !failed;
     };
   }
+  EntryModeHands ModeHands() {
+    EntryModeHands hands;
+    hands.keep_copy = [](const std::string&) { return true; };
+    hands.set_aside = [this](const fs::Folder&, const std::string&, const std::string& name, EntryAside) { return Aside()("modes/" + name, EntryAside::kReplaced); };
+    hands.save_notes = [this](EntryNotes* next) { return SaveNotes(next); };
+    hands.still_wanted = still_wanted;
+    return hands;
+  }
   std::string FreshId() {
     const std::string id = std::to_string(++ids) + std::to_string(index);
     return std::string(32 - id.size(), '0') + id;
@@ -135,6 +151,11 @@ struct Computer {
     look.folder_changed = prepared.folder_changed;
     if (prepared.marker) Put(config + "/.sync-marker", FormatRecordMarker(*prepared.marker)), ++markers;
     if (!(look.notes == on_disk)) SaveNotes(&look.notes);
+    if (task.file == kEntryModesFile) {
+      look.settled = SettleModeFiles(Open(config), config, net->provider.table(), config::PatternNormalizer(), ModeHands(), &look.notes);
+      look.file = ReadModeFiles(Open(config), config::PatternNormalizer(), look.notes, task.row_keys, &look.modes);
+      return look;
+    }
     const auto adapter = AdapterOf(task.file);
     look.settled = SettleEntryFile(Open(config), config, net->provider.table(), *adapter, Aside(), [this](EntryNotes* next) { return SaveNotes(next); }, &look.notes);
     if (look.settled) look.file = ReadEntryFile(Open(config), *adapter);
@@ -145,9 +166,11 @@ struct Computer {
     written.result.outcome = EntryWrite::kChanged;
     if (!(Notes() == last.notes)) return written;
     written.notes = last.notes;
+    const bool modes = task.file == kEntryModesFile;
     const auto adapter = AdapterOf(task.file);
     std::map<std::string, std::string> held;
-    const std::vector<EntryStep> steps = WritableEntrySteps(net->provider.table(), *adapter, last.file, task.steps, &held);
+    const std::vector<EntryStep> steps = modes ? WritableModeSteps(net->provider.table(), config::PatternNormalizer(), last.file, last.modes, task.steps, &held)
+                                               : WritableEntrySteps(net->provider.table(), *adapter, last.file, task.steps, &held);
     EntryNotes planned = written.notes;
     if (EntryBasesMove(steps, planned)) {
       planned.marker = NextEntryMarker(planned, Marker(), FreshId());
@@ -159,7 +182,14 @@ struct Computer {
       SaveNotes(&planned);
       written.notes = planned;
     }
-    written.result = WriteEntryFile(Open(config), config, net->provider.table(), *adapter, last.file, steps, [] { return true; }, Aside(), [this](EntryNotes* next) { return SaveNotes(next); }, &written.notes);
+    if (before_write) before_write();
+    if (modes) {
+      EntryModesWritten all = WriteModeFiles(Open(config), config, net->provider.table(), config::PatternNormalizer(), last.file, last.modes, steps, ModeHands(), &written.notes);
+      written.result = std::move(all.result);
+      written.files = std::move(all.files);
+    } else {
+      written.result = WriteEntryFile(Open(config), config, net->provider.table(), *adapter, last.file, steps, [] { return true; }, Aside(), [this](EntryNotes* next) { return SaveNotes(next); }, &written.notes);
+    }
     written.result.held.insert(held.begin(), held.end());
     if (written.result.outcome == EntryWrite::kWritten) writes.push_back(task.file);
     return written;
@@ -167,7 +197,7 @@ struct Computer {
   EntryNoted DoNote(const EntryTask& task) {
     EntryNoted noted;
     noted.notes = Notes();
-    if (task.change.kind == EntryNoteChange::Kind::kSend && !EntrySendHolds(net->provider.table(), *AdapterOf(task.file), Open(config), Marker(), task.folder, task.change.step, noted.notes)) {
+    if (task.change.kind == EntryNoteChange::Kind::kSend && !EntrySendHolds(net->provider.table(), *AdapterOf(task.file), Open(config), Marker(), task.folder, task.change.step, noted.notes, task.modes)) {
       noted.changed = true;
       return noted;
     }
@@ -176,7 +206,10 @@ struct Computer {
     return noted;
   }
   std::string DoAsk(const EntryTask& task) {
-    if (task.action == "entryCommand") sent.push_back(task.args);
+    if (task.action == "entryCommand") {
+      Check(EntryLastLook(net->provider.table(), *AdapterOf(task.file), Open(config), Marker(), task.folder, task.change.step, task.marker, task.modes), "the last look finds what the step was made from: " + task.change.step.key);
+      sent.push_back(task.args);
+    }
     if (task.action == "status" && index != 0) net->Pull(index);
     if (task.action == "flush" && index == 0) return net->Text(0, "sync");
     if (index == 0) return net->Text(0, task.action, task.args);
@@ -254,6 +287,8 @@ struct Computer {
   std::unique_ptr<EntryHosts> hosts;
   EntryLook last;
   std::function<void(const EntryTask&)> before;
+  std::function<void()> before_write;  // between the last look at the notes and the write
+  std::function<bool()> still_wanted;
   Strings sent, writes, files;
   int aside = 0, ids = 0, tasks = 0, markers = 0, cancelled = 0;
 };
@@ -352,7 +387,7 @@ void TestRounds() {
   w.All();
   w[1].files.clear();
   w[1].Pass();
-  Check(w[1].files == Strings{kSettings, kRules, kMenus}, "one file after another");
+  Check(w[1].files == Strings{kSettings, kRules, kMenus, kLayout, kEntryModesFile}, "one file after another");
   Check(w[1].hosts->look_in() == kEntryLookEveryMillis, "with nothing to do it looks again after a while");
   // Something changed while a round was under way, perhaps in a file that it was done with.
   int looks = 0;
@@ -679,7 +714,407 @@ void TestWords() {
 }
 
 // ============================================================================
-// 6. Chance
+// 6. The layout, and the modes
+// ============================================================================
+
+const char kLine[] = "slot = \"sidebar.top\"\nsource = \"mod:alex.pomodoro/timer\"\n";
+
+void TestLayout() {
+  World w;
+  w[0].Save(kLayout, std::string("# mine\n[panel.notes]\nmod = \"alex.notes\"\nopen_at_start = true  # always\nwidth = 420\n\n[widget.timer]\n") + kLine + "[widget.prs]\nslot = \"sidebar.top\"\nexec = [\"scripts/open-prs\"]\n[widget.old]\nhidden = true\n");
+  w.All();
+  Check(w[1].Text(kLayout).ends_with("[panel.notes]\nmod = \"alex.notes\"\nwidth = 420\n\n[widget.old]\nhidden = true\n\n[widget.timer]\n" + std::string(kLine)), "a panel comes without what stays, and a program does not come: " + w[1].Text(kLayout));
+  Check(!w.SentAnything("open_at_start") && !w.SentAnything("exec") && !w.SentAnything("open-prs"), "neither is sent");
+  Check(w[0].Lines() == Strings{"prs: Holds something that stays on this computer."} && EntryCountText(w[0].hosts->view()) == "Panels: 1 synced\nWidgets: 2 synced, 1 waiting", "and it is said" + Shown(w[0].Lines()) + EntryCountText(w[0].hosts->view()));
+  w.Rests("a layout");
+  // Each computer opens its own at start. That is no edit, and no edit of another computer changes it.
+  w[1].Save(kLayout, "[panel.notes]\nopen_at_start = false\nmod = \"alex.notes\"\nwidth = 420\n[widget.old]\nhidden = true\n[widget.timer]\n" + std::string(kLine));
+  const size_t before = w[1].sent.size();
+  w.All();
+  Check(w[1].sent.size() == before && w[1].Synced("cfg.panel.notes"), "what stays on a computer is no edit");
+  w[0].Save(kLayout, "[panel.notes]\nmod = \"alex.notes\"\nopen_at_start = true  # always\nside = \"left\"\n");
+  w.All();
+  Check(Has(w[1].Text(kLayout), "[panel.notes]\nopen_at_start = false\nmod = \"alex.notes\"\nside = \"left\"\n"), "an edit there leaves it here: " + w[1].Text(kLayout));
+  Check(w[0].AskedOf(Question::kGone, EntryKind::kWidget) == Strings{"old", "timer"} && EntryQuestionText(EntriesAsked(w[0].hosts->view(), Question::kGone, EntryKind::kWidget)).starts_with("2 widgets are gone from layout.toml here: "), "widgets that are gone are asked about");
+  w[0].Say(Question::kGone, EntryKind::kWidget, true);
+  // The panel gets another name: the mod has one panel, so the new one waits for the old one to go.
+  w[0].Save(kLayout, "[panel.mine]\nmod = \"alex.notes\"\nside = \"left\"\n");
+  w.All();
+  Check(w[1].ReasonOf("cfg.panel.mine") == kEntrySameMod && !Has(w[1].Text(kLayout), "panel.mine") && w[1].Lines() == Strings{"mine: Another panel in layout.toml is for the same mod."}, "a second panel for one mod" + Shown(w[1].Lines()));
+  w.Rests("a panel that waits");
+  w[0].Say(Question::kGone, EntryKind::kPanel, true);
+  w.All();
+  Check(Has(w[1].Text(kLayout), "[panel.mine]") && !Has(w[1].Text(kLayout), "notes]") && !Has(w[1].Text(kLayout), "widget"), "comes when that one goes: " + w[1].Text(kLayout));
+  w.Rests("a panel with a new name");
+}
+
+// A widget that ran here with a mod's line, and that the person made one with a program: neither an edit nor a removal of another computer takes the program away.
+void TestProgramInTheLayout() {
+  const std::string program = "[widget.timer]\nslot = \"sidebar.top\"\nexec = [\"scripts/x\"]\n";
+  for (const bool gone : {false, true}) {
+    World w;
+    w[0].Save(kLayout, "[widget.timer]\n" + std::string(kLine) + "[widget.old]\nhidden = true\n");
+    w.All();
+    Check(w[1].Synced("cfg.widget.timer"), "a mod's line came");
+    w[1].Save(kLayout, program + "[widget.old]\nhidden = true\n");
+    w.All();
+    Check(w[1].ReasonOf("cfg.widget.timer") == kEntryStaysHere && Has(w[0].Text(kLayout), "mod:"), "a program is not sent over it");
+    w[0].Save(kLayout, gone ? "[widget.old]\nhidden = true\n" : "[widget.timer]\n" + std::string(kLine) + "title = \"T\"\n[widget.old]\nhidden = true\n");
+    w.All();
+    if (gone) w[0].Say(Question::kGone, EntryKind::kWidget, true);
+    w.All();
+    Check(Has(w[1].Text(kLayout), "scripts/x") && !w.SentAnything("scripts/x"), std::string("and it stays, whatever the others do") + (gone ? ": gone" : ": edited") + w[1].Text(kLayout));
+    Check(w[1].ReasonOf("cfg.widget.timer") == kEntryStaysHere && EntriesAsked(w[1].hosts->view(), Question::kDiffers, EntryKind::kWidget).empty(), "without a question");
+    w.Rests("a program in the layout");
+  }
+}
+
+const char kFocusText[] = "# my mode\ntitle = \"Focus\"  # short\n\n[settings.sidebar]\nside = \"right\"\n\n[rule.quiet]\nsite = \"x.com\"\nkeep_loaded = false\n";
+
+// What was just removed does not count, on either computer, from the very pass that did it.
+void TestCountAfterRemoval() {
+  World w;
+  w[0].Save(kFocus, "title = \"A\"\n");
+  w[0].Save(kDeep, "title = \"B\"\n");
+  w.All();
+  Check(EntryCountText(w[1].hosts->view()) == "Modes: 2 synced", "two modes");
+  w[0].Remove(kDeep);
+  w[0].Run();
+  w[0].Say(Question::kGone, EntryKind::kMode, true);
+  const size_t sent = w[0].sent.size();
+  for (int i = 0; i < 8 && w[0].sent.size() == sent; ++i, w.clock += 3000) w[0].Pass();
+  Check(w[0].sent.size() == sent + 1 && EntryCountText(w[0].hosts->view()) == "Modes: 1 synced", "where it was removed: " + EntryCountText(w[0].hosts->view()));
+  for (int i = 0; i < 8 && w[1].There(kDeep); ++i, w.clock += 3000) w[1].Pass();
+  Check(!w[1].There(kDeep) && EntryCountText(w[1].hosts->view()) == "Modes: 1 synced", "and where it went: " + EntryCountText(w[1].hosts->view()));
+}
+
+// A section that is no table holds its own kind.
+void TestWrongSection() {
+  World w;
+  const std::string panel = "[panel.notes]\nmod = \"alex.notes\"\n", widget = "[widget.timer]\n" + std::string(kLine);
+  w[0].Save(kLayout, panel + widget);
+  w.All();
+  w[1].Save(kLayout, "widget = 1\n" + panel + "side = \"left\"\n");
+  w.All();
+  Check(Has(w[0].Text(kLayout), "left") && Has(w[0].Text(kLayout), "widget.timer") && w[1].hosts->view().problem.empty(), "the panels go on");
+  Check(w[1].ReasonOf("cfg.widget.timer") == kEntryHasMistake && EntriesAsked(w[1].hosts->view(), Question::kGone, EntryKind::kWidget).empty(), "and no widget is taken for gone" + Shown(w[1].Lines()));
+  w[0].Save(kLayout, panel + "side = \"right\"\n" + widget + "title = \"T\"\n");
+  w.All();
+  Check(Has(w[1].Text(kLayout), "right") && Has(w[1].Text(kLayout), "widget = 1\n") && !Has(w[1].Text(kLayout), "\"T\""), "what comes for the panels is written, and nothing for the widgets: " + w[1].Text(kLayout));
+  w.Rests("a wrong section");
+  // Wrong only by the time a deletion is to be sent: it is not.
+  w[1].Save(kLayout, panel + "side = \"right\"\n");
+  w.All();
+  w[1].Say(Question::kGone, EntryKind::kWidget, true);
+  int times = 0;
+  w[1].before = [&](const EntryTask& task) {
+    if (task.kind == Kind::kNote && task.change.kind == EntryNoteChange::Kind::kSend && times++ == 0) w[1].Save(kLayout, "widget = 1\n" + panel + "side = \"right\"\n");
+  };
+  const size_t before = w[1].sent.size();
+  for (int i = 0; i < 5 && times == 0; ++i, w.clock += 3000) w[1].Pass();
+  Check(times == 1 && w[1].sent.size() == before, "nor is a widget removed elsewhere for it");
+  // Nor does it say what became of a write that was cut short: a widget that was to go would else be taken for gone, and be sent again once the section is mended.
+  w[1].before = nullptr;
+  EntryNotes notes = w[1].Notes();
+  EntryIntent intent;
+  intent.from = std::string(64, '1');
+  intent.to = std::string(64, '2');
+  intent.temp = ".crescent-tmp-0123456789abcdef";
+  intent.entries["cfg.widget.timer"] = kEntryDeleted;
+  intent.folder = w[1].config;
+  intent.folder_id = EntryFolderId(Computer::Open(w[1].config));
+  notes.intents[kLayout] = intent;
+  w[1].SaveNotes(&notes);
+  w[1].Run();
+  Check(w[1].Notes().intents.size() == 1 && !w[1].hosts->view().problem.empty(), "and a write that was cut short waits");
+  w[1].Save(kLayout, panel + "side = \"right\"\n" + widget);
+  w[1].Run();
+  Check(w[1].Notes().intents.empty() && w[1].Notes().entries.at("cfg.widget.timer").base != kEntryDeleted, "until the section is mended");
+}
+
+// What was the same on both and then became this computer's alone, by an edit or by its command. The other one changes it, or takes it out: it is held, and never asked about.
+void TestOwnIsNotAsked() {
+  struct Own {
+    const char *file, *key, *shared, *own, *other;
+    EntryKind kind;
+    const char* reason;
+  };
+  const Own all[] = {
+      {kFocus, "cfg.mode.focus", "title = \"T\"\n", "title = \"T\"\n[settings.peek]\nnew_tabs = true\n", "title = \"Other\"\n", EntryKind::kMode, kEntryStaysHere},
+      {kFocus, "cfg.mode.focus", "title = \"T\"\n", "title = \"ghp_0123456789abcdefghijklmnopqrstuvwxyz\"\nlater = 1\n", "title = \"Other\"\n", EntryKind::kMode, kEntryHoldsSecret},
+      {kRules, "cfg.rule.a", "[rule.a]\nsite = \"b.c\"\npeek = true\n", "[rule.a]\nsite = \"b.c\"\npeek = true\ntitle = \"ghp_0123456789abcdefghijklmnopqrstuvwxyz\"\n", "[rule.a]\nsite = \"b.d\"\npeek = true\n",
+       EntryKind::kRule, kEntryHoldsSecret},
+      {kMenus, "cfg.menu.a", "[menu.a]\ncommand = \"tab.archive\"\n", "[menu.a]\ncommand = \"user.docs\"\n", "[menu.a]\ncommand = \"tab.duplicate\"\n", EntryKind::kMenu, kEntryNamesProgram},
+  };
+  for (const Own& one : all) {
+    for (const bool gone : {false, true}) {
+      World w;
+      w[0].Save(one.file, one.shared);
+      w.All();
+      const std::string name = std::string(one.key) + ", " + one.reason + (gone ? ", gone" : ", edited");
+      Check(w[1].Synced(one.key), name + ": it came");
+      w[1].Commands(kProgram);
+      w[1].Save(one.file, one.own);
+      if (gone) w[0].Remove(one.file);
+      if (!gone) w[0].Save(one.file, one.other);
+      if (gone && one.kind == EntryKind::kMode) w[0].Save("modes/x.toml", "title = \"X\"\n");
+      w[0].Run();
+      w[0].Say(Question::kGone, one.kind, true);
+      w.All();
+      const std::string reason = gone && one.reason == std::string(kEntryNamesProgram) ? kEntryProgramStays : one.reason;
+      Check(w[1].Text(one.file) == one.own && w[1].ReasonOf(one.key) == reason && EntriesAsked(w[1].hosts->view(), Question::kDiffers, one.kind).empty(), name + ": it stays, and nobody is asked: " + w[1].ReasonOf(one.key));
+      w[1].Say(Question::kDiffers, one.kind, false);
+      w.Rests(name);
+      Check(w[1].Text(one.file) == one.own, name + ": nor later");
+    }
+  }
+}
+
+void TestModes() {
+  World w(2);
+  Check(!w[1].There("modes"), "no folder yet");
+  w[0].Save(kFocus, kFocusText);
+  w[0].Save("modes/README", "mine");
+  w.All();
+  for (const size_t i : {size_t{1}, size_t{2}}) {
+    Check(w[i].Text(kFocus).ends_with("\n\ntitle = \"Focus\"\n\n[settings.sidebar]\nside = \"right\"\n\n[rule.quiet]\nsite = \"x.com\"\nkeep_loaded = false\n") && !w[i].There("modes/README"), "a mode comes, as a file of its own: " + w[i].Text(kFocus));
+  }
+  Check(w[0].Text(kFocus) == kFocusText && !w.SentAnything("my mode") && EntryCountText(w[1].hosts->view()) == "Modes: 1 synced", "and the one it came from stays as it is");
+  Check(w[1].hosts->view().entries.front().name == "“Focus” (focus)", "it is known by its title");
+  w.Rests("a mode");
+  // An edit changes its own lines alone, in the file that is there.
+  w[1].Save(kFocus, "title = \"Focus\"\n# theirs\n[settings.sidebar]\nside = \"left\"  # here\n[rule.quiet]\nsite = \"x.com\"\nkeep_loaded = false\n");
+  w.All();
+  Check(w[0].Text(kFocus) == "# my mode\ntitle = \"Focus\"  # short\n\n[settings.sidebar]\nside = \"left\"\n\n[rule.quiet]\nsite = \"x.com\"\nkeep_loaded = false\n", "one value changes: " + w[0].Text(kFocus));
+  // One file that cannot be read says nothing about it, and nothing about the others.
+  w[0].Save(kDeep, "title = \"Deep\"\n");
+  w.All();
+  w[1].Save(kDeep, "title = \n");
+  w[0].Save(kDeep, "title = \"Deeper\"\n");
+  w[0].Save("modes/night.toml", "[settings.peek]\ndim = \"strong\"\n");
+  w.All();
+  Check(w[1].Text(kDeep) == "title = \n" && w[1].ReasonOf("cfg.mode.deep") == kEntryHasMistake && w[1].hosts->view().problem.empty() && w[1].Synced("cfg.mode.night") && w[2].Synced("cfg.mode.deep") && Has(w[2].Text(kDeep), "Deeper"),
+        "a mode with a mistake holds itself alone" + Shown(w[1].Lines()));
+  w.Rests("a mode with a mistake");
+  w[1].Save(kDeep, "title = \"Deep\"\n");
+  w.All();
+  Check(Has(w[1].Text(kDeep), "Deeper"), "until it can be read");
+  // Read-only: this one waits, is said, and the others go on.
+  stdfs::permissions(w[1].config + "/" + kDeep, stdfs::perms::owner_read);
+  w[0].Save(kDeep, "title = \"Deepest\"\n");
+  w[0].Save("modes/night.toml", "[settings.peek]\ndim = \"light\"\n");
+  w[1].Save(kFocus, "title = \"Focused\"\n");
+  w.All();
+  Check(Has(w[1].Text("modes/night.toml"), "light") && Has(w[1].Text(kDeep), "Deeper") && Has(w[0].Text(kFocus), "Focused") && w[1].Lines() == Strings{"modes/deep.toml is read-only, so a change from your other computers is not written."},
+        "one file that cannot be written holds itself alone" + Shown(w[1].Lines()));
+  // It was just tried again and is left alone for a while. What comes for another mode meanwhile does not wait with it.
+  w.clock += 10 * 60 * 1000;
+  w[1].Pass();
+  w[0].Save("modes/night.toml", "[settings.peek]\ndim = \"strong\"\n");
+  w[0].Run();
+  w[1].Pass();
+  Check(Has(w[1].Text("modes/night.toml"), "strong") && Has(w[1].Text(kDeep), "Deeper"), "nor later, while it waits for its next try");
+  stdfs::permissions(w[1].config + "/" + kDeep, stdfs::perms::owner_all);
+  w.clock += 10 * 60 * 1000;
+  w.All();
+  Check(Has(w[1].Text(kDeep), "Deepest") && w[1].Lines().empty(), "until it can");
+  // It goes: asked here, and taken away there, where the file is kept.
+  w[0].Remove(kDeep);
+  w.All();
+  Check(w[0].AskedOf(Question::kGone, EntryKind::kMode) == Strings{"deep"} && w[1].There(kDeep), "a mode that is gone is asked about");
+  Check(EntryQuestionText(EntriesAsked(w[0].hosts->view(), Question::kGone, EntryKind::kMode)) == "1 mode is gone from modes/ here: “Deepest” (deep) (title “Deepest” on your others)", "in words: " + EntryQuestionText(EntriesAsked(w[0].hosts->view(), Question::kGone, EntryKind::kMode)));
+  const int aside = w[1].aside;
+  w[0].Say(Question::kGone, EntryKind::kMode, true);
+  w.All();
+  Check(!w[1].There(kDeep) && !w[2].There(kDeep) && w[1].aside == aside + 1 && w[1].Text(kFocus) == "title = \"Focused\"\n", "removed on all of them, and no other mode with it");
+  w.Rests("a mode that goes");
+  // The other answer brings it back.
+  w[2].Remove(kFocus);
+  w[2].Run();
+  w[2].Say(Question::kGone, EntryKind::kMode, false);
+  w.All();
+  Check(Has(w[2].Text(kFocus), "Focused"), "or it comes back: " + w[2].Text(kFocus));
+  // A new name is one that goes and one that comes.
+  stdfs::rename(w[0].config + "/modes/night.toml", w[0].config + "/modes/late.toml");
+  w.All();
+  Check(w[1].Synced("cfg.mode.late") && w[1].There("modes/night.toml") && w[0].AskedOf(Question::kGone, EntryKind::kMode) == Strings{"night"}, "a mode with a new name");
+  w[0].Say(Question::kGone, EntryKind::kMode, true);
+  w.All();
+  Check(!w[1].There("modes/night.toml") && Has(w[1].Text("modes/late.toml"), "strong"), "and the old one goes");
+  w.Rests("a mode with a new name");
+}
+
+void TestModesFolder() {
+  World w;
+  w[0].Save(kFocus, kFocusText);
+  w[0].Save(kDeep, "title = \"Deep\"\n");
+  w.All();
+  // The folder is away for a moment. No mode was removed.
+  stdfs::rename(w[1].config + "/modes", w[1].root + "/away");
+  w[0].Save(kDeep, "title = \"Deeper\"\n");
+  w[0].Save("modes/night.toml", "title = \"Night\"\n");
+  w[1].Save(kSettings, "[peek]\ndim = \"light\"\n");
+  w.All();
+  Check(!w[1].There("modes") && w[1].AskedOf(Question::kGone, EntryKind::kMode).empty() && w[1].Lines().size() == 1 && Has(w[1].Lines().front(), "There is no modes folder") && Has(w[0].Text(kSettings), "light"),
+        "without the folder nothing is known of any mode, and no new one is made" + Shown(w[1].Lines()));
+  stdfs::rename(w[1].root + "/away", w[1].config + "/modes");
+  w.All();
+  Check(Has(w[1].Text(kDeep), "Deeper") && w[1].There("modes/night.toml") && w[1].Lines().empty(), "back in its place, all goes on");
+  // An empty one in its place says that they are gone, and that is asked.
+  stdfs::remove_all(w[1].config + "/modes");
+  stdfs::create_directory(w[1].config + "/modes");
+  w.All();
+  Check(w[1].AskedOf(Question::kGone, EntryKind::kMode) == Strings{"deep", "focus", "night"} && w[0].There(kFocus), "an empty folder is asked about");
+  w[1].Say(Question::kGone, EntryKind::kMode, false);
+  w.All();
+  Check(Has(w[1].Text(kFocus), "Focus") && w[1].There(kDeep), "and the modes come back");
+  // A link in its place, and a file.
+  stdfs::rename(w[1].config + "/modes", w[1].root + "/dotfiles");
+  stdfs::create_directory_symlink(w[1].root + "/dotfiles", w[1].config + "/modes");
+  w[0].Save(kDeep, "title = \"Link\"\n");
+  w.All();
+  Check(w[1].Lines() == Strings{"modes is a link, or not a folder, so no mode syncs."} && !Has(w[1].Text(kDeep), "Link"), "a link is not followed" + Shown(w[1].Lines()));
+  stdfs::remove(w[1].config + "/modes");
+  stdfs::rename(w[1].root + "/dotfiles", w[1].config + "/modes");
+  w.All();
+  Check(Has(w[1].Text(kDeep), "Link"), "until it is a folder again");
+  // All deleted, and then the folder too: there is nothing to miss.
+  for (const char* file : {kFocus, kDeep, "modes/night.toml"}) w[0].Remove(file);
+  w[0].Run();
+  w[0].Say(Question::kGone, EntryKind::kMode, true);
+  w.All();
+  for (const auto& computer : w.computers) stdfs::remove_all(computer->config + "/modes");
+  w[0].Save(kDeep, "title = \"New\"\n");
+  w.All();
+  Check(Has(w[1].Text(kDeep), "New") && w[1].Lines().empty(), "a computer without modes gets a folder with the first one" + Shown(w[1].Lines()));
+  w.Rests("the folder of the modes");
+}
+
+void TestModeNames() {
+  World w;
+  w[1].Save("modes/Focus.toml", "title = \"Mine\"\n");
+  const bool same = stdfs::exists(w[1].config + "/modes/focus.toml");
+  w[0].Save(kFocus, kFocusText);
+  w[0].Save("modes/off.toml", "title = \"Off\"\n");
+  w[0].Save("modes/a b.toml", "title = \"No\"\n");
+  w.All();
+  Check(w[1].Text("modes/Focus.toml") == "title = \"Mine\"\n" && !w[1].There("modes/off.toml") && !w[1].There("modes/a b.toml") && !w.SentAnything("Mine"), "a file of another name is not written over, and is not sent");
+  if (same) {
+    Check(w[1].Lines() == Strings{"“Focus” (focus): The name of its file has capital letters. Write it in small letters, and this syncs."}, "and it is said" + Shown(w[1].Lines()));
+    w.Rests("two names that the disk takes for one");
+    // Renamed to small letters it is a mode, and both computers have one.
+    stdfs::rename(w[1].config + "/modes/Focus.toml", w[1].config + "/modes/x");
+    stdfs::rename(w[1].config + "/modes/x", w[1].config + "/" + kFocus);
+    w.All();
+    Check(w[1].AskedOf(Question::kDiffers, EntryKind::kMode) == Strings{"focus"} && w[1].Text(kFocus) == "title = \"Mine\"\n", "then the two are compared");
+    w[1].Say(Question::kDiffers, EntryKind::kMode, true);
+    w.All();
+    Check(Has(w[0].Text(kFocus), "Mine"), "and the person says which");
+    // The other way round: what gets capital letters is not gone.
+    stdfs::rename(w[0].config + "/" + kFocus, w[0].config + "/modes/x");
+    stdfs::rename(w[0].config + "/modes/x", w[0].config + "/modes/FOCUS.toml");
+    w.All();
+    Check(w[0].AskedOf(Question::kGone, EntryKind::kMode).empty() && w[1].There(kFocus) && w[0].ReasonOf("cfg.mode.focus") == kEntryOtherName, "capital letters delete nothing");
+  }
+}
+
+// What a mode may not bring along, at both ends.
+void TestModesThatStay() {
+  World w;
+  w[0].Save("modes/a.toml", "title = \"Runs\"\n[widget.x]\nslot = \"sidebar.top\"\nexec = [\"scripts/x\"]\n");
+  w[0].Save("modes/b.toml", "[settings.scripts]\ncontrol = true\n");
+  w[0].Save("modes/c.toml", "[hook.x]\nevent = \"startup\"\nrun = [\"scripts/x\"]\n");
+  w[0].Save("modes/d.toml", "title = \"ghp_0123456789abcdefghijklmnopqrstuvwxyz\"\n");
+  w[0].Save("modes/e.toml", "[widget.x]\n" + std::string(kLine));
+  w.All();
+  Check(!w[1].There("modes/a.toml") && !w[1].There("modes/b.toml") && !w[1].There("modes/c.toml") && !w[1].There("modes/d.toml") && w[1].There("modes/e.toml") && !w.SentAnything("scripts") && !w.SentAnything("ghp_"), "only what may travel does");
+  Check(w[0].Lines() == Strings{"“Runs” (a): Holds something that stays on this computer.", "b: Holds something that stays on this computer.", "c: Has a mistake, so it is not sent.", "d: Looks like it holds a secret. Take it out, and this syncs."},
+        "each with its reason" + Shown(w[0].Lines()));
+  w.Rests("modes that stay");
+}
+
+// The id of a mode is the name of its file. One that looks like a secret is not sent, and is not said either.
+void TestSecretModeName() {
+  World w;
+  const std::string id = "xoxb-0123456789-abcdefghijk";
+  w[0].Save("modes/" + id + ".toml", "title = \"T\"\n");
+  w.All();
+  Check(w[0].ReasonOf("cfg.mode." + id) == kEntryHoldsSecret && !w[1].There("modes") && !w.SentAnything(id), "a name that is a secret stays");
+  Check(w[0].Lines() == Strings{"“T” (xoxb…): Looks like it holds a secret. Take it out, and this syncs."} && EntryStatusId(w[0].hosts->view().entries.front()) == "mode.xoxb…", "and is not said whole" + Shown(w[0].Lines()));
+  Check(EntryFileShown("modes/" + id + ".toml") == "modes/xoxb….toml" && EntryFileShown(kFocus) == kFocus && EntryFileShown(kRules) == kRules, "nor with its file");
+}
+
+// An edit, an undo, or another folder, between the look and what is done.
+void TestModesBetween() {
+  for (const int what : {0, 1, 2, 3}) {
+    World w;
+    w[0].Save(kFocus, kFocusText);
+    w.All();
+    const std::string arrived = w[1].Text(kFocus);
+    if (what < 2) {  // 0: it changes there. 1: it goes there. And here it is edited right before the write.
+      if (what == 0) w[0].Save(kFocus, "title = \"Other\"\n");
+      if (what == 1) w[0].Remove(kFocus);
+      w[0].Run();
+      w[0].Say(Question::kGone, EntryKind::kMode, true);
+      w[0].Run();
+      int times = 0;
+      w[1].before_write = [&] {
+        if (Has(w[1].Text(kFocus), "Edited") || times > 0) return;
+        const EntryNotes notes = w[1].Notes();
+        if (!notes.entries.count("cfg.mode.focus") || w[1].hosts->view().entries.empty()) return;
+        ++times;
+        w[1].Save(kFocus, "title = \"Edited\"\n");
+      };
+      w[1].Run();
+      Check(times == 1 && w[1].Text(kFocus) == "title = \"Edited\"\n" && w[1].AskedOf(Question::kDiffers, EntryKind::kMode) == Strings{"focus"}, "an edit at the last moment stays, and is asked about");
+    } else {  // 2: an edit that is undone before it is sent. 3: a removal, with another folder in the place of modes/ before the deletion is sent.
+      if (what == 2) w[1].Save(kFocus, "title = \"Edited\"\n");
+      if (what == 3) {
+        w[1].Remove(kFocus);
+        w[1].Run();
+        w[1].Say(Question::kGone, EntryKind::kMode, true);
+      }
+      int times = 0;
+      w[1].before = [&](const EntryTask& task) {
+        if (task.kind != Kind::kNote || task.change.kind != EntryNoteChange::Kind::kSend || times++ > 0) return;
+        if (what == 2) {
+          w[1].Save(kFocus, arrived);
+        } else {
+          stdfs::remove_all(w[1].config + "/modes");
+          w[1].Save(kDeep, "title = \"Deep\"\n");
+        }
+      };
+      const size_t before = w[1].sent.size();
+      for (int i = 0; i < 5 && times == 0; ++i, w.clock += 3000) w[1].Pass();  // (a file that just changed is left alone for a moment)
+      Check(times == 1 && w[1].sent.size() == before, "what is not so any more is not sent");
+      w[1].before = nullptr;
+      w.All();
+      Check(what == 3 || (w[1].sent.size() == before && w[0].Text(kFocus) == kFocusText), "nor later");
+    }
+  }
+  // The switch goes off right before the files are written: none is, and none is taken away.
+  World w;
+  w[0].Save(kFocus, kFocusText);
+  w[0].Save(kDeep, "title = \"Deep\"\n");
+  w.All();
+  w[0].Remove(kDeep);
+  w[0].Save("modes/night.toml", "title = \"Night\"\n");
+  w[0].Run();
+  w[0].Say(Question::kGone, EntryKind::kMode, true);
+  w[0].Run();
+  for (const int looks : {0, 1}) {  // asked right before each file changes: what goes is first, and then what comes
+    int asked = 0;
+    w[1].still_wanted = [&] { return asked++ < looks; };
+    for (int i = 0; i < 5 && asked <= looks; ++i, w.clock += 10 * 60 * 1000) w[1].Pass();
+    Check(asked > looks && w[1].There(kDeep) == (looks == 0) && !w[1].There("modes/night.toml"), "nothing more is written for a pass that was given up: " + std::to_string(looks));
+  }
+  w[1].still_wanted = nullptr;
+  w.All();
+  Check(!w[1].There(kDeep) && w[1].There("modes/night.toml"), "and the next pass does it");
+}
+
+// ============================================================================
+// 7. Chance
 // ============================================================================
 
 void TestChance(unsigned seed) {
@@ -714,10 +1149,44 @@ void TestChance(unsigned seed) {
     }
     return text;
   };
-  const std::vector<EntryKind> kinds = {EntryKind::kRule, EntryKind::kMenu};
-  for (int step = 0; step < 50; ++step) {
+  const auto file_of_layout = [&] {
+    std::string text;
+    for (const std::string id : {"p", "q"}) {  // both may be for one mod
+      if (roll(3)) text += "[panel." + id + "]\nmod = \"x." + (roll(4) ? id : "p") + "\"\n" + (roll(2) ? "open_at_start = true\n" : "") + (roll(2) ? "side = \"left\"\n" : "");
+    }
+    for (const std::string id : {"v", "w"}) {
+      if (roll(3)) text += "[widget." + id + "]\n" + (roll(3) == 0 ? "slot = \"sidebar.top\"\nexec = [\"scripts/x\"]\n" : roll(2) ? "hidden = true\n" : kLine);
+    }
+    return text;
+  };
+  const auto change_modes = [&](Computer& computer) {
+    const std::string file = roll(2) ? kFocus : kDeep;
+    switch (roll(6)) {
+      case 0:
+        computer.Remove(file);
+        break;
+      case 1:
+        if (roll(3) == 0) stdfs::remove_all(computer.config + "/modes");
+        break;
+      case 2:
+        computer.Save(file, roll(2) ? "title = \n" : "[settings.scripts]\ncontrol = true\n");
+        break;
+      default:
+        computer.Save(file, "title = \"T" + std::to_string(roll(3)) + "\"\n" + (roll(2) ? "[rule.a]\ndisabled = true\n" : ""));
+        break;
+    }
+  };
+  const std::vector<EntryKind> kinds = {EntryKind::kRule, EntryKind::kMenu, EntryKind::kPanel, EntryKind::kWidget, EntryKind::kMode};
+  for (int step = 0; step < 60; ++step) {
     Computer& computer = w[static_cast<size_t>(roll(size))];
-    switch (roll(8)) {
+    switch (roll(11)) {
+      case 8:
+        computer.Save(kLayout, file_of_layout());
+        break;
+      case 9:
+      case 10:
+        change_modes(computer);
+        break;
       case 0:
       case 1:
         computer.Save(kMenus, file_of_menus());
@@ -742,6 +1211,7 @@ void TestChance(unsigned seed) {
     }
   }
   const std::string name = "seed " + std::to_string(seed);
+  for (const auto& computer : w.computers) stdfs::create_directories(computer->config + "/modes");  // (one that is missing would hold the modes for good)
   // Nobody edits any more. Each question is answered where it is asked, until there is none.
   int quiet = 0;
   for (int round = 0; round < 40 && quiet < 3; ++round) {
@@ -764,7 +1234,14 @@ void TestChance(unsigned seed) {
   const EntryVault vault = w.net.Vault(0);
   for (const auto& computer : w.computers) {
     const std::string who = name + ", computer " + std::to_string(computer->index) + ": ";
-    for (const std::string file : {kRules, kMenus}) {
+    for (const std::string file : {kRules, kMenus, kLayout, kFocus, kDeep}) {
+      const bool mode = file.starts_with("modes/");
+      if (mode && !computer->There(file)) {
+        const auto record = vault.records.find("cfg.mode." + file.substr(6, file.size() - 11));
+        Check(record == vault.records.end() || record->second.value.empty() || !computer->ReasonOf(record->first).empty(), who + file + " is gone everywhere, or it is said why not");
+        continue;
+      }
+      if (mode && !computer->AdapterOf(file)->List(computer->Text(file))) continue;  // the mistake of the last edit
       const std::optional<EntryListing> listing = computer->AdapterOf(file)->List(computer->Text(file));
       Check(listing.has_value(), who + "the file is whole");
       if (!listing) continue;
@@ -796,7 +1273,18 @@ int main(int argc, char** argv) {
   TestArrived();
   TestMany();
   TestWords();
-  for (unsigned seed = 1; seed <= 12; ++seed) TestChance(seed);
+  TestLayout();
+  TestProgramInTheLayout();
+  TestOwnIsNotAsked();
+  TestWrongSection();
+  TestCountAfterRemoval();
+  TestModes();
+  TestModesFolder();
+  TestModeNames();
+  TestModesThatStay();
+  TestSecretModeName();
+  TestModesBetween();
+  for (unsigned seed = 1; seed <= 16; ++seed) TestChance(seed);
   std::printf("%d checks, %d failures\n", g_checks, g_failures);
   return g_failures ? 1 : 0;
 }

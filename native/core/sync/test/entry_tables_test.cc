@@ -1,5 +1,5 @@
 // Copyright 2026 Crescent Authors. MIT License.
-// Entry sync of rules.toml and menus.toml (entry_tables.h; docs/plans/v0.2/entry-sync.md, sections 4 and 5.2):
+// Entry sync of rules.toml, menus.toml and layout.toml (entry_tables.h; docs/plans/v0.2/entry-sync.md, sections 4 and 5.2):
 //  1. what the two adapters list, and what holds an entry back, with the commands of this computer;
 //  2. which records they take, whatever commands there are;
 //  3. random files, read and edited, against a second reader of this file's own: the one entry changes, and no other line;
@@ -19,6 +19,7 @@
 
 #include "native/core/config/commands_map.h"
 #include "native/core/config/jsonc.h"
+#include "native/core/config/layout_map.h"
 #include "native/core/config/menus_map.h"
 #include "native/core/config/rules_map.h"
 #include "native/core/config/toml.h"
@@ -70,6 +71,7 @@ std::unique_ptr<EntryAdapter> Menus() {
   return MakeMenusAdapter(*commands);
 }
 std::unique_ptr<EntryAdapter> Rules() { return MakeRulesAdapter(config::PatternNormalizer()); }
+std::unique_ptr<EntryAdapter> Layout() { return MakeLayoutAdapter(CommandsOf(kCommands)); }
 
 // "work=NO_GROUP" for every entry that is held back, "work" for the others.
 Strings Said(const EntryAdapter& adapter, const std::string& text) {
@@ -121,6 +123,7 @@ void TestMenus() {
   const auto menus = Menus();
   Check(menus->FileName() == "menus.toml" && menus->Owns({EntryKind::kMenu, "a.b"}) && !menus->Owns({EntryKind::kMenu, "a-b"}) && !menus->Owns({EntryKind::kRule, "a"}), "its file and its entries");
   Lists(*menus, "", {}, "an empty file");
+  Lists(*menus, "[menu.a.b]\ncommand = \"user.build\"\n[menu.a.c]\ncommand = \"tab.archive\"\n", {"a.b=NAMES_PROGRAM", "a.c=NO_GROUP"}, "a program is one without its group too");
   Lists(*menus, "menu = 1\n", {"does not parse"}, "nothing can be said of the entries: they are not gone");
   Lists(*menus, "[menu.work]\ntitle = \"Work\"\n[menu.work.ci]\ntitle = \"CI\"\n[menu.work.ci.run]\ncommand = \"user.docs\"\n[menu.tab.archive]\nhidden = true\n", {"tab.archive", "work", "work.ci", "work.ci.run"}, "each node is an entry");
   const EntryListing listing = *menus->List("[menu.work]\ntitle = \"Work\"\norder = 2\n[menu.work.ci]\ncommand = \"tab.archive\"\n");
@@ -146,6 +149,46 @@ void TestMenus() {
   Check(said.size() == config::kMaxMenuNodes + 1 && said[config::kMaxMenuNodes - 1] == "g.r1498" && said.back() == "g.r1499=TOO_MANY", "past the limit of the reader");
 }
 
+void TestLayout() {
+  const auto layout = Layout();
+  Check(layout->FileName() == "layout.toml" && layout->Owns({EntryKind::kPanel, "a-b"}) && layout->Owns({EntryKind::kWidget, "a_b"}) && !layout->Owns({EntryKind::kWidget, "A"}) && !layout->Owns({EntryKind::kRule, "a"}), "its file and its entries");
+  Lists(*layout, "", {}, "an empty file");
+  Lists(*layout, "[panel.", {"does not parse"}, "a file that does not parse");
+  Lists(*layout, "panel = 1\n[widget.a]\nhidden = true\n", {"a"}, "the widgets are there");
+  Lists(*layout, "widget = 1\n[panel.a]\nmod = \"x.a\"\n", {"a"}, "and the panels");
+  const auto unread = [&](const std::string& text) { return layout->List(text)->unread; };
+  Check(unread("panel = 1\n[widget.a]\nhidden = true\n") == std::set<EntryKind>{EntryKind::kPanel} && unread("widget = 1\n") == std::set<EntryKind>{EntryKind::kWidget} &&
+            unread("widget = 1\npanel = []\n").size() == 2 && unread("[panel]\n").empty(),
+        "nothing can be said of the others: they are not gone");
+  // `open_at_start` is no part of what is compared or sent.
+  const auto value = [&](const std::string& text, const char* key) { return layout->List(text)->here.at(key).value; };
+  Check(value("[panel.notes]\nmod = \"alex.notes\"\nwidth = 420\n", "cfg.panel.notes") == R"({"mod":"alex.notes","width":420})", "a panel's value is its fields");
+  for (const char* own : {"open_at_start = true\n", "open_at_start = false\n"}) Check(value(std::string("[panel.notes]\nmod = \"alex.notes\"\n") + own + "width = 420\n", "cfg.panel.notes") == R"({"mod":"alex.notes","width":420})", "without the one that stays here");
+  Lists(*layout, "[panel.a]\nmod = \"x.a\"\nopen_at_start = \"yes\"\n[panel.b]\nmod = \"x.b\"\nwidth = 5\n[panel.c]\nside = \"left\"\n[panel.d]\nmod = \"x.d\"\nkey = \"cmd+k\"\n[panel]\ne = 1\n[panel.f]\nmod = \"x.d\"\n",
+        {"a=HAS_MISTAKE", "b=HAS_MISTAKE", "c=HAS_MISTAKE", "d=HAS_MISTAKE", "e=HAS_MISTAKE (no value)", "f=SAME_MOD"}, "mistakes, and a field that does nothing, and a second panel for one mod");
+  Lists(*layout, "[panel.\"Not An Id\"]\nmod = \"x.a\"\n[widget.\"No\"]\nhidden = true\n", {}, "a name that is no id is no entry");
+  const std::string line = "slot = \"sidebar.top\"\nsource = \"mod:alex.pomodoro/timer\"\n";
+  Lists(*layout, "[widget.a]\n" + line + "[widget.b]\nhidden = true\n[widget.c]\nhidden = true\n" + line, {"a", "b", "c"}, "a mod's line, one that only hides, and one that is hidden");
+  // A program is this computer's own, whatever else is there, and also when the rest has a mistake.
+  Lists(*layout, "[widget.a]\nslot = \"sidebar.top\"\nexec = [\"scripts/x\"]\n[widget.b]\nhidden = true\nslot = \"sidebar.top\"\nexec = [\"scripts/x\"]\n[widget.c]\nexec = 4\n[widget.d]\nexec = [\"scripts/x\"]\n" + line,
+        {"a=STAYS_HERE", "b=STAYS_HERE", "c=STAYS_HERE", "d=STAYS_HERE"}, "what names a program stays");
+  Lists(*layout, "[widget.a]\nhidden = false\n[widget.b]\nslot = \"sidebar.top\"\n[widget.c]\nsource = \"mod:alex.pomodoro/timer\"\n[widget.d]\nlater = 1\n" + line + "[widget.e]\ninterval = \"5m\"\n" + line + "[widget.f]\nslot = \"sidebar.top\"\nsource = \"clock\"\n[widget.g]\non_click = \"user.build\"\n" + line,
+        {"a=HAS_MISTAKE", "b=HAS_MISTAKE", "c=HAS_MISTAKE", "d=HAS_MISTAKE", "e=HAS_MISTAKE", "f=HAS_MISTAKE", "g=HAS_MISTAKE"}, "mistakes: a mod's line has no program, no interval and no click of its own");
+  Lists(*layout, "[widget.a]\ntitle = \"ghp_0123456789abcdefghijklmnopqrstuvwxyz\"\n" + line, {"a=HOLDS_SECRET"}, "a text that looks like a secret");
+  Lists(*layout, "[panel.a]\nmod = \"xoxb-1234567890abc.notes\"\n", {"a=HOLDS_SECRET"}, "also in a panel");
+  std::string full;
+  for (size_t i = 0; i < config::kMaxWidgetsPerSlot; ++i) full += "[widget.w" + std::to_string(i) + "]\n" + line;
+  Lists(*layout, full + "[widget.x]\n" + line + "[widget.y]\nslot = \"sidebar.bottom\"\nsource = \"mod:a.b/c\"\n", {"w0", "w1", "w2", "w3", "w4", "w5", "x=TOO_MANY", "y"}, "past the most of one slot");
+  std::string programs;
+  for (size_t i = 0; i < config::kMaxWidgetsPerSlot; ++i) programs += "[widget.w" + std::to_string(i) + "]\nslot = \"sidebar.top\"\nexec = [\"scripts/x\"]\non_click = \"user.docs\"\n";
+  Lists(*layout, programs + "[widget.x]\n" + line, {"w0=STAYS_HERE", "w1=STAYS_HERE", "w2=STAYS_HERE", "w3=STAYS_HERE", "w4=STAYS_HERE", "w5=STAYS_HERE", "x=TOO_MANY"}, "programs take room too, with the commands they click");
+  std::string panels;
+  for (size_t i = 0; i <= config::kMaxPanels; ++i) panels += "[panel.p" + std::to_string(100 + i) + "]\nmod = \"x.p" + std::to_string(i) + "\"\n";
+  const Strings said = Said(*layout, panels);
+  Check(said.size() == config::kMaxPanels + 1 && said[config::kMaxPanels - 1] == "p111" && said.back() == "p112=TOO_MANY", "past the most panels: " + Shown(said));
+  Check(layout->List("[hook.a]\nrun = \"x\"\n[panel.a]\nside = 4\n")->warnings == 2, "what the reader leaves out is counted");
+}
+
 // ============================================================================
 // 2. Which records are taken
 // ============================================================================
@@ -164,11 +207,24 @@ void TestTakes() {
   Check(takes(*rules, rule, "a", R"({"peek":true,"site":"b.c"})") && !takes(*rules, rule, "a", R"({"peek":true})") && !takes(*rules, rule, "a", R"({"later":1,"peek":true,"site":"b.c"})") && !takes(*rules, menu, "a", R"({"peek":true,"site":"b.c"})") &&
             !takes(*rules, rule, "a", "true"),
         "rules");
+  const auto layout = Layout();
+  const EntryKind panel = EntryKind::kPanel, widget = EntryKind::kWidget;
+  Check(takes(*layout, panel, "a", R"({"mod":"alex.notes","side":"left","width":420})") && takes(*layout, widget, "a", R"({"hidden":true})") && takes(*layout, widget, "a", R"({"slot":"sidebar.top","source":"mod:alex.notes/x","title":"T"})"), "a panel, and the two sorts of widgets");
+  for (const char* bad : {R"({"mod":"alex.notes","open_at_start":true})", R"({"mod":"alex.notes","open_at_start":false})", R"({"side":"left"})", R"({"mod":"alex.notes","width":5})", R"({"mod":"alex.notes","later":1})", R"({"key":"cmd+k","mod":"alex.notes"})", "4"}) {
+    Check(!takes(*layout, panel, "a", bad), std::string("not a panel: ") + bad);
+  }
+  for (const char* bad : {R"({"exec":["scripts/x"],"slot":"sidebar.top"})", R"({"exec":["scripts/x"],"hidden":true})", R"({"exec":["scripts/x"],"slot":"sidebar.top","source":"mod:alex.notes/x"})", R"({"hidden":false})", R"({"slot":"sidebar.top"})",
+                          R"({"slot":"sidebar.top","source":"clock"})", R"({"on_click":"user.build","slot":"sidebar.top","source":"mod:alex.notes/x"})", R"({"secrets":["A"],"slot":"sidebar.top","source":"mod:alex.notes/x"})"}) {
+    Check(!takes(*layout, widget, "a", bad), std::string("not a widget that travels: ") + bad);
+  }
 }
 
 // ============================================================================
 // 3. Random files
 // ============================================================================
+
+// The widget that every random layout.toml has: a program, which stays.
+constexpr char kProgram[] = "widget.program";
 
 // The second reader. It knows what the generator and the editor write, one key a line, and nothing else of TOML. A value becomes canonical JSON.
 struct Second {
@@ -235,7 +291,8 @@ Strings LinesOf(const std::string& text) {
   return lines;
 }
 std::string HeaderOf(const std::string& line) { return line.starts_with("[") ? line.substr(1, line.find(']') - 1) : std::string(); }
-std::map<std::string, std::string> SecondRead(const std::string& text) {
+// `own` gets each `open_at_start` of a panel: it is no part of the entry.
+std::map<std::string, std::string> SecondRead(const std::string& text, Texts* own = nullptr) {
   std::map<std::string, Texts> tables;
   std::string table;
   for (const std::string& line : LinesOf(text)) {
@@ -250,7 +307,14 @@ std::map<std::string, std::string> SecondRead(const std::string& text) {
     }
   }
   Texts entries;
-  for (const auto& [name, fields] : tables) entries["cfg." + name] = Second::Table(fields);
+  for (auto& [name, fields] : tables) {
+    if (name == kProgram) continue;
+    if (name.starts_with("panel.") && fields.count("open_at_start")) {
+      if (own) (*own)[name] = fields["open_at_start"];
+      fields.erase("open_at_start");
+    }
+    entries["cfg." + name] = Second::Table(fields);
+  }
   return entries;
 }
 // The lines outside of the entry: it is its header, all up to the next one, and the comment directly above it. `own` gets the comments in it, and `stay` the ones among them that no edit may
@@ -280,16 +344,21 @@ Strings Outside(const std::string& text, const std::string& name, bool removed, 
   return left;
 }
 
+enum class Which { kRules, kMenus, kLayout };
+
 // Values of a field, as they may be written.
 struct Field {
   const char* key;
   Strings values;
 };
-const std::vector<Field>& Fields(bool menus) {
+const std::vector<Field>& Fields(Which which, const std::string& id) {
   static const std::vector<Field>* const rule = new std::vector<Field>{{"title", {"\"Review\"", "\"Tr\u00e4um\""}}, {"tagged", {"\"later\""}}, {"space", {"\"Work\"", "\"Home\""}}, {"peek", {"true", "false"}}, {"keep_loaded", {"true"}},
                                                                        {"pin_to", {"{ space = \"Work\" }", "{space=\"Work\",folder=[\"In\",\"Out\"]}", "\"Work/In\""}}, {"tag", {"[\"+later\"]", "[\"+a\", \"-b\"]"}}, {"order", {"1", "20", "-3"}}};
   static const std::vector<Field>* const group = new std::vector<Field>{{"hidden", {"true", "false"}}, {"aliases", {"[\"w\"]", "[ \"a\" , \"b\" ]", "[]"}}, {"order", {"1", "20", "-3"}}};
-  return menus ? *group : *rule;
+  static const std::vector<Field>* const panel = new std::vector<Field>{{"side", {"\"left\"", "\"right\""}}, {"width", {"360", "420", "1200"}}};
+  static const std::vector<Field>* const widget = new std::vector<Field>{{"title", {"\"Timer\"", "\"Tr\u00e4um\""}}, {"order", {"1", "20", "-3"}}, {"hidden", {"true", "false"}}};
+  if (which == Which::kLayout) return id.starts_with("panel.") ? *panel : *widget;
+  return which == Which::kMenus ? *group : *rule;
 }
 
 struct Chance {
@@ -299,28 +368,41 @@ struct Chance {
   std::string One(const Strings& of) { return of[Pick(of.size())]; }
 };
 // The fields of a good entry, in any order.
-std::vector<std::pair<std::string, std::string>> GoodFields(Chance* chance, bool menus, const std::string& id) {
+std::vector<std::pair<std::string, std::string>> GoodFields(Chance* chance, Which which, const std::string& id) {
   std::vector<std::pair<std::string, std::string>> fields;
+  const bool menus = which == Which::kMenus;
   const bool row = menus && id.find("row") != std::string::npos;
-  if (menus) {
+  if (which == Which::kLayout) {
+    if (id.starts_with("panel.")) {
+      std::string mod = id.substr(6);
+      std::erase_if(mod, [](char c) { return c == '_' || c == '-'; });
+      fields.emplace_back("mod", "\"alex." + mod + "\"");
+    } else if (chance->Percent(20)) {
+      return {{"hidden", "true"}};
+    } else {
+      fields.emplace_back("slot", chance->One({"\"sidebar.top\"", "\"sidebar.bottom\""}));
+      fields.emplace_back("source", chance->One({"\"mod:alex.pomodoro/timer\"", "\"mod:alex.clock/face\""}));
+    }
+  } else if (menus) {
     if (row) fields.emplace_back("command", chance->One({"\"tab.archive\"", "\"user.docs\"", "\"tab.duplicate\""}));
     if (!row || chance->Percent(50)) fields.emplace_back("title", chance->One({"\"Work\"", "\"Stand-up\"", "\"Fr\u00fchst\u00fcck\""}));
   } else {
     fields.emplace_back("site", chance->One({"\"figma.com\"", "[\"a.example\", \"b.example\"]"}));
     fields.emplace_back("archive_after", chance->One({"\"24h\"", "\"never\""}));
   }
-  for (const Field& field : Fields(menus)) {
+  for (const Field& field : Fields(which, id)) {
     if (chance->Percent(30)) fields.emplace_back(field.key, chance->One(field.values));
   }
   std::shuffle(fields.begin(), fields.end(), chance->random);
   return fields;
 }
 
-void TestRandomFiles(bool menus) {
-  const std::unique_ptr<EntryAdapter> adapter = menus ? Menus() : Rules();
-  const std::string prefix = menus ? "menu." : "rule.";
-  const Strings ids = menus ? Strings{"a", "a.row1", "a.b", "a.b.row1", "a.b.row2", "c", "c.row1", "row9"} : Strings{"figma", "jira-1", "news", "x_y", "z"};
-  Chance chance{std::mt19937(menus ? 7u : 5u)};
+void TestRandomFiles(Which which) {
+  const bool menus = which == Which::kMenus, layout = which == Which::kLayout;
+  const std::unique_ptr<EntryAdapter> adapter = menus ? Menus() : layout ? Layout() : Rules();
+  const std::string prefix = menus ? "menu." : layout ? "" : "rule.";
+  const Strings ids = menus ? Strings{"a", "a.row1", "a.b", "a.b.row1", "a.b.row2", "c", "c.row1", "row9"} : layout ? Strings{"panel.notes", "panel.x_y", "panel.z-1", "widget.timer", "widget.notes", "widget.z"} : Strings{"figma", "jira-1", "news", "x_y", "z"};
+  Chance chance{std::mt19937(menus ? 7u : layout ? 11u : 5u)};
   int edits = 0, refused = 0, same = 0;
   for (int run = 0; run < 1500; ++run) {
     int comments = 0;
@@ -328,20 +410,27 @@ void TestRandomFiles(bool menus) {
     std::string text = chance.Percent(50) ? comment() + "\n" : "";
     std::map<std::string, std::string> model;
     Strings order;
+    Texts opens;  // the panels' `open_at_start`
+    if (layout) text += "[" + std::string(kProgram) + "]\nslot = \"sidebar.top\"  # mine\nexec = [\"scripts/x\"]\n" + comment();
     for (const std::string& id : ids) {
       // A row or a group only where its group is, so that every entry of the file is in order.
       const size_t dot = id.rfind('.');
-      if (chance.Percent(35) || (dot != std::string::npos && std::find(order.begin(), order.end(), id.substr(0, dot)) == order.end())) continue;
+      if (chance.Percent(35) || (menus && dot != std::string::npos && std::find(order.begin(), order.end(), id.substr(0, dot)) == order.end())) continue;
       order.push_back(id);
       if (chance.Percent(30)) text += comment();
       if (chance.Percent(20)) text += "\n";
       text += "[" + prefix + id + "]\n";
       Texts fields;
-      for (const auto& [key, value] : GoodFields(&chance, menus, id)) {
+      std::vector<std::pair<std::string, std::string>> written = GoodFields(&chance, which, id);
+      if (id.starts_with("panel.") && chance.Percent(50)) {
+        opens[id] = chance.One({"true", "false"});
+        written.insert(written.begin() + static_cast<std::ptrdiff_t>(chance.Pick(written.size() + 1)), {"open_at_start", opens[id]});
+      }
+      for (const auto& [key, value] : written) {
         if (chance.Percent(15)) text += comment();
         text += key + (chance.Percent(50) ? " = " : "=") + value + (chance.Percent(20) ? "  # why" : "") + "\n";
         Second second{value};
-        fields[key] = second.Value();
+        if (key != "open_at_start") fields[key] = second.Value();
       }
       model["cfg." + prefix + id] = Second::Table(fields);
       if (chance.Percent(30)) text += comment();
@@ -351,7 +440,9 @@ void TestRandomFiles(bool menus) {
       std::map<std::string, std::string> values;
       const std::optional<EntryListing> listing = adapter->List(of);
       if (!listing) return std::map<std::string, std::string>{{"does not parse", of}};
-      for (const auto& [key, here] : listing->here) values[key] = here.value + here.problem;
+      for (const auto& [key, here] : listing->here) {
+        if (key != "cfg." + std::string(kProgram) || here.problem != kEntryStaysHere) values[key] = here.value + here.problem;
+      }
       return values;
     };
     Check(read(text) == model && SecondRead(text) == model && adapter->List(text)->warnings == 0, "both readers read what was written:\n" + text);
@@ -361,7 +452,7 @@ void TestRandomFiles(bool menus) {
     std::map<std::string, std::string> expected = model;
     if (chance.Percent(70)) {
       Texts fields;
-      for (const auto& [name, written] : GoodFields(&chance, menus, id)) {
+      for (const auto& [name, written] : GoodFields(&chance, which, id)) {
         Second second{written};
         fields[name] = second.Value();
       }
@@ -378,7 +469,10 @@ void TestRandomFiles(bool menus) {
     }
     ++edits;
     same += *after == text;
-    Check(SecondRead(*after) == expected, "the entry has the new value, and no other changes: " + key + " " + value.value_or("out") + "\n" + text + "----\n" + *after);
+    Texts opens_now;
+    if (!value) opens.erase(id);
+    Check(SecondRead(*after, &opens_now) == expected, "the entry has the new value, and no other changes: " + key + " " + value.value_or("out") + "\n" + text + "----\n" + *after);
+    Check(opens_now == opens, "and what stays on this computer is as it was: " + key + "\n" + text + "----\n" + *after);
     std::set<std::string> own, stay, unused;
     const Strings before = Outside(text, prefix + id, !value, &own, &stay);
     Strings now = Outside(*after, prefix + id, !value, &unused, &unused);
@@ -387,8 +481,15 @@ void TestRandomFiles(bool menus) {
     Check(std::all_of(stay.begin(), stay.end(), [&](const std::string& line) { return after->find(line) != std::string::npos; }), "and every comment: " + key + "\n" + text + "----\n" + *after);
     Check((*after == text) == (expected == model), "nothing changes only when nothing had to");
   }
-  std::printf("%s: %d edits, %d refused, %d with nothing to do\n", menus ? "menus" : "rules", edits, refused, same);
+  std::printf("%s: %d edits, %d refused, %d with nothing to do\n", menus ? "menus" : layout ? "layout" : "rules", edits, refused, same);
   Check(edits > 1200 && refused < 200, "most edits can be made");
+  if (layout) {
+    const std::string panel = *Layout()->Edit("# mine\n", {EntryKind::kPanel, "notes"}, R"({"mod":"alex.notes","side":"left","width":420})");
+    const std::string both = *Layout()->Edit(panel, {EntryKind::kWidget, "timer"}, R"({"order":2,"slot":"sidebar.top","source":"mod:alex.pomodoro/timer","title":"Timer"})");
+    Check(both == "# mine\n\n[panel.notes]\nmod = \"alex.notes\"\nside = \"left\"\nwidth = 420\n\n[widget.timer]\nslot = \"sidebar.top\"\ntitle = \"Timer\"\nsource = \"mod:alex.pomodoro/timer\"\norder = 2\n",
+          "new entries are written in the order of the manual:\n" + both);
+    return;
+  }
   // What the editor does not change it refuses.
   for (const char* written : {"rule.a.site = \"b.c\"\nrule.a.peek = true\n", "[rule]\na = { site = \"b.c\", peek = true }\n"}) {
     Check(Rules()->List(written)->here.at("cfg.rule.a").problem.empty() && !Rules()->Edit(written, {EntryKind::kRule, "a"}, R"({"peek":false,"site":"b.c"})") && !Rules()->Edit(written, {EntryKind::kRule, "a"}, std::nullopt),
@@ -452,6 +553,20 @@ void TestTrials() {
   for (size_t i = 0; i < config::kMaxRules; ++i) full += "[rule.r" + std::to_string(i) + "]\nsite = \"b.c\"\npeek = true\n";
   Check(Held(*Rules(), full, {Take("cfg.rule.a", R"({"peek":true,"site":"b.c"})"), Take("cfg.rule.r1", R"({"peek":false,"site":"b.c"})")}) == Texts{{"cfg.rule.a", kEntryTooMany}}, "one rule too many");
   Check(Held(*Rules(), full, {Take("cfg.rule.a", R"({"peek":true,"site":"b.c"})"), Take("cfg.rule.r1", "")}).empty(), "and one for one");
+  const auto layout = Layout();
+  const std::string line = R"({"slot":"sidebar.top","source":"mod:alex.pomodoro/timer"})";
+  const std::string notes = "[panel.notes]\nmod = \"alex.notes\"\nopen_at_start = true\n";
+  const EntryStep renamed = Take("cfg.panel.mine", R"({"mod":"alex.notes"})");
+  Check(Held(*layout, notes, {renamed}) == Texts{{"cfg.panel.mine", kEntrySameMod}}, "a second panel for one mod waits");
+  Check(Held(*layout, notes, {renamed, Take("cfg.panel.notes", "")}).empty(), "until the first one goes");
+  Check(Held(*layout, notes + "[panel.b]\nmod = \"alex.b\"\n", {Take("cfg.panel.notes", R"({"mod":"alex.b"})")}) == Texts{{"cfg.panel.notes", kEntrySameMod}}, "and one that would take another's mod changes nothing");
+  // Two that change their mods work only together, also beside one that cannot be edited, whatever its name.
+  const std::string two = "[panel.a]\nmod = \"x.a\"\n[panel.b]\nmod = \"x.b\"\n";
+  const EntryStep a_to_b = Take("cfg.panel.a", R"({"mod":"x.b"})"), b_to_a = Take("cfg.panel.b", R"({"mod":"x.a"})");
+  Check(Held(*layout, two, {a_to_b, b_to_a}).empty(), "two panels change their mods");
+  Check(Held(*layout, "widget.w = { hidden = true }\n" + two, {a_to_b, b_to_a, Take("cfg.widget.w", line)}) == Texts{{"cfg.widget.w", kEntryNotEditable}}, "one that cannot be edited holds neither of them");
+  Check(Held(*layout, "widget.w = { hidden = true }\n" + two, {a_to_b, Take("cfg.widget.w", line)}) == Texts{{"cfg.panel.a", kEntrySameMod}, {"cfg.widget.w", kEntryNotEditable}}, "and one alone still waits");
+  Check(Held(*layout, "[widget.a]\nslot = \"sidebar.top\"\nexec = [\"scripts/x\"]\n", {Take("cfg.widget.b", R"({"hidden":true})")}).empty(), "a widget that stays holds no other");
 }
 
 // ============================================================================
@@ -472,7 +587,8 @@ void TestArrived() {
   Check(ArrivedMenuNodes(crypto, nullptr, parsed(text), parsed("[menu.a]\ncommand = \"user.build\"\n")) == std::set<std::string>{"b", "b.c"}, "notes that cannot be read: every node counts, but not what local/menus.toml writes");
   Check(ArrivedMenuNodes(crypto, &none, parsed(text), parsed("")).empty() && ArrivedMenuNodes(crypto, &notes, parsed("menu = 1\n"), parsed("")).empty(), "nothing arrived, and no nodes");
   Check(EntryName("cfg.menu.work.ci", R"({"title":"CI"})") == "“CI” (work.ci)" && EntryName("cfg.menu.work.ci", R"({"command":"tab.archive"})") == "work.ci" && EntryName("cfg.menu.a", "") == "a" &&
-            EntryName("cfg.rule.figma", R"({"title":"x"})") == "figma" && EntryName("cfg.set.peek.dim", "1") == "peek.dim",
+            EntryName("cfg.rule.figma", R"({"title":"x"})") == "figma" && EntryName("cfg.widget.timer", R"({"title":"Timer"})") == "“Timer” (timer)" && EntryName("cfg.widget.timer", R"({"hidden":true})") == "timer" &&
+            EntryName("cfg.mode.focus", R"({"title":"Focus"})") == "“Focus” (focus)" && EntryName("cfg.panel.notes", R"({"mod":"alex.notes"})") == "notes" && EntryName("cfg.set.peek.dim", "1") == "peek.dim",
         "what a person knows it by");
 }
 
@@ -481,9 +597,11 @@ void TestArrived() {
 int main() {
   TestRules();
   TestMenus();
+  TestLayout();
   TestTakes();
-  TestRandomFiles(false);
-  TestRandomFiles(true);
+  TestRandomFiles(Which::kRules);
+  TestRandomFiles(Which::kMenus);
+  TestRandomFiles(Which::kLayout);
   TestTrials();
   TestArrived();
   std::printf("%d checks, %d failures\n", g_checks, g_failures);

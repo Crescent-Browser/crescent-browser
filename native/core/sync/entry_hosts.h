@@ -65,7 +65,7 @@ class EntryHosts {
   EntryView view_;
 };
 
-// settings.toml, rules.toml and menus.toml, for EntryHosts.
+// settings.toml, rules.toml, menus.toml, layout.toml and the modes, for EntryHosts.
 std::vector<std::unique_ptr<EntryAdapter>> EntryFileAdapters(config::PatternNormalizer normalizer);
 
 }  // namespace crescent::sync

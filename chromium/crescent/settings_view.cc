@@ -4273,10 +4273,11 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
     if (!paused) {
       for (const std::string& count : base::SplitString(sync::EntryCountText(state), "\n", base::KEEP_WHITESPACE, base::SPLIT_WANT_NONEMPTY)) Note(card, base::UTF8ToUTF16(count));
       using Question = sync::EntryStep::Question;
-      // Each file asks for itself: what is chosen for a setting says nothing of a rule.
+      // Each kind asks for itself: what is chosen for a setting says nothing of a rule.
       int at = 0;
-      for (const sync::EntryKind kind : {sync::EntryKind::kSetting, sync::EntryKind::kRule, sync::EntryKind::kMenu}) {
-        const std::u16string file = base::UTF8ToUTF16(sync::EntryFileName({kind, std::string()}));
+      for (const sync::EntryKind kind :
+           {sync::EntryKind::kSetting, sync::EntryKind::kRule, sync::EntryKind::kMenu, sync::EntryKind::kPanel, sync::EntryKind::kWidget, sync::EntryKind::kMode}) {
+        const std::u16string file = kind == sync::EntryKind::kMode ? std::u16string(u"modes/") : base::UTF8ToUTF16(sync::EntryFileName({kind, std::string()}));
         if (const std::vector<sync::EntryShown> asked = sync::EntriesAsked(state, Question::kDiffers, kind); !asked.empty()) {
           Note(card, base::UTF8ToUTF16(sync::EntryQuestionText(asked)));
           EntrySyncButton(Action(card, u"Change them on this computer.", u"Use the others’", EntrySyncAnswer(asked, /*use_here=*/false)), at + kEntrySyncUseOthersViewId, asked);
@@ -4294,7 +4295,8 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
     // Also with the switch off: what arrived before is still in menus.toml.
     if (const std::string renamed = MenuFileEntries::Get().ArrivedOverrides(); !renamed.empty()) Note(card, base::UTF8ToUTF16(renamed));
     Label(body_,
-          u"With this on, the looks you set in settings.toml, your rules in rules.toml and your menus in menus.toml are the same on your computers. "
+          u"With this on, the looks you set in settings.toml, your rules in rules.toml, your menus in menus.toml, the panels and widgets of your mods in layout.toml and your modes are the same on your "
+          u"computers. Which mode is on, and whether a panel opens at the start, is up to each computer. "
           u"When you take one out, Crescent asks before it removes it from your other computers. Nothing in the folder local is sent, and nothing that names a program, a path or a secret. Replaced files are kept in config-backups, in your config folder, and Changes can undo what arrived. What was already sent stays on your other "
           u"computers when you turn this off.",
           true);

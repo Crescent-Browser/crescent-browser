@@ -2209,6 +2209,107 @@
    "expect": {
     "kind": "deleted"
    }
+  },
+  {
+   "name": "a panel",
+   "key": "cfg.panel.notes",
+   "value": {
+    "v": 1,
+    "value": {
+     "mod": "alex.notes",
+     "side": "left",
+     "width": 320
+    }
+   },
+   "scope": "all",
+   "bytes": 112,
+   "expect": {
+    "kind": "live",
+    "value": {
+     "mod": "alex.notes",
+     "side": "left",
+     "width": 320
+    },
+    "version": "37aca592cf51f08054be5379f62772be3cc1651598b07c25b81f539b982c4d9a"
+   }
+  },
+  {
+   "name": "a panel with open_at_start",
+   "key": "cfg.panel.notes",
+   "value": {
+    "v": 1,
+    "value": {
+     "mod": "alex.notes",
+     "open_at_start": true
+    }
+   },
+   "scope": "all",
+   "bytes": 107,
+   "expect": {
+    "kind": "unsupported"
+   }
+  },
+  {
+   "name": "a panel with an open_at_start that is false",
+   "key": "cfg.panel.notes",
+   "value": {
+    "v": 1,
+    "value": {
+     "mod": "alex.notes",
+     "open_at_start": false
+    }
+   },
+   "scope": "all",
+   "bytes": 108,
+   "expect": {
+    "kind": "unsupported"
+   }
+  },
+  {
+   "name": "a panel with open_at_start further in, which is no field of the panel",
+   "key": "cfg.panel.notes",
+   "value": {
+    "v": 1,
+    "value": {
+     "mod": "alex.notes",
+     "later": {
+      "open_at_start": true
+     }
+    }
+   },
+   "scope": "all",
+   "bytes": 117,
+   "expect": {
+    "kind": "live",
+    "value": {
+     "mod": "alex.notes",
+     "later": {
+      "open_at_start": true
+     }
+    },
+    "version": "2e82673d0c2fa0791908593d629c6879896d7829b8ec03c911fd5fac68a1c51e"
+   }
+  },
+  {
+   "name": "a rule with a field of that name",
+   "key": "cfg.rule.figma",
+   "value": {
+    "v": 1,
+    "value": {
+     "site": "figma.com",
+     "open_at_start": true
+    }
+   },
+   "scope": "all",
+   "bytes": 106,
+   "expect": {
+    "kind": "live",
+    "value": {
+     "site": "figma.com",
+     "open_at_start": true
+    },
+    "version": "4f1cfc8c750951c86c06734dcefcb7621b483c3be0f0e6d30c0672ceab29a2d5"
+   }
   }
  ],
  "settingsReader": [
@@ -2600,6 +2701,24 @@
        "v": 1,
        "deleted": true,
        "hash": "4e4ec13cc675544520816c7cf665459a2bc5c638da1d986168f57d8456df9104"
+      },
+      "scope": "all"
+     }
+    ]
+   },
+   {
+    "name": "a panel",
+    "ops": [
+     {
+      "op": "collection.put",
+      "collection": "settings",
+      "key": "cfg.panel.notes",
+      "value": {
+       "v": 1,
+       "value": {
+        "mod": "alex.notes",
+        "side": "left"
+       }
       },
       "scope": "all"
      }
@@ -3178,6 +3297,24 @@
           "mode": "dark"
          }
         }
+       }
+      },
+      "scope": "all"
+     }
+    ]
+   },
+   {
+    "name": "a panel with open_at_start",
+    "ops": [
+     {
+      "op": "collection.put",
+      "collection": "settings",
+      "key": "cfg.panel.notes",
+      "value": {
+       "v": 1,
+       "value": {
+        "mod": "alex.notes",
+        "open_at_start": true
        }
       },
       "scope": "all"

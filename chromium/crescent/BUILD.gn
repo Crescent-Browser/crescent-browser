@@ -1258,7 +1258,8 @@ portable_cpp("sync_core") {
     sources += [ "native/core/sync/desktop_transport.cc", "native/core/sync/desktop_transport.h" ]
   }
   if (!is_win) {
-    sources += [ "native/core/sync/entry_files.cc", "native/core/sync/entry_files.h", "native/core/sync/entry_host.cc", "native/core/sync/entry_host.h", "native/core/sync/entry_hosts.cc", "native/core/sync/entry_hosts.h" ]
+    sources += [ "native/core/sync/entry_files.cc", "native/core/sync/entry_files.h", "native/core/sync/entry_host.cc", "native/core/sync/entry_host.h", "native/core/sync/entry_hosts.cc", "native/core/sync/entry_hosts.h",
+                 "native/core/sync/entry_modes.cc", "native/core/sync/entry_modes.h" ]
     public_deps += [ ":fs_core" ]
   }
   public_configs = [ ":sync_include" ]
@@ -2834,14 +2835,21 @@ if (!is_win) {
     sources = [ "native/core/sync/test/entry_host_test.cc", "native/core/sync/test/entry_net.h" ]
     deps = [ ":fs_core", ":sync_crypto" ]
   }
-  # Rules and menus: the two adapters, with random files against a second reader, and where a menu entry came from.
+  # Rules, menus and the layout: the adapters, with random files against a second reader, and where a menu entry came from.
   portable_cpp("sync_entry_tables_smoke") {
     kind = "executable"
     testonly = true
     sources = [ "native/core/sync/test/entry_tables_test.cc" ]
     deps = [ ":fs_core", ":sync_crypto" ]
   }
-  # All three files in one round: settings, rules and menus, with two and three computers.
+  # Modes: one file for each, that comes, changes and goes, and is stopped and made to fail at every call.
+  portable_cpp("sync_entry_modes_smoke") {
+    kind = "executable"
+    testonly = true
+    sources = [ "native/core/sync/test/entry_modes_test.cc" ]
+    deps = [ ":fs_core", ":sync_crypto" ]
+  }
+  # All files in one round: settings, rules, menus, the layout and the modes, with two and three computers.
   portable_cpp("sync_entry_hosts_smoke") {
     kind = "executable"
     testonly = true
@@ -3177,6 +3185,7 @@ group("sync_core_smokes") {
       ":sync_entry_files_smoke",
       ":sync_entry_host_smoke",
       ":sync_entry_hosts_smoke",
+      ":sync_entry_modes_smoke",
       ":sync_entry_tables_smoke",
       ":sync_hub_service_smoke",
       ":sync_e2e_smoke",

@@ -1057,6 +1057,39 @@ void MovedAside(const base::FilePath& root) {
 }
 
 // The caller has opened the config folder, and at some moment another one gets its place. Nothing of that one is copied, moved or removed, and nothing is put into it.
+// What a write of a mode leaves beside it is in modes/, and goes to the place of that mode.
+void MovedAsideFromAFolder(const base::FilePath& root) {
+  using crescent::ConfigMoved;
+  const base::FilePath config = Fresh(root, "aside-modes");
+  const base::FilePath modes = config.AppendASCII("modes");
+  const std::string beside = ".crescent-tmp-0123456789abcdef";
+  const std::string item = "modes/focus.toml";
+  CHECK(Write(modes.AppendASCII(beside), "a mode") && Write(config.AppendASCII(beside), "another file"));
+  crescent::fs::OpenResult opened = crescent::fs::OpenResult::kFailed;
+  const crescent::fs::Folder open = crescent::fs::Folder::Open(config.value(), &opened);
+  const crescent::fs::Folder from = crescent::fs::Folder::Open(modes.value(), &opened);
+  Check(open.ok() && from.ok(), "aside from modes/: both are open");
+  Check(crescent::MoveToConfigBackups(config, beside, "settings.toml", ConfigMoved::kSave, Start(), &open, &from).empty() && Read(modes.AppendASCII(beside)) == "a mode", "aside from modes/: not to the place of another file");
+  const std::string moved = crescent::MoveToConfigBackups(config, beside, item, ConfigMoved::kSave, Start(), &open, &from);
+  Check(moved == "config-backups/saves/modes/focus.toml/" + crescent::sync_files::Stamp(Start()) + "/focus.toml" && !Exists(modes.AppendASCII(beside)), "aside from modes/: moved, and the path is said: " + moved);
+  Check(Read(config.Append(moved)) == "a mode" && Read(config.AppendASCII(beside)) == "another file", "aside from modes/: the one in modes/, and not one of that name above it");
+  // Another modes/ is there by now.
+  CHECK(Write(modes.AppendASCII(beside), "a mode") && base::Move(modes, config.AppendASCII("away")) && Write(modes.AppendASCII(beside), "theirs"));
+  Check(crescent::MoveToConfigBackups(config, beside, item, ConfigMoved::kReplaced, Start(), &open, &from).empty() && Read(modes.AppendASCII(beside)) == "theirs" &&
+            Read(config.AppendASCII("away").AppendASCII(beside)) == "a mode",
+        "aside from modes/: nothing is moved in either");
+
+  // The saves of all modes, in one list.
+  MakeCopy(config, "saves/modes/deep.toml", crescent::sync_files::Stamp(Start() + base::Minutes(1)), "deep.toml", "a later one");
+  MakeCopy(config, "saves/modes/deep.toml", crescent::sync_files::Stamp(Start() - base::Minutes(1)), "deep.toml", "an earlier one");
+  crescent::ConfigSaves saves;
+  const std::vector<std::string> all = saves.ListOfFolder(config, "modes");
+  Check(all.size() == 3 && all[1] == moved && Read(config.Append(all[0])) == "a later one" && Read(config.Append(all[2])) == "an earlier one", "aside from modes/: listed together, the newest first");
+  const int reads = saves.reads();
+  Check(saves.ListOfFolder(config, "modes") == all && saves.reads() == reads, "aside from modes/: and not read again while nothing changes");
+  Check(saves.List(config, "settings.toml").empty() && saves.ListOfFolder(config, "themes").empty() && saves.ListOfFolder(config, "modes/deep.toml").empty(), "aside from modes/: and no other file's");
+}
+
 void AnotherFolderTakesThePlace(const base::FilePath& root) {
   using crescent::ConfigMoved;
   if (!crescent::fs::FaultsAvailable()) return;
@@ -1197,6 +1230,7 @@ int main(int argc, char** argv) {
   CopyDataCannotBeWritten(root);
   NamesAndNumbers(root);
   MovedAside(root);
+  MovedAsideFromAFolder(root);
   AnotherFolderTakesThePlace(root);
 #endif
   printf("%d checks, %d failures\n", g_checks, g_failures);

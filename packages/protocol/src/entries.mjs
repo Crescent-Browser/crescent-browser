@@ -46,11 +46,12 @@ export const entryDeletionRow = (version) => ({ v: 1, deleted: true, hash: versi
 export const entryRowBytes = (key, row) => recordBytes(key, row, 'all');
 
 const valueFits = (kind, value) => (kind === 'set' ? typeof value === 'boolean' || typeof value === 'string' || Number.isSafeInteger(value) : isObject(value));
-// What may travel: a widget only as a mod's line or hidden, and never with a program; a mode only with settings that sync and with such widgets. Any other value is unsupported.
+// What may travel: a widget only as a mod's line or hidden, and never with a program; a mode only with settings that sync and with such widgets; a panel only without `open_at_start`. Any other value is unsupported.
 const widgetMayTravel = (w) => isObject(w) && !Object.hasOwn(w, 'exec') && ((Object.hasOwn(w, 'hidden') && w.hidden === true) || (Object.hasOwn(w, 'source') && typeof w.source === 'string' && w.source.startsWith('mod:')));
 const modeMayTravel = (m) => (!Object.hasOwn(m, 'settings') || (isObject(m.settings) && Object.entries(m.settings).every(([section, keys]) => isObject(keys) && Object.keys(keys).every((k) => SYNCED_SETTINGS.includes(`${section}.${k}`)))))
   && (!Object.hasOwn(m, 'widget') || (isObject(m.widget) && Object.values(m.widget).every(widgetMayTravel)));
-export const entryMayTravel = (kind, value) => (kind === 'widget' ? widgetMayTravel(value) : kind !== 'mode' || modeMayTravel(value));
+const TRAVELS = { widget: widgetMayTravel, mode: modeMayTravel, panel: (p) => isObject(p) && !Object.hasOwn(p, 'open_at_start') };
+export const entryMayTravel = (kind, value) => !Object.hasOwn(TRAVELS, kind) || TRAVELS[kind](value);
 function shapeOf(kind, row) {
   if (!isObject(row) || row.v !== 1) return 'unsupported';
   if (Object.hasOwn(row, 'value')) return exactly(row, ['v', 'value']) && valueFits(kind, row.value) && !holdsNull(row.value) && entryMayTravel(kind, row.value) ? 'live' : 'unsupported';

@@ -433,7 +433,7 @@ A theme stays on the computer it is written on, unless you [sync your themes](#s
 
 ## Sync your themes
 
-This is for your own themes. Your rules, your menus and some settings have [a switch of their own](sync-customizations.md).
+This is for your own themes. Your rules, menus, modes, the layout of your mods and some settings have [a switch of their own](sync-customizations.md).
 
 Crescent can keep your own themes the same on your computers, through your personal Hub. It is off until you turn it on, and you turn it on on each computer: **Settings > Account > Sync my themes** (in [`settings.toml`](config-folder.md#settingstoml): `themes = true` under `[sync]`). The computer must run your Hub or be connected to it. Turning it on deletes nothing.
 

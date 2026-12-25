@@ -5,6 +5,7 @@
 #include <utility>
 
 #include "native/core/config/canonical_json.h"
+#include "native/core/config/loader.h"
 #include "native/core/config/settings_map.h"
 #include "native/core/config/toml.h"
 
@@ -92,8 +93,16 @@ class SettingsAdapter : public EntryAdapter {
 
 }  // namespace
 
+EntryListing::EntryListing() = default;
+EntryListing::EntryListing(const EntryListing&) = default;
+EntryListing::EntryListing(EntryListing&&) noexcept = default;
+EntryListing& EntryListing::operator=(const EntryListing&) = default;
+EntryListing& EntryListing::operator=(EntryListing&&) noexcept = default;
+EntryListing::~EntryListing() = default;
+
 EntryAdapter::EntryAdapter() = default;
 EntryAdapter::~EntryAdapter() = default;
+std::string EntryAdapter::NewText() const { return config::NewFileHeader(FileName()); }
 
 std::unique_ptr<EntryAdapter> MakeSettingsAdapter() { return std::make_unique<SettingsAdapter>(); }
 
