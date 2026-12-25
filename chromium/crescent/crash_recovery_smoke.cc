@@ -1,5 +1,5 @@
 // Copyright 2026 Crescent Authors. MIT License.
-// Synthetic checks of what the start after an unclean exit restores (crash_recovery.h): pins only, not twice.
+// Synthetic checks of what the start after an unclean exit restores (crash_recovery.h): when it asks first, pins only, not twice.
 #include <iostream>
 #include <string>
 #include <vector>
@@ -31,6 +31,13 @@ RecoveryTab Pin(const std::string& identity, const std::string& url, const std::
   return Make(true, identity, url, space, split);
 }
 RecoveryTab Today(const std::string& url, int split = -1) { return Make(false, "", url, "space-a", split); }
+
+void TestAsksOnlyAfterQuickStops() {
+  // A crash, and one while its start brings the session back, and one more soon after: it comes back each time.
+  for (const int quick_stops : {0, 1, 2}) CHECK(!crescent::AsksBeforeReopening(quick_stops));
+  // Then it asks, however long the row gets.
+  for (const int quick_stops : {3, 4, 1000}) CHECK(crescent::AsksBeforeReopening(quick_stops));
+}
 
 void TestPinsOnlyAndPresent() {
   const std::vector<RecoveryTab> tabs = {Pin("id-1", "https://one.example/"), Today("https://today.example/"),
@@ -186,6 +193,7 @@ void TestBackUp() {
 
 int main() {
   base::AtExitManager at_exit;
+  TestAsksOnlyAfterQuickStops();
   TestPinsOnlyAndPresent();
   TestSplits();
   TestSelectedTab();
