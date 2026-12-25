@@ -189,16 +189,35 @@ Not taken as written:
 
 **Quit.** Keep-alives are released by the browser's shutdown; no round starts after `HasShutdownStarted`; nothing is added to the quit. What was not sent is sent at the next start from the kept list and the markers (they are on disk). **Sign-out.** Closing the pairing drops the hold and the loader's keep-alive, and the Profile unloads when nothing else holds it; the Profile's pins stay where they are. **Two accounts.** No account Profile is chosen, nothing is loaded for sync, Settings says which two. **Managed, ephemeral, deleted.** Never the account's Profile at launch; never `send_only` (the existing `FolderMayBeRead` and `ProfileMayBePublished` rules already leave them out). A deleted Profile has no folder: the load answers null and rests. **Memory.** One more loaded Profile only when the account's Profile has no window (its profile services and extensions start: to be measured, limit 150 MB), and none for the rest. A person who does not sync has no pairing in Local State and no session: nothing is loaded and no file is written.
 
-## 10. After the review of the first version (2026-12-25): the rules that replace parts of section 9
+## 10. The rules as built (2026-12-26, after two reviews; they replace what section 9 says otherwise)
 
-**A Profile with no window sends only what can be shown to be a change made here**: a new item, a verified deletion marker, or a field that differs from a trusted record of what the Hub had. With no record, a damaged one, or a Hub node the record does not agree with, its fields and placement wait until a window of it has taken the Hub's copy. A pin its list merely lacks is neither trashed nor let go. Waiting is always better than overwriting or removing.
+**One rule for what is sent.** A Profile that is not read from a window (its preferences are read, or it is only listed) is as this computer's disk has it, which may be behind the Hub. It sends only what can be shown to be a change made here: a new thing; a removal with its own marker; or a change to a thing the Hub still has exactly as `published.json` says it was told. Everything else waits for a window, where the Hub's changes are taken in first. The core decides it in one place (`publisher.cc`: `WaitsForAWindow`), on both roles.
 
-- **Accounts.** One decision from what is recorded and what is loaded. Two accounts, recorded or loaded, stop sync for every Profile until one is left; a folder of another account is left out before collecting and again before sending; managed Profiles are left out in both roles.
-- **Reads.** A Profile's cached file contents are dropped when it loads; after it unloads a new read must complete (reads carry a generation, late ones are discarded), and while its last preferences write is pending it is left out. The windowless read writes nothing and refuses a Space list and folder list that do not agree.
-- **Lost ids** are recovered Profile by Profile over everything that can be sent; a Profile not recovered is withheld. A marker bound to a Profile that is not loaded is used only once the binding is saved.
-- **Settings** says Synced only for a Profile a send spoke for, shows Syncing while something is on its way, and names a fault of this computer as one.
-- **Prompt send.** The close of a Profile's last window asks for a round at once (and looks twice more, for the unload). Nothing is added while the browser is quiet.
-- **Blocking pack.** A Profile loaded with no window is given no pack and loses none until it has a window.
+- What is compared is what the Hub was given, not the browser's own form of it (a theme, an address with a slash).
+- What a list merely lacks is neither trashed nor let go of.
+- A new page in a folder or Space that was deleted elsewhere goes to the live place above it.
+- A thing moved into a place that the Hub has inside it by now waits: that move makes a circle.
+- A Profile whose window opened after the last apply round counts as one with no window until a round has reached it.
+- The list of Profiles itself is never behind: a Profile whose deletion was called off comes out of the Trash at once.
+- With `published.json` lost, a window that opens sets this computer's own names and places over the Hub's, as it always did (a damaged computer only; not part of this work).
+
+**Left out means not there.** A Profile that is another account's, managed, not written to disk or resting after a refusal is not in the send at all: no Space name, no deletion. Site icons and looks follow the same list (`MacSync::SourceFolders`, `PhoneSync::FoldersNotToRead`).
+
+**Reads.** A Profile that is not loaded is read from its Preferences file, never while something it wrote is on its way to the disk, and never from before it was loaded. The read writes nothing. A Profile with an import that has pages left to make, lists that do not fit each other, or no kept list is only listed.
+
+**Lost ids** (`ids.json`) are made again over everything that can be read, once every Profile has been read. A Profile that cannot be read then, or of which not everything is found again, waits for its window: only its Spaces with known ids are listed, and none of its markers is bound. A marker of a Profile that is not loaded is used only once its binding is in `removals.json`.
+
+**Which account.** One list of the Profiles that are signed in, from Local State and from what is loaded; a record with no saved session counts for nothing (looked at once at the start). One Profile carries the account: the one that hosts the Hub, else the one held already, else a loaded one, else `Default`, else the lowest folder. It is loaded at the start with no window and held; when it signs out or is deleted, another one of the account takes over. A managed Profile carries the account only when no other does.
+
+- Two accounts at once stop sync on a joined computer until one signs out. Settings says so and names the Profiles. The Hub's computer goes on for its owner's Profiles.
+- **Signing in to another account ends a Profile's link** (`crescent.profile_accounts_since_link`). Nothing is removed on the Hub, on other computers or here. Settings shows it as "Only on this computer" with Add, and only Add puts it back.
+- The account's own Profile joins like any other when another Profile was linked first.
+
+**When.** The last window of a Profile that closes asks for a send at once; if the Profile unloads, as soon as it has been read again. A round that failed before it could send is owed, and sends when the Hub answers. While pins, folders, Spaces or deletions are unsent only they have to hold still, not the open tabs.
+
+**Settings** says Synced only of a Profile a send spoke for with nothing left to send, "Open it to finish syncing" when something waits for a window, and names a fault of this computer as one. **The blocking pack** is not given to a Profile that has no window yet.
+
+**Known, not part of this:** the Today tabs of Profiles with no window that are lost after a kill (also on main; another branch).
 
 ## 11. Step 8 as built (2026-12-26)
 

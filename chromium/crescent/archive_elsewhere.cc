@@ -256,7 +256,7 @@ Found LookFor(const Place& place, const std::string& id, std::string hub_profile
   const phone_sync::NodeIds* ids = nullptr;
 #if BUILDFLAG(IS_MAC)
   if (place.joined) {
-    folders = mac_sync::MacSync::Get()->LinkedFolders();
+    folders = mac_sync::MacSync::Get()->SourceFolders();
     ids = &mac_sync::MacSync::Get()->node_ids();
   }
 #endif

@@ -1,8 +1,8 @@
 // Copyright 2026 Crescent Authors. MIT License.
 // What a Profile with no window must never do (docs/plans/all-profiles-sync.md, section 9): send over newer data, speak for another account, use a read that is out of date, write the Profile's lists,
-// or duplicate things whose ids were lost. Starts as chromium-account-launch-qa.mjs does: a signed-in computer joined to its account's Hub, two Profiles.
+// or duplicate things whose ids were lost; and that sync goes on, or stops, with the right account. Starts as chromium-account-launch-qa.mjs does: a signed-in computer joined to its account's Hub, two Profiles.
 // macOS only, throwaway data.
-// Usage: node tools/chromium-all-profiles-risk-qa.mjs <browser binary> --dev-hub <crescent_dev_hub binary> [--only account,cache,readonly,ids,pack]
+// Usage: node tools/chromium-all-profiles-risk-qa.mjs <browser binary> --dev-hub <crescent_dev_hub binary> [--only readonly,ids,deleted-place,own-form,imported,marker,crash,stale-record,takes-over,cache,pack,account,left-account,delete-account-profile]
 import {execFileSync, spawn} from 'node:child_process';
 import {createHash, generateKeyPairSync, randomUUID, sign} from 'node:crypto';
 import {cp, mkdtemp, mkdir, readFile, readdir, rm, stat, writeFile} from 'node:fs/promises';
@@ -13,7 +13,7 @@ import {join} from 'node:path';
 import {setTimeout as pause} from 'node:timers/promises';
 import {connectCDP} from './chromium-cdp-client.mjs';
 import {findTestBrowser, launchTestBrowser} from './chromium-test-process.mjs';
-import {FAKE_ACCOUNT, startFakeAccounts} from './welcome-fake-accounts.mjs';
+import {FAKE_ACCOUNT, savedSession, startFakeAccounts} from './welcome-fake-accounts.mjs';
 
 if (process.platform !== 'darwin' || !process.argv[2]) throw Error('Run on macOS with a browser binary.');
 const binary = await findTestBrowser(process.argv[2]);
@@ -56,9 +56,11 @@ const create = (id, type, parent, pos, group) => ({op: 'node.create', id, type, 
 const H = [randomUUID(), randomUUID()];
 // (the second Profile's pins have ids of a phone's making: the browser's own id for each is not the Hub's)
 const lib = H.map((p, k) => ({space: `${p}_${randomUUID()}`, pins: Array.from({length: 8}, (_, i) => k ? `phone-pin-${i}-${p.slice(0, 8)}` : `${p}_${randomUUID()}`)}));
+// (and a Space and folders of a phone's making, with a page in each)
+const phone = {space: `phone-space-${H[1].slice(0, 8)}`, spacePin: `phone-space-pin-${H[1].slice(0, 8)}`, spare: `phone-spare-${H[1].slice(0, 8)}`, folders: [0, 1].map(i => `phone-folder-${i}-${H[1].slice(0, 8)}`), folderPins: [0, 1].map(i => `phone-folder-pin-${i}-${H[1].slice(0, 8)}`)};
 const only = flag('--only')?.split(',');
 const wants = name => !only || only.includes(name);
-const accounts = await startFakeAccounts({link: async () => (await readFile(files.code, 'utf8')).trim()});
+const accounts = await startFakeAccounts({ownTokens: true, link: async () => (await readFile(files.code, 'utf8')).trim()});
 accounts.hub.role = 'client';
 accounts.hub.initialized = accounts.hub.ready = true;
 
@@ -120,7 +122,9 @@ try {
   await until(() => readFile(files.code, 'utf8').catch(() => ''), 'the Hub made a pairing code', 20000);
   command(H.flatMap((p, k) => [create(p, 'profile', 'root', k ? 'r' : 'i', {name: k ? 'Home' : 'Work'}), create(lib[k].space, 'space', p, 'i', {name: `${k ? 'Home' : 'Work'} space`}),
     ...lib[k].pins.map((id, i) => create(id, 'pin', lib[k].space, 'm' + 'abcdefgh'[i] + 'a', {url: `https://example.com/${k}/${i}`, title: `Page ${k}-${i}`}))]));
-  await until(async () => (await hubTree()).has(lib[1].pins.at(-1)), 'the Hub holds its library');
+  command([create(phone.space, 'space', H[1], 'r', {name: 'Phone space'}), create(phone.spacePin, 'pin', phone.space, 'i', {url: 'https://example.com/phone-space', title: 'In the phone space'}), create(phone.spare, 'space', H[1], 't', {name: 'Spare'}),
+    ...phone.folders.flatMap((id, i) => [create(id, 'folder', lib[1].space, `f${'ab'[i]}`, {name: `Phone folder ${i}`}), create(phone.folderPins[i], 'pin', id, 'i', {url: `https://example.com/phone-folder/${i}`, title: `In phone folder ${i}`})])]);
+  await until(async () => (await hubTree()).has(phone.folderPins[1]), 'the Hub holds its library');
 
   // ---- 1. sign in on Welcome, join, get the library ----
   await start('Default');
@@ -135,7 +139,7 @@ try {
   await inWelcome(`document.getElementById('setup-open-email')?.click()`);
   await pause(800);
   await inWelcome(`(() => { document.getElementById('setup-email-address').value = ${JSON.stringify(FAKE_ACCOUNT.email)}; document.getElementById('setup-password').value = ${JSON.stringify(FAKE_ACCOUNT.password)}; document.getElementById('setup-email').requestSubmit(); })()`);
-  const joined = await waited(async () => { const s = await lastState(); return s && lib.every(l => s.nodes.some(n => n.id === l.pins.at(-1))); }, 180000);
+  const joined = await waited(async () => { const s = await lastState(); return s && lib.every(l => s.nodes.some(n => n.id === l.pins.at(-1))) && s.nodes.some(n => n.id === phone.folderPins[1]) && s.nodes.some(n => n.id === phone.spacePin); }, 180000);
   record('signed in on Welcome, joined the account\'s Hub and got both Profiles', joined !== null, joined === null ? 'welcome: ' + String(await inWelcome(`document.body.dataset.step + ' ' + document.body.innerText.slice(0, 300)`).catch(() => '?')) : joined + ' s');
   if (joined === null) throw Error('no library, nothing more can be tried. Hub: ' + hubOut.join('').split('\n').filter(l => !/tree written/.test(l)).slice(-12).join('\n') + ' accounts asked: ' + [...new Set(accounts.requests)].join(' '));
   await pause(20000);
@@ -211,14 +215,188 @@ try {
     await writePrefs('Default', c => { delete c.sidebar_folders; });
   }
 
+  // Everything the Hub has live or in its Trash, but the open tabs: what a run that changes nothing must leave exactly as it is.
+  const shape = async () => new Map([...(await hubTree()).values()].filter(n => n.type !== 'tab' && !n.held).map(n => [n.id, JSON.stringify([n.type, n.parent, n.meta ?? null, n.content ?? null])]));
+  const changes = (was, now) => [...new Set([...was.keys(), ...now.keys()])].filter(id => was.get(id) !== now.get(id)).map(id => `${id.slice(-14)}: ${was.get(id) ?? 'nothing'} -> ${now.get(id) ?? 'nothing'}`);
+  const syncFiles = async pattern => { const client = (await readdir(profileDir)).find(n => n.startsWith('Crescent Sync Client')); return (await readdir(join(profileDir, client), {recursive: true})).filter(n => pattern.test(n)).map(n => join(profileDir, client, n)); };
+  const lose = async pattern => { for (const file of await syncFiles(pattern)) await rm(file, {force: true}); };
+  const sent = async () => (await lines()).filter(e => e.event === 'published' && !e.error).length;
+  // Started, left until it has sent (or for `most` seconds) and a while longer, and quit.
+  const runUntilSent = async (profile, more = 25, most = 75) => { await rm(files.trace, {force: true}); await start(profile); await waited(async () => await sent() > 0, most * 1000); await pause(more * 1000); await quit(); };
+  // Started, and quit when `check` holds: how long it took, null when it never did.
+  const runUntil = async (profile, check, ms = 90000) => { await rm(files.trace, {force: true}); await start(profile); const took = await waited(check, ms); await quit(); return took; };
+  const took = seconds => seconds === null ? 'never' : seconds + ' s';
+  const hubHasUrl = async url => (await hubUrls()).includes(url);
+  // What Settings says of a Profile (the trace's last "profiles").
+  const settingsSays = async folder => { const last = (await lines()).filter(e => e.event === 'profiles').at(-1); return {differ: last?.differ ?? '', ...(last?.lines ?? []).find(l => l.folder === folder)}; };
+  const pinOnDisk = (url, more = {}) => ({id: randomUUID(), url, title: 'on disk', ...more});
+
   if (wants('ids')) {
-    // ids.json is lost (both copies) while the second Profile has no window.
-    const client = (await readdir(profileDir)).find(n => n.startsWith('Crescent Sync Client'));
-    const before = (await hubPins()).length;
-    for (const name of await readdir(join(profileDir, client), {recursive: true})) if (/(^|\/)ids[^/]*\.json/.test(name)) await rm(join(profileDir, client, name), {force: true});
-    await run('Default', 75);
-    const urls = (await hubPins()).map(n => n.content?.url);
-    record('[ids] with ids.json lost, a Profile with no window makes nothing twice', urls.length === new Set(urls).size && urls.length === before, `${before} pins before, ${urls.length} after, ${urls.length - new Set(urls).size} doubled`);
+    // ids.json is lost (both copies) while the second Profile has no window: read with its pins, and only listed (what an older build left has no list of pins). Then a window opens.
+    const kept = await readFile(paths.prefs(second), 'utf8');
+    for (const listed of [false, true]) {
+      const what = listed ? 'a Profile that is only listed' : 'a Profile read with no window';
+      const was = await shape();
+      if (listed) await writePrefs(second, c => { delete c.kept_pins; });
+      await lose(/(^|\/)ids[^/]*\.json/);
+      await runUntilSent('Default');
+      let diff = changes(was, await shape());
+      record(`[ids] with ids.json lost, ${what} makes nothing twice and changes nothing: Spaces, folders and pins`, diff.length === 0, diff.slice(0, 4).join(' | '));
+      if (listed) await writeFile(paths.prefs(second), kept);
+      await runUntilSent(second, 35);
+      diff = changes(was, await shape());
+      record(`[ids] and nor does the window that opens after`, diff.length === 0, diff.slice(0, 4).join(' | '));
+    }
+    // published.json lost, and the Hub has moved on: an old name does not come back, nor a Space that was trashed elsewhere with no mark (v0.1.5, a phone).
+    command([{op: 'node.setMeta', id: lib[1].space, meta: {name: 'Newer elsewhere'}}, {op: 'node.trash', id: phone.spare}]);
+    await until(async () => (await hubTree()).get(phone.spare)?.parent === 'trash', 'the Hub has the newer name');
+    const was = await shape();
+    await writePrefs(second, c => { delete c.kept_pins; });
+    await lose(/(^|\/)published[^/]*\.json/);
+    await runUntilSent('Default');
+    const diff = changes(was, await shape()).filter(d => !d.includes('Page 0-'));
+    record('[ids] with published.json lost, a Profile that is only listed writes over nothing newer and brings nothing out of the Trash', diff.length === 0, diff.slice(0, 4).join(' | '));
+    await writeFile(paths.prefs(second), kept);
+    command([{op: 'node.setMeta', id: lib[1].space, meta: {name: 'Home space'}}]);  // (as the browser has it: with a window and no record this computer's own text is set over the Hub's, which is not what is looked at here)
+    await until(async () => (await hubTree()).get(lib[1].space)?.meta?.name === 'Home space', 'the name is back');
+    await runUntilSent(second, 30);
+  }
+
+  if (wants('deleted-place')) {
+    // A page is put in a folder here, the last window closes, and the folder is deleted elsewhere: once with no mark (v0.1.5, a phone), once with one. What was added is sent with no window, to a live place, and
+    // so is everything beside it.
+    const folders = (await prefs(second)).crescent.sidebar_folders?.folders ?? [];
+    for (const marked of [false, true]) {
+      const i = marked ? 1 : 0, folder = folders.find(f => f.name === `Phone folder ${i}`), url = `https://example.com/added-in-a-deleted-folder/${i}`, beside = `https://example.com/added-beside/${i}`;
+      const space = (await prefs(second)).crescent.workspace_registry.spaces[0].id;
+      await writePrefs(second, c => { c.kept_pins.push(pinOnDisk(url, {space, folder: folder.id}), pinOnDisk(beside, {space})); });
+      const mark = 'rmark' + Buffer.concat([Buffer.from(`elsewhere${i}`), Buffer.alloc(0)]).toString('hex') + createHash('sha256').update(H[1]).digest('hex').slice(0, 16) + 'z';
+      command(marked ? [{op: 'node.trash', id: phone.folderPins[i], pos: mark}, {op: 'node.trash', id: phone.folders[i], pos: mark}] : [{op: 'node.trash', id: phone.folders[i]}]);
+      await until(async () => (await hubTree()).get(phone.folders[i])?.parent === 'trash', 'the folder is deleted elsewhere');
+      const live = async () => { const t = await hubTree(); const at = u => { let n = [...t.values()].find(x => x.content?.url === u); for (let s = 0; s < 50 && n; s++) { if (n.parent === 'trash') return false; if (n.type === 'profile') return true; n = t.get(String(n.parent).replace(/^fav:/, '')); } return false; }; return at(url) && at(beside); };
+      const seconds = await runUntil('Default', live);
+      record(`[deleted-place] a page put in a folder that was deleted elsewhere${marked ? '' : ' with no mark'} is live on the Hub with no window, and so is the one beside it`, seconds !== null, took(seconds));
+      record('[deleted-place] and the folder stays deleted meanwhile', (await hubTree()).get(phone.folders[i])?.parent === 'trash');
+      await runUntilSent(second, 30);
+      record('[deleted-place] with a window both pages are still there', await live());
+    }
+  }
+
+  if (wants('own-form')) {
+    // The Hub has a theme and an address in a form the browser keeps otherwise: what is changed here in them is sent with no window all the same.
+    command([{op: 'node.setMeta', id: lib[1].space, meta: {name: 'Themed', theme: 'dusk'}}, {op: 'node.setContent', id: lib[1].pins[2], content: {url: 'https://own-form.example.com', title: 'No slash'}}]);
+    await runUntil(second, async () => (await lastState())?.nodes.some(n => n.name === 'Themed'), 60000);
+    await writePrefs(second, c => { c.workspace_registry.spaces[0].name = 'Themed and renamed'; c.kept_pins.find(p => p.url.startsWith('https://own-form.example.com')).name = 'Named here'; });
+    const seconds = await runUntil('Default', async () => { const t = await hubTree(); return t.get(lib[1].space)?.meta?.name === 'Themed and renamed' && t.get(lib[1].pins[2])?.content?.title === 'Named here'; });
+    record('[own-form] a themed Space and a page whose address the browser writes otherwise are renamed on the Hub with no window', seconds !== null, took(seconds));
+    record('[own-form] and the theme stays', (await hubTree()).get(lib[1].space)?.meta?.theme === 'dusk');
+  }
+
+  if (wants('imported')) {
+    // A Profile that once imported a library keeps it in its preferences for good. All its pages are pins by now, so it is read with no window like any other.
+    const url = 'https://example.com/after-an-import';
+    await writePrefs(second, c => {
+      const space = c.workspace_registry.spaces[0].id;
+      c.imported_library = {version: 1, spaces: [{id: space, name: 'Imported'}], nodes: [{id: randomUUID(), kind: 'tab', category: 'saved', space_id: space, parent_id: '', source_key: 'k', url: 'https://example.com/imported', title: 'Imported', openable: true, materialized: true}]};
+      c.kept_pins.push(pinOnDisk(url, {space}));
+    });
+    const seconds = await runUntil('Default', () => hubHasUrl(url));
+    record('[imported] a Profile whose import is finished sends with no window', seconds !== null, took(seconds));
+    await writePrefs(second, c => { delete c.imported_library; });
+  }
+
+  if (wants('marker')) {
+    // A pin of a phone's making is deleted here; ids.json is lost while the Profile has no window and cannot be read (its folder list names a Space it lacks). The deletion must not be bound to a guessed id and
+    // then taken for done: once a window opens the pin goes on the Hub, and it never comes back here.
+    const url = 'https://example.com/1/5', orphan = randomUUID(), marker = 'qa' + randomUUID().slice(0, 8);
+    await writePrefs(second, c => {
+      const pin = c.kept_pins.find(p => p.url === url);
+      c.kept_pins = c.kept_pins.filter(p => p !== pin);
+      c.removal_markers = [...(c.removal_markers ?? []), {id: marker, thing: pin.id, type: 'pin'}];
+      c.sidebar_folders ??= {version: 1, folders: []};
+      c.sidebar_folders.folders.push({id: orphan, name: 'Orphan', space_id: randomUUID(), parent_id: ''});
+    });
+    await lose(/(^|\/)ids[^/]*\.json/);
+    await runUntilSent('Default');
+    const removals = JSON.stringify(await Promise.all((await syncFiles(/(^|\/)removals\.json/)).map(f => readFile(f, 'utf8').catch(() => ''))));
+    record('[marker] a deletion of a Profile whose ids are lost is not taken for done', !removals.includes(marker) || !JSON.parse(JSON.parse(removals)[0]).finished?.includes(marker));
+    await runUntil(second, async () => { const n = (await hubTree()).get(lib[1].pins[5]); return !n || n.parent === 'trash'; }, 90000);
+    const gone = (await hubTree()).get(lib[1].pins[5]);
+    record('[marker] once a window has opened the pin is deleted on the Hub, by its own id', !gone || gone.parent === 'trash');
+    record('[marker] and it has not come back here', !JSON.stringify((await prefs(second)).crescent.kept_pins).includes(url));
+  }
+
+  if (wants('crash')) {
+    // A deletion of a Profile that is not loaded: what its marker was bound to is on disk before it is used. Killed the moment that is so, and ids.json lost besides: the next start still deletes that thing, once.
+    const url = 'https://example.com/1/6', marker = 'qa' + randomUUID().slice(0, 8);
+    await writePrefs(second, c => { const pin = c.kept_pins.find(p => p.url === url); c.kept_pins = c.kept_pins.filter(p => p !== pin); c.removal_markers = [...(c.removal_markers ?? []), {id: marker, thing: pin.id, type: 'pin'}]; });
+    await start('Default');
+    const bound = await (async () => { for (let i = 0; i < 4500; i++) { for (const file of await syncFiles(/(^|\/)removals\.json/)) { const f = await readFile(file, 'utf8').catch(() => ''); if (f.includes(marker)) return JSON.parse(f); } await pause(20); } return null; })();
+    await browser.kill();
+    const then = (await hubTree()).get(lib[1].pins[6]);
+    record('[crash] the binding is on disk, by the pin\'s own id, and nothing was deleted before that', bound?.bound?.[marker] === lib[1].pins[6], `${JSON.stringify(bound?.bound ?? null)}, the pin is ${then?.parent === 'trash' ? 'deleted' : 'live'} at the kill`);
+    await lose(/(^|\/)ids[^/]*\.json/);
+    const was = await shape();
+    const seconds = await runUntil('Default', async () => { const n = (await hubTree()).get(lib[1].pins[6]); return !n || n.parent === 'trash'; });
+    record('[crash] after the kill, with ids.json lost too, the next start deletes that pin and nothing else', seconds !== null && changes(was, await shape()).every(d => d.startsWith(lib[1].pins[6].slice(-14))), took(seconds) + ' ' + changes(was, await shape()).slice(0, 3).join(' | '));
+  }
+
+  const session = folder => join(profileDir, folder, 'Crescent Cloud', 'session');
+  // Signs a Profile in: another throwaway browser signs in at `service`, and its saved session is put in the Profile. Local State says it, as the browser records it.
+  const signInOnDisk = async (folder, service) => {
+    const file = await savedSession(binary, await mkdtemp(join(dir, 'other-')), service);
+    await mkdir(join(profileDir, folder, 'Crescent Cloud'), {recursive: true});
+    await cp(file, session(folder));
+    const state = await local();
+    state.crescent.profile_accounts = {...state.crescent.profile_accounts, [folder]: service.account.id};
+    await writeFile(paths.local, JSON.stringify(state));
+    return service.tokens.at(-1);
+  };
+  const recorded = async (folder, id) => { const state = await local(); state.crescent.profile_accounts ??= {}; if (id) state.crescent.profile_accounts[folder] = id; else delete state.crescent.profile_accounts[folder]; await writeFile(paths.local, JSON.stringify(state)); };
+
+  if (wants('stale-record')) {
+    // The browser quit while the first Profile was signing out: its saved session is gone and Local State still says it is signed in. The second Profile is signed in to the same account. Sync goes on with it, also
+    // once the first Profile has been unloaded again; and a record that names another account stops nothing either.
+    await signInOnDisk(second, accounts);
+    const kept = await readFile(session('Default'));
+    for (const id of [accounts.account.id, 'acct-long-gone']) {
+      await rm(session('Default'), {force: true});
+      await recorded('Default', id);
+      const url = `https://example.com/after-a-stale-record/${id}`;
+      await rm(files.trace, {force: true});
+      await start(second);
+      await pause(id === accounts.account.id ? 150000 : 20000);
+      command([create(`${H[1]}_${randomUUID()}`, 'pin', lib[1].space, 'n', {url, title: 'from the Hub'})]);
+      const here = await waited(async () => JSON.stringify((await lastState())?.nodes ?? []).includes(url), 60000);
+      record(`[stale-record] sync goes on with the Profile that is signed in${id === accounts.account.id ? ', two and a half minutes later too' : ', though a stale record names another account'}`, here !== null, took(here));
+      await quit();
+      record('[stale-record] and the stale record is gone', !(await local()).crescent.profile_accounts?.Default);
+    }
+    await writeFile(session('Default'), kept);
+    await recorded('Default', accounts.account.id);
+    await rm(session(second), {force: true});
+    await recorded(second, null);
+  }
+
+  if (wants('takes-over')) {
+    // Two Profiles of one account; the one with the window, which carries the account, is signed out (its session ended). The other has no window: it is loaded, and sync goes on.
+    const token = await signInOnDisk(second, accounts);
+    const kept = await readFile(session('Default'));
+    record('[takes-over] two sessions of one account', token !== accounts.account.token);
+    accounts.ended.add(accounts.account.token);
+    const url = 'https://example.com/after-the-first-signed-out';
+    await rm(files.trace, {force: true});
+    await start('Default');
+    await pause(25000);
+    command([create(`${H[0]}_${randomUUID()}`, 'pin', lib[0].space, 'n', {url, title: 'from the Hub'})]);
+    const here = await waited(async () => JSON.stringify((await lastState())?.nodes ?? []).includes(url), 60000);
+    record('[takes-over] when the account\'s Profile signs out, the other one of the account carries on with no window', here !== null, took(here));
+    await quit();
+    accounts.ended.clear();
+    await writeFile(session('Default'), kept);
+    await recorded('Default', accounts.account.id);
+    await rm(session(second), {force: true});
+    await recorded(second, null);
   }
 
   if (wants('cache')) {
@@ -268,50 +446,74 @@ try {
     server.close();
   }
 
-  if (wants('account')) {
+  if (wants('account') || wants('left-account')) {
     // The second Profile (linked under this account) is signed in to another account now, and is not loaded. Nothing of it may be sent.
     const other = {email: 'other-qa@example.invalid', password: 'synthetic-other-password', token: 'sessionTokenOtherQa12345678901', id: 'acct-other-qa', name: 'Other QA'};
     const theirs = await startFakeAccounts({account: other});
-    const otherDir = join(dir, 'other');
-    await mkdir(otherDir, {recursive: true, mode: 0o700});
-    const b = launchTestBrowser(binary, otherDir, null, 'Default', [`--crescent-accounts-origin=${theirs.origin}`, '--headless=new', '--crescent-allow-welcome-tab', '--disable-features=SystemNotifications,MacAppCodeSignClone']);
-    const otherPort = await until(async () => (await readFile(join(otherDir, 'DevToolsActivePort'), 'utf8').catch(() => '')).split('\n')[0], 'the other browser', 60000);
-    const version = await (await fetch(`http://127.0.0.1:${otherPort}/json/version`)).json();
-    const cdp = await connectCDP(version.webSocketDebuggerUrl);
-    const {targetId} = await cdp.send('Target.createTarget', {url: 'chrome://crescent-welcome/'});
-    const {sessionId} = await cdp.send('Target.attachToTarget', {targetId, flatten: true});
-    const ask = async e => (await cdp.send('Runtime.evaluate', {expression: e, returnByValue: true, userGesture: true}, sessionId)).result.value;
-    await until(() => ask(`!!document.getElementById('setup-email-address')`), 'Welcome', 60000);
-    await ask(`document.getElementById('setup-open-email')?.click()`);
-    await pause(800);
-    await ask(`(() => { document.getElementById('setup-email-address').value = ${JSON.stringify(other.email)}; document.getElementById('setup-password').value = ${JSON.stringify(other.password)}; document.getElementById('setup-email').requestSubmit(); })()`);
-    await until(() => stat(join(otherDir, 'Default', 'Crescent Cloud', 'session')).then(() => true, () => false), 'the other account is signed in', 60000);
-    await pause(3000);
-    cdp.close(); await b.stop(); await theirs.close();
-    await mkdir(join(profileDir, second, 'Crescent Cloud'), {recursive: true});
-    await cp(join(otherDir, 'Default', 'Crescent Cloud', 'session'), join(profileDir, second, 'Crescent Cloud', 'session'));
-    const state = await local();
-    state.crescent.profile_accounts[second] = other.id;
-    await writeFile(paths.local, JSON.stringify(state));
-    const url = 'https://example.com/belongs-to-the-other-account';
-    await writePrefs(second, c => { c.kept_pins.push({id: randomUUID(), url, space: c.workspace_registry.spaces[0].id, title: 'theirs'}); });
-    await run('Default', 75);
-    record('[account] nothing of a Profile that is signed in to another account is sent', !(await hubUrls()).includes(url), '');
+    await signInOnDisk(second, theirs);
+    const names = await Promise.all(['Default', second].map(async folder => (await local()).profile.info_cache[folder].name));
+    const url = 'https://example.com/belongs-to-the-other-account', was = await shape();
+    // (the browser sees the sign-in, as it does when the person signs in in a window of that Profile)
+    await run(second, 20);
+    await writePrefs(second, c => { c.kept_pins.push(pinOnDisk(url, {space: c.workspace_registry.spaces[0].id})); });
+    await run('Default', 60);
+    const settings = await settingsSays(second);
+    record('[account] nothing of a Profile that is signed in to another account is sent', !await hubHasUrl(url));
+    record('[account] Settings says that sync is stopped, and names both Profiles', names.every(n => settings.differ.includes(n)) && settings.differ.includes('different accounts'), settings.differ);
     // With two accounts on this computer sync stops as a whole; when the other one is signed out, it goes on and nothing that waited is lost.
     const fromHub = 'https://example.com/added-on-the-hub-meanwhile', mine = 'https://example.com/pinned-here-meanwhile';
     command([create(`${H[0]}_${randomUUID()}`, 'pin', lib[0].space, 'n', {url: fromHub, title: 'from the Hub'})]);
     await writePrefs('Default', c => { c.kept_pins.push({id: randomUUID(), url: mine, space: c.workspace_registry.spaces[0].id, title: 'mine'}); });
     await run('Default', 45);
     record('[account] while two accounts are here nothing moves either way', !(await hubUrls()).includes(mine) && !JSON.stringify((await prefs('Default')).crescent.kept_pins).includes(fromHub));
-    await rm(join(profileDir, second, 'Crescent Cloud', 'session'), {force: true});
-    const after = await local();
-    delete after.crescent.profile_accounts[second];
-    await writeFile(paths.local, JSON.stringify(after));
-    await run('Default', 75);
-    record('[account] with one account again, both changes arrive', (await hubUrls()).includes(mine) && JSON.stringify((await prefs('Default')).crescent.kept_pins).includes(fromHub));
+    // The other account signs out. (Its record in Local State is left, as a quit in the middle of a sign-out leaves it.)
+    await rm(session(second), {force: true});
+    const mineBefore = (await prefs(second)).crescent.kept_pins.map(p => p.url).sort().join();
+    await rm(files.trace, {force: true});
+    await start('Default');
+    const arrived = await waited(async () => await hubHasUrl(mine) && JSON.stringify((await lastState())?.nodes ?? []).includes(fromHub), 90000);
+    record('[account] with one account again, both changes arrive', arrived !== null, took(arrived));
+    await pause(30000);
+    // What was added while the Profile was the other account's stays on this computer: its link has ended. Nothing is removed on the Hub or here, and the person can add the Profile again.
+    record('[left-account] what was added under the other account is not sent after it signed out', !await hubHasUrl(url));
+    const diff = changes(was, await shape()).filter(d => !d.includes(mine) && !d.includes(fromHub));
+    record('[left-account] and nothing of that Profile changed on the Hub', diff.length === 0, diff.slice(0, 4).join(' | '));
+    const says = await settingsSays(second);
+    record('[left-account] Settings shows the Profile as only on this computer, with Add', says.summary === 'Only on this computer' && says.add === true, JSON.stringify(says));
+    await quit();
+    record('[left-account] and everything in it is still here', (await prefs(second)).crescent.kept_pins.map(p => p.url).sort().join() === mineBefore);
+    // Another start does not bring the link back by itself.
+    await runUntilSent('Default', 30);
+    record('[left-account] nor is it sent by a later start', !await hubHasUrl(url));
+    // Add: the person says so. The Profile's things and the library's come together, and nothing is lost on either side.
+    await start('Default');
+    await until(async () => (await settingsSays(second)).add === true, 'Add is offered', 60000);
+    await edit([{op: 'add-profile-back', profile: second}]);
+    await pause(3000);
+    await edit([{op: 'open-window', profile: second}]);
+    const joined = await waited(() => hubHasUrl(url), 90000);
+    record('[left-account] after Add the Profile syncs again, with what was added meanwhile', joined !== null, took(joined));
+    await pause(20000);
+    const lost = [...was].filter(([id, text]) => { const now = text; return !/"trash"/.test(now) && id.length; }).map(([id]) => id);
+    const after = await shape();
+    record('[left-account] and nothing the library had is gone', lost.every(id => after.has(id) && !after.get(id).includes('"trash"')), lost.filter(id => !after.has(id) || after.get(id).includes('"trash"')).slice(0, 4).join(' '));
+    record('[left-account] Settings shows it as synced again', (await waited(async () => /Synced|Syncing|Waiting for a window/.test((await settingsSays(second)).summary ?? ''), 30000)) !== null, JSON.stringify(await settingsSays(second)));
+    await quit();
+    await theirs.close();
+  }
+  if (wants('delete-account-profile')) {
+    // (Last: it deletes the account's Profile.) That Profile was loaded at the start with no window, and is held for sync: deleting it lets go of it at once, and its folder goes while the browser runs.
+    await start(second);
+    await until(async () => (await lines()).some(e => e.event === 'account-launch' && e.folder === 'Default'), 'the account\'s Profile is loaded with no window', 60000);
+    await until(async () => await sent() > 0, 'sync runs', 90000);
+    await edit([{op: 'delete-profile', profile: 'Default'}]);
+    const gone = await waited(() => stat(join(profileDir, 'Default', 'Preferences')).then(() => false, () => true), 60000);
+    record('[delete-account-profile] deleted while it is held for sync with no window, it is let go of: its folder is gone while the browser runs', gone !== null, took(gone));
+    record('[delete-account-profile] the browser goes on', (await targets()).length > 0);
+    await quit();
   }
 } catch (error) {
-  record('the run went to its end', false, String(error.message ?? error).slice(0, 1500));
+  if (!error.done) record('the run went to its end', false, String(error.message ?? error).slice(0, 1500));
 } finally {
   console.log(`\n${results.filter(Boolean).length} of ${results.length} checks passed; data in ${dir}`);
   try { await browser?.stop(); } catch {}

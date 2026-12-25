@@ -9,6 +9,11 @@ The "×" on a row under "On your other computers" (`docs/plans/all-profiles-sync
 - **The row** (`other_computers.cc`): under the pointer or the keyboard the device's icon moves left and "×" takes the end; the question; "Will be archived when … is online" with Undo; why a page was kept. After "done" the page is listed in the Archive here too.
 - **Tests.** `vectors/archive-requests.json` (Node and C++), `archive_request_test.cc` (each rule with and without), `desktop_replica_test.cc` (the guard, both roles), `other_computers_smoke` (the words). Live: `tools/chromium-archive-elsewhere-qa.mjs` (dev Hub; each rule with and without; `--ui` for the asking side in a window) and `tools/chromium-archive-elsewhere-hub-qa.mjs` (one of the two is the Hub).
 
+## A selected pin in a folder reads as any other row; a damaged folder entry stops nothing (2026-12-26, branch `desktop/small-fixes`)
+
+- **Selected folder pin.** Its fill followed the theme, its title, icon and "−" did not (dark on blue in Lumen). `FolderPinButton::ShowMark` sets the fill and the colours together, for the page in front, a selected row and a row just pressed: the title and the button take `kColorTabForegroundActiveFrameActive`, the globe is the tab's own (`GetImage`). The title keeps that colour while the window is not in front, as a tab's does. Other rows are as before. The rename field needs no case of its own any more: it takes the title's colour (`RefreshInk`).
+- **Damaged folder entry.** One entry of `crescent.sidebar_folders` that is no dictionary crashed the browser at startup (`FillLiveFolders`), and could on the Spaces page, in Copy Space and in Delete Profile. Readers go through `SidebarFolderRecord` (`folder_registry.h`) and pass such an entry over. It still makes the list invalid, so the sidebar shows no folders and nothing writes the list. Sync's repair of folders whose Space is gone (`SidebarFoldersWithoutLostSpaces`) dropped such an entry when it wrote the list back; it leaves the list alone now. Checked by `workspace_registry_smoke` (`SIDEBAR_FOLDER_DAMAGED_ENTRY_PASS`).
+
 ## Cmd+D: the row glides, and nothing waits for the sound (2026-12-25, branch `desktop/pin-animation`)
 
 Owner: "CMD + D needs to be more seamless animation and no delay."

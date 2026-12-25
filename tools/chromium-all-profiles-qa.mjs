@@ -3,9 +3,9 @@
 // no account and no real Hub of anyone's. The Hub's own commands stand for the other computer (B) and its tree is what a third member would read.
 // Docs: docs/plans/all-profiles-sync.md, section 5B. The library is four Profiles with one Space each (600, 630, 740 and 10 pins at --scale full, a tenth of that at --scale small), folders, split views
 // and Favorites. After every scenario one checker compares what this computer sees of every Profile with the Hub's tree in full, and fails on any removal the scenario did not make.
-// Usage: node tools/chromium-all-profiles-qa.mjs <browser binary> --dev-hub <crescent_dev_hub binary> [--scale small|full] [--only name,name] [--out file.json]
+// Usage: node tools/chromium-all-profiles-qa.mjs <browser binary> --dev-hub <crescent_dev_hub binary> [--scale small|full] [--only name,name] [--out file.json] [--second] [--second-binary <path>] [--make-data | --reuse-data <folder>]
 // The scenarios (names for --only): close-after-change (a pin, a rename, a move, an unpin, a deleted folder and a deleted Space, each with the Profile's last window closed a second later),
-// close-then-quit, close-then-kill, b-edits-while-closed, offline-both, two-computers, kills, two-windows, browser-split, leave-site, split-pair, quiet (and latency, only when named). With --second a second browser of the same build joins the same Hub (computer B) and the
+// close-then-quit, close-then-kill, b-edits-while-closed, offline-both, offline-busy, two-computers, kills, two-windows, browser-split, leave-site, split-pair, quiet (and latency, only when named). With --second a second browser of the same build joins the same Hub (computer B) and the
 // checker compares it too.
 import {spawn, execFileSync} from 'node:child_process';
 import {createHash, randomUUID} from 'node:crypto';
@@ -27,6 +27,7 @@ if (!devHub) throw Error('Give --dev-hub <crescent_dev_hub binary>.');
 const scale = flag('--scale') ?? 'small';
 const only = flag('--only')?.split(',');
 const outFile = flag('--out');
+const makeData = process.argv.includes('--make-data');  // the library arrives, the browser quits, and the data folder is kept for a later run with --reuse-data (of another build: v0.1.5 makes the data of an upgrade)
 const reuse = flag('--reuse-data');  // a data folder made by another build: this build starts on it (the "first start with old data" run)
 const second = process.argv.includes('--second');
 // --second-binary <path>: computer B runs another build (the release people have, as a test copy), on the same test data.
@@ -40,6 +41,7 @@ let browserB;
 // Pages of this computer's own, for Today tabs.
 const site = createHttpServer((req, res) => {
   const links = /^\/links\/(\d+)\?n=(\d+)$/.exec(req.url);
+  if (req.url.startsWith('/moving')) return res.writeHead(200, {'content-type': 'text/html'}).end('<!doctype html><title>moving</title><script>setInterval(() => history.replaceState({}, "", "/moving?" + Date.now()), 700)</script>');  // (a page whose address never holds still)
   const body = links ? Array.from({length: Number(links[2])}, (_, n) => `<p><a id="l${n}" href="/today/${links[1]}/${n}">page ${n}</a></p>`).join('') : '<p>synthetic</p>';
   res.writeHead(200, {'content-type': 'text/html'}).end(`<!doctype html><title>${req.url}</title>${body}`);
 });
@@ -232,6 +234,15 @@ async function pageTargets() {
     return {cdp, list};
   } catch { return null; }
 }
+// The debugger's browser context of Profile k: a page made with none named goes to the Profile that was used last, whichever that is. (Its window is closed and opened, and the context that appears is it.)
+async function contextOf(k) {
+  const contexts = async () => { const got = await pageTargets(); if (!got) return new Set(); got.cdp.close(); return new Set(got.list.map(t => t.browserContextId)); };
+  if (!closedProfiles.has(k)) await closeWindows(k);
+  await pause(1000);
+  const before = await contexts();
+  await openWindow(k);
+  return until(async () => [...await contexts()].find(id => !before.has(id)), `a window of Profile ${k}`, 30000);
+}
 async function openTabs() {
   const got = await pageTargets();
   if (!got) return [];
@@ -320,6 +331,9 @@ async function hubLive() {
   }
   return {live, trash, tree};
 }
+// Everything the Hub has but the open tabs, node by node: where it is and what it says.
+const hubShape = async () => new Map([...(await hubTree()).values()].filter(n => n.type !== 'tab' && !n.held && !n.held_device).map(n => [n.id, JSON.stringify([n.type, n.parent, n.meta ?? null, n.content ?? null])]));
+const shapeChanges = (was, now) => [...new Set([...was.keys(), ...now.keys()])].filter(id => was.get(id) !== now.get(id)).map(id => `${id.slice(-12)}: ${was.get(id) ?? 'nothing'} -> ${now.get(id) ?? 'nothing'}`);
 const nameOf = n => n.meta?.name ?? n.name ?? '';
 const urlOf = n => n.content?.url ?? n.url ?? '';
 // The Profile of a node in this computer's own list (the trace's state): by walking its parents.
@@ -436,13 +450,21 @@ async function resume() {
   await until(() => readFile(files.code, 'utf8').catch(() => ''), 'the Hub made a pairing code', 20000);
   await rm(files.trace, {force: true});
   for (const id of (await hubLive()).trash) expectedGone.add(id);  // (what the earlier run removed on purpose, read before this build touches anything)
+  const was = await hubShape();
   await startBrowser();
   for (const k of [1, 2, 3]) closedProfiles.add(k);
   measures.firstWindowMs = await pendingFirst;
   await until(async () => { const s = await lastState(); return s && s.nodes.some(n => n.id === lib[3].pins[0]) && s.nodes.some(n => n.id === lib[0].pins[0]); }, 'the library is here again', 300000, 2000);
   for (let k = 0; k < 4; k++) lib[k].local = await folderOf(k);
   measures.rssAfterSetupMb = rssMb();
-  await pause(30000);
+  await until(async () => (await trace()).some(e => e.event === 'published' && !e.error), 'the first send', 120000);
+  await pause(45000);
+  const changes = shapeChanges(was, await hubShape());
+  record('setup', `this build's first start on the earlier build's data, with one window, changes nothing on the Hub (${was.size} things looked at)`, changes.length === 0, changes.slice(0, 5).join(' | '));
+  for (let k = 1; k < 4; k++) await openWindow(k);
+  await pause(45000);
+  const later = shapeChanges(was, await hubShape());
+  record('setup', 'nor do the windows of the other three Profiles', later.length === 0, later.slice(0, 5).join(' | '));
 }
 async function setup() {
   if (reuse) return resume();
@@ -585,6 +607,29 @@ const scenarios = {
     await openWindow(1);
     await compare('offline-both', 90000);
   },
+  // The prompt send fails (the Hub is away) while an open tab changes its address all the time. What was changed goes soon after the Hub is back all the same.
+  async 'offline-busy'() {
+    const got = await pageTargets(), context = await contextOf(0);
+    const {targetId} = await got.cdp.send('Target.createTarget', {url: siteOrigin + '/moving', browserContextId: context});
+    if (closedProfiles.has(1)) await openWindow(1);
+    await pause(15000);
+    await stopHub();
+    const url = 'https://example.com/offline/busy';
+    await edit([{op: 'create', type: 'pin', id: randomUUID(), profile: H[1], parent: lib[1].space, url, title: 'Added offline, with a busy tab'}]);
+    added.set(url, 1);
+    await closeWindows(1);
+    await pause(25000);
+    startHub();
+    await until(() => readFile(files.code, 'utf8').catch(() => ''), 'the Hub is back', 20000);
+    await hubHas('offline-busy', 'a pin made offline is on the Hub soon after it is back, while a tab changes its address all the time', live => [...live.values()].some(n => urlOf(n) === url), 75000);
+    const still = (await pageTargets()).list.find(t => t.targetId === targetId);
+    record('offline-busy', 'the tab was still changing its address', !!still && Date.now() - Number(still.url.split('?')[1]) < 5000, still?.url ?? 'gone');
+    await got.cdp.send('Target.closeTarget', {targetId}).catch(() => {});
+    got.cdp.close();
+    await noStray('offline-busy');
+    await openWindow(1);
+    await compare('offline-busy', 90000);
+  },
   async 'two-computers'() {
     if (!second) throw Error('two-computers needs --second');
     // A has no window of Profiles 1 to 3; the person works on B in them.
@@ -688,11 +733,11 @@ const scenarios = {
     await noStray('two-windows');
   },
   async 'browser-split'() {
-    if (closedProfiles.has(0)) await openWindow(0);
+    const context = await contextOf(0);
     const hubSplits = async () => [...(await hubTree()).values()].filter(n => n.type === 'split').map(n => `${n.id} ${n.parent}`).sort().join();
     const splitsBefore = await hubSplits();
     const got = await pageTargets();
-    for (const n of [1, 2]) await got.cdp.send('Target.createTarget', {url: `${siteOrigin}/today/split/${n}`});
+    for (const n of [1, 2]) await got.cdp.send('Target.createTarget', {url: `${siteOrigin}/today/split/${n}`, browserContextId: context});
     got.cdp.close();
     await pause(3000);
     const made = await operation({op: 'split-tabs', profile: lib[0].local});
@@ -707,12 +752,12 @@ const scenarios = {
     await noStray('browser-split');
   },
   async 'leave-site'() {
-    if (closedProfiles.has(0)) await openWindow(0);
+    const context = await contextOf(0);
     let dialog = null;
     const [port, path] = (await readFile(join(profileDir, 'DevToolsActivePort'), 'utf8')).trim().split('\n');
     const cdp = await connectCDP(`ws://127.0.0.1:${port}${path}`, {onEvent: e => { if (e.method === 'Page.javascriptDialogOpening') dialog = e; }});
     const address = `${siteOrigin}/leave-site`;
-    const {targetId} = await cdp.send('Target.createTarget', {url: address});
+    const {targetId} = await cdp.send('Target.createTarget', {url: address, browserContextId: context});
     const {sessionId} = await cdp.send('Target.attachToTarget', {targetId, flatten: true});
     await cdp.send('Page.enable', {}, sessionId);
     await pause(2000);
@@ -760,7 +805,12 @@ const scenarios = {
 
 try {
   await setup();
-  await compare('setup', 120000, reuse ? [0] : [0, 1, 2, 3]);
+  await compare('setup', 120000);
+  if (makeData) {
+    record('setup', 'the browser ended by itself', await quitBrowser());
+    console.log('DATA ' + dir);
+    throw {done: true};
+  }
   // What the Hub already has in its Trash once the first pull is done is not any scenario's removal: on main the first pull flattens a split view of the Hub's (its page goes to the Space, the split is trashed).
   const first = [...(await hubLive()).trash].filter(id => !expectedGone.has(id));
   for (const id of first) expectedGone.add(id);
@@ -771,18 +821,27 @@ try {
     if (only ? !only.includes(name) : name === 'latency' || (name === 'two-computers' && !second)) continue;
     log('== scenario', name);
     await counts(name, 'before');
+    const trashBefore = (await hubLive()).trash;
     try { await run(); } catch (error) { record(name, 'ran to its end', false, String(error.message ?? error).slice(0, 200)); }
     try {
       await todayCheck(name);
       await pause(3000);
       await nothingLost(name);
       await counts(name, 'after');
+      // Every removal of this scenario, by kind, and whether the scenario made it.
+      const {trash, tree} = await hubLive();
+      const removed = [...trash].filter(id => !trashBefore.has(id)), kinds = {};
+      for (const id of removed) { const what = `${tree.get(id)?.type}${expectedGone.has(id) ? '' : ' NOT EXPLAINED'}`; kinds[what] = (kinds[what] ?? 0) + 1; }
+      (measures.removals ??= []).push({scenario: name, removed: removed.length, kinds});
+      log(`removed in [${name}]: ${removed.length} ${JSON.stringify(kinds)}`);
     } catch (error) { record(name, 'the final count ran', false, String(error.message ?? error).slice(0, 200)); }
   }
 } catch (error) {
-  console.log('STOPPED: ' + (error.stack ?? error));
-  console.log('Hub said: ' + hubOut.join('').split('\n').filter(l => !/tree written/.test(l)).join('\n').slice(-3000));
-  results.push({scenario: 'setup', what: 'ran', ok: false, more: String(error.message ?? error)});
+  if (!error.done) {
+    console.log('STOPPED: ' + (error.stack ?? error));
+    console.log('Hub said: ' + hubOut.join('').split('\n').filter(l => !/tree written/.test(l)).join('\n').slice(-3000));
+    results.push({scenario: 'setup', what: 'ran', ok: false, more: String(error.message ?? error)});
+  }
 } finally {
   const failed = results.filter(r => !r.ok);
   console.log('MEASURES ' + JSON.stringify(measures));
