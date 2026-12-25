@@ -367,20 +367,20 @@ index 9f57d54c46..91325836b2 100644
  }
  #endif  // BUILDFLAG(IS_WIN)
 diff --git a/chrome/browser/ui/startup/startup_browser_creator_impl.cc b/chrome/browser/ui/startup/startup_browser_creator_impl.cc
-index e3056dd122..c2f8205117 100644
+index 2a5c3c9c8b..cbf0a18596 100644
 --- a/chrome/browser/ui/startup/startup_browser_creator_impl.cc
 +++ b/chrome/browser/ui/startup/startup_browser_creator_impl.cc
-@@ -64,6 +64,7 @@
- #include "components/sessions/core/session_constants.h"
+@@ -60,6 +60,7 @@
+ #include "chrome/browser/ui/tabs/crescent_stash.h"
  #include "crescent/archive_keys.h"
  #include "crescent/crash_recovery.h"
 +#include "crescent/quick_window.h"
  #include "services/network/public/cpp/shared_url_loader_factory.h"
  #include "content/public/common/referrer.h"
  #include "content/public/browser/navigation_entry.h"
-@@ -134,6 +135,14 @@ void CrescentBackUpLastSession(Profile* profile) {
-           base::Time::Now(), size_t{2}));
- }
+@@ -114,6 +115,14 @@
+ 
+ namespace {
  
 +#if BUILDFLAG(IS_WIN)
 +// Crescent: a command line that says itself where its links go is followed.
@@ -393,7 +393,7 @@ index e3056dd122..c2f8205117 100644
  // Utility functions ----------------------------------------------------------
  
  // On ChromeOS Ash check the previous apps launching history info to decide
-@@ -592,6 +601,20 @@ BrowserWindowInterface* StartupBrowserCreatorImpl::OpenTabsInBrowser(
+@@ -572,6 +581,20 @@ BrowserWindowInterface* StartupBrowserCreatorImpl::OpenTabsInBrowser(
  void StartupBrowserCreatorImpl::DetermineURLsAndLaunch(
      chrome::startup::IsProcessStartup process_startup,
      bool restore_tabbed_browser) {
@@ -414,7 +414,7 @@ index e3056dd122..c2f8205117 100644
    const bool is_incognito_or_guest = profile_->IsOffTheRecord();
    bool is_post_crash_launch = HasPendingUncleanExit(profile_);
  
-@@ -765,6 +788,14 @@ StartupBrowserCreatorImpl::DetermineStartupTabs(
+@@ -727,6 +750,14 @@ StartupBrowserCreatorImpl::DetermineStartupTabs(
      bool whats_new_enabled) {
    StartupTabs tabs =
        provider.GetCommandLineTabs(*command_line_, cur_dir_, profile_);

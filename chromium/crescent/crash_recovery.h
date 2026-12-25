@@ -10,9 +10,10 @@
 // of several Profiles has those windows one behind the other, answers the one in
 // front, and would lose the tabs of the others.
 //
-// It still asks ("Restore pages?") when the last starts each stopped within
-// moments, as what comes back may be what stops the browser, and when the setting
-// for the start is not to open the last session. A pin is a saved item (Cmd+D) and
+// It still asks ("Restore pages?") when the last starts each stopped soon, as what
+// comes back may be what stops the browser (the pages come back without an answer
+// once that start has lasted), and when the setting for the start is not to open
+// the last session. A pin is a saved item (Cmd+D) and
 // does not wait for that answer: the start restores the pins at once, unloaded, in
 // the windows they were in (a "pins only" session restore), and the bubble's
 // Restore adds only what is not there yet. Everything that decides what to restore
@@ -32,11 +33,17 @@
 
 namespace crescent {
 
-// How many starts in a row brought a Profile's session back after a crash and then
-// stopped before kStartLasted. A start that lasts, and a quit, end the row.
+// How many starts in a row brought a Profile's session back and then stopped before
+// they had lasted: kStartLasted, and longer while restored pages are still loading
+// in the background. A start that lasts, and a quit, end the row.
 inline constexpr char kQuickStopsPref[] = "crescent.quick_stops";
-inline constexpr base::TimeDelta kStartLasted = base::Seconds(15);
+inline constexpr base::TimeDelta kStartLasted = base::Seconds(60);
 inline constexpr bool AsksBeforeReopening(int quick_stops) { return quick_stops >= 3; }
+
+// What the question says under "Restore pages?": that nothing is gone, and what happens without an answer.
+inline constexpr char16_t kPagesWaitText[] =
+    u"Crescent stopped soon after its last few starts, so your tabs wait. They are saved, and open by themselves in a minute.";
+inline constexpr char16_t kPagesSavedText[] = u"Crescent did not close properly. Your tabs from last time are saved.";
 
 // The Profiles the start itself opens (their windows were open when the browser last ran): only their windows may be
 // hidden again behind the one in front (crescent/space_picture_policy.h). One opened later is one the person asked for.
