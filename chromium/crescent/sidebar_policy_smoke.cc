@@ -57,6 +57,7 @@
 #include "crescent/split_widths.h"
 #include "crescent/start_page_policy.h"
 #include "crescent/subtle_scroll_policy.h"
+#include "crescent/row_rename_policy.h"
 #include "crescent/sidebar_drop_resolver.h"
 #include "crescent/sidebar_row_drop.h"
 #include "crescent/sidebar_visible_band.h"
@@ -7280,12 +7281,60 @@ void SidebarRefreshPolicy() {
   }
 }
 
+// Renaming a tab in its row: when a click starts it, and what saving does.
+void RowRename() {
+  crescent::RowPress press;
+  press.left_only = true;
+  press.click_count = 2;
+  CHECK(crescent::PressStartsRename(press));
+  auto changed = [&](auto edit) { crescent::RowPress p = press; edit(p); return crescent::PressStartsRename(p); };
+  CHECK(!changed([](crescent::RowPress& p) { p.click_count = 1; }));  // the first click only selects
+  CHECK(!changed([](crescent::RowPress& p) { p.click_count = 3; }));
+  CHECK(!changed([](crescent::RowPress& p) { p.left_only = false; }));
+  CHECK(!changed([](crescent::RowPress& p) { p.modifier = true; }));  // selecting several rows
+  CHECK(!changed([](crescent::RowPress& p) { p.vertical = false; }));  // tabs on top
+  CHECK(!changed([](crescent::RowPress& p) { p.favorite = true; }));  // a tile has no title
+  CHECK(!changed([](crescent::RowPress& p) { p.in_split = true; }));
+  CHECK(crescent::ReleaseStartsRename(true, true, false));
+  CHECK(!crescent::ReleaseStartsRename(true, true, true));
+  CHECK(!crescent::ReleaseStartsRename(true, false, false));
+  CHECK(!crescent::ReleaseStartsRename(false, true, false));
+
+  CHECK(crescent::CleanRowName(u"  Docs \t\n for me  ") == u"Docs    for me");
+  CHECK(crescent::CleanRowName(u"   ").empty());
+  CHECK(crescent::CleanRowName(u"😀 Plans") == u"😀 Plans");
+  std::u16string long_name(255, u'a');
+  long_name += u"😀";  // the emoji's two units pass the limit: it goes whole
+  CHECK_EQ(crescent::CleanRowName(long_name).size(), size_t{255});
+  CHECK_EQ(crescent::CleanRowName(std::u16string(300, u'b')).size(), crescent::kMaxRowName);
+
+  // Saving: unchanged text changes nothing (a page with no name keeps its title), a new text is the name, an empty one takes the name away.
+  CHECK(!crescent::RowRenameFor(u"Page title", u"Page title", u"").change);
+  CHECK(!crescent::RowRenameFor(u" Page title ", u"Page title", u"").change);
+  CHECK(!crescent::RowRenameFor(u"Work", u"Work", u"Work").change);
+  auto renamed = crescent::RowRenameFor(u"Work", u"Page title", u"");
+  CHECK(renamed.change && renamed.name == u"Work");
+  auto cleared = crescent::RowRenameFor(u"", u"Work", u"Work");
+  CHECK(cleared.change && cleared.name.empty());
+  CHECK(!crescent::RowRenameFor(u"", u"Page title", u"").change);  // there is no name to take away
+  CHECK(crescent::RowRenameFor(u"x", u"", u"").change);  // an untitled page
+
+  // The row's own start of the title stays outside the field.
+  CHECK(crescent::RowTitlePrefix(u"/ Docs", u"Docs") == u"/ ");
+  CHECK(crescent::RowTitlePrefix(u"😀 Docs", u"Docs") == u"😀 ");
+  CHECK(crescent::RowTitlePrefix(u"Docs", u"Docs").empty());
+  CHECK(crescent::RowTitlePrefix(u"Loading", u"Docs").empty());
+  CHECK(crescent::RowTitlePrefix(u"Docs", u"").empty());
+  std::cout << "ROW_RENAME_PASS\n";
+}
+
 int main() {
   // Link routing canonicalizes international hosts (IDNA needs ICU data).
   CHECK(base::i18n::InitializeICU());
   crescent::LoadShippedThemesForTesting();  // the names, shades and defaults the browser reads at startup
   CollapsedFolders();
   HoverIntent();
+  RowRename();
   FloatingSidebar();
   SidebarOutline();
   VisibleBand();

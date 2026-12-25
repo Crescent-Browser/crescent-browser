@@ -14,16 +14,6 @@ constexpr CommandInfo kCommands[] = {
 #undef CRESCENT_ACTION
 };
 
-constexpr MacFallbackKey kMacFallbackKeys[] = {
-#define CRESCENT_COMMAND(...)
-#define CRESCENT_ACTION(...)
-#define CRESCENT_MAC_FALLBACK_KEY(id, chord, holder) {id, chord, holder},
-#include "native/core/config/command_registry_table.h"
-#undef CRESCENT_COMMAND
-#undef CRESCENT_ACTION
-#undef CRESCENT_MAC_FALLBACK_KEY
-};
-
 constexpr std::string_view kReferenceHeader =
     R"(# Copyright 2026 Crescent Authors. MIT License.
 #
@@ -105,10 +95,6 @@ std::vector<std::string_view> SplitChords(std::string_view chords) {
     chords.remove_prefix(space + 1);
   }
   return result;
-}
-
-std::span<const MacFallbackKey> MacFallbackKeys() {
-  return kMacFallbackKeys;
 }
 
 std::string KeybindingsReference() {

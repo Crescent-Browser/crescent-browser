@@ -278,7 +278,7 @@ class SitePanel : public views::BoxLayoutView {
 
   void BuildActions(PageBar* bar) {
     content::WebContents* page = bar->page();
-    const GURL url = page ? page->GetLastCommittedURL() : GURL();
+    const GURL url = CopyableAddress(page);  // the link Copy URL copies, also while the page loads
     const bool web = url.SchemeIsHTTPOrHTTPS();
     auto* row = Row();
     auto* share = Tile(row, u"Share", kShareGlyph, Then([](PageBar* b) { SharePage(b->browser_view(), b->site_button()); }));
@@ -289,7 +289,7 @@ class SitePanel : public views::BoxLayoutView {
     capture->SetEnabled(chrome::IsCommandEnabled(bar->browser_view()->browser(), IDC_SHARING_HUB_SCREENSHOT));
     Key(capture, u"Capture Area", IDC_SHARING_HUB_SCREENSHOT);
     auto* link = Tile(row, u"Copy Link", vector_icons::kLinkIcon, Then([](PageBar* b) { b->CopyLink(); }));
-    link->SetEnabled(url.is_valid() && !url.SchemeIs("data") && !url.SchemeIs("javascript"));
+    link->SetEnabled(!url.is_empty());
     Key(link, u"Copy Link", kCopyCleanURLCommand);
     Tile(row, u"Zoom", kZoomInIcon, base::BindRepeating(&SitePanel::ToggleZoom, base::Unretained(this)));
 
