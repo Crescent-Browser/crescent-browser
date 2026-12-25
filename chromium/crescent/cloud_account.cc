@@ -2041,9 +2041,9 @@ void CloudAccount::OnHostedBound(base::DictValue identity, bool first_binding, S
     return;
   }
   hosted_problem_.clear();
+  // (The person makes this account's library from this Profile: what it was signed in to before counts no more.)
+  if (founder && first_binding) TakenIntoLibrary(profile_->GetPath().BaseName().AsUTF8Unsafe());
   if (founder) {
-    // (The person makes this account's library from this Profile: what it was signed in to before counts no more.)
-    if (first_binding) TakenIntoLibrary(profile_->GetPath().BaseName().AsUTF8Unsafe());
     SetupHostedFounder("setup", std::move(done));
     return;
   }
