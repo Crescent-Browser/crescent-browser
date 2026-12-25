@@ -33,7 +33,6 @@
 #include "crescent/workspace_commands.h"
 #include "ui/base/metadata/metadata_header_macros.h"
 #include "ui/base/metadata/metadata_impl_macros.h"
-#include "ui/color/color_provider.h"
 #include "ui/events/event.h"
 #include "ui/events/keycodes/keyboard_codes.h"
 #include "ui/gfx/font_list.h"
@@ -282,9 +281,7 @@ class Session : public views::TextfieldController, public views::ViewObserver {
     return host ? host->field() : nullptr;
   }
 
-  // The field's colours follow the row: on the row of the active tab, which is filled with the theme's active colour, its text is the colour made
-  // for that fill (a folder pin's title keeps its own, darker colour there, which the field could not be read in); on any other row it is the
-  // title's colour. Both are read again as the row and the theme change.
+  // The field's colours follow the row's title, read again as the row and the theme change.
   void RefreshInk() {
     RenameHost* host = Host();
     if (!host || !row_ || !row_view_) return;
@@ -292,8 +289,7 @@ class Session : public views::TextfieldController, public views::ViewObserver {
     tabs::TabInterface* tab = tab_.get();
     if (!label || !tab) return;
     const int id = tab->IsActivated() ? kColorTabForegroundActiveFrameActive : kColorTabForegroundInactiveFrameActive;
-    const ui::ColorProvider* colors = host->GetColorProvider();
-    const SkColor ink = tab->IsActivated() && colors ? colors->GetColor(id) : label->GetEnabledColor();
+    const SkColor ink = label->GetEnabledColor();
     if (ink == ink_ && id == text_id_) return;
     ink_ = ink;
     if (id != text_id_) {
