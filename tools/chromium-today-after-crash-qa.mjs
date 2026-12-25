@@ -169,7 +169,7 @@ class Run {
 }
 
 const random = ms => Math.round(Math.random() * ms);
-const LIVED = 16000;  // A start that lasts this long is not one of a row of quick stops (crescent/crash_recovery.h).
+const LIVED = 17000;  // A start that lasts this long is not one of a row of quick stops (crescent/crash_recovery.h).
 
 // One set of Profiles with their open pages. `pages` is what the person has: per Space, the names in order (the first is a pin).
 class Person extends Run {
@@ -198,7 +198,7 @@ class Person extends Run {
       await pause(500);
       for (const n of [1, 2, 3]) await person.open(space, `${space.name}-${n}`, first.browserContextId);
     }
-    const wrong = await person.saved();
+    const wrong = await person.saved(undefined, 40000);
     assert.equal(wrong.length, 0, 'the pages were not saved: ' + wrong);
     await person.quit();
     return person;
@@ -241,10 +241,17 @@ class Person extends Run {
       if (!wrong.length || Date.now() > end) return wrong;
     }
   }
-  async begun(profile) { this.since = Date.now(); await this.start(true, profile); await pause(1500); }
+  async begun(profile) { await this.start(true, profile); this.since = Date.now(); await pause(1500); }
   // The next start: each Space is visited again, and the open pages counted.
   async returned() {
-    for (const i of SPACES.keys()) await this.go(i, 1000);
+    // One press each; the next only when the Space's pages are there, as a second press gives up on the first.
+    const unopened = [];
+    for (const [i, {name}] of SPACES.entries()) {
+      await this.go(i, 700);
+      let open = false;
+      for (let n = 0; n < 150 && !open; n++, await pause(100)) open = (await this.live()).some(p => p.startsWith(name + '-'));
+      if (!open) unopened.push(name);
+    }
     const today = list => list.filter(p => !p.endsWith('-pin'));
     const right = today(this.all()).sort();
     let live;
@@ -252,11 +259,12 @@ class Person extends Run {
     const count = new Map();
     for (const page of live) count.set(page, (count.get(page) ?? 0) + 1);
     const result = {
+      ...(unopened.length ? {unopened} : {}),
       had: right.length, back: right.filter(p => count.has(p)).length,
       missing: right.filter(p => !count.has(p)), twice: [...count].filter(([, n]) => n > 1).map(([p]) => p),
       unwanted: [...count.keys()].filter(p => !right.includes(p)),
     };
-    result.saved = await this.saved(undefined, 5000);
+    result.saved = await this.saved(undefined, 10000);
     result.pass = !result.missing.length && !result.twice.length && !result.unwanted.length && !result.saved.length;
     await pause(Math.max(0, LIVED - (Date.now() - this.since)));
     return result;
@@ -288,7 +296,7 @@ class Person extends Run {
     for (let i = 0; i < 12; i++, await pause(500)) {
       const today = (await this.targets()).filter(t => t.url.startsWith(`${origin}${name}-`) && !t.url.endsWith('-pin'));
       if (!today.length) { this.pages[name] = this.pages[name].filter(p => p.endsWith('-pin')); return; }
-      await this.press('closeTab', today.at(-1));
+      await this.press('closeTab', await this.show(today.at(-1).url.slice(origin.length)));
     }
     throw Error('the pages did not close');
   }

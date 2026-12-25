@@ -1111,7 +1111,7 @@ index 70e4f616b8..efb52b0a2f 100644
            (exit_type == ExitType::kCrashed ||
             exit_type == ExitType::kForcedShutdown));
 diff --git a/chrome/browser/sessions/exit_type_service.cc b/chrome/browser/sessions/exit_type_service.cc
-index 5b36888d9f..87f3a86c0d 100644
+index 5b36888d9f..6661c68ab6 100644
 --- a/chrome/browser/sessions/exit_type_service.cc
 +++ b/chrome/browser/sessions/exit_type_service.cc
 @@ -4,6 +4,7 @@
@@ -1135,7 +1135,7 @@ index 5b36888d9f..87f3a86c0d 100644
  
  namespace {
  
-@@ -204,9 +207,42 @@ ExitTypeService::ExitTypeService(Profile* profile)
+@@ -204,9 +207,46 @@ ExitTypeService::ExitTypeService(Profile* profile)
                                    kPrefExitTypeCrashed);
    if (waiting_for_user_to_ack_crash_) {
      browser_tab_observer_ = std::make_unique<BrowserTabObserverImpl>(this);
@@ -1170,9 +1170,13 @@ index 5b36888d9f..87f3a86c0d 100644
 +void ExitTypeService::CrescentEndRowOnceLasted() {
 +  crescent_lasted_timer_.Start(
 +      FROM_HERE, crescent::kStartLasted,
-+      base::BindOnce(&PrefService::ClearPref,
-+                     base::Unretained(profile_->GetPrefs()),
-+                     crescent::kQuickStopsPref));
++      base::BindOnce(
++          [](PrefService* prefs) {
++            prefs->ClearPref(crescent::kQuickStopsPref);
++            // Written now: a crash before the next lazy write would count.
++            prefs->CommitPendingWrite();
++          },
++          base::Unretained(profile_->GetPrefs())));
 +}
 +
  void ExitTypeService::CheckUserAckedCrash() {
