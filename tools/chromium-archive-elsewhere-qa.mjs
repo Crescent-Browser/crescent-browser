@@ -176,10 +176,14 @@ const keeps = {
   async pin() { const t = await listed(page()); await inBrowser(`chrome.tabs.update(${t.id}, {pinned: true})`); await pause(3000); return {...t, ...ask(t.row), answer: 'refused:pinned'}; },
   async split() {
     const a = await listed(page()), b = await listed(page());
-    const [first] = (await tabs()).filter(t => !t.pinned).sort((x, y) => x.index - y.index);
-    await inBrowser(`chrome.tabs.move([${a.id}, ${b.id}], {index: ${first.index}})`);
+    // (the operation splits the first two tabs of the window: no pin may stand before them)
+    await inBrowser('chrome.tabs.query({pinned: true}).then(l => Promise.all(l.map(t => chrome.tabs.update(t.id, {pinned: false}))))');
+    await inBrowser(`chrome.tabs.move([${a.id}, ${b.id}], {index: 0})`);
     await splitPair();
-    await pause(3000);
+    const views = await inBrowser(`Promise.all([${a.id}, ${b.id}].map(id => chrome.tabs.get(id))).then(l => l.map(t => t.splitViewId))`);
+    if (views[0] === undefined || views[0] === -1 || views[0] !== views[1]) throw Error('the two tabs are not in one split view: ' + views);
+    await openTab(page(), true);
+    await pause(usual.used * 1000 + 1500);
     return {...b, ...ask(b.row), answer: 'refused:split'};
   },
   async lose() {
@@ -266,6 +270,8 @@ async function keep(name) {
         await pause(1500);
         const open = await isOpen(t.url);
         if (!without) record(name, `as built: the tab stays, and the answer is ${t.answer}`, open && said === t.answer, `open ${open}, ${said}`);
+        // (what closes a tab of Today refuses a pin too: without the rule the tab stays all the same, but only because of that)
+        else if (name === 'pin') record(name, 'without the rule: only the closing itself keeps it', open && said === 'refused:kept', `open ${open}, ${said}`);
         else record(name, 'without the rule: the tab is closed', !open, `open ${open}, ${said}`);
       } else {
         await pause(name === 'fresh' ? 1000 : 12000);
@@ -311,7 +317,9 @@ const scenarios = {
     record('asleep', 'nothing is said while A is away', await unanswered(r.key));
     del(undone.key);
     await startBrowser();
-    record('asleep', 'archived once A is back', await answered(r.key) === 'done' && !(await isOpen(t.url)));
+    const said = await answered(r.key).catch(() => null);
+    record('asleep', 'archived once A is back', said === 'done' && !(await isOpen(t.url)), `${said}`);
+    if (said !== 'done') log((await events('archive-request')).slice(-3).map(e => JSON.stringify(e)).join(' '));
     await pause(8000);
     record('asleep', 'the one taken back meanwhile stays open', await isOpen(u.url));
     del(r.key);

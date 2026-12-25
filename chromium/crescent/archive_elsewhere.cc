@@ -38,6 +38,7 @@
 #include "content/public/browser/download_item_utils.h"
 #include "content/public/browser/download_manager.h"
 #include "content/public/browser/navigation_controller.h"
+#include "content/public/browser/navigation_entry.h"
 #include "content/public/browser/web_contents.h"
 #include "crescent/archive_elsewhere_text.h"
 #include "crescent/archive_export.h"
@@ -173,26 +174,33 @@ int64_t UsedMs() {
 
 // ---- The tab a request names ----
 
-// Whether closing the page would lose something: what keeps the browser from unloading it on its own (crescent/residency.h, DiscardEligibilityPolicy), but for being on screen, and a download.
-bool HasSomethingToLose(tabs::TabInterface* tab) {
+// What closing the page would lose, "" for nothing: what keeps the browser from unloading it on its own (crescent/residency.h, DiscardEligibilityPolicy), but for being on screen, and a download.
+std::string WhatWouldBeLost(tabs::TabInterface* tab) {
   content::WebContents* contents = tab->GetContents();
   const ResidencyFacts facts = TabResidencyFacts(tab);
   content::DownloadManager::DownloadVector downloads;
   contents->GetBrowserContext()->GetDownloadManager()->GetAllDownloads(&downloads);
   for (download::DownloadItem* item : downloads) {
     if (item->GetState() == download::DownloadItem::IN_PROGRESS &&
-        (content::DownloadItemUtils::GetWebContents(item) == contents || content::DownloadItemUtils::GetOriginalWebContents(item) == contents)) return true;
+        (content::DownloadItemUtils::GetWebContents(item) == contents || content::DownloadItemUtils::GetOriginalWebContents(item) == contents)) return "download";
   }
-  if (contents->GetController().GetPendingEntry() && facts.loaded) return true;  // (on its way to another page)
-  if (!facts.loaded) return false;
-  if (facts.playing_media || facts.picture_in_picture || facts.capturing || facts.edited || facts.beforeunload || facts.kept_loaded || facts.owns_peek) return true;
+  if (!facts.loaded) return std::string();
+  // On its way to another page. (A page that loads again, as every tab does after a start, is on its way to its own address.)
+  if (const content::NavigationEntry* pending = contents->GetController().GetPendingEntry(); pending && pending->GetURL() != contents->GetLastCommittedURL()) return "leaving";
+  if (facts.playing_media || facts.picture_in_picture || facts.capturing) return "media";
+  if (facts.edited) return "edited";
+  if (facts.beforeunload) return "asks";
+  if (facts.kept_loaded || facts.owns_peek) return "kept";
   const auto page = performance_manager::PerformanceManager::GetPrimaryPageNodeForWebContents(contents);
-  if (!page) return true;  // (nothing is known of a page that is loaded)
+  if (!page) return "unknown";  // (nothing is known of a page that is loaded)
   const auto audible = page->GetAudibleState();
-  if (audible.last_change_time && base::TimeTicks::Now() - *audible.last_change_time < kSoundJustEnded) return true;
-  if (page->UsesWebRTC() || page->GetContentsMimeType() == "application/pdf") return true;
+  if (audible.last_change_time && base::TimeTicks::Now() - *audible.last_change_time < kSoundJustEnded) return "media";
+  if (page->UsesWebRTC()) return "call";
+  if (page->GetContentsMimeType() == "application/pdf") return "pdf";
   const auto* live = performance_manager::PageLiveStateDecorator::Data::FromPageNode(page.get());
-  return live && (live->IsConnectedToUSBDevice() || live->IsConnectedToBluetoothDevice() || live->IsDevToolsOpen() || !live->IsAutoDiscardable());
+  if (live && (live->IsConnectedToUSBDevice() || live->IsConnectedToBluetoothDevice())) return "device";
+  if (live && (live->IsDevToolsOpen() || !live->IsAutoDiscardable())) return "protected";
+  return std::string();
 }
 
 bool UsedLately(tabs::TabInterface* tab) {
@@ -207,6 +215,7 @@ bool UsedLately(tabs::TabInterface* tab) {
 struct Found {
   base::WeakPtr<tabs::TabInterface> tab;  // the one that has the id, when just one has
   sync::ArchiveTab has;
+  std::string lost;  // what closing it would lose
 };
 
 // `hub_profile`: the Profile the vault has the tab in, "" when it has none.
@@ -263,7 +272,8 @@ Found LookFor(const Place& place, const std::string& id, std::string hub_profile
   found.has.today = !tab->IsPinned() && window->GetType() == BrowserWindowInterface::TYPE_NORMAL && !IsQuickWindow(window) && shared(profile);
   found.has.url = DisplaySpec(contents->GetLastCommittedURL());  // (as phone_sync_collector.cc publishes it)
   found.has.archivable = ArchiveIsUsable(window) && TabsNotArchivable({contents->GetWeakPtr()}) == 0;
-  found.has.to_lose = HasSomethingToLose(tab);
+  found.lost = WhatWouldBeLost(tab);
+  found.has.to_lose = !found.lost.empty();
   found.has.used_lately = UsedLately(tab);
   return found;
 }
@@ -471,10 +481,11 @@ class ArchiveElsewhere {
     }
     std::vector<sync::ArchiveRequest> close;
     for (const sync::ArchiveRequest& request : plan.look) {
-      const sync::ArchiveTab has = LookFor(place, request.tab, ProfileOf(request.tab)).has;
+      const Found found = LookFor(place, request.tab, ProfileOf(request.tab));
+      const sync::ArchiveTab& has = found.has;
       const std::string step = sync::ArchiveHolderStep(crypto_, request, records_, now, memory_.handled.contains(request.key), /*fresh=*/true, has, rules);
       Trace(base::DictValue().Set("event", "archive-request").Set("step", step).Set("fresh", fresh).Set("ready", has.ready).Set("count", has.count).Set("today", has.today).Set("archivable", has.archivable)
-                .Set("toLose", has.to_lose).Set("used", has.used_lately));
+                .Set("lost", found.lost).Set("used", has.used_lately));
       if (step.empty() || step == "wait") continue;
       if (!fresh) return ReadAgain(place);
       sync::ArchiveHandled handled{request, now, false};
