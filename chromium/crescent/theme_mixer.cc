@@ -23,6 +23,11 @@ ThemeSettings ColourIdentity(ThemeSettings settings) {
   // As they are now, set or the theme's own: a theme file that changes one makes other settings.
   settings.chosen_scheme = settings.scheme();
   settings.chosen_texture = settings.texture();
+  // The command bar's edge is painted from the tokens too (crescent/command_bar_look.h).
+  settings.bar_border.reset();
+  settings.bar_line.reset();
+  settings.bar_line_colors = BarLineColors();
+  settings.bar_line_edge.reset();
   if (settings.theme.rules != Theme::kPrism) settings.prism_mode = AppearanceMode::kSpectrum;
   return settings;
 }

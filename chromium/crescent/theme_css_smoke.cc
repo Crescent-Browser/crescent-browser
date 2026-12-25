@@ -6,6 +6,7 @@
 //     none; the sizes, the scheme and the rule set's name are the tokens';
 //   * the page colours are the empty page's own gradient, never see-through, with text and quieter text of 4.5 : 1 on both ends;
 //   * the dictionary sent to a page and the stylesheet theme.css hold the same values, and the same look gives the same text;
+//   * the command bar's outline and line are the ones it is painted with: one colour three times, two with the one half way between them, clear where there is no line;
 //   * two looks (two Spaces) give two different blocks, and a look changed gives a changed block;
 //   * the request path that serves theme.css is exactly that.
 // The page itself (that it shows these, follows a change without a reload, and a Space switch changes them) is tools/chromium-theme-css-smoke.mjs.
@@ -102,16 +103,16 @@ void CheckTable() {
   }
   for (std::string_view name : adapter) Require(templates.contains(name), std::string(name) + ": is a token of the templates");
   Require(adapter.size() + 4 == templates.size(), "the fields and the four page colours are the templates' tokens");
-  // Every colour a theme can set is exported, or is one of the two that are not.
+  // Every colour a theme can set is exported, or is one of the three that are not (the bar's outline is a variable, below, and no token of the templates).
   std::set<std::string_view> unexported(config::kUnexportedTokens.begin(), config::kUnexportedTokens.end());
   for (const config::TokenSpec& spec : config::ThemeTokenSpecs()) {
     if (spec.kind != config::TokenKind::kColor) continue;
-    Require(adapter.contains(spec.name) != unexported.contains(spec.name), std::string(spec.name) + ": exported, or one of glow and seed");
+    Require(adapter.contains(spec.name) != unexported.contains(spec.name), std::string(spec.name) + ": exported, or one of the three that are not");
   }
   // The variables the core has are the adapter's.
   size_t colours = 0;
   for (const config::ThemeVariableSpec& spec : config::kThemeVariables) colours += spec.kind == config::ThemeVariableKind::kColour ? 1u : 0u;
-  Require(colours == templates.size(), "a variable for each token of the templates");
+  Require(colours == templates.size() + 4, "a variable for each token of the templates, and the command bar's four");
   Require(crescent::IsThemeVarsCssPath("theme.css") && crescent::IsThemeVarsCssPath("theme.css?x=1") && crescent::IsThemeVarsCssPath("theme.css#top"),
           "theme.css, with a query or a fragment, is served");
   for (std::string_view other : {"", "start.css", "xtheme.css", "theme.css/", "theme.cs", "theme.css.map", "/theme.css", "Theme.css", "theme_vars.js", "?theme.css"}) {
@@ -149,6 +150,13 @@ void CheckLook(const ThemeSettings& s, bool system_dark, bool reduce, bool incre
   Require(ValueOf(variables, "--crescent-content-inset") == std::to_string(tokens.content_inset) + "px", label + ": content inset");
   Require(ValueOf(variables, "--crescent-scheme") == (tokens.dark ? "dark" : "light"), label + ": scheme");
   Require(ValueOf(variables, "--crescent-theme") == std::string("\"") + crescent::ThemeId(tokens.theme) + "\"", label + ": the rule set's name");
+
+  // The command bar's edge.
+  const crescent::BarLineColors& line = tokens.bar_line_colors;
+  Require(ValueOf(variables, "--crescent-bar-outline") == crescent::StartPageCss(tokens.bar_outline), label + ": the bar's outline");
+  Require(ValueOf(variables, "--crescent-bar-line-1") == crescent::StartPageCss(line.count ? line.color[0] : 0) &&
+              ValueOf(variables, "--crescent-bar-line-3") == crescent::StartPageCss(line.count ? line.color[line.count - 1] : 0),
+          label + ": the line's start and end");
 
   // The page colours: the empty page's gradient, opaque, and text that reads on both ends.
   const crescent::StartPageLook page = crescent::StartPageLookFor(tokens, tokens.accent);
@@ -195,6 +203,24 @@ void CheckLook(const ThemeSettings& s, bool system_dark, bool reduce, bool incre
   }
   Require(css == crescent::ThemeVariablesCssFor(tokens), label + ": the same look, the same stylesheet");
   Require(css.starts_with(":root {\n") && css.ends_with("}\n"), label + ": a :root block");
+}
+
+// The command bar's line by how many colours it has, and none.
+void CheckBarLine() {
+  const auto stops = [](crescent::BarLine line, crescent::BarLineColors colours) {
+    ThemeSettings s;
+    s.bar_line = line;
+    s.bar_line_colors = colours;
+    const std::vector<config::ThemeVariable> variables = config::ThemeVariables(crescent::ThemeCssLookFor(crescent::ResolveTheme(s, true)));
+    return ValueOf(variables, "--crescent-bar-line-1") + " " + ValueOf(variables, "--crescent-bar-line-2") + " " + ValueOf(variables, "--crescent-bar-line-3");
+  };
+  using crescent::BarLine;
+  const std::string clear = crescent::StartPageCss(0);
+  Require(stops(BarLine::kNone, {}) == clear + " " + clear + " " + clear, "no line: clear");
+  Require(stops(BarLine::kColors, {{0xFFFF0000u}, 1}) == "#ff0000 #ff0000 #ff0000", "one colour, three times");
+  Require(stops(BarLine::kColors, {{0xFFFF0000u, 0xFF0000FFu}, 2}) == "#ff0000 #800080 #0000ff", "two, and half way: " + stops(BarLine::kColors, {{0xFFFF0000u, 0xFF0000FFu}, 2}));
+  Require(stops(BarLine::kColors, {{0xFFFF0000u, 0xFF00FF00u, 0xFF0000FFu}, 3}) == "#ff0000 #00ff00 #0000ff", "three as they are");
+  Require(stops(BarLine::kSpectrum, {}) == "#ffe2b8 #d591e5 #46d9ff", "the spectrum: " + stops(BarLine::kSpectrum, {}));
 }
 
 // Two Spaces with different looks: different blocks, so a switch shows. And one look changed.
@@ -427,6 +453,7 @@ int main() {
       }
     }
   }
+  CheckBarLine();
   CheckSpacesDiffer();
   CheckPageInk();
   CheckFallbackCss();

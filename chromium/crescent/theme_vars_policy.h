@@ -18,7 +18,8 @@
 namespace crescent {
 
 // The colour fields of ThemeTokens that are variables, by the name the theme files and kTemplateTokens use. (`glow` and `seed` are not exported: they say how
-// Crescent paints its own window; theme_css_smoke holds this list against kTemplateTokens, so a field added to one and not the other fails.)
+// Crescent paints its own window; theme_css_smoke holds this list against kTemplateTokens, so a field added to one and not the other fails. The command bar's edge is
+// apart, as no template names it: ThemeCssLookFor below.)
 struct ThemeTokenColour {
   std::string_view name;
   PrismColor ThemeTokens::*field;
@@ -99,6 +100,15 @@ inline ThemePageColours ThemePageColoursFor(const ThemeTokens& tokens) {
   return colours;
 }
 
+// The command bar's line at its start, its middle and its end: three times the colour of a line of one, the colour half way for a line of two, clear with no line.
+inline std::array<PrismColor, 3> BarLineStops(const ThemeTokens& tokens) {
+  const BarLineColors& line = tokens.bar_line_colors;
+  if (tokens.bar_line == BarLine::kNone || line.count == 0) return {0, 0, 0};
+  const PrismColor first = line.color[0], last = line.color[line.count - 1];
+  if (line.count == 3) return {first, line.color[1], last};
+  return {first, themecolor::WithAlpha(themecolor::Mix(first, last, 0.5), (themecolor::A(first) + themecolor::A(last) + 1) / 2), last};
+}
+
 // The look of `tokens` for the core's writer: every colour, the four page colours `page`, the three sizes, light or dark and the rule set's name (the rules a
 // theme of one's own is built on: `"afterglow"` for a theme whose base is Afterglow, never its own id).
 inline config::ThemeCssLook ThemeCssLookFor(const ThemeTokens& tokens, const ThemePageColours& page) {
@@ -108,6 +118,8 @@ inline config::ThemeCssLook ThemeCssLookFor(const ThemeTokens& tokens, const The
   look.panel_radius = tokens.panel_radius;
   look.content_radius = tokens.content_radius;
   look.content_inset = tokens.content_inset;
+  look.bar_outline = tokens.bar_outline;
+  look.bar_line = BarLineStops(tokens);
   auto add = [&look](std::string_view name, PrismColor color) {
     config::TokenValue value;
     value.name = std::string(name);

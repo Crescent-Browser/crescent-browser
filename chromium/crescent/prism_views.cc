@@ -36,6 +36,7 @@
 #include "chrome/browser/ui/color/chrome_color_id.h"
 #include "components/prefs/pref_change_registrar.h"
 #include "crescent/appearance.h"
+#include "crescent/command_bar_look.h"
 #include "crescent/prism_mark.h"
 #include "crescent/shortcut_tooltip.h"
 #include "crescent/cloud_account.h"
@@ -993,12 +994,15 @@ SkBitmap BuildThemeLook(const ThemeTokens& t) {
 
   // The command bar over the page.
   const gfx::Rect panel(kSidebar + 100, 180, 520, 252);
-  plate(gfx::RectF(panel), static_cast<float>(t.panel_radius), on.panel);
-  outline(gfx::RectF(panel), static_cast<float>(t.panel_radius), t.panel_line);
+  // Its panel as the bar itself paints it, line and outline too, on the opaque surface as every other one here.
+  CommandBarLook bar_look = CommandBarLookFor(t, AppearanceMode::kSpectrum);
+  bar_look.panel = on.panel;
+  PaintCommandBarPanel(&canvas, gfx::RectF(panel), bar_look);
   const int panel_x = panel.x() + 24;
   write(u"What was typed", t.panel_text, gfx::Rect(panel_x, panel.y() + 12, 300, kBar));
   canvas.FillRect(gfx::Rect(panel.x() + 12, panel.y() + 58, panel.width() - 24, 1), SkColor(t.panel_line));
   plate(gfx::RectF(panel.x() + 12, panel.y() + 68, panel.width() - 24, kBar), 8, on.panel_selected);
+  if (bar_look.selection_edge) canvas.FillRect(gfx::Rect(panel.x() + 12, panel.y() + 76, 2, kBar - 16), SkColor(t.accent));
   write(u"The selected answer", t.panel_selected_text, gfx::Rect(panel_x, panel.y() + 68, 300, kBar));
   write(u"Another answer", t.panel_text, gfx::Rect(panel_x, panel.y() + 114, 200, kBar));
   write(u"with quiet words beside it", t.panel_dim, gfx::Rect(panel_x + 200, panel.y() + 114, 260, kBar));

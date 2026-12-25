@@ -311,8 +311,7 @@ void PaintFacetSplit(gfx::Canvas* canvas, const SkPath& shape, const gfx::RectF&
   canvas->Restore();
 }
 
-void PaintPrismHairline(gfx::Canvas* canvas, const gfx::RectF& line,
-                        AppearanceMode mode, SkAlpha alpha) {
+void SetPrismHairlineGradient(cc::PaintFlags* flags, float from, float to, AppearanceMode mode, SkAlpha alpha) {
   const float a = alpha / 255.f;
   std::vector<SkColor4f> colors;
   std::vector<SkScalar> positions;
@@ -328,12 +327,16 @@ void PaintPrismHairline(gfx::Canvas* canvas, const gfx::RectF& line,
     positions = {0, 0.3f, 0.6f, 1};
   }
   for (auto& c : colors) c.fA = a;
-  const SkPoint points[2] = {SkPoint::Make(line.x(), line.y()), SkPoint::Make(line.right(), line.y())};
+  const SkPoint points[2] = {SkPoint::Make(from, 0), SkPoint::Make(to, 0)};
+  flags->setShader(cc::PaintShader::MakeLinearGradient(points, colors.data(), positions.data(),
+                                                       static_cast<int>(colors.size()),
+                                                       SkTileMode::kClamp));
+}
+
+void PaintPrismHairline(gfx::Canvas* canvas, const gfx::RectF& line, AppearanceMode mode, SkAlpha alpha) {
   cc::PaintFlags flags;
   flags.setAntiAlias(true);
-  flags.setShader(cc::PaintShader::MakeLinearGradient(points, colors.data(), positions.data(),
-                                                      static_cast<int>(colors.size()),
-                                                      SkTileMode::kClamp));
+  SetPrismHairlineGradient(&flags, line.x(), line.right(), mode, alpha);
   canvas->DrawRect(line, flags);
 }
 

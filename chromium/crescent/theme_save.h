@@ -66,16 +66,87 @@ inline config::TokenValue Colour(const char* name, PrismColor color) {
 inline std::vector<config::TokenValue> Tokens(const std::vector<config::TokenValue>& tokens, bool picked) {
   std::vector<config::TokenValue> kept;
   for (const config::TokenValue& token : tokens) {
-    if (!picked || token.kind != config::TokenKind::kColor) kept.push_back(token);
+    if (!picked || !config::IsColourToken(token.kind)) kept.push_back(token);
   }
   return kept;
 }
 
 inline bool HasColourTokens(const ThemeDefinition& data) {
   for (const auto* list : {&data.tokens, &data.dark_tokens, &data.light_tokens}) {
-    if (std::any_of(list->begin(), list->end(), [](const config::TokenValue& token) { return token.kind == config::TokenKind::kColor; })) return true;
+    if (std::any_of(list->begin(), list->end(), [](const config::TokenValue& token) { return config::IsColourToken(token.kind); })) return true;
   }
   return false;
+}
+
+// Writes `token` in a theme's tables so that it is what both modes read: in [tokens], and over a value of the same name that [tokens.dark] or [tokens.light] has, there or
+// in the base (`data`), since those win.
+inline void Put(const ThemeDefinition& data, const config::TokenValue& token, config::SavedTheme* saved) {
+  const auto named = [&token](const config::TokenValue& other) { return other.name == token.name; };
+  const auto put = [&](std::vector<config::TokenValue>* list) {
+    std::erase_if(*list, named);
+    list->push_back(token);
+  };
+  put(&saved->tokens);
+  if (std::ranges::any_of(data.dark_tokens, named) || std::ranges::any_of(saved->dark_tokens, named)) put(&saved->dark_tokens);
+  if (std::ranges::any_of(data.light_tokens, named) || std::ranges::any_of(saved->light_tokens, named)) put(&saved->light_tokens);
+}
+
+// What the look chose for the command bar's edge, as the tokens of the same names. A border that is the accent becomes the accent's colour, one for each mode where the
+// rules have two: a theme's file has no word for it.
+inline void PutBarChoices(const ThemeSettings& look, config::SavedTheme* saved) {
+  const ThemeDefinition& data = ThemeData(look.theme);
+  const auto word = [&](const char* name, const char* text) {
+    config::TokenValue token;
+    token.name = name;
+    token.kind = config::TokenKind::kWord;
+    token.word = text;
+    Put(data, token, saved);
+  };
+  if (look.bar_border) {
+    if (*look.bar_border != kBarBorderAccent) {
+      Put(data, Colour("bar_outline", *look.bar_border), saved);
+    } else {
+      const auto accent_in = [&look](ThemeScheme scheme) {
+        ThemeSettings in_mode = look;
+        in_mode.chosen_scheme = scheme;
+        return Colour("bar_outline", ResolveTheme(in_mode, scheme == ThemeScheme::kDark).accent);
+      };
+      const config::TokenValue dark = accent_in(ThemeScheme::kDark), light = accent_in(ThemeScheme::kLight);
+      if (dark == light) {
+        Put(data, dark, saved);
+      } else {
+        const auto named = [](const config::TokenValue& other) { return other.name == "bar_outline"; };
+        for (auto* list : {&saved->tokens, &saved->dark_tokens, &saved->light_tokens}) std::erase_if(*list, named);
+        saved->dark_tokens.push_back(dark);
+        saved->light_tokens.push_back(light);
+      }
+    }
+    // A Space's border shows also where its theme draws none (ResolveBarLook).
+    const auto is_width = [](const config::TokenValue& token) { return token.name == "bar_outline_width"; };
+    const auto widen = [&is_width](const std::vector<config::TokenValue>& written, std::vector<config::TokenValue>* list) {
+      const auto width = std::ranges::find_if(written, is_width);
+      if (width == written.end() || width->number != 0) return;
+      std::erase_if(*list, is_width);
+      list->push_back(*width);
+      list->back().number = ThemeTokens().bar_outline_width;
+    };
+    widen(data.tokens, &saved->tokens);
+    widen(data.dark_tokens, &saved->dark_tokens);
+    widen(data.light_tokens, &saved->light_tokens);
+  }
+  if (look.bar_line) {
+    // "Your colours" with none that can be read is drawn as the accent (ResolveBarLook). As "colors" it would take the list of the theme below.
+    const bool no_colours = *look.bar_line == BarLine::kColors && look.bar_line_colors.count == 0;
+    word("bar_line", BarLineId(no_colours ? BarLine::kAccent : *look.bar_line));
+    if (*look.bar_line == BarLine::kColors && !no_colours) {
+      config::TokenValue colours;
+      colours.name = "bar_line_colors";
+      colours.kind = config::TokenKind::kColors;
+      for (size_t i = 0; i < look.bar_line_colors.count; ++i) colours.colors.push_back(look.bar_line_colors.color[i]);
+      Put(data, colours, saved);
+    }
+  }
+  if (look.bar_line_edge) word("bar_line_edge", BarLineEdgeId(*look.bar_line_edge));
 }
 
 // A shade with the colours its rules read.
@@ -127,7 +198,9 @@ inline std::string ShadeName(const ThemeSettings& look) {
 // A palette theme is copied: rules, its colours with the look's as the accent, and its tokens. Any other is based on the look's theme, with one new shade of
 // the look's colours as its default. Where basing it on that theme would not draw the same (colours picked over a theme with colour tokens, which would come
 // back; Eclipse's Pixel surfaces under another colour; a base chain or a shade list that is full) the new theme stands on its own with what it needs written out.
-inline config::SavedTheme MakeSavedTheme(const ThemeSettings& look, const std::vector<config::ThemeStatus>& statuses, std::string_view name) {
+//
+// What the look chose for the command bar's edge is written over it as tokens (PutBarChoices).
+inline config::SavedTheme MakeSavedThemeColours(const ThemeSettings& look, const std::vector<config::ThemeStatus>& statuses, std::string_view name) {
   config::SavedTheme saved;
   saved.name = config::CutThemeName(config::TrimThemeName(name));
   const ThemeRef& theme = look.theme;
@@ -233,6 +306,12 @@ inline config::SavedTheme MakeSavedTheme(const ThemeSettings& look, const std::v
     }
   }
   saved.shades.push_back(themesave::Shade(id, shade_name, rules, colours));
+  return saved;
+}
+
+inline config::SavedTheme MakeSavedTheme(const ThemeSettings& look, const std::vector<config::ThemeStatus>& statuses, std::string_view name) {
+  config::SavedTheme saved = MakeSavedThemeColours(look, statuses, name);
+  themesave::PutBarChoices(look, &saved);
   return saved;
 }
 

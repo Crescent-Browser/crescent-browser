@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <initializer_list>
 #include <utility>
 
@@ -119,6 +120,23 @@ std::optional<int> ReadNumber(const Value& value, const std::string& label, int 
   return held;
 }
 
+// A number with or without a fraction, in whole hundredths, held to [minimum, maximum] (hundredths too) with a warning when it was outside.
+std::optional<int> ReadDecimal(const Value& value, const std::string& label, int minimum, int maximum, ThemeFile* file) {
+  const std::string range = DecimalTokenText(minimum) + " to " + DecimalTokenText(maximum);
+  const double number = value.IsInteger() ? static_cast<double>(value.integer_value()) : value.IsFloat() ? value.float_value() : std::nan("");
+  if (std::isnan(number)) {
+    Warn(file, label + " must be a number from " + range);
+    return std::nullopt;
+  }
+  const double exact = number * 100;
+  if (exact < minimum || exact > maximum) {
+    const int held = exact < minimum ? minimum : maximum;
+    Warn(file, label + " is outside " + range + "; using " + DecimalTokenText(held));
+    return held;
+  }
+  return static_cast<int>(std::lround(exact));
+}
+
 std::optional<uint32_t> ReadColorValue(const Value& value, const std::string& label, ThemeFile* file) {
   if (value.IsString()) {
     if (const auto color = ParseThemeColor(value.string_value())) return color;
@@ -226,6 +244,25 @@ void ReadToken(const std::string& name, const Value& value, const std::string& w
       const auto number = ReadNumber(value, label, spec->minimum, spec->maximum, file);
       if (!number) return;
       token.number = *number;
+      break;
+    }
+    case TokenKind::kDecimal: {
+      const auto number = ReadDecimal(value, label, spec->minimum, spec->maximum, file);
+      if (!number) return;
+      token.number = *number;
+      break;
+    }
+    case TokenKind::kColors: {
+      bool good = value.IsArray() && value.size() >= 1 && value.size() <= kMaxTokenColors;
+      for (size_t i = 0; good && i < value.size(); ++i) {
+        const auto color = value.item(i).IsString() ? ParseThemeColor(value.item(i).string_value()) : std::nullopt;
+        good = color.has_value();
+        if (color) token.colors.push_back(*color);
+      }
+      if (!good) {
+        Warn(file, label + " must be a list of 1 to " + std::to_string(kMaxTokenColors) + " colours written \"#rrggbb\" or \"#rrggbbaa\"");
+        return;
+      }
       break;
     }
     case TokenKind::kBool:
@@ -344,7 +381,8 @@ std::optional<uint32_t> ParseThemeColor(std::string_view text) {
 }
 
 const std::vector<TokenSpec>& ThemeTokenSpecs() {
-  constexpr TokenKind kColor = TokenKind::kColor, kNumber = TokenKind::kNumber, kBool = TokenKind::kBool, kWord = TokenKind::kWord;
+  constexpr TokenKind kColor = TokenKind::kColor, kNumber = TokenKind::kNumber, kBool = TokenKind::kBool, kWord = TokenKind::kWord,
+                      kDecimal = TokenKind::kDecimal, kColors = TokenKind::kColors;
   static const auto* const specs = new std::vector<TokenSpec>{
       // The first two, glow and grain_alpha carry a Space's texture, glow and grain.
       {"sidebar_fill", kWord, 0, 0, "facets gradient", true},
@@ -385,12 +423,29 @@ const std::vector<TokenSpec>& ThemeTokenSpecs() {
       {"panel_chamfer", kBool},
       {"panel_radius", kNumber, 0, 32},
       {"panel_hairline", kBool},
+      {"bar_outline", kColor},
+      {"bar_outline_width", kDecimal, 0, 300},
+      {"bar_line", kWord, 0, 0, "spectrum accent colors none"},
+      {"bar_line_colors", kColors},
+      {"bar_line_width", kDecimal, 50, 400},
+      {"bar_line_edge", kWord, 0, 0, "top all"},
+      {"bar_radius", kNumber, 0, 32},
+      {"bar_selection", kWord, 0, 0, "fill edge"},
       {"content_inset", kNumber, 0, 32},
       {"content_radius", kNumber, 0, 32},
       {"seed", kColor},
       {"seed_variant", kWord, 0, 0, "tonal_spot neutral"},
   };
   return *specs;
+}
+
+std::string DecimalTokenText(int hundredths) {
+  const int whole = hundredths / 100, rest = hundredths % 100;
+  std::string out = std::to_string(whole);
+  if (rest == 0) return out;
+  out += "." + std::to_string(rest / 10);
+  if (rest % 10 != 0) out += std::to_string(rest % 10);
+  return out;
 }
 
 const TokenSpec* FindThemeToken(std::string_view name) {

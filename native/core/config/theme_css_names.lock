@@ -41,3 +41,7 @@
 --crescent-content-inset size
 --crescent-scheme keyword
 --crescent-theme string
+--crescent-bar-outline colour
+--crescent-bar-line-1 colour
+--crescent-bar-line-2 colour
+--crescent-bar-line-3 colour

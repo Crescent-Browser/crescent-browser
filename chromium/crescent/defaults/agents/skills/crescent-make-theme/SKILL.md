@@ -55,12 +55,23 @@ accent = "#5B8FD6"
 
 Afterglow shades need `primary`, `secondary` and `accent` (and may have a `tertiary`, the middle of the sidebar); Meridian shades need `primary` and `accent`; Lumen and Eclipse need `primary`. A shade that lacks one is left out with a warning. `name` is required. `default_shade` names the shade chosen first, and `scheme` is `auto`, `light` or `dark`. To set a colour or a size directly there is `[tokens]` (`[tokens.dark]` and `[tokens.light]` for one colour mode); read `docs/manual/themes.md` in Crescent's source for the token names before you use one, and prefer shades.
 
+The edge of the command bar has tokens of its own, all optional: `bar_outline` (colour), `bar_outline_width` (0 to 3), `bar_line` (`spectrum`, `accent`, `colors` or `none`), `bar_line_colors` (one to three colours, left to right, with `bar_line = "colors"`), `bar_line_width` (0.5 to 4), `bar_line_edge` (`top` or `all`), `bar_radius` (0 to 32) and `bar_selection` (`fill` or `edge`). Write them when the person asks for a coloured line or border on the command bar:
+
+```toml
+[tokens]
+bar_line = "colors"
+bar_line_colors = ["#ff7a59", "#7f6bff"]
+bar_line_edge = "all"
+```
+
+A Space can have its own choice of border and line, made in its theme editor. That one wins over your theme's, and you cannot set it from a file.
+
 ## 3. Keep it readable
 
 Choose colours that read, and measure them rather than guess:
 
 * The **foreground on the background: at least 7:1**.
-* The **accent, and every other colour that has to be seen against a surface: at least 3:1**.
+* The **accent, and every other colour that has to be seen against a surface: at least 3:1**. A `bar_outline` below 3:1 against the sidebar is not used: the ordinary border is drawn, and `crescent theme look` prints a warning. `crescent config check` does not measure it.
 
 Crescent already nudges a text colour that is hard to read, so a theme that fails does not become unreadable. It becomes a theme that does not look the way you wrote it, which is worse. To measure two colours:
 

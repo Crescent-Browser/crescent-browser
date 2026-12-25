@@ -49,7 +49,7 @@ enum class ThemeVariableKind {
 };
 
 // One variable of the list below. `source` is where its value comes from: for a colour, the name of its token in kTemplateTokens (underscores, as the templates
-// write them); for the others, the field of ThemeCssLook.
+// write them), or for the four of the command bar's edge a field of ThemeCssLook; for the others, the field of ThemeCssLook.
 struct ThemeVariableSpec {
   std::string_view name;
   ThemeVariableKind kind;
@@ -57,9 +57,9 @@ struct ThemeVariableSpec {
 };
 
 // Every variable, in the order they are written. The colours are the names of kTemplateTokens with hyphens for underscores, in its order (the test holds the two
-// together, and the names against theme_css_names.lock). Each is always written: `--crescent-sidebar-middle` is half way between the top and the bottom where the
+// together, and the names against theme_css_names.lock); then the sizes and words; then what came later, at the end (the command bar's edge). Each is always written: `--crescent-sidebar-middle` is half way between the top and the bottom where the
 // look has no middle stop, as {{ crescent_sidebar_middle }} is in a template.
-inline constexpr std::array<ThemeVariableSpec, 39> kThemeVariables = {{
+inline constexpr std::array<ThemeVariableSpec, 43> kThemeVariables = {{
     {"--crescent-frame", ThemeVariableKind::kColour, "frame"},
     {"--crescent-sidebar-top", ThemeVariableKind::kColour, "sidebar_top"},
     {"--crescent-sidebar-bottom", ThemeVariableKind::kColour, "sidebar_bottom"},
@@ -99,6 +99,10 @@ inline constexpr std::array<ThemeVariableSpec, 39> kThemeVariables = {{
     {"--crescent-content-inset", ThemeVariableKind::kSize, "content_inset"},
     {"--crescent-scheme", ThemeVariableKind::kKeyword, "light"},
     {"--crescent-theme", ThemeVariableKind::kString, "theme"},
+    {"--crescent-bar-outline", ThemeVariableKind::kColour, "bar_outline"},
+    {"--crescent-bar-line-1", ThemeVariableKind::kColour, "bar_line_1"},
+    {"--crescent-bar-line-2", ThemeVariableKind::kColour, "bar_line_2"},
+    {"--crescent-bar-line-3", ThemeVariableKind::kColour, "bar_line_3"},
 }};
 
 // What the browser knows of the look a window shows. `look` is the one the templates take (row 3): `look.light` is the mode on screen, `look.colors` holds one
@@ -116,6 +120,9 @@ struct ThemeCssLook {
   int panel_radius = 12;
   int content_radius = 10;
   int content_inset = 6;
+  // The command bar's edge: its outline, and its line at the start, the middle and the end. Clear where the bar has none.
+  uint32_t bar_outline = 0;
+  std::array<uint32_t, 3> bar_line = {};
 };
 
 // One variable and the text it is set to.

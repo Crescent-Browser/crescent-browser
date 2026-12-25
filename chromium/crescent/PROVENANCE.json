@@ -340,6 +340,15 @@
     "command_bar.h": {
       "provenance": "crescent"
     },
+    "command_bar_look.cc": {
+      "provenance": "crescent"
+    },
+    "command_bar_look.h": {
+      "provenance": "crescent"
+    },
+    "command_bar_look_smoke.cc": {
+      "provenance": "crescent"
+    },
     "command_bar_placement.h": {
       "provenance": "crescent"
     },

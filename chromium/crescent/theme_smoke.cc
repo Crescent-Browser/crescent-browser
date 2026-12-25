@@ -488,6 +488,11 @@ int main() {
   again.chosen_grain = 3;
   again.chosen_glow = 97;
   Require(crescent::RegisterThemeSeed(again) == first, "grain and glow share the seed");
+  again.bar_border = 0xFF336699u;
+  again.bar_line = crescent::BarLine::kColors;
+  again.bar_line_colors = {{0xFF112233u, 0xFF445566u}, 2};
+  again.bar_line_edge = crescent::BarLineEdge::kAll;
+  Require(crescent::RegisterThemeSeed(again) == first, "so do the choices for the command bar");
   Require(crescent::ThemeSettingsForSeed(first)->preset == "rose", "seed resolves to its settings");
   Require(!crescent::ThemeSettingsForSeed(0xFF123456u), "unknown seed is ignored");
 

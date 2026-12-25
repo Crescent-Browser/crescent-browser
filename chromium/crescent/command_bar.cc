@@ -108,6 +108,7 @@
 #include "content/public/browser/web_contents_observer.h"
 #include "content/public/browser/web_contents_user_data.h"
 #include "content/public/common/url_constants.h"
+#include "crescent/command_bar_look.h"
 #include "crescent/command_bar_placement.h"
 #include "crescent/command_bar_rank.h"
 #include "crescent/command_bar_selection.h"
@@ -170,8 +171,10 @@
 #include "ui/gfx/geometry/insets.h"
 #include "ui/gfx/geometry/rect.h"
 #include "ui/gfx/geometry/rect_f.h"
+#include "ui/gfx/geometry/rounded_corners_f.h"
 #include "ui/gfx/image/image.h"
 #include "ui/gfx/range/range.h"
+#include "ui/gfx/render_text.h"
 #include "ui/gfx/text_constants.h"
 #include "ui/views/accessibility/view_accessibility.h"
 #include "ui/views/background.h"
@@ -199,12 +202,11 @@ namespace crescent {
 namespace {
 
 // Prism styling (design system v0.2, design/tokens.json, rounded since
-// 2026-11-25): a rounded void panel with a fine outline and a 1.5 px spectral
-// (Spectrum) or titanium (Mono) hairline along its top, and a soft rounded
-// selection in the mode accent.
+// 2026-11-25): a rounded void panel and a soft rounded selection in the mode
+// accent. Its edge, the fine outline and the hairline along its top, comes from
+// the theme's tokens (crescent/command_bar_look.h).
 struct CommandBarStyle {
   SkColor panel = prism::kPanel;
-  SkColor outline = SkColorSetA(SK_ColorWHITE, 0x29);       // .16 white: the panel's fine edge
   SkColor separator = prism::kLine;                         // .09 white
   SkColor title = prism::kInk0;
   SkColor detail = prism::kInk2;  // ink-2 keeps AA contrast on the void panel
@@ -214,7 +216,6 @@ struct CommandBarStyle {
   SkAlpha selected_alpha = 0x40;  // accent 25%
   SkAlpha hover_alpha = 0x1A;
   int row_radius = 10;
-  float hairline = 1.5f;
   // The Start Page shares these field dimensions (start_page_policy.h).
   int width = kCommandBarWidth;
   int min_width = kCommandBarMinWidth;
@@ -230,18 +231,15 @@ struct CommandBarStyle {
 };
 constexpr CommandBarStyle kStyle{};
 
-// Colours and shape from the Profile's theme. Every theme draws a rounded
-// panel; Prism adds its spectral hairline and a translucent accent selection,
-// the others a solid selected row. Set when a bar is created (one bar is open
-// at a time).
+// Colours and shape from the theme of the window's Space, or the Profile's in a
+// window without one (CommandBarSpace). Every theme draws a rounded panel with
+// the edge its tokens say; Prism has a translucent accent selection, the others
+// a solid selected row. Set when a bar is created (one bar is open at a time)
+// and again when the look changes under it (CommandBar::OnLookChanged).
 struct CommandBarPalette {
   bool prism = true;
   bool dark = true;
-  bool accent_hairline = false;  // Eclipse
-  bool selection_bar = false;    // Eclipse's 2 px accent edge
-  int radius = 0;
-  AppearanceMode mode = AppearanceMode::kSpectrum;
-  SkColor panel = prism::kPanel;
+  CommandBarLook look;  // the panel, its edge and the selected row's
   SkColor line = prism::kLine;
   SkColor title = prism::kInk0;
   SkColor detail = prism::kInk2;
@@ -251,6 +249,7 @@ struct CommandBarPalette {
   SkColor accent = prism::kSpectrumAccent;
   SkColor selected = prism::kSpectrumAccent;
   SkColor selected_text = prism::kInk0;
+  bool operator==(const CommandBarPalette&) const = default;
 };
 CommandBarPalette& Palette() {
   static CommandBarPalette palette;
@@ -649,17 +648,21 @@ SkColor SpaceAccent(BrowserWindowInterface* browser) {
   return AppearanceAccent(ModeFor(browser), SpaceAccentColor(browser));
 }
 
+// The Space whose look the window's bar shows, empty for the Profile's own (crescent/command_bar_look.h).
+std::string LookSpace(BrowserWindowInterface* browser) {
+  if (!browser) return std::string();
+  Profile* profile = browser->GetProfile();
+  return CommandBarSpace(CanUseSpaces(browser), profile->IsOffTheRecord() || profile->IsGuestSession(), ActiveSpace(browser));
+}
+
 CommandBarPalette MakePalette(BrowserWindowInterface* browser) {
   CommandBarPalette p;
   if (!browser) return p;
-  const ThemeTokens t = CurrentThemeTokens(browser->GetProfile());
+  Profile* profile = browser->GetProfile();
+  // For no Space this is the Profile's stored theme. CurrentThemeTokens would be the Space that a normal window of the Profile shows, and its preview.
+  const ThemeTokens t = SpaceThemeTokens(profile, LookSpace(browser));
   p.prism = t.theme == Theme::kPrism;
-  p.mode = ModeFor(browser);
   p.dark = themecolor::Luminance(t.panel) < 0.35;
-  p.accent_hairline = t.theme == Theme::kEclipse;
-  p.selection_bar = t.theme == Theme::kEclipse;
-  p.radius = t.panel_radius;
-  p.panel = SkColor(t.panel);
   p.line = p.prism ? SkColor(prism::kLine) : SkColor(t.panel_line);
   p.title = SkColor(t.panel_text);
   p.detail = SkColor(t.panel_dim);
@@ -668,6 +671,7 @@ CommandBarPalette MakePalette(BrowserWindowInterface* browser) {
   p.icon = p.prism ? SkColor(prism::kInk1) : SkColor(t.panel_dim);
   // Prism's Spectrum follows the active Space's accent.
   p.accent = p.prism ? SpaceAccent(browser) : SkColor(t.accent);
+  p.look = CommandBarLookFor(t, ModeFor(browser));
   p.selected = SkColor(t.panel_selected);
   p.selected_text = SkColor(t.panel_selected_text);
   return p;
@@ -869,9 +873,31 @@ class CommandBarField : public views::Textfield {
         return views::Textfield::SkipDefaultKeyEventProcessing(event);
     }
   }
+  // The bar's own colours, as its rows have, not the omnibox colours of the Profile's window. A Textfield takes its text's colour as a colour id, which it reads again
+  // with each change of theme, and the placeholder's too, so the placeholder is painted here.
+  void ShowColours() {
+    SetColor(Palette().title);
+    SchedulePaint();
+  }
+  void ShowPlaceholder(const std::u16string& text) {
+    placeholder_ = text;
+    GetViewAccessibility().SetPlaceholder(base::UTF16ToUTF8(text));
+    SchedulePaint();
+  }
+  void OnThemeChanged() override {
+    views::Textfield::OnThemeChanged();
+    ShowColours();
+  }
+  void OnPaint(gfx::Canvas* canvas) override {
+    views::Textfield::OnPaint(canvas);
+    if (!GetText().empty()) return;
+    canvas->DrawStringRectWithFlags(placeholder_, GetFontList(), Palette().hint, GetRenderText()->display_rect(),
+                                    placeholder_text_draw_flags() | gfx::Canvas::NO_SUBPIXEL_RENDERING);
+  }
 
  private:
   base::RepeatingClosure value_set_;
+  std::u16string placeholder_;
 };
 BEGIN_METADATA(CommandBarField)
 END_METADATA
@@ -882,8 +908,8 @@ class CommandBarRowView : public views::View, public views::ViewTargeterDelegate
  public:
   using Callback = base::RepeatingCallback<void(CommandBarRowView*)>;
   using HoverCallback = base::RepeatingCallback<void(CommandBarRowView*, const gfx::Point&)>;  // with the pointer's place on the screen
-  CommandBarRowView(const Row& row, SkColor accent, HoverCallback hover, Callback activate)
-      : accent_(accent), hover_(std::move(hover)), activate_(std::move(activate)) {
+  CommandBarRowView(const Row& row, HoverCallback hover, Callback activate)
+      : hover_(std::move(hover)), activate_(std::move(activate)) {
     SetEventTargeter(std::make_unique<views::ViewTargeter>(this));
     auto* layout = SetLayoutManager(std::make_unique<views::BoxLayout>(
         views::BoxLayout::Orientation::kHorizontal,
@@ -1004,17 +1030,17 @@ class CommandBarRowView : public views::View, public views::ViewTargeterDelegate
       gfx::RectF row = bounds;
       row.Inset(gfx::InsetsF::VH(0, 2));
       canvas->DrawRoundRect(row, 8, flags);
-      if (selected_ && p.selection_bar)
-        FillPrismRect(canvas, gfx::RectF(row.x(), row.y() + 8, 2, row.height() - 16), p.accent);
+      if (selected_ && p.look.selection_edge) PaintAccentEdge(canvas, row);
       return;
     }
     // A soft rounded plate in the Space's accent, inset from the panel's edges.
     cc::PaintFlags flags;
     flags.setAntiAlias(true);
-    flags.setColor(SkColorSetA(accent_, selected_ ? kStyle.selected_alpha : kStyle.hover_alpha));
+    flags.setColor(SkColorSetA(p.accent, selected_ ? kStyle.selected_alpha : kStyle.hover_alpha));
     gfx::RectF row = bounds;
     row.Inset(gfx::InsetsF::VH(1, 6));
     canvas->DrawRoundRect(row, kStyle.row_radius, flags);
+    if (selected_ && p.look.selection_edge) PaintAccentEdge(canvas, row);
   }
   bool OnMousePressed(const ui::MouseEvent& event) override {
     return event.IsOnlyLeftMouseButton();
@@ -1053,7 +1079,11 @@ class CommandBarRowView : public views::View, public views::ViewTargeterDelegate
     return label;
   }
 
-  const SkColor accent_;
+  // The accent bar at the start of the selected row's plate (bar_selection = "edge").
+  static void PaintAccentEdge(gfx::Canvas* canvas, const gfx::RectF& row) {
+    FillPrismRect(canvas, gfx::RectF(row.x(), row.y() + 8, 2, row.height() - 16), Palette().accent);
+  }
+
   HoverCallback hover_;
   Callback activate_;
   raw_ptr<views::ImageView> icon_ = nullptr;
@@ -1072,7 +1102,7 @@ class CommandBarContents : public views::View {
   METADATA_HEADER(CommandBarContents, views::View)
 
  public:
-  explicit CommandBarContents(AppearanceMode mode) : mode_(mode) {
+  CommandBarContents() {
     SetLayoutManager(std::make_unique<views::BoxLayout>(
         views::BoxLayout::Orientation::kVertical, gfx::Insets(kStyle.padding)));
   }
@@ -1085,58 +1115,29 @@ class CommandBarContents : public views::View {
   gfx::Size CalculatePreferredSize(const views::SizeBounds&) const override {
     return gfx::Size(width_, CommandBarPanelHeight(kStyle.field_height, kStyle.padding));
   }
-  // The bubble frame is transparent; this view paints the whole faceted panel.
-  void OnPaintBackground(gfx::Canvas* canvas) override {
-    const gfx::RectF bounds(GetLocalBounds());
-    const CommandBarPalette& p = Palette();
-    if (!p.prism) {
-      cc::PaintFlags flags;
-      flags.setAntiAlias(true);
-      flags.setColor(p.panel);
-      canvas->DrawRoundRect(bounds, p.radius, flags);
-      canvas->Save();
-      canvas->ClipPath(Shape(bounds), true);
-      if (p.accent_hairline)
-        FillPrismRect(canvas, gfx::RectF(0, 0, bounds.width(), kStyle.hairline), p.accent);
-      canvas->Restore();
-      flags.setStyle(cc::PaintFlags::kStroke_Style);
-      flags.setStrokeWidth(1);
-      flags.setColor(p.line);
-      gfx::RectF stroke = bounds;
-      stroke.Inset(0.5f);
-      canvas->DrawRoundRect(stroke, p.radius, flags);
-      return;
-    }
-    // A rounded plane: the fill, the spectral hairline along the top (it follows the curve of the corners), and a fine light outline.
-    cc::PaintFlags flags;
-    flags.setAntiAlias(true);
-    flags.setColor(p.panel);
-    canvas->DrawRoundRect(bounds, p.radius, flags);
-    canvas->Save();
-    canvas->ClipPath(Shape(bounds), true);
-    PaintPrismHairline(canvas, gfx::RectF(0, 0, bounds.width(), kStyle.hairline), mode_);
-    canvas->Restore();
-    flags.setStyle(cc::PaintFlags::kStroke_Style);
-    flags.setStrokeWidth(1);
-    flags.setColor(kStyle.outline);
-    gfx::RectF stroke = bounds;
-    stroke.Inset(0.5f);
-    canvas->DrawRoundRect(stroke, p.radius - 0.5f, flags);
+  // The bubble frame is transparent; this view paints the whole panel (crescent/command_bar_look.h).
+  void OnPaintBackground(gfx::Canvas* canvas) override { PaintCommandBarPanel(canvas, gfx::RectF(GetLocalBounds()), Palette().look); }
+  // The bar's look changed while it is open: its corners may be others.
+  void LookChanged() {
+    SetClipPath(Shape(gfx::RectF(GetLocalBounds())));
+    SchedulePaint();
   }
   // Rows and the field are clipped to the panel shape.
   void OnBoundsChanged(const gfx::Rect& previous_bounds) override {
     SetClipPath(Shape(gfx::RectF(GetLocalBounds())));
   }
   static SkPath Shape(const gfx::RectF& bounds) {
-    const CommandBarPalette& p = Palette();
-    return SkPath::RRect(SkRRect::MakeRectXY(gfx::RectFToSkRect(bounds), p.radius, p.radius));
+    const float radius = Palette().look.radius;
+    return SkPath::RRect(SkRRect::MakeRectXY(gfx::RectFToSkRect(bounds), radius, radius));
   }
+  // Read by tools/chromium-bar-look-live-smoke.mjs only.
+  std::u16string GetLook() const { return CommandBarLookText(Palette().look); }
 
  private:
-  const AppearanceMode mode_;
   int width_ = kStyle.width;
 };
 BEGIN_METADATA(CommandBarContents)
+ADD_READONLY_PROPERTY_METADATA(std::u16string, Look)
 END_METADATA
 
 // Bubble frame and placement; contents and behaviour belong to CommandBar.
@@ -1314,6 +1315,10 @@ class CommandBar : public AutocompleteController::Observer,
   void LoseSelection();
   // menus.toml changed (or was read) while the bar is open.
   void OnMenusChanged();
+  // Gives the parts that keep a colour of their own the ones of Palette(), as the bar opens and when they change.
+  void ShowPalette();
+  // The look of a Space of this Profile may have changed (empty: of any), or the window shows another Space now: an open bar is painted again when its own did.
+  void OnLookChanged(const base::FilePath& profile_path, const std::string& space);
   // The rows are made again once for all that changed together: one save of commands.jsonc changes the entries and then the menus, in one task. Until then no row runs.
   void ScheduleRefresh();
   void RefreshNow();
@@ -1364,7 +1369,6 @@ class CommandBar : public AutocompleteController::Observer,
   const base::WeakPtr<BrowserWindowInterface> browser_;
   const Mode mode_;
   const Targets targets_;
-  const SkColor accent_;
   std::u16string prefill_;
   std::u16string user_text_;
   std::u16string inline_;
@@ -1425,6 +1429,8 @@ class CommandBar : public AutocompleteController::Observer,
   base::CallbackListSubscription menus_subscription_;
   base::CallbackListSubscription mod_panels_subscription_;
   base::CallbackListSubscription modes_subscription_;
+  base::CallbackListSubscription look_subscription_;
+  std::string look_space_;   // the Space whose look the bar shows (LookSpace)
   std::string modes_shown_;  // what the rows were made from (ModesShown)
   ProviderSession provider_session_{&CommandProviders::Get()};
   base::WeakPtrFactory<CommandBar> weak_{this};
@@ -1476,8 +1482,10 @@ CommandBar::CommandBar(CommandBarHost* host, BrowserWindowInterface* browser,
       browser_(browser->GetWeakPtr()),
       mode_(mode),
       targets_(std::move(targets)),
-      accent_((Palette() = MakePalette(browser)).accent),
       scheme_classifier_(browser->GetProfile()) {
+  Palette() = MakePalette(browser);
+  look_space_ = LookSpace(browser);
+  look_subscription_ = SubscribeShownLookChanged(base::BindRepeating(&CommandBar::OnLookChanged, weak_.GetWeakPtr()));
   if (mode_ == Mode::kCurrentURL && targets_.target) {
     const GURL url = PageURL(targets_.target.get());
     if (!IsNewTabLike(url)) prefill_ = DisplayURL(url);
@@ -1591,8 +1599,7 @@ bool CommandBar::Show() {
   delegate_ = std::make_unique<CommandBarBubble>(
       anchor, base::BindRepeating(&CommandBar::UpdateWidth, weak_.GetWeakPtr()));
 
-  const AppearanceMode mode = ModeFor(browser_.get());
-  auto contents = std::make_unique<CommandBarContents>(mode);
+  auto contents = std::make_unique<CommandBarContents>();
   auto field = std::make_unique<CommandBarField>(base::BindRepeating(
       [](base::WeakPtr<CommandBar> bar) {
         if (bar && bar->field_)
@@ -1600,15 +1607,9 @@ bool CommandBar::Show() {
       },
       weak_.GetWeakPtr()));
   field->SetController(this);
-  field->SetPlaceholderText(kPlaceholder);
+  field->ShowPlaceholder(kPlaceholder);
   field->SetFontList(Font(kStyle.field_font));
-  field->set_placeholder_font_list(Font(kStyle.field_font));
   field->SetBackgroundColor(SK_ColorTRANSPARENT);
-  // Text colours follow the panel's own light/dark override (Afterglow light
-  // pairs a light window with a dark command bar); Crescent's mixer sets the
-  // omnibox ids per mode.
-  field->SetTextColorId(kColorOmniboxText);
-  field->SetPlaceholderTextColorId(kColorOmniboxTextDimmed);
   field->SetBorder(views::CreateEmptyBorder(gfx::Insets::VH(0, kStyle.field_inset)));
   field->SetPreferredSize(gfx::Size(kStyle.width, kStyle.field_height));
   field->GetViewAccessibility().SetName(u"Search or Enter URL");
@@ -1625,7 +1626,6 @@ bool CommandBar::Show() {
   pill_->SetAutoColorReadabilityEnabled(false);
   pill_->SetSubpixelRenderingEnabled(false);
   pill_->SetBorder(views::CreateEmptyBorder(gfx::Insets::VH(3, 8)));
-  pill_->SetBackground(views::CreateRoundedRectBackground(accent_, 6));
   pill_->SetProperty(views::kMarginsKey, gfx::Insets::TLBR(0, kStyle.field_inset, 0, 0));
   pill_->SetVisible(false);
   field->SetPreferredSize(gfx::Size(1, kStyle.field_height));
@@ -1634,19 +1634,19 @@ bool CommandBar::Show() {
   views::FocusRing::Remove(field_);
   hint_ = field_row->AddChildView(std::make_unique<views::Label>());
   hint_->SetFontList(Font(kStyle.field_font - 4));
-  hint_->SetEnabledColor(kColorOmniboxTextDimmed);
+  hint_->SetAutoColorReadabilityEnabled(false);
   hint_->SetSubpixelRenderingEnabled(false);
   hint_->SetProperty(views::kMarginsKey, gfx::Insets::TLBR(0, 0, 0, kStyle.field_inset));
   hint_->SetVisible(false);
   UpdateKeywordHint();
 
   separator_ = contents->AddChildView(std::make_unique<views::View>());
-  separator_->SetBackground(views::CreateSolidBackground(Palette().line));
   separator_->SetPreferredSize(gfx::Size(1, kCommandBarSeparatorHeight));
   separator_->SetVisible(false);
 
-  scroll_ = contents->AddChildView(std::make_unique<views::ScrollView>());
-  UseSubtleScrollBars(scroll_, SkColor(Palette().title));
+  // The list scrolls on a layer, which the clip of the contents does not reach: ShowPalette rounds that layer's own corners.
+  scroll_ = contents->AddChildView(std::make_unique<views::ScrollView>(views::ScrollView::ScrollWithLayers::kEnabled));
+  UseSubtleScrollBars(scroll_, SkColor(Palette().title));  // never shown (kHiddenButEnabled), so it keeps this colour
   scroll_->SetHorizontalScrollBarMode(views::ScrollView::ScrollBarMode::kDisabled);
   scroll_->SetVerticalScrollBarMode(views::ScrollView::ScrollBarMode::kHiddenButEnabled);
   scroll_->SetBackgroundColor(std::nullopt);
@@ -1668,10 +1668,7 @@ bool CommandBar::Show() {
       delegate_.get(), base::BindOnce(&CommandBar::OnWidgetClosed, weak_.GetWeakPtr()));
   if (!widget_) return false;
   widget_observation_.Observe(widget_.get());
-  // Arc-style dark glass in both system themes: themed controls (text,
-  // caret, placeholder, selection) resolve against the dark palette.
-  widget_->SetColorModeOverride(Palette().dark ? ui::ColorProviderKey::ColorMode::kDark
-                                               : ui::ColorProviderKey::ColorMode::kLight);
+  ShowPalette();
   // Text typed on the Start Page completes inline, as typing in the bar
   // does. The first pass can add the completion at once, so the caret goes
   // after the typed text first.
@@ -1690,6 +1687,33 @@ bool CommandBar::Show() {
     field_->SelectAll(false);
   }
   return true;
+}
+
+void CommandBar::ShowPalette() {
+  pill_->SetBackground(views::CreateRoundedRectBackground(Palette().accent, 6));
+  separator_->SetBackground(views::CreateSolidBackground(Palette().line));
+  field_->ShowColours();
+  hint_->SetEnabledColor(Palette().hint);
+  const float corner = CommandBarListRadius(Palette().look, kStyle.padding);
+  scroll_->SetViewportRoundedCornerRadius(gfx::RoundedCornersF(0, 0, corner, corner));
+  // Arc-style dark glass in both system themes: what is still themed (the
+  // selected text) resolves against the dark palette.
+  widget_->SetColorModeOverride(Palette().dark ? ui::ColorProviderKey::ColorMode::kDark
+                                               : ui::ColorProviderKey::ColorMode::kLight);
+}
+
+void CommandBar::OnLookChanged(const base::FilePath& profile_path, const std::string& space) {
+  if (closing_ || !browser_ || !contents_ || !widget_ || browser_->GetProfile()->GetOriginalProfile()->GetPath() != profile_path) return;
+  const std::string active = LookSpace(browser_.get());
+  if (!CommandBarFollows(space, active, look_space_)) return;
+  look_space_ = active;
+  const CommandBarPalette now = MakePalette(browser_.get());
+  if (now == Palette()) return;
+  Palette() = now;
+  ShowPalette();
+  contents_->LookChanged();
+  // The rows took their colours as they were made. They are made again as for a change of commands.jsonc: on a task of its own, with the selected row kept.
+  ScheduleRefresh();
 }
 
 void CommandBar::Type(const std::u16string& text, bool pasted) {
@@ -2746,7 +2770,7 @@ void CommandBar::RebuildRowViews() {
   list_->RemoveAllChildViews();
   for (size_t i = 0; i < rows_.size(); ++i) {
     auto* view = list_->AddChildView(std::make_unique<CommandBarRowView>(
-        rows_[i], accent_,
+        rows_[i],
         base::BindRepeating(&CommandBar::OnRowHovered, weak_.GetWeakPtr()),
         base::BindRepeating(&CommandBar::OnRowActivated, weak_.GetWeakPtr())));
     view->GetViewAccessibility().SetPosInSet(static_cast<int>(i) + 1);
@@ -3010,7 +3034,7 @@ void CommandBar::EnterKeyword(const KeywordChoice& choice, std::u16string rest) 
   keyword_ = choice.keyword;
   pill_->SetText(choice.label);
   pill_->SetVisible(true);
-  field_->SetPlaceholderText(choice.placeholder);
+  field_->ShowPlaceholder(choice.placeholder);
   hint_->SetVisible(false);
   user_text_ = std::move(rest);
   edited_ = true;
@@ -3035,7 +3059,7 @@ void CommandBar::LeaveKeyword(bool restore_keyword) {
   scope_ = BarScope::kNone;
   keyword_.clear();
   pill_->SetVisible(false);
-  field_->SetPlaceholderText(kPlaceholder);
+  field_->ShowPlaceholder(kPlaceholder);
   inline_.clear();
   field_->SetText(user_text_);
   field_->SetSelectedRange(gfx::Range(user_text_.size()));
@@ -3053,7 +3077,7 @@ void CommandBar::ShowMenuLabels() {
   const std::u16string title = MenuGroupLabel(menus, menu_path_.current());
   pill_->SetText(BarScopeLabel(BarScope::kMenu, label));
   pill_->SetVisible(true);
-  field_->SetPlaceholderText(BarScopePlaceholder(BarScope::kMenu, title));
+  field_->ShowPlaceholder(BarScopePlaceholder(BarScope::kMenu, title));
   hint_->SetVisible(false);
   field_->GetViewAccessibility().SetDescription(label + u". Backspace goes up a level.");
   field_->GetViewAccessibility().AnnouncePolitely(label);
@@ -3119,7 +3143,7 @@ void CommandBar::LeaveMenuGroup(bool all) {
     }
   }
   pill_->SetVisible(false);
-  field_->SetPlaceholderText(kPlaceholder);
+  field_->ShowPlaceholder(kPlaceholder);
   inline_.clear();
   field_->SetText(user_text_);
   field_->SetSelectedRange(gfx::Range(user_text_.size()));

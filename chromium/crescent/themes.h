@@ -137,6 +137,38 @@ inline SidebarTexture ParseSidebarTexture(std::string_view id) {
     if (id == SidebarTextureId(texture)) return texture;
   return SidebarTexture::kTheme;
 }
+// The command bar's edge (docs/manual/themes.md, "The command bar"): the words of the bar_line, bar_line_edge and bar_selection tokens. A Space's look stores the
+// first two under the same names.
+enum class BarLine { kNone, kSpectrum, kAccent, kColors };
+inline const char* BarLineId(BarLine line) {
+  switch (line) {
+    case BarLine::kSpectrum: return "spectrum";
+    case BarLine::kAccent: return "accent";
+    case BarLine::kColors: return "colors";
+    case BarLine::kNone: break;
+  }
+  return "none";
+}
+inline std::optional<BarLine> ParseBarLine(std::string_view id) {
+  for (BarLine line : {BarLine::kNone, BarLine::kSpectrum, BarLine::kAccent, BarLine::kColors})
+    if (id == BarLineId(line)) return line;
+  return std::nullopt;
+}
+enum class BarLineEdge { kTop, kAll };  // kAll: all round, in place of the outline
+inline const char* BarLineEdgeId(BarLineEdge edge) { return edge == BarLineEdge::kAll ? "all" : "top"; }
+inline std::optional<BarLineEdge> ParseBarLineEdge(std::string_view id) {
+  return id == "all" ? std::optional(BarLineEdge::kAll) : id == "top" ? std::optional(BarLineEdge::kTop) : std::nullopt;
+}
+enum class BarSelectionStyle { kFill, kEdge };  // kEdge: the selected row has an accent bar at its start as well
+// The colours of the line, from left to right: `count` of them, the others 0.
+struct BarLineColors {
+  std::array<PrismColor, config::kMaxTokenColors> color = {};
+  size_t count = 0;
+  bool operator==(const BarLineColors&) const = default;
+};
+// A Space's border that is the look's accent, whatever that is (ThemeSettings::bar_border; a colour of its own is opaque, so it is never this).
+inline constexpr PrismColor kBarBorderAccent = 0;
+
 inline bool ThemeHasScheme(Theme theme) {
   return theme == Theme::kAfterglow || theme == Theme::kMeridian || theme == Theme::kPalette;
 }
@@ -182,6 +214,8 @@ inline PrismColor EnsureContrast(PrismColor background, PrismColor text, double 
     background = Mix(background, toward, 0.05);
   return background;
 }
+// A contrast ratio for a sentence, rounded down to a tenth, so that one that falls short never reads as the one it needs: "2.9".
+inline std::string RatioText(double ratio) { return config::DecimalTokenText(static_cast<int>(ratio * 10) * 10); }
 inline std::string ToHex(PrismColor c) {
   constexpr std::string_view kDigits = "0123456789abcdef";
   std::string out = "#";
@@ -370,6 +404,11 @@ struct ThemeSettings {
   std::optional<int> chosen_glow = std::nullopt;
   std::optional<ThemeScheme> chosen_scheme = std::nullopt;
   std::optional<SidebarTexture> chosen_texture = std::nullopt;
+  // The command bar's edge, where the look has its own (the Space theme editor's "Command bar"); unset, the theme's.
+  std::optional<PrismColor> bar_border = std::nullopt;  // kBarBorderAccent: the accent
+  std::optional<BarLine> bar_line = std::nullopt;
+  BarLineColors bar_line_colors = {};  // with BarLine::kColors
+  std::optional<BarLineEdge> bar_line_edge = std::nullopt;
   // A Space's own look: its grain applies in every theme, not only Afterglow.
   bool space_look = false;
   bool operator==(const ThemeSettings&) const = default;
@@ -424,6 +463,11 @@ inline ThemeSettings DefaultThemeSettings(const ThemeRef& theme) {
   return s;
 }
 
+// The keys of a stored look that a person changes in an editor, each on its own (ThemeSettingsToStore, ThemeSettingsMergedInto).
+inline constexpr auto kLookBarColorKeys = std::to_array<const char*>({"bar_line_color1", "bar_line_color2", "bar_line_color3"});
+inline constexpr auto kLookKeys = std::to_array<const char*>({"preset", "custom1", "custom2", "custom3", "grain", "glow", "scheme", "texture", "bar_border", "bar_line",
+                                                              "bar_line_color1", "bar_line_color2", "bar_line_color3", "bar_line_edge"});
+
 inline ThemeSettings ThemeSettingsFromDict(const ThemeRef& theme, const base::DictValue* dict) {
   ThemeSettings s = DefaultThemeSettings(theme);
   if (!dict) return s;
@@ -445,6 +489,17 @@ inline ThemeSettings ThemeSettingsFromDict(const ThemeRef& theme, const base::Di
     const SidebarTexture read = ParseSidebarTexture(*word);
     if (*word == SidebarTextureId(read) || read != ThemeData(theme).texture) s.chosen_texture = read;
   }
+  // The command bar's edge. A word or a colour this version does not know counts as not set.
+  if (const auto* border = dict->FindString("bar_border")) s.bar_border = *border == "accent" ? std::optional(kBarBorderAccent) : themecolor::FromHex(*border);
+  if (const auto* line = dict->FindString("bar_line")) s.bar_line = ParseBarLine(*line);
+  if (s.bar_line == BarLine::kColors) {
+    for (const char* key : kLookBarColorKeys) {
+      const auto* hex = dict->FindString(key);
+      const auto color = hex ? themecolor::FromHex(*hex) : std::nullopt;
+      if (color) s.bar_line_colors.color[s.bar_line_colors.count++] = *color;
+    }
+  }
+  if (const auto* edge = dict->FindString("bar_line_edge")) s.bar_line_edge = ParseBarLineEdge(*edge);
   return s;
 }
 // What is stored for `s`: its shade or colours, and of grain, glow, scheme and texture only what is set (a texture of "theme" included).
@@ -458,6 +513,12 @@ inline base::DictValue ThemeSettingsToDict(const ThemeSettings& s) {
   if (s.chosen_glow) dict.Set("glow", *s.chosen_glow);
   if (s.chosen_scheme) dict.Set("scheme", ThemeSchemeId(*s.chosen_scheme));
   if (s.chosen_texture) dict.Set("texture", SidebarTextureId(*s.chosen_texture));
+  if (s.bar_border) dict.Set("bar_border", *s.bar_border == kBarBorderAccent ? std::string("accent") : themecolor::ToHex(*s.bar_border));
+  if (s.bar_line) dict.Set("bar_line", BarLineId(*s.bar_line));
+  if (s.bar_line == BarLine::kColors) {
+    for (size_t i = 0; i < s.bar_line_colors.count; ++i) dict.Set(kLookBarColorKeys[i], themecolor::ToHex(s.bar_line_colors.color[i]));
+  }
+  if (s.bar_line_edge) dict.Set("bar_line_edge", BarLineEdgeId(*s.bar_line_edge));
   // A theme of one's own: what a computer, or a Profile, that does not have it is told.
   if (!s.theme.built_in()) {
     dict.Set("rules", s.theme.foreign_rules.empty() ? std::string(ThemeId(s.theme.rules)) : s.theme.foreign_rules);
@@ -504,7 +565,7 @@ inline base::DictValue ThemeSettingsToStore(const ThemeSettings& s, const base::
   if (!stored || !ThemeMissing(s.theme)) return now;
   const base::DictValue before = ThemeSettingsToDict(ThemeSettingsFromDict(ThemeRefFromStored(s.theme.id, stored), stored));
   base::DictValue kept = stored->Clone();
-  for (const char* key : {"preset", "custom1", "custom2", "custom3", "grain", "glow", "scheme", "texture"}) {
+  for (const char* key : kLookKeys) {
     const base::Value* was = before.Find(key);
     const base::Value* is = now.Find(key);
     if (was && is ? *was == *is : was == is) continue;
@@ -521,7 +582,7 @@ inline base::DictValue ThemeSettingsMergedInto(const ThemeSettings& s, const bas
   const base::DictValue now = ThemeSettingsToDict(s);
   const base::DictValue before = ThemeSettingsToDict(ThemeSettingsFromDict(s.theme, stored));
   base::DictValue kept = stored->Clone();
-  for (const char* key : {"preset", "custom1", "custom2", "custom3", "grain", "glow", "scheme", "texture"}) {
+  for (const char* key : kLookKeys) {
     const base::Value* was = before.Find(key);
     const base::Value* is = now.Find(key);
     const bool same = was && is ? *was == *is : was == is;
@@ -654,6 +715,11 @@ enum class ToolbarStyle {
 };
 enum class SeedVariant { kTonalSpot, kNeutral };
 enum class SidebarFill { kFacets, kGradient };
+// Where the command bar's outline is from: the rules' own, a colour of the theme's file or the Space's, or the rules' own because that colour does not show
+// (kBarOutlineContrast).
+enum class BarOutlineFrom { kRules, kChosen, kRefused };
+// The least contrast a chosen outline has with the sidebar behind the bar.
+inline constexpr double kBarOutlineContrast = 3.0;
 
 struct ThemeTokens {
   Theme theme = Theme::kPrism;
@@ -685,6 +751,17 @@ struct ThemeTokens {
   bool panel_chamfer = false;  // cut corners instead of rounded ones (no theme uses them since Prism went rounded, 2026-11-25)
   int panel_radius = 12;
   bool panel_hairline = false;  // Prism spectral / Eclipse accent hairline
+  // The command bar's edge and selected row (ResolveBarLook). Its colours besides are the panel's.
+  PrismColor bar_outline = 0;
+  int bar_outline_width = 100;  // hundredths of a point, as the file's decimal is read; 0: no outline
+  BarLine bar_line = BarLine::kNone;
+  BarLineColors bar_line_colors;  // from left to right; the accent for kAccent, the spectrum at its start, middle and end for kSpectrum
+  int bar_line_width = 150;  // hundredths of a point
+  BarLineEdge bar_line_edge = BarLineEdge::kTop;
+  int bar_radius = 12;
+  BarSelectionStyle bar_selection = BarSelectionStyle::kFill;
+  BarOutlineFrom bar_outline_from = BarOutlineFrom::kRules;
+  std::optional<PrismColor> bar_outline_chosen;  // the one the theme or the Space asks for, drawn or refused
   // Web contents framing: every theme shows the page as a rounded card so it
   // never sits as a square corner inside the rounded window, unless the
   // Profile's page frame says otherwise (crescent/page_frame.h).
@@ -699,6 +776,16 @@ struct ThemeTokens {
 // Lays the theme's [tokens], then [tokens.dark] or [tokens.light], over what the rules worked out. Where a token would break one of the contrast rules those
 // rules keep, the rule wins. `colours_picked`: the look has colours the person chose, which win over the theme's colour tokens (its other tokens still apply).
 void ApplyThemeTokens(const ThemeDefinition& data, bool colours_picked, ThemeTokens* tokens);
+// Settles the command bar's edge, after ApplyThemeTokens: what the look chose, else what the theme wrote, else what the rules draw (Prism's faint white outline and
+// spectrum, Eclipse's accent line and accent bar, the panel's own line and radius for the others). A look's own colours win over the theme's colour tokens here too.
+void ResolveBarLook(const ThemeDefinition& data, const ThemeSettings& s, ThemeTokens* tokens);
+// Draws the outline that was chosen where it shows on the sidebar, else the rules' own (`tokens` as they are painted: again after an accessibility setting).
+void SettleBarOutline(ThemeTokens* tokens);
+// The outline a theme writes for the mode, if any: [tokens.dark] or [tokens.light] over [tokens].
+std::optional<PrismColor> WrittenBarOutline(const ThemeDefinition& data, bool dark);
+// The contrast of `outline`, drawn on the bar of `tokens`, with the middle of the sidebar as it is painted (SidebarColorAt, theme_checks.h), which
+// stands for the colour behind the bar.
+double BarOutlineContrast(PrismColor outline, const ThemeTokens& tokens);
 // Sets each colour in `colours` on the field it names (what the palette rules work out, config::PaletteTokens).
 void ApplyColorTokens(const std::vector<config::TokenValue>& colours, ThemeTokens* tokens);
 
@@ -1054,6 +1141,7 @@ inline ThemeTokens ResolveThemeWith(const ThemeDefinition& data, const ThemePres
   if (t.texture == SidebarTexture::kFacets) t.sidebar_fill = SidebarFill::kFacets;
   if (s.space_look) t.grain_alpha = grain * 255 * 26 / (100 * 100);
   ApplyThemeTokens(data, s.custom1.has_value(), &t);
+  ResolveBarLook(data, s, &t);
   return t;
 }
 inline ThemeTokens ResolveTheme(const ThemeSettings& s, bool system_dark) {
@@ -1093,7 +1181,8 @@ inline std::optional<Theme> ThemeForImportSources(bool arc, bool dia) {
 // Accessibility › Display). Reduce Transparency drops the grain, glow,
 // facets and texture overlays and makes every translucent surface opaque
 // over the sidebar. Increase Contrast brings dimmed text up to full text colour,
-// strengthens separators and picks the most readable ink on selections.
+// strengthens separators, picks the most readable ink on selections and draws the
+// command bar's outline twice as wide.
 inline PrismColor OpaqueOver(PrismColor background, PrismColor color) {
   return themecolor::A(color) == 0xFF ? color
       : themecolor::Mix(background, color, themecolor::A(color) / 255.0);
@@ -1111,6 +1200,7 @@ inline ThemeTokens AdjustThemeForAccessibility(ThemeTokens tokens, bool reduce_t
                               &tokens.panel_button, &tokens.toolbar, &tokens.omnibox, &tokens.omnibox_hover})
       *color = OpaqueOver(base, *color);
   }
+  const bool contrast_before = tokens.increase_contrast;
   tokens.increase_contrast = increase_contrast;
   if (increase_contrast) {
     tokens.text_dim = tokens.text;
@@ -1122,6 +1212,14 @@ inline ThemeTokens AdjustThemeForAccessibility(ThemeTokens tokens, bool reduce_t
     tokens.panel_line = themecolor::WithAlpha(tokens.panel_text, 0xA0);
     tokens.tab_selected_text = themecolor::InkOn(OpaqueOver(tokens.sidebar_top | 0xFF000000u, tokens.tab_selected));
     tokens.panel_selected_text = themecolor::InkOn(OpaqueOver(tokens.panel | 0xFF000000u, tokens.panel_selected));
+    if (!contrast_before) tokens.bar_outline_width *= 2;
+  }
+  // The panel and its line are others now, and with them what the outline is seen on, and what the rules draw.
+  if (reduce_transparency || increase_contrast) SettleBarOutline(&tokens);
+  if (reduce_transparency) {
+    // Last: Increase Contrast's line is see-through.
+    tokens.bar_outline = OpaqueOver(tokens.panel, tokens.bar_outline);
+    for (size_t i = 0; i < tokens.bar_line_colors.count; ++i) tokens.bar_line_colors.color[i] = OpaqueOver(tokens.panel, tokens.bar_line_colors.color[i]);
   }
   return tokens;
 }

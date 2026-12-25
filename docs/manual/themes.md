@@ -52,7 +52,7 @@ This draws the theme in the folder `themes/harbor/`, or one of the five by its n
 * **The pictures** are drawings of a window, 960 by 600, with sample words: the sidebar with a row under the pointer and a selected one, a page with its bar, the command bar, and a small pop-up window, the only kind that has a toolbar. Nothing of yours is in them: no tab, no address, no Space. The page is plain paper, since a page's colours are its site's. You get a light and a dark picture, or one if the theme has one mode only. The command prints where they are.
 * **Where they go.** To a new folder in your temporary folder, or with `--out <folder>` to a folder that is there, as `harbor-light.png` and `harbor-dark.png`. The command never writes over a file: if one of the two names is taken, it ends with exit code 2 and draws nothing. Both pictures are written under private names first, so nearly all that can go wrong leaves neither. If something takes the second name at the very last moment, the first picture stays, and the message says which one is there and which is not. The paths it prints are those of the folder itself, also when you named a link to it.
 * **The contrast checks** are the ones that the themes that come with Crescent are held to: how well the words of the sidebar, the toolbar, the page bar and the command bar can be read on what is behind them, and whether the selected tab and the page bar stand out. In the sidebar the worst place counts, between the colours of its gradient and in the glow too, since a tab can be anywhere. A command bar that you can see through is measured over the plain page of the picture; over a dark or colourful page it can be harder to read. Texture, facets and grain are not in the numbers. Each line gives the ratio and what it needs. The command ends with exit code 1 when one fails. You can choose the theme all the same.
-* **What is drawn.** The files as they are now, with the theme's default shade and with the texture, grain and glow that the file asks for. Changes you made in Settings are left out, and so are **Reduce transparency** and **Increase contrast** of your system. The line at the edge of a panel is drawn more simply than in a window.
+* **What is drawn.** The files as they are now, with the theme's default shade and with the texture, grain and glow that the file asks for. Changes you made in Settings are left out, and so are **Reduce transparency** and **Increase contrast** of your system. The command bar has the border, line and corners that a window gives it.
 * **A theme with a mistake** that does not load is not drawn: the command says what is wrong. The last good version, which a window may still show, is not drawn in its place. Warnings are printed after the checks.
 * **Only what it needs is read:** the theme's own folder, and those of the themes it is based on. Another theme that is on a drive that does not answer does not hold it up.
 * One look is drawn at a time. A second one meanwhile gets `busy`. A look that takes more than ten seconds ends with `timeout`, for example when the theme is on a network drive that does not answer. The next one can start at once, unless two are stuck like that: then you get `busy` until one of them ends.
@@ -163,6 +163,14 @@ A colour may also be written `"#rrggbbaa"` to be see-through.
 | `panel_chamfer` | `true` or `false` |
 | `panel_radius` | number, 0 to 32 |
 | `panel_hairline` | `true` or `false` |
+| `bar_outline` | colour |
+| `bar_outline_width` | number, 0 to 3 |
+| `bar_line` | `spectrum`, `accent`, `colors` or `none` |
+| `bar_line_colors` | list of 1 to 3 colours |
+| `bar_line_width` | number, 0.5 to 4 |
+| `bar_line_edge` | `top` or `all` |
+| `bar_radius` | number, 0 to 32 |
+| `bar_selection` | `fill` or `edge` |
 | `content_inset` | number, 0 to 32 |
 | `content_radius` | number, 0 to 32 |
 | `seed` | colour |
@@ -175,6 +183,35 @@ A colour may also be written `"#rrggbbaa"` to be see-through.
 
 A colour you pick wins over the theme's colour tokens. Where a Space (or the Profile) has colours of its own, from the theme editor, Shuffle or an Arc import, none of the theme's colour tokens apply to it; its numbers, `true`/`false` values and words still do. Choosing one of the theme's shades again brings the colour tokens back.
 
+### The command bar
+
+The command bar has the look of the Space that the window shows, not of the Profile. In a private window, a Guest window and Little Crescent it has the Profile's own theme, whichever Space your other windows show. The edge of its panel is a thin border (the outline), and a coloured line along the top. These tokens set both, for every Space on the theme. Write only the ones you want: with none, the bar looks as the theme's rules draw it.
+
+| Token | What it sets | Without it |
+| --- | --- | --- |
+| `bar_outline` | the border's colour | `panel_line`; with Prism, white at 16% |
+| `bar_outline_width` | how wide the border is, in points. `0` draws none | `1` |
+| `bar_line` | the line: `spectrum` (Prism's colours), `accent`, `colors` (your own) or `none` | with Prism `spectrum`, with Eclipse `accent`, otherwise `none` |
+| `bar_line_colors` | one to three colours for `bar_line = "colors"`. The first is at the left end, the last at the right, also where text runs from right to left | none: the line then has the accent |
+| `bar_line_width` | how wide the line is, in points | `1.5` |
+| `bar_line_edge` | `top`, or `all`: the line runs all round, and the border is not drawn | `top` |
+| `bar_radius` | how round the bar's corners are | `panel_radius` |
+| `bar_selection` | the selected row: `fill`, or `edge`, which adds a bar in the accent at its start | with Eclipse `edge`, otherwise `fill` |
+
+```toml
+[tokens]
+bar_line = "colors"
+bar_line_colors = ["#ff7a59", "#7f6bff"]
+bar_line_edge = "all"
+bar_line_width = 2
+bar_radius = 20
+```
+
+* From this version on, `panel_hairline = false` also takes the line away from the command bar of a theme on Prism's or Eclipse's rules that does not say `bar_line`. Until now the bar did not look at it. A `bar_line` that is written wins, in the theme or in the one it is based on.
+* A number outside its range is set to the nearest one that is allowed, with a warning.
+* **A Space's own.** Choose **Command bar** at the top of a Space's theme editor. **Border** is the theme's, the accent or a colour. One that you pick is drawn also where the theme has `bar_outline_width = 0`, one point wide. **Line** is the theme's, the spectrum, the accent, up to three colours, or none. **Where** puts it along the top or all round. A small bar over them shows what you get (the command bar itself closes when you open the editor). If the Space is removed or moved while its editor is open, the editor closes. The choices are part of the Space's look: they stay when you choose another theme for the Space, they go with it when your Spaces sync, and **Save as Theme…** writes them as the tokens above. A computer with an older Crescent draws the theme's own edge. When the Space's look is changed or imported there, these choices are lost, on your other computers too. **Use Profile theme** removes them.
+* Where a Space has colours of its own, `bar_outline` and `bar_line_colors` of the theme do not apply, as for every other colour token. The widths and words do, and so does what the Space itself chose here.
+
 ### Readability comes first
 
 Some pairs of colours must stay readable. If your tokens would break one of these, Crescent adjusts the colour (or, if that is not enough, uses its own):
@@ -184,6 +221,7 @@ Some pairs of colours must stay readable. If your tokens would break one of thes
 | every theme | `page_bar` against white (dark) or black (light) | 7.5 : 1 |
 | every theme | `page_bar_text` on `page_bar` | 7 : 1 |
 | every theme | `page_bar_dim` and `page_bar_danger` on `page_bar` | 4.5 : 1 |
+| every theme | `bar_outline` against the sidebar behind the command bar | 3 : 1 |
 | Afterglow | `text` and `tab_text` on `sidebar_top` and `sidebar_bottom` | 7 : 1 light, 9 : 1 dark |
 | Afterglow | `panel_selected_text` on `panel_selected` | 4.6 : 1 |
 | Lumen | `tab_selected_text` on `tab_selected`, `panel_selected_text` on `panel_selected` | 4.6 : 1 |
@@ -193,9 +231,11 @@ Some pairs of colours must stay readable. If your tokens would break one of thes
 | palette | `tab_selected_text` on `tab_selected`, `panel_selected_text` on `panel_selected` | 4.6 : 1 |
 | palette | `tab_selected` against the sidebar | 1.15 : 1 |
 
+A `bar_outline` that falls short is not adjusted: the border that the rules draw takes its place. The same holds for a border that a Space chose. The reason is in `config-status.json` and in the warnings of `crescent theme look` for a theme, and in the theme editor for a Space. `crescent config check` does not measure it. It is measured as it is drawn, against the middle of the sidebar, and again with Reduce transparency. On Prism's rules the warning says whether it is about Spectrum or Mono. The border of the rules themselves, and the line, are not measured.
+
 With Afterglow, Meridian and palette rules a `sidebar_middle` is held to the same contrast as the top and bottom.
 
-These colours are always opaque. `text` comes first: where the sidebar cannot be adjusted for `tab_text` without making `text` hard to read, `tab_text` takes the colour of `text`. Nothing else is checked, so choose the rest with care: the sidebar's text and tab titles, for one, are checked only with Afterglow, Meridian and palette rules. Your computer's **Increase contrast** and **Reduce transparency** settings apply after your tokens.
+These colours are always opaque. `text` comes first: where the sidebar cannot be adjusted for `tab_text` without making `text` hard to read, `tab_text` takes the colour of `text`. Nothing else is checked, so choose the rest with care: the sidebar's text and tab titles, for one, are checked only with Afterglow, Meridian and palette rules. Your computer's **Increase contrast** and **Reduce transparency** settings apply after your tokens. Increase contrast makes the command bar's border twice as wide, and Reduce transparency makes a see-through border or line opaque.
 
 ### Eclipse's Pixel surfaces
 
@@ -338,6 +378,10 @@ A colour is `#rrggbb`. A colour that you can see through is `rgba(r, g, b, a)`. 
 | `--crescent-content-radius` | how round the page card is |
 | `--crescent-content-inset` | the margin around the page card |
 | `--crescent-scheme` | `dark` or `light` |
+| `--crescent-bar-outline` | the command bar's [border](#the-command-bar), also when its width is 0 |
+| `--crescent-bar-line-1` | the left end of its line. The three are see-through with no colour (`rgba(0, 0, 0, 0.000)`) when it has no line |
+| `--crescent-bar-line-2` | the middle of the line |
+| `--crescent-bar-line-3` | the right end of the line |
 | `--crescent-theme` | the name of the theme's rules, as a CSS string: `"prism"`, `"afterglow"`, `"lumen"`, `"eclipse"`, `"meridian"` or `"palette"`. A theme of your own says the rules it is built on, not its own name: a theme with `base = "afterglow"` says `"afterglow"` |
 
 A full page should paint with the page colours, not with the sidebar colours, which can be see-through. The empty page does: its two gradient colours are `--crescent-page-top` and `--crescent-page-bottom`.

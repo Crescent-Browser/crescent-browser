@@ -11,6 +11,7 @@
 #include <iostream>
 #include <map>
 #include <memory>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -385,9 +386,15 @@ void EveryToken() {
       FIELD(tab_selected_text), FIELD(tab_hover),         FIELD(tab_text),       FIELD(accent),        FIELD(accent_ink),     FIELD(panel),
       FIELD(panel_line),      FIELD(panel_text),          FIELD(panel_dim),      FIELD(panel_selected), FIELD(panel_selected_text), FIELD(panel_button),
       FIELD(panel_chamfer),   FIELD(panel_radius),        FIELD(panel_hairline), FIELD(content_inset), FIELD(content_radius), FIELD(seed),
-      FIELD(seed_variant),
+      FIELD(seed_variant),    FIELD(bar_outline),         FIELD(bar_outline_width), FIELD(bar_line),     FIELD(bar_line_width), FIELD(bar_line_edge),
+      FIELD(bar_radius),      FIELD(bar_selection),
 #undef FIELD
+      {"bar_line_colors", [](const ThemeTokens& t) { return t.bar_line_colors.count == 0 ? 0u : t.bar_line_colors.color[0]; }},
   };
+  // Fields that take another's value until they are written themselves.
+  const std::set<std::pair<std::string, std::string>> follows = {
+      {"panel_line", "bar_outline"}, {"panel_radius", "bar_radius"}, {"panel_hairline", "bar_line"}, {"panel_hairline", "bar_line_colors"},
+      {"accent", "bar_line_colors"}, {"bar_line", "bar_line_colors"}, {"bar_line_colors", "bar_line"}};
   size_t settable = 0;
   const ThemeTokens plain = Resolve(Theme::kEclipse, true, "ice");
   for (const auto& spec : specs) {
@@ -397,12 +404,13 @@ void EveryToken() {
     const auto it = field.find(name);
     Require(it != field.end(), "a field is known for " + name);
     if (it == field.end()) continue;
-    std::string value;
+    std::string value, beside;
     uint32_t want = 0;
     // Eclipse has only the page bar's rules; a page bar value must itself read.
     switch (spec.kind) {
       case crescent::config::TokenKind::kColor:
-        want = name == "page_bar" ? 0xFF050607u : name.starts_with("page_bar_") && name != "page_bar_hover" && name != "page_bar_line" ? 0xFFFEFDFCu : 0xFF123456u;
+        // The bar's outline has to show on Eclipse's black.
+        want = name == "bar_outline" ? 0xFFFEFDFCu : name == "page_bar" ? 0xFF050607u : name.starts_with("page_bar_") && name != "page_bar_hover" && name != "page_bar_line" ? 0xFFFEFDFCu : 0xFF123456u;
         value = "\"" + themecolor::ToHex(want) + "\"";
         break;
       case crescent::config::TokenKind::kNumber:
@@ -414,20 +422,86 @@ void EveryToken() {
         value = want ? "true" : "false";
         break;
       case crescent::config::TokenKind::kWord:
-        value = name == "toolbar_style" ? "\"hidden\"" : "\"tonal_spot\"";
-        want = name == "toolbar_style" ? static_cast<uint32_t>(crescent::ToolbarStyle::kHidden) : static_cast<uint32_t>(crescent::SeedVariant::kTonalSpot);
+        value = name == "toolbar_style"   ? "\"hidden\""
+                : name == "bar_line"      ? "\"spectrum\""
+                : name == "bar_line_edge" ? "\"all\""
+                : name == "bar_selection" ? "\"fill\""
+                                          : "\"tonal_spot\"";
+        want = name == "toolbar_style"   ? static_cast<uint32_t>(crescent::ToolbarStyle::kHidden)
+               : name == "bar_line"      ? static_cast<uint32_t>(crescent::BarLine::kSpectrum)
+               : name == "bar_line_edge" ? static_cast<uint32_t>(crescent::BarLineEdge::kAll)
+               : name == "bar_selection" ? static_cast<uint32_t>(crescent::BarSelectionStyle::kFill)
+                                         : static_cast<uint32_t>(crescent::SeedVariant::kTonalSpot);
+        break;
+      case crescent::config::TokenKind::kDecimal:
+        want = 250;
+        value = "2.5";
+        break;
+      case crescent::config::TokenKind::kColors:
+        want = 0xFF123456u;
+        value = "[\"#123456\", \"#654321\"]";
+        beside = "bar_line = \"colors\"\n";
         break;
     }
-    const ThemeRef theme = Install("eclipse", "[shades.ice]\nprimary = \"#7FD4FF\"\n[tokens]\n" + name + " = " + value + "\n");
+    const ThemeRef theme = Install("eclipse", "[shades.ice]\nprimary = \"#7FD4FF\"\n[tokens]\n" + name + " = " + value + "\n" + beside);
     const ThemeTokens got = Resolve(theme, true, "ice");
     Require(it->second(got) == want, name + " is set");
     for (const auto& [other, read] : field) {
       // A page bar colour may take the others of its rule with it.
-      if (other == name || (name.starts_with("page_bar") && other.starts_with("page_bar"))) continue;
+      if (other == name || (name.starts_with("page_bar") && other.starts_with("page_bar")) || follows.contains({name, other})) continue;
       Require(read(got) == read(plain), name + " leaves " + other + " alone");
     }
   }
   Require(settable == field.size(), "every settable token was tried: " + std::to_string(settable));
+}
+
+// A bar_outline that does not show on the theme's own sidebar is left out, and the theme's line in config-status.json and Settings says so.
+void BarOutline() {
+  Folder folder;
+  const std::string meridian = "name = \"T\"\nbase = \"meridian\"\n";
+  folder.Write("bright", meridian + "[tokens.dark]\nbar_outline = \"#ffffff\"\n[tokens.light]\nbar_outline = \"#000000\"\n");
+  folder.Write("faint", meridian + "[tokens]\nbar_outline = \"#808080\"\n");
+  folder.Write("plain", meridian);
+  const crescent::ShippedThemes shipped = crescent::ReadShippedThemes(crescent::ShippedDefaultsForTesting());
+  crescent::UserThemeFiles own = crescent::ReadUserThemes(folder.Config(), shipped.files);
+  Require(own.statuses.size() == 3 && own.statuses[0].warnings.empty() && own.statuses[2].warnings.empty(), "an outline that shows, and none, say nothing");
+  Require(own.statuses.size() == 3 && own.statuses[1].error.empty() && own.statuses[1].warnings.size() == 1 &&
+              own.statuses[1].warnings[0].starts_with("bar_outline stands out from the sidebar by only 2.") &&
+              own.statuses[1].warnings[0].ends_with(": the theme's default outline is drawn there"),
+          "one line for one that does not: " + (own.statuses.size() == 3 && !own.statuses[1].warnings.empty() ? own.statuses[1].warnings[0] : std::string()));
+  const crescent::OneTheme one = crescent::ReadOneTheme(folder.Config(), base::FilePath(), shipped.files, "faint", [](const base::FilePath&) { return true; });
+  Require(own.statuses.size() == 3 && one.status.warnings == own.statuses[1].warnings, "crescent theme look says the same");
+  // Prism is looked at in Spectrum and in Mono, and every theme with Reduce Transparency too.
+  const auto warning_of = [&](const std::string& text) {
+    Folder alone;
+    alone.Write("one", text);
+    const auto statuses = crescent::ReadUserThemes(alone.Config(), shipped.files).statuses;
+    return statuses.size() != 1 || statuses[0].warnings.size() > 1 ? std::string("?") : statuses[0].warnings.empty() ? std::string() : statuses[0].warnings[0];
+  };
+  const std::string prism = "name = \"One\"\nbase = \"prism\"\n[tokens]\n";
+  std::string only_one, both;
+  for (int grey = 0x40; grey <= 0x90; ++grey) {
+    const PrismColor colour = crescent::PrismRGB(grey, grey, grey);
+    crescent::ThemeSettings look = crescent::DefaultThemeSettings(Theme::kPrism);
+    const bool spectrum = crescent::BarOutlineContrast(colour, crescent::ResolveTheme(look, true)) >= 3;
+    look.prism_mode = crescent::AppearanceMode::kMono;
+    const bool mono = crescent::BarOutlineContrast(colour, crescent::ResolveTheme(look, true)) >= 3;
+    const std::string warning = warning_of(prism + "bar_outline = \"" + crescent::themecolor::ToHex(colour) + "\"\n");
+    if (spectrum && mono) Require(warning.empty(), "an outline that shows in both: " + warning);
+    if (spectrum != mono) {
+      only_one = warning;
+      Require(warning.ends_with(std::string(spectrum ? " in Mono" : " in Spectrum") + ": the theme's default outline is drawn there"), "the one it does not show in: " + warning);
+    }
+    if (!spectrum && !mono) both = warning;
+  }
+  Require(!only_one.empty() && both.ends_with(" in Spectrum, and too little in 1 other look: the theme's default outline is drawn there"), "one of the two, and both: " + both);
+  const std::string reduced = warning_of("name = \"One\"\nbase = \"eclipse\"\n[tokens]\nsidebar_top = \"#ffffff\"\nsidebar_bottom = \"#000000\"\npanel = \"#00000000\"\n"
+                                         "bar_outline = \"#000000a6\"\n");
+  Require(reduced.starts_with("bar_outline stands out from the sidebar by only 1.7 to 1") && reduced.find(" with Reduce transparency") != std::string::npos,
+          "one that shows only while the panel is see-through: " + reduced);
+  crescent::SetUserThemes(std::move(own.themes));
+  const ThemeTokens drawn = Resolve(Ref("faint"), true);
+  Require(drawn.bar_outline == drawn.panel_line && Resolve(Ref("bright"), true).bar_outline == 0xFFFFFFFFu, "and the theme's default is drawn");
 }
 
 // A token never takes the Space's texture, grain or glow, and never breaks a contrast rule.
@@ -978,6 +1052,7 @@ int main(int argc, char** argv) {
   ReadWhileFilesAreStuck();
   crescent::LoadShippedThemesForTesting();
   EveryToken();
+  BarOutline();
   TokenLimits();
   PickedColours();
   InheritedPixel();
