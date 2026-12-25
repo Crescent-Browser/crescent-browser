@@ -35,7 +35,7 @@ namespace crescent {
 
 // How many starts in a row brought a Profile's session back and then stopped before
 // they had lasted: kStartLasted, and longer while restored pages are still loading
-// in the background. A start that lasts, and a quit, end the row.
+// in the background, for five minutes at most. A start that lasts, and a quit, end the row.
 inline constexpr char kQuickStopsPref[] = "crescent.quick_stops";
 inline constexpr base::TimeDelta kStartLasted = base::Seconds(60);
 inline constexpr bool AsksBeforeReopening(int quick_stops) { return quick_stops >= 3; }

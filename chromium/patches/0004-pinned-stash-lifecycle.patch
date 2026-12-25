@@ -1111,10 +1111,10 @@ index 70e4f616b8..efb52b0a2f 100644
            (exit_type == ExitType::kCrashed ||
             exit_type == ExitType::kForcedShutdown));
 diff --git a/chrome/browser/sessions/exit_type_service.cc b/chrome/browser/sessions/exit_type_service.cc
-index 5b36888d9f..39e99e36c1 100644
+index 5b36888d9f..2294f35924 100644
 --- a/chrome/browser/sessions/exit_type_service.cc
 +++ b/chrome/browser/sessions/exit_type_service.cc
-@@ -4,9 +4,12 @@
+@@ -4,15 +4,19 @@
  
  #include "chrome/browser/sessions/exit_type_service.h"
  
@@ -1127,7 +1127,14 @@ index 5b36888d9f..39e99e36c1 100644
  #include "build/build_config.h"
  #include "chrome/browser/lifetime/browser_shutdown.h"
  #include "chrome/browser/profiles/profile.h"
-@@ -20,10 +23,13 @@
+ #include "chrome/browser/sessions/exit_type_service_factory.h"
+ #include "chrome/browser/sessions/session_restore.h"
+ #include "chrome/browser/sessions/session_service.h"
++#include "chrome/browser/sessions/session_service_factory.h"
+ #include "chrome/browser/sessions/session_service_utils.h"
+ #include "chrome/browser/ui/browser_init_state.h"
+ #include "chrome/browser/ui/browser_window.h"
+@@ -20,10 +24,13 @@
  #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
  #include "chrome/browser/ui/browser_window/public/create_browser_window.h"
  #include "chrome/browser/ui/browser_window/public/profile_browser_collection.h"
@@ -1141,7 +1148,7 @@ index 5b36888d9f..39e99e36c1 100644
  
  namespace {
  
-@@ -32,6 +38,13 @@ constexpr char kPrefExitTypeCrashed[] = "Crashed";
+@@ -32,6 +39,13 @@ constexpr char kPrefExitTypeCrashed[] = "Crashed";
  constexpr char kPrefExitTypeNormal[] = "Normal";
  constexpr char kPrefExitTypeForcedShutdown[] = "SessionEnded";
  
@@ -1155,8 +1162,15 @@ index 5b36888d9f..39e99e36c1 100644
  // Converts the `kSessionExitType` pref to the corresponding EXIT_TYPE.
  ExitType SessionTypePrefValueToExitType(const std::string& value) {
    if (value == kPrefExitTypeForcedShutdown) {
-@@ -82,8 +95,11 @@ class ExitTypeService::BrowserTabObserverImpl
-             WindowTypeForBrowserType(browser->GetType()))) {
+@@ -77,13 +91,16 @@ class ExitTypeService::BrowserTabObserverImpl
+ 
+   // BrowserCollectionObserver:
+   void OnBrowserCreated(BrowserWindowInterface* browser) override {
++    // Crescent: a page's popup is not the person going on.
+     if (BrowserInitState::From(browser)->omit_from_session_restore() ||
+-        !SessionService::IsRelevantWindowType(
+-            WindowTypeForBrowserType(browser->GetType()))) {
++        browser->GetType() != BrowserWindowInterface::TYPE_NORMAL) {
        return;
      }
 -    if (BrowserInitState::From(browser)->create_params().creation_source !=
@@ -1169,7 +1183,7 @@ index 5b36888d9f..39e99e36c1 100644
        // Ideally this would call directly to `service_`, but at the time this
        // is called it is too early to do that. So, this waits for the first tab
        // to be added.
-@@ -137,6 +153,8 @@ ExitTypeService::~ExitTypeService() {
+@@ -137,6 +154,8 @@ ExitTypeService::~ExitTypeService() {
    if (!waiting_for_user_to_ack_crash_) {
      SetCurrentSessionExitType(ExitType::kClean);
    }
@@ -1178,7 +1192,7 @@ index 5b36888d9f..39e99e36c1 100644
  }
  
  // static
-@@ -204,7 +222,71 @@ ExitTypeService::ExitTypeService(Profile* profile)
+@@ -204,7 +223,90 @@ ExitTypeService::ExitTypeService(Profile* profile)
                                    kPrefExitTypeCrashed);
    if (waiting_for_user_to_ack_crash_) {
      browser_tab_observer_ = std::make_unique<BrowserTabObserverImpl>(this);
@@ -1226,6 +1240,7 @@ index 5b36888d9f..39e99e36c1 100644
 +  // restored may be what stops the browser. The mark that this run has not ended
 +  // ("Crashed") goes to the disk with it, not up to ten seconds later.
 +  crescent_counted_ = true;
++  crescent_pages_until_ = base::TimeTicks::Now() + base::Minutes(5);
 +  PrefService* const prefs = profile_->GetPrefs();
 +  prefs->SetInteger(crescent::kQuickStopsPref,
 +                    prefs->GetInteger(crescent::kQuickStopsPref) + 1);
@@ -1236,8 +1251,26 @@ index 5b36888d9f..39e99e36c1 100644
 +                     base::Unretained(this)));
 +}
 +
++void ExitTypeService::CrescentRestoreCancelled() {
++  restore_subscription_ = {};
++  browser_tab_observer_ = std::make_unique<BrowserTabObserverImpl>(this);
++  profile_->set_restored_last_session(false);
++  if (waiting_for_user_to_ack_crash_) {
++    return;
++  }
++  last_session_exit_type_ = ExitType::kCrashed;
++  waiting_for_user_to_ack_crash_ = true;
++  if (SessionService* service =
++          SessionServiceFactory::GetForProfileIfExisting(profile_)) {
++    service->CrescentStopSavingUntilRestored();
++  }
++}
++
 +void ExitTypeService::CrescentEndRowOnceLasted() {
-+  if (waiting_for_user_to_ack_crash_ || SessionRestore::CrescentIsLoadingTabs()) {
++  // Not for ever: a page may load without end.
++  const bool loading = SessionRestore::CrescentIsLoadingTabs() &&
++                       base::TimeTicks::Now() < crescent_pages_until_;
++  if (waiting_for_user_to_ack_crash_ || loading) {
 +    crescent_lasted_timer_.Start(
 +        FROM_HERE, base::Seconds(10),
 +        base::BindOnce(&ExitTypeService::CrescentEndRowOnceLasted,
@@ -1251,7 +1284,7 @@ index 5b36888d9f..39e99e36c1 100644
  
  void ExitTypeService::CheckUserAckedCrash() {
 diff --git a/chrome/browser/sessions/exit_type_service.h b/chrome/browser/sessions/exit_type_service.h
-index 18f458a611..0496dd42e5 100644
+index 18f458a611..047a364c5b 100644
 --- a/chrome/browser/sessions/exit_type_service.h
 +++ b/chrome/browser/sessions/exit_type_service.h
 @@ -12,6 +12,7 @@
@@ -1262,7 +1295,7 @@ index 18f458a611..0496dd42e5 100644
  #include "components/keyed_service/core/keyed_service.h"
  
  class Profile;
-@@ -104,6 +105,21 @@ class ExitTypeService : public KeyedService {
+@@ -104,6 +105,25 @@ class ExitTypeService : public KeyedService {
      return waiting_for_user_to_ack_crash_;
    }
  
@@ -1280,11 +1313,15 @@ index 18f458a611..0496dd42e5 100644
 +  // has the session saved again after a crash, once the restore is done.
 +  void CrescentWillRestore(bool pins_only);
 +  void CrescentRestoreBegan() { OnTabAddedToNonStartupBrowser(); }
++  // Crescent: the window it was for closed while the session was being read. The
++  // Profile is as after a crash: its last session comes with the next window, and
++  // nothing is saved over it until then.
++  void CrescentRestoreCancelled();
 +
    void SetLastSessionExitTypeForTest(ExitType type) {
      last_session_exit_type_ = type;
    }
-@@ -137,6 +153,10 @@ class ExitTypeService : public KeyedService {
+@@ -137,6 +157,10 @@ class ExitTypeService : public KeyedService {
      return browser_tab_observer_.get() != nullptr;
    }
  
@@ -1295,7 +1332,7 @@ index 18f458a611..0496dd42e5 100644
    // Called once session restore completes.
    void OnSessionRestoreDone(Profile* profile, int tabs_restored);
  
-@@ -168,6 +188,13 @@ class ExitTypeService : public KeyedService {
+@@ -168,6 +192,14 @@ class ExitTypeService : public KeyedService {
  
    // Callbacks run once the user acknowledges the crash.
    std::vector<base::OnceClosure> crash_ack_callbacks_;
@@ -1306,14 +1343,15 @@ index 18f458a611..0496dd42e5 100644
 +  bool crescent_counted_ = false;
 +  bool crescent_copied_ = false;
 +  base::OneShotTimer crescent_lasted_timer_;
++  base::TimeTicks crescent_pages_until_;
  };
  
  #endif  // CHROME_BROWSER_SESSIONS_EXIT_TYPE_SERVICE_H_
 diff --git a/chrome/browser/sessions/session_restore.cc b/chrome/browser/sessions/session_restore.cc
-index 5d9598ac08..4ffd1051f4 100644
+index 5d9598ac08..c013478858 100644
 --- a/chrome/browser/sessions/session_restore.cc
 +++ b/chrome/browser/sessions/session_restore.cc
-@@ -2,8 +2,18 @@
+@@ -2,15 +2,29 @@
  // Use of this source code is governed by a BSD-style license that can be
  // found in the LICENSE file.
  
@@ -1331,8 +1369,11 @@ index 5d9598ac08..4ffd1051f4 100644
 +
  #include <stddef.h>
  
++#include "base/logging.h"
++#include "base/timer/timer.h"
++
  #include <algorithm>
-@@ -11,6 +21,7 @@
+ #include <iterator>
  #include <list>
  #include <map>
  #include <memory>
@@ -1340,7 +1381,7 @@ index 5d9598ac08..4ffd1051f4 100644
  #include <set>
  #include <string>
  #include <string_view>
-@@ -53,6 +64,7 @@
+@@ -53,6 +67,7 @@
  #include "chrome/browser/search/search.h"
  #include "chrome/browser/sessions/app_session_service.h"
  #include "chrome/browser/sessions/app_session_service_factory.h"
@@ -1348,7 +1389,7 @@ index 5d9598ac08..4ffd1051f4 100644
  #include "chrome/browser/sessions/session_restore_delegate.h"
  #include "chrome/browser/sessions/session_restore_metrics.h"
  #include "chrome/browser/sessions/session_service.h"
-@@ -151,15 +163,22 @@ using RestoredTab = SessionRestoreDelegate::RestoredTab;
+@@ -151,15 +166,22 @@ using RestoredTab = SessionRestoreDelegate::RestoredTab;
  
  namespace {
  
@@ -1377,27 +1418,29 @@ index 5d9598ac08..4ffd1051f4 100644
  }
  
  // Records the difference in the number of tabs and windows for a given type.
-@@ -339,7 +358,9 @@ class SessionRestoreImpl : public BrowserCollectionObserver {
+@@ -339,7 +361,10 @@ class SessionRestoreImpl : public BrowserCollectionObserver {
                       bool restore_browser,
                       bool log_event,
                       bool is_foreign_session_restore,
 -                     const StartupTabs& startup_tabs)
 +                     const StartupTabs& startup_tabs,
 +                     bool pins_only = false,
-+                     bool today_only = false)
++                     bool today_only = false,
++                     bool quietly = false)
        : profile_(profile),
          browser_(browser),
          synchronous_(synchronous),
-@@ -349,6 +370,8 @@ class SessionRestoreImpl : public BrowserCollectionObserver {
+@@ -349,6 +374,9 @@ class SessionRestoreImpl : public BrowserCollectionObserver {
          restore_apps_(restore_apps),
          restore_browser_(restore_browser),
          is_foreign_session_restore_(is_foreign_session_restore),
 +        pins_only_(pins_only),
 +        today_only_(today_only),
++        quietly_(quietly),
          startup_tabs_(startup_tabs),
          active_window_id_(SessionID::InvalidValue()),
          restore_started_(base::TimeTicks::Now()) {
-@@ -370,6 +393,12 @@ class SessionRestoreImpl : public BrowserCollectionObserver {
+@@ -370,6 +398,12 @@ class SessionRestoreImpl : public BrowserCollectionObserver {
          KeepAliveOrigin::SESSION_RESTORE, KeepAliveRestartOption::DISABLED);
      profile_keep_alive_ = std::make_unique<ScopedProfileKeepAlive>(
          profile, ProfileKeepAliveOrigin::kBrowserWindow);
@@ -1410,7 +1453,20 @@ index 5d9598ac08..4ffd1051f4 100644
    }
  
    bool synchronous() const { return synchronous_; }
-@@ -544,6 +573,14 @@ class SessionRestoreImpl : public BrowserCollectionObserver {
+@@ -403,6 +437,12 @@ class SessionRestoreImpl : public BrowserCollectionObserver {
+       provider->on_registry_ready().Post(
+           FROM_HERE, base::BindOnce(&SessionRestoreImpl::WebAppRegistryReady,
+                                     weak_factory_.GetWeakPtr()));
++
++      // Crescent: a registry that cannot be read never says that it is ready.
++      registry_timer_.Start(
++          FROM_HERE, base::Seconds(10),
++          base::BindOnce(&SessionRestoreImpl::CrescentGoOnWithoutWebApps,
++                         base::Unretained(this)));
+     }
+ 
+     if (synchronous_) {
+@@ -544,6 +584,14 @@ class SessionRestoreImpl : public BrowserCollectionObserver {
      // decide whether the last in-flight restore has completed.
      GetActiveSessionRestorers().erase(this);
  
@@ -1425,7 +1481,19 @@ index 5d9598ac08..4ffd1051f4 100644
      // Restores of a session from another device are not restores of this
      // profile's own session, and are not reported to observers.
      if (is_foreign_session_restore_) {
-@@ -636,6 +673,157 @@ class SessionRestoreImpl : public BrowserCollectionObserver {
+@@ -566,6 +614,11 @@ class SessionRestoreImpl : public BrowserCollectionObserver {
+       if (log_event_) {
+         LogSessionServiceRestoreCanceledEvent(profile_);
+       }
++      // Crescent: the last session is still to come back.
++      if (ExitTypeService* exit_type_service =
++              ExitTypeService::GetInstanceForProfile(profile_)) {
++        exit_type_service->CrescentRestoreCancelled();
++      }
+       delete this;
+     }
+   }
+@@ -636,6 +689,157 @@ class SessionRestoreImpl : public BrowserCollectionObserver {
      return browser;
    }
  
@@ -1583,7 +1651,44 @@ index 5d9598ac08..4ffd1051f4 100644
    // We typically want to restore windows in order of creation.
    void SortWindowsByWindowId() {
      std::sort(windows_.begin(), windows_.end(),
-@@ -768,6 +956,12 @@ class SessionRestoreImpl : public BrowserCollectionObserver {
+@@ -651,6 +855,9 @@ class SessionRestoreImpl : public BrowserCollectionObserver {
+       SessionID active_window_id,
+       sessions::CommandStorageReadStatus status,
+       sessions::SessionReplayResult replay_result) {
++    if (for_apps && without_web_apps_) {
++      return;
++    }
+ #if BUILDFLAG(IS_CHROMEOS)
+     ash::BootTimesRecorder::Get()->AddLoginTimeMarker(
+         "SessionRestore-GotSession", false);
+@@ -700,7 +907,26 @@ class SessionRestoreImpl : public BrowserCollectionObserver {
+     ProcessSessionWindowsIfReady();
+   }
+ 
++  // Crescent: the tabs do not wait any longer; web app windows stay away.
++  void CrescentGoOnWithoutWebApps() {
++    if (web_app_registry_ready_) {
++      return;
++    }
++    LOG(WARNING) << "Session restore: no web app registry; without its windows";
++    without_web_apps_ = true;
++    std::erase_if(windows_, [](const auto& window) {
++      return window->type == sessions::SessionWindow::TYPE_APP ||
++             window->type == sessions::SessionWindow::TYPE_APP_POPUP;
++    });
++    got_app_windows_ = true;
++    web_app_registry_ready_ = true;
++    ProcessSessionWindowsIfReady();
++  }
++
+   void WebAppRegistryReady() {
++    if (without_web_apps_) {
++      return;
++    }
+     CHECK_EQ(web_app_registry_ready_, false, base::NotFatalUntil::M163);
+     CHECK(restore_apps_, base::NotFatalUntil::M163);
+     web_app_registry_ready_ = true;
+@@ -768,6 +994,12 @@ class SessionRestoreImpl : public BrowserCollectionObserver {
                                      read_error_);
      }
      RecordTabWindowDiff(profile_, counts);
@@ -1596,7 +1701,7 @@ index 5d9598ac08..4ffd1051f4 100644
      SessionRestore::on_session_restored_callbacks()->Notify(
          profile_, static_cast<int>(restored_tabs.size()));
      return result;
-@@ -813,10 +1007,23 @@ class SessionRestoreImpl : public BrowserCollectionObserver {
+@@ -813,10 +1045,23 @@ class SessionRestoreImpl : public BrowserCollectionObserver {
  
      PruneWindows(windows);
  
@@ -1621,7 +1726,7 @@ index 5d9598ac08..4ffd1051f4 100644
        return FinishedTabCreation(false, false, restored_tabs);
      }
  
-@@ -860,11 +1067,19 @@ class SessionRestoreImpl : public BrowserCollectionObserver {
+@@ -860,11 +1105,19 @@ class SessionRestoreImpl : public BrowserCollectionObserver {
  #endif  //  BUILDFLAG(IS_CHROMEOS)
  
      for (const std::unique_ptr<sessions::SessionWindow>& window : *windows) {
@@ -1642,7 +1747,7 @@ index 5d9598ac08..4ffd1051f4 100644
        const bool is_normal_window =
            window->type == sessions::SessionWindow::TYPE_NORMAL;
        const bool is_app_window =
-@@ -883,8 +1098,12 @@ class SessionRestoreImpl : public BrowserCollectionObserver {
+@@ -883,8 +1136,12 @@ class SessionRestoreImpl : public BrowserCollectionObserver {
          counts->app_windows++;
        }
  
@@ -1657,7 +1762,7 @@ index 5d9598ac08..4ffd1051f4 100644
          // The first set of tabs is added to the existing browser.
          browser = browser_;
        } else {
-@@ -961,6 +1180,12 @@ class SessionRestoreImpl : public BrowserCollectionObserver {
+@@ -961,6 +1218,12 @@ class SessionRestoreImpl : public BrowserCollectionObserver {
        RestoreTabsToBrowser(*window, browser, initial_tab_count,
                             browser == browser_to_activate, restored_tabs,
                             &new_group_ids, did_show_browser);
@@ -1670,18 +1775,16 @@ index 5d9598ac08..4ffd1051f4 100644
        // Newly created browsers should be shown by RestoreTabsToBrowser. If they
        // aren't shown, they are likely to be never shown.
        if (browser != browser_) {
-@@ -1021,7 +1246,9 @@ class SessionRestoreImpl : public BrowserCollectionObserver {
+@@ -1021,7 +1284,7 @@ class SessionRestoreImpl : public BrowserCollectionObserver {
      ash::BootTimesRecorder::Get()->AddLoginTimeMarker(
          "SessionRestore-CreatingTabs-End", false);
  #endif
 -    if (browser_to_activate) {
-+    // Crescent: a window that was there already is not brought forward: the pages
-+    // that come back once a start has lasted may be another Profile's.
-+    if (browser_to_activate && browser_to_activate != browser_) {
++    if (browser_to_activate && !quietly_) {
        browser_to_activate->GetWindow()->Activate();
      }
  
-@@ -1036,7 +1263,11 @@ class SessionRestoreImpl : public BrowserCollectionObserver {
+@@ -1036,7 +1299,11 @@ class SessionRestoreImpl : public BrowserCollectionObserver {
  
      // Session cookies/storage needed for the session restore have now been
      // recreated by RestoreTab so it's safe to start deleting leftover data.
@@ -1694,7 +1797,7 @@ index 5d9598ac08..4ffd1051f4 100644
  
      return last_normal_browser ? last_normal_browser : last_app_browser;
    }
-@@ -1061,6 +1292,17 @@ class SessionRestoreImpl : public BrowserCollectionObserver {
+@@ -1061,6 +1328,17 @@ class SessionRestoreImpl : public BrowserCollectionObserver {
      }
    }
  
@@ -1712,7 +1815,7 @@ index 5d9598ac08..4ffd1051f4 100644
    // Adds the tabs from |window| to |browser|. Normal tabs go after the existing
    // tabs but pinned tabs will be pushed in front.
    // If there are no existing tabs, the tab at |window.selected_tab_index| will
-@@ -1107,13 +1349,43 @@ class SessionRestoreImpl : public BrowserCollectionObserver {
+@@ -1107,13 +1385,43 @@ class SessionRestoreImpl : public BrowserCollectionObserver {
      // base::Time) can be mapped onto the TimeTicks timeline WebContents wants.
      const base::Time now = base::Time::Now();
      const base::TimeTicks now_ticks = base::TimeTicks::Now();
@@ -1758,7 +1861,7 @@ index 5d9598ac08..4ffd1051f4 100644
  
        // Convert the last active time because WebContents needs a TimeTicks.
        const base::TimeTicks last_active_time_ticks =
-@@ -1126,8 +1398,17 @@ class SessionRestoreImpl : public BrowserCollectionObserver {
+@@ -1126,8 +1434,17 @@ class SessionRestoreImpl : public BrowserCollectionObserver {
        RestoreTab(tab, browser, is_active_browser, restored_tabs, new_group_ids,
                   &tabs_by_split_id, tab_index, is_selected_tab,
                   last_active_time_ticks, tab.last_active_time,
@@ -1777,7 +1880,7 @@ index 5d9598ac08..4ffd1051f4 100644
  
      for (const auto& pair : tabs_by_split_id) {
        const split_tabs::SplitTabId split_id = pair.first;
-@@ -1138,13 +1419,34 @@ class SessionRestoreImpl : public BrowserCollectionObserver {
+@@ -1138,13 +1455,35 @@ class SessionRestoreImpl : public BrowserCollectionObserver {
              browser->GetTabStripModel()->GetIndexOfTab(tab));
        }
  
@@ -1810,12 +1913,13 @@ index 5d9598ac08..4ffd1051f4 100644
 +      crescent::RestoreSelectedSpace(browser, window.extra_data);
 +    // A window a Profile switch had hidden stays hidden behind the one shown.
 +    // Not one the person has just asked for (RESTORE_TODAY_ONLY).
-+    if (initial_tab_count == 0 && !today_only_)
++    // Nor one that comes quietly: it is shown behind.
++    if (initial_tab_count == 0 && !today_only_ && !quietly_)
 +      crescent::RestoreHandedOffWindow(browser, window.extra_data);
    }
  
    // |tab_index| is ignored for pinned tabs which will always be pushed behind
-@@ -1163,7 +1465,8 @@ class SessionRestoreImpl : public BrowserCollectionObserver {
+@@ -1163,7 +1502,8 @@ class SessionRestoreImpl : public BrowserCollectionObserver {
                    bool is_selected_tab,
                    base::TimeTicks last_active_time_ticks,
                    base::Time last_active_time,
@@ -1825,7 +1929,7 @@ index 5d9598ac08..4ffd1051f4 100644
      // It's possible (particularly for foreign sessions) to receive a tab
      // without valid navigations. In that case, just skip it.
      // See crbug.com/40290475.
-@@ -1230,7 +1533,21 @@ class SessionRestoreImpl : public BrowserCollectionObserver {
+@@ -1230,7 +1570,21 @@ class SessionRestoreImpl : public BrowserCollectionObserver {
      RestoredTab restored_tab(web_contents, is_selected_tab,
                               tab.extension_app_id.empty(), tab.pinned,
                               new_group, tab.split_id);
@@ -1848,7 +1952,7 @@ index 5d9598ac08..4ffd1051f4 100644
  
      if (tab.split_id) {
        // add tab to tabs_by_split_id.
-@@ -1241,7 +1558,8 @@ class SessionRestoreImpl : public BrowserCollectionObserver {
+@@ -1241,7 +1595,8 @@ class SessionRestoreImpl : public BrowserCollectionObserver {
      }
  
      // If this isn't the selected tab, there's nothing else to do.
@@ -1858,7 +1962,7 @@ index 5d9598ac08..4ffd1051f4 100644
        return;
      }
  
-@@ -1394,6 +1712,14 @@ class SessionRestoreImpl : public BrowserCollectionObserver {
+@@ -1394,6 +1749,14 @@ class SessionRestoreImpl : public BrowserCollectionObserver {
      params.initial_visible_on_all_workspaces_state = visible_on_all_workspaces;
      params.creation_source =
          BrowserWindowCreateParams::CreationSource::kSessionRestore;
@@ -1873,7 +1977,31 @@ index 5d9598ac08..4ffd1051f4 100644
  
      if (extra_data.contains(
              tabs::VerticalTabStripStateController::kCollapsedKey)) {
-@@ -1576,6 +1902,12 @@ class SessionRestoreImpl : public BrowserCollectionObserver {
+@@ -1444,7 +1807,11 @@ class SessionRestoreImpl : public BrowserCollectionObserver {
+       return;
+     }
+ 
+-    browser->GetWindow()->Show();
++    if (quietly_) {
++      browser->GetWindow()->ShowInactive();
++    } else {
++      browser->GetWindow()->Show();
++    }
+     BrowserInitState::From(browser)->set_is_session_restore(false);
+   }
+ 
+@@ -1538,7 +1905,9 @@ class SessionRestoreImpl : public BrowserCollectionObserver {
+     return browser_ &&
+            browser_->GetType() == BrowserWindowInterface::Type::TYPE_NORMAL &&
+            !browser_->GetProfile()->IsOffTheRecord() &&
+-           browser_->GetWindow()->IsVisible();
++           // Crescent: or the person has just switched away.
++           (browser_->GetWindow()->IsVisible() ||
++            (quietly_ && !browser_->IsDeleteScheduled()));
+   }
+ 
+   // The profile to create the sessions for.
+@@ -1576,6 +1945,19 @@ class SessionRestoreImpl : public BrowserCollectionObserver {
    // SessionRestoreObservers.
    const bool is_foreign_session_restore_;
  
@@ -1883,10 +2011,17 @@ index 5d9598ac08..4ffd1051f4 100644
 +  // Crescent: restores the windows without their pins (RESTORE_TODAY_ONLY).
 +  const bool today_only_;
 +
++  // Crescent: takes the front from nothing (RESTORE_QUIETLY).
++  const bool quietly_;
++
++  // Crescent: ends the wait for the web app registry.
++  base::OneShotTimer registry_timer_;
++  bool without_web_apps_ = false;
++
    // Normal and app window counts restored for this profile, reported to
    // SessionRestoreObservers when the restore finishes. Tab counts are not
    // accumulated.
-@@ -1649,7 +1981,25 @@ BrowserWindowInterface* SessionRestore::RestoreSession(
+@@ -1649,7 +2031,25 @@ BrowserWindowInterface* SessionRestore::RestoreSession(
    CHECK(profile, base::NotFatalUntil::M163);
    CHECK(SessionServiceFactory::GetForProfile(profile),
          base::NotFatalUntil::M163);
@@ -1913,23 +2048,65 @@ index 5d9598ac08..4ffd1051f4 100644
  
    LogSessionServiceRestoreInitiatedEvent(profile, (behavior & SYNCHRONOUS) != 0,
                                           (behavior & RESTORE_BROWSER) != 0);
-@@ -1661,7 +2011,10 @@ BrowserWindowInterface* SessionRestore::RestoreSession(
+@@ -1661,12 +2061,17 @@ BrowserWindowInterface* SessionRestore::RestoreSession(
        (behavior & ALWAYS_CREATE_TABBED_BROWSER) != 0,
        (behavior & RESTORE_APPS) != 0, (behavior & RESTORE_BROWSER) != 0,
        /* log_event */ true, /* is_foreign_session_restore */ false,
 -      startup_tabs);
-+      startup_tabs, pins_only, (behavior & RESTORE_TODAY_ONLY) != 0);
++      startup_tabs, pins_only, (behavior & RESTORE_TODAY_ONLY) != 0,
++      (behavior & RESTORE_QUIETLY) != 0);
 +  if (exit_type_service && !pins_only) {
 +    exit_type_service->CrescentRestoreBegan();
 +  }
    return restorer->Restore();
  }
  
+ // static
+-void SessionRestore::RestoreSessionAfterCrash(BrowserWindowInterface* browser) {
++void SessionRestore::RestoreSessionAfterCrash(BrowserWindowInterface* browser,
++                                              bool quietly) {
+   auto* profile = browser->GetProfile();
+ 
+ #if BUILDFLAG(IS_CHROMEOS)
+@@ -1681,6 +2086,7 @@ void SessionRestore::RestoreSessionAfterCrash(BrowserWindowInterface* browser) {
+ 
+   SessionRestore::BehaviorBitmask behavior =
+       SessionRestore::RESTORE_BROWSER |
++      (quietly ? SessionRestore::RESTORE_QUIETLY : 0) |
+       (browser && HasSingleNewTabPage(browser)
+            ? SessionRestore::CLOBBER_CURRENT_TAB
+            : 0);
+@@ -1800,8 +2206,18 @@ void SessionRestore::RemoveObserver(SessionRestoreObserver* observer) {
+   observers()->RemoveObserver(observer);
+ }
+ 
++// static
++void SessionRestore::CrescentGaveLoaderTabs(bool any) {
++  if (any) {
++    crescent_loader_has_tabs_ = true;
++  } else if (!crescent_loader_has_tabs_) {
++    OnTabLoaderFinishedLoadingTabs();
++  }
++}
++
+ // static
+ void SessionRestore::OnTabLoaderFinishedLoadingTabs() {
++  crescent_loader_has_tabs_ = false;
+   if (!session_restore_started_) {
+     return;
+   }
+@@ -1857,3 +2273,6 @@ SessionRestore::SessionRestoreObserverList* SessionRestore::observers() {
+ 
+ // static
+ bool SessionRestore::session_restore_started_ = false;
++
++// static
++bool SessionRestore::crescent_loader_has_tabs_ = false;
 diff --git a/chrome/browser/sessions/session_restore.h b/chrome/browser/sessions/session_restore.h
-index 63eb93d49d..a7186d5d1d 100644
+index 63eb93d49d..4eec9ae672 100644
 --- a/chrome/browser/sessions/session_restore.h
 +++ b/chrome/browser/sessions/session_restore.h
-@@ -74,6 +74,18 @@ class SessionRestore {
+@@ -74,6 +74,22 @@ class SessionRestore {
  
      // Restores normal browsers.
      RESTORE_BROWSER = 1 << 4,
@@ -1945,25 +2122,56 @@ index 63eb93d49d..a7186d5d1d 100644
 +    // For the window macOS is asked for after the last one was closed. Apps are
 +    // not restored this way.
 +    RESTORE_TODAY_ONLY = 1 << 6,
++
++    // Crescent: nobody has asked for it now: no window is brought to the front,
++    // and one that has to be made is shown behind the one the person is in.
++    RESTORE_QUIETLY = 1 << 7,
    };
  
    // Notification callback list.
-@@ -148,6 +160,9 @@ class SessionRestore {
+@@ -96,7 +112,8 @@ class SessionRestore {
+ 
+   // Restores the last session when the last session crashed. It's a wrapper
+   // of function RestoreSession.
+-  static void RestoreSessionAfterCrash(BrowserWindowInterface* browser);
++  static void RestoreSessionAfterCrash(BrowserWindowInterface* browser,
++                                       bool quietly = false);
+ 
+   // Opens the startup pages when the last session crashed.
+   static void OpenStartupPagesAfterCrash(BrowserWindowInterface* browser);
+@@ -148,6 +165,13 @@ class SessionRestore {
    static void AddObserver(SessionRestoreObserver* observer);
    static void RemoveObserver(SessionRestoreObserver* observer);
  
 +  // Crescent: whether restored tabs are still being loaded in the background.
 +  static bool CrescentIsLoadingTabs() { return session_restore_started_; }
++  // Crescent: called with whether a restore gave the background loader any tabs.
++  // The loader says when it has finished; without tabs (pins stay unloaded) nobody
++  // would.
++  static void CrescentGaveLoaderTabs(bool any);
 +
    // Get called when the tab loader finishes loading tabs in tab restore even
    // without session restore started.
    static void OnTabLoaderFinishedLoadingTabs();
+@@ -189,6 +213,9 @@ class SessionRestore {
+ 
+   // Whether session restore started or not.
+   static bool session_restore_started_;
++
++  // Crescent: whether the background loader has tabs it has not finished.
++  static bool crescent_loader_has_tabs_;
+ };
+ 
+ #endif  // CHROME_BROWSER_SESSIONS_SESSION_RESTORE_H_
 diff --git a/chrome/browser/sessions/session_restore_delegate.cc b/chrome/browser/sessions/session_restore_delegate.cc
-index cf92997e44..81983d6acf 100644
+index cf92997e44..670c42dc55 100644
 --- a/chrome/browser/sessions/session_restore_delegate.cc
 +++ b/chrome/browser/sessions/session_restore_delegate.cc
-@@ -15,9 +15,15 @@
+@@ -13,11 +13,18 @@
+ #include "base/metrics/field_trial.h"
+ #include "base/strings/string_util.h"
  #include "chrome/browser/performance_manager/public/background_tab_loading_policy.h"
++#include "chrome/browser/sessions/session_restore.h"
  #include "chrome/browser/sessions/session_restore_stats_collector.h"
  #include "chrome/common/url_constants.h"
 +#include "chrome/browser/ui/tabs/crescent_stash.h"
@@ -1978,10 +2186,16 @@ index cf92997e44..81983d6acf 100644
  
  namespace {
  
-@@ -87,16 +93,40 @@ void SessionRestoreDelegate::RestoreTabs(
-   if (tabs.empty())
+@@ -84,19 +91,46 @@ bool SessionRestoreDelegate::RestoredTab::operator<(
+ void SessionRestoreDelegate::RestoreTabs(
+     const std::vector<RestoredTab>& tabs,
+     const base::TimeTicks& restore_started) {
+-  if (tabs.empty())
++  if (tabs.empty()) {
++    SessionRestore::CrescentGaveLoaderTabs(false);
      return;
- 
++  }
++
 +  std::vector<RestoredTab> loading_tabs;
 +  loading_tabs.reserve(tabs.size());
 +  for (const auto& tab : tabs) {
@@ -2005,8 +2219,9 @@ index cf92997e44..81983d6acf 100644
 +    }
 +    loading_tabs.push_back(tab);
 +  }
++  SessionRestore::CrescentGaveLoaderTabs(!loading_tabs.empty());
 +  if (loading_tabs.empty()) return;
-+
+ 
    SessionRestoreStatsCollector::GetOrCreateInstance(
        restore_started,
        std::make_unique<
@@ -2024,7 +2239,7 @@ index cf92997e44..81983d6acf 100644
    }
    performance_manager::policies::ScheduleLoadForRestoredTabs(
 diff --git a/chrome/browser/sessions/session_service.cc b/chrome/browser/sessions/session_service.cc
-index e94028737f..4b1fd1c589 100644
+index e94028737f..28369fea2c 100644
 --- a/chrome/browser/sessions/session_service.cc
 +++ b/chrome/browser/sessions/session_service.cc
 @@ -15,8 +15,10 @@
@@ -2098,21 +2313,36 @@ index e94028737f..4b1fd1c589 100644
  #endif  // BUILDFLAG(IS_MAC)
    ) {
      return true;
-@@ -596,6 +628,13 @@ bool SessionService::RestoreIfNecessary(const StartupTabs& startup_tabs,
+@@ -258,6 +290,13 @@ void SessionService::MoveCurrentSessionToLastSession() {
+   ScheduleResetCommands();
+ }
+ 
++void SessionService::CrescentStopSavingUntilRestored() {
++  CrescentStopSaving();
++  ExitTypeService::GetInstanceForProfile(profile())->AddCrashAckCallback(
++      base::BindOnce(&SessionService::SetSavingEnabled,
++                     weak_factory_.GetWeakPtr(), true));
++}
++
+ void SessionService::DeleteLastSession() {
+   command_storage_manager()->DeleteLastSession();
+   ++count_delete_last_session_for_testing_;
+@@ -596,6 +635,14 @@ bool SessionService::RestoreIfNecessary(const StartupTabs& startup_tabs,
                                          BrowserWindowInterface* browser,
                                          bool restore_apps) {
    if (ShouldRestore(browser)) {
 +#if BUILDFLAG(IS_MAC)
 +    // Crescent: whether the last window was closed in this run.
 +    const bool closed_in_this_run =
-+        move_on_new_browser_ ||
-+        ProfilesClosedInThisRun().contains(profile()->GetPath());
++        is_saving_enabled() &&
++        (move_on_new_browser_ ||
++         ProfilesClosedInThisRun().contains(profile()->GetPath()));
 +#endif  // BUILDFLAG(IS_MAC)
 +
      // We're going from no tabbed browsers to a tabbed browser (and not in
      // process startup), restore the last session.
      if (move_on_new_browser_ && is_saving_enabled()) {
-@@ -608,6 +647,39 @@ bool SessionService::RestoreIfNecessary(const StartupTabs& startup_tabs,
+@@ -608,6 +655,39 @@ bool SessionService::RestoreIfNecessary(const StartupTabs& startup_tabs,
      sessions::TabRestoreService* tab_restore_service =
          TabRestoreServiceFactory::GetForProfileIfExisting(profile());
  
@@ -2152,8 +2382,23 @@ index e94028737f..4b1fd1c589 100644
      if (ShouldTriggerSessionRestoreForBrowser(browser) &&
          pref.ShouldRestoreLastSession() &&
          (!tab_restore_service || !tab_restore_service->IsRestoring())) {
+diff --git a/chrome/browser/sessions/session_service.h b/chrome/browser/sessions/session_service.h
+index a1503d84c1..d8428b65bf 100644
+--- a/chrome/browser/sessions/session_service.h
++++ b/chrome/browser/sessions/session_service.h
+@@ -88,6 +88,10 @@ class SessionService : public SessionServiceBase {
+   // browsers are running.
+   void MoveCurrentSessionToLastSession();
+ 
++  // Crescent: the last session has not come back yet (its restore was cancelled):
++  // nothing is written over it until it has.
++  void CrescentStopSavingUntilRestored();
++
+   // Deletes the last session.
+   void DeleteLastSession();
+ 
 diff --git a/chrome/browser/sessions/session_service_base.cc b/chrome/browser/sessions/session_service_base.cc
-index 7f5774949f..5c68f1d49a 100644
+index 7f5774949f..a1de988045 100644
 --- a/chrome/browser/sessions/session_service_base.cc
 +++ b/chrome/browser/sessions/session_service_base.cc
 @@ -2,13 +2,18 @@
@@ -2329,8 +2574,20 @@ index 7f5774949f..5c68f1d49a 100644
    if (base::FeatureList::IsEnabled(features::kTabGroupsFocusing) &&
        tab_strip->SupportsTabGroups()) {
      std::optional<tab_groups::TabGroupId> focused_group =
+@@ -967,6 +1049,11 @@ bool SessionServiceBase::GetAvailableRangeForTest(SessionID tab_id,
+   return true;
+ }
+ 
++void SessionServiceBase::CrescentStopSaving() {
++  is_saving_enabled_ = false;
++  command_storage_manager()->ClearPendingCommands();
++}
++
+ void SessionServiceBase::SetSavingEnabled(bool enabled) {
+   if (is_saving_enabled_ == enabled) {
+     return;
 diff --git a/chrome/browser/sessions/session_service_base.h b/chrome/browser/sessions/session_service_base.h
-index 508db82fd7..a4e7d9fa9c 100644
+index 508db82fd7..4b1b66c06c 100644
 --- a/chrome/browser/sessions/session_service_base.h
 +++ b/chrome/browser/sessions/session_service_base.h
 @@ -165,9 +165,14 @@ class SessionServiceBase : public sessions::CommandStorageManagerDelegate,
@@ -2348,6 +2605,17 @@ index 508db82fd7..a4e7d9fa9c 100644
    // This implementation in SessionServiceBase is mostly a no-op.
    // Full support for Session Service logging will come with
    // https://crbug.com/40175339
+@@ -322,6 +327,10 @@ class SessionServiceBase : public sessions::CommandStorageManagerDelegate,
+   // commands are written before the user acknowledges/restores the crash.
+   void SetSavingEnabled(bool enabled);
+ 
++  // Crescent: SetSavingEnabled(false), also later than at the start: what was
++  // written in this run is older than the session it was reading.
++  void CrescentStopSaving();
++
+  private:
+   friend class SessionServiceBaseTestHelper;
+   friend class SessionServiceTestHelper;
 diff --git a/chrome/browser/ui/BUILD.gn b/chrome/browser/ui/BUILD.gn
 index ec0376cdff..22fe33a44c 100644
 --- a/chrome/browser/ui/BUILD.gn
@@ -8753,10 +9021,20 @@ index e359e9cc62..340d0f9001 100644
        previous_state == State::kBeforeUnloadConfirmed) {
      CHECK(!on_close_confirmed.is_null());
 diff --git a/chrome/browser/ui/views/session_crashed_bubble_view.cc b/chrome/browser/ui/views/session_crashed_bubble_view.cc
-index fa9552d6ac..ebd7e35a1b 100644
+index fa9552d6ac..bb227652c3 100644
 --- a/chrome/browser/ui/views/session_crashed_bubble_view.cc
 +++ b/chrome/browser/ui/views/session_crashed_bubble_view.cc
-@@ -60,6 +60,8 @@
+@@ -15,7 +15,9 @@
+ #include "base/functional/callback_helpers.h"
+ #include "base/memory/raw_ptr.h"
+ #include "base/metrics/histogram_macros.h"
++#include "base/memory/weak_ptr.h"
+ #include "base/scoped_observation.h"
++#include "base/time/time.h"
+ #include "build/branding_buildflags.h"
+ #include "build/build_config.h"
+ #include "chrome/browser/lifetime/browser_shutdown.h"
+@@ -60,6 +62,8 @@
  #include "ui/views/controls/styled_label.h"
  #include "ui/views/layout/box_layout.h"
  #include "ui/views/widget/widget.h"
@@ -8765,40 +9043,78 @@ index fa9552d6ac..ebd7e35a1b 100644
  
  namespace {
  
-@@ -112,6 +114,24 @@ class SessionCrashedBubbleDelegate : public ui::DialogModelDelegate {
+@@ -107,11 +111,40 @@ class SessionCrashedBubbleDelegate : public ui::DialogModelDelegate {
+     if (ExitTypeService* exit_type_service =
+             ExitTypeService::GetInstanceForProfile(profile)) {
+       crashed_lock_ = exit_type_service->CreateCrashedLock();
++      // Crescent: passed over, with a new window: there is nothing left to ask.
++      exit_type_service->AddCrashAckCallback(
++          base::BindOnce(&SessionCrashedBubbleDelegate::CrescentPassedOver,
++                         crescent_weak_factory_.GetWeakPtr()));
+     }
+   }
  
    ~SessionCrashedBubbleDelegate() override { g_instance_for_test = nullptr; }
  
 +  // Crescent: the last starts each stopped soon; once this one has lasted there
-+  // is nothing left to ask, and the pages come back with what is open by then.
++  // is nothing left to ask, and the pages come back with what is open by then. The
++  // time counts from when the question can be seen, and while its window is hidden
++  // (a switch to another Profile's Space hides it) they wait for the person to be
++  // back.
 +  void CrescentRestoreOnceLasted(BrowserWindowInterface* browser) {
++    base::TimeDelta wait = base::Seconds(10);
++    if (browser->GetWindow()->IsVisible()) {
++      if (crescent_shown_at_.is_null()) {
++        crescent_shown_at_ = base::TimeTicks::Now();
++      }
++      wait = crescent_shown_at_ + crescent::kStartLasted - base::TimeTicks::Now();
++      if (!wait.is_positive()) {
++        RestorePreviousSession(/*quietly=*/true, browser);
++        return;
++      }
++    }
 +    crescent_lasted_timer_.Start(
-+        FROM_HERE, crescent::kStartLasted,
-+        base::BindOnce(
-+            [](SessionCrashedBubbleDelegate* bubble,
-+               BrowserWindowInterface* browser) {
-+              // Not when the person has gone on, with a new window: the pages are
-+              // in the Archive then, and may have been opened from there.
-+              if (ExitTypeService::GetInstanceForProfile(browser->GetProfile())
-+                      ->waiting_for_user_to_ack_crash()) {
-+                bubble->RestorePreviousSession(browser);
-+              }
-+            },
-+            base::Unretained(this), browser));
++        FROM_HERE, wait,
++        base::BindOnce(&SessionCrashedBubbleDelegate::CrescentRestoreOnceLasted,
++                       base::Unretained(this), browser));
 +  }
++
++  void CrescentPassedOver() { dialog_model()->host()->Close(); }
 +
    void OpenStartupPages(BrowserWindowInterface* browser) {
      if (RejectActionIfBrowserClosing(browser)) {
        return;
-@@ -183,6 +203,7 @@ class SessionCrashedBubbleDelegate : public ui::DialogModelDelegate {
+@@ -132,7 +165,7 @@ class SessionCrashedBubbleDelegate : public ui::DialogModelDelegate {
+     }
+   }
+ 
+-  void RestorePreviousSession(BrowserWindowInterface* browser) {
++  void RestorePreviousSession(bool quietly, BrowserWindowInterface* browser) {
+     if (RejectActionIfBrowserClosing(browser)) {
+       return;
+     }
+@@ -149,7 +182,7 @@ class SessionCrashedBubbleDelegate : public ui::DialogModelDelegate {
+     RecordBubbleHistogramValue(SESSION_CRASHED_BUBBLE_RESTORED);
+     // Restoring tabs has side effects, so it's preferable to do it after the
+     // bubble was closed.
+-    SessionRestore::RestoreSessionAfterCrash(browser);
++    SessionRestore::RestoreSessionAfterCrash(browser, quietly);
+   }
+ 
+   void MaybeEnableUma() {
+@@ -183,7 +216,11 @@ class SessionCrashedBubbleDelegate : public ui::DialogModelDelegate {
    }
  
    bool ignored_ = true;
 +  base::OneShotTimer crescent_lasted_timer_;
++  base::TimeTicks crescent_shown_at_;
    std::unique_ptr<ExitTypeService::CrashedLock> crashed_lock_;
++  base::WeakPtrFactory<SessionCrashedBubbleDelegate> crescent_weak_factory_{
++      this};
  };
  
-@@ -234,6 +255,15 @@ views::BubbleDialogDelegate* ShowBubbleImpl(BrowserWindowInterface* browser,
+ // A helper class that listens to browser removal event.
+@@ -234,6 +271,11 @@ views::BubbleDialogDelegate* ShowBubbleImpl(BrowserWindowInterface* browser,
        std::make_unique<SessionCrashedBubbleDelegate>(browser->GetProfile());
    SessionCrashedBubbleDelegate* bubble_delegate = bubble_delegate_unique.get();
  
@@ -8807,14 +9123,10 @@ index fa9552d6ac..ebd7e35a1b 100644
 +      ExitTypeService::GetInstanceForProfile(browser->GetProfile());
 +  const bool restores_once_lasted =
 +      exit_type_service && exit_type_service->CrescentReopensOnceLasted();
-+  if (restores_once_lasted) {
-+    bubble_delegate->CrescentRestoreOnceLasted(browser);
-+  }
-+
    ui::DialogModel::Builder dialog_builder(std::move(bubble_delegate_unique));
    dialog_builder
        .SetTitle(l10n_util::GetStringUTF16(IDS_SESSION_CRASHED_BUBBLE_TITLE))
-@@ -242,7 +272,9 @@ views::BubbleDialogDelegate* ShowBubbleImpl(BrowserWindowInterface* browser,
+@@ -242,7 +284,9 @@ views::BubbleDialogDelegate* ShowBubbleImpl(BrowserWindowInterface* browser,
        .SetDialogDestroyingCallback(
            base::BindOnce(&SessionCrashedBubbleDelegate::OnWindowClosing,
                           base::Unretained(bubble_delegate)))
@@ -8825,6 +9137,26 @@ index fa9552d6ac..ebd7e35a1b 100644
  
    if (offer_uma_optin) {
      RecordBubbleHistogramValue(SESSION_CRASHED_BUBBLE_OPTIN_BAR_SHOWN);
+@@ -269,7 +313,8 @@ views::BubbleDialogDelegate* ShowBubbleImpl(BrowserWindowInterface* browser,
+ 
+   dialog_builder.AddOkButton(
+       base::BindOnce(&SessionCrashedBubbleDelegate::RestorePreviousSession,
+-                     base::Unretained(bubble_delegate), browser),
++                     base::Unretained(bubble_delegate), /*quietly=*/false,
++                     browser),
+       ui::DialogModel::Button::Params().SetLabel(
+           l10n_util::GetStringUTF16(IDS_SESSION_CRASHED_VIEW_RESTORE_BUTTON)));
+ 
+@@ -281,6 +326,9 @@ views::BubbleDialogDelegate* ShowBubbleImpl(BrowserWindowInterface* browser,
+   views::BubbleDialogDelegate::CreateBubbleDeprecated(
+       std::move(bubble), views::Widget::InitParams::NATIVE_WIDGET_OWNS_WIDGET)
+       ->Show();
++  if (restores_once_lasted) {
++    bubble_delegate->CrescentRestoreOnceLasted(browser);
++  }
+ 
+   RecordBubbleHistogramValue(SESSION_CRASHED_BUBBLE_SHOWN);
+   if (uma_opted_in_already) {
 diff --git a/chrome/browser/ui/views/tabs/hovercard/hover_card_anchor_target.cc b/chrome/browser/ui/views/tabs/hovercard/hover_card_anchor_target.cc
 index d36e0b20cb..0d12e99303 100644
 --- a/chrome/browser/ui/views/tabs/hovercard/hover_card_anchor_target.cc
