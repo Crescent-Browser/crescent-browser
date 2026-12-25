@@ -198,11 +198,13 @@ void CheckLines() {
       canvas->DrawRoundRect(bounds, 14, flags);
     });
     Require(SamePixels(Bar(look, scale), fill), "no line and no outline: the panel alone" + at);
-    // A thin outline of half a point is there, and is thinner than one of two.
+    // An outline of two points, and a thin one of half a point.
     look.outline_width = 2;
     bar = Bar(look, scale);
     Require(Near(At(bar, scale, 0.5f, middle), 0xFFFFFFFFu) && Near(At(bar, scale, 1.5f, middle), 0xFFFFFFFFu) && Near(At(bar, scale, 2.5f, middle), kPanel),
             "an outline of two points is two points wide" + at);
+    look.outline_width = 0.5f;
+    Require(!Near(At(Bar(look, scale), scale, 0, middle), kPanel, 20), "an outline of half a point is seen" + at);
 
     // Nothing outside the bounds, whatever the sizes: a borderless bubble shows no more than them.
     for (const float radius : {0.f, 14.f, 32.f}) {

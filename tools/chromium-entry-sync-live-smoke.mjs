@@ -453,7 +453,7 @@ title = "Mode: Build"
     const text = await waitFor(async () => { const now = await readFile(resolve(two.config, 'menus.toml'), 'utf8'); return now.includes('[menu.arrived]') && now.includes('[menu.documents]') && now; }, 'They are not in the file', TRAVEL);
     assert.ok(text.startsWith(`# ${canary('two')}\n`), text);
     assert.ok(!text.includes('menu.build') && !text.includes('the tabs') && !text.includes(LOCAL), text);
-    assert.equal((await changes(two)).at(-1).source, 'sync');
+    await newestIsSync(two);
   });
   await check('ruleArrives', async () => {
     await writeFile(resolve(one.config, 'rules.toml'), `# ${canary('one')}\n[rule.quiet]\ncontains = "/nopeek"  # the tabs\npeek = false\n`);
@@ -496,10 +496,16 @@ title = "Mode: Build"
     const before = (await tabs()).map(each => each.targetId), session = await attach(page);
     const added = async () => (await tabs()).filter(each => !before.includes(each.targetId));
     await sendKey(cdp, session, 'F8');
-    await cdp.send('Target.activateTarget', {targetId: page});
-    await sendKey(cdp, session, 'F7');
+    // A key that comes while the tabs change places can be lost, so the second one is pressed again when nothing it could have opened is there or on its way.
+    let pressed = 0;
     const opened = await waitFor(async () => {
       const now = await added();
+      if (Date.now() - pressed > 4000 && now.every(each => each.url.startsWith(address) && each.url !== address + SIGN)) {
+        pressed = Date.now();
+        await cdp.send('Target.activateTarget', {targetId: page});
+        await sendKey(cdp, session, 'F7');
+        return false;
+      }
       return now.some(each => each.url === address + SIGN) && now.every(each => each.url.startsWith(address)) && now;
     }, 'The key after it opened nothing');
     for (const each of opened) await cdp.send('Target.closeTarget', {targetId: each.targetId});
@@ -611,7 +617,8 @@ exec = ["/usr/bin/true"]
     await writeFile(modeFile(one), mode('Focus'));
     const text = await waitFor(() => readFile(modeFile(two), 'utf8'), 'It has no file there', TRAVEL);
     assert.ok(text.endsWith('\ntitle = "Focus"\n\n[settings.sidebar]\nside = "right"\n') && !text.includes('the tabs') && !text.includes(canary('one')), text);
-    assert.deepEqual((await changes(two)).at(-1).files.map(entry => entry.path), ['modes/focus.toml']);
+    // The history is written after the file.
+    await waitFor(async () => (await changes(two)).at(-1)?.files.map(entry => entry.path).join() === 'modes/focus.toml', 'The history does not have it');
     await waitFor(async () => (await status(two)).files.some(each => each.name === 'modes/focus.toml'), 'The browser has not read it');
     assert.equal((await status(two)).mode, undefined, 'a mode is on');
   });
