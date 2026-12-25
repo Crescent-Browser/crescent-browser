@@ -1,6 +1,6 @@
 # Every Profile, on every computer, whatever windows are open
 
-Status: plan, 2026-12-23. **Step 0 is done another way (2026-12-25, #167):** deletions carry their own marks (removals-without-questions.md), so there is no careful mode; read what follows about it as history. Step 7 is built (#135). Written against main 8f307aeb. Reviewed by Fable 5.2 against the code the same day ("go with changes"); its findings were checked and are in this version (section 8). A second review the same day passed it with changes, also in here, and let step 0 start.
+Status: plan, 2026-12-23. **Step 0 is done another way (2026-12-25, #167):** deletions carry their own marks (removals-without-questions.md), so there is no careful mode; read what follows about it as history. Step 7 is built (#135). Step 8 is built behind a switch (section 11). Written against main 8f307aeb. Reviewed by Fable 5.2 against the code the same day ("go with changes"); its findings were checked and are in this version (section 8). A second review the same day passed it with changes, also in here, and let step 0 start.
 
 **The owner's decisions (2026-12-23).** Sync runs whenever Crescent runs, from launch on, with or without a window of the Profile the account is signed in on. Every Profile on the account syncs across the person's computers on one Crescent Cloud, not only the signed-in one. The person's tabs, pins, folders and Spaces must never be lost or changed by this work.
 
@@ -199,3 +199,20 @@ Not taken as written:
 - **Settings** says Synced only for a Profile a send spoke for, shows Syncing while something is on its way, and names a fault of this computer as one.
 - **Prompt send.** The close of a Profile's last window asks for a round at once (and looks twice more, for the unload). Nothing is added while the browser is quiet.
 - **Blocking pack.** A Profile loaded with no window is given no pack and loses none until it has a window.
+
+## 11. Step 8 as built (2026-12-26)
+
+The contract is SPEC 6.14 (`packages/protocol/SPEC.md`) with `vectors/archive-requests.json`. The rules are `native/core/sync/archive_request.*`; the browser's part is `chromium/crescent/archive_elsewhere.*`, and the row and the question are in `other_computers.cc`.
+
+**The switch.** The feature `CrescentArchiveElsewhere` is on in every build that is not an official one, and off in release builds. For one start: `--enable-features=CrescentArchiveElsewhere` (or `--disable-features=`). For everyone, once section 5 C has passed: make it enabled by default in `archive_elsewhere.cc` (the `OFFICIAL_BUILD` branch). A computer where it is off takes back what it said, so no other computer shows "×" for its tabs.
+
+**Where it differs from step 8 above, and why.** Each time the safer way was taken.
+- *The key is made from the request* (a hash of its members), not drawn at random. A request copied under another key, or changed under its own, is then not a request, so a handled one cannot come back under a new name.
+- *The holder acts only on what it read right after a pull that reached the end of the journal.* Without it a computer that wakes up could close a tab whose request was taken back while it slept.
+- *"Exactly one tab has both that id and that address"* is "exactly one tab of the browser has that id, and it is at that address". Two tabs with one id at different addresses are left alone too.
+- *It closes as the sidebar's own "×" does* (`CloseTodayRow`), not with `CloseTabsIntoArchive`, which is made for the deletion of a Space: with it the window goes when its last tab does. The page goes to the same Archive, and the checks `CloseTabsIntoArchive` makes are made first.
+- *A page on screen* is not kept for being on screen alone (a computer left with the page in front is what this is for), but it counts as used while somebody has touched that computer in the last 5 minutes.
+- *Something to lose* is what keeps the browser from unloading a page (`crescent/residency.h` and Chromium's discard rules: Keep Loaded, a Peek over it, a PDF, sound up to a minute ago, a call, a USB or Bluetooth device, developer tools, an extension that protects it) and, beyond those, a download under way and a page on its way to another address.
+- *The memory of handled requests is damaged:* what is open then is answered with "kept", never acted on.
+- *Undo a moment too late:* the page is closed already. The answer is written all the same, and the person is told.
+- *More answers in words* than the plan's one: the tab shows another page, is pinned, is in a split view, was used a moment ago, was closed already, or was not reached in 7 days. The row says it for a day, and a notice says it once.
