@@ -130,6 +130,7 @@
 #include "chrome/browser/ui/views/tabs/hovercard/tab_hover_card_controller.h"
 #include "chrome/browser/ui/views/tabs/hovercard/hover_card_update_type.h"
 #include "crescent/keyboard_parity.h"
+#include "crescent/row_glide.h"
 #include "crescent/row_rename.h"
 #include "crescent/row_rename_policy.h"
 #include "crescent/sidebar_row_drop.h"
@@ -5318,6 +5319,7 @@ bool PlaceRowInSpace(BrowserWindowInterface* browser, const std::string& active,
 
 void ApplyRowDrop(base::WeakPtr<BrowserWindowInterface> window, base::WeakPtr<tabs::TabInterface> dragged,
                   std::string folder, std::string from_list, RowDragTarget target) {
+  const ScopedRowDrop dropping;
   if (!window || !CanUseFolders(window.get()) || target.kind == RowDragTarget::Kind::kNone) return;
   auto* browser = window.get();
   auto* model = browser->GetTabStripModel();
@@ -6234,6 +6236,7 @@ SidebarDropTarget UpdateTabsDrop(views::View* region, const gfx::Point& point_in
 }
 
 void ApplyTabsDrop(std::vector<base::WeakPtr<tabs::TabInterface>> weak_tabs, std::shared_ptr<const TabsDropPlan> plan) {
+  const ScopedRowDrop dropping;
   if (!plan) return;
   std::vector<tabs::TabInterface*> tabs;
   for (const auto& weak : weak_tabs)

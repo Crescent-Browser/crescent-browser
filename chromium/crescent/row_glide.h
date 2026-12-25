@@ -5,9 +5,14 @@
 //  - the layers that clip at the edges of the two lists (they are as tall as their rows, so only a row gliding out of its list meets that clip) do not clip;
 //    the sidebar's list around them still does, so the row never runs over the Space title or the footer;
 //  - gliding up into the pins, the pinned list is drawn above Today's (TabStripView::CrescentRaisePinnedForGlide).
-// All of that is put back 260 ms after the last row started to glide (the layout animation is 200 ms), or when a view goes.
+// Each strip (window) keeps its own: all of that is put back 260 ms after its last row started to glide (the layout animation is 200 ms), or when a view
+// goes. The pinned list is drawn above only while some row of the strip is on its way up: a row that turns back is no longer.
+//
+// A dropped row does not glide: the drop is applied after the drag has ended, and whoever applies it holds a ScopedRowDrop.
 #pragma once
 
+#include <map>
+#include <memory>
 #include <vector>
 
 #include "base/functional/callback.h"
@@ -15,9 +20,18 @@
 #include "base/timer/timer.h"
 #include "ui/views/view.h"
 #include "ui/views/view_observer.h"
-#include "ui/views/view_tracker.h"
 
 namespace crescent {
+
+// Held while a dropped row is put where the drag showed it: its pinned state changes without the glide, as a drop always has.
+class ScopedRowDrop {
+ public:
+  ScopedRowDrop();
+  ScopedRowDrop(const ScopedRowDrop&) = delete;
+  ScopedRowDrop& operator=(const ScopedRowDrop&) = delete;
+  ~ScopedRowDrop();
+  static bool Active();
+};
 
 // Raises (or lowers again) the pinned list above Today's in the strip.
 using RaisePinnedList = base::RepeatingCallback<void(views::View* strip, bool raise)>;
@@ -26,8 +40,8 @@ class RowGlide : public views::ViewObserver {
  public:
   static RowGlide& Get();
 
-  // `row` was just moved into the other list of `strip` (the strip's root view). `raise_pinned`: it is moving into the pinned list.
-  void Begin(views::View* row, views::View* strip, bool raise_pinned, RaisePinnedList raise);
+  // `row` was just moved into the other list of `strip` (the strip's root view). `upward`: it is moving into the pinned list.
+  void Begin(views::View* row, views::View* strip, bool upward, RaisePinnedList raise);
 
   // views::ViewObserver:
   void OnViewBoundsChanged(views::View* view) override;
@@ -35,17 +49,24 @@ class RowGlide : public views::ViewObserver {
 
  private:
   friend class base::NoDestructor<RowGlide>;
+  // What is under way in one strip.
+  struct Strip {
+    std::map<views::View*, bool> rows;  // each with whether it is on its way up
+    std::vector<views::View*> unmasked;
+    RaisePinnedList raise;
+    bool raised = false;
+    base::OneShotTimer timer;
+  };
+
   RowGlide();
   ~RowGlide() override;
 
   void Watch(views::View* view);
-  void End();
+  void Stack(views::View* strip, Strip& state);
+  void End(views::View* strip);
 
-  std::vector<views::View*> rows_, unmasked_, watched_;
-  views::ViewTracker strip_;
-  RaisePinnedList raise_;
-  bool raised_ = false;
-  base::OneShotTimer timer_;
+  std::map<views::View*, std::unique_ptr<Strip>> strips_;
+  std::vector<views::View*> watched_;
 };
 
 }  // namespace crescent
