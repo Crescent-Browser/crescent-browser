@@ -1,5 +1,16 @@
 # Implementation status — 2026-11-13
 
+## After a crash the open tabs come back by themselves, in every Profile (2026-12-25, branch `desktop/today-tabs-after-crash`)
+
+After a kill, a crash or a power cut, every Profile started with its pins and one empty page. Its open tabs were still in its session file, behind Chromium's "Restore pages?" bubble, one per Profile's window. A person who goes between the Spaces of several Profiles has all those windows but one hidden, so most of the bubbles were never seen; and until a Profile's bubble was answered its session was not written, so what was opened next was lost as well.
+
+- **Now** a Profile whose setting for the start is to open the last session (the default) gets it back after a crash as after a quit: `ExitTypeService::CrescentReopensAfterCrash` (patch 0004) says so, `HasPendingUncleanExit` is then false, and the start, a Space switch and the Profiles menu all take the way they take after a quit. Nothing is loaded that nobody opens: a Profile whose window was closed before the crash gets its tabs when its window is asked for. The session is written again once the restore is done.
+- **It still asks** when three starts in a row each stopped within 15 seconds (`AsksBeforeReopening`, `kQuickStopsPref` in `crash_recovery.h`): what comes back may be what stops the browser. The pins come back at once then, and the saved session is not touched until the person answers; a start that lasts ends the row, so the next one brings all back. Passed over, the pages are in the Archive and Reopen Closed Tab. It also still asks when the setting is to open a new tab or certain pages.
+- **The last moments.** The session file is written half a second after a change, not 2.5 (`kSaveDelay`, patch 0004). A tab opened or closed less than that before a kill can be missing or be back.
+- **Windows.** Hiding the other Profiles' windows after a crash now applies only to Profiles the start itself opened (`WasOpenedAtStart`): the window of one opened later is one the person has just asked for.
+- **The Archive** does not list a session that comes back by itself (`ChromeTabRestoreServiceClient::HasLastSession`).
+- **Tests:** `crash_recovery_smoke` (when it asks), `sidebar_policy_smoke` (which windows are hidden), and live `tools/chromium-today-after-crash-qa.mjs`: four Profiles, five Spaces, kills at random moments, and a quit as the measure.
+
 ## Cmd+D: the row glides, and nothing waits for the sound (2026-12-25, branch `desktop/pin-animation`)
 
 Owner: "CMD + D needs to be more seamless animation and no delay."

@@ -104,8 +104,9 @@ async function savedTabs(directory, profile) {
   return [];
 }
 
+const begun = new Set();  // What is still to be stopped and removed, however this ends.
 class Run {
-  constructor(directory) { this.directory = directory; }
+  constructor(directory) { this.directory = directory; begun.add(this); }
 
   // `profile`: only this one opens; the others when their Space is visited.
   async start(settle = true, profile = null) {
@@ -175,12 +176,21 @@ class Person extends Run {
   // The pages are opened once; each case then starts on a copy.
   static async filled() {
     const person = new Person(await seed());
+    person.contexts = new Map();
     person.pages = Object.fromEntries(SPACES.map(s => [s.name, []]));
     await person.start();
     await pause(1200);
     for (const [i, space] of SPACES.entries()) {
-      await person.go(i, 1300);
-      const first = await person.front();
+      await person.go(i, 600);
+      // The Space's empty page: in the first Space, and in each new one, the only page that is not ours.
+      let first;
+      for (let n = 0; n < 150 && !first; n++, await pause(100)) {
+        const page = await person.front();
+        const profile = person.contexts.get(page.browserContextId);
+        if (!page.url.startsWith(origin) && (!profile || profile === space.profile)) first = page;
+      }
+      assert.ok(first, 'the Space ' + space.name + ' did not open');
+      person.contexts.set(first.browserContextId, space.profile);
       await person.cdp.send('Page.navigate', {url: `${origin}${space.name}-pin`}, await person.session(first));
       person.pages[space.name].push(`${space.name}-pin`);
       await pause(700);
@@ -238,7 +248,7 @@ class Person extends Run {
     const today = list => list.filter(p => !p.endsWith('-pin'));
     const right = today(this.all()).sort();
     let live;
-    for (let i = 0; i < 40; i++, await pause(200)) if ((live = today(await this.live())).join() === right.join()) break;
+    for (let i = 0; i < 75; i++, await pause(200)) if ((live = today(await this.live())).join() === right.join()) break;
     const count = new Map();
     for (const page of live) count.set(page, (count.get(page) ?? 0) + 1);
     const result = {
@@ -251,7 +261,7 @@ class Person extends Run {
     await pause(Math.max(0, LIVED - (Date.now() - this.since)));
     return result;
   }
-  async end() { await this.process?.kill().catch(() => {}); await removeAfterExit(this.directory); }
+  async end() { await this.process?.kill().catch(() => {}); begun.delete(this); await removeAfterExit(this.directory); }
 
   async switchFor(ms) { for (const end = Date.now() + ms; Date.now() < end;) await this.go(random(4), 250 + random(500)); }
   pageOf = async profile => (await this.targets()).find(t => SPACES.some(s => s.profile === profile && t.url.startsWith(`${origin}${s.name}-`)));
@@ -381,8 +391,9 @@ const CASES = [
 ];
 
 const results = [];
-const filled = await Person.filled();
+let filled;
 try {
+  filled = await Person.filled();
   // Two cases at a time: each has a browser of its own.
   const waiting = CASES.filter(([letter]) => wanted.includes(letter));
   await Promise.all([0, 1].map(async () => {
@@ -408,7 +419,10 @@ try {
       console.log(JSON.stringify(line));
     }
   }));
-} finally { server.close(); await filled.end(); }
+} finally {
+  server.close();
+  for (const person of begun) await person.end();
+}
 results.sort((x, y) => x.case.localeCompare(y.case));
 const pass = results.length > 0 && results.every(r => r.passed === r.rounds);
 await mkdir(dirname(resolve(reportPath)), {recursive: true});
