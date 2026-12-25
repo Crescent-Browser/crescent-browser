@@ -344,6 +344,10 @@ void AStandInSpaceIsNotPublishedUntilClaimed() {
     Check(carried.stand_in_spaces.count(Id(back, space)) == 1 && carried.displaced.count(Id(back, "p1")) == 1, "and it stays a stand-in, and the pin in it is displaced (it is not where the Hub has it)");
     back.pins.push_back({"p2", "https://example.com/2", "Two", "", space, "", false});
     Check(StandInIsClaimed(back, back.spaces[0]), "a pin the person made in it does");
+    // A pin of a restored window whose own Space is not here is only shown in the stand-in (window_pins.cc: CollectPins): it does not claim it either, and it is displaced.
+    CollectedProfile shown = back;
+    shown.pins.back().put_elsewhere = true;
+    Check(!StandInIsClaimed(shown, shown.spaces[0]), "a pin that is only shown in it, its own Space being gone, does not");
   }
   // An open web tab in an unclaimed stand-in is neither published under it nor under another Space, and does not claim it.
   {

@@ -275,7 +275,7 @@ CollectedSpace CollectedSpaceOf(const base::DictValue& record) {
 bool StandInIsClaimed(const CollectedProfile& profile, const CollectedSpace& space) {
   const bool pin = std::any_of(profile.pins.begin(), profile.pins.end(), [&](const CollectedPin& one) {
     const std::string_view url = one.url;
-    return !one.favorite && one.space == space.id && !space.inherited_pins.contains(one.identity) && url.substr(0, url.find_first_of("?#")) != kGuideURL;
+    return !one.favorite && one.space == space.id && !space.inherited_pins.contains(one.identity) && !one.put_elsewhere && url.substr(0, url.find_first_of("?#")) != kGuideURL;
   });
   return pin || std::any_of(profile.folders.begin(), profile.folders.end(), [&](const CollectedFolder& folder) { return !folder.local_welcome && folder.space == space.id; });
 }
