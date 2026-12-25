@@ -221,7 +221,7 @@ async function openTabs() {
 }
 const todayMade = [];
 async function makeTodayTabs(each = 3) {
-  for (let k = 1; k < 4; k++) { await closeWindows(k); await openWindow(k); }  // (real windows, as the person has: the first pull's own are never shown)
+  for (let k = 1; k < 4; k++) { if (!closedProfiles.has(k)) await closeWindows(k); await openWindow(k); }  // (real windows, as the person has: the first pull's own are never shown)
   const got = await pageTargets();
   const contexts = [...new Set(got.list.map(t => t.browserContextId))];
   // A Profile's blank tab is sent to a page of links, and each link is clicked with Command held: a background tab of that Profile, as the person makes one.
@@ -416,13 +416,14 @@ async function resume() {
   startHub();
   await until(() => readFile(files.code, 'utf8').catch(() => ''), 'the Hub made a pairing code', 20000);
   await rm(files.trace, {force: true});
+  for (const id of (await hubLive()).trash) expectedGone.add(id);  // (what the earlier run removed on purpose, read before this build touches anything)
   await startBrowser();
+  for (const k of [1, 2, 3]) closedProfiles.add(k);
   measures.firstWindowMs = await pendingFirst;
   await until(async () => { const s = await lastState(); return s && s.nodes.some(n => n.id === lib[3].pins[0]) && s.nodes.some(n => n.id === lib[0].pins[0]); }, 'the library is here again', 300000, 2000);
   for (let k = 0; k < 4; k++) lib[k].local = await folderOf(k);
   measures.rssAfterSetupMb = rssMb();
-  const first = [...(await hubLive()).trash];
-  for (const id of first) expectedGone.add(id);
+  await pause(30000);
 }
 async function setup() {
   if (reuse) return resume();
@@ -646,11 +647,11 @@ const scenarios = {
 
 try {
   await setup();
-  await compare('setup', 120000);
+  await compare('setup', 120000, reuse ? [0] : [0, 1, 2, 3]);
   // What the Hub already has in its Trash once the first pull is done is not any scenario's removal: on main the first pull flattens a split view of the Hub's (its page goes to the Space, the split is trashed).
-  const first = [...(await hubLive()).trash];
+  const first = [...(await hubLive()).trash].filter(id => !expectedGone.has(id));
   for (const id of first) expectedGone.add(id);
-  record('setup', 'nothing at all was removed by the first pull', first.length === 0, first.length ? `${first.length} in the Trash after it: ` + first.map(id => (/split/.test(id) ? 'a split' : id.slice(-8))).join(',') : '');
+  record('setup', reuse ? 'nothing was removed by this build\'s first start on the earlier build\'s data' : 'nothing at all was removed by the first pull', first.length === 0, first.length ? `${first.length} in the Trash after it: ` + first.map(id => (/split/.test(id) ? 'a split' : id.slice(-8))).join(',') : '');
   if (second) await joinSecond();
   await makeTodayTabs();
   for (const [name, run] of Object.entries(scenarios)) {
