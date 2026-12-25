@@ -1261,7 +1261,7 @@ std::optional<base::DictValue> MacSync::QaProfileLines(bool host) {
   base::ListValue lines;
   std::string text = AccountsDiffer();
   for (const ProfileLine& one : ProfileLines(host)) {
-    lines.Append(base::DictValue().Set("folder", one.folder).Set("name", one.name).Set("summary", one.line.summary).Set("detail", one.line.detail).Set("add", one.may_add));
+    lines.Append(base::DictValue().Set("folder", one.folder).Set("name", host ? std::string() : one.name).Set("summary", one.line.summary).Set("detail", one.line.detail).Set("add", one.may_add));
     text += "|" + one.folder + "|" + one.name + "|" + one.line.summary + "|" + one.line.detail + (one.may_add ? "|add" : "");
   }
   if (text == qa_lines_) return std::nullopt;
@@ -1640,7 +1640,8 @@ void MacSync::OnRead(uint64_t id, ReadResult read) {
   r.record = *read.record;
   if (!r.hub.empty()) open_tab_saved_ = sync::OpenTabSavedRows(sync::Published::Parse(r.record), r.hub, read.device);  // (what the Hub shows now, and the record it was read against)
   r.ids = std::move(*ids);
-  r.ids_revision = r.ids.revision();
+  // (With no ids.json this round writes one, also with nothing in it, so that one that is not there was lost.)
+  r.ids_revision = r.ids.revision() - (read.ids && read.ids->empty() ? 1 : 0);
   r.first_join_done = read.first_join_done;
   r.cursor = read.cursor;
   UpdatePullNames(r.hub);

@@ -825,6 +825,7 @@ void PhoneSync::OnNodeIdsRead(std::optional<std::string> text, bool record_has_t
   node_ids_ = std::move(*ids);
   node_ids_.set_lost(lost);
   node_ids_loaded_ = true;
+  ids_file_missing_ = text && text->empty();
   ApplyMovedSpaces();  // Spaces moved while these were not read keep their Hub ids
   ApplyRound();  // what a phone sent before the browser last quit, and was not brought in yet
 }
@@ -1736,6 +1737,7 @@ void PhoneSync::OnApplyRead(ApplyRead read) {
       return;
     }
     node_ids_.set_lost(false);
+    if (ids_file_missing_) SaveNodeIds();
   }
   // With no window open the browser read none of its Profiles (`covered` is empty, which the plan reads as "every Profile it lists"): no round is made. A page made in a Profile with no window
   // has nowhere to show, and a Profile that is owed a round is not reached by one that read nothing (the core keeps it owed). The window that opens covers a Profile that was not covered before
@@ -1948,6 +1950,7 @@ void PhoneSync::CommitProfilePrefs(base::OnceCallback<void(std::set<std::string>
 }
 
 void PhoneSync::SaveNodeIds() {
+  ids_file_missing_ = false;
   runner_->PostTask(FROM_HERE, base::BindOnce(
                                    [](base::FilePath file, std::string text) {
                                      if (!WriteIdsFile(file, text)) {
