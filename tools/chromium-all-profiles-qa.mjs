@@ -20,6 +20,7 @@ import {findTestBrowser, launchTestBrowser} from './chromium-test-process.mjs';
 
 if (process.platform !== 'darwin' || !process.argv[2]) throw Error('Run on macOS with a browser binary.');
 const binary = await findTestBrowser(process.argv[2]);
+const binaryB = process.argv.includes('--second-binary') ? await findTestBrowser(process.argv[process.argv.indexOf('--second-binary') + 1]) : binary;
 const flag = name => { const i = process.argv.indexOf(name); return i === -1 ? undefined : process.argv[i + 1]; };
 const devHub = flag('--dev-hub');
 if (!devHub) throw Error('Give --dev-hub <crescent_dev_hub binary>.');
@@ -28,6 +29,7 @@ const only = flag('--only')?.split(',');
 const outFile = flag('--out');
 const reuse = flag('--reuse-data');  // a data folder made by another build: this build starts on it (the "first start with old data" run)
 const second = process.argv.includes('--second');
+// --second-binary <path>: computer B runs another build (the release people have, as a test copy), on the same test data.
 const lan = Object.values(networkInterfaces()).flat().find(a => a.family === 'IPv4' && !a.internal && /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|169\.254\.)/.test(a.address));
 if (!lan) throw Error('This test needs a private IPv4 address on this computer.');
 const freePort = () => new Promise(done => { const s = createServer().listen(0, '127.0.0.1', () => { const {port} = s.address(); s.close(() => done(port)); }); });
@@ -132,7 +134,7 @@ const traceOf = async file => (await readFile(file, 'utf8').catch(() => '')).spl
 const lastStateB = async () => (await traceOf(files.traceB)).filter(e => e.event === 'state').at(-1);
 async function startB() {
   await rm(join(profileDirB, 'DevToolsActivePort'), {force: true});
-  browserB = launchTestBrowser(binary, profileDirB, null, 'Default', ['--crescent-join-hub-qa', '--crescent-check-removals', '--crescent-join-hub-qa-pair=' + files.code, '--crescent-mac-sync-qa=' + files.traceB,
+  browserB = launchTestBrowser(binaryB, profileDirB, null, 'Default', ['--crescent-join-hub-qa', '--crescent-check-removals', '--crescent-join-hub-qa-pair=' + files.code, '--crescent-mac-sync-qa=' + files.traceB,
     '--crescent-mac-sync-qa-edits=' + files.editsB, '--headless=new', '--disable-features=SystemNotifications,MacAppCodeSignClone']);
 }
 async function joinSecond() {
