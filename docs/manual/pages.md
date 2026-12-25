@@ -24,11 +24,11 @@ feed = "https://news.example.com/feed.xml"
 show = 5
 ```
 
-* The folder's name is the page's name: 1 to 32 of `a-z`, `0-9` and `-`. At most 16 pages are read, out of the first 256 entries of `pages/`. A folder that is skipped for its name is told by its place in `pages/`, not by its name.
+* The folder's name is the page's name: 1 to 32 of `a-z`, `0-9` and `-`, and not `-` first. At most 16 pages are read, out of the first 256 entries of `pages/`. A folder that is skipped for its name is told by its place in `pages/`, not by its name.
 * A page has up to 24 sections. Each has an `id` that is its own on that page and a `kind`: `unwatched`, `quotes`, `calendar`, `feed`, `script`, `html` or `mod`. The file `defaults/pages/morning/page.toml` in the app shows every kind and key.
 * Web addresses must be `https`. An address of a computer on your own network, or one written as numbers, is not allowed.
 * `title` and `columns` are optional, and a section may have a `title` of its own.
-* A section that has a mistake is left out, and the page and `config check` say why. The rest of the page still works. A file that does not parse is not read at all.
+* A section that has a mistake is left out, and the page and `config check` say why. The rest of the page still works. A file that does not parse, or is larger than 64 KiB, is not read at all.
 
 Pages come from your config folder, so every Profile of yours shows the same pages (not a Private or Guest window), and a pin of a page may be moved with its Space between Profiles.
 
@@ -48,10 +48,10 @@ On an open page:
 
 * An edit of `page.toml` or of an html file shows within a few seconds, with no reload. A `page.toml` that stops reading keeps its last good version, and the page says why; it runs none of its programs until it reads again. So too while `pages/` cannot be listed. (A browser that has just started has no earlier version, and shows only the reason.)
 * `html` shows a file of the page's folder, up to 256 KiB, in a frame where nothing runs: no script, no form, nothing loaded from the web. Inline styles and `data:` pictures work. Links in it do not open. A file with a `<link>` or `<base>` element or an `http-equiv` attribute is refused. All the html files of all pages together are at most 16 MiB. A link to a file is not followed.
-* `script` shows what `scripts/<run>` prints, at most 64 KiB, within 30 seconds. It runs only while its page is shown (the visible tab of a window that is shown): when the page is first shown and then once every `every`, however often the page is opened or reloaded, and only with [Run my programs](programs.md) on. A page that is closed, or hidden for 5 seconds, has its running program stopped. Until then the section says it needs your OK.
+* `script` shows what `scripts/<run>` prints, at most 64 KiB, within 30 seconds. It runs only while its page is shown (the visible tab of a window that is shown): when the page is first shown and then once every `every`, however often the page is opened or reloaded, and only with [Run my programs](programs.md) on. While that is off, the section says that it needs your OK. A page that is closed, or hidden for 5 seconds, has its running program stopped.
 * `mod` shows what a mod sends with [`chrome.crescent.pages`](mods.md#what-a-mod-can-call-chromecrescent).
 * `feed` shows the newest items of an RSS, Atom or JSON Feed address. `calendar` shows the events of an iCalendar address for today, or for the next `days`. `quotes` shows the prices your own script or a mod sends.
-* `unwatched` shows the newest entries of a feed, up to `show`, that you have not opened in this Profile. It needs a second OK on the page: **Allow history** names the sites whose history is read (the feed's site; for YouTube, `youtube.com` and `youtu.be`). The history is compared inside the browser, on this computer: the page is given the entries it shows and nothing of your history. **Stop reading history** takes it back. The OK is for this page and exactly those sites, so a page that names other sites asks again. Removing a page from `pages/` forgets its OKs, this one and the one to load. An entry counts as opened when its address was visited: `http` or `https`, with or without `www.`, and for a YouTube video by the video's id. A link that redirects elsewhere, a visit on another device and history you deleted count as not opened. Entries on another site than the feed's are not looked up.
+* `unwatched` shows the newest entries of a feed, up to `show`, that you have not opened in this Profile. It needs a second OK on the page: **Allow history** names the sites whose history is read (the feed's site; for YouTube, `youtube.com` and `youtu.be`). The history is compared inside the browser, on this computer: the page is given the entries it shows and nothing of your history. **Stop reading history** takes it back. The OK is for this page and exactly those sites, so a page that names other sites asks again. Removing a page from `pages/` forgets its OKs, this one and the one to load. An entry counts as opened when its address was visited: `http` or `https`, with or without `www.`, and for a YouTube video by the video's id. A link that redirects elsewhere, a visit on another device and history you deleted count as not opened. Entries on another site than the feed's are not looked up. Crescent looks at the newest 20,000 addresses of each site in your history. What you opened before those counts as not opened.
 * A calendar's `ics` may be a [secret](secrets.md), written `{secret:NAME}` and nothing else. The page asks you to allow that secret, never learns the address, and an error does not say it. `secrets = ["NAME"]` gives secrets to the script of a section. If a name is not set, the section says which.
 * A Private or Guest window shows nothing of your pages and fetches nothing for them.
 * You can pin a page like any other. Its pin stays on this computer: it is never synced or sent to a phone.
@@ -77,7 +77,7 @@ Once you allow a site:
 * Addresses on this computer or your local network are never loaded, also when a public name points to one. Behind a proxy, the proxy looks up names, so Crescent can only refuse the names and numbers that are local as written.
 * Limit: a few special addresses (a translated or multicast one) are only seen to be special after the site answered. The request has been sent by then; the answer is thrown away.
 * Closing the page, or **Stop loading** anywhere, stops what is on its way.
-* At most 3 redirects, each to `https`. A redirect may lead to another public site. One from a secret address may only stay on the same site.
+* At most 3 redirects, each to `https`. A redirect may lead to another public site. A redirect from a secret address may only go to the very same place: the same `https`, the same full name and the same port. `calendar.example.com` to `www.example.com` is refused.
 * At most 2 MiB and 20 seconds. At most four requests at once. One address is loaded at most once a minute.
 * A section loads again every `refresh` while its page is open. Nothing loaded is written to disk.
 * If a load fails, the section keeps what it last had and says so.
@@ -106,6 +106,7 @@ on = ["new_tab"]      # "launch", "new_tab". Left out: both
 ```
 
 * The first entry that matches wins.
+* At most 64 entries are used, and the file is at most 64 KiB. The entries after those 64 are left out, and `config check` says so.
 * Write each entry as `[[open]]`. That is the only form. If `open` is anything else (`[open]`, `[open.<name>]` tables, a number, or a mix of the two forms), the whole file is rejected, and `config check` says so. When Crescent reads `pages.toml`, it keeps using the schedule it had until you fix the file.
 * `pages.toml` must be a file of its own with one name. A link to a file, or a second name for one, is not read. Your config folder itself may be a link.
 * A web address on this computer or your local network is not allowed: `localhost`, a name with no dot, and names ending in `.localhost`, `.local`, `.internal`, `.home.arpa`, `.lan` or `.localdomain`.

@@ -38,7 +38,7 @@
 
 Anything else in braces, or a stray brace, refuses the entry. The scheme and the host are written literally in the URL: a placeholder can fill only the path, the query or the part after `#`, so an entry always opens the site it names.
 
-An entry that is wrong in any way is ignored on its own and listed by `crescent config check` as "entry 3: ...". Settings never writes this file, and the shipped file's own entries (ids that start with `crescent.`) are not yours to copy.
+An entry that is wrong in any way is ignored on its own and listed by `crescent config check` as "entry 3: ...". No page of Settings edits an entry, but Crescent writes in this file when the person adds, changes or removes a command that came from another computer or from a shared file: read it again before you edit it. The shipped file's own entries (ids that start with `crescent.`) are not yours to copy.
 
 ## Which entries are kept
 

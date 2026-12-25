@@ -30,7 +30,9 @@ A private or guest window never hands the page's address, host or title to a pro
 
 An entry with a `provider` object is a [provider](#live-results-providers). It has no `url`, and at most one of `open`, `steps` and `run`, written next to `provider` and not inside it. It runs only after its alias in the command bar. A key that names a provider in `keybindings.toml` is read and does nothing, and so does a row of it in `menus.toml`; the check and `config-status.json` say so.
 
-Your ids start with `user.`. An id that starts with `crescent.` is only for changing an entry Crescent ships. Settings never writes this file.
+Your ids start with `user.`. An id that starts with `crescent.` is only for changing an entry Crescent ships.
+
+Crescent writes in `commands.jsonc` only when you ask for it: for **Copy example** and **Reset…** in Settings, when you press **Add**, **Change** or **Remove** for a [command of another computer](sync-customizations.md#commands), when you add a command from a [shared file](share-setup.md#add-from-a-file), and when you take a change back in [Changes](changes.md). A new version of Crescent also replaces the example, if you have not changed it. No page of Settings edits an entry.
 
 ## url
 
@@ -74,7 +76,7 @@ Asking the system to open some files starts them, or sends the system on to some
 
 Names are compared without case. Links are followed first: what counts is the file a link leads to. While the switch is off the notice is "not opened, turn on Run my programs: <path>". Other folders and documents open as usual.
 
-With the switch on, such a path still has to meet the rules a `run` program meets about who can change it ([Programs Crescent runs](programs.md#what-a-program-must-be)): the file that declares the entry (`commands.jsonc`) and the file that is opened are owned by you or by root, and nobody else can write to them or to the folders above them. The notice says why, in the words a `run` gets: "not opened, it is not owned by you: <path>".
+With the switch on, such a path still has to meet the rules a `run` program meets about who can change it ([Programs Crescent runs](programs.md#what-a-program-must-be)): the file that declares the entry (`commands.jsonc` or `local/commands.jsonc`) and the file that is opened are owned by you or by root, and nobody else can write to them or to the folders above them. The notice says why, in the words a `run` gets: "not opened, it is not owned by you: <path>".
 
 Apps in the system's app folders are held to less. An app (a folder ending in `.app`) opens with the switch on when it really is inside one of these:
 
@@ -268,7 +270,7 @@ gh issue list --repo acme/app --state open --search "$query" --limit 10 \
 
 ## Your own menus
 
-`menus.toml` in [your config folder](config-folder.md) does three things in the command bar (Cmd+T) and in Settings > Shortcuts. It renames one of Crescent's commands. It hides one. It makes groups of your own, with the commands you pick in them. It is TOML. Settings never writes it.
+`menus.toml` in [your config folder](config-folder.md) does three things in the command bar (Cmd+T) and in Settings > Shortcuts. It renames one of Crescent's commands. It hides one. It makes groups of your own, with the commands you pick in them. It is TOML. No page of Settings edits it. While you [sync your customizations](sync-customizations.md#rules-and-menus), Crescent writes in it what your other computers send.
 
 The macOS menu bar at the top of the screen keeps Crescent's own names. A new title shows in the command bar and in Settings > Shortcuts only.
 

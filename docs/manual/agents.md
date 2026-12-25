@@ -32,7 +32,7 @@ If Crescent will not start, or it closes as it opens, start it in safe mode. On 
 crescent config check
 ```
 
-This reads your config folder the way the browser does (the same files, the same rules, the same limits) and says what is wrong, with the line and column. It changes nothing, not even to fix a mistake. It takes `--dir <folder>` to check another folder (for example a test folder an agent is working in) and `--json` for a program to read. It checks `settings.toml`, `links.toml`, `commands.jsonc`, `keybindings.toml` and your theme folders.
+This reads your config folder the way the browser does (the same files, the same rules, the same limits) and says what is wrong, with the line and column. It changes nothing, not even to fix a mistake. It takes `--dir <folder>` to check another folder (for example a test folder an agent is working in) and `--json` for a program to read. It checks every file that Crescent reads as settings, rules or lists: `settings.toml`, `links.toml`, `rules.toml`, `layout.toml`, `commands.jsonc`, `menus.toml`, `live-folders.toml`, `downloads.toml` and `keybindings.toml`, the files in `local/` but `local/themed.toml`, your modes, your pages with `pages.toml`, your SuperBoosts and your theme folders.
 
 The result is the exit code; the table under "Exit codes" lists every code of every command. A theme counts too when you follow Omarchy: if Omarchy's current theme has a `colors.toml` that the browser would refuse, the check reports it and ends with 1, the same as for a theme of yours.
 
@@ -93,7 +93,7 @@ With it on, a program of your own user can ask the browser these things:
 | `tabs open`, `tabs close`, `tabs archive`, `tabs mute`, `spaces new`, `spaces switch` | Opens, closes or mutes tabs, and makes or shows Spaces. See [Changing tabs and Spaces](#changing-tabs-and-spaces). |
 | `tabs move`, `pins add`, `pin`, `pins move`, `folders new`, `folders move` | Moves tabs and pins, adds pins, and makes or moves folders. See [Pins, folders and moves](#pins-folders-and-moves). |
 | `open`, `back`, `forward`, `reload`, `close`, `tab list`, `tab new`, `tab select`, `tab close`, `tab adopt` | Opens and moves tabs of a script's own. See [Page sessions](#page-sessions). |
-| `snapshot`, `get text`, `get html`, `get value`, `get attr`, `get title`, `get url`, `get count`, `get box`, `is visible`, `is enabled`, `is checked`, `wait` | Reads a page in a tab of a script's own. See [Reading a page](#reading-a-page). |
+| `snapshot`, `get text`, `get value`, `get attr`, `get title`, `get url`, `get count`, `get box`, `is visible`, `is enabled`, `is checked`, `wait` | Reads a page in a tab of a script's own. See [Reading a page](#reading-a-page). |
 | `click`, `dblclick`, `fill`, `type`, `press`, `hover`, `focus`, `select`, `check`, `uncheck`, `scroll`, `scrollintoview`, `find` | Acts on a page in a tab of a script's own. See [Acting on a page](#acting-on-a-page). |
 | `screenshot` | Takes a picture of a page in a tab of a script's own. See [Taking a picture of a page](#taking-a-picture-of-a-page). |
 | `eval` | Runs JavaScript in a page of a throwaway session. See [Throwaway sessions](#throwaway-sessions). |
@@ -101,7 +101,7 @@ With it on, a program of your own user can ask the browser these things:
 
 The tool has a command for each of these but `config reload` and `commands list`, which are requests on the channel only; the tool gets commands for them in a later step. `crescent commands` on its own is something else: it lists what the tool itself can do.
 
-Every other request is refused with `unsupported`: it is not built yet, and nobody is asked to allow it.
+Every other request, `get html` too, is refused with `unsupported`: it is not built yet, and nobody is asked to allow it.
 
 ### Running a command
 
@@ -473,7 +473,7 @@ The page has:
 * the switch for the channel;
 * what you allowed scripts, with a **Remove** button for each;
 * what you refused since Crescent started, with an **Allow** button, which allows it for every script until you remove it;
-* the recent activity, from the script log: one group for each run, and on each line who asked. The program's name is its own claim.
+* the recent activity, from the script log: one group for each run, the newest ten, with at most eight lines in each, and on each line who asked. `crescent log` prints more, the last 200 lines. The program's name is its own claim.
 
 Turning the switch off ends every **Allow once** and **Allow all scripts until I quit**, and takes away any question on screen.
 

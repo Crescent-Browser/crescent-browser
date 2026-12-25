@@ -105,6 +105,7 @@ A line may also name a mod's side panel: `mods.panel.<mod id>`, `mods.panel.clos
 | Mod+Alt+Left, Mod+Alt+Right | Previous tab, next tab | macOS |
 | Mod+Alt+Up, Mod+Alt+Down | Previous, next part of the window | macOS |
 | Mod+Shift+2 | nothing | macOS and Windows |
+| Mod+Alt+N | Add Split View | macOS, where Little Crescent has this key otherwise |
 | Mod+E | nothing | macOS. Chrome's Cmd+E (Use Selection for Find) is not a command and cannot be put back |
 | Mod+Alt+C | nothing | Linux, where it is Inspect Element's key |
 | Mod+Shift+4 | nothing | Windows, where it is Inspect Element's key |

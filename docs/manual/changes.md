@@ -15,6 +15,7 @@ The newest changes are first, by day. Each line has the time, the files and who 
 | while Crescent was closed | the file was another one when Crescent started again |
 | Settings | you changed something in Crescent |
 | sync | [theme sync](themes.md#sync-your-themes) or [your synced customizations](sync-customizations.md) brought it |
+| shared file | you added something from a [shared file](share-setup.md) |
 | approval | you approved [code from elsewhere](code-from-elsewhere.md) |
 | update | a new version of Crescent changed a file, as [Updates](config-folder.md#updates) says |
 | undo | you took a change back |

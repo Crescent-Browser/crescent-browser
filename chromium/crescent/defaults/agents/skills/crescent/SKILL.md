@@ -38,7 +38,7 @@ Decide what kind of change it is, then read the guide for that file.
 | Settings, rules and widgets that are turned on and off together ("a Focus mode") | `modes/<name>.toml` | [modes.md](modes.md) |
 | Another name for one of Crescent's commands in the command bar, a command hidden from it, or a group of your own commands in it | `menus.toml` | [menus.md](menus.md) |
 | A sidebar folder that one of the person's programs fills with pages | `live-folders.toml` | [live-folders.md](live-folders.md) |
-| Rules for where downloads go and what they are called (the browser does not apply them yet) | `downloads.toml` | [downloads.md](downloads.md) |
+| Rules for where downloads go, what they are called, which open by themselves and when they are cleaned up | `downloads.toml` | [downloads.md](downloads.md) |
 | New colours or a new look | `themes/<name>/` | [themes.md](themes.md), and the `crescent-make-theme` skill |
 | A mod: a side panel, a sidebar line or a start page (only the person turns one on) | `mods/<id>/` | [mods.md](mods.md), and the `crescent-make-mod` skill |
 | A program to run when something happens (a download finishes, the Space changes) | `hooks/` | [hooks.md](hooks.md) |
@@ -115,7 +115,7 @@ finance = "/Volumes/Work/Finance"
 notes = "~/Documents/Notes"
 ```
 
-A name is lowercase letters, digits, `-` and `_`, starting with a letter or digit, at most 32 bytes, and there are at most 100. A value is an absolute path or starts with `~/`. `..` is not allowed. `crescent config check` reports a bad line. `{path:name}` may be written in an `open` path or a `run` program (see [commands.md](commands.md)). The browser does not open that path or start that program yet. A name that is not in this file is kept, and the check says to choose the folder on this computer.
+A name is lowercase letters, digits, `-` and `_`, starting with a letter or digit, at most 32 bytes, and there are at most 100. A value is an absolute path or starts with `~/`. `..` is not allowed. `crescent config check` reports a bad line. `{path:name}` may be written in an `open` path or a `run` program (see [commands.md](commands.md)), and in a download rule (see [downloads.md](downloads.md)). An entry with a name that is not in this file is kept and waits, and the check says to choose the folder on this computer.
 
 `local/commands.jsonc`, `local/menus.toml`, `local/live-folders.toml`, `local/rules.toml`, `local/downloads.toml` and `local/layout.toml`, when they exist, are read by the running browser and by `crescent config check`. Each is laid over the shared file with the same name by id: an entry there replaces the shared one with the same id as a whole. Look there too before you say what an id does on this computer. Put an entry there only when it is for this computer alone: these files never sync. `settings.toml`, `links.toml` and `keybindings.toml` have no `local/` file: do not create one.
 

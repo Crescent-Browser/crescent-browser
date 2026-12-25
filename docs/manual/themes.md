@@ -292,7 +292,7 @@ A theme's name must be new: saving is refused for the name of one of the five th
 
 ## Theme variables
 
-Crescent's own pages draw with the colours of your theme. They get them as CSS variables named `--crescent-*`. The empty page that a new tab shows is the first to use them. Pages of Crescent that come later use them too. Web pages never get them.
+Crescent's own pages draw with the colours of your theme. They get them as CSS variables named `--crescent-*`. The empty page that a new tab shows is the first to use them. Pages of Crescent that come later use them too. A web page does not get them, with one exception: a page that one of your [SuperBoosts](superboost.md#the-theme-variables) applies to has them, so that the boost can use your theme's colours. The site's own scripts can read them there.
 
 A page gets the look of the Space its tab is in. A page in a private or Guest window gets the look of the window. The variables change at once when you change the theme, edit its file, change a Space's look or switch Space. The page is not reloaded.
 
