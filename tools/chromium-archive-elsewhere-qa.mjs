@@ -7,15 +7,15 @@
 // Usage: node tools/chromium-archive-elsewhere-qa.mjs <browser binary> --dev-hub <crescent_dev_hub binary> [--only name,name] [--out file.json]
 //   --ui <folder for pictures> [--cua <cua-driver>] [--scheme light|dark]: the asking side: a second browser (B) in a window of its own, driven through its real row, question and Undo. It moves the pointer: run it
 //   alone. --binary-a <path>: A runs another build (the released one): B must offer nothing.
-import {execFile, spawn} from 'node:child_process';
+import {spawn} from 'node:child_process';
 import {createHash, randomUUID} from 'node:crypto';
 import {cp, mkdtemp, mkdir, readFile, readdir, rm, stat, writeFile} from 'node:fs/promises';
 import {createServer} from 'node:net';
 import {createServer as createHttpServer} from 'node:http';
 import {networkInterfaces, tmpdir} from 'node:os';
-import {dirname, join} from 'node:path';
-import {promisify} from 'node:util';
+import {join} from 'node:path';
 import {setTimeout as pause} from 'node:timers/promises';
+import {AskingWindow} from './chromium-archive-elsewhere-window.mjs';
 import {connectCDP} from './chromium-cdp-client.mjs';
 import {findTestBrowser, launchTestBrowser} from './chromium-test-process.mjs';
 
@@ -440,13 +440,13 @@ const scenarios = {
 };
 
 // ---- computer B, which asks: a browser in a window ----
-const profileB = join(dir, 'profileB'), run = promisify(execFile);
-const cuaPath = flag('--cua') ?? join(process.env.HOME, '.local/bin/cua-driver');
-const cua = async (tool, args) => { const {stdout} = await run(cuaPath, ['call', tool, JSON.stringify(args)], {maxBuffer: 1 << 26}).catch(e => ({stdout: e.stdout ?? ''})); try { return JSON.parse(stdout); } catch { return {}; } };
+const profileB = join(dir, 'profileB');
 let B;
 async function startB() {
   const scheme = flag('--scheme') ?? 'light';
   if (!B) {
+    B = new AskingWindow({binary, profile: profileB, other: 'Study Mac', cua: flag('--cua'), pictures, scheme,
+      args: [`--crescent-config-dir=${join(dir, 'configB')}`, '--crescent-join-hub-qa', '--crescent-join-hub-qa-pair=' + files.code, '--crescent-mac-sync-qa=' + join(dir, 'traceB.jsonl')]});
     await mkdir(join(profileB, 'Default'), {recursive: true, mode: 0o700});
     await writeFile(join(profileB, 'Default', 'Preferences'), JSON.stringify({crescent: {onboarding: {completed: true}, theme: {id: 'afterglow', defaults_version: 2, options: {afterglow: {custom1: '#CDDA7F', custom2: '#82A2DC', scheme}}},
       workspace_registry: {version: 1, spaces: [{id: randomUUID(), name: 'Space 1'}]}}}));
@@ -456,45 +456,9 @@ async function startB() {
     hubSay('pair');
     await until(async () => (await readFile(files.code, 'utf8').catch(() => old)) !== old, 'the Hub made another pairing code', 20000);
   }
-  await rm(join(profileB, 'DevToolsActivePort'), {force: true});
-  const app = dirname(dirname(dirname(binary)));
-  await run('/usr/bin/open', ['-g', '-n', app, '--args', `--user-data-dir=${profileB}`, '--use-mock-keychain', '--no-first-run', '--no-default-browser-check', '--remote-debugging-port=0', '--remote-debugging-address=127.0.0.1',
-    '--disable-background-networking', '--crescent-safe-browsing-proxy=off', `--crescent-config-dir=${join(dir, 'configB')}`, '--crescent-join-hub-qa', '--crescent-join-hub-qa-pair=' + files.code, '--crescent-mac-sync-qa=' + join(dir, 'traceB.jsonl'),
-    '--disable-features=MacAppCodeSignClone,SystemNotifications', `${origin}/called/Start`]);
-  const pid = Number(await until(async () => (await run('/usr/bin/pgrep', ['-f', `MacOS/.*user-data-dir=${profileB} `]).catch(() => ({stdout: ''}))).stdout.split('\n')[0], 'B runs'));
-  const window = await until(async () => (await cua('list_windows', {pid})).windows?.find(w => w.layer === 0 && w.bounds.height > 300), 'B has a window', 60000);
-  B = {pid, id: window.window_id};
-  await cua('set_window_frame', {pid, window_id: B.id, x: 60, y: 40, width: 980, height: 740});
-}
-async function stopB() { try { process.kill(B.pid, 'SIGTERM'); } catch {} await until(async () => { try { process.kill(B.pid, 0); return false; } catch { return true; } }, 'B ended', 20000).catch(() => { try { process.kill(B.pid, 'SIGKILL'); } catch {} }); }
-const elements = async (query, id = B.id) => (await cua('get_window_state', {pid: B.pid, window_id: id, query, include_screenshot: false, max_elements: 2000, full_output: true})).elements ?? [];
-const named = e => e.label ?? e.title ?? e.name ?? '';
-const seen = async (text, id) => (await elements(text, id)).find(e => named(e).includes(text));
-const waitFor = (text, ms = 30000) => until(() => seen(text), `B shows “${text}”`, ms, 400);
-const picture = async name => { await cua('get_window_state', {pid: B.pid, window_id: B.id, include_accessibility_tree: false, screenshot_out_file: join(pictures, `${name}-${flag('--scheme') ?? 'light'}.png`)}); };
-const screen = async name => {  // B's window with what is over it: the window server's picture of just that part of the screen, B in front
-  const {bounds: b} = (await cua('list_windows', {pid: B.pid})).windows.find(w => w.window_id === B.id);
-  await run('/usr/sbin/screencapture', ['-x', `-R${b.x},${b.y},${b.width},${b.height}`, join(pictures, `${name}-${flag('--scheme') ?? 'light'}.png`)]);
-};
-const press = text => cua('run_steps', {pid: B.pid, window_id: B.id, steps: [{tool: 'click', args: {name: text}}]});
-const point = (x, y) => cua('move_cursor', {x, y, scope: 'desktop', delivery_mode: 'foreground'});
-async function hover(title) {
-  const row = await waitFor(`${title}, on `), f = row.frame;
-  await cua('bring_to_front', {pid: B.pid, window_id: B.id});
-  await point(f.x + 40, f.y + f.h / 2 - 1); await pause(150); await point(f.x + 60, f.y + f.h / 2);
-  return until(() => seen('Archive on Study Mac'), 'the × is there', 5000, 200);
-}
-const dialogOf = async () => { for (const w of (await cua('list_windows', {pid: B.pid})).windows ?? []) if (w.window_id !== B.id && w.bounds.height > 60 && await seen('Archiving it closes', w.window_id)) return w; return null; };
-async function askFor(title, answer) {
-  const cross = await hover(title);
-  await cua('click', {pid: B.pid, window_id: B.id, element_token: cross.element_token});
-  const dialog = await until(dialogOf, 'the question is there', 10000);
-  if (answer === 'look') return dialog;
-  await cua('run_steps', {pid: B.pid, window_id: dialog.window_id, steps: [{tool: 'click', args: {name: answer, role: 'AXButton'}}]});
-  await until(async () => !(await dialogOf()), 'the question went', 10000);
+  await B.start(`${origin}/called/Start`);
 }
 const requests = async () => Object.entries((await vault()).settings).filter(([k]) => /^closetab\.[0-9a-f]{32}$/.test(k));
-const archiveOfB = async () => { const out = []; for (const name of await readdir(profileB)) out.push(...(JSON.parse(await readFile(join(profileB, name, 'Preferences'), 'utf8').catch(() => '{}'))?.crescent?.imported_archive ?? [])); return out; };
 const called = title => `${origin}/called/${encodeURIComponent(title)}`;
 
 const uiScenarios = {
@@ -502,62 +466,62 @@ const uiScenarios = {
     for (const title of ['Tomato soup', 'Letter to Ada', 'Train times', 'Garden plan']) await listed(called(title));
     await openTab(page(), true);
     await startB();
-    const header = await waitFor('On Study Mac', 90000);
+    const header = await B.waitFor('On Study Mac', 90000);
     record('look', 'B shows the tabs of A', !!header);
-    await press('On Study Mac');
-    await waitFor('Tomato soup, on Study Mac');
+    await B.open();
+    await B.waitFor('Tomato soup, on Study Mac');
     await pause(1500);
-    await picture('1-at-rest');
+    await B.picture('1-at-rest');
     if (binaryA !== binary) {
-      const none = await hover('Tomato soup').then(() => false, () => true);
+      const none = await B.hover('Tomato soup').then(() => false, () => true);
       record('look', 'an older A is not asked: no “×” on its rows', none && !Object.keys((await vault()).settings).some(k => k.startsWith('closetab.')));
       return;
     }
-    record('look', 'no “×” at rest', !(await seen('Archive on Study Mac')));
-    record('look', 'the “×” is there under the pointer', !!await hover('Tomato soup'));
+    record('look', 'no “×” at rest', !(await B.seen('Archive on Study Mac')));
+    record('look', 'the “×” is there under the pointer', !!await B.hover('Tomato soup'));
     await pause(500);
-    await screen('2-hovered');
+    await B.screen('2-hovered');
   },
   async ask() {
-    const dialog = await askFor('Tomato soup', 'look');
-    record('ask', 'the question names the page and the computer', !!await seen('It is open on Study Mac. Archiving it closes the page there too.', dialog.window_id));
-    await screen('3-question');
-    await cua('press_key', {pid: B.pid, window_id: dialog.window_id, key: 'escape'});
-    record('ask', 'Escape closes it', !!await until(async () => !(await dialogOf()), 'the question went', 8000).catch(() => false));
-    await askFor('Tomato soup', 'Cancel');
+    const dialog = await B.ask('Tomato soup');
+    record('ask', 'the question names the page and the computer', !!await B.seen('It is open on Study Mac. Archiving it closes the page there too.', dialog.window_id));
+    await B.screen('3-question');
+    await B.cua('press_key', {pid: B.pid, window_id: dialog.window_id, key: 'escape'});
+    record('ask', 'Escape closes it', !!await until(async () => !(await B.question()), 'the question went', 8000).catch(() => false));
+    await B.ask('Tomato soup', 'Cancel');
     await pause(4000);
     record('ask', 'Escape and Cancel change nothing', (await requests()).length === 0 && await isOpen(called('Tomato soup')));
-    await askFor('Tomato soup', 'Archive');
+    await B.ask('Tomato soup', 'Archive');
     record('ask', 'the tab is archived on A', !!await until(async () => !(await isOpen(called('Tomato soup'))), 'it closed', 40000).catch(() => false));
     record('ask', 'and the other tabs of A stay', (await Promise.all(['Letter to Ada', 'Train times', 'Garden plan'].map(t => isOpen(called(t))))).every(Boolean));
-    record('ask', 'its row goes from B', !!await until(async () => !(await seen('Tomato soup, on Study Mac')), 'the row went', 40000).catch(() => false));
+    record('ask', 'its row goes from B', !!await until(async () => !(await B.seen('Tomato soup, on Study Mac')), 'the row went', 40000).catch(() => false));
     record('ask', 'the record is deleted once B has the answer', !!await until(async () => (await requests()).length === 0, 'no request is left', 30000).catch(() => false));
-    record('ask', 'the page is in the Archive of B too, once', !!await until(async () => (await archiveOfB()).filter(r => r.url === called('Tomato soup')).length === 1, 'the Archive of B has it', 40000).catch(() => false));
+    record('ask', 'the page is in the Archive of B too, once', !!await until(async () => (await B.listedInArchive()).filter(r => r.url === called('Tomato soup')).length === 1, 'the Archive of B has it', 40000).catch(() => false));
   },
   async away() {
     await stopBrowser();
-    await askFor('Train times', 'Archive');
+    await B.ask('Train times', 'Archive');
     const waiting = 'Will be archived when Study Mac is online';
-    record('away', 'the row says that it waits', !!await waitFor(waiting, 10000).catch(() => false));
-    await cua('bring_to_front', {pid: B.pid, window_id: B.id});
-    await point(900, 500);
+    record('away', 'the row says that it waits', !!await B.waitFor(waiting, 10000).catch(() => false));
+    await B.front();
+    await B.point(900, 500);
     await pause(800);
-    await picture('4-waiting');
+    await B.picture('4-waiting');
     record('away', 'one request waits', (await until(async () => { const r = await requests(); return r.length ? r : null; }, 'the request is in the vault', 20000).catch(() => [])).length === 1);
-    await press('Undo archiving “Train times”');
-    record('away', 'Undo: the row is as it was, and the request is gone', !!await until(async () => !(await seen(waiting)) && (await requests()).length === 0, 'undone', 20000).catch(() => false));
+    await B.click(await B.waitFor('Undo archiving “Train times”'));
+    record('away', 'Undo: the row is as it was, and the request is gone', !!await until(async () => !(await B.seen(waiting)) && (await requests()).length === 0, 'undone', 20000).catch(() => false));
     await startBrowser();
     await pause(8000);
     record('away', 'and A, back online, keeps the tab', await isOpen(called('Train times')));
     await stopBrowser();
-    await askFor('Train times', 'Archive');
-    await waitFor(waiting, 10000);
-    await stopB(); await startB();  // B may be quit meanwhile
-    await waitFor('On Study Mac', 60000); await press('On Study Mac');
-    record('away', 'B still says so after a new start', !!await waitFor(waiting, 30000).catch(() => false));
+    await B.ask('Train times', 'Archive');
+    await B.waitFor(waiting, 10000);
+    await B.stop(); await startB();  // B may be quit meanwhile
+    await B.open();
+    record('away', 'B still says so after a new start', !!await B.waitFor(waiting, 30000).catch(() => false));
     await startBrowser();
     record('away', 'asked while A was away: archived once it is back', !!await until(async () => !(await isOpen(called('Train times'))), 'it closed', 60000).catch(() => false));
-    record('away', 'and B has it in its Archive', !!await until(async () => (await archiveOfB()).some(r => r.url === called('Train times')), 'the Archive of B has it', 60000).catch(() => false));
+    record('away', 'and B has it in its Archive', !!await until(async () => (await B.listedInArchive()).some(r => r.url === called('Train times')), 'the Archive of B has it', 60000).catch(() => false));
   },
   async kept() {
     const url = called('Letter to Ada'), tab = (await tabs()).find(t => t.url === url);
@@ -568,13 +532,13 @@ const uiScenarios = {
     for (const c of 'Dear Ada') { await driver.send('Input.dispatchKeyEvent', {type: 'keyDown', text: c, key: c, unmodifiedText: c}, id); await driver.send('Input.dispatchKeyEvent', {type: 'keyUp', key: c}, id); }
     await openTab(page(), true);
     await pause(4000);
-    await askFor('Letter to Ada', 'Archive');
+    await B.ask('Letter to Ada', 'Archive');
     const why = 'Study Mac kept it open. It may have unsaved changes.';
-    record('kept', 'B says why the page was kept', !!await waitFor(why, 40000).catch(() => false));
+    record('kept', 'B says why the page was kept', !!await B.waitFor(why, 40000).catch(() => false));
     await pause(500);
-    await screen('5-kept');
+    await B.screen('5-kept');
     record('kept', 'and it is open on A', await isOpen(url));
-    record('kept', 'it can be asked again', !!await hover('Letter to Ada').catch(() => false));
+    record('kept', 'it can be asked again', !!await B.hover('Letter to Ada').catch(() => false));
   },
 };
 
@@ -602,7 +566,7 @@ try {
   console.log(`\n${results.length - failed.length} of ${results.length} checks passed; data in ${dir}`);
   if (outFile) await writeFile(outFile, JSON.stringify(results, null, 1));
   try { await browser?.stop(); } catch {}
-  try { if (B) await stopB(); } catch {}
+  try { await B?.stop(); } catch {}
   site.close();
   try { hubSay('quit'); await pause(500); hub?.kill('SIGTERM'); } catch {}
   process.exit(failed.length ? 1 : 0);
