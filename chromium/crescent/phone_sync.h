@@ -238,7 +238,8 @@ class PhoneSync : private ProfileDeletionObserver, private net::NetworkChangeNot
   void SetSpaceMovesEnded(base::RepeatingClosure on_ended) { space_moves_ended_ = std::move(on_ended); }
   // The move is final: the Space's Hub ids go with it to the receiving Profile, in the ids of the role this computer has (a joined computer's: MacSync::NoteMovedSpace). `done` (when given) runs with how that ended: kSaved when the ids file, read back, holds them; kUnreadable when the file
   // cannot be read. It does not run while the file is still being read (phone sync starting), so the caller bounds its wait.
-  void NoteMovedSpace(MovedSpace moved, base::OnceCallback<void(IdsTransfer)> done = base::OnceCallback<void(IdsTransfer)>());
+  // `claim` (when given) is taken as the ids are written: a caller that gave the move up meanwhile has none written later, while sync goes on.
+  void NoteMovedSpace(MovedSpace moved, base::OnceCallback<void(IdsTransfer)> done = base::OnceCallback<void(IdsTransfer)>(), std::shared_ptr<MoveClaim> claim = nullptr);
   // Before a move is written down: the Hub id each of the Space's nodes has in the old Profile now (ResolveMovedHubs), read from the ids in memory or, when they are not loaded (phone sync is
   // off or starting), from their file. `then` gets the move with them; one whose ids cannot be read comes back without (its transfer then looks at the ids as they are, when it is made).
   void ResolveMovedSpace(MovedSpace moved, base::OnceCallback<void(MovedSpace)> then);
@@ -649,7 +650,10 @@ class PhoneSync : private ProfileDeletionObserver, private net::NetworkChangeNot
   struct PendingMove {
     MovedSpace moved;
     base::OnceCallback<void(IdsTransfer)> done;
+    std::shared_ptr<MoveClaim> claim;
   };
+  // The moves that wait, less those given up, for whoever writes their ids now.
+  std::vector<PendingMove> TakePendingMoves();
   std::vector<PendingMove> pending_moves_;  // Spaces moved while the ids were not loaded
   // Runs `joined` when this computer is one that joined a Hub (its ids are MacSync's, in the pairing's folder), else `hub`.
   void InTheRoleOfTheIds(base::OnceClosure hub, base::OnceClosure joined);

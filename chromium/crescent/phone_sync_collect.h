@@ -5,6 +5,7 @@
 #ifndef CRESCENT_PHONE_SYNC_COLLECT_H_
 #define CRESCENT_PHONE_SYNC_COLLECT_H_
 
+#include <atomic>
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -336,6 +337,22 @@ bool IdsFileHolds(const base::FilePath& file, const std::vector<MovedSpace>& mov
 bool KeepMovedSpacesInFile(const base::FilePath& file, const std::vector<MovedSpace>& moves);
 // The same, saying why not. kLost: no copy gives the ids while the record (`record_file`) has things, or cannot say: they are made again from the Hub and the record (RecoverLostIds) before anything is sent, and
 // nothing may be written meanwhile, or what is written would pass for all the ids there are. kUnreadable: they cannot be read, and there is nothing to make them again from. Blocks.
+// ResolveMovedHubs from the ids on disk, when they say what is which: lost ids (as below) and ids that cannot be read leave `moved` without them, and its transfer then looks at the ids as they are, made again
+// by then. Blocks.
+void ResolveMovedHubsIn(const base::FilePath& ids_file, const base::FilePath& record_file, MovedSpace* moved);
+// Who comes first for a move's ids: the one that writes them, or the one that has waited long enough. Asked from any sequence; one of the two answers true, once.
+class MoveClaim {
+ public:
+  bool Begin() { return Take(1); }
+  bool GiveUp() { return Take(2); }
+
+ private:
+  bool Take(int as) {
+    int none = 0;
+    return state_.compare_exchange_strong(none, as);
+  }
+  std::atomic<int> state_{0};
+};
 enum class KeptMoves { kKept, kNotKept, kLost, kUnreadable };
 KeptMoves KeepMovedSpacesIn(const base::FilePath& ids_file, const base::FilePath& record_file, const std::vector<MovedSpace>& moves);
 // A small file of the sync data (removals.json: what has come of the person's deletions) goes with the Hub when it moves from one computer to another within the same vault: the whole file, kept as it is. True

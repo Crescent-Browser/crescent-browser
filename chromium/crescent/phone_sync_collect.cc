@@ -1004,14 +1004,24 @@ bool KeepMovedSpacesInFile(const base::FilePath& file, const std::vector<MovedSp
   return IdsFileHolds(file, moves);
 }
 
-KeptMoves KeepMovedSpacesIn(const base::FilePath& ids_file, const base::FilePath& record_file, const std::vector<MovedSpace>& moves) {
-  const std::optional<std::string> text = ReadIdsFile(ids_file);
+namespace {
+// What the ids on disk are: kKept when they can be used as they are.
+KeptMoves IdsOnDisk(const std::optional<std::string>& text, const base::FilePath& record_file) {
   const bool readable = text && NodeIds::Read(*text).has_value();
-  if (!readable || text->empty()) {
-    const std::optional<std::string> record = ReadSyncFile(record_file);
-    if (!record || !crescent::sync::Published::Readable(*record) || RecordHasThings(*record)) return KeptMoves::kLost;
-    if (!readable) return KeptMoves::kUnreadable;
-  }
+  if (readable && !text->empty()) return KeptMoves::kKept;
+  const std::optional<std::string> record = ReadSyncFile(record_file);
+  if (!record || !crescent::sync::Published::Readable(*record) || RecordHasThings(*record)) return KeptMoves::kLost;
+  return readable ? KeptMoves::kKept : KeptMoves::kUnreadable;
+}
+}  // namespace
+
+void ResolveMovedHubsIn(const base::FilePath& ids_file, const base::FilePath& record_file, MovedSpace* moved) {
+  const std::optional<std::string> text = ReadIdsFile(ids_file);  // (both copies)
+  if (IdsOnDisk(text, record_file) == KeptMoves::kKept) ResolveMovedHubs(moved, *NodeIds::Read(*text));
+}
+
+KeptMoves KeepMovedSpacesIn(const base::FilePath& ids_file, const base::FilePath& record_file, const std::vector<MovedSpace>& moves) {
+  if (const KeptMoves ids = IdsOnDisk(ReadIdsFile(ids_file), record_file); ids != KeptMoves::kKept) return ids;
   return KeepMovedSpacesInFile(ids_file, moves) ? KeptMoves::kKept : KeptMoves::kNotKept;
 }
 

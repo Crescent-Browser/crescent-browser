@@ -2240,15 +2240,24 @@ void ClearMoveJournal(const MoveJournalEntry& entry) {
 // The Hub ids of the Space, its folders and its pins go with it to the receiving Profile only when the move is final (the entry's mark is on disk) and before the old Profile loses the Space, so that
 // nothing is noted as removed there while its Hub id is still bound there; a start that finishes a move moves them then. A move that is taken back must leave the old Profile's ids as they were.
 void NoteMovedWithin(phone_sync::MovedSpace moved, base::OnceCallback<void(IdsTransfer)> then) {
-  // The first answer counts: phone sync's, or that none came in time.
+  // The first answer counts: phone sync's, or that nothing began in time. Then nothing of it is written later either, since sync goes on with both copies there (MoveClaim); a write that has begun is waited for.
   auto once = std::make_shared<base::OnceCallback<void(IdsTransfer)>>(std::move(then));
-  base::RepeatingCallback<void(IdsTransfer)> answer = base::BindRepeating(
-      [](std::shared_ptr<base::OnceCallback<void(IdsTransfer)>> once, IdsTransfer result) {
-        if (*once) std::move(*once).Run(result);
-      },
-      once);
-  base::SingleThreadTaskRunner::GetCurrentDefault()->PostDelayedTask(FROM_HERE, base::BindOnce(answer, IdsTransfer::kNoAnswer), kMoveIdsWait);
-  phone_sync::PhoneSync::Get()->NoteMovedSpace(std::move(moved), answer);
+  auto claim = std::make_shared<phone_sync::MoveClaim>();
+  base::SingleThreadTaskRunner::GetCurrentDefault()->PostDelayedTask(
+      FROM_HERE,
+      base::BindOnce(
+          [](std::shared_ptr<base::OnceCallback<void(IdsTransfer)>> once, std::shared_ptr<phone_sync::MoveClaim> claim) {
+            if (*once && claim->GiveUp()) std::move(*once).Run(IdsTransfer::kNoAnswer);
+          },
+          once, claim),
+      kMoveIdsWait);
+  phone_sync::PhoneSync::Get()->NoteMovedSpace(std::move(moved),
+                                               base::BindOnce(
+                                                   [](std::shared_ptr<base::OnceCallback<void(IdsTransfer)>> once, IdsTransfer result) {
+                                                     if (*once) std::move(*once).Run(result);
+                                                   },
+                                                   once),
+                                               claim);
 }
 // The ids of a move the old Profile keeps the Space of after all, made its own again as far as that goes. `then` hears whether there is nothing more to wait for: read back as its own, or the ids file
 // cannot be read (as for the way there: AfterIdsTransfer). False: not saved, or no answer.
@@ -3283,6 +3292,14 @@ void AdoptMovedSpaceAfterCapture(Window from, std::shared_ptr<SpaceMove> move, b
       std::move(moved), base::BindOnce(
                             [](Window from, std::shared_ptr<SpaceMove> move, base::WeakPtr<Profile> target_weak, base::DictValue registry, base::DictValue folders, base::DictValue registry_before,
                                base::DictValue folders_before, AdoptedSpace adopted, phone_sync::MovedSpace resolved) {
+                              // A Profile that was being linked with a Hub's while the ids were read has another id now, and what was read is under the old one: nothing was moved yet.
+                              Profile* source = LoadedProfile(move->source);
+                              if (!move->finished && (!source || !target_weak || source->GetPrefs()->GetString(kProfileSyncIdPref) != resolved.from_profile ||
+                                                      target_weak->GetPrefs()->GetString(kProfileSyncIdPref) != resolved.to_profile)) {
+                                move->note = u"Sync was being set up for one of the Profiles. Try again in a moment.";
+                                move->Finish(false);
+                                return;
+                              }
                               WriteJournalAndAdopt(from, move, target_weak, std::move(registry), std::move(folders), std::move(registry_before), std::move(folders_before), std::move(adopted),
                                                    std::move(resolved));
                             },
@@ -4206,6 +4223,17 @@ std::set<std::string> OpenPageIdentitiesHeldBy(Profile* profile, bool normal_win
     return true;
   });
   return OpenPageIdentities(windows, normal_windows_only ? WindowsCounted::kNormalOnly : WindowsCounted::kAll);
+}
+
+bool NoteIfSpaceTakesNoFolder(BrowserWindowInterface* window, const std::string& space_id) {
+  if (!window || !SpaceMovesNow(SpaceRowProfileName(window->GetProfile()->GetPath()), space_id)) return false;
+  // (after the dialog that asks has closed)
+  base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE, base::BindOnce(
+      [](Window window) {
+        if (window && window->GetWindow()) ShowProfileNote(window->GetWindow()->GetNativeWindow(), u"The folder was not made", UnsettledMoveNote());
+      },
+      window->GetWeakPtr()));
+  return true;
 }
 
 void ExportSpaceForTesting(BrowserWindowInterface* window, const std::string& space_id, const std::string& target_id) {

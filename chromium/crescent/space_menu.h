@@ -98,6 +98,8 @@ size_t UnopenedImportedInSpace(Profile* profile, const std::string& space_id);
 std::set<std::string> OpenPageIdentitiesHeldBy(Profile* profile, bool normal_windows_only);
 // When the Space cannot be moved (see above), or is not in the Profile any more: says why in a note over the window and returns true. For the flows that make a Profile for the move: they ask first, so that none is made for a refusal.
 bool NoteIfSpaceCannotMove(BrowserWindowInterface* window, const std::string& space_id);
+// When the Space is being moved to another Profile, or its move waits for the next start: a folder made in it now could go with the copy that is left behind. Says so in a note and returns true.
+bool NoteIfSpaceTakesNoFolder(BrowserWindowInterface* window, const std::string& space_id);
 
 // Removes a Space now (no confirmation): its tabs close, its folders go.
 // Not for a Profile's last Space. Its pages are kept in the Archive under

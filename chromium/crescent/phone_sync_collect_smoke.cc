@@ -1903,11 +1903,19 @@ void TheTwoCopiesAndTheCarriedFile() {
     const std::string had = R"({"v":1,"nodes":[{"id":"11111111-1111-4111-8111-111111111111_22222222-2222-4222-8222-222222222222","t":"space","p":"11111111-1111-4111-8111-111111111111","o":"a1"}]})";
     Check(RecordHasThings(had), "the record has things");
     Check(base::CreateDirectory(folder) && base::WriteFile(record, had) && KeepMovedSpacesIn(ids, record, moves) == KeptMoves::kLost && !base::PathExists(ids), "ids that are gone are lost: a move is not written into a new file");
+    MovedSpace asked = moves.front();
+    asked.hubs.clear();
+    ResolveMovedHubsIn(ids, record, &asked);
+    Check(asked.hubs.empty(), "a move that begins while they are lost keeps none that were guessed");
     Check(base::WriteFile(ids, "{not ids") && KeepMovedSpacesIn(ids, record, moves) == KeptMoves::kLost && ReadSyncFile(ids) == std::optional<std::string>("{not ids"), "nor over one that cannot be read");
     Check(base::WriteFile(record, "{not a record") && KeepMovedSpacesIn(ids, record, moves) == KeptMoves::kLost, "a record that cannot be read may have things");
     Check(base::DeleteFile(record) && KeepMovedSpacesIn(ids, record, moves) == KeptMoves::kUnreadable, "with no record there is nothing to make them again from");
     Check(base::DeleteFile(ids) && KeepMovedSpacesIn(ids, record, moves) == KeptMoves::kKept && IdsFileHolds(ids, moves), "a computer that never sent anything keeps the move");
     Check(base::WriteFile(record, had) && KeepMovedSpacesIn(ids, record, moves) == KeptMoves::kKept, "and so does one whose ids are there");
+    ResolveMovedHubsIn(ids, record, &asked);
+    Check(!asked.hubs.empty(), "ids that are there are the move's");
+    MoveClaim writes, waited;
+    Check(writes.Begin() && !writes.GiveUp() && !writes.Begin() && waited.GiveUp() && !waited.Begin(), "a move's ids are written, or given up, never both");
   }
   Check(base::CreateDirectory(none.DirName()) && base::WriteFile(none, "{not ids") && base::WriteFile(none.AddExtensionASCII("backup"), "{nor this") && !KeepMovedSpacesInFile(none, moves), "ids that cannot be read are left as they are");
   // removals.json goes with the Hub: none is nothing to carry, one is carried whole.

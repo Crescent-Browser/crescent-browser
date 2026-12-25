@@ -183,7 +183,7 @@ class MacSync : private net::NetworkChangeNotifier::NetworkChangeObserver, priva
   std::set<std::string> LinkedFolders() const;
   // A Space moved to another Profile on this computer (PhoneSync::NoteMovedSpace and ResolveMovedSpace, which come here on a joined computer): the same two questions, answered with the ids of this pairing's
   // folder. They are looked at between rounds only (a round writes the ids it read), and none starts while a Space moves.
-  void NoteMovedSpace(phone_sync::MovedSpace moved, base::OnceCallback<void(IdsTransfer)> done);
+  void NoteMovedSpace(phone_sync::MovedSpace moved, base::OnceCallback<void(IdsTransfer)> done, std::shared_ptr<phone_sync::MoveClaim> claim);
   void ResolveMovedSpace(phone_sync::MovedSpace moved, base::OnceCallback<void(phone_sync::MovedSpace)> then);
   // The Hub's ids of the browser's nodes, as the last round left them.
   const phone_sync::NodeIds& node_ids() const { return ids_cache_; }
