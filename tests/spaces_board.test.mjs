@@ -289,13 +289,13 @@ test('the moves: same Space as the sidebar does it, folders under new ids, anoth
   assert.match(read('residency.cc'), /facts\.beforeunload = PageMayAskBeforeLeaving\(contents\)/, 'by the residency rule, not by every unload handler');
   assert.match(across, /move->notes = std::move\(notes\)/, 'a take-back says why over the window the person is in');
   const after = menu.slice(menu.indexOf('void AfterRowSessionWrittenNow('), menu.indexOf('static std::u16string StartRowMove('));
-  assert.ok(after.indexOf('Not every page arrived') < after.indexOf('CloseTabs(move->closing)'), 'nothing leaves before everything arrived');
-  assert.ok(after.indexOf('KeepSpaceTabInFront') < after.indexOf('CloseTabs(move->closing)'), 'the window keeps a tab before the pins close');
+  assert.ok(after.indexOf('Not every page arrived') < after.indexOf('CloseTabs(move->closing, removals::Why::kPersonDeleted)'), 'nothing leaves before everything arrived');
+  assert.ok(after.indexOf('KeepSpaceTabInFront') < after.indexOf('CloseTabs(move->closing, removals::Why::kPersonDeleted)'), 'the window keeps a tab before the pins close');
   assert.match(after, /TakeBackRowCopies\(\*move\)/);
   // What leaves is collected again in the very task that closes it, compared with what was copied, and asked once more about leaving.
-  assert.ok(after.indexOf('ReadRowNow(') < after.indexOf('CloseTabs(move->closing)'));
+  assert.ok(after.indexOf('ReadRowNow(') < after.indexOf('CloseTabs(move->closing, removals::Why::kPersonDeleted)'));
   assert.match(after, /RowChangedSinceCopy\(move->copied, now\.content\)/);
-  assert.ok(after.indexOf('PageMayAskBeforeLeaving') < after.indexOf('CloseTabs(move->closing)'));
+  assert.ok(after.indexOf('PageMayAskBeforeLeaving') < after.indexOf('CloseTabs(move->closing, removals::Why::kPersonDeleted)'));
   assert.match(after, /move->closing = now\.closing;/);
   assert.doesNotMatch(across, /CLOSE_CREATE_HISTORICAL_TAB|CloseTabsIntoArchive/, 'a moved page is not archived as if closed');
   assert.match(across, /A folder with a split view can't move to another Profile yet/);

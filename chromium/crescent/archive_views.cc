@@ -531,7 +531,7 @@ size_t TabsNotArchivable(const std::vector<base::WeakPtr<content::WebContents>>&
 
 std::vector<base::WeakPtr<content::WebContents>> CloseTabsIntoArchive(
     BrowserWindowInterface* window, const std::vector<base::WeakPtr<content::WebContents>>& tabs,
-    const std::string& into) {
+    const std::string& into, removals::Why why) {
   if (!window || !CanUseArchive(window)) return tabs;
   Profile* profile = window->GetProfile();
   auto* service = TabRestoreServiceFactory::GetForProfile(profile);
@@ -594,6 +594,7 @@ std::vector<base::WeakPtr<content::WebContents>> CloseTabsIntoArchive(
     TabStripModel* model = browser->GetTabStripModel();
     // A pin is recorded at its saved address and is no pin any more (as in crescent/split_close.cc).
     if (pages.front()->IsPinned()) {
+      const ScopedPinReason reason(why);  // (every pane of a split view, and the reports that follow, are unpinned for this reason)
       for (tabs::TabInterface* page : pages) ArchiveAtSavedURL(page->GetContents());
       if (const auto split = pages.front()->GetSplit(); split && pages.size() > 1) {
         model->UnpinSplit(*split);
@@ -602,7 +603,7 @@ std::vector<base::WeakPtr<content::WebContents>> CloseTabsIntoArchive(
           if (page && page->IsPinned()) model->SetTabPinned(model->GetIndexOfTab(page.get()), false);
       }
       for (tabs::TabInterface* page : here())
-        if (!page->IsPinned()) ForgetRetainedPin(profile, TabArchiveIdentity(page->GetContents()));
+        if (!page->IsPinned()) ForgetRetainedPin(profile, TabArchiveIdentity(page->GetContents()), why);
     }
     // Its record is of the Space that stays; so is the page, should it ask to be kept.
     for (tabs::TabInterface* page : here()) SetTabSpace(page->GetContents(), into);

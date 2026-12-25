@@ -145,7 +145,7 @@ class ChromeLiveWindow : public LiveFolderWindow {
     auto* model = tab->GetBrowserWindowInterface()->GetTabStripModel();
     const int at = model->GetIndexOfWebContents(contents);
     if (at == TabStripModel::kNoTab) return;
-    ForgetPinWhenClosed(contents);  // also while its page asks whether to leave (window_pins.h)
+    ForgetPinWhenClosed(contents, removals::Why::kPersonDeleted);  // an item that left its feed is deleted here, and so everywhere; also while its page asks whether to leave (window_pins.h)
     model->CloseWebContentsAt(at, TabCloseTypes::CLOSE_NONE);
   }
 
@@ -257,9 +257,9 @@ class ChromeLiveProfile : public LiveFolderProfile {
     return pins;
   }
 
-  void ForgetPin(const std::string& identity) override { ForgetRetainedPin(profile_, identity); }
+  void ForgetPin(const std::string& identity) override { ForgetRetainedPin(profile_, identity, removals::Why::kPersonDeleted); }
   void DropPin(const std::string& identity) override {
-    ForgetRetainedPin(profile_, identity);
+    ForgetRetainedPin(profile_, identity, removals::Why::kPersonDeleted);  // (made again as the person's own under a new id: the old id is deleted)
     NotifyPinGone(profile_, identity);
   }
   void UpdatePinTitle(const std::string& identity, const std::string& title) override { UpdateRetainedPinTitle(profile_, identity, title); }

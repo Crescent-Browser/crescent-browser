@@ -334,7 +334,7 @@ void Archive(BrowserWindowInterface* window, split_tabs::SplitTabId split,
     // Removes the pins: other windows' copies and phone sync follow.
     model->UnpinSplit(split);
     for (const auto& page : row)
-      if (page && !page->IsPinned()) ForgetRetainedPin(profile, TabArchiveIdentity(page->GetContents()));
+      if (page && !page->IsPinned()) ForgetRetainedPin(profile, TabArchiveIdentity(page->GetContents()), removals::Why::kPersonDeleted);
   }
   const auto here = [&] {
     std::vector<tabs::TabInterface*> tabs;
@@ -895,7 +895,7 @@ void RemovePinNow(base::WeakPtr<tabs::TabInterface> row) {
       contents));
   model->SetTabPinned(index, false);
   if (!row) return;
-  if (!row->IsPinned()) ForgetRetainedPin(window->GetProfile(), identity);
+  if (!row->IsPinned()) ForgetRetainedPin(window->GetProfile(), identity, removals::Why::kPersonDeleted);
   if (model->GetIndexOfTab(row.get()) != TabStripModel::kNoTab)
     model->CloseTab(row->GetHandle(), TabCloseTypes::CLOSE_CREATE_HISTORICAL_TAB);
 }

@@ -18,3 +18,4 @@ entry_sync.cc
 entry_rows.cc
 entry_adapter.cc
 entry_tables.cc
+removals.cc

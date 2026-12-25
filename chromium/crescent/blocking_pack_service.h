@@ -26,6 +26,8 @@ class SimpleURLLoader;
 
 namespace crescent {
 
+enum class BlockingPackWritten { kYes, kNotTheOne, kNotNow };  // kNotNow: the disk would not (full, for example), and may later
+
 class BlockingPackService {
  public:
   // Starts the one service of the browser, once the browser process is up; Stop() ends it before that goes down. `app_version`: Crescent's own.
@@ -46,8 +48,9 @@ class BlockingPackService {
   void OnManifest(blocking_pack::Record record, bool file_here, std::optional<std::string> body);
   void Download(blocking_pack::Manifest manifest, blocking_pack::Record before);
   void OnDownloaded(blocking_pack::Manifest manifest, blocking_pack::Record before, base::FilePath file);
-  void OnWritten(int64_t sequence, bool written);
+  void OnWritten(int64_t sequence, BlockingPackWritten written);
   void Finish(const char* outcome);
+  void FinishUnreached(const char* outcome);  // the network or the disk was not there: again in minutes, a few times
   void SwitchChanged();
 
   std::unique_ptr<network::SimpleURLLoader> NewLoader(const GURL& url) const;
@@ -60,6 +63,7 @@ class BlockingPackService {
   base::WallClockTimer timer_;
   std::unique_ptr<network::SimpleURLLoader> loader_;
   PrefChangeRegistrar switch_;
+  size_t unreached_ = 0;   // checks in a row that ended so
   bool writing_ = false;  // the disk is being changed: another check waits for it
   base::WeakPtrFactory<BlockingPackService> fetching_{this};
   base::WeakPtrFactory<BlockingPackService> weak_factory_{this};

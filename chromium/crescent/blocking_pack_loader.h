@@ -54,7 +54,7 @@ class BlockingPackLoader : public extensions::ExternalLoader, public extensions:
   bool changed_ = false;
   bool removing_ = false;
   bool known_ = false;
-  bool tried_ = false;
+  base::TimeTicks tried_;
   std::optional<BlockingPackFile> wanted_;
   base::OneShotTimer again_;
   base::DictValue published_;

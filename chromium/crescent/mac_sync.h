@@ -155,6 +155,8 @@ class MacSync : private net::NetworkChangeNotifier::NetworkChangeObserver, priva
   // The active pairing was closed by any path (DesktopSyncJoin::CloseActive: sign-out, a pairing the account service called stale and forgot, a switch of account, a move of the Hub, a rejoin): the
   // other computers' tabs it had are cleared, a round under way ends, and a reply it was still waiting for (the generation it was asked under is no longer current) is refused. Idempotent.
   void PairingClosed();
+  // The service that settles the Profiles' ids is told what is linked (a Profile that lost its id and its file gets the id of its link).
+  void NoteLinksToIdService();
   // QA enrollment only (no account stands behind it): connects again after its Stop.
   void QaConnect();
   // Whether `profile` is one of the Profiles this Mac keeps in step with its Hub (a Profile that syncs through this Mac's Hub link, whichever account is signed in where), and the Profile the
@@ -314,6 +316,12 @@ class MacSync : private net::NetworkChangeNotifier::NetworkChangeObserver, priva
   void DoLinkStep(uint64_t round);
   void FinishLink(uint64_t round, bool ok);
   bool BindStandIns(Round& round);
+  // After a round: what is still under a container the Hub has in the Trash with a mark is moved to its live place (publisher.h: RescueOrphans), and a round comes again within a minute while there are some.
+  void RescueAfterRound();
+  std::set<std::string> not_done_;  // the actions the last apply round ran and could not make (mass_removal::ActionKey): they go last in the next plan
+  crescent::sync::RescueState rescue_state_;  // when each orphan was first seen as one (in memory only)
+  bool rescue_running_ = false;
+  int64_t rescue_last_ms_ = 0;
   void SaveStandIns(uint64_t round);
   bool HeldByAnother(const phone_sync::NodeIds& ids, const std::string& folder, const std::string& space) const;
   first_pull::TargetFacts PullTarget(const std::string& remote) const;

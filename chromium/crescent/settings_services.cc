@@ -17,6 +17,7 @@
 #include "crescent/cloud_account.h"
 #include "crescent/hooks_browser.h"
 #include "crescent/phone_sync.h"
+#include "crescent/profile_id_service.h"
 #include "crescent/residency.h"
 #include "crescent/space_menu.h"
 #include "chrome/browser/ui/tabs/crescent_stash.h"
@@ -570,6 +571,8 @@ void EnsureSettingsServices(BrowserWindowInterface* browser) {
   ResumeLibraryMoves(browser->GetProfile());
 #endif
   if (browser->GetType() != BrowserWindowInterface::TYPE_NORMAL) return;
+  // Every regular Profile gets its sync id, or takes it back from its folder's file, as soon as it is loaded (crescent/profile_id_service.h; a no-op after the first call).
+  phone_sync::StartProfileIdService();
   // keybindings.toml (once for the browser).
   FollowFileKeybindings(ConfigService::Get());
 #if BUILDFLAG(IS_MAC)

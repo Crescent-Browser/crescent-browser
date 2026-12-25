@@ -430,11 +430,10 @@ struct AcrossMove {
   base::FilePath profile;
   std::string from_space;  // the Space `from` showed when the choice was made
   MoveTarget target;
-  std::vector<std::string> identities;  // of the moved pages, in order
   std::vector<MovedPage> pages;         // and how each was in its window
 };
 
-void AfterMoveAcross(AcrossMove move, bool moved) {
+void AfterMoveAcross(AcrossMove move, bool moved, std::vector<std::string> made_identities) {
   Profile* profile = LoadedProfileAt(move.profile);
   if (!moved || !profile) return;  // taken back: the window stays where it is, and the person has been told
   if (!move.target.folder.empty()) {
@@ -454,10 +453,10 @@ void AfterMoveAcross(AcrossMove move, bool moved) {
   BrowserWindowInterface* to = move.to.get();
   if (!from || !from->GetWindow() || !from->GetWindow()->IsActive() || ActiveSpace(from) != move.from_space) return;
   if (!to || !to->GetWindow() || !SwitchSpace(to, move.target.space)) return;
-  if (const std::optional<size_t> shown = MovePageToShow(move.pages)) {
+  if (const std::optional<size_t> shown = MovePageToShow(move.pages); shown && *shown < made_identities.size()) {
     auto* model = to->GetTabStripModel();
     for (auto* tab : *model) {
-      if (tab->IsPinned() != move.target.pin || TabArchiveIdentity(tab->GetContents()) != move.identities[*shown]) continue;
+      if (tab->IsPinned() != move.target.pin || TabArchiveIdentity(tab->GetContents()) != made_identities[*shown]) continue;
       LoadStashed(tab->GetContents());
       model->ActivateTabAt(model->GetIndexOfTab(tab));
       break;
@@ -490,7 +489,6 @@ void MoveTabsAcross(BrowserWindowInterface* from, const std::vector<tabs::TabInt
   std::vector<base::WeakPtr<tabs::TabInterface>> weak;
   for (auto* tab : ordered) {
     weak.push_back(tab->GetWeakPtr());
-    move.identities.push_back(TabArchiveIdentity(tab->GetContents()));
     move.pages.push_back({tab == model->GetActiveTab(), IsTabAsleep(tab)});
   }
   const std::u16string refused = MoveTabsToOtherProfile(from, weak, to, target.space, target.folder, target.pin, target.snooze_until_ms,
