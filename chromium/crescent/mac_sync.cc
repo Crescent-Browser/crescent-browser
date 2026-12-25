@@ -56,12 +56,17 @@
 #include "crescent/prefs_on_disk.h"
 #include "crescent/removal_ledger.h"
 #include "crescent/removal_prefs.h"
+#include "chrome/browser/ui/browser_commands.h"
 #include "chrome/browser/ui/chrome_pages.h"
+#include "chrome/browser/ui/tabs/split_tab_metrics.h"
+#include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/browser/ui/startup/startup_tab.h"
 #include "chrome/browser/ui/startup/startup_tab_provider.h"
 #include "components/content_settings/core/common/content_settings_types.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface_iterator.h"
 #include "components/prefs/pref_service.h"
+#include "components/split_tabs/split_tab_visual_data.h"
+#include "components/tabs/public/tab_interface.h"
 #include "net/base/network_change_notifier.h"
 #include "url/gurl.h"
 #include "crescent/change_origin.h"
@@ -4571,6 +4576,33 @@ void MacSync::ProcessQaEdits(std::string text) {
       AddHubProfile(StringOf(*edit, "remote"), nullptr);
       continue;
     }
+    if (op == "new-window" || op == "split-tabs") {
+      // A second window of a Profile that has one (New Window), and a split view made of the first two tabs of its window, as the person makes them.
+      const std::string folder = StringOf(*edit, "profile");
+      BrowserWindowInterface* window = nullptr;
+      int count = 0;
+      ForEachCurrentBrowserWindowInterfaceOrderedByActivation([&](BrowserWindowInterface* candidate) {
+        if (candidate->GetType() != BrowserWindowInterface::TYPE_NORMAL || FolderOf(candidate->GetProfile()) != folder) return true;
+        if (!window) window = candidate;
+        ++count;
+        return true;
+      });
+      if (window && op == "new-window") {
+        chrome::NewEmptyWindow(window->GetProfile());
+        ++count;
+      }
+      bool split = false;
+      if (window && op == "split-tabs") {
+        TabStripModel* model = window->GetTabStripModel();
+        if (model->count() >= 2 && !model->GetTabAtIndex(0)->IsSplit() && !model->GetTabAtIndex(1)->IsSplit() && model->IsTabPinned(0) == model->IsTabPinned(1)) {
+          model->ActivateTabAt(0);
+          model->AddToNewSplit(std::vector<int>{1}, split_tabs::SplitTabVisualData(split_tabs::SplitTabLayout::kSideBySide), split_tabs::SplitTabCreatedSource::kKeyboardShortcut);
+          split = model->GetTabAtIndex(0)->IsSplit();
+        }
+      }
+      Qa(base::DictValue().Set("event", "qa-" + op).Set("folder", folder).Set("windows", count).Set("split", split));
+      continue;
+    }
     if (op == "close-windows" || op == "open-window") {
       // What the person does with a Profile's windows: closes them all (the last window of it), or opens it again, as the Profiles menu does (its Today tabs come back).
       const std::string folder = StringOf(*edit, "profile");
@@ -4583,6 +4615,7 @@ void MacSync::ProcessQaEdits(std::string text) {
         if (window->GetType() == BrowserWindowInterface::TYPE_NORMAL && FolderOf(window->GetProfile()) == folder) windows.push_back(window->GetWeakPtr());
         return true;
       });
+      if (edit->FindBool("one").value_or(false) && windows.size() > 1) windows.resize(1);
       for (const auto& window : windows) {
         if (window) window->GetWindow()->Close();
       }
