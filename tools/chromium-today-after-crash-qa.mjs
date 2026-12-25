@@ -47,6 +47,7 @@ const KEYS = {
   space0: [2160, 'F5', 116, 96], space1: [2161, 'F6', 117, 97], space2: [2162, 'F7', 118, 98],
   space3: [2163, 'F8', 119, 100], space4: [2164, 'F9', 120, 101], closeTab: [34015, 'F2', 113, 120],
   pin: [35013, 'F11', 122, 103], closeWindow: [34012, 'F4', 115, 118], clearToday: [2191, 'F1', 112, 122], privateWindow: [34001, 'F10', 121, 109],
+  newWindow: [34000, 'F12', 123, 111], reopen: [34028, 'F3', 114, 99],
 };
 const bindings = Object.fromEntries(Object.values(KEYS).map(([id, , key]) => [String(id), {key, modifiers: 2 | 4, priority: 'browser'}]));
 
@@ -196,7 +197,13 @@ class Person extends Run {
     await cp(filled.directory, person.directory, {recursive: true});
     person.pages = structuredClone(filled.pages);
     await person.begun();
-    await pause(3500);  // (the start writes its session within 2.5 seconds)
+    // A Profile is marked as running, which a kill leaves as "Crashed", some ten seconds after a start: a kill before that
+    // looks like the quit before it.
+    for (const end = Date.now() + 25000; ; await pause(300)) {
+      const marks = await Promise.all(PROFILES.map(async p => JSON.parse(await readFile(join(person.directory, p, 'Preferences'), 'utf8')).profile.exit_type));
+      if (marks.every(mark => mark === 'Crashed')) break;
+      assert.ok(Date.now() < end, 'the start was not marked in ' + marks);
+    }
     return person;
   }
   async open(space, page, browserContextId) {
@@ -291,6 +298,44 @@ const ACTS = {
 };
 const stop = {kill: person => person.kill(), quit: person => person.quit()};
 const again = (act, how) => async (person, round) => { await act(person, round); await stop[how](person); await person.begun(); };
+// What must not come back. Each round has Profiles of its own: what was closed stays closed.
+async function closedStaysClosed(person) {
+  await person.go(2);
+  const closed = (await person.targets()).find(t => t.url === `${origin}b-2`);
+  await person.cdp.send('Target.activateTarget', {targetId: closed.targetId});
+  await pause(500);
+  await person.press('closeTab', closed);
+  person.pages.b = person.pages.b.filter(p => p !== 'b-2');
+  await person.go(3);
+  await person.press('clearToday');
+  person.pages.c = ['c-pin'];
+  await pause(400);
+  const contexts = new Set((await person.targets()).map(t => t.browserContextId));
+  await person.press('privateWindow');
+  let blank;
+  for (let i = 0; i < 50 && !blank; i++, await pause(100)) blank = (await person.targets()).find(t => !contexts.has(t.browserContextId));
+  assert.ok(blank, 'no private window opened');
+  await person.cdp.send('Page.navigate', {url: `${origin}private-1`}, await person.session(blank));
+  await pause(3500 + random(1000));
+  assert.ok((await person.live()).includes('private-1'), 'the private window did not open its page');
+  await person.kill();
+  for (const profile of PROFILES) {
+    const folder = join(person.directory, profile, 'Sessions');
+    for (const file of await readdir(folder, {recursive: true, withFileTypes: true}))
+      if (file.isFile()) assert.ok(!(await readFile(join(file.parentPath, file.name))).includes('private-1'), 'a private page is in ' + file.name);
+  }
+  await person.begun();
+}
+
+// Three starts that each stop within moments: the next one asks, and nothing is lost by waiting.
+async function quickStops(person) {
+  await person.kill();
+  for (let i = 0; i < 3; i++) { await person.start(); await pause(1500 + random(500)); await person.kill(); }
+  await person.begun();
+  await pause(2000);
+  const today = (await person.live()).filter(p => !p.endsWith('-pin'));
+  assert.equal(today.join(), '', 'the fourth start did not ask first');
+}
 const CASES = [
   ['a', 'every Space visited, then a kill', again(ACTS.switching, 'kill')],
   ['b', 'one Profile\'s window closed, then a kill', again(ACTS.oneWindow, 'kill')],
@@ -305,6 +350,25 @@ const CASES = [
   ['e', 'one Profile\'s window closed, then a quit', again(ACTS.oneWindow, 'quit')],
   ['e', 'Cmd+W to the last tab of a Profile, then a quit', again(ACTS.lastTab, 'quit')],
   ['e', 'every window closed, then a quit', again(ACTS.allWindows, 'quit')],
+  ['f', 'closed, cleared and private pages stay away', closedStaysClosed, true],
+  ['g', 'after three quick stops it asks; left unanswered, the next start brings all back', async person => {
+    await quickStops(person);
+    assert.equal((await person.saved(undefined, 500)).join(), '', 'the saved session changed while it asked');
+    await pause(LIVED - (Date.now() - person.since));
+    await person.kill();
+    await person.begun();
+  }, true],
+  ['g', 'after three quick stops it asks; passed over with a new window, the pages can be reopened', async person => {
+    await quickStops(person);
+    const front = await person.front(), {profile} = SPACES[4];
+    await person.press('newWindow', front);
+    await pause(2500);
+    for (let i = 0; i < 4; i++) { await person.press('reopen'); await pause(1500); }
+    const live = await person.live(), had = SPACES.filter(s => s.profile === profile).flatMap(s => person.pages[s.name]).filter(p => !p.endsWith('-pin'));
+    assert.equal(had.filter(p => !live.includes(p)).join(), '', 'not found again; open are ' + live);
+    await person.quit();
+    await person.begun();
+  }, true],
 ];
 
 const results = [];
@@ -314,7 +378,7 @@ try {
   const waiting = CASES.filter(([letter]) => wanted.includes(letter));
   await Promise.all([0, 1].map(async () => {
     for (let next; (next = waiting.shift());) {
-      const [letter, name, run] = next, tries = [];
+      const [letter, name, run, alone] = next, tries = [];
       let person;
       for (let round = 0; round < rounds; round++) {
         let result;
@@ -325,7 +389,8 @@ try {
         } catch (error) { result = {pass: false, error: String(error.message || error)}; }
         tries.push(result);
         // After a failure the next round starts afresh, so one fault is not counted twice.
-        if (!result.pass) { console.log(JSON.stringify({case: letter, name, round, ...result})); await person?.end(); person = null; }
+        if (!result.pass) console.log(JSON.stringify({case: letter, name, round, ...result}));
+        if (!result.pass || alone) { await person?.end(); person = null; }
       }
       await person?.end();
       results.push({case: letter, name, rounds, passed: tries.filter(t => t.pass).length,
