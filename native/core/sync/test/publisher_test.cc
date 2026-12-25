@@ -7115,6 +7115,42 @@ void ListedProfileWaitsWhenUnsure() {
   Check(hub().count("new2") && hub().at("new2").parent == "prof2", "and a new Space of it is made");
 }
 
+// A Profile whose deletion is called off (or did not happen) while it has no window: the browser's list of Profiles has it, so it comes out of the Hub's Trash at once with all that is in it, on a host that
+// notes removals too. Left there it would be purged.
+void ADeletedProfileThatIsThereAgainComesBack() {
+  for (const bool readable : {false, true}) {
+    g_scenario = std::string("a deletion of a Profile called off, with no window") + (readable ? ", its pins read from its preferences" : ", only listed");
+    Host host;
+    const HubCall call = CallOn(&host);
+    PublishSnapshot all = Basic();
+    all.nodes.push_back(Group("prof2", "profile", "root", "Other"));
+    all.nodes.push_back(Group("home2", "space", "prof2", "Home"));
+    all.nodes.push_back(Group("fold2", "folder", "home2", "Folder"));
+    all.nodes.push_back(Pin("pin9", "fold2", "https://example.com/9"));
+    all.covered = {"prof1", "prof2"};
+    all.pins_kept = all.removals_noted = true;
+    const PublishResult first = PublishNow(all, "", "", call);
+    PublishSnapshot without = all;
+    std::erase_if(without.nodes, [](const PublishNode& n) { return n.id == "prof2" || n.id == "home2" || n.id == "fold2" || n.id == "pin9"; });
+    auto hub = [&] { return HubNodes(host.hub->Call("tree", Json::MakeObject())); };
+    const PublishResult gone = PublishNow(without, ForgetDeletedProfile(first.record, "prof2", without).record, "", call);
+    Check(gone.error.empty() && hub().at("prof2").parent == "trash", "the deletion is on the Hub");
+    PublishSnapshot back = all;
+    if (readable) {
+      back.windowless = {"prof2"};
+    } else {
+      back.covered = {"prof1"};
+      std::erase_if(back.nodes, [](const PublishNode& n) { return n.id == "fold2" || n.id == "pin9"; });
+    }
+    const PublishResult sent = PublishNow(back, UnmarkDeletedProfile(gone.record, "prof2").record, "", call);
+    const std::map<std::string, HubNode> now = hub();
+    Check(sent.error.empty() && now.at("prof2").parent == "root" && now.at("home2").parent == "prof2" && now.at("fold2").parent == "home2" && now.at("pin9").parent == "fold2", "it is back with all that was in it: " + now.at("prof2").parent);
+    back = all;  // a window opens
+    const PublishResult settled = PublishNow(back, sent.record, "", call);
+    Check(settled.error.empty() && hub().at("pin9").parent == "fold2" && Published::Parse(settled.record).entries.at("pin9").gone_at == 0, "and with a window the record has it live again");
+  }
+}
+
 // What the browser holds in a form of its own (a theme it does not list, an address it writes with a slash) is compared with what the Hub was given, not with that form: a change to it is sent with no
 // window, and one that was not changed waits for nothing.
 void WindowlessProfileKnowsItsOwnForms() {
@@ -9996,6 +10032,7 @@ int main() {
     WindowlessProfileWaitsWhenUnsure();
     ListedProfileWaitsWhenUnsure();
     WindowlessProfileKnowsItsOwnForms();
+  ADeletedProfileThatIsThereAgainComesBack();
     OpenTabsLimits();
     OpenTabsLimitCountsSavedPages();
     OpenTabsGateCountsSavedPages();
@@ -10157,6 +10194,7 @@ int main() {
   WindowlessProfileWaitsWhenUnsure();
   ListedProfileWaitsWhenUnsure();
   WindowlessProfileKnowsItsOwnForms();
+  ADeletedProfileThatIsThereAgainComesBack();
   CompactionCadence();
   OpenTabsLimits();
   OpenTabsLimitCountsSavedPages();

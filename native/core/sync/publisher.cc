@@ -346,16 +346,20 @@ std::string RemovalOf(const PublishSnapshot& now, const std::string& id, const P
   return std::string();
 }
 // Whether the snapshot has `profile` as a window shows it. Any other Profile (read with no window, PublishSnapshot::windowless, or only listed) is as the disk has it, which may be behind the Hub.
+// (A host that does not note removals takes what one listing lacks for closed, so the next listing must be able to bring it back: there a Profile that is only listed counts as read.)
 bool FromAWindow(const PublishSnapshot& now, const std::string& profile) {
-  return now.covered.empty() || (now.covered.count(profile) > 0 && now.windowless.count(profile) == 0);
+  if (now.covered.empty()) return true;
+  return now.covered.count(profile) ? now.windowless.count(profile) == 0 : !now.removals_noted;
 }
 // Whether a thing of a Profile that is not read from a window (FromAWindow) waits for one: only what can be shown to be a change made here is sent, a thing that neither the record nor the Hub has (it is
 // new), or a thing the Hub still shows exactly as the record says it was told (nobody else changed it since, so what differs in the browser was changed here). Anything else (no record entry for what the
 // Hub has, one it dropped, a place or text the Hub has since changed) waits, and the apply side settles it when a window opens. `there`: the Hub's node, nullptr when it has none. What the Hub was given
-// is compared (Entry::meta, ::content), never the browser's own form of it (seen_*).
+// is compared (Entry::meta, ::content), never the browser's own form of it (seen_*). The list of Profiles is not read from any Profile's preferences and is never behind: a Profile the record says was deleted
+// here and that is there again (a deletion called off) comes back at once, and with it what is in it, or it would be purged in time.
 bool WaitsForAWindow(const Published::Entry* old, const HubNode* there, bool tree_known) {
   if (!tree_known) return true;
   if (!there) return old != nullptr;
+  if (old && old->type == "profile" && old->gone_at) return false;
   if (!old || old->gone_at || there->parent != old->parent || there->meta != old->meta) return true;
   return old->type != "profile" && (there->pos != old->pos || there->content != old->content);  // (a Profile's place among the others is no change of anybody's to it)
 }

@@ -58,7 +58,7 @@ struct PublishSnapshot {
   // or trashed: a Profile with no window open has pins nobody can read now, and leaving it out of `nodes` must not read as the person having closed them all. Such a Profile is
   // still LISTED: its node, and its Spaces as its registry on disk tells them, in `nodes` and not in `covered`. A Space that "Move its Spaces" took to it is then seen to have moved;
   // left out, it is a Space the person closed, as far as anything can tell, and is trashed and in time purged with the Profile it was in (publisher_test: AMovedSpaceAnd...).
-  // ONE RULE for every Profile that is not read from a window (listed only, or `windowless`): it is as the disk has it, which may be behind the Hub, so only what can be shown to be a change made here is
+  // ONE RULE, on a host that notes removals, for every Profile that is not read from a window (listed only, or `windowless`): it is as the disk has it, which may be behind the Hub, so only what can be shown to be a change made here is
   // sent: a new thing, a removal with its own note, or a thing the Hub still has exactly as the record says it was told. Everything else waits for a window (publisher.cc: WaitsForAWindow).
   std::set<std::string> covered;
   // The profiles in `covered` that have no window: the host read their Spaces, folders and pins from their preferences (the kept pins), not from a window's tabs. A send speaks for them (what was
