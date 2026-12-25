@@ -11,6 +11,9 @@
 // A panel's `open_at_start` stays on each computer: no value has it, a record that has it is refused (EntryMayTravel), and an edit leaves the one of this file as it is. A widget with `exec`
 // is held on the computer it is on.
 //
+// commands.jsonc has one `cfg.cmd.<id>` for each entry whose id begins with "user." (docs/plans/v0.2/step-9.md). It holds its commands to the rules of a shared file (command_alone.h): one that
+// starts a program, opens a path, turns a mode on, runs another command of the person's or could pass for something else has no value here, so nothing is taken, sent or asked for its name.
+//
 // Pure; also in the Windows build, where nothing arrives.
 #pragma once
 
@@ -50,6 +53,11 @@ std::unique_ptr<EntryAdapter> MakeMenusAdapter(EntryCommands commands);
 // layout.toml. Which commands there are says only which widgets that stay here count for the limits of the file.
 std::unique_ptr<EntryAdapter> MakeLayoutAdapter(EntryCommands commands);
 
+// commands.jsonc. `normalizer`: the browser's rule for a site. `homes`: the paths of the home folder; none: not known, and then no command is sent (EntryAdapter::Takes does not ask for them).
+std::unique_ptr<EntryAdapter> MakeCommandsAdapter(config::SiteNormalizer normalizer, std::vector<std::string> homes);
+// What a card shows of a version of a command, whole and exact, a line for each thing that it does. `value`: canonical JSON. `normalizer`: as for the adapter, so that a site reads as it is used.
+std::vector<std::string> EntryCommandLines(const std::string& id, const std::string& value, const config::SiteNormalizer& normalizer);
+
 // The ids of the nodes of menus.toml that came from another computer and are as they came (EntryArrived). `notes`: null when they cannot be read or are not the last ones, and then every node counts.
 // `shared` and `local`: the two files as they are in use. A node that
 // local/menus.toml writes itself is this computer's own.
@@ -59,7 +67,7 @@ std::set<std::string> ArrivedMenuNodes(const Crypto& crypto, const EntryNotes* n
 std::optional<config::Value> EntryTable(const std::string& canonical);
 bool EntryHoldsSecret(const config::Value& value);
 
-// What a person knows the entry by: a rule and a panel by the id, a menu node, a widget and a mode by the title and the id, a setting by its name. `value`: canonical JSON, or empty.
+// What a person knows the entry by: a rule and a panel by the id, a menu node, a widget, a mode and a command by the title and the id, a setting by its name. `value`: canonical JSON, or empty.
 std::string EntryName(const std::string& key, const std::string& value);
 
 }  // namespace crescent::sync

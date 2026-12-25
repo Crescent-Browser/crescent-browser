@@ -74,6 +74,7 @@ struct JsoncContainer {
 struct JsoncLayout {
   std::string_view list_key;  // set by the caller
   bool has_list_key = false;  // the key is written, whatever its value (null too)
+  size_t list_null = std::string_view::npos;  // where its value begins, when that is null
   JsoncContainer root;
   JsoncContainer list;
 };

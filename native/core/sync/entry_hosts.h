@@ -11,6 +11,7 @@
 #include <string>
 #include <vector>
 
+#include "native/core/config/commands_map.h"
 #include "native/core/config/links_map.h"
 #include "native/core/sync/entry_adapter.h"
 #include "native/core/sync/entry_host.h"
@@ -65,7 +66,7 @@ class EntryHosts {
   EntryView view_;
 };
 
-// settings.toml, rules.toml, menus.toml, layout.toml and the modes, for EntryHosts.
-std::vector<std::unique_ptr<EntryAdapter>> EntryFileAdapters(config::PatternNormalizer normalizer);
+// settings.toml, rules.toml, commands.jsonc, menus.toml, layout.toml and the modes, for EntryHosts. The commands come before the menus, which are read with them.
+std::vector<std::unique_ptr<EntryAdapter>> EntryFileAdapters(config::PatternNormalizer normalizer, config::SiteNormalizer site_normalizer);
 
 }  // namespace crescent::sync

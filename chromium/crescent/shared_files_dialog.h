@@ -7,7 +7,9 @@
 #ifndef CRESCENT_SHARED_FILES_DIALOG_H_
 #define CRESCENT_SHARED_FILES_DIALOG_H_
 
+#include <optional>
 #include <string>
+#include <vector>
 
 #include "base/functional/callback.h"
 #include "base/memory/weak_ptr.h"
@@ -22,6 +24,9 @@ namespace crescent {
 
 // Why neither can be used now, as a sentence for the person, or empty. Safe mode, and a run that does not change the person's config folder.
 std::u16string SharedFilesOff();
+
+// The words of the search engines of every Profile; none while those of one are not known (a Profile that is not open, or one whose engines are still read: they are then asked for).
+std::optional<std::vector<std::string>> SearchWordsNow();
 
 // Told what to say beside the buttons while no dialog is open to say it. May run when the page has gone: bind it to a weak pointer.
 using SharedFilesSaid = base::RepeatingCallback<void(const std::u16string&)>;

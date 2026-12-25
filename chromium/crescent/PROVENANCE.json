@@ -6,6 +6,12 @@
       "provenance": "crescent",
       "note": "Builds native/core/config/case_fold.cc, a table generated from Unicode 17.0.0 CaseFolding.txt, Copyright (c) 1991-2026 Unicode, Inc., Unicode License v3; the copyright and permission notice is native/core/config/unicode/LICENSE.txt and THIRD_PARTY_NOTICES.md."
     },
+    "account_home.cc": {
+      "provenance": "crescent"
+    },
+    "account_home.h": {
+      "provenance": "crescent"
+    },
     "address_input_policy.cc": {
       "provenance": "crescent"
     },

@@ -1,5 +1,5 @@
 // Copyright 2026 Crescent Authors. MIT License.
-// rules.toml, menus.toml and layout.toml for entry sync (see entry_tables.h).
+// rules.toml, menus.toml, layout.toml and commands.jsonc for entry sync (see entry_tables.h).
 #include "native/core/sync/entry_tables.h"
 
 #include <algorithm>
@@ -9,7 +9,11 @@
 #include <utility>
 
 #include "native/core/config/canonical_json.h"
+#include "native/core/config/code_item.h"
+#include "native/core/config/command_alone.h"
+#include "native/core/config/commands_edit.h"
 #include "native/core/config/entry_id.h"
+#include "native/core/config/jsonc.h"
 #include "native/core/config/layout_map.h"
 #include "native/core/config/menus_map.h"
 #include "native/core/config/mod_panel_ids.h"
@@ -26,11 +30,15 @@ constexpr char kMenu[] = "menu";
 constexpr char kPanel[] = "panel";
 constexpr char kWidget[] = "widget";
 constexpr char kOpenAtStart[] = "open_at_start";
-constexpr size_t kMaxDepth = 16;  // of a value: a rule has two levels, a menu node, a panel and a widget one
+constexpr char kCommands[] = "commands";
+constexpr char kCommandStart[] = "user.";
+constexpr size_t kMaxDepth = 16;  // of a value: a rule has two levels, a command four, a menu node, a panel and a widget one
 
 // The fields in the order the manual has them: a new table is written so, and not by the alphabet.
 constexpr std::string_view kFieldOrder[] = {"mod",    "side",    "width", "slot",   "command", "site",          "contains",    "title", "source", "tagged",
-                                            "profile", "space",  "folder", "pin_to", "peek",    "archive_after", "keep_loaded", "tag",   "hidden", "aliases", "order"};
+                                            "url",     "open",   "path",   "in",     "steps",   "wait_ms",       "optional",
+                                            "profile", "space",  "folder", "pin_to", "peek",    "archive_after", "keep_loaded", "tag",   "hidden", "aliases", "order",
+                                            "sites",   "notify"};
 
 std::optional<config::Value> ValueOf(const Json& json, size_t depth = 0) {
   if (depth > kMaxDepth) return std::nullopt;
@@ -418,6 +426,133 @@ class LayoutAdapter : public EntryAdapter {
   const EntryCommands commands_;
 };
 
+// ---- Commands ----
+
+// The entry without its id, and without what counts as not written: a key whose value is null (jsonc.h).
+config::Value FieldsOf(const config::Value& entry, bool whole = true) {
+  config::Value fields = config::Value::MakeTable();
+  for (size_t i = 0; i < entry.size(); ++i) {
+    const config::Value& value = entry.item(i);
+    if (value.IsNull() || (whole && entry.key(i) == "id")) continue;
+    fields.Set(entry.key(i), value.IsTable() ? FieldsOf(value, /*whole=*/false) : value);
+  }
+  return fields;
+}
+
+class CommandsAdapter : public EntryAdapter {
+ public:
+  CommandsAdapter(config::SiteNormalizer normalizer, std::vector<std::string> homes) : normalizer_(std::move(normalizer)), homes_(std::move(homes)) {}
+  ~CommandsAdapter() override = default;
+
+  std::string FileName() const override { return config::kCommandsFileName; }
+  std::string NewText() const override { return std::string(); }  // the header of the other files is a TOML comment
+  bool Owns(const EntryKey& key) const override { return key.kind == EntryKind::kCommand && ParseEntryKey(FormatEntryKey(key)).has_value(); }
+
+  std::optional<EntryListing> List(const std::string& text) const override {
+    const config::ParseResult parsed = config::ParseJsonc(text);
+    if (!parsed.ok || !parsed.value.IsTable()) return std::nullopt;
+    EntryListing listing;
+    const config::Value* const list = parsed.value.Find(kCommands);
+    if (list && !list->IsNull() && !list->IsArray()) return std::nullopt;
+    // As the browser reads the person's file, without the one that Crescent ships.
+    const config::CommandsOverlay overlay = config::OverlayCommandsChecked(config::Value::MakeTable(), parsed.value);
+    const config::CommandsResolved resolved = config::ResolveCommands(overlay.merged, normalizer_, &overlay.origins, /*context=*/nullptr);
+    listing.warnings = resolved.warnings.size() + resolved.more_warnings;
+    std::set<std::string> used;
+    for (const config::CommandEntry& entry : resolved.entries) used.insert(entry.id);
+    for (size_t i = 0; list && list->IsArray() && i < list->size(); ++i) {
+      const config::Value& entry = list->item(i);
+      const config::Value* const id = entry.IsTable() ? entry.Find("id") : nullptr;
+      if (!id || !id->IsString() || !IsNamed(id->string_value())) continue;  // no entry, or a change of one that Crescent ships
+      const std::string key = FormatEntryKey({EntryKind::kCommand, id->string_value()});
+      if (listing.here.contains(key)) {  // twice: which of the two is meant cannot be told
+        listing.here[key] = {std::string(), kEntryHasMistake};
+        continue;
+      }
+      listing.here[key] = Here(id->string_value(), FieldsOf(entry), used.contains(id->string_value()));
+    }
+    return listing;
+  }
+
+  bool Takes(const EntryKey& key, const std::string& value) const override {
+    const std::optional<config::Value> fields = Owns(key) ? EntryTable(value) : std::nullopt;
+    return fields && Travels(value) && config::JudgeCommandAlone(key.id, *fields, normalizer_).verdict == config::CommandVerdict::kOk;
+  }
+
+  std::optional<std::string> Edit(const std::string& text, const EntryKey& key, const std::optional<std::string>& value) const override {
+    if (!Owns(key)) return std::nullopt;
+    if (!value) return Edited(config::RemoveCommandEntry(text, key.id));
+    const std::optional<config::Value> entry = EntryOf(key, *value);
+    return entry ? Edited(config::SetCommandEntry(text, *entry)) : std::nullopt;
+  }
+
+  std::string WhyNot(const std::string& text, const EntryKey& key, const std::optional<std::string>& value) const override {
+    const std::optional<config::Value> entry = value ? EntryOf(key, *value) : std::nullopt;
+    return entry && config::SetCommandEntry(text, *entry).reason == config::EditReason::kTooMany ? kEntryTooMany : kEntryNotEditable;
+  }
+
+ private:
+  static std::optional<config::Value> EntryOf(const EntryKey& key, const std::string& value) {
+    const std::optional<config::Value> fields = EntryTable(value);
+    if (!fields) return std::nullopt;
+    config::Value entry = config::Value::MakeTable();
+    entry.Set("id", config::Value::MakeString(key.id));
+    for (size_t i = 0; i < fields->size(); ++i) entry.Set(fields->key(i), fields->item(i));
+    return entry;
+  }
+  // Whether the reader takes it for the id of a command of the person's. It may be longer than what syncs.
+  static bool IsNamed(const std::string& id) {
+    if (!id.starts_with(kCommandStart) || id.size() > config::kMaxCommandIdBytes || id.back() == '.' || id.find("..") != std::string::npos) return false;
+    return std::all_of(id.begin(), id.end(), [](char c) { return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '.'; });
+  }
+  static bool Travels(const std::string& value) {
+    try {
+      return EntryMayTravel(EntryKind::kCommand, ParseJson(value));
+    } catch (const ProtocolError&) {
+      return false;
+    }
+  }
+
+  EntryHere Here(const std::string& id, const config::Value& fields, bool used) const {
+    EntryHere here;
+    if (!ParseEntryKey(FormatEntryKey({EntryKind::kCommand, id}))) {
+      here.problem = kEntryNameTooLong;
+      return here;
+    }
+    switch (config::JudgeCommandAlone(id, fields, normalizer_).verdict) {
+      case config::CommandVerdict::kProgram: here.problem = kEntryNamesProgram; break;
+      case config::CommandVerdict::kStays: here.problem = kEntryStaysHere; break;
+      case config::CommandVerdict::kOwnCommand: here.problem = kEntryRunsOwn; break;
+      case config::CommandVerdict::kUnknownCommand: here.problem = kEntryUnknownCommand; break;
+      case config::CommandVerdict::kHost: here.problem = kEntryForeignSite; break;
+      case config::CommandVerdict::kWord: here.problem = kEntryAddressWord; break;
+      case config::CommandVerdict::kMistake:
+      case config::CommandVerdict::kOk: break;
+    }
+    here.value = config::CanonicalJson(fields).value_or(std::string());
+    if (!here.problem.empty() && here.problem != kEntryUnknownCommand) return here;  // it stays here, whatever the others do (OwnFor)
+    if (here.value.empty()) {
+      here.problem = kEntryHasMistake;
+    } else if (EntryHoldsSecret(fields) || !config::LooksLikeSecret(here.value).empty()) {  // before a mistake: that one can be asked about, and a question shows the value
+      here.problem = kEntryHoldsSecret;
+    } else if (!here.problem.empty()) {
+      return here;
+    } else if (!Takes({EntryKind::kCommand, id}, here.value)) {
+      here.problem = kEntryHasMistake;
+    } else if (!used) {
+      here.problem = kEntryTooMany;  // it is good alone, and the reader stops at its limit
+    } else if (homes_.empty()) {
+      here.problem = kEntryHomeNotKnown;
+    } else if (config::NamesHomeFolder(here.value, homes_)) {
+      here.problem = kEntryNamesHome;
+    }
+    return here;
+  }
+
+  const config::SiteNormalizer normalizer_;
+  const std::vector<std::string> homes_;
+};
+
 }  // namespace
 
 std::optional<config::Value> EntryTable(const std::string& canonical) {
@@ -449,6 +584,15 @@ std::unique_ptr<EntryAdapter> MakeRulesAdapter(config::PatternNormalizer normali
 std::unique_ptr<EntryAdapter> MakeMenusAdapter(EntryCommands commands) { return std::make_unique<MenusAdapter>(std::move(commands)); }
 std::unique_ptr<EntryAdapter> MakeLayoutAdapter(EntryCommands commands) { return std::make_unique<LayoutAdapter>(std::move(commands)); }
 
+std::unique_ptr<EntryAdapter> MakeCommandsAdapter(config::SiteNormalizer normalizer, std::vector<std::string> homes) { return std::make_unique<CommandsAdapter>(std::move(normalizer), std::move(homes)); }
+
+std::vector<std::string> EntryCommandLines(const std::string& id, const std::string& value, const config::SiteNormalizer& normalizer) {
+  const std::optional<config::Value> fields = EntryTable(value);
+  const std::optional<config::CommandEntry> entry = fields ? config::JudgeCommandAlone(id, *fields, normalizer).entry : std::nullopt;
+  if (!entry) return {config::ExactCodeText(value)};  // one that this computer's reader refuses, as it is
+  return config::CommandLines(*entry);
+}
+
 std::set<std::string> ArrivedMenuNodes(const Crypto& crypto, const EntryNotes* notes, const config::Value& shared, const config::Value& local) {
   std::set<std::string> arrived;
   bool there = false;
@@ -469,12 +613,13 @@ std::set<std::string> ArrivedMenuNodes(const Crypto& crypto, const EntryNotes* n
 
 std::string EntryName(const std::string& key, const std::string& value) {
   const std::optional<EntryKey> parsed = ParseEntryKey(key);
-  if (!parsed) return config::IdWithoutSecret(key);
+  if (!parsed) return config::IdWithoutSecret(EntryIdOf(key));
   const std::string id = config::IdWithoutSecret(parsed->id);
-  if (parsed->kind != EntryKind::kMenu && parsed->kind != EntryKind::kWidget && parsed->kind != EntryKind::kMode) return id;
+  if (parsed->kind != EntryKind::kMenu && parsed->kind != EntryKind::kWidget && parsed->kind != EntryKind::kMode && parsed->kind != EntryKind::kCommand) return id;
   const std::optional<config::Value> fields = EntryTable(value);
   const config::Value* const title = fields ? fields->Find("title") : nullptr;
-  return title && title->IsString() && !title->string_value().empty() ? "“" + title->string_value() + "” (" + id + ")" : id;
+  if (!title || !title->IsString() || title->string_value().empty()) return id;
+  return "“" + (parsed->kind == EntryKind::kCommand ? config::ExactCodeText(title->string_value()) : title->string_value()) + "” (" + id + ")";
 }
 
 }  // namespace crescent::sync

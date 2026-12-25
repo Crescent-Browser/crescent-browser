@@ -1,6 +1,6 @@
 // Copyright 2026 Crescent Authors. MIT License.
-// Entry sync of rules.toml, menus.toml and layout.toml (entry_tables.h; docs/plans/v0.2/entry-sync.md, sections 4 and 5.2):
-//  1. what the two adapters list, and what holds an entry back, with the commands of this computer;
+// Entry sync of rules.toml, menus.toml, layout.toml and commands.jsonc (entry_tables.h; docs/plans/v0.2/entry-sync.md, sections 4 and 5.2):
+//  1. what the adapters list, and what holds an entry back, with the commands of this computer;
 //  2. which records they take, whatever commands there are;
 //  3. random files, read and edited, against a second reader of this file's own: the one entry changes, and no other line;
 //  4. the trial of a whole plan (WritableEntrySteps): a group and its rows, and one entry that cannot be written among others;
@@ -71,6 +71,7 @@ std::unique_ptr<EntryAdapter> Menus() {
   return MakeMenusAdapter(*commands);
 }
 std::unique_ptr<EntryAdapter> Rules() { return MakeRulesAdapter(config::PatternNormalizer()); }
+std::unique_ptr<EntryAdapter> Commands(const Strings& homes = {"/Users/me"}) { return MakeCommandsAdapter(config::SiteNormalizer(), homes); }
 std::unique_ptr<EntryAdapter> Layout() { return MakeLayoutAdapter(CommandsOf(kCommands)); }
 
 // "work=NO_GROUP" for every entry that is held back, "work" for the others.
@@ -78,7 +79,7 @@ Strings Said(const EntryAdapter& adapter, const std::string& text) {
   Strings said;
   const std::optional<EntryListing> listing = adapter.List(text);
   if (!listing) return {"does not parse"};
-  for (const auto& [key, here] : listing->here) said.push_back(ParseEntryKey(key)->id + (here.problem.empty() ? "" : "=" + here.problem) + (here.value.empty() ? " (no value)" : ""));
+  for (const auto& [key, here] : listing->here) said.push_back(EntryIdOf(key) + (here.problem.empty() ? "" : "=" + here.problem) + (here.value.empty() ? " (no value)" : ""));
   return said;
 }
 std::string Shown(const Strings& strings) {
@@ -189,6 +190,58 @@ void TestLayout() {
   Check(layout->List("[hook.a]\nrun = \"x\"\n[panel.a]\nside = 4\n")->warnings == 2, "what the reader leaves out is counted");
 }
 
+std::string FileOf(const std::string& entries) { return "{\"commands\": [" + entries + "]}"; }
+std::string EntryOf(const std::string& id, const std::string& fields) { return "{\"id\": \"" + id + "\", " + fields + "}"; }
+
+void TestCommands() {
+  const auto commands = Commands();
+  Check(commands->FileName() == "commands.jsonc" && commands->Owns({EntryKind::kCommand, "user.a.b"}) && !commands->Owns({EntryKind::kCommand, "crescent.a"}) &&
+            !commands->Owns({EntryKind::kCommand, "user." + std::string(55, 'x')}) && !commands->Owns({EntryKind::kMenu, "user.a"}),
+        "its file and its entries");
+  for (const char* empty : {"{}", "{\"commands\": []}", "{\"commands\": null}", "// mine\n{ /* none */ }\n"}) Lists(*commands, empty, {}, std::string("no commands: ") + empty);
+  for (const char* broken : {"{", "[]", "5", "{\"commands\": 5}", "{\"commands\": {\"id\": \"user.a\"}}"}) Lists(*commands, broken, {"does not parse"}, std::string("nothing can be said of the entries: they are not gone: ") + broken);
+  const std::string page = R"("title": "T", "url": "https://a.example/")";
+  Check(commands->List(FileOf(R"({"url": "https://a.example/?q={query}", "id": "user.a", "aliases": ["w"], "title": "T", "sites": null})"))->here.at("cfg.cmd.user.a").value == R"({"aliases":["w"],"title":"T","url":"https://a.example/?q={query}"})",
+        "its value is what is written, without the id and what is null");
+  Lists(*commands,
+        FileOf(EntryOf("user.open", R"("title": "T", "open": {"url": "https://a.example/", "in": "split"})") + "," +
+               EntryOf("user.steps", R"("title": "T", "steps": ["tab.duplicate", {"wait_ms": 50}, {"open": {"url": "https://a.example/"}}, {"command": "tab.archive", "optional": true}])")),
+        {"user.open", "user.steps"}, "the other two sorts");
+  const std::string own = EntryOf("user.a", page) + ",";
+  const auto lists = [&](const std::string& fields, const std::string& said, const std::string& what) { Lists(*commands, FileOf(own + EntryOf("user.z", fields)), {"user.a", "user.z" + said}, what); };
+  lists(R"("title": "T", "run": ["/usr/bin/true"])", "=NAMES_PROGRAM", "a program");
+  lists(R"("title": "T", "provider": {"run": ["/usr/bin/true", "{query}"]})", "=NAMES_PROGRAM", "a provider");
+  lists(page + R"(, "secrets": ["A"])", "=NAMES_PROGRAM", "secrets");
+  lists(page + R"(, "timeout": 5)", "=NAMES_PROGRAM", "a time limit");
+  lists(R"("title": "T", "open": {"path": "~/x"})", "=NAMES_PROGRAM", "a file");
+  lists(R"("title": "T", "steps": ["tab.archive", {"open": {"path": "~/x"}}])", "=NAMES_PROGRAM", "a file in a step");
+  lists(R"("title": "T", "steps": ["tab.archive", {"run": ["/usr/bin/true"]}])", "=NAMES_PROGRAM", "a program in a step");
+  lists(R"("title": "T", "steps": [{"mode": "focus"}])", "=STAYS_HERE", "a mode");
+  lists(R"("title": "T", "steps": ["user.a"])", "=RUNS_OWN", "a command of the person's own");
+  lists(R"("title": "T", "steps": [{"command": " crescent.x ", "optional": true}])", "=RUNS_OWN", "or one that Crescent ships");
+  lists(R"("title": "T", "steps": ["no.such"])", "=UNKNOWN_COMMAND", "no command");
+  lists("\"title\": \"T\", \"url\": \"https://b\u00e4nk.example/\"", "=FOREIGN_SITE", "a site in other letters");
+  lists("\"title\": \"T\", \"steps\": [{\"open\": {\"url\": \"https://b\u00e4nk.example/\"}}]", "=FOREIGN_SITE", "also in a step");
+  lists(page + R"(, "aliases": ["a.example"])", "=ADDRESS_WORD", "a word that can pass for an address");
+  lists(R"("title": 4, "url": "https://a.example/")", "=HAS_MISTAKE", "a mistake");
+  lists(R"("title": "T")", "=HAS_MISTAKE", "nothing that it does");
+  lists(R"("title": "T", "url": "javascript:0")", "=HAS_MISTAKE", "no web address");
+  lists(R"("title": "ghp_0123456789abcdefghijklmnopqrstuvwxyz", "url": "https://a.example/")", "=HOLDS_SECRET", "a text that looks like a secret");
+  lists(R"("title": "T", "url": "https://a.example/?token=ghp_0123456789abcdefghijklmnopqrstuvwxyz")", "=HOLDS_SECRET", "also in an address");
+  lists(R"("title": "T", "url": "https://a.example/?at=/Users/me/x")", "=NAMES_HOME", "the home folder");
+  lists(R"("title": "T", "url": "https://a.example/?at=%2FUsers%2Fme%2Fx")", "=NAMES_HOME", "in the escapes of an address");
+  lists(R"("title": "T", "url": "https://a.example/?at=/Users/meadow")", "", "and not somebody else's");
+  Lists(*Commands({}), FileOf(EntryOf("user.a", page)), {"user.a=HOME_NOT_KNOWN"}, "nothing is sent while the home folder is not known");
+  Lists(*commands, FileOf(own + EntryOf("user.a", page)), {"user.a=HAS_MISTAKE (no value)"}, "twice: which of the two is meant cannot be told");
+  Lists(*commands, FileOf(EntryOf("user.", page) + "," + EntryOf("user.A", page) + "," + EntryOf("crescent.x", page) + "," + EntryOf("other", page) + R"(, 5, {"title": "T"})"), {}, "names that are no id of the person's");
+  const std::string longest = "user." + std::string(51, 'x');
+  Lists(*commands, FileOf(EntryOf(longest, page) + "," + EntryOf(longest + "yyyyyyyy", page)), {longest, longest + "yyyyyyyy=NAME_TOO_LONG (no value)"}, "the longest name that syncs, and the longest one that is read");
+  std::string many;
+  for (size_t i = 0; i <= config::kMaxCommandEntries; ++i) many += EntryOf("user.r" + std::to_string(1000 + i), page) + ",";
+  const Strings said = Said(*commands, FileOf(many));
+  Check(said.size() == config::kMaxCommandEntries + 1 && said[config::kMaxCommandEntries - 1] == "user.r1199" && said.back() == "user.r1200=TOO_MANY", "past the limit of the reader");
+}
+
 // ============================================================================
 // 2. Which records are taken
 // ============================================================================
@@ -217,6 +270,17 @@ void TestTakes() {
                           R"({"slot":"sidebar.top","source":"clock"})", R"({"on_click":"user.build","slot":"sidebar.top","source":"mod:alex.notes/x"})", R"({"secrets":["A"],"slot":"sidebar.top","source":"mod:alex.notes/x"})"}) {
     Check(!takes(*layout, widget, "a", bad), std::string("not a widget that travels: ") + bad);
   }
+  const auto commands = Commands();
+  const EntryKind command = EntryKind::kCommand;
+  Check(takes(*commands, command, "user.a", R"({"title":"T","url":"https://a.example/"})") && takes(*Commands({}), command, "user.a", R"({"title":"T","url":"https://a.example/?at=/Users/me"})"), "a page, wherever the home folder is");
+  Check(!takes(*commands, command, "crescent.a", R"({"title":"T","url":"https://a.example/"})") && !takes(*commands, menu, "user.a", R"({"title":"T","url":"https://a.example/"})"), "not an id of the person's, another file's");
+  for (const char* bad : {R"({"run":["/usr/bin/true"],"title":"T"})", R"({"run":["/usr/bin/true"],"title":"T","url":"https://a.example/"})", R"({"provider":{"run":["/usr/bin/true","{query}"]},"title":"T"})", R"({"open":{"path":"/x"},"title":"T"})",
+                          R"({"steps":["user.b"],"title":"T"})", R"({"steps":["crescent.b"],"title":"T"})", R"({"steps":[{"mode":"focus"}],"title":"T"})", R"({"steps":["no.such"],"title":"T"})", R"({"secrets":["A"],"title":"T","url":"https://a.example/"})",
+                          R"({"aliases":["a.b"],"title":"T","url":"https://a.example/"})", R"({"title":"T","url":"file:///x"})", R"({"title":"T"})", R"({"later":1,"title":"T","url":"https://a.example/"})", R"({"id":"user.b","title":"T","url":"https://a.example/"})", "4", "{"}) {
+    Check(!takes(*commands, command, "user.a", bad), std::string("not a command that travels: ") + bad);
+  }
+  // A step that turns a mod on starts what is in it, whatever the shape of the row says.
+  Check(!takes(*commands, command, "user.a", R"({"steps":["mods.panel.me.notes"],"title":"T"})"), "a mod's panel");
 }
 
 // ============================================================================
@@ -499,6 +563,163 @@ void TestRandomFiles(Which which) {
   Check(fresh == "# mine\n\n[rule.a]\nsite = \"b.c\"\npin_to = { space = \"Work\", folder = [\"In\"] }\norder = 2\n", "a new entry is written in the order of the manual:\n" + fresh);
 }
 
+// commands.jsonc is JSON with comments. The second reader takes the comments and the last commas out and gives the rest to the protocol's own parser.
+Texts SecondCommands(const std::string& text) {
+  std::string plain;
+  bool in_text = false;
+  for (size_t i = 0; i < text.size(); ++i) {
+    if (text[i] == '"') in_text = !in_text;
+    if (!in_text && text.compare(i, 2, "//") == 0) {
+      while (i < text.size() && text[i] != '\n') ++i;
+      continue;
+    }
+    if (!in_text && (text[i] == ']' || text[i] == '}')) {
+      while (!plain.empty() && std::isspace(static_cast<unsigned char>(plain.back()))) plain.pop_back();
+      if (!plain.empty() && plain.back() == ',') plain.pop_back();
+    }
+    plain += text[i];
+  }
+  ParseOptions options;
+  options.strict_keys = false;
+  Texts entries;
+  const Json file = ParseJson(plain, options);
+  const Json* const list = file.Get("commands");
+  if (!list) return entries;
+  for (Json entry : list->items()) {
+    const std::string id = entry.Get("id")->as_string();
+    entry.Erase("id");
+    entries["cfg.cmd." + id] = CanonicalJson(entry);
+  }
+  return entries;
+}
+
+void TestRandomCommands() {
+  const std::unique_ptr<EntryAdapter> adapter = Commands();
+  const Strings ids = {"user.a", "user.a.b", "user.b_2", "user.docs", "user.z"};
+  Chance chance{std::mt19937(13u)};
+  const auto fields_of = [&] {
+    Strings fields = {"\"title\": " + chance.One({"\"Docs\"", "\"Tr\u00e4um, {wirklich}\"", "\"a // b\""})};
+    fields.push_back(chance.One({R"("url": "https://a.example/?q={query}")", R"("url":"https://b.example/")", R"("open": {"url": "https://a.example/", "in": "split"})", R"("steps": ["tab.duplicate", {"wait_ms": 50}, {"command": "tab.archive", "optional": true}])",
+                                 R"("steps": [{"open": {"url": "https://a.example/"}}])"}));
+    if (fields.back().find("{query}") != std::string::npos) {
+      fields.push_back(R"("aliases": ["q"])");
+    } else if (chance.Percent(30)) {
+      fields.push_back(R"("aliases": ["d", "docs"])");
+    }
+    if (chance.Percent(30)) fields.push_back(R"("sites": ["a.example"])");
+    if (fields[1].find("steps") != std::string::npos && chance.Percent(40)) fields.push_back(chance.One({R"("notify": "never")", R"("notify":"always")"}));
+    std::shuffle(fields.begin(), fields.end(), chance.random);
+    return fields;
+  };
+  int edits = 0, refused = 0, same = 0;
+  for (int run = 0; run < 1500; ++run) {
+    int comments = 0;
+    const auto comment = [&] { return "// note " + std::to_string(++comments) + ", \"kept\"\n"; };
+    std::string text = chance.Percent(50) ? comment() : "";
+    text += "{\n";
+    if (chance.Percent(30)) text += "  " + comment();
+    Texts model;
+    std::vector<std::pair<std::string, std::string>> written;  // each entry, as it stands in the file
+    Strings order = ids;
+    std::shuffle(order.begin(), order.end(), chance.random);
+    order.resize(chance.Pick(order.size() + 1));
+    const std::string program = R"({"id": "user.program", "title": "P", "run": ["/usr/bin/true"]})";
+    text += "\"commands\": [";
+    const bool first = chance.Percent(50);
+    if (first) text += program + (order.empty() ? "" : ",") + "\n";
+    std::set<std::string> outside;  // the comments that belong to no entry's inside
+    for (size_t i = 0; i < order.size(); ++i) {
+      Strings fields = fields_of();
+      fields.insert(fields.begin() + static_cast<std::ptrdiff_t>(chance.Pick(fields.size() + 1)), "\"id\": \"" + order[i] + "\"");
+      std::string entry = "{";
+      std::string plain = "{";
+      for (size_t j = 0; j < fields.size(); ++j) {
+        if (chance.Percent(20)) entry += "\n    ";
+        if (chance.Percent(10)) entry += comment() + "    ";
+        entry += fields[j] + (j + 1 < fields.size() ? ", " : "");
+        plain += fields[j] + (j + 1 < fields.size() ? ", " : "");
+      }
+      entry += chance.Percent(20) ? ",}" : "}";
+      plain += "}";
+      if (chance.Percent(30)) {
+        text += "\n  " + comment();
+        outside.insert(std::to_string(comments));
+      }
+      text += "  " + entry + (i + 1 < order.size() || chance.Percent(30) ? "," : "") + "\n";
+      written.emplace_back(order[i], entry);
+      model.merge(SecondCommands("{\"commands\": [" + plain + "]}"));
+    }
+    text += "]" + std::string(chance.Percent(30) ? "," : "") + "\n}" + (chance.Percent(80) ? "\n" : "");
+    if (chance.Percent(30)) text += comment();
+    const auto read = [&](const std::string& of) {
+      Texts values;
+      const std::optional<EntryListing> listing = adapter->List(of);
+      if (!listing) return Texts{{"does not parse", of}};
+      for (const auto& [key, here] : listing->here) {
+        if (key != "cfg.cmd.user.program" || here.problem != kEntryNamesProgram) values[key] = here.value + here.problem;
+      }
+      return values;
+    };
+    const auto second = [&](const std::string& of) {
+      Texts values = SecondCommands(of);
+      values.erase("cfg.cmd.user.program");
+      return values;
+    };
+    Check(read(text) == model && second(text) == model, "both readers read what was written:\n" + text);
+    const std::string id = chance.One(ids);
+    const EntryKey key{EntryKind::kCommand, id};
+    Texts expected = model;
+    std::optional<std::string> value;
+    if (chance.Percent(70)) {
+      std::string all;
+      for (const std::string& field : fields_of()) all += (all.empty() ? "" : ", ") + field;
+      value = SecondCommands("{\"commands\": [{\"id\": \"user.x\", " + all + "}]}").at("cfg.cmd.user.x");
+      Check(adapter->Takes(key, *value), "a good value: " + *value);
+      expected["cfg.cmd." + id] = *value;
+    } else {
+      expected.erase("cfg.cmd." + id);
+    }
+    const std::optional<std::string> after = adapter->Edit(text, key, value);
+    if (!after) {
+      ++refused;
+      continue;
+    }
+    ++edits;
+    same += *after == text;
+    const std::string both = id + " " + value.value_or("out") + "\n" + text + "----\n" + *after;
+    Check(second(*after) == expected && read(*after) == expected, "the entry has the new value, and no other changes: " + both);
+    Check((*after == text) == (expected == model), "nothing changes only when nothing had to: " + both);
+    // Every other entry is where it was, with every byte of it, and so is every comment that is not in this entry, or above one that went.
+    size_t at = 0;
+    if (first) at = after->find(program);
+    Check(at != std::string::npos, "the program stays as it is: " + both);
+    for (const auto& [other, bytes] : written) {
+      if (other == id) continue;
+      const size_t found = after->find(bytes, at);
+      Check(found != std::string::npos, "every other entry stays: " + both);
+      if (found != std::string::npos) at = found;
+    }
+    const auto mine = std::find_if(written.begin(), written.end(), [&](const auto& one) { return one.first == id; });
+    std::string left = text;
+    if (mine != written.end()) {
+      const size_t start = left.find(mine->second);
+      const size_t line = left.rfind('\n', start) + 1;
+      const size_t above = line == 0 ? 0 : left.rfind('\n', line - 2) + 1;
+      const bool noted = !value && left.compare(above, 5, "  // ") == 0;
+      left.erase(start, mine->second.size());
+      if (noted) left.erase(above, line - above);
+    }
+    for (int i = 1; i <= comments; ++i) {
+      const std::string note = "// note " + std::to_string(i) + ", \"kept\"\n";
+      Check(left.find(note) == std::string::npos || after->find(note) != std::string::npos, "every other comment stays: " + note + both);
+    }
+  }
+  std::printf("commands: %d edits, %d refused, %d with nothing to do\n", edits, refused, same);
+  Check(edits > 1400 && refused < 100, "most edits can be made");
+  const std::string fresh = *adapter->Edit("", {EntryKind::kCommand, "user.a"}, R"({"aliases":["d"],"title":"Docs","url":"https://a.example/"})");
+  Check(fresh == "{\n  \"commands\": [\n    { \"id\": \"user.a\", \"title\": \"Docs\", \"url\": \"https://a.example/\", \"aliases\": [\"d\"] }\n  ]\n}\n", "a new entry is written in the order of the manual:\n" + fresh);
+}
+
 // ============================================================================
 // 4. The trial of a plan
 // ============================================================================
@@ -567,6 +788,11 @@ void TestTrials() {
   Check(Held(*layout, "widget.w = { hidden = true }\n" + two, {a_to_b, b_to_a, Take("cfg.widget.w", line)}) == Texts{{"cfg.widget.w", kEntryNotEditable}}, "one that cannot be edited holds neither of them");
   Check(Held(*layout, "widget.w = { hidden = true }\n" + two, {a_to_b, Take("cfg.widget.w", line)}) == Texts{{"cfg.panel.a", kEntrySameMod}, {"cfg.widget.w", kEntryNotEditable}}, "and one alone still waits");
   Check(Held(*layout, "[widget.a]\nslot = \"sidebar.top\"\nexec = [\"scripts/x\"]\n", {Take("cfg.widget.b", R"({"hidden":true})")}).empty(), "a widget that stays holds no other");
+  const std::string page = R"({"title":"T","url":"https://a.example/"})";
+  const std::string program = FileOf(R"({"id": "user.p", "title": "P", "run": ["/usr/bin/true"]})");
+  Check(Held(*Commands(), program, {Take("cfg.cmd.user.a", page), Take("cfg.cmd.user.b", R"({"steps":["tab.archive"],"title":"T"})")}).empty(), "a program that stays holds no command");
+  Check(Held(*Commands(), program, {Take("cfg.cmd.user.a", page), Take("cfg.cmd.user.b", R"({"title":"ghp_0123456789abcdefghijklmnopqrstuvwxyz","url":"https://a.example/"})")}) == Texts{{"cfg.cmd.user.b", kEntryHoldsSecret}}, "one that looks like a secret is not written, and holds no other");
+  Check(Held(*Commands(), FileOf(EntryOf("user.a", R"("title": "T", "url": "https://a.example/")") + "," + EntryOf("user.a", R"("title": "T", "url": "https://b.example/")")), {Take("cfg.cmd.user.a", page), Take("cfg.cmd.user.c", page)}).count("cfg.cmd.user.a") == 1, "one that is there twice is not changed");
 }
 
 // ============================================================================
@@ -590,6 +816,9 @@ void TestArrived() {
             EntryName("cfg.rule.figma", R"({"title":"x"})") == "figma" && EntryName("cfg.widget.timer", R"({"title":"Timer"})") == "“Timer” (timer)" && EntryName("cfg.widget.timer", R"({"hidden":true})") == "timer" &&
             EntryName("cfg.mode.focus", R"({"title":"Focus"})") == "“Focus” (focus)" && EntryName("cfg.panel.notes", R"({"mod":"alex.notes"})") == "notes" && EntryName("cfg.set.peek.dim", "1") == "peek.dim",
         "what a person knows it by");
+  Check(EntryName("cfg.cmd.user.docs", R"({"title":"Docs","url":"https://a.example/"})") == "“Docs” (user.docs)" && EntryName("cfg.cmd.user.docs", "") == "user.docs" && EntryName("cfg.cmd.user." + std::string(55, 'x'), "") == "user." + std::string(55, 'x') &&
+            EntryName("cfg.cmd.user.docs", "{\"title\":\"Do\u202ecs\"}").find("\u202e") == std::string::npos,
+        "and a command, with every sign that cannot be seen written out");
 }
 
 }  // namespace
@@ -598,10 +827,12 @@ int main() {
   TestRules();
   TestMenus();
   TestLayout();
+  TestCommands();
   TestTakes();
   TestRandomFiles(Which::kRules);
   TestRandomFiles(Which::kMenus);
   TestRandomFiles(Which::kLayout);
+  TestRandomCommands();
   TestTrials();
   TestArrived();
   std::printf("%d checks, %d failures\n", g_checks, g_failures);

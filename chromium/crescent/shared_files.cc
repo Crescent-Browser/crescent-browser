@@ -1,10 +1,7 @@
 // Copyright 2026 Crescent Authors. MIT License.
 #include "crescent/shared_files.h"
 
-#include <pwd.h>
-
 #include <algorithm>
-#include <cerrno>
 #include <cstddef>
 #include <memory>
 #include <string_view>
@@ -40,7 +37,6 @@ namespace {
 
 // Chromium's own files of preferences are far below this.
 constexpr size_t kMaxPreferencesBytes = 64u * 1024 * 1024;
-constexpr size_t kMaxAccountBytes = 1024u * 1024;  // of one line of the system's list of users
 
 void AddHome(const std::string& path, std::vector<std::string>& homes) {
   if (path.starts_with('/') && std::find(homes.begin(), homes.end(), path) == homes.end()) homes.push_back(path);
@@ -122,21 +118,6 @@ std::vector<std::string> HomeFolders(const base::FilePath& config_home) {
 #endif
   AddHome(config_home.AsUTF8Unsafe(), homes);
   return homes;
-}
-
-std::optional<std::string> AccountHome(uid_t user) {
-  std::vector<char> buffer(1024);
-  passwd entry;
-  passwd* found = nullptr;
-  int error = getpwuid_r(user, &entry, buffer.data(), buffer.size(), &found);
-  while (error == ERANGE && buffer.size() < kMaxAccountBytes) {
-    buffer.resize(buffer.size() * 2);
-    error = getpwuid_r(user, &entry, buffer.data(), buffer.size(), &found);
-  }
-  if (error != 0 || !found || !found->pw_dir) return std::nullopt;
-  const std::string home = found->pw_dir;
-  if (!home.starts_with('/') || home.find_first_not_of('/') == std::string::npos) return std::nullopt;  // "/" is in every path, and says nothing
-  return home;
 }
 
 bool AddProfileFile(const base::FilePath& preferences, SharedFileFacts& facts) {

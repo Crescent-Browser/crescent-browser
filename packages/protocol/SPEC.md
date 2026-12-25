@@ -405,7 +405,7 @@ keeps the row, counts it in the state budget (6.8) and ignores it. It grants not
 - `vectors/dev-records.json` has the rows and their commands, what a reader makes of rows (live, later format, broken), which rows are used, the ops a joined desktop may and may not send, what a computer writes from its switches and the row the vault holds, and a journal of such commands that a reader of version 2 and a reader of version 4 both
   open and apply to the same state hash.
 
-**6.15 Entry records.** A desktop may keep single entries of a person's config files (one setting, one rule, one menu node) the same on their computers. One entry is one row of the `settings` collection, written with `collection.put`, as the records
+**6.15 Entry records.** A desktop may keep single entries of a person's config files (one setting, one rule, one menu node, one command) the same on their computers. One entry is one row of the `settings` collection, written with `collection.put`, as the records
 of 6.11 to 6.14 are: no new op, collection, scope or reader version, `minReaderVersion` stays 2, and a client that does not know these rows (the phones, an older desktop) keeps them, counts them in the state budget (6.8) and ignores them. Values travel, not the
 text of a file: no comment, no order and no spacing. Sync is opt-in per computer; the switch is `"customizations"` in 6.14.
 - **Keys** (all with `scope: "all"`): `cfg.<kind>.<id>`. The kind goes up to the next dot, and all the rest is the id.
@@ -416,6 +416,7 @@ text of a file: no comment, no order and no spacing. Sync is opt-in per computer
   | `rule`, `panel`, `widget` | `^[a-z0-9][a-z0-9_-]{0,47}$` | an object: the fields of the entry's table |
   | `menu` | 1 to 4 parts of `[a-z0-9_]+` with a dot between them, at most 48 bytes in all | an object: the node's own fields; a child node is an entry of its own |
   | `mode` | `^[a-z0-9][a-z0-9-]{0,31}$`, not `off` | an object: the whole file of the mode |
+  | `cmd` | `user.` and 1 or more parts of `[a-z0-9_]+` with a dot between them, at most 56 bytes in all | an object: the command's fields without `id` |
 
   Any other key that begins with `cfg.` is **not known**: its row is ignored and never written, and counts for the limit below. So a setting that is not in the table does not sync, whoever sent it.
 - **The two shapes** of a row's value, exactly these members:
@@ -434,14 +435,16 @@ text of a file: no comment, no order and no spacing. Sync is opt-in per computer
   `hash` says which version the writer of the deletion deleted. A reader does not compare it with what it holds: a well-shaped deletion deletes the entry of its key, whatever the hash is. So where the entry in the file is still the unchanged base and `hash` is another version, the entry is removed without a
   question, unless the base may have been replaced unseen (see "What is left"). What protects an edit is the base and the questions: an entry that is no longer the base is asked about, and so is a base that may have been replaced unseen.
 - **Reading.** Rows are untrusted input: any member can write them. A row with a known key is live or deleted only if its value has exactly one of the two shapes, with a value of its kind, and its `scope` is `all`. Every other one is **unsupported**: a later `v`, a member more or
-  less, a value of another type, a widget or a mode that may not travel (below), another scope or none. It is no deletion, it is not taken, and it is **never written over**, also not for an edit made here.
+  less, a value of another type, a widget, a mode or a command that may not travel (below), another scope or none. It is no deletion, it is not taken, and it is **never written over**, also not for an edit made here.
 - **A live row is not yet a value to install.** The shapes say that a row is well formed, and nothing more. Whether the value can be used is for the reader of that config file to say, on the computer that would install it. `{"v":1,"value":false}` for `cfg.set.peek.dim` is live, and the reader of the settings
-  refuses it, since that setting is one of four words. A value that the reader refuses is treated as an unsupported row is: the row is kept, it is not installed, and it is not written over. Nor is such a value sent. A desktop asks the reader when it makes a command and again before it sends it. So far that
-  is so for settings (`cfg.set.`). For a widget and a mode these two checks go by the shapes above and the rule that follows, and for a rule, a panel and a menu node by the shapes alone.
+  refuses it, since that setting is one of four words. A value that the reader refuses is treated as an unsupported row is: the row is kept, it is not installed, and it is not written over. Nor is such a value sent. A desktop asks the reader when it makes a command and again before it sends it. That
+  is so for settings and commands (`cfg.set.`, `cfg.cmd.`). For a widget and a mode these two checks go by the shapes above and the rule that follows, and for a rule, a panel and a menu node by the shapes alone.
 - **What a widget and a mode may hold.** A widget can run a program. So a `widget` entry travels only with a `source` that is a string beginning with `mod:`, or with `hidden: true`, and never with `exec`, whatever else it holds. A mode may hold in `settings` only settings of the table above, each in the table of its
   section (`{"sidebar":{"side":"right"}}` is `sidebar.side`), and in `widget` only widgets that may travel by that rule. A row with any other value is **unsupported**, by its shape and for every reader: it is kept, not installed and not written over. A desktop does not send one, also not without that part. It asks this
   when it makes a command and again before it sends it. Which mode is on never travels.
   A `panel` entry never holds `open_at_start`. A row that has it is unsupported, and a desktop leaves it out of what it compares and sends.
+- **What a command may hold.** A `cmd` entry has no member but `title`, `aliases`, `sites`, `notify` and exactly one of `url`, `open` and `steps`. No `open` in it has a `path`. No step has `run` or `mode`, and none names a command whose id begins with `user.` or `crescent.`. A row with any other value is
+  unsupported, by its shape and for every reader. Whether a command starts a program is for the reader on each computer to say, and a row that the reader refuses for this is treated as every value that a reader refuses. A desktop does not install a `cmd` entry that arrived before the person has said so for that very version.
 - **The command.** One row is one command with exactly one op, `{"op":"collection.put", "collection":"settings", "key", "value", "scope":"all"}`. The actor is `{"type":"user","name":"entry-sync"}`, `cause` is the command's own `id`, and there is no `at`.
 - **When it is made.** A desktop, the Hub's own too, makes such a command only right after a pull that reached the Hub's head, when no other command of its own waits, and only over the row it was planned from: the same version under the same journal `seq`, or still
   no row. A deleted row is written only over a live one, and `hash` is that one's version. These are checks of the desktop. The Hub cannot make them, since it reads no command.

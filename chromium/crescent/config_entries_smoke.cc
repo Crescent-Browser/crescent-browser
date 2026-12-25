@@ -5,6 +5,7 @@
 //   * a write of Settings' between the read and the write is kept, and the next pass has both;
 //   * a link, a hard link, a linked folder, a run that may not change the person's files, a safe-mode start and a file that does not sync are left alone, with a reason;
 //   * menus.toml is read with commands.jsonc as it is on the disk at that moment, and an entry that cannot be written changes neither the file nor the notes;
+//   * a command of commands.jsonc is written only with the person's answer, and is in use by the time the write is answered; one that names the home folder is held;
 //   * a write that was cut short is settled before anything is read, but only in the very folder it was begun in: not while that is gone, nor in another one at its path; of two saves neither is lost, the one that is not in place is in config-backups/saves/;
 //   * the file that was replaced is in config-backups/replaced/, the very one, so an editor that has it open loses nothing;
 //   * a plan is not written into another folder that has taken the path, also with the same file in it;
@@ -58,6 +59,8 @@
 #include "components/prefs/pref_service.h"
 #include "components/prefs/pref_service_factory.h"
 #include "components/prefs/testing_pref_store.h"
+#include "crescent/account_home.h"
+#include "crescent/command_file_entries.h"
 #include "crescent/config_entries.h"
 #include "crescent/config_history.h"
 #include "crescent/config_service.h"
@@ -73,6 +76,7 @@
 #include <native/core/config/settings_map.h>
 #include <native/core/fs/fs.h>
 #include <native/core/sync/entry_host.h>
+#include <native/core/sync/entry_tables.h>
 #include <native/core/sync/providers/openssl_crypto.h>
 
 namespace {
@@ -327,6 +331,66 @@ void TheCommandsAreReadFirst() {
   Check(sent.problem.empty() && sent.changed, "its command starts a program now: it is not sent");
   const ConfigEntriesRead again = w.ReadFile(kMenus);
   Check(again.file.listing.here.contains(kDocs) && again.file.listing.here.at(kDocs).problem == sync::kEntryNamesProgram, "and it is held back, with the reason");
+}
+
+// commands.jsonc: one that arrives is a question until the plan has the person's answer.
+void ACommandArrives() {
+  World w;
+  constexpr char kCommands[] = "commands.jsonc";
+  constexpr char kWiki[] = "cfg.cmd.user.wiki";
+  const std::string value = R"({"aliases":["w"],"title":"Wiki","url":"https://wiki.example.com/?q={query}"})";
+  const std::string home = base::Environment::Create()->GetVar("HOME").value_or(std::string());
+  const std::string old = "{\n  // mine\n  \"commands\": [\n    {\"id\": \"user.docs\", \"title\": \"Docs\", \"url\": \"https://docs.example.com/\", \"sites\": [\"https://www.example.com/docs\"]}, // the docs\n"
+                          "    {\"id\": \"user.home\", \"title\": \"Home\", \"url\": \"https://docs.example.com/?at=" + home + "/x\"}\n  ]\n}\n";
+  Write(w.Config().AppendASCII(kCommands), old);
+  w.Start(w.Options());
+  const ConfigEntriesRead read = w.ReadFile(kCommands);
+  const auto& here = read.file.listing.here;
+  Check(read.problem.empty() && read.settled && here.size() == 2 && here.contains("cfg.cmd.user.docs") && here.at("cfg.cmd.user.docs").problem.empty(), "the browser's rule for a site takes it");
+  const std::vector<std::string> said = sync::EntryCommandLines("user.docs", here.at("cfg.cmd.user.docs").value, crescent::CommandSiteNormalizer());
+  Check(!said.empty() && said.back() == "Only offered on example.com", "and makes a site of an address, which the card says: " + (said.empty() ? std::string() : said.back()));
+  const config::CommandsResolved* const used = w.service->commands_resolved();
+  Check(used && !used->entries.empty() && used->entries.front().sites == std::vector<std::string>{"example.com"}, "as it is used");
+  Check(!home.empty() && here.contains("cfg.cmd.user.home") && here.at("cfg.cmd.user.home").problem == sync::kEntryNamesHome, "the home folder of this run is known, and its path stays");
+  const auto planned = [&](const ConfigEntriesRead& from) {
+    for (const sync::EntryStep& step : w.Plan(from, std::map<std::string, std::string>{{kWiki, value}})) {
+      if (step.key == kWiki) return step;
+    }
+    return sync::EntryStep();
+  };
+  const sync::EntryStep asked = planned(read);
+  Check(asked.action == sync::EntryStep::Action::kNone && asked.question == sync::EntryStep::Question::kArrived, "it is asked");
+  Check(w.WriteSteps(read, {asked}, kCommands).result.outcome != sync::EntryWrite::kWritten && Read(w.Config().AppendASCII(kCommands)) == old, "and not written");
+  const ConfigEntriesRead again = w.ReadFile(kCommands);
+  ConfigEntriesRead answered = again;
+  answered.notes.entries[kWiki].answer = sync::EntryAnswer{asked.here, asked.record, asked.record_seq, false, false};
+  const sync::EntryStep take = planned(answered);
+  Check(take.action == sync::EntryStep::Action::kTake, "with the person's answer it is taken");
+  const ConfigEntriesWritten written = w.WriteSteps(again, {take}, kCommands);
+  const std::string text = Read(w.Config().AppendASCII(kCommands));
+  Check(written.result.outcome == sync::EntryWrite::kWritten && text.starts_with(old.substr(0, old.find("/x\"}"))) && text.find("// the docs") != std::string::npos && text.find("user.wiki") != std::string::npos, "written behind the others, and nothing else changes: " + text);
+  Check(w.service->commands_resolved() && w.service->commands_resolved()->entries.size() == 3 && w.service->commands_resolved()->entries.back().id == "user.wiki", "and in use");
+}
+
+// HOME can be reached through a link: a command that holds the path as it is stays too.
+void TheHomeFolderBehindALink() {
+  base::ScopedTempDir dir;
+  Check(dir.CreateUniqueTempDir(), "a folder");
+  const base::FilePath real = base::MakeAbsoluteFilePath(dir.GetPath()).AppendASCII("real"), link = dir.GetPath().AppendASCII("link");
+  Check(base::CreateDirectory(real) && base::CreateSymbolicLink(real, link), "a link to it");
+  const std::unique_ptr<base::Environment> environment = base::Environment::Create();
+  const std::string before = environment->GetVar("HOME").value_or(std::string());
+  environment->SetVar("HOME", link.value());
+  for (const base::FilePath& path : {real, link}) {
+    const std::optional<sync::EntryListing> listing = crescent::ConfigEntryAdapter("commands.jsonc")->List("{\"commands\": [{\"id\": \"user.a\", \"title\": \"A\", \"url\": \"https://a.example.com/?at=" + path.value() + "/x\"}]}");
+    Check(listing && listing->here.contains("cfg.cmd.user.a") && listing->here.at("cfg.cmd.user.a").problem == sync::kEntryNamesHome, "the path of the home folder stays: " + path.value());
+  }
+  // Here HOME is not the account's own folder, which the system's list of users has. A user without one has nothing to look for.
+  if (const std::optional<std::string> own = crescent::AccountHome(geteuid())) {
+    const std::optional<sync::EntryListing> listing = crescent::ConfigEntryAdapter("commands.jsonc")->List("{\"commands\": [{\"id\": \"user.a\", \"title\": \"A\", \"url\": \"https://a.example.com/?at=" + *own + "/x\"}]}");
+    Check(listing && listing->here.contains("cfg.cmd.user.a") && listing->here.at("cfg.cmd.user.a").problem == sync::kEntryNamesHome, "and so does the path of the account's own");
+  }
+  environment->SetVar("HOME", before);
 }
 
 // What cannot be written says why, and leaves the notes and the folder's marker as they are: it would be tried again at every pass.
@@ -1487,6 +1551,8 @@ int main(int argc, char** argv) {
   TheFirstEntry();
   SettingsWritesInBetween();
   TheCommandsAreReadFirst();
+  ACommandArrives();
+  TheHomeFolderBehindALink();
   WhatIsHeldChangesNothing();
   TheModesArriveAndGo();
   WhatIsLeftAlone();

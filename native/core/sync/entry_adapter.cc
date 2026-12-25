@@ -103,6 +103,7 @@ EntryListing::~EntryListing() = default;
 EntryAdapter::EntryAdapter() = default;
 EntryAdapter::~EntryAdapter() = default;
 std::string EntryAdapter::NewText() const { return config::NewFileHeader(FileName()); }
+std::string EntryAdapter::WhyNot(const std::string&, const EntryKey&, const std::optional<std::string>&) const { return kEntryNotEditable; }
 
 std::unique_ptr<EntryAdapter> MakeSettingsAdapter() { return std::make_unique<SettingsAdapter>(); }
 
@@ -112,6 +113,7 @@ void RefuseUnusableRecords(const EntryAdapter& adapter, std::map<std::string, En
     const std::optional<EntryKey> parsed = ParseEntryKey(key);
     if (parsed && adapter.Takes(*parsed, record.value)) continue;
     record.kind = EntryRecord::Kind::kUnsupported;
+    record.refused = true;
     record.version.clear();
     record.value.clear();
   }

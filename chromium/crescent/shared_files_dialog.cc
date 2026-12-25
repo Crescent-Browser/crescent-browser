@@ -1074,6 +1074,8 @@ void OpenSharedFileView::Answer(base::WeakPtr<OpenSharedFileView> view, ShownRef
 
 }  // namespace
 
+std::optional<std::vector<std::string>> SearchWordsNow() { return FactsNow().search_keywords; }
+
 std::u16string SharedFilesOff() {
   const ConfigService* const service = ConfigService::Get();
   if (SafeModeNow().on || (service && service->safe_mode_on())) return u"Off in safe mode: Crescent does not read your config folder now.";

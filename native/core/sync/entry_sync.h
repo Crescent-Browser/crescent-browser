@@ -1,5 +1,5 @@
 // Copyright 2026 Crescent Authors. MIT License.
-// Entry sync, the pure half (docs/plans/v0.2/entry-sync.md): one entry of a config file (one setting, one rule, one menu node) travels as one row of the vault's `settings`
+// Entry sync, the pure half (docs/plans/v0.2/entry-sync.md): one entry of a config file (one setting, one rule, one menu node, one command) travels as one row of the vault's `settings`
 // collection. This file holds the two shapes of a row and their sizes, the one command a computer may send, the plan that brings a file's entries and the vault's rows together,
 // and the notes a computer keeps between runs. No file I/O, no clock, no command is made here.
 //
@@ -34,7 +34,7 @@ inline constexpr int64_t kMaxEntryVaultBytes = 1024 * 1024;     // every `cfg.` 
 inline constexpr size_t kEntriesSentPerPass = 20;               // for the caller: at most this many commands, then it looks again
 inline constexpr size_t kMaxEntryNotesBytes = 8 * 1024 * 1024;  // the notes of a full vault are smaller; more is not read, and not written
 
-enum class EntryKind { kSetting, kRule, kMenu, kPanel, kWidget, kMode };
+enum class EntryKind { kSetting, kRule, kMenu, kPanel, kWidget, kMode, kCommand };
 struct EntryKey {
   EntryKind kind = EntryKind::kSetting;
   std::string id;
@@ -44,6 +44,10 @@ struct EntryKey {
 // what arrives, so a row of a key this build does not know is ignored at both ends.
 std::optional<EntryKey> ParseEntryKey(std::string_view key);
 std::string FormatEntryKey(const EntryKey& key);
+// The kind that a key names, also when its id is not one: a command here can have a name that is too long to sync.
+std::optional<EntryKind> EntryKindOf(std::string_view key);
+// What such a key has for an id, also when it is none. The key itself, when it names no kind.
+std::string EntryIdOf(const std::string& key);
 // The config file an entry is in, below the config folder: "settings.toml", "modes/focus.toml".
 std::string EntryFileName(const EntryKey& key);
 // Each mode is a file of its own in here.
@@ -51,10 +55,14 @@ inline constexpr char kEntryModesFolder[] = "modes/";
 // "appearance.tab_size": the settings that sync, and no others. All of them only change how Crescent looks. A key added to the settings map does not sync until it is added here.
 const std::vector<std::string>& SyncedSettings();
 
-// What a widget, a mode and a panel may hold to travel (SPEC 6.15); true for every other kind. A panel never has `open_at_start`: that one field stays on each computer (MakeLayoutAdapter). A widget can run a program, so it travels only as a mod's line (`source` begins with "mod:") or hidden,
+// What a widget, a mode, a panel and a command may hold to travel (SPEC 6.15); true for every other kind. A panel never has `open_at_start`: that one field stays on each computer (MakeLayoutAdapter). A widget can run a program, so it travels only as a mod's line (`source` begins with "mod:") or hidden,
 // and never with `exec`. A mode travels only when it sets nothing but SyncedSettings and each of its widgets may travel. This is the one place that says so: ReadEntryRow and EntryOpsAllowed
-// ask it, so a row with another value is unsupported and is never sent, and the plan asks it for its reason.
+// ask it, so a row with another value is unsupported and is never sent, and the plan asks it for its reason. A command may hold no program, no path, no mode and no step that names an entry of commands.jsonc. (Whether a command of Crescent's own
+// that a step names starts something is for the file's reader to say, MakeCommandsAdapter.)
 bool EntryMayTravel(EntryKind kind, const Json& value);
+// Of these kinds nothing that another computer wrote is installed before the person has said so here, for that very version: a command can take a word of the command bar and send what is typed there to a
+// site. (What another computer took out goes without a question, as for every kind.)
+bool EntryAsksFirst(EntryKind kind);
 
 // The version of an entry: the hex SHA-256 of the canonical JSON of its value, kEntryDeleted for a deletion, empty for "not there".
 inline constexpr char kEntryDeleted[] = "deleted";
@@ -95,6 +103,8 @@ struct EntryRecord {
   std::set<std::string> seen = {};
   // The last command of this computer's for it was taken back before it had an effect: a row that is as it was does not say then that the command was dropped by a full vault.
   bool taken_back = false;
+  // kUnsupported: a row of this build's format, with a value that this computer does not take. A newer Crescent may not help.
+  bool refused = false;
 };
 // One row. Never throws: what is not one of the two shapes, or may not travel, is kUnsupported. `scope`: the row's.
 EntryRecord ReadEntryRow(const Crypto& crypto, const std::string& key, const Json& value, std::string_view scope);
@@ -134,14 +144,22 @@ struct EntrySent {
 // another question. (The same version here again is not: it is what the person was shown.)
 struct EntryAnswer {
   std::string here, record;
-  int64_t record_seq = 0;  // the row's EntryRecord::seq. 0 is not known, and never the same number
+  int64_t record_seq = 0;  // the row's EntryRecord::seq. 0 is not known, and never the same number. (Not asked for `leave`, which is of the two versions alone.)
   bool use_here = false;  // "Use this computer's" and "Remove on all computers"; else "Use the others'" and "Put them back"
+  bool leave = false;     // to kArrived only: "Leave it out". Without `use_here`. It is never kept as an answer: the note says it then (EntryNote::left)
   bool operator==(const EntryAnswer&) const = default;
+};
+// What the person left out (kArrived): this version of the others' (or kEntryDeleted) beside this one here (empty: none). It is not asked again until one of the two is another, whatever is known of the row by then. Who wrote the row, and when, does not matter: the
+// person said no to what it holds.
+struct EntryLeft {
+  std::string here, record;
+  bool operator==(const EntryLeft&) const = default;
 };
 struct EntryNote {
   std::string base;  // the version the file and the row last had in common, or kEntryUnsure; empty: none, and as far as is known the entry never was in the file
   std::optional<EntrySent> sent{};
   std::optional<EntryAnswer> answer{};
+  std::optional<EntryLeft> left{};
   bool operator==(const EntryNote&) const = default;
 };
 using EntryNoteMap = std::map<std::string, EntryNote>;  // by row key
@@ -158,9 +176,11 @@ inline constexpr char kEntryHasMistake[] = "HAS_MISTAKE";        // the reader r
 inline constexpr char kEntryNamesProgram[] = "NAMES_PROGRAM";    // for rules and menus (row 6)
 inline constexpr char kEntryHoldsSecret[] = "HOLDS_SECRET";      // for the scanner's answer (row 6): the adapter sets it when LooksLikeSecret is true of a string of the entry
 inline constexpr char kEntryStaysHere[] = "STAYS_HERE";          // a widget or a mode that does not travel (EntryMayTravel)
+inline constexpr char kEntryLeftOut[] = "LEFT_OUT";              // EntryNote::left
 inline constexpr char kEntryTooLarge[] = "TOO_LARGE";
 inline constexpr char kEntryVaultFull[] = "VAULT_FULL";          // past the cap, or a command that did not take
 inline constexpr char kEntryNewerRecord[] = "NEWER_RECORD";      // the record is kUnsupported
+inline constexpr char kEntryRefusedRecord[] = "NOT_USABLE";      // the same, and EntryRecord::refused
 inline constexpr char kEntryOnItsWay[] = "ON_ITS_WAY";           // a command of this computer's for it waits
 inline constexpr char kEntryNotEditable[] = "NOT_EDITABLE";      // written in a way Crescent does not change (entry_files.h)
 // Of rules, menus and the layout (entry_tables.h). They hold an entry of this computer back, and a change from another one while it cannot be used here.
@@ -169,6 +189,20 @@ inline constexpr char kEntryNoGroup[] = "NO_GROUP";                // the menu g
 inline constexpr char kEntryTooMany[] = "TOO_MANY";                // past the most rules or nodes the reader takes
 inline constexpr char kEntryProgramStays[] = "PROGRAM_STAYS";      // gone on the others, and it names a program on this computer: by now it is this computer's own
 inline constexpr char kEntrySameMod[] = "SAME_MOD";                // a panel (entry_tables.h) for a mod that another panel of the file is for already
+// Of commands (entry_tables.h). Nothing is done with one that has any of these: it has no value.
+inline constexpr char kEntryNameTooLong[] = "NAME_TOO_LONG";    // for a key of the vault; the file allows it
+inline constexpr char kEntryRunsOwn[] = "RUNS_OWN";             // a step names another command of the person's, or one of the file that Crescent ships
+inline constexpr char kEntryForeignSite[] = "FOREIGN_SITE";     // the site of an address is not in plain letters
+inline constexpr char kEntryAddressWord[] = "ADDRESS_WORD";     // answers to a word that can pass for an address
+// Why what the person said to take was not written (EntryHost). kEntryNotAFile is another.
+inline constexpr char kEntryReadOnly[] = "READ_ONLY";
+inline constexpr char kEntryFileChanged[] = "FILE_CHANGED";     // between the look and the write
+inline constexpr char kEntryNoCopy[] = "NO_COPY";               // the file as it was could not be put into config-backups/
+inline constexpr char kEntryNotWritten[] = "NOT_WRITTEN";       // for a reason that the card of the files says
+inline constexpr char kEntryNamesHome[] = "NAMES_HOME";         // holds the path of the home folder. This one and the next have a value: such a command can still be replaced, and added when it arrives (EntryHeldFromSending)
+inline constexpr char kEntryHomeNotKnown[] = "HOME_NOT_KNOWN";  // it is not known which folder that is, so nothing is sent
+// A rule for what leaves, and none for what is written here.
+inline bool EntryHeldFromSending(std::string_view problem) { return problem == kEntryNamesHome || problem == kEntryHomeNotKnown; }
 // Of modes (entry_modes.h). Nothing at all is done with a mode that has one of the first three: its file says nothing for certain. It holds no other mode.
 inline constexpr char kEntryNotAFile[] = "NOT_A_FILE";      // a link, a folder, a file with a second name or another user's
 inline constexpr char kEntryUnreadable[] = "UNREADABLE";    // the file system failed
@@ -199,12 +233,13 @@ struct EntryStep {
     kNone,
     kDiffers,  // "different on this computer and on your others"
     kGone,     // "gone from the file here"
+    kArrived,  // of a kind that asks first (EntryAsksFirst): new, or changed there and not here, or different and the one here cannot be sent. It can be taken or left
   };
   std::string key;
   Action action = Action::kNone;
   Question question = Question::kNone;  // with kNone only
   bool synced = false;                  // in step, and there
-  std::string reason;                   // why nothing is done; empty when it is in step, asked or acted on
+  std::string reason;                   // why nothing is done; empty when it is in step, asked or acted on. With kArrived: why the one here cannot be sent, if it cannot
   std::string value;                    // kSend, kTake: canonical JSON
   std::string here, record;             // the versions the step was made from; the command is refused when the row is not `record` with this number any more, and an answer is bound to all three
   int64_t record_seq = 0;

@@ -392,7 +392,7 @@ void Read(std::string_view text, std::string_view id, File* file) {
   }
   file->root = std::move(parsed.value);
   file->list = file->root.Find(kList);
-  if (file->layout.has_list_key && (!file->list || !file->list->IsArray())) {
+  if (file->layout.has_list_key && file->layout.list_null == kNone && (!file->list || !file->list->IsArray())) {
     file->refusal = Refused(EditStatus::kUnsupported, EditReason::kNotAList, "\"commands\" is not a list");
     return;
   }
@@ -422,7 +422,7 @@ EditResult Finish(const Value& root, Value list, std::string new_text) {
   return r;
 }
 
-// The text with the entries behind the last one, and with the list, or the object around it, when there was none.
+// The text with the entries behind the last one, and with the list, or the object around it, when there was none. A null in its place is none: the reader says so too.
 std::string PutIn(std::string_view text, const File& file, const std::vector<std::string>& objects) {
   const std::string eol = DetectEol(text);
   const auto write_entries = [&](const std::string&, const std::string& between) {
@@ -431,10 +431,12 @@ std::string PutIn(std::string_view text, const File& file, const std::vector<std
     return out;
   };
   if (file.list) return PutLast(text, file.layout.list, eol, write_entries);
-  const auto write_list = [&](const std::string& indent, const std::string&) {
+  const auto list_at = [&](const std::string& indent) {
     const std::string line = eol + Deeper(indent);
-    return "\"commands\": [" + line + write_entries(std::string(), line) + eol + indent + "]";
+    return "[" + line + write_entries(std::string(), line) + eol + indent + "]";
   };
+  if (const size_t null = file.layout.list_null; null != kNone) return Apply(text, {{null, null + std::string_view("null").size(), list_at(IndentAt(text, null))}});
+  const auto write_list = [&](const std::string& indent, const std::string&) { return "\"commands\": " + list_at(indent); };
   if (file.layout.root.open != kNone) return PutLast(text, file.layout.root, eol, write_list);
   // An empty file, or only comments.
   std::string made(text);

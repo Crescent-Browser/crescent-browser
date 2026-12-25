@@ -292,6 +292,7 @@ struct EntrySyncReport {
   };
   std::vector<Entry> entries = {};
   std::vector<std::string> differs = {}, gone = {};  // the ids of the two questions that wait for the person
+  std::vector<std::string> arrived = {};             // and of the commands that wait until the person adds or leaves them
   std::string problem = {};                          // why nothing can be synced now, else empty
   bool operator==(const EntrySyncReport&) const = default;
 };

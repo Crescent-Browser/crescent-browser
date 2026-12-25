@@ -170,6 +170,10 @@ Programs start on macOS and Linux for now. On other systems the entry is shown a
 
 The note [scripts/README](../../chromium/crescent/defaults/scripts/README) that comes with Crescent says where to put a script and what it gets.
 
+## On your other computers
+
+With **Sync my customizations** on, an entry with `url`, with `open` and a web address, or with `steps` that only run Crescent's own commands is offered on your other computers. It waits there until you press **Add**. An entry that runs a program or opens a file stays here. See [Sync your customizations](sync-customizations.md#commands).
+
 ## Live results (providers)
 
 A provider fills the command bar with rows as you type. You write a small program. Crescent runs it with what you typed, and shows what it prints.

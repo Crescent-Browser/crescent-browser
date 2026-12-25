@@ -80,6 +80,8 @@ Limit: a `steps` entry that is ignored for its steps still counts toward the 200
 
 To give an entry a key, add a line to `keybindings.toml` that names the entry's id; see [keybindings.md](keybindings.md). A key runs a `url`, `open`, `steps` or `run` entry the same way the bar does; with no bar to show a refusal, a notice says why it did not run. A key for a `provider` is read and does nothing, and the check says "is a provider, which runs only after its alias in the command bar".
 
+While the person has **Sync my customizations** on (Settings > Account), an entry you add or change here is offered on their other computers, where it waits until they press **Add** or **Change** in Settings. One you take out is asked about here first. Only `url`, `open` with a web address, and `steps` of Crescent's own commands sync; one with `run`, `provider`, a path, a mode, or a step that names another entry stays here. `config-status.json` says so under `entrySync`: `cmd.user.docs` with a `reason`, and in `arrived` the ones that wait here. Never write a command into the file because it is in `arrived`: that is the person's to decide, in Crescent's own window.
+
 ## provider: live results
 
 A `provider` entry is for rows that the person's own program prints while they type. It runs only after its alias in the command bar: never from a key or a `menus.toml` row. It needs **Run my programs** on ([programs.md](programs.md)).

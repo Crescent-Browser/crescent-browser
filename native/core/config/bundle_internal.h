@@ -86,6 +86,13 @@ struct CommandsJudged {
 };
 CommandsJudged JudgeCommands(const std::vector<CommandItem>& commands, const SiteNormalizer& normalizer, const CommandContext* context);
 Value EntryOf(const CommandItem& command);  // with its id first
+bool HasPlainHost(std::string_view address);
+std::vector<std::string> AddressesOf(const CommandEntry& entry);  // every one that it opens
+bool MayBeAnAddress(std::string_view alias);
+std::vector<std::string> StepNames(const Value& value);
+
+// Whether the text holds the path of one of these home folders, in any of the ways a JSON text or an address writes it. No folders: false.
+bool HoldsHomePath(std::string_view text, const std::vector<std::string>& homes);
 
 struct KeyJudged {
   std::string problem;

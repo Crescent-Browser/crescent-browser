@@ -23,11 +23,13 @@ export async function findTestBrowser(requested) {
 // Automated runs never touch macOS Notification Center, so no system
 // authorization prompt can appear. Only the last --disable-features switch is
 // honoured, so merge into a caller-supplied one instead of adding a second.
+// Nor do they make the copy of the whole app that macOS checks signatures by: a browser that is killed leaves it behind, about 1 GB each time.
 export function withoutSystemNotifications(extraArguments = []) {
+  const off = ['SystemNotifications', 'MacAppCodeSignClone'];
   const index = extraArguments.findIndex(a => a.startsWith('--disable-features='));
-  if (index < 0) return [...extraArguments, '--disable-features=SystemNotifications'];
-  const merged = [...extraArguments];
-  if (!merged[index].split('=')[1].split(',').includes('SystemNotifications')) merged[index] += ',SystemNotifications';
+  if (index < 0) return [...extraArguments, '--disable-features=' + off.join(',')];
+  const merged = [...extraArguments], given = merged[index].split('=')[1].split(',');
+  merged[index] = '--disable-features=' + [...given, ...off.filter(name => !given.includes(name))].join(',');
   return merged;
 }
 
@@ -82,7 +84,8 @@ export function launchTestBrowser(app, dataDirectory, extension, profile = 'Defa
       if (!/^\d+$/.test(port) || Number(port) < 1 || Number(port) > 65535 || !/^\/devtools\/browser\/[a-zA-Z0-9-]+$/.test(path)) return;
       const socket = new WebSocket(`ws://127.0.0.1:${port}${path}`);
       await new Promise(r => {
-        const finish = () => { clearTimeout(timer); try { socket.close(); } catch {} r(); };
+        let over = false;  // closing a socket that is not open yet is an error of its own, told at once
+        const finish = () => { if (over) return; over = true; clearTimeout(timer); try { socket.close(); } catch {} r(); };
         const timer = setTimeout(finish, 1500);
         socket.addEventListener('open', () => {
           try { socket.send(JSON.stringify({id: 1, method: 'Browser.close'})); } catch {}

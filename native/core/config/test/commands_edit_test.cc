@@ -160,6 +160,10 @@ void TestSet() {
   Sets("an empty list", "{\"commands\": []}", kNew, "{\"commands\": [\n  " + kNew + "\n]}");
   Sets("an empty list over lines", "{\n  \"commands\": [\n    // none yet\n  ]\n}\n", kNew, "{\n  \"commands\": [\n    // none yet\n    " + kNew + "\n  ]\n}\n");
 
+  Sets("null in the place of the list", "// mine\n{\n  // none yet\n  \"commands\" : /* a */ null, // b\n  \"x\": null\n}\n", kNew, "// mine\n{\n  // none yet\n  \"commands\" : /* a */ [\n    " + kNew + "\n  ], // b\n  \"x\": null\n}\n");
+  Sets("null, and the key in escapes", "{\"comm\\u0061nds\": null}", kNew, "{\"comm\\u0061nds\": [\n  " + kNew + "\n]}");
+  Check(RemoveCommandEntry("{\"commands\": null}", "user.a").status == EditStatus::kOk && !RemoveCommandEntry("{\"commands\": null}", "user.a").changed, "and nothing is in it");
+
   const std::string head = "{\n  \"commands\": [\n", tail = "  ]\n}\n";
   const auto file = [&](const std::string& body) { return head + body + tail; };
   Sets("behind the last", file("    " + kA + "\n"), kNew, file("    " + kA + ",\n    " + kNew + "\n"));
@@ -214,7 +218,7 @@ void TestRefusals() {
   Refuses("does not parse", broken, EditReason::kDoesNotParse, EditStatus::kParseError);
   Check(broken.parse_error.line > 0, "the line of the mistake");
   Refuses("does not parse", RemoveCommandEntry("{\"commands\": [], \"commands\": []}", "user.a"), EditReason::kDoesNotParse, EditStatus::kParseError);
-  for (const char* text : {"{\"commands\": {}}", "{\"commands\": null}", "{\"commands\": \"user.a\"}", "{\"commands\": {\"id\": \"user.a\"}}"}) {
+  for (const char* text : {"{\"commands\": {}}", "{\"commands\": \"user.a\"}", "{\"commands\": {\"id\": \"user.a\"}}"}) {
     Refuses(text, SetCommandEntry(text, entry), EditReason::kNotAList);
     Refuses(text, RemoveCommandEntry(text, "user.a"), EditReason::kNotAList);
   }

@@ -4,11 +4,9 @@
 // shared_files_dialog.h. No UI here. POSIX only, like the writes and the quarantine under them.
 //
 // Two halves. AddLocalState, AddProfile and HomeFolders are for the UI thread and read no disk. AddProfileFile and FactsForSharedFiles block and are for the config service's file sequence.
-// AccountHome can block for as long as a server does not answer, and is for a task of its own. Whatever cannot be read is "not known", and the core then adds nothing that could touch it.
+// AccountHome (account_home.h) can block for as long as a server does not answer, and is for a task of its own. Whatever cannot be read is "not known", and the core then adds nothing that could touch it.
 #ifndef CRESCENT_SHARED_FILES_H_
 #define CRESCENT_SHARED_FILES_H_
-
-#include <sys/types.h>
 
 #include <optional>
 #include <string>
@@ -16,6 +14,7 @@
 
 #include "base/files/file_path.h"
 #include "base/memory/scoped_refptr.h"
+#include "crescent/account_home.h"
 #include "native/core/config/bundle_disk.h"
 #include "native/core/config/keybindings_map.h"
 
@@ -55,9 +54,6 @@ void AddLocalState(PrefService* local_state, SharedFileFacts& facts);
 void AddProfile(const PrefService* prefs, SharedFileFacts& facts);
 // The paths of the home folder that this process was given, each once. `config_home` is the one that the config service goes by.
 std::vector<std::string> HomeFolders(const base::FilePath& config_home);
-// The home folder that the system's list of users has for `user`, this process's own in the browser: another one than HOME when that was set. None: the list could not be asked, or it
-// has no such user, or no full path for it. Blocks: that list can be on a server.
-std::optional<std::string> AccountHome(uid_t user);
 
 // The same as AddProfile, from the file of a Profile that is not loaded. A file that is not there says nothing. False: it could not be read.
 bool AddProfileFile(const base::FilePath& preferences, SharedFileFacts& facts);

@@ -178,7 +178,7 @@ test('the account\'s home folder is asked for in a task of its own that no quit 
   const have = method(dialog, '  void HaveHome(Place');
   assert.match(have, /\|\| !CanShow\(place\)\) \{\s*reading_ = false;\s*return;\s*\}/, 'a window that closed meanwhile ends it, and the next press works');
   assert.match(have, /facts\.account_home = std::move\(home\);[\s\S]*file_runner\(\)->PostTaskAndReplyWithResult\(FROM_HERE, base::BindOnce\(&ReadForSharing, PlacesOf\(\*service\), std::move\(facts\)\)/);
-  assert.match(body(facts, 'std::optional<std::string> AccountHome('), /getpwuid_r\(user/);
+  assert.match(body(code(read('chromium/crescent/account_home.cc')), 'std::optional<std::string> AccountHome('), /getpwuid_r\(user/);
   assert.match(body(facts, 'config::BundleFacts FactsForSharedFiles('), /if \(facts\.account_home\) \{[^}]*out\.homes = /, 'HOME alone does not say it');
   // What is not known is said, and no dialog opens.
   assert.match(body(dialog, 'ShownRef ReadForSharing('), /problem = shown->data\.here\.problem;\s*if \(shown->data\.problem\.empty\(\) && shown->data\.here\.homes\.empty\(\)\) \{\s*shown->data\.problem = "Nothing can be shared now: /);

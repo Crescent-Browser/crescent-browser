@@ -1,5 +1,5 @@
 // Copyright 2026 Crescent Authors. MIT License.
-// The reference form of entry records (SPEC 6.15): one entry of a config file (one setting, one rule, one menu node) as one `cfg.<kind>.<id>` row of the `settings` collection. This module
+// The reference form of entry records (SPEC 6.15): one entry of a config file (one setting, one rule, one menu node, one command) as one `cfg.<kind>.<id>` row of the `settings` collection. This module
 // says which keys are known, what the two shapes of a row are, how a row is read back, what one counts for, which command may write one, and the command that takes the place of one
 // that is taken back. The C++ core (native/core/sync/entry_sync.* and entry_rows.*) must give the same answers for vectors/entry-records.json.
 // Not here: what a person is asked, and what a computer remembers. That is each client's own (native/core/sync/entry_sync.h).
@@ -21,6 +21,7 @@ const KINDS = {
   panel: isEntryId,
   widget: isEntryId,
   mode: (id) => /^[a-z0-9][a-z0-9-]{0,31}$/.test(id) && id !== 'off',
+  cmd: (id) => id.length <= 56 && /^user(\.[a-z0-9_]+)+$/.test(id),
 };
 const HASH = /^[0-9a-f]{64}$/;
 const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
@@ -46,11 +47,18 @@ export const entryDeletionRow = (version) => ({ v: 1, deleted: true, hash: versi
 export const entryRowBytes = (key, row) => recordBytes(key, row, 'all');
 
 const valueFits = (kind, value) => (kind === 'set' ? typeof value === 'boolean' || typeof value === 'string' || Number.isSafeInteger(value) : isObject(value));
-// What may travel: a widget only as a mod's line or hidden, and never with a program; a mode only with settings that sync and with such widgets; a panel only without `open_at_start`. Any other value is unsupported.
+// What may travel: a widget only as a mod's line or hidden, and never with a program; a mode only with settings that sync and with such widgets; a panel only without `open_at_start`;
+// a command only with what is listed here, no path, no program, no mode and no other command of the person's. Any other value is unsupported.
 const widgetMayTravel = (w) => isObject(w) && !Object.hasOwn(w, 'exec') && ((Object.hasOwn(w, 'hidden') && w.hidden === true) || (Object.hasOwn(w, 'source') && typeof w.source === 'string' && w.source.startsWith('mod:')));
 const modeMayTravel = (m) => (!Object.hasOwn(m, 'settings') || (isObject(m.settings) && Object.entries(m.settings).every(([section, keys]) => isObject(keys) && Object.keys(keys).every((k) => SYNCED_SETTINGS.includes(`${section}.${k}`)))))
   && (!Object.hasOwn(m, 'widget') || (isObject(m.widget) && Object.values(m.widget).every(widgetMayTravel)));
-const TRAVELS = { widget: widgetMayTravel, mode: modeMayTravel, panel: (p) => isObject(p) && !Object.hasOwn(p, 'open_at_start') };
+const opensNoPath = (v) => !isObject(v) || !Object.hasOwn(v, 'open') || !isObject(v.open) || !Object.hasOwn(v.open, 'path');
+const namesOwnCommand = (id) => typeof id === 'string' && (id.startsWith('user.') || id.startsWith('crescent.'));
+const stepMayTravel = (s) => !namesOwnCommand(s) && (!isObject(s) || (!Object.hasOwn(s, 'run') && !Object.hasOwn(s, 'mode') && !(Object.hasOwn(s, 'command') && namesOwnCommand(s.command)) && opensNoPath(s)));
+const COMMAND_ACTIONS = ['url', 'open', 'steps'], COMMAND_MEMBERS = ['title', 'aliases', 'sites', 'notify', ...COMMAND_ACTIONS];
+const commandMayTravel = (c) => isObject(c) && Object.keys(c).every((k) => COMMAND_MEMBERS.includes(k)) && COMMAND_ACTIONS.filter((k) => Object.hasOwn(c, k)).length === 1
+  && opensNoPath(c) && (!Array.isArray(c.steps) || c.steps.every(stepMayTravel));
+const TRAVELS = { widget: widgetMayTravel, mode: modeMayTravel, panel: (p) => isObject(p) && !Object.hasOwn(p, 'open_at_start'), cmd: commandMayTravel };
 export const entryMayTravel = (kind, value) => !Object.hasOwn(TRAVELS, kind) || TRAVELS[kind](value);
 function shapeOf(kind, row) {
   if (!isObject(row) || row.v !== 1) return 'unsupported';

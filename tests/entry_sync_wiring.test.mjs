@@ -59,11 +59,62 @@ test('each button answers for the entries that are drawn above it', () => {
     assert.equal(part.match(/EntrySyncButton\(Action\(/g).length, 2);
     assert.equal(part.match(/Action\(/g).length, 2);
   }
-  assert.equal(settings.match(/EntrySyncAnswer\(/g).length, 4, 'and nothing else answers');
+  assert.equal(settings.match(/EntrySyncAnswer\(/g).length, 6, 'and nothing else answers but the two buttons of a command');
   // Each kind asks for itself, with buttons of its own.
   inOrder(card, 'int at = 0;', '{sync::EntryKind::kSetting, sync::EntryKind::kRule, sync::EntryKind::kMenu, sync::EntryKind::kPanel, sync::EntryKind::kWidget, sync::EntryKind::kMode}) {', 'Question::kDiffers, kind)', 'Question::kGone, kind)', 'at += kEntrySyncFileViewIds;');
   assert.match(card, /const bool paused = state\.on && \(state\.paused \|\| link_state\.move_unconfirmed\);\n\s*if \(!paused\) \{/, 'no question while the link is');
   assert.doesNotMatch(card, /\.left\b|\.value\b/, 'the files and values are named by the core\'s texts');
+});
+
+test('each command that waits is shown whole, with its own two buttons, and its words are looked at again at the click', () => {
+  const commands = body(settings, 'void SyncedCommands(');
+  inOrder(commands, 'sync::EntryCommandsAsked(state)', 'const size_t most = static_cast<size_t>(kEntrySyncCommandsShown);', 'if (commands_from_ >= asked.size()) commands_from_ = 0;', 'const size_t end = std::min(asked.size(), commands_from_ + most);', 'for (size_t i = commands_from_; i < end; ++i) {',
+    'const config::CommandWord word = WordInTheWay(entry);', 'sync::CardOfEntryCommand(entry, word, keys && config::NamesCommand(*keys, entry.id), CommandSiteNormalizer())',
+    'command_questions_.push_back(entry.question_id);', 'for (const std::string& line : shown.lines) Note(card, base::UTF8ToUTF16(line));', 'if (!shown.take.empty()) {', '&SettingsView::TakeSyncedCommand, weak_.GetWeakPtr(), entry)', 'EntrySyncAnswer({entry}, /*use_here=*/true)');
+  assert.doesNotMatch(commands, /\.value\b|record_value/, 'what it does is told by the core\'s lines');
+  const take = body(settings, 'void TakeSyncedCommand(');
+  inOrder(take, 'if (WordInTheWay(entry).taken == config::CommandWord::Taken::kNo) {', 'EntrySyncAnswer({entry}, /*use_here=*/false).Run();', '} else {', 'QueueSelect(kPageAccount);');
+  const word = body(settings, 'config::CommandWord WordInTheWay(');
+  inOrder(word, 'if (!commands || !menus) return config::CommandWord{config::CommandWord::Taken::kNotKnown,', 'config::TakenWord(*command, SearchWordsNow(), commands->entries, menu_words, as_the_bar)');
+  // As the command bar compares, and with the command of each menu entry.
+  assert.match(word, /as_the_bar = \[\]\(std::string_view word\) \{ return base::UTF16ToUTF8\(CommandBarFold\(base::UTF8ToUTF16\(word\)\)\); \};/);
+  assert.match(word, /menu_words\.push_back\(\{alias, node\.command\}\);/);
+  assert.match(code(read('chromium/crescent/shared_files_dialog.cc')), /SearchWordsNow\(\) \{ return FactsNow\(\)\.search_keywords; \}/);
+  inOrder(card, 'if (!paused) {', 'SyncedCommands(card, state);', 'EntryLines(state)');
+  assert.equal(settings.match(/\bSyncedCommands\(/g).length, 2, 'in that card only');
+  assert.match(card, /A command from another computer waits until you add it here\./);
+});
+
+test('the card is drawn again when the words of the search engines are known', () => {
+  inOrder(body(settings, 'void SyncedCommands('), 'if (!asked.empty()) FollowSearchWords();', 'sync::CardOfEntryCommand(');
+  const wait = body(settings, 'void FollowSearchWords(');
+  inOrder(wait, 'manager->GetLoadedProfiles()', 'if (!engines->loaded()) search_words_loaded_.push_back(engines->RegisterOnLoadedCallback(base::BindOnce(&SettingsView::SearchWordsMayBeKnown, weak_.GetWeakPtr())));',
+    'search_engines_watched_.push_back(std::make_unique<SearchEnginesWatch>(engines, base::BindOnce(&SettingsView::SearchWordsMayBeKnown, weak_.GetWeakPtr())));');
+  // Those of every open Profile that change, and none that has gone.
+  const watch = settings.slice(settings.indexOf('class SearchEnginesWatch : public TemplateURLServiceObserver'), settings.indexOf('class SettingsView : public views::View'));
+  assert.match(watch, /void OnTemplateURLServiceChanged\(\) override \{\s*if \(changed_\) std::move\(changed_\)\.Run\(\);/);
+  assert.match(watch, /void OnTemplateURLServiceShuttingDown\(\) override \{ observation_\.Reset\(\); \}/);
+  assert.match(body(settings, 'void SearchWordsMayBeKnown('), /if \(section_ == kPageAccount && !command_questions_\.empty\(\)\) QueueSelect\(kPageAccount\);/);
+  // A Profile that is opened later, and one that is deleted.
+  assert.match(body(settings, 'void OnProfileAdded(Profile* profile) override {'), /SearchWordsMayBeKnown\(\);/);
+  assert.match(body(settings, 'void OnProfileWasRemoved(const base::FilePath& path, const std::u16string&) override {'), /SearchWordsMayBeKnown\(\);/);
+  inOrder(settings, 'command_questions_.clear();', 'search_words_loaded_.clear();', 'search_engines_watched_.clear();', 'body_->RemoveAllChildViews();');
+});
+
+test('every command that waits can be reached, a few at a time', () => {
+  const commands = body(settings, 'void SyncedCommands(');
+  inOrder(commands, 'if (asked.size() <= most) return;', 'const bool last = end == asked.size();', 'last ? u"Show the first ones" : u"Show the next ones"', '&SettingsView::ShowMoreCommands, weak_.GetWeakPtr(), last ? size_t{0} : end)', 'more->SetID(kEntrySyncMoreCommandsViewId);');
+  inOrder(body(settings, 'void ShowMoreCommands('), 'commands_from_ = from;', 'QueueSelect(kPageAccount);');
+  inOrder(settings, 'body_->GetViewByID(kEntrySyncMoreCommandsViewId); more && more->HasFocus()) entry_sync_focused = kEntrySyncMoreCommandsViewId;', 'if (moved) commands_from_ = 0;', 'body_->RemoveAllChildViews();');
+});
+
+test('a button of a command keeps the focus only while its own question is there', () => {
+  const header = read('chromium/crescent/workspace_commands.h');
+  const number = name => Number(header.match(new RegExp(`inline constexpr int ${name} = (\\d+);`))[1]);
+  assert.equal(number('kEntrySyncCommandViewId'), number('kEntrySyncLastViewId') + 1);
+  assert.equal(number('kEntrySyncMoreCommandsViewId'), number('kEntrySyncCommandViewId') + 2 * number('kEntrySyncCommandsShown'), 'behind the buttons of the last command');
+  inOrder(settings, 'command_focused = command_questions_[i / 2];', 'command_questions_.clear();', 'body_->RemoveAllChildViews();', 'std::find(command_questions_.begin(), command_questions_.end(), command_focused);',
+    'place == command_questions_.end() ? kEntrySyncSwitchViewId :', 'views::View* control = body_->GetViewByID(entry_sync_focused);');
 });
 
 test('the focus stays on the control that has it, or goes to the switch, and an answer says what it is for', () => {

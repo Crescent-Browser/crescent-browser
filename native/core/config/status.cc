@@ -163,6 +163,7 @@ std::string BuildEntrySyncJson(const EntrySyncReport& report) {
   };
   ids("differs", report.differs);
   ids("gone", report.gone);
+  ids("arrived", report.arrived);
   if (!report.problem.empty()) {
     out += ", \"problem\": ";
     AppendEscaped(&out, report.problem);

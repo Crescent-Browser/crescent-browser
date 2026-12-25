@@ -11,6 +11,7 @@
 //   * an answer that never comes is given up after a while, and a late one is not heard;
 //   * a rule and a menu entry arrive as a setting does, one that names a program stays, and the service knows which entries came from another computer, also right after a start;
 //   * a panel arrives without open_at_start, a widget with a program stays, and a mode arrives and is not on; the one that is on changes in place, and one that goes is off;
+//   * a command arrives and is in no file and runs nothing until the person adds it, for the version they read; one with a program stays;
 //   * what is kept in Local State is there after a restart, and a file that may have been left in another config folder is there before the notes forget it.
 // Everything lives in temporary folders, with a HOME of its own.
 #include <functional>
@@ -228,6 +229,12 @@ struct Computer {
   base::OnceClosure posted;
 };
 
+// The line of the settings, whatever other files have.
+bool SettingIsSynced(const Computer& computer) {
+  const std::string count = sync::EntryCountText(computer.host->view());
+  return count == "Settings: 1 synced" || count.starts_with("Settings: 1 synced\n");
+}
+
 struct World {
   explicit World(base::test::TaskEnvironment* tasks) : tasks(tasks), net(1), a(&net, 0, tasks), b(&net, 1, tasks) {
     Check(net.broken.empty(), "the vault: " + net.broken);
@@ -245,7 +252,7 @@ struct World {
       computer->Switch(true);
     }
     Settle();
-    Check(sync::EntryCountText(a.host->view()) == "Settings: 1 synced" && sync::EntryCountText(b.host->view()) == "Settings: 1 synced", "both are in step");
+    Check(SettingIsSynced(a) && SettingIsSynced(b), "both are in step");
     for (Computer* computer : {&a, &b}) computer->asked.clear();
   }
 
@@ -359,7 +366,7 @@ void PutBackAfterTheRead(base::test::TaskEnvironment* tasks) {
   std::move(w.b.held).Run();
   w.Settle();
   Check(w.b.Asked("entryCommand") == 0 && w.a.Text() == Sized("compact") && w.b.Text() == Sized("compact"), "nothing goes out: " + w.a.Text());
-  Check(w.b.Questions(Question::kGone).empty() && sync::EntryCountText(w.b.host->view()) == "Settings: 1 synced", "and it is in step again");
+  Check(w.b.Questions(Question::kGone).empty() && SettingIsSynced(w.b), "and it is in step again");
   // With the line still out, the same press removes it.
   w.b.Save("# mine\n");
   w.Settle();
@@ -634,7 +641,7 @@ void RulesAndMenus(base::test::TaskEnvironment* tasks) {
         "of the menus, what names no program and is not in local/: " + menus);
   Check(Read(file(w.a, "menus.toml")) == kMine, "the file they came from is as it was");
   Check(w.b.Newest() == "menus.toml by sync" || w.b.Newest() == "rules.toml by sync", "the history has them as sync's: " + w.b.Newest());
-  Check(sync::EntryCountText(w.a.host->view()) == "Settings: 1 synced\nRules: 1 synced\nMenus: 2 synced, 1 waiting", "each file is counted: " + sync::EntryCountText(w.a.host->view()));
+  Check(sync::EntryCountText(w.a.host->view()) == "Settings: 1 synced\nRules: 1 synced\nCommands: 1 synced, 1 not synced\nMenus: 2 synced, 1 not synced", "each file is counted: " + sync::EntryCountText(w.a.host->view()));
   bool said = false;
   for (const std::string& line : sync::EntryLines(w.a.host->view())) said |= line.find("build: Names a program") != std::string::npos;
   Check(said, "and what stays says why");
@@ -666,6 +673,69 @@ void RulesAndMenus(base::test::TaskEnvironment* tasks) {
   Check(Read(file(w.b, "rules.toml")).find("quiet") == std::string::npos && w.b.service->rules_resolved()->rules.empty(), "and removed on the other computer");
 }
 
+// commands.jsonc: nothing that arrives is installed without the person's click, here through the closures that the buttons have.
+void ACommandWaits(base::test::TaskEnvironment* tasks) {
+  World w(tasks);
+  w.InStep();
+  const auto file = [](const Computer& computer) { return computer.Config().AppendASCII("commands.jsonc"); };
+  const auto save = [&](const std::string& site, const std::string& more = std::string()) {
+    Check(base::WriteFile(file(w.a), "{\n  // mine\n  \"commands\": [\n    {\"id\": \"user.docs\", \"title\": \"Docs\", \"url\": \"https://" + site + "/?q={query}\", \"aliases\": [\"d\"]},\n" + more + "  ]\n}\n"), "the person saves");
+    w.a.service->ReloadAll();
+    w.Settle();
+    w.Settle();
+  };
+  const auto in_use = [&] {
+    const crescent::config::CommandsResolved* const commands = w.b.service->commands_resolved();
+    std::string all;
+    if (commands) {
+      for (const crescent::config::CommandEntry& entry : commands->entries) all += entry.id + "=" + entry.url + " ";
+    }
+    return all;
+  };
+  const auto asked = [&] { return sync::EntryCommandsAsked(w.b.host->view()); };
+  constexpr char kBuild[] = "    {\"id\": \"user.build\", \"title\": \"Build\", \"run\": [\"/usr/bin/true\"]},\n";
+  save("one.example", kBuild);
+  Check(asked().size() == 1 && asked().front().id == "user.docs" && !base::PathExists(file(w.b)) && in_use().empty(), "it waits, is in no file and in no use, and a program does not arrive: " + in_use());
+  Check(w.a.Asked("entryCommand") == 1 && w.b.Asked("entryCommand") == 0, "one row is written, and none for the wait");
+  const base::RepeatingClosure old = w.b.host->AnswerTo(asked(), /*use_here=*/false);
+  save("two.example", kBuild);
+  old.Run();
+  w.Settle();
+  Check(asked().size() == 1 && !base::PathExists(file(w.b)), "a button that was drawn for another version writes nothing");
+  // Off and on again between the press and the write.
+  w.b.host->AnswerTo(asked(), /*use_here=*/false).Run();
+  w.b.Switch(false);
+  w.b.Switch(true);
+  w.Settle();
+  Check(asked().size() == 1 && !base::PathExists(file(w.b)), "a press is for the ground that it was made on");
+  w.b.host->AnswerTo(asked(), /*use_here=*/false).Run();
+  w.Settle();
+  Check(asked().empty() && in_use() == "user.docs=https://two.example/?q={query} " && Read(file(w.b)).find("mine") == std::string::npos, "added, it is in use: " + in_use());
+  Check(w.b.Newest() == "commands.jsonc by sync", "and in the history as sync's: " + w.b.Newest());
+  const std::string text = Read(file(w.b));
+  // A changed one, which is left.
+  save("three.example", kBuild);
+  Check(asked().size() == 1 && Read(file(w.b)) == text, "a changed one waits, and the one here goes on");
+  w.b.host->AnswerTo(asked(), /*use_here=*/true).Run();
+  w.Settle();
+  w.b.Stop();
+  w.b.Start();
+  w.b.Switch(true);
+  w.Settle();
+  Check(asked().empty() && Read(file(w.b)) == text && w.b.Asked("entryCommand") == 0 && Read(file(w.a)).find("three.example") != std::string::npos, "left as it is, also after a restart, and nothing is sent for it");
+  save("four.example");
+  Check(asked().size() == 1 && Read(file(w.b)) == text, "and is asked when it changes again");
+  w.b.host->AnswerTo(asked(), /*use_here=*/false).Run();
+  w.Settle();
+  Check(in_use() == "user.docs=https://four.example/?q={query} ", "changed: " + in_use());
+  // Undone in Changes, it is an edit of the person's, and reaches the other one as a question.
+  w.b.UndoNewest();
+  w.Settle();
+  w.Settle();
+  const std::vector<sync::EntryShown> there = sync::EntryCommandsAsked(w.a.host->view());
+  Check(in_use() == "user.docs=https://two.example/?q={query} " && there.size() == 1 && Read(file(w.a)).find("four.example") != std::string::npos, "an undo here is asked about there: " + in_use());
+}
+
 // layout.toml and modes/, under the same switch.
 void TheLayoutAndTheModes(base::test::TaskEnvironment* tasks) {
   World w(tasks);
@@ -686,7 +756,7 @@ void TheLayoutAndTheModes(base::test::TaskEnvironment* tasks) {
   Check(resolved && resolved->panels.size() == 1 && !resolved->panels.front().open_at_start && resolved->widgets.size() == 1, "and they are in use");
   Check(Read(focus(w.b)).ends_with("title = \"Focus\"\n\n[settings.appearance]\ntab_size = \"large\"\n"), "a mode arrives: " + Read(focus(w.b)));
   Check(w.b.service->modes().size() == 1 && w.b.service->active_mode_id().empty(), "and is not on");
-  Check(sync::EntryCountText(w.a.host->view()) == "Settings: 1 synced\nPanels: 1 synced\nWidgets: 1 synced, 1 waiting\nModes: 1 synced", "each kind is counted: " + sync::EntryCountText(w.a.host->view()));
+  Check(sync::EntryCountText(w.a.host->view()) == "Settings: 1 synced\nPanels: 1 synced\nWidgets: 1 synced, 1 not synced\nModes: 1 synced", "each kind is counted: " + sync::EntryCountText(w.a.host->view()));
   Check(Read(file(w.a, "layout.toml")) == kLayout && Read(focus(w.a)) == mode("Focus"), "the files they came from are as they were");
 
   // On there, it changes as an edit of its file does.
@@ -741,6 +811,7 @@ int main(int argc, char** argv) {
   ARestart(&tasks);
   AnotherFolder(&tasks);
   RulesAndMenus(&tasks);
+  ACommandWaits(&tasks);
   TheLayoutAndTheModes(&tasks);
   std::cout << g_checks << " checks, " << g_failures << " failures" << std::endl;
   return g_failures == 0 ? 0 : 1;

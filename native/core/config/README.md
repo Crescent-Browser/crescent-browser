@@ -37,6 +37,7 @@ Chromium (the browser's `config_service` does the reading, watching and writing)
 | `mods_page.h`, `mods_page.cc` | What each row of Settings > Mods shows and what its buttons may do, the words of the turn-on prompt and what it marks as new, and which folder or address `mods add` takes (pure; every OS). |
 | `mods_state.h`, `mods_state.cc` | The extension id a mod has, the rules for a staged copy's path (`IsStagedModExtension`, `IsStagingPath`), and every decision about what runs (pure; every OS). See "Loading mods". |
 | `bundle.h`, `bundle_read.cc`, `bundle_rules.cc`, `bundle_plan.cc`, `bundle_make.cc`, `bundle_internal.h` | The `.crescent-bundle` file: its format, what may leave in one, and what may become of each item of one here (pure; every OS). See "Shared files" below. |
+| `command_alone.h`, `command_alone.cc` | One command looked at alone, for entry sync: may it leave or be added, which of its words is taken here, whether a key names it, and all that it does in lines (pure; every OS). It judges with the rules of shared files. |
 | `bundle_disk.h`, `bundle_disk.cc` | Shared files on a disk: reads one, fills in what is here, makes each write after a fresh look, cleans up after a stop, and saves a new one (POSIX, like the file layer). The browser's half is `chromium/crescent/shared_files.h`. |
 | `base64.h`, `base64.cc` | Base64 with padding, both ways. Decoding is strict but for the spare bits of the last character: compare with the encoding where one spelling is needed. |
 | `layout_map.h`, `layout_map.cc` | `layout.toml`'s widget declarations and what a widget's program prints (see "layout.toml" below). No widget program is run yet. |
@@ -383,7 +384,7 @@ stays, but for one comma. Nothing in the browser calls them yet.
   lines directly above it, with no blank line between. **Comments that stay:** the first lines under the list's `[` (they may be about the whole list), a block with a blank line
   below it, one that is not on a line of its own (a line that holds the comma is not a comment line), and every comment when the entry shares a line with something else. This is the rule of `RemoveTable`. When the
   last entry goes and had no comma behind it, the comma before it goes too.
-- **Refused,** each with an `EditReason`: a file that does not parse, a `commands` that is no list (`null` too), an id that two entries have, an entry that `ResolveCommands` refuses when it
+- **Refused,** each with an `EditReason`: a file that does not parse, a `commands` that is no list (a `null` is none, and gets the list in its place), an id that two entries have, an entry that `ResolveCommands` refuses when it
   reads it alone (an unknown key, a `crescent.` id, no title, ...), a value that no field takes (null, a fraction, bytes that are not UTF-8), nesting past 64 levels, a new entry in a file that has
   200, a change to an entry past the first 200, a file that would pass 1 MiB or 100,000 values. Removing an id that is not there is no error
   (`kNotThere`).

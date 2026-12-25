@@ -1967,7 +1967,7 @@ class ConfigService::Worker {
       return result;
     };
     if (!target && !config::IsKnownFile(file)) return refuse(config::WriteStatus::kEditRefused, file + " is not a Crescent config file");
-    // A .jsonc file (commands.jsonc) is read and never written: Crescent has no editor for it, and Settings has no control that would change it.
+    // A .jsonc file (commands.jsonc) is not written here: Settings has no control that would change it. Shared files and entry sync change one entry of it, each on its own path.
     if (!target && !config::IsWritableFormat(file)) return refuse(config::WriteStatus::kEditRefused, file + ": Crescent reads this file but never changes it; edit it yourself");
     if (options_.config_folder.empty()) return refuse(config::WriteStatus::kIoError, "There is no config folder: " + options_.folder_error);
     const base::FilePath user_path = target ? target->path : options_.config_folder.AppendASCII(file);

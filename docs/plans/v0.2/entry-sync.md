@@ -353,6 +353,7 @@ An adapter is what one kind of entry adds: a few functions and a table of refusa
 | panel | `cfg.panel.<id>` | the table's fields |
 | widget | `cfg.widget.<id>` | the table's fields |
 | mode | `cfg.mode.<id>` | the whole file as one table. Its comments do not travel |
+| command | `cfg.cmd.<id>` | the entry without its `id` (step 9) |
 
 A key is at most 64 characters. An entry id is at most 48 bytes (`config/entry_id.h:21`), so every key fits.
 
@@ -419,7 +420,7 @@ Not plain are `run`, `provider`, an `open` with a path, and a chain that has or 
 It is asked three times:
 
 1. **When sending.** A row that names another command is held: "Names a program on this computer".
-2. **When it arrives.** Then it is not written, and held. So is a row that names a command this computer does not have, because the reader refuses it (`config/menus_map.cc:444`). `commands.jsonc` does not sync yet, so this will be common.
+2. **When it arrives.** Then it is not written, and held. So is a row that names a command this computer does not have, because the reader refuses it (`config/menus_map.cc:444`). Commands sync since step 9 ([step-9.md](step-9.md)), and each waits for a click, so such a row is written after the click.
 3. **When it is used.** `commands.jsonc` can change later, so that a harmless name becomes a program. The bar asks when it lists the row (`browser/command_bar.cc:1945`) and again when the row is run, beside the question whether programs may run (`browser/command_actions.cc:359`). It then says "This menu entry came from another computer, and the command runs a program here."
 
 For the third, the notes remember the version sync wrote. While the entry still has that hash, it counts as arrived. Once the person edits it here, it is theirs. If the notes cannot be read, every row counts as arrived. An override that arrived does not rename or hide an entry that is not plain.
@@ -473,7 +474,7 @@ A Move needs nothing new for the notes. They name their vault, and under another
 One card under Theme sync in Settings › Account:
 
 - the switch **Sync my customizations**, with one sentence that says what syncs;
-- one line for each file: "Settings: 7 synced, 1 waiting";
+- one line for each file: "Settings: 7 synced, 1 waiting, 1 not synced": waiting for an answer or on its way, and held for a reason;
 - the entries that are held, with the reason;
 - the questions of 2.2.
 
@@ -496,7 +497,8 @@ One card under Theme sync in Settings › Account:
 | the scanner hit | "Looks like it holds a secret. Take it out, and this syncs." |
 | a widget or a mode that does not travel (1.2) | "Holds something that stays on this computer." |
 | the reader refuses it | "Has a mistake, so it is not sent." |
-| the record is unsupported | "Your other computer's version needs a newer Crescent." |
+| the record is of a later format | "Your other computer's version needs a newer Crescent." |
+| the record is of this format, and the reader refuses its value | "This Crescent cannot use your other computer's version." |
 | other changes wait, or no Hub | "Waits until your Hub can be reached." |
 
 ## 7. The rows
@@ -526,9 +528,9 @@ Tests beside those of 4.6:
 
 ## 8. After that
 
-Not planned in rows. What must be true first:
+Planned in [step-9.md](step-9.md), which replaces this section where the two differ. What must be true first:
 
-- **`commands.jsonc`.** There is an editor for one object of the list; today Crescent never writes the file. Only `url`, `open` with an address, and chains of these travel. No `crescent.` entry travels: it would change where a name of Crescent's own leads.
+- **`commands.jsonc`.** **Built** (rows 9.1 to 9.3 of step 9), without chains that name another command of the person's. There is an editor for one object of the list; today Crescent never writes the file. Only `url`, `open` with an address, and chains of these travel. No `crescent.` entry travels: it would change where a name of Crescent's own leads.
 - **SuperBoosts without a script.** A CSS file is often larger than one row **(U)**, so parts or another store come first. Hub files will not do: a Hub deletes a file that no node names for 30 days (SPEC:504). The receiver decides itself what counts as code. `enabled` stays local.
 - **SuperBoosts with a script.** As above, plus a switch of its own. What arrives goes to the quarantine of the code trust path and runs only after a click on that computer for that exact text.
 - **Mods.** Only a reference travels: address and commit. The click "Get it here" runs the steps of adding a mod. A record never removes or turns on a mod.

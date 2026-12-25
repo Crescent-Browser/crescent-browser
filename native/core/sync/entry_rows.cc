@@ -9,6 +9,7 @@
 #include <utility>
 
 #include "native/core/sync/entry_adapter.h"
+#include "native/core/sync/entry_tables.h"
 #include "native/core/sync/theme_sync.h"
 
 namespace crescent::sync {
@@ -99,6 +100,7 @@ Json RecordJson(const EntryRecord& record) {
   one.Set("value", record.value);
   one.Set("bytes", record.bytes);
   one.Set("seq", record.seq);
+  if (record.refused) one.Set("refused", true);
   if (record.waiting) one.Set("waiting", *record.waiting);
   if (record.unseen) {
     one.Set("unseen", Texts({record.unseen->begin(), record.unseen->end()}));
@@ -131,6 +133,10 @@ bool ReadRecordJson(const Json& json, EntryRecord* out) {
   }
   if (!ReadCount(json, "bytes", &out->bytes) || !ReadCount(json, "seq", &out->seq) || !waiting || !waiting->is_string()) return false;
   out->waiting = waiting->as_string();
+  if (const Json* refused = json.Get("refused")) {
+    if (out->kind != EntryRecord::Kind::kUnsupported || !refused->is_bool()) return false;
+    out->refused = refused->as_bool();
+  }
   const Json* unseen = json.Get("unseen");
   const Json* seen = json.Get("seen");
   std::vector<std::string> versions;
@@ -153,16 +159,18 @@ bool OnlyEntryRows(const Json& command) {
   });
 }
 
-// The row as this computer can use it. For a setting the reader of settings.toml has its say too: a live row that it refuses is not written over, and a value that it refuses is not sent. What a
-// widget and a mode may hold is ReadEntryRow's to say (EntryMayTravel). The other kinds have no adapter yet.
+// The row as this computer can use it. For a setting and a command the reader of their file has its say too: a live row that it refuses is not written over, and a value that it refuses is not sent.
+// What a widget and a mode may hold is ReadEntryRow's to say (EntryMayTravel).
 EntryRecord ReadUsableRow(const Crypto& crypto, const std::string& key, const Json& value, std::string_view scope) {
-  static const EntryAdapter* const kReader = MakeSettingsAdapter().release();
+  static const EntryAdapter* const kSettingsReader = MakeSettingsAdapter().release();
+  static const EntryAdapter* const kCommandsReader = MakeCommandsAdapter(config::SiteNormalizer(), {}).release();
   EntryRecord record = ReadEntryRow(crypto, key, value, scope);
   const std::optional<EntryKey> parsed = ParseEntryKey(key);
-  if (!parsed || !kReader->Owns(*parsed)) return record;
+  const EntryAdapter* const reader = parsed && parsed->kind == EntryKind::kCommand ? kCommandsReader : kSettingsReader;
+  if (!parsed || !reader->Owns(*parsed)) return record;
   std::map<std::string, EntryRecord> one;
   one[key] = std::move(record);
-  RefuseUnusableRecords(*kReader, &one);
+  RefuseUnusableRecords(*reader, &one);
   return std::move(one[key]);
 }
 

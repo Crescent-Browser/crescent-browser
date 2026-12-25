@@ -34,7 +34,7 @@ Each step names the use cases it covers. The numbers match the customization map
 | 6 | The command bar's look per Space (its edge and line, in theme files and the Space's theme editor); theme variables for pages and templates; SuperBoost | owner 2026-12-13, 13, 12 | |
 | 7 | Mods (a manifest, `chrome.crescent`, installed switched off): side panels, sidebar widgets, your own pages and their schedule; the code trust path | 2, 1, 14; sync phase 4 | |
 | 8 | Look tools, crash to agent, history, undo and sharing, agent chats from Cmd+T over ACP | 23, 24, 25, 27; sync phase 6 | |
-| 9 | Sync of SuperBoosts, mods, layout, modes and `commands.jsonc` by entry | sync phase 5 | |
+| 9 | Sync of SuperBoosts, mods, layout, modes and `commands.jsonc` by entry | sync phase 5 | designed: `docs/plans/v0.2/step-9.md` (commands, then SuperBoosts without a script; the rest stays out of v0.2) |
 | Later | More events and pre-hooks; mini-apps | 10, 15 | |
 | Release | Merge `main` in, run the full QA, write the release notes and the manual, then the pull request into `main` | | |
 
