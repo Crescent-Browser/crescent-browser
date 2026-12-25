@@ -107,9 +107,10 @@ async function savedTabs(directory, profile) {
 class Run {
   constructor(directory) { this.directory = directory; }
 
-  async start(settle = true) {
+  // `profile`: only this one opens; the others when their Space is visited.
+  async start(settle = true, profile = null) {
     await rm(join(this.directory, 'DevToolsActivePort'), {force: true});
-    this.process = launchTestBrowser(browser, this.directory, null, null,
+    this.process = launchTestBrowser(browser, this.directory, null, profile,
       [...(headed ? [] : ['--headless=new']), '--disable-features=MacAppCodeSignClone',
         // (the keys are kept there: each start needs the folder of the one before it)
         `--crescent-config-dir=${join(this.directory, 'config')}`, ONLY_LOCAL_HOSTS], []);
@@ -218,10 +219,10 @@ class Person extends Run {
     for (const end = Date.now() + ms; ; await pause(300)) {
       wrong = [];
       for (const profile of PROFILES) {
-        const tabs = await savedTabs(this.directory, profile);
+        const tabs = (await savedTabs(this.directory, profile)).filter(t => !this.windows || !t.pinned);
         for (const space of SPACES.filter(s => s.profile === profile)) {
           const found = tabs.filter(t => t.space === space.name).map(t => t.page + (t.pinned ? '*' : ''));
-          const right = expected(space.name).map(p => p + (p.endsWith('-pin') ? '*' : ''));
+          const right = expected(space.name).filter(p => !this.windows || !p.endsWith('-pin')).map(p => p + (p.endsWith('-pin') ? '*' : ''));
           if (found.join() !== right.join()) wrong.push(`${space.name}: ${found.join(' ') || 'nothing'}`);
         }
         const strays = tabs.filter(t => !SPACES.some(s => s.name === t.space && s.profile === profile));
@@ -230,7 +231,7 @@ class Person extends Run {
       if (!wrong.length || Date.now() > end) return wrong;
     }
   }
-  async begun() { this.since = Date.now(); await this.start(); await pause(1500); }
+  async begun(profile) { this.since = Date.now(); await this.start(true, profile); await pause(1500); }
   // The next start: each Space is visited again, and the open pages counted.
   async returned() {
     for (const i of SPACES.keys()) await this.go(i, 1000);
@@ -254,12 +255,17 @@ class Person extends Run {
 
   async switchFor(ms) { for (const end = Date.now() + ms; Date.now() < end;) await this.go(random(4), 250 + random(500)); }
   pageOf = async profile => (await this.targets()).find(t => SPACES.some(s => s.profile === profile && t.url.startsWith(`${origin}${s.name}-`)));
+  // Puts an open page in front, in its window.
+  async show(page) {
+    const target = (await this.targets()).find(t => t.url === origin + page);
+    assert.ok(target, page + ' is not open');
+    await this.cdp.send('Target.activateTarget', {targetId: target.targetId});
+    await pause(500);
+    return target;
+  }
   // Close Window in the window of one Profile, brought to the front first (a switch may have hidden it).
   async closeWindow(profile) {
-    const page = await this.pageOf(profile);
-    assert.ok(page, 'no page of ' + profile);
-    await this.cdp.send('Target.activateTarget', {targetId: page.targetId});
-    await pause(300);
+    const page = await this.show((await this.pageOf(profile)).url.slice(origin.length));
     await this.press('closeWindow', page);
     for (let i = 0; i < 50; i++, await pause(100))
       if (!(await this.targets()).some(t => t.browserContextId === page.browserContextId)) return;
@@ -297,17 +303,12 @@ const ACTS = {
   },
 };
 const stop = {kill: person => person.kill(), quit: person => person.quit()};
-const again = (act, how) => async (person, round) => { await act(person, round); await stop[how](person); await person.begun(); };
+const again = (act, how, profile) => async (person, round) => { await act(person, round); await stop[how](person); await person.begun(profile); };
 // What must not come back. Each round has Profiles of its own: what was closed stays closed.
 async function closedStaysClosed(person) {
-  await person.go(2);
-  const closed = (await person.targets()).find(t => t.url === `${origin}b-2`);
-  await person.cdp.send('Target.activateTarget', {targetId: closed.targetId});
-  await pause(500);
-  await person.press('closeTab', closed);
+  await person.press('closeTab', await person.show('b-2'));
   person.pages.b = person.pages.b.filter(p => p !== 'b-2');
-  await person.go(3);
-  await person.press('clearToday');
+  await person.press('clearToday', await person.show('c-2'));
   person.pages.c = ['c-pin'];
   await pause(400);
   const contexts = new Set((await person.targets()).map(t => t.browserContextId));
@@ -338,6 +339,7 @@ async function quickStops(person) {
 }
 const CASES = [
   ['a', 'every Space visited, then a kill', again(ACTS.switching, 'kill')],
+  ['a', 'the same, and only one Profile opens at the next start', again(ACTS.switching, 'kill', 'Default')],
   ['b', 'one Profile\'s window closed, then a kill', again(ACTS.oneWindow, 'kill')],
   ['b', 'Cmd+W to the last tab of a Profile, then a kill', again(ACTS.lastTab, 'kill')],
   ['c', 'every window closed, then a kill', again(ACTS.allWindows, 'kill')],
@@ -347,6 +349,7 @@ const CASES = [
     await person.begun();
   }],
   ['e', 'every Space visited, then a quit', again(ACTS.switching, 'quit')],
+  ['e', 'the same, and only one Profile opens at the next start', again(ACTS.switching, 'quit', 'Default')],
   ['e', 'one Profile\'s window closed, then a quit', again(ACTS.oneWindow, 'quit')],
   ['e', 'Cmd+W to the last tab of a Profile, then a quit', again(ACTS.lastTab, 'quit')],
   ['e', 'every window closed, then a quit', again(ACTS.allWindows, 'quit')],
@@ -360,12 +363,18 @@ const CASES = [
   }, true],
   ['g', 'after three quick stops it asks; passed over with a new window, the pages can be reopened', async person => {
     await quickStops(person);
-    const front = await person.front(), {profile} = SPACES[4];
-    await person.press('newWindow', front);
+    const page = await person.show('d-pin');
+    await person.press('newWindow', page);
     await pause(2500);
-    for (let i = 0; i < 4; i++) { await person.press('reopen'); await pause(1500); }
-    const live = await person.live(), had = SPACES.filter(s => s.profile === profile).flatMap(s => person.pages[s.name]).filter(p => !p.endsWith('-pin'));
-    assert.equal(had.filter(p => !live.includes(p)).join(), '', 'not found again; open are ' + live);
+    person.windows = 'several';  // (each window has the pins)
+    let live;
+    for (let i = 0; i < 6; i++) {
+      await person.press('reopen', page);
+      await pause(1200);
+      live = await person.live();
+      if (['d-1', 'd-2', 'd-3'].every(p => live.includes(p))) break;
+    }
+    assert.ok(['d-1', 'd-2', 'd-3'].every(p => live.includes(p)), 'not found again; open are ' + live);
     await person.quit();
     await person.begun();
   }, true],

@@ -37,6 +37,11 @@ inline constexpr char kQuickStopsPref[] = "crescent.quick_stops";
 inline constexpr base::TimeDelta kStartLasted = base::Seconds(15);
 inline constexpr bool AsksBeforeReopening(int quick_stops) { return quick_stops >= 3; }
 
+// The Profiles the start itself opens (their windows were open when the browser last ran): only their windows may be
+// hidden again behind the one in front (crescent/space_picture_policy.h). One opened later is one the person asked for.
+void NoteOpenedAtStart(const std::string& profile_key);
+bool WasOpenedAtStart(const std::string& profile_key);
+
 // One tab of a saved session window, as far as recovery is concerned.
 struct RecoveryTab {
   RecoveryTab();

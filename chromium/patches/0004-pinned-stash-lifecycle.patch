@@ -4172,18 +4172,19 @@ index 94d977bdfc..c84a944eb0 100644
    if (ObsoleteSystem::IsObsoleteNowOrSoon()) {
      PrefService* local_state = g_browser_process->local_state();
 diff --git a/chrome/browser/ui/startup/startup_browser_creator.cc b/chrome/browser/ui/startup/startup_browser_creator.cc
-index ca15bbc79a..0c87086b6f 100644
+index ca15bbc79a..603882775c 100644
 --- a/chrome/browser/ui/startup/startup_browser_creator.cc
 +++ b/chrome/browser/ui/startup/startup_browser_creator.cc
-@@ -4,6 +4,7 @@
+@@ -4,6 +4,8 @@
  
  #include "chrome/browser/ui/startup/startup_browser_creator.h"
  
++#include "crescent/crash_recovery.h"
 +
  #include <stddef.h>
  
  #include <optional>
-@@ -799,6 +800,7 @@ void StartupBrowserCreator::LaunchBrowser(
+@@ -799,6 +801,7 @@ void StartupBrowserCreator::LaunchBrowser(
        // Show the FRE and let `OpenNewWindowForFirstRun()` handle the browser
        // launch. This `StartupBrowserCreator` will get destroyed when the method
        // returns so the relevant data is copied over and passed to the callback.
@@ -4191,7 +4192,17 @@ index ca15bbc79a..0c87086b6f 100644
        fre_service->OpenFirstRunIfNeeded(base::BindOnce(
            &OpenNewWindowForFirstRun, command_line, profile, cur_dir,
            first_run_tabs_, process_startup, is_first_run));
-@@ -1743,6 +1745,13 @@ bool StartupBrowserCreator::ActivatedProfile() {
+@@ -1552,6 +1555,9 @@ void StartupBrowserCreator::ProcessLastOpenedProfiles(
+         !HasPendingUncleanExit(profile)) {
+       continue;
+     }
++    // Crescent: its windows were open when the browser last ran; the ones a
++    // Space switch had hidden are hidden again (crescent/crash_recovery.h).
++    crescent::NoteOpenedAtStart(profile->GetPath().AsUTF8Unsafe());
+     // Only record a launch mode histogram for |last_used_profile|. Pass a
+     // null launch_mode_recorder for other profiles.
+     LaunchBrowser((profile == last_used_profile) ? command_line
+@@ -1743,6 +1749,13 @@ bool StartupBrowserCreator::ActivatedProfile() {
  }
  
  bool HasPendingUncleanExit(Profile* profile) {
