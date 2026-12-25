@@ -108,7 +108,17 @@ async function attach() {
   const worker = await until(async () => (await driver.send('Target.getTargets')).targetInfos.find(t => t.type === 'service_worker' && t.url.endsWith('/driver.js')), 'the driver extension runs', 30000);
   session = (await driver.send('Target.attachToTarget', {targetId: worker.targetId, flatten: true})).sessionId;
 }
-async function stopBrowser(how = 'stop') { try { driver?.close(); } catch {} await browser[how](); seenStates = (await events('state')).length; await pause(500); }
+// A quit as a person quits, with the time it takes: one cut short is a kill, after which a Profile's Today tabs may not come back (another matter).
+async function stopBrowser(how = 'stop') {
+  if (how === 'stop') {
+    driver.send('Browser.close').catch(() => {});
+    if (!await Promise.race([browser.exited.then(() => true), pause(60000).then(() => false)])) throw Error('the browser did not quit');
+  }
+  try { driver?.close(); } catch {}
+  await browser[how]();
+  seenStates = (await events('state')).length;
+  await pause(500);
+}
 async function restart(options) { await stopBrowser(); await startBrowser(options); }
 // Asked again when no answer came (a computer that builds something at the same time is slow): so an expression may run twice, unless `once`.
 async function inBrowser(expression, {once = false} = {}) {
