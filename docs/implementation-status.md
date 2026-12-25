@@ -1,5 +1,14 @@
 # Implementation status — 2026-11-13
 
+## A tab archived where it is open, from another computer (2026-12-26, branch `desktop/archive-elsewhere`)
+
+The "×" on a row under "On your other computers" (`docs/plans/all-profiles-sync.md` step 8, section 11; SPEC 6.14). Off in release builds until the tests on two real computers have passed: `CrescentArchiveElsewhere`, `archive_elsewhere.cc`.
+
+- **A request, not a command.** A record of the `settings` collection asks; the computer that has the tab archives it, or says why not. No new op, collection or reader version: older computers and the phones pass the records on.
+- **The rules** (`native/core/sync/archive_request.*`): only the named computer, only for an active member, only read right after a pull, only once per request (the key is on the disk before the tab is touched), at most 7 days old, exactly one tab with that id at that address, in Today, not in a split view, with nothing to lose, not used in the last 5 minutes.
+- **The row** (`other_computers.cc`): under the pointer or the keyboard the device's icon moves left and "×" takes the end; the question; "Will be archived when … is online" with Undo; why a page was kept. After "done" the page is listed in the Archive here too.
+- **Tests.** `vectors/archive-requests.json` (Node and C++), `archive_request_test.cc` (each rule with and without), `desktop_replica_test.cc` (the guard, both roles), `other_computers_smoke` (the words). Live: `tools/chromium-archive-elsewhere-qa.mjs` (dev Hub; each rule with and without; `--ui` for the asking side in a window) and `tools/chromium-archive-elsewhere-hub-qa.mjs` (one of the two is the Hub).
+
 ## Cmd+D: the row glides, and nothing waits for the sound (2026-12-25, branch `desktop/pin-animation`)
 
 Owner: "CMD + D needs to be more seamless animation and no delay."
