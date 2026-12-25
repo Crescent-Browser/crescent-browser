@@ -255,6 +255,7 @@ class SidebarBench {
     base::WeakPtr<tabs::TabInterface> tab;
     int name_fields = -1;    // name fields still shown when the recording ends
     std::string name_after;  // the name the page in front goes by then (empty: its own title)
+    int header_y = -1, folder_row_y = -1;  // screen: the lower edge of the header on top, the page's folder row, as the action begins
     std::unique_ptr<FrameRecorder> frames;  // the rows frame by frame, for a step that asks (Step::frames)
     bool frames_open = false;
     base::OnceClosure next;
@@ -861,6 +862,11 @@ class SidebarBench {
     p->next = std::move(next);
     TRACE_EVENT_INSTANT1("views", "Crescent.Bench.Sample", TRACE_EVENT_SCOPE_THREAD, "scenario", scenario);
     p->iteration = iteration;
+    if (window_) {
+      if (const auto y = SidebarHeaderBottomInScreen(window_.get())) p->header_y = *y;
+      if (auto* active = window_->GetTabStripModel()->GetActiveTab())
+        if (const auto row = FolderRowBoundsInScreen(window_.get(), active)) p->folder_row_y = row->y();
+    }
     p->t0 = base::TimeTicks::Now();
     if (frames && widget->GetCompositor()) {
       p->frames = std::make_unique<FrameRecorder>(
@@ -993,6 +999,8 @@ class SidebarBench {
     sample.Set("target", p->target);
     sample.Set("target_pinned", p->target_pinned);
     sample.Set("name_fields", p->name_fields);
+    sample.Set("header_y", p->header_y);
+    sample.Set("folder_row_y", p->folder_row_y);
     sample.Set("name_after", p->name_after);
     if (p->frames) sample.Set("recording", p->frames->Take());
     sample.Set("t0_us", static_cast<double>(Us(p->t0)));

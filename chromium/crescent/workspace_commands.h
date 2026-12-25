@@ -78,6 +78,8 @@ void CopyQuote(BrowserWindowInterface* browser);
 void PlayInteractionFeedback(Profile* profile, bool reorder);
 // Where the row of a pin in a folder is on the screen now (none when its folder is shut or it is out of view): an unpinned page's row glides to Today from there.
 std::optional<gfx::Rect> FolderRowBoundsInScreen(BrowserWindowInterface* browser, tabs::TabInterface* tab);
+// The lower edge, on the screen, of the header kept on top of the list (Favorites and the Space's title), which covers the rows scrolled under it; none while the list is at its top.
+std::optional<int> SidebarHeaderBottomInScreen(BrowserWindowInterface* browser);
 void PlayMacInteractionFeedback(bool sound, bool haptic);
 bool CanUseArchive(BrowserWindowInterface* browser);
 // Archived tabs are kept for 60 days (crescent/archive_expiry_policy.h): removes from the Profile's Archive (the closed-tab

@@ -3351,16 +3351,18 @@ void RefreshFoldersPanel(BrowserWindowInterface* browser) {
   RefreshOtherComputers(browser);
   if (auto* panel = views::AsViewClass<CrescentFolderPanel>(view->GetViewByID(kFoldersPanelID))) panel->Schedule();
 }
+std::optional<int> SidebarHeaderBottomInScreen(BrowserWindowInterface* browser) {
+  auto* view = BrowserView::GetBrowserViewForBrowser(browser);
+  auto* panel = view ? views::AsViewClass<CrescentFolderPanel>(view->GetViewByID(kFoldersPanelID)) : nullptr;
+  return panel ? panel->HeaderBottomInScreen() : std::nullopt;
+}
 std::optional<gfx::Rect> FolderRowBoundsInScreen(BrowserWindowInterface* browser, tabs::TabInterface* tab) {
   auto* view = BrowserView::GetBrowserViewForBrowser(browser);
   if (!view || !tab) return std::nullopt;
   auto* panel = views::AsViewClass<CrescentFolderPanel>(view->GetViewByID(kFoldersPanelID));
   FolderPinButton* row = panel ? panel->RowOf(tab->GetHandle().raw_value()) : nullptr;
   if (!row || !row->IsDrawn() || row->height() <= 0) return std::nullopt;
-  // A row scrolled under the Space's title starts its glide at the title's lower edge: it never runs over the title.
-  gfx::Rect bounds = row->GetBoundsInScreen();
-  if (const auto header = panel->HeaderBottomInScreen()) bounds.set_y(std::max(bounds.y(), *header));
-  return bounds;
+  return row->GetBoundsInScreen();
 }
 void RefreshFolderRow(BrowserWindowInterface* browser, tabs::TabInterface* tab) {
   // Only a pin has a row here; a Today tab's title ticking is none of the folders' business.
