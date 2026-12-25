@@ -291,3 +291,12 @@ test('the modes/ of the read goes with every look before a send', () => {
   assert.match(entries, /EntrySendHolds\([^\n]*modes_from\)/);
   assert.match(entries, /EntryLastLook\([^\n]*modes_from\)/);
 });
+
+test('everything that was read or written of a file goes to the pass', () => {
+  const read = body(host, 'void EntrySyncHost::OnRead(', '\n}\n');
+  const fields = [...read.matchAll(/look\.(\w+) = read_\.(\w+);/g)];
+  for (const [, to, from] of fields) assert.equal(to, from);
+  assert.deepEqual(fields.map(([, to]) => to).sort(), ['file', 'folder_changed', 'left', 'modes', 'notes', 'notes_lost', 'problem', 'saves', 'set_aside', 'settled', 'tell']);
+  const written = body(host, 'void EntrySyncHost::OnWritten(', '\n}\n');
+  assert.deepEqual([...written.matchAll(/done\.(\w+) = std::move\(written\.\1\);/g)].map(([, field]) => field).sort(), ['files', 'notes', 'problem', 'result', 'set_aside']);
+});

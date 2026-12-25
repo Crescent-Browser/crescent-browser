@@ -553,6 +553,16 @@ void WhatIsHeldChangesNothing() {
   Check(written.problem.empty() && written.result.outcome == sync::EntryWrite::kNothing && written.result.held == std::map<std::string, std::string>{{"cfg.menu.docs", sync::kEntryUnknownCommand}},
         "an entry of a command that is not here is held");
   Check(Read(w.Config().AppendASCII(kMenus)) == "# mine\n" && Read(w.NotesFile()) == notes, "and nothing is changed for it");
+
+  // Beside one that can be written it is said all the same.
+  sync::EntryStep good;
+  good.key = "cfg.menu.past";
+  good.action = sync::EntryStep::Action::kTake;
+  good.value = "{\"command\":\"history.open\"}";
+  good.record = Version(good.value);
+  const ConfigEntriesWritten both = w.WriteSteps(w.ReadFile(kMenus), {step, good}, kMenus);
+  Check(both.problem.empty() && both.result.outcome == sync::EntryWrite::kWritten && Read(w.Config().AppendASCII(kMenus)).contains("[menu.past]"), "the one beside it is written");
+  Check(both.result.held == std::map<std::string, std::string>{{"cfg.menu.docs", sync::kEntryUnknownCommand}}, "and the held one is said with it");
 }
 
 void WhatIsLeftAlone() {

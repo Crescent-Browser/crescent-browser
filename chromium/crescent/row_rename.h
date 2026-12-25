@@ -13,6 +13,7 @@
 
 #include "ui/gfx/geometry/rect.h"
 
+class BrowserWindowInterface;
 namespace tabs {
 class TabInterface;
 }
@@ -63,5 +64,7 @@ void CommitRowRenameForCommand(int command);
 
 // Whether `tab` is being renamed in a row now.
 bool IsRenamingTab(const tabs::TabInterface* tab);
+// Whether a tab of `browser` is. The keyboard is the field's then: a held Shift selects text and runs no line of keybindings.toml.
+bool IsRenamingInWindow(const BrowserWindowInterface* browser);
 
 }  // namespace crescent

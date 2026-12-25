@@ -54,7 +54,7 @@ test('a held modifier is for an ordinary browser window with nothing in front an
   }
   assert.match(window, /if \(!RunsFileKeys\(window\)\) return nil;/);
   // A Peek is in the browser's window, and the question for a permission opens without the keyboard.
-  assert.match(window, /return PeekShows\(browser\) \|\| PermissionQuestionShows\(browser\) \? nil : window;\s*$/);
+  assert.match(window, /return PeekShows\(browser\) \|\| PermissionQuestionShows\(browser\) \|\| IsRenamingInWindow\(browser\) \? nil : window;\s*$/);
   assert.match(mac, /bool PermissionQuestionShows\([^)]*\) \{[\s\S]*?PermissionRequestManager::FromWebContents\(tab->GetContents\(\)\);\s*return requests && requests->GetPromptBubbleViewBoundsInScreen\(\);/);
   // Of the active tab and the tabs beside it in a split, never of all: this is asked as a modifier goes down.
   const asked = mac.match(/bool PermissionQuestionShows\([^)]*\) \{([\s\S]*?)\n\}/)[1];

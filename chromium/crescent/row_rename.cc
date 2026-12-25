@@ -28,6 +28,7 @@
 #include "chrome/browser/ui/tabs/tab_change_type.h"
 #include "components/tabs/public/tab_interface.h"
 #include "content/public/browser/web_contents.h"
+#include "crescent/live_row_policy.h"
 #include "crescent/row_rename_policy.h"
 #include "crescent/window_pins.h"
 #include "crescent/workspace_commands.h"
@@ -395,6 +396,7 @@ class Session : public views::TextfieldController, public views::ViewObserver {
 
   // Saves `typed` as the tab's name, as the dialog does: the tab and the sidebar show it at once.
   void Apply(tabs::TabInterface* tab, const std::u16string& typed) {
+    if (LiveRowRefuses(tab, PinCommand::kEdit)) return;  // it went back into its program's folder meanwhile: its name is the program's
     const RowRenameResult result = RowRenameFor(typed, initial_, PinName(tab->GetContents()));
     if (!result.change || !SetPinName(tab, result.name)) return;
     BrowserWindowInterface* browser = tab->GetBrowserWindowInterface();
@@ -484,6 +486,11 @@ void CommitRowRenameForCommand(int command) {
 bool IsRenamingTab(const tabs::TabInterface* tab) {
   const Session* session = CurrentSession().get();
   return session && tab && session->tab() == tab;
+}
+
+bool IsRenamingInWindow(const BrowserWindowInterface* browser) {
+  const Session* session = CurrentSession().get();
+  return session && browser && session->tab() && session->tab()->GetBrowserWindowInterface() == browser;
 }
 
 }  // namespace crescent

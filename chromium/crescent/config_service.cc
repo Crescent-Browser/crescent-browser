@@ -3317,7 +3317,8 @@ class ConfigService::Worker {
           entry.missing_since = now;
           modes_gone_timer_.Start(FROM_HERE, kSwapWait, base::BindOnce(&Worker::RetryWatching, base::Unretained(this)));
         }
-        if (now - entry.missing_since < kSwapWait) {
+        // Not waited for when the person asked for a reload: the answer is what is there now.
+        if (!read_all && now - entry.missing_since < kSwapWait) {
           ++it;
           continue;
         }

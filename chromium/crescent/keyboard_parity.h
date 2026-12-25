@@ -32,6 +32,8 @@ bool CopyCleanLink(BrowserWindowInterface* browser, content::WebContents* conten
 // Copy URL and Copy URL as Markdown for the window's page: writes the clipboard (marked in a private window)
 // and shows "Copied Current URL", or "This page has no link to copy" and writes nothing.
 void CopyCurrentPageLink(BrowserWindowInterface* browser, bool markdown);
+// Whether that has a link to copy now. For a script and a command with steps, which must hear that nothing was copied.
+bool CurrentPageHasLink(BrowserWindowInterface* browser);
 // The Go to Space command (⌃1…⌃9 by default) that goes to the icon of the
 // bottom row for Profile `profile` and Space `space_id` (empty: a Profile's one
 // icon): the Nth icon of the whole row, across Profiles; 0 past the ninth or

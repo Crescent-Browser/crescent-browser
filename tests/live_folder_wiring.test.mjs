@@ -226,6 +226,7 @@ test('the other commands of a pin do nothing on a live row', () => {
   assert.match(keys, /!tab->IsSplit\(\) && !LiveRowRefuses\(tab, PinCommand::kFavorite\);/);
   // A double click renames a pin in its row; a live row's name is its program's.
   assert.match(between(views, 'tabs::TabInterface* RenameTab() override {', 'gfx::Rect RenameArea()'), /if \(LiveRowRefuses\(tab_\.get\(\), PinCommand::kEdit\)\) return nullptr;/);
+  assert.match(between(read('row_rename.cc'), 'void Apply(', 'SetPinName('), /if \(LiveRowRefuses\(tab, PinCommand::kEdit\)\) return;/);
   const windows = patch('0006-sidebar-and-window-views.patch');
   assert.match(windows, /if \(!CanMoveTabToSpace\(tab\) \|\| IsLiveRow\(tab\)\) return result;/);
   assert.match(windows, /\.live = IsLiveRow\(tab\)\};/);
