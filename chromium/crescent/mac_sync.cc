@@ -4517,12 +4517,10 @@ void MacSync::ProcessQaEdits(std::string text) {
       continue;
     }
     if (op == "close-windows" || op == "open-window") {
-      // What the person does with a Profile's windows: closes them all (the last window of it), or opens one again (as a library window does, which the Profile may be given when it has none).
+      // What the person does with a Profile's windows: closes them all (the last window of it), or opens it again, as the Profiles menu does (its Today tabs come back).
       const std::string folder = StringOf(*edit, "profile");
       if (op == "open-window") {
-        LoadForLibrary(folder, base::BindOnce([](base::WeakPtr<MacSync> self, Profile* profile) {
-          if (self && profile) self->PrepareLibraryWindow(profile);
-        }, weak_.GetWeakPtr()));
+        if (auto* manager = g_browser_process->profile_manager()) profiles::SwitchToProfile(manager->user_data_dir().Append(base::FilePath::FromUTF8Unsafe(folder)), /*always_create=*/false);
         continue;
       }
       std::vector<base::WeakPtr<BrowserWindowInterface>> windows;
