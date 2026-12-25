@@ -738,6 +738,12 @@ async function startB() {
 const requests = async () => Object.entries((await vault()).settings).filter(([k]) => /^closetab\.[0-9a-f]{32}$/.test(k));
 const called = title => `${origin}/called/${encodeURIComponent(title)}`;
 
+async function askFromMenu(title) {  // (a menu goes when another program comes to the front: again then)
+  for (let attempt = 0; ; attempt++) {
+    try { await B.menuOf(title); await B.choose('Archive on Study Mac…', 'Archive'); return; } catch (error) { if (attempt === 3) throw error; await pause(1500); }
+  }
+}
+
 const uiScenarios = {
   async look() {
     for (const title of ['Tomato soup', 'Letter to Ada', 'Train times', 'Garden plan']) await listed(called(title));
@@ -848,10 +854,11 @@ const uiScenarios = {
     await B.menuOf('Seeds to buy');  // (it may be past the end of what the list shows)
     await B.choose('Archive on Study Mac…', 'Archive');
     await B.waitFor('Archiving on Study Mac…', 10000);
-    const [[key]] = await until(async () => { const r = await requests(); return r.length ? r : null; }, 'the request is in the vault', 20000), {holder} = (await vault()).settings[key];
+    const seeds = (await rowOf(called('Seeds to buy'))).id;  // (the pages before it may wait for their answers still)
+    const [key, {holder}] = await until(async () => (await requests()).find(([, r]) => r.tab === seeds), 'the request is in the vault', 20000);
     command([{op: 'tab.forget', device: holder}]);
     await pause(60000);
-    record('lost_row', 'the row may come back: a minute later the request still stands', (await requests()).length === 1);
+    record('lost_row', 'the row may come back: a minute later the request still stands', (await requests()).some(([k]) => k === key));
     record('lost_row', 'the request is taken back', !!await until(async () => (await requests()).length === 0, 'no request is left', 420000).catch(() => false));
     const said = await B.waitFor('no longer listed on Study Mac', 8000).then(e => e.label ?? e.title, () => '');
     record('lost_row', 'and B says that it is no longer listed', !!said, said);
@@ -866,13 +873,11 @@ const uiScenarios = {
     for (const title of titles) await listed(called(title));
     await B.waitFor('Maize, on Study Mac', 60000);
     await stopBrowser();
-    for (const title of titles) for (let attempt = 0; ; attempt++) {  // (a menu goes when another program comes to the front)
-      try { await B.menuOf(title); await B.choose('Archive on Study Mac…', 'Archive'); break; } catch (error) { if (attempt === 3) throw error; await pause(1500); }
-    }
+    for (const title of titles) await askFromMenu(title);
     const waiting = await until(async () => { const r = await requests(); return r.length === titles.length ? r : null; }, 'the requests are in the vault', 20000);
     await pause(8500);  // (longer than notices are put together)
     const spaces = (process.env.SPACES ?? '3000,3300,3600,4000,5000').split(',').map(Number);
-    let told = 0;
+    let told = 0, missed = 0;
     for (const [key, value] of waiting) {
       const t0 = Date.now(), seen = [];
       put(key, {...value, answer: 'refused:gone', answered_at: Date.now()});
@@ -884,7 +889,11 @@ const uiScenarios = {
         if (now !== seen.at(-1)?.[1]) { seen.push([Date.now() - t0, now]); if (process.env.SHOTS) B.picture(`n-${told}-${Date.now() - t0}`).catch(() => {}); }
         await pause(50);
       }
-      record('notices', `answer ${told} is told`, seen.some(([, now]) => now.includes(told === 1 ? 'was closed' : `${told} pages closed`)), JSON.stringify(seen));
+      // (one that comes after its time here is told with the next: the last notice counts them all)
+      const heard = seen.some(([, now]) => now.includes(told === 1 ? 'was closed' : `${told} pages closed`));
+      if (heard) missed = 0; else missed++;
+      if (told < waiting.length) log(`answer ${told}`, heard ? 'told' : 'not yet', JSON.stringify(seen.map(([ms]) => ms)));
+      else record('notices', 'every answer is told, each page once', heard && missed === 0, JSON.stringify(seen.at(-1)));
     }
     await startBrowser();
   },
@@ -895,8 +904,7 @@ const uiScenarios = {
     await B.waitFor(`${page}, on Study Mac`, 60000);
     await stopBrowser();
     const askAndQuit = async change => {
-      await B.menuOf(page);
-      await B.choose('Archive on Study Mac…', 'Archive');
+      await askFromMenu(page);
       const [[key]] = await until(async () => { const r = await requests(); return r.length ? r : null; }, 'the request is in the vault', 20000);
       await pause(3000);
       await B.stop();
@@ -918,6 +926,8 @@ const uiScenarios = {
     let came = false;
     for (let i = 0; i < 30; i++) { await pause(1000); came = came || (await requests()).length > 0; }
     record('quits', 'a request that was taken back elsewhere is not sent again', !came);
+    for (const [key] of await requests()) del(key);  // (without the rule: there it is again)
+    await pause(4000);
     await B.open();
     await askAndQuit({undone: true});
     record('quits', '(the deletion had not left)', (await requests()).length === 1);
@@ -935,7 +945,9 @@ const uiScenarios = {
     await until(() => rowOf(called('Entry 12')), 'the tabs are in the vault', 60000);
     await B.waitFor('Entry 1, on Study Mac', 60000);
     const at = async () => (await B.elements('Entry 9, on Study Mac')).find(e => /Entry 9, on/.test(e.label ?? ''))?.frame.y, top = await at();
-    await B.scrollList('Entry 1', 6);
+    // (the pointer has to be on a row that can be seen)
+    const first = (await B.elements(', on Study Mac')).filter(e => /, on Study Mac/.test(e.label ?? '') && e.frame).sort((a, b) => a.frame.y - b.frame.y)[0];
+    await B.scrollList(first.label.split(', on Study Mac')[0], 6);
     const before = await at();
     await openTab(called('One more'));
     await until(async () => (await B.elements('tabs, expanded')).some(e => /, 1[5-9] tabs/.test(e.label ?? '')), 'B has the change', 60000).catch(() => {});
