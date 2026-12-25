@@ -214,13 +214,14 @@ diff --git a/chrome/browser/ui/views/tabs/common/BUILD.gn b/chrome/browser/ui/vi
 diff --git a/chrome/browser/ui/views/tabs/common/tab_view.cc b/chrome/browser/ui/views/tabs/common/tab_view.cc
 --- a/chrome/browser/ui/views/tabs/common/tab_view.cc
 +++ b/chrome/browser/ui/views/tabs/common/tab_view.cc
-@@ -6,8 +6,13 @@
+@@ -6,9 +6,14 @@
  
  #include "chrome/browser/profiles/profile.h"
  #include "chrome/browser/ui/tabs/crescent_stash.h"
  #include "crescent/attention_dot.h"
 +#include "components/vector_icons/vector_icons.h"
 +#include "crescent/script_marks.h"
+ #include "crescent/prism_views.h"
  #include "crescent/shortcut_tooltip.h"
 +#include "ui/base/models/image_model.h"
 +#include "ui/color/color_id.h"

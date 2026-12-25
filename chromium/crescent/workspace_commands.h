@@ -9,6 +9,7 @@
 #include "crescent/sidebar_drop_resolver.h"
 #include "crescent/sidebar_hover_cards.h"
 #include <cstdint>
+#include "ui/gfx/geometry/rect.h"
 #include <map>
 #include "base/memory/weak_ptr.h"
 #include "base/functional/callback_forward.h"
@@ -76,6 +77,10 @@ void EnsureSharedQuotes(BrowserWindowInterface* browser);
 bool CanCopyQuote(BrowserWindowInterface* browser);
 void CopyQuote(BrowserWindowInterface* browser);
 void PlayInteractionFeedback(Profile* profile, bool reorder);
+// Where the row of a pin in a folder is on the screen now (none when its folder is shut or it is out of view): an unpinned page's row glides to Today from there.
+std::optional<gfx::Rect> FolderRowBoundsInScreen(BrowserWindowInterface* browser, tabs::TabInterface* tab);
+// The lower edge, on the screen, of the header kept on top of the list (Favorites and the Space's title), which covers the rows scrolled under it; none while the list is at its top.
+std::optional<int> SidebarHeaderBottomInScreen(BrowserWindowInterface* browser);
 void PlayMacInteractionFeedback(bool sound, bool haptic);
 bool CanUseArchive(BrowserWindowInterface* browser);
 // Archived tabs are kept for 60 days (crescent/archive_expiry_policy.h): removes from the Profile's Archive (the closed-tab
@@ -411,6 +416,8 @@ SidebarDropTarget UpdateTabsDrop(views::View* region, const gfx::Point& point_in
                                  base::FunctionRef<bool(const views::View&)> dragging);
 // The drop of `tabs` at the place `plan` named: they are pinned or unpinned as the place is, then put there, together, in the order they had.
 void ApplyTabsDrop(std::vector<base::WeakPtr<tabs::TabInterface>> tabs, std::shared_ptr<const TabsDropPlan> plan);
+// QA only (sidebar_bench.cc): ApplyTabsDrop of `tab`, posted as the strip posts a drop: `today` to the top of Today, else last among the pins.
+void PostBenchDrop(tabs::TabInterface* tab, bool today);
 // `dragged`: the tabs being dragged; `dragging`: whether a view is one of them
 // (never a target).
 SidebarDropTarget UpdateSidebarDrop(views::View* region, const gfx::Point& point_in_screen, bool favorites,
