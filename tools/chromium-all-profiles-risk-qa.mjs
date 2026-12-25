@@ -513,7 +513,7 @@ try {
     await quit();
   }
 } catch (error) {
-  record('the run went to its end', false, String(error.message ?? error).slice(0, 1500));
+  if (!error.done) record('the run went to its end', false, String(error.message ?? error).slice(0, 1500));
 } finally {
   console.log(`\n${results.filter(Boolean).length} of ${results.length} checks passed; data in ${dir}`);
   try { await browser?.stop(); } catch {}
