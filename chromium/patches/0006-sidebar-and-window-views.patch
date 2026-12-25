@@ -6550,7 +6550,7 @@ index 10b51f8..6a3cf28 100644
  
  #endif  // CHROME_BROWSER_UI_VIEWS_TABS_COMMON_PINNED_TAB_CONTAINER_VIEW_VERTICAL_LAYOUT_H_
 diff --git a/chrome/browser/ui/views/tabs/common/root_tab_collection_node.cc b/chrome/browser/ui/views/tabs/common/root_tab_collection_node.cc
-index 720fe92..90692b5 100644
+index 720fe92..aa92f25 100644
 --- a/chrome/browser/ui/views/tabs/common/root_tab_collection_node.cc
 +++ b/chrome/browser/ui/views/tabs/common/root_tab_collection_node.cc
 @@ -2,17 +2,25 @@
@@ -6607,7 +6607,7 @@ index 720fe92..90692b5 100644
    const tabs::TabCollection::Position& from_position = node_data.position;
    const tabs::TabCollection::NodeHandle& moved_node_handle = node_data.handle;
  
-@@ -205,7 +217,47 @@ void RootTabCollectionNode::OnChildMoved(
+@@ -205,7 +217,54 @@ void RootTabCollectionNode::OnChildMoved(
  
    auto animate_layout = GetController()->ScopedAnimateLayout();
  
@@ -6637,13 +6637,20 @@ index 720fe92..90692b5 100644
 +      BrowserWindowInterface* window = tab->GetBrowserWindowInterface();
 +      const gfx::Rect now = row->GetBoundsInScreen();
 +      gfx::Rect from = now;
++      bool from_folder = false;
 +      if (!row->GetVisible() || from.IsEmpty()) {
 +        if (const auto folder = crescent::FolderRowBoundsInScreen(window, tab)) {
 +          from = *folder;
++          from_folder = true;
 +        }
 +      }
 +      if (const auto header = crescent::SidebarHeaderBottomInScreen(window)) {
 +        from.set_y(std::max(from.y(), *header));
++      }
++      // The folder closes up at once, so Today moves up by a row under the
++      // start place: it is set a row lower to be where the folder showed it.
++      if (from_folder) {
++        from.Offset(0, from.height());
 +      }
 +      if (from != now && !from.IsEmpty()) {
 +        row->SetBoundsRect(
@@ -6656,7 +6663,7 @@ index 720fe92..90692b5 100644
      // Pin state change is treated as a remove and add instead of an attach and
      // detach since we have separate concurrent animations in each container.
      // The index follows: the old node leaves it, the new one enters it.
-@@ -234,7 +286,25 @@ void RootTabCollectionNode::OnChildMoved(
+@@ -234,7 +293,25 @@ void RootTabCollectionNode::OnChildMoved(
    }
  
    TabCollectionNode* final_moved_node = GetNodeForHandle(moved_node_handle);
@@ -6682,7 +6689,7 @@ index 720fe92..90692b5 100644
    on_child_moved_callback_list_.Notify(final_moved_node);
  }
  
-@@ -256,6 +326,16 @@ void RootTabCollectionNode::OnTabStripModelChanged(
+@@ -256,6 +333,16 @@ void RootTabCollectionNode::OnTabStripModelChanged(
      if (selection.new_tab) {
        changed_tabs.insert(selection.new_tab);
      }
@@ -6699,7 +6706,7 @@ index 720fe92..90692b5 100644
      on_active_tab_changed_callback_list_.Notify(selection.new_tab);
    }
  
-@@ -280,6 +360,18 @@ void RootTabCollectionNode::OnTabStripModelChanged(
+@@ -280,6 +367,18 @@ void RootTabCollectionNode::OnTabStripModelChanged(
    }
  
    NotifyTabSelectionChanged(changed_tabs);
