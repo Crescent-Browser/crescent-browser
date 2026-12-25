@@ -1393,6 +1393,18 @@ void HeldFoldersAreNotCollected() {
   Check(FolderMayBeRead(nullptr, &held, "default") && FolderMayBeRead(nullptr, &held, "Profile 11"), "the exclusion is by the folder's whole name");
 }
 
+// A look right after a window closed sends at once what is unsent: no holding still, no gap.
+void AnUrgedGate() {
+  PublishGate gate;
+  Check(gate.Observe(1, 1, 0) == PublishGate::Look::kNothing, "a new snapshot first holds still");
+  gate.Urge();
+  Check(gate.Observe(2, 2, 10) == PublishGate::Look::kSend, "urged, it goes at once");
+  gate.Done(false, 0, false);
+  gate.Urge();
+  Check(gate.Observe(2, 2, 20) == PublishGate::Look::kNothing, "what is already there is not sent again");
+  Check(gate.Observe(3, 3, 30) == PublishGate::Look::kNothing, "and the next change holds still as ever");
+}
+
 // A read of an unloaded Profile's file is used only while it is still of the Profile as it is.
 void ReadsOfAProfileThatLoads() {
   ReadGenerations reads;
@@ -2150,6 +2162,7 @@ int main(int argc, char** argv) {
   WindowlessProfiles();
   WindowlessProfilesThatKeepPins();
   ReadsOfAProfileThatLoads();
+  AnUrgedGate();
   MovedSpaces();
   DeletedCover();
   TwoProfiles();

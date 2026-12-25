@@ -383,6 +383,11 @@ class MacSync : private net::NetworkChangeNotifier::NetworkChangeObserver, priva
   void TakeOtherMembers(uint64_t asked_under, ReadResult& read);
   bool refreshing_windowless_ = false;  // the Preferences files of the linked Profiles that are not loaded are being read (RefreshWindowlessLinked)
   void RefreshWindowlessLinked();
+ public:
+  // The last window of a Profile was closed: a round is asked for now, so that what was changed there goes within seconds and not at the next looks.
+  void WindowClosed();
+
+ private:
   // What the last sends proved, for what Settings says of each Profile: the Hub's ids of those a send has spoken for, of those with a change that waits to be settled, and whether the last look saw
   // something that is not sent yet.
   std::set<std::string> sent_profiles_, held_profiles_;

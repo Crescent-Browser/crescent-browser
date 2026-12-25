@@ -1288,6 +1288,14 @@ bool MacSync::Eligible(Profile** candidate) const {
 
 // ---------------------------------------------------------------- looking at the browser --
 
+void MacSync::WindowClosed() {
+  if (links_.empty() || !timer_.IsRunning()) return;
+  requested_ = true;
+  not_before_ms_ = 0;
+  next_look_ms_ = 0;
+  Tick();
+}
+
 // The linked Profiles that are not loaded are read from their Preferences files (a stamp is checked first, a file read only when it changed), so that what was changed in one before its last window closed is
 // sent without a window. The host does the same at every look (PhoneSync::RefreshWindowless).
 void MacSync::RefreshWindowlessLinked() {

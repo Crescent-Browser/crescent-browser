@@ -130,6 +130,12 @@ class PhoneSync : private ProfileDeletionObserver {
   // The Profile folders a Hub computer must not read for publishing (held pairs, a damaged list, a Hub link under way): the site icon pass leaves them out as the
   // publish does (mac_sync_policy.h, "Held folders"). Empty on a computer that is not the Hub.
   std::set<std::string> FoldersNotToRead() const { return ExcludedFolders(); }
+  // The last window of a Profile was closed: what was changed in it is sent now (settings_services.cc: the close watch).
+  void WindowClosed() {
+    if (!publish_check_.IsRunning()) return;
+    publish_gate_.Urge();
+    PublishTick();
+  }
   // What the sends of this run proved, for what Settings says of each Profile: those one has spoken for, those with a change that waits for a window, and whether something is not sent yet.
   const std::set<std::string>& SentProfiles() const { return sent_profiles_; }
   const std::set<std::string>& HeldProfiles() const { return held_profiles_; }

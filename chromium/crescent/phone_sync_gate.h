@@ -73,7 +73,18 @@ class PublishGate {
       return Look::kNothing;
     }
     if (key == sent_key_) {
+      urgent_ = false;
       return Look::kNothing;
+    }
+    if (urgent_) {  // (a window was just closed: what was changed in it goes now, without holding still or waiting out the gap; nothing more can be done to it there)
+      urgent_ = false;
+      seen_structure_ = structure;
+      last_send_ms_ = now_ms;
+      in_flight_ = true;
+      invalidated_ = false;
+      sending_key_ = key;
+      sent_key_ = 0;
+      return Look::kSend;
     }
     if (structure != seen_structure_) {
       seen_structure_ = structure;
@@ -121,6 +132,8 @@ class PublishGate {
     if (in_flight_) invalidated_ = true;
   }
 
+  // The next look that sees something unsent sends it at once.
+  void Urge() { urgent_ = true; }
   bool in_flight() const { return in_flight_; }
   // For the QA trace: why the last look said nothing.
   uint64_t sent_key() const { return sent_key_; }
@@ -139,6 +152,7 @@ class PublishGate {
   int backoff_ = 0;              // looks still to skip after a failure
   int owed_ = 0;                 // sends in a row that ended with a marker still open (the wait before the next is kGapMs << owed_)
   bool in_flight_ = false;
+  bool urgent_ = false;          // Urge
   bool invalidated_ = false;     // an apply round changed the browser while the send under way was being made
 };
 
