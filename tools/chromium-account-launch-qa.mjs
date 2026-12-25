@@ -149,16 +149,23 @@ try {
     JSON.stringify(Object.keys(state.crescent?.profile_accounts ?? {})));
 
   if (process.argv.includes('--measure')) {
-    const rssMb = () => Math.round(execFileSync('ps', ['-axo', 'pgid=,rss=']).toString().split('\n').map(l => l.trim().split(/\s+/).map(Number)).filter(([g]) => g === browser.pid).reduce((sum, [, r]) => sum + (r || 0), 0) / 1024);
+    // The memory of every process of the browser as the system counts it (phys_footprint, shared pages once per process), summed; and how many processes there are.
+    const memory = () => {
+      const pids = execFileSync('ps', ['-axo', 'pgid=,pid=']).toString().split('\n').map(l => l.trim().split(/\s+/).map(Number)).filter(([g]) => g === browser.pid).map(([, p]) => String(p));
+      const out = execFileSync('footprint', pids).toString();
+      const unit = {KB: 1 / 1024, MB: 1, GB: 1024};
+      const mb = [...out.matchAll(/phys_footprint: (\d+) (KB|MB|GB)/g)].reduce((sum, [, n, u]) => sum + Number(n) * unit[u], 0);
+      return {mb: Math.round(mb), processes: pids.length};
+    };
     const runs = [];
     for (let i = 0; i < 5; i++) {
       await rm(files.trace, {force: true});
       const t0 = Date.now();
-      await start(second);
+      await start(second, []);
       await until(async () => (await targets().catch(() => [])).length > 0, 'a window', 60000, 25);
       const firstMs = Date.now() - t0;
       await pause(30000);
-      runs.push({firstMs, rssMb: rssMb()});
+      runs.push({firstMs, ...memory()});
       if (i < 4) await quit();
     }
     const from = (await lines()).length, marker = join(dir, 'marker');
@@ -167,7 +174,7 @@ try {
     const events = (await lines()).slice(from), count = name => events.filter(e => e.event === name).length;
     const written = Number(execFileSync('sh', ['-c', `find "${profileDir}" -type f -newer "${marker}" | wc -l`]).toString().trim());
     const median = key => runs.map(r => r[key]).sort((a, b) => a - b)[2];
-    console.log('MEASURE ' + JSON.stringify({firstPageMs: median('firstMs'), rssMb: median('rssMb'), runs, quiet: {looks: count('look'), pulls: count('pull'), applied: count('applied'), published: count('published'), filesWritten: written}}));
+    console.log('MEASURE ' + JSON.stringify({firstPageMs: median('firstMs'), footprintMb: median('mb'), processes: median('processes'), runs, quiet: {looks: count('look'), pulls: count('pull'), applied: count('applied'), published: count('published'), filesWritten: written}}));
     await quit();
     record('measured', true);
     throw {done: true};
