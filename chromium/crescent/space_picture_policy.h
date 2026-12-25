@@ -198,8 +198,9 @@ inline bool MayHideAfterSwap(bool from_is_front) { return !from_is_front; }
 // are written out every few seconds): after a normal quit every window comes back as it was, two Profiles' windows that
 // were both on screen included; and a window made later (the Profile picker, a link sent to another Profile, a launch
 // with --profile-directory) is the person's own and is never hidden. Only windows the session restore made are touched,
-// and only by a Profile's FIRST restore of the run: the last exit type stays "crashed" for the whole run, so a Profile the
-// person opened later (the Profile picker, the Dock) and restored from its "Restore pages?" bubble is theirs too.
+// only of a Profile the start itself opened (one the person opens later has its session restored then), and only by its
+// FIRST restore of the run: the last exit type stays "crashed" for the whole run, and a window closed and asked for again
+// is theirs too.
 inline constexpr int kFirstRestoreWindowMs = 2000;  // The windows of one restore arrive together; later ones are another restore.
 struct StartupWindowFacts {
   bool restored_by_session = false;  // Made by the session restore (not by the person, or a command line).
@@ -207,11 +208,12 @@ struct StartupWindowFacts {
   bool hidden_mark = false;          // The session recorded it as hidden: it has its own path.
   bool front_known = false;          // The Profile in front last time is recorded.
   bool is_front_profile = false;     // This window belongs to it.
+  bool opened_at_start = false;      // The start opened its Profile, not the person later.
   bool first_restore_of_profile = false;  // Made by the first restore of its Profile in this run (a one-shot per Profile).
 };
 inline bool ShouldHideAfterCrash(const StartupWindowFacts& facts) {
   return facts.restored_by_session && facts.last_exit_crashed && !facts.hidden_mark && facts.front_known &&
-         !facts.is_front_profile && facts.first_restore_of_profile;
+         !facts.is_front_profile && facts.opened_at_start && facts.first_restore_of_profile;
 }
 // A restored window the session marked hidden stays hidden, unless it belongs to the Profile that was in front (the mark
 // may be older than the swap that put it in front: marks are only written out every few seconds).

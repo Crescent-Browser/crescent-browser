@@ -2,6 +2,7 @@
 #include "crescent/crash_recovery.h"
 
 #include <algorithm>
+#include <set>
 #include <string>
 
 #include "base/files/file_enumerator.h"
@@ -23,6 +24,16 @@ CrashPinsGuard::~CrashPinsGuard() = default;
 
 RestoredWindows::RestoredWindows() = default;
 RestoredWindows::~RestoredWindows() = default;
+
+namespace {
+std::set<std::string>& OpenedAtStart() {
+  static base::NoDestructor<std::set<std::string>> opened;
+  return *opened;
+}
+}  // namespace
+
+void NoteOpenedAtStart(const std::string& profile_key) { OpenedAtStart().insert(profile_key); }
+bool WasOpenedAtStart(const std::string& profile_key) { return OpenedAtStart().contains(profile_key); }
 
 CrashPinsGuard& CrashPins() {
   static base::NoDestructor<CrashPinsGuard> guard;

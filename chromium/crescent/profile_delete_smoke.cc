@@ -187,7 +187,7 @@ void Reconciling() {
 // What a move changes, as the browser writes it: Local State (the journal's entry "J" and its mark "final"), each Profile's Preferences (its Spaces, its "dead:" ids and the "copies:" list of one taken back, the "kept:" pins it keeps
 // saved), each Profile's session (the pages that are tabs of the Space) and the Hub ids ("at-receiving" once they are the receiving Profile's). Each has the value it has in memory and the values
 // it has had since its last forced commit; a crash leaves on disk any of those for each, whatever the others have (the browser's own timers write any of them at any time: up to ten seconds after a
-// change, 2.5 s for a session). A forced commit is the only thing that says a value is on disk.
+// change, half a second for a session). A forced commit is the only thing that says a value is on disk.
 // The pages: "t" (a Today page of the Space: in its session only) and "p" (a pin: in the session and saved in Preferences). "u" and "q" are a page and a pin the person makes in the receiving Profile
 // during a move or after one could not be saved. "n" is a pin the old Profile has that the move did not copy.
 enum File { kLocal, kReceiving, kOld, kSession, kOldSession, kIds, kFiles };
@@ -647,7 +647,7 @@ void TheWritesOfAMove() {
   Check(StillAsCopied({{"a", "https://a/"}, {"b", "https://b/"}, {"c", "https://c/"}}, {{"a", "https://a/"}, {"b", "https://elsewhere/"}, {"d", "https://d/"}}) == std::set<std::string>({"a", "c"}),
         "a page taken elsewhere since it was copied stays, and so does a new one; one as it was, or gone, goes");
 
-  // The moved pins are in the receiving Profile's tab strip and its session writer saves them on a 2.5 s timer: a move that lets the old Profile lose the Space before the session is written (the
+  // The moved pins are in the receiving Profile's tab strip and its session writer saves them on a half-second timer: a move that lets the old Profile lose the Space before the session is written (the
   // order of the build under the third review) has a crash point with the Space in the receiving Profile and the pages nowhere. The walk sees it; with the forced write it does not.
   {
     std::vector<MoveStep> without_session = moved;

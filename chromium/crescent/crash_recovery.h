@@ -1,15 +1,23 @@
 // Copyright 2026 Crescent Authors. MIT License.
 #pragma once
 
-// Saved pins after an unclean exit (crash, force quit, SIGKILL).
+// The start after an unclean exit (crash, force quit, power cut, SIGKILL).
 //
-// Chromium starts such a launch with one new window and a "Restore pages?"
-// bubble, and its session service writes nothing until the person answers. A
-// pin is a saved item (Cmd+D): it must not wait for that answer. The start
-// restores the pins of the last session at once, unloaded, in the windows they
-// were in (a "pins only" session restore), and the bubble's Restore adds only
-// what is not there yet. Everything that decides what to restore is here, with
-// no browser types, so it is checked by crash_recovery_smoke.cc.
+// The last session comes back by itself, as after a quit: the pins and the Today
+// tabs, in their windows, in every Profile (ExitTypeService,
+// chrome/browser/sessions). Chromium would ask first, in each Profile's window,
+// and write no session until it is answered; a person who goes between the Spaces
+// of several Profiles has those windows one behind the other, answers the one in
+// front, and would lose the tabs of the others.
+//
+// It still asks ("Restore pages?") when the last starts each stopped soon, as what
+// comes back may be what stops the browser (the pages come back without an answer
+// once that start has lasted), and when the setting for the start is not to open
+// the last session. A pin is a saved item (Cmd+D) and
+// does not wait for that answer: the start restores the pins at once, unloaded, in
+// the windows they were in (a "pins only" session restore), and the bubble's
+// Restore adds only what is not there yet. Everything that decides what to restore
+// is here, with no browser types, so it is checked by crash_recovery_smoke.cc.
 
 #include <algorithm>
 #include <cstddef>
@@ -24,6 +32,23 @@
 #include "base/time/time.h"
 
 namespace crescent {
+
+// How many starts in a row brought a Profile's session back and then stopped before
+// they had lasted: kStartLasted, and longer while restored pages are still loading
+// in the background, for five minutes at most. A start that lasts, and a quit, end the row.
+inline constexpr char kQuickStopsPref[] = "crescent.quick_stops";
+inline constexpr base::TimeDelta kStartLasted = base::Seconds(60);
+inline constexpr bool AsksBeforeReopening(int quick_stops) { return quick_stops >= 3; }
+
+// What the question says under "Restore pages?": that nothing is gone, and what happens without an answer.
+inline constexpr char16_t kPagesWaitText[] =
+    u"Crescent stopped soon after its last few starts, so your tabs wait. They are saved, and open by themselves in a minute.";
+inline constexpr char16_t kPagesSavedText[] = u"Crescent did not close properly. Your tabs from last time are saved.";
+
+// The Profiles the start itself opens (their windows were open when the browser last ran): only their windows may be
+// hidden again behind the one in front (crescent/space_picture_policy.h). One opened later is one the person asked for.
+void NoteOpenedAtStart(const std::string& profile_key);
+bool WasOpenedAtStart(const std::string& profile_key);
 
 // One tab of a saved session window, as far as recovery is concerned.
 struct RecoveryTab {
@@ -47,14 +72,14 @@ struct RecoveryTab {
 enum class RecoveryMode {
   // Every tab, minus the pins that are already there (the bubble's Restore).
   kAll,
-  // Only the pins (the start after an unclean exit).
+  // Only the pins (the start after an unclean exit, when it asks about the rest).
   kPinsOnly,
   // Only the Today tabs (a window asked for after the last one was closed: it
   // gets the pins the Profile keeps, which the file's may be older than).
   kTodayOnly,
 };
 
-// Whether a start restores the pins by itself: one after an unclean exit, for a
+// Whether a start restores the pins alone: one after an unclean exit that asks, for a
 // Profile that keeps a session (not a guest or Incognito one).
 inline bool RestoresPinsAtCrashedStart(bool post_crash_launch, bool off_the_record) {
   return post_crash_launch && !off_the_record;

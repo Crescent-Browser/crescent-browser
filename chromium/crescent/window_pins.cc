@@ -1940,7 +1940,7 @@ std::vector<removals::Marker> PendingPinMarkers(Profile* profile) {
 }
 
 namespace {
-// A pin made or removed is in the session file within a moment, not after the session's 2.5 s save timer: a browser killed in between
+// A pin made or removed is in the session file within a moment, not after the session's save timer: a browser killed in between
 // (a crash, a power cut, a force quit) must not lose it. After the movement has started: this is not on the way to the first frame.
 // One request per Profile at a time, and a Profile is written early at most once a second however many pins change (a sync round or an
 // import of 500 pins writes about once a second while it lasts; each write appends only the commands since the last).
