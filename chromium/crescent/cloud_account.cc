@@ -10,6 +10,7 @@
 #include "base/rand_util.h"
 #include "base/uuid.h"
 #include "components/prefs/pref_service.h"
+#include "crescent/blocking_pack.h"
 #include "crescent/desktop_sync_join.h"
 #include "crescent/hosted_follow.h"
 #include "crescent/keychain_retry.h"
@@ -350,6 +351,9 @@ void CloudAccount::LoadAccountProfileAtLaunch() {
   facts.unusable = !ProfileFolderUsable(folder);
   if (!LoadsAccountProfileAtLaunch(folder, facts)) return;
   g_launch_load_running = true;
+#if BUILDFLAG(IS_MAC)
+  HoldBlockingPackFor(path);  // (no window: released when it gets one, settings_services.cc)
+#endif
   manager->LoadProfileByPath(path, /*incognito=*/false, base::BindOnce(&CloudAccount::OnAccountProfileLoaded, folder));
 }
 

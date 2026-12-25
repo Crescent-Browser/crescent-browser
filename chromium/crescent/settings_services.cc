@@ -1,4 +1,5 @@
 // Copyright 2026 Crescent Authors. MIT License.
+#include "crescent/blocking_pack.h"
 #include "crescent/boost_engine.h"
 #include "crescent/cloud_account.h"
 #include "crescent/hooks_browser.h"
@@ -449,6 +450,10 @@ class LastWindowWatch : public BrowserCollectionObserver {
   static void Start() {
     static base::NoDestructor<LastWindowWatch> watch;  // lives as long as the browser
     if (!watch->browsers_.IsObserving()) watch->browsers_.Observe(GlobalBrowserCollection::GetInstance());
+  }
+  // A Profile that was loaded with no window has one now (crescent/blocking_pack.h).
+  void OnBrowserCreated(BrowserWindowInterface* browser) override {
+    if (browser && browser->GetProfile()) crescent::ReleaseBlockingPackFor(browser->GetProfile()->GetPath());
   }
   void OnBrowserClosed(BrowserWindowInterface* browser) override {
     Profile* profile = browser ? browser->GetProfile() : nullptr;

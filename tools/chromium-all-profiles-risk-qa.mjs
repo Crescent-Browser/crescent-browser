@@ -2,9 +2,9 @@
 // What a Profile with no window must never do (docs/plans/all-profiles-sync.md, section 9): send over newer data, speak for another account, use a read that is out of date, write the Profile's lists,
 // or duplicate things whose ids were lost. Starts as chromium-account-launch-qa.mjs does: a signed-in computer joined to its account's Hub, two Profiles.
 // macOS only, throwaway data.
-// Usage: node tools/chromium-all-profiles-risk-qa.mjs <browser binary> --dev-hub <crescent_dev_hub binary> [--only account,cache,readonly,ids]
+// Usage: node tools/chromium-all-profiles-risk-qa.mjs <browser binary> --dev-hub <crescent_dev_hub binary> [--only account,cache,readonly,ids,pack]
 import {execFileSync, spawn} from 'node:child_process';
-import {randomUUID} from 'node:crypto';
+import {createHash, generateKeyPairSync, randomUUID, sign} from 'node:crypto';
 import {cp, mkdtemp, mkdir, readFile, readdir, rm, stat, writeFile} from 'node:fs/promises';
 import {createServer as createHttpServer} from 'node:http';
 import {createServer} from 'node:net';
@@ -64,9 +64,9 @@ accounts.hub.initialized = accounts.hub.ready = true;
 
 const common = () => [`--crescent-accounts-origin=${accounts.origin}`, '--crescent-mac-sync-qa=' + files.trace, '--crescent-mac-sync-qa-edits=' + files.edits, '--headless=new',
   '--crescent-allow-welcome-tab', '--disable-features=SystemNotifications,MacAppCodeSignClone', `--crescent-import-source-root=${join(dir, 'sources')}`];
-async function start(profile, addresses = ['about:blank']) {
+async function start(profile, addresses = ['about:blank'], extra = []) {
   await rm(join(profileDir, 'DevToolsActivePort'), {force: true});
-  browser = launchTestBrowser(binary, profileDir, null, profile, common(), addresses);
+  browser = launchTestBrowser(binary, profileDir, null, profile, [...common(), ...extra], addresses);
 }
 async function port() {
   return until(async () => (await readFile(join(profileDir, 'DevToolsActivePort'), 'utf8').catch(() => '')).split('\n')[0], 'the debugger', 60000);
@@ -235,6 +235,36 @@ try {
     const reverted = await waited(async () => { const t = await hubTree(); return t.get(lib[1].space)?.meta?.name !== newName || ![...t.values()].some(n => n.content?.url === url && n.parent !== 'trash'); }, 45000);
     record('[cache] after it closes, a change made while it was open is never taken back', reverted === null, reverted === null ? '' : `taken back after ${reverted} s`);
     await quit();
+  }
+
+  if (wants('pack')) {
+    // A blocking pack of this test's own, from a loopback server: the Profile loaded with no window is given none; the one with a window is, and so is the first once it has a window.
+    process.env.CRESCENT_DNR_APP = binary;
+    process.env.CRESCENT_DNR_WORK = join(dir, 'pack');
+    const H2 = await import('../research/content-blocking/dnr-measurement/harness.mjs');
+    const folder = join(dir, 'pack', 'stand-in');
+    await mkdir(folder, {recursive: true});
+    await writeFile(join(folder, 'manifest.json'), JSON.stringify({manifest_version: 3, name: 'Stand-in Pack', version: '1.0.0', permissions: ['declarativeNetRequest', 'storage']}));
+    const made = await H2.packCrx(folder, null);
+    const id = await H2.crxId(made.crx), body = await readFile(made.crx);
+    const {privateKey, publicKey} = generateKeyPairSync('ed25519');
+    const payload = Buffer.from(JSON.stringify({type: 'crescent-blocking-pack', schemaVersion: 1, sequence: 1, packId: id, minAppVersion: '0.0.1',
+      pack: {version: '1.0.0', url: 'https://pack.invalid.example/pack.crx', size: body.length, sha256: createHash('sha256').update(body).digest('hex')}}));
+    const manifest = JSON.stringify({payload: payload.toString('base64'), signatures: [{keyId: 'test-only-pack', signature: sign(null, payload, privateKey).toString('base64')}]});
+    const server = createHttpServer((req, res) => req.url === '/pack-manifest.json' ? res.writeHead(200).end(manifest) : req.url === '/pack.crx' ? res.writeHead(200).end(body) : res.writeHead(404).end());
+    await new Promise(r => server.listen(0, '127.0.0.1', r));
+    const switches = [`--crescent-blocking-pack-id=${id}`, `--crescent-blocking-pack-url=http://127.0.0.1:${server.address().port}/pack-manifest.json`,
+      `--crescent-blocking-pack-key=test-only-pack:${publicKey.export({type: 'spki', format: 'der'}).subarray(-32).toString('base64')}`];
+    const has = folderName => stat(join(profileDir, folderName, 'Extensions', id)).then(() => true, () => false);
+    await start(second, ['about:blank'], switches);
+    await waited(() => has(second), 90000);
+    await pause(30000);
+    record('[pack] the Profile with a window has the pack; the one loaded with no window was given none', await has(second) && !await has('Default'), `with a window ${await has(second)}, with none ${await has('Default')}`);
+    await quit();
+    await start('Default', ['about:blank'], switches);
+    record('[pack] it is given the pack once it has a window', await waited(() => has('Default'), 90000) !== null);
+    await quit();
+    server.close();
   }
 
   if (wants('account')) {
