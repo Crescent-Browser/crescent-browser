@@ -414,12 +414,13 @@ inline bool IsRealSpace(const crescent::sync::PublishSnapshot& snapshot, const c
 // may have made since: such a node stays separate (it is sent as a new thing, and the Hub's own comes back here as at a first join; at worst a second copy, never two things taken for one). A round in which the
 // ids were not lost matches nothing, since no node of the browser has the id of a thing the Hub has. Nothing is changed in the browser, nothing is sent: the caller saves `ids` and ends the round
 // (docs/plans/removals-without-questions.md, 7.8). `snapshot` is the browser as it reads now (covered Profiles only), `profiles` the Hub Profiles this computer speaks for. True when `ids` changed.
-// `unsure`, when given, gets the Profiles of which something the record has was not found again: what is unknown here may be the same thing under another id.
+// `unsure`, when given, gets the Profiles of which something the record has was not found again while something here is unknown: that may be the same thing under another id. Of a Profile that is only listed the
+// Spaces are looked at.
 bool RecoverLostIds(const crescent::sync::PublishSnapshot& snapshot, const std::set<std::string>& profiles, NodeIds& ids, const std::map<std::string, crescent::sync::HubNode>& hub, const std::string& record,
                     const std::map<std::string, std::set<std::string>>& marked_things, base::FunctionRef<void(base::DictValue)> trace, std::set<std::string>* unsure = nullptr);
-// RecoverLostIds, Profile by Profile. `all`: everything that can be read, with or without a window; `windowed`: what a window reads. With the ids lost, all of `profiles` are recovered from `all`, and
-// those it does not have are remembered (NodeIds::unrecovered), and so is one read with no window of which not everything was found again (sent, it could be made twice); later, one of those is recovered
-// when a window reads it. True when the ids changed (they are then to be kept again).
+// RecoverLostIds, Profile by Profile, in every round: ids.json may be lost, or a day old (a copy that was put back). `all`: everything that can be read, with or without a window (once in each run, and while
+// the ids are lost or a Profile waits; else what a window reads); `windowed`: what a window reads. A Profile that `all` does not have when the ids are lost is remembered (NodeIds::unrecovered), and so is one
+// with no window that is unsure (sent, it could be made twice): it waits for its window. True when the ids changed (they are then to be kept again).
 bool RecoverIdsByProfile(const crescent::sync::PublishSnapshot& all, const std::set<std::string>& windowed, const std::set<std::string>& profiles, NodeIds& ids,
                          const std::map<std::string, crescent::sync::HubNode>& hub, const std::string& record_text, const std::map<std::string, std::set<std::string>>& marked_things,
                          base::FunctionRef<void(base::DictValue)> trace);
@@ -487,6 +488,14 @@ inline std::set<std::string> WindowedCovered(const crescent::sync::PublishSnapsh
     if (!snapshot.windowless.contains(id)) windowed.insert(id);
   }
   return windowed;
+}
+
+// The Profiles of a snapshot that no window reads (read from their preferences, or only listed). Until the ids were looked at with them (RecoverIdsByProfile), nothing of them is sent.
+inline std::set<std::string> NotFromAWindow(const crescent::sync::PublishSnapshot& snapshot) {
+  std::set<std::string> out;
+  for (const crescent::sync::PublishNode& node : snapshot.nodes)
+    if (node.type == "profile" && (!snapshot.covered.contains(node.id) || snapshot.windowless.contains(node.id))) out.insert(node.id);
+  return out;
 }
 
 // For a send: a Profile that has a window but was not reached by an apply round since it can be read (`applied`: the Profiles that were) may be behind the Hub, like one with no window, so it is sent for by the

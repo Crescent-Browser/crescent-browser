@@ -579,6 +579,7 @@ class PhoneSync : private ProfileDeletionObserver {
   void NoteClaims(bool scan_finished);
   // The first read of every unloaded Profile's Preferences has completed: until then the host shows no "On your other computers" (other_computers_rules.h: HostLinksOnceScanned).
   bool claims_scanned_ = false;
+  bool ids_checked_ = false;  // ids.json was looked at with the Profiles that have no window too (RecoverIdsByProfile): until then nothing of those is sent
   // Every folder's claim on a Hub Profile id was known when the rows were last projected (other_computers_rules.h: ClaimsKnown): the first scan has finished and no Profile's Preferences is unread or
   // unreadable. While one is, the section stays hidden (an unreadable folder may be a second claimant of the id), and the next scan reads it again.
   bool claims_known_ = false;
