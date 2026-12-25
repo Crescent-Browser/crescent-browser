@@ -141,6 +141,9 @@ class AgainstChromium(unittest.TestCase):
         taken = {(chord, command) for chord, command in FIXTURE['macos_hidden'] if command in targets and menu.get(chord, command) != command}
         self.assertEqual(taken, {('Mod+Shift+C', entries['devtools.inspect']['target'])})
         self.assertNotIn('FALLBACK', TABLE)
+        # And Copy URL's own keys are hidden keys too, for when its item is greyed and takes none.
+        self.assertEqual(header_list('kMacMenuKeysAlsoHidden'), ['url.copy_clean', 'url.copy_markdown'])
+        self.assertLessEqual(set(header_list('kMacMenuKeysAlsoHidden')), set(listed))
 
     def test_actions_have_no_default_keys(self):
         for entry in registry():
