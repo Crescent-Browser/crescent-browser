@@ -45,7 +45,7 @@ bool IsAnswer(std::string_view answer) {
 }
 bool KnownAnswer(std::string_view answer) {
   if (answer == "done") return true;
-  for (const std::string_view why : {"gone", "moved", "pinned", "split", "twice", "unsaved", "used", "kept"}) {
+  for (const std::string_view why : {"gone", "moved", "pinned", "split", "twice", "unsaved", "busy", "loaded", "used", "kept"}) {
     if (answer.substr(kRefused.size()) == why) return true;
   }
   return false;
@@ -103,12 +103,14 @@ Json PutOp(const std::string& key, Json value) {
   return op;
 }
 
-// The Profile a tab of the state is in, "" when it is not one directly under a Space's Today.
-std::string ProfileOfTab(const State& state, const std::string& tab) {
-  const auto node = state.nodes.find(tab);
-  if (node == state.nodes.end() || node->second.type != "tab" || !node->second.parent.starts_with("today:")) return std::string();
+// Where the tab `id` is in the state: nothing when there is no such node.
+std::optional<ArchiveRow> RowOfTab(const State& state, const std::string& id) {
+  const auto node = state.nodes.find(id);
+  if (node == state.nodes.end()) return std::nullopt;
+  if (node->second.type != "tab" || !node->second.parent.starts_with("today:") || !node->second.held) return ArchiveRow();
   const auto space = state.nodes.find(node->second.parent.substr(6));
-  return space == state.nodes.end() || space->second.type != "space" ? std::string() : space->second.parent;
+  if (space == state.nodes.end() || space->second.type != "space") return ArchiveRow();
+  return ArchiveRow{space->second.parent, Str(*node->second.held, "device")};
 }
 
 bool ByAge(const ArchiveRequest& a, const ArchiveRequest& b) { return a.at != b.at ? a.at < b.at : a.key < b.key; }
@@ -171,18 +173,22 @@ bool ArchiveRequestInDate(int64_t at, int64_t now) { return at > now - kArchiveR
 bool ArchiveMayBeAsked(int64_t can_at, int64_t now) { return can_at > 0 && can_at > now - kArchiveSilentMs && can_at <= now + kArchiveSkewMs; }
 
 Json ArchiveRecordsAnswer(const State& confirmed, const std::vector<Replica::Pending>& waiting, const std::string& self, Json members) {
-  Json records = Json::MakeObject(), profiles = Json::MakeArray();
+  Json records = Json::MakeObject(), tabs = Json::MakeArray(), names = Json::MakeObject();
   if (const auto settings = confirmed.collections.find("settings"); settings != confirmed.collections.end()) {
     for (auto row = settings->second.lower_bound(kArchiveRequestPrefix); row != settings->second.end() && row->first.starts_with(kArchiveRequestPrefix); ++row) {
       records.Set(row->first, row->second.value);
       const std::string tab = IsArchiveRequestKey(row->first) ? Str(row->second.value, "tab") : std::string();
-      if (const std::string profile = IsIdText(tab) ? ProfileOfTab(confirmed, tab) : std::string(); !profile.empty()) {
-        Json pair = Json::MakeArray();  // (a node id can be longer than a member name may be, SPEC 2.1)
-        pair.Push(tab);
-        pair.Push(profile);
-        profiles.Push(std::move(pair));
+      if (const std::optional<ArchiveRow> row_of_tab = IsIdText(tab) ? RowOfTab(confirmed, tab) : std::nullopt) {
+        Json one = Json::MakeArray();  // (a node id can be longer than a member name may be, SPEC 2.1)
+        one.Push(tab);
+        one.Push(row_of_tab->profile);
+        one.Push(row_of_tab->holder);
+        tabs.Push(std::move(one));
       }
     }
+  }
+  if (const auto devices = confirmed.collections.find("devices"); devices != confirmed.collections.end()) {
+    for (const auto& [device, row] : devices->second) names.Set(device, Str(row.value, "name"));
   }
   std::set<std::string> queued;
   for (const Replica::Pending& pending : waiting) {
@@ -200,7 +206,8 @@ Json ArchiveRecordsAnswer(const State& confirmed, const std::vector<Replica::Pen
   answer.Set("members", std::move(members));
   answer.Set("records", std::move(records));
   answer.Set("queued", std::move(keys));
-  answer.Set("profiles", std::move(profiles));
+  answer.Set("tabs", std::move(tabs));
+  answer.Set("names", std::move(names));
   return answer;
 }
 
@@ -208,7 +215,7 @@ bool ArchiveOpsAllowed(const Crypto& crypto, const Json& ops, const std::string&
   if (!ops.is_array() || ops.items().empty() || ops.items().size() > kMaxArchiveCommandOps || !IsIdText(self)) return false;
   for (const Json& op : ops.items()) {
     const std::string name = Str(op, "op"), key = Str(op, "key"), can = CanDevice(key);
-    if (Str(op, "collection") != "settings" || (!IsArchiveRequestKey(key) && can != self)) return false;
+    if (Str(op, "collection") != "settings" || (!IsArchiveRequestKey(key) && can.empty())) return false;
     if (name == "collection.delete") {
       if (op.members().size() != 3) return false;
       continue;
@@ -216,7 +223,7 @@ bool ArchiveOpsAllowed(const Crypto& crypto, const Json& ops, const std::string&
     const Json* value = op.Get("value");
     if (name != "collection.put" || op.members().size() != 5 || Str(op, "scope") != "all" || !value || !value->is_object()) return false;
     if (!can.empty()) {
-      if (ReadArchiveCan(*value) == 0) return false;
+      if (can != self || ReadArchiveCan(*value) == 0) return false;
       continue;
     }
     ArchiveRequest request;
@@ -235,22 +242,30 @@ bool ReadArchiveRecords(const Crypto& crypto, const std::string& answer, Archive
     const Json parsed = ParseJson(answer);
     const Json* records = parsed.Get("records");
     const Json* queued = parsed.Get("queued");
-    const Json* profiles = parsed.Get("profiles");
-    if (!records || !records->is_object() || !queued || !queued->is_array() || !profiles || !profiles->is_array()) return false;
+    const Json* tabs = parsed.Get("tabs");
+    const Json* names = parsed.Get("names");
+    if (!records || !records->is_object() || !queued || !queued->is_array() || !tabs || !tabs->is_array() || !names || !names->is_object()) return false;
     for (const auto& [key, value] : records->members()) {
       if (IsArchiveRequestKey(key)) {
         ArchiveRequest request;
         const ArchiveRead kind = ReadArchiveRequest(crypto, key, value, &request);
         if (kind == ArchiveRead::kOpen || kind == ArchiveRead::kAnswered) read.requests[key] = std::move(request);
+        else if (kind == ArchiveRead::kBroken) read.broken.insert(key);
       } else if (const std::string device = CanDevice(key); !device.empty()) {
+        const Json* version = value.is_object() ? value.Get("v") : nullptr;
         if (const int64_t at = ReadArchiveCan(value)) read.can[device] = at;
+        else if (!version || !version->is_int() || version->as_int() == 1) read.broken.insert(key);
       }
     }
     for (const Json& key : queued->items()) {
       if (key.is_string()) read.queued.insert(key.as_string());
     }
-    for (const Json& pair : profiles->items()) {
-      if (pair.is_array() && pair.items().size() == 2 && pair.items()[0].is_string() && pair.items()[1].is_string()) read.profiles[pair.items()[0].as_string()] = pair.items()[1].as_string();
+    for (const Json& one : tabs->items()) {
+      const auto text = [&](size_t at) { return one.items()[at].is_string() ? one.items()[at].as_string() : std::string(); };
+      if (one.is_array() && one.items().size() == 3 && !text(0).empty()) read.tabs[text(0)] = {text(1), text(2)};
+    }
+    for (const auto& [device, name] : names->members()) {
+      if (name.is_string() && !name.as_string().empty()) read.names[device] = name.as_string();
     }
     *out = std::move(read);
     return true;
@@ -271,16 +286,17 @@ std::string ArchiveHolderStep(const Crypto& crypto, const ArchiveRequest& reques
   if (rules.split && tab.split) return "refused:split";
   if (rules.pin && !tab.today) return "refused:kept";
   if (const std::string hash = ArchiveUrlHash(crypto, tab.url); rules.address && (hash.empty() || hash != request.url_hash)) return "refused:moved";
-  if (rules.lose && tab.to_lose) return "refused:unsaved";
-  if (rules.used && tab.used_lately) return "refused:used";
+  if (rules.lose && !tab.lose.empty()) return "refused:" + tab.lose;
+  if ((rules.used && tab.used_lately) || (rules.since && tab.used_at > request.at)) return "refused:used";
   return tab.archivable ? "archive" : "refused:kept";
 }
 
 std::string WriteArchiveMemory(const ArchiveMemory& memory) {
   try {
     if (memory.damaged) return "damaged";  // (stays one until it has been dealt with)
-    if (memory.handled.empty() && memory.asked.empty()) return std::string();
-    Json handled = Json::MakeArray(), asked = Json::MakeArray();
+    if (memory.handled.empty() && memory.asked.empty() && memory.broken.empty()) return std::string();
+    Json handled = Json::MakeArray(), asked = Json::MakeArray(), broken = Json::MakeObject();
+    for (const auto& [key, seen] : memory.broken) broken.Set(key, seen);
     for (const auto& [key, one] : memory.handled) {
       Json item = Json::MakeObject();
       item.Set("request", ValueOf(one.request, 0));
@@ -303,6 +319,7 @@ std::string WriteArchiveMemory(const ArchiveMemory& memory) {
     out.Set("v", 1);
     out.Set("handled", std::move(handled));
     out.Set("asked", std::move(asked));
+    out.Set("broken", std::move(broken));
     return CanonicalJson(out);
   } catch (...) {
     return "damaged";
@@ -344,6 +361,11 @@ ArchiveMemory ReadArchiveMemory(const Crypto& crypto, const std::string& text) {
       one.undone = Flag(item, "undone");
       memory.asked[one.request.key] = std::move(one);
     }
+    if (const Json* broken = parsed.Get("broken"); broken && broken->is_object()) {
+      for (const auto& [key, seen] : broken->members()) {
+        if (seen.is_int()) memory.broken[key] = seen.as_int();
+      }
+    }
     return memory;
   } catch (...) {
     return damaged;
@@ -376,7 +398,9 @@ ArchiveHolderPlan PlanArchiveHolder(const ArchiveRecords& records, const Archive
     if (handled.request.at < now - kArchiveForgetMs || handled.request.at > now + kArchiveForgetMs) plan.forget.push_back(key);
     else if (handled.request.answer.empty()) plan.unfinished.push_back(handled.request);
     // An answer is written also when the request was taken back while the tab closed; a refusal of a request that is gone has nobody to tell.
-    else if (!handled.sent && !records.queued.contains(key) && (handled.request.answer == "done" || records.requests.contains(key))) plan.answer.push_back(handled.request);
+    else if (handled.sent || records.queued.contains(key)) continue;
+    else if (handled.request.answer == "done" || records.requests.contains(key)) plan.answer.push_back(handled.request);
+    else plan.settled.push_back(key);
   }
   return plan;
 }
@@ -398,7 +422,7 @@ std::string ArchiveOutcome(const ArchiveTab& tab, int64_t began, int64_t now) {
   return now - began >= kArchiveClosingMs || now < began ? "refused:kept" : std::string();
 }
 
-ArchiveAskerPlan PlanArchiveAsker(const ArchiveRecords& records, const ArchiveMemory& memory, const std::set<std::string>& sending, int64_t now) {
+ArchiveAskerPlan PlanArchiveAsker(const ArchiveRecords& records, const ArchiveMemory& memory, const std::set<std::string>& sending, bool fresh, int64_t now) {
   ArchiveAskerPlan plan;
   for (const auto& [key, request] : records.requests) {
     if (request.asked_by != records.self || records.queued.contains(key)) continue;
@@ -409,12 +433,42 @@ ArchiveAskerPlan PlanArchiveAsker(const ArchiveRecords& records, const ArchiveMe
       const bool say = asked != memory.asked.end() && asked->second.request.answer.empty() && !(asked->second.undone && told.answer != "done");
       if (say) plan.told.push_back(std::move(told));
       else plan.remove.push_back(key);
+      continue;
     }
+    if (asked != memory.asked.end() && asked->second.undone) continue;  // (being taken back)
+    const auto row = records.tabs.find(request.tab);
+    if (row != records.tabs.end() && row->second.holder == request.holder) continue;
+    if (!fresh) {
+      plan.pull = true;
+      continue;
+    }
+    plan.withdraw.push_back(request);
+    plan.withdraw.back().answer = row == records.tabs.end() ? "refused:gone" : "refused:pinned";
   }
   for (const auto& [key, asked] : memory.asked) {
     if (records.requests.contains(key) || records.queued.contains(key) || sending.contains(key) || !asked.request.answer.empty()) continue;
     // Gone, with no answer seen. One taken back here is kept a while: the other computer may have closed the page just before, and says so.
     if (!asked.undone || asked.request.at < now - kArchiveForgetMs) plan.forget.push_back(key);
+  }
+  return plan;
+}
+
+ArchiveDeadPlan PlanArchiveDead(const ArchiveRecords& records, const ArchiveMemory& memory, int64_t now) {
+  ArchiveDeadPlan plan;
+  const auto here = [&](const std::string& device) { return device == records.self || records.members.contains(device); };
+  const auto dead = [&](int64_t at) { return at < now - kArchiveDeadMs; };
+  for (const auto& [key, request] : records.requests) {
+    if (!here(request.holder) && !here(request.asked_by) && dead(request.at)) plan.remove.push_back(key);
+  }
+  for (const auto& [device, at] : records.can) {
+    if (!here(device) && dead(at)) plan.remove.push_back(ArchiveCanKey(device));
+  }
+  for (const std::string& key : records.broken) {
+    if (const std::string device = CanDevice(key); !device.empty() && here(device)) continue;  // (its own computer writes it again)
+    const auto seen = memory.broken.find(key);
+    const int64_t first = seen == memory.broken.end() || seen->second > now ? now : seen->second;
+    if (dead(first)) plan.remove.push_back(key);
+    else plan.broken[key] = first;
   }
   return plan;
 }

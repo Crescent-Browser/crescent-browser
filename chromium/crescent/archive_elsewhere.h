@@ -5,6 +5,8 @@
 #ifndef CRESCENT_ARCHIVE_ELSEWHERE_H_
 #define CRESCENT_ARCHIVE_ELSEWHERE_H_
 
+#include <stdint.h>
+
 #include <string>
 
 #include "base/callback_list.h"
@@ -26,11 +28,12 @@ void ArchiveElsewhereRoundApplied();
 struct ArchiveElsewhereRow {
   enum class State { kPlain, kMayAsk, kWaiting };
   State state = State::kPlain;
-  std::string note;  // what its computer answered: why the page was kept, for a day; that it was archived, until the row goes; "" for none
+  // The row's second line: how a request stands, or what its computer answered (why the page was kept, for a day; that it was archived, until the row goes). "" for none.
+  std::string note;
   bool operator==(const ArchiveElsewhereRow&) const = default;
 };
-// `silent`: the row's computer is shown as not heard of for a while.
-ArchiveElsewhereRow ArchiveElsewhereRowOf(const std::string& device, const std::string& tab, bool silent);
+// `name`: what the row's computer is called here. `silent`: it is shown as not heard of for a while. `heard`: when it last changed something in the library.
+ArchiveElsewhereRow ArchiveElsewhereRowOf(const std::string& device, const std::string& name, const std::string& tab, bool silent, int64_t heard);
 base::CallbackListSubscription SubscribeArchiveElsewhere(base::RepeatingClosure changed);
 
 // The person said yes: `url` is the page's address as the vault has it, `name` what its computer is called here, and `folder` and `space` where the row was (the page is listed in that Archive too).

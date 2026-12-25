@@ -1478,7 +1478,7 @@ executable("phone_sync_snooze_smoke") {
 # (other_computers_policy.h; the views, other_computers.cc, are compiled with the browser view).
 executable("other_computers_smoke") {
   testonly = true
-  sources = [ "other_computers_smoke.cc", "archive_elsewhere_text.h", "other_computers_policy.h", "url_display.h" ]
+  sources = [ "other_computers_smoke.cc", "archive_elsewhere_text.h", "other_computers_policy.h", "tab_use_policy.h", "url_display.h" ]
   deps = [ ":phone_sync_collect", ":sync_core", "//base", "//base:i18n", "//url" ]
 }
 # Which peers the Hub serves and which addresses go into a pairing code.

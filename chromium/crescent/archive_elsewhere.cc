@@ -31,6 +31,7 @@
 #include "chrome/common/chrome_constants.h"
 #include "components/download/public/common/download_item.h"
 #include "components/performance_manager/public/decorators/page_live_state_decorator.h"
+#include "components/performance_manager/public/graph/frame_node.h"
 #include "components/performance_manager/public/graph/page_node.h"
 #include "components/performance_manager/public/performance_manager.h"
 #include "components/prefs/pref_service.h"
@@ -39,21 +40,26 @@
 #include "content/public/browser/download_manager.h"
 #include "content/public/browser/navigation_controller.h"
 #include "content/public/browser/navigation_entry.h"
+#include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/web_contents.h"
 #include "crescent/archive_elsewhere_text.h"
 #include "crescent/archive_export.h"
 #include "crescent/notices.h"
+#include "crescent/other_computers_policy.h"
 #include "crescent/phone_sync.h"
 #include "crescent/phone_sync_collector.h"
 #include "crescent/prefs_on_disk.h"
 #include "crescent/profile_restoring.h"
 #include "crescent/quick_window.h"
 #include "crescent/residency.h"
+#include "crescent/tab_use.h"
+#include "crescent/tab_use_policy.h"
 #include "crescent/url_display.h"
 #include "crescent/workspace_commands.h"
 #include "crescent/workspace_prefs.h"
 #include "ui/base/base_window.h"
-#include "ui/base/idle/idle.h"
+#include "third_party/blink/public/common/page_state/page_state.h"
+#include "third_party/blink/public/common/page_state/page_state_serialization.h"
 #include "url/gurl.h"
 
 #include <native/core/sync/archive_request.h>
@@ -78,7 +84,10 @@ namespace {
 constexpr base::TimeDelta kLookEvery = base::Seconds(5);
 constexpr base::TimeDelta kAskAgain = base::Minutes(2);       // the vault is asked again without a reason
 constexpr base::TimeDelta kAnswerWithin = base::Minutes(1);
-constexpr base::TimeDelta kPullAgain = base::Seconds(30);     // after a pull that did not reach the end of the journal
+constexpr base::TimeDelta kPullAgain = base::Seconds(30);     // after a pull that did not reach the end of the journal, doubling up to
+constexpr base::TimeDelta kPullAgainAtMost = base::Minutes(10);
+constexpr base::TimeDelta kCleanEvery = base::Days(1);         // what nobody is left to clean up is looked for
+constexpr base::TimeDelta kTogether = base::Seconds(8);        // answers that come this close to each other are one notice
 constexpr base::TimeDelta kNoteShown = base::Days(1);         // why a page was kept, on its row
 constexpr base::TimeDelta kGoingShown = base::Minutes(1);    // that it was archived, until its row goes: the other computer tells of the closed tab a moment later
 constexpr base::TimeDelta kSoundJustEnded = base::Minutes(1);
@@ -149,104 +158,109 @@ void Trace([[maybe_unused]] base::DictValue event) {
 
 int64_t NowSinceEpoch() { return base::Time::Now().InMillisecondsSinceUnixEpoch(); }
 
-// Test builds on a throwaway keychain only: a safety rule taken out, to show that a test needs it (--crescent-archive-elsewhere-qa-without=age,used), a shorter "used a moment ago"
-// (--crescent-archive-elsewhere-qa-used-seconds=2), and how long nobody has touched the computer (--crescent-archive-elsewhere-qa-idle-seconds=0).
-std::string QaValue([[maybe_unused]] const char* name) {
-#if !defined(OFFICIAL_BUILD)
-  const base::CommandLine* command_line = base::CommandLine::ForCurrentProcess();
-  if (command_line->HasSwitch("use-mock-keychain")) return command_line->GetSwitchValueASCII(name);
-#endif
-  return std::string();
-}
+// Test builds on a throwaway keychain only: safety rules taken out, to show that a test needs them (--crescent-archive-elsewhere-qa-without=age,used).
 sync::ArchiveRules Rules() {
   sync::ArchiveRules rules;
+#if !defined(OFFICIAL_BUILD)
+  const base::CommandLine* command_line = base::CommandLine::ForCurrentProcess();
+  if (!command_line->HasSwitch("use-mock-keychain")) return rules;
   const std::map<std::string, bool*> names{{"member", &rules.member}, {"age", &rules.age},     {"handled", &rules.handled}, {"fresh", &rules.fresh}, {"ready", &rules.ready}, {"one", &rules.one},
-                                           {"pin", &rules.pin},       {"split", &rules.split}, {"address", &rules.address}, {"lose", &rules.lose},   {"used", &rules.used}};
-  for (const std::string& name : base::SplitString(QaValue("crescent-archive-elsewhere-qa-without"), ",", base::TRIM_WHITESPACE, base::SPLIT_WANT_NONEMPTY)) {
+                                           {"pin", &rules.pin},       {"split", &rules.split}, {"address", &rules.address}, {"lose", &rules.lose},   {"since", &rules.since}, {"used", &rules.used}};
+  for (const std::string& name : base::SplitString(command_line->GetSwitchValueASCII("crescent-archive-elsewhere-qa-without"), ",", base::TRIM_WHITESPACE, base::SPLIT_WANT_NONEMPTY)) {
     if (const auto rule = names.find(name); rule != names.end()) *rule->second = false;
   }
+#endif
   return rules;
-}
-int64_t UsedMs() {
-  int seconds = 0;
-  return base::StringToInt(QaValue("crescent-archive-elsewhere-qa-used-seconds"), &seconds) && seconds >= 0 ? seconds * 1000LL : sync::kArchiveUsedMs;
-}
-int IdleSeconds() {
-  int seconds = 0;
-  return base::StringToInt(QaValue("crescent-archive-elsewhere-qa-idle-seconds"), &seconds) && seconds >= 0 ? seconds : ui::CalculateIdleTime();
 }
 
 // ---- The tab a request names ----
 
-// What closing the page would lose, "" for nothing: what keeps the browser from unloading it on its own (crescent/residency.h, DiscardEligibilityPolicy), but for being on screen, and a download.
-std::string WhatWouldBeLost(tabs::TabInterface* tab) {
+// Whether text a person typed is kept with the page's entry in the tab's history: what a page that is not loaded, or that got its forms back after a start, holds. It may come back with the page
+// from the Archive, and it may not (the page can have changed): such a tab is kept.
+bool HoldsDraft(content::WebContents* contents) {
+  const content::NavigationEntry* entry = contents->GetController().GetLastCommittedEntry();
+  const std::string encoded = entry ? entry->GetPageState().ToEncodedData() : std::string();
+  if (encoded.empty()) return false;
+  blink::ExplodedPageState state;
+  if (!blink::DecodePageState(encoded, &state)) return true;
+  std::vector<const blink::ExplodedFrameState*> frames{&state.top};
+  for (size_t i = 0; i < frames.size(); ++i) {
+    if (FormStateHasText(frames[i]->document_state)) return true;
+    for (const blink::ExplodedFrameState& child : frames[i]->children) frames.push_back(&child);
+  }
+  return false;
+}
+
+// Whether anybody pressed or typed in the page since it loaded.
+bool WasTouched(content::WebContents* contents) {
+  bool touched = false;
+  contents->GetPrimaryMainFrame()->ForEachRenderFrameHost([&](content::RenderFrameHost* frame) {
+    const auto node = performance_manager::PerformanceManager::GetFrameNodeForRenderFrameHost(frame);
+    touched = touched || !node || node->HadUserActivation();
+  });
+  return touched;
+}
+
+// What closing the page would lose: the word of the answer (archive_request.h: ArchiveTab::lose) and what it was, for the trace. What keeps the browser from unloading a page on its own
+// (crescent/residency.h, DiscardEligibilityPolicy), but for being on screen; a draft; and a download.
+struct Loss {
+  std::string word, why;
+};
+Loss WhatWouldBeLost(tabs::TabInterface* tab) {
   content::WebContents* contents = tab->GetContents();
   const ResidencyFacts facts = TabResidencyFacts(tab);
+  if (facts.loaded && facts.edited) return {"unsaved", "edited"};
+  if (facts.loaded && facts.beforeunload) return {"unsaved", "asks"};
+  if (HoldsDraft(contents)) return {"unsaved", "draft"};
+  if (facts.kept_loaded) return {"loaded", "kept"};
   content::DownloadManager::DownloadVector downloads;
   contents->GetBrowserContext()->GetDownloadManager()->GetAllDownloads(&downloads);
   for (download::DownloadItem* item : downloads) {
     if (item->GetState() == download::DownloadItem::IN_PROGRESS &&
-        (content::DownloadItemUtils::GetWebContents(item) == contents || content::DownloadItemUtils::GetOriginalWebContents(item) == contents)) return "download";
+        (content::DownloadItemUtils::GetWebContents(item) == contents || content::DownloadItemUtils::GetOriginalWebContents(item) == contents)) return {"busy", "download"};
   }
-  if (!facts.loaded) return std::string();
+  if (!facts.loaded) return {};
   // On its way to another page. (A page that loads again, as every tab does after a start, is on its way to its own address.)
-  if (const content::NavigationEntry* pending = contents->GetController().GetPendingEntry(); pending && pending->GetURL() != contents->GetLastCommittedURL()) return "leaving";
-  if (facts.playing_media || facts.picture_in_picture || facts.capturing) return "media";
-  if (facts.edited) return "edited";
-  if (facts.beforeunload) return "asks";
-  if (facts.kept_loaded || facts.owns_peek) return "kept";
+  if (const content::NavigationEntry* pending = contents->GetController().GetPendingEntry(); pending && pending->GetURL() != contents->GetLastCommittedURL()) return {"busy", "leaving"};
+  if (facts.playing_media || facts.picture_in_picture || facts.capturing) return {"busy", "media"};
+  if (facts.owns_peek) return {"busy", "peek"};
   const auto page = performance_manager::PerformanceManager::GetPrimaryPageNodeForWebContents(contents);
-  if (!page) return "unknown";  // (nothing is known of a page that is loaded)
+  if (!page) return {"busy", "unknown"};  // (nothing is known of a page that is loaded)
+  // Chromium's viewer does not tell the browser that a form in a PDF was filled in or a note made: only one that nobody pressed or typed in surely holds nothing.
+  if (page->GetContentsMimeType() == "application/pdf" && WasTouched(contents)) return {"unsaved", "pdf"};
   const auto audible = page->GetAudibleState();
-  if (audible.last_change_time && base::TimeTicks::Now() - *audible.last_change_time < kSoundJustEnded) return "media";
-  if (page->UsesWebRTC()) return "call";
-  if (page->GetContentsMimeType() == "application/pdf") return "pdf";
+  if (audible.last_change_time && base::TimeTicks::Now() - *audible.last_change_time < kSoundJustEnded) return {"busy", "media"};
+  if (page->UsesWebRTC()) return {"busy", "call"};
   const auto* live = performance_manager::PageLiveStateDecorator::Data::FromPageNode(page.get());
-  if (live && (live->IsConnectedToUSBDevice() || live->IsConnectedToBluetoothDevice())) return "device";
-  if (live && (live->IsDevToolsOpen() || !live->IsAutoDiscardable())) return "protected";
-  return std::string();
+  if (live && (live->IsConnectedToUSBDevice() || live->IsConnectedToBluetoothDevice())) return {"busy", "device"};
+  if (live && (live->IsDevToolsOpen() || !live->IsAutoDiscardable())) return {"busy", "protected"};
+  return {};
 }
 
-// When each page was last in front of a window on the screen with somebody at the computer, by the tab's identity. The times the browser keeps are of when a page was shown, which says nothing of
-// one that was read for an hour and left just now; and a tab that comes back with its window is not in use.
-class InFront {
- public:
-  static InFront& Get() {
-    static base::NoDestructor<InFront> in_front;
-    return *in_front;
-  }
-  // Looks at the windows as they are now.
-  void Note() {
-    const int64_t now = NowSinceEpoch(), touched = now - IdleSeconds() * 1000LL;
-    std::erase_if(last_, [&](const auto& entry) { return entry.second < now - UsedMs(); });
-    if (touched < now - UsedMs()) return;
-    ForEachCurrentBrowserWindowInterfaceOrderedByActivation([&](BrowserWindowInterface* window) {
-      const ui::BaseWindow* shown = window->GetWindow();
-      tabs::TabInterface* tab = window->GetProfile()->IsRegularProfile() && shown && shown->IsVisible() && !shown->IsMinimized() ? window->GetActiveTabInterface() : nullptr;
-      if (tab) last_[TabArchiveIdentity(tab->GetContents())] = touched;
-      return true;
-    });
-  }
-  int64_t Last(const std::string& identity) const {
-    const auto entry = last_.find(identity);
-    return entry == last_.end() ? 0 : entry->second;
-  }
-
- private:
-  friend class base::NoDestructor<InFront>;
-  InFront() = default;
-  std::map<std::string, int64_t> last_;
-};
-
-bool UsedLately(tabs::TabInterface* tab) {
-  InFront::Get().Note();
-  return std::max(TabViewedMs(tab->GetContents()).value_or(0), InFront::Get().Last(TabArchiveIdentity(tab->GetContents()))) > NowSinceEpoch() - UsedMs();
+// Every regular Profile that has a window, and whether all its windows and their tabs are there to be looked at.
+std::map<Profile*, bool> ProfilesWithWindows() {
+  std::map<Profile*, bool> profiles;
+  ForEachCurrentBrowserWindowInterfaceOrderedByActivation([&](BrowserWindowInterface* window) {
+    Profile* profile = window->GetProfile();
+    TabStripModel* model = window->GetTabStripModel();
+    if (!profile->IsRegularProfile() || !model || window->GetType() != BrowserWindowInterface::TYPE_NORMAL) return true;
+    const auto [seen, first] = profiles.emplace(profile, !ProfileIsRestoring(profile));
+    seen->second = seen->second && !window->IsDeleteScheduled() && !model->closing_all();
+    return true;
+  });
+  return profiles;
+}
+// The same as text: a request that waits for a window is looked at again when this changes.
+std::string WindowsNow() {
+  std::string out;
+  for (const auto& [profile, whole] : ProfilesWithWindows()) out += profile->GetPath().BaseName().AsUTF8Unsafe() + (whole ? "+" : "-") + phone_sync::ProfileSyncIdOf(profile->GetPrefs()) + "\n";
+  return out;
 }
 
 struct Found {
   base::WeakPtr<tabs::TabInterface> tab;  // the one that has the id, when just one has
   sync::ArchiveTab has;
-  std::string lost;  // what closing it would lose
+  std::string lost;  // what closing it would lose, for the trace
 };
 
 // `hub_profile`: the Profile the vault has the tab in, "" when it has none.
@@ -268,15 +282,19 @@ Found LookFor(const Place& place, const std::string& id, std::string hub_profile
   tabs::TabInterface* tab = nullptr;
   std::map<std::string, int> identities;  // every tab's own identity -> how many tabs have it, in whatever Profile: a copy of a Profile's folder has the same ones
   bool unsettled = false;                 // a tab of a Profile that has no id yet may be the one
-  std::map<Profile*, bool> windows;  // Profile -> all its windows are there to be looked at
+  const std::map<Profile*, bool> windows = ProfilesWithWindows();
+  // Its Profile: the vault says which it is, or the id does ("<Profile>_<tab>"). With no window of it here no tab is searched.
+  if (hub_profile.empty() && id.rfind('_') != std::string::npos) hub_profile = id.substr(0, id.rfind('_'));
+  Profile* home = nullptr;
+  for (const auto& [one, whole] : windows) {
+    const std::string sync_id = phone_sync::ProfileSyncIdOf(one->GetPrefs());
+    if (sync_id.empty() || (shared(one) && sync_id == hub_profile)) home = one;
+  }
+  if (!home) return found;
   ForEachCurrentBrowserWindowInterfaceOrderedByActivation([&](BrowserWindowInterface* window) {
     Profile* profile = window->GetProfile();
     TabStripModel* model = window->GetTabStripModel();
     if (!profile->IsRegularProfile() || !model) return true;
-    if (window->GetType() == BrowserWindowInterface::TYPE_NORMAL) {
-      const auto [seen, first] = windows.emplace(profile, true);
-      seen->second = seen->second && !window->IsDeleteScheduled() && !model->closing_all();
-    }
     const std::string profile_id = phone_sync::ProfileSyncIdOf(profile->GetPrefs());
     for (tabs::TabInterface* one : *model) {
       const std::string identity = TabArchiveIdentity(one->GetContents());
@@ -288,16 +306,9 @@ Found LookFor(const Place& place, const std::string& id, std::string hub_profile
     return true;
   });
   if (tab) found.has.count = identities[TabArchiveIdentity(tab->GetContents())];
-  Profile* profile = tab ? tab->GetBrowserWindowInterface()->GetProfile() : nullptr;
-  if (!profile) {
-    // Not open. Its Profile may only have no window now: the vault says which it is, or the id does ("<Profile>_<tab>").
-    if (hub_profile.empty() && id.rfind('_') != std::string::npos) hub_profile = id.substr(0, id.rfind('_'));
-    for (const auto& [one, whole] : windows) {
-      if (shared(one) && phone_sync::ProfileSyncIdOf(one->GetPrefs()) == hub_profile) profile = one;
-    }
-  }
+  Profile* profile = tab ? tab->GetBrowserWindowInterface()->GetProfile() : home;
   const auto whole = windows.find(profile);
-  found.has.ready = profile && whole != windows.end() && whole->second && !unsettled && !ProfileIsRestoring(profile);
+  found.has.ready = whole != windows.end() && whole->second && !unsettled;
   if (found.has.count != 1) return found;
   BrowserWindowInterface* window = tab->GetBrowserWindowInterface();
   content::WebContents* contents = tab->GetContents();
@@ -307,9 +318,11 @@ Found LookFor(const Place& place, const std::string& id, std::string hub_profile
   found.has.today = !tab->IsPinned() && window->GetType() == BrowserWindowInterface::TYPE_NORMAL && !IsQuickWindow(window) && shared(profile);
   found.has.url = DisplaySpec(contents->GetLastCommittedURL());  // (as phone_sync_collector.cc publishes it)
   found.has.archivable = ArchiveIsUsable(window) && TabsNotArchivable({contents->GetWeakPtr()}) == 0;
-  found.lost = WhatWouldBeLost(tab);
-  found.has.to_lose = !found.lost.empty();
-  found.has.used_lately = UsedLately(tab);
+  const Loss loss = WhatWouldBeLost(tab);
+  found.lost = loss.why;
+  found.has.lose = loss.word;
+  found.has.used_lately = TabUse::Get().InUse(tab);
+  found.has.used_at = TabUse::Get().LastUse(tab);
   return found;
 }
 
@@ -330,23 +343,50 @@ class ArchiveElsewhere {
   }
 
   void Start() {
-    if (timer_.IsRunning() || finished_) return;
+    if (started_) return;
+    started_ = true;
+    if (!Enabled()) {
+      // Nothing runs and nothing is kept. What an earlier start told the others is taken back with the next round of sync, once.
+      take_back_ = LocalState()->GetBoolean(kArchiveCanSaidPref);
+      TabUse::Get().Follow(false);
+      if (!LocalState()->GetDict(kArchiveRequestsPref).empty()) LocalState()->ClearPref(kArchiveRequestsPref);
+      return;
+    }
     phone_sync::ShareStore::Get()->EnsureLoaded();
     timer_.Start(FROM_HERE, kLookEvery, base::BindRepeating(&ArchiveElsewhere::Look, base::Unretained(this)));
   }
   void RoundApplied() {
+    if (take_back_ && !asking_) {
+      const Place place = WhereThisComputerStands();
+      if (place.available && !place.moving) Read(place, /*pull=*/false);
+      return;
+    }
     if (!timer_.IsRunning()) return;
     news_ = true;
     Soon(base::Milliseconds(100));
   }
   base::CallbackListSubscription Subscribe(base::RepeatingClosure changed) { return changed_.Add(std::move(changed)); }
 
-  ArchiveElsewhereRow RowOf(const std::string& device, const std::string& tab, bool silent) const {
+  ArchiveElsewhereRow RowOf(const std::string& device, const std::string& name, const std::string& tab, bool silent, int64_t heard) const {
     ArchiveElsewhereRow row;
     if (!Enabled() || !known_) return row;
-    const sync::ArchiveOffer offer = sync::ArchiveOfferOf(records_, memory_, device, tab, silent, NowSinceEpoch());
-    row.state = offer == sync::ArchiveOffer::kAsk ? ArchiveElsewhereRow::State::kMayAsk : offer == sync::ArchiveOffer::kWaiting ? ArchiveElsewhereRow::State::kWaiting : ArchiveElsewhereRow::State::kPlain;
-    if (const auto note = notes_.find(tab); note != notes_.end() && row.state != ArchiveElsewhereRow::State::kWaiting) {
+    const int64_t now = NowSinceEpoch();
+    const sync::ArchiveOffer offer = sync::ArchiveOfferOf(records_, memory_, device, tab, silent, now);
+    if (offer == sync::ArchiveOffer::kWaiting) {
+      row.state = ArchiveElsewhereRow::State::kWaiting;
+      int64_t asked = now;
+      bool queued = true;
+      for (const std::string& key : sync::OpenArchiveRequests(records_, memory_, tab, now)) {
+        const auto known = records_.requests.find(key);
+        const auto mine = memory_.asked.find(key);
+        asked = std::min(asked, known != records_.requests.end() ? known->second.at : mine != memory_.asked.end() ? mine->second.request.at : now);
+        queued = queued && known == records_.requests.end();
+      }
+      row.note = archive_elsewhere::WaitingText(name, asked, now, queued, heard);
+      return row;
+    }
+    if (offer == sync::ArchiveOffer::kAsk) row.state = ArchiveElsewhereRow::State::kMayAsk;
+    if (const auto note = notes_.find(tab); note != notes_.end()) {
       row.note = note->second.text;
       if (note->second.going) row.state = ArchiveElsewhereRow::State::kPlain;  // (nothing is asked of a row that is about to go)
     }
@@ -358,7 +398,7 @@ class ArchiveElsewhere {
     const int64_t now = NowSinceEpoch();
     const bool ready = Enabled() && known_ && place.available && !place.moving && place.library == library_;
     const sync::ArchiveOffer offer = ready ? sync::ArchiveOfferOf(records_, memory_, ask.device, ask.tab, /*silent=*/false, now) : sync::ArchiveOffer::kNone;
-    if (offer == sync::ArchiveOffer::kNone) Tell(archive_elsewhere::NotSentText(ask.title));
+    if (offer == sync::ArchiveOffer::kNone) Show(archive_elsewhere::NotSentText(ask.title));
     if (offer != sync::ArchiveOffer::kAsk) return;
     const sync::ArchiveRequest request = sync::MakeArchiveRequest(crypto_, ask.tab, ask.device, ask.url, records_.self, now);
     memory_.asked[request.key] = {request, ask.title, ask.url, ask.name, ask.folder, ask.space, false};
@@ -413,28 +453,34 @@ class ArchiveElsewhere {
     if (all != LocalState()->GetDict(kArchiveRequestsPref)) LocalState()->SetDict(kArchiveRequestsPref, std::move(all));
   }
 
-  // What a look can move on with no word from the vault: a tab being closed, an answer to send, a request that waits for a window.
-  bool Pending() const {
-    if (memory_.damaged) return true;
-    for (const auto& [key, handled] : memory_.handled) {
-      if (handled.request.answer.empty() || !handled.sent) return true;
-    }
-    for (const auto& [key, request] : records_.requests) {
-      if (request.holder == records_.self && request.answer.empty()) return true;
-    }
-    return false;
+  // Whether a look can move something on with no word from the vault: a tab is being closed, an answer is to be sent, a pull or a write is to be tried again, or a request waits for a window and the
+  // windows are not what they were.
+  bool Due() const {
+    const base::TimeTicks now = base::TimeTicks::Now();
+    if (pull_wanted_ && now >= pull_at_) return true;
+    if (write_wanted_ && now >= write_at_) return true;
+    if (waiting_ && WindowsNow() != waiting_windows_) return true;
+    return std::ranges::any_of(memory_.handled, [](const auto& one) { return one.second.request.answer.empty() || !one.second.sent; });
   }
 
   void Look() {
-    if (!g_browser_process || g_browser_process->IsShuttingDown() || committing_ || !phone_sync::ShareStore::Get()->loaded()) return;
+    if (!g_browser_process || g_browser_process->IsShuttingDown() || !phone_sync::ShareStore::Get()->loaded()) return;
+    TabUse::Get().Follow(Can());
+    TabUse::Get().Note();
+    const base::Time now = base::Time::Now();
+    bool changed = std::erase_if(notes_, [now](const auto& note) { return now - note.second.said >= (note.second.going ? kGoingShown : kNoteShown); }) > 0;
+    // (what a waiting row says changes a little after it was asked)
+    for (const auto& [key, asked] : memory_.asked) {
+      const int64_t age = NowSinceEpoch() - asked.request.at - archive_elsewhere::kAskingMs;
+      changed = changed || (age >= 0 && age < 2 * kLookEvery.InMilliseconds());
+    }
+    if (changed) Changed();
+    if (committing_) return;
     if (asking_) {
       if (base::TimeTicks::Now() - asked_at_ < kAnswerWithin) return;
       ++run_;  // (an answer that never came: a later one is not this pass's any more)
       asking_ = false;
     }
-    InFront::Get().Note();
-    const base::Time now = base::Time::Now();
-    if (std::erase_if(notes_, [now](const auto& note) { return now - note.second.said >= (note.second.going ? kGoingShown : kNoteShown); }) > 0) Changed();
     const Place place = WhereThisComputerStands();
     if (!place.available) {
       if (known_) {
@@ -445,7 +491,7 @@ class ArchiveElsewhere {
       return;
     }
     if (place.moving) return;
-    if (known_ && place.library == library_ && !news_ && !Pending() && base::TimeTicks::Now() - asked_at_ < kAskAgain) return;
+    if (known_ && place.library == library_ && !news_ && !Due() && base::TimeTicks::Now() - asked_at_ < kAskAgain) return;
     news_ = false;
     Read(place, /*pull=*/false);
   }
@@ -453,7 +499,11 @@ class ArchiveElsewhere {
   void Read(const Place& place, bool pull) {
     asking_ = true;
     asked_at_ = base::TimeTicks::Now();
-    if (pull) pulled_at_ = asked_at_;
+    if (pull) {
+      // Until one gets through.
+      pull_wait_ = std::clamp(pull_wait_ * 2, kPullAgain, kPullAgainAtMost);
+      pull_at_ = asked_at_ + pull_wait_;
+    }
     AskTheVault(place.joined, "archiveRecords", "{}", base::BindOnce(&ArchiveElsewhere::OnRecords, weak_.GetWeakPtr(), ++run_, place, pull || !place.joined), pull);
   }
 
@@ -464,20 +514,29 @@ class ArchiveElsewhere {
     sync::ArchiveRecords read;
     const Place place = WhereThisComputerStands();
     if (committing_ || !place.available || place.moving || place.library != asked.library || place.joined != asked.joined || !sync::ReadArchiveRecords(crypto_, answer, &read)) return;
-    if (!known_ || library_ != place.library) Load(place.library);
-    const bool changed = !known_ || read.requests != records_.requests || read.can != records_.can || read.members != records_.members;
-    records_ = std::move(read);
-    known_ = true;
-    if (fresh) pulled_at_ = {};
-    SayWhetherItCan(place);
     if (!Enabled()) {
-      finished_ = true;  // (a build that does not do this looks once, to take back what an earlier start said)
-      timer_.Stop();
+      records_ = std::move(read);
+      SayWhetherItCan(place);
+      records_ = {};
       return;
     }
-    HearAnswers(place);
+    if (!known_ || library_ != place.library) Load(place.library);
+    const bool changed = !known_ || read.requests != records_.requests || read.can != records_.can || read.members != records_.members || read.queued != records_.queued;
+    records_ = std::move(read);
+    known_ = true;
+    if (fresh) {
+      pull_wanted_ = false;
+      pull_wait_ = base::TimeDelta();
+      pull_at_ = {};
+    }
+    SayWhetherItCan(place);
+    CleanUp(place);
+    bool pull = HearAnswers(place, fresh);
     if (changed) Changed();
-    ActOnRequests(place, fresh);  // (last: it may close the last tab of a window)
+    pull = ActOnRequests(place, fresh) || pull;  // (last: it may close the last tab of a window)
+    if (!pull || fresh) return;
+    pull_wanted_ = true;
+    if (base::TimeTicks::Now() >= pull_at_ && !asking_) Read(place, /*pull=*/true);
   }
 
   // ---- This computer has the tab ----
@@ -488,73 +547,118 @@ class ArchiveElsewhere {
     const auto said = records_.can.find(records_.self);
     const int64_t now = NowSinceEpoch();
     if (!Can()) {
-      if (said != records_.can.end()) AskTheVault(place.joined, "command", sync::ArchiveDeleteCommand({key}), base::DoNothing());
+      if (said != records_.can.end()) {
+        AskTheVault(place.joined, "command", sync::ArchiveDeleteCommand({key}), base::DoNothing());
+      } else {
+        LocalState()->ClearPref(kArchiveCanSaidPref);
+        take_back_ = false;
+      }
     } else if (said == records_.can.end() || said->second < now - sync::kArchiveRenewMs || said->second > now + sync::kArchiveSkewMs) {
+      LocalState()->SetBoolean(kArchiveCanSaidPref, true);
       AskTheVault(place.joined, "command", sync::ArchiveCanCommand(records_.self, now), base::DoNothing());
     }
   }
 
-  std::string ProfileOf(const std::string& tab) const {
-    const auto profile = records_.profiles.find(tab);
-    return profile == records_.profiles.end() ? std::string() : profile->second;
+  // What nobody is left to clean up (SPEC 6.14), once a day.
+  void CleanUp(const Place& place) {
+    if (memory_.damaged || (!cleaned_.is_null() && base::TimeTicks::Now() - cleaned_ < kCleanEvery)) return;
+    cleaned_ = base::TimeTicks::Now();
+    sync::ArchiveDeadPlan plan = sync::PlanArchiveDead(records_, memory_, NowSinceEpoch());
+    memory_.broken = std::move(plan.broken);
+    Save();
+    if (const std::string args = sync::ArchiveDeleteCommand(plan.remove); !args.empty()) AskTheVault(place.joined, "command", args, base::DoNothing());
   }
 
-  void ActOnRequests(const Place& place, bool fresh) {
-    if (!Can()) return;
+  std::string ProfileOf(const std::string& tab) const {
+    const auto row = records_.tabs.find(tab);
+    return row == records_.tabs.end() ? std::string() : row->second.profile;
+  }
+
+  // Whether the Hub has to be asked first: only what was read right after a pull is acted on.
+  bool ActOnRequests(const Place& place, bool fresh) {
+    waiting_ = write_wanted_ = false;
+    if (!Can()) return false;
     const sync::ArchiveRules rules = Rules();
     fresh = fresh || !rules.fresh;
     const int64_t now = NowSinceEpoch();
     if (memory_.damaged) {
-      if (!fresh) return ReadAgain(place);
-      const auto asked = std::move(memory_.asked);
+      if (!fresh) return true;
+      auto asked = std::move(memory_.asked);
       memory_ = sync::RecoverArchiveMemory(records_, now);
-      memory_.asked = asked;
+      memory_.asked = std::move(asked);
       Save();
     }
     const sync::ArchiveHolderPlan plan = sync::PlanArchiveHolder(records_, memory_, now, rules);
     for (const std::string& key : plan.forget) memory_.handled.erase(key);
+    for (const std::string& key : plan.settled) memory_.handled[key].sent = true;
+    std::vector<archive_elsewhere::Taken> taken;
     for (const sync::ArchiveRequest& request : plan.unfinished) {
       sync::ArchiveHandled& handled = memory_.handled[request.key];
       handled.request.answer = sync::ArchiveOutcome(LookFor(place, request.tab, ProfileOf(request.tab)).has, handled.began, now);
+      if (handled.request.answer.empty()) continue;
+      const auto closed = closing_.find(request.key);
+      if (handled.request.answer == "done" && closed != closing_.end()) {
+        const std::string name = NameOf(request.asked_by);
+        if (closed->second.profile) NoteArchivedFrom(closed->second.profile.get(), closed->second.identity, name);
+        taken.push_back({closed->second.title, name});
+      }
+      closing_.erase(request.key);
     }
+    SayTaken(std::move(taken));
     std::vector<sync::ArchiveRequest> close;
+    bool pull = false;
     for (const sync::ArchiveRequest& request : plan.look) {
       const Found found = LookFor(place, request.tab, ProfileOf(request.tab));
       const sync::ArchiveTab& has = found.has;
       const std::string step = sync::ArchiveHolderStep(crypto_, request, records_, now, memory_.handled.contains(request.key), /*fresh=*/true, has, rules);
       Trace(base::DictValue().Set("event", "archive-request").Set("step", step).Set("fresh", fresh).Set("ready", has.ready).Set("count", has.count).Set("today", has.today).Set("archivable", has.archivable)
                 .Set("lost", found.lost).Set("used", has.used_lately));
+      if (step == "wait") waiting_ = true;
       if (step.empty() || step == "wait") continue;
-      if (!fresh) return ReadAgain(place);
+      if (!fresh) {
+        pull = true;
+        continue;
+      }
+      if (step == "archive" && base::TimeTicks::Now() < write_at_) {
+        write_wanted_ = true;  // the disk took nothing the last time: not yet
+        continue;
+      }
       sync::ArchiveHandled handled{request, now, false};
       if (step == "archive") close.push_back(request);
       else handled.request.answer = step;
       memory_.handled[request.key] = std::move(handled);
     }
+    if (waiting_) waiting_windows_ = WindowsNow();
     Save();
     if (close.empty()) {
       SendAnswers(place);
-      return;
+      return pull;
     }
     // The keys are on the disk before a tab is touched: neither a crash nor a restored tab closes a page twice.
     committing_ = true;
     CommitAndCheckOnDisk({{LocalState(), g_browser_process->profile_manager()->user_data_dir().Append(chrome::kLocalStateFilename)}}, {kArchiveRequestsPref},
                          base::BindOnce(&ArchiveElsewhere::CloseNow, weak_.GetWeakPtr(), place, std::move(close)));
-  }
-
-  // Only a request read right after a pull is acted on.
-  void ReadAgain(const Place& place) {
-    if (!pulled_at_.is_null() && base::TimeTicks::Now() - pulled_at_ < kPullAgain) return;
-    Read(place, /*pull=*/true);
+    return pull;
   }
 
   void CloseNow(Place place, std::vector<sync::ArchiveRequest> close, std::set<base::FilePath> missing) {
     committing_ = false;
     Trace(base::DictValue().Set("event", "archive-close").Set("requests", static_cast<int>(close.size())).Set("written", missing.empty()));
+    if (!missing.empty()) {
+      // Nothing was written (a full disk) and nothing touched: tried again after a while, longer each time.
+      for (const sync::ArchiveRequest& request : close) memory_.handled.erase(request.key);
+      write_wait_ms_ = NextRetryMs(write_wait_ms_);
+      write_at_ = base::TimeTicks::Now() + base::Milliseconds(write_wait_ms_);
+      write_wanted_ = true;
+      Save();
+      return;
+    }
+    write_wait_ms_ = 0;
+    write_at_ = {};
     const sync::ArchiveRules rules = Rules();
     const Place now_at = WhereThisComputerStands();
     for (const sync::ArchiveRequest& request : close) {
-      if (!missing.empty() || now_at.library != place.library || now_at.moving || !Can()) {
+      if (now_at.library != place.library || now_at.moving || !Can()) {
         memory_.handled.erase(request.key);  // nothing was touched: looked at again
         continue;
       }
@@ -568,6 +672,9 @@ class ArchiveElsewhere {
         continue;
       }
       memory_.handled[request.key].began = now;
+      content::WebContents* contents = found.tab->GetContents();
+      closing_[request.key] = {Profile::FromBrowserContext(contents->GetBrowserContext())->GetWeakPtr(), TabArchiveIdentity(contents),
+                               other_computers::RowTitle(base::UTF16ToUTF8(contents->GetTitle()), found.has.url)};
       CloseTodayRow(found.tab.get());  // into the Archive, as the sidebar's own "×"; the window keeps a blank tab when this was its last one
     }
     Save();
@@ -596,6 +703,21 @@ class ArchiveElsewhere {
     news_ = true;
   }
 
+  // What the computer of that id is called, by the label it wrote for itself.
+  std::string NameOf(const std::string& device) const {
+    const auto name = records_.names.find(device);
+    const std::string clean = name == records_.names.end() ? std::string() : other_computers::CleanLabel(name->second);
+    return clean.empty() ? "another computer" : clean;
+  }
+  // One quiet notice on the computer that had the tabs.
+  void SayTaken(std::vector<archive_elsewhere::Taken> taken) {
+    if (taken.empty()) return;
+    if (base::TimeTicks::Now() - taken_at_ > kTogether) taken_.clear();
+    taken_at_ = base::TimeTicks::Now();
+    for (archive_elsewhere::Taken& one : taken) taken_.push_back(std::move(one));
+    Show(archive_elsewhere::TakenText(taken_));
+  }
+
   // ---- This computer asked ----
 
   void OnAsked(std::string library, std::string key, std::string answer) {
@@ -605,7 +727,7 @@ class ArchiveElsewhere {
     if (Taken(answer)) return;
     const auto asked = memory_.asked.find(key);
     if (asked == memory_.asked.end()) return;
-    Tell(archive_elsewhere::NotSentText(asked->second.title));
+    Show(archive_elsewhere::NotSentText(asked->second.title));
     memory_.asked.erase(asked);
     Save();
     Changed();
@@ -622,26 +744,46 @@ class ArchiveElsewhere {
     Changed();
   }
 
-  void HearAnswers(const Place& place) {
-    const sync::ArchiveAskerPlan plan = sync::PlanArchiveAsker(records_, memory_, sending_, NowSinceEpoch());
+  // Whether the Hub has to be asked first.
+  bool HearAnswers(const Place& place, bool fresh) {
+    const sync::ArchiveAskerPlan plan = sync::PlanArchiveAsker(records_, memory_, sending_, fresh, NowSinceEpoch());
     std::vector<std::string> remove = plan.remove;
-    for (const sync::ArchiveRequest& request : plan.told) {
-      memory_.asked[request.key].request.answer = request.answer;
+    std::vector<archive_elsewhere::Told> told;
+    const auto tell = [&](const sync::ArchiveRequest& request, const sync::ArchiveAsked& asked) {
+      const bool going = !archive_elsewhere::StaysOpen(request.answer);
+      notes_[request.tab] = {archive_elsewhere::AnswerText(request.answer, going ? "It" : "it", asked.name), base::Time::Now(), going};
+      told.push_back({request.answer, asked.title, asked.name});
       remove.push_back(request.key);
+    };
+    for (const sync::ArchiveRequest& request : plan.told) {
+      sync::ArchiveAsked& asked = memory_.asked[request.key];
+      asked.request.answer = request.answer;
+      tell(request, asked);
+    }
+    for (const sync::ArchiveRequest& request : plan.withdraw) {
+      // No row is left to take it back by. (Remembered as taken back: the other computer may have been quicker, and says so.)
+      const auto asked = memory_.asked.find(request.key);
+      if (asked == memory_.asked.end()) {
+        remove.push_back(request.key);
+        continue;
+      }
+      asked->second.undone = true;
+      tell(request, asked->second);
     }
     for (const std::string& key : plan.forget) memory_.asked.erase(key);
     Save();
     if (const std::string args = sync::ArchiveDeleteCommand(remove); !args.empty()) AskTheVault(place.joined, "command", args, base::DoNothing());
-    for (const sync::ArchiveRequest& request : plan.told) {
-      const sync::ArchiveAsked& asked = memory_.asked[request.key];
-      Tell(archive_elsewhere::AnswerText(request.answer, archive_elsewhere::Quoted(asked.title), asked.name));
-      const bool going = !archive_elsewhere::StaysOpen(request.answer);
-      notes_[request.tab] = {archive_elsewhere::AnswerText(request.answer, going ? "It" : "it", asked.name), base::Time::Now(), going};
-    }
     // What is told is done with, once a page that was archived is in the Archive here too (its Profile may not be open now).
     std::erase_if(memory_.asked, [&](const auto& entry) { return !entry.second.request.answer.empty() && (entry.second.request.answer != "done" || ListInArchiveHere(entry.second)); });
     Save();
-    if (!plan.told.empty() || !plan.forget.empty()) Changed();
+    if (!told.empty()) {
+      if (base::TimeTicks::Now() - told_at_ > kTogether) told_.clear();
+      told_at_ = base::TimeTicks::Now();
+      for (archive_elsewhere::Told& one : told) told_.push_back(std::move(one));
+      Show(archive_elsewhere::SummaryText(told_));
+    }
+    if (!told.empty() || !plan.forget.empty()) Changed();
+    return plan.pull;
   }
 
   // The page in the Archive of the Profile and Space the row was in, so that the person who archived it finds it. False when that Profile is not open now (one that is gone is waited for a month).
@@ -660,12 +802,13 @@ class ArchiveElsewhere {
     record.title = asked.title;
     record.space = asked.space;
     record.reason = "manual";
+    record.archived_on = other_computers::CleanLabel(asked.name);
     record.closed_ms = NowSinceEpoch();
     prefs->SetList(kImportedArchivePref, ArchiveListToValue(MergeArchive(ParseArchiveList(&prefs->GetList(kImportedArchivePref)), {record})));
     return true;
   }
 
-  static void Tell(const std::string& text) {
+  static void Show(const std::string& text) {
     if (BrowserWindowInterface* window = WindowToTellIn()) ShowArchiveNotice(window, base::UTF8ToUTF16(text));
   }
 
@@ -673,11 +816,18 @@ class ArchiveElsewhere {
   const sync::Crypto crypto_;
   base::RepeatingTimer timer_;
   base::RepeatingClosureList changed_;
-  bool finished_ = false, news_ = false, asking_ = false;
+  bool started_ = false, news_ = false, asking_ = false;
+  bool take_back_ = false;   // the feature is off, and the others were told that it is on
   bool committing_ = false;  // the keys of tabs about to be closed are being written
   uint64_t run_ = 0;
-  base::TimeTicks asked_at_;
-  base::TimeTicks pulled_at_;  // the last pull that has not reached the end of the journal
+  base::TimeTicks asked_at_, cleaned_;
+  // A pull, or a write to the disk, that did not get through is tried again after a while, longer each time.
+  bool pull_wanted_ = false, write_wanted_ = false;
+  base::TimeTicks pull_at_, write_at_;
+  base::TimeDelta pull_wait_;
+  int64_t write_wait_ms_ = 0;
+  bool waiting_ = false;  // a request waits for a window of its Profile
+  std::string waiting_windows_;
   bool known_ = false;  // the vault has been read, and `records_` is what it said
   std::string library_;
   sync::ArchiveRecords records_;
@@ -689,6 +839,15 @@ class ArchiveElsewhere {
     bool going = false;  // the page is closed there, or a pin: its row goes
   };
   std::map<std::string, Note> notes_;  // by tab: what its computer answered
+  struct Closing {
+    base::WeakPtr<Profile> profile;
+    std::string identity, title;
+  };
+  std::map<std::string, Closing> closing_;  // by request: the tabs being closed here
+  // What the last notices said, so that what follows at once is said with it.
+  std::vector<archive_elsewhere::Told> told_;
+  std::vector<archive_elsewhere::Taken> taken_;
+  base::TimeTicks told_at_, taken_at_;
   base::WeakPtrFactory<ArchiveElsewhere> weak_{this};
 };
 
@@ -696,7 +855,7 @@ class ArchiveElsewhere {
 
 void StartArchiveElsewhere() { ArchiveElsewhere::Get().Start(); }
 void ArchiveElsewhereRoundApplied() { ArchiveElsewhere::Get().RoundApplied(); }
-ArchiveElsewhereRow ArchiveElsewhereRowOf(const std::string& device, const std::string& tab, bool silent) { return ArchiveElsewhere::Get().RowOf(device, tab, silent); }
+ArchiveElsewhereRow ArchiveElsewhereRowOf(const std::string& device, const std::string& name, const std::string& tab, bool silent, int64_t heard) { return ArchiveElsewhere::Get().RowOf(device, name, tab, silent, heard); }
 base::CallbackListSubscription SubscribeArchiveElsewhere(base::RepeatingClosure changed) { return ArchiveElsewhere::Get().Subscribe(std::move(changed)); }
 void AskArchiveElsewhere(const ArchiveElsewhereAsk& ask) { ArchiveElsewhere::Get().Ask(ask); }
 void UndoArchiveElsewhere(const std::string& tab) { ArchiveElsewhere::Get().Undo(tab); }

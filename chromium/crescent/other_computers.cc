@@ -200,8 +200,8 @@ class ArchiveCross : public views::Button {
 
  public:
   ArchiveCross(PressedCallback callback, const std::string& name, base::RepeatingClosure focus_changed) : views::Button(std::move(callback)), focus_changed_(std::move(focus_changed)) {
-    SetTooltipText(base::UTF8ToUTF16(archive_elsewhere::CrossText(name)));
-    GetViewAccessibility().SetName(base::UTF8ToUTF16(archive_elsewhere::CrossText(name)));
+    SetTooltipText(base::UTF8ToUTF16(name));
+    GetViewAccessibility().SetName(base::UTF8ToUTF16(name));
   }
   void OnFocus() override {
     views::Button::OnFocus();
@@ -257,6 +257,7 @@ class OtherComputerRow : public views::LabelButton, public views::ContextMenuCon
     menu_.AddItem(kOpen, u"Open");
     menu_.AddItem(kCopyLink, u"Copy Link");
     menu_.AddItem(kPin, u"Pin");
+    if (offer.state == ArchiveElsewhereRow::State::kMayAsk) menu_.AddItem(kArchive, base::UTF8ToUTF16(archive_elsewhere::MenuText(label)));
     MarkSidebarTabRow(this);
     SetTextSubpixelRenderingEnabled(false);
     SetHorizontalAlignment(gfx::ALIGN_LEFT);
@@ -268,7 +269,8 @@ class OtherComputerRow : public views::LabelButton, public views::ContextMenuCon
     SetNotifyEnterExitOnChild(true);
     const bool waiting = offer.state == ArchiveElsewhereRow::State::kWaiting;
     if (offer.state == ArchiveElsewhereRow::State::kMayAsk) {
-      cross_ = AddChildView(std::make_unique<ArchiveCross>(base::BindRepeating(&OtherComputerRow::AskToArchive, base::Unretained(this)), label,
+      cross_ = AddChildView(std::make_unique<ArchiveCross>(base::BindRepeating(&OtherComputerRow::AskToArchive, base::Unretained(this)),
+                                                           archive_elsewhere::CrossText(base::UTF16ToUTF8(title), label),
                                                            base::BindRepeating(&OtherComputerRow::ScheduleEnd, base::Unretained(this))));
       cross_->SetVisible(false);
     }
@@ -281,7 +283,7 @@ class OtherComputerRow : public views::LabelButton, public views::ContextMenuCon
       undo_->GetViewAccessibility().SetName(base::UTF8ToUTF16(archive_elsewhere::UndoText(base::UTF16ToUTF8(title))));
       room = undo_->GetPreferredSize().width() + kDeviceIconTail;
     }
-    const std::string note = waiting ? archive_elsewhere::WaitingText(label) : offer.note;
+    const std::string& note = offer.note;
     if (!note.empty()) {
       note_ = AddChildView(std::make_unique<views::Label>(base::UTF8ToUTF16(note)));
       note_->SetFontList(note_->font_list().DeriveWithSizeDelta(-2));
@@ -363,12 +365,30 @@ class OtherComputerRow : public views::LabelButton, public views::ContextMenuCon
     if (runner_ && runner_->IsRunning()) runner_->Cancel();
   }
 
+  // The part of the row that has the keyboard, if one has, and giving it to that part again after the list was made anew.
+  enum class Part { kNone, kRow, kEnd };
+  const std::string& id() const { return id_; }
+  Part Focused() const { return HasFocus() ? Part::kRow : (cross_ && cross_->HasFocus()) || (undo_ && undo_->HasFocus()) ? Part::kEnd : Part::kNone; }
+  void Focus(Part part) {
+    if (part == Part::kEnd && cross_) {
+      cross_->SetVisible(true);
+      PlaceEnd();
+      cross_->RequestFocus();
+    } else if (part == Part::kEnd && undo_) {
+      undo_->RequestFocus();
+    } else if (part != Part::kNone) {
+      RequestFocus();
+    }
+  }
+
   // ui::SimpleMenuModel::Delegate:
-  bool IsCommandIdEnabled(int command) const override { return window_ && other_computers::IsOpenable(url_) && (command == kOpen || command == kCopyLink || command == kPin); }
+  bool IsCommandIdEnabled(int command) const override { return window_ && other_computers::IsOpenable(url_) && (command == kOpen || command == kCopyLink || command == kPin || command == kArchive); }
   void ExecuteCommand(int command, int) override {
     if (!IsCommandIdEnabled(command)) return;
     if (command == kCopyLink) {
       if (StillThere()) CopyLink(url_);
+    } else if (command == kArchive) {
+      AskToArchive();
     } else {
       Run(command == kPin);
     }
@@ -393,7 +413,7 @@ class OtherComputerRow : public views::LabelButton, public views::ContextMenuCon
   }
 
  private:
-  static constexpr int kOpen = 1, kCopyLink = 2, kPin = 3;
+  static constexpr int kOpen = 1, kCopyLink = 2, kPin = 3, kArchive = 4;
   // Balances a menu once (a token that is not open is ignored) and tells the section when one was.
   static void BalanceMenu(const std::shared_ptr<other_computers::MenuTally>& menus, const base::RepeatingClosure& balanced, uint64_t token) {
     if (menus->Closed(token)) balanced.Run();
@@ -542,7 +562,7 @@ class OtherComputersSection : public views::View {
     }
     dirty_ = false;
     if (!section) {
-      RemoveAllChildViews();
+      Empty();
       signature_.clear();
       SetVisible(false);
       PreferredSizeChanged();
@@ -562,7 +582,7 @@ class OtherComputersSection : public views::View {
     for (const Group& group : section.groups) {
       signature += "|" + group.device + "|" + group.label + (group.phone ? "p" : "") + (group.stale ? "s" : "") + std::to_string(group.updated_at);
       for (const Row& row : group.rows) {
-        const ArchiveElsewhereRow offer = ArchiveElsewhereRowOf(group.device, row.id, group.stale);
+        const ArchiveElsewhereRow offer = ArchiveElsewhereRowOf(group.device, group.label, row.id, group.stale, group.updated_at);
         signature += "\n" + row.id + "\t" + row.url + "\t" + row.title + "\t" + std::to_string(static_cast<int>(offer.state)) + offer.note;
         if (offer.state == ArchiveElsewhereRow::State::kWaiting || !offer.note.empty()) signature += "\t" + std::to_string(ListWidth());  // (its lines are made for a width)
       }
@@ -581,7 +601,20 @@ class OtherComputersSection : public views::View {
   }
 
   void Build(const Section& section) {
-    RemoveAllChildViews();
+    // The list is made anew: it stays where it was scrolled to, and the keyboard on the row (or the next one, when that row has gone) it was on.
+    const gfx::Rect seen = scroll_ ? scroll_->GetVisibleRect() : gfx::Rect();
+    const bool header_focused = header_ && header_->HasFocus();
+    std::string focused;
+    size_t focused_at = 0;
+    auto part = OtherComputerRow::Part::kNone;
+    for (size_t i = 0; i < rows_.size(); ++i) {
+      if (const auto has = rows_[i]->Focused(); has != OtherComputerRow::Part::kNone) {
+        focused = rows_[i]->id();
+        focused_at = i;
+        part = has;
+      }
+    }
+    Empty();
     if (auto* layout = static_cast<views::BoxLayout*>(GetLayoutManager())) layout->set_between_child_spacing(SidebarRowGap());
     const size_t count = section.count();
     const std::string where = other_computers::WhereText(section.groups);
@@ -589,6 +622,7 @@ class OtherComputersSection : public views::View {
                                                                        other_computers::HeaderText(open_, where), count));
     header->SetTooltipText(base::UTF8ToUTF16(other_computers::NamesText(section.groups)));
     header->GetViewAccessibility().SetName(base::UTF8ToUTF16(other_computers::SectionAccessibleName(open_, where, count)));
+    header_ = header;
     if (open_) {
       auto scroll = std::make_unique<views::ScrollView>();
       UseSubtleScrollBars(scroll.get());
@@ -603,17 +637,34 @@ class OtherComputersSection : public views::View {
             ? base::UTF16ToUTF8(base::TimeFormatShortDate(base::Time::FromMillisecondsSinceUnixEpoch(group.updated_at))) : std::string();
         for (const Row& row : group.rows) {
           const std::string title = other_computers::RowTitle(row.title, row.url);
-          list->AddChildView(std::make_unique<OtherComputerRow>(window_.get(), group.device, row.id, row.url, row.vault_url, base::UTF8ToUTF16(title), group.label, date, group.phone,
-                                                                ArchiveElsewhereRowOf(group.device, row.id, group.stale), ListWidth(), menus_,
-                                                                base::BindRepeating(&OtherComputersSection::MenuBalanced, weak_.GetWeakPtr())));
+          rows_.push_back(list->AddChildView(std::make_unique<OtherComputerRow>(window_.get(), group.device, row.id, row.url, row.vault_url, base::UTF8ToUTF16(title), group.label, date, group.phone,
+                                                                ArchiveElsewhereRowOf(group.device, group.label, row.id, group.stale, group.updated_at), ListWidth(), menus_,
+                                                                base::BindRepeating(&OtherComputersSection::MenuBalanced, weak_.GetWeakPtr()))));
         }
       }
       scroll->SetContents(std::move(list));
-      AddChildView(std::move(scroll));
+      scroll_ = AddChildView(std::move(scroll));
     }
     Grayscale(this);
     SetVisible(true);
     PreferredSizeChanged();
+    if (scroll_ && seen.y() > 0) {
+      if (GetWidget()) GetWidget()->LayoutRootViewIfNecessary();
+      scroll_->ScrollToOffset(gfx::PointF(0, seen.y()));
+    }
+    if (part != OtherComputerRow::Part::kNone && !rows_.empty()) {
+      const auto same = std::ranges::find_if(rows_, [&](const auto& row) { return row->id() == focused; });
+      if (same != rows_.end()) (*same)->Focus(part);
+      else rows_[std::min(focused_at, rows_.size() - 1)]->Focus(OtherComputerRow::Part::kRow);
+    } else if (part != OtherComputerRow::Part::kNone || header_focused) {
+      header_->RequestFocus();
+    }
+  }
+  void Empty() {
+    rows_.clear();
+    header_ = nullptr;
+    scroll_ = nullptr;
+    RemoveAllChildViews();
   }
 
   void Toggle() {
@@ -632,6 +683,9 @@ class OtherComputersSection : public views::View {
   bool open_ = false;  // closed until the person opens it; the window keeps it
   bool dirty_ = false;
   bool scheduled_ = false;
+  std::vector<raw_ptr<OtherComputerRow>> rows_;
+  raw_ptr<views::View> header_ = nullptr;
+  raw_ptr<views::ScrollView> scroll_ = nullptr;
   std::shared_ptr<other_computers::MenuTally> menus_ = std::make_shared<other_computers::MenuTally>();  // the row menus that are really open (never a count of "asked to open")
   std::string signature_;
   base::CallbackListSubscription subscription_;

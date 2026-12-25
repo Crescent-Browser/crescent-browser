@@ -1,6 +1,6 @@
 {
  "protocol": 2,
- "description": "Archive request vectors (SPEC 6.14). `urls`: an address and its hash. `keys`: a request and its key. `reads`: records of the settings collection and what a reader makes of them. `dates` and `can`: which times count. `steps`: what the computer `self` does with one request (ignore, wait, archive, or its answer), given what it has of the tab. `ops`: what the joined desktop `self` may send. `passedOn`: commands of reader version 2, applied in order at seq 1, 2, ..., and the state hash after each.",
+ "description": "Archive request vectors (SPEC 6.14). `urls`: an address and its hash. `keys`: a request and its key. `reads`: records of the settings collection and what a reader makes of them. `dates` and `can`: which times count. `steps`: what the computer `self` does with one request (ignore, wait, archive, or its answer), given what it has of the tab. `ops`: what the joined desktop `self` may send. `dead`: whether any computer may delete a record nobody is left to clean up. `passedOn`: commands of reader version 2, applied in order at seq 1, 2, ..., and the state hash after each.",
  "limits": {
   "open": 100,
   "ageMs": 604800000,
@@ -8,6 +8,8 @@
   "silentMs": 1209600000,
   "renewMs": 259200000,
   "usedMs": 300000,
+  "frontMs": 1800000,
+  "deadMs": 2592000000,
   "valueBytes": 4096,
   "ops": 64
  },
@@ -708,8 +710,9 @@
      "today": true,
      "url": "https://example.com/recipes?q=soup",
      "archivable": true,
-     "toLose": false,
-     "usedLately": false
+     "lose": "",
+     "usedLately": false,
+     "usedAt": 1798239600000
     }
    },
    "expect": "archive"
@@ -743,8 +746,9 @@
      "today": true,
      "url": "https://example.com/recipes?q=soup",
      "archivable": true,
-     "toLose": false,
-     "usedLately": false
+     "lose": "",
+     "usedLately": false,
+     "usedAt": 1798239600000
     }
    },
    "expect": "ignore"
@@ -778,8 +782,9 @@
      "today": true,
      "url": "https://example.com/recipes?q=soup",
      "archivable": true,
-     "toLose": false,
-     "usedLately": false
+     "lose": "",
+     "usedLately": false,
+     "usedAt": 1798239600000
     }
    },
    "expect": "ignore"
@@ -812,8 +817,9 @@
      "today": true,
      "url": "https://example.com/recipes?q=soup",
      "archivable": true,
-     "toLose": false,
-     "usedLately": false
+     "lose": "",
+     "usedLately": false,
+     "usedAt": 1798239600000
     }
    },
    "expect": "ignore"
@@ -847,8 +853,9 @@
      "today": true,
      "url": "https://example.com/recipes?q=soup",
      "archivable": true,
-     "toLose": false,
-     "usedLately": false
+     "lose": "",
+     "usedLately": false,
+     "usedAt": 1798239600000
     }
    },
    "expect": "ignore"
@@ -884,8 +891,9 @@
      "today": true,
      "url": "https://example.com/recipes?q=soup",
      "archivable": true,
-     "toLose": false,
-     "usedLately": false
+     "lose": "",
+     "usedLately": false,
+     "usedAt": 1798239600000
     }
    },
    "expect": "ignore"
@@ -919,8 +927,9 @@
      "today": true,
      "url": "https://example.com/recipes?q=soup",
      "archivable": true,
-     "toLose": false,
-     "usedLately": false
+     "lose": "",
+     "usedLately": false,
+     "usedAt": 1798239600000
     }
    },
    "expect": "ignore"
@@ -949,8 +958,9 @@
      "today": true,
      "url": "https://example.com/recipes?q=soup",
      "archivable": true,
-     "toLose": false,
-     "usedLately": false
+     "lose": "",
+     "usedLately": false,
+     "usedAt": 1798239600000
     }
    },
    "expect": "ignore"
@@ -984,8 +994,9 @@
      "today": true,
      "url": "https://example.com/recipes?q=soup",
      "archivable": true,
-     "toLose": false,
-     "usedLately": false
+     "lose": "",
+     "usedLately": false,
+     "usedAt": 0
     }
    },
    "expect": "ignore"
@@ -1019,8 +1030,9 @@
      "today": true,
      "url": "https://example.com/recipes?q=soup",
      "archivable": true,
-     "toLose": false,
-     "usedLately": false
+     "lose": "",
+     "usedLately": false,
+     "usedAt": 1798239600000
     }
    },
    "expect": "ignore"
@@ -1054,8 +1066,9 @@
      "today": true,
      "url": "https://example.com/recipes?q=soup",
      "archivable": true,
-     "toLose": false,
-     "usedLately": false
+     "lose": "",
+     "usedLately": false,
+     "usedAt": 1798239600000
     }
    },
    "expect": "archive"
@@ -1089,8 +1102,9 @@
      "today": true,
      "url": "https://example.com/recipes?q=soup",
      "archivable": true,
-     "toLose": false,
-     "usedLately": false
+     "lose": "",
+     "usedLately": false,
+     "usedAt": 1798239600000
     }
    },
    "expect": "wait"
@@ -1124,8 +1138,9 @@
      "today": true,
      "url": "https://example.com/recipes?q=soup",
      "archivable": true,
-     "toLose": false,
-     "usedLately": false
+     "lose": "",
+     "usedLately": false,
+     "usedAt": 1798239600000
     }
    },
    "expect": "wait"
@@ -1159,8 +1174,9 @@
      "today": true,
      "url": "https://example.com/recipes?q=soup",
      "archivable": true,
-     "toLose": false,
-     "usedLately": false
+     "lose": "",
+     "usedLately": false,
+     "usedAt": 1798239600000
     }
    },
    "expect": "wait"
@@ -1194,8 +1210,9 @@
      "today": true,
      "url": "https://example.com/recipes?q=soup",
      "archivable": true,
-     "toLose": false,
-     "usedLately": false
+     "lose": "",
+     "usedLately": false,
+     "usedAt": 1798239600000
     }
    },
    "expect": "refused:gone"
@@ -1229,8 +1246,9 @@
      "today": true,
      "url": "https://example.com/recipes?q=soup",
      "archivable": true,
-     "toLose": false,
-     "usedLately": false
+     "lose": "",
+     "usedLately": false,
+     "usedAt": 1798239600000
     }
    },
    "expect": "refused:twice"
@@ -1264,8 +1282,9 @@
      "today": false,
      "url": "https://example.com/recipes?q=soup",
      "archivable": true,
-     "toLose": false,
-     "usedLately": false
+     "lose": "",
+     "usedLately": false,
+     "usedAt": 1798239600000
     }
    },
    "expect": "refused:pinned"
@@ -1299,8 +1318,9 @@
      "today": true,
      "url": "https://example.com/recipes?q=soup",
      "archivable": true,
-     "toLose": false,
-     "usedLately": false
+     "lose": "",
+     "usedLately": false,
+     "usedAt": 1798239600000
     }
    },
    "expect": "refused:split"
@@ -1334,8 +1354,9 @@
      "today": false,
      "url": "https://example.com/recipes?q=soup",
      "archivable": true,
-     "toLose": false,
-     "usedLately": false
+     "lose": "",
+     "usedLately": false,
+     "usedAt": 1798239600000
     }
    },
    "expect": "refused:kept"
@@ -1369,8 +1390,9 @@
      "today": true,
      "url": "https://example.com/",
      "archivable": true,
-     "toLose": false,
-     "usedLately": false
+     "lose": "",
+     "usedLately": false,
+     "usedAt": 1798239600000
     }
    },
    "expect": "refused:moved"
@@ -1404,8 +1426,9 @@
      "today": true,
      "url": "https://example.com/recipes?q=soup#top",
      "archivable": true,
-     "toLose": false,
-     "usedLately": false
+     "lose": "",
+     "usedLately": false,
+     "usedAt": 1798239600000
     }
    },
    "expect": "refused:moved"
@@ -1439,11 +1462,84 @@
      "today": true,
      "url": "https://example.com/recipes?q=soup",
      "archivable": true,
-     "toLose": true,
-     "usedLately": false
+     "lose": "unsaved",
+     "usedLately": false,
+     "usedAt": 1798239600000
     }
    },
    "expect": "refused:unsaved"
+  },
+  {
+   "name": "with sound",
+   "input": {
+    "key": "closetab.28e7c992602e6453069b73cd61cdd535",
+    "value": {
+     "v": 1,
+     "tab": "profile-one_tab-one",
+     "holder": "AAAAAAAAAAAAAAAAAStudy",
+     "url_hash": "2b2f8ce19459e5012ea1404354b4b449e7b2be80dd72eab92f22c17d2abb08ae",
+     "asked_by": "AAAAAAAAAAAAAAAKitchen",
+     "at": 1798243200000
+    },
+    "self": "AAAAAAAAAAAAAAAAAStudy",
+    "members": [
+     "AAAAAAAAAAAAAAAKitchen",
+     "AAAAAAAAAAAAAAAAAAttic",
+     "AAAAAAAAAAAAAAAAAStudy"
+    ],
+    "now": 1798243260000,
+    "handled": false,
+    "fresh": true,
+    "tab": {
+     "ready": true,
+     "count": 1,
+     "pinned": false,
+     "split": false,
+     "today": true,
+     "url": "https://example.com/recipes?q=soup",
+     "archivable": true,
+     "lose": "busy",
+     "usedLately": false,
+     "usedAt": 1798239600000
+    }
+   },
+   "expect": "refused:busy"
+  },
+  {
+   "name": "kept loaded by the person",
+   "input": {
+    "key": "closetab.28e7c992602e6453069b73cd61cdd535",
+    "value": {
+     "v": 1,
+     "tab": "profile-one_tab-one",
+     "holder": "AAAAAAAAAAAAAAAAAStudy",
+     "url_hash": "2b2f8ce19459e5012ea1404354b4b449e7b2be80dd72eab92f22c17d2abb08ae",
+     "asked_by": "AAAAAAAAAAAAAAAKitchen",
+     "at": 1798243200000
+    },
+    "self": "AAAAAAAAAAAAAAAAAStudy",
+    "members": [
+     "AAAAAAAAAAAAAAAKitchen",
+     "AAAAAAAAAAAAAAAAAAttic",
+     "AAAAAAAAAAAAAAAAAStudy"
+    ],
+    "now": 1798243260000,
+    "handled": false,
+    "fresh": true,
+    "tab": {
+     "ready": true,
+     "count": 1,
+     "pinned": false,
+     "split": false,
+     "today": true,
+     "url": "https://example.com/recipes?q=soup",
+     "archivable": true,
+     "lose": "loaded",
+     "usedLately": false,
+     "usedAt": 1798239600000
+    }
+   },
+   "expect": "refused:loaded"
   },
   {
    "name": "used a moment ago",
@@ -1474,8 +1570,153 @@
      "today": true,
      "url": "https://example.com/recipes?q=soup",
      "archivable": true,
-     "toLose": false,
-     "usedLately": true
+     "lose": "",
+     "usedLately": true,
+     "usedAt": 1798239600000
+    }
+   },
+   "expect": "refused:used"
+  },
+  {
+   "name": "used after it was asked for",
+   "input": {
+    "key": "closetab.28e7c992602e6453069b73cd61cdd535",
+    "value": {
+     "v": 1,
+     "tab": "profile-one_tab-one",
+     "holder": "AAAAAAAAAAAAAAAAAStudy",
+     "url_hash": "2b2f8ce19459e5012ea1404354b4b449e7b2be80dd72eab92f22c17d2abb08ae",
+     "asked_by": "AAAAAAAAAAAAAAAKitchen",
+     "at": 1798243200000
+    },
+    "self": "AAAAAAAAAAAAAAAAAStudy",
+    "members": [
+     "AAAAAAAAAAAAAAAKitchen",
+     "AAAAAAAAAAAAAAAAAAttic",
+     "AAAAAAAAAAAAAAAAAStudy"
+    ],
+    "now": 1798243260000,
+    "handled": false,
+    "fresh": true,
+    "tab": {
+     "ready": true,
+     "count": 1,
+     "pinned": false,
+     "split": false,
+     "today": true,
+     "url": "https://example.com/recipes?q=soup",
+     "archivable": true,
+     "lose": "",
+     "usedLately": false,
+     "usedAt": 1798243200001
+    }
+   },
+   "expect": "refused:used"
+  },
+  {
+   "name": "used at the very time it was asked for",
+   "input": {
+    "key": "closetab.28e7c992602e6453069b73cd61cdd535",
+    "value": {
+     "v": 1,
+     "tab": "profile-one_tab-one",
+     "holder": "AAAAAAAAAAAAAAAAAStudy",
+     "url_hash": "2b2f8ce19459e5012ea1404354b4b449e7b2be80dd72eab92f22c17d2abb08ae",
+     "asked_by": "AAAAAAAAAAAAAAAKitchen",
+     "at": 1798243200000
+    },
+    "self": "AAAAAAAAAAAAAAAAAStudy",
+    "members": [
+     "AAAAAAAAAAAAAAAKitchen",
+     "AAAAAAAAAAAAAAAAAAttic",
+     "AAAAAAAAAAAAAAAAAStudy"
+    ],
+    "now": 1798243260000,
+    "handled": false,
+    "fresh": true,
+    "tab": {
+     "ready": true,
+     "count": 1,
+     "pinned": false,
+     "split": false,
+     "today": true,
+     "url": "https://example.com/recipes?q=soup",
+     "archivable": true,
+     "lose": "",
+     "usedLately": false,
+     "usedAt": 1798243200000
+    }
+   },
+   "expect": "archive"
+  },
+  {
+   "name": "asked for on Monday, used on Tuesday, looked at on Wednesday",
+   "input": {
+    "key": "closetab.b0d713cfd9f9f8f366a243214136f6e0",
+    "value": {
+     "v": 1,
+     "tab": "profile-one_tab-one",
+     "holder": "AAAAAAAAAAAAAAAAAStudy",
+     "url_hash": "2b2f8ce19459e5012ea1404354b4b449e7b2be80dd72eab92f22c17d2abb08ae",
+     "asked_by": "AAAAAAAAAAAAAAAKitchen",
+     "at": 1798070400000
+    },
+    "self": "AAAAAAAAAAAAAAAAAStudy",
+    "members": [
+     "AAAAAAAAAAAAAAAKitchen",
+     "AAAAAAAAAAAAAAAAAAttic",
+     "AAAAAAAAAAAAAAAAAStudy"
+    ],
+    "now": 1798243260000,
+    "handled": false,
+    "fresh": true,
+    "tab": {
+     "ready": true,
+     "count": 1,
+     "pinned": false,
+     "split": false,
+     "today": true,
+     "url": "https://example.com/recipes?q=soup",
+     "archivable": true,
+     "lose": "",
+     "usedLately": false,
+     "usedAt": 1798156800000
+    }
+   },
+   "expect": "refused:used"
+  },
+  {
+   "name": "archived for one computer, taken back out, and then another's older request arrives",
+   "input": {
+    "key": "closetab.2a71ca6f3cc17818f9cdfeee6b6c2899",
+    "value": {
+     "v": 1,
+     "tab": "profile-one_tab-one",
+     "holder": "AAAAAAAAAAAAAAAAAStudy",
+     "url_hash": "2b2f8ce19459e5012ea1404354b4b449e7b2be80dd72eab92f22c17d2abb08ae",
+     "asked_by": "AAAAAAAAAAAAAAAKitchen",
+     "at": 1798156800000
+    },
+    "self": "AAAAAAAAAAAAAAAAAStudy",
+    "members": [
+     "AAAAAAAAAAAAAAAKitchen",
+     "AAAAAAAAAAAAAAAAAAttic",
+     "AAAAAAAAAAAAAAAAAStudy"
+    ],
+    "now": 1798243260000,
+    "handled": false,
+    "fresh": true,
+    "tab": {
+     "ready": true,
+     "count": 1,
+     "pinned": false,
+     "split": false,
+     "today": true,
+     "url": "https://example.com/recipes?q=soup",
+     "archivable": true,
+     "lose": "",
+     "usedLately": false,
+     "usedAt": 1798239600000
     }
    },
    "expect": "refused:used"
@@ -1509,8 +1750,9 @@
      "today": true,
      "url": "https://example.com/recipes?q=soup",
      "archivable": false,
-     "toLose": false,
-     "usedLately": false
+     "lose": "",
+     "usedLately": false,
+     "usedAt": 1798239600000
     }
    },
    "expect": "refused:kept"
@@ -1703,7 +1945,7 @@
    "allowed": false
   },
   {
-   "name": "the deletion of what another can",
+   "name": "the deletion of what another can (one that is gone)",
    "self": "AAAAAAAAAAAAAAAKitchen",
    "ops": [
     {
@@ -1712,7 +1954,7 @@
      "key": "closetab.can.AAAAAAAAAAAAAAAAAStudy"
     }
    ],
-   "allowed": false
+   "allowed": true
   },
   {
    "name": "a request under another key",
@@ -2197,6 +2439,165 @@
     }
    ],
    "allowed": false
+  }
+ ],
+ "dead": [
+  {
+   "name": "both computers gone, 30 days ago",
+   "key": "closetab.6f44b6fb343fe1df87b327504ffea394",
+   "value": {
+    "v": 1,
+    "tab": "profile-one_tab-one",
+    "holder": "AAAAAAAAAAAAAAAAAStudy",
+    "url_hash": "2b2f8ce19459e5012ea1404354b4b449e7b2be80dd72eab92f22c17d2abb08ae",
+    "asked_by": "AAAAAAAAAAAAAAAKitchen",
+    "at": 1795564800000
+   },
+   "members": [
+    "AAAAAAAAAAAAAAAAAAttic"
+   ],
+   "firstSeen": 0,
+   "now": 1798243200000,
+   "dead": true
+  },
+  {
+   "name": "both computers gone, 29 days ago",
+   "key": "closetab.c9f128d84b650b4344ea0051dcee2425",
+   "value": {
+    "v": 1,
+    "tab": "profile-one_tab-one",
+    "holder": "AAAAAAAAAAAAAAAAAStudy",
+    "url_hash": "2b2f8ce19459e5012ea1404354b4b449e7b2be80dd72eab92f22c17d2abb08ae",
+    "asked_by": "AAAAAAAAAAAAAAAKitchen",
+    "at": 1795737600000
+   },
+   "members": [
+    "AAAAAAAAAAAAAAAAAAttic"
+   ],
+   "firstSeen": 0,
+   "now": 1798243200000,
+   "dead": false
+  },
+  {
+   "name": "one of them is still there",
+   "key": "closetab.6f44b6fb343fe1df87b327504ffea394",
+   "value": {
+    "v": 1,
+    "tab": "profile-one_tab-one",
+    "holder": "AAAAAAAAAAAAAAAAAStudy",
+    "url_hash": "2b2f8ce19459e5012ea1404354b4b449e7b2be80dd72eab92f22c17d2abb08ae",
+    "asked_by": "AAAAAAAAAAAAAAAKitchen",
+    "at": 1795564800000
+   },
+   "members": [
+    "AAAAAAAAAAAAAAAAAAttic",
+    "AAAAAAAAAAAAAAAKitchen"
+   ],
+   "firstSeen": 0,
+   "now": 1798243200000,
+   "dead": false
+  },
+  {
+   "name": "what a removed computer could",
+   "key": "closetab.can.AAAAAAAAAAAAAAAAAStudy",
+   "value": {
+    "v": 1,
+    "at": 1795564800000
+   },
+   "members": [
+    "AAAAAAAAAAAAAAAAAAttic"
+   ],
+   "firstSeen": 0,
+   "now": 1798243200000,
+   "dead": true
+  },
+  {
+   "name": "what a computer that is there can",
+   "key": "closetab.can.AAAAAAAAAAAAAAAAAStudy",
+   "value": {
+    "v": 1,
+    "at": 1795564800000
+   },
+   "members": [
+    "AAAAAAAAAAAAAAAAAAttic",
+    "AAAAAAAAAAAAAAAAAStudy"
+   ],
+   "firstSeen": 0,
+   "now": 1798243200000,
+   "dead": false
+  },
+  {
+   "name": "what a removed computer could, damaged, seen 31 days ago",
+   "key": "closetab.can.AAAAAAAAAAAAAAAAAStudy",
+   "value": 7,
+   "members": [
+    "AAAAAAAAAAAAAAAAAAttic"
+   ],
+   "firstSeen": 1795564800000,
+   "now": 1798243200000,
+   "dead": true
+  },
+  {
+   "name": "a damaged request seen 31 days ago",
+   "key": "closetab.00000000000000000000000000000000",
+   "value": {
+    "v": 1,
+    "tab": "profile-one_tab-one",
+    "holder": "AAAAAAAAAAAAAAAAAStudy",
+    "url_hash": "2b2f8ce19459e5012ea1404354b4b449e7b2be80dd72eab92f22c17d2abb08ae",
+    "asked_by": "AAAAAAAAAAAAAAAKitchen",
+    "at": 1798243200000
+   },
+   "members": [
+    "AAAAAAAAAAAAAAAAAAttic",
+    "AAAAAAAAAAAAAAAAAStudy",
+    "AAAAAAAAAAAAAAAKitchen"
+   ],
+   "firstSeen": 1795564800000,
+   "now": 1798243200000,
+   "dead": true
+  },
+  {
+   "name": "a damaged request seen now",
+   "key": "closetab.00000000000000000000000000000000",
+   "value": {
+    "v": 1,
+    "tab": "profile-one_tab-one",
+    "holder": "AAAAAAAAAAAAAAAAAStudy",
+    "url_hash": "2b2f8ce19459e5012ea1404354b4b449e7b2be80dd72eab92f22c17d2abb08ae",
+    "asked_by": "AAAAAAAAAAAAAAAKitchen",
+    "at": 1798243200000
+   },
+   "members": [
+    "AAAAAAAAAAAAAAAAAAttic"
+   ],
+   "firstSeen": 1798243200000,
+   "now": 1798243200000,
+   "dead": false
+  },
+  {
+   "name": "a later format",
+   "key": "closetab.28e7c992602e6453069b73cd61cdd535",
+   "value": {
+    "v": 2
+   },
+   "members": [
+    "AAAAAAAAAAAAAAAAAAttic"
+   ],
+   "firstSeen": 1795564800000,
+   "now": 1798243200000,
+   "dead": false
+  },
+  {
+   "name": "another setting",
+   "key": "hub.mac",
+   "value": 7,
+   "members": [
+    "AAAAAAAAAAAAAAAAAAttic"
+   ],
+   "firstSeen": 1795564800000,
+   "now": 1798243200000,
+   "dead": false
   }
  ],
  "passedOn": {

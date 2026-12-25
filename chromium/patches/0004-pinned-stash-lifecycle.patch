@@ -3482,18 +3482,19 @@ diff --git a/chrome/browser/ui/browser_tabrestore.cc b/chrome/browser/ui/browser
 index f2a9542aea..1a8d72afec 100644
 --- a/chrome/browser/ui/browser_tabrestore.cc
 +++ b/chrome/browser/ui/browser_tabrestore.cc
-@@ -4,6 +4,10 @@
+@@ -4,6 +4,11 @@
  
  #include "chrome/browser/ui/browser_tabrestore.h"
  
 +#include "crescent/last_tab_navigation.h"
++#include "crescent/tab_use.h"
 +
 +#include "chrome/browser/ui/tabs/crescent_stash.h"
 +
  #include <map>
  #include <memory>
  #include <utility>
-@@ -33,13 +37,17 @@
+@@ -33,13 +38,17 @@
  #include "components/tabs/public/tab_interface.h"
  #include "content/public/browser/navigation_controller.h"
  #include "content/public/browser/navigation_entry.h"
@@ -3511,15 +3512,18 @@ index f2a9542aea..1a8d72afec 100644
  
  using content::NavigationEntry;
  using content::RestoreType;
-@@ -83,6 +91,7 @@ std::unique_ptr<WebContents> CreateRestoredTab(
+@@ -83,6 +92,10 @@ std::unique_ptr<WebContents> CreateRestoredTab(
    apps::SetAppIdForWebContents(browser->GetProfile(), web_contents.get(),
                                 extension_app_id);
  
 +  crescent::RestoreStash(web_contents.get(), extra_data);
++  if (!from_session_restore) {
++    crescent::NoteTabTakenBack(web_contents.get());
++  }
    glic::RestoreGlicStateFromExtraData(web_contents.get(), extra_data);
    contextual_tasks::ContextualTasksTabRestoreData::RestoreFromExtraData(
        web_contents.get(), extra_data);
-@@ -93,6 +102,34 @@ std::unique_ptr<WebContents> CreateRestoredTab(
+@@ -93,6 +106,34 @@ std::unique_ptr<WebContents> CreateRestoredTab(
        ContentSerializedNavigationBuilder::ToNavigationEntries(
            navigations, browser->GetProfile());
  
@@ -3554,7 +3558,7 @@ index f2a9542aea..1a8d72afec 100644
    blink::UserAgentOverride ua_override;
    ua_override.ua_string_override = user_agent_override.ua_string_override;
    ua_override.ua_metadata_override = blink::UserAgentMetadata::Demarshal(
-@@ -100,7 +137,9 @@ std::unique_ptr<WebContents> CreateRestoredTab(
+@@ -100,7 +141,9 @@ std::unique_ptr<WebContents> CreateRestoredTab(
    web_contents->SetUserAgentOverride(ua_override, false);
    web_contents->GetController().Restore(selected_navigation,
                                          RestoreType::kRestored, &entries);

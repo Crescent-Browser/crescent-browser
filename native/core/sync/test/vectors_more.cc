@@ -706,6 +706,8 @@ void ArchiveRequestVectors(const Crypto& crypto) {
   Eq<int64_t>(kArchiveSilentMs, Int(limits, "silentMs"), "silent");
   Eq<int64_t>(kArchiveRenewMs, Int(limits, "renewMs"), "renewed");
   Eq<int64_t>(kArchiveUsedMs, Int(limits, "usedMs"), "used lately");
+  Eq<int64_t>(kArchiveFrontMs, Int(limits, "frontMs"), "in front");
+  Eq<int64_t>(kArchiveDeadMs, Int(limits, "deadMs"), "dead");
   Eq<int64_t>(static_cast<int64_t>(kMaxArchiveValueBytes), Int(limits, "valueBytes"), "value bytes");
   Eq<int64_t>(static_cast<int64_t>(kMaxArchiveCommandOps), Int(limits, "ops"), "command ops");
   for (const Json& u : At(v, "urls").items()) EqStr(ArchiveUrlHash(crypto, Str(u, "url")), Str(u, "hash"), "address hash");
@@ -741,13 +743,35 @@ void ArchiveRequestVectors(const Crypto& crypto) {
     ArchiveRecords records;
     records.self = Str(in, "self");
     for (const Json& member : At(in, "members").items()) records.members.insert(member.as_string());
-    const ArchiveTab tab{flag(has, "ready"), static_cast<int>(Int(has, "count")), flag(has, "pinned"), flag(has, "split"), flag(has, "today"), Str(has, "url"), flag(has, "archivable"), flag(has, "toLose"), flag(has, "usedLately")};
+    const ArchiveTab tab{flag(has, "ready"), static_cast<int>(Int(has, "count")), flag(has, "pinned"), flag(has, "split"), flag(has, "today"), Str(has, "url"), flag(has, "archivable"), Str(has, "lose"), flag(has, "usedLately"), Int(has, "usedAt")};
     ArchiveRequest request;
     std::string step;
     if (ReadArchiveRequest(crypto, Str(in, "key"), At(in, "value"), &request) == ArchiveRead::kOpen) step = ArchiveHolderStep(crypto, request, records, Int(in, "now"), flag(in, "handled"), flag(in, "fresh"), tab);
     EqStr(step.empty() ? "ignore" : step, Str(s, "expect"), "step: " + Str(s, "name"));
   }
   for (const Json& o : At(v, "ops").items()) Report(ArchiveOpsAllowed(crypto, At(o, "ops"), Str(o, "self")) == At(o, "allowed").as_bool(), "ops: " + Str(o, "name"));
+  for (const Json& d : At(v, "dead").items()) {
+    // (the reader is the first member named)
+    Json members = Json::MakeArray(), records = Json::MakeObject(), answer = Json::MakeObject();
+    for (const Json& member : At(d, "members").items()) {
+      Json one = Json::MakeObject();
+      one.Set("device", member);
+      one.Set("role", "member");
+      members.Push(std::move(one));
+    }
+    records.Set(Str(d, "key"), At(d, "value"));
+    answer.Set("ok", true);
+    answer.Set("device", At(d, "members").items().front());
+    answer.Set("members", std::move(members));
+    answer.Set("records", std::move(records));
+    answer.Set("queued", Json::MakeArray());
+    answer.Set("tabs", Json::MakeArray());
+    answer.Set("names", Json::MakeObject());
+    ArchiveRecords read;
+    ArchiveMemory memory;
+    if (Int(d, "firstSeen")) memory.broken[Str(d, "key")] = Int(d, "firstSeen");
+    Report(ReadArchiveRecords(crypto, CanonicalJson(answer), &read) && (PlanArchiveDead(read, memory, Int(d, "now")).remove.size() == 1) == At(d, "dead").as_bool(), "dead: " + Str(d, "name"));
+  }
   State state;
   const Json& commands = At(At(v, "passedOn"), "commands");
   const Json& hashes = At(At(v, "passedOn"), "hashes");

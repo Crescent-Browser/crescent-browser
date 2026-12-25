@@ -13,12 +13,14 @@ export const ARCHIVE_LIMITS = {
   silentMs: 14 * 24 * 60 * 60 * 1000, // a computer that has not said for this long that it can do it is not asked
   renewMs: 3 * 24 * 60 * 60 * 1000, // how often it says so
   usedMs: 5 * 60 * 1000, // a tab used this recently is not closed
+  frontMs: 30 * 60 * 1000, // nor one in front on a screen that is on and unlocked
+  deadMs: 30 * 24 * 60 * 60 * 1000, // what nobody is left to clean up goes after this
   valueBytes: 4096,
   ops: 64,
 };
 export const ARCHIVE_ACTOR = 'archive-request';
 // Why a computer kept the tab. A reader takes a word it does not know as `kept`.
-export const REFUSALS = ['gone', 'moved', 'pinned', 'split', 'twice', 'unsaved', 'used', 'kept'];
+export const REFUSALS = ['gone', 'moved', 'pinned', 'split', 'twice', 'unsaved', 'busy', 'loaded', 'used', 'kept'];
 
 const REQUEST_KEY = /^closetab\.([0-9a-f]{32})$/;
 const CAN_KEY = /^closetab\.can\.([A-Za-z0-9_-]{1,51})$/; // (a settings key is at most 64 characters)
@@ -82,8 +84,9 @@ export const archiveMayAsk = (at, now) => at !== null && at > now - ARCHIVE_LIMI
 
 // What the computer `self` does with one request: 'ignore' (nothing, ever), 'wait' (looked at again later), 'archive', or the answer 'refused:<why>'.
 // `members`: the ids of the active members. `handled`: this key was acted on or answered here before. `fresh`: the request was read right after a pull that reached the end of the journal.
-// `tab`: what this computer has of the tab: {ready, count, pinned, split, today, url, archivable, toLose, usedLately}: `ready` says its Profile has a window here and all its tabs are
-// there, `count` is how many tabs have the id, and the rest is about the one that has it.
+// `tab`: what this computer has of the tab: {ready, count, pinned, split, today, url, archivable, lose, usedLately, usedAt}: `ready` says its Profile has a window here and all its tabs are
+// there, `count` is how many tabs have the id, and the rest is about the one that has it: `lose` is why closing it would lose something ('unsaved', 'busy', 'loaded', '' for nothing), and
+// `usedAt` when it was last used, or taken back out of the Archive.
 export function archiveHolderStep({ key, value, self, members, now, handled, fresh, tab }) {
   if (readArchiveRequest(key, value).kind !== 'open' || value.holder !== self || !members.includes(value.asked_by)) return 'ignore';
   if (handled || !archiveInDate(value.at, now)) return 'ignore';
@@ -94,23 +97,33 @@ export function archiveHolderStep({ key, value, self, members, now, handled, fre
   if (tab.split) return 'refused:split';
   if (!tab.today) return 'refused:kept';
   if (archiveUrlHash(tab.url) !== value.url_hash) return 'refused:moved';
-  if (tab.toLose) return 'refused:unsaved';
-  if (tab.usedLately) return 'refused:used';
+  if (tab.lose) return `refused:${tab.lose}`;
+  if (tab.usedLately || tab.usedAt > value.at) return 'refused:used';
   return tab.archivable ? 'archive' : 'refused:kept';
+}
+
+// Whether any computer may delete a record nobody is left to clean up. `members`: the active members, the reader included. `firstSeen`: when the reader first saw a broken record there.
+export function archiveIsDead(key, value, { members, firstSeen, now }) {
+  const parsed = parseArchiveKey(key), old = (at) => at < now - ARCHIVE_LIMITS.deadMs;
+  if (!parsed || (isObject(value) && Number.isInteger(value.v) && value.v !== 1)) return false; // (a later format is never deleted)
+  if (parsed.kind === 'can') return !members.includes(parsed.device) && old(readArchiveCan(value) ?? firstSeen);
+  if (readArchiveRequest(key, value).kind === 'broken') return old(firstSeen);
+  return !members.includes(value.holder) && !members.includes(value.asked_by) && old(value.at);
 }
 
 const command = (ops) => ({ actor: { type: 'user', name: ARCHIVE_ACTOR }, ops });
 export const archivePutCommand = (key, value) => command([{ op: 'collection.put', collection: 'settings', key, value, scope: 'all' }]);
 export const archiveDeleteCommand = (keys) => command(keys.map((key) => ({ op: 'collection.delete', collection: 'settings', key })));
 
-// What the joined desktop `self` may send: a request of its own, an answer to one that names it, what it can do under its own key, and the deletion of a request or of its own `can` record.
+// What the joined desktop `self` may send: a request of its own, an answer to one that names it, what it can do under its own key, and the deletion of any of these records.
 export function archiveOpsAllowed(ops, self) {
   if (!Array.isArray(ops) || !ops.length || ops.length > ARCHIVE_LIMITS.ops || !isId(self)) return false;
   return ops.every((op) => {
     if (!isObject(op) || op.collection !== 'settings' || typeof op.key !== 'string') return false;
     const key = parseArchiveKey(op.key);
-    if (!key || (key.kind === 'can' && key.device !== self)) return false;
+    if (!key) return false;
     if (op.op === 'collection.delete') return exactly(op, ['op', 'collection', 'key']);
+    if (key.kind === 'can' && key.device !== self) return false;
     if (op.op !== 'collection.put' || !exactly(op, ['op', 'collection', 'key', 'value', 'scope']) || op.scope !== 'all') return false;
     if (Buffer.byteLength(encode(op.value)) > ARCHIVE_LIMITS.valueBytes) return false;
     if (key.kind === 'can') return readArchiveCan(op.value) !== null;

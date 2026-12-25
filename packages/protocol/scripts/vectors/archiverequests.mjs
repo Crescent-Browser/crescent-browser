@@ -5,7 +5,7 @@ import { encode } from '../../src/cjson.mjs';
 import { hex } from '../../src/b64.mjs';
 import { sha256 } from '../../src/crypto.mjs';
 import {
-  ARCHIVE_LIMITS, archiveAnswer, archiveCan, archiveCanKey, archiveDeleteCommand, archiveHolderStep, archiveInDate, archiveMayAsk, archiveOpsAllowed, archivePutCommand, archiveRequest, archiveRequestKey,
+  ARCHIVE_LIMITS, archiveAnswer, archiveCan, archiveCanKey, archiveDeleteCommand, archiveHolderStep, archiveInDate, archiveIsDead, archiveMayAsk, archiveOpsAllowed, archivePutCommand, archiveRequest, archiveRequestKey,
   archiveUrlHash, readArchiveRecords,
 } from '../../src/archive-requests.mjs';
 
@@ -69,7 +69,7 @@ export function archiveRequests() {
   ].map(([name, at]) => ({ name, at, now: NOW, mayAsk: archiveMayAsk(at, NOW) }));
 
   // One rule changed at a time, from a request that is carried out.
-  const tab = { ready: true, count: 1, pinned: false, split: false, today: true, url: URL, archivable: true, toLose: false, usedLately: false };
+  const tab = { ready: true, count: 1, pinned: false, split: false, today: true, url: URL, archivable: true, lose: '', usedLately: false, usedAt: NOW - HOUR };
   const good = { key, value: request, self: STUDY, members: [KITCHEN, ATTIC, STUDY], now: NOW + 60000, handled: false, fresh: true, tab };
   const at = (time) => make({ at: time });
   const steps = [
@@ -81,7 +81,7 @@ export function archiveRequests() {
     ['answered already', { value: done }, 'ignore'],
     ['a damaged request', { value: { ...request, tab: 'profile-one_tab-two' } }, 'ignore'],
     ['a request of a later format', { value: { v: 2 } }, 'ignore'],
-    ['older than 7 days', at(NOW + 60000 - 7 * DAY), 'ignore'],
+    ['older than 7 days', { ...at(NOW + 60000 - 7 * DAY), tab: { ...tab, usedAt: 0 } }, 'ignore'],
     ['from more than an hour ahead', at(NOW + 60001 + HOUR), 'ignore'],
     ['from less than an hour ahead', at(NOW + 60000 + HOUR), 'archive'],
     ['not read right after a pull', { fresh: false }, 'wait'],
@@ -94,8 +94,14 @@ export function archiveRequests() {
     ['not a tab of Today', { tab: { ...tab, today: false } }, 'refused:kept'],
     ['on another page now', { tab: { ...tab, url: 'https://example.com/' } }, 'refused:moved'],
     ['the same page at another place in it', { tab: { ...tab, url: `${URL}#top` } }, 'refused:moved'],
-    ['with typed text', { tab: { ...tab, toLose: true } }, 'refused:unsaved'],
+    ['with typed text', { tab: { ...tab, lose: 'unsaved' } }, 'refused:unsaved'],
+    ['with sound', { tab: { ...tab, lose: 'busy' } }, 'refused:busy'],
+    ['kept loaded by the person', { tab: { ...tab, lose: 'loaded' } }, 'refused:loaded'],
     ['used a moment ago', { tab: { ...tab, usedLately: true } }, 'refused:used'],
+    ['used after it was asked for', { tab: { ...tab, usedAt: NOW + 1 } }, 'refused:used'],
+    ['used at the very time it was asked for', { tab: { ...tab, usedAt: NOW } }, 'archive'],
+    ['asked for on Monday, used on Tuesday, looked at on Wednesday', { ...at(NOW - 2 * DAY), tab: { ...tab, usedAt: NOW - DAY } }, 'refused:used'],
+    ["archived for one computer, taken back out, and then another's older request arrives", { ...at(NOW - DAY), tab: { ...tab, usedAt: NOW - HOUR } }, 'refused:used'],
     ['a page the Archive cannot take', { tab: { ...tab, archivable: false } }, 'refused:kept'],
   ].map(([name, changes, expect]) => {
     const input = { ...good, ...changes };
@@ -116,7 +122,7 @@ export function archiveRequests() {
     ['a request in the name of another', ATTIC, [put(key, request)], false],
     ['an answer for another', KITCHEN, [put(key, done)], false],
     ['that another computer can', KITCHEN, [put(archiveCanKey(STUDY), archiveCan(NOW))], false],
-    ['the deletion of what another can', KITCHEN, [del(archiveCanKey(STUDY))], false],
+    ['the deletion of what another can (one that is gone)', KITCHEN, [del(archiveCanKey(STUDY))], true],
     ['a request under another key', KITCHEN, [put(`closetab.${other}`, request)], false],
     ['a later format', KITCHEN, [put(key, { v: 2 })], false],
     ['no scope', KITCHEN, [{ op: 'collection.put', collection: 'settings', key, value: request }], false],
@@ -129,6 +135,22 @@ export function archiveRequests() {
   ].map(([name, self, list, allowed]) => {
     if (archiveOpsAllowed(list, self) !== allowed) throw new Error(`archive request vector "${name}"`);
     return { name, self, ops: list, allowed };
+  });
+
+  const dead = [
+    ['both computers gone, 30 days ago', ...Object.values(at(NOW - 31 * DAY)), [ATTIC], 0, true],
+    ['both computers gone, 29 days ago', ...Object.values(at(NOW - 29 * DAY)), [ATTIC], 0, false],
+    ['one of them is still there', ...Object.values(at(NOW - 31 * DAY)), [ATTIC, KITCHEN], 0, false],
+    ['what a removed computer could', archiveCanKey(STUDY), archiveCan(NOW - 31 * DAY), [ATTIC], 0, true],
+    ['what a computer that is there can', archiveCanKey(STUDY), archiveCan(NOW - 31 * DAY), [ATTIC, STUDY], 0, false],
+    ['what a removed computer could, damaged, seen 31 days ago', archiveCanKey(STUDY), 7, [ATTIC], NOW - 31 * DAY, true],
+    ['a damaged request seen 31 days ago', `closetab.${other}`, request, [ATTIC, STUDY, KITCHEN], NOW - 31 * DAY, true],
+    ['a damaged request seen now', `closetab.${other}`, request, [ATTIC], NOW, false],
+    ['a later format', key, { v: 2 }, [ATTIC], NOW - 31 * DAY, false],
+    ['another setting', 'hub.mac', 7, [ATTIC], NOW - 31 * DAY, false],
+  ].map(([name, k, value, members, firstSeen, expect]) => {
+    if (archiveIsDead(k, value, { members, firstSeen, now: NOW }) !== expect) throw new Error(`archive request vector "${name}"`);
+    return { name, key: k, value, members, firstSeen, now: NOW, dead: expect };
   });
 
   // A reader of version 2 keeps the records, passes them on in a snapshot, and never needs another version for them.
@@ -159,9 +181,9 @@ export function archiveRequests() {
   }
 
   return {
-    description: 'Archive request vectors (SPEC 6.14). `urls`: an address and its hash. `keys`: a request and its key. `reads`: records of the settings collection and what a reader makes of them. `dates` and `can`: which times count. `steps`: what the computer `self` does with one request (ignore, wait, archive, or its answer), given what it has of the tab. `ops`: what the joined desktop `self` may send. `passedOn`: commands of reader version 2, applied in order at seq 1, 2, ..., and the state hash after each.',
+    description: 'Archive request vectors (SPEC 6.14). `urls`: an address and its hash. `keys`: a request and its key. `reads`: records of the settings collection and what a reader makes of them. `dates` and `can`: which times count. `steps`: what the computer `self` does with one request (ignore, wait, archive, or its answer), given what it has of the tab. `ops`: what the joined desktop `self` may send. `dead`: whether any computer may delete a record nobody is left to clean up. `passedOn`: commands of reader version 2, applied in order at seq 1, 2, ..., and the state hash after each.',
     limits: ARCHIVE_LIMITS,
-    urls, keys, reads, dates, can, steps, ops,
+    urls, keys, reads, dates, can, steps, ops, dead,
     passedOn: { commands, hashes },
   };
 }

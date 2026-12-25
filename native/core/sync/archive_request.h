@@ -35,6 +35,8 @@ inline constexpr int64_t kArchiveSkewMs = kArchiveHourMs;            // what two
 inline constexpr int64_t kArchiveSilentMs = 14 * kArchiveDayMs;      // a computer that has not said for this long that it can do it is not asked
 inline constexpr int64_t kArchiveRenewMs = 3 * kArchiveDayMs;        // how often it says so
 inline constexpr int64_t kArchiveUsedMs = 5 * 60 * 1000;             // a tab used this recently is not closed
+inline constexpr int64_t kArchiveFrontMs = 30 * 60 * 1000;           // nor one in front on a screen that is on and unlocked
+inline constexpr int64_t kArchiveDeadMs = 30 * kArchiveDayMs;        // what nobody is left to clean up goes after this
 inline constexpr int64_t kArchiveForgetMs = 8 * kArchiveDayMs;       // handled keys and left-over records go after this: a request is dead by then on any clock
 inline constexpr int64_t kArchiveClosingMs = 30 * 1000;              // a tab that is still there this long after it was closed stays
 
@@ -62,18 +64,25 @@ bool ArchiveRequestInDate(int64_t at, int64_t now);
 bool ArchiveMayBeAsked(int64_t can_at, int64_t now);
 
 // What the `archiveRecords` action of DesktopHub and DesktopReplica answers, from the confirmed state: {"ok":true,"device":<this one>,"members":[..],"records":{key:value},
-// "queued":[key] (what a waiting command of this computer's writes or deletes),"profiles":[[tab, <the Profile it is in>]] (for the tabs that requests name)}.
+// "queued":[key] (what a waiting command of this computer's writes or deletes),"tabs":[[tab, <the Profile it is in>, <the device that has it open>]] (for the tabs that requests name; both ""
+// for one that is there but is nobody's open tab, such as a pin),"names":{device:<what it calls itself>}}.
 Json ArchiveRecordsAnswer(const State& confirmed, const std::vector<Replica::Pending>& waiting, const std::string& self, Json members);
 // Whether the joined computer `self` may send these ops (SPEC 6.14). DesktopReplica's guard (queue and send) uses it.
 bool ArchiveOpsAllowed(const Crypto& crypto, const Json& ops, const std::string& self);
 
+struct ArchiveRow {
+  std::string profile, holder;  // "" for a tab that is there but is nobody's open tab
+  bool operator==(const ArchiveRow&) const = default;
+};
 struct ArchiveRecords {
   std::string self;
   std::set<std::string> members;  // the other active members
   std::map<std::string, ArchiveRequest> requests;
   std::map<std::string, int64_t> can;  // device -> when it last said so
   std::set<std::string> queued;
-  std::map<std::string, std::string> profiles;
+  std::map<std::string, ArchiveRow> tabs;
+  std::map<std::string, std::string> names;
+  std::set<std::string> broken;  // keys of records of these shapes that are none (never of a later format)
 };
 bool ReadArchiveRecords(const Crypto& crypto, const std::string& answer, ArchiveRecords* out);
 
@@ -81,16 +90,20 @@ bool ReadArchiveRecords(const Crypto& crypto, const std::string& answer, Archive
 
 // The safety rules of the holder, all on. A test takes one out to show that a scenario needs it.
 struct ArchiveRules {
-  bool member = true, age = true, handled = true, fresh = true, ready = true, one = true, pin = true, split = true, address = true, lose = true, used = true;
+  bool member = true, age = true, handled = true, fresh = true, ready = true, one = true, pin = true, split = true, address = true, lose = true, since = true, used = true;
 };
 // What this computer has of the tab a request names. `ready`: its Profile has a window here and all its tabs are there. `count`: how many tabs of the browser have the id; the rest is about
-// the one that has it. `url`: the address this computer publishes for it.
+// the one that has it. `url`: the address this computer publishes for it. `lose`: why closing it would lose something ("unsaved", "busy", "loaded"), "" for nothing. `used_at`: when it was last
+// used, or taken back out of the Archive (now, when that is not known).
 struct ArchiveTab {
   bool ready = false;
   int count = 0;
   bool pinned = false, split = false, today = false;
   std::string url;
-  bool archivable = false, to_lose = false, used_lately = false;
+  bool archivable = false;
+  std::string lose;
+  bool used_lately = false;
+  int64_t used_at = 0;
 };
 // "" (nothing, ever), "wait", "archive", or the answer "refused:<why>".
 std::string ArchiveHolderStep(const Crypto& crypto, const ArchiveRequest& request, const ArchiveRecords& records, int64_t now, bool handled, bool fresh, const ArchiveTab& tab, const ArchiveRules& rules = {});
@@ -112,6 +125,7 @@ struct ArchiveAsked {
 struct ArchiveMemory {
   std::map<std::string, ArchiveHandled> handled;
   std::map<std::string, ArchiveAsked> asked;
+  std::map<std::string, int64_t> broken;  // broken records of the vault: when this computer first saw each
   bool damaged = false;  // there was a memory and it could not be read: what was handled is not known, so nothing that is open now is acted on
   bool operator==(const ArchiveMemory&) const = default;
 };
@@ -125,6 +139,7 @@ struct ArchiveHolderPlan {
   std::vector<ArchiveRequest> answer;      // to put, with their answer
   std::vector<std::string> remove;         // left-over records to delete
   std::vector<std::string> forget;         // handled keys that no request can use any more
+  std::vector<std::string> settled;        // refused, and the request is gone: nobody is left to tell
 };
 ArchiveHolderPlan PlanArchiveHolder(const ArchiveRecords& records, const ArchiveMemory& memory, int64_t now, const ArchiveRules& rules = {});
 // The memory to go on with after a damaged one: every request that is open for this computer counts as handled, and is answered with "refused:kept".
@@ -138,9 +153,22 @@ struct ArchiveAskerPlan {
   std::vector<ArchiveRequest> told;  // answers to requests of this computer's, to remember and then delete; "refused:late" stands for one that got none in 7 days
   std::vector<std::string> remove;   // records to delete with nothing to say
   std::vector<std::string> forget;   // requests remembered here that are gone: never an answer
+  // Open requests of this computer's whose tab is no open tab of the holder any more: without a row nobody could take them back. Their `answer` says what to tell ("refused:gone", or
+  // "refused:pinned" for a tab that is a pin now). They are to be marked as taken back and deleted; the holder may still say that it was quicker.
+  std::vector<ArchiveRequest> withdraw;
+  bool pull = false;  // there would be some to withdraw, but the records were not read right after a pull: read again
 };
-// `sending`: keys whose command has not been answered by the sync core yet.
-ArchiveAskerPlan PlanArchiveAsker(const ArchiveRecords& records, const ArchiveMemory& memory, const std::set<std::string>& sending, int64_t now);
+// `sending`: keys whose command has not been answered by the sync core yet. `fresh`: the records were read right after a pull that reached the end of the journal.
+ArchiveAskerPlan PlanArchiveAsker(const ArchiveRecords& records, const ArchiveMemory& memory, const std::set<std::string>& sending, bool fresh, int64_t now);
+
+// ---- Any computer that does this ----
+
+// Records nobody is left to clean up (SPEC 6.14), and `broken`: the memory of broken records as it is now.
+struct ArchiveDeadPlan {
+  std::vector<std::string> remove;
+  std::map<std::string, int64_t> broken;
+};
+ArchiveDeadPlan PlanArchiveDead(const ArchiveRecords& records, const ArchiveMemory& memory, int64_t now);
 
 enum class ArchiveOffer { kNone, kAsk, kWaiting };
 // What a row of another computer's tab offers. `silent`: its computer is marked as not heard of for 14 days.

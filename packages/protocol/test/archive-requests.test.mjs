@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { check } from '../src/schemas.mjs';
-import { archiveHolderStep, archiveInDate, archiveMayAsk, archiveOpsAllowed, archiveRequestKey, archiveUrlHash, parseArchiveKey, readArchiveRecords, readArchiveRequest } from '../src/archive-requests.mjs';
+import { archiveHolderStep, archiveInDate, archiveIsDead, archiveMayAsk, archiveOpsAllowed, archiveRequestKey, archiveUrlHash, parseArchiveKey, readArchiveRecords, readArchiveRequest } from '../src/archive-requests.mjs';
 import { archiveRequests } from '../scripts/vectors/archiverequests.mjs';
 import { vectors } from './helpers.mjs';
 
@@ -42,12 +42,16 @@ test('archive request vectors: times', () => {
 
 test('archive request vectors: what the computer that has the tab does', () => {
   for (const s of v.steps) assert.equal(archiveHolderStep(s.input), s.expect, s.name);
-  assert.deepEqual(v.steps.filter((s) => s.expect === 'archive').map((s) => s.name), ['a tab as it was asked for', 'from less than an hour ahead']);
+  assert.deepEqual(v.steps.filter((s) => s.expect === 'archive').map((s) => s.name), ['a tab as it was asked for', 'from less than an hour ahead', 'used at the very time it was asked for']);
 });
 
 test('archive request vectors: what a joined desktop may send', () => {
   for (const o of v.ops) assert.equal(archiveOpsAllowed(o.ops, o.self), o.allowed, o.name);
   for (const bad of [undefined, [null], 'x']) assert.equal(archiveOpsAllowed(bad, 'device'), false);
+});
+
+test('archive request vectors: what nobody is left to clean up', () => {
+  for (const d of v.dead) assert.equal(archiveIsDead(d.key, d.value, d), d.dead, d.name);
 });
 
 test('archive request vectors: the commands need no reader version', () => {

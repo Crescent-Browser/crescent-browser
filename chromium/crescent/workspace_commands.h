@@ -500,6 +500,8 @@ void KeepSplitAfterClose(BrowserWindowInterface* browser, const std::vector<tabs
 std::vector<base::WeakPtr<content::WebContents>> CloseTabsIntoArchive(
     BrowserWindowInterface* window, const std::vector<base::WeakPtr<content::WebContents>>& tabs,
     const std::string& into, removals::Why why);
+// The page of `profile` whose tab was `identity` and closed last was archived because the computer called `from` asked: its Archive entry says so.
+void NoteArchivedFrom(Profile* profile, const std::string& identity, const std::string& from);
 // Whether `window` can put pages in the Archive now: its Profile has one and the restore service behind it is there (CloseTabsIntoArchive closes every tab without a record when it is not).
 bool ArchiveIsUsable(BrowserWindowInterface* window);
 // How many of `tabs` the Archive cannot list and that show something (data: documents, extension pages, internal pages that are not pins): CloseTabsIntoArchive closes those without a record.

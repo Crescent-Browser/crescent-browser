@@ -409,14 +409,20 @@ client that does not do this (the phones, an older desktop) keeps the records, p
   2. No tab has the id: `refused:gone`. More than one tab of the browser has it: `refused:twice`.
   3. The tab is a pin or a Favorite: `refused:pinned`. In a split view: `refused:split`. Otherwise not a Today tab of the computer: `refused:kept`.
   4. The hash of the address the holder publishes for the tab now is not `url_hash`: `refused:moved`.
-  5. The page has something to lose (typed text, sound, a capture or a call, a download, a page that may ask before it is left, whatever else keeps the browser from unloading it): `refused:unsaved`. It was used in the last **5 minutes** (opened then, or in front of somebody at the computer; not merely brought back with its window): `refused:used`.
-  6. The Archive cannot take it: `refused:kept`. Else it is closed **into the Archive of that computer**, and only once it is gone is the answer `done`. A tab that stays all the same is `refused:kept`, and is not tried again.
+  5. Closing the page would lose something the person made: typed text (also in a page that is not loaded or that got it back after a start), a page that may ask before it is left, a PDF that may have been filled in: `refused:unsaved`. The person chose to keep it loaded:
+     `refused:loaded`. It is doing something (sound, a capture or a call, a download, whatever else keeps the browser from unloading it): `refused:busy`.
+  6. It was used **after `at`** (viewed, in front of somebody at the computer, or taken back out of the Archive), or the holder does not know whether it was: `refused:used`. A request is about the page as it was when the person asked, so an old one never closes a page that was used since, or that was
+     archived for another request and wanted back. The holder keeps these times on disk for as long as a request lives. Also `refused:used`: it was used in the last **5 minutes**, or, for a page in front on a screen that is on and unlocked, in the last **30 minutes** (always, in a full-screen window).
+     Waking the computer is not a use, and neither is a page that comes back with its window.
+  7. The Archive cannot take it: `refused:kept`. Else it is closed **into the Archive of that computer**, and only once it is gone is the answer `done`. A tab that stays all the same is `refused:kept`, and is not tried again.
 - **The answer** is the holder's put of the whole record. It is also written when the request was taken back while the holder acted (the page is closed: the person is to know). The one who asked shows it, deletes the record, and after `done` lists the page in its own Archive too.
   **A record that is gone is never an answer.** A request with no answer changes nothing on the computer that asked.
-- **Cleaning.** The holder deletes records that name it, answered or not, 8 days after `at` (their asker is gone). Nothing else is deleted by anyone but the asker.
-- The actor is `{"type":"user","name":"archive-request"}`, and a command holds at most **64** ops. **A joined desktop** may send commands made entirely of these: a put of an open request with itself as `asked_by`, a put of an answered one with itself as `holder`, a put or a
-  delete of its own `closetab.can` record, and the delete of a `closetab.<32 hex>` key. It checks this when it queues a command and again before it sends it.
-- `vectors/archive-requests.json` has hashes and keys, what a reader makes of records, the ages, what a holder does with a request in each case, what a joined desktop may and may not send, and commands with the state hash after each.
+- **A request that lost its row.** The one who asked withdraws its own request (deletes the record) when a pull that reached the end of the journal no longer shows the tab as an open tab of the holder, and says that it was closed (or pinned) there: without a row nobody could take the request back.
+- **Cleaning.** The holder deletes records that name it, answered or not, 8 days after `at` (their asker is gone). What nobody is left to clean up, any desktop that does this may delete after **30 days**: a request whose two devices are both no longer active members, the `closetab.can` record of one that is
+  not (both counted from `at`), and a broken record (counted from when that desktop first saw it). Nothing else is deleted by anyone but the asker.
+- The actor is `{"type":"user","name":"archive-request"}`, and a command holds at most **64** ops. **A joined desktop** may send commands made entirely of these: a put of an open request with itself as `asked_by`, a put of an answered one with itself as `holder`, a put of
+  its own `closetab.can` record, and the delete of a `closetab.<32 hex>` or a `closetab.can` key. It checks this when it queues a command and again before it sends it.
+- `vectors/archive-requests.json` has hashes and keys, what a reader makes of records, the ages, what a holder does with a request in each case, what a joined desktop may and may not send, which records are dead, and commands with the state hash after each.
 
 **6.7 Serialization and hash.** `{v:2, nodes:[sorted by id], collections:{name:{key:{value,scope?}}}, tombstones:[sorted]}` (a node carries `capture` and `held` when it has them);
 `stateHash` = SHA-256 of its CJSON. A client that bootstraps from a snapshot at `upTo` and replays the tail MUST

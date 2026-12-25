@@ -42,7 +42,10 @@ struct World {
   std::set<std::string> members{kStudy, kKitchen, kAttic};
   struct Tab {
     std::string id, url;
-    bool pinned = false, split = false, to_lose = false, used = false;
+    bool pinned = false, split = false;
+    std::string lose{};
+    bool used = false;
+    int64_t used_at = 0;
   };
   std::vector<Tab> tabs{{kTab, kUrl}, {"work_tab-2", "https://example.com/other"}};
   std::vector<std::string> archive;  // the holder's
@@ -52,13 +55,20 @@ struct World {
   std::map<std::string, std::string> disk;  // device -> its memory
   std::map<std::string, std::map<std::string, Json>> pulled;  // device -> what it read last
   std::vector<std::string> told;
+  bool pull_wanted = false;
 
   void Pull(const std::string& device) { pulled[device] = settings; }
   ArchiveRecords Read(const std::string& device) {
     State state;
     for (const auto& [key, value] : pulled[device]) state.collections["settings"][key].value = value;
     state.nodes["space"] = Node{.id = "space", .type = "space", .parent = kProfile};
-    for (const Tab& tab : tabs) state.nodes[tab.id] = Node{.id = tab.id, .type = "tab", .parent = "today:space"};
+    for (const Tab& tab : tabs) state.nodes[tab.id] = Node{.id = tab.id, .type = tab.pinned ? "pin" : "tab", .parent = tab.pinned ? "space" : "today:space"};
+    for (const Tab& tab : tabs) {
+      Json held = Json::MakeObject();
+      held.Set("device", kStudy);
+      if (!tab.pinned) state.nodes[tab.id].held = held;
+    }
+    state.collections["devices"][kStudy].value = ParseJson(R"({"name":"Study"})");
     Json list = Json::MakeArray();
     for (const std::string& member : members) {
       Json one = Json::MakeObject();
@@ -107,8 +117,9 @@ struct World {
       has.today = !tab.pinned;
       has.url = tab.url;
       has.archivable = true;
-      has.to_lose = tab.to_lose;
+      has.lose = tab.lose;
       has.used_lately = tab.used;
+      has.used_at = tab.used_at;
     }
     return has;
   }
@@ -145,12 +156,18 @@ struct World {
     for (const std::string& key : plan.forget) memory.handled.erase(key);
     disk[kStudy] = WriteArchiveMemory(memory);
   }
-  void Asker(const std::string& asker) {
-    Pull(asker);
+  void Asker(const std::string& asker, bool reach = true) {
+    if (reach) Pull(asker);
     const ArchiveRecords records = Read(asker);
     ArchiveMemory memory = Memory(asker);
-    const ArchiveAskerPlan plan = PlanArchiveAsker(records, memory, {}, now);
+    const ArchiveAskerPlan plan = PlanArchiveAsker(records, memory, {}, reach, now);
     std::vector<std::string> remove = plan.remove;
+    pull_wanted = plan.pull;
+    for (const ArchiveRequest& request : plan.withdraw) {
+      told.push_back(request.answer);
+      memory.asked[request.key].undone = true;
+      remove.push_back(request.key);
+    }
     for (const ArchiveRequest& request : plan.told) {
       told.push_back(request.answer);
       if (request.answer == "done") here.push_back(memory.asked[request.key].url);
@@ -173,9 +190,9 @@ void Plain() {
   World w;
   const std::string key = w.Ask(kKitchen);
   w.Pull(kStudy);
-  Check(w.Read(kStudy).profiles == std::map<std::string, std::string>{{kTab, kProfile}}, "the vault says which Profile the tab is in");
+  Check(w.Read(kStudy).tabs == std::map<std::string, ArchiveRow>{{kTab, {kProfile, kStudy}}} && w.Read(kStudy).names.at(kStudy) == "Study", "the vault says which Profile the tab is in, who has it open, and what that computer is called");
   w.Holder();
-  Check(w.Read(kStudy).profiles == std::map<std::string, std::string>() && !w.Open() && w.Open("work_tab-2") && w.archive == Told{kTab + " " + kUrl}, "that tab is archived, and no other");
+  Check(w.Read(kStudy).tabs.empty() && !w.Open() && w.Open("work_tab-2") && w.archive == Told{kTab + " " + kUrl}, "that tab is archived, and no other");
   w.Asker(kKitchen);
   Check(w.told == Told{"done"} && w.here == Told{kUrl} && w.settings.empty(), "told once, listed here, the record is gone");
   Check(w.Memory(kKitchen).asked.empty() && w.Memory(kStudy).handled.contains(key), "the holder remembers");
@@ -225,8 +242,7 @@ void Crashes() {
   Check(!w.Open() && w.Memory(kStudy).handled.size() == 1, "the key was on disk before the tab closed");
   w.window = false;
   w.Holder();
-  w.Asker(kKitchen);
-  Check(w.told.empty(), "no answer while the Profile cannot be looked at");
+  Check(w.settings.size() == 1 && !w.settings.begin()->second.Has("answer"), "no answer while the Profile cannot be looked at");
   w.window = true;
   w.Holder();
   w.Asker(kKitchen);
@@ -331,7 +347,31 @@ void RulesMatter() {
       {"pinned since", [](ArchiveRules& r) { r.pin = false; }, [](World& w) { w.Ask(kKitchen); w.tabs[0].pinned = true; w.Holder(); }},
       {"in a split view", [](ArchiveRules& r) { r.split = false; }, [](World& w) { w.Ask(kKitchen); w.tabs[0].split = true; w.Holder(); }},
       {"on another page", [](ArchiveRules& r) { r.address = false; }, [](World& w) { w.Ask(kKitchen); w.tabs[0].url = "https://example.com/elsewhere"; w.Holder(); }},
-      {"typed text", [](ArchiveRules& r) { r.lose = false; }, [](World& w) { w.Ask(kKitchen); w.tabs[0].to_lose = true; w.Holder(); }},
+      {"typed text", [](ArchiveRules& r) { r.lose = false; }, [](World& w) { w.Ask(kKitchen); w.tabs[0].lose = "unsaved"; w.Holder(); }},
+      {"asked for on Monday, used on Tuesday, the computer is back on Wednesday", [](ArchiveRules& r) { r.since = false; }, [](World& w) {
+         w.Ask(kKitchen);
+         w.now += kArchiveDayMs;
+         w.tabs[0].used_at = w.now;
+         w.now += kArchiveDayMs;
+         w.Holder();
+       }},
+      {"taken back out of the Archive, and then another computer's older request arrives", [](ArchiveRules& r) { r.since = false; }, [](World& w) {
+         const std::string late = w.Ask(kAttic);  // (made first, while that computer is offline)
+         const Json older = w.settings[late];
+         w.settings.erase(late);
+         w.now += kArchiveHourMs;
+         const auto tabs = w.tabs;
+         w.Ask(kKitchen);
+         w.Holder();
+         Check(!w.Open(), "the first one is carried out");
+         w.archive.clear();
+         w.now += kArchiveHourMs;
+         w.tabs = tabs;
+         w.tabs[0].used_at = w.now;  // (taken back out)
+         w.now += kArchiveHourMs;
+         w.settings[late] = older;
+         w.Holder();
+       }},
       {"used a moment ago", [](ArchiveRules& r) { r.used = false; }, [](World& w) { w.Ask(kKitchen); w.tabs[0].used = true; w.Holder(); }},
   };
   for (const Case& c : cases) {
@@ -357,6 +397,64 @@ void RulesMatter() {
     w.Holder();
     Check(w.Open() != on, on ? "and is done once a window opens" : "and never done");
   }
+}
+
+void LostItsRow() {
+  g_section = "a request that lost its row";
+  // The tab is closed there while that computer's Profile has no window: no answer, and no row to take it back by.
+  World w;
+  const std::string key = w.Ask(kKitchen);
+  w.Asker(kKitchen);
+  Check(w.told.empty() && w.settings.size() == 1, "it waits while the row is there");
+  w.window = false;
+  const auto tabs = w.tabs;
+  w.tabs.erase(w.tabs.begin());
+  w.Pull(kKitchen);
+  w.Asker(kKitchen, /*reach=*/false);
+  Check(w.told.empty() && w.pull_wanted && w.settings.size() == 1, "nothing is done on what an old read says: the Hub is asked first");
+  w.Asker(kKitchen);
+  Check(w.told == Told{"refused:gone"} && w.settings.empty() && !w.pull_wanted, "taken back, and said");
+  Check(w.Memory(kKitchen).asked.at(key).undone, "remembered as taken back, not forgotten");
+  w.Asker(kKitchen);
+  Check(w.told.size() == 1, "said once");
+  w.tabs = tabs;
+  w.window = true;
+  w.Holder();
+  Check(w.Open(), "and when the tab is back with its window, it stays");
+  // The holder was quicker: its late answer is told all the same.
+  World late;
+  late.Ask(kKitchen);
+  late.Holder(true, /*die=*/true);
+  late.Asker(kKitchen);
+  late.now += kArchiveClosingMs;
+  late.Holder();
+  late.Asker(kKitchen);
+  Check(late.told == Told({"refused:gone", "done"}) && late.here.size() == 1 && late.settings.empty(), "a late done is told, and the page listed here");
+  World pinned;
+  pinned.Ask(kKitchen);
+  pinned.tabs[0].pinned = true;
+  pinned.Asker(kKitchen);
+  Check(pinned.told == Told{"refused:pinned"} && pinned.settings.empty(), "a tab that is a pin now");
+}
+
+void Dead() {
+  g_section = "nobody left to clean up";
+  World w;
+  w.Send(kAttic, ArchiveCanCommand(kAttic, w.now));
+  w.Send(kStudy, ArchiveCanCommand(kStudy, w.now));
+  w.Ask(kAttic);
+  w.settings["closetab." + std::string(32, '0')] = ParseJson("7");
+  w.members = {kKitchen};
+  w.Pull(kKitchen);
+  ArchiveMemory memory;
+  ArchiveDeadPlan plan = PlanArchiveDead(w.Read(kKitchen), memory, w.now);
+  Check(plan.remove.empty() && plan.broken.size() == 1, "nothing at once; the broken one is remembered");
+  memory.broken = plan.broken;
+  Check(ReadArchiveMemory(g_crypto, WriteArchiveMemory(memory)) == memory, "on the disk too");
+  plan = PlanArchiveDead(w.Read(kKitchen), memory, w.now + 31 * kArchiveDayMs);
+  Check(plan.remove.size() == 4 && plan.broken.empty(), "after 30 days: the request, what the two could, and the broken one");
+  w.Send(kKitchen, ArchiveDeleteCommand(plan.remove));
+  Check(w.settings.empty(), "and any computer may delete them");
 }
 
 void Offers() {
@@ -407,16 +505,24 @@ void Plans() {
   ArchiveMemory memory;
   const ArchiveRequest request = MakeArchiveRequest(g_crypto, kTab, kStudy, kUrl, kKitchen, kNow);
   memory.asked[request.key] = {request, "", kUrl, "Study", "Default", "space", false};
-  Check(PlanArchiveAsker(records, memory, {request.key}, kNow).forget.empty(), "a request on its way is not gone");
+  Check(PlanArchiveAsker(records, memory, {request.key}, true, kNow).forget.empty(), "a request on its way is not gone");
   records.queued = {request.key};
-  Check(PlanArchiveAsker(records, memory, {}, kNow).forget.empty(), "nor one that waits for the Hub");
+  Check(PlanArchiveAsker(records, memory, {}, true, kNow).forget.empty(), "nor one that waits for the Hub");
   records.queued.clear();
-  const ArchiveAskerPlan gone = PlanArchiveAsker(records, memory, {}, kNow);
+  const ArchiveAskerPlan gone = PlanArchiveAsker(records, memory, {}, true, kNow);
   Check(gone.forget == Told{request.key} && gone.told.empty(), "one that is nowhere is forgotten, and nothing is said");
   // Somebody else's requests are nobody's business here.
   const ArchiveRequest other = MakeArchiveRequest(g_crypto, kTab, kStudy, kUrl, kAttic, kNow - 9 * kArchiveDayMs);
   records.requests[other.key] = other;
-  Check(PlanArchiveAsker(records, memory, {}, kNow).remove.empty() && PlanArchiveHolder(records, memory, kNow).remove.empty(), "another's record is left alone");
+  Check(PlanArchiveAsker(records, memory, {}, true, kNow).remove.empty() && PlanArchiveHolder(records, memory, kNow).remove.empty(), "another's record is left alone");
+  // Refused, and the request is gone before that could be said.
+  ArchiveRecords holder;
+  holder.self = kStudy;
+  holder.members = {kKitchen};
+  ArchiveMemory refused;
+  refused.handled[request.key] = {request, kNow, false};
+  refused.handled[request.key].request.answer = "refused:used";
+  Check(PlanArchiveHolder(holder, refused, kNow).settled == Told{request.key} && PlanArchiveHolder(holder, refused, kNow).answer.empty(), "a refusal with nobody to tell is settled");
   // A flood: the oldest hundred.
   ArchiveRecords flood;
   flood.self = kStudy;
@@ -442,6 +548,8 @@ int main() {
   Late();
   TwoAsk();
   RulesMatter();
+  LostItsRow();
+  Dead();
   Offers();
   Plans();
   std::printf("archive_request_test: %d checks, %d failures\n", g_checks, g_failures);

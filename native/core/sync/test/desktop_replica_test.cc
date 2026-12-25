@@ -1006,7 +1006,8 @@ void ArchiveRequestsTravel() {
   CHECK_TEST(of_mac().requests.empty() && of_mac().queued == std::set<std::string>({request.key, ArchiveCanKey(self)}));
   CHECK_TEST(True(mac.replica->Sync(), "complete") && True(mac.replica->SyncPull(), "complete"));
   CHECK_TEST(of_hub().requests.at(request.key) == request && of_hub().can.at(self) == now && of_mac().requests == of_hub().requests && of_mac().queued.empty());
-  CHECK_TEST(of_hub().profiles == (std::map<std::string, std::string>{{tab, "p1"}}) && of_mac().profiles == of_hub().profiles);
+  // (made without `hold`: it is there, and nobody's open tab)
+  CHECK_TEST(of_hub().tabs == (std::map<std::string, ArchiveRow>{{tab, {}}}) && of_mac().tabs == of_hub().tabs);
   // Not in another's name, and not beside anything else.
   ArchiveRequest answered = request;
   answered.answer = "done";
