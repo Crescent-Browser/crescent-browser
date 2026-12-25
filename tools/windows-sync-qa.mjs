@@ -13,11 +13,13 @@
 //   7. a deletion of most of a Profile's pins reaches the other computer with no question, both ways, and takes no other pin along;
 //   8. a computer whose Profile has a library of its own is asked to merge or keep it, and each answer does what it says.
 // Usage: node tools/windows-sync-qa.mjs <chrome.exe> <scratch folder>
+// With CRESCENT_SYNC_QA_OTHER=<address>:<port> and CRESCENT_SYNC_QA_OTHER_SECRET=<file>, the joined computer is another one: a Mac that runs tools/sync-qa-other-computer.mjs. What needs its files (point 6) is left out.
 // The run's folder is left in the scratch folder, with each side's traces and the browsers' output.
 import {execFile, spawn} from 'node:child_process';
 import {randomUUID} from 'node:crypto';
-import {createWriteStream} from 'node:fs';
+import {appendFileSync, createWriteStream} from 'node:fs';
 import {access, mkdir, mkdtemp, readdir, readFile, rename, rm, writeFile} from 'node:fs/promises';
+import {connect} from 'node:net';
 import {hostname} from 'node:os';
 import {join, resolve} from 'node:path';
 import {setTimeout as pause} from 'node:timers/promises';
@@ -55,7 +57,76 @@ const merging = joiner('merging', ['Own work', 'Own reading']);
 const keeping = joiner('keeping', ['Own work', 'Own reading']);
 const sides = [hub, client, merging, keeping];
 
+// ---- the joined computer on another machine ----
+// Its trace is copied here as it grows, its code and changes go there, and connections kept ready from here carry what its browser says to the Hub on this computer's 127.0.0.1.
+async function reachOther(side, where, secretFile) {
+  const secret = (await readFile(secretFile, 'utf8')).trim(), [host, port] = where.split(':');
+  const dial = hello => new Promise((done, fail) => {
+    const socket = connect({host, port: Number(port)}, () => { socket.setNoDelay(true); socket.write(JSON.stringify({secret, ...hello}) + '\n'); done(socket); });
+    socket.once('error', fail);
+    socket.on('error', () => {});
+  });
+  const line = await dial({kind: 'ask'});
+  const answers = new Map();
+  let text = '', next = 0, from = 0, over = false;
+  line.setEncoding('utf8');
+  line.on('data', chunk => {
+    text += chunk;
+    for (let end; (end = text.indexOf('\n')) >= 0; text = text.slice(end + 1)) { const answer = JSON.parse(text.slice(0, end)); answers.get(answer.id)?.(answer); answers.delete(answer.id); }
+  });
+  line.on('close', () => { over = true; for (const answer of answers.values()) answer({error: 'the other computer is gone'}); });
+  const say = async (op, more = {}) => {
+    if (over) throw Error('the other computer is gone');
+    const answer = await new Promise(done => { answers.set(++next, done); line.write(JSON.stringify({id: next, op, ...more}) + '\n'); });
+    if (answer.error) throw Error(`the other computer, asked to ${op}: ${answer.error}`);
+    return answer;
+  };
+  await mkdir(join(side.data, 'Crescent Sync QA'), {recursive: true});
+  const looking = async () => {
+    while (!over) {
+      try {
+        const seen = await say('look', {from});
+        const bytes = Buffer.from(seen.text, 'base64');
+        if (bytes.length) { appendFileSync(side.trace, bytes); from += bytes.length; }
+        if (side.child && !seen.running && side.child.started) side.child.exitCode = 0;
+        // The local file of changes stands for the one over there: gone when the browser there took it.
+        const edits = await readFile(side.edits, 'utf8').catch(() => '');
+        if (edits && !side.sent && (await say('edits', {text: edits})).taken) side.sent = true;
+        else if (edits && side.sent && !seen.pending && !(await say('look', {from})).pending) { await rm(side.edits, {force: true}); side.sent = false; }
+      } catch (error) { if (!over) console.log('     ' + error.message); }
+      await pause(400);
+    }
+  };
+  looking();
+  const lead = async hubPort => {
+    const far = await dial({kind: 'tunnel', port: hubPort});
+    far.once('data', first => {
+      lead(hubPort).catch(() => {});  // (another one is ready at once)
+      const near = connect({host: '127.0.0.1', port: hubPort});
+      for (const [a, b] of [[near, far], [far, near]]) { a.on('error', () => b.destroy()); a.on('close', () => b.destroy()); }
+      if (first.length > 3) near.write(first.subarray(3));
+      near.pipe(far);
+      far.pipe(near);
+    });
+  };
+  let tunnel = 0;
+  return {
+    ...await say('hello'),
+    async code(url) {
+      await say('code', {text: url});
+      const {routes} = JSON.parse(Buffer.from(new URL(url).searchParams.get('d'), 'base64url'));
+      const hubPort = routes.find(r => r.host === '127.0.0.1')?.port;
+      if (!hubPort) throw Error('the code names no Hub on this computer');
+      if (!tunnel) for (tunnel = 0; tunnel < 12; ++tunnel) await lead(hubPort);
+    },
+    async start() { await say('start'); side.child = {exitCode: null, signalCode: null, started: true}; },
+    async end(how) { side.child = undefined; await say(how); },
+    async leave() { if (!over) { await say('quit').catch(() => {}); over = true; line.destroy(); } },
+  };
+}
+
 async function seed(side) {
+  if (side.other) return;
   await mkdir(join(side.data, 'Default'), {recursive: true});
   // Setup is done (no Welcome window in front), and the Profile has these Spaces.
   await writeFile(join(side.data, 'Default', 'Preferences'),
@@ -66,6 +137,7 @@ async function start(side) {
   await rm(join(side.data, 'DevToolsActivePort'), {force: true});
   if (side.state) await rm(side.state, {force: true});
   side.since = (await lines(side.trace)).length;  // (what the last run traced is not what this one has)
+  if (side.other) return side.other.start();
   const log = createWriteStream(at(side.name + '-output.txt'), {flags: 'a'});
   const child = spawn(binary, [
     '--user-data-dir=' + side.data, '--use-mock-keychain', '--no-first-run', '--no-default-browser-check', '--disable-background-networking', '--disable-component-update',
@@ -83,6 +155,7 @@ const running = child => child && child.exitCode === null && child.signalCode ==
 
 // Ends all of the browser's processes at once: nothing is saved on the way out.
 async function kill(side) {
+  if (side.other) return side.other.end('kill');
   const child = side.child;
   if (!child) return;
   if (running(child)) {
@@ -95,6 +168,7 @@ async function kill(side) {
 
 // Closes the browser as quitting does (it saves), then ends whatever is left of it. False: it did not quit when asked.
 async function stop(side) {
+  if (side.other) return side.other.end('stop').then(() => true);
   const child = side.child;
   if (!child) return true;
   let quit = false;
@@ -118,6 +192,7 @@ async function quit(side) {
 
 // The first start of a data folder, on nothing: the browser marks it. Without the mark no QA switch is honoured.
 async function mark(side) {
+  if (side.other) return;
   await mkdir(side.data, {recursive: true});
   await start(side);
   await until(async () => { try { await access(join(side.data, 'Crescent Sync QA', 'mark')); return true; } catch { return false; } }, `the ${side.name} browser did not mark its data folder`, 60000);
@@ -199,7 +274,8 @@ async function pairWith(side) {
   const secrets = (await lines(hub.secrets)).length, events = (await lines(hub.trace)).length;
   await ask(hub, [{op: 'pair'}]);
   const url = await until(async () => (await lines(hub.secrets)).slice(secrets).find(e => e.event === 'pairing-url')?.url, 'the Hub made no code');
-  await writeFile(side.code, url);
+  if (side.other) await side.other.code(url);
+  else await writeFile(side.code, url);
   await start(side);
   const since = async () => (await lines(hub.trace)).slice(events);
   await until(async () => (await since()).some(e => e.event === 'link-asked'), 'the Hub was never asked');
@@ -208,6 +284,10 @@ async function pairWith(side) {
 }
 
 async function main() {
+  if (process.env.CRESCENT_SYNC_QA_OTHER) {
+    client.other = await reachOther(client, process.env.CRESCENT_SYNC_QA_OTHER, process.env.CRESCENT_SYNC_QA_OTHER_SECRET);
+    console.log(`The joined computer is "${client.other.name}" (${client.other.platform})`);
+  }
   await mark(hub);
   await mark(client);
   await seed(hub);
@@ -244,8 +324,8 @@ async function main() {
     await inStep('the two libraries differ after the join');
     const device = await until(async () => (await hubState())?.devices?.find(d => d.platform), 'the Hub never named the joined computer');
     // With no name typed in Settings the computer is called what its system calls it.
-    const own = hostname();
-    if (device.platform !== 'windows' || /\bmac\b/i.test(device.name) || (Buffer.byteLength(own) <= 64 && device.name !== own)) throw Error('the Hub knows the joined computer as ' + JSON.stringify(device));
+    const own = client.other?.name ?? hostname();
+    if (device.platform !== (client.other ? 'macos' : 'windows') || (!client.other && /\bmac\b/i.test(device.name)) || (Buffer.byteLength(own) <= 64 && device.name !== own)) throw Error('the Hub knows the joined computer as ' + JSON.stringify(device));
     console.log(`     the Hub calls it "${device.name}" (${device.platform})`);
   });
 
@@ -457,7 +537,7 @@ async function main() {
     const now = library(await nodesOf(hub)), lost = only(had, now), more = only(now, had);
     if (lost.length || more.length) throw Error(`damaging ${what} of the ${side.name} browser lost ${JSON.stringify(lost)} and made ${JSON.stringify(more)}`);
   }
-  for (const side of [client, hub]) {
+  for (const side of client.other ? [hub] : [client, hub]) {
     const name = side === hub ? 'the Hub' : 'the joined computer';
     await check(`${name} without its session files loses no pin`, () => damaged(side, 'the session files', () => {}));
     await check(`${name} with a damaged list of pins loses none`, () => damaged(side, 'a part of the saved list', crescent => { for (let i = 0; i < crescent.kept_pins.length; i += 3) delete crescent.kept_pins[i].url; }));
@@ -527,7 +607,7 @@ async function main() {
 }
 
 let closing;
-const close = () => closing ??= Promise.all(sides.map(stop));
+const close = () => closing ??= Promise.all(sides.map(stop)).finally(() => client.other?.leave());
 for (const signal of ['SIGINT', 'SIGTERM', 'SIGBREAK']) process.on(signal, () => close().finally(() => process.exit(130)));
 
 console.log('Run folder: ' + dir);
