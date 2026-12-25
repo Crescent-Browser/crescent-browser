@@ -90,10 +90,10 @@ const unanswered = async key => { const value = (await vault()).settings[key]; r
 // ---- computer A ----
 let browser, driver, session;
 const usual = {used: 2};
-async function startBrowser({without = '', used = usual.used, args = []} = {}) {
+async function startBrowser({without = '', used = usual.used, idle = 9999, args = []} = {}) {
   await rm(join(profileDir, 'DevToolsActivePort'), {force: true});
   browser = launchTestBrowser(binaryA, profileDir, extension, 'Default', ['--crescent-join-hub-qa', '--crescent-join-hub-qa-pair=' + files.code, '--crescent-mac-sync-qa=' + files.trace, '--crescent-mac-sync-qa-edits=' + files.edits,
-    `--crescent-archive-elsewhere-qa-used-seconds=${used}`, ...(without ? ['--crescent-archive-elsewhere-qa-without=' + without] : []), '--headless=new', '--disable-features=MacAppCodeSignClone,DisableLoadExtensionCommandLineSwitch', ...args]);
+    `--crescent-archive-elsewhere-qa-used-seconds=${used}`, `--crescent-archive-elsewhere-qa-idle-seconds=${idle}`, ...(without ? ['--crescent-archive-elsewhere-qa-without=' + without] : []), '--headless=new', '--disable-features=MacAppCodeSignClone,DisableLoadExtensionCommandLineSwitch', ...args]);
   await connect();
   await until(async () => (await events('state')).length > seenStates, 'A synced after its start', 90000);
 }
@@ -101,7 +101,7 @@ let seenStates = 0;
 const events = async name => (await readFile(files.trace, 'utf8').catch(() => '')).split('\n').filter(Boolean).flatMap(l => { try { return [JSON.parse(l)]; } catch { return []; } }).filter(e => e.event === name);
 async function connect() {
   const address = await until(async () => { const text = await readFile(join(profileDir, 'DevToolsActivePort'), 'utf8').catch(() => ''); return text.includes('\n') && text.trim().split('\n'); }, 'the debugger is there', 60000);
-  driver = await connectCDP(`ws://127.0.0.1:${address[0]}${address[1]}`);
+  driver = await until(() => connectCDP(`ws://127.0.0.1:${address[0]}${address[1]}`).catch(() => null), 'the debugger answers', 60000);
   await attach();
 }
 async function attach() {
@@ -110,15 +110,23 @@ async function attach() {
 }
 async function stopBrowser(how = 'stop') { try { driver?.close(); } catch {} await browser[how](); seenStates = (await events('state')).length; await pause(500); }
 async function restart(options) { await stopBrowser(); await startBrowser(options); }
-async function inBrowser(expression, id = session) {
-  const answer = await driver.send('Runtime.evaluate', {expression, awaitPromise: true, returnByValue: true}, id);
+// Asked again when no answer came (a computer that builds something at the same time is slow): so an expression may run twice, unless `once`.
+async function inBrowser(expression, {once = false} = {}) {
+  let answer;
+  for (let attempt = 0; !answer; attempt++) {
+    try { answer = await driver.send('Runtime.evaluate', {expression, awaitPromise: true, returnByValue: true}, session); } catch (error) {
+      if (once || attempt >= 4 || !/timed out|closed/.test(error.message)) throw error;
+      try { driver.close(); } catch {}
+      await connect();
+    }
+  }
   if (answer.exceptionDetails) throw Error(answer.exceptionDetails.exception?.description ?? answer.exceptionDetails.text);
   return answer.result.value;
 }
 const tabs = () => inBrowser('chrome.tabs.query({}).then(l => l.map(t => ({id: t.id, url: t.pendingUrl || t.url, pinned: t.pinned, active: t.active, index: t.index, window: t.windowId})))');
 const isOpen = async url => (await tabs()).some(t => t.url === url);
 async function openTab(url, active = false) {
-  const id = await inBrowser(`chrome.tabs.create({url: ${JSON.stringify(url)}, active: ${active}}).then(t => t.id)`);
+  const id = await inBrowser(`chrome.tabs.query({}).then(l => l.find(t => (t.pendingUrl || t.url) === ${JSON.stringify(url)}) || chrome.tabs.create({url: ${JSON.stringify(url)}, active: ${active}})).then(t => t.id)`);
   await until(async () => (await tabs()).some(t => t.id === id && t.url === url), 'the tab opened');
   return id;
 }
@@ -136,7 +144,7 @@ async function closeWindows() {
   await until(async () => (await events('qa-closed-windows')).length > seen, 'the windows closed');
 }
 const inArchive = async url => { for (const name of await readdir(join(profileDir, 'Default', 'Sessions')).catch(() => [])) if (name.startsWith('Tabs_') && (await readFile(join(profileDir, 'Default', 'Sessions', name))).includes(url)) return true; return false; };
-const reopenArchived = () => inBrowser('chrome.sessions.restore().then(s => s.tab ? (s.tab.url || s.tab.pendingUrl) : null)');
+const reopenArchived = () => inBrowser('chrome.sessions.restore().then(s => s.tab ? (s.tab.url || s.tab.pendingUrl) : null)', {once: true});
 
 async function callIt(folder, name) {  // what a computer is called, as Settings keeps it
   await mkdir(join(folder, SHARE[0]), {recursive: true, mode: 0o700});
@@ -374,16 +382,54 @@ const scenarios = {
     record('lose_more', 'a page with a download under way is kept', await answered(b.key) === 'refused:unsaved' && await isOpen(gets.url), (await vault()).settings[b.key]?.answer);
     del(a.key); del(b.key);
   },
+  async left() {
+    // Looked at for longer than the rule's time, and left just now, by somebody who is at the computer.
+    await restart({used: 14, idle: 0});
+    const t = await listed(page());
+    await inBrowser(`chrome.tabs.update(${t.id}, {active: true})`);
+    await pause(17000);
+    await openTab(page(), true);
+    const a = ask(t.row);
+    record('left', 'a page left just now is in use, however long ago it was opened', await answered(a.key) === 'refused:used' && await isOpen(t.url));
+    del(a.key);
+    await pause(16000);
+    const b = ask(t.row);
+    record('left', 'and is archived when nobody went back to it', await answered(b.key) === 'done' && !(await isOpen(t.url)));
+    del(b.key);
+    // The page in front, with somebody there.
+    const front = await listed(page());
+    await inBrowser(`chrome.tabs.update(${front.id}, {active: true})`);
+    await pause(17000);
+    const c = ask(front.row);
+    record('left', 'a page in front of somebody is in use', await answered(c.key) === 'refused:used' && await isOpen(front.url));
+    del(c.key);
+  },
+  async back() {
+    // With the rule's real five minutes: a tab that came back with its window, or with the browser, is not in use.
+    await restart();
+    const t = await listed(page()), u = await listed(page());
+    await openTab(page(), true);
+    await restart({used: 300});
+    const a = ask(t.row);
+    record('back', 'archived right after a start, with the real five minutes', await answered(a.key) === 'done' && !(await isOpen(t.url)), (await vault()).settings[a.key]?.answer);
+    del(a.key);
+    await closeWindows();
+    await pause(2000);
+    const b = ask(u.row);
+    await pause(5000);
+    await operation({op: 'open-window', profile: await localFolder()});
+    record('back', 'and right after its window opened again', await answered(b.key) === 'done' && !(await isOpen(u.url)), (await vault()).settings[b.key]?.answer);
+    del(b.key);
+  },
   async last() {
     await restart();
     const t = await listed(page());
     for (const other of await tabs()) if (other.id !== t.id && !other.pinned) await inBrowser(`chrome.tabs.remove(${other.id})`);
     await pause(3000);
     const windows = new Set((await tabs()).map(x => x.window)).size, r = ask(t.row);
-    // (the tab in front: archived when nobody has used this computer for a moment)
-    const said = await answered(r.key, 60000).catch(() => null);
+    const said = await answered(r.key).catch(() => null);
     const left = await tabs();
-    record('last', 'the last tab in front is archived, or kept because it is in use', said === 'done' ? !(await isOpen(t.url)) : said === 'refused:used' && await isOpen(t.url), said);
+    record('last', 'the last tab, in front of nobody, is archived', said === 'done' && !(await isOpen(t.url)), said);
     record('last', 'and its window stays', new Set(left.map(x => x.window)).size === windows, `${left.length} tabs left`);
     del(r.key);
   },

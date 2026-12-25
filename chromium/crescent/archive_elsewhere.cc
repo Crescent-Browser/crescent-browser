@@ -149,8 +149,8 @@ void Trace([[maybe_unused]] base::DictValue event) {
 
 int64_t NowSinceEpoch() { return base::Time::Now().InMillisecondsSinceUnixEpoch(); }
 
-// Test builds on a throwaway keychain only: a safety rule taken out, to show that a test needs it (--crescent-archive-elsewhere-qa-without=age,used), and a shorter "used a moment ago"
-// (--crescent-archive-elsewhere-qa-used-seconds=2).
+// Test builds on a throwaway keychain only: a safety rule taken out, to show that a test needs it (--crescent-archive-elsewhere-qa-without=age,used), a shorter "used a moment ago"
+// (--crescent-archive-elsewhere-qa-used-seconds=2), and how long nobody has touched the computer (--crescent-archive-elsewhere-qa-idle-seconds=0).
 std::string QaValue([[maybe_unused]] const char* name) {
 #if !defined(OFFICIAL_BUILD)
   const base::CommandLine* command_line = base::CommandLine::ForCurrentProcess();
@@ -170,6 +170,10 @@ sync::ArchiveRules Rules() {
 int64_t UsedMs() {
   int seconds = 0;
   return base::StringToInt(QaValue("crescent-archive-elsewhere-qa-used-seconds"), &seconds) && seconds >= 0 ? seconds * 1000LL : sync::kArchiveUsedMs;
+}
+int IdleSeconds() {
+  int seconds = 0;
+  return base::StringToInt(QaValue("crescent-archive-elsewhere-qa-idle-seconds"), &seconds) && seconds >= 0 ? seconds : ui::CalculateIdleTime();
 }
 
 // ---- The tab a request names ----
@@ -203,13 +207,40 @@ std::string WhatWouldBeLost(tabs::TabInterface* tab) {
   return std::string();
 }
 
+// When each page was last in front of a window on the screen with somebody at the computer, by the tab's identity. The times the browser keeps are of when a page was shown, which says nothing of
+// one that was read for an hour and left just now; and a tab that comes back with its window is not in use.
+class InFront {
+ public:
+  static InFront& Get() {
+    static base::NoDestructor<InFront> in_front;
+    return *in_front;
+  }
+  // Looks at the windows as they are now.
+  void Note() {
+    const int64_t now = NowSinceEpoch(), touched = now - IdleSeconds() * 1000LL;
+    std::erase_if(last_, [&](const auto& entry) { return entry.second < now - UsedMs(); });
+    if (touched < now - UsedMs()) return;
+    ForEachCurrentBrowserWindowInterfaceOrderedByActivation([&](BrowserWindowInterface* window) {
+      const ui::BaseWindow* shown = window->GetWindow();
+      tabs::TabInterface* tab = window->GetProfile()->IsRegularProfile() && shown && shown->IsVisible() && !shown->IsMinimized() ? window->GetActiveTabInterface() : nullptr;
+      if (tab) last_[TabArchiveIdentity(tab->GetContents())] = touched;
+      return true;
+    });
+  }
+  int64_t Last(const std::string& identity) const {
+    const auto entry = last_.find(identity);
+    return entry == last_.end() ? 0 : entry->second;
+  }
+
+ private:
+  friend class base::NoDestructor<InFront>;
+  InFront() = default;
+  std::map<std::string, int64_t> last_;
+};
+
 bool UsedLately(tabs::TabInterface* tab) {
-  const int64_t now = NowSinceEpoch(), period = UsedMs();
-  const int64_t last = std::max(TabViewedMs(tab->GetContents()).value_or(0), tab->GetLastActiveTime().InMillisecondsSinceUnixEpoch());
-  if (last > now - period) return true;
-  // The page in front of a window that is on screen is in use while somebody is at the computer.
-  const ui::BaseWindow* window = tab->GetBrowserWindowInterface()->GetWindow();
-  return tab->IsActivated() && window && window->IsVisible() && !window->IsMinimized() && ui::CalculateIdleTime() * 1000LL < period;
+  InFront::Get().Note();
+  return std::max(TabViewedMs(tab->GetContents()).value_or(0), InFront::Get().Last(TabArchiveIdentity(tab->GetContents()))) > NowSinceEpoch() - UsedMs();
 }
 
 struct Found {
@@ -399,6 +430,7 @@ class ArchiveElsewhere {
       ++run_;  // (an answer that never came: a later one is not this pass's any more)
       asking_ = false;
     }
+    InFront::Get().Note();
     const base::Time now = base::Time::Now();
     if (std::erase_if(notes_, [now](const auto& note) { return now - note.second.said >= (note.second.going ? kGoingShown : kNoteShown); }) > 0) Changed();
     const Place place = WhereThisComputerStands();
