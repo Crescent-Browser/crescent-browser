@@ -10,6 +10,7 @@
 import {execFileSync, spawn} from 'node:child_process';
 import {randomUUID} from 'node:crypto';
 import {cp, mkdtemp, mkdir, readFile, readdir, rm, stat, writeFile} from 'node:fs/promises';
+import {createServer as createHttpServer} from 'node:http';
 import {createServer} from 'node:net';
 import {networkInterfaces, tmpdir} from 'node:os';
 import {join} from 'node:path';
@@ -30,6 +31,11 @@ const dir = await mkdtemp(join(tmpdir(), 'crescent-account-launch-'));
 const files = {code: join(dir, 'code.txt'), trace: join(dir, 'trace.jsonl'), edits: join(dir, 'edits.json'), tree: join(dir, 'hub-tree.json')};
 const profileDir = join(dir, 'profile');
 const results = [];
+// Pages of this computer's own: the account Profile's Today tabs, which must be there however it was loaded.
+const site = createHttpServer((req, res) => res.writeHead(200, {'content-type': 'text/html'}).end(`<!doctype html><title>${req.url}</title>`));
+await new Promise(r => site.listen(0, '127.0.0.1', r));
+const todayOrigin = `http://127.0.0.1:${site.address().port}/today/`;
+const todayOpen = async () => (await targets()).filter(t => t.url.startsWith(todayOrigin)).map(t => t.url.slice(todayOrigin.length)).sort().join();
 const record = (what, ok, more = '') => { results.push(!!ok); console.log(`${ok ? 'OK  ' : 'FAIL'} ${what}${more ? ' (' + more + ')' : ''}`); };
 async function until(check, why, ms = 90000, step = 500) {
   const deadline = Date.now() + ms;
@@ -135,6 +141,15 @@ try {
   await pause(20000);
   const second = await folderOf(1);
   record('the second Profile of the library is a Profile here', !!second && second !== 'Default', String(second));
+  {
+    const version = await (await fetch(`http://127.0.0.1:${await port()}/json/version`)).json();
+    const cdp = await connectCDP(version.webSocketDebuggerUrl);
+    const context = (await cdp.send('Target.getTargets')).targetInfos.find(t => t.type === 'page' && t.url.startsWith('chrome://crescent-welcome'))?.browserContextId;
+    for (const n of [1, 2, 3]) await cdp.send('Target.createTarget', {url: todayOrigin + n, ...(context ? {browserContextId: context} : {})});
+    cdp.close();
+    await pause(5000);
+    record('three Today pages opened in the account\'s Profile', await todayOpen() === '1,2,3', await todayOpen());
+  }
   await quit();
   // (Welcome's later pages are not the point: mark it done, as the person finishing it does.)
   for (const folder of ['Default', second]) {
@@ -208,6 +223,8 @@ try {
   command([create(`${H[0]}_${randomUUID()}`, 'pin', lib[0].space, 'nother', {url: 'https://example.com/from-hub/work', title: 'work'})]);
   const work = await waited(async () => (await lastState())?.nodes.some(n => n.url === 'https://example.com/from-hub/work'), 90000);
   record('the account\'s own Profile gets its changes once a window of it opens', work !== null, work === null ? '' : work + ' s');
+  await pause(3000);
+  record('... and its Today pages are back, though it was loaded with no window', await todayOpen() === '1,2,3', await todayOpen());
   await quit();
 
   // ---- 3. two Profiles signed in to the same account ----
@@ -248,5 +265,6 @@ try {
   try { await browser?.stop(); } catch {}
   try { hubSay('quit'); await pause(500); hub?.kill('SIGTERM'); } catch {}
   await accounts.close();
+  site.close();
   process.exit(results.every(Boolean) ? 0 : 1);
 }

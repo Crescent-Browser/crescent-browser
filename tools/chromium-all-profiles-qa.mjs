@@ -418,7 +418,7 @@ async function resume() {
   await rm(files.trace, {force: true});
   await startBrowser();
   measures.firstWindowMs = await pendingFirst;
-  await until(async () => { const s = await lastState(); return s && s.nodes.some(n => n.id === lib[3].pins.at(-1)) && s.nodes.some(n => n.id === lib[0].pins.at(-1)); }, 'the library is here again', 300000, 2000);
+  await until(async () => { const s = await lastState(); return s && s.nodes.some(n => n.id === lib[3].pins[0]) && s.nodes.some(n => n.id === lib[0].pins[0]); }, 'the library is here again', 300000, 2000);
   for (let k = 0; k < 4; k++) lib[k].local = await folderOf(k);
   measures.rssAfterSetupMb = rssMb();
   const first = [...(await hubLive()).trash];
