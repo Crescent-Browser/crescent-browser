@@ -223,12 +223,13 @@ const keeps = {
     await openTab(page(), true);  // (looked at a moment ago, and not in front now)
     return {...t, ...ask(t.row), answer: 'refused:used'};
   },
-  async ready() {
+  async ready(without) {
     const t = await listed(page());
     await closeWindows();
     await pause(2000);
-    const r = ask(t.row);
-    await pause(12000);
+    const looks = (await events('archive-request')).length, r = ask(t.row);
+    if (without) await answered(r.key, 60000).catch(() => null);
+    else await until(async () => (await events('archive-request')).slice(looks).filter(e => e.step === 'wait').length > 1, 'A looked at the request, twice', 60000);
     const waits = await unanswered(r.key);
     await operation({op: 'open-window', profile: await localFolder()});
     await pause(3000);
@@ -247,20 +248,23 @@ const keeps = {
     put(r.key, r.value);  // the same request again
     return {...t, ...r, answer: 'done', replay: true};
   },
-  async fresh() {
+  async fresh(without) {
     // A has the request but cannot act yet (no window). It is taken back while A cannot reach the Hub; then a window opens.
     const t = await listed(page());
     await closeWindows();
-    const r = ask(t.row);
-    await pause(9000);
+    const looks = async () => (await events('archive-request')).length, before = await looks(), r = ask(t.row);
+    await until(async () => (await looks()) > before, 'A has the request', 60000);
     await stopHub();
     startHub(await freePort());
     await pause(1500);
     del(r.key);
     await until(async () => (await vault()).settings[r.key] === undefined, 'the request was taken back');
+    const away = await looks();
     await operation({op: 'open-window', profile: await localFolder()});
-    await pause(12000);
     await attach().catch(() => {});
+    if (without) await until(async () => !(await isOpen(t.url)), 'the tab closed', 60000).catch(() => {});
+    // (it saw the tab, and that it would have to ask the Hub first)
+    else await until(async () => (await events('archive-request')).slice(away).some(e => e.step === 'archive' && !e.fresh), 'A looked at the request with its window there', 60000);
     return {...t, ...r, answer: undefined, offline: true};
   },
   async one() { throw Error('played apart'); },
@@ -277,7 +281,7 @@ async function keep(name) {
     const label = without ? `without the rule` : 'as built';
     await restart({without, used: name === 'used' ? 600 : usual.used});
     let t;
-    try { t = await keeps[name](); } catch (error) { record(name, `${label}: the situation was made`, false, String(error.message).slice(0, 200)); continue; }
+    try { t = await keeps[name](without); } catch (error) { record(name, `${label}: the situation was made`, false, String(error.message).slice(0, 200)); continue; }
     try {
       if (name === 'ready') {
         // It waits, and is carried out when the window is back. Without the rule it is answered while the Profile cannot be looked at.

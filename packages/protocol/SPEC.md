@@ -409,7 +409,7 @@ client that does not do this (the phones, an older desktop) keeps the records, p
   2. No tab has the id: `refused:gone`. More than one tab of the browser has it: `refused:twice`.
   3. The tab is a pin or a Favorite: `refused:pinned`. In a split view: `refused:split`. Otherwise not a Today tab of the computer: `refused:kept`.
   4. The hash of the address the holder publishes for the tab now is not `url_hash`: `refused:moved`.
-  5. The page has something to lose (typed text, sound, a capture or a call, a download, a page that may ask before it is left, whatever else keeps the browser from unloading it): `refused:unsaved`. It was used in the last **5 minutes**: `refused:used`.
+  5. The page has something to lose (typed text, sound, a capture or a call, a download, a page that may ask before it is left, whatever else keeps the browser from unloading it): `refused:unsaved`. It was used in the last **5 minutes** (opened then, or in front of somebody at the computer; not merely brought back with its window): `refused:used`.
   6. The Archive cannot take it: `refused:kept`. Else it is closed **into the Archive of that computer**, and only once it is gone is the answer `done`. A tab that stays all the same is `refused:kept`, and is not tried again.
 - **The answer** is the holder's put of the whole record. It is also written when the request was taken back while the holder acted (the page is closed: the person is to know). The one who asked shows it, deletes the record, and after `done` lists the page in its own Archive too.
   **A record that is gone is never an answer.** A request with no answer changes nothing on the computer that asked.
