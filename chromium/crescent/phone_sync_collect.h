@@ -319,8 +319,8 @@ struct MovedSpace {
   // own ids say by then (a Space that goes A, B, A has no binding left to look at). Empty for a move whose ids could not be read: the transfer then looks at the ids as they are.
   std::map<std::string, std::string> hubs;
   // On a computer that joined a Hub: the folder of the pairing whose ids these are (replica_slots.h), looked up when the move began, so that they never go into another pairing's. "" for a Hub's own, and when no
-  // pairing was known.
-  std::string pairing;
+  // pairing was known. `pairing_hub`: which Hub it was paired with then (the folder's "account" file), "" for one without an account.
+  std::string pairing, pairing_hub;
 };
 // Fills `moved.hubs` from `ids` as they are now: the Hub id of the Space, its folders and its pins in the old Profile.
 void ResolveMovedHubs(MovedSpace* moved, const NodeIds& ids);
@@ -363,6 +363,13 @@ enum class KeptMoves { kKept, kNotKept, kLost, kUnreadable };
 // (`recorded`), when it is still there (`recorded_there`); else the one in use (`in_use`: open, or the signed-in account's); else, with nobody signed in, the only one on this computer that has ids (`with_ids`).
 std::optional<std::string> PairingOfAMove(const std::string& recorded, bool recorded_there, const std::optional<std::string>& in_use, bool signed_in, const std::vector<std::string>& with_ids);
 KeptMoves KeepMovedSpacesIn(const base::FilePath& ids_file, const base::FilePath& record_file, const std::vector<MovedSpace>& moves);
+// The moves put into the ids `text` (as they are in memory, with a Hub running) and written to `file`, in one go with their claims: `begun` says which were not given up, and `saved` whether the file, read back, holds
+// those. A folder that is not there (the Hub has moved away) is not made again. Blocks.
+struct WrittenMoves {
+  std::vector<bool> begun;
+  bool saved = false;
+};
+WrittenMoves WriteMovedSpaces(const base::FilePath& file, const std::string& text, const std::vector<MovedSpace>& moves, const std::vector<std::shared_ptr<MoveClaim>>& claims);
 // A small file of the sync data (removals.json: what has come of the person's deletions) goes with the Hub when it moves from one computer to another within the same vault: the whole file, kept as it is. True
 // when `from_folder` has none, or it was written to `to_folder` and reads back the same; false when it is there and cannot be read or written (the move waits). A file of another vault does no harm (the ledger
 // ignores it). Blocks.

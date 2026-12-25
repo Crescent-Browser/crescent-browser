@@ -783,6 +783,7 @@ MovedSpace ReversedMove(const MovedSpace& moved) {
   back.space_to = moved.space_from;
   back.pins = moved.pins;
   back.pairing = moved.pairing;
+  back.pairing_hub = moved.pairing_hub;
   const auto hub = [&](const std::string& was, const std::string& now) {
     if (const auto found = moved.hubs.find(was); found != moved.hubs.end()) back.hubs[now] = found->second;
   };
@@ -836,6 +837,7 @@ std::string MovedSpaceToJson(const MovedSpace& moved) {
                              .Set("pins", std::move(pins))
                              .Set("hubs", std::move(hubs));
   if (!moved.pairing.empty()) dict.Set("pairing", moved.pairing);
+  if (!moved.pairing_hub.empty()) dict.Set("pairing_hub", moved.pairing_hub);
   std::string out;
   base::JSONWriter::Write(dict, &out);
   return out;
@@ -873,9 +875,10 @@ std::optional<MovedSpace> MovedSpaceFromJson(std::string_view text) {
       moved.hubs[raw] = hub.GetString();
     }
   }
-  if (const base::Value* pairing = dict->Find("pairing")) {
-    if (!pairing->is_string()) return std::nullopt;
-    moved.pairing = pairing->GetString();
+  for (auto [key, out] : {std::pair("pairing", &moved.pairing), std::pair("pairing_hub", &moved.pairing_hub)}) {
+    const base::Value* value = dict->Find(key);
+    if (value && !value->is_string()) return std::nullopt;
+    if (value) *out = value->GetString();
   }
   return moved;
 }
@@ -1036,6 +1039,20 @@ std::optional<std::string> PairingOfAMove(const std::string& recorded, bool reco
 KeptMoves KeepMovedSpacesIn(const base::FilePath& ids_file, const base::FilePath& record_file, const std::vector<MovedSpace>& moves) {
   if (const KeptMoves ids = IdsOnDisk(ReadIdsFile(ids_file), record_file); ids != KeptMoves::kKept) return ids;
   return KeepMovedSpacesInFile(ids_file, moves) ? KeptMoves::kKept : KeptMoves::kNotKept;
+}
+
+WrittenMoves WriteMovedSpaces(const base::FilePath& file, const std::string& text, const std::vector<MovedSpace>& moves, const std::vector<std::shared_ptr<MoveClaim>>& claims) {
+  WrittenMoves out;
+  std::optional<NodeIds> ids = NodeIds::Read(text);
+  std::vector<MovedSpace> written;
+  for (size_t i = 0; i < moves.size(); ++i) {
+    out.begun.push_back(!claims[i] || claims[i]->begun() || claims[i]->Begin());
+    if (!out.begun.back() || !ids) continue;
+    KeepMovedSpace(moves[i], &*ids);
+    written.push_back(moves[i]);
+  }
+  out.saved = ids && !written.empty() && base::DirectoryExists(file.DirName()) && WriteIdsFile(file, ids->Serialize()) && IdsFileHolds(file, written);
+  return out;
 }
 
 bool CarrySyncFile(const base::FilePath& from_folder, const base::FilePath& to_folder, const char* name) {

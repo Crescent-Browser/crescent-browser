@@ -1579,20 +1579,18 @@ void MacSync::RunBetweenRounds() {
 }
 
 namespace {
-// The pairing in use on this computer, as its folder's name: the open one, else (it opens only once the account service has answered) the one saved for the account that is signed in. nullopt: none is known.
+// The pairing in use on this computer, as its folder's name: the open one, else (it opens only once the account service has answered) the one saved for the account that is signed in. nullopt: none is known, or
+// several Profiles are signed in, and none of theirs is synced (SignedInProfile).
 std::optional<std::string> PairingInUse() {
   auto* join = DesktopSyncJoin::Get();
   if (join->launched()) return join->ClientDirectory().BaseName().MaybeAsASCII();
   auto* manager = g_browser_process->profile_manager();
-  if (!manager) return std::nullopt;
-  for (const base::FilePath& path : cloud::CloudAccount::SignedInPaths()) {
-    Profile* profile = manager->GetProfileByPath(path);
-    auto* account = profile ? cloud::CloudAccount::ForProfile(profile) : nullptr;
-    if (!account) continue;
-    const cloud::SlotRef saved = cloud::AccountSlot(g_browser_process->local_state(), account->AccountId(), {}, {});
-    if (cloud::IsMine(saved.kind)) return saved.slot.folder;
-  }
-  return std::nullopt;
+  const std::vector<base::FilePath> paths = cloud::CloudAccount::SignedInPaths();
+  Profile* profile = manager && paths.size() == 1 ? manager->GetProfileByPath(paths[0]) : nullptr;
+  auto* account = profile ? cloud::CloudAccount::ForProfile(profile) : nullptr;
+  if (!account) return std::nullopt;
+  const cloud::SlotRef saved = cloud::AccountSlot(g_browser_process->local_state(), account->AccountId(), {}, {});
+  return cloud::IsMine(saved.kind) ? std::make_optional(saved.slot.folder) : std::nullopt;
 }
 
 // What is known on the UI sequence of whose ids a move is about.
@@ -1604,18 +1602,26 @@ struct PairingKnown {
 // phone_sync::PairingOfAMove with what is on disk. Blocks.
 std::optional<std::string> PairingOf(const std::string& recorded, const PairingKnown& known) {
   std::vector<std::string> with_ids;
-  base::FileEnumerator folders(known.user_data, /*recursive=*/false, base::FileEnumerator::DIRECTORIES);
-  for (base::FilePath folder = folders.Next(); !folder.empty(); folder = folders.Next()) {
-    const std::string name = folder.BaseName().MaybeAsASCII();
-    if (cloud::IsClientFolderName(name) && (base::PathExists(folder.AppendASCII(kIdsFile)) || base::PathExists(folder.AppendASCII(kPublishedFile)))) with_ids.push_back(name);
+  if (recorded.empty() && !known.in_use && !known.signed_in) {
+    base::FileEnumerator folders(known.user_data, /*recursive=*/false, base::FileEnumerator::DIRECTORIES);
+    for (base::FilePath folder = folders.Next(); !folder.empty(); folder = folders.Next()) {
+      const std::string name = folder.BaseName().MaybeAsASCII();
+      if (cloud::IsClientFolderName(name) && (base::PathExists(folder.AppendASCII(kIdsFile)) || base::PathExists(folder.AppendASCII(kPublishedFile)))) with_ids.push_back(name);
+    }
   }
   // (a name that is no pairing folder's is not one this wrote: nothing outside those folders is looked at)
   const bool there = cloud::IsClientFolderName(recorded) && base::DirectoryExists(known.user_data.AppendASCII(recorded));
   return phone_sync::PairingOfAMove(recorded, there, known.in_use, known.signed_in, with_ids);
 }
+// The Hub the pairing in `dir` is with (DesktopSyncJoin writes it there), "" for one without an account. Blocks.
+std::string HubOfPairing(const base::FilePath& dir) {
+  std::string hub;
+  return base::ReadFileToStringWithMaxSize(dir.AppendASCII("account"), &hub, 64) ? hub : std::string();
+}
 struct KeptIn {
   phone_sync::KeptMoves kept = phone_sync::KeptMoves::kLost;
   bool given_up = false;
+  bool other_hub = false;  // the pairing is with another Hub than when the move began
   std::string pairing;
 };
 }  // namespace
@@ -1630,6 +1636,7 @@ void MacSync::ResolveMovedSpace(phone_sync::MovedSpace moved, base::OnceCallback
               if (!pairing || pairing->empty()) return moved;
               const base::FilePath dir = known.user_data.AppendASCII(*pairing);
               moved.pairing = *pairing;  // (also when its ids cannot be read now: the transfer looks at them there)
+              moved.pairing_hub = HubOfPairing(dir);
               phone_sync::ResolveMovedHubsIn(dir.AppendASCII(kIdsFile), dir.AppendASCII(kPublishedFile), &moved);
               return moved;
             }, PairingKnown{.user_data = open.DirName()}, std::move(moved)), std::move(then));
@@ -1656,13 +1663,16 @@ void MacSync::NoteMovedSpace(phone_sync::MovedSpace moved, base::OnceCallback<vo
               } else {
                 const base::FilePath dir = known.user_data.AppendASCII(*pairing);
                 out.pairing = *pairing;
+                // The same folder, paired with another Hub since: the ids looked up then may be the other Hub's. What the ids say now is asked instead, as for a move that began without them.
+                out.other_hub = !moved.pairing.empty() && moved.pairing_hub != HubOfPairing(dir);
+                if (out.other_hub) moved.hubs.clear();
                 out.kept = phone_sync::KeepMovedSpacesIn(dir.AppendASCII(kIdsFile), dir.AppendASCII(kPublishedFile), {moved});
               }
               return out;
             }, PairingKnown{.user_data = open.DirName()}, moved, std::move(claim)),
             base::BindOnce([](base::WeakPtr<MacSync> self, phone_sync::MovedSpace moved, base::OnceCallback<void(IdsTransfer)> done, KeptIn out) {
               const bool in_use = !out.pairing.empty() && PairingInUse() == out.pairing;
-              if (self && out.kept == phone_sync::KeptMoves::kKept && in_use) phone_sync::KeepMovedSpace(moved, &self->ids_cache_);  // (what looks at the browser before the next round)
+              if (self && out.kept == phone_sync::KeptMoves::kKept && in_use && !out.other_hub) phone_sync::KeepMovedSpace(moved, &self->ids_cache_);  // (what looks at the browser before the next round)
               if (!done) return;
               if (out.given_up) return std::move(done).Run(IdsTransfer::kNoAnswer);
               switch (out.kept) {

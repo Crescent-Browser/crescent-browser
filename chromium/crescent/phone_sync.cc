@@ -2256,33 +2256,45 @@ void PhoneSync::ApplyMovedSpaces(bool ids_unreadable) {
   }
   std::erase_if(pending_moves_, [](const PendingMove& pending) { return pending.claim && pending.claim->given_up(); });
   if (node_ids_loaded_) {
-    // Claimed on the sequence that writes the ids, when it gets there: one that is stuck lets the move be given up in time, and nothing of it is written later.
-    std::vector<std::shared_ptr<MoveClaim>> claims;
-    for (const PendingMove& pending : pending_moves_) {
-      if (pending.claim && !pending.claim->begun()) claims.push_back(pending.claim);
-    }
-    if (!claims.empty()) {
-      if (std::exchange(asking_claims_, true)) return;
-      runner_->PostTaskAndReply(FROM_HERE, base::BindOnce([](std::vector<std::shared_ptr<MoveClaim>> claims) { for (const std::shared_ptr<MoveClaim>& claim : claims) claim->Begin(); }, std::move(claims)),
-                                base::BindOnce(
-                                    [](base::WeakPtr<PhoneSync> self) {
-                                      if (!self) return;
-                                      self->asking_claims_ = false;
-                                      self->ApplyMovedSpaces();
-                                    },
-                                    weak_factory_.GetWeakPtr()));
-      return;
-    }
+    if (writing_moves_ || pending_moves_.empty()) return;
+    // Claimed and written in one task on the sequence, when it gets there: one that is stuck lets the move be given up in time, and nothing of it is written later. The ids in memory take the moves once
+    // the file has them (nothing is sent or applied meanwhile: a Space moves).
+    writing_moves_ = true;
     std::vector<MovedSpace> moves;
+    std::vector<std::shared_ptr<MoveClaim>> claims;
     std::vector<base::OnceCallback<void(IdsTransfer)>> dones;
     for (PendingMove& pending : std::exchange(pending_moves_, {})) {
-      KeepMovedSpace(pending.moved, &node_ids_);
       moves.push_back(std::move(pending.moved));
+      claims.push_back(std::move(pending.claim));
       dones.push_back(std::move(pending.done));
     }
-    if (moves.empty()) return;
-    SaveNodeIds();  // posted to the sequence; the check below is posted after it, so it reads what was written
-    runner_->PostTaskAndReplyWithResult(FROM_HERE, base::BindOnce(&SavedMoves, Directory().AppendASCII(kIdsFile), moves), base::BindOnce(&RunAll, std::move(dones)));
+    runner_->PostTaskAndReplyWithResult(
+        FROM_HERE, base::BindOnce(&WriteMovedSpaces, Directory().AppendASCII(kIdsFile), node_ids_.Serialize(), moves, std::move(claims)),
+        base::BindOnce(
+            [](base::WeakPtr<PhoneSync> self, uint64_t revision, std::vector<MovedSpace> moves, std::vector<base::OnceCallback<void(IdsTransfer)>> dones, WrittenMoves written) {
+              if (!self) return;
+              self->writing_moves_ = false;
+              std::vector<MovedSpace> kept;
+              std::vector<base::OnceCallback<void(IdsTransfer)>> waiting;  // (of one given up, nobody waits)
+              for (size_t i = 0; i < moves.size(); ++i) {
+                if (!written.begun[i]) continue;
+                kept.push_back(std::move(moves[i]));
+                waiting.push_back(std::move(dones[i]));
+              }
+              const bool as_written = self->node_ids_loaded_ && self->node_ids_.revision() == revision;
+              if (written.saved && self->node_ids_loaded_) {
+                for (const MovedSpace& moved : kept) KeepMovedSpace(moved, &self->node_ids_);
+              }
+              if (!written.saved || as_written || !self->node_ids_loaded_) {
+                RunAll(std::move(waiting), written.saved ? IdsTransfer::kSaved : IdsTransfer::kNotSaved);
+              } else {
+                // Something else was bound meanwhile, and may have been written over it: both are written, and read back.
+                self->SaveNodeIds();
+                self->runner_->PostTaskAndReplyWithResult(FROM_HERE, base::BindOnce(&SavedMoves, self->Directory().AppendASCII(kIdsFile), std::move(kept)), base::BindOnce(&RunAll, std::move(waiting)));
+              }
+              self->ApplyMovedSpaces();  // (those that came meanwhile)
+            },
+            weak_factory_.GetWeakPtr(), node_ids_.revision(), moves, std::move(dones)));
     return;
   }
   if (view_.kind == View::Kind::kOff || view_.kind == View::Kind::kError) {
@@ -4819,6 +4831,10 @@ void PhoneSync::OnHubLinkLook(bool tree_ok, std::map<std::string, crescent::sync
   }
   if (stopping_) {
     finish(true, false);
+    return;
+  }
+  if (SpaceMoveUnderWay()) {  // (it began while this looked: no step of a link is made until it has ended)
+    finish(true, true);
     return;
   }
   if (!tree_ok) {
