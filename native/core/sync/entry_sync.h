@@ -49,6 +49,11 @@ std::string EntryFileName(const EntryKey& key);
 // "appearance.tab_size": the settings that sync, and no others. All of them only change how Crescent looks. A key added to the settings map does not sync until it is added here.
 const std::vector<std::string>& SyncedSettings();
 
+// What a widget and a mode may hold to travel (SPEC 6.15); true for every other kind. A widget can run a program, so it travels only as a mod's line (`source` begins with "mod:") or hidden,
+// and never with `exec`. A mode travels only when it sets nothing but SyncedSettings and each of its widgets may travel. This is the one place that says so: ReadEntryRow and EntryOpsAllowed
+// ask it, so a row with another value is unsupported and is never sent, and the plan asks it for its reason.
+bool EntryMayTravel(EntryKind kind, const Json& value);
+
 // The version of an entry: the hex SHA-256 of the canonical JSON of its value, kEntryDeleted for a deletion, empty for "not there".
 inline constexpr char kEntryDeleted[] = "deleted";
 // Only as a base: the entry was here and was synced, and which version the two sides last had in common is not known (an answer or a write was cut short). Any difference is asked, and so is
@@ -60,8 +65,8 @@ std::string EntryVersion(const Crypto& crypto, std::string_view canonical_value)
 std::optional<Json> EntryRow(std::string_view canonical_value);
 // {"v":1,"deleted":true,"hash":..}. `version`: the version that is deleted, a hash.
 std::optional<Json> EntryDeletionRow(const std::string& version);
-// What a row counts for in the synced state (SPEC 6.8), with scope "all".
-int64_t EntryRowBytes(const std::string& key, const Json& row);
+// What a row counts for in the synced state (SPEC 6.8). One that is sent has the scope "all"; one that is there may have another, or none (empty).
+int64_t EntryRowBytes(const std::string& key, const Json& row, std::string_view scope = "all");
 
 struct EntryRecord {
   enum class Kind {
@@ -73,7 +78,7 @@ struct EntryRecord {
   Kind kind = Kind::kNone;
   std::string version;  // kLive: of `value`; kDeleted: kEntryDeleted
   std::string value;    // kLive: canonical JSON
-  int64_t bytes = 0;    // what the row counts for
+  int64_t bytes = 0;    // what the row counts for, with its own scope
   // The rest is not in the row; the replica knows it (entry_rows.h). What is not filled in is not known, and is never taken for "none": the plan then asks, or holds.
   int64_t seq = 0;              // the journal number of the row's last write, or of the state it was loaded with; 0: not known. An answer is not carried out then
   // The command of this computer's for it that has not come back from the Hub, by the name of its attempt (EntrySent::attempt, which the replica keeps with the command); empty: none waits.
@@ -89,14 +94,14 @@ struct EntryRecord {
   // The last command of this computer's for it was taken back before it had an effect: a row that is as it was does not say then that the command was dropped by a full vault.
   bool taken_back = false;
 };
-// One row. Never throws: what is not one of the two shapes is kUnsupported. `scope`: the row's.
+// One row. Never throws: what is not one of the two shapes, or may not travel, is kUnsupported. `scope`: the row's.
 EntryRecord ReadEntryRow(const Crypto& crypto, const std::string& key, const Json& value, std::string_view scope);
 
 // ---- The command ----
 
 // {"actor":..,"ops":[one put]}.
 Json EntryCommand(const std::string& key, Json row);
-// What a joined computer may send of entry rows: exactly one op, a put on `settings` with a key ParseEntryKey knows, scope "all" and one of the two shapes, within the size. A mixture, a
+// What a joined computer may send of entry rows: exactly one op, a put on `settings` with a key ParseEntryKey knows, scope "all" and one of the two shapes, with a value that may travel, within the size. A mixture, a
 // second op and a collection.delete are refused whole. The guard of DesktopReplica asks it before a queued command goes out, and `entryCommand` (entry_rows.h) before one is made.
 bool EntryOpsAllowed(const Json& ops);
 
@@ -150,6 +155,7 @@ struct EntryHere {
 inline constexpr char kEntryHasMistake[] = "HAS_MISTAKE";        // the reader refuses it, or canonical JSON cannot hold it
 inline constexpr char kEntryNamesProgram[] = "NAMES_PROGRAM";    // for rules and menus (row 6)
 inline constexpr char kEntryHoldsSecret[] = "HOLDS_SECRET";      // for the scanner's answer (row 6): the adapter sets it when LooksLikeSecret is true of a string of the entry
+inline constexpr char kEntryStaysHere[] = "STAYS_HERE";          // a widget or a mode that does not travel (EntryMayTravel)
 inline constexpr char kEntryTooLarge[] = "TOO_LARGE";
 inline constexpr char kEntryVaultFull[] = "VAULT_FULL";          // past the cap, or a command that did not take
 inline constexpr char kEntryNewerRecord[] = "NEWER_RECORD";      // the record is kUnsupported

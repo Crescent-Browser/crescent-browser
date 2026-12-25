@@ -1421,8 +1421,8 @@ std::string DesktopReplica::PushRefusal(const HttpRequest& request) const {
   if (queued == core_->pending_.end()) return "UNSAFE_QUEUED_CAPTURE";
   const Json* ops = queued->second.command.Get("ops");
   if (!ops || !ops->is_array()) return "UNSAFE_QUEUED_CAPTURE";
-  // An entry row goes out only in a command that `entryCommand` made, whatever else holds for this queue. (SPEC does not name these rows yet: row 2 of docs/plans/v0.2/entry-sync.md. Its
-  // vectors are to hold EntryOpsAllowed.) One that was taken back changes nothing anywhere, and its number has to be used.
+  // An entry row goes out only in a command that `entryCommand` made, whatever else holds for this queue (SPEC 6.15). One that was taken back
+  // changes nothing anywhere, and its number has to be used.
   if (TouchesEntryRows(*ops)) return entry_rows_.Made(queued->second.command) ? "" : "UNSAFE_OP";
   if (IsEntryTakenBack(*crypto_, queued->second.command)) return {};
   // Only the founder setup method can queue this reserved command.
