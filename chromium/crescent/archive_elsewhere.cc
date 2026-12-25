@@ -137,6 +137,13 @@ bool Taken(const std::string& answer) {
   return parsed && parsed->FindBool("ok").value_or(false);
 }
 
+// A line in the trace of a test run (mac_sync.cc: nothing without its switches). Never an address or a title.
+void Trace([[maybe_unused]] base::DictValue event) {
+#if BUILDFLAG(IS_MAC)
+  mac_sync::MacSync::Get()->TraceHub(std::move(event));
+#endif
+}
+
 int64_t NowSinceEpoch() { return base::Time::Now().InMillisecondsSinceUnixEpoch(); }
 
 // Test builds on a throwaway keychain only: a safety rule taken out, to show that a test needs it (--crescent-archive-elsewhere-qa-without=age,used), and a shorter "used a moment ago"
@@ -459,6 +466,8 @@ class ArchiveElsewhere {
     for (const sync::ArchiveRequest& request : plan.look) {
       const sync::ArchiveTab has = LookFor(place, request.tab, ProfileOf(request.tab)).has;
       const std::string step = sync::ArchiveHolderStep(crypto_, request, records_, now, memory_.handled.contains(request.key), /*fresh=*/true, has, rules);
+      Trace(base::DictValue().Set("event", "archive-request").Set("step", step).Set("fresh", fresh).Set("ready", has.ready).Set("count", has.count).Set("today", has.today).Set("archivable", has.archivable)
+                .Set("toLose", has.to_lose).Set("used", has.used_lately));
       if (step.empty() || step == "wait") continue;
       if (!fresh) return ReadAgain(place);
       sync::ArchiveHandled handled{request, now, false};
@@ -485,6 +494,7 @@ class ArchiveElsewhere {
 
   void CloseNow(Place place, std::vector<sync::ArchiveRequest> close, std::set<base::FilePath> missing) {
     committing_ = false;
+    Trace(base::DictValue().Set("event", "archive-close").Set("requests", static_cast<int>(close.size())).Set("written", missing.empty()));
     const sync::ArchiveRules rules = Rules();
     const Place now_at = WhereThisComputerStands();
     for (const sync::ArchiveRequest& request : close) {
