@@ -4586,7 +4586,17 @@ void MacSync::ProcessQaEdits(std::string text) {
       for (const auto& window : windows) {
         if (window) window->GetWindow()->Close();
       }
-      Qa(base::DictValue().Set("event", "qa-closed-windows").Set("folder", folder).Set("count", static_cast<int>(windows.size())));
+      // Told a moment later, by what really closed: a page that asks "Leave site?" keeps its window.
+      base::SingleThreadTaskRunner::GetCurrentDefault()->PostDelayedTask(
+          FROM_HERE,
+          base::BindOnce(
+              [](base::WeakPtr<MacSync> self, std::string folder, std::vector<base::WeakPtr<BrowserWindowInterface>> windows) {
+                if (!self) return;
+                const int closed = static_cast<int>(std::ranges::count_if(windows, [](const auto& window) { return !window || window->IsDeleteScheduled(); }));
+                self->Qa(base::DictValue().Set("event", "qa-closed-windows").Set("folder", folder).Set("count", closed).Set("asked", static_cast<int>(windows.size())));
+              },
+              weak_.GetWeakPtr(), folder, windows),
+          base::Seconds(3));
       continue;
     }
     if (op == "new-profile-window") {

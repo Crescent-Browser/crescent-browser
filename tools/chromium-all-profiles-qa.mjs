@@ -102,7 +102,16 @@ async function makeLibrary() {
     }
     if (k === 0) for (let f = 0; f < 4; f++) { const id = `${profile}_${randomUUID()}`; l.favorites.push(id); ops.push(create(id, 'pin', `fav:${profile}`, pos(f), {url: `https://example.com/fav${f}`, title: `Favorite ${f}`})); }
   });
-  for (let i = 0; i < ops.length; i += 150) { command(ops.slice(i, i + 150)); await pause(300); }
+  // Sent in batches of about 150, and never with a split cut from its pages: a split that reaches a computer with one page is taken apart there.
+  for (let i = 0; i < ops.length;) {
+    let end = Math.min(i + 150, ops.length);
+    while (end < ops.length && lib.some(l => l.splits.includes(ops[end].parent))) end++;
+    command(ops.slice(i, end)); i = end; await pause(300);
+  }
+}
+// Every split of the library is on the Hub with its two pages, before any browser starts.
+function splitsWhole(tree) {
+  return lib.every(l => l.splits.every(s => tree.has(s) && [...tree.values()].filter(n => n.parent === s).length === 2));
 }
 
 // ---- the Hub, and the computer under test ----
@@ -168,9 +177,10 @@ async function closeWindows(k, ms = 30000) {
   const seen = await closedCount();
   await opNoWait([{op: 'close-windows', profile: lib[k].local}]);
   await until(async () => (await closedCount()) > seen, 'the browser closed the windows', ms);
-  const count = (await trace()).filter(e => e.event === 'qa-closed-windows').at(-1).count;
+  const {count, asked} = (await trace()).filter(e => e.event === 'qa-closed-windows').at(-1);
+  if (!asked) throw Error(`Profile ${k} had no window to close`);
+  if (count !== asked) throw Error(`Profile ${k}: ${count} of ${asked} windows closed`);
   closedProfiles.add(k);
-  if (!count) throw Error(`Profile ${k} had no window to close`);
 }
 async function openWindow(k) {
   const seen = (await answers(files.trace, 0)).length;
@@ -435,6 +445,8 @@ async function setup() {
   await until(() => readFile(files.code, 'utf8').catch(() => ''), 'the Hub made a pairing code', 20000);
   await makeLibrary();
   await until(async () => (await hubTree()).has(lib[3].pins.at(-1)), 'the Hub holds its library', 120000);
+  await until(async () => splitsWhole(await hubTree()), 'the Hub holds every split with its two pages', 30000);
+  record('setup', `the Hub holds ${lib.flatMap(l => l.splits).length} splits, each with its two pages, before the first browser starts`, true);
   await startBrowser();
   // The first pull makes the Hub's other Profiles here, each with a window of its own, and brings in everything.
   await until(async () => { const s = await lastState(); return s && s.nodes.some(n => n.id === lib[3].pins.at(-1)) && s.nodes.some(n => n.id === lib[2].pins.at(-1)) && s.nodes.some(n => n.id === lib[1].pins.at(-1)) && s.nodes.some(n => n.id === lib[0].pins.at(-1)); }, 'the library arrived', 600000, 3000);
