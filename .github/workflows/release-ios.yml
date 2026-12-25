@@ -6,7 +6,7 @@ run-name: ${{ github.event_name == 'push' && format('Tag {0}', github.ref_name) 
 #             version and build number (tools/release/ios_release.py check). Nothing is built before it passes.
 #   archive   an unsigned Release archive of that commit, then an ad hoc signature that carries the entitlements. It uses
 #             no secret and no account, so it is also what a manual run does.
-#   publish   tag pushes only, and only after a reviewer approves the ios-release environment: Xcode's export with
+#   publish   tag pushes only, in the ios-release environment (ios-v* tags only, no reviewer; docs/releases.md): Xcode's export with
 #             cloud-managed Apple Distribution signing (an App Store Connect API key, no certificate in GitHub), a check of
 #             the signed IPA, Apple's validation, and the upload to App Store Connect. The build then shows up in TestFlight.
 #
@@ -98,8 +98,8 @@ jobs:
     needs: [source, archive]
     if: needs.source.outputs.release == 'true'
     runs-on: ${{ vars.RELEASE_RUNNER_IOS || 'xcode-27' }}
-    # The App Store Connect API key lives only in this environment; give it required reviewers and limit it to ios-v* tags
-    # (docs/releases.md). The approval is the go-ahead for the upload.
+    # The App Store Connect API key lives only in this environment, limited to ios-v* tags, which only admins can push
+    # (docs/releases.md). Pushing the tag is the go-ahead for the upload.
     environment: ios-release
     timeout-minutes: 60
     steps:
