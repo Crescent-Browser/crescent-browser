@@ -12,6 +12,7 @@ export async function findTestBrowser(requested) {
   for (const path of [
     '.cache/chromium/src/out/Crescent/Crescent Browser.app/Contents/MacOS/Crescent Browser',
     '.cache/chromium/src/out/Crescent/Chromium.app/Contents/MacOS/Chromium',
+    '.cache/chromium/src/out/Crescent/chrome.exe',
   ]) {
     try { const binary = resolve(path); await access(binary); return binary; } catch {}
   }

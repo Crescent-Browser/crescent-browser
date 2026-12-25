@@ -94,7 +94,7 @@ index 31cb949b87..464d986d91 100644
 +LINE_TO, 13.05f, 12.20f,
  CLOSE
 diff --git a/chrome/browser/chrome_browser_main.cc b/chrome/browser/chrome_browser_main.cc
-index 7b06fe0328..c5a2f4a90b 100644
+index 7b06fe0328..72cd3deb44 100644
 --- a/chrome/browser/chrome_browser_main.cc
 +++ b/chrome/browser/chrome_browser_main.cc
 @@ -133,6 +133,7 @@
@@ -119,6 +119,28 @@ index 7b06fe0328..c5a2f4a90b 100644
    const int apply_first_run_result = ApplyFirstRunPrefs();
    if (apply_first_run_result != content::RESULT_CODE_NORMAL_EXIT) {
      return apply_first_run_result;
+@@ -1870,6 +1878,11 @@ int ChromeBrowserMainParts::PreMainMessageLoopRunImpl() {
+ 
+   ui::SelectFileDialog::SetFactory(
+       std::make_unique<ChromeSelectFileDialogFactory>());
++
++  // Crescent: the blocking pack, as on macOS above. (There is no in-app updater
++  // here yet, so the version is read where the hooks read it.)
++  crescent::BlockingPackService::Start(
++      crescent::ConfigService::CrescentVersion());
+ #endif
+ 
+   // In headless mode provide alternate SelectFileDialog factory overriding
+@@ -2321,6 +2334,9 @@ void ChromeBrowserMainParts::PostMainMessageLoopRun() {
+   crescent::BlockingPackService::Stop();
+   crescent::updater::UpdaterService::Stop();
+ #endif
++#if BUILDFLAG(IS_WIN)
++  crescent::BlockingPackService::Stop();
++#endif
+ 
+   for (auto& chrome_extra_part : chrome_extra_parts_) {
+     chrome_extra_part->PostMainMessageLoopRun();
 diff --git a/chrome/browser/chrome_content_browser_client.cc b/chrome/browser/chrome_content_browser_client.cc
 index a4c3c2498d..0d9455edc3 100644
 --- a/chrome/browser/chrome_content_browser_client.cc

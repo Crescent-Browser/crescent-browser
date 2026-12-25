@@ -30,7 +30,8 @@ enum class BlockingPackWritten { kYes, kNotTheOne, kNotNow };  // kNotNow: the d
 
 class BlockingPackService {
  public:
-  // Starts the one service of the browser, once the browser process is up; Stop() ends it before that goes down. `app_version`: Crescent's own.
+  // Starts the one service of the browser, once the browser process is up; Stop() ends it before that goes down. `app_version`: Crescent's own; empty when it is not known.
+  // A development build then goes by Chromium's four numbers, as one on a Mac does (newer than any release); an official one takes no pack, and still gives one back.
   static void Start(const std::string& app_version);
   static void Stop();
 

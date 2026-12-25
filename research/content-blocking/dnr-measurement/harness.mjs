@@ -7,7 +7,7 @@
 //
 //   CRESCENT_DNR_APP   the test browser's executable (inside "Crescent Browser.app/Contents/MacOS")
 //   CRESCENT_DNR_WORK  a scratch folder this harness may fill and delete
-import {spawn, execFile} from 'node:child_process';
+import {spawn, execFile, execFileSync} from 'node:child_process';
 import {createServer} from 'node:http';
 import {appendFile, mkdir, readFile, rm, writeFile, access, readdir, rename, stat, statfs} from 'node:fs/promises';
 import {createHash} from 'node:crypto';
@@ -174,13 +174,19 @@ export async function launch(profile, {
   return browser;
 }
 
-// Every process group the harness starts is ended when the script ends, however it ends.
+// Every process group the harness starts is ended when the script ends, however it ends. Windows has no process groups: there it is the process and those under it.
+const windows = process.platform === 'win32';
 const started = new Set();
+function signalGroup(pid, signal) {
+  if (!windows) return process.kill(-pid, signal);
+  if (signal === 0) return process.kill(pid, 0);
+  execFileSync('taskkill', ['/PID', String(pid), '/T', '/F'], {stdio: 'ignore', windowsHide: true});
+}
 function track(child) {
   started.add(child.pid);
 }
 process.on('exit', () => {
-  for (const pid of started) { try { process.kill(-pid, 'SIGKILL'); } catch {} }
+  for (const pid of started) { try { signalGroup(pid, 'SIGKILL'); } catch {} }
 });
 for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(signal, () => process.exit(1));
 
@@ -190,16 +196,16 @@ export async function killGroup(pid, polite = false) {
   const gone = async ms => {
     const end = Date.now() + ms;
     while (Date.now() < end) {
-      try { process.kill(-pid, 0); } catch (e) { if (e.code === 'ESRCH') return true; }
+      try { signalGroup(pid, 0); } catch (e) { if (e.code === 'ESRCH') return true; }
       await sleep(100);
     }
     return false;
   };
   const forget = () => started.delete(pid);
   if (polite && await gone(5000)) return forget();
-  try { process.kill(-pid, 'SIGTERM'); } catch {}
+  try { signalGroup(pid, 'SIGTERM'); } catch {}
   if (await gone(5000)) return forget();
-  try { process.kill(-pid, 'SIGKILL'); } catch {}
+  try { signalGroup(pid, 'SIGKILL'); } catch {}
   if (await gone(3000)) forget();
 }
 
@@ -211,7 +217,8 @@ export async function removeProfile(profile) {
     for (const name of await readdir(profile.root)) if (name.endsWith('.json')) await rename(join(profile.root, name), join(keep, `${basename(profile.root)}-${name}`));
   }
   // Chromium's helpers may still be writing for a moment after the browser exits.
-  for (let i = 0; i < 20; i++) {
+  // (Windows: a file in use cannot be removed, which rm below tries again.)
+  for (let i = 0; i < 20 && !windows; i++) {
     const {stdout} = await run('ps', ['-axww', '-o', 'args=']);
     if (!stdout.split('\n').some(l => l.includes(`--user-data-dir=${profile.udd}`))) break;
     await sleep(250);
@@ -437,6 +444,7 @@ export async function packCrx(folder, key = null) {
     '--host-resolver-rules=MAP * ^NOTFOUND', `--disable-features=${BASE_FEATURES_OFF.join(',')}`, `--pack-extension=${folder}`,
     ...(key ? [`--pack-extension-key=${key}`] : [])];
   const child = spawn(app, args, {detached: true, stdio: ['ignore', 'pipe', 'pipe']});
+  track(child);
   let output = '';
   child.stdout.on('data', d => output += d);
   child.stderr.on('data', d => output += d);
