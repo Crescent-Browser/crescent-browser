@@ -26,6 +26,7 @@ const server = createServer(async (q, s) => {
   if (path.startsWith('/page')) { s.writeHead(200, {'Content-Type': 'text/html'}); return s.end(`<title>Page ${path.slice(5)}</title>${path}`); }
   if (path === '/api/config') return json({providers: [], nativeOAuthLoopback: false});
   if (path === '/api/auth/sign-in/email') return json({token: account.token, user: {id: account.id, email: account.email, emailVerified: true, name: account.name}});
+  if (q.headers.authorization && q.headers.authorization !== 'Bearer ' + account.token) return json({}, 404);  // (a session of another account: this service knows nothing of it)
   if (path === '/api/auth/get-session') return json({session: {id: 'qa'}, user: {id: account.id, name: account.name, email: account.email, emailVerified: true}});
   if (path === '/api/hub-setup') {
     if (b.action === 'claim' && hub.role === 'none') hub.role = 'host'; else if (b.action === 'ready' && hub.role === 'host') hub.ready = true; else if (b.action === 'initialized') hub.initialized = hub.ready = true;

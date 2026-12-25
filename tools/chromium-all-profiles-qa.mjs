@@ -263,7 +263,8 @@ async function makeTodayTabs(each = 3) {
       const {sessionId} = await got.cdp.send('Target.attachToTarget', {targetId: target.targetId, flatten: true});
       await got.cdp.send('Page.enable', {}, sessionId);
       await got.cdp.send('Page.navigate', {url: `${siteOrigin}/links/${c}?n=${each}`}, sessionId);
-      await pause(1500);
+      await until(async () => (await got.cdp.send('Runtime.evaluate', {expression: `document.readyState === 'complete' && !!document.getElementById('l${each - 1}')`, returnByValue: true}, sessionId)).result.value, 'the page of links', 20000);
+      await pause(500);
       for (let n = 0; n < each; n++) {
         const point = (await got.cdp.send('Runtime.evaluate', {expression: `(() => { const r = document.getElementById('l${n}').getBoundingClientRect(); return {x: r.x + 5, y: r.y + 5}; })()`, returnByValue: true}, sessionId)).result.value;
         for (const type of ['mousePressed', 'mouseReleased']) await got.cdp.send('Input.dispatchMouseEvent', {type, ...point, button: 'left', clickCount: 1, modifiers: 4}, sessionId);
@@ -454,7 +455,7 @@ async function resume() {
   await startBrowser();
   for (const k of [1, 2, 3]) closedProfiles.add(k);
   measures.firstWindowMs = await pendingFirst;
-  await until(async () => { const s = await lastState(); return s && s.nodes.some(n => n.id === lib[3].pins[0]) && s.nodes.some(n => n.id === lib[0].pins[0]); }, 'the library is here again', 300000, 2000);
+  await until(async () => (await lastState())?.nodes.some(n => n.id === lib[0].pins[0]), 'the first Profile is read', 300000, 2000);  // (the state lists what a window shows)
   for (let k = 0; k < 4; k++) lib[k].local = await folderOf(k);
   measures.rssAfterSetupMb = rssMb();
   await until(async () => (await trace()).some(e => e.event === 'published' && !e.error), 'the first send', 120000);

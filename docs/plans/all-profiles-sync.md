@@ -102,7 +102,7 @@ Each step is its own pull request with its tests, and is useful alone.
 
 **A. Rules** (`mac_sync_smoke`, `cloud_account_smoke`, `phone_sync_collect_smoke`, core tests): which Profile is started at launch; which is the account's; what a closing Profile may send; that no list, restore state or missing file ever yields a removal.
 
-**B. Two browsers on the Mac mini.** Two user data folders of one packaged build stand for two computers. No harness drives a browser against the sync Worker today, so `tools/chromium-all-profiles-qa.mjs` is real work, and comes before step 1.
+**B. Two browsers on the Mac mini.** Two user data folders of one packaged build stand for two computers. `tools/chromium-all-profiles-qa.mjs` does that against the headless Hub, and `tools/chromium-all-profiles-cloud-qa.mjs` drives one browser against the real sync Worker, with a native replica as the other computer.
 - The browser takes only the production and dev addresses for Cloud sync. The stand-in accounts service is served as `accounts-dev.crescentbrowser.com` and the real Worker under Miniflare as the sync-dev host, both on loopback with a certificate and host rules, as `chromium-hosted-lookup-qa.mjs` does for accounts. The rule for every other host is `MAP * ^NOTFOUND`.
 - Pinning, unpinning, closing the last window and reopening from the Dock or a menu are done as real input in a visible window. The QA edits of today go around them.
 - What was sent is read by a third member, a native-core replica in the same vault. The vault is encrypted, so the Worker cannot be asked.
@@ -205,7 +205,7 @@ Not taken as written:
 
 **Reads.** A Profile that is not loaded is read from its Preferences file, never while something it wrote is on its way to the disk, and never from before it was loaded. The read writes nothing. A Profile with an import that has pages left to make, lists that do not fit each other, or no kept list is only listed.
 
-**Lost ids** (`ids.json`) are made again over everything that can be read, once every Profile has been read. A Profile that cannot be read then, or of which not everything is found again, waits for its window: only its Spaces with known ids are listed, and none of its markers is bound. A marker of a Profile that is not loaded is used only once its binding is in `removals.json`.
+**Lost ids** (`ids.json`, written once even with nothing in it, so that one that is not there was lost) are made again over everything that can be read, once every Profile has been read. A Profile that cannot be read then, or of which not everything is found again, waits for its window: only its Spaces with known ids are listed, and none of its markers is bound. A marker of a Profile that is not loaded is used only once its binding is in `removals.json`.
 
 **Which account.** One list of the Profiles that are signed in, from Local State and from what is loaded; a record with no saved session counts for nothing (looked at once at the start). One Profile carries the account: the one that hosts the Hub, else the one held already, else a loaded one, else `Default`, else the lowest folder. It is loaded at the start with no window and held; when it signs out or is deleted, another one of the account takes over. A managed Profile carries the account only when no other does.
 

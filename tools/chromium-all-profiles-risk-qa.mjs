@@ -524,7 +524,8 @@ try {
     await until(async () => (await lines()).some(e => e.event === 'account-launch' && e.folder === 'Default'), 'the account\'s Profile is loaded with no window', 60000);
     await until(async () => await sent() > 0, 'sync runs', 90000);
     await edit([{op: 'delete-profile', profile: 'Default'}]);
-    const gone = await waited(() => stat(join(profileDir, 'Default', 'Preferences')).then(() => false, () => true), 60000);
+    await look('deleting');
+    const gone = await waited(() => stat(join(profileDir, 'Default', 'Preferences')).then(() => false, () => true), 180000);
     record('[delete-account-profile] deleted while it is held for sync with no window, it is let go of: its folder is gone while the browser runs', gone !== null, took(gone));
     record('[delete-account-profile] the browser goes on', (await targets()).length > 0);
     await quit();

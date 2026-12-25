@@ -839,9 +839,10 @@ void ShowDeleteProfileDialog(gfx::NativeWindow parent, const base::FilePath& pro
 }
 
 void DeleteProfileAfterConfirmation(gfx::NativeWindow parent, const base::FilePath& profile_path, base::OnceCallback<void(bool)> done) {
-  std::shared_ptr<DeletionToken> token = BeginDeletion(profile_path);
-  if (!token || !OthersRemain()) {
-    ShowNote(parent, u"The Profile was not deleted", token ? LastProfileNote() : std::u16string(u"This Profile is already being deleted."));
+  const bool others = OthersRemain();  // (asked before this Profile has its place among the deletions: it counts itself)
+  std::shared_ptr<DeletionToken> token = others ? BeginDeletion(profile_path) : nullptr;
+  if (!token) {
+    ShowNote(parent, u"The Profile was not deleted", others ? std::u16string(u"This Profile is already being deleted.") : LastProfileNote());
     if (done) std::move(done).Run(false);
     return;
   }
