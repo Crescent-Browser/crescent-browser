@@ -1900,10 +1900,11 @@ void TheTwoCopiesAndTheCarriedFile() {
   {
     // Ids that are gone while the record has things are lost: nothing is written, or the file would pass for all the ids there are.
     const base::FilePath folder = none.DirName().AppendASCII("kept"), ids = folder.AppendASCII("ids.json"), record = folder.AppendASCII("published.json");
-    const std::string had = R"({"nodes":{"11111111-1111-4111-8111-111111111111":{"type":"space"}}})";
+    const std::string had = R"({"v":1,"nodes":[{"id":"11111111-1111-4111-8111-111111111111_22222222-2222-4222-8222-222222222222","t":"space","p":"11111111-1111-4111-8111-111111111111","o":"a0"}]})";
     Check(RecordHasThings(had), "the record has things");
     Check(base::CreateDirectory(folder) && base::WriteFile(record, had) && KeepMovedSpacesIn(ids, record, moves) == KeptMoves::kLost && !base::PathExists(ids), "ids that are gone are lost: a move is not written into a new file");
     Check(base::WriteFile(ids, "{not ids") && KeepMovedSpacesIn(ids, record, moves) == KeptMoves::kLost && ReadSyncFile(ids) == std::optional<std::string>("{not ids"), "nor over one that cannot be read");
+    Check(base::WriteFile(record, "{not a record") && KeepMovedSpacesIn(ids, record, moves) == KeptMoves::kLost, "a record that cannot be read may have things");
     Check(base::DeleteFile(record) && KeepMovedSpacesIn(ids, record, moves) == KeptMoves::kUnreadable, "with no record there is nothing to make them again from");
     Check(base::DeleteFile(ids) && KeepMovedSpacesIn(ids, record, moves) == KeptMoves::kKept && IdsFileHolds(ids, moves), "a computer that never sent anything keeps the move");
     Check(base::WriteFile(record, had) && KeepMovedSpacesIn(ids, record, moves) == KeptMoves::kKept, "and so does one whose ids are there");

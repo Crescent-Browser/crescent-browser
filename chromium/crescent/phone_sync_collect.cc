@@ -1009,7 +1009,7 @@ KeptMoves KeepMovedSpacesIn(const base::FilePath& ids_file, const base::FilePath
   const bool readable = text && NodeIds::Read(*text).has_value();
   if (!readable || text->empty()) {
     const std::optional<std::string> record = ReadSyncFile(record_file);
-    if (!record || RecordHasThings(*record)) return KeptMoves::kLost;
+    if (!record || !crescent::sync::Published::Readable(*record) || RecordHasThings(*record)) return KeptMoves::kLost;
     if (!readable) return KeptMoves::kUnreadable;
   }
   return KeepMovedSpacesInFile(ids_file, moves) ? KeptMoves::kKept : KeptMoves::kNotKept;
