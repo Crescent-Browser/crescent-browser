@@ -428,6 +428,18 @@ For the third, the notes remember the version sync wrote. While the entry still 
 
 **Panels.** `open_at_start` is taken out before the hash is made, ignored in a record, and kept as it is here. It is the one field that is not raw. **Widgets** travel only with `source = "mod:…"` or `hidden`; one with `exec` is held at both ends. The core holds this already (`EntryMayTravel` in `sync/entry_sync.h`), when a command is made, before it is sent and for a row that arrives. An entry of this computer that does not travel has the reason `STAYS_HERE`. **Modes** travel only if every setting in them is on the list of 5.1 and every widget passes this rule. Which mode is on never travels. This is in SPEC 6.15 already, so that no client sends another mode before row 7 is built.
 
+**Built** (row 7). A mode is held as well when its reader leaves anything of it out, so a field that a later version would run does not arrive unseen. A mode has no command, hook, key or script, and a widget that travels has no `on_click`: nothing that arrives here can start a program, and no mark like `EntryNotes::arrived` is needed. A `modes/` that is missing after this computer had modes is not taken for a removal: all modes wait until there is one, also an empty one.
+
+What stays on this computer (a program, something local, a secret) is held with its reason, whatever the others do. It is never a question and never removed: an answer "Use the others'" would take away what was never sent.
+
+Known limits of row 7, which stay:
+
+- **The order of the rules in a mode does not sync**, as in `rules.toml`. The value has its keys sorted, so two computers can both say "synced" and apply another rule first. Rules that overlap need an `order`.
+- **After a crash in the middle of a removal** a save of the person's can keep its temporary name (`.crescent-tmp-…`) in `modes/` until sync runs again. If another `modes/` was in the place for a pass meanwhile, it keeps it for good. Nothing is deleted.
+- **A change of comments alone is no edit.** It does not keep a mode that was removed elsewhere. The text is in `config-backups/`.
+- **33 modes.** A file that the person adds at the very moment a mode arrives can make one too many. The browser reads the first 32 and says so.
+- **What is held or cannot be settled is tried again at every look**: in memory, or with one move that fails.
+
 `local/` files never sync. The browser reads `local/menus.toml` and lays it over `menus.toml` (built for row 6). So a menu entry that arrived is beneath this computer's own, and a row that is run may be of either file: only one of `menus.toml` can have arrived.
 
 ### 5.3 A bad computer of the same account
@@ -499,7 +511,7 @@ Lines include tests and are guesses **(U)**.
 | **4** | Files: the config service's write through `PublishFile`, backups, settling an intent, the settings adapter with its list | 700 | 1 | **build and merge** |
 | **5** | Browser: the entry sync object, the change in the theme host, the switch, the card, the questions, the computer record. It keeps the checkpoint in the preferences after every answer, and never lets it go back for one id. It names the keys of the rows, and of the commands that wait. It renews the marker before the first plan. It drops a take when the row's journal number is another one than in the plan (`EntryStep::record_seq`), and plans the file again. The card lists `config-backups/saves/`. **Built** (`sync/entry_host.h`, `browser/entry_sync_host.h`). The rows are asked for again after the file was read, so a plan is always made from the rows of that moment, and a take cannot be older than its row | 1,100 | 3, 4 | build, **not merge.** With it settings sync: **the first useful step** |
 | **6** | Rules and menus: two adapters, the plain check in three places, the scanner, the Remove button. **Built** (`sync/entry_tables.h`, `sync/entry_hosts.h`). "Remove" is the answer "Remove on all computers" to the question about an entry that is gone from its file; there is no button for one that is still in it | 1,000 | 5, the two editors, the scanner | only the check and `local/menus.toml` |
-| **7** | Panels, mod widgets, modes | 700 | 6 | no |
+| **7** | Panels, mod widgets, modes. **Built** (`MakeLayoutAdapter` in `sync/entry_tables.h`, `sync/entry_modes.h`). SPEC 6.15 got the sentence about `open_at_start` | 700 | 6 | no |
 
 Rows 1 and 4 can be merged at once, and nothing calls them. If time runs out, stop after 5 or after 6.
 
@@ -533,7 +545,7 @@ Not planned in rows. What must be true first:
 
 ## 10. Not verified
 
-- Rows 1 and 3 to 6 were built and their core tests run. The parts of rows 4, 5 and 6 in the browser were not built with Chromium. Row 7 was not begun.
+- Rows 1 and 3 to 7 were built and their core tests run. The parts of rows 4 to 7 in the browser were not built with Chromium when they were written; `docs/implementation-status.md` says what was tried since.
 - How long 20 commands take, and whether a Hub limits their rate.
 - What an older build shows when its queue stops on an entry command.
 - That a Hub of today ignores a parameter it does not know on `POST /v2/ops` (1.5).

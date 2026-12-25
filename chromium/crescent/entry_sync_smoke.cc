@@ -10,6 +10,7 @@
 //     sequence, also when the browser ends;
 //   * an answer that never comes is given up after a while, and a late one is not heard;
 //   * a rule and a menu entry arrive as a setting does, one that names a program stays, and the service knows which entries came from another computer, also right after a start;
+//   * a panel arrives without open_at_start, a widget with a program stays, and a mode arrives and is not on; the one that is on changes in place, and one that goes is off;
 //   * what is kept in Local State is there after a restart, and a file that may have been left in another config folder is there before the notes forget it.
 // Everything lives in temporary folders, with a HOME of its own.
 #include <functional>
@@ -524,7 +525,11 @@ void APauseForAMove(base::test::TaskEnvironment* tasks) {
   // A pass with nothing to send makes none after it, so one more would be the notice's.
   World w(tasks);
   w.InStep();
-  const int before = w.b.Asked("status");
+  w.b.host->Look();
+  tasks->FastForwardBy(base::Seconds(1));
+  Check(!w.b.host->busy(), "a pass alone is over soon");
+  const int before = w.b.Asked("status");  // of one pass: each file asks for itself
+  w.b.asked.clear();
   w.b.silent = true;
   w.b.host->Look();
   Check(w.b.host->busy() && !w.b.late.is_null(), "a pass waits for its first answer");
@@ -533,7 +538,7 @@ void APauseForAMove(base::test::TaskEnvironment* tasks) {
   w.b.host->PlaceMayHaveChanged();
   w.b.Reach([] { return true; }, "status", "{}", std::move(w.b.late));
   tasks->FastForwardBy(base::Seconds(1));
-  Check(!w.b.host->busy() && w.b.Asked("status") == before + 1, "a notice that changes nothing makes no pass more: " + base::NumberToString(w.b.Asked("status") - before));
+  Check(!w.b.host->busy() && w.b.Asked("status") == before, "a notice that changes nothing makes no pass more: " + base::NumberToString(w.b.Asked("status")) + " for " + base::NumberToString(before));
 }
 
 void NoAnswer(base::test::TaskEnvironment* tasks) {
@@ -661,6 +666,53 @@ void RulesAndMenus(base::test::TaskEnvironment* tasks) {
   Check(Read(file(w.b, "rules.toml")).find("quiet") == std::string::npos && w.b.service->rules_resolved()->rules.empty(), "and removed on the other computer");
 }
 
+// layout.toml and modes/, under the same switch.
+void TheLayoutAndTheModes(base::test::TaskEnvironment* tasks) {
+  World w(tasks);
+  w.InStep();
+  const auto file = [](const Computer& computer, const char* name) { return computer.Config().AppendASCII(name); };
+  const auto focus = [&file](const Computer& computer) { return file(computer, "modes").AppendASCII("focus.toml"); };
+  constexpr char kLayout[] = "# mine\n[panel.notes]\nmod = \"alex.notes\"\nopen_at_start = true  # here\nside = \"left\"\n\n[widget.timer]\nslot = \"sidebar.top\"\nsource = \"mod:alex.pomodoro/timer\"\n\n[widget.prs]\nslot = \"sidebar.top\"\nexec = [\"/usr/bin/true\"]\n";
+  const auto mode = [](const std::string& title) { return "# mine\ntitle = \"" + title + "\"\n\n[settings.appearance]\ntab_size = \"large\"\n"; };
+  Check(base::WriteFile(file(w.a, "layout.toml"), kLayout) && base::CreateDirectory(file(w.a, "modes")) && base::WriteFile(focus(w.a), mode("Focus")), "the person saves");
+  w.a.service->ReloadAll();
+  w.Settle();
+  w.Settle();
+  const std::string layout = Read(file(w.b, "layout.toml"));
+  Check(layout.find("[panel.notes]\nmod = \"alex.notes\"\nside = \"left\"\n") != std::string::npos && layout.find("[widget.timer]") != std::string::npos && layout.find("open_at_start") == std::string::npos &&
+            layout.find("prs") == std::string::npos && layout.find("mine") == std::string::npos,
+        "a panel without open_at_start, a mod's line, and no program: " + layout);
+  const crescent::config::LayoutResolved* const resolved = w.b.service->layout_resolved();
+  Check(resolved && resolved->panels.size() == 1 && !resolved->panels.front().open_at_start && resolved->widgets.size() == 1, "and they are in use");
+  Check(Read(focus(w.b)).ends_with("title = \"Focus\"\n\n[settings.appearance]\ntab_size = \"large\"\n"), "a mode arrives: " + Read(focus(w.b)));
+  Check(w.b.service->modes().size() == 1 && w.b.service->active_mode_id().empty(), "and is not on");
+  Check(sync::EntryCountText(w.a.host->view()) == "Settings: 1 synced\nPanels: 1 synced\nWidgets: 1 synced, 1 waiting\nModes: 1 synced", "each kind is counted: " + sync::EntryCountText(w.a.host->view()));
+  Check(Read(file(w.a, "layout.toml")) == kLayout && Read(focus(w.a)) == mode("Focus"), "the files they came from are as they were");
+
+  // On there, it changes as an edit of its file does.
+  Check(w.b.service->SetActiveMode("focus"), "it can be turned on");
+  Check(base::WriteFile(focus(w.a), mode("Focused")), "an edit");
+  w.a.service->ReloadAll();
+  w.Settle();
+  Check(w.b.service->active_mode_id() == "focus" && w.b.service->active_mode() && w.b.service->active_mode()->title == "Focused" && w.a.service->active_mode_id().empty(), "which mode is on stays on each computer");
+  Check(w.b.Newest().ends_with(" by sync"), "the history has it as sync's: " + w.b.Newest());
+
+  // Deleted, it is asked about, and goes there with the answer. An undo there is an edit, and brings it back to both.
+  Check(base::DeleteFile(focus(w.a)), "the person deletes it");
+  w.a.service->ReloadAll();
+  w.Settle();
+  const std::vector<sync::EntryShown> gone = w.a.Questions(Question::kGone);
+  Check(gone.size() == 1 && gone.front().key == "cfg.mode.focus" && base::PathExists(focus(w.b)), "a mode that is gone is asked about");
+  w.a.host->AnswerTo(gone, /*use_here=*/true).Run();
+  w.Settle();
+  w.Settle();
+  Check(!base::PathExists(focus(w.b)) && w.b.service->modes().empty() && w.b.service->active_mode_id().empty(), "and removed on the other computer, where it was on");
+  w.b.UndoNewest();
+  w.Settle();
+  w.Settle();
+  Check(Read(focus(w.b)).find("Focused") != std::string::npos && Read(focus(w.a)).find("Focused") != std::string::npos, "undone there, it is back on both");
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -689,6 +741,7 @@ int main(int argc, char** argv) {
   ARestart(&tasks);
   AnotherFolder(&tasks);
   RulesAndMenus(&tasks);
+  TheLayoutAndTheModes(&tasks);
   std::cout << g_checks << " checks, " << g_failures << " failures" << std::endl;
   return g_failures == 0 ? 0 : 1;
 }

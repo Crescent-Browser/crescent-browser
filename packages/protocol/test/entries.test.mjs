@@ -75,7 +75,7 @@ test('entry vectors: what a reader makes of rows', () => {
   }
   const kinds = { live: 0, deleted: 0, unsupported: 0, unknown: 0 };
   for (const r of v.reads) kinds[r.expect.kind]++;
-  assert.deepEqual(kinds, { live: 7, deleted: 4, unsupported: 46, unknown: 4 });
+  assert.deepEqual(kinds, { live: 10, deleted: 4, unsupported: 48, unknown: 4 });
   for (const name of ['a later version', 'a member more', 'a null inside a value', 'the phones scope', 'no scope']) assert.equal(named(v.reads, name).expect.kind, 'unsupported', name);
   // Whether the settings' own reader takes a value is the core's to test: this package has none. On the wire each of them is live and may be sent.
   for (const c of v.settingsReader) {

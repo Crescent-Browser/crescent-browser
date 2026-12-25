@@ -467,7 +467,7 @@ class ConfigService {
   // what that one left. ReadEntries and WriteEntries are refused, with the reason in `problem`: a run that may not change the person's files (may_change_files()), one with
   // the config folder of another run (persons_folder_elsewhere()), a safe-mode start, a file whose entries do not sync, and what ResetFile calls a link: a linked file, a hard link, a linked config folder, a file or folder of another user.
   // Checks the notes against what the caller knows, settles a write of `file` that was cut short, and reads the file. After each answer the caller keeps `id` and `count` of its notes as the
-  // checkpoint for the next call; notes without an id say nothing of it. Refused as well once `cancel` is set (it may be null, here and below): nothing is changed then.
+  // checkpoint for the next call; notes without an id say nothing of it. `file` is sync::kEntryModesFile for all modes at once, here and in WriteEntries. Refused as well once `cancel` is set (it may be null, here and below): nothing is changed then.
   void ReadEntries(const std::string& file, const base::FilePath& notes_file, ConfigEntriesKnown known, scoped_refptr<base::RefCountedData<std::atomic<bool>>> cancel,
                    base::OnceCallback<void(ConfigEntriesRead)> callback);
   // Takes over the notes of the plan that was made from `read`, and writes what it takes (sync::WriteEntryFile): a copy in config-backups/ first, then the exchange that keeps a save made in the meantime. "<file>.bak" is not
@@ -477,9 +477,10 @@ class ConfigService {
   void WriteEntries(const std::string& file, const base::FilePath& notes_file, ConfigEntriesRead read, std::vector<sync::EntryStep> steps, scoped_refptr<base::RefCountedData<std::atomic<bool>>> cancel,
                     base::OnceCallback<void(ConfigEntriesWritten)> callback);
   // Right before each command, and the command is made only with what it answers: looks at `file` once more, and notes the send when the setting still has the value, or still is absent, as in
-  // the step, in the folder and with the marker of the read (`read_from`: ConfigEntriesRead::file.folder). Else `changed`, and nothing is noted. Refused where WriteEntries is.
+  // the step, in the folder and with the marker of the read (`read_from`: ConfigEntriesRead::file.folder; for a mode, whose `file` is its own one, `modes_from`: file.modes). Else `changed`, and
+  // nothing is noted. Refused where WriteEntries is.
   void NoteEntrySend(const std::string& file, const base::FilePath& notes_file, const std::optional<sync::EntryCheckpoint>& checkpoint, const std::optional<fs::Identity>& read_from,
-                     sync::EntryNoteChange change, scoped_refptr<base::RefCountedData<std::atomic<bool>>> cancel, base::OnceCallback<void(ConfigEntryNotes)> callback);
+                     const std::optional<fs::Identity>& modes_from, sync::EntryNoteChange change, scoped_refptr<base::RefCountedData<std::atomic<bool>>> cancel, base::OnceCallback<void(ConfigEntryNotes)> callback);
   // Reads the notes, runs `change` on them on the file sequence, and saves them. Not when they are missing or older than the checkpoint.
   void ChangeEntryNotes(const base::FilePath& notes_file, const std::optional<sync::EntryCheckpoint>& checkpoint, base::OnceCallback<void(sync::EntryNotes*)> change,
                         base::OnceCallback<void(ConfigEntryNotes)> callback);

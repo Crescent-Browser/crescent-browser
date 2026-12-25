@@ -126,6 +126,16 @@ bool SentFits(const EntryPlanInput& input, const std::string& key, const EntryHe
   return row && EntryFits(input.size, record.bytes, key, *row);
 }
 
+// Why the entry is this computer's alone: it names a program, holds what stays here, or a text that looks like a secret. Empty: it is not. No other computer changes it then, and nobody is
+// asked whether one may: "Use the others'" would take away what was never sent, and the question would show it.
+std::string OwnFor(const std::string& key, const EntryHere* here) {
+  if (!here || here->value.empty()) return std::string();
+  if (here->problem == kEntryNamesProgram || here->problem == kEntryStaysHere || here->problem == kEntryHoldsSecret) return here->problem;
+  const std::optional<EntryKey> parsed = ParseEntryKey(key);
+  const std::optional<Json> row = EntryRow(here->value);
+  return parsed && row && row->Has("value") && !EntryMayTravel(parsed->kind, *row->Get("value")) ? kEntryStaysHere : std::string();
+}
+
 EntryStep StepFor(const Crypto& crypto, const EntryPlanInput& input, const std::string& key, const EntryHere* here, const EntryRecord& record, const EntryNote& note) {
   using Action = EntryStep::Action;
   using Question = EntryStep::Question;
@@ -156,12 +166,15 @@ EntryStep StepFor(const Crypto& crypto, const EntryPlanInput& input, const std::
     return step;
   }
   const bool live = record.kind == EntryRecord::Kind::kLive;
+  const std::string own = OwnFor(key, here);
   if (!record.waiting && (record.kind != EntryRecord::Kind::kNone || step.note.sent)) {
     // Whether a command waits is not known, so nothing is done, also not what the person said before. All that is noted is that the two were the same: if an older value is put back here
     // later, it is an edit, although it is the base of now.
     if (step.record.empty() || step.here == step.record || (step.here.empty() && !live)) {
       if (!step.record.empty() && !step.note.base.empty() && step.note.base != step.record) step.note.base = kEntryUnsure;
       step.reason = kEntryOnItsWay;
+    } else if (!own.empty()) {
+      step.reason = own;
     } else {
       step.question = step.here.empty() ? Question::kGone : Question::kDiffers;
     }
@@ -220,25 +233,27 @@ EntryStep StepFor(const Crypto& crypto, const EntryPlanInput& input, const std::
     }
   }
 
+  // (A newer version of what this computer had from the others is taken as ever: nothing here was changed. WritableEntrySteps holds one that would name a program.)
+  if (!own.empty() && (way == Way::kAsk || (way == Way::kTake && (!live || step.here != base || step.note.answer)))) {
+    step.reason = !live && own == kEntryNamesProgram ? std::string(kEntryProgramStays) : own;
+    step.note.answer.reset();
+    return step;
+  }
+
   switch (way) {
     case Way::kAsk:
       step.question = step.here.empty() ? Question::kGone : Question::kDiffers;
       break;
     case Way::kTake:
-      if (!live && here && here->problem == kEntryNamesProgram && !step.note.answer) {
-        step.reason = kEntryProgramStays;  // another computer does not take out what starts a program here
-        break;
-      }
       step.action = live ? Action::kTake : Action::kRemove;
       step.value = record.value;
       break;
     case Way::kSend: {
       const std::optional<Json> row = step.here.empty() ? EntryDeletionRow(step.record) : EntryRow(here->value);
-      const std::optional<EntryKey> parsed = ParseEntryKey(key);
       if (here && !here->problem.empty()) {
         step.reason = here->problem;
-      } else if (row && parsed && row->Has("value") && !EntryMayTravel(parsed->kind, *row->Get("value"))) {
-        step.reason = kEntryStaysHere;
+      } else if (!own.empty()) {
+        step.reason = own;
       } else if (!row || !EntryOpsAllowed(OneOp(key, *row))) {
         step.reason = kEntryTooLarge;
       } else {
@@ -301,10 +316,13 @@ bool ReadNote(const Json& json, EntryNote* note) {
   return json.members().size() == members;
 }
 
+// Such a file is one entry, and goes with it: an intent without a new text.
+bool IsModeFile(const std::string& file) { return file.starts_with(kEntryModesFolder); }
+
 bool ReadIntent(const Json& json, std::string* file, EntryIntent* intent) {
   const Json* entries = json.is_object() ? json.Get("entries") : nullptr;
   if (!Shape(&json, 9) || !Text(json, "file", file) || file->empty() || !Text(json, "from", &intent->from) || !(intent->from.empty() || IsHash(intent->from)) ||
-      !Text(json, "to", &intent->to) || !IsHash(intent->to) || !Text(json, "temp", &intent->temp) || !IsEntryTempName(intent->temp) ||
+      !Text(json, "to", &intent->to) || !(IsHash(intent->to) || (intent->to.empty() && IsModeFile(*file) && !intent->from.empty())) || !Text(json, "temp", &intent->temp) || !IsEntryTempName(intent->temp) ||
       !Text(json, "fromFile", &intent->from_file) || !Text(json, "toFile", &intent->to_file) || !Text(json, "folder", &intent->folder) || !Text(json, "folderId", &intent->folder_id) || !entries || !entries->is_object()) {
     return false;
   }
@@ -312,6 +330,7 @@ bool ReadIntent(const Json& json, std::string* file, EntryIntent* intent) {
     if (!IsRowKey(key) || !version.is_string() || version.as_string().empty() || !IsVersion(version.as_string())) return false;
     const std::optional<EntryKey> parsed = ParseEntryKey(key);
     if (parsed && EntryFileName(*parsed) != *file) return false;
+    if (intent->to.empty() && version.as_string() != kEntryDeleted) return false;
     intent->entries[key] = version.as_string();
   }
   return true;
@@ -412,6 +431,7 @@ std::optional<EntryKey> ParseEntryKey(std::string_view key) {
 bool EntryMayTravel(EntryKind kind, const Json& value) {
   if (kind == EntryKind::kWidget) return WidgetMayTravel(value);
   if (kind == EntryKind::kMode) return ModeMayTravel(value);
+  if (kind == EntryKind::kPanel) return value.is_object() && !value.Has("open_at_start");
   return true;
 }
 
@@ -434,7 +454,7 @@ std::string EntryFileName(const EntryKey& key) {
     case EntryKind::kWidget:
       return "layout.toml";
     case EntryKind::kMode:
-      return "modes/" + key.id + ".toml";
+      return kEntryModesFolder + key.id + ".toml";
   }
   return std::string();
 }
@@ -690,7 +710,7 @@ bool BindEntryNotes(EntryNotes* notes, const std::string& vault, const std::stri
       ++intent;
       continue;
     }
-    left_behind->push_back(intent->second.folder + "/" + intent->second.temp);
+    left_behind->push_back(intent->second.folder + "/" + (IsModeFile(intent->first) ? kEntryModesFolder : "") + intent->second.temp);
     intent = notes->intents.erase(intent);
   }
   notes->vault = vault;

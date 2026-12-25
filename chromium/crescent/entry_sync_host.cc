@@ -111,7 +111,7 @@ void EntrySyncHost::CarryOut(int run, sync::EntryTask task) {
   if (task.kind == Kind::kAsk) {
     std::function<bool()> still_wanted = [cancel = cancel_] { return !cancel->data.load(); };
     // With a file it is a command of what that file says, and the vault pulls before it makes one. What the person edits or undoes meanwhile is not sent.
-    if (!task.file.empty()) still_wanted = ConfigEntryStillSends(config->config_folder(), task.file, task.folder, task.marker, task.change.step, cancel_, commands_);
+    if (!task.file.empty()) still_wanted = ConfigEntryStillSends(config->config_folder(), task.file, task.folder, task.marker, task.change.step, cancel_, commands_, task.modes);
     options_.call.Run(std::move(still_wanted), task.action, task.args, base::BindOnce(&EntrySyncHost::OnAnswer, weak_.GetWeakPtr(), run));
     return;
   }
@@ -128,7 +128,7 @@ void EntrySyncHost::CarryOut(int run, sync::EntryTask task) {
     config->WriteEntries(task.file, options_.notes_file, std::move(read_), std::move(task.steps), cancel_, base::BindOnce(&EntrySyncHost::OnWritten, weak_.GetWeakPtr(), run));
     read_ = ConfigEntriesRead();
   } else if (task.kind == Kind::kNote && task.change.kind == sync::EntryNoteChange::Kind::kSend) {
-    config->NoteEntrySend(task.file, options_.notes_file, task.checkpoint, task.folder, std::move(task.change), cancel_, base::BindOnce(&EntrySyncHost::OnNoted, weak_.GetWeakPtr(), run));
+    config->NoteEntrySend(task.file, options_.notes_file, task.checkpoint, task.folder, task.modes, std::move(task.change), cancel_, base::BindOnce(&EntrySyncHost::OnNoted, weak_.GetWeakPtr(), run));
   } else if (task.kind == Kind::kNote) {  // what became of a command: also when the pass is over
     config->ChangeEntryNotes(options_.notes_file, task.checkpoint, base::BindOnce(&sync::ChangeEntryNote, std::move(task.change)),
                              base::BindOnce(&EntrySyncHost::OnNoted, weak_.GetWeakPtr(), run));
@@ -152,6 +152,7 @@ void EntrySyncHost::OnRead(int run, ConfigEntriesRead read) {
   look.saves = read_.saves;
   look.set_aside = read_.set_aside;
   look.file = read_.file;
+  look.modes = read_.modes;
   look.notes = read_.notes;
   Go(host_.Read(std::move(look), options_.place.Run(), Now()));
 }
@@ -162,6 +163,7 @@ void EntrySyncHost::OnWritten(int run, ConfigEntriesWritten written) {
   done.problem = std::move(written.problem);
   done.set_aside = std::move(written.set_aside);
   done.result = std::move(written.result);
+  done.files = std::move(written.files);
   done.notes = std::move(written.notes);
   Go(host_.Written(std::move(done), options_.place.Run(), Now()));
 }

@@ -137,6 +137,13 @@ export function entryVectors() {
       ['a mode whose widgets are no table', { widget: [] }],
     ].map(([name, value]) => read(name, 'cfg.mode.focus', entryRow(value))),
     read('a deletion of a widget', 'cfg.widget.clock', gone),
+    ...[
+      ['a panel', { mod: 'alex.notes', side: 'left', width: 320 }],
+      ['a panel with open_at_start', { mod: 'alex.notes', open_at_start: true }],
+      ['a panel with an open_at_start that is false', { mod: 'alex.notes', open_at_start: false }],
+      ['a panel with open_at_start further in, which is no field of the panel', { mod: 'alex.notes', later: { open_at_start: true } }],
+    ].map(([name, value]) => read(name, 'cfg.panel.notes', entryRow(value))),
+    read('a rule with a field of that name', RULE, entryRow({ site: 'figma.com', open_at_start: true })),
   ];
 
   // Well formed is not usable: every one of these rows is live, and the reader of settings.toml says which value it takes. It is not in this package, so `takes` is written down here.
@@ -159,6 +166,7 @@ export function entryVectors() {
     { name: '59 tables one in the other', ops: [put(RULE, entryRow(nested(59)))] },
     { name: 'a hidden widget', ops: [put('cfg.widget.clock', entryRow({ hidden: true }))] },
     { name: 'a deletion of a widget', ops: [put('cfg.widget.clock', gone)] },
+    { name: 'a panel', ops: [put('cfg.panel.notes', entryRow({ mod: 'alex.notes', side: 'left' }))] },
   ];
   const refused = [
     { name: 'no ops', ops: [] },
@@ -195,6 +203,7 @@ export function entryVectors() {
     { name: 'a widget that is neither hidden nor of a mod', ops: [put('cfg.widget.clock', entryRow({ slot: 'sidebar.top' }))] },
     { name: 'a mode with a widget that runs a program', ops: [put('cfg.mode.focus', entryRow({ widget: { clock: { hidden: true, exec: ['date'] } } }))] },
     { name: 'a mode with a setting that does not sync', ops: [put('cfg.mode.focus', entryRow({ settings: { appearance: { mode: 'dark' } } }))] },
+    { name: 'a panel with open_at_start', ops: [put('cfg.panel.notes', entryRow({ mod: 'alex.notes', open_at_start: true }))] },
     { name: '60 tables one in the other', ops: [put(RULE, entryRow(nested(60)))] },
   ];
   for (const c of allowed) if (!entryOpsAllowed(c.ops)) throw new Error(`entry vector "${c.name}" should be allowed`);

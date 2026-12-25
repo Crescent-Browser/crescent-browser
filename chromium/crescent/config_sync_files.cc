@@ -428,7 +428,8 @@ ConfigCopy KeepConfigCopy(const base::FilePath& config_folder, const std::string
   return result;
 }
 
-std::string MoveToConfigBackups(const base::FilePath& config_folder, const std::string& name, const std::string& item, ConfigMoved what, base::Time now, const fs::Folder* in) {
+std::string MoveToConfigBackups(const base::FilePath& config_folder, const std::string& name, const std::string& item, ConfigMoved what, base::Time now, const fs::Folder* in,
+                                const fs::Folder* from) {
 #if BUILDFLAG(IS_POSIX)
   std::optional<std::vector<std::string>> names = ParseItem(item);
   if (!names || name.empty() || name == "." || name == ".." || name.find('/') != std::string::npos || !UsableConfigFolder(config_folder)) return {};
@@ -439,7 +440,10 @@ std::string MoveToConfigBackups(const base::FilePath& config_folder, const std::
     in = &opened_here;
   }
   if (!in->ok() || !FolderIsAt(*in, config_folder)) return {};
-  if (const fs::PathKind kind = in->Kind(name); kind == fs::PathKind::kAbsent || kind == fs::PathKind::kInaccessible) return {};
+  const fs::Folder& source_folder = from ? *from : *in;
+  const base::FilePath source_path = from ? config_folder.AppendASCII(names->front()) : config_folder;
+  if (from && (names->size() != 2 || !from->ok() || !FolderIsAt(*from, source_path))) return {};
+  if (const fs::PathKind kind = source_folder.Kind(name); kind == fs::PathKind::kAbsent || kind == fs::PathKind::kInaccessible) return {};
   names->insert(names->begin(), what == ConfigMoved::kReplaced ? kReplacedFolder : kSavesFolder);
   const std::vector<fs::Folder> chain = OpenBackups(*in, *names);
   if (chain.empty()) return {};
@@ -453,11 +457,11 @@ std::string MoveToConfigBackups(const base::FilePath& config_folder, const std::
   const fs::Folder made = chain.back().OpenChild(stamp, &opened);
   const bool flushed = made.ok() && std::all_of(chain.rbegin(), chain.rend(), &Flushed);  // down to config-backups/
   // One step from the one open folder into the other. The same way back.
-  const base::FilePath source = config_folder.AppendASCII(name), target = path.AppendASCII(names->back());
+  const base::FilePath source = source_path.AppendASCII(name), target = path.AppendASCII(names->back());
   auto move = [&](bool back) {
-    const int error = back ? made.MoveEntryTo(names->back(), *in, name) : in->MoveEntryTo(name, made, names->back());
+    const int error = back ? made.MoveEntryTo(names->back(), source_folder, name) : source_folder.MoveEntryTo(name, made, names->back());
     if (error != ENOTSUP) return error == 0;
-    if (!FolderIsAt(*in, config_folder) || !FolderIsAt(made, path)) return false;
+    if (!FolderIsAt(source_folder, source_path) || !FolderIsAt(made, path)) return false;
     return fs::Rename((back ? target : source).value(), (back ? source : target).value()) == 0;
   };
   if (!flushed || !move(/*back=*/false)) {
@@ -480,12 +484,17 @@ std::string MoveToConfigBackups(const base::FilePath& config_folder, const std::
   (void)what;
   (void)now;
   (void)in;
+  (void)from;
   return {};
 #endif
 }
 
 ConfigSaves::ConfigSaves() = default;
 ConfigSaves::~ConfigSaves() = default;
+ConfigSaves::Item::Item() = default;
+ConfigSaves::Item::Item(const Item&) = default;
+ConfigSaves::Item& ConfigSaves::Item::operator=(const Item&) = default;
+ConfigSaves::Item::~Item() = default;
 
 std::vector<std::string> ConfigSaves::List(const base::FilePath& config_folder, const std::string& item) {
 #if BUILDFLAG(IS_POSIX)
@@ -513,13 +522,14 @@ std::vector<std::string> ConfigSaves::List(const base::FilePath& config_folder, 
   };
   const std::string now = stamp(folder, ".");
   if (now.empty()) return {};
+  Item& known = items_[item];
   const std::string path = config_folder.AppendASCII(below).value();
-  if (folder_ == path && now == stamp_ && std::ranges::all_of(looked_, [&](const auto& one) { return !one.second.empty() && stamp(folder, one.first) == one.second; })) return saves_;
+  if (known.folder == path && now == known.stamp && std::ranges::all_of(known.looked, [&](const auto& one) { return !one.second.empty() && stamp(folder, one.first) == one.second; })) return known.saves;
   ++reads_;
-  folder_.clear();
-  looked_.clear();
-  saves_.clear();
-  stamp_ = now;
+  known.folder.clear();
+  known.looked.clear();
+  known.saves.clear();
+  known.stamp = now;
   int error = 0;
   const std::vector<std::string> there = folder.Names(&error);
   if (error != 0) return {};
@@ -530,9 +540,9 @@ std::vector<std::string> ConfigSaves::List(const base::FilePath& config_folder, 
   std::ranges::sort(times, std::ranges::greater());
   bool sure = true;
   for (const sync_files::BackupName& time : times) {
-    if (saves_.size() == kConfigSavesListed || looked_.size() == kConfigSavesLookedAt) break;
+    if (known.saves.size() == kConfigSavesListed || known.looked.size() == kConfigSavesLookedAt) break;
     const std::string name = time.text();
-    looked_.emplace_back(name, stamp(folder, name));  // also one with nothing to list: it is not looked into again before it changes
+    known.looked.emplace_back(name, stamp(folder, name));  // also one with nothing to list: it is not looked into again before it changes
     const fs::Folder one = folder.OpenChild(name, &opened);
     if (!one.ok()) {
       sure = sure && (opened == fs::OpenResult::kLink || opened == fs::OpenResult::kNotFolder);
@@ -541,13 +551,50 @@ std::vector<std::string> ConfigSaves::List(const base::FilePath& config_folder, 
     const fs::PathKind kind = one.Kind(last);
     sure = sure && kind != fs::PathKind::kInaccessible;
     // One that the person took the file out of is not listed.
-    if (kind != fs::PathKind::kAbsent && kind != fs::PathKind::kInaccessible) saves_.push_back(below + name + "/" + last);
+    if (kind != fs::PathKind::kAbsent && kind != fs::PathKind::kInaccessible) known.saves.push_back(below + name + "/" + last);
   }
-  if (sure) folder_ = path;
-  return saves_;
+  if (sure) known.folder = path;
+  return known.saves;
 #else
   (void)config_folder;
   (void)item;
+  return {};
+#endif
+}
+
+std::vector<std::string> ConfigSaves::ListOfFolder(const base::FilePath& config_folder, const std::string& kind) {
+#if BUILDFLAG(IS_POSIX)
+  const std::optional<std::vector<std::string>> names = ParseItem(kind);
+  if (!names || names->size() != 1 || !UsableConfigFolder(config_folder)) return {};
+  fs::OpenResult opened = fs::OpenResult::kFailed;
+  fs::Folder folder = fs::Folder::Open(config_folder.value(), &opened);
+  for (const std::string& name : {std::string(sync::kConfigBackupsFolderName), std::string(kSavesFolder), kind}) {
+    if (!folder.ok()) return {};
+    folder = folder.OpenChild(name, &opened);
+  }
+  if (!folder.ok()) return {};
+  int error = 0;
+  std::vector<std::string> items = folder.Names(&error);
+  if (error != 0) return {};
+  std::ranges::sort(items);
+  if (items.size() > kConfigSavesLookedAt) items.resize(kConfigSavesLookedAt);
+  // By their time, which is the name of the folder that each one is in.
+  std::vector<std::pair<sync_files::BackupName, std::string>> all;
+  for (const std::string& item : items) {
+    for (std::string& save : List(config_folder, kind + "/" + item)) {
+      if (std::optional<sync_files::BackupName> time = sync_files::ParseBackupName(base::FilePath(save).DirName().BaseName().value())) all.emplace_back(std::move(*time), std::move(save));
+    }
+  }
+  std::ranges::stable_sort(all, std::ranges::greater(), [](const auto& one) { return one.first; });
+  std::vector<std::string> saves;
+  for (auto& [time, save] : all) {
+    if (saves.size() == kConfigSavesListed) break;
+    saves.push_back(std::move(save));
+  }
+  return saves;
+#else
+  (void)config_folder;
+  (void)kind;
   return {};
 #endif
 }

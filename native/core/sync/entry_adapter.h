@@ -7,6 +7,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 
 #include "native/core/sync/entry_sync.h"
@@ -14,8 +15,16 @@
 namespace crescent::sync {
 
 struct EntryListing {
+  EntryListing();
+  EntryListing(const EntryListing&);
+  EntryListing(EntryListing&&) noexcept;
+  EntryListing& operator=(const EntryListing&);
+  EntryListing& operator=(EntryListing&&) noexcept;
+  ~EntryListing();
+
   std::map<std::string, EntryHere> here;  // by row key: every entry of the kinds that sync, also one its reader refuses
   size_t warnings = 0;                    // everything the reader says about the file, also about what does not sync
+  std::set<EntryKind> unread;             // kinds of which nothing can be said, because their section is no table: one that is missing in `here` is not gone
 };
 
 class EntryAdapter {
@@ -25,7 +34,8 @@ class EntryAdapter {
   EntryAdapter& operator=(const EntryAdapter&) = delete;
   virtual ~EntryAdapter();
 
-  virtual std::string FileName() const = 0;  // "settings.toml"
+  virtual std::string FileName() const = 0;  // "settings.toml"; below the config folder, "modes/focus.toml"
+  virtual std::string NewText() const;       // what a file of this name begins with when sync makes it
   virtual bool Owns(const EntryKey& key) const = 0;
   // None when the text does not parse, or is larger than the browser reads (config::kMaxUserFileBytes). An empty text parses, and holds nothing.
   virtual std::optional<EntryListing> List(const std::string& text) const = 0;

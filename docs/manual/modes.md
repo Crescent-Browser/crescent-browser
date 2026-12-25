@@ -63,7 +63,7 @@ A mode only changes what the browser holds in memory, so that off, a crash and a
 
 One mode is on at a time, for the whole browser, Private windows included (Private and Guest windows draw no sidebar widgets, with or without a mode). A Guest window cannot switch modes and shows no mode rows or pill.
 
-Which mode is on is kept on this computer only: it is in no file, and is never synced. It is on again after a restart. The choice is written to disk as you switch; if the browser crashes within that moment, the next start has the choice before it.
+Which mode is on is kept on this computer only: it is in no file, and is never synced. The modes themselves can be [the same on your computers](sync-customizations.md#modes). It is on again after a restart. The choice is written to disk as you switch; if the browser crashes within that moment, the next start has the choice before it.
 
 Two modes with the same title, or a title that is also a command's name or "Off", are shown with their file name: "Focus (deep.toml)".
 

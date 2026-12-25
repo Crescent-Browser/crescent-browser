@@ -46,10 +46,12 @@ std::optional<EntryKey> ParseEntryKey(std::string_view key);
 std::string FormatEntryKey(const EntryKey& key);
 // The config file an entry is in, below the config folder: "settings.toml", "modes/focus.toml".
 std::string EntryFileName(const EntryKey& key);
+// Each mode is a file of its own in here.
+inline constexpr char kEntryModesFolder[] = "modes/";
 // "appearance.tab_size": the settings that sync, and no others. All of them only change how Crescent looks. A key added to the settings map does not sync until it is added here.
 const std::vector<std::string>& SyncedSettings();
 
-// What a widget and a mode may hold to travel (SPEC 6.15); true for every other kind. A widget can run a program, so it travels only as a mod's line (`source` begins with "mod:") or hidden,
+// What a widget, a mode and a panel may hold to travel (SPEC 6.15); true for every other kind. A panel never has `open_at_start`: that one field stays on each computer (MakeLayoutAdapter). A widget can run a program, so it travels only as a mod's line (`source` begins with "mod:") or hidden,
 // and never with `exec`. A mode travels only when it sets nothing but SyncedSettings and each of its widgets may travel. This is the one place that says so: ReadEntryRow and EntryOpsAllowed
 // ask it, so a row with another value is unsupported and is never sent, and the plan asks it for its reason.
 bool EntryMayTravel(EntryKind kind, const Json& value);
@@ -161,11 +163,18 @@ inline constexpr char kEntryVaultFull[] = "VAULT_FULL";          // past the cap
 inline constexpr char kEntryNewerRecord[] = "NEWER_RECORD";      // the record is kUnsupported
 inline constexpr char kEntryOnItsWay[] = "ON_ITS_WAY";           // a command of this computer's for it waits
 inline constexpr char kEntryNotEditable[] = "NOT_EDITABLE";      // written in a way Crescent does not change (entry_files.h)
-// Of rules and menus (entry_tables.h). They hold an entry of this computer back, and a change from another one while it cannot be used here.
+// Of rules, menus and the layout (entry_tables.h). They hold an entry of this computer back, and a change from another one while it cannot be used here.
 inline constexpr char kEntryUnknownCommand[] = "UNKNOWN_COMMAND";  // names a command, or an entry of commands.jsonc, that this computer does not have
 inline constexpr char kEntryNoGroup[] = "NO_GROUP";                // the menu group it is in is not there, or is held back itself
 inline constexpr char kEntryTooMany[] = "TOO_MANY";                // past the most rules or nodes the reader takes
 inline constexpr char kEntryProgramStays[] = "PROGRAM_STAYS";      // gone on the others, and it names a program on this computer: by now it is this computer's own
+inline constexpr char kEntrySameMod[] = "SAME_MOD";                // a panel (entry_tables.h) for a mod that another panel of the file is for already
+// Of modes (entry_modes.h). Nothing at all is done with a mode that has one of the first three: its file says nothing for certain. It holds no other mode.
+inline constexpr char kEntryNotAFile[] = "NOT_A_FILE";      // a link, a folder, a file with a second name or another user's
+inline constexpr char kEntryUnreadable[] = "UNREADABLE";    // the file system failed
+inline constexpr char kEntryOtherName[] = "OTHER_NAME";     // the disk finds the file by another name than the one it has: Focus.toml for focus.toml
+inline constexpr char kEntryUnsettled[] = "UNSETTLED";      // an earlier write of the file is not finished
+inline constexpr char kEntryTooManyModes[] = "TOO_MANY_MODES";  // past the most the browser reads
 inline constexpr char kEntryHoldsRows[] = "HOLDS_ROWS";            // a group that is gone, or no group any more, on the others, with rows in it here
 
 struct EntryPlanInput {
@@ -210,7 +219,7 @@ std::vector<EntryStep> PlanEntries(const crescent_crypto* crypto, const EntryPla
 // A write of a file that has begun, saved after the new text is whole in a file beside it and before the two are exchanged.
 struct EntryIntent {
   std::string from;  // SHA-256 of the old text, empty when there was no file
-  std::string to;    // SHA-256 of the new text
+  std::string to;    // SHA-256 of the new text; empty when the file goes (a mode)
   std::string temp;  // the name of the file beside it: it holds the new text until the exchange, and the old text from then until it is removed
   std::map<std::string, std::string> entries;  // the entries that change, by row key, with their new versions
   // Which file is which (entry_files.cc): a file with the old or the new text that is not the very file is a later save of that text. Empty: not known, or there was no file.

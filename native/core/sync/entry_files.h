@@ -6,6 +6,8 @@
 // A file that had the config file's name is never removed here, whatever it holds: an editor that opened it can still write into it. It is moved, as the same file, to the caller's copies.
 // Nothing is written on a volume that cannot swap two files, rename without replacing, or flush a folder: there no order of steps is safe against a stop.
 //
+// `folder` holds the file, and an adapter's name is the path below the config folder: for a mode (entry_modes.h, which calls these for each of them) it is modes/.
+//
 // The order for one file, by the caller, on the config folder's own file sequence: SettleEntryFile, ReadEntryFile, PlanEntries, NoteEntryPlan and save, WriteEntryFile. A take whose row has
 // another journal number by the time of the write than the step has (EntryStep::record_seq) is dropped by the caller, and the file planned again.
 #pragma once
@@ -36,6 +38,7 @@ struct EntryFile {
   bool writable = true;  // the owner may write to it
   EntryListing listing;
   std::optional<fs::Identity> folder;  // the folder it was read from: a plan is written into no other, also when that one has the same path
+  std::optional<fs::Identity> modes;   // of all modes together (entry_modes.h): modes/, as `folder` is the config folder; none: it was not there
   bool Usable() const { return state == EntryFileState::kReady || state == EntryFileState::kNotThere; }  // EntryPlanInput::usable, together with the quiet time
 };
 EntryFile ReadEntryFile(const fs::Folder& folder, const EntryAdapter& adapter);
@@ -65,6 +68,7 @@ struct EntryWriteResult {
   bool settled = true;                      // false: the notes still have the intent, and SettleEntryFile has to be called before the next plan
   std::string detail;                       // for a log: the step that failed
   std::string text;                         // kWritten: what the file holds now, for the caller's quiet time and for the history of the config files
+  bool removed = false;                     // kWritten by RemoveEntryFile: there is no file now
 };
 // `notes` change only when a save said that it was done. After one that failed the disk may hold either: read them again before the next step.
 // The save raises `count` in what it is given, and a file that was saved has that.
@@ -94,6 +98,12 @@ bool SaveEntryNotesFile(const fs::Folder& folder, const std::string& name, Entry
 EntryWriteResult WriteEntryFile(const fs::Folder& folder, const std::string& config_folder, const crescent_crypto* crypto, const EntryAdapter& adapter, const EntryFile& seen, const std::vector<EntryStep>& steps,
                                 const std::function<bool()>& keep_copy, const SetEntryAside& set_aside, const SaveEntryNotes& save_notes, EntryNotes* notes, const std::function<bool()>& still_wanted = nullptr,
                                 const MarkEntryFolder& mark = nullptr);
+
+// The same for a file that is one entry and whose entry `key` goes (a mode): the file is taken out of the folder, as the same file, after a copy of it was kept. It is looked at once more where it
+// went; a save that was made at the last moment gets the name again. `folder`: the one that holds the file, and `config_folder` the config folder's path all the same. Its intent has no new text.
+EntryWriteResult RemoveEntryFile(const fs::Folder& folder, const std::string& config_folder, const crescent_crypto* crypto, const EntryAdapter& adapter, const EntryFile& seen, const std::string& key,
+                                 const std::function<bool()>& keep_copy, const SetEntryAside& set_aside, const SaveEntryNotes& save_notes, EntryNotes* notes, const std::function<bool()>& still_wanted = nullptr,
+                                 const MarkEntryFolder& mark = nullptr);
 
 // What commands.jsonc and local/commands.jsonc hold, as one short text to compare: another one when either has other bytes, came or went. What a menu entry starts is written there, so an entry that
 // was read with these commands is only sent while they are the same. A link is followed, as the browser follows it. Never empty.
