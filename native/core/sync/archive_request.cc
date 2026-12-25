@@ -171,12 +171,17 @@ bool ArchiveRequestInDate(int64_t at, int64_t now) { return at > now - kArchiveR
 bool ArchiveMayBeAsked(int64_t can_at, int64_t now) { return can_at > 0 && can_at > now - kArchiveSilentMs && can_at <= now + kArchiveSkewMs; }
 
 Json ArchiveRecordsAnswer(const State& confirmed, const std::vector<Replica::Pending>& waiting, const std::string& self, Json members) {
-  Json records = Json::MakeObject(), profiles = Json::MakeObject();
+  Json records = Json::MakeObject(), profiles = Json::MakeArray();
   if (const auto settings = confirmed.collections.find("settings"); settings != confirmed.collections.end()) {
     for (auto row = settings->second.lower_bound(kArchiveRequestPrefix); row != settings->second.end() && row->first.starts_with(kArchiveRequestPrefix); ++row) {
       records.Set(row->first, row->second.value);
       const std::string tab = IsArchiveRequestKey(row->first) ? Str(row->second.value, "tab") : std::string();
-      if (const std::string profile = IsIdText(tab) ? ProfileOfTab(confirmed, tab) : std::string(); !profile.empty()) profiles.Set(tab, profile);
+      if (const std::string profile = IsIdText(tab) ? ProfileOfTab(confirmed, tab) : std::string(); !profile.empty()) {
+        Json pair = Json::MakeArray();  // (a node id can be longer than a member name may be, SPEC 2.1)
+        pair.Push(tab);
+        pair.Push(profile);
+        profiles.Push(std::move(pair));
+      }
     }
   }
   std::set<std::string> queued;
@@ -231,7 +236,7 @@ bool ReadArchiveRecords(const Crypto& crypto, const std::string& answer, Archive
     const Json* records = parsed.Get("records");
     const Json* queued = parsed.Get("queued");
     const Json* profiles = parsed.Get("profiles");
-    if (!records || !records->is_object() || !queued || !queued->is_array() || !profiles || !profiles->is_object()) return false;
+    if (!records || !records->is_object() || !queued || !queued->is_array() || !profiles || !profiles->is_array()) return false;
     for (const auto& [key, value] : records->members()) {
       if (IsArchiveRequestKey(key)) {
         ArchiveRequest request;
@@ -244,8 +249,8 @@ bool ReadArchiveRecords(const Crypto& crypto, const std::string& answer, Archive
     for (const Json& key : queued->items()) {
       if (key.is_string()) read.queued.insert(key.as_string());
     }
-    for (const auto& [tab, profile] : profiles->members()) {
-      if (profile.is_string()) read.profiles[tab] = profile.as_string();
+    for (const Json& pair : profiles->items()) {
+      if (pair.is_array() && pair.items().size() == 2 && pair.items()[0].is_string() && pair.items()[1].is_string()) read.profiles[pair.items()[0].as_string()] = pair.items()[1].as_string();
     }
     *out = std::move(read);
     return true;

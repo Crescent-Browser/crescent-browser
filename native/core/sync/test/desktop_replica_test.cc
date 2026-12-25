@@ -998,11 +998,15 @@ void ArchiveRequestsTravel() {
   const std::string self = of_mac().self, hub = of_hub().self;
   CHECK_TEST(!self.empty() && !hub.empty() && self != hub && of_mac().members == std::set<std::string>{hub} && of_hub().members == std::set<std::string>{self});
   const int64_t now = 1798243200000;
-  ArchiveRequest request = MakeArchiveRequest(crypto, "t1", hub, "https://example.com/", self, now);
+  // A tab with an id as long as real ones are, open on the Hub computer.
+  const std::string tab = "3f0c1b9e-0000-4000-8000-000000000001_3f0c1b9e-0000-4000-8000-000000000002";
+  host.Publish({Create(tab.c_str(), "tab", "today:s1", "a", "content", Page("Soup"))});
+  ArchiveRequest request = MakeArchiveRequest(crypto, tab, hub, "https://example.com/", self, now);
   CHECK_TEST(True(mac.Command(ops(ArchivePutCommand({request}, now)))) && True(mac.Command(ops(ArchiveCanCommand(self, now)))));
   CHECK_TEST(of_mac().requests.empty() && of_mac().queued == std::set<std::string>({request.key, ArchiveCanKey(self)}));
   CHECK_TEST(True(mac.replica->Sync(), "complete") && True(mac.replica->SyncPull(), "complete"));
   CHECK_TEST(of_hub().requests.at(request.key) == request && of_hub().can.at(self) == now && of_mac().requests == of_hub().requests && of_mac().queued.empty());
+  CHECK_TEST(of_hub().profiles == (std::map<std::string, std::string>{{tab, "p1"}}) && of_mac().profiles == of_hub().profiles);
   // Not in another's name, and not beside anything else.
   ArchiveRequest answered = request;
   answered.answer = "done";

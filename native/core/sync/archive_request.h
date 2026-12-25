@@ -62,7 +62,7 @@ bool ArchiveRequestInDate(int64_t at, int64_t now);
 bool ArchiveMayBeAsked(int64_t can_at, int64_t now);
 
 // What the `archiveRecords` action of DesktopHub and DesktopReplica answers, from the confirmed state: {"ok":true,"device":<this one>,"members":[..],"records":{key:value},
-// "queued":[key] (what a waiting command of this computer's writes or deletes),"profiles":{tab:<the Profile it is in>} (for the tabs that requests name)}.
+// "queued":[key] (what a waiting command of this computer's writes or deletes),"profiles":[[tab, <the Profile it is in>]] (for the tabs that requests name)}.
 Json ArchiveRecordsAnswer(const State& confirmed, const std::vector<Replica::Pending>& waiting, const std::string& self, Json members);
 // Whether the joined computer `self` may send these ops (SPEC 6.14). DesktopReplica's guard (queue and send) uses it.
 bool ArchiveOpsAllowed(const Crypto& crypto, const Json& ops, const std::string& self);

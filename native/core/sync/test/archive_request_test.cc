@@ -32,7 +32,8 @@ const Crypto g_crypto(g_provider.table());
 
 constexpr int64_t kNow = 1798243200000;
 const std::string kStudy = "study", kKitchen = "kitchen", kAttic = "attic";
-const std::string kTab = "work_tab-1", kUrl = "https://example.com/soup";
+// (as long as the ids of real tabs are: longer than a member name of a record may be)
+const std::string kProfile = "3f0c1b9e-0000-4000-8000-000000000001", kTab = kProfile + "_3f0c1b9e-0000-4000-8000-000000000002", kUrl = "https://example.com/soup";
 
 // The vault as both see it, one tab strip (the holder's) and what each computer keeps.
 struct World {
@@ -56,6 +57,8 @@ struct World {
   ArchiveRecords Read(const std::string& device) {
     State state;
     for (const auto& [key, value] : pulled[device]) state.collections["settings"][key].value = value;
+    state.nodes["space"] = Node{.id = "space", .type = "space", .parent = kProfile};
+    for (const Tab& tab : tabs) state.nodes[tab.id] = Node{.id = tab.id, .type = "tab", .parent = "today:space"};
     Json list = Json::MakeArray();
     for (const std::string& member : members) {
       Json one = Json::MakeObject();
@@ -169,8 +172,10 @@ void Plain() {
   g_section = "asked, done, told";
   World w;
   const std::string key = w.Ask(kKitchen);
+  w.Pull(kStudy);
+  Check(w.Read(kStudy).profiles == std::map<std::string, std::string>{{kTab, kProfile}}, "the vault says which Profile the tab is in");
   w.Holder();
-  Check(!w.Open() && w.Open("work_tab-2") && w.archive == Told{kTab + " " + kUrl}, "that tab is archived, and no other");
+  Check(w.Read(kStudy).profiles == std::map<std::string, std::string>() && !w.Open() && w.Open("work_tab-2") && w.archive == Told{kTab + " " + kUrl}, "that tab is archived, and no other");
   w.Asker(kKitchen);
   Check(w.told == Told{"done"} && w.here == Told{kUrl} && w.settings.empty(), "told once, listed here, the record is gone");
   Check(w.Memory(kKitchen).asked.empty() && w.Memory(kStudy).handled.contains(key), "the holder remembers");

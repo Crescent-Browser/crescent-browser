@@ -46,6 +46,7 @@
 #include "crescent/phone_sync_collector.h"
 #include "crescent/prefs_on_disk.h"
 #include "crescent/profile_restoring.h"
+#include "crescent/quick_window.h"
 #include "crescent/residency.h"
 #include "crescent/url_display.h"
 #include "crescent/workspace_commands.h"
@@ -258,7 +259,7 @@ Found LookFor(const Place& place, const std::string& id, std::string hub_profile
   found.tab = tab->GetWeakPtr();
   found.has.pinned = tab->IsPinned();
   found.has.split = tab->IsSplit();
-  found.has.today = !tab->IsPinned() && window->GetType() == BrowserWindowInterface::TYPE_NORMAL && shared(profile);
+  found.has.today = !tab->IsPinned() && window->GetType() == BrowserWindowInterface::TYPE_NORMAL && !IsQuickWindow(window) && shared(profile);
   found.has.url = DisplaySpec(contents->GetLastCommittedURL());  // (as phone_sync_collector.cc publishes it)
   found.has.archivable = ArchiveIsUsable(window) && TabsNotArchivable({contents->GetWeakPtr()}) == 0;
   found.has.to_lose = HasSomethingToLose(tab);
