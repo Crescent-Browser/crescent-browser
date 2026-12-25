@@ -10,7 +10,7 @@
 //   4. both browsers quit when asked and started again are still in step, and so after the Hub was gone for a while;
 //   5. ended by force in the middle of work, neither side loses anything it had;
 //   6. with its session files and its saved list of pins damaged, neither side loses a pin;
-//   7. a removal of most of a Profile waits for an answer on the computer that would send it and on the one that would apply it, both ways;
+//   7. a deletion of most of a Profile's pins reaches the other computer with no question, both ways, and takes no other pin along;
 //   8. a computer whose Profile has a library of its own is asked to merge or keep it, and each answer does what it says.
 // Usage: node tools/windows-sync-qa.mjs <chrome.exe> <scratch folder>
 // The run's folder is left in the scratch folder, with each side's traces and the browsers' output.
