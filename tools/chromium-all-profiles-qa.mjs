@@ -5,7 +5,7 @@
 // and Favorites. After every scenario one checker compares what this computer sees of every Profile with the Hub's tree in full, and fails on any removal the scenario did not make.
 // Usage: node tools/chromium-all-profiles-qa.mjs <browser binary> --dev-hub <crescent_dev_hub binary> [--scale small|full] [--only name,name] [--out file.json]
 // The scenarios (names for --only): close-after-change (a pin, a rename, a move, an unpin, a deleted folder and a deleted Space, each with the Profile's last window closed a second later),
-// close-then-quit, close-then-kill, b-edits-while-closed, offline-both, two-computers, kills, split-pair, quiet. With --second a second browser of the same build joins the same Hub (computer B) and the
+// close-then-quit, close-then-kill, b-edits-while-closed, offline-both, two-computers, kills, two-windows, browser-split, leave-site, split-pair, quiet (and latency, only when named). With --second a second browser of the same build joins the same Hub (computer B) and the
 // checker compares it too.
 import {spawn, execFileSync} from 'node:child_process';
 import {createHash, randomUUID} from 'node:crypto';
@@ -171,6 +171,13 @@ async function edit(list, ms = 90000) {
     await pause(2000);
   }
 }
+// An operation that tells what it did in an event of its own name (new-window, split-tabs).
+async function operation(op) {
+  const told = async () => (await trace()).filter(e => e.event === 'qa-' + op.op);
+  const seen = (await told()).length;
+  await opNoWait([op]);
+  return until(async () => (await told())[seen], 'the browser did ' + op.op, 60000, 200);
+}
 const closedCount = async () => (await trace()).filter(e => e.event === 'qa-closed-windows').length;
 // The last window of Profile k closed, as the person closes it. Fails when there was no window to close.
 async function closeWindows(k, ms = 30000) {
@@ -178,8 +185,8 @@ async function closeWindows(k, ms = 30000) {
   await opNoWait([{op: 'close-windows', profile: lib[k].local}]);
   await until(async () => (await closedCount()) > seen, 'the browser closed the windows', ms);
   const {count, asked} = (await trace()).filter(e => e.event === 'qa-closed-windows').at(-1);
-  if (!asked) throw Error(`Profile ${k} had no window to close`);
-  if (count !== asked) throw Error(`Profile ${k}: ${count} of ${asked} windows closed`);
+  if (asked === 0 || (asked === undefined && !count)) throw Error(`Profile ${k} had no window to close`);
+  if (asked !== undefined && count !== asked) throw Error(`Profile ${k}: ${count} of ${asked} windows closed`);
   closedProfiles.add(k);
 }
 async function openWindow(k) {
@@ -638,6 +645,98 @@ const scenarios = {
     await compare('kills', 240000);
     await noStray('kills');
   },
+  // How long a pin made just before the last window of its Profile closes takes to be on the Hub (not in the default list: run with --only latency).
+  async latency() {
+    const rounds = Number(process.env.ROUNDS ?? 9), took = [];
+    for (let i = 0; i < rounds; i++) {
+      const k = 1 + i % 3, url = `https://example.com/latency/${i}`;
+      if (closedProfiles.has(k)) await openWindow(k);
+      await pause(45000);  // (quiet again: the wait between two looks has grown to what it is when nothing is done)
+      await edit([{op: 'create', type: 'pin', id: randomUUID(), profile: H[k], parent: lib[k].space, url, title: `Latency ${i}`}]);
+      const t0 = Date.now();
+      await closeWindows(k);
+      let seconds = null;
+      while (Date.now() - t0 < 600000) {
+        if ([...(await hubTree()).values()].some(n => n.parent !== 'trash' && n.content?.url === url)) { seconds = (Date.now() - t0) / 1000; break; }
+        await pause(500);
+      }
+      took.push(seconds); added.set(url, k);
+      log(`latency ${i} (Profile ${k}): ${seconds} s`);
+    }
+    measures.latency = took;
+    record('latency', `a pin made just before a window closed was on the Hub within 15 s, ${rounds} times`, took.every(t => t !== null && t < 15), took.join(' '));
+  },
+  async 'two-windows'() {
+    const k = 2;
+    if (closedProfiles.has(k)) await openWindow(k);
+    const two = await operation({op: 'new-window', profile: lib[k].local});
+    record('two-windows', 'the Profile has two windows', two.windows === 2, String(two.windows));
+    const pin = async name => { const url = `https://example.com/two-windows/${name}`; await edit([{op: 'create', type: 'pin', id: randomUUID(), profile: H[k], parent: lib[k].space, url, title: name}]); added.set(url, k); return live => [...live.values()].some(n => urlOf(n) === url); };
+    const first = await pin('with-two');
+    const before = await closedCount();
+    await opNoWait([{op: 'close-windows', profile: lib[k].local, one: true}]);
+    await until(async () => (await closedCount()) > before, 'one window closed', 30000);
+    await hubHas('two-windows', 'a pin made with two windows is on the Hub after one closed', first);
+    const second = await pin('with-one');
+    await pause(1000);
+    await closeWindows(k);
+    await hubHas('two-windows', 'and one made just before the other closed', second);
+    await openWindow(k);
+    await compare('two-windows', 90000);
+    await noStray('two-windows');
+  },
+  async 'browser-split'() {
+    if (closedProfiles.has(0)) await openWindow(0);
+    const hubSplits = async () => [...(await hubTree()).values()].filter(n => n.type === 'split').map(n => `${n.id} ${n.parent}`).sort().join();
+    const splitsBefore = await hubSplits();
+    const got = await pageTargets();
+    for (const n of [1, 2]) await got.cdp.send('Target.createTarget', {url: `${siteOrigin}/today/split/${n}`});
+    got.cdp.close();
+    await pause(3000);
+    const made = await operation({op: 'split-tabs', profile: lib[0].local});
+    record('browser-split', 'a split view was made in the browser', made.split === true);
+    const url = 'https://example.com/pinned-with-a-split';
+    await edit([{op: 'create', type: 'pin', id: randomUUID(), profile: H[0], parent: lib[0].space, url, title: 'beside a split'}]);
+    added.set(url, 0);
+    await hubHas('browser-split', 'a pin made beside it reaches the Hub', live => [...live.values()].some(n => urlOf(n) === url));
+    await pause(10000);
+    record('browser-split', "the Hub's splits are as they were (the browser's own split view is not sent)", await hubSplits() === splitsBefore);
+    await compare('browser-split', 90000);
+    await noStray('browser-split');
+  },
+  async 'leave-site'() {
+    if (closedProfiles.has(0)) await openWindow(0);
+    let dialog = null;
+    const [port, path] = (await readFile(join(profileDir, 'DevToolsActivePort'), 'utf8')).trim().split('\n');
+    const cdp = await connectCDP(`ws://127.0.0.1:${port}${path}`, {onEvent: e => { if (e.method === 'Page.javascriptDialogOpening') dialog = e; }});
+    const address = `${siteOrigin}/leave-site`;
+    const {targetId} = await cdp.send('Target.createTarget', {url: address});
+    const {sessionId} = await cdp.send('Target.attachToTarget', {targetId, flatten: true});
+    await cdp.send('Page.enable', {}, sessionId);
+    await pause(2000);
+    await cdp.send('Runtime.evaluate', {expression: "addEventListener('beforeunload', e => { e.preventDefault(); e.returnValue = 'x'; })", userGesture: true}, sessionId);
+    for (const type of ['mousePressed', 'mouseReleased']) await cdp.send('Input.dispatchMouseEvent', {type, x: 20, y: 20, button: 'left', clickCount: 1}, sessionId);
+    const url = 'https://example.com/pinned-before-a-cancelled-close';
+    await edit([{op: 'create', type: 'pin', id: randomUUID(), profile: H[0], parent: lib[0].space, url, title: 'before leave site'}]);
+    added.set(url, 0);
+    const seen = await closedCount();
+    await opNoWait([{op: 'close-windows', profile: lib[0].local}]);
+    await until(async () => dialog, 'the page asked "Leave site?"', 30000);
+    await cdp.send('Page.handleJavaScriptDialog', {accept: false}, dialog.sessionId);
+    await until(async () => (await closedCount()) > seen, 'the browser told what closed', 30000);
+    const told = (await trace()).filter(e => e.event === 'qa-closed-windows').at(-1);
+    record('leave-site', 'the person stayed: no window of the Profile closed', told.count === 0 && told.asked >= 1, `${told.count} of ${told.asked}`);
+    await hubHas('leave-site', 'the pin made before it reaches the Hub', live => [...live.values()].some(n => urlOf(n) === url));
+    const after = 'https://example.com/pinned-after-a-cancelled-close';
+    await edit([{op: 'create', type: 'pin', id: randomUUID(), profile: H[0], parent: lib[0].space, url: after, title: 'after leave site'}]);
+    added.set(after, 0);
+    await hubHas('leave-site', 'and sync goes on with the window that stayed', live => [...live.values()].some(n => urlOf(n) === after));
+    await cdp.send('Runtime.evaluate', {expression: "window.addEventListener('beforeunload', e => e.stopImmediatePropagation(), true)"}, sessionId);
+    await cdp.send('Target.closeTarget', {targetId}).catch(() => {});
+    cdp.close();
+    await compare('leave-site', 90000);
+    await noStray('leave-site');
+  },
   async 'split-pair'() {
     for (let k = 1; k < 3; k++) if (closedProfiles.has(k)) await openWindow(k);
     const before = (await hubTree());
@@ -667,7 +766,7 @@ try {
   if (second) await joinSecond();
   await makeTodayTabs();
   for (const [name, run] of Object.entries(scenarios)) {
-    if (only ? !only.includes(name) : name === 'two-computers' && !second) continue;
+    if (only ? !only.includes(name) : name === 'latency' || (name === 'two-computers' && !second)) continue;
     log('== scenario', name);
     await counts(name, 'before');
     try { await run(); } catch (error) { record(name, 'ran to its end', false, String(error.message ?? error).slice(0, 200)); }

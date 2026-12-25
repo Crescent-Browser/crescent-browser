@@ -371,6 +371,8 @@ struct MacSync::SendResult {
   size_t tabs = 0;       // the open tabs the snapshot of this send held (a count, for the trace)
   bool sharing = false;  // the send spoke for this computer's open tabs
   bool apply_owed = false;
+  std::set<std::string> spoken_for;  // the Profiles this send spoke for
+  std::set<std::string> waiting;     // Profiles with no window where something here waits to be brought up to date first (PublishResult::waiting)
   std::vector<std::string> purged_profiles, purged_ids;
   std::map<std::string, std::string> marker_refused;  // marker id -> why the plan left it (PublishResult::refused): it stays and is tried again; BAD_MARKER is a fault of ours
   std::set<std::string> carried_out;     // the markers this send's deletions came to (the Hub has the thing in the Trash or purged), and the ones the Hub kept: both end (crescent/removal_prefs.h)

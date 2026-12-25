@@ -266,6 +266,18 @@ try {
     await writePrefs(second, c => { c.kept_pins.push({id: randomUUID(), url, space: c.workspace_registry.spaces[0].id, title: 'theirs'}); });
     await run('Default', 75);
     record('[account] nothing of a Profile that is signed in to another account is sent', !(await hubUrls()).includes(url), '');
+    // With two accounts on this computer sync stops as a whole; when the other one is signed out, it goes on and nothing that waited is lost.
+    const fromHub = 'https://example.com/added-on-the-hub-meanwhile', mine = 'https://example.com/pinned-here-meanwhile';
+    command([create(`${H[0]}_${randomUUID()}`, 'pin', lib[0].space, 'n', {url: fromHub, title: 'from the Hub'})]);
+    await writePrefs('Default', c => { c.kept_pins.push({id: randomUUID(), url: mine, space: c.workspace_registry.spaces[0].id, title: 'mine'}); });
+    await run('Default', 45);
+    record('[account] while two accounts are here nothing moves either way', !(await hubUrls()).includes(mine) && !JSON.stringify((await prefs('Default')).crescent.kept_pins).includes(fromHub));
+    await rm(join(profileDir, second, 'Crescent Cloud', 'session'), {force: true});
+    const after = await local();
+    delete after.crescent.profile_accounts[second];
+    await writeFile(paths.local, JSON.stringify(after));
+    await run('Default', 75);
+    record('[account] with one account again, both changes arrive', (await hubUrls()).includes(mine) && JSON.stringify((await prefs('Default')).crescent.kept_pins).includes(fromHub));
   }
 } catch (error) {
   record('the run went to its end', false, String(error.message ?? error).slice(0, 1500));
