@@ -435,6 +435,39 @@ int main(int argc, char** argv) {
   const base::Value* saved_bad_folders = nullptr;
   CHECK(user->GetValue(crescent::kSidebarFoldersPref, &saved_bad_folders));
   CHECK(saved_bad_folders->is_string());
+  {
+    // Damaged entries in the saved list (one is no dictionary, one lacks fields): readers pass them over, nothing is written, and the list keeps them.
+    auto damaged = folders.Clone();
+    const size_t good = damaged.FindList("folders")->size();
+    damaged.FindList("folders")->Insert(damaged.FindList("folders")->begin(), base::Value("not a folder"));
+    damaged.FindList("folders")->Append(7);
+    damaged.FindList("folders")->Append(base::DictValue().Set("id", "11111111-1111-4111-8111-111111111111").Set("name", "No Space"));
+    const auto as_saved = damaged.Clone();
+    const auto ids = crescent::IndexSidebarFolderIDs(damaged, *work);
+    CHECK(!ids.empty() && ids == crescent::IndexSidebarFolderIDs(folders, *work));
+    CHECK_EQ(crescent::IndexSidebarFolderChildren(damaged, *work).at("").size(), crescent::IndexSidebarFolderChildren(folders, *work).at("").size());
+    CHECK_EQ(crescent::SpaceFolders(damaged, *work).size(), crescent::SpaceFolders(folders, *work).size());
+    size_t readable = 0;
+    for (const auto& value : *damaged.FindList("folders")) readable += crescent::SidebarFolderRecord(value) ? 1 : 0;
+    CHECK_EQ(readable, good);
+    CHECK(!crescent::IsValidSidebarFolders(damaged, first));
+    CHECK(!crescent::CreateSidebarFolder(damaged, first, *work, u"New"));
+    CHECK(!crescent::RenameSidebarFolder(damaged, first, *folder, u"New"));
+    CHECK(!crescent::SetSidebarFolderCollapsed(damaged, first, *folder, true));
+    CHECK(!crescent::DeleteSidebarFolder(damaged, first, *folder));
+    // Sync lets go of folders whose Space is gone, but never of what it cannot read.
+    CHECK(!crescent::SidebarFoldersWithoutLostSpaces(folders, first));  // (nothing to let go of)
+    auto lost = folders.Clone();
+    lost.FindList("folders")->Append(crescent::NewSyncedSidebarFolder("22222222-2222-4222-8222-222222222222", "Lost", "33333333-3333-4333-8333-333333333333", ""));
+    const auto repaired = crescent::SidebarFoldersWithoutLostSpaces(lost, first);
+    CHECK(repaired && crescent::IsValidSidebarFolders(*repaired, first));
+    CHECK_EQ(repaired->FindList("folders")->size(), good);
+    CHECK(!crescent::SidebarFoldersWithoutLostSpaces(damaged, first));
+    lost.FindList("folders")->Append("not a folder");
+    CHECK(!crescent::SidebarFoldersWithoutLostSpaces(lost, first));
+    CHECK_EQ(damaged, as_saved);
+    std::cout << "SIDEBAR_FOLDER_DAMAGED_ENTRY_PASS\n";
+  }
   auto nested = stable_folders.Clone();
   const auto parent_folder = crescent::CreateSidebarFolder(nested, first, *work, u"Research");
   const auto child_folder = crescent::CreateSidebarFolder(nested, first, *work, u"Article Links");

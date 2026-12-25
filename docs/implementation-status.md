@@ -1,5 +1,10 @@
 # Implementation status — 2026-11-13
 
+## A selected pin in a folder reads as any other row; a damaged folder entry stops nothing (2026-12-26, branch `desktop/small-fixes`)
+
+- **Selected folder pin.** Its fill followed the theme, its title, icon and "−" did not (dark on blue in Lumen). `FolderPinButton::ShowMark` sets the fill and the colours together, for the page in front, a selected row and a row just pressed: the title and the button take `kColorTabForegroundActiveFrameActive`, the globe is the tab's own (`GetImage`). The title keeps that colour while the window is not in front, as a tab's does. Other rows are as before. The rename field needs no case of its own any more: it takes the title's colour (`RefreshInk`).
+- **Damaged folder entry.** One entry of `crescent.sidebar_folders` that is no dictionary crashed the browser at startup (`FillLiveFolders`), and could on the Spaces page, in Copy Space and in Delete Profile. Readers go through `SidebarFolderRecord` (`folder_registry.h`) and pass such an entry over. It still makes the list invalid, so the sidebar shows no folders and nothing writes the list. Sync's repair of folders whose Space is gone (`SidebarFoldersWithoutLostSpaces`) dropped such an entry when it wrote the list back; it leaves the list alone now. Checked by `workspace_registry_smoke` (`SIDEBAR_FOLDER_DAMAGED_ENTRY_PASS`).
+
 ## Cmd+D: the row glides, and nothing waits for the sound (2026-12-25, branch `desktop/pin-animation`)
 
 Owner: "CMD + D needs to be more seamless animation and no delay."
