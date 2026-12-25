@@ -2141,6 +2141,9 @@ void PhoneSync::EndSpaceMove(uint64_t token) {
 
 // A token that no one gave back (the move was lost without a word) is let go after kMoveHoldLimit (profile_delete_policy.h), for that move alone.
 void PhoneSync::ExpireMoveHolds() {
+  std::erase_if(move_claims_, [](const std::shared_ptr<MoveClaim>& claim) { return claim->given_up(); });
+  // The ids of one are being written (a slow disk): sync waits for that, or it would look at the browser with the Space in both Profiles and the ids on their way.
+  if (std::ranges::any_of(move_claims_, [](const std::shared_ptr<MoveClaim>& claim) { return claim->begun(); })) return;
   const base::TimeTicks now = base::TimeTicks::Now();
   std::vector<uint64_t> expired;
   for (const auto& [token, since] : space_moves_) {
@@ -2155,13 +2158,24 @@ void PhoneSync::ExpireMoveHolds() {
 // ---------------------------------------------------------------- Spaces moved --
 
 void PhoneSync::InTheRoleOfTheIds(base::OnceClosure hub, base::OnceClosure joined) {
-  if (view_.kind != View::Kind::kOff) return std::move(hub).Run();
+  if (view_.kind == View::Kind::kOn) return std::move(hub).Run();  // (only a running Hub says so by itself: a computer that joined one shows the error CLIENT_DIRECTORY here from its start on)
   runner_->PostTaskAndReplyWithResult(FROM_HERE, base::BindOnce(&crescent::DesktopSyncJoin::BlocksHosting),
                                       base::BindOnce([](base::OnceClosure hub, base::OnceClosure joined, bool is_joined) { std::move(is_joined ? joined : hub).Run(); }, std::move(hub), std::move(joined)));
 }
 
 void PhoneSync::NoteMovedSpace(MovedSpace moved, base::OnceCallback<void(IdsTransfer)> done, std::shared_ptr<MoveClaim> claim) {
   if (!done) done = base::DoNothing();
+  if (claim) {
+    move_claims_.push_back(claim);
+    done = base::BindOnce(
+        [](base::WeakPtr<PhoneSync> self, std::shared_ptr<MoveClaim> claim, base::OnceCallback<void(IdsTransfer)> done, IdsTransfer result) {
+          if (self && std::erase(self->move_claims_, claim) > 0 && claim->begun()) {
+            for (auto& [token, since] : self->space_moves_) since = base::TimeTicks::Now();  // (however long that took, the rest of the move has its time)
+          }
+          std::move(done).Run(result);
+        },
+        weak_factory_.GetWeakPtr(), claim, std::move(done));
+  }
   auto [here, there] = base::SplitOnceCallback(std::move(done));
   InTheRoleOfTheIds(base::BindOnce(
                         [](base::WeakPtr<PhoneSync> self, MovedSpace moved, base::OnceCallback<void(IdsTransfer)> done, std::shared_ptr<MoveClaim> claim) {
@@ -2201,7 +2215,12 @@ namespace {
 IdsTransfer SavedMoves(const base::FilePath& file, const std::vector<MovedSpace>& moves) { return IdsFileHolds(file, moves) ? IdsTransfer::kSaved : IdsTransfer::kNotSaved; }
 // The moves put into the ids file while phone sync is off. Ids that no copy gives, or that are lost, are left as they are; the move goes on without them (profile_delete_policy.h: AfterIdsTransfer), since phone
 // sync may never be on again to make them.
-IdsTransfer SaveMovesInFile(const base::FilePath& dir, const std::vector<MovedSpace>& moves) {
+IdsTransfer SaveMovesInFile(const base::FilePath& dir, std::vector<MovedSpace> asked, std::vector<std::shared_ptr<MoveClaim>> claims) {
+  std::vector<MovedSpace> moves;
+  for (size_t i = 0; i < asked.size(); ++i) {
+    if (!claims[i] || claims[i]->begun() || claims[i]->Begin()) moves.push_back(std::move(asked[i]));  // (one given up while this waited is not written: who gave it up has its answer)
+  }
+  if (moves.empty()) return IdsTransfer::kNoAnswer;
   switch (KeepMovedSpacesIn(dir.AppendASCII(kIdsFile), dir.AppendASCII(kPublishedFile), moves)) {
     case KeptMoves::kKept: return IdsTransfer::kSaved;
     case KeptMoves::kNotKept: return IdsTransfer::kNotSaved;
@@ -2215,12 +2234,6 @@ void RunAll(std::vector<base::OnceCallback<void(IdsTransfer)>> dones, IdsTransfe
   }
 }
 }  // namespace
-
-std::vector<PhoneSync::PendingMove> PhoneSync::TakePendingMoves() {
-  std::vector<PendingMove> taken = std::exchange(pending_moves_, {});
-  std::erase_if(taken, [](const PendingMove& pending) { return pending.claim && !pending.claim->Begin(); });
-  return taken;
-}
 
 void PhoneSync::ApplyMovedSpaces(bool ids_unreadable) {
   if (pending_moves_.empty()) {
@@ -2241,10 +2254,28 @@ void PhoneSync::ApplyMovedSpaces(bool ids_unreadable) {
     base::SequencedTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE, base::BindOnce(&RunAll, std::move(dones), IdsTransfer::kNoAnswer));
     return;
   }
+  std::erase_if(pending_moves_, [](const PendingMove& pending) { return pending.claim && pending.claim->given_up(); });
   if (node_ids_loaded_) {
+    // Claimed on the sequence that writes the ids, when it gets there: one that is stuck lets the move be given up in time, and nothing of it is written later.
+    std::vector<std::shared_ptr<MoveClaim>> claims;
+    for (const PendingMove& pending : pending_moves_) {
+      if (pending.claim && !pending.claim->begun()) claims.push_back(pending.claim);
+    }
+    if (!claims.empty()) {
+      if (std::exchange(asking_claims_, true)) return;
+      runner_->PostTaskAndReply(FROM_HERE, base::BindOnce([](std::vector<std::shared_ptr<MoveClaim>> claims) { for (const std::shared_ptr<MoveClaim>& claim : claims) claim->Begin(); }, std::move(claims)),
+                                base::BindOnce(
+                                    [](base::WeakPtr<PhoneSync> self) {
+                                      if (!self) return;
+                                      self->asking_claims_ = false;
+                                      self->ApplyMovedSpaces();
+                                    },
+                                    weak_factory_.GetWeakPtr()));
+      return;
+    }
     std::vector<MovedSpace> moves;
     std::vector<base::OnceCallback<void(IdsTransfer)>> dones;
-    for (PendingMove& pending : TakePendingMoves()) {
+    for (PendingMove& pending : std::exchange(pending_moves_, {})) {
       KeepMovedSpace(pending.moved, &node_ids_);
       moves.push_back(std::move(pending.moved));
       dones.push_back(std::move(pending.done));
@@ -2257,15 +2288,17 @@ void PhoneSync::ApplyMovedSpaces(bool ids_unreadable) {
   if (view_.kind == View::Kind::kOff || view_.kind == View::Kind::kError) {
     // Phone sync is off: the ids are in their file, which is read when it starts. Written there, on the sequence, so that they are bound whenever it does, and read back.
     std::vector<MovedSpace> moves;
+    std::vector<std::shared_ptr<MoveClaim>> claims;
     std::vector<base::OnceCallback<void(IdsTransfer)>> dones;
-    for (PendingMove& pending : TakePendingMoves()) {
+    for (PendingMove& pending : std::exchange(pending_moves_, {})) {
       moves.push_back(std::move(pending.moved));
+      claims.push_back(std::move(pending.claim));
       dones.push_back(std::move(pending.done));
     }
     if (moves.empty()) return;
     runner_->PostTaskAndReplyWithResult(
         FROM_HERE,
-        base::BindOnce(&SaveMovesInFile, Directory(), moves),
+        base::BindOnce(&SaveMovesInFile, Directory(), std::move(moves), std::move(claims)),
         base::BindOnce(&RunAll, std::move(dones)));
   }
   // Else the ids are being read (phone sync is starting): OnNodeIdsRead binds them. With phone sync running, a read that failed is tried again now: the looks wait while a Space moves.
@@ -4960,6 +4993,12 @@ void PhoneSync::OnHubLinkLook(bool tree_ok, std::map<std::string, crescent::sync
   auto with_profile = [this, job, action, advance, plan, hub, session_may_hold_pins, generation = link_generation_](Profile* profile) {
     // The Hub may have been stopped, moved or restarted while the Profile was loading: then nothing here is this run's to do.
     if (!StepMayAct(generation)) return;
+    // A Space began to move to another Profile while this looked or the Profile loaded: the move goes by the ids and Spaces both Profiles had then. The step is made when it has ended.
+    if (SpaceMoveUnderWay()) {
+      link_running_ = false;
+      link_due_ = true;
+      return;
+    }
     auto fail = [this](bool soon) {
       link_running_ = false;
       link_due_ = true;
@@ -5131,6 +5170,7 @@ void PhoneSync::OnHubLinkLook(bool tree_ok, std::map<std::string, crescent::sync
       prefs->CommitPendingWrite(base::BindOnce(
           [](base::WeakPtr<PhoneSync> self, uint64_t step, crescent::hub_link::State state, std::string ids_text) {
             if (!self || !self->StepMayAct(step)) return;
+            if (!ids_text.empty()) ids_text = self->node_ids_.Serialize();  // (as they are now: a Space may have moved since)
             self->PersistLinkJob(std::move(state), std::move(ids_text), std::nullopt, base::BindOnce([](base::WeakPtr<PhoneSync> self, bool ok) {
               if (!self) return;
               self->link_running_ = false;

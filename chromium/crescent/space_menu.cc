@@ -965,7 +965,9 @@ void DeleteSpaceMoving(Window window, std::string id, std::string target) {
   // one that may go (a draft opened or cancelled since is not a Space that stays).
   const std::vector<MoveSpaceOption> spaces = SpaceChoices(prefs);
   if (id == target || !FindSpace(prefs, id) || !CanCommitDeletion(spaces, id)) return;
-  if (SpaceMoveUnderWay(SpaceRowProfileName(profile->GetPath()), id)) return NoteSpaceKept(window.get(), UnsettledMoveNote());
+  // (Also one whose move waits for the next start: folders made in a copy that start takes away would go with it, and so would their pins' places.)
+  const std::string row = SpaceRowProfileName(profile->GetPath());
+  if (SpaceMovesNow(row, id) || SpaceMovesNow(row, target)) return NoteSpaceKept(window.get(), UnsettledMoveNote());
   if (const auto targets = MoveTargets(spaces, id); std::ranges::find(targets, target) == targets.end()) return;
   if (ImportedPinsBeingMade(profile)) {
     ShowProfileNote(window->GetWindow() ? window->GetWindow()->GetNativeWindow() : gfx::NativeWindow(), u"The Space was not deleted", kMoveRefusedImportRunning);
@@ -1619,6 +1621,7 @@ std::u16string MoveFolderToSpaceAt(BrowserWindowInterface* window, const std::st
   if (!record || !HasRealSpaceID(registry, to_space)) return u"That folder is not there any more.";
   const std::string from_space = *record->FindString("space_id");
   if (from_space == to_space) return u"That folder is already in this Space.";
+  if (const std::string row = SpaceRowProfileName(profile->GetPath()); SpaceMovesNow(row, from_space) || SpaceMovesNow(row, to_space)) return UnsettledMoveNote();
   if (!list.empty() && !IsFolderInSpace(stored, registry, list, to_space)) return u"That folder is not there any more.";
   if (!FolderSubtreeFitsUnder(stored, folder, list, stored)) return u"Folders can't nest that deep";
   if (ImportedPinsBeingMade(profile)) return u"An import is still running. Nothing was changed; try again when it has finished.";
@@ -1716,8 +1719,9 @@ void ExportSpace(Window window, std::string id, std::string target) {
   if (!window || !CanEditSpaces(window->GetProfile())) return;
   Profile* profile = window->GetProfile();
   // A Space on its way to another Profile keeps its id until it is there: its tabs under another id would stay here and be in both.
+  // One whose move waits for the next start takes no folders and gives none: that start takes one of the copies away, with the folders made in it since.
   const std::string row = SpaceRowProfileName(profile->GetPath());
-  if (SpaceMoveUnderWay(row, id) || SpaceMoveUnderWay(row, target)) return NoteSpaceKept(window.get(), UnsettledMoveNote());
+  if (SpaceMovesNow(row, id) || SpaceMovesNow(row, target)) return NoteSpaceKept(window.get(), UnsettledMoveNote());
   auto* prefs = profile->GetPrefs();
   // Imported pins not created yet become pins first, so they move too: the pinned split views among them as split views (their panes joined, the divider as the import
   // recorded it), as Delete Folder makes the ones it archives.

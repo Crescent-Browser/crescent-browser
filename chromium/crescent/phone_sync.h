@@ -652,8 +652,8 @@ class PhoneSync : private ProfileDeletionObserver, private net::NetworkChangeNot
     base::OnceCallback<void(IdsTransfer)> done;
     std::shared_ptr<MoveClaim> claim;
   };
-  // The moves that wait, less those given up, for whoever writes their ids now.
-  std::vector<PendingMove> TakePendingMoves();
+  bool asking_claims_ = false;  // ApplyMovedSpaces: whether the moves that wait are given up is being asked on the sequence that writes them
+  std::vector<std::shared_ptr<MoveClaim>> move_claims_;  // of the moves whose ids were asked for and not answered: while one is being written its hold does not run out (ExpireMoveHolds)
   std::vector<PendingMove> pending_moves_;  // Spaces moved while the ids were not loaded
   // Runs `joined` when this computer is one that joined a Hub (its ids are MacSync's, in the pairing's folder), else `hub`.
   void InTheRoleOfTheIds(base::OnceClosure hub, base::OnceClosure joined);

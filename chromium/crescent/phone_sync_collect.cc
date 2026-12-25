@@ -782,6 +782,7 @@ MovedSpace ReversedMove(const MovedSpace& moved) {
   back.space_from = moved.space_to;
   back.space_to = moved.space_from;
   back.pins = moved.pins;
+  back.pairing = moved.pairing;
   const auto hub = [&](const std::string& was, const std::string& now) {
     if (const auto found = moved.hubs.find(was); found != moved.hubs.end()) back.hubs[now] = found->second;
   };
@@ -826,16 +827,17 @@ std::string MovedSpaceToJson(const MovedSpace& moved) {
   for (const std::string& pin : moved.pins) pins.Append(pin);
   base::DictValue hubs;
   for (const auto& [raw, hub] : moved.hubs) hubs.Set(raw, hub);
+  base::DictValue dict = base::DictValue()
+                             .Set("from", moved.from_profile)
+                             .Set("to", moved.to_profile)
+                             .Set("space_from", moved.space_from)
+                             .Set("space_to", moved.space_to)
+                             .Set("folders", std::move(folders))
+                             .Set("pins", std::move(pins))
+                             .Set("hubs", std::move(hubs));
+  if (!moved.pairing.empty()) dict.Set("pairing", moved.pairing);
   std::string out;
-  base::JSONWriter::Write(base::DictValue()
-                              .Set("from", moved.from_profile)
-                              .Set("to", moved.to_profile)
-                              .Set("space_from", moved.space_from)
-                              .Set("space_to", moved.space_to)
-                              .Set("folders", std::move(folders))
-                              .Set("pins", std::move(pins))
-                              .Set("hubs", std::move(hubs)),
-                          &out);
+  base::JSONWriter::Write(dict, &out);
   return out;
 }
 
@@ -870,6 +872,10 @@ std::optional<MovedSpace> MovedSpaceFromJson(std::string_view text) {
       if (!hub.is_string()) return std::nullopt;
       moved.hubs[raw] = hub.GetString();
     }
+  }
+  if (const base::Value* pairing = dict->Find("pairing")) {
+    if (!pairing->is_string()) return std::nullopt;
+    moved.pairing = pairing->GetString();
   }
   return moved;
 }
@@ -1018,6 +1024,13 @@ KeptMoves IdsOnDisk(const std::optional<std::string>& text, const base::FilePath
 void ResolveMovedHubsIn(const base::FilePath& ids_file, const base::FilePath& record_file, MovedSpace* moved) {
   const std::optional<std::string> text = ReadIdsFile(ids_file);  // (both copies)
   if (IdsOnDisk(text, record_file) == KeptMoves::kKept) ResolveMovedHubs(moved, *NodeIds::Read(*text));
+}
+
+std::optional<std::string> PairingOfAMove(const std::string& recorded, bool recorded_there, const std::optional<std::string>& in_use, bool signed_in, const std::vector<std::string>& with_ids) {
+  if (!recorded.empty()) return recorded_there ? recorded : std::string();  // (set aside since: its ids are nobody's to keep)
+  if (in_use) return in_use;
+  if (signed_in || with_ids.size() > 1) return std::nullopt;  // (what is here may be another account's)
+  return with_ids.empty() ? std::string() : with_ids.front();
 }
 
 KeptMoves KeepMovedSpacesIn(const base::FilePath& ids_file, const base::FilePath& record_file, const std::vector<MovedSpace>& moves) {

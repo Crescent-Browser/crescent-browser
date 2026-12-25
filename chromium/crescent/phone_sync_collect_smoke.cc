@@ -1915,6 +1915,12 @@ void TheTwoCopiesAndTheCarriedFile() {
     ResolveMovedHubsIn(ids, record, &asked);
     Check(!asked.hubs.empty(), "ids that are there are the move's");
     MoveClaim writes, waited;
+    Check(PairingOfAMove("Client a", true, "Client b", true, {"Client a", "Client b"}) == "Client a" && PairingOfAMove("Client a", false, "Client b", true, {"Client b"}) == "", "a move's ids are its own pairing's, whichever is in use since");
+    Check(PairingOfAMove("", false, "Client b", true, {"Client a"}) == "Client b" && !PairingOfAMove("", false, std::nullopt, true, {"Client a"}), "one that begins now goes by the pairing in use, never by another account's");
+    Check(PairingOfAMove("", false, std::nullopt, false, {"Client a"}) == "Client a" && !PairingOfAMove("", false, std::nullopt, false, {"Client a", "Client b"}) && PairingOfAMove("", false, std::nullopt, false, {}) == "", "with nobody signed in, the only one there is");
+    asked.pairing = "Client a";
+    const std::optional<MovedSpace> read = MovedSpaceFromJson(MovedSpaceToJson(asked));
+    Check(read && read->pairing == "Client a" && read->hubs == asked.hubs && ReversedMove(*read).pairing == "Client a", "the journal keeps whose ids they are");
     Check(writes.Begin() && !writes.GiveUp() && !writes.Begin() && waited.GiveUp() && !waited.Begin(), "a move's ids are written, or given up, never both");
   }
   Check(base::CreateDirectory(none.DirName()) && base::WriteFile(none, "{not ids") && base::WriteFile(none.AddExtensionASCII("backup"), "{nor this") && !KeepMovedSpacesInFile(none, moves), "ids that cannot be read are left as they are");

@@ -31,6 +31,9 @@
 #include "chrome/test/base/ui_test_utils.h"
 #include "components/prefs/pref_service.h"
 #include "crescent/folder_registry.h"
+#include "crescent/phone_sync.h"
+#include "crescent/phone_sync_collect.h"
+#include "crescent/phone_sync_collector.h"
 #include "crescent/profile_delete.h"
 #include "crescent/profile_delete_policy.h"
 #include "crescent/profile_handoff.h"
@@ -358,6 +361,13 @@ IN_PROC_BROWSER_TEST_F(SpaceMoveTest, PRE_AStartThatCannotReadTheTargetLeavesThe
   std::string preferences;
   ASSERT_TRUE(base::ReadFileToString(PathOf(kTarget).AppendASCII("Preferences"), &preferences));
   EXPECT_EQ(preferences, "{ broken");  // nothing loaded the Profile, which would have given it new ones
+  // The next start takes this copy away: nothing is made a folder in it until then, nor is it made one.
+  ExportSpaceForTesting(browser(), HomeOf(&from), work[0]);
+  ExportSpaceForTesting(browser(), work[0], HomeOf(&from));
+  EXPECT_FALSE(HomeOf(&from).empty());
+  EXPECT_NE(HomeOf(&from), work[0]);
+  EXPECT_EQ(FoldersOf(&from, work[0]), std::vector<std::string>{"Reading"});
+  EXPECT_EQ(SpacesOf(&from, kPin), in_work);
 }
 
 IN_PROC_BROWSER_TEST_F(SpaceMoveTest, AStartThatCannotReadTheTargetLeavesTheMove) {
@@ -366,6 +376,39 @@ IN_PROC_BROWSER_TEST_F(SpaceMoveTest, AStartThatCannotReadTheTargetLeavesTheMove
   Profile& to = Load(kTarget);
   RestoreSessionOf(to);
   ExpectMoved(from, to);
+}
+
+// This computer has joined a Hub, and nobody is signed in: phone sync, which is a Hub's, says so from its start on. The ids that go with the Space are the pairing's, and no Hub's are made here.
+IN_PROC_BROWSER_TEST_F(SpaceMoveTest, PRE_AJoinedComputerMovesThePairingsIds) {
+  OpenWindow(kTarget);
+  const auto id_of = [](Profile* profile) { return phone_sync::ProfileSyncIdOf(profile->GetPrefs()); };
+  ASSERT_TRUE(Soon([&] { return !id_of(browser()->GetProfile()).empty() && !id_of(&Load(kTarget)).empty(); }));
+  phone_sync::NodeIds ids;
+  ids.Keep(id_of(browser()->GetProfile()), kPin, "made-elsewhere");
+  EndOnTheFirstProfile();
+  base::ScopedAllowBlockingForTesting allow_blocking;
+  const base::FilePath pairing = PathOf("Crescent Sync Client");
+  ASSERT_TRUE(base::CreateDirectory(pairing));
+  ASSERT_TRUE(base::WriteFile(pairing.AppendASCII("join-role"), "join\n"));
+  ASSERT_TRUE(phone_sync::WriteIdsFile(pairing.AppendASCII("ids.json"), ids.Serialize()));
+}
+
+IN_PROC_BROWSER_TEST_F(SpaceMoveTest, AJoinedComputerMovesThePairingsIds) {
+  ASSERT_TRUE(Soon([&] { return phone_sync::PhoneSync::Get()->view().kind == phone_sync::View::Kind::kError; }));
+  EXPECT_EQ(phone_sync::PhoneSync::Get()->view().error, "CLIENT_DIRECTORY");
+  OpenWindow(kTarget);
+  ASSERT_TRUE(ui_test_utils::BringBrowserWindowToFront(browser()));
+  ASSERT_FALSE(phone_sync::ProfileSyncIdOf(browser()->GetProfile()->GetPrefs()).empty() || phone_sync::ProfileSyncIdOf(Load(kTarget).GetPrefs()).empty());
+  const std::string work = MakeWork(browser());
+  base::test::TestFuture<bool> moved;
+  MoveSpaceToProfile(browser(), work, PathOf(kTarget), moved.GetCallback());
+  ASSERT_TRUE(moved.Get());
+  base::ScopedAllowBlockingForTesting allow_blocking;
+  const std::optional<std::string> text = phone_sync::ReadIdsFile(PathOf("Crescent Sync Client").AppendASCII("ids.json"));
+  const std::optional<phone_sync::NodeIds> ids = text ? phone_sync::NodeIds::Read(*text) : std::nullopt;
+  ASSERT_TRUE(ids);
+  EXPECT_EQ(ids->HubId(phone_sync::ProfileSyncIdOf(Load(kTarget).GetPrefs()), kPin), "made-elsewhere");
+  EXPECT_FALSE(base::PathExists(PathOf("Crescent Sync").AppendASCII("ids.json")));
 }
 
 // Both Profiles of the move are ones that can be deleted, and neither is the test's own.
