@@ -4,7 +4,7 @@
 // Arguments of both: [browser binary] [report] [cases] [rounds] [--headed]
 import assert from 'node:assert/strict';
 import {createServer} from 'node:http';
-import {cp, mkdir, mkdtemp, readdir, readFile, rm, writeFile} from 'node:fs/promises';
+import {appendFile, cp, mkdir, mkdtemp, readdir, readFile, rm, writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {dirname, join, resolve} from 'node:path';
 import {connectCDP} from './chromium-cdp-client.mjs';
@@ -96,14 +96,51 @@ export async function savedTabs(directory, profile) {
   return [];
 }
 
+// `count` more pages in the first Space of the saved session, z001 and on, made from the page a1-3: the file is what a person with
+// that many tabs has. Only the clear file is left; the browser reads it when there is no other.
+export async function large(directory, count) {
+  const sessions = join(directory, 'Default/Sessions');
+  const file = join(sessions, (await readdir(sessions)).filter(f => /^Session_\d+$/.test(f)).sort().at(-1));
+  const b = await readFile(file), own = [];
+  const place = id => [0, 6, 19, 33].includes(id) ? 7 : 3;  // Where a command names its tab.
+  let model;
+  for (let at = 8; at + 3 <= b.length;) {
+    const size = b.readUInt16LE(at), whole = b.subarray(at, at + 2 + size), id = whole[2];
+    if (!size) break;
+    at += 2 + size;
+    if (![0, 2, 6, 7, 12, 19, 21, 25, 33].includes(id)) continue;
+    const tab = whole.readInt32LE(place(id));
+    own.push({id, tab, whole});
+    if (id === 6 && whole.includes(origin + 'a1-3')) model = tab;
+  }
+  assert.ok(model, 'no page to copy');
+  const mine = own.filter(c => c.tab === model), parts = [];
+  for (let n = 1; n <= count; n++) {
+    const name = 'z' + n.toString(36).padStart(3, '0'), key = `00000000-0000-4000-9000-${String(n).padStart(12, '0')}`;
+    for (const {id, whole} of mine) {
+      const c = Buffer.from(whole);
+      c.writeInt32LE(1700000000 + n, place(id));
+      if (id === 2) c.writeInt32LE(100 + n, 7);
+      for (let i = c.indexOf('a1-3'); i >= 0; i = c.indexOf('a1-3', i + 1)) c.write(name, i, 'latin1');
+      for (let i = c.indexOf(Buffer.from('a1-3', 'utf16le')); i >= 0; i = c.indexOf(Buffer.from('a1-3', 'utf16le'), i + 1)) c.write(name, i, 'utf16le');
+      const mark = c.indexOf('crescent.tab_identity.v1');
+      if (mark >= 0) c.write(key, mark + 28, 'latin1');
+      parts.push(c);
+    }
+  }
+  await appendFile(file, Buffer.concat(parts));
+  await rm(join(directory, 'Default/Sessions_Encrypted'), {recursive: true, force: true});
+}
+
 const begun = new Set();  // What is still to be stopped and removed, however this ends.
 class Run {
+  // `binary`: another browser than the one the check is given.
   constructor(directory) { this.directory = directory; begun.add(this); }
 
   // `profile`: only this one opens; the others when their Space is visited.
   async start(settle = true, profile = null, addresses = []) {
     await rm(join(this.directory, 'DevToolsActivePort'), {force: true});
-    this.process = launchTestBrowser(browser, this.directory, this.extension ?? null, profile,
+    this.process = launchTestBrowser(this.binary ?? browser, this.directory, this.extension ?? null, profile,
       [...(headed || this.shown ? [] : ['--headless=new']), '--disable-features=MacAppCodeSignClone,DisableLoadExtensionCommandLineSwitch',
         // (the keys are kept there: each start needs the folder of the one before it)
         `--crescent-config-dir=${join(this.directory, 'config')}`, ONLY_LOCAL_HOSTS], addresses, {...process.env, ...this.environment});

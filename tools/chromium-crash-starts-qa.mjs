@@ -16,7 +16,7 @@ import {execFileSync, spawn} from 'node:child_process';
 import {appendFile, mkdir, readdir, readFile, rename, rm, stat, symlink, writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {origin, pause, Person, PROFILES, random, runCases, savedTabs, site, SPACES} from './chromium-crash-fixture.mjs';
+import {large, origin, pause, Person, PROFILES, random, runCases, savedTabs, site, SPACES} from './chromium-crash-fixture.mjs';
 
 const until = async (check, what, ms = 20000) => {
   let last = '';
@@ -42,7 +42,8 @@ const EVENT = `function run([pid, url]) {
 const sendEvent = (person, url) => until(() => execFileSync('/usr/bin/osascript',
   ['-l', 'JavaScript', '-e', EVENT, String(person.process.pid), ...(url ? [url] : [])]).toString().trim() === 'sent', 'the event was not taken');
 
-// The test extension of a Profile: it makes windows and split views, and tells what there is.
+// The test extension of a Profile: it makes windows and split views, and tells what there is. Asked again when no answer came, so
+// `expression` does nothing that is done already.
 async function inExtension(person, profile, expression) {
   const context = (await person.pageOf(profile)).browserContextId;
   return until(async () => {
@@ -50,7 +51,7 @@ async function inExtension(person, profile, expression) {
     const answer = await person.cdp.send('Runtime.evaluate', {expression, awaitPromise: true, returnByValue: true}, await person.session(worker));
     if (answer.exceptionDetails) throw Error(JSON.stringify(answer.exceptionDetails));
     return {value: answer.result.value};
-  }, `the extension of ${profile} did not answer: ${expression.slice(0, 80)}`).then(a => a.value);
+  }, `the extension of ${profile} did not answer: ${expression.slice(0, 80)}`, 60000).then(a => a.value);
 }
 // Its windows, each with its pages in order: "*" is a pin, and the pages of one split view are in brackets. Without the pins every
 // window has (a window that is restored gets the Profile's, after a quit too).
@@ -67,7 +68,8 @@ async function shape(person, profile) {
 }
 const split = (person, profile, one, two) => inExtension(person, profile, `(async () => { const ts = await chrome.tabs.query({});
   const at = page => ts.find(t => t.url === '${origin}' + page).id;
-  await chrome.tabs.createSplit([at('${one}'), at('${two}')]); await chrome.tabs.update(at('${one}'), {active: true}); return true; })()`);
+  if (ts.find(t => t.id === at('${one}')).splitViewId === -1) await chrome.tabs.createSplit([at('${one}'), at('${two}')]);
+  await chrome.tabs.update(at('${one}'), {active: true}); return true; })()`);
 async function pin(person, page) {
   await person.press('pin', await person.show(page));
   await pause(500);
@@ -75,7 +77,8 @@ async function pin(person, page) {
 
 // Two windows of the first Profile, a pinned split view in b and an unpinned one in c.
 async function shapes(person, how) {
-  await inExtension(person, 'Default', `chrome.windows.create({url: ['${origin}two-1', '${origin}two-2', '${origin}two-3']}).then(() => true)`);
+  await inExtension(person, 'Default', `chrome.tabs.query({}).then(ts => ts.some(t => (t.pendingUrl || t.url).includes('/two-')) ||
+    chrome.windows.create({url: ['${origin}two-1', '${origin}two-2', '${origin}two-3']})).then(() => true)`);
   await until(async () => (await person.live()).filter(p => p.startsWith('two-')).length === 3, 'the second window did not open');
   await split(person, 'Profile 1', 'b-1', 'b-2');
   await pin(person, 'b-1');
@@ -91,42 +94,6 @@ async function shapes(person, how) {
   await pause(1500);
   for (const profile of PROFILES) assert.deepEqual(await shape(person, profile), before[profile], `${profile} after a ${how}`);
   person.done = true;
-}
-
-// `count` more pages in the first Space of the saved session, z001 and on, made from the page a1-3: the file is what a person with
-// that many tabs has. Only the clear file is left; the browser reads it when there is no other.
-async function large(directory, count) {
-  const sessions = join(directory, 'Default/Sessions');
-  const file = join(sessions, (await readdir(sessions)).filter(f => /^Session_\d+$/.test(f)).sort().at(-1));
-  const b = await readFile(file), own = [];
-  const place = id => [0, 6, 19, 33].includes(id) ? 7 : 3;  // Where a command names its tab.
-  let model;
-  for (let at = 8; at + 3 <= b.length;) {
-    const size = b.readUInt16LE(at), whole = b.subarray(at, at + 2 + size), id = whole[2];
-    if (!size) break;
-    at += 2 + size;
-    if (![0, 2, 6, 7, 12, 19, 21, 25, 33].includes(id)) continue;
-    const tab = whole.readInt32LE(place(id));
-    own.push({id, tab, whole});
-    if (id === 6 && whole.includes(origin + 'a1-3')) model = tab;
-  }
-  assert.ok(model, 'no page to copy');
-  const mine = own.filter(c => c.tab === model), parts = [];
-  for (let n = 1; n <= count; n++) {
-    const name = 'z' + n.toString(36).padStart(3, '0'), key = `00000000-0000-4000-9000-${String(n).padStart(12, '0')}`;
-    for (const {id, whole} of mine) {
-      const c = Buffer.from(whole);
-      c.writeInt32LE(1700000000 + n, place(id));
-      if (id === 2) c.writeInt32LE(100 + n, 7);
-      for (let i = c.indexOf('a1-3'); i >= 0; i = c.indexOf('a1-3', i + 1)) c.write(name, i, 'latin1');
-      for (let i = c.indexOf(Buffer.from('a1-3', 'utf16le')); i >= 0; i = c.indexOf(Buffer.from('a1-3', 'utf16le'), i + 1)) c.write(name, i, 'utf16le');
-      const mark = c.indexOf('crescent.tab_identity.v1');
-      if (mark >= 0) c.write(key, mark + 28, 'latin1');
-      parts.push(c);
-    }
-  }
-  await appendFile(file, Buffer.concat(parts));
-  await rm(join(directory, 'Default/Sessions_Encrypted'), {recursive: true, force: true});
 }
 
 const NO_WINDOW = ['--no-startup-window'];
