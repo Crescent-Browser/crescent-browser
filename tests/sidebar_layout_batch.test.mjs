@@ -103,7 +103,7 @@ test('the strip\'s and the pinned area\'s layouts keep their proposals until the
 test('a pressed pin row: the mark is taken back only if the row is still there, and only rows that take changes in place are marked', () => {
   const row = folders.slice(folders.indexOf('  void MarkPress('), folders.indexOf('  static int MarkOf'));
   assert.match(row, /!registered_/, 'a Snoozed section\'s row (not in rows_) is not marked: UpdateState would not take the mark back');
-  assert.match(folders, /const auto self = weak_\.GetWeakPtr\(\);\n\s*views::LabelButton::OnMouseReleased\(event\);\n\s*if \(self\) UnmarkPress\(\);/, 'the click can remove the row');
+  assert.match(folders, /const auto self = weak_\.GetWeakPtr\(\);\n\s*views::LabelButton::OnMouseReleased\(event\);\n\s*if \(!self\) return;\n\s*UnmarkPress\(\);/, 'the click can remove the row');
   assert.match(folders, /base::WeakPtrFactory<FolderPinButton> weak_\{this\};/);
 });
 

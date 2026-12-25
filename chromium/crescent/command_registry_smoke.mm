@@ -314,12 +314,6 @@ void MacTables() {
     Add(found, *number, *crescent::AcceleratorForChord(*parsed.chord));
   }
   Bound listed = Listed(config::Os::kMac);
-  // The hidden table also has the fallback keys, which are not default keys of their commands.
-  for (const config::MacFallbackKey& fallback : config::MacFallbackKeys()) {
-    const auto number = crescent::CommandNumber(fallback.id);
-    CHECK(number);
-    Add(listed, *number, Key(std::string(fallback.chord).c_str()));
-  }
   for (const auto& [id, code, modifiers] : listed)
     Check(found.contains({id, code, modifiers}), std::string(id) + ": a macOS key no table has");
   for (const auto& [id, code, modifiers] : found)
@@ -512,9 +506,10 @@ void PressedKeys() {
   NSMenu* menu = MainMenu(false);
   Check(Runs(copy_key, crescent::kCopyCleanURLCommand, true), "Shift+Cmd+C copies the clean URL");
   NSMenuItem* copy = ItemOf(menu, crescent::kCopyCleanURLCommand);
+  // Copy URL runs on every page, so its key never falls to Inspect Element, which has Option+Cmd+C.
   copy.menu.autoenablesItems = NO;
   copy.enabled = NO;
-  Check(Runs(copy_key, IDC_DEV_TOOLS_INSPECT, false), "Shift+Cmd+C inspects while Copy Clean URL is greyed");
+  Check(CommandForKeyEvent(copy_key).chrome_command != IDC_DEV_TOOLS_INSPECT, "Shift+Cmd+C does not inspect, even with Copy Clean URL's item greyed");
   copy.enabled = YES;
   Check(Runs(extensions_key, IDC_MANAGE_EXTENSIONS, false), "Cmd+E opens Extensions");
   Check(Runs(area_key, IDC_SHARING_HUB_SCREENSHOT, false), "Shift+Cmd+2 captures an area");
@@ -579,35 +574,26 @@ void SystemSettingsKeys() {
   Check(Runs(one, IDC_SELECT_TAB_0, false), "with no key given, Cmd+1 selects the first tab");
 }
 
-// Shift+Cmd+C in a browser window, with Copy Clean URL enabled or greyed: the browser's own lookup over the menus the file leaves, then what the file and
-// Settings make of its answer (the real ResolveMacShortcut needs a window, so that step is asked here).
-void FallbackKey() {
+// Shift+Cmd+C in a browser window: the browser's own lookup over the menus the file leaves, then what the file and Settings make of its answer (the real
+// ResolveMacShortcut needs a window, so that step is asked here).
+void CopyKey() {
   TestingPrefServiceSimple prefs;
   prefs.registry()->RegisterDictionaryPref(crescent::kShortcutOverrides);
   NSEvent* const copy_key = Press(@"C", kVK_ANSI_C, NSEventModifierFlagCommand | NSEventModifierFlagShift);
-  const auto runs = [&](const char* file, bool greyed) -> std::optional<int> {
+  const auto runs = [&](const char* file) -> std::optional<int> {
     const config::KeybindingsResolved resolved = config::ResolveKeybindings(file, config::Os::kMac, {});
     Check(resolved.warnings.empty(), std::string("the file reads cleanly: ") + file);
     crescent::SetFileKeymap(crescent::BuildFileKeymap(resolved));
     NSMenu* menu = MainMenu(false);
     crescent::ApplyShortcutMenu(menu, std::vector<crescent::ShortcutOverride>(), crescent::ActiveFileKeymap());
-    NSMenuItem* copy = ItemOf(menu, crescent::kCopyCleanURLCommand);
-    CHECK(copy);
-    copy.menu.autoenablesItems = NO;
-    copy.enabled = !greyed;
     const int found = CommandForKeyEvent(copy_key).chrome_command;
     return crescent::ResolveBoundShortcut(&prefs, Key("Mod+Shift+C"), found == NO_COMMAND ? std::nullopt : std::make_optional(found)).command;
   };
-  const std::optional<int> copies = crescent::kCopyCleanURLCommand, inspects = IDC_DEV_TOOLS_INSPECT, history = IDC_SHOW_HISTORY;
+  const std::optional<int> copies = crescent::kCopyCleanURLCommand, history = IDC_SHOW_HISTORY;
 
-  Check(runs("", false) == copies && runs("", true) == inspects, "Inspect Element has its key: Shift+Cmd+C copies, and inspects while greyed");
-  const char* const cleared = "[all]\n\"Mod+Alt+C\" = \"\"\n";
-  Check(runs(cleared, false) == copies, "Inspect Element cleared: Shift+Cmd+C still copies");
-  Check(!runs(cleared, true), "Inspect Element cleared: Shift+Cmd+C does nothing while Copy Clean URL is greyed");
-  Check(!runs("[all]\n\"Mod+Alt+C\" = \"history.open\"\n", true), "and nothing when Inspect Element's one key went to another command");
-  Check(runs("[all]\n\"Mod+Alt+C\" = \"\"\n\"Mod+Alt+G\" = \"devtools.inspect\"\n", true) == inspects, "a key of the file's own keeps the fallback");
-  const char* const given = "[all]\n\"Mod+Shift+C\" = \"history.open\"\n";
-  Check(runs(given, false) == history && runs(given, true) == history, "the file gave Shift+Cmd+C to another command: no fallback");
+  Check(runs("") == copies, "Shift+Cmd+C copies the clean URL");
+  Check(runs("[all]\n\"Mod+Alt+C\" = \"\"\n") == copies, "Inspect Element cleared: Shift+Cmd+C still copies");
+  Check(runs("[all]\n\"Mod+Shift+C\" = \"history.open\"\n") == history, "the file gave Shift+Cmd+C to another command");
 
   crescent::SetFileKeymap(crescent::BuildFileKeymap(config::ResolveKeybindings("", config::Os::kMac, {})));
   MainMenu(false);
@@ -661,7 +647,7 @@ int main(int argc, char** argv) {
     SystemSettingsKeys();
     OtherTables();
     MovedKeys();
-    FallbackKey();
+    CopyKey();
     Priorities();
     ReferenceFile();
   }

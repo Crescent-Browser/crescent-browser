@@ -78,6 +78,19 @@ inline GURL CleanCopyURL(const GURL& input) {
   else replacement.SetQueryStr(cleaned);
   return result.ReplaceComponents(replacement);
 }
+// The address a page shows: `visible` (what the address bar has: a page the browser itself is
+// loading counts, one a script started does not, as GetVisibleURL decides), else the last
+// committed one when there is no visible address.
+inline const GURL& ShownAddress(const GURL& visible, const GURL& committed) {
+  return visible.is_empty() || !visible.is_valid() ? committed : visible;
+}
+// Whether `shown` has a link worth copying: not an empty or blank page, not an address that is
+// itself the content (data:, javascript:), not an error page's own address.
+inline bool HasCopyableAddress(const GURL& shown) {
+  return shown.is_valid() && !shown.is_empty() && !shown.IsAboutBlank() && !shown.SchemeIs("data") &&
+         !shown.SchemeIs("javascript") && !shown.SchemeIs("chrome-error") &&
+         CleanCopyURL(shown).is_valid();
+}
 // CommonMark link text is literal; angle destinations permit parentheses.
 // See https://spec.commonmark.org/0.31.2/#links and #backslash-escapes.
 inline std::string MarkdownCopyLink(const GURL& input, std::string_view title) {

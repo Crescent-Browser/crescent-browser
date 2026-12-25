@@ -65,6 +65,10 @@ inline bool IsKeyboardParityCommand(int command) {
   return (command >= kCommandBarCommand && command <= kToggleFavoriteCommand) || command == kViewAllSnoozedCommand ||
          command == kToggleSiteBlockingCommand || IsKeybindingTargetId(command);
 }
+// Copy URL and Copy URL as Markdown: they copy in every kind of window, a web app's too.
+inline bool IsCopyLinkCommand(int command) {
+  return command == kCopyCleanURLCommand || command == kCopyMarkdownLinkCommand;
+}
 inline bool IsCrescentWindowCommand(int command) {
   return command == kToggleSidebarCommand || command == kClearTodayCommand ||
          command == kCopyCleanURLCommand || command == kCopyMarkdownLinkCommand || command == kCreateSpaceCommand || command == kRenameSpaceCommand || command == kNewDocumentCommand || command == kCopyQuoteCommand || command == kCopyFullPageCaptureCommand || command == kCapturePortraitCommand || command == kTakeSnapshotCommand || command == kOpenLivePageCommand ||

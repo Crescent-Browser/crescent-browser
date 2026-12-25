@@ -129,6 +129,8 @@
 #include "chrome/browser/ui/views/tabs/hovercard/tab_hover_card_controller.h"
 #include "chrome/browser/ui/views/tabs/hovercard/hover_card_update_type.h"
 #include "crescent/keyboard_parity.h"
+#include "crescent/row_rename.h"
+#include "crescent/row_rename_policy.h"
 #include "crescent/sidebar_row_drop.h"
 #include "crescent/sidebar_header_policy.h"
 #include "crescent/drag_source_policy.h"
@@ -953,7 +955,7 @@ BEGIN_METADATA(PinRowButtonView)
 END_METADATA
 
 class FolderPinButton : public views::LabelButton, public views::ContextMenuController,
-                        public views::ViewTargeterDelegate {
+                        public views::ViewTargeterDelegate, public RenameRow {
   METADATA_HEADER(FolderPinButton, views::LabelButton)
  public:
   // `in_split_row`: one of the pages of a FolderSplitRow, which draws behind them.
@@ -1022,6 +1024,7 @@ class FolderPinButton : public views::LabelButton, public views::ContextMenuCont
     }
   }
   ~FolderPinButton() override {
+    RenameRowRemoved(this);
     if (row_button_) row_button_->set_focus_changed(base::RepeatingClosure());
     if (registered_ && rows_) rows_->Remove(handle_, this);
   }
@@ -1035,7 +1038,7 @@ class FolderPinButton : public views::LabelButton, public views::ContextMenuCont
     bool name_changed = false;
     if (label != base_label_) {
       base_label_ = label;
-      SetText(label);
+      if (!rename_prefix_) SetText(label);  // (a field is on the row: it keeps the start of the title only)
       SetTooltipText(label);
       name_changed = true;
     }
@@ -1185,6 +1188,30 @@ class FolderPinButton : public views::LabelButton, public views::ContextMenuCont
     UpdateRowButton();
   }
   tabs::TabInterface* tab() const { return tab_.get(); }
+  // crescent::RenameRow: a double click renames a pin on its own in place. A page of a split view is not renamed (its name is not its own to
+  // change, pin_state.h CanEditPageLook), nor a row of the collapsed sidebar.
+  views::View* RenameView() override { return this; }
+  views::Label* RenameLabel() override { return label(); }
+  tabs::TabInterface* RenameTab() override {
+    if (in_split_row_ || one_icon_ || !tab_ || !window_ || tab_->IsSplit() || tab_->GetBrowserWindowInterface() != window_.get()) return nullptr;
+    return tab_.get();
+  }
+  gfx::Rect RenameArea() override {
+    if (one_icon_) return gfx::Rect();
+    const int start = label()->x();
+    int end = width() - 6;
+    if (indicator_ && indicator_->GetVisible()) end = std::min(end, indicator_->x() - 2);
+    if (row_button_ && row_button_->drawn()) end = std::min(end, row_button_->x() - 2);
+    return gfx::Rect(start, 0, std::max(0, end - start), height());
+  }
+  void SetRenamePrefix(std::optional<std::u16string> prefix) override {
+    rename_prefix_ = std::move(prefix);
+    SetText(rename_prefix_ ? *rename_prefix_ : base_label_);
+  }
+  void AddedToWidget() override {
+    views::LabelButton::AddedToWidget();
+    RenameRowAdded(this);
+  }
   std::u16string AccessibleName() const {
     return u"Open pin: " + base_label_ + (spoken_.empty() ? std::u16string() : u", " + spoken_);
   }
@@ -1307,6 +1334,12 @@ class FolderPinButton : public views::LabelButton, public views::ContextMenuCont
   TRACE_EVENT0("views", "Crescent.PinRow.MousePressed");
     // A middle click on a split view's row closes it, as on the tab strip's rows.
     if (ClosesRow(event)) return true;
+    RowPress press;
+    press.left_only = event.IsOnlyLeftMouseButton();
+    press.click_count = event.GetClickCount();
+    press.modifier = event.IsShiftDown() || event.IsControlDown() || event.IsAltDown() || event.IsCommandDown();
+    press.in_split = in_split_row_ || (tab_ && tab_->IsSplit());
+    rename_press_ = RenameTab() && PressStartsRename(press);
     drag_.Pressed(event);
     MarkPress(event);
     return views::LabelButton::OnMousePressed(event);
@@ -1326,6 +1359,7 @@ class FolderPinButton : public views::LabelButton, public views::ContextMenuCont
             tab_->GetContents(), TabCloseTypes::CLOSE_USER_GESTURE | TabCloseTypes::CLOSE_CREATE_HISTORICAL_TAB);
       return;
     }
+    const bool rename = std::exchange(rename_press_, false) && HitTestPoint(event.location());
     if (drag_.Released()) {
       UnmarkPress();
       SetState(STATE_NORMAL);
@@ -1334,7 +1368,10 @@ class FolderPinButton : public views::LabelButton, public views::ContextMenuCont
     // (the click's work can remove this row)
     const auto self = weak_.GetWeakPtr();
     views::LabelButton::OnMouseReleased(event);
-    if (self) UnmarkPress();  // (a click that opened the page has made the mark its own: UpdateState)
+    if (!self) return;
+    UnmarkPress();  // (a click that opened the page has made the mark its own: UpdateState)
+    // The second click of a double click: the first one selected or opened the page as always; this one renames.
+    if (rename) RequestRowRename(this);
   }
   void OnMouseCaptureLost() override {
     drag_.Cancel();
@@ -1361,6 +1398,8 @@ class FolderPinButton : public views::LabelButton, public views::ContextMenuCont
   bool one_icon_ = false;     // SetOneIcon
   gfx::Insets open_insets_;   // the row's own, while it is one icon
   std::u16string base_label_;
+  std::optional<std::u16string> rename_prefix_;  // a name field is on the row: its title shows only this
+  bool rename_press_ = false;                     // the press that is down is a double click that renames
   // What the row showed last, so that a change is only a change.
   base::WeakPtr<PinRows> rows_;
   const int32_t handle_;

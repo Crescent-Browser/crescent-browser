@@ -137,7 +137,7 @@ void UseRegistryMenuKeys(std::map<int, ui::Accelerator>& menu, bool web_app);
 // The three that differ in a web app's menus, which have no sidebar: Close Window takes Close Tab's key and Save Page As the sidebar's.
 void UseRegistryWebAppMenuKeys(std::map<int, ui::Accelerator>& menu, bool web_app);
 
-// The registry's macOS keys that no menu answers and that are held with something, with its fallback keys (config::MacFallbackKeys).
+// The registry's macOS keys that no menu answers and that are held with something.
 std::vector<RegistryKey> MacHiddenKeys();
 
 #if BUILDFLAG(IS_MAC)

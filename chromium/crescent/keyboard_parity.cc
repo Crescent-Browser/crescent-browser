@@ -24,13 +24,17 @@
 #include "components/tabs/public/tab_interface.h"
 #include "chrome/browser/ui/tabs/crescent_stash.h"
 #include "components/split_tabs/split_tab_visual_data.h"
+#include "content/public/browser/navigation_controller.h"
+#include "content/public/browser/navigation_entry.h"
 #include "content/public/browser/web_contents.h"
 #include "crescent/command_bar.h"
 #include "crescent/folder_registry.h"
 #include "crescent/onboarding.h"
+#include "crescent/peek.h"
 #include "crescent/quick_window.h"
 #include "crescent/settings_shortcuts.h"
 #include "crescent/link_copy.h"
+#include "crescent/start_page.h"
 #include "crescent/split_layout.h"
 #include "crescent/split_row.h"
 #include "crescent/space_row.h"
@@ -348,15 +352,14 @@ void ShowCopiedURLToast(BrowserWindowInterface* browser) {
 }
 
 namespace {
-// The link Copy URL would write for `contents`, empty when it can't be copied.
-std::string CopyableLink(content::WebContents* contents) {
-  if (!contents) return std::string();
-  const GURL& url = contents->GetLastCommittedURL();
-  if (!url.is_valid() || url.is_empty() || url.SchemeIs("data") || url.SchemeIs("javascript") ||
-      contents->GetVisibleURL() != url)
-    return std::string();
-  const GURL clean = CleanCopyURL(url);
-  return clean.is_valid() ? clean.spec() : std::string();
+// The text a copy of `contents` would write: its clean link, or its Markdown link.
+std::string CopyText(content::WebContents* contents, bool markdown) {
+  const GURL address = CopyableAddress(contents);
+  if (address.is_empty()) return std::string();
+  if (!markdown) return address.spec();
+  // The title of the page the address belongs to (the visible entry), not of the last one shown.
+  const auto* entry = contents->GetController().GetVisibleEntry();
+  return MarkdownCopyLink(address, entry ? base::UTF16ToUTF8(entry->GetTitle()) : std::string());
 }
 void WriteToClipboard(BrowserWindowInterface* browser, const std::string& text) {
   ui::ScopedClipboardWriter writer(ui::ClipboardBuffer::kCopyPaste);
@@ -365,11 +368,46 @@ void WriteToClipboard(BrowserWindowInterface* browser, const std::string& text) 
 }
 }  // namespace
 
+GURL CopyableAddress(content::WebContents* contents) {
+  if (!contents) return GURL();
+  const GURL& shown = ShownAddress(contents->GetVisibleURL(), contents->GetLastCommittedURL());
+  if (IsNewTabPageURL(shown) || !HasCopyableAddress(shown)) return GURL();
+  return CleanCopyURL(shown);
+}
+
+GURL CopyableTabAddress(tabs::TabInterface* tab) {
+  content::WebContents* contents = tab ? tab->GetContents() : nullptr;
+  if (!contents) return GURL();
+  if (IsStashed(contents)) {
+    const GURL saved = SavedURL(contents);
+    return IsNewTabPageURL(saved) || !HasCopyableAddress(saved) ? GURL() : CleanCopyURL(saved);
+  }
+  return CopyableAddress(contents);
+}
+
 bool CopyCleanLink(BrowserWindowInterface* browser, content::WebContents* contents) {
-  const std::string link = CopyableLink(contents);
+  const std::string link = CopyText(contents, /*markdown=*/false);
   if (!browser || link.empty()) return false;
   WriteToClipboard(browser, link);
   return true;
+}
+
+void CopyCurrentPageLink(BrowserWindowInterface* browser, bool markdown) {
+  if (!browser) return;
+  // A Peek over the page shows its own page: that is the address the person sees.
+  content::WebContents* shown = ShownPeekPage(browser);
+  const std::string text = CopyText(shown ? shown : browser->GetTabStripModel()->GetActiveWebContents(), markdown);
+  if (text.empty()) {
+    // A page with no link says so; the key does nothing else (it must not fall to another command).
+    if (auto* controller = ToastController::From(browser)) {
+      ToastParams params(ToastId::kCrescentPressAgain);
+      params.body_string_override = u"This page has no link to copy";
+      controller->MaybeShowToast(std::move(params));
+    }
+    return;
+  }
+  WriteToClipboard(browser, text);
+  if (!markdown) ShowCopiedURLToast(browser);
 }
 
 bool MoveSplitPane(BrowserWindowInterface* browser, tabs::TabInterface* tab, bool later) {
@@ -431,7 +469,7 @@ void CopySplitLinks(BrowserWindowInterface* browser, tabs::TabInterface* tab) {
   if (const auto split = tab->GetSplit()) pages = browser->GetTabStripModel()->GetSplitData(*split)->ListTabs();
   std::string text;
   for (auto* page : pages) {
-    const std::string link = CopyableLink(page->GetContents());
+    const std::string link = CopyText(page->GetContents(), /*markdown=*/false);
     if (link.empty()) continue;
     if (!text.empty()) text += "\n";
     text += link;

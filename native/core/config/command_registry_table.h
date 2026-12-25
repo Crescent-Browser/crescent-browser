@@ -6,7 +6,6 @@
 //
 //   CRESCENT_COMMAND(id, command, group, priority, description, macos, linux, windows)  a browser command (an IDC_* or crescent::k*Command number)
 //   CRESCENT_ACTION(id, action, group, priority, description, macos, linux, windows)    something Crescent does that has no command number
-//   CRESCENT_MAC_FALLBACK_KEY(id, chord, holder)   at the end, read only where the macro is defined: see there
 //
 // IDS AND GROUP NAMES ARE PERMANENT once released: people write them in their own files. Never rename or reuse one; add a new one instead. command_ids.lock
 // keeps every released id with what it runs, and ctest fails when one of them changes.
@@ -184,11 +183,3 @@ CRESCENT_COMMAND("help.open", IDC_HELP_PAGE_VIA_KEYBOARD, "app", kWebsite, "Help
 CRESCENT_COMMAND("task_manager.open", IDC_TASK_MANAGER_SHORTCUT, "app", kWebsite, "Task Manager", "", "Shift+Escape", "Shift+Escape")
 CRESCENT_ACTION("welcome.open", welcome, "app", kBrowser, "Welcome to Crescent Browser", "", "", "")
 CRESCENT_ACTION("guide.open", getting_started, "app", kBrowser, "Getting Started", "", "", "")
-
-// ---- macOS fallback keys ----
-// A key that is `holder`'s, and that runs `id` while the holder's menu item is greyed out: a greyed item takes no key, so macOS asks the hidden shortcuts next.
-// Shift+Cmd+C copies the clean URL, and on a page without one to copy (a data: page, for example) it inspects, as in Chromium. This is not a default key of
-// `id`: menus, Settings, keybindings.toml and the reference file do not list it.
-#ifdef CRESCENT_MAC_FALLBACK_KEY
-CRESCENT_MAC_FALLBACK_KEY("devtools.inspect", "Mod+Shift+C", "url.copy_clean")
-#endif

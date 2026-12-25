@@ -1572,6 +1572,15 @@
     "row_join.cc": {
       "provenance": "crescent"
     },
+    "row_rename.cc": {
+      "provenance": "crescent"
+    },
+    "row_rename.h": {
+      "provenance": "crescent"
+    },
+    "row_rename_policy.h": {
+      "provenance": "crescent"
+    },
     "safe_browsing_availability.h": {
       "provenance": "crescent"
     },

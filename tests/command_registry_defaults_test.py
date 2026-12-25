@@ -131,18 +131,16 @@ class AgainstChromium(unittest.TestCase):
         self.assertEqual(only_shows, ['capture.select_area', 'extensions.open'])
         self.assertLessEqual(set(only_shows), set(listed))
 
-    def test_a_hidden_key_a_menu_takes_is_a_fallback(self):
-        # Chromium's hidden Shift+Cmd+C inspects. Copy Clean URL's item holds the key in Crescent, and a greyed item takes none.
+    def test_a_hidden_key_a_menu_takes_has_no_fallback(self):
+        # Chromium's hidden Shift+Cmd+C inspects. Copy Clean URL's item holds the key in Crescent, and Copy Clean URL runs on every page, so the key never
+        # falls to Inspect Element (Option+Cmd+C): the registry has no fallback keys.
         entries = {entry['id']: entry for entry in registry()}
         listed = header_list('kMacMenuKeyCommands')
         menu = {entries[command]['macos'].split()[0]: entries[command]['target'] for command in listed}
         targets = {entry['target'] for entry in registry()}
         taken = {(chord, command) for chord, command in FIXTURE['macos_hidden'] if command in targets and menu.get(chord, command) != command}
-        fallbacks = re.findall(r'^CRESCENT_MAC_FALLBACK_KEY\("([^"]+)", "([^"]+)", "([^"]+)"\)$', TABLE, re.M)
-        for _, chord, holder in fallbacks:
-            self.assertIn(holder, listed, 'only a menu item can give a key up while it is greyed')
-            self.assertEqual(entries[holder]['macos'].split()[0], chord)
-        self.assertEqual({(chord, entries[command]['target']) for command, chord, _ in fallbacks}, taken)
+        self.assertEqual(taken, {('Mod+Shift+C', entries['devtools.inspect']['target'])})
+        self.assertNotIn('FALLBACK', TABLE)
 
     def test_actions_have_no_default_keys(self):
         for entry in registry():

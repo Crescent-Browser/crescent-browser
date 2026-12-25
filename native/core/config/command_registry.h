@@ -44,13 +44,6 @@ std::span<const CommandInfo> Commands();
 const CommandInfo* FindCommand(std::string_view id);
 // The chords of one of a CommandInfo's three key fields.
 std::vector<std::string_view> SplitChords(std::string_view chords);
-// The table's CRESCENT_MAC_FALLBACK_KEY lines: `chord` is a default macOS key of `holder` that runs `id` while the holder cannot run.
-struct MacFallbackKey {
-  std::string_view id;
-  std::string_view chord;
-  std::string_view holder;
-};
-std::span<const MacFallbackKey> MacFallbackKeys();
 // The text of keybindings.reference.toml.
 std::string KeybindingsReference();
 

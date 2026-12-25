@@ -2316,7 +2316,7 @@ diff --git a/chrome/browser/ui/browser_command_controller.cc b/chrome/browser/ui
 index 7a28550f0e..6dfa5daf1f 100644
 --- a/chrome/browser/ui/browser_command_controller.cc
 +++ b/chrome/browser/ui/browser_command_controller.cc
-@@ -2,9 +2,33 @@
+@@ -2,9 +2,34 @@
  // Use of this source code is governed by a BSD-style license that can be
  // found in the LICENSE file.
  
@@ -2330,6 +2330,7 @@ index 7a28550f0e..6dfa5daf1f 100644
 +#include "crescent/command_bar.h"
 +#include "crescent/keyboard_parity.h"
 +#include "crescent/peek.h"
++#include "crescent/row_rename.h"
 +#include "crescent/plan_end_gate.h"
 +#include "crescent/tab_switcher.h"
 +#include "crescent/clear_today.h"
@@ -2350,7 +2351,7 @@ index 7a28550f0e..6dfa5daf1f 100644
  #include <string>
  #include <string_view>
  
-@@ -50,6 +74,8 @@
+@@ -50,6 +75,8 @@
  #include "chrome/browser/ui/side_panel/side_panel_entry_id.h"
  #include "chrome/browser/ui/side_panel/side_panel_ui.h"
  #include "chrome/browser/ui/tabs/tab_strip_model.h"
@@ -2359,7 +2360,7 @@ index 7a28550f0e..6dfa5daf1f 100644
  #include "chrome/browser/ui/toolbar/chrome_labs/chrome_labs_utils.h"
  #include "chrome/browser/ui/views/frame/browser_view.h"
  #include "chrome/browser/ui/views/side_panel/tabs_from_other_devices/tabs_from_other_devices_side_panel_coordinator.h"
-@@ -77,6 +103,8 @@
+@@ -77,6 +104,8 @@
  #include "components/tabs/public/tab_interface.h"
  #include "components/translate/core/browser/translate_manager.h"
  #include "components/zoom/zoom_controller.h"
@@ -2368,7 +2369,7 @@ index 7a28550f0e..6dfa5daf1f 100644
  #include "content/public/browser/web_contents.h"
  #include "content/public/common/profiling.h"
  #include "extensions/browser/extension_registrar.h"
-@@ -160,6 +188,253 @@ bool IsLockedForOnTask(BrowserWindowInterface* browser) {
+@@ -160,6 +189,241 @@ bool IsLockedForOnTask(BrowserWindowInterface* browser) {
  }
  #endif  // BUILDFLAG(IS_CHROMEOS)
  
@@ -2592,21 +2593,9 @@ index 7a28550f0e..6dfa5daf1f 100644
 +      if (!crescent::ShowCreateSpacePanel(browser)) ShowCrescentCreateSpace(browser);
 +      break;
 +    case crescent::kCopyCleanURLCommand:
-+    case crescent::kCopyMarkdownLinkCommand: {
-+      auto* contents = browser->GetTabStripModel()->GetActiveWebContents();
-+      ui::ScopedClipboardWriter writer(ui::ClipboardBuffer::kCopyPaste);
-+      if (browser->GetProfile()->IsOffTheRecord()) writer.MarkAsOffTheRecord();
-+      const auto* entry = contents->GetController().GetLastCommittedEntry();
-+      const std::u16string raw_title = entry ? entry->GetTitle() : std::u16string();
-+      const std::string text = id == crescent::kCopyMarkdownLinkCommand
-+          ? crescent::MarkdownCopyLink(contents->GetLastCommittedURL(),
-+                                      base::UTF16ToUTF8(raw_title))
-+          : crescent::CleanCopyURL(contents->GetLastCommittedURL()).spec();
-+      writer.WriteText(base::UTF8ToUTF16(text));
-+      if (id == crescent::kCopyCleanURLCommand)
-+        crescent::ShowCopiedURLToast(browser);
++    case crescent::kCopyMarkdownLinkCommand:
++      crescent::CopyCurrentPageLink(browser, id == crescent::kCopyMarkdownLinkCommand);
 +      break;
-+    }
 +    case crescent::kClearTodayCommand:
 +      ClearCrescentToday(browser);
 +      break;
@@ -2622,7 +2611,7 @@ index 7a28550f0e..6dfa5daf1f 100644
  }  // namespace
  
  ///////////////////////////////////////////////////////////////////////////////
-@@ -233,6 +508,13 @@ BrowserCommandController::BrowserCommandController(BrowserWindowInterface* bwi)
+@@ -233,6 +497,13 @@ BrowserCommandController::BrowserCommandController(BrowserWindowInterface* bwi)
    }
  
    profile_pref_registrar_.Init(profile()->GetPrefs());
@@ -2636,8 +2625,14 @@ index 7a28550f0e..6dfa5daf1f 100644
  #if BUILDFLAG(IS_LINUX)
    profile_pref_registrar_.Add(
        prefs::kUseCustomChromeFrame,
-@@ -379,6 +661,12 @@ bool BrowserCommandController::IsReservedCommandOrKey(
-     return false;
+@@ -376,9 +647,17 @@ bool BrowserCommandController::IsReservedCommandOrKey(
+   // In Apps mode, no keys are reserved.
+   if (browser_->GetType() == BrowserWindowInterface::Type::TYPE_APP ||
+       browser_->GetType() == BrowserWindowInterface::Type::TYPE_APP_POPUP) {
+-    return false;
++    // Crescent: Copy URL copies in a web app's window too, whatever its page does with the key.
++    return crescent::IsCopyLinkCommand(command_id) && !window()->IsFullscreen() &&
++           IsCommandEnabled(command_id);
    }
  
 +  // Crescent: while a Peek shows, ⌘W closes it and ⌘O makes it a tab, before
@@ -2649,7 +2644,7 @@ index 7a28550f0e..6dfa5daf1f 100644
  #if BUILDFLAG(IS_CHROMEOS)
    // On Chrome OS, the top row of keys are mapped to browser actions like
    // back/forward or refresh. We don't want web pages to be able to change the
-@@ -428,7 +716,31 @@ bool BrowserCommandController::IsReservedCommandOrKey(
+@@ -428,7 +707,31 @@ bool BrowserCommandController::IsReservedCommandOrKey(
    }
  #endif
  
@@ -2682,7 +2677,7 @@ index 7a28550f0e..6dfa5daf1f 100644
  }
  
  void BrowserCommandController::TabStateChanged() {
-@@ -445,6 +757,14 @@ void BrowserCommandController::ContentRestrictionsChanged() {
+@@ -445,6 +748,14 @@ void BrowserCommandController::ContentRestrictionsChanged() {
  }
  
  void BrowserCommandController::FullscreenStateChanged() {
@@ -2697,7 +2692,7 @@ index 7a28550f0e..6dfa5daf1f 100644
    UpdateCommandsForFullscreenMode();
  }
  
-@@ -520,10 +840,70 @@ void BrowserCommandController::ShowCustomizeChromeSidePanel(
+@@ -520,10 +831,68 @@ void BrowserCommandController::ShowCustomizeChromeSidePanel(
  // BrowserCommandController, CommandUpdater implementation:
  
  bool BrowserCommandController::SupportsCommand(int id) const {
@@ -2749,13 +2744,11 @@ index 7a28550f0e..6dfa5daf1f 100644
 +    return id == crescent::kRenameSpaceCommand ? spaces && !spaces->empty()
 +        : !spaces || spaces->size() < crescent::kMaxSpaces;
 +  }
-+  if (id == crescent::kCopyCleanURLCommand || id == crescent::kCopyMarkdownLinkCommand) {
-+    auto* contents = browser_->GetTabStripModel()->GetActiveWebContents();
-+    if (!contents || IsInLockedFullscreenMode(/*allow_ontask=*/false)) return false;
-+    const GURL& url = contents->GetLastCommittedURL();
-+    return url.is_valid() && !url.is_empty() && !url.SchemeIs("data") &&
-+           !url.SchemeIs("javascript") && contents->GetVisibleURL() == url &&
-+           crescent::CleanCopyURL(url).is_valid();
++  // Copy URL runs on every page, so its key never falls to another command: a page with no
++  // link says so (crescent::CopyCurrentPageLink).
++  if (crescent::IsCopyLinkCommand(id)) {
++    return !IsInLockedFullscreenMode(/*allow_ontask=*/false) &&
++           browser_->GetTabStripModel()->GetActiveWebContents();
 +  }
 +  if (id == crescent::kClearTodayCommand) {
 +    if (IsInLockedFullscreenMode(/*allow_ontask=*/false) ||
@@ -2768,10 +2761,13 @@ index 7a28550f0e..6dfa5daf1f 100644
    return command_updater_->IsCommandEnabled(id);
  }
  
-@@ -549,6 +929,12 @@ bool BrowserCommandController::ExecuteCommandWithDispositionAndContext(
+@@ -549,6 +918,15 @@ bool BrowserCommandController::ExecuteCommandWithDispositionAndContext(
  
    DCHECK(IsCommandEnabled(id)) << "Invalid/disabled command " << id;
  
++  // Crescent: a name being typed in a sidebar row is saved before any command acts (Close Tab, a split, Clear Today,
++  // Quit ...): the command may close the tab or capture the window's state.
++  crescent::CommitRowRenameForCommand(id);
 +  // Crescent window commands have no upstream ActionId. Run them here after
 +  // the same eligibility and selected-tab checks.
 +  if (crescent::IsCrescentWindowCommand(id)) {
@@ -2781,7 +2777,7 @@ index 7a28550f0e..6dfa5daf1f 100644
    return command_updater_->ExecuteCommandWithDisposition(
        id, disposition, std::move(context), time_stamp);
  }
-@@ -1422,8 +1808,9 @@ void BrowserCommandController::UpdateCommandsForFullscreenMode() {
+@@ -1422,8 +1800,9 @@ void BrowserCommandController::UpdateCommandsForFullscreenMode() {
    command_updater_->UpdateCommandEnabled(IDC_CHROME_WHATS_NEW, show_main_ui);
  #endif
    command_updater_->UpdateCommandEnabled(IDC_SHARING_HUB, show_main_ui);
@@ -2793,7 +2789,7 @@ index 7a28550f0e..6dfa5daf1f 100644
    command_updater_->UpdateCommandEnabled(IDC_SHOW_APP_MENU, show_main_ui);
    command_updater_->UpdateCommandEnabled(IDC_SHOW_MANAGEMENT_PAGE, true);
  
-@@ -1702,10 +2089,17 @@ void BrowserCommandController::UpdateTabRestoreCommandState() {
+@@ -1702,10 +2081,17 @@ void BrowserCommandController::UpdateTabRestoreCommandState() {
        TabRestoreServiceFactory::GetForProfile(profile());
    // The command is enabled if the service hasn't loaded yet to trigger loading.
    // The command is updated once the load completes.
@@ -2812,7 +2808,7 @@ index 7a28550f0e..6dfa5daf1f 100644
  }
  
  void BrowserCommandController::UpdateCheckedState(actions::ActionId action_id,
-@@ -1798,6 +2192,15 @@ void BrowserCommandController::UpdateCommandsForWebContentsFocus() {
+@@ -1798,6 +2184,15 @@ void BrowserCommandController::UpdateCommandsForWebContentsFocus() {
  }
  
  void BrowserCommandController::UpdateCommandsForTabStripStateChanged() {
@@ -2828,7 +2824,7 @@ index 7a28550f0e..6dfa5daf1f 100644
    if (IsInLockedFullscreenMode(/*allow_ontask=*/false)) {
      // Keep tab management commands disabled when in locked fullscreen so users
      // cannot exit this mode. Only relevant for non-web browser scenarios.
-@@ -1960,3 +2363,24 @@ Profile* BrowserCommandController::profile() {
+@@ -1960,3 +2355,24 @@ Profile* BrowserCommandController::profile() {
  }
  
  }  // namespace chrome
@@ -5830,7 +5826,7 @@ diff --git a/chrome/browser/ui/tabs/tab_menu_model.cc b/chrome/browser/ui/tabs/t
 index 001dffea4e..c1b7c61025 100644
 --- a/chrome/browser/ui/tabs/tab_menu_model.cc
 +++ b/chrome/browser/ui/tabs/tab_menu_model.cc
-@@ -3,7 +3,19 @@
+@@ -3,7 +3,20 @@
  // found in the LICENSE file.
  
  #include "chrome/browser/ui/tabs/tab_menu_model.h"
@@ -5840,6 +5836,7 @@ index 001dffea4e..c1b7c61025 100644
 +#include "crescent/split_layout.h"
 +#include "crescent/split_row.h"
 +#include "crescent/keyboard_parity.h"
++#include "crescent/row_rename.h"
 +#include "crescent/split_widths.h"
 +#include "ui/base/clipboard/scoped_clipboard_writer.h"
 +#include "chrome/browser/ui/tabs/tab_change_type.h"
@@ -5850,7 +5847,7 @@ index 001dffea4e..c1b7c61025 100644
  #include <memory>
  #include <optional>
  
-@@ -11,6 +23,12 @@
+@@ -11,6 +24,12 @@
  #include "base/containers/flat_set.h"
  #include "base/feature_list.h"
  #include "base/functional/bind.h"
@@ -5863,7 +5860,7 @@ index 001dffea4e..c1b7c61025 100644
  #include "base/i18n/rtl.h"
  #include "base/metrics/user_metrics.h"
  #include "build/build_config.h"
-@@ -65,6 +83,12 @@
+@@ -65,6 +84,12 @@
  #include "ui/base/l10n/l10n_util.h"
  #include "ui/base/ui_base_features.h"
  #include "ui/views/vector_icons.h"
@@ -5876,7 +5873,7 @@ index 001dffea4e..c1b7c61025 100644
  
  #if BUILDFLAG(ENABLE_EXTENSIONS)
  #include "chrome/browser/extensions/context_menu_matcher.h"
-@@ -76,8 +100,252 @@ using base::UserMetricsAction;
+@@ -76,8 +101,251 @@ using base::UserMetricsAction;
  
  namespace {
  constexpr int kTabMenuIconSize = 16;
@@ -5945,8 +5942,7 @@ index 001dffea4e..c1b7c61025 100644
 +std::string CrescentSelectionLinks(const std::vector<tabs::TabInterface*>& tabs) {
 +  std::vector<GURL> links;
 +  for (auto* tab : tabs) {
-+    auto* contents = tab->GetContents();
-+    links.push_back(crescent::IsStashed(contents) ? crescent::SavedURL(contents) : contents->GetVisibleURL());
++    links.push_back(crescent::CopyableTabAddress(tab));
 +  }
 +  return crescent::JoinTabLinks(links);
 +}
@@ -6425,7 +6421,7 @@ index 001dffea4e..c1b7c61025 100644
  #if BUILDFLAG(ENABLE_EXTENSIONS)
    if (auto* matcher = GetMatcherIfExtension(index)) {
      return matcher->IsCommandIdEnabled(GetCommandIdAt(index));
-@@ -755,6 +1256,127 @@ void TabMenuModel::ActivatedAt(size_t index) {
+@@ -755,6 +1256,136 @@ void TabMenuModel::ActivatedAt(size_t index) {
  // Overridden to execute core context menu command logic on activation for
  // extension items.
  void TabMenuModel::ActivatedAt(size_t index, int event_flags) {
@@ -6535,9 +6531,18 @@ index 001dffea4e..c1b7c61025 100644
 +    // Re-resolve the captured tab, never a stale tab-strip index after a move.
 +    if (tab_interface_ && tab_strip_->GetIndexOfTab(tab_interface_.get()) != TabStripModel::kNoTab) {
 +      if ((command == crescent::kRenamePinnedTabCommand || command == crescent::kPinEmojiCommand)) {
-+        if (!tab_interface_->IsSplit())
-+          ShowCrescentPinFieldDialog(tab_interface_.get(), command == crescent::kPinEmojiCommand
-+              ? CrescentPinField::kEmoji : CrescentPinField::kName);
++        if (tab_interface_->IsSplit()) return;
++        if (command == crescent::kPinEmojiCommand) {
++          ShowCrescentPinFieldDialog(tab_interface_.get(), CrescentPinField::kEmoji);
++          return;
++        }
++        // Rename Tab: in the row when the tab's row is on screen (after the menu has closed), else in the dialog.
++        base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE, base::BindOnce(
++            [](base::WeakPtr<tabs::TabInterface> tab) {
++              if (!tab || !tab->GetBrowserWindowInterface()) return;
++              if (!crescent::BeginRowRenameFor(tab.get()))
++                ShowCrescentPinFieldDialog(tab.get(), CrescentPinField::kName);
++            }, tab_interface_->GetWeakPtr()));
 +        return;
 +      }
 +      const bool changed = command == crescent::kReplacePinnedURLCommand
@@ -10265,3 +10270,24 @@ index 9e16b140a9..c5b778b84a 100644
        <!-- Those strings are not localized because they only
        appear in chrome://flags, which is not localized. -->
        <span id="channel-promo-beta"
+diff --git a/chrome/browser/lifetime/application_lifetime_desktop.cc b/chrome/browser/lifetime/application_lifetime_desktop.cc
+--- a/chrome/browser/lifetime/application_lifetime_desktop.cc
++++ b/chrome/browser/lifetime/application_lifetime_desktop.cc
+@@ -3,6 +3,7 @@
+ // found in the LICENSE file.
+ 
+ #include "chrome/browser/lifetime/application_lifetime_desktop.h"
++#include "crescent/row_rename.h"
+ 
+ #include <optional>
+ 
+@@ -376,6 +377,9 @@ void CloseAllBrowsersAndQuit() {
+ }
+ 
+ void CloseAllBrowsers() {
++  // Crescent: quitting: a name being typed in a sidebar row is saved before any window is asked to close, and before
++  // the session is written (crescent/row_rename.h).
++  crescent::CommitRowRename();
+   // If there are no browsers and closing the last browser would quit the
+   // application, send the APP_TERMINATING action here. Otherwise, it will be
+   // sent by RemoveBrowser() when the last browser has closed.
