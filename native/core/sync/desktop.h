@@ -13,6 +13,7 @@
 #include "native/core/sync/bytes.h"
 #include "native/core/sync/core.h"
 #include "native/core/sync/crypto.h"
+#include "native/core/sync/entry_rows.h"
 #include "native/core/sync/hub.h"
 #include "native/core/sync/hub_server.h"
 #include "native/core/sync/json.h"
@@ -70,6 +71,9 @@ class DesktopHub {
   //                     (theme_sync.h ThemeRecordsAnswer, SPEC 6.11). NOT_READY while there is no whole state to read.
   //   "configRecords" {"vault"?} -> {"ok":true,"records":{"dev.<device>":..},"seqs":{"<device>":n},"queued":[..],"stateBytes":n,"stateBudget":n}: the view's computer records alone
   //                     (dev_record.h DevRecordsAnswer, SPEC 6.14), in the shape of themeRecords. NOT_READY as themeRecords; WRONG_VAULT for a `vault` that is not this one.
+  //   "entryRecords" {"vault"?} the rows of entry sync (entry_rows.h EntryRecordsAnswer): the confirmed ones, with what is kept beside the state. NOT_READY and WRONG_VAULT as configRecords.
+  //   "entryCommand" (entry_rows.h EntryCommandArguments) one entry row, made only when this desktop is level with its Hub, nothing else waits and the row is still the one that was planned
+  //                     over; then sent -> {"ok":true,"state":"confirmed"|"waiting","commandId","deviceSeq"}. "command" refuses entry rows (UNSAFE_OP).
   //   "iconRecords" {"held"?:true} -> {"ok":true,"records":{"icon.<img>":..,"iconpage.<page>":..},"queued":[..],"stateBytes":n,"stateBudget":n[,"held":[<page>..],"whole":true]}: the view's site icon
   //                     records alone (icon_sync.h IconRecordsAnswer, SPEC 6.12); `held` asks for the pages the confirmed state keeps, for the clean-up. NOT_READY as themeRecords.
   //   "devices"     -> {"ok":true,"head":n,"self":"<this device>","devices":[{"device","role","acked":n,"seen":ms}..]}: the active members, how far each has acknowledged the journal
@@ -124,7 +128,7 @@ class DesktopHub {
   //   "hostingUploadCopy" -> {"ok":true,"offer","membership","checkpoint","files"}   what a frozen Hub's offer commits to, to go on with an upload after a crash
   //   "hostingComplete" {"receipt","destination"}   "hostingAbort" {"refusal","destination"}
   //   While the vault is moving, or has moved, the actions below that are MOVING in a move of the Hub are refused with `hosting`'s code instead.
-  //   While a move has frozen the Hub, "pairingCode", "approve", "revoke", "recoveryKit", "command", "purge" and "compact" are MOVING; "sweepFiles" is MOVING from the moment a move is under way.
+  //   While a move has frozen the Hub, "pairingCode", "approve", "revoke", "recoveryKit", "command", "entryCommand", "purge" and "compact" are MOVING; "sweepFiles" is MOVING from the moment a move is under way.
   //   "confirmKit"  the person has saved the Recovery Kit shown by Open
   //   "recoveryKit" a new Recovery Kit (the old one stops working)
   //   "checkpoint"  a snapshot of the desktop's state on the Hub, so a new device does not replay the journal
@@ -176,12 +180,14 @@ class DesktopHub {
   Json Members() const;
   static Json MembersOf(const std::vector<Json>& records);  // [{"device","role"}..] of the records of a vault's membership chain, as the Hub or this computer's replica has them
   int64_t Now() const;
+  Json MakeEntry(const Json& args);  // the action "entryCommand"
   Json Unopen(Json failure);  // back to not open, so a host can try again; returns `failure`
   bool KitIsRevoked(const Json& kit) const;
   bool DeviceStoreHoldsRows() const;
 
   Config config_;
   std::unique_ptr<Crypto> crypto_;  // made by Open: a missing or short crypto table is a refusal there, not a throw here
+  EntryRows entry_rows_;            // told by core_ of every command, and saved with its cursor, so it is destroyed after it
   std::unique_ptr<DeviceCore> core_;
   std::unique_ptr<PersistentHub> hub_;
   std::unique_ptr<HubServer> server_;

@@ -37,7 +37,7 @@ constexpr size_t kSweepPutBackBytes = 32 * 1024 * 1024;
 constexpr char kSweepNamesSpace[] = "sweep.names";
 constexpr char kSweepRecordSpace[] = "sweep.record";
 
-class SweepRecord : public EntryRecord {
+class SweepRecord : public JournalRecord {
  public:
   void Changed(const Node& node, int64_t seq) override;
   void Applied(int64_t after, int64_t through) override;

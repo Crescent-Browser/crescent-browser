@@ -5,7 +5,10 @@
 //  3. the notes: to the byte, and every damaged form of them;
 //  4. the settling of a write that was cut short;
 //  5. a seeded simulation: two or three computers, one of an older build, a Hub that is away, refuses or drops, commands that wait and cross, crashes at every step, and people who
-//     edit, put back, remove and answer. A referee that knows the truth (what each file and row really had in common) checks each write and each command.
+//     edit, put back, remove and answer. A referee that knows the truth (what each file and row really had in common) checks each write and each command;
+//  6. the same simulation over the real thing (entry_net.h): `entryRecords` and `entryCommand` of joined computers and of the Hub's own, a real Hub, real stores that are closed and opened,
+//     requests that are lost before and after the Hub saw them, a compaction, an older build in between, and an older computer that writes rows. The model of the transport is not used then:
+//     it runs beside, told of each request that really arrived, and everything the replica says must be what it says.
 #include <algorithm>
 #include <cstdint>
 #include <cstdio>
@@ -13,6 +16,7 @@
 #include <functional>
 #include <iterator>
 #include <map>
+#include <memory>
 #include <optional>
 #include <random>
 #include <set>
@@ -24,8 +28,10 @@
 #include "native/core/config/settings_map.h"
 #include "native/core/sync/entry_sync.h"
 #include "native/core/sync/providers/openssl_crypto.h"
+#include "native/core/sync/test/entry_net.h"
 
 using namespace crescent::sync;
+using crescent::sync::entry_test::Net;
 using crescent::sync::providers::OpenSslCrypto;
 
 namespace {
@@ -363,6 +369,15 @@ void TestPlanMore() {
     Scene back('-', 'd', 'B');
     back.record().unseen = std::set<std::string>{kEntryDeleted};
     Check(back.Step().question == Question::kGone, "a deletion that was replaced unseen is not undone");
+    // The whole story is not known, but this much is: a version whose writer had been seen is followed, and any other is asked.
+    lost.record().unseen.reset();
+    lost.record().seen = {Hash(kA)};
+    Check(lost.Step().action == Action::kTake && lost.Step().question == Question::kNone, "a version that is known to have been seen is followed");
+    lost.record().seen = {Hash(kC)};
+    Check(lost.Step().question == Question::kDiffers, "another one says nothing of it");
+    lost.record().unseen = std::set<std::string>{Hash(kA)};
+    lost.record().seen = {Hash(kA)};
+    Check(lost.Step().question == Question::kDiffers, "what is known whole goes before");
   }
 
   // What became of a command.
@@ -734,13 +749,16 @@ struct HubEntry {
   std::string key, version, attempt;  // kEntryDeleted for a deletion
   Json row;
   bool dropped = false;  // the state was full: every computer drops it
+  bool back = false;     // it was taken back: it still uses its number, and has no effect
 };
 struct Row {
   Json value;
   std::string version;
   int64_t seq = 0;
   int device = 0;
-  std::set<std::string> unseen;
+  // What the replica says of the versions before (entry_rows.h), written out a second time: every writer had seen all of them; else the ones that are known to have been seen, 8 at most.
+  bool whole = false;
+  std::vector<std::string> seen;
 };
 
 // One file: its entries, and what the referee knows of it.
@@ -814,18 +832,37 @@ struct Computer {
     int edits;
     int64_t bytes;  // the most the state has held since
     bool told;      // the notes on the disk say that it was made. Without that, also for a second try that was noted and not made, it may be sent once more
+    bool back;      // it was taken back, so it is sent once more if the row is still as it was
   };
   std::map<std::string, Made> made;  // the last command
+  // Over the real transport only.
+  std::set<std::string> taken_back;  // entries whose last command was taken back
+  struct Line {
+    int lose_at = -1, seen = 0;  // the request that is lost, counted from the start of the call
+    Net::Fate fate = Net::Fate::kPass;
+    bool stops = false;       // the computer stops at that request
+    std::optional<Json> disk;  // it stopped, with this on the disk
+    std::function<void(const HttpRequest&)> watch;
+  } line;
 };
 
 class World {
  public:
-  World(unsigned seed, int computers, bool old_build) : random_(seed), seed_(seed) {
+  // `net`: the real vault; none: the model of it.
+  World(unsigned seed, int computers, bool old_build, std::shared_ptr<Net> net = nullptr) : random_(seed), seed_(seed), net_(std::move(net)) {
     for (int i = 0; i < computers; ++i) {
       Computer computer;
       computer.id = i;
       computer.build = old_build && i == 0 ? 0 : 1;
       computers_.push_back(std::move(computer));
+    }
+    if (!net_) return;
+    first_ = seed % 4 == 0 ? 0 : 1;  // now and then one of them is the Hub's own computer
+    base_ = net_->Head();
+    const EntryVaultSize size = net_->Vault(0).size;
+    other_ = size.state_bytes - size.entry_bytes;
+    for (Computer& computer : computers_) {
+      if (!IsHub(computer)) net_->computers[At(computer)].tap = [this, id = computer.id](const HttpRequest& request) { return Tap(computers_[static_cast<size_t>(id)], request); };
     }
   }
 
@@ -852,6 +889,7 @@ class World {
           if (Chance(30)) away_ = !away_;
           if (Chance(20)) refuses_ = !refuses_;
           Fill();
+          if (net_ && Chance(25)) Compact();
           break;
         case 5:
           Deliver(computer);
@@ -870,14 +908,16 @@ class World {
       FindSaves(computer);
     }
     Rest();
+    if (net_) AllTheSame();
   }
 
   int commands = 0, writes = 0, questions = 0, crashes = 0, lates = 0, drops = 0, put_backs = 0, settles = 0, unproven = 0, held_first = 0, rewrites = 0, losses = 0, late_answers = 0, both_kept = 0, too_full = 0;
+  int refusals = 0, lost_requests = 0, stops = 0, snapshots = 0, older_builds = 0, waited = 0, taken_back = 0, taken_at_once = 0;
 
  private:
   size_t Pick(size_t n) { return static_cast<size_t>(random_() % n); }
   bool Chance(unsigned percent) { return random_() % 100 < percent; }
-  void Say(bool ok, const Computer& computer, const std::string& key, const std::string& what) {
+  void Say(bool ok, const Computer& computer, const std::string& key, const std::string& what) const {
     ++g_checks;
     if (!ok) {
       --g_checks;
@@ -913,16 +953,17 @@ class World {
     return found == rows.end() ? std::string() : found->second.version;
   }
   // The row's number, as this computer knows it. 0 when there is no row, or it is not known.
-  static int64_t NumberOf(const Computer& computer, const std::string& key) {
+  int64_t NumberOf(const Computer& computer, const std::string& key) const {
     const auto row = computer.rows.find(key);
     const auto number = computer.numbers.find(key);
-    return row == computer.rows.end() ? 0 : number == computer.numbers.end() ? row->second.seq : number->second;
+    return row == computer.rows.end() ? 0 : number == computer.numbers.end() ? base_ + row->second.seq : number->second;
   }
   static bool SameState(const std::string& a, const std::string& b) { return a == b || ((a.empty() || a == kEntryDeleted) && (b.empty() || b == kEntryDeleted)); }
 
   // ---- The size ----
   // The vault holds other things too, and mostly there is room for them all. Now and then there is almost none, of the state or of what entries may take.
   void Fill() {
+    if (net_) return;  // (16 MiB over a real Hub take a minute: entry_rows_test.cc fills one)
     other_ = 1000000;
     elsewhere_ = 0;
     if (Chance(35)) other_ = kStateBudget - Total(hub_rows_) - static_cast<int64_t>(Pick(400));
@@ -1014,39 +1055,83 @@ class World {
 
   // ---- The Hub ----
   void Append(HubEntry entry) {
-    entry.dropped = Growth(hub_rows_, entry.key, entry.row) > 0 && other_ + elsewhere_ + Total(hub_rows_) + Growth(hub_rows_, entry.key, entry.row) > kStateBudget;
-    drops += entry.dropped;
+    entry.dropped = entry.back || (Growth(hub_rows_, entry.key, entry.row) > 0 && other_ + elsewhere_ + Total(hub_rows_) + Growth(hub_rows_, entry.key, entry.row) > kStateBudget);
+    drops += entry.dropped && !entry.back;
     journal_.push_back(entry);
-    Land(entry, static_cast<int64_t>(journal_.size()), &hub_rows_);
+    const int64_t seq = static_cast<int64_t>(journal_.size());
+    if (!entry.dropped) Remember(entry, seq);
+    const auto row = hub_rows_.find(entry.key);
+    Land(entry, seq, row == hub_rows_.end() ? 0 : row->second.seq, &hub_rows_);
+    if (net_ && IsHub(computers_[0])) Arrive(computers_[0]);  // the Hub's computer reads what its Hub was sent
   }
-  // Another computer of the person's, one that sees every row: it writes another value and then the one from before, so the row is as it was under a new number. Or it writes a new row.
+  // The referee's own story of a row: of each write, every version that its writer's row came from, over writers who had each seen the one before. It is told from the numbers of the
+  // journal alone, and is exact where a replica only knows less.
+  struct Write {
+    int64_t seq;
+    int device;
+    std::string version;
+    std::set<std::string> behind;
+  };
+  void Remember(const HubEntry& entry, int64_t seq) {
+    std::vector<Write>& writes = story_[entry.key];
+    Write write{seq, entry.device, entry.version, {}};
+    const auto had = std::find_if(writes.rbegin(), writes.rend(), [&entry](const Write& one) { return one.seq <= entry.base_seq || one.device == entry.device; });
+    if (had != writes.rend()) {
+      write.behind = had->behind;
+      write.behind.insert(had->version);
+    }
+    writes.push_back(std::move(write));
+  }
+  // Whoever wrote the row that is there had this version before them.
+  bool HadSeen(const std::string& key, const Row& row, const std::string& version) const {
+    const std::vector<Write>& writes = story_.at(key);
+    const auto write = std::find_if(writes.begin(), writes.end(), [&row](const Write& one) { return one.seq == row.seq; });
+    return write != writes.end() && (write->version == version || write->behind.count(version) != 0);
+  }
+  // Another computer of the person's, which sees every row when it writes: it writes another value and then the one from before, so the row is as it was under a new number. Or it writes a new
+  // row. Now and then its command waited, and it had seen nothing since it was here last: no build of this one looks at it again, as an older one would not.
   void Stranger() {
+    const bool late = !resting_ && Chance(30);
     const std::string key = Keys()[Pick(Keys().size())];
     const auto now = hub_rows_.find(key);
     std::vector<std::string> values = {"{\"a\":" + std::to_string(Pick(5)) + "}"};
     if (now != hub_rows_.end()) {
       const Json* old = now->second.value.Get("value");
       if (!old) return;
-      values.push_back(CanonicalJson(*old));
-      ++rewrites;
+      if (!late) values.push_back(CanonicalJson(*old));
+      rewrites += !late;
     } else if (Chance(50)) {
       return;
     }
     for (const std::string& value : values) {
+      if (net_) Say((late || Level(net_->OldSync())) && net_->OldWrites({entry_test::Put(key, *EntryRow(value))}) && Level(net_->OldSync()), computers_[0], key, "the older computer writes a row");
       HubEntry entry;
       entry.device = kStranger;
-      entry.base_seq = static_cast<int64_t>(journal_.size());
+      entry.base_seq = late ? stranger_cursor_ : static_cast<int64_t>(journal_.size());
       entry.key = key;
       entry.version = Hash(value);
       entry.row = *EntryRow(value);
       Append(std::move(entry));
+      stranger_cursor_ = static_cast<int64_t>(journal_.size());
     }
   }
-  static void Land(const HubEntry& entry, int64_t seq, std::map<std::string, Row>* rows) {
+  // `number`: the row's last write, as this replica knows it.
+  static void Land(const HubEntry& entry, int64_t seq, int64_t number, std::map<std::string, Row>* rows) {
     if (entry.dropped) return;
+    const bool first = rows->count(entry.key) == 0;
     Row& row = (*rows)[entry.key];
-    if (row.seq > entry.base_seq && row.device != entry.device) row.unseen.insert(row.version);
-    row.unseen.erase(entry.version);
+    auto forget = [&row](const std::string& version) { row.seen.erase(std::remove(row.seen.begin(), row.seen.end(), version), row.seen.end()); };
+    if (first) {
+      row.whole = true;
+    } else if (number > entry.base_seq && row.device != entry.device) {
+      row.whole = false;
+      row.seen.clear();
+    } else if (!row.whole) {
+      forget(row.version);
+      row.seen.push_back(row.version);
+    }
+    forget(entry.version);
+    if (row.seen.size() > 8) row.seen.erase(row.seen.begin());
     row.value = entry.row;
     row.version = entry.version;
     row.seq = seq;
@@ -1060,17 +1145,66 @@ class World {
     }
     return pending;
   }
-  bool Pull(Computer& computer) {
-    if (away_) return false;
-    for (; computer.cursor < static_cast<int64_t>(journal_.size()); ++computer.cursor) {
-      const HubEntry& entry = journal_[static_cast<size_t>(computer.cursor)];
-      Land(entry, computer.cursor + 1, &computer.rows);
-      if (!entry.dropped) computer.numbers.erase(entry.key);
+  int64_t KnownNumber(const Computer& computer, const std::string& key) const {
+    const auto row = computer.rows.find(key);
+    const auto number = computer.numbers.find(key);
+    if (row == computer.rows.end()) return 0;
+    return net_ && number != computer.numbers.end() ? number->second - base_ : row->second.seq;
+  }
+  // After a pull and before the queue is sent: a command whose row was written since, that has no room any more, or whose name was lost, is taken back.
+  void SettleQueue(Computer& computer) {
+    for (HubEntry& entry : computer.queue) {
+      if (entry.back || (entry.attempt != "?" && KnownNumber(computer, entry.key) <= entry.base_seq && Fits(computer.rows, entry.key, entry.row))) continue;
+      entry.back = true;
+      if (const auto made = computer.made.find(entry.key); made != computer.made.end()) made->second.back = true;
+      computer.taken_back.insert(entry.key);
+      ++taken_back;
+      Trace("takes back", computer, entry.key + " " + entry.version.substr(0, 6));
     }
+  }
+  bool Pull(Computer& computer) {
+    if (net_) return RealSync(computer, false);
+    if (away_) return false;
+    Arrive(computer);
     return true;
   }
+  // The Hub has only the state it was compacted with.
+  void TakeSnapshot(Computer& computer) {
+    computer.rows = compacted_rows_;
+    computer.cursor = compacted_;
+    computer.numbers.clear();
+    ForgetStories(computer);
+    ++snapshots;
+  }
+  // The journal up to its head, as far as the replica reads it.
+  void Arrive(Computer& computer) {
+    if (computer.cursor < compacted_) TakeSnapshot(computer);
+    for (; computer.cursor < static_cast<int64_t>(journal_.size()); ++computer.cursor) {
+      const HubEntry& entry = journal_[static_cast<size_t>(computer.cursor)];
+      Land(entry, computer.cursor + 1, KnownNumber(computer, entry.key), &computer.rows);
+      if (entry.dropped) continue;
+      computer.numbers.erase(entry.key);
+      computer.taken_back.erase(entry.key);
+    }
+  }
+  void ForgetStories(Computer& computer) const {
+    for (auto& [key, row] : computer.rows) {
+      computer.numbers[key] = base_ + computer.cursor;
+      row.device = -1;
+      row.whole = false;
+      row.seen.clear();
+    }
+  }
   bool Deliver(Computer& computer) {
+    if (net_) return RealSync(computer, true);
     if (away_ || refuses_) return false;
+    Arrive(computer);
+    SettleQueue(computer);
+    if (!resting_ && !computer.queue.empty() && Chance(30)) Stranger();  // between that look and the arrival
+    LandAll(computer);
+    return true;
+  }
+  void LandAll(Computer& computer) {
     for (; !computer.queue.empty(); computer.queue.erase(computer.queue.begin())) {
       const HubEntry entry = computer.queue.front();
       const auto row = hub_rows_.find(entry.key);
@@ -1083,7 +1217,199 @@ class World {
       }
       Trace(dropped ? "dropped" : "landed", computer, entry.key + " " + entry.version.substr(0, 6));
     }
-    return true;
+  }
+
+  // ---- The same over the real thing ----
+  size_t At(const Computer& computer) const { return static_cast<size_t>(computer.id + first_); }
+  bool IsHub(const Computer& computer) const { return At(computer) == 0; }
+  static bool Level(const Json& synced) {
+    const Json* complete = synced.Get("complete");
+    return entry_test::Ok(synced) && complete && complete->is_bool() && complete->as_bool();
+  }
+  // Asked before each request of a joined computer. What arrives, and whose answer comes back, is what the model does.
+  Net::Fate Tap(Computer& computer, const HttpRequest& request) {
+    Computer::Line& line = computer.line;
+    if (line.disk) return Net::Fate::kLostBefore;
+    if (line.watch) line.watch(request);
+    const bool ops = request.target.rfind("/v2/ops", 0) == 0, sends = ops && request.method == "POST";
+    if (sends) SettleQueue(computer);  // on what the pull before it brought, and whatever becomes of this request
+    Net::Fate fate = away_ || (refuses_ && sends) ? Net::Fate::kLostBefore : Net::Fate::kPass;
+    if (line.seen++ == line.lose_at && fate == Net::Fate::kPass) {
+      fate = line.fate;
+      ++lost_requests;
+      if (line.stops) line.disk = net_->computers[At(computer)].store->Dump();
+    }
+    if (fate == Net::Fate::kLostBefore) return fate;
+    if (sends) LandAll(computer);
+    // A cursor that is before the compaction gets a refusal, then the snapshot, and then the rest.
+    if (fate == Net::Fate::kPass && ops && !sends && computer.cursor >= compacted_) Arrive(computer);
+    if (fate == Net::Fate::kPass && request.target.rfind("/v2/bootstrap", 0) == 0) TakeSnapshot(computer);
+    return fate;
+  }
+  void Faults(Computer& computer, unsigned lose, unsigned stop) {
+    computer.line.seen = 0;
+    computer.line.lose_at = Chance(lose + stop) ? static_cast<int>(Pick(6)) : -1;
+    computer.line.fate = Chance(50) ? Net::Fate::kLostBefore : Net::Fate::kLostAfter;
+    computer.line.stops = Pick(lose + stop + 1) < stop;
+  }
+  bool RealSync(Computer& computer, bool push) {
+    if (IsHub(computer)) {
+      LandAll(computer);
+      Arrive(computer);
+      Say(net_->Sync(0), computer, "", "the Hub's computer is level");
+      return true;
+    }
+    if (resting_) {
+      computer.line.lose_at = -1;
+    } else {
+      Faults(computer, 10, 0);
+    }
+    const bool level = push ? net_->Sync(At(computer)) : net_->Pull(At(computer));
+    const bool whole = !away_ && !(refuses_ && push && !computer.queue.empty()) && computer.line.lose_at < 0;
+    Say(level || !whole, computer, "", "a sync with nothing in its way");
+    computer.line.lose_at = -1;
+    return level;
+  }
+  bool RealCommand(Computer& computer, const EntryPlanInput& input, const EntryStep& step, const std::string& attempt) {
+    std::string args;
+    Say(EntryCommandArguments(step, net_->VaultId(), attempt, &args), computer, step.key, "the step has a command");
+    Tick();
+    bool made = false;
+    // The moment it is made is between two requests: the replica says so at the next one.
+    auto look = [&] {
+      if (made) return;
+      const EntryVault vault = net_->Vault(At(computer));
+      const auto record = vault.records.find(step.key);
+      if (record == vault.records.end() || record->second.waiting != attempt) return;
+      made = true;
+      Say(RefusalOf(computer, step).empty(), computer, step.key, "it was made, and had to be refused: " + RefusalOf(computer, step));
+      Queue(computer, input, step, attempt);
+    };
+    EntryCommandResult result;
+    if (IsHub(computer)) {
+      LandAll(computer);
+      Arrive(computer);
+      const std::string refusal = RefusalOf(computer, step);
+      result = ReadEntryCommandAnswer(net_->Text(0, "entryCommand", args));
+      Say(result.made == refusal.empty() && result.error == refusal && result.confirmed == refusal.empty(), computer, step.key, "the Hub's computer answers " + result.error + ", and not " + refusal);
+      if (refusal.empty()) {
+        Queue(computer, input, step, attempt);
+        LandAll(computer);
+        Arrive(computer);
+        made = true;
+      }
+    } else {
+      if (resting_) {
+        computer.line.lose_at = -1;
+      } else {
+        Faults(computer, 25, crash_in_ >= 0 ? 40 : 0);
+      }
+      const bool faulty = computer.line.lose_at >= 0;
+      computer.line.watch = [&](const HttpRequest& request) {
+        look();
+        if (resting_ || request.target.rfind("/v2/ops", 0) != 0) return;
+        if (request.method != "POST") return made && Chance(40) ? Stranger() : void();  // before the pull that comes right before it is sent
+        if (!Chance(20)) return;
+        if (Chance(50)) return Stranger();  // somebody is faster
+        Computer& other = computers_[Pick(computers_.size())];
+        if (other.id != computer.id) Deliver(other);
+      };
+      result = ReadEntryCommandAnswer(net_->Text(At(computer), "entryCommand", args));
+      computer.line.watch = nullptr;
+      computer.line.lose_at = -1;
+      if (computer.line.disk) {
+        ++stops;
+        throw Crash();
+      }
+      look();
+      const auto is_back = [&attempt](const HubEntry& entry) { return entry.attempt == attempt && entry.back; };
+      if (made && (std::any_of(computer.queue.begin(), computer.queue.end(), is_back) || std::any_of(journal_.begin(), journal_.end(), is_back))) {
+        made = false;
+        ++taken_at_once;
+        Say(result.made == false && result.error == "STALE_RECORD", computer, step.key, "it was taken back before it left: " + result.error);
+        ++refusals;
+        Tick();
+        return false;
+      }
+      Say(result.made == made, computer, step.key, "the answer says whether it was made: " + result.error);
+      if (made) {
+        waited += !result.confirmed;
+        Say(result.confirmed == Pending(computer).empty() || faulty, computer, step.key, "the answer says whether it is back");
+      } else if (result.error == "NOT_CONNECTED") {
+        Say(away_ || faulty, computer, step.key, "it could not reach the Hub, with nothing in its way");
+      } else {
+        Say(result.error == RefusalOf(computer, step), computer, step.key, "refused for " + result.error + ", and not for " + RefusalOf(computer, step));
+      }
+    }
+    refusals += !made;
+    Tick();
+    return made;
+  }
+  // Everything is compacted away, behind computers that have been silent for too long.
+  void Compact() {
+    if (IsHub(computers_[0])) {
+      LandAll(computers_[0]);
+      Arrive(computers_[0]);
+    }
+    Say(net_->Compact(), computers_[0], "", "the journal is compacted");
+    compacted_ = static_cast<int64_t>(journal_.size());
+    compacted_rows_ = hub_rows_;
+  }
+  // The computer's disk is opened again, and now and then by an older build before.
+  void Reopen(Computer& computer) {
+    const size_t at = At(computer);
+    if (computer.line.disk) net_->computers[at].store->Load(*computer.line.disk);
+    computer.line = Computer::Line();
+    if (!IsHub(computer) && Chance(25)) {
+      net_->computers[at].replica.reset();
+      std::unique_ptr<DeviceCore> core;
+      std::unique_ptr<HubClient> client;
+      net_->OpenBare(net_->computers[at].store.get(), &core, &client);
+      const bool writes = computer.cursor < static_cast<int64_t>(journal_.size());
+      Say(Level(client->Sync(false)), computer, "", "an older build pulls");
+      Arrive(computer);
+      if (writes) {  // else it left the disk as it was, and everything is known still
+        ForgetStories(computer);
+        computer.taken_back.clear();
+        for (HubEntry& entry : computer.queue) entry.attempt = "?";
+        ++older_builds;
+      }
+    }
+    Say(net_->Open(at), computer, "", "it opens again");
+    InputOf(computer);  // which compares
+  }
+  // What the replica says is what the model says, and it is what the plan is made from.
+  void Compare(const Computer& computer, EntryPlanInput* input) const {
+    const EntryVault vault = net_->Vault(At(computer), computer.notes.entries);
+    Say(net_->Head() == base_ + static_cast<int64_t>(journal_.size()), computer, "", "the journal has every command once");
+    Say(vault.size.entry_bytes == input->size.entry_bytes && vault.size.state_bytes == input->size.state_bytes, computer, "", "the sizes");
+    for (const std::string& key : Keys()) {
+      const auto real = vault.records.find(key);
+      const auto model = input->records.find(key);
+      if (real == vault.records.end() || model == input->records.end()) {
+        Say(real == vault.records.end() ? model == input->records.end() : !Knows(computer.build, key), computer, key, "both have a record of it");
+        continue;
+      }
+      EntryRecord told = real->second;
+      EntryRecord& record = model->second;
+      Say(told.kind == record.kind && told.version == record.version && told.value == record.value && told.bytes == record.bytes && told.seq == record.seq, computer, key,
+          "the row: " + std::to_string(told.seq) + " and " + std::to_string(record.seq) + ", " + told.version + " and " + record.version);
+      Say(told.waiting == record.waiting, computer, key, "what waits: " + told.waiting.value_or("none") + " and " + record.waiting.value_or("none"));
+      Say(told.unseen == record.unseen && told.seen == record.seen, computer, key, "what is known of the versions before");
+      Say(told.taken_back == record.taken_back, computer, key, "whether the last command was taken back");
+      record = std::move(told);
+    }
+  }
+  void AllTheSame() {
+    Say(Level(net_->OldSync()) && net_->Sync(0), computers_[0], "", "all are level");
+    const std::string hash = net_->HashOf(0);
+    Say(!hash.empty() && entry_test::S(net_->old_core->StateHash(false), "hash") == hash, computers_[0], "", "the older computer has kept every row as it is");
+    for (Computer& computer : computers_) {
+      Pull(computer);
+      Say(net_->HashOf(At(computer)) == hash, computer, "", "the same state");
+    }
+    Say(net_->broken.empty(), computers_[0], "", net_->broken);
+    net_->broken.clear();
   }
 
   // ---- The computer ----
@@ -1137,7 +1463,7 @@ class World {
     const std::vector<HubEntry> pending = Pending(computer);
     auto forget = [&](std::map<std::string, std::string>* truth) {
       for (auto entry = truth->begin(); entry != truth->end();) {
-        const bool sent = std::any_of(pending.begin(), pending.end(), [&entry](const HubEntry& one) { return one.key == entry->first; });
+        const bool sent = std::any_of(pending.begin(), pending.end(), [&entry](const HubEntry& one) { return one.key == entry->first && !one.back; });
         const bool known = sent || computer.rows.count(entry->first) || left.entries.count(entry->first);
         entry = known ? std::next(entry) : truth->erase(entry);
       }
@@ -1150,6 +1476,7 @@ class World {
     computer.notes = EntryNotes();
     computer.saved.clear();
     computer.mail.clear();
+    if (net_) return Reopen(computer);
     // The numbers are kept beside the state, or the rows get the one of the state they were loaded with, or a careless caller has none.
     const size_t way = Pick(3);
     if (way == 0) return;
@@ -1168,18 +1495,37 @@ class World {
     for (const auto& [key, row] : computer.rows) {
       if (!Knows(computer.build, key)) continue;
       EntryRecord record = ReadEntryRow(Crypto(Provider().table()), key, row.value, "all");
-      if (record.kind == Kind::kLive && !Reads(computer.build, record.value)) record.kind = Kind::kUnsupported;
-      if (record.kind == Kind::kUnsupported) record.version.clear();
       record.seq = NumberOf(computer, key);
-      if (!vague_) record.unseen = row.unseen;
+      if (!vague_ || net_) {
+        if (row.whole) record.unseen.emplace();
+        record.seen = {row.seen.begin(), row.seen.end()};
+      }
       input.records[key] = std::move(record);
     }
-    if (!vague_) {
+    if (!vague_ || net_) {
       for (const auto& [key, note] : computer.notes.entries) {
         if (Knows(computer.build, key)) input.records[key];  // also one that has no row
       }
-      for (auto& [key, record] : input.records) record.waiting.emplace();
-      for (const HubEntry& entry : Pending(computer)) input.records[entry.key].waiting = entry.attempt;
+      for (auto& [key, record] : input.records) {
+        record.waiting.emplace();
+        if (net_ && record.kind == Kind::kNone) record.unseen.emplace();
+      }
+      for (const HubEntry& entry : Pending(computer)) {
+        if (entry.back) continue;
+        EntryRecord& record = input.records[entry.key];
+        record.waiting = entry.attempt;
+        if (net_ && record.kind == Kind::kNone) record.unseen.emplace();
+      }
+      for (auto& [key, record] : input.records) record.taken_back = computer.taken_back.count(key) != 0;
+    }
+    if (net_) Compare(computer, &input);
+    for (auto& [key, record] : input.records) {
+      if (record.kind == Kind::kLive && !Reads(computer.build, record.value)) record.kind = Kind::kUnsupported;
+      if (record.kind == Kind::kUnsupported) record.version.clear();
+      if (!vague_ || !net_) continue;
+      record.waiting.reset();
+      record.unseen.reset();
+      record.seen.clear();
     }
     for (const auto& [key, note] : computer.notes.entries) {
       if (Knows(computer.build, key)) input.notes[key] = note;
@@ -1299,7 +1645,7 @@ class World {
         const std::string was = VersionIn(computer.file, step.key);
         const bool said = SaidSo(computer, step, was, false);
         const auto row = computer.rows.find(step.key);
-        const bool lost = row->second.unseen.count(was.empty() ? std::string(kEntryDeleted) : was) != 0 && computer.truth[step.key] != "";
+        const bool lost = !HadSeen(step.key, row->second, was.empty() ? std::string(kEntryDeleted) : was) && computer.truth[step.key] != "";
         Say(said || (SameState(was, computer.truth[step.key]) && !lost), computer, step.key, "a change of the person's was replaced without a question");
       }
     }
@@ -1333,33 +1679,42 @@ class World {
     Save(computer);
   }
 
-  // The `entryCommand` of docs 1.4.
-  bool Command(Computer& computer, const EntryPlanInput& input, const EntryStep& step, const std::string& attempt) {
-    if (!Pull(computer)) return false;
-    if (!Pending(computer).empty()) return false;
+  // The `entryCommand` of docs 1.4: why it is refused, right after a pull.
+  std::string RefusalOf(const Computer& computer, const EntryStep& step) const {
+    if (!Pending(computer).empty()) return "QUEUE_BUSY";
+    if (RowVersion(computer.rows, step.key) != step.record || NumberOf(computer, step.key) != step.record_seq) return "STALE_RECORD";
+    return Fits(computer.rows, step.key, RowOf(step)) ? "" : "VAULT_FULL";
+  }
+  static Json RowOf(const EntryStep& step) { return step.action == Action::kSend ? *EntryRow(step.value) : *EntryDeletionRow(step.record); }
+  // The command is made, and the referee looks at it.
+  void Queue(Computer& computer, const EntryPlanInput& input, const EntryStep& step, const std::string& attempt) {
     const Row* row = computer.rows.count(step.key) ? &computer.rows[step.key] : nullptr;
-    if (RowVersion(computer.rows, step.key) != step.record || NumberOf(computer, step.key) != step.record_seq) return false;
     HubEntry entry;
     entry.device = computer.id;
     entry.base_seq = computer.cursor;
     entry.key = step.key;
     entry.attempt = attempt;
-    entry.row = step.action == Action::kSend ? *EntryRow(step.value) : *EntryDeletionRow(step.record);
+    entry.row = RowOf(step);
     entry.version = step.action == Action::kSend ? step.here : std::string(kEntryDeleted);
-    Say(EntryOpsAllowed(*EntryCommand(entry.key, entry.row).Get("ops")), computer, step.key, "the guard lets it through");
-    if (!Fits(computer.rows, entry.key, entry.row)) return false;
-    Tick();
+    computer.taken_back.erase(step.key);
     const bool said = SaidSo(computer, step, step.here, true);
     Say(said || (step.action == Action::kSend && (step.record.empty() || SameState(step.record, computer.truth[step.key]))), computer, step.key,
         "a change of the others' was replaced, or an entry deleted, without a question");
     const int64_t seq = row ? row->seq : 0;
     const auto made = computer.made.find(step.key);
     Say(made == computer.made.end() || !made->second.told || made->second.version != entry.version || made->second.over != step.record || made->second.over_seq != seq || made->second.edits != computer.edits[step.key] ||
-            input.size.state_bytes < made->second.bytes,
+            input.size.state_bytes < made->second.bytes || made->second.back,
         computer, step.key, "sent twice without a change");
-    computer.made[step.key] = Computer::Made{attempt, entry.version, step.record, seq, step.record_seq, computer.edits[step.key], input.size.state_bytes, false};
+    computer.made[step.key] = Computer::Made{attempt, entry.version, step.record, seq, step.record_seq, computer.edits[step.key], input.size.state_bytes, false, false};
     computer.queue.push_back(std::move(entry));
     ++commands;
+  }
+  bool Command(Computer& computer, const EntryPlanInput& input, const EntryStep& step, const std::string& attempt) {
+    Say(EntryOpsAllowed(*EntryCommand(step.key, RowOf(step)).Get("ops")), computer, step.key, "the guard lets it through");
+    if (net_) return RealCommand(computer, input, step, attempt);
+    if (!Pull(computer) || !RefusalOf(computer, step).empty()) return false;
+    Tick();
+    Queue(computer, input, step, attempt);
     Tick();
     const int64_t other = other_, elsewhere = elsewhere_;
     if (!resting_ && Chance(15)) Fill();
@@ -1380,7 +1735,9 @@ class World {
       computer.saved = computer.notes_file.value_or("");
       std::vector<std::string> row_keys;
       for (const auto& [key, row] : computer.rows) row_keys.push_back(key);
-      for (const HubEntry& entry : Pending(computer)) row_keys.push_back(entry.key);
+      for (const HubEntry& entry : Pending(computer)) {
+        if (!entry.back) row_keys.push_back(entry.key);
+      }
       std::string fresh_id;
       std::vector<std::string> left_behind;
       while (fresh_id.size() < 32) fresh_id += "0123456789abcdef"[Pick(16)];
@@ -1459,7 +1816,7 @@ class World {
   // No more edits, a Hub that answers, and a vault that is smaller than it ever was: what was dropped is sent again only then, or after an edit. People answer what is asked, and the computers come to rest.
   void Rest() {
     away_ = refuses_ = false;
-    other_ = elsewhere_ = 0;
+    if (!net_) other_ = elsewhere_ = 0;
     resting_ = true;
     for (Computer& computer : computers_) {
       for (auto& [key, number] : computer.numbers) number = number == 0 ? computer.cursor : number;
@@ -1493,17 +1850,25 @@ class World {
   std::vector<Computer> computers_;
   std::vector<HubEntry> journal_;
   std::map<std::string, Row> hub_rows_;
+  std::map<std::string, std::vector<Write>> story_;
+  int64_t stranger_cursor_ = 0;
   bool away_ = false, refuses_ = false;
   int64_t other_ = 1000000, elsewhere_ = 0;  // what the vault holds beside these rows: of other kinds, and entries of other files
   bool resting_ = false;
   bool vague_ = false;  // the caller of this pass filled in neither `waiting` nor `unseen`
   int crash_in_ = -1;
   int papers_ = 0;  // the files made so far, of every computer
+  // The real thing.
+  std::shared_ptr<Net> net_;
+  int first_ = 1;            // which computer of `net_` the first one is; 0 is the Hub's own
+  int64_t base_ = 0;         // the journal had this many entries before the first one of the model
+  int64_t compacted_ = 0;    // up to here the Hub has only the rows below
+  std::map<std::string, Row> compacted_rows_;
 };
 
 void TestSimulation(unsigned runs) {
   g_section = "simulation";
-  long commands = 0, writes = 0, questions = 0, crashes = 0, lates = 0, drops = 0, put_backs = 0, settles = 0, unproven = 0, held_first = 0, rewrites = 0, losses = 0, late_answers = 0, both_kept = 0, too_full = 0;
+  long commands = 0, writes = 0, questions = 0, crashes = 0, lates = 0, drops = 0, put_backs = 0, settles = 0, unproven = 0, held_first = 0, rewrites = 0, losses = 0, late_answers = 0, both_kept = 0, too_full = 0, taken_back = 0;
   for (unsigned seed = 1; seed <= runs; ++seed) {
     World world(seed, seed % 2 ? 2 : 3, seed % 3 == 0);
     world.Run();
@@ -1522,10 +1887,53 @@ void TestSimulation(unsigned runs) {
     late_answers += world.late_answers;
     both_kept += world.both_kept;
     too_full += world.too_full;
+    taken_back += world.taken_back;
   }
-  std::printf("simulation: %u runs, %ld commands, %ld writes, %ld answers, %ld crashes, %ld late commands, %ld dropped, %ld writes settled, %ld saves put back, %ld rows like a command that was never made, %ld entries held at the first look, %ld rows written again as they were, %ld notes lost, %ld answers too late, %ld times two saves, %ld entries held for the size\n", runs, commands, writes, questions,
-              crashes, lates, drops, settles, put_backs, unproven, held_first, rewrites, losses, late_answers, both_kept, too_full);
-  if (runs >= 500) Check(commands > 1000 && writes > 1000 && questions > 500 && crashes > 500 && lates > 20 && drops > 50 && settles > 50 && put_backs > 50 && unproven > 0 && held_first > 20 && rewrites > 500 && losses > 100 && late_answers > 100 && both_kept > 100 && too_full > 100, "the simulation met every case");
+  std::printf("simulation: %u runs, %ld commands, %ld writes, %ld answers, %ld crashes, %ld late commands, %ld dropped, %ld writes settled, %ld saves put back, %ld rows like a command that was never made, %ld entries held at the first look, %ld rows written again as they were, %ld notes lost, %ld answers too late, %ld times two saves, %ld entries held for the size, %ld commands taken back\n", runs, commands, writes, questions,
+              crashes, lates, drops, settles, put_backs, unproven, held_first, rewrites, losses, late_answers, both_kept, too_full, taken_back);
+  if (runs >= 500) Check(commands > 1000 && writes > 1000 && questions > 500 && crashes > 500 && lates > 20 && drops > 50 && settles > 50 && put_backs > 50 && unproven > 0 && held_first > 20 && rewrites > 500 && losses > 100 && late_answers > 100 && both_kept > 100 && too_full > 100 && taken_back > 100, "the simulation met every case");
+}
+
+// The vault is made once; each run starts from a copy of its disks. Everybody has read the whole journal in them, as the model takes it: it counts from there, and a computer that is still
+// behind that would need the snapshot after a compaction at the very start.
+std::shared_ptr<Net> RealNet() {
+  static const std::shared_ptr<Net>* const net = [] {
+    auto* made = new std::shared_ptr<Net>(std::make_shared<Net>(3));
+    bool level = entry_test::Ok((*made)->OldSync());
+    for (size_t i = 0; i < (*made)->computers.size(); ++i) level = (*made)->Pull(i) && level;
+    Check(level && (*made)->Head() == (*made)->base, "every computer of the vault is level");
+    return made;
+  }();
+  static const std::vector<Json>* const disks = new std::vector<Json>((*net)->Disks());
+  for (Net::Computer& computer : (*net)->computers) computer.tap = nullptr;
+  (*net)->Restore(*disks);
+  return *net;
+}
+
+void TestRealSimulation(unsigned runs) {
+  g_section = "simulation over the real transport";
+  long commands = 0, writes = 0, questions = 0, crashes = 0, lates = 0, rewrites = 0, refusals = 0, lost = 0, stops = 0, snapshots = 0, older = 0, waited = 0, taken_back = 0, taken_at_once = 0;
+  for (unsigned seed = 1; seed <= runs; ++seed) {
+    World world(seed, seed % 2 ? 2 : 3, seed % 3 == 0, RealNet());
+    world.Run();
+    commands += world.commands;
+    writes += world.writes;
+    questions += world.questions;
+    crashes += world.crashes;
+    lates += world.lates;
+    rewrites += world.rewrites;
+    refusals += world.refusals;
+    lost += world.lost_requests;
+    stops += world.stops;
+    snapshots += world.snapshots;
+    older += world.older_builds;
+    waited += world.waited;
+    taken_back += world.taken_back;
+    taken_at_once += world.taken_at_once;
+  }
+  std::printf("over the real transport: %u runs, %ld commands, %ld refused, %ld that waited, %ld late, %ld writes, %ld answers, %ld rows written again, %ld requests lost, %ld crashes, %ld of them inside entryCommand, %ld snapshots, %ld older builds in between, %ld commands taken back, %ld of them before they left\n",
+              runs, commands, refusals, waited, lates, writes, questions, rewrites, lost, crashes, stops, snapshots, older, taken_back, taken_at_once);
+  if (runs >= 20) Check(commands > 50 && refusals > 10 && waited > 5 && lates > 2 && writes > 50 && questions > 20 && rewrites > 20 && lost > 20 && stops > 2 && snapshots > 5 && older > 5 && taken_back > 10 && taken_at_once > 2, "the real simulation reaches what it is for");
 }
 
 }  // namespace
@@ -1533,7 +1941,7 @@ void TestSimulation(unsigned runs) {
 int main(int argc, char** argv) {
   if (argc > 2) {  // one seed
     const unsigned seed = static_cast<unsigned>(std::atoi(argv[2]));
-    World(seed, seed % 2 ? 2 : 3, seed % 3 == 0).Run();
+    World(seed, seed % 2 ? 2 : 3, seed % 3 == 0, std::string(argv[1]) == "real" ? RealNet() : nullptr).Run();
     return g_failures == 0 ? 0 : 1;
   }
   TestRows();
@@ -1542,6 +1950,7 @@ int main(int argc, char** argv) {
   TestNotes();
   TestSettle();
   TestSimulation(argc > 1 ? static_cast<unsigned>(std::atoi(argv[1])) : 1500);
+  TestRealSimulation(24);
   std::printf("%d checks, %d failures\n", g_checks, g_failures);
   return g_failures == 0 ? 0 : 1;
 }

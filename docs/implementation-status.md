@@ -1,5 +1,68 @@
 # Implementation status — 2026-11-13
 
+## Entry sync: the commands in the core (2026-12-23, `docs/plans/v0.2/entry-sync.md` row 3, branch `v0.2/entry-sync-commands`)
+
+**This branch opens the guard.** A joined computer can now send an entry row, if something asks it to. So it is built and **not merged** until the owner allows the change of the specification (row 2). Nothing in the browser asks for it, and no computer sends such a row by itself. `tests/entry_sync_not_wired_test.py` fails when a file outside the core names the two actions. Row 5 takes that test away.
+
+**What was built** (`native/core/sync/entry_rows.{h,cc}`, for a joined computer and for the Hub's own).
+- **`entryRecords`** tells every row this build knows, as the Hub's journal has it. Each has the number of its last write, the attempt of this computer's that is on its way for it, and what is known of the versions before: that every writer had seen them, or which ones were seen. A key that was sent and has no row is there too. Keys of a kind this build does not know are named, and count for the size.
+- **`entryCommand`** pulls, looks once more, makes one command and syncs. It refuses when the row is another version, and also when it is the same version under another number. So an old "remove on all computers" cannot delete a row that was written again.
+- **The guard** lets out exactly one put of one of the two shapes, within the size, and only when `entryCommand` made it: the name of its attempt was kept, and the command is to the letter the one that is made. It does so only when a queued command is about to go. `command` still refuses to queue one, and now does so on the Hub's own computer too. All that was refused before still is.
+
+**After the review (2026-12-23).**
+- **A queued command that is out of date is taken back.** Before, a command whose first request was lost could wait, and then replace what another computer had written meanwhile, although this computer had just pulled that. Now a command that waits is looked at after every pull and right before it is sent. When its row was written since, cannot be read any more or has no room, it loses its effect. Its number in the sequence of this computer is used by a command that does nothing, so pins and tabs behind it go on. It has the same id, so an old request that arrives late cannot count twice. The plan 1.4 has the details.
+- **A write that had not seen its predecessor ends what was known as seen.** Before, a computer could lose its version without a question when two others had written after it and only the first of them had seen it. It costs questions on computers where nobody edited anything, after two commands crossed. That is rare now.
+- **If only the text beside the state cannot be read, sync goes on.** The rows' stories are unknown then. Before, nothing synced. The next save writes the text anew. More rows or versions than are ever written are not believed either.
+- **An old binding gets its floor.** A computer that was bound by an early build answered `NOT_LINKED` for ever. Accepting the same pair again now sets the floor. What was queued before keeps the older rule.
+- **On the Hub's own computer nothing is sent before the look.** What waits is `QUEUE_BUSY`. And its sync, which sends before it pulls, holds an entry command until after the pull.
+- **While a Hub is moving,** its own computer refuses with `MOVING`. A joined computer cannot see it without a change of the protocol: the plan 1.4 says where that was looked for. Its entry waits like a pin, and is looked at again after the move.
+
+**What is kept beside the state.** A stored state has no numbers and no history of its rows. So these are saved with the cursor, in one transaction, in `core.state` under `rows`:
+
+| Field | For | Size |
+| --- | --- | --- |
+| the number of the last write, the device that made it, whether every write was seen here | each row | 88 bytes with a key of 16 letters |
+| the versions known to have been seen, where not every write was, or was read here | each row, 8 at most | 67 bytes each |
+| the name of the attempt | each entry command that waits, so one | about 80 bytes |
+| the key | each entry whose last command was taken back | the key |
+
+At most 8,192 rows are kept, which was 728 KB in the test. With 200 entries it is about 18 KB. The text is written only when it changed. It is this computer's own: neither the Hub nor another computer sees it, and the format of the queue is unchanged. `core.meta` says with `rowsKept` that the text belongs to the state beside it. An older Crescent writes the meta without that mark. Then nothing in the text is believed: the rows get the number of the state, their story is unknown, and a command that waits has the name "?".
+
+**Built otherwise than planned.**
+- **A new field, `seen`.** A computer that takes the rows from a snapshot does not know which versions were lost before. The plan said to ask then. That computer would have been asked about every later change of the others, for ever. Now it also keeps which versions it knows to have been replaced by somebody who had seen them, and the planner follows those (`EntryRecord::seen`).
+- **`NOT_LINKED`.** A joined computer with no linked Profile sends nothing from its queue. An entry in it would block all that follows, so it is refused first.
+- **The class `EntryRecord` of `core.h` is `JournalRecord` now.** `entry_sync.h` has a struct of that name in the same namespace.
+
+**Limits.**
+- **A computer that was away longer than the journal reaches (90 days) is asked about every entry whose row changed meanwhile**, also about one that is unchanged here.
+- After an error of the store or of the keys, the answer does not say whether the command was made. The rows say it at the next look.
+- **Two commands can still cross at the Hub**, when the other one arrives between the last pull and this one. The Hub cannot read a command, so it cannot refuse it. The computers that hold what was replaced are asked. Row 2 can close this with a condition that the Hub checks.
+- After such a crossing every computer that holds an earlier version is asked, also one where nobody edited it.
+- A command that waited longer than the journal reaches (90 days) is taken back, and the person is asked, also when the row did not change.
+- Of a row whose story is not known whole, the last 8 versions are kept, and of more than 8,192 rows none. That costs questions, and nothing is lost.
+- A queued command that names an entry row and something else is refused and stops the queue, as every unknown command does. No build ever made one.
+- A row that somebody deletes outright, which no Crescent does, has an unknown story when it comes back.
+- A command that waits still goes out later, also when the switch is off by then, and an older Crescent still refuses it and then sends nothing (the plan, 1.4). It refuses only the command itself: one that was taken back goes out there too.
+
+**Checks.** `crescent_sync_entry_rows` runs both actions over a real Hub in one process, with two joined computers and one that knows nothing of entry rows. It covers a send, an edit elsewhere, a delete and a row written again; commands that cross and come late; each request lost before and after it arrived, and a stop at each; every write to the store failed, and one that fails and was made all the same; restarts between the steps; an older build in between; a compaction, and a command that was made before it; malformed rows, each with a pin behind it that must arrive; a row that is too large; an entry that only a newer Crescent can read; a full vault; and 13 kinds of commands put in the queue by something else. For the review it also covers a command taken back for each reason, with pins behind it, with the old request arriving before and after, and with each request and each write of that sync failing; three computers of which the last wrote without having seen the first; a Hub that is moving; a queue on the Hub's own computer, also one that is behind; an old binding; and an unreadable text beside the state on both kinds of computer. `crescent_sync_hub_move` checks that what is kept goes along when the Hub moves to another computer, for both. `crescent_sync_entry` now runs its simulation a second time over the two real actions, 24 runs by default. The model of the transport runs beside, and must agree with every record and every answer. Whether a version was really seen is now judged by a story of its own, told from the numbers of the journal alone, and not by the rule that is tested.
+- **Not over the real transport:** a full vault in the simulation (the model still has it), and the 16 MiB of the whole state (tested on one replica: filling it over four computers takes a minute). No core makes a row over 4,096 bytes, so the test seals one by hand.
+- **Not run:** `sync_entry_rows_smoke` and `sync_entry_smoke` in Chromium's build, and Crescent Cloud. A hosted vault uses the same replica and the same guard.
+
+**To look at live.** Nothing: no person can reach this yet.
+
+**Row 2 has to change** (the plan 1.5): **SPEC 3.3**, which lets a device seal a command again only for a new epoch, and does not name the command with no effect; **a condition checked by the Hub** for the crossing above; and, if wanted, a sign in the answer to a pull that a Hub holds writes. Then SPEC:325, SPEC:359, SPEC:395 and a new 6.15; `vectors/entry-records.json`, its line in `manifest.json`, `src/entries.mjs`, `scripts/vectors/entries.mjs` and a test. In the core, `test/vectors_more.cc` reads the vectors and holds `ParseEntryKey`, `ReadEntryRow`, `EntryOpsAllowed`, `EntryRowBytes` and `EntryFits` to them. The vectors should also hold the command of `EntryTakenBack`, with the state's hash before and after it. Two comments say that this is missing: at the top of `entry_rows.h`, and at the guard in `desktop_replica.cc`.
+
+**Row 5 must know:**
+- Ask `entryRecords` after the last command of the pass has ended, and read it with `ReadEntryRecords` and the notes of all files. It adds a record for each noted key that the vault has nothing of. `row_keys` is for `CheckEntryNotes`.
+- `vault` is the place for `BindEntryNotes`. Both actions refuse another vault with `WRONG_VAULT`.
+- Save the notes with `NoteEntrySend`, then `EntryCommandArguments`, `entryCommand`, `ReadEntryCommandAnswer`. When `made` is not known, do not call `NoteEntrySent`.
+- `entryRecords` answers `NOT_READY` while the journal holds an entry this build cannot read. The rows are of before it then, so nothing is planned.
+- `QUEUE_BUSY` also means a pin that waits. `entryCommand` does not send it, on either kind of computer: let a sync run first, and try again later. After `STALE_RECORD` or `VAULT_FULL`, plan again. Both can now also mean that the command was made and taken back in the same call; it had no effect either way.
+- A command that was said to wait can end without an effect. Nobody is told by an answer: the next `entryRecords` has it in `takenBack`, and `ReadEntryRecords` puts it into the record (`taken_back`). So look at the rows after each sync that sent something, and do not show "on its way" from memory.
+- After an update in which a single early binding is still there, `LinkProfile` for the same pair has to be called once, or the answer stays `NOT_LINKED`.
+- `entryCommand` talks to the Hub up to three times, one after the other. It belongs on the replica's sequence and never on the window's.
+- The first look after an update from a build without this has unknown stories. An entry that differs is asked, and one that is the same is in step.
+
 ## Sharing a setup in the browser (2026-12-24, `docs/plans/v0.2/step-8.md` section 5, row 8.14, branch `v0.2/bundle-browser`)
 
 **Built and run since (2026-12-24).** Everything below compiles in the strict Chromium build. `shared_files_smoke` and `tools/chromium-bundle-live-smoke.mjs` pass on macOS. The checks by hand below are still to do.

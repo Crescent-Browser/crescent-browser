@@ -15,4 +15,5 @@ config_link.cc
 dev_record.cc
 look_sync.cc
 entry_sync.cc
+entry_rows.cc
 entry_adapter.cc

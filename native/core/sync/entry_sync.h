@@ -74,7 +74,7 @@ struct EntryRecord {
   std::string version;  // kLive: of `value`; kDeleted: kEntryDeleted
   std::string value;    // kLive: canonical JSON
   int64_t bytes = 0;    // what the row counts for
-  // The rest is not in the row; the replica knows it (row 3 of the plan). What is not filled in is not known, and is never taken for "none": the plan then asks, or holds.
+  // The rest is not in the row; the replica knows it (entry_rows.h). What is not filled in is not known, and is never taken for "none": the plan then asks, or holds.
   int64_t seq = 0;              // the journal number of the row's last write, or of the state it was loaded with; 0: not known. An answer is not carried out then
   // The command of this computer's for it that has not come back from the Hub, by the name of its attempt (EntrySent::attempt, which the replica keeps with the command); empty: none waits.
   // One that waits and whose name was not kept is any other text ("?"). A key that was sent and has no row needs a record too (kNone), to say this.
@@ -82,6 +82,12 @@ struct EntryRecord {
   // Versions of this row that a command replaced whose writer had not seen them (its baseSeq is below their seq, and it is another device's): a command that waited in a queue, or two
   // that crossed. A version leaves the set when it is written again. A computer that still holds one is asked instead of losing it.
   std::optional<std::set<std::string>> unseen;
+  // When `unseen` is not known, because this computer took the row from a snapshot and not from the journal: the versions it does know to have been replaced by a writer who had seen them.
+  // Any other may have been replaced unseen. Without this a computer that joined late would be asked about every change of the others for ever. The replica (entry_rows.h) tells it so too
+  // once any version was replaced unseen: what was seen before that may be unknown to the writer of the row that is there now.
+  std::set<std::string> seen = {};
+  // The last command of this computer's for it was taken back before it had an effect: a row that is as it was does not say then that the command was dropped by a full vault.
+  bool taken_back = false;
 };
 // One row. Never throws: what is not one of the two shapes is kUnsupported. `scope`: the row's.
 EntryRecord ReadEntryRow(const Crypto& crypto, const std::string& key, const Json& value, std::string_view scope);
@@ -91,7 +97,7 @@ EntryRecord ReadEntryRow(const Crypto& crypto, const std::string& key, const Jso
 // {"actor":..,"ops":[one put]}.
 Json EntryCommand(const std::string& key, Json row);
 // What a joined computer may send of entry rows: exactly one op, a put on `settings` with a key ParseEntryKey knows, scope "all" and one of the two shapes, within the size. A mixture, a
-// second op and a collection.delete are refused whole. Nothing calls it yet; the guard of DesktopReplica will (row 3).
+// second op and a collection.delete are refused whole. The guard of DesktopReplica asks it before a queued command goes out, and `entryCommand` (entry_rows.h) before one is made.
 bool EntryOpsAllowed(const Json& ops);
 
 struct EntryVaultSize {

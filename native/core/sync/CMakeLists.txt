@@ -138,6 +138,11 @@ if(OpenSSL_FOUND AND NOT WIN32)
   target_link_libraries(crescent_sync_entry_test PRIVATE crescent_sync_test_crypto)
   target_compile_options(crescent_sync_entry_test PRIVATE ${CRESCENT_STRICT})
   add_test(NAME crescent_sync_entry COMMAND crescent_sync_entry_test)
+  # Entry sync in the replica (entry_rows.h): `entryRecords` and `entryCommand` over a real Hub, joined computers and an older one, with every request and every write failed.
+  add_executable(crescent_sync_entry_rows_test test/entry_rows_test.cc)
+  target_link_libraries(crescent_sync_entry_rows_test PRIVATE crescent_sync_test_crypto)
+  target_compile_options(crescent_sync_entry_rows_test PRIVATE ${CRESCENT_STRICT})
+  add_test(NAME crescent_sync_entry_rows COMMAND crescent_sync_entry_rows_test)
   # The same for files (entry_files.h, entry_adapter.h): real files in a temporary folder, with the file layer's fault hook to fail and to stop at every call.
   add_executable(crescent_sync_entry_files_test test/entry_files_test.cc)
   target_link_libraries(crescent_sync_entry_files_test PRIVATE crescent_sync_test_crypto)

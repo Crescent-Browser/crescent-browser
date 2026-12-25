@@ -68,6 +68,8 @@ class HubServer {
   // Sends the desktop's outbox to its Hub, applies the journal to its tree and acknowledges it. Returns {"ok":true,"applied":n,"sent":n,"caughtUp":bool,
   // "complete":bool} and "blocked":{seq,code} when an entry cannot be read (the replica stops there; the membership chain is still brought up to the Hub's).
   Json Sync(int64_t now_ms);
+  // The second half of Sync alone: applies the journal up to the Hub's head, and sends nothing. {"ok","applied","caughtUp"} and "blocked", as Sync.
+  Json Pull(int64_t now_ms);
   // Finishes what a crash interrupted: re-sends a founding record or membership record the Hub does not have, drops one it will not take, and
   // publishes approvals whose record is journaled. Call it when the desktop starts.
   Json Resume(int64_t now_ms);
@@ -97,7 +99,7 @@ class HubServer {
   Json SyncCurrent(int64_t now_ms);
   Json SyncMembership(int64_t now_ms);
   Json LearnMembership();
-  bool SendOutbox(int* sent, bool* any, int64_t now_ms);
+  bool SendOutbox(int* sent, bool* any, bool level, int64_t now_ms);  // `level`: right after Pull reached the head
   Json SubmitMembership(const Json& record, int64_t now_ms);
   HttpResponse HandleMove(const HttpRequest& request, const std::string& path, const std::map<std::string, std::string>& query, const std::string& device,
                           const std::string& request_signature, int64_t now_ms);
