@@ -37,6 +37,8 @@ namespace crescent {
 namespace {
 
 constexpr base::TimeDelta kFirstCheck = base::Minutes(1);
+// A computer that has just started or woken often has no network yet, and one that was in a hotel's sign-in page had none that counts. After these it is every few hours again.
+constexpr std::array<base::TimeDelta, 3> kAgainAfter = {base::Minutes(2), base::Minutes(10), base::Minutes(30)};
 constexpr base::TimeDelta kRequestTimeout = base::Seconds(30);
 constexpr base::TimeDelta kDownloadTimeout = base::Minutes(15);
 constexpr base::TaskTraits kDiskTraits = {base::MayBlock(), base::TaskPriority::USER_VISIBLE, base::TaskShutdownBehavior::BLOCK_SHUTDOWN};
@@ -48,7 +50,8 @@ constexpr net::NetworkTrafficAnnotationTag kTrafficAnnotation = net::DefineNetwo
       description:
         "Keeps the filter lists and scripts that block ads and trackers up to date. It reads a small signed description of the current blocking "
         "pack and downloads the pack when there is a newer one."
-      trigger: "A minute after the browser starts and every 4 to 6 hours, while blocking of ads and trackers is on."
+      trigger: "A minute after the browser starts and every 4 to 6 hours, while blocking of ads and trackers is on; after a failure up to three times within an "
+        "hour."
       data:
         "A plain GET request for a public file. No cookies, no account and no identifier are sent, and not which pack is installed; the operating "
         "system and browser version are in the usual User-Agent header."
@@ -130,8 +133,9 @@ OnDisk LookOnDisk(const base::FilePath& directory) {
   return found;
 }
 
-bool WriteRecordFile(const base::FilePath& directory, const blocking_pack::Record& record) {
-  return base::CreateDirectory(directory) && base::ImportantFileWriter::WriteFileAtomically(directory.AppendASCII(kBlockingPackStateFile), blocking_pack::WriteRecord(record));
+BlockingPackWritten WriteRecordFile(const base::FilePath& directory, const blocking_pack::Record& record) {
+  const bool done = base::CreateDirectory(directory) && base::ImportantFileWriter::WriteFileAtomically(directory.AppendASCII(kBlockingPackStateFile), blocking_pack::WriteRecord(record));
+  return done ? BlockingPackWritten::kYes : BlockingPackWritten::kNotNow;
 }
 
 // Files no Profile can be told to install any more. The one before the current one stays until the next change: a Profile may be installing it at this moment.
@@ -145,17 +149,17 @@ void DeletePacksExcept(const base::FilePath& directory, const std::string& curre
 
 // The file is checked as Chromium will check it, takes a name of its own next to the one in use, and becomes the pack by the one write of the record: a stop before that leaves
 // everything as it was, a stop after it leaves everything done, the sequence included.
-bool UsePack(const base::FilePath& directory, const base::FilePath& download, const blocking_pack::Manifest& manifest, const std::string& before) {
+BlockingPackWritten UsePack(const base::FilePath& directory, const base::FilePath& download, const blocking_pack::Manifest& manifest, const std::string& before) {
   const blocking_pack::Record record = blocking_pack::RecordFor(manifest);
   const base::FilePath crx = directory.AppendASCII(record.file);
   const bool good = base::GetFileSize(download) == manifest.pack->size && DigestOf(download) == manifest.pack->sha256 && IsUsableBlockingPack(download, manifest.pack->version);
   if (!good || !base::ReplaceFile(download, crx, nullptr)) {
     base::DeleteFile(download);
-    return false;
+    return good ? BlockingPackWritten::kNotNow : BlockingPackWritten::kNotTheOne;
   }
-  if (!WriteRecordFile(directory, record)) return false;
-  DeletePacksExcept(directory, record.file, before);
-  return true;
+  const BlockingPackWritten written = WriteRecordFile(directory, record);
+  if (written == BlockingPackWritten::kYes) DeletePacksExcept(directory, record.file, before);
+  return written;
 }
 
 }  // namespace
@@ -199,13 +203,23 @@ void BlockingPackService::ScheduleNext(base::TimeDelta delay) { timer_.Start(FRO
 void BlockingPackService::Finish(const char* outcome) {
   VLOG(1) << "Crescent: the blocking pack's check: " << outcome;
   loader_.reset();
+  unreached_ = 0;
   ScheduleNext(test_server_ ? base::Seconds(5) : base::RandTimeDelta(base::Hours(4), base::Hours(6)));
+}
+
+void BlockingPackService::FinishUnreached(const char* outcome) {
+  if (unreached_ >= kAgainAfter.size()) return Finish(outcome);
+  VLOG(1) << "Crescent: the blocking pack's check: " << outcome << "; again soon";
+  loader_.reset();
+  ScheduleNext(test_server_ ? base::Seconds(2) : kAgainAfter[unreached_]);
+  ++unreached_;
 }
 
 // The person switched ad blocking off: nothing more is asked for, and what is on its way is dropped. On: the next check does not wait for hours.
 void BlockingPackService::SwitchChanged() {
   fetching_.InvalidateWeakPtrs();
   loader_.reset();
+  unreached_ = 0;
   if (!writing_) ScheduleNext(test_server_ ? base::Seconds(1) : base::Seconds(10));
 }
 
@@ -226,7 +240,7 @@ void BlockingPackService::Check() {
                                                base::BindOnce(
                                                    [](base::WeakPtr<BlockingPackService> self, OnDisk found) {
                                                      if (!self) return;
-                                                     if (found.state.read == BlockingPackState::Read::kNotNow) return self->Finish("the record cannot be read");
+                                                     if (found.state.read == BlockingPackState::Read::kNotNow) return self->FinishUnreached("the record cannot be read");
                                                      // Two copies of the sequence: a damaged file does not open the door to an older pack.
                                                      found.state.record.sequence = std::max(found.state.record.sequence, g_browser_process->local_state()->GetInt64(kBlockingPackSequencePref));
                                                      self->Fetch(std::move(found.state.record), found.file_here);
@@ -242,7 +256,7 @@ void BlockingPackService::Fetch(blocking_pack::Record record, bool file_here) {
 }
 
 void BlockingPackService::OnManifest(blocking_pack::Record record, bool file_here, std::optional<std::string> body) {
-  if (!body || !MayUse(loader_->GetFinalURL())) return Finish("no description");
+  if (!body || !MayUse(loader_->GetFinalURL())) return FinishUnreached("no description");
   const blocking_pack::Device device{BlockingPackId(), app_version_, record.sequence};
   blocking_pack::Verdict verdict = blocking_pack::Verify(*body, keys_, device, &VerifyEd25519);
   if (!verdict.manifest) {
@@ -281,7 +295,7 @@ void BlockingPackService::Download(blocking_pack::Manifest manifest, blocking_pa
       base::BindOnce(
           [](base::WeakPtr<BlockingPackService> self, blocking_pack::Manifest manifest, blocking_pack::Record before, GURL url, bool made) {
             if (!self) return;
-            if (!made) return self->Finish("no folder for the pack");
+            if (!made) return self->FinishUnreached("no folder for the pack");
             self->loader_ = self->NewLoader(url);
             self->loader_->SetTimeoutDuration(kDownloadTimeout);
             auto* loader = self->loader_.get();
@@ -294,7 +308,7 @@ void BlockingPackService::Download(blocking_pack::Manifest manifest, blocking_pa
 }
 
 void BlockingPackService::OnDownloaded(blocking_pack::Manifest manifest, blocking_pack::Record before, base::FilePath file) {
-  if (file.empty() || loader_->NetError() != net::OK || !MayUse(loader_->GetFinalURL())) return Finish("the pack could not be downloaded");
+  if (file.empty() || loader_->NetError() != net::OK || !MayUse(loader_->GetFinalURL())) return FinishUnreached("the pack could not be downloaded");
   writing_ = true;
   const int64_t sequence = manifest.sequence;
   base::ThreadPool::PostTaskAndReplyWithResult(FROM_HERE, kDiskTraits,
@@ -302,11 +316,11 @@ void BlockingPackService::OnDownloaded(blocking_pack::Manifest manifest, blockin
                                                base::BindOnce(&BlockingPackService::OnWritten, weak_factory_.GetWeakPtr(), sequence));
 }
 
-void BlockingPackService::OnWritten(int64_t sequence, bool written) {
+void BlockingPackService::OnWritten(int64_t sequence, BlockingPackWritten written) {
   writing_ = false;
-  if (!written) {
+  if (written != BlockingPackWritten::kYes) {
     LOG(WARNING) << "Crescent: the blocking pack was not changed; what was in use stays.";
-    return Finish("not changed");
+    return written == BlockingPackWritten::kNotNow ? FinishUnreached("the disk would not") : Finish("not the file described");
   }
   g_browser_process->local_state()->SetInt64(kBlockingPackSequencePref, sequence);
   NotifyBlockingPackChanged();  // always: what a Profile has may differ from what a damaged file said it had

@@ -46,6 +46,8 @@ inline ApplyCoverage::~ApplyCoverage() = default;
 //    wait, but one that would send something newer does (a title that changes at every look makes ops at every send, and is not to be sent at every pass).
 //  - A send that ends with ops (the Hub may not have taken them all) is followed by another pass, kPasses at most, then it is left until the browser changes.
 //  - A send that fails is not tried again for kBackoffLooks looks.
+//  - A send after which a deletion marker is still open (the Hub has not shown the thing in the Trash yet, or the marker was refused) does not make the snapshot "sent": it is sent again, each time after
+//    a longer wait (kGapMs, twice that, ... at most kGapMs << kMaxOwedShift), until the markers have ended. Nothing else would ask for it.
 //  - What the Hub is known to have is only ever the snapshot of a send that has finished: while a send is under way, or between its passes, no snapshot counts as sent, so a browser that goes back
 //    to what it was before that send (an undo) is sent again and not taken for being in step.
 class PublishGate {
@@ -54,8 +56,12 @@ class PublishGate {
   static constexpr int kPasses = 3;
   static constexpr int kBackoffLooks = 6;
   static constexpr int64_t kGapMs = 15000;
+  static constexpr int kMaxOwedShift = 5;  // 8 minutes at most between two sends that wait for a marker to end
 
   enum class Look { kNothing, kSend };
+
+  PublishGate();
+  ~PublishGate();
 
   // One look at the browser: `key` is all of the snapshot, `structure` the same with page titles left out. kSend: the caller sends it now and tells Done how it went.
   Look Observe(uint64_t key, uint64_t structure, int64_t now_ms) {
@@ -78,7 +84,7 @@ class PublishGate {
       return Look::kNothing;
     }
     const bool confirming = passes_ > 0 && key == sending_key_;
-    if (!confirming && last_send_ms_ >= 0 && now_ms - last_send_ms_ < kGapMs) {
+    if (!confirming && last_send_ms_ >= 0 && now_ms - last_send_ms_ < (kGapMs << owed_)) {
       return Look::kNothing;
     }
     last_send_ms_ = now_ms;
@@ -89,8 +95,8 @@ class PublishGate {
     return Look::kSend;
   }
 
-  // The send that Observe asked for has ended: `failed` (nothing is known), and the ops it sent.
-  void Done(bool failed, size_t ops) {
+  // The send that Observe asked for has ended: `failed` (nothing is known), the ops it sent, and `markers_open`: a deletion marker of the snapshot has not ended (no default: whoever sends says so).
+  void Done(bool failed, size_t ops, bool markers_open) {
     in_flight_ = false;
     const bool invalidated = invalidated_;
     invalidated_ = false;
@@ -103,7 +109,8 @@ class PublishGate {
       return;
     }
     passes_ = 0;
-    sent_key_ = invalidated ? 0 : sending_key_;
+    owed_ = markers_open ? std::min(owed_ + 1, kMaxOwedShift) : 0;
+    sent_key_ = invalidated || markers_open ? 0 : sending_key_;
   }
 
   // The browser was changed by what the Hub holds (an apply round made something): the Hub is no longer known to be in step with the last snapshot that was sent. Without this, a browser that is
@@ -130,9 +137,13 @@ class PublishGate {
   uint64_t sending_key_ = 0;     // the snapshot being sent
   int passes_ = 0;               // passes in a row that still had ops
   int backoff_ = 0;              // looks still to skip after a failure
+  int owed_ = 0;                 // sends in a row that ended with a marker still open (the wait before the next is kGapMs << owed_)
   bool in_flight_ = false;
   bool invalidated_ = false;     // an apply round changed the browser while the send under way was being made
 };
+
+inline PublishGate::PublishGate() = default;
+inline PublishGate::~PublishGate() = default;
 
 }  // namespace crescent::phone_sync
 

@@ -127,9 +127,9 @@ test('the moves: within a Profile Today and the pins are the sidebar\'s own oper
   const after = menu.slice(menu.indexOf('void AfterRowSessionWrittenNow('), menu.indexOf('static std::u16string StartRowMove('));
   assert.match(after, /page->IsPinned\(\) != move->to_today\) arrived\[/, 'a Today page must have arrived as a tab of its Today before anything leaves');
   assert.match(after, /PlaceTodayTab\(to, made, move->today_before\.get\(\), move->today_after\.get\(\)\)/);
-  assert.ok(after.indexOf('Not every page arrived') < after.indexOf('CloseTabs(move->closing)'), 'nothing leaves before everything arrived');
-  assert.match(after, /else if \(!move->from_today\) \{\n    ForgetRetainedPin\(source, move->specs\.front\(\)\.identity\);/, 'a Today tab had no pin to forget');
-  assert.match(menu, /auto copies = PinCopies\(target, identities\);\n  for \(auto& today : TodayCopies\(target, identities\)\) copies\.push_back\(std::move\(today\)\);\n  CloseTabs\(copies\);/, 'a take-back closes what it made, a tab or a pin, whichever it is by then');
+  assert.ok(after.indexOf('Not every page arrived') < after.indexOf('CloseTabs(move->closing, removals::Why::kPersonDeleted)'), 'nothing leaves before everything arrived');
+  assert.match(after, /else if \(!move->from_today\) \{\n    ForgetRetainedPin\(source, move->old_identities\.front\(\), removals::Why::kPersonDeleted\);/, 'a Today tab had no pin to forget');
+  assert.match(menu, /auto copies = PinCopies\(target, identities\);\n  for \(auto& today : TodayCopies\(target, identities\)\) copies\.push_back\(std::move\(today\)\);\n  CloseTabs\(copies, removals::Why::kMoveTakenBack\);/, 'a take-back closes what it made, a tab or a pin, whichever it is by then');
   const carried = menu.slice(menu.indexOf('std::optional<SpaceTabSpec> CarriedToday('), menu.indexOf('std::u16string MoveFolderToSpaceAt('));
   assert.match(carried, /PageInAMove\(\/\*pinned=\*\/false, url\.SchemeIsHTTPOrHTTPS\(\), IsSavablePinURL\(url\)\) != MovePage::kCarried\) return std::nullopt;/, 'a web page carries, as in a Space\'s move');
 });
@@ -156,4 +156,18 @@ test('the policy header is built into the smoke and has provenance', () => {
   assert.match(read('sidebar_policy_smoke.cc'), /SPACES_TODAY_PASS/);
   assert.match(read('sidebar_policy_smoke.cc'), /^  SpacesTodayCard\(\);$/m);
   assert.match(read('sidebar_outline_smoke.cc'), /^  TodayRows\(\);$/m);
+});
+
+test('review 3: a page moved to another Profile is made there under an identity of its own, and the take-back is no deletion', () => {
+  const menu = read('space_menu.cc');
+  const start = menu.slice(menu.indexOf('static std::u16string StartRowMove('), menu.indexOf('std::u16string MoveRowToOtherProfile('));
+  assert.doesNotMatch(start, /already in that Profile/, 'the same identity was refused; a new one cannot clash');
+  assert.match(start, /move->old_identities\.push_back\(spec\.identity\);\n    spec\.identity = base::Uuid::GenerateRandomV4\(\)\.AsLowercaseString\(\);/, 'every page made in the target has a new identity');
+  assert.ok(start.indexOf('old_identities.push_back') < start.indexOf('AddUnloadedSpaceTabs(to, specs, to_space)'), 'renamed before anything is made');
+  const take = menu.slice(menu.indexOf('void TakeBackRowCopies('), menu.indexOf('void AfterRowSessionWrittenNow('));
+  assert.match(take, /CloseTabs\(copies, removals::Why::kMoveTakenBack\)/);
+  assert.match(take, /ForgetRetainedPin\(target, identity, removals::Why::kMoveTakenBack\)/);
+  assert.doesNotMatch(take, /kPersonDeleted/, 'a take-back deletes nothing the person made: it writes no marker');
+  const panel = read('move_to_panel.cc');
+  assert.match(panel, /made_identities\[\*shown\]/, 'Move To shows the page by the identity it has in the other Profile');
 });

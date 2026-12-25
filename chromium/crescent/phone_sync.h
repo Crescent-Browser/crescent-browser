@@ -126,6 +126,8 @@ inline constexpr bool kPhoneSyncAvailable = !BUILDFLAG(IS_WIN);
 class PhoneSync : private ProfileDeletionObserver {
  public:
   static PhoneSync* Get();
+  // A line for the QA trace (the browser's own parts that are not in this class: a first Space made, a stand-in bound). Nothing unless the QA switch is set.
+  void Trace(base::DictValue event) { Qa(std::move(event)); }
   // The Profile folders a Hub computer must not read for publishing (held pairs, a damaged list, a Hub link under way): the site icon pass leaves them out as the
   // publish does (mac_sync_policy.h, "Held folders"). Empty on a computer that is not the Hub.
   std::set<std::string> FoldersNotToRead() const { return ExcludedFolders(); }
@@ -205,10 +207,18 @@ class PhoneSync : private ProfileDeletionObserver {
   bool IsHeldFolder(const std::string& folder) const;
   // The delete was not started after all (something arrived since the person confirmed): the entry made for it comes off the list.
   void AbandonDeletion(const Deletion& deletion);
+  // Whether another folder holds the Profile id (copy of a folder): one function for the press, the moment a deletion is certain and the recovery at start (other_computers_rules.h: HeldByAnotherFolder).
+  crescent::other_computers::IdHeld IdHeldElsewhere(const std::string& id, const std::string& folder);
+  static constexpr int kClaimTries = 30;               // looks (2 s apart) a deletion waits for the other folders to be read
+  std::map<base::FilePath, int> claim_tries_;
   // A Space is being moved to another Profile (it is in both Profiles' registries for a moment): nothing is sent, applied, forgotten or purged until it has finished or failed. Each move has its
   // own token (Begin returns it, End gives it back), so that one that gives up does not release another; a token no one gives back is let go after a minute.
   uint64_t BeginSpaceMove();
   void EndSpaceMove(uint64_t token);
+  // Whether a Space or row move holds sync still now (both roles ask: the joined computer sends and applies nothing meanwhile, as the Hub's own role). `on_ended` runs when the last hold is let go (given back, or
+  // after the minute): the joined computer then looks again at once.
+  bool SpaceMoveUnderWay() const { return !space_moves_.empty(); }
+  void SetSpaceMovesEnded(base::RepeatingClosure on_ended) { space_moves_ended_ = std::move(on_ended); }
   // The move is final: the Space's Hub ids go with it to the receiving Profile. `done` (when given) runs with whether the ids file, read back, holds them: the move's entry is cleared only then.
   void NoteMovedSpace(MovedSpace moved, base::OnceCallback<void(bool)> done = base::OnceCallback<void(bool)>());
   // Before a move is written down: the Hub id each of the Space's nodes has in the old Profile now (ResolveMovedHubs), read from the ids in memory or, when they are not loaded (phone sync is
@@ -262,7 +272,7 @@ class PhoneSync : private ProfileDeletionObserver {
   struct Pending {
     Deletion deletion;
     base::OnceCallback<void(bool)> outcome;
-    bool held = false;  // NoteDeletionBeforeIt decided the folder is held: decided once, not asked again (JudgeDeletionCertain)
+    bool let_go = false;  // nobody asked for this deletion (a policy, a failed sign-in, Chromium itself): the record lets go of the Profile and the Hub keeps it (7.5)
   };
 
   PhoneSync();
@@ -282,12 +292,16 @@ class PhoneSync : private ProfileDeletionObserver {
   void OnPublished(PublishOutcome outcome);
   // The ids of what a phone made (ids.json): read at the start, and again at the next look while the file cannot be read.
   void LoadNodeIds();
-  void OnNodeIdsRead(std::optional<std::string> text);
+  void OnNodeIdsRead(std::optional<std::string> text, bool record_has_things);
+  // After an apply round: what is still under a container the Hub has in the Trash with a mark is moved to its live place (publisher.h: RescueOrphans), and the round comes again within a minute while there are some.
+  void RescueRound();
   // Whether the record of what was sent, and the ids with it, can be read: while they can't, nothing is sent or brought in and the person is told why.
   void NoteRecordReadable(bool readable);
   // A phone's changes, brought into the browser (native/core/sync/apply.h): on the Hub's "changed" event, once at the start and when a Profile can be read again (ApplyCoverage),
   // never while a send is under way (nor a send while this runs).
   void ApplyRound();
+  // removals.json is read for this Hub's vault before anything is sent or applied (docs/plans/removals-without-questions.md, 7.2); false while it is being read.
+  bool EnsureRemovalLedger();
   void OnApplyRead(ApplyRead read);
   void SaveNodeIds();
   // The sharing choice (ShareStore): publishing and applying wait for it to be read; a change of it is sent at the next look.
@@ -337,7 +351,6 @@ class PhoneSync : private ProfileDeletionObserver {
   bool hub_mac_publishing_ = false;
   int hub_mac_looks_ = 0;
   void AfterSend(const PublishOutcome& outcome);
-  void NoteMassRemoval(const PublishOutcome& outcome);
   // What each approved device called itself (phone_sync_model.h: DeviceLabels), kept in devices.json beside the Hub's own files.
   void NoteApproved(const Request& request);
   void LoadDeviceLabels(base::OnceClosure then);
@@ -352,6 +365,18 @@ class PhoneSync : private ProfileDeletionObserver {
   void WithDeletedList(base::OnceClosure then);
   void SaveDeletedList();
   void ForgetOp(std::string id);
+  // The record lets go of the Profile `id` with nothing marked deleted and nothing purged: the Hub keeps it (docs/plans/removals-without-questions.md, 7.5). Once for each id at this start.
+  void LetGo(const std::string& id);
+  void GoneAtStart(const DeletedProfile& profile);
+  bool AskedFor(const std::string& id) const;
+  std::string VerifiedIdOf(const base::FilePath& path) const;   // the id the Profile in that folder is read to have (profile_delete_policy.h: VerifiedProfileId); "" when nothing names it for certain
+  bool HeldOrUnknown(const std::string& folder) const;           // this host keeps the folder out of the shared library, or cannot say yet
+  void KeepAskedFolders();                 // writes asked-deletions.json (before anything is scheduled), or removes it when nothing is asked
+  void ForgetAsked(const AskedDeletion& entry);
+  base::OnceCallback<void(bool)> ForgetAskedWhenWritten(AskedDeletion entry);  // for NoteDeleted: the intent is dropped once the list of deleted Profiles is on disk with the Profile
+  void RunQaDeletions();
+  void RunQaEdits();  // QA only (--crescent-host-qa-edits): deletes what a test file names, by the browser's own executor, as the person's deletion
+  void ReleaseOp(std::string id);
   void OnForgot(std::string id, RecordOutcome outcome);
   void UnmarkOp(DeletedProfile profile);
   void OnUnmarked(DeletedProfile profile, RecordOutcome outcome);
@@ -368,6 +393,7 @@ class PhoneSync : private ProfileDeletionObserver {
   void OnDeletionCertain(Pending pending);
   void ExpireMoveHolds();
   // ProfileDeletionObserver (chrome/browser/profiles/nuke_profile_directory_utils.h)
+  void OnProfileDeletionAsked(const base::FilePath& path, bool by_person) override;
   void OnProfileDeletionScheduled(const base::FilePath& path) override;
   void OnProfileDeletionCertain(const base::FilePath& path) override;
   void OnProfileDeletionCalledOff(const base::FilePath& path) override;
@@ -438,8 +464,8 @@ class PhoneSync : private ProfileDeletionObserver {
   // Runs `then` now when the folders are loaded, else when they are (and starts the load): nothing that needs to know which folders are held is judged before.
   void WhenFoldersLoaded(base::OnceClosure then);
   std::vector<base::OnceClosure> after_folders_loaded_;
-  // Paths of deletions the person confirmed that NoteDeletionBeforeIt decided are held folders: remembered, so that the same decision is made at ExpectDeletion and AbandonDeletion whatever was
-  // loaded in between.
+  // Paths of deletions the person confirmed that NoteDeletionBeforeIt decided are held folders: remembered, so that the same decision is made at ExpectDeletion, JudgeDeletionCertain and AbandonDeletion
+  // whatever was loaded in between. The only copy of the decision: it goes when the deletion is judged, abandoned or called off.
   std::set<base::FilePath> held_deletions_;
   void JudgeDeletionCertain(const base::FilePath& path);
   // The Hub's ids of what a phone made (phone_sync_collect.h), kept in ids.json; publishing and applying wait for it to be read.
@@ -458,7 +484,13 @@ class PhoneSync : private ProfileDeletionObserver {
   // node_ids_ after a round has adopted the Hub's Spaces, and aged by a timer.
   std::unique_ptr<crescent::OtherComputersFeed> other_feed_;
   uint64_t hub_generation_ = 0;  // bumped each time a Hub service is opened (OnEncryptor): an apply read belongs to the one it was asked of
+  // (ids.json could not be read, or is not there, while the record has things: node_ids_.lost(). Nothing is sent until RecoverLostIds has matched them with what the Hub has, docs/plans/removals-without-questions.md, 7.8.)
+  crescent::sync::RescueState rescue_state_;  // when each orphan was first seen as one (in memory only: a restart waits a minute again)
+  bool rescue_running_ = false;
+  base::TimeTicks rescue_next_;
+  std::map<std::string, std::string> qa_places_;  // QA only: where each live node of the Hub was at the last look (the trace says how many have moved since)
   bool node_ids_loaded_ = false;
+  bool ledger_reading_ = false;  // removals.json is being read
   bool node_ids_loading_ = false;
   bool record_unreadable_ = false;  // the person has been told that the record, or the ids, cannot be read
   bool applying_ = false;     // an apply round is under way
@@ -514,6 +546,7 @@ class PhoneSync : private ProfileDeletionObserver {
   std::vector<base::OnceClosure> after_deleted_loaded_;
   std::deque<base::OnceClosure> record_ops_;  // run one at a time when nothing else reads or writes the record
   bool record_op_running_ = false, draining_ = false;
+  base::RepeatingClosure space_moves_ended_;  // the joined role's: look again
   std::map<uint64_t, base::TimeTicks> space_moves_;  // Space moves under way, by token, and since when
   uint64_t last_move_token_ = 0;
   base::RepeatingTimer space_move_expiry_;  // a token that no one gives back is not held for ever
@@ -547,6 +580,13 @@ class PhoneSync : private ProfileDeletionObserver {
   int reconcile_ticks_ = 0;
   int reconcile_wait_ = 1, reconcile_countdown_ = 0;  // a walk that could not decide everything is tried again after a growing wait (looks of 2 s, at most half an hour)
   bool reconcile_logged_ = false;
+  std::map<base::FilePath, AskedDeletion> asked_deletions_;  // the Profiles whose deletion the person pressed (the picker, the settings page), with their ids: noted when Chromium has scheduled it
+  // The deletions the person asked for (the Profile's id and its folder) that are not on the list of deleted Profiles yet, kept in asked-deletions.json from the moment Chromium has scheduled the deletion until the list is on disk with it (or the
+  // deletion is called off): a crash or a kill between the press and the end of the deletion leaves a Profile gone that the start still knows the person asked to delete. `asked_at_start_` is what the file held then.
+  std::vector<AskedDeletion> asked_, asked_at_start_;
+  DeletedList acknowledged_;  // the host's list as it is ON DISK (read from the file, or acknowledged by a write): an intent ends only for a certain entry here, never for one that is only in memory
+  base::RepeatingTimer qa_deletion_timer_;  // QA only (--crescent-profile-deletion-qa): presses the deletions a test file asks for
+  std::set<std::string> released_;           // Profiles the record let go of at this start (LetGo)
   std::set<std::string> forgotten_;  // Profiles passed to ForgetDeletedProfile at this start: not again until a result asks for it
   base::RepeatingTimer reconcile_timer_;  // waits until the browser can be read, then walks the list once
   base::RepeatingTimer purge_timer_;      // PurgeNow once an hour while the Hub runs

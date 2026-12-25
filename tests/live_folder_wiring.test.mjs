@@ -24,7 +24,7 @@ const pins = read('window_pins.cc');
 const phone = read('phone_sync_apply.cc');
 
 test('a pin the person unpins is told to the Live Folders, and only there', () => {
-  assert.match(pins, /SnapshotRemove\(profile, truth\.identity\);\n(\s*\/\/[^\n]*\n)*\s*NoteLiveItemRemoved\(profile->GetPrefs\(\), truth\.identity\);/);
+  assert.match(pins, /SnapshotRemove\(profile, truth\.identity, note\.why\.value_or\(removals::Why::kPersonDeleted\)\);[^\n]*\n(\s*\/\/[^\n]*\n)*\s*NoteLiveItemRemoved\(profile->GetPrefs\(\), truth\.identity\);/);
   assert.equal(pins.match(/NoteLiveItemRemoved\(/g).length, 1);
 });
 
@@ -35,7 +35,7 @@ test('every deletion of a folder or a Space dismisses the entries of its script 
   const ids = space.indexOf('LiveScriptIdsOfSpace(folders, id)');
   const removed = space.indexOf('RemoveSpace(registry, folders, id)');
   const dismissed = space.indexOf('DismissLiveScripts(prefs, live_ids)');
-  const saved = space.indexOf('prefs->SetDict(kSidebarFoldersPref');
+  const saved = space.indexOf('SetSidebarFolders(prefs, std::move(folders), why);');
   assert.ok(ids > 0 && ids < removed, "the ids are read before the Space's folders go");
   assert.ok(dismissed > removed && dismissed < saved, 'and dismissed before the folders are saved');
 });
@@ -68,7 +68,7 @@ test('programs go to the script runner, and a fill closes its own pins as its ow
 
 test('a pin removed or unpinned on another device is told to the Live Folders', () => {
   for (const [from, to] of [['bool RemovePin(', '\n  }\n'], ['bool UnpinPin(', '\n  }\n']]) {
-    assert.match(between(phone, from, to), /ForgetRetainedPin\(place\.profile, \*raw\);[\s\S]*?NoteLiveItemRemoved\(prefs, \*raw\);/);
+    assert.match(between(phone, from, to), /ForgetRetainedPin\(place\.profile, \*raw, why_\);[\s\S]*?NoteLiveItemRemoved\(prefs, \*raw\);/);
   }
 });
 
@@ -87,17 +87,17 @@ test('Delete Space with Move dismisses the entries whose folders arrive as plain
   const move = between(spaces, 'void DeleteSpaceMoving(', '\nvoid DeleteSpaceAsked(');
   const kept = move.indexOf('if (!MayRemoveSourceSpace(not_moved))');
   const dismissed = move.indexOf('DismissLiveScripts(prefs, LiveScriptIdsOfSpace(original_folders, id));');
-  const saved = move.indexOf('prefs->SetDict(kSidebarFoldersPref, std::move(folders));\n  done.push_back(MoveSpaceStep::kRemoveFolders);');
+  const saved = move.indexOf('SetSidebarFolders(prefs, std::move(folders), removals::Why::kPersonDeleted);');
   assert.ok(kept > 0 && dismissed > kept && saved > dismissed);
 });
 
 test('Delete Space with Move gives a feed folder its feed back only once every tab has moved, and never a program folder', () => {
   const move = between(spaces, 'void DeleteSpaceMoving(', '\nvoid DeleteSpaceAsked(');
-  const staged = move.indexOf('auto staged = folders.Clone();');
+  const staged = move.indexOf('auto staged = FoldersWithOriginalsOf(folders, original_folders, id);');
   const half = move.indexOf('if (!MayRemoveSourceSpace(not_moved))');
   const stopped = move.indexOf('return;', half);
   const feeds = move.indexOf('KeepMovedFeeds(original_folders, *renamed, folders);');
-  const saved = move.indexOf('prefs->SetDict(kSidebarFoldersPref, std::move(folders));\n  done.push_back(MoveSpaceStep::kRemoveFolders);');
+  const saved = move.indexOf('SetSidebarFolders(prefs, std::move(folders), removals::Why::kPersonDeleted);');
   assert.ok(staged > 0 && staged < half, 'what stands beside the old folders while the tabs move is plain');
   assert.ok(feeds > stopped && saved > feeds, 'the feed comes back after the last way out and before the save');
   assert.equal(move.match(/KeepMovedFeeds\(/g).length, 1);
@@ -109,21 +109,21 @@ test('Delete Space with Move gives a feed folder its feed back only once every t
 // The deletions above are the only ones there are: what sync applies goes through the same functions, so it dismisses as the menu does.
 test('a folder or a Space that sync deletes goes through the functions that dismiss', () => {
   const folder = between(phone, 'bool RemoveFolder(', '\n  }\n');
-  assert.match(folder, /return DeleteFolderNow\(place\.profile, \*raw\);/);
+  assert.match(folder, /return DeleteFolderNow\(place\.profile, \*raw, why_, must_be_empty\);/);
   assert.doesNotMatch(folder, /SetDict\(/);
   const space = between(phone, 'bool RemoveSpace(', '\n  }\n');
-  assert.match(space, /return RemoveLastSpaceNow\(\*from, \*raw, std::move\(unchanged\)\);/);
-  assert.match(space, /RemoveSpaceNow\(\*window, \*raw, into\);/);
+  assert.match(space, /return RemoveLastSpaceNow\(\*from, \*raw, why_, must_be_empty, std::move\(unchanged\)\);/);
+  assert.match(space, /RemoveSpaceNow\(\*window, \*raw, why_, must_be_empty, into\);/);
   assert.doesNotMatch(space, /SetDict\(/);
-  assert.match(between(spaces, 'void RemoveSpaceNow(', '\n}\n'), /DeleteSpace\(window->GetWeakPtr\(\), space_id, into\);/);
-  assert.match(spaces, /void DeleteSpace\(Window window, std::string id, std::string keep_in\) \{ DeleteSpaceOf\(/);
+  assert.match(between(spaces, 'void RemoveSpaceNow(', '\n}\n'), /DeleteSpace\(window->GetWeakPtr\(\), space_id, into, why, only_if_empty\);/);
+  assert.match(spaces, /void DeleteSpace\(Window window, std::string id, std::string keep_in, removals::Why why, bool only_if_empty\) \{ DeleteSpaceOf\(/);
   // A Profile's last Space: the window moves away first, then it is the same deletion.
-  assert.match(between(spaces, 'bool RemoveLastSpaceNow(', '\n}\n'), /DeleteLastSpace\(window->GetWeakPtr\(\), space_id, std::move\(unchanged\)\);/);
-  assert.match(between(spaces, 'void DeleteLastSpace(Window window, std::string id, base::RepeatingCallback<bool()> unchanged) {', '\n}\n'), /&FinishLastSpaceDeletion/);
-  assert.match(between(spaces, 'void FinishLastSpaceDeletion(', '\n}\n'), /DeleteLastSpaceFrom\(from, deletion->id, notice\);/);
+  assert.match(between(spaces, 'bool RemoveLastSpaceNow(', '\n}\n'), /DeleteLastSpace\(window->GetWeakPtr\(\), space_id, why, only_if_empty, std::move\(unchanged\)\);/);
+  assert.match(between(spaces, 'void DeleteLastSpace(Window window, std::string id, removals::Why why, bool only_if_empty, base::RepeatingCallback<bool()> unchanged) {', '\n}\n'), /&FinishLastSpaceDeletion/);
+  assert.match(between(spaces, 'void FinishLastSpaceDeletion(', '\n}\n'), /DeleteLastSpaceFrom\(from, deletion->id, notice, deletion->why, deletion->only_if_empty\);/);
   // A Profile none of whose windows is on screen: sync's deletion goes where the Space is, through the same function.
-  assert.match(between(spaces, 'void DeleteLastSpace(Window window, std::string id, base::RepeatingCallback<bool()> unchanged) {', '\n}\n'), /if \(unchanged\.Run\(\)\) DeleteLastSpaceFrom\(window\.get\(\), id, \/\*notice=\*\/nullptr\);/);
-  assert.match(between(spaces, 'void DeleteLastSpaceFrom(', '\n}\n'), /DeleteSpaceOf\(from->GetWeakPtr\(\), id, std::string\(\), \/\*last=\*\/true\);/);
+  assert.match(between(spaces, 'void DeleteLastSpace(Window window, std::string id, removals::Why why, bool only_if_empty, base::RepeatingCallback<bool()> unchanged) {', '\n}\n'), /if \(unchanged\.Run\(\)\) DeleteLastSpaceFrom\(window\.get\(\), id, \/\*notice=\*\/nullptr, why, only_if_empty\);/);
+  assert.match(between(spaces, 'void DeleteLastSpaceFrom(', '\n}\n'), /DeleteSpaceOf\(from->GetWeakPtr\(\), id, std::string\(\), \/\*last=\*\/true, why, only_if_empty\);/);
 });
 
 test('a stored item the person took stays closed, and one they put back keeps its title', () => {
@@ -189,13 +189,21 @@ test("a live row's ✕ is Remove, and neither it nor the fill's close leaves an 
   assert.match(between(adapter, 'void MakeRoomFor(', '\n  }\n'), /ShowBlankAfterTabClose\(window_\.get\(\)\);\s*else EnsureSpaceSurvivor\(window_\.get\(\), leaving\);/);
 });
 
+// No other computer has a program's rows, so none could have removed them first: they do not keep a folder that another computer deleted.
+test('a folder that another computer deleted goes though its program filled it', () => {
+  const holds = between(spaces, 'bool FolderHoldsSharedContentImpl(', '\n}\n');
+  assert.match(holds, /const std::vector<std::string> rows = LiveRowsOfFolder\(folders, folder_id\);/);
+  assert.match(holds, /any_of\(contents->tabs, [^\n]*shared\(TabArchiveIdentity\(tab\.get\(\)\)\)/);
+  assert.match(holds, /CollectTablessPins\([^\n]*shared\(spec\.identity\)/);
+});
+
 test('Keep as Pin gives the page a new identity, and the old one goes from every window', () => {
   const make = between(adapter, 'std::string MakeOwnPin(size_t index) override {', '\n  }\n');
   const renewed = make.indexOf('RenewIdentity(contents);');
   const placed = make.indexOf('PlaceAtEndOfOwnPins(tab);');
   const told = make.indexOf('NotifyPinChanged(contents, PinChangeKind::kPinnedHere);');
   assert.ok(renewed >= 0 && placed > renewed && told > placed, 'renewed, moved, then reported');
-  assert.match(between(adapter, 'void DropPin(const std::string& identity) override {', '\n  }\n'), /ForgetRetainedPin\(profile_, identity\);\s*NotifyPinGone\(profile_, identity\);/);
+  assert.match(between(adapter, 'void DropPin(const std::string& identity) override {', '\n  }\n'), /ForgetRetainedPin\(profile_, identity, removals::Why::kPersonDeleted\);[^\n]*\s*NotifyPinGone\(profile_, identity\);/);
   const gone = between(windowPins, 'void NotifyPinGone(', '\n}\n');
   assert.match(gone, /notes\.push_back\(\{profile->GetWeakPtr\(\), nullptr, std::move\(facts\), PinChangeKind::kGone\}\);\s*PostFlush\(/);
   // Every report waits by the queue rule live_script_smoke runs, so none takes the place of a waiting "gone".

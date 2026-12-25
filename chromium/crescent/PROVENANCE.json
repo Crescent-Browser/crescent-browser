@@ -2121,6 +2121,15 @@
     "profile_handoff.h": {
       "provenance": "crescent"
     },
+    "profile_id_file.h": {
+      "provenance": "crescent"
+    },
+    "profile_id_service.cc": {
+      "provenance": "crescent"
+    },
+    "profile_id_service.h": {
+      "provenance": "crescent"
+    },
     "profile_look.h": {
       "provenance": "crescent"
     },
@@ -2167,6 +2176,24 @@
       "provenance": "crescent"
     },
     "recovery_kit_name.h": {
+      "provenance": "crescent"
+    },
+    "removal_file.h": {
+      "provenance": "crescent"
+    },
+    "removal_ledger.h": {
+      "provenance": "crescent"
+    },
+    "removal_markers.h": {
+      "provenance": "crescent"
+    },
+    "removal_markers_smoke.cc": {
+      "provenance": "crescent"
+    },
+    "removal_prefs.cc": {
+      "provenance": "crescent"
+    },
+    "removal_prefs.h": {
       "provenance": "crescent"
     },
     "replica_slots.h": {

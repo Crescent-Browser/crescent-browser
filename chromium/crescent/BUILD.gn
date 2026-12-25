@@ -547,6 +547,11 @@ source_set("core") {
     "import_persistence.h",
     "prefs_on_disk.cc",
     "prefs_on_disk.h",
+    "removal_file.h",
+    "removal_ledger.h",
+    "removal_markers.h",
+    "removal_prefs.cc",
+    "removal_prefs.h",
     "import_review.cc",
     "import_review.h",
     "browser_import_files.cc",
@@ -587,6 +592,12 @@ executable("prefs_on_disk_smoke") {
   testonly = true
   sources = [ "prefs_on_disk_smoke.cc" ]
   deps = [ ":core", "//base", "//components/prefs" ]
+}
+
+# The record of what the person deleted (removal_markers.h): which markers a send may use, when one ends, what removals.json keeps, and the check that nothing leaves a list unexplained. Pure.
+executable("removal_markers_smoke") {
+  testonly = true
+  sources = [ "removal_file.h", "removal_markers.h", "removal_markers_smoke.cc" ]
 }
 
 executable("pin_state_smoke") {
@@ -1266,7 +1277,7 @@ portable_cpp("sync_core") {
     "native/core/sync/crypto.h", "native/core/sync/desktop.h", "native/core/sync/desktop_replica.h", "native/core/sync/dev_record.h", "native/core/sync/envelope.h", "native/core/sync/hosting_disk.h",
     "native/core/sync/hosting_move.h", "native/core/sync/hosting_transfer.h", "native/core/sync/hub.h", "native/core/sync/hub_client.h", "native/core/sync/hub_server.h", "native/core/sync/icon_sync.h",
     "native/core/sync/json.h", "native/core/sync/kit.h", "native/core/sync/locate_budget.h", "native/core/sync/look_sync.h", "native/core/sync/membership.h", "native/core/sync/model.h",
-    "native/core/sync/pairing.h", "native/core/sync/pos.h", "native/core/sync/publisher.h", "native/core/sync/record_host.h", "native/core/sync/record_sync.h", "native/core/sync/replica.h",
+    "native/core/sync/pairing.h", "native/core/sync/pos.h", "native/core/sync/publisher.h", "native/core/sync/record_host.h", "native/core/sync/record_sync.h", "native/core/sync/removals.h", "native/core/sync/replica.h",
     "native/core/sync/store.h", "native/core/sync/sweep_report.h", "native/core/sync/theme_host.h", "native/core/sync/theme_sync.h", "native/core/sync/transport.h",
     "native/core/sync/entry_adapter.h", "native/core/sync/entry_rows.h", "native/core/sync/entry_sync.h",
     "native/core/sync/entry_tables.h",
@@ -1320,7 +1331,7 @@ executable("phone_sync_smoke") {
 # What the browser has (a Profile's Spaces, folders and pins as plain values) as the publisher's snapshot; the reading of prefs and windows is phone_sync_collector.cc. other_computers_rules.cc
 # (the out-of-line members of the rules the "On your other computers" section needs) is here because the browser view and other_computers_smoke both depend on this set.
 source_set("phone_sync_collect") {
-  sources = [ "phone_sync_collect.cc", "phone_sync_collect.h", "pages_urls.h", "profile_node_name.h", "held_folders.h", "hub_link_policy.h", "mac_sync_policy.h", "other_computers_rules.cc", "other_computers_rules.h", "phone_sync_files.h", "phone_sync_gate.h", "phone_sync_snooze.h", "phone_sync_strip.h" ]
+  sources = [ "phone_sync_collect.cc", "phone_sync_collect.h", "pages_urls.h", "profile_node_name.h", "held_folders.h", "hub_link_policy.h", "mac_sync_policy.h", "other_computers_rules.cc", "other_computers_rules.h", "phone_sync_files.h", "phone_sync_gate.h", "phone_sync_snooze.h", "phone_sync_strip.h", "profile_id_file.h" ]
   deps = [ ":config_core", ":onboarding_public", "//url" ]  # (pages_urls.h: which addresses are pages of your own)
   public_deps = [ ":sync_core", "//base" ]
 }
@@ -3190,6 +3201,7 @@ group("sync_core_smokes") {
     ":other_computers_smoke",
     ":phone_sync_delete_smoke",
     ":prefs_on_disk_smoke",
+    ":removal_markers_smoke",
     ":profile_delete_smoke",
     ":blocking_handover_smoke",
     ":content_blocking_smoke",

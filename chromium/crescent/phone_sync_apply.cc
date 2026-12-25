@@ -35,6 +35,8 @@
 #include "components/tabs/public/tab_interface.h"
 #include "content/public/browser/web_contents.h"
 #include "crescent/browser_import.h"
+#include "crescent/space_delete_policy.h"
+#include "crescent/removal_prefs.h"
 #include "crescent/folder_registry.h"
 #include "crescent/imported_state.h"
 #include "crescent/last_tab_navigation.h"
@@ -73,6 +75,7 @@ struct Place {
 // them and no two Profiles hold one id here.
 std::map<std::string, Place> Places(const std::set<std::string>* excluded_folders) {
   std::map<std::string, Place> out;
+  std::set<std::string> shared;  // ids that two loaded Profiles hold for a moment (a copied folder): nothing is applied to either
   ForEachCurrentBrowserWindowInterfaceOrderedByActivation([&](BrowserWindowInterface* window) {
     if (window->GetType() != BrowserWindowInterface::TYPE_NORMAL || window->IsDeleteScheduled() || !window->GetTabStripModel()) {
       return true;
@@ -88,7 +91,13 @@ std::map<std::string, Place> Places(const std::set<std::string>* excluded_folder
     if (!base::Uuid::ParseLowercase(id).is_valid()) {
       return true;  // not read for the Hub yet: nothing of it was published
     }
+    if (shared.contains(id)) return true;
     Place& place = out[id];
+    if (place.profile && place.profile != profile) {  // the windows of one Profile only; a second Profile with the id spoils it for both
+      shared.insert(id);
+      out.erase(id);
+      return true;
+    }
     place.profile = profile;
     place.windows.push_back(window);
     return true;
@@ -104,8 +113,8 @@ struct PinPlace {
 
 class Executor {
  public:
-  Executor(NodeIds* ids, crescent::mass_removal::ArchivedSpaces* archived, const std::set<std::string>* excluded_folders)
-      : ids_(ids), archived_(archived), places_(Places(excluded_folders)) { PauseSpaceRefresh(true); }
+  Executor(NodeIds* ids, crescent::mass_removal::ArchivedSpaces* archived, const std::set<std::string>* excluded_folders, removals::Why why)
+      : ids_(ids), archived_(archived), why_(why), places_(Places(excluded_folders)) { PauseSpaceRefresh(true); }
   ~Executor() {
     PauseSpaceRefresh(false);
     // Every window shows the Spaces of every Profile (its footer, the Library): all of them are refreshed. A window whose open page a phone moved to another Space follows it.
@@ -138,6 +147,8 @@ class Executor {
         return a.type == "pin" && SetPinContent(*place, a);
       case Kind::kRemove:
         return a.type == "pin" ? RemovePin(*place, a) : a.type == "space" ? RemoveSpace(*place, a) : a.type == "folder" && RemoveFolder(*place, a);
+      case Kind::kRemoveEmpty:  // a Space or folder the Hub has in the Trash with its own mark: removed only when, at the last moment before it goes (RemoveSpace, RemoveFolder), nothing is left in it (the plan's word is not trusted); else "not done", and the next round plans it again
+        return a.type == "space" ? RemoveSpace(*place, a) : a.type == "folder" && RemoveFolder(*place, a);
       case Kind::kUnpin:
         return a.type == "pin" && UnpinPin(*place, a);
       case Kind::kOrder:
@@ -300,6 +311,10 @@ class Executor {
     if (place.windows.empty()) {
       return false;
     }
+    const bool must_be_empty = a.kind == Kind::kRemoveEmpty;
+    if (must_be_empty && SpaceHoldsSharedContent(place.profile, *raw)) {
+      return false;  // (the deletion looks again, right before it closes anything)
+    }
     if (RealSpaceCount(registry) < 2) {
       // The Profile's last Space is removed only when the plan says it may be (ApplyAction::may_be_last: it is in the Hub's Trash, and the Hub shows the Profile with no Space): the person deleted it elsewhere.
       // Delete Space moves the window to another Profile first, so the Space may still be there when this returns: the round says "not done" and the next one finds it gone.
@@ -312,14 +327,16 @@ class Executor {
       }
       // Looked at again right before the Space goes, after the window has moved: the Profile has to be read now and have the Space, as named; a pin or folder made in it meanwhile that this plan did not know of, or
       // a rename or a new icon, keeps it.
+      // (A Space that has to be empty is looked at in the browser itself, the last thing before it goes: what the plan knew of it does not count.)
       auto unchanged = base::BindRepeating(
-          [](base::WeakPtr<Profile> profile, NodeIds ids, std::set<std::string> known, std::string hub_profile, std::string space, std::string name, std::string icon) {
+          [](base::WeakPtr<Profile> profile, NodeIds ids, std::set<std::string> known, std::string hub_profile, std::string space, std::string name, std::string icon, std::string raw, bool must_be_empty) {
             if (!profile) return false;
+            if (must_be_empty && SpaceHoldsSharedContent(profile.get(), raw)) return false;
             const std::set<std::string> only = {profile->GetPath().BaseName().AsUTF8Unsafe()};
-            return crescent::sync::SpaceHoldsOnlyWhatThePlanKnew(CollectPublishSnapshot(nullptr, &ids, &only, nullptr), hub_profile, space, name, icon, known);
+            return crescent::sync::SpaceHoldsOnlyWhatThePlanKnew(LookPublishSnapshot(nullptr, &ids, &only, nullptr), hub_profile, space, name, icon, known);
           },
-          place.profile->GetWeakPtr(), *ids_, std::set<std::string>(a.covers.begin(), a.covers.end()), a.profile, a.id, a.name, a.icon);
-      return RemoveLastSpaceNow(*from, *raw, std::move(unchanged));
+          place.profile->GetWeakPtr(), *ids_, std::set<std::string>(a.covers.begin(), a.covers.end()), a.profile, a.id, a.name, a.icon, *raw, must_be_empty);
+      return RemoveLastSpaceNow(*from, *raw, why_, must_be_empty, std::move(unchanged));
     }
     const auto window = std::find_if(place.windows.begin(), place.windows.end(), [](BrowserWindowInterface* candidate) { return CanUseArchive(candidate); });
     if (window == place.windows.end()) {
@@ -346,7 +363,7 @@ class Executor {
     if (!SpaceMayBeDeletedBySync(*window, *raw)) {
       return false;
     }
-    RemoveSpaceNow(*window, *raw, into);
+    RemoveSpaceNow(*window, *raw, why_, must_be_empty, into);
     const bool gone = !HasSpaceID(prefs->GetDict(kWorkspaceRegistryPref), *raw);
     if (gone && archived_) {
       crescent::mass_removal::NoteArchived(archived_, a.id, *raw, {a.profile, into, into_name});
@@ -476,6 +493,10 @@ class Executor {
     if (!FindSidebarFolder(prefs->GetDict(kSidebarFoldersPref), *raw)) {
       return true;  // gone already
     }
+    const bool must_be_empty = a.kind == Kind::kRemoveEmpty;
+    if (must_be_empty && FolderHoldsSharedContent(place.profile, *raw)) {
+      return false;
+    }
     base::DictValue probe = prefs->GetDict(kSidebarFoldersPref).Clone();
     const std::optional<std::set<std::string>> folders = DeleteSidebarFolder(probe, prefs->GetDict(kWorkspaceRegistryPref), *raw);
     if (!folders) {
@@ -489,7 +510,7 @@ class Executor {
       }
       KeepATab(window, closing);
     }
-    return DeleteFolderNow(place.profile, *raw);
+    return DeleteFolderNow(place.profile, *raw, why_, must_be_empty);
   }
 
   // ---- Pins ----
@@ -535,12 +556,21 @@ class Executor {
     if (!to || copies.empty()) {
       return false;  // a pin no window holds (an import's that has not been made yet) is not moved
     }
+    // A page of a split view moves with the whole split: all its pages go to the new place together, and it stays a split (the others' own actions then find them there already).
+    std::vector<tabs::TabInterface*> pages;
     for (tabs::TabInterface* copy : copies) {
-      if (copy->IsSplit()) {
-        return false;  // one page of a split view: it stays where its split is
+      pages.push_back(copy);
+      if (!copy->IsSplit()) continue;
+      BrowserWindowInterface* window = copy->GetBrowserWindowInterface();
+      const std::optional<split_tabs::SplitTabId> split = copy->GetSplit();
+      if (!window || !split || !window->GetTabStripModel()->ContainsSplit(*split)) return false;
+      for (tabs::TabInterface* page : window->GetTabStripModel()->GetSplitData(*split)->ListTabs()) {
+        if (page && page->IsPinned() && std::find(pages.begin(), pages.end(), page) == pages.end()) pages.push_back(page);
       }
     }
-    for (tabs::TabInterface* copy : copies) {
+    std::vector<tabs::TabHandle> handles;
+    for (tabs::TabInterface* copy : pages) handles.push_back(copy->GetHandle());
+    for (tabs::TabInterface* copy : pages) {
       content::WebContents* contents = copy->GetContents();
       BrowserWindowInterface* window = copy->GetBrowserWindowInterface();
       // The page the window shows, moved to a Space the window does not show: the window goes with it, so the person keeps the page they were on.
@@ -561,6 +591,14 @@ class Executor {
           SetTabFolder(contents, to->folder);
         }
       }
+    }
+    // Done only when every page stands where it was meant to (the browser may have refused a step); else the next round plans the move again.
+    for (const tabs::TabHandle& handle : handles) {
+      tabs::TabInterface* copy = handle.Get();
+      if (!copy) return false;
+      content::WebContents* contents = copy->GetContents();
+      if (IsFavorite(contents) != to->favorite) return false;
+      if (!to->favorite && (TabSpace(contents) != to->space || TabFolder(contents) != to->folder)) return false;
     }
     return true;
   }
@@ -628,6 +666,7 @@ class Executor {
     if (!raw) {
       return false;
     }
+    bool removed = true;  // every copy is gone
     for (BrowserWindowInterface* window : place.windows) {
       std::vector<tabs::TabInterface*> closing;
       for (tabs::TabInterface* tab : *window->GetTabStripModel()) {
@@ -638,22 +677,27 @@ class Executor {
       }
       KeepATab(window, closing);
       TabStripModel* model = window->GetTabStripModel();
+      std::vector<tabs::TabHandle> asked;
       for (tabs::TabInterface* tab : closing) {
         const int index = model->GetIndexOfTab(tab);
         if (index == TabStripModel::kNoTab) continue;
+        asked.push_back(tab->GetHandle());
+        if (IsPinClosing(tab->GetContents())) continue;  // asked before: its page has not answered, and is not asked again every round
         // Closed on purpose: the Profile stops keeping it, also while its page asks whether to leave (window_pins.h).
-        ForgetPinWhenClosed(tab->GetContents());
+        ForgetPinWhenClosed(tab->GetContents(), why_);
         model->CloseWebContentsAt(index, TabCloseTypes::CLOSE_NONE);
       }
+      // A page that asks whether to leave is still open (and may stay): the pin is not removed yet.
+      for (const tabs::TabHandle& handle : asked) removed = removed && !handle.Get();
     }
-    ForgetRetainedPin(place.profile, *raw);
+    ForgetRetainedPin(place.profile, *raw, why_);
     PrefService* prefs = place.profile->GetPrefs();
     NoteLiveItemRemoved(prefs, *raw);  // removed on the phone: a Live Folder that holds it as an item does not give it back
     base::DictValue library = prefs->GetDict(kImportedLibraryPref).Clone();
     if (!library.empty() && IsValidImportedLibrary(library) && TombstoneImportedNodes(library, {*raw})) {
-      prefs->SetDict(kImportedLibraryPref, std::move(library));  // an import's pin not made yet
+      SetImportedLibrary(prefs, std::move(library), why_);  // an import's pin not made yet (no marker: another computer removed it)
     }
-    return true;
+    return removed;
   }
 
   // Another computer made this pin (or this page, which this computer has open) its open tab (SPEC 6.10; owner decisions 2026-12-09 and 2026-12-10, "Only where it's open"): the Hub's row of that id is
@@ -702,7 +746,7 @@ class Executor {
         for (tabs::TabInterface* tab : closing) {
           const int index = model->GetIndexOfTab(tab);
           if (index == TabStripModel::kNoTab) continue;
-          ForgetPinWhenClosed(tab->GetContents());  // closed on purpose: the Profile stops keeping it
+          ForgetPinWhenClosed(tab->GetContents(), why_);  // closed on purpose: the Profile stops keeping it
           model->CloseWebContentsAt(index, TabCloseTypes::CLOSE_NONE);
         }
       }
@@ -713,6 +757,7 @@ class Executor {
       const int index = tab ? model->GetIndexOfTab(tab) : TabStripModel::kNoTab;
       if (index == TabStripModel::kNoTab) return false;
       if (tab->IsPinned()) {
+        const ScopedPinReason reason(why_);  // (the other windows' copies and every pane of a split follow under this reason, not the person's)
         model->SetTabPinned(index, false);  // as the person's Unpin (the sidebar's, archive_views.cc): the other windows' copies follow in window_pins' pass
         tab = copies[plan.copy].tab.Get();  // (the call may have moved it)
         if (!tab || tab->IsPinned()) return false;  // refused (or gone): not done
@@ -720,19 +765,20 @@ class Executor {
         // Already an ordinary page under the pin's identity (the person unpinned it a moment ago, or an extension moved it out of the Pinned part): the pass is told of the unpin by that identity,
         // so the placeholders of the pin in other windows close. The page's stored pin state is cleared first, as the person's Unpin does (it reports as it clears): a page moved by an
         // extension still says it is a pin, and the report would otherwise name the old identity as pinned (#334 round 13).
+        const ScopedPinReason reason(why_);
         crescent::SetPinned(tab->GetContents(), false);
       }
       // After the unpin, not before: the pass above names the pin by the identity it had when it was reported, and renewing first would leave the other windows' copies alone.
       RenewIdentity(tab->GetContents());
     }
     // Nothing to unpin (no copy here), or the placeholders are closed: the Profile stops keeping the pin, and that is done.
-    ForgetRetainedPin(place.profile, *raw);
+    ForgetRetainedPin(place.profile, *raw, why_);
     ForgetQueuedPinReports(place.profile, *raw);  // (an edit queued just before its window closed would otherwise make the pin the Profile's again)
     PrefService* prefs = place.profile->GetPrefs();
     NoteLiveItemRemoved(prefs, *raw);  // unpinned on the other computer: placeholders closed here are not the fill's to give back
     base::DictValue library = prefs->GetDict(kImportedLibraryPref).Clone();
     if (!library.empty() && IsValidImportedLibrary(library) && TombstoneImportedNodes(library, {*raw})) {
-      prefs->SetDict(kImportedLibraryPref, std::move(library));  // an import's pin not made yet
+      SetImportedLibrary(prefs, std::move(library), why_);  // an import's pin not made yet (no marker: another computer removed it)
     }
     return true;
   }
@@ -885,6 +931,7 @@ class Executor {
 
   raw_ptr<NodeIds> ids_;
   raw_ptr<crescent::mass_removal::ArchivedSpaces> archived_;
+  const removals::Why why_;  // whose removals these are: the apply round's (kApplied: no marker), or, for the QA edits that stand for the person, the person's
   std::map<std::string, Place> places_;
   std::set<raw_ptr<BrowserWindowInterface>> follow_;
 };
@@ -892,11 +939,11 @@ class Executor {
 }  // namespace
 
 std::vector<bool> ApplyToBrowser(const ApplyPlan& plan, const crescent::sync::PublishSnapshot& snapshot, NodeIds* ids, const std::set<std::string>* excluded_folders, size_t* refused,
-                                 crescent::mass_removal::ArchivedSpaces* archived, size_t limit) {
+                                 crescent::mass_removal::ArchivedSpaces* archived, size_t limit, removals::Why why) {
   if (plan.actions.empty()) {
     return {};
   }
-  Executor executor(ids, archived, excluded_folders);
+  Executor executor(ids, archived, excluded_folders, why);
   return RunApplyActions(plan, snapshot, [&executor](const ApplyAction& action) { return executor.Run(action); }, refused, limit);
 }
 

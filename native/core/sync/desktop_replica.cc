@@ -1763,7 +1763,12 @@ std::string DesktopReplica::CallTextWhile(const std::string& action, const std::
       r.Set("members", ActiveMembers(core_->chain_records()));
       return CanonicalJson(r);
     }
-    if (action == "tree") return CanonicalJson(core_->ViewJson());
+    if (action == "tree") {
+      Json view = core_->ViewJson();
+      if (core_->replica_) view.Set("evidence", core_->RemovalEvidenceJson());  // (removals.h: what the confirmed state shows of removals)
+      return CanonicalJson(view);
+    }
+    if (action == "confirmedTree") return CanonicalJson(core_->ConfirmedViewJson());
     if (action == "themeRecords") {
       // The records of the vault the caller planned for, or none.
       if (const Json* vault = args.Get("vault")) {

@@ -252,7 +252,7 @@ class SidebarBench {
     }
     marks_.Set("seed_tabs_ms", std::move(per_space_ms));
     if (!spaces.empty()) SwitchSpace(window_.get(), spaces[0]);
-    if (spec_.others > 0 && !spaces.empty()) {
+    if (spec_.others > 0 && !spaces.empty() && !phone_sync::ProfileSyncIdOf(prefs).empty()) {  // (the Profile's id is settled a moment after it is made)
       other_computers::Section section;
       const auto add = [&](const std::string& device, const std::string& label, bool phone, bool stale) {
         if (static_cast<int>(section.groups.size()) >= spec_.other_devices) return;

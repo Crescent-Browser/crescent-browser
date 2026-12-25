@@ -1181,17 +1181,62 @@ int main(int argc, char** argv) {
           again->folder_ids.at(m_top));
     CHECK(crescent::IsValidSidebarFolders(target_folders, target_registry));
 
+    // A Profile that never had a folder has no list of them: staging the folders of a move or an export must not need one (it crashed).
+    {
+      const base::DictValue none;
+      CHECK(crescent::FoldersWithOriginalsOf(none, none, m_work).empty());
+      CHECK(crescent::FoldersWithOriginalsOf(m_folders, none, m_work) == m_folders);
+      const auto staged = crescent::FoldersWithOriginalsOf(none, m_folders, m_work);
+      CHECK(staged.empty());
+      auto made = m_folders.Clone();
+      CHECK(crescent::FoldersWithOriginalsOf(made, m_folders, m_work).FindList("folders")->size() > made.FindList("folders")->size());
+    }
+    // The Hub's id of a Space a link bound is kept in the Space's own record (ids.json lost must not double it): set once, the registry stays valid, and only that Space has it.
+    {
+      auto bound = m_registry.Clone();
+      CHECK(crescent::SetSpaceHubId(bound, m_work, "hub-work") && !crescent::SetSpaceHubId(bound, m_work, "hub-work") && !crescent::SetSpaceHubId(bound, "missing", "x"));
+      CHECK(crescent::IsValidWorkspaceRegistry(bound));
+      size_t with_key = 0;
+      for (const auto& value : *bound.FindList("spaces")) with_key += value.GetDict().FindString(crescent::kSpaceHubIdKey) ? 1 : 0;
+      CHECK_EQ(with_key, 1u);
+    }
     // Export Work into a folder of Home: Work's m_folders nest under it.
     auto export_registry = m_registry.Clone();
     auto export_folders = m_folders.Clone();
     const auto exported = crescent::ExportSpaceIntoFolder(export_registry, export_folders, m_work, m_home);
     CHECK(exported);
     CHECK(!crescent::HasSpaceID(export_registry, m_work));
-    CHECK(*crescent::FindSidebarFolder(export_folders, *exported)->FindString("name") == "Work");
-    CHECK(*crescent::FindSidebarFolder(export_folders, m_top)->FindString("parent_id") == *exported);
-    CHECK(*crescent::FindSidebarFolder(export_folders, m_inner)->FindString("space_id") == m_home);
+    CHECK(*crescent::FindSidebarFolder(export_folders, exported->folder)->FindString("name") == "Work");
+    // Finding 10: the folders are made again under NEW ids (a folder cannot change Space under its id for another computer): the old ids are gone, the new ones nest as the old ones did.
+    CHECK(exported->renamed.size() == 2 && exported->renamed.contains(m_top) && exported->renamed.contains(m_inner));
+    CHECK(!crescent::FindSidebarFolder(export_folders, m_top) && !crescent::FindSidebarFolder(export_folders, m_inner));
+    const std::string exp_top = exported->renamed.at(m_top), exp_inner = exported->renamed.at(m_inner);
+    CHECK(exp_top != m_top && exp_inner != m_inner);
+    CHECK(*crescent::FindSidebarFolder(export_folders, exp_top)->FindString("parent_id") == exported->folder);
+    CHECK(*crescent::FindSidebarFolder(export_folders, exp_inner)->FindString("space_id") == m_home);
+    CHECK(*crescent::FindSidebarFolder(export_folders, exp_inner)->FindString("parent_id") == exp_top);
     CHECK(crescent::IsValidSidebarFolders(export_folders, export_registry));
     CHECK(!crescent::ExportSpaceIntoFolder(export_registry, export_folders, m_home, m_home));
+    // A Live Folder exported with its Space: while the pages move, only the old record has the program and its items (an export that stops half way must not leave two folders one program fills); the finished
+    // export's folder has them, and a folder of another Space keeps its own.
+    {
+      auto live = m_folders.Clone();
+      for (auto& value : *live.FindList("folders")) {
+        value.GetDict().Set(crescent::kLiveScriptKey, "review");
+        value.GetDict().Set(crescent::kLiveItemsKey, base::ListValue());
+      }
+      auto live_registry = m_registry.Clone();
+      auto live_folders = live.Clone();
+      const auto out = crescent::ExportSpaceIntoFolder(live_registry, live_folders, m_work, m_home);
+      CHECK(out);
+      const auto staged = crescent::FoldersWithOriginalsOf(live_folders, live, m_work);
+      CHECK(crescent::FindSidebarFolder(staged, m_top)->FindString(crescent::kLiveScriptKey) && crescent::FindSidebarFolder(staged, m_top)->FindList(crescent::kLiveItemsKey));
+      const auto* made = crescent::FindSidebarFolder(staged, out->renamed.at(m_top));
+      CHECK(made && !made->Find(crescent::kLiveScriptKey) && !made->Find(crescent::kLiveItemsKey));
+      CHECK(crescent::FindSidebarFolder(live_folders, out->renamed.at(m_top))->FindString(crescent::kLiveScriptKey));
+      for (const auto& value : *live.FindList("folders"))
+        if (*value.GetDict().FindString("space_id") != m_work) CHECK(crescent::FindSidebarFolder(staged, *value.GetDict().FindString("id"))->FindString(crescent::kLiveScriptKey));
+    }
     // A draft (a Space the Create a Space panel is still making) is no destination: not of an export, a move of folders, or a move of tabs; and removing the last real Space is
     // refused while only a draft would be left (the draft cannot be removed or finished by anyone but the panel).
     {

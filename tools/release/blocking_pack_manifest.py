@@ -29,8 +29,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import update_manifest as um  # noqa: E402
 
 TYPE = 'crescent-blocking-pack'
-VERSION = re.compile(r'(0|[1-9]\d{0,8})(\.(0|[1-9]\d{0,8})){0,3}')
-APP_VERSION = re.compile(r'(0|[1-9]\d{0,4})(\.(0|[1-9]\d{0,4})){2}')
+VERSION = re.compile(r'(0|[1-9][0-9]{0,8})(\.(0|[1-9][0-9]{0,8})){0,3}')
+APP_VERSION = re.compile(r'(0|[1-9][0-9]{0,4})(\.(0|[1-9][0-9]{0,4})){2}')  # not \d: that takes the digits of every script, and the browser does not
 MAX_PACK = 64 * 1024 * 1024
 # The one place a browser downloads a pack from (chromium/crescent/blocking_pack_endpoints.h).
 PACK_URL = re.compile(r'https://github\.com/Crescent-Browser/crescent-blocking-pack/releases/download/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+')

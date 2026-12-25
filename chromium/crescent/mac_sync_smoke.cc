@@ -18,6 +18,8 @@
 #include "crescent/mac_sync_policy.h"
 #include "crescent/mass_removal_policy.h"
 #include "crescent/phone_sync_collect.h"
+#include "crescent/removal_markers.h"
+#include <native/core/sync/removals.h>
 #include "crescent/site_icon_sync_policy.h"
 #include "crescent/unplaced_policy.h"
 #include "crescent/welcome_window_policy.h"
@@ -234,6 +236,7 @@ void Writes() {
   Check(!WriteOrderOk({Write::kIds, Write::kIds}), "nor a write twice in a round");
   Check(kActionsAtOnce == 150, "150 actions at a time");
   Check(ActionsLeftAfter(0) == 0 && ActionsLeftAfter(150) == 0 && ActionsLeftAfter(151) == 1 && ActionsLeftAfter(400) == 250, "only what the limit left unrun is left");
+  Check(NoProgress(151, 0) && !NoProgress(151, 1) && !NoProgress(150, 0) && !NoProgress(0, 0), "a batch that made nothing of a plan that is more than a batch makes no progress, and a smaller or a partly made one does");
   Check(MaySend(true, true, true, ActionsLeftAfter(3) > 0, true), "three actions the browser refused do not stop the send");
   Check(AnswersUsedBy(true, 150) && !AnswersUsedBy(true, 151) && !AnswersUsedBy(false, 3), "an answer is kept until its plan ran whole");
 }
@@ -423,94 +426,19 @@ csync::PublishNode PNode(const std::string& id, const std::string& type, const s
 void MassRemovals() {
   using namespace crescent::mass_removal;
   Check(csync::IsMassRemoval(26, 100) && !csync::IsMassRemoval(25, 40) && !csync::IsMassRemoval(30, 200) && csync::IsMassRemoval(51, 200) && !csync::IsMassRemoval(26, 104), "mass removal: more than 25 and more than a quarter");
-  // A record that holds a Profile of 60 pins, and a browser that lost 45 of them.
-  csync::Published record;
-  const auto entry = [](const std::string& type, const std::string& parent, const std::string& owner) { csync::Published::Entry e; e.type = type; e.parent = parent; e.pos = "i"; e.owner = owner; return e; };
-  record.entries["p"] = entry("profile", "root", "p");
-  record.entries["s"] = entry("space", "p", "p");
-  csync::PublishSnapshot now;
-  now.nodes = {PNode("p", "profile", "root", "Work"), PNode("s", "space", "p", "Home")};
-  for (int i = 0; i < 60; ++i) {
-    record.entries["n" + std::to_string(i)] = entry("pin", "s", "p");
-    if (i >= 45) now.nodes.push_back(PNode("n" + std::to_string(i), "pin", "s"));
-  }
-  now.covered = {"p"};
-  Answers none;
-  csync::PublishSnapshot snapshot = now;
-  SendFilter held = FilterSend(&snapshot, record.Serialize(), none);
-  Check(held.held.size() == 1 && held.held[0].direction == Direction::kSend && held.held[0].profile == "p" && held.held[0].profile_name == "Work" && held.held[0].removed == 45 && held.held[0].total == 61,
-        "a send that would trash 45 of 61 is held, with the Profile's name");
-  Check(!held.send && snapshot.covered.empty() && !held.record_changed, "with the only Profile held, nothing is sent");
-  // Two Profiles: the held one is left out, the other still goes.
-  csync::Published two = record;
-  two.entries["q"] = entry("profile", "root", "q");
-  two.entries["qs"] = entry("space", "q", "q");
-  csync::PublishSnapshot both = now;
-  both.nodes.push_back(PNode("q", "profile", "root", "Other"));
-  both.nodes.push_back(PNode("qs", "space", "q", "Space"));
-  both.covered = {"p", "q"};
-  SendFilter partial = FilterSend(&both, two.Serialize(), none);
-  Check(partial.held.size() == 1 && partial.send && both.covered == std::set<std::string>({"q"}), "another Profile is still sent while one is held");
-  // An empty `covered` speaks for every listed Profile: it is named, less the held one.
-  csync::PublishSnapshot everyone = both;
-  everyone.covered.clear();
-  FilterSend(&everyone, two.Serialize(), none);
-  Check(everyone.covered == std::set<std::string>({"q"}), "an empty set of covered Profiles is made explicit before the held one is left out");
-  // What the Hub already has in the Trash is not a removal this send would make (the browser took it from the Hub).
-  std::map<std::string, csync::HubNode> hub;
-  for (int i = 0; i < 45; ++i) { csync::HubNode n; n.type = "pin"; n.parent = "trash"; hub["n" + std::to_string(i)] = n; }
-  snapshot = now;
-  Check(FilterSend(&snapshot, record.Serialize(), none, &hub).held.empty(), "45 pages the Hub already has in the Trash are not held");
-  { csync::HubNode space; space.type = "space"; space.parent = "p"; hub["s"] = space; csync::HubNode profile; profile.type = "profile"; profile.parent = "root"; hub["p"] = profile; }
-  for (int i = 0; i < 30; ++i) hub["n" + std::to_string(i)].parent = "s";  // 30 of them live on the Hub: the send would trash those
-  snapshot = now;
-  Check(FilterSend(&snapshot, record.Serialize(), none, &hub).held.size() == 1 && FilterSend(&snapshot, record.Serialize(), none, &hub).held[0].removed == 30, "what the Hub still has live is a removal this send would make");
-  hub.erase("n0");
-  snapshot = now;
-  Check(FilterSend(&snapshot, record.Serialize(), none, &hub).held[0].removed == 29, "one the Hub no longer has (purged) is not counted");
-  // The person said remove: the send goes as it is.
-  Answers remove;
-  Answer(&remove, held.held[0], true);
-  snapshot = now;
-  SendFilter confirmed = FilterSend(&snapshot, record.Serialize(), remove);
-  Check(confirmed.held.empty() && confirmed.send && snapshot.covered.count("p") && !confirmed.record_changed, "confirmed: the send goes, nothing is held");
-  // The answer is for what the question showed: five more pages lost before the send, and it asks again. Fewer than shown (a send that partly went through) is still agreed to.
-  snapshot = now;
-  snapshot.nodes.erase(std::remove_if(snapshot.nodes.begin(), snapshot.nodes.end(), [](const csync::PublishNode& n) { return n.id >= "n45" && n.id <= "n49"; }), snapshot.nodes.end());
-  const SendFilter grown = FilterSend(&snapshot, record.Serialize(), remove);
-  Check(grown.held.size() == 1 && grown.held[0].removed == 50 && !grown.send, "45 confirmed, 50 gone: held again, nothing sent");
-  Check(grown.held.size() == 1 && grown.held[0] != held.held[0], "and it is a new question");
-  snapshot = now;
-  snapshot.nodes.push_back(PNode("n0", "pin", "s"));
-  Check(FilterSend(&snapshot, record.Serialize(), remove).held.empty(), "45 confirmed, 44 left: the answer covers them");
-  // The person said bring them back: the record lets go of what the browser lost, so nothing is trashed.
-  Answers keep;
-  Answer(&keep, held.held[0], false);
-  snapshot = now;
-  SendFilter kept = FilterSend(&snapshot, record.Serialize(), keep);
-  Check(kept.held.empty() && kept.record_changed && kept.kept.count("p") && csync::Published::Parse(kept.record).entries.size() == 2 + 15, "keep: the record forgets the 45 lost pages and keeps the rest");
-  Check(csync::CountDropped(snapshot, csync::Published::Parse(kept.record)).empty(), "and nothing is dropped any more");
-  // An answer changes sides, never both.
+  // The sending side asks nothing: what this computer's own large deletion is goes at once (the core has a marker for it, removals.h), and what is merely missing is brought back. Only what the Hub
+  // brings in with no mark that a person made it is held; the answers for it:
   Answers both_ways;
-  const Held both_question{Direction::kApply, "p", "Work", 45, 61};
+  const Held both_question{"p", "Work", 45, 61};
   Answer(&both_ways, both_question, true);
+  Check(both_ways.apply_remove.count("p") && !both_ways.apply_keep.count("p"), "remove: the answer is for the nodes the question showed");
   Answer(&both_ways, both_question, false);
-  Check(both_ways.apply_keep.count("p") && !both_ways.apply_remove.count("p") && both_ways.send_remove.empty(), "the last answer for a Profile and a direction is the one that stands");
-  // A Profile that is not listed (deleted) is not a mass removal.
-  csync::PublishSnapshot deleted = now;
-  deleted.nodes.erase(deleted.nodes.begin());
-  snapshot = deleted;
-  Check(FilterSend(&snapshot, record.Serialize(), none).held.empty(), "a deleted Profile is its own matter, never a mass removal");
+  Check(both_ways.apply_keep.count("p") && !both_ways.apply_remove.count("p"), "the last answer for a Profile is the one that stands");
   // The words.
-  Held apply{Direction::kApply, "p", "Work", 212, 600};
-  Check(Question(apply, "your Hub").find("your Hub removed 212 pages and folders from Work") != std::string::npos && RemoveLabel(Direction::kApply) == "Remove them here" && KeepLabel(Direction::kApply) == "Keep them", "the question for what the Hub removed");
-  Held send{Direction::kSend, "p", "Work", 45, 61};
-  Check(Question(send, "your Hub").find("Work has 45 pages and folders fewer on this Mac") != std::string::npos && KeepLabel(Direction::kSend) == "Bring them back here", "the question for what this Mac would send");
-  Check(Question({Direction::kApply, "p", "", 1, 2}, "x").find("1 page or folder from this Profile") != std::string::npos, "one removal and no name");
-  // Replace keeps the other direction.
-  std::vector<Held> lines = {apply, send};
-  lines = Replace(lines, Direction::kApply, {});
-  Check(lines.size() == 1 && lines[0].direction == Direction::kSend, "replacing one direction leaves the other");
+  Held apply{"p", "Work", 212, 600};
+  Check(Question(apply, "your Hub").find("your Hub removed 212 pages and folders from Work") != std::string::npos && RemoveLabel() == "Remove them here" && KeepLabel() == "Keep them", "the question for what the Hub removed");
+  Check(Question({"p", "", 1, 2}, "x").find("1 page or folder from this Profile") != std::string::npos, "one removal and no name");
+  Check(Question(apply, "your Hub").find("fewer on this Mac") == std::string::npos && RemoveLabel() != "Remove them everywhere", "no question is about what this Mac would send");
   // Spaces that went.
   Check(SpacesRemovedText({"Work"}, "your Hub").find("\xe2\x80\x9cWork\xe2\x80\x9d was deleted on your Hub. It is gone here too, and the pages it held are in the Archive.") == 0, "one Space that went, main Space not known");
   Check(SpacesRemovedText({"Work"}, "your Hub", {"Home"}) == "\xe2\x80\x9cWork\xe2\x80\x9d was deleted on your Hub. It is gone here too, and the pages it held are in the Archive of \xe2\x80\x9cHome\xe2\x80\x9d.", "one Space that went: its pages are in the main Space's Archive");
@@ -614,15 +542,14 @@ void MassRemovals() {
     round.reset();
     Check(told.size() == 2 && told[1].find(in_no_name) != std::string::npos, "that Space is gone: only the Archive is said, and another Profile's Space of that id is not taken for it");
     Check(SpacesRemovedText({"A", "B"}, "your Hub", {"Home", ""}).find(in_no_name) != std::string::npos, "one of two is not known: only the Archive is said");
-    Held asked{Direction::kApply, "pa", "Work", 40, 100, "Home"};
+    Held asked{"pa", "Work", 40, 100, "Home"};
     Check(Question(asked, "your Hub").find("Nothing has been removed here. If a Space is among them, its pages go to the Archive of \xe2\x80\x9cHome\xe2\x80\x9d.") != std::string::npos, "the held question says where a deleted Space's pages go");
-    Check(Question({Direction::kSend, "pa", "Work", 40, 100, "Home"}, "your Hub").find("Archive") == std::string::npos, "the send side's question does not (those pages went from this Mac already)");
     // The name is given only when it is certain: not when that Space is itself to go, and not when the pull also reorders.
     const std::string unnamed = "If a Space is among them, its pages go to the Archive of the first Space that stays.";
     crescent::sync::ApplyPlan::Held waiting{"pa", 40, 100};
     waiting.spaces = {"s2"};
     const Held sure = HeldApply(snap, waiting);
-    Check(sure.main_space == "Home" && !sure.first_that_stays && sure.profile_name == "Work" && sure.removed == 40 && sure.total == 100 && sure.direction == Direction::kApply, "another Space is to go: the main Space is named");
+    Check(sure.main_space == "Home" && !sure.first_that_stays && sure.profile_name == "Work" && sure.removed == 40 && sure.total == 100, "another Space is to go: the main Space is named");
     waiting.spaces = {"s2", "s1"};
     const Held leaves = HeldApply(snap, waiting);
     Check(leaves.main_space.empty() && Question(leaves, "your Hub").find(unnamed) != std::string::npos && Question(leaves, "your Hub").find("Home") == std::string::npos, "the main Space is to go: it is not named");
@@ -693,35 +620,11 @@ void RealMacRun() {
   f = SyncCardFacts();
   f.qa = true;
   Check(ShowsJoinedMacCard(f), "the QA enrollment always shows it");
-  // Bug 3: what any send does with a mass removal, the answered "Bring them back here" included.
+  // What a send does with an answer: nothing (the sending side asks no question). An answer is used up only by a round that looked at its Profile.
   using namespace crescent::mass_removal;
-  std::vector<Held> shown = {{Direction::kSend, "pa", "Work", 33, 45}, {Direction::kApply, "pb", "Reading", 30, 40}};
-  Answers answers;
-  Answer(&answers, shown[0], /*remove=*/false);
-  const Answers used = answers;
-  // The question was cleared by the answer; the send then finds nothing held, and the Profile's lost pages were let go of in the record (kept).
-  shown.erase(shown.begin());
-  SendAftermath after = AfterSend(&shown, &answers, {}, used, {"pa"}, /*failed=*/false);
-  Check(after.apply_again, "\"Bring them back here\": a send that went through asks for an apply round (the Hub Mac's owed send did not, and the pages never came back)");
-  Check(answers.send_keep.empty() && answers.send_remove.empty(), "the answer is used up by the send that went through");
-  Check(shown.size() == 1 && shown[0].direction == Direction::kApply, "the apply side's question is not touched by a send");
-  Answers again;
-  const Held send_question{Direction::kSend, "pa", "Work", 33, 45};
-  Answer(&again, send_question, /*remove=*/true);
-  after = AfterSend(&shown, &again, {}, again, {}, /*failed=*/false);
-  Check(!after.apply_again && again.send_remove.empty(), "\"Remove them everywhere\": no apply round, and the answer does not stay to be used by the next mass removal");
-  Answers kept_for_later;
-  Answer(&kept_for_later, send_question, /*remove=*/false);
-  after = AfterSend(&shown, &kept_for_later, {}, kept_for_later, {"pa"}, /*failed=*/true);
-  Check(!after.apply_again && kept_for_later.send_keep.count("pa") == 1, "a send that failed uses nothing up and asks for nothing (the next send does)");
-  after = AfterSend(&shown, &kept_for_later, {{Direction::kSend, "pa", "Work", 33, 45}}, {}, {}, /*failed=*/false);
-  Check(after.held_changed && shown.size() == 2, "a send that still finds a mass removal shows its question again");
-  // An answer is used up only by a round or a send that looked at its Profile.
   Answers two;
-  Answer(&two, {Direction::kSend, "pa", "Work", 33, 45, "", false, {"n1"}}, /*remove=*/true);
-  Answer(&two, {Direction::kSend, "pb", "Reading", 33, 45}, /*remove=*/false);
-  Answer(&two, {Direction::kApply, "pb", "Reading", 30, 40, "", false, {"n2"}}, /*remove=*/true);
-  Answer(&two, {Direction::kApply, "pa", "Work", 30, 40}, /*remove=*/false);
+  Answer(&two, {"pb", "Reading", 30, 40, "", false, {"n2"}}, /*remove=*/true);
+  Answer(&two, {"pa", "Work", 30, 40}, /*remove=*/false);
   crescent::sync::PublishSnapshot looked;
   for (const char* id : {"pa", "pb"}) {
     crescent::sync::PublishNode node;
@@ -731,6 +634,10 @@ void RealMacRun() {
   }
   looked.removed_spaces = {{"s1", "pa"}, {"s2", "pb"}};
   looked.emptied = {"pb"};
+  looked.removals_noted = true;
+  looked.removals = {{"n1", {"m1", "pa"}}, {"n2", {"m2", "pb"}}};
+  looked.removed_pins = {{"pa", {"x"}}, {"pb", {"y"}}};
+  looked.no_open_tabs = {"pa", "pb"};
   Check(SpokenFor(looked) == std::set<std::string>{"pa", "pb"}, "a snapshot that names no Profile speaks for each it lists");
   for (const char* id : {"pa", "pb"}) {
     crescent::sync::PublishNode space, tab;
@@ -746,20 +653,101 @@ void RealMacRun() {
   crescent::sync::PublishSnapshot none_left = looked;
   Check(!LeaveOut(&none_left, {"pa", "pb"}), "with every Profile left out nothing may be sent");
   Check(LeaveOut(&looked, {"pb"}) && looked.covered == std::set<std::string>{"pa"} && looked.removed_spaces.size() == 1 && looked.removed_spaces.count("s1") && looked.emptied.empty() && looked.nodes.size() == 5 && looked.nodes.back().id == "space-pb", "one that could not be written is left out, the other is sent");
-  const Answers of_pa = AnswersFor(two, SpokenFor(looked));
-  Check(of_pa.send_remove.size() == 1 && of_pa.send_keep.empty() && of_pa.apply_remove.empty() && of_pa.apply_keep.count("pa"), "the answers of the Profile that is sent");
-  std::vector<Held> none_shown;
-  AfterSend(&none_shown, &two, {}, of_pa, {}, /*failed=*/false);
-  Check(two.send_remove.empty() && two.send_keep.count("pb"), "the other Profile's answer waits for its own send");
+  Check(looked.removals.size() == 1 && looked.removals.count("n1") && looked.removed_pins.size() == 1 && looked.removed_pins.count("pa") && looked.no_open_tabs == std::set<std::string>{"pa"}, "(finding 2) what the person deleted from a Profile that could not be written is not sent: its markers, pin notes and tab-less mark go with it, those of the other stay");
+  {
+    // A plan whose first actions cannot be made: what was reported "not done" goes to the end, the others keep their order, and a container removal waits behind its contents.
+    {
+      const auto act = [](crescent::sync::ApplyAction::Kind kind, const char* type, const char* id) {
+        crescent::sync::ApplyAction a;
+        a.kind = kind;
+        a.type = type;
+        a.id = id;
+        return a;
+      };
+      using Kind = crescent::sync::ApplyAction::Kind;
+      const std::vector<crescent::sync::ApplyAction> plan = {act(Kind::kRemove, "pin", "p1"), act(Kind::kRemove, "pin", "p2"), act(Kind::kCreate, "pin", "p3"), act(Kind::kRemoveEmpty, "folder", "f1"), act(Kind::kRemove, "pin", "p4")};
+      const auto text = [&](const std::vector<size_t>& order) { std::string out; for (size_t i : order) out += plan[i].id + " "; return out; };
+      Check(text(ExecutionOrder(plan, {})) == "p1 p2 p3 f1 p4 ", "nothing was reported not done: the plan runs as it is");
+      Check(text(ExecutionOrder(plan, {ActionKey(plan[0])})) == "p2 p3 p4 f1 p1 ", "the action that was tried and could not be made goes last, the others keep their order, and the folder waits behind them: " + text(ExecutionOrder(plan, {ActionKey(plan[0])})));
+      // The plan itself is not reordered: a result by its run position is put back at the plan's own place.
+      const std::vector<size_t> order = ExecutionOrder(plan, {ActionKey(plan[0])});
+      std::vector<bool> made(plan.size(), false);
+      std::vector<bool> run = {true, true, true, true, false};  // p2 p3 p4 f1 made, p1 not
+      for (size_t i = 0; i < order.size(); ++i) made[order[i]] = run[i];
+      Check(!made[0] && made[1] && made[2] && made[3] && made[4], "what was made is recorded at the plan's own index (the plan's p1 was not made, the rest were)");
+      // 150 actions that cannot be made, then one deletion: the first round tries the 150 and fails them; the second round runs the deletion first.
+      std::vector<crescent::sync::ApplyAction> big;
+      for (int i = 0; i < 150; ++i) big.push_back(act(Kind::kCreate, "pin", ("x" + std::to_string(i)).c_str()));
+      big.push_back(act(Kind::kRemove, "pin", "gone"));
+      const std::vector<size_t> first = ExecutionOrder(big, {});
+      const std::set<std::string> failed = TriedAndFailed(big, first, std::vector<bool>(big.size(), false), kActionsAtOnce);
+      Check(failed.size() == 150 && !failed.count(ActionKey(big[150])), "only what was tried is put back: the deletion behind the 150 was never reached, and is not");
+      const std::vector<size_t> second = ExecutionOrder(big, failed);
+      Check(big[second[0]].id == "gone", "the second round runs the deletion first");
+      // 300 that fail, then one deletion: the failed ones take turns (150 and 150, never the first 150 again), and the deletion is made in the third round.
+      std::vector<crescent::sync::ApplyAction> many;
+      for (int i = 0; i < 300; ++i) many.push_back(act(Kind::kCreate, "pin", ("y" + std::to_string(i)).c_str()));
+      many.push_back(act(Kind::kRemove, "pin", "gone"));
+      std::set<std::string> remembered;
+      std::vector<size_t> pass = ExecutionOrder(many, remembered);
+      UpdateNotDone(many, pass, std::vector<bool>(many.size(), false), kActionsAtOnce, &remembered);  // round 1: the first 150 fail
+      pass = ExecutionOrder(many, remembered);
+      size_t again = 0;
+      for (size_t i = 0; i < kActionsAtOnce; ++i) again += remembered.count(ActionKey(many[pass[i]])) ? 1 : 0;
+      Check(again == 0 && many[pass[0]].id == "y150", "round 2 runs the next 150, not the first 150 again");
+      UpdateNotDone(many, pass, std::vector<bool>(many.size(), false), kActionsAtOnce, &remembered);  // round 2: they fail too
+      pass = ExecutionOrder(many, remembered);
+      Check(many[pass[0]].id == "gone", "round 3 makes the deletion first: it did not wait behind 300 for ever");
+      // The parent of an ordering names its list.
+      crescent::sync::ApplyAction list_a = act(Kind::kOrder, "pin", ""), list_b = list_a;
+      list_a.parent = "list-a";
+      list_b.parent = "list-b";
+      Check(ActionKey(list_a) != ActionKey(list_b), "two orderings of two lists are two actions");
+    }
+    // Finding 15: a second read brings its own nodes AND its own evidence (one function takes both).
+    std::map<std::string, crescent::sync::HubNode> hub;
+    crescent::sync::RemovalEvidence evidence;
+    TakeTree(&hub, &evidence, "{\"ok\":true,\"evidence\":{\"hidden\":[\"a\"],\"purged\":[],\"closed\":[]}}");
+    Check(evidence.known && evidence.hidden.count("a") == 1, "the first read's evidence");
+    TakeTree(&hub, &evidence, "{\"ok\":true,\"evidence\":{\"hidden\":[\"b\"],\"purged\":[],\"closed\":[]}}");
+    Check(evidence.hidden == std::set<std::string>{"b"}, "the second read's evidence replaces the first's, it is not kept");
+    TakeTree(&hub, &evidence, "not a tree");
+    Check(!evidence.known && evidence.hidden.empty() && hub.empty(), "a tree that cannot be read leaves no evidence of an earlier one");
+    // The rescue: which Profiles, when it may start, when it asks again.
+    const std::map<std::string, std::string> known = {{"pa", "Default"}, {"pb", "Profile 2"}, {"pc", "Profile 3"}};
+    const std::vector<LoadedProfile> loaded = {{"pa", "Default"}, {"pb", "Profile 9"}, {"pd", "Profile 4"}};
+    Check(RescueProfiles(loaded, known, {}) == std::set<std::string>{"pa"}, "only a Profile that is loaded, known, and in the folder it was published from (pc is let go of, pb moved folders, pd is not known)");
+    Check(RescueProfiles(loaded, known, {"Default"}).empty(), "and not one that is kept out");
+    Check(RescueMayStart(false, false) && !RescueMayStart(true, false) && !RescueMayStart(false, true), "it starts only when none runs and no round's record waits to be written");
+    Check(RescueDelaySeconds(5) == kRescueThrottleSeconds && RescueDelaySeconds(30) == 30, "a pass asked for after a move waits for the throttle too: it would find it shut and ask for nothing again");
+    Check(RescueAgainInSeconds(2, 0, false) == 5 && RescueAgainInSeconds(0, 1, false) == 30 && RescueAgainInSeconds(0, 0, true) == 30 && RescueAgainInSeconds(0, 0, false) == 0, "it asks again after a move, a wait, or a failure, and not otherwise");
+  }
+  {
+    // Other correctness: the host's rule for a marker's id and the core's say the same (the host's cannot include the core's: the two are compared here), "-" and the length limit included.
+    for (const std::string id : {"", "-", "--", "a", "A_b-9", "abcdefghijklmnopqrst", "abcdefghijklmnopqrstu", "a b", "a/b", "caf\xc3\xa9", "0123456789ABCDEF"})
+      Check(crescent::removals::ValidMarkerId(id) == crescent::sync::ValidMarkerId(id), "the host and the core agree on the marker id \"" + id + "\"");
+  }
+  {
+    // Other correctness: a Space that went as an empty marked container (kRemoveEmpty) is told like one deleted as it was (SpacesGone::Add).
+    crescent::sync::PublishSnapshot before;
+    crescent::sync::PublishNode node;
+    node.id = "sp1";
+    node.type = "space";
+    node.name = "Reading";
+    before.nodes = {node};
+    crescent::sync::ApplyPlan plan;
+    crescent::sync::ApplyAction action;
+    action.kind = crescent::sync::ApplyAction::Kind::kRemoveEmpty;
+    action.type = "space";
+    action.id = "sp1";
+    plan.actions = {action};
+    SpacesGone gone;
+    gone.Add(plan, {true}, before);
+    Check(gone.names == std::vector<std::string>{"Reading"} && gone.ids == std::vector<std::string>{"sp1"}, "a Space removed when it was empty is told as removed");
+  }
   UseApplyAnswers(&two, {"pa"});
   Check(two.apply_keep.empty() && two.apply_remove.count("pb"), "and for a round that reaches it");
-  // Bug 5: the held question on the Hub Mac says the Hub still has the pages.
-  const Held send{Direction::kSend, "pa", "Work", 33, 45};
-  Check(Question(send, "your Hub").find("than it last told your Hub") != std::string::npos, "a joined Mac: what it last told its Hub");
-  const std::string on_hub = Question(send, "your Hub", /*on_hub_mac=*/true);
-  Check(on_hub.find("last told") == std::string::npos && on_hub.find("fewer on this Mac than your Hub has") != std::string::npos && on_hub.find("your phones and other Macs still have them") != std::string::npos,
-        "on the Hub Mac the question is not about telling the Hub: " + on_hub);
-  Check(Question({Direction::kApply, "pa", "Work", 33, 45}, "a phone or another Mac", true).find("a phone or another Mac removed 33 pages and folders from Work") != std::string::npos, "the apply side reads the same on the Hub Mac");
+  Check(Question({"pa", "Work", 33, 45}, "a phone or another Mac").find("a phone or another Mac removed 33 pages and folders from Work") != std::string::npos, "the question reads the same on the Hub Mac");
   // Bug 4: a Profile whose send is refused rests for a while and then is tried again; the others are not held up.
   std::map<std::string, int64_t> until = {{"pb", 1000 + kRefusedRetryMs}, {"pc", 500}};
   std::set<std::string> resting = RestingProfiles(&until, 1000);
