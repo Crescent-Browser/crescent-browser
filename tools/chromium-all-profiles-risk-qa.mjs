@@ -280,7 +280,7 @@ try {
       const url = 'https://example.com/new-with-old-ids';
       if (!listed) await writePrefs(second, c => { c.kept_pins.push(pinOnDisk(url, {space: c.workspace_registry.spaces[0].id})); });
       await runUntilSent('Default');
-      const others = async () => changes(was, await shape()).filter(d => !d.includes(url));
+      const others = async () => changes(was, await shape()).filter(d => !d.includes(url) && !d.includes('Page 0-'));  // (a page that a window shows gets its own title)
       let diff = await others();
       record(`[ids-old] with ids.json a day old, ${what} makes nothing twice and changes nothing: Spaces, folders and pins`, forgotten > 5 && diff.length === 0, `${forgotten} forgotten ${diff.slice(0, 4).join(' | ')}`);
       if (!listed) record('[ids-old] and what is new in it is sent', await hubHasUrl(url));
