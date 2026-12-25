@@ -790,13 +790,14 @@ const uiScenarios = {
     for (let n = 1; n <= 12; n++) await openTab(called(`Entry ${n}`));
     await until(() => rowOf(called('Entry 12')), 'the tabs are in the vault', 60000);
     await B.waitFor('Entry 1, on Study Mac', 60000);
-    await B.scrollList('Entry 1', 400);
-    const at = async () => (await B.elements('Entry 9, on Study Mac')).find(e => /Entry 9, on/.test(e.label ?? ''))?.frame.y, before = await at();
+    const at = async () => (await B.elements('Entry 9, on Study Mac')).find(e => /Entry 9, on/.test(e.label ?? ''))?.frame.y, top = await at();
+    await B.scrollList('Entry 1', 6);
+    const before = await at();
     await openTab(called('One more'));
     await until(async () => (await B.elements('tabs, expanded')).some(e => /, 1[5-9] tabs/.test(e.label ?? '')), 'B has the change', 60000).catch(() => {});
     await pause(1500);
     const after = await at();
-    record('place', 'the list stays where it was scrolled to', before !== undefined && Math.abs(before - after) <= 2, `${before} and ${after}`);
+    record('place', 'the list stays where it was scrolled to', before !== undefined && before !== top && Math.abs(before - after) <= 2, `${top}, scrolled to ${before}, then ${after}`);
   },
   async taken() {
     // B has the tabs now, and the Hub's computer asks for three of them at once.

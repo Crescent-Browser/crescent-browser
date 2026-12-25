@@ -38,7 +38,7 @@ export class AskingWindow {
     await until(() => { try { process.kill(pid, 0); return false; } catch { return true; } }, 'it ended', 20000).catch(() => { try { process.kill(pid, 'SIGKILL'); } catch {} });
   }
   async elements(query, id = this.id) { return (await this.cua('get_window_state', {pid: this.pid, window_id: id, query, include_screenshot: false, max_elements: 2000, full_output: true})).elements ?? []; }
-  async seen(text, id) { return (await this.elements(text, id)).find(e => (e.label ?? e.title ?? e.name ?? '').includes(text)); }
+  async seen(text, id) { return (await this.elements(text, id)).find(e => [e.label, e.title, e.name, e.description].some(t => (t ?? '').includes(text))); }
   waitFor(text, ms = 30000) { return until(() => this.seen(text), `it shows “${text}”`, ms, 400); }
   // Presses what is called so (a token of an earlier reading is refused by then).
   async press(name, id = this.id, more = {}) {
@@ -83,23 +83,28 @@ base.save(a)`, this.file(name), part, ...[w.bounds.x - main.bounds.x, w.bounds.y
   }
   // The row's menu, open: what is in it.
   async menuOf(title) {
-    const {frame: f} = await this.waitFor(`${title}, on ${this.other}`), {bounds: b} = (await this.cua('list_windows', {pid: this.pid})).windows.find(w => w.window_id === this.id);
+    await this.waitFor(`${title}, on ${this.other}`);
     await this.front();
-    await this.cua('right_click', {pid: this.pid, window_id: this.id, x: Math.round(f.x - b.x + 60), y: Math.round(f.y - b.y + 14)});
-    const items = await until(async () => { const list = (await this.elements('Copy Link')).concat(await this.elements('Archive on')).filter(e => e.role === 'AXMenuItem').map(e => e.label ?? e.title); return list.length ? [...new Set(list)] : null; }, 'the menu is open', 8000);
-    return items;
+    const shown = await this.cua('run_steps', {pid: this.pid, window_id: this.id, steps: [{tool: 'right_click', args: {name: `${title}, on ${this.other}`}}]});
+    if (!shown.ok) throw Error('the menu could not be opened');
+    return until(async () => {
+      const menu = (await this.cua('list_windows', {pid: this.pid})).windows?.find(w => w.layer === 101);
+      if (!menu) return null;
+      this.menu = menu.window_id;
+      const items = [];
+      for (const e of (await this.elements('', this.menu)).slice(1)) { if (e.role !== 'AXMenuItem') break; items.push(e.label ?? e.title); }
+      return items.length ? items : null;
+    }, 'the menu is open', 10000);
   }
   async choose(item, button) {
-    await this.press(item, this.id, {role: 'AXMenuItem'});
+    await this.press(item, this.menu, {role: 'AXMenuItem'});
     const question = await until(() => this.question(), 'the question is there', 10000);
     await this.press(button, question.window_id, {role: 'AXButton'});
     await until(async () => !(await this.question()), 'the question went', 10000);
   }
-  async scrollList(title, amount) {
-    const {frame: f} = await this.waitFor(`${title}, on ${this.other}`), {bounds: b} = (await this.cua('list_windows', {pid: this.pid})).windows.find(w => w.window_id === this.id);
+  async scrollList(title, notches) {
     await this.front();
-    await this.point(f.x + 60, f.y + 14);
-    await this.cua('scroll', {pid: this.pid, window_id: this.id, x: Math.round(f.x - b.x + 60), y: Math.round(f.y - b.y + 14), direction: 'down', amount: Math.round(amount / 40)});
+    await this.cua('run_steps', {pid: this.pid, window_id: this.id, steps: [{tool: 'scroll', args: {name: `${title}, on ${this.other}`, direction: 'down', amount: notches, delivery_mode: 'foreground'}}]});
     await pause(1200);
   }
   // A page of its own, in the background, through the debugger; and the Archive in its Library.
@@ -108,7 +113,7 @@ base.save(a)`, this.file(name), part, ...[w.bounds.x - main.bounds.x, w.bounds.y
     await cdp.send('Target.createTarget', {url, background: true});
     cdp.close();
   }
-  async archive() { await this.cua('hotkey', {pid: this.pid, window_id: this.id, keys: ['cmd', 'shift', 'l']}); await pause(1500); if (!(await this.seen('Archived Tabs'))) await this.press('Library').catch(() => {}); await this.press('Archived Tabs').catch(() => {}); }
+  async archive() { await this.press('Library'); await this.waitFor('Archived Tabs'); if (!(await this.seen('Filter Archived Tabs'))) await this.press('Archived Tabs'); await this.waitFor('Filter Archived Tabs'); }
   // The "×", and then that button of the question; without one the question is left open and returned.
   async ask(title, button) {
     await this.hover(title);
