@@ -382,6 +382,8 @@ SidebarDropTarget UpdateTabsDrop(views::View* region, const gfx::Point& point_in
                                  base::FunctionRef<bool(const views::View&)> dragging);
 // The drop of `tabs` at the place `plan` named: they are pinned or unpinned as the place is, then put there, together, in the order they had.
 void ApplyTabsDrop(std::vector<base::WeakPtr<tabs::TabInterface>> tabs, std::shared_ptr<const TabsDropPlan> plan);
+// QA only (sidebar_bench.cc): ApplyTabsDrop of `tab`, posted as the strip posts a drop: `today` to the top of Today, else last among the pins.
+void PostBenchDrop(tabs::TabInterface* tab, bool today);
 // `dragged`: the tabs being dragged; `dragging`: whether a view is one of them
 // (never a target).
 SidebarDropTarget UpdateSidebarDrop(views::View* region, const gfx::Point& point_in_screen, bool favorites,

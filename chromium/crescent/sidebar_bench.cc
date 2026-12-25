@@ -43,6 +43,7 @@
 #include "chrome/app/chrome_command_ids.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/browser_commands.h"
+#include "chrome/browser/ui/browser_window/public/browser_window_interface_iterator.h"
 #include "chrome/browser/ui/tabs/crescent_stash.h"
 #include "chrome/browser/ui/tabs/split_tab_metrics.h"
 #include "chrome/browser/ui/tabs/tab_strip_model_delegate.h"
@@ -181,6 +182,36 @@ std::vector<views::Textfield*> NameFields(views::View* view) {
   return fields;
 }
 
+views::View* FindByClass(views::View* view, std::string_view cls) {
+  if (std::string_view(view->GetClassName()) == cls) return view;
+  for (views::View* child : view->children())
+    if (views::View* found = FindByClass(child, cls)) return found;
+  return nullptr;
+}
+
+// Whether the strip draws its pinned list above Today's (its layer comes after), and how tall the pinned list is.
+base::DictValue StripState(views::View* root) {
+  base::DictValue out;
+  views::View* strip = root ? FindByClass(root, "TabStripView") : nullptr;
+  if (!strip || !strip->layer()) return out;
+  views::View* pinned = nullptr;
+  views::View* today = nullptr;
+  for (views::View* child : strip->children()) {
+    if (FindByClass(child, "PinnedTabContainerView")) pinned = child;
+    if (FindByClass(child, "UnpinnedTabContainerView")) today = child;
+  }
+  if (!pinned || !today || !pinned->layer() || !today->layer()) return out;
+  int pinned_at = -1, today_at = -1, at = 0;
+  for (const auto& layer : strip->layer()->children()) {
+    if (layer == pinned->layer()) pinned_at = at;
+    if (layer == today->layer()) today_at = at;
+    ++at;
+  }
+  out.Set("raised", pinned_at > today_at);
+  out.Set("pinned_h", FindByClass(pinned, "PinnedTabContainerView")->height());
+  return out;
+}
+
 // Watches a window's compositor from just before a measured action: the tab rows at the end of every main frame, when frames were
 // committed and started, and when each was presented (times in ms from the action).
 class FrameRecorder : public ui::CompositorObserver {
@@ -196,6 +227,7 @@ class FrameRecorder : public ui::CompositorObserver {
     frame.Set("kind", kind);
     frame.Set("t", Ms(base::TimeTicks::Now() - t0_));
     frame.Set("tabs", snapshot_.Run());
+    if (state_) frame.Set("strip", state_.Run());
     frames_.Append(std::move(frame));
   }
   void OnDidBeginMainFrame(ui::Compositor*) override {
@@ -204,6 +236,7 @@ class FrameRecorder : public ui::CompositorObserver {
   }
   // QA pictures (--crescent-sidebar-bench-frames): asked for at each main frame, with the time from the action.
   void SetGrab(base::RepeatingCallback<void(double)> grab) { grab_ = std::move(grab); }
+  void SetState(base::RepeatingCallback<base::DictValue()> state) { state_ = std::move(state); }
   void OnCompositingDidCommit(ui::Compositor*) override { committed_.Append(Ms(base::TimeTicks::Now() - t0_)); }
   void OnCompositingStarted(ui::Compositor*, base::TimeTicks start) override { started_.Append(Ms(start - t0_)); }
   void OnDidPresentCompositorFrame(ui::Compositor*, uint32_t, const gfx::PresentationFeedback& feedback) override {
@@ -229,6 +262,7 @@ class FrameRecorder : public ui::CompositorObserver {
   base::TimeTicks t0_;
   base::RepeatingCallback<base::ListValue()> snapshot_;
   base::RepeatingCallback<void(double)> grab_;
+  base::RepeatingCallback<base::DictValue()> state_;
   base::ListValue frames_, committed_, started_, presented_;
 };
 
@@ -255,6 +289,7 @@ class SidebarBench {
     base::WeakPtr<tabs::TabInterface> tab;
     int name_fields = -1;    // name fields still shown when the recording ends
     std::string name_after;  // the name the page in front goes by then (empty: its own title)
+    base::DictValue strip_end;
     int header_y = -1, folder_row_y = -1;  // screen: the lower edge of the header on top, the page's folder row, as the action begins
     std::unique_ptr<FrameRecorder> frames;  // the rows frame by frame, for a step that asks (Step::frames)
     bool frames_open = false;
@@ -462,6 +497,7 @@ class SidebarBench {
 
   // QA: --crescent-sidebar-bench-report-pins writes <out>.pins, the titles of the pinned pages, and does nothing else.
   void WritePinnedTitles() {
+    if (!window_) return;
     std::string titles;
     for (tabs::TabInterface* tab : *window_->GetTabStripModel())
       if (tab->IsPinned()) titles += base::UTF16ToUTF8(tab->GetContents()->GetTitle()) + "\n";
@@ -725,6 +761,7 @@ class SidebarBench {
           const std::string token = b->target_;
           for (int index = 0; index < model->count(); ++index)
             if (base::UTF16ToUTF8(model->GetWebContentsAt(index)->GetTitle()).find(token) != std::string::npos) {
+              b->target_tab_ = model->GetTabAtIndex(index)->GetWeakPtr();
               model->SetTabPinned(index, !model->IsTabPinned(index));
               return true;
             }
@@ -771,24 +808,98 @@ class SidebarBench {
           b->target_ = "t9999s0";
           return i % 2 == 1 || b->ActivateToken(b->target_);
         }, self), pin, true});
-    // Cmd+D while a name is being typed on the row: the name is saved, the field goes, and the row glides.
-    const auto rename = [self, pin](std::string name, std::string_view cls, std::string token) {
+    // Cmd+D while a name is being typed on the row: the name is saved, the field goes, and the row glides. The field is opened by a real double
+    // click on a row in view; a case whose row or field is missing fails (tools/pin-frames-report.mjs).
+    const auto rename = [self](std::string name, std::string_view cls, std::string_view kind, int min_width) {
       return Step{name, 1,
-          base::BindRepeating([](SidebarBench* b, std::string_view cls, std::string token, int) {
+          base::BindRepeating([](SidebarBench* b, std::string_view cls, std::string_view kind, int min_width, int) {
+            std::string token = b->VisibleToken(cls, kind, min_width);
             b->target_ = token;
-            if (!b->Hover(cls, token) || !b->Click(cls, token) || !b->window_ || !b->View()) return false;
-            auto* active = b->window_->GetTabStripModel()->GetActiveTab();
-            if (!active || !BeginRowRenameFor(active)) return false;
+            return !token.empty() && b->DoubleClick(cls, token);
+          }, self, cls, kind, min_width),
+          base::BindRepeating([](SidebarBench* b, int) {
+            if (!b->window_ || !b->View()) return false;
             auto fields = NameFields(b->View());
             if (fields.size() != 1) return false;
-            fields.front()->SetText(base::UTF8ToUTF16(token + " typed name"));
-            return true;
-          }, self, cls, token),
-          pin, true};
+            fields.front()->SetText(base::UTF8ToUTF16(b->target_ + " typed name"));
+            return chrome::ExecuteCommand(b->window_.get(), IDC_WINDOW_PIN_TAB);
+          }, self),
+          true};
     };
-    steps_.push_back(rename("rename:today", "TabView", TodayToken(0, 2)));
-    steps_.push_back(rename("rename:pin", "TabView", PinToken(0, 3)));
-    steps_.push_back(rename("rename:folder", "FolderPinButton", PinToken(0, 6)));
+    steps_.push_back(rename("rename:today", "TabView", " Bench today", 100));
+    steps_.push_back(rename("rename:pin", "TabView", " Bench pin", 100));
+    steps_.push_back(rename("rename:folder", "FolderPinButton", " Bench pin", 100));
+    // --- Faults an outside review found (crescent/row_glide.h, the layout manager, drops): each shows on a build without its fix.
+    const auto front = [self](std::string token) {
+      return base::BindRepeating([](SidebarBench* b, std::string token, int) {
+        b->target_ = token;
+        return b->ActivateToken(token);
+      }, self, token);
+    };
+    const auto drop = [self](std::string name, std::string token, bool today, int activate) {
+      return Step{name, 1,
+          base::BindRepeating([](SidebarBench* b, std::string token, int activate, int) {
+            b->target_ = token;
+            b->ActivateToken(TodayToken(0, activate));
+            return b->TabByToken(token) != nullptr;
+          }, self, token, activate),
+          base::BindRepeating([](SidebarBench* b, bool today, int) {
+            auto* tab = b->TabByToken(b->target_);
+            if (!tab) return false;
+            b->target_tab_ = tab->GetWeakPtr();
+            PostBenchDrop(tab, today);
+            return true;
+          }, self, today),
+          true};
+    };
+    steps_.push_back(drop("fault:drop_today", TodayToken(0, 2), false, 0));
+    steps_.push_back(drop("fault:drop_folder", PinToken(0, 6), true, 0));
+    steps_.push_back({"fault:reverse", 1, front(TodayToken(0, 3)),
+        base::BindRepeating([](SidebarBench* b, int) {
+          if (!b->window_ || !chrome::ExecuteCommand(b->window_.get(), IDC_WINDOW_PIN_TAB)) return false;
+          base::SingleThreadTaskRunner::GetCurrentDefault()->PostDelayedTask(
+              FROM_HERE, base::BindOnce([](base::WeakPtr<SidebarBench> bench) {
+                if (bench && bench->window_) chrome::ExecuteCommand(bench->window_.get(), IDC_WINDOW_PIN_TAB);
+              }, b->weak_.GetWeakPtr()), base::Milliseconds(80));
+          return true;
+        }, self), true});
+    steps_.push_back({"fault:second", 1, front(TodayToken(0, std::max(0, spec_.today - 1))),
+        base::BindRepeating([](SidebarBench* b, int) {
+          if (!b->window_ || !chrome::ExecuteCommand(b->window_.get(), IDC_WINDOW_PIN_TAB)) return false;
+          base::SingleThreadTaskRunner::GetCurrentDefault()->PostDelayedTask(
+              FROM_HERE, base::BindOnce([](base::WeakPtr<SidebarBench> bench) {
+                if (!bench || !bench->window_) return;
+                const int today = std::max(3, bench->spec_.today);
+                if (auto* tab = bench->TabByToken(TodayToken(0, today - 2))) {
+                  auto* model = bench->window_->GetTabStripModel();
+                  model->SetTabPinned(model->GetIndexOfTab(tab), true);
+                }
+              }, b->weak_.GetWeakPtr()), base::Milliseconds(60));
+          return true;
+        }, self), true});
+    steps_.push_back(command("fault:new_window", IDC_NEW_WINDOW));
+    steps_.push_back({"fault:windows", 1,
+        base::BindRepeating([](SidebarBench* b, int) {
+          if (!b->window_) return false;
+          b->target_ = TodayToken(0, 4);
+          ForEachCurrentBrowserWindowInterfaceOrderedByActivation([b](BrowserWindowInterface* other) {
+            if (other == b->window_.get() || other->GetType() != BrowserWindowInterface::TYPE_NORMAL) return true;
+            b->other_window_ = other->GetWeakPtr();
+            return false;
+          });
+          if (!b->other_window_ || !b->ActivateToken(b->target_)) return false;
+          auto* model = b->other_window_->GetTabStripModel();
+          model->delegate()->AddTabAt(GURL("data:text/html,<title>t8888s0 other</title>"), model->count(), true);
+          return true;
+        }, self),
+        base::BindRepeating([](SidebarBench* b, int) {
+          if (!b->window_ || !chrome::ExecuteCommand(b->window_.get(), IDC_WINDOW_PIN_TAB)) return false;
+          base::SingleThreadTaskRunner::GetCurrentDefault()->PostDelayedTask(
+              FROM_HERE, base::BindOnce([](base::WeakPtr<SidebarBench> bench) {
+                if (bench && bench->other_window_) chrome::ExecuteCommand(bench->other_window_.get(), IDC_WINDOW_PIN_TAB);
+              }, b->weak_.GetWeakPtr()), base::Milliseconds(80));
+          return true;
+        }, self), true});
     // A real key press (Cmd+D from outside) while the rows are recorded: the recording is long (--crescent-sidebar-bench-frames-ms).
     steps_.push_back({"key:wait", 1,
         base::BindRepeating([](SidebarBench* b, int) {
@@ -832,6 +943,40 @@ class SidebarBench {
     base::StringToInt(base::CommandLine::ForCurrentProcess()->GetSwitchValueASCII("crescent-sidebar-bench-frames-ms"), &ms);
     return ms > 0 ? ms : 900;
   }
+  base::DictValue CurrentStripState() {
+    base::DictValue out = StripState(View());
+    if (other_window_)
+      out.Set("other", StripState(BrowserView::GetBrowserViewForBrowser(other_window_.get())));
+    return out;
+  }
+  // The page whose title holds `token`, in this window.
+  tabs::TabInterface* TabByToken(const std::string& token) {
+    if (!window_) return nullptr;
+    for (tabs::TabInterface* tab : *window_->GetTabStripModel())
+      if (base::UTF16ToUTF8(tab->GetContents()->GetTitle()).find(token) != std::string::npos) return tab;
+    return nullptr;
+  }
+  // The first row of class `cls` wholly in view below the header kept on top, whose name holds `kind` and is at least `min_width`
+  // wide (a Favorites tile is narrow): its token; empty when there is none.
+  std::string VisibleToken(std::string_view cls, std::string_view kind, int min_width) {
+    const auto header = window_ ? SidebarHeaderBottomInScreen(window_.get()) : std::nullopt;
+    for (views::View* row : Rows(cls, kind)) {
+      if (row->width() < min_width || (header && row->GetBoundsInScreen().y() < *header)) continue;
+      return TokenIn(NameOf(row), kind);
+    }
+    return std::string();
+  }
+  // Two clicks, the second one the double click of the system (a rename in place).
+  bool DoubleClick(std::string_view cls, const std::string& token) {
+    if (!Click(cls, token)) return false;
+    auto* row = FindRow(cls, token);
+    if (!row) return false;
+    const gfx::Point point = Center(row);
+    Send(ui::EventType::kMousePressed, point, ui::EF_LEFT_MOUSE_BUTTON | ui::EF_IS_DOUBLE_CLICK);
+    Send(ui::EventType::kMouseReleased, point, ui::EF_LEFT_MOUSE_BUTTON | ui::EF_IS_DOUBLE_CLICK);
+    return true;
+  }
+
   // Puts the page whose title holds `token` in front without a click (a hidden sidebar has no row to click).
   bool ActivateToken(const std::string& token) {
     if (!window_) return false;
@@ -862,6 +1007,7 @@ class SidebarBench {
     p->next = std::move(next);
     TRACE_EVENT_INSTANT1("views", "Crescent.Bench.Sample", TRACE_EVENT_SCOPE_THREAD, "scenario", scenario);
     p->iteration = iteration;
+    target_tab_.reset();
     if (window_) {
       if (const auto y = SidebarHeaderBottomInScreen(window_.get())) p->header_y = *y;
       if (auto* active = window_->GetTabStripModel()->GetActiveTab())
@@ -877,6 +1023,9 @@ class SidebarBench {
             return rows;
           }, weak_.GetWeakPtr()));
       p->frames_open = true;
+      p->frames->SetState(base::BindRepeating([](base::WeakPtr<SidebarBench> bench) {
+        return bench ? bench->CurrentStripState() : base::DictValue();
+      }, weak_.GetWeakPtr()));
       const auto frames_dir = base::CommandLine::ForCurrentProcess()->GetSwitchValuePath("crescent-sidebar-bench-frames");
       if (!frames_dir.empty())
         p->frames->SetGrab(base::BindRepeating(&SidebarBench::GrabFrame, weak_.GetWeakPtr(), frames_dir,
@@ -889,7 +1038,8 @@ class SidebarBench {
     }
     p->handled = p->last_busy = base::TimeTicks::Now();
     p->target = target_;
-    if (window_)
+    if (target_tab_) p->tab = target_tab_;
+    else if (window_)
       if (auto* active = window_->GetTabStripModel()->GetActiveTab()) p->tab = active->GetWeakPtr();
     if (p->frames) p->frames->Snap("sync");
     if (!ok) {
@@ -925,6 +1075,7 @@ class SidebarBench {
               p->name_after = base::UTF16ToUTF8(PinName(p->tab->GetContents()));
             }
             if (bench && bench->View()) p->name_fields = static_cast<int>(NameFields(bench->View()).size());
+            if (bench) p->strip_end = bench->CurrentStripState();
             if (bench) bench->MaybeFinish(p, false);
           }, weak_.GetWeakPtr(), p),
           base::Milliseconds(FramesMs()));
@@ -1000,6 +1151,7 @@ class SidebarBench {
     sample.Set("target_pinned", p->target_pinned);
     sample.Set("name_fields", p->name_fields);
     sample.Set("header_y", p->header_y);
+    sample.Set("strip_end", std::move(p->strip_end));
     sample.Set("folder_row_y", p->folder_row_y);
     sample.Set("name_after", p->name_after);
     if (p->frames) sample.Set("recording", p->frames->Take());
@@ -1046,6 +1198,8 @@ class SidebarBench {
   std::set<std::string> opened_;
   std::vector<std::string> loaded_;
   std::string target_, folder_target_;
+  base::WeakPtr<tabs::TabInterface> target_tab_;  // the page an action is about, when it is not the one in front
+  base::WeakPtr<BrowserWindowInterface> other_window_;
   std::vector<Step> steps_;
   base::DictValue marks_, scenarios_;
   int account_tries_ = 0;

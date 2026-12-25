@@ -69,6 +69,7 @@
 #include "base/functional/bind.h"
 #include "base/i18n/rtl.h"
 #include "base/memory/weak_ptr.h"
+#include "base/task/sequenced_task_runner.h"
 #include "base/task/single_thread_task_runner.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/browser_window.h"
@@ -6139,6 +6140,17 @@ struct TabsDropPlan {
   RowPlace place;
   base::WeakPtr<tabs::TabInterface> before, after;
 };
+
+// QA only (sidebar_bench.cc): a drag by the line let go, applied as the strip applies it once the drag has ended (posted): `today`, the row
+// goes to the top of Today, else last among the Space's pins.
+void PostBenchDrop(tabs::TabInterface* tab, bool today) {
+  if (!tab) return;
+  auto plan = std::make_shared<TabsDropPlan>();
+  plan->today = today;
+  base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+      FROM_HERE, base::BindOnce(&ApplyTabsDrop, std::vector<base::WeakPtr<tabs::TabInterface>>{tab->GetWeakPtr()},
+                                std::shared_ptr<const TabsDropPlan>(std::move(plan))));
+}
 
 bool DropsByLine(const std::vector<tabs::TabInterface*>& dragged) {
   if (dragged.empty() || !dragged.front()) return false;

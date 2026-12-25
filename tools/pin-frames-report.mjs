@@ -92,6 +92,12 @@ function analyse(sample) {
 const out = [];
 for (const file of files) {
   const data = JSON.parse(readFileSync(file, 'utf8'));
+  // The rename cases are required: a row or a name field that was not there is a failure, not a case left out.
+  for (const [scenario, samples] of Object.entries(data.scenarios || {}))
+    if (scenario.startsWith('rename:') && samples.some(s => s.skipped)) {
+      console.error(`FAILED ${scenario}: the case did not run (${samples.map(s => s.skipped).filter(Boolean).join(', ')})`);
+      process.exitCode = 1;
+    }
   for (const [scenario, samples] of Object.entries(data.scenarios || {})) {
     const rows = [];
     for (const s of samples) {
@@ -104,7 +110,7 @@ for (const file of files) {
   }
 }
 
-if (asJson) { console.log(JSON.stringify(out, null, 1)); process.exit(0); }
+if (asJson) { console.log(JSON.stringify(out, null, 1)); process.exit(process.exitCode || 0); }
 for (const o of out) {
   console.log(`\n${o.file}  ${o.scenario}  (${JSON.stringify(o.spec)})`);
   for (const dir of ['even', 'odd']) {
