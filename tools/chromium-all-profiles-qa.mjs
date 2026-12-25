@@ -15,6 +15,7 @@ import {createServer as createHttpServer} from 'node:http';
 import {networkInterfaces, tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {setTimeout as pause} from 'node:timers/promises';
+import {connectCDP} from './chromium-cdp-client.mjs';
 import {findTestBrowser, launchTestBrowser} from './chromium-test-process.mjs';
 
 if (process.platform !== 'darwin' || !process.argv[2]) throw Error('Run on macOS with a browser binary.');
@@ -132,19 +133,24 @@ async function joinSecond() {
   log('B is here');
 }
 async function editB(list) {
-  const seen = async () => (await traceOf(files.traceB)).filter(e => e.event === 'qa-edits');
-  const before = (await seen()).length;
-  await writeFile(files.editsB, JSON.stringify(list));
-  await until(async () => (await seen()).length > before, 'B made the edit', 90000);
-  return (await seen()).at(-1).made;
+  const actions = list.filter(o => !['close-windows', 'open-window'].includes(o.op)).length;
+  const seen = (await answers(files.traceB, actions)).length;
+  await send(files.editsB, list);
+  await until(async () => (await answers(files.traceB, actions)).length > seen, 'B made the edit', 90000);
+  return (await answers(files.traceB, actions)).at(-1).made;
 }
-const editsSeen = async () => (await trace()).filter(e => e.event === 'qa-edits').length;
-// The edit, and that it was really made (a Profile with no window takes none: then the scenario did not happen, and says so).
+// A file of edits and operations is read by the browser at its next tick and removed: the next one waits for that, so that none is written over.
+async function send(file, list) {
+  await until(async () => !(await stat(file).catch(() => null)), 'the browser read the last edits', 90000, 250);
+  await writeFile(file, JSON.stringify(list));
+}
+// The edit, and that it was really made (a Profile with no window takes none: then the scenario did not happen, and says so). An operation (close-windows, open-window) answers with no actions.
+const answers = async (file, n) => (await traceOf(file)).filter(e => e.event === 'qa-edits' && e.edits === n);
 async function edit(list, ms = 90000) {
-  const seen = await editsSeen();
-  await writeFile(files.edits, JSON.stringify(list));
-  await until(async () => (await editsSeen()) > seen, 'the browser made the edit ' + JSON.stringify(list).slice(0, 120), ms);
-  const made = (await trace()).filter(e => e.event === 'qa-edits').at(-1).made;
+  const seen = (await answers(files.trace, list.length)).length;
+  await send(files.edits, list);
+  await until(async () => (await answers(files.trace, list.length)).length > seen, 'the browser made the edit ' + JSON.stringify(list).slice(0, 120), ms);
+  const made = (await answers(files.trace, list.length)).at(-1).made;
   if (made < list.length) throw Error(`the harness edit was not made (${made} of ${list.length}): ${JSON.stringify(list).slice(0, 160)}`);
 }
 const closedCount = async () => (await trace()).filter(e => e.event === 'qa-closed-windows').length;
@@ -173,7 +179,7 @@ async function quitBrowser() {
   return ended;
 }
 const prefsOf = async folder => JSON.parse(await readFile(join(profileDir, folder, 'Preferences'), 'utf8').catch(() => '{}')).crescent ?? {};
-async function opNoWait(list) { await writeFile(files.edits, JSON.stringify(list)); }
+async function opNoWait(list) { await send(files.edits, list); }
 // The folder of a Profile of the browser, by the Hub Profile it holds (read from the Preferences files).
 async function folderOfB(k) { return folderOf(k, profileDirB); }
 async function folderOf(k, root = profileDir) {
@@ -187,23 +193,40 @@ async function folderOf(k, root = profileDir) {
 async function stopBrowser() { await browser.stop(); await pause(1500); }
 async function killBrowser() { await browser.kill(); await pause(1500); }
 
-// ---- Today tabs: pages opened in each Profile as another app opens a link ----
-async function openPage(k, url) {
-  const child = spawn(binary, [`--user-data-dir=${profileDir}`, `--profile-directory=${lib[k].local}`, '--use-mock-keychain', '--headless=new', url], {stdio: 'ignore'});
-  const ended = await Promise.race([new Promise(r => child.once('exit', () => r(true))), pause(20000).then(() => false)]);
-  if (!ended) { child.kill('SIGKILL'); throw Error('opening a page did not hand it to the running browser'); }
+// ---- Today tabs: pages opened in each Profile, from a page of its own (a link opened in a new tab). A headless browser takes no second process's request, so it is asked of a page. ----
+async function pageTargets() {
+  try {
+    const [port, path] = (await readFile(join(profileDir, 'DevToolsActivePort'), 'utf8')).trim().split('\n');
+    const cdp = await connectCDP(`ws://127.0.0.1:${port}${path}`);
+    const list = (await cdp.send('Target.getTargets')).targetInfos.filter(t => t.type === 'page');
+    return {cdp, list};
+  } catch { return null; }
 }
 async function openTabs() {
-  try {
-    const [port] = (await readFile(join(profileDir, 'DevToolsActivePort'), 'utf8')).trim().split('\n');
-    const list = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json();
-    return list.filter(t => t.type === 'page' && t.url.startsWith(siteOrigin + '/today/')).map(t => t.url.slice(siteOrigin.length)).sort();
-  } catch { return []; }
+  const got = await pageTargets();
+  if (!got) return [];
+  got.cdp.close();
+  return got.list.filter(t => t.url.startsWith(siteOrigin + '/today/')).map(t => t.url.slice(siteOrigin.length)).sort();
 }
 const todayMade = [];
 async function makeTodayTabs(each = 3) {
-  for (let k = 0; k < 4; k++) for (let n = 0; n < each; n++) { const path = `/today/${k}/${n}`; todayMade.push(path); await openPage(k, siteOrigin + path); await pause(600); }
+  for (let k = 1; k < 4; k++) { await closeWindows(k); await openWindow(k); }  // (real windows, as the person has: the first pull's own are never shown)
+  const got = await pageTargets();
+  const contexts = [...new Set(got.list.map(t => t.browserContextId))];
+  for (const [c, context] of contexts.entries()) {
+    const target = got.list.find(t => t.browserContextId === context);
+    const {sessionId} = await got.cdp.send('Target.attachToTarget', {targetId: target.targetId, flatten: true});
+    for (let n = 0; n < each; n++) {
+      const path = `/today/${c}/${n}`;
+      await got.cdp.send('Runtime.evaluate', {expression: `window.open(${JSON.stringify(siteOrigin + path)}, '_blank', 'noopener')`, userGesture: true}, sessionId);
+      todayMade.push(path);
+      await pause(700);
+    }
+  }
+  got.cdp.close();
   await pause(5000);
+  const open = await openTabs();
+  record('setup', `Today tabs opened in ${contexts.length} Profiles`, contexts.length === 4 && todayMade.every(p => open.includes(p)), `${open.length} of ${todayMade.length}`);
 }
 async function todayCheck(scenarioName) {
   for (let k = 0; k < 4; k++) if (closedProfiles.has(k)) await openWindow(k);
@@ -299,7 +322,7 @@ async function compare(scenarioName, wait = 60000, profiles = [0, 1, 2, 3]) {
   }, wait, 2000);
   if (ok === null) record(scenarioName, 'A and the Hub agree on every Profile with a window', false, `missing here ${last.missingHere.length}, missing on the Hub ${last.missingOnHub.length}, different ${last.different.length}`);
   else record(scenarioName, 'A and the Hub agree on every Profile with a window', true, ok + ' s');
-  if (second) {
+  if (second && browserB) {
     const okB = await waited(async () => {
       const [{live}, state] = await Promise.all([hubLive(), lastStateB()]);
       if (!state) return false;
@@ -543,7 +566,7 @@ const scenarios = {
     await pause(1000);
     await closeWindows(1);
     await hubHas('two-computers', "A's pin and removal in a Profile it closed are on the Hub", live => !live.has(gone) && [...live.values()].some(n => urlOf(n) === url), 90000);
-    await writeFile(files.editsB, JSON.stringify([{op: 'open-window', profile: await folderOfB(1)}]));
+    await send(files.editsB, [{op: 'open-window', profile: await folderOfB(1)}]);
     await pause(8000);
     await openWindow(1);
     await compare('two-computers', 120000);

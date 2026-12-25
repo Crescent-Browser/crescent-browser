@@ -16,7 +16,8 @@ export const FAKE_ACCOUNT = {
   id: 'acct-welcome-qa', name: 'Welcome QA',
 };
 
-export async function startFakeAccounts({providers = []} = {}) {
+// `link`: a function that gives a Hub's pairing code. With it the account's library is on that Hub: a computer that asks to join (POST /api/link) is handed the code (GET /api/link/<id>).
+export async function startFakeAccounts({providers = [], link} = {}) {
   const account = FAKE_ACCOUNT;
   const hub = {role: 'none', initialized: false, ready: false, relationship: randomUUID(), hosting: 'personal'};
   const row = () => hub.role === 'none' ? {role: 'none', initialized: false, ready: false}
@@ -54,6 +55,11 @@ export async function startFakeAccounts({providers = []} = {}) {
         else if (!['lookup', 'claim', 'ready', 'initialized'].includes(body.action)) return json({}, 400);
         return json(row());
       }
+      if (link && path === '/api/link') {
+        assert.ok(known, 'link with an unknown token');
+        return req.method === 'POST' ? json({id: 'link-request-welcome-qa'}, 201) : json({requests: []});
+      }
+      if (link && path === '/api/link/link-request-welcome-qa') return json({code: await link()});
       if (path === '/api/auth/sign-out') { state.signOuts++; return json({success: true}); }
       return json({}, 404);
     } catch (error) {
