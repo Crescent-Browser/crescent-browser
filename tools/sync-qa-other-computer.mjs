@@ -70,7 +70,7 @@ const actions = {
 
 // ---- the tunnel: connections the PC keeps ready, each given to one connection of the test browser ----
 const ready = [], waiting = [];
-let door;  // the listener on 127.0.0.1, at the port the Hub has on the PC
+let door, doorAt = 0;  // the listener on 127.0.0.1, at the port the Hub has on the PC
 function join2(near, far) {
   for (const [a, b] of [[near, far], [far, near]]) { a.pipe(b); a.on('error', () => b.destroy()); a.on('close', () => b.destroy()); }
   far.write('go\n');
@@ -78,9 +78,12 @@ function join2(near, far) {
 }
 function pair() { while (ready.length && waiting.length) { const near = waiting.shift(); if (near.destroyed) continue; join2(near, ready.shift()); } }
 async function openDoor(at) {
-  if (door) return;
+  if (doorAt === at) return;
+  door?.close();  // (the Hub came back at another port: the connections kept ready for the old one lead nowhere)
+  for (const old of ready.splice(0)) old.destroy();
+  doorAt = at;
   door = createServer({pauseOnConnect: true}, near => { near.on('error', () => {}); waiting.push(near); pair(); });
-  await new Promise((done, fail) => { door.once('error', fail); door.listen(at, '127.0.0.1', done); });
+  await new Promise((done, fail) => { door.once('error', error => { doorAt = 0; fail(error); }); door.listen(at, '127.0.0.1', done); });
 }
 
 let heard = Date.now();
@@ -99,7 +102,7 @@ const server = createServer(socket => {
     clearTimeout(late);
     let hello;
     try { hello = JSON.parse(head.subarray(0, end)); } catch { return socket.destroy(); }
-    const given = Buffer.from(String(hello.secret ?? ''));
+    const given = Buffer.from(String(hello?.secret ?? ''));
     if (given.length !== secret.length || !timingSafeEqual(given, secret)) return socket.destroy();
     heard = Date.now();
     if (hello.kind === 'tunnel' && Number.isInteger(hello.port) && hello.port > 1023 && hello.port < 65536) {
@@ -119,8 +122,10 @@ const server = createServer(socket => {
 });
 let finishing;
 function finish() {
-  finishing ??= (async () => { server.close(); door?.close(); await actions.stop().catch(() => {}); console.log('ended'); process.exit(0); })();
+  finishing ??= (async () => { server.close(); door?.close(); await actions.stop().catch(() => {}); console.log('ended'); process.exit(); })();
 }
-for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, finish);
+for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(signal, finish);
+// The browser runs on its own: whatever ends this takes it along.
+for (const failure of ['uncaughtException', 'unhandledRejection']) process.on(failure, error => { console.error(error); process.exitCode = 1; finish(); });
 setInterval(() => { if (Date.now() - heard > 3600000) finish(); }, 60000);
 server.listen(Number(port), address, () => console.log(`waiting for the PC at ${address}:${port}; the run is in ${dir}`));
