@@ -235,6 +235,8 @@ Found LookFor(const Place& place, const std::string& id, std::string hub_profile
   }
   const auto shared = [&](const Profile* profile) { return folders.contains(profile->GetPath().BaseName().AsUTF8Unsafe()) == place.joined; };
   tabs::TabInterface* tab = nullptr;
+  std::map<std::string, int> identities;  // every tab's own identity -> how many tabs have it, in whatever Profile: a copy of a Profile's folder has the same ones
+  bool unsettled = false;                 // a tab of a Profile that has no id yet may be the one
   std::map<Profile*, bool> windows;  // Profile -> all its windows are there to be looked at
   ForEachCurrentBrowserWindowInterfaceOrderedByActivation([&](BrowserWindowInterface* window) {
     Profile* profile = window->GetProfile();
@@ -245,14 +247,16 @@ Found LookFor(const Place& place, const std::string& id, std::string hub_profile
       seen->second = seen->second && !window->IsDeleteScheduled() && !model->closing_all();
     }
     const std::string profile_id = phone_sync::ProfileSyncIdOf(profile->GetPrefs());
-    if (profile_id.empty()) return true;
     for (tabs::TabInterface* one : *model) {
-      if (ids->HubId(profile_id, TabArchiveIdentity(one->GetContents())) != id) continue;
-      ++found.has.count;
-      tab = one;
+      const std::string identity = TabArchiveIdentity(one->GetContents());
+      if (identity.empty()) continue;
+      ++identities[identity];
+      if (profile_id.empty()) unsettled = unsettled || id.ends_with("_" + identity);
+      else if (ids->HubId(profile_id, identity) == id) tab = one;
     }
     return true;
   });
+  if (tab) found.has.count = identities[TabArchiveIdentity(tab->GetContents())];
   Profile* profile = tab ? tab->GetBrowserWindowInterface()->GetProfile() : nullptr;
   if (!profile) {
     // Not open. Its Profile may only have no window now: the vault says which it is, or the id does ("<Profile>_<tab>").
@@ -262,7 +266,7 @@ Found LookFor(const Place& place, const std::string& id, std::string hub_profile
     }
   }
   const auto whole = windows.find(profile);
-  found.has.ready = profile && whole != windows.end() && whole->second && !ProfileIsRestoring(profile);
+  found.has.ready = profile && whole != windows.end() && whole->second && !unsettled && !ProfileIsRestoring(profile);
   if (found.has.count != 1) return found;
   BrowserWindowInterface* window = tab->GetBrowserWindowInterface();
   content::WebContents* contents = tab->GetContents();
