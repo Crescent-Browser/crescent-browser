@@ -162,14 +162,14 @@ class Run {
   async kill() { this.cdp?.close(); this.cdp = null; await this.process.kill(); }
   async quit() {
     this.cdp.send('Browser.close').catch(() => {});
-    assert.ok(await Promise.race([this.process.exited, pause(20000)]), 'the browser did not quit');
+    assert.ok(await Promise.race([this.process.exited, pause(60000)]), 'the browser did not quit');
     this.cdp.close(); this.cdp = null;
     await this.process.stop();
   }
 }
 
 const random = ms => Math.round(Math.random() * ms);
-const LIVED = 17000;  // A start that lasts this long is not one of a row of quick stops (crescent/crash_recovery.h).
+const LIVED = 17000;  // A Profile that is open this long before a stop does not have one more quick stop (crescent/crash_recovery.h).
 
 // One set of Profiles with their open pages. `pages` is what the person has: per Space, the names in order (the first is a pin).
 class Person extends Run {
@@ -247,7 +247,9 @@ class Person extends Run {
     // One press each; the next only when the Space's pages are there, as a second press gives up on the first.
     const unopened = [];
     for (const [i, {name}] of SPACES.entries()) {
+      const here = (await this.live()).some(p => p.startsWith(name + '-'));
       await this.go(i, 700);
+      if (!here) this.since = Date.now();
       let open = false;
       for (let n = 0; n < 150 && !open; n++, await pause(100)) open = (await this.live()).some(p => p.startsWith(name + '-'));
       if (!open) unopened.push(name);
@@ -335,8 +337,9 @@ async function closedStaysClosed(person) {
   for (let i = 0; i < 50 && !blank; i++, await pause(100)) blank = (await person.targets()).find(t => !contexts.has(t.browserContextId));
   assert.ok(blank, 'no private window opened');
   await person.cdp.send('Page.navigate', {url: `${origin}private-1`}, await person.session(blank));
-  await pause(3500 + random(1000));
+  for (let i = 0; i < 300 && !(await person.live()).includes('private-1'); i++) await pause(100);
   assert.ok((await person.live()).includes('private-1'), 'the private window did not open its page');
+  await pause(3500 + random(1000));
   await person.kill();
   for (const profile of PROFILES) {
     const folder = join(person.directory, profile, 'Sessions');

@@ -1111,7 +1111,7 @@ index 70e4f616b8..efb52b0a2f 100644
            (exit_type == ExitType::kCrashed ||
             exit_type == ExitType::kForcedShutdown));
 diff --git a/chrome/browser/sessions/exit_type_service.cc b/chrome/browser/sessions/exit_type_service.cc
-index 5b36888d9f..6661c68ab6 100644
+index 5b36888d9f..f298136f50 100644
 --- a/chrome/browser/sessions/exit_type_service.cc
 +++ b/chrome/browser/sessions/exit_type_service.cc
 @@ -4,6 +4,7 @@
@@ -1135,7 +1135,16 @@ index 5b36888d9f..6661c68ab6 100644
  
  namespace {
  
-@@ -204,9 +207,46 @@ ExitTypeService::ExitTypeService(Profile* profile)
+@@ -137,6 +140,8 @@ ExitTypeService::~ExitTypeService() {
+   if (!waiting_for_user_to_ack_crash_) {
+     SetCurrentSessionExitType(ExitType::kClean);
+   }
++  // Crescent: it did not crash, whether the person answered or not.
++  profile_->GetPrefs()->ClearPref(crescent::kQuickStopsPref);
+ }
+ 
+ // static
+@@ -204,9 +209,46 @@ ExitTypeService::ExitTypeService(Profile* profile)
                                    kPrefExitTypeCrashed);
    if (waiting_for_user_to_ack_crash_) {
      browser_tab_observer_ = std::make_unique<BrowserTabObserverImpl>(this);
