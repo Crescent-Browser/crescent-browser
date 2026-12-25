@@ -1480,7 +1480,7 @@ void WindowlessProfilesThatKeepPins() {
   Check(says_nothing({"\"spaces_removed\":true", registry, kept}), "one whose last Space was deleted on purpose is listed as before");
   // An import's library stays in the preferences for good; what counts is whether a page of it still waits to become a pin.
   const auto imported = [&](const std::string& id, bool made) {
-    return std::string("\"imported_library\":{\"version\":1,\"spaces\":[{\"id\":\"") + kHome + "\",\"name\":\"Home\"}],\"nodes\":[{\"id\":\"" + id + "\",\"kind\":\"tab\",\"category\":\"saved\",\"space_id\":\"" + kHome +
+    return std::string("\"imported_library\":{\"version\":1,\"spaces\":[{\"id\":\"") + kHome + "\",\"name\":\"Home\"}],\"nodes\":[{\"id\":\"" + id + "\",\"kind\":\"tab\",\"category\":\"saved\",\"parent_id\":\"\",\"source_key\":\"k\",\"space_id\":\"" + kHome +
            "\",\"url\":\"https://example.com/i\",\"title\":\"I\",\"openable\":true" + (made ? ",\"materialized\":true" : "") + "}]}";
   };
   const std::string page = "cccccccc-0000-4000-8000-000000000001";

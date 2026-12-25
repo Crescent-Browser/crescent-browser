@@ -1,17 +1,20 @@
 // Copyright 2026 Crescent Authors. MIT License.
 // macOS only. The computer that HOSTS the Hub, with a second Profile that has no window (docs/plans/all-profiles-sync.md, section 9): the real browser against a fixture accounts service on loopback, on throwaway data.
 // Set up as a Hub (Welcome, Free plan) with two Profiles; then: a Profile never opened in a run is told as it is; changes found only on its disk are told and nothing it lacks is removed; its files are not
-// rewritten; and a deletion made just before its last window closes is on the Hub at once.
+// rewritten; a deletion made just before its last window closes is on the Hub at once; a page put in a folder that is in the Hub's Trash goes to a live place; Settings says Synced only when it is; and a Profile
+// that was signed in to another account is no longer this Hub's until the person adds it.
 // Usage: node tools/chromium-all-profiles-hub-qa.mjs <browser binary>
 import {spawn} from 'node:child_process';
 import {randomUUID} from 'node:crypto';
 import {createServer} from 'node:http';
 import {mkdtemp, mkdir, readFile, readdir, rm, writeFile} from 'node:fs/promises';
+import {cp} from 'node:fs/promises';
 import {homedir, tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {setTimeout as pause} from 'node:timers/promises';
 import {findTestBrowser, ONLY_LOCAL_HOSTS} from './chromium-test-process.mjs';
 import {connectCDP} from './chromium-cdp-client.mjs';
+import {savedSession, startFakeAccounts} from './welcome-fake-accounts.mjs';
 
 if (process.platform !== 'darwin' || !process.argv[2]) throw Error('Run on macOS with a browser binary.');
 const binary = await findTestBrowser(process.argv[2]);
@@ -131,6 +134,56 @@ try {
   }
   record('a deletion made just before its Profile\'s last window closed is on the Hub within 15 s, 3 times', took.every(t => t !== null && t < 15), took.join(' '));
   record('nothing else went to the Trash', (await trashed()).length === trashBefore + 3, `${(await trashed()).length - trashBefore} more, 3 deleted`);
+
+  // ---- 4. a page in a folder that is in the Hub's Trash, found on the disk of a Profile with no window ----
+  await startOn(SECOND, ['Default', SECOND], [origin + '/again']);
+  await pause(15000);
+  await writeFile(editsFile, JSON.stringify({op: 'remove', type: 'folder', raw: docs}) + '\n');
+  await until(async () => !await has('folder', docs), 'the folder is deleted', 900);
+  await stop();
+  const late = randomUUID(), beside = randomUUID();
+  await editPrefs(SECOND, c => {
+    c.sidebar_folders = {version: 1, folders: [...(c.sidebar_folders?.folders ?? []), {id: docs, name: 'Docs', space_id: other, parent_id: ''}]};
+    c.kept_pins = [...c.kept_pins, {id: late, url: origin + '/late', title: 'Late', space: other, folder: docs}, {id: beside, url: origin + '/beside', title: 'Beside', space: other}];
+  });
+  await startOn('Default', ['Default']);
+  const lateTold = await waited(async () => await has('pin', late) && await has('pin', beside), 90000);
+  const place = (await live('pin')).find(n => n.id.endsWith('_' + late))?.p ?? '';
+  record('a page in a folder that is in the Trash is told at a live place, with no window', lateTold !== null && place.endsWith('_' + other), `${lateTold === null ? 'not told' : lateTold + ' s'}, under ${place.slice(-12)}`);
+
+  // ---- 5. what Settings says while a change holds still, and once it is sent ----
+  const linesOf = async folder => (await trace()).filter(e => e.event === 'profiles').map(e => e.lines.find(l => l.folder === folder)).filter(Boolean);
+  await until(async () => (await linesOf('Default')).at(-1)?.summary === 'Synced', 'the first Profile is synced', 900);
+  const seen = (await linesOf('Default')).length;
+  await writeFile(editsFile, JSON.stringify({op: 'remove', type: 'pin', raw: first[6].id}) + '\n');
+  await until(async () => !await has('pin', first[6].id), 'the deletion is on the Hub', 900);
+  await until(async () => (await linesOf('Default')).at(-1)?.summary === 'Synced', 'synced again', 900);
+  const said = (await linesOf('Default')).slice(seen).map(l => l.summary);
+  record('Settings does not say Synced while a change waits to be sent', said[0] === 'Syncing' && said.at(-1) === 'Synced', said.join(', '));
+  await stop();
+
+  // ---- 6. the second Profile is signed in to another account, something is added in it, and that account signs out ----
+  const theirs = await startFakeAccounts({account: {email: 'other-host-qa@example.invalid', password: 'synthetic-other-password', token: 'sessionTokenOtherHostQa1234567', id: 'acct-other-host-qa', name: 'Other host QA'}});
+  const saved = await savedSession(binary, await mkdtemp(join(dir, 'other-')), theirs), session = join(profile, SECOND, 'Crescent Cloud', 'session');
+  await theirs.close();
+  await mkdir(join(profile, SECOND, 'Crescent Cloud'), {recursive: true}); await cp(saved, session);
+  await startOn(SECOND, ['Default', SECOND]);
+  await pause(15000); await stop();
+  const theirPin = randomUUID(), mine = randomUUID();
+  await editPrefs(SECOND, c => { c.kept_pins = [...c.kept_pins, {id: theirPin, url: origin + '/theirs', title: 'Theirs', space: other}]; });
+  await rm(session, {force: true});
+  await editPrefs('Default', c => { c.kept_pins = [...c.kept_pins, {id: mine, url: origin + '/mine', title: 'Mine', space: home}]; });
+  const recordBefore = JSON.stringify((await told()).filter(n => n.id.startsWith((n.pr ?? '') + '_' ) || n.t === 'profile').map(n => [n.id, n.p, n.x ?? 0]).sort());
+  await startOn('Default', ['Default']);
+  const mineTold = await waited(() => has('pin', mine), 90000);
+  await pause(20000);
+  record('the Hub goes on for its own account\'s Profiles', mineTold !== null);
+  record('what was added under another account is not told to this Hub after it signed out', !await has('pin', theirPin));
+  const now = (await linesOf(SECOND)).at(-1);
+  record('Settings shows that Profile as only on this computer, with Add', now?.summary === 'Only on this computer' && now?.add === true, JSON.stringify(now ?? null));
+  const recordNow = JSON.stringify((await told()).filter(n => n.id.startsWith((n.pr ?? '') + '_' ) || n.t === 'profile').filter(n => !n.id.endsWith(mine)).map(n => [n.id, n.p, n.x ?? 0]).sort());
+  record('and nothing of it was removed or moved on the Hub', recordNow === recordBefore);
+  await stop();
 } catch (error) {
   record('the run went to its end', false, String(error.message ?? error).slice(0, 800));
 } finally {

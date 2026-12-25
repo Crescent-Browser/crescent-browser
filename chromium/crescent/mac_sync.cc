@@ -54,6 +54,7 @@
 #include "chrome/common/chrome_constants.h"
 #include "crescent/import_persistence.h"
 #include "crescent/prefs_on_disk.h"
+#include "crescent/profile_delete.h"
 #include "crescent/removal_ledger.h"
 #include "crescent/removal_prefs.h"
 #include "chrome/browser/ui/browser_commands.h"
@@ -4624,6 +4625,10 @@ void MacSync::ProcessQaEdits(std::string text) {
     }
     if (op == "add-profile-back") {  // Settings: Add beside a Profile that is only on this computer since it was signed in to another account
       AddProfileBack(StringOf(*edit, "profile"), /*host=*/false, nullptr);
+      continue;
+    }
+    if (op == "delete-profile") {  // as the person deletes it in Crescent's dialog, once they have confirmed
+      if (auto* manager = g_browser_process->profile_manager()) crescent::DeleteProfileAfterConfirmation(gfx::NativeWindow(), manager->user_data_dir().Append(base::FilePath::FromUTF8Unsafe(StringOf(*edit, "profile"))), base::DoNothing());
       continue;
     }
     if (op == "new-window" || op == "split-tabs") {
