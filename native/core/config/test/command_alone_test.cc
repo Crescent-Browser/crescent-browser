@@ -92,6 +92,20 @@ void TestKeys() {
   const Value keys = Parse("[all]\n\"Mod+K\" = \"user.a\"\n\"Mod+user.c\" = \"tab.archive\"\n[macos]\n\"Mod+J\" = { command = \"user.b\", priority = \"browser\" }\n").value;
   Check(NamesCommand(keys, "user.a") && NamesCommand(keys, "user.b"), "a key, in either of the ways to write one");
   Check(!NamesCommand(keys, "user.c") && !NamesCommand(keys, "user") && !NamesCommand(Value::MakeTable(), "user.a"), "and no other");
+
+  const Value file = ParseJsonc(R"({"commands": [null, 3, {"title": "no id"}, {"id": 4}, {"id": "user.a"}, {"id": "user.b", "title": "B", "url": "https://b.example/"}]})").value;
+  const std::vector<CommandEntry> local_ones = [&file] {
+    std::vector<CommandEntry> read = ResolveCommands(file).entries;
+    for (CommandEntry& entry : read) entry.local = true;
+    return read;
+  }();
+  Check(local_ones.size() == 1 && LocalCommandHere(&file, local_ones, "user.b") == LocalCommand::kUsed, "the entry of local/commands.jsonc that is in use");
+  Check(LocalCommandHere(&file, local_ones, "user.a") == LocalCommand::kNotUsed, "one with a mistake is not, and is there");
+  std::vector<CommandEntry> shared_ones = local_ones;
+  for (CommandEntry& entry : shared_ones) entry.local = false;
+  Check(LocalCommandHere(&file, shared_ones, "user.b") == LocalCommand::kNone && LocalCommandHere(nullptr, shared_ones, "user.b") == LocalCommand::kNone, "one of commands.jsonc is what is in use");
+  const auto none = [&local_ones](const Value& local, std::string_view id) { return LocalCommandHere(&local, local_ones, id) == LocalCommand::kNone; };
+  Check(none(file, "user.c") && none(file, "") && none(Value(), "user.a") && none(ParseJsonc(R"({"commands": {"id": "user.a"}})").value, "user.a") && LocalCommandHere(nullptr, {}, "user.a") == LocalCommand::kNone, "and nothing else does");
 }
 
 void TestLines() {
@@ -118,7 +132,7 @@ void TestLines() {
 
 // Every field that is there. One that is new stops this from compiling: then TestEveryField needs it too, and so does the card.
 void Fields(const CommandEntry& entry) {
-  [[maybe_unused]] const auto& [number, shipped, id, title, url, aliases, sites, uses_query, uses_page, kind, open, steps, argv, provider, timeout_s, notify, uses_title, local_only, inert, inert_code, status, secrets] = entry;
+  [[maybe_unused]] const auto& [number, shipped, local, id, title, url, aliases, sites, uses_query, uses_page, kind, open, steps, argv, provider, timeout_s, notify, uses_title, local_only, inert, inert_code, status, secrets] = entry;
   [[maybe_unused]] const auto& [open_url, path, in, in_set, space, open_query, open_page, open_title, open_local, open_inert, open_code, open_status] = open;
   for (const CommandStep& step : steps) {
     [[maybe_unused]] const auto& [step_kind, optional, command, step_open, step_argv, wait, wait_ms, mode, step_local, step_inert, step_code, step_status] = step;

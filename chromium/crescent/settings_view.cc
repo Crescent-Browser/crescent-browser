@@ -2674,7 +2674,7 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
     ObserveProfile(profile);
     QueueProfilesRefresh();
 #if !BUILDFLAG(IS_WIN)
-    SearchWordsMayBeKnown();
+    CommandsMayDiffer();
 #endif
   }
   void OnProfileAdded(const base::FilePath&) override { QueueProfilesRefresh(); }
@@ -2684,7 +2684,7 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
     saved_space_counts_.erase(path);
     QueueProfilesRefresh();
 #if !BUILDFLAG(IS_WIN)
-    SearchWordsMayBeKnown();  // no words of it are waited for any more
+    CommandsMayDiffer();  // no words of it are waited for any more
 #endif
   }
   void OnProfileWillBeDestroyed(Profile* profile) override {
@@ -3967,7 +3967,7 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
     const base::FilePath file = KeybindingsPath();
     if (file.empty()) return;
     base::ThreadPool::PostTaskAndReplyWithResult(FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_VISIBLE},
-                                                 base::BindOnce(&LookAtCommandPath, file, base::FilePath()),
+                                                 base::BindOnce(&LookAtCommandPath, file, base::FilePath(), std::string()),
                                                  base::BindOnce(&SettingsView::OpenKnownKeybindingsFile, weak_.GetWeakPtr()));
   }
   void OpenKnownKeybindingsFile(CommandPathFacts facts) {
@@ -4158,18 +4158,11 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
       if (control && control->HasFocus()) entry_sync_focused = id;
     }
     // A button of a command keeps it only while its own question is there: Return on what came into its place would install another command.
-    int64_t command_focused = 0;
-    int command_button = 0;
-    for (size_t i = 0; i < 2 * command_questions_.size(); ++i) {
-      const views::View* const control = moved ? nullptr : body_->GetViewByID(kEntrySyncCommandViewId + static_cast<int>(i));
-      if (!control || !control->HasFocus()) continue;
-      command_focused = command_questions_[i / 2];
-      command_button = static_cast<int>(i % 2);
-    }
+    const std::pair<int64_t, int> command_focused = moved ? std::pair<int64_t, int>() : FocusedCommand();
     if (const views::View* const more = moved ? nullptr : body_->GetViewByID(kEntrySyncMoreCommandsViewId); more && more->HasFocus()) entry_sync_focused = kEntrySyncMoreCommandsViewId;
-    command_questions_.clear();
-    search_words_loaded_.clear();
-    search_engines_watched_.clear();
+    commands_shown_.clear();
+    command_rows_ = 0;
+    FollowNothing();
     if (moved) commands_from_ = 0;
 #endif
     body_->RemoveAllChildViews();
@@ -4199,15 +4192,8 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
     if (tab_focused && shortcut_tabs_ && sub_ < shortcut_tabs_->children().size()) shortcut_tabs_->children()[sub_]->RequestFocus();
     if (views::View* const again = mode_focused ? body_->GetViewByID(kModeSettingViewId) : nullptr) again->RequestFocus();
 #if !BUILDFLAG(IS_WIN)
-    if (command_focused) {
-      const auto place = std::find(command_questions_.begin(), command_questions_.end(), command_focused);
-      entry_sync_focused = place == command_questions_.end() ? kEntrySyncSwitchViewId : kEntrySyncCommandViewId + 2 * static_cast<int>(place - command_questions_.begin()) + command_button;
-    }
-    if (entry_sync_focused) {
-      views::View* control = body_->GetViewByID(entry_sync_focused);
-      if (!control) control = body_->GetViewByID(kEntrySyncSwitchViewId);  // the question is gone
-      if (control) control->RequestFocus();
-    }
+    if (command_focused.first) entry_sync_focused = ControlOfCommand(command_focused);
+    if (entry_sync_focused) FocusEntrySync(entry_sync_focused);
 #endif
 #if BUILDFLAG(IS_MAC)
     if (move_focused && hosted_move_card_) {
@@ -4316,12 +4302,67 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
     for (Profile* const profile : manager->GetLoadedProfiles()) {
       TemplateURLService* const engines = profile && profile->IsRegularProfile() ? TemplateURLServiceFactory::GetForProfile(profile) : nullptr;
       if (!engines) continue;
-      if (!engines->loaded()) search_words_loaded_.push_back(engines->RegisterOnLoadedCallback(base::BindOnce(&SettingsView::SearchWordsMayBeKnown, weak_.GetWeakPtr())));
-      search_engines_watched_.push_back(std::make_unique<SearchEnginesWatch>(engines, base::BindOnce(&SettingsView::SearchWordsMayBeKnown, weak_.GetWeakPtr())));
+      if (!engines->loaded()) search_words_loaded_.push_back(engines->RegisterOnLoadedCallback(base::BindOnce(&SettingsView::CommandsMayDiffer, weak_.GetWeakPtr())));
+      search_engines_watched_.push_back(std::make_unique<SearchEnginesWatch>(engines, base::BindOnce(&SettingsView::CommandsMayDiffer, weak_.GetWeakPtr())));
     }
   }
-  void SearchWordsMayBeKnown() {
-    if (section_ == kPageAccount && !command_questions_.empty()) QueueSelect(kPageAccount);
+  // …and when a file of the config folder changes: a key, a menu, or local/commands.jsonc, of which the card says what it does with the id.
+  void FollowCommandFiles() {
+    if (ConfigService* const service = ConfigService::Get()) command_files_ = service->Subscribe(base::BindRepeating(&SettingsView::CommandsMayDiffer, weak_.GetWeakPtr()));
+  }
+  void FollowNothing() {
+    search_words_loaded_.clear();
+    search_engines_watched_.clear();
+    command_files_ = base::CallbackListSubscription();
+  }
+  // After the dispatch that said so, since what is followed is made anew.
+  void CommandsMayDiffer() {
+    if (section_ == kPageAccount && !commands_shown_.empty()) {
+      base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE, base::BindOnce(&SettingsView::UpdateCommands, weak_.GetWeakPtr()));
+    }
+  }
+  // Makes the rows of the commands again, where they are, and only when they would say something else. Nothing else of the page is touched, so its fields keep the focus and what was typed.
+  void UpdateCommands() {
+    views::View* const toggle = section_ == kPageAccount && !commands_shown_.empty() ? body_->GetViewByID(kEntrySyncSwitchViewId) : nullptr;
+    if (!toggle) return;
+    const sync::EntryView state = EntrySyncState();
+    FollowNothing();
+    if (CommandsNow(sync::EntryCommandsAsked(state)) == commands_shown_) {
+      FollowSearchWords();
+      FollowCommandFiles();
+      return;
+    }
+    const std::pair<int64_t, int> focused = FocusedCommand();
+    const views::View* const more = body_->GetViewByID(kEntrySyncMoreCommandsViewId);
+    const bool more_focused = more && more->HasFocus();
+    views::View* const card = toggle->parent()->parent();  // the switch is in a row of it
+    const size_t first = commands_from_row_;
+    for (size_t i = 0; i < command_rows_; ++i) card->RemoveChildViewT(card->children()[first].get());
+    const size_t below = card->children().size() - first;
+    SyncedCommands(card, state);  // at the end; what was below them goes there again
+    for (size_t i = 0; i < below; ++i) card->ReorderChildView(card->children()[first], card->children().size() - 1);
+    commands_from_row_ = first;
+    InvalidateLayout();
+    if (GetWidget()) GetWidget()->LayoutRootViewIfNecessary();
+    if (focused.first) FocusEntrySync(ControlOfCommand(focused));
+    else if (more_focused) FocusEntrySync(kEntrySyncMoreCommandsViewId);
+  }
+  // The question whose button has the focus, and which of its two it is; no question: none has.
+  std::pair<int64_t, int> FocusedCommand() const {
+    for (size_t i = 0; i < 2 * commands_shown_.size(); ++i) {
+      const views::View* const control = body_->GetViewByID(kEntrySyncCommandViewId + static_cast<int>(i));
+      if (control && control->HasFocus()) return {commands_shown_[i / 2].entry.question_id, static_cast<int>(i % 2)};
+    }
+    return {};
+  }
+  int ControlOfCommand(const std::pair<int64_t, int>& focused) const {
+    const auto place = std::ranges::find(commands_shown_, focused.first, [](const ShownCommand& shown) { return shown.entry.question_id; });
+    return place == commands_shown_.end() ? kEntrySyncSwitchViewId : kEntrySyncCommandViewId + 2 * static_cast<int>(place - commands_shown_.begin()) + focused.second;
+  }
+  void FocusEntrySync(int id) {
+    views::View* control = body_->GetViewByID(id);
+    if (!control) control = body_->GetViewByID(kEntrySyncSwitchViewId);  // the question is gone
+    if (control) control->RequestFocus();
   }
   void ShowMoreCommands(size_t from) {
     commands_from_ = from;
@@ -4335,30 +4376,55 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
       QueueSelect(kPageAccount);  // the card says it now
     }
   }
+  // A command that waits, and what its card says.
+  struct ShownCommand {
+    sync::EntryShown entry;
+    sync::EntryCommandCard card;
+    bool operator==(const ShownCommand&) const = default;
+  };
+  // Those of `asked` that the page shows, as things are now.
+  std::vector<ShownCommand> CommandsNow(const std::vector<sync::EntryShown>& asked) const {
+    const ConfigService* const service = ConfigService::Get();
+    const config::Value* const keys = service ? service->merged(config::kKeybindingsFileName) : nullptr;
+    const config::Value* const local = service ? service->merged(config::kLocalCommandsFileName) : nullptr;  // while the file is there
+    const config::CommandsResolved* const commands = service ? service->commands_resolved() : nullptr;
+    std::vector<ShownCommand> all;
+    const size_t from = commands_from_ < asked.size() ? commands_from_ : 0;
+    for (size_t i = from; i < std::min(asked.size(), from + static_cast<size_t>(kEntrySyncCommandsShown)); ++i) {
+      const sync::EntryShown& entry = asked[i];
+      const config::CommandWord word = WordInTheWay(entry);
+      all.push_back({entry, sync::CardOfEntryCommand(entry, word, keys && config::NamesCommand(*keys, entry.id),
+                                                     commands ? config::LocalCommandHere(local, commands->entries, entry.id) : config::LocalCommand::kNone, CommandSiteNormalizer())});
+    }
+    return all;
+  }
   // Commands that wait, each with all that it does and its own two buttons. What is written is what is read here (EntrySyncAnswer holds for these versions only).
   void SyncedCommands(views::View* card, const sync::EntryView& state) {
     const std::vector<sync::EntryShown> asked = sync::EntryCommandsAsked(state);
-    const ConfigService* const service = ConfigService::Get();
-    const config::Value* const keys = service ? service->merged(config::kKeybindingsFileName) : nullptr;
-    if (!asked.empty()) FollowSearchWords();
-    const size_t most = static_cast<size_t>(kEntrySyncCommandsShown);
+    if (!asked.empty()) {
+      FollowSearchWords();
+      FollowCommandFiles();
+    }
     if (commands_from_ >= asked.size()) commands_from_ = 0;  // those were answered
-    const size_t end = std::min(asked.size(), commands_from_ + most);
-    for (size_t i = commands_from_; i < end; ++i) {
-      const sync::EntryShown& entry = asked[i];
-      const config::CommandWord word = WordInTheWay(entry);
-      const sync::EntryCommandCard shown = sync::CardOfEntryCommand(entry, word, keys && config::NamesCommand(*keys, entry.id), CommandSiteNormalizer());
-      const int at = kEntrySyncCommandViewId + 2 * static_cast<int>(command_questions_.size());
-      command_questions_.push_back(entry.question_id);
+    commands_shown_ = CommandsNow(asked);
+    commands_from_row_ = card->children().size();
+    CommandRows(card, asked.size());
+    command_rows_ = card->children().size() - commands_from_row_;
+  }
+  void CommandRows(views::View* card, size_t asked) {
+    int at = kEntrySyncCommandViewId;
+    for (const auto& [entry, shown] : commands_shown_) {
       for (const std::string& line : shown.lines) Note(card, base::UTF8ToUTF16(line));
       if (!shown.take.empty()) {
         EntrySyncButton(Action(card, base::UTF8ToUTF16(shown.take_row), base::UTF8ToUTF16(shown.take), base::BindRepeating(&SettingsView::TakeSyncedCommand, weak_.GetWeakPtr(), entry)), at, {entry});
       }
       EntrySyncButton(Action(card, base::UTF8ToUTF16(shown.leave_row), base::UTF8ToUTF16(shown.leave), EntrySyncAnswer({entry}, /*use_here=*/true)), at + 1, {entry});
+      at += 2;
     }
-    if (asked.size() <= most) return;
-    const bool last = end == asked.size();
-    auto* more = Action(card, u"Commands " + base::NumberToString16(commands_from_ + 1) + u" to " + base::NumberToString16(end) + u" of the " + base::NumberToString16(asked.size()) + u" that wait.",
+    if (asked <= static_cast<size_t>(kEntrySyncCommandsShown)) return;
+    const size_t end = commands_from_ + commands_shown_.size();
+    const bool last = end == asked;
+    auto* more = Action(card, u"Commands " + base::NumberToString16(commands_from_ + 1) + u" to " + base::NumberToString16(end) + u" of the " + base::NumberToString16(asked) + u" that wait.",
                         last ? u"Show the first ones" : u"Show the next ones", base::BindRepeating(&SettingsView::ShowMoreCommands, weak_.GetWeakPtr(), last ? size_t{0} : end));
     more->SetID(kEntrySyncMoreCommandsViewId);
   }
@@ -7306,7 +7372,9 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
   size_t commands_from_ = 0;                // the first of the commands that wait which the page shows
   std::vector<base::CallbackListSubscription> search_words_loaded_;
   std::vector<std::unique_ptr<SearchEnginesWatch>> search_engines_watched_;
-  std::vector<int64_t> command_questions_;  // of the commands that wait, as the page shows them: EntryShown::question_id
+  base::CallbackListSubscription command_files_;  // while commands are shown
+  std::vector<ShownCommand> commands_shown_;  // the commands that wait, as the page shows them
+  size_t commands_from_row_ = 0, command_rows_ = 0;  // their rows in the card
 #endif
   std::u16string translation_status_;
   raw_ptr<views::Textfield> shortcut_search_ = nullptr;

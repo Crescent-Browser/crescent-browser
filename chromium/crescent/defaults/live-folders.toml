@@ -33,8 +33,8 @@
 # program that fails, times out or prints something else leaves the folder as it was and puts a warning mark on it. The program runs for at most 30 seconds.
 # The items are not sent to your other computers or your phone. Each computer runs the program itself.
 #
-# A local/live-folders.toml in the config folder is laid over this file by id, for the folders that belong to one computer. Crescent reads it today in `crescent config check`;
-# the browser itself does not read local/ files yet.
+# A local/live-folders.toml in the config folder is laid over this file by id, for the folders that belong to one computer. A table there replaces the one here
+# with the same id as a whole.
 #
 # Each line below is a comment that shows what a Live Folder looks like.
 

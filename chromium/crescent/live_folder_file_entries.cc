@@ -58,9 +58,9 @@ void LiveFolderFileEntries::SetResolvedForTesting(config::LiveFoldersResolved re
   if (Apply(resolved)) subscribers_.Notify();
 }
 
-base::FilePath LiveFolderFileEntries::DeclaringFile() const {
+base::FilePath LiveFolderFileEntries::DeclaringFile(const std::string& file) const {
   if (!service_ || service_->config_folder().empty()) return base::FilePath();
-  return service_->config_folder().AppendASCII(config::kLiveFoldersFileName);
+  return service_->config_folder().AppendASCII(file);
 }
 
 base::CallbackListSubscription LiveFolderFileEntries::Subscribe(base::RepeatingClosure callback) {
@@ -71,7 +71,7 @@ base::CallbackListSubscription LiveFolderFileEntries::Subscribe(base::RepeatingC
 void LiveFolderFileEntries::OnConfigFileChanged(const std::string& file, const config::Value&, const config::FileStatus&) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   if (file != config::kLiveFoldersFileName || !service_) return;
-  // The service resolved the file once, on its own sequence, before it told anyone. A file that does not parse keeps its last good tables (the service's value is that);
+  // The service resolved the file once, with local/live-folders.toml over it, on its own sequence, before it told anyone; a change of either comes here. A file that does not parse keeps its last good tables (the service's value is that);
   // an edit that changes nothing tells nobody.
   if (const config::LiveFoldersResolved* resolved = service_->live_folders_resolved()) {
     if (Apply(*resolved)) {

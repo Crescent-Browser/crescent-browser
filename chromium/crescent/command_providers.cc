@@ -25,9 +25,9 @@ class BrowserProvidersPlatform final : public CommandProvidersPlatform {
  public:
   const config::CommandEntry* FindEntry(const std::string& id) override { return CommandFileEntries::Get().Find(id); }
   std::string ProgramsRefusal() override { return ScriptRunner::Get().StartRefusal(); }
-  base::FilePath DeclaredIn() override {
+  base::FilePath DeclaredIn(const std::string& file) override {
     ConfigService* service = ConfigService::Get();
-    return service && !service->config_folder().empty() ? service->config_folder().AppendASCII(config::kCommandsFileName) : base::FilePath();
+    return service && !service->config_folder().empty() ? service->config_folder().AppendASCII(file) : base::FilePath();
   }
   uint64_t Run(ScriptRequest request, base::OnceCallback<void(ScriptResult)> done) override { return ScriptRunner::Get().Run(std::move(request), std::move(done)); }
   void Cancel(uint64_t run) override { ScriptRunner::Get().Cancel(run); }
@@ -148,7 +148,7 @@ void CommandProviders::Send(uint64_t ticket) {
   ScriptRequest request;
   request.kind = ScriptKind::kProvider;
   request.id = flight.entry_id;
-  request.declared_in = platform_->DeclaredIn();
+  request.declared_in = platform_->DeclaredIn(config::CommandFileOf(*entry));
   request.argv = filled.argv;
   request.secrets = entry->secrets;
   if (!entry->secrets.empty()) flight.secrets = SecretsGeneration();

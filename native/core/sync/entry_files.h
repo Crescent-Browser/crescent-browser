@@ -105,7 +105,7 @@ EntryWriteResult RemoveEntryFile(const fs::Folder& folder, const std::string& co
                                  const std::function<bool()>& keep_copy, const SetEntryAside& set_aside, const SaveEntryNotes& save_notes, EntryNotes* notes, const std::function<bool()>& still_wanted = nullptr,
                                  const MarkEntryFolder& mark = nullptr);
 
-// What commands.jsonc and local/commands.jsonc hold, as one short text to compare: another one when either has other bytes, came or went. What a menu entry starts is written there, so an entry that
+// What commands.jsonc and local/commands.jsonc hold, as one short text to compare: another one when either has other bytes, came or went, and when a linked local/ leads nowhere any more. What a menu entry starts is written there, so an entry that
 // was read with these commands is only sent while they are the same. A link is followed, as the browser follows it. Never empty.
 std::string EntryCommandFiles(const crescent_crypto* crypto, const std::string& config_folder);
 

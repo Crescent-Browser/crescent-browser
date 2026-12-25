@@ -50,6 +50,8 @@ namespace crescent::config {
 
 // The file this reads (loader.h's kKnownFiles has it too).
 inline constexpr char kLiveFoldersFileName[] = "live-folders.toml";
+// The same file for this computer only, laid over it by id (CombineLiveFolderFiles).
+inline constexpr char kLocalLiveFoldersFileName[] = "local/live-folders.toml";
 
 inline constexpr size_t kMaxLiveFolders = 50;
 inline constexpr size_t kMaxLiveFoldersWarnings = 20;
@@ -81,6 +83,7 @@ struct LiveFolderEntry {
   bool inert = false;       // the program is {path:name} and this computer has no such place: the entry waits (it is not a mistake)
   std::string inert_code;   // kInertNoPath when inert, else empty
   std::string status;       // for an inert entry: "choose a folder for `finance` on this computer"
+  std::string file = kLiveFoldersFileName;  // the file that declares it: this one, or kLocalLiveFoldersFileName
   bool operator==(const LiveFolderEntry&) const = default;
 };
 
@@ -92,9 +95,24 @@ struct LiveFoldersResolved {
   bool operator==(const LiveFoldersResolved&) const = default;
 };
 
-// Reads the merged live-folders.toml (the shipped default overlaid by the person's file; local/live-folders.toml already laid over it where the caller reads it). Never
+// Reads the merged live-folders.toml (the shipped default overlaid by the person's file). Never
 // fails. `context` is the one commands.jsonc reads its programs with: without it a {path:name} is inert with no warning, and with `check_places` it is a warning too.
 LiveFoldersResolved ResolveLiveFolders(const Value& merged, const CommandContext* context = nullptr);
+
+// live-folders.toml and local/live-folders.toml read together, by the one rule the browser and `crescent config check` share. `resolved` is the shared file with the local
+// one laid over it by id (OverlayEntries: a local table replaces the shared one as a whole, and comes after the shared ones that stay); each entry says which file
+// declares it, which is what the owner check of its program looks at. Each file says what is wrong with its own tables, also a shared table that is replaced (another
+// computer reads it). The limit of kMaxLiveFolders is judged on the two together, and a table past it is said by the file that writes it.
+struct LiveFoldersFileWarnings {
+  std::vector<std::string> warnings;  // at most kMaxLiveFoldersWarnings
+  size_t more_warnings = 0;
+};
+struct CombinedLiveFolders {
+  LiveFoldersResolved resolved;
+  LiveFoldersFileWarnings shared;
+  LiveFoldersFileWarnings local;
+};
+CombinedLiveFolders CombineLiveFolderFiles(const Value& shared, const Value& local, const CommandContext* context = nullptr);
 
 // ---- What a program prints ----
 

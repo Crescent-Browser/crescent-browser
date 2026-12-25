@@ -1,5 +1,47 @@
 # Implementation status — 2026-11-13
 
+## The browser reads all of `local/` (2026-12-25, `docs/plans/v0.2/files-and-rules.md` 0.4, branch `v0.2/local-overlays`)
+
+**`local/commands.jsonc`, `local/live-folders.toml` and `local/downloads.toml` count in the browser now, as `local/menus.toml`, `local/rules.toml` and `local/layout.toml` did.** The core is tested. **Nothing of the browser's part was compiled with Chromium, no smoke ran, and the live check never ran.** A syntax check against Chromium's own headers was clean for the changed sources and smokes, but not done for `command_bar.cc`, `settings_view.cc`, `download_rules.cc` and `live_folders.cc`. `packages/protocol/` and `crescent_sync.h` did not change.
+
+**What was built.**
+- **One result for both.** The browser and `crescent config check` lay each pair together with the same function: `CombineCommandFiles`, and new `CombineLiveFolderFiles` (`live_folders_map.h`) and `CombineDownloadFiles` (`downloads_map.h`). The last two were the check's own code; it calls them now, with the same words.
+- **`config_service.{h,cc}`.** The list of files that are read, the look at a linked `local/` and the pairs come from one rule (`HasLocalOverlay`), so no file can be left out. Each has its own status and its own last good entries. `downloads_resolved()` is new: the rules are resolved once, on the file sequence, and `download_rules.cc` no longer resolves them again.
+- **Which file declares a program.** `CommandEntry::local` (`CommandFileOf`), `LiveFolderEntry::file` and `DownloadRule::file` say it. The owner check looks at that file, `config-status.json` lists the program with it, and a refusal names it. In a chain it is the file of the entry that holds the step.
+- **Entry sync.** A command that only `local/commands.jsonc` has is a command that is here, so a menu entry that names it may arrive. A menu entry stays when its id starts a program with `local/` laid over. If that file has a mistake and nothing of it was read since the start, no menu entry that names a command of the person's is sent or taken: what the id does here is not known.
+- **The Add card** says what `local/commands.jsonc` does with the id (`LocalCommandHere`, from the entries in use): "This computer uses that one, whatever is in commands.jsonc.", or that its entry is not used and keeps the one of `commands.jsonc` from being used. When a file changes what a card says, only the rows of the commands are made again. The rest of the page keeps the focus and what was typed.
+- **The declaring file is part of what an entry is.** The same words in the other file are another entry: what was chosen in the bar just before is not run, a provider is asked again, and a Live Folder runs again and drops the answer it waited for. This is kept in memory only, so an update of Crescent causes no run of its own.
+- **A linked `local/` whose folder goes away during a pull** is not a deleted `local/commands.jsonc`: the menu entry is held until the folder is back, also when the file was read before. One that the others took out stays until then too.
+- **A menu entry that the others took out** is looked at again right before the write. When its command starts a program here by then, it stays. When the commands change while the copy is made, nothing is written and all is planned again.
+- **Add keeps to the limit of 200 commands for both files together.** An id in both counts once. Without room the card says that it could not be written, as for a full `commands.jsonc`.
+
+**Checks.**
+- `crescent_config_commands`, `_live_folders`, `_downloads`, `_command_alone`: the two files together, the file of each entry, whose warning is whose, the limits over both files, and that no local file changes nothing.
+- `crescent_cli`: the check says what it said, with two differences (below).
+- `crescent_sync_entry_hosts`: three computers with real files and a real Hub, where some have `local/commands.jsonc`.
+- `config_service_smoke`: the three files, each: appears, an entry with a mistake, a file that does not parse, an edit of the shared file, deleted; behind a linked `local/`; a key, a menu and a chain that name a local entry. **Not compiled.**
+- `commands_file_smoke`, `command_actions_smoke`, `command_providers_smoke`, `live_script_smoke`, `download_rules_smoke`, `config_entries_smoke`, `entry_sync_smoke`: the declaring file in each place, and what is sent. **Not compiled.**
+- `tests/local_menus_wiring_test.py` holds all six overlays.
+- `tools/chromium-local-overlays-live-smoke.mjs` (new, **never run**): a key for a local command, a replaced entry, an edit, a download rule, a Live Folder's program that runs and its item, and all of it back when the files are deleted.
+
+**What changed besides.**
+- `crescent config check` lists no file but `local/paths.toml` when `local/` itself leads nowhere. That one says it, as in the browser.
+- A swap of two rules in `downloads.toml` counts as a change of the file.
+- A download rule that names an app is held to its own file and to `local/paths.toml`, and the refusal names the right one with its folder.
+
+**Limits.**
+- **A local file with a mistake at the start of the browser** leaves the shared entries alone in use until it is fixed, as for the other overlays.
+- **A Live Folder whose program is `{path:name}`** waits in the browser, from either file, as before. Its check has no places.
+- **A chain and its two files.** An `open` step that would start a program is looked at before the first step, by the file that declares it: when others can write that file, nothing of the chain runs. A `run` step is refused at its own turn, after the steps before it. A chain whose other file can be written by others is not refused for that alone.
+- **A save that leaves the size, the times and the identity of a file as they were** is not seen by a folder event, for a `local/` file as for the shared ones. Behind a linked `local/` the look reads the text.
+- **A program that already waits for a free place in the runner** starts under the file that declared it when it was asked for, also when an equal local entry has come since.
+
+**To look at in a real build.**
+- the Add card with the new line, in light, dark and a narrow window;
+- the status line of Settings > Advanced with a mistake in each of the three files;
+- **Undo** in Changes of an edit in `local/commands.jsonc`;
+- a Live Folder that a local table replaces: it keeps its folder and runs the local program once.
+
 ## Entry sync: commands (2026-12-24, `docs/plans/v0.2/step-9.md` rows 9.1 to 9.3, branches `v0.2/entry-sync-commands-file`, `v0.2/entry-sync-commands-fixes` and `v0.2/entry-sync-commands-fixes2`)
 
 **The entries of `commands.jsonc` that open an address or run Crescent's own commands sync now, under the same switch, and each one waits for a click.** It is built on row 7. **The first branch was built with Chromium: it compiles, `config_entries_smoke` passes, and the live check passes in all 27 steps. The second and third branches, with the fixes of two reviews, were not built with Chromium yet.** Of `packages/protocol/`, only section 6.15 changed (its sentences for commands), with its vectors and the check in the JavaScript reference. `crescent_sync.h` did not change.
@@ -33,7 +75,7 @@
 - **A chain that names another command of the person's stays.**
 - **The words need every Profile to be open once**, as adding from a shared file does. Until then there is no **Add** for a command with an alias.
 - **The words are not looked at a third time** when the file is written, some seconds after the click.
-- **`local/commands.jsonc`** is not read by the browser yet. When it is, an entry there takes the place of the one with the same id, and the card has to say so.
+- **`local/commands.jsonc`** was not read by the browser yet. It is now, and the card says so (the section above).
 - **The home folder** is `HOME`, and on macOS also what the system says, each also with its links followed. So is what the system's list of users has for the account (`account_home.h`, shared with shared files). That is asked once in a run, on the config folder's sequence, and when it cannot be asked only the others count. If none is known, no command leaves, and those that arrive can still be added.
 - **A row that changes between the plan and the write** is written as the person agreed to it. The next pass asks about the new one, or removes it.
 - **An id that was misspelled in the file** is asked about as gone. Nothing is removed without the answer.

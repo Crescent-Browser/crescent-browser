@@ -954,6 +954,59 @@ void TheProgramsOfCommandsAndLiveFoldersAreListedTogether() {
   crescent::ScriptRunner::Get().SetAllowed(false);
 }
 
+// local/commands.jsonc: an entry only this computer has is offered, one with a shared id takes its place whole, each program is listed with the file that declares it and
+// held to that file's owner check, and without the file the shared entries are back.
+void TheCommandsOfThisComputer() {
+  World w;
+  const base::FilePath local = w.Config().AppendASCII("local/commands.jsonc");
+  Write(w.Commands(), R"({"commands": [
+    {"id": "user.board", "title": "Board", "url": "https://shared.example/", "aliases": ["bo"]},
+    {"id": "user.tool", "title": "Tool", "run": ["scripts/tool"]}]})");
+  crescent::ScriptRunner::Get().SetAllowed(false);
+  {
+    Attached attached(w.Options());
+    Check(Ids(Match("bo")) == "user.board" && Match("here").empty(), "the shared entries");
+    int notified = 0;
+    const base::CallbackListSubscription subscription = CommandFileEntries::Get().Subscribe(base::BindRepeating([](int* count) { ++*count; }, base::Unretained(&notified)));
+    Write(local, R"({"commands": [
+      {"id": "user.board", "title": "Here", "url": "https://local.example/"},
+      {"id": "user.mine", "title": "Mine", "run": ["scripts/mine"], "aliases": ["mi"]}]})");
+    Check(WaitUntil([&] { return Ids(Match("mi")) == "user.mine"; }), "an entry that only local/commands.jsonc has is offered: " + Ids(Match("mi")));
+    Check(notified == 1, "and who follows the entries is told once");
+    const config::CommandEntry* const board = CommandFileEntries::Get().Find("user.board");
+    Check(board && board->title == "Here" && board->url == "https://local.example/" && board->aliases.empty(), "the local entry with a shared id is used, with nothing of the shared one");
+    const auto file_of = [&w](const std::string& id) {
+      const std::optional<base::DictValue> listed = ProgramStatus(w, id);
+      const std::string* const file = listed ? listed->FindString("file") : nullptr;
+      return file ? *file : std::string("-");
+    };
+    Check(WaitUntil([&] { return file_of("user.mine") == "local/commands.jsonc"; }), "its program is listed with the file that declares it: " + file_of("user.mine"));
+    Check(file_of("user.tool") == "commands.jsonc", "and a shared one with the shared file: " + file_of("user.tool"));
+#if BUILDFLAG(IS_POSIX)
+    // Who may change which file: others can write local/commands.jsonc, so what it declares does not run. The shared file's program does.
+    const base::FilePath scripts = w.Config().AppendASCII("scripts");
+    for (const char* name : {"mine", "tool"}) {
+      Write(scripts.AppendASCII(name), "#!/bin/sh\nexit 0\n");
+      Check(base::SetPosixFilePermissions(scripts.AppendASCII(name), 0755), "a program");
+    }
+    for (const base::FilePath& folder : {w.Config(), scripts, local.DirName()}) Check(base::SetPosixFilePermissions(folder, 0755), "a folder only this user writes");
+    Check(base::SetPosixFilePermissions(w.Commands(), 0644) && base::SetPosixFilePermissions(local, 0666), "one file that others can write");
+    crescent::ScriptRunner::Get().SetAllowed(true);
+    CommandFileEntries::Get().DeclarePrograms();
+    const std::string refused = "local/commands.jsonc can be changed by other users of this computer, so its programs do not run";
+    Check(WaitUntil([&] { return Skipped(w, "user.mine") == refused; }), "its programs do not run, and the reason names the file: " + Skipped(w, "user.mine"));
+    Check(Skipped(w, "user.tool").empty(), "the shared file's program still does: " + Skipped(w, "user.tool"));
+    crescent::ScriptRunner::Get().SetAllowed(false);
+#endif
+    base::DeleteFile(local);
+    Check(WaitUntil([&] { return Ids(Match("bo")) == "user.board" && Match("mi").empty(); }), "without the file the shared entry is back, and the other is gone");
+    const config::CommandEntry* const again = CommandFileEntries::Get().Find("user.board");
+    Check(again && again->url == "https://shared.example/", "with its own address");
+    Check(WaitUntil([&] { return file_of("user.mine") == "-"; }), "and so is its program");
+  }
+  crescent::ScriptRunner::Get().SetAllowed(false);
+}
+
 // ---- The brief's examples, the shipped default, the browser's start ----
 
 void ShippedDefaultSetsNothing() {
@@ -1086,6 +1139,7 @@ int main(int argc, char** argv) {
   NewKindsAreRows();
   TheDeclaredProgramsFollowTheSwitchAndThePlaces();
   TheProgramsOfCommandsAndLiveFoldersAreListedTogether();
+  TheCommandsOfThisComputer();
   ShippedDefaultSetsNothing();
   StartBrowserServiceAttachesTheEntries();
   printf("commands file: %d checks, %d failures\n", g_checks, g_failures);

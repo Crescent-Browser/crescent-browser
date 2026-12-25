@@ -25,6 +25,7 @@ struct EntryListing {
   std::map<std::string, EntryHere> here;  // by row key: every entry of the kinds that sync, also one its reader refuses
   size_t warnings = 0;                    // everything the reader says about the file, also about what does not sync
   std::set<EntryKind> unread;             // kinds of which nothing can be said, because their section is no table: one that is missing in `here` is not gone
+  bool commands_known = true;             // false: kEntryUnknownCommand says only that the commands cannot be read now, and such an entry is not taken out
 };
 
 class EntryAdapter {

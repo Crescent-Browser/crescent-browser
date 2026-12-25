@@ -92,12 +92,12 @@ bool StartsAProgram(const base::FilePath& real, bool folder) {
 // Why a path that would start a program must not, whatever the switch says: what CheckProgram holds a `run` to (crescent/script_runner.cc), without the rules about
 // executing a file. `real` is the file that is opened, and `written` leads to it: the path as the entry writes it, with links on the way or not, or, when `alias`, the
 // Finder alias that points at it. `pointed` is set to whether it leads there by a link or an alias.
-std::string OpenedProgramRefusal(const base::FilePath& written, const base::FilePath& real, bool alias, const base::FilePath& declared_in, bool* pointed) {
+std::string OpenedProgramRefusal(const base::FilePath& written, const base::FilePath& real, bool alias, const base::FilePath& config_folder,
+                                 const std::string& file, bool* pointed) {
 #if BUILDFLAG(IS_POSIX)
   const uint32_t user = geteuid();
-  if (declared_in.empty()) return "the file that declares this program is not known";
-  const std::string declaring = DeclaringFileName(declared_in.DirName(), declared_in);
-  if (std::string refusal = config::DeclaringFileRefusal(declaring, GatherFileFactsWithFolders(declared_in), user); !refusal.empty()) return refusal;
+  if (config_folder.empty()) return "the file that declares this program is not known";
+  if (std::string refusal = config::DeclaringFileRefusal(file, GatherFileFactsWithFolders(config_folder.AppendASCII(file)), user); !refusal.empty()) return refusal;
   config::OpenedPath opened;
   opened.real = HookPathText(real);
   opened.file = GatherFileFactsWithFolders(real);
@@ -178,7 +178,7 @@ std::string AppProgramRefusal(const base::FilePath& app, const base::FilePath& p
 #endif
 }
 
-CommandPathFacts LookAtCommandPath(const base::FilePath& path, const base::FilePath& declared_in) {
+CommandPathFacts LookAtCommandPath(const base::FilePath& path, const base::FilePath& config_folder, const std::string& file) {
   CommandPathFacts facts;
   facts.real = base::MakeAbsoluteFilePath(path);  // every link followed; empty when there is nothing there
   base::File::Info info;
@@ -190,7 +190,7 @@ CommandPathFacts LookAtCommandPath(const base::FilePath& path, const base::FileP
   facts.folder = info.is_directory;
   facts.program = StartsAProgram(facts.real, facts.folder);
   if (!facts.program) return facts;
-  facts.skipped = OpenedProgramRefusal(path, facts.real, /*alias=*/false, declared_in, &facts.pointed);
+  facts.skipped = OpenedProgramRefusal(path, facts.real, /*alias=*/false, config_folder, file, &facts.pointed);
   // What follows reads the file to see what it points at, so only a file that passed is looked into.
   if (!facts.skipped.empty() || facts.folder) return facts;
 #if BUILDFLAG(IS_MAC)
@@ -209,11 +209,11 @@ CommandPathFacts LookAtCommandPath(const base::FilePath& path, const base::FileP
       return facts;
     }
     if (!StartsAProgram(target, pointed.is_directory)) return facts;  // a document or a folder: the alias itself is opened
-    facts.skipped = OpenedProgramRefusal(facts.real, target, /*alias=*/true, declared_in, &facts.pointed);
+    facts.skipped = OpenedProgramRefusal(facts.real, target, /*alias=*/true, config_folder, file, &facts.pointed);
     // The way from the alias to the program is held to a written path's rule: a link on it, in a folder others can write, could be pointed elsewhere.
     if (facts.skipped.empty()) {
       bool through_link = false;
-      facts.skipped = OpenedProgramRefusal(hop, target, /*alias=*/false, declared_in, &through_link);
+      facts.skipped = OpenedProgramRefusal(hop, target, /*alias=*/false, config_folder, file, &through_link);
     }
     facts.real = target;
     facts.folder = pointed.is_directory;
@@ -224,10 +224,10 @@ CommandPathFacts LookAtCommandPath(const base::FilePath& path, const base::FileP
   return facts;
 }
 
-std::vector<CommandPathFacts> LookAtCommandPaths(const std::vector<base::FilePath>& paths, const base::FilePath& declared_in) {
+std::vector<CommandPathFacts> LookAtCommandPaths(const std::vector<CommandPathAsked>& paths, const base::FilePath& config_folder) {
   std::vector<CommandPathFacts> facts;
   facts.reserve(paths.size());
-  for (const base::FilePath& path : paths) facts.push_back(LookAtCommandPath(path, declared_in));
+  for (const CommandPathAsked& asked : paths) facts.push_back(LookAtCommandPath(asked.path, config_folder, asked.file));
   return facts;
 }
 
@@ -263,6 +263,7 @@ CommandActions::~CommandActions() = default;
 
 CommandActions::Step CommandActions::StepOfEntry(const config::CommandEntry& entry) {
   Step step;
+  step.file = config::CommandFileOf(entry);
   switch (entry.kind) {
     case config::CommandKind::kUrl:
       step.kind = Step::Kind::kOpen;
@@ -301,6 +302,7 @@ bool CommandActions::ResolveSteps(const config::CommandEntry& entry, const std::
   for (const config::CommandStep& written : entry.steps) {
     ++number;
     Step step;
+    step.file = config::CommandFileOf(entry);  // unless the step names another entry (StepOfEntry)
     switch (written.kind) {
       case config::StepKind::kCommand: {
         if (config::FindCommand(written.command)) {
@@ -411,6 +413,7 @@ std::string CommandActions::Run(std::shared_ptr<CommandActionsHost> host, Comman
   // A chain's `open` paths, each with its step's number: all are looked at before the first step, so a chain that would be refused at one does nothing at all.
   std::vector<size_t> numbers;
   std::vector<base::FilePath> paths;
+  std::vector<CommandPathAsked> asked;
   if (chain) {
     for (size_t i = 0; i < job.steps.size(); ++i) {
       const Step& step = job.steps[i];
@@ -419,6 +422,7 @@ std::string CommandActions::Run(std::shared_ptr<CommandActionsHost> host, Comman
       if (!path.ok) continue;  // the step says why
       numbers.push_back(i + 1);
       paths.push_back(base::FilePath::FromUTF8Unsafe(path.path));
+      asked.push_back({paths.back(), step.file});
     }
   }
   const std::shared_ptr<CommandActionsHost> window = job.host;
@@ -429,7 +433,6 @@ std::string CommandActions::Run(std::shared_ptr<CommandActionsHost> host, Comman
   if (paths.empty()) {
     Next(id);
   } else {
-    std::vector<base::FilePath> asked = paths;
     window->LookAtPaths(std::move(asked), base::BindOnce(&CommandActions::PathsLooked, weak_.GetWeakPtr(), id, std::move(numbers), std::move(paths)));
   }
   return std::string();
@@ -536,7 +539,7 @@ std::string CommandActions::DoProgram(Job& job, const Step& step) {
   ScriptRequest request;
   request.kind = ScriptKind::kCommand;
   request.id = step.id.empty() ? job.entry.id : step.id;
-  request.declared_in = job.host->DeclaredIn();
+  request.declared_in = job.host->DeclaredIn(step.file);
   request.argv = filled.argv;
   request.secrets = step.secrets;
   request.timeout = step.timeout_s > 0 ? base::Seconds(step.timeout_s) : base::TimeDelta();
@@ -584,6 +587,7 @@ std::string CommandActions::DoOpen(Job& job, const Step& step) {
     const config::FilledPath path = config::FillOpenPath(step.open.path, job.host->Places());
     if (!path.ok) return path.problem;
     request.path = path.path;
+    request.file = step.file;
     return OpenAndWait(job, request);
   }
   std::string problem;

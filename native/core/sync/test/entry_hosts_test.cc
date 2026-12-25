@@ -22,6 +22,7 @@
 
 #include "native/core/config/commands_map.h"
 #include "native/core/config/jsonc.h"
+#include "native/core/config/loader.h"
 #include "native/core/config/toml.h"
 #include "native/core/fs/fs.h"
 #include "native/core/sync/entry_files.h"
@@ -50,7 +51,7 @@ using Kind = EntryTask::Kind;
 using Question = EntryStep::Question;
 using Strings = std::vector<std::string>;
 
-const char kSettings[] = "settings.toml", kRules[] = "rules.toml", kMenus[] = "menus.toml", kLayout[] = "layout.toml", kCommands[] = "commands.jsonc", kFocus[] = "modes/focus.toml", kDeep[] = "modes/deep.toml";
+const char kSettings[] = "settings.toml", kRules[] = "rules.toml", kMenus[] = "menus.toml", kLayout[] = "layout.toml", kCommands[] = "commands.jsonc", kLocalCommands[] = "local/commands.jsonc", kFocus[] = "modes/focus.toml", kDeep[] = "modes/deep.toml";
 
 void Put(const std::string& path, const std::string& text) {
   std::ofstream out(path, std::ios::binary | std::ios::trunc);
@@ -93,17 +94,27 @@ struct Computer {
   }
   void Restart() { hosts = std::make_unique<EntryHosts>(net->provider.table(), kept, EntryFileAdapters(config::PatternNormalizer(), config::SiteNormalizer())); }
   void Commands(const std::string& text) { commands = text; }
-  // Those of commands.jsonc once there is one, as the browser reads them again for every look.
+  // Those of commands.jsonc once there is one, with local/commands.jsonc over it, as the browser reads them again for every look.
   EntryCommands CommandsNow() const {
     EntryCommands now;
-    now.entries = config::ResolveCommands(config::ParseJsonc(There(kCommands) ? Text(kCommands) : commands).value).entries;
+    now.known = commands_known;
+    if (!commands_known) return now;
+    const auto read = [](const char* name, const std::string& text) {
+      config::LayerInput input;
+      input.name = name;
+      input.user.kind = config::UserRead::Kind::kContent;
+      input.user.text = text;
+      return config::LoadLayer(input);
+    };
+    const config::LayerOutput shared = read(kCommands, There(kCommands) ? Text(kCommands) : commands), local = read(kLocalCommands, There(kLocalCommands) ? Text(kLocalCommands) : "{}");
+    now.entries = config::CombineCommandFiles(shared.merged, shared.command_origins, local.merged, local.command_origins, config::SiteNormalizer(), nullptr).resolved.entries;
     now.ids = config::KeyIdsOf(now.entries);
     return now;
   }
   std::unique_ptr<EntryAdapter> AdapterOf(const std::string& file) const {
     if (file == kRules) return MakeRulesAdapter(config::PatternNormalizer());
     if (file == kLayout) return MakeLayoutAdapter(CommandsNow());
-    if (file == kCommands) return MakeCommandsAdapter(config::SiteNormalizer(), homes);
+    if (file == kCommands) return MakeCommandsAdapter(config::SiteNormalizer(), homes, config::ParseJsonc(There(kLocalCommands) ? Text(kLocalCommands) : "").value);
     if (file.starts_with(kEntryModesFolder)) return MakeModeAdapter(file.substr(6, file.size() - 11), config::PatternNormalizer());
     return file == kMenus ? MakeMenusAdapter(CommandsNow()) : MakeSettingsAdapter();
   }
@@ -308,6 +319,7 @@ struct Computer {
   std::function<void(const EntryTask&)> before;
   std::string write_problem;
   bool full = false;
+  bool commands_known = true;  // false: local/ leads nowhere
   bool copies = true;                     // of the file, before it is replaced
   bool no_answer = false, lands = false;  // to a write of commands.jsonc, and whether it was made all the same
   std::function<void()> before_write;  // between the last look at the notes and the write
@@ -678,6 +690,47 @@ void TestArrived() {
   Check(w[0].Arrived() == both, "without the notes every row counts as arrived");
   w.All();
   Check(w[0].Arrived() == both, "and still does when all is in step");
+}
+
+// Another computer takes a row out. After this one looked at the menu, and before it writes, local/commands.jsonc makes the command of the row a program here.
+void TestAProgramBeforeTheWrite() {
+  World w;
+  w[0].Save(kMenus, kMenu);
+  w.All();
+  const std::string arrived = w[1].Text(kMenus);
+  w[0].Save(kMenus, "[menu.work]\ntitle = \"Work\"\n");
+  w[0].Run();
+  w[0].Say(Question::kGone, EntryKind::kMenu, true);
+  w[0].Run();
+  int times = 0;
+  w[1].before = [&](const EntryTask& task) {
+    if (task.kind == Kind::kWrite && task.file == kMenus && times++ == 0) w[1].Save(kLocalCommands, R"({"commands": [{"id": "user.docs", "title": "Docs", "run": ["/usr/bin/true"]}]})");
+  };
+  w.All();
+  Check(times > 0 && w[1].Text(kMenus) == arrived && w[1].ReasonOf("cfg.menu.work.docs") == kEntryProgramStays, "the row stays, and it is said why: " + w[1].ReasonOf("cfg.menu.work.docs"));
+  w[1].before = nullptr;
+  w.Rests("a removal that is held at the write");
+  w[1].Remove(kLocalCommands);
+  w.All();
+  Check(!Has(w[1].Text(kMenus), "docs"), "and goes once it is a page again");
+}
+
+// The same while local/ leads nowhere.
+void TestARemovalWaitsForTheCommands() {
+  World w;
+  w[0].Save(kMenus, kMenu);
+  w.All();
+  const std::string arrived = w[1].Text(kMenus);
+  w[1].commands_known = false;
+  w[0].Save(kMenus, "[menu.work]\ntitle = \"Work\"\n");
+  w[0].Run();
+  w[0].Say(Question::kGone, EntryKind::kMenu, true);
+  w.All();
+  Check(w[1].Text(kMenus) == arrived && w[1].ReasonOf("cfg.menu.work.docs") == kEntryUnknownCommand, "the row stays: " + w[1].ReasonOf("cfg.menu.work.docs"));
+  w.Rests("a removal that waits for the commands");
+  w[1].commands_known = true;
+  w.All();
+  Check(!Has(w[1].Text(kMenus), "docs"), "and goes when they are known");
 }
 
 // ============================================================================
@@ -1183,7 +1236,7 @@ void Press(Computer& computer, const std::string& key, bool use_here) {
 }
 Strings CardLines(const Computer& computer, const std::string& key, const config::CommandWord& word = {}, bool key_here = false) {
   const std::vector<EntryShown> cards = CardFor(computer, key);
-  return cards.empty() ? Strings() : CardOfEntryCommand(cards.front(), word, key_here, config::SiteNormalizer()).lines;
+  return cards.empty() ? Strings() : CardOfEntryCommand(cards.front(), word, key_here, config::LocalCommand::kNone, config::SiteNormalizer()).lines;
 }
 // Both have the command, and a person said so on the second one.
 void BothHave(World* w, const Strings& entries) {
@@ -1381,6 +1434,25 @@ void TestCommandPresses() {
     w.All();
     Check(Has(w[1].Text(kCommands), "docs.example"), "a new one is");
   }
+  {  // The room is that of commands.jsonc and local/commands.jsonc together.
+    World w;
+    w[0].Save(kCommands, FileOf({DocsAt("docs.example")}));
+    Strings entries;
+    for (size_t i = 0; i < config::kMaxCommandEntries; ++i) entries.push_back(R"({"id": "user.run)" + std::to_string(i) + R"(", "title": "R", "run": ["/usr/bin/true"]})");
+    w[1].Save(kCommands, FileOf({}));
+    w[1].Save(kLocalCommands, FileOf(entries));
+    w.All();
+    Press(w[1], kDocs, false);
+    w.All();
+    Check(w[1].Text(kCommands) == FileOf({}) && w[1].writes.empty() && CardFor(w[1], kDocs).front().reason == kEntryTooMany && Has(CardLines(w[1], kDocs).back(), "It could not be written here."),
+          "the local commands have all the room" + Shown(CardLines(w[1], kDocs)));
+    entries.pop_back();
+    w[1].Save(kLocalCommands, FileOf(entries));
+    w.All();
+    Press(w[1], kDocs, false);
+    w.All();
+    Check(Has(w[1].Text(kCommands), "docs.example"), "and with one less it is added");
+  }
   {  // Left out, and the notes are lost: it is asked, and never taken.
     World w;
     w[0].Save(kCommands, FileOf({DocsAt("docs.example")}));
@@ -1390,7 +1462,7 @@ void TestCommandPresses() {
     stdfs::remove(w[1].root + "/notes.json");
     w.All();
     Check(!w[1].There(kCommands) && Waiting(w[1]).size() == 1, "without the notes it is asked again" + Shown(Waiting(w[1])));
-    Check(CardOfEntryCommand(CardFor(w[1], kDocs).front(), {}, false, {}).take == "Add", "and it is not said that it was here");
+    Check(CardOfEntryCommand(CardFor(w[1], kDocs).front(), {}, false, config::LocalCommand::kNone, {}).take == "Add", "and it is not said that it was here");
   }
 }
 
@@ -1518,7 +1590,7 @@ void TestCommandsThatCannotGo() {
     w[0].Save(kCommands, FileOf({DocsAt("next.example")}));
     w[1].Save(kCommands, FileOf({R"({"id": "user.docs", "title": "Docs", "url": "https://docs.example/?at=/Users/me/x"})"}));
     w.All();
-    Check(Waiting(w[1]) == Strings{"docs arrived"} && CardOfEntryCommand(CardFor(w[1], kDocs).front(), {}, false, {}).leave == "Leave it as it is", "it can be left, and not offered to the others");
+    Check(Waiting(w[1]) == Strings{"docs arrived"} && CardOfEntryCommand(CardFor(w[1], kDocs).front(), {}, false, config::LocalCommand::kNone, {}).leave == "Leave it as it is", "it can be left, and not offered to the others");
     Check(Has(Shown(CardLines(w[1], kDocs)), "Holds the path of your home folder") && !Has(Shown(CardLines(w[1], kDocs)), "could not be written"), "and says why" + Shown(CardLines(w[1], kDocs)));
     const size_t sent = w[1].sent.size();
     Press(w[1], kDocs, true);
@@ -1537,7 +1609,7 @@ void TestCommandsThatCannotGo() {
     w[0].Say(Question::kGone, EntryKind::kCommand, true);
     w.All();
     Check(Waiting(w[1]) == Strings{"docs arrived"}, "it is asked" + Shown(Waiting(w[1])));
-    const EntryCommandCard card = CardOfEntryCommand(CardFor(w[1], kDocs).front(), {}, false, {});
+    const EntryCommandCard card = CardOfEntryCommand(CardFor(w[1], kDocs).front(), {}, false, config::LocalCommand::kNone, {});
     Check(card.take == "Remove" && card.leave == "Leave it as it is" && Has(card.lines.front(), "was removed on your other computers") && Has(Shown(card.lines), "Holds the path of your home folder"), "it can be removed or left" + Shown(card.lines));
     const size_t sent = w[1].sent.size();
     Press(w[1], kDocs, leave);
@@ -1695,9 +1767,13 @@ void TestCommandCards() {
   entry.question = Question::kArrived;
   entry.record_value = R"({"aliases":["d"],"title":"Docs","url":"https://docs.example/"})";
   const config::SiteNormalizer sites = [](std::string_view text) { return std::optional<std::string>(text.starts_with("www.") ? text.substr(4) : text); };
-  const auto card = [&](Taken taken = Taken::kNo, bool key = false) { return CardOfEntryCommand(entry, {taken, taken == Taken::kNo ? "" : "d"}, key, sites); };
+  const auto card = [&](Taken taken = Taken::kNo, bool key = false, config::LocalCommand local = config::LocalCommand::kNone) { return CardOfEntryCommand(entry, {taken, taken == Taken::kNo ? "" : "d"}, key, local, sites); };
+  constexpr config::LocalCommand kUsed = config::LocalCommand::kUsed;
+  const std::string local_line = "local/commands.jsonc here has a command with this id. This computer uses that one, whatever is in commands.jsonc.";
   Check(card().take == "Add" && card().leave == "Leave it out" && card().lines.size() == 4, "a new one");
   Check(card(Taken::kNo, true).lines.back() == "keybindings.toml here has a key for it.", "a key here for its name");
+  Check(!Has(Shown(card().lines), "local/") && card(Taken::kNo, true, kUsed).lines.back() == local_line && card(Taken::kNo, false, kUsed).take == "Add", "a command of local/commands.jsonc with its id, which is used");
+  Check(card(Taken::kNo, false, config::LocalCommand::kNotUsed).lines.back() == "local/commands.jsonc here has a command with this id that is not used. While it is there, the one in commands.jsonc is not used either.", "and one that is not");
   Check(card(Taken::kSearch).lines.back() == "It answers to d, which is the word of a search engine here, so it cannot be written here.", "a word of a search engine");
   Check(card(Taken::kOther).lines.back() == "It answers to d, and so does something else here, so it cannot be written here.", "another word");
   Check(Has(card(Taken::kNotKnown).lines.back(), "Crescent does not know yet"), "words that are not known");
@@ -1715,6 +1791,7 @@ void TestCommandCards() {
   Check(card().take == "Use the others’" && card().leave == "Use this computer’s" && Has(card().leave_row, "Each asks") && card().lines == Strings{"“Docs” (user.docs) is different on this computer and on your others. Here:", "Called Docs", "Opens https://old.example/ where a typed page opens", "On your other computers:", "Called Docs", "Opens https://docs.example/ where a typed page opens", "Answers to d"}, "both changed");
   entry.record_value.clear();
   Check(!EntryCommandOf(entry, sites) && card(Taken::kSearch).take == "Use the others’" && Has(card().lines.front(), "is deleted on your other computers, and was changed here"), "deleted there: no word stands in the way");
+  Check(card(Taken::kNo, false, kUsed).lines.back() == local_line, "and it is said of a command that is deleted there: what is used here does not change");
   entry.record_value = R"({"title":"Docs","url":"https://docs.example/"})";
   entry.question = Question::kGone;
   entry.value.clear();
@@ -1759,6 +1836,38 @@ void TestCommandsAndMenus() {
   w.All();
   Check(w[1].ReasonOf("cfg.menu.docs") == kEntryNamesProgram && !Has(w[1].Text(kMenus), "The docs") && !w.SentAnything("usr"), "nothing that arrives names a program here");
   w.Rests("a program behind a menu entry");
+}
+
+// local/commands.jsonc: it never leaves, and what it says is what an id does here.
+void TestLocalCommands() {
+  const std::string here = R"({"commands": [{"id": "user.here", "title": "Here", "url": "https://only-here.example/"}]})";
+  World w(3);
+  w[0].Save(kLocalCommands, here);
+  w[1].Save(kLocalCommands, here);
+  w[0].Save(kMenus, "[menu.here]\ncommand = \"user.here\"\n");
+  w.All();
+  Check(w[0].Synced("cfg.menu.here") && w[1].Synced("cfg.menu.here") && Has(w[1].Text(kMenus), "user.here"), "an entry that names a command of local/ is sent, and arrives where local/ has one too");
+  Check(w[2].ReasonOf("cfg.menu.here") == kEntryUnknownCommand && !Has(w[2].Text(kMenus), "user.here"), "and waits where there is none");
+  Check(!w.SentAnything("only-here") && Waiting(w[1]).empty() && Waiting(w[2]).empty(), "the command itself is not sent, and nobody is asked about it");
+  w.Rests("commands of local/");
+  w[2].Save(kLocalCommands, here);
+  w.All();
+  Check(w[2].Synced("cfg.menu.here"), "until there is one");
+
+  // A page in commands.jsonc that local/ makes a program: what names it is not sent, though everybody could read it.
+  w[0].Save(kLocalCommands, FileOf({kDocsProgram}));
+  w[0].Save(kMenus, w[0].Text(kMenus) + "\n[menu.docs]\ncommand = \"user.docs\"\n");
+  w.All();
+  Check(w[0].ReasonOf("cfg.menu.docs") == kEntryNamesProgram && !w.SentAnything("usr") && !Has(w[1].Text(kMenus), "user.docs"), "a page that is a program here");
+  // And one that is sent by somebody else is not written here: it would start it.
+  w[1].Save(kMenus, w[1].Text(kMenus) + "\n[menu.theirs]\ncommand = \"user.docs\"\n");
+  w.All();
+  Check(w[0].ReasonOf("cfg.menu.theirs") == kEntryNamesProgram && !Has(w[0].Text(kMenus), "theirs") && w[2].Synced("cfg.menu.theirs"), "nor is one that comes from a computer where it is a page");
+  w.Rests("a program of local/");
+  // Without the file the page is back.
+  w[0].Remove(kLocalCommands);
+  w.All();
+  Check(w[0].Synced("cfg.menu.docs") && w[0].Synced("cfg.menu.theirs") && Has(w[1].Text(kMenus), "menu.docs"), "the shared page is what counts again");
 }
 
 // ============================================================================
@@ -1963,6 +2072,8 @@ int main(int argc, char** argv) {
   TestHeld();
   TestParents();
   TestArrived();
+  TestAProgramBeforeTheWrite();
+  TestARemovalWaitsForTheCommands();
   TestMany();
   TestWords();
   TestLayout();
@@ -1983,6 +2094,7 @@ int main(int argc, char** argv) {
   TestCommandsThatChangeKind();
   TestCommandCards();
   TestCommandsAndMenus();
+  TestLocalCommands();
   for (unsigned seed = 1; seed <= 16; ++seed) TestChance(seed);
   Check(g_added > 5, "chance has commands that wait: " + std::to_string(g_added));
   std::printf("%d checks, %d failures\n", g_checks, g_failures);

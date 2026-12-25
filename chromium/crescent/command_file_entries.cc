@@ -34,38 +34,46 @@ struct DeclaredProgram {
   config::ScriptKind kind = config::ScriptKind::kCommand;
   std::string id;
   std::string program;  // argv[0] as written
+  std::string file;     // the file the entry is in (config::CommandFileOf)
 };
 
 // The programs the entries declare, each once: a `run` entry, and each `run` step of a chain under the chain's id. A step that names a `run` entry runs that entry's program,
 // which is declared with the entry. A provider declares its own program as a provider's, and what its Return runs as a command's.
 std::vector<DeclaredProgram> DeclaredProgramsOf(const std::vector<config::CommandEntry>& entries) {
   std::vector<DeclaredProgram> found;
-  const auto add = [&found](const std::string& id, const std::vector<std::string>& argv, config::ScriptKind kind = config::ScriptKind::kCommand) {
+  const auto add = [&found](const config::CommandEntry& entry, const std::vector<std::string>& argv, config::ScriptKind kind = config::ScriptKind::kCommand) {
     if (argv.empty()) return;
+    const std::string& id = entry.id;
     const bool known = std::ranges::any_of(found, [&](const DeclaredProgram& have) { return have.kind == kind && have.id == id && have.program == argv.front(); });
-    if (!known) found.push_back({kind, id, argv.front()});
+    if (!known) found.push_back({kind, id, argv.front(), config::CommandFileOf(entry)});
   };
   for (const config::CommandEntry& written : entries) {
-    if (written.kind == config::CommandKind::kProvider) add(written.id, written.provider.argv, config::ScriptKind::kProvider);
+    if (written.kind == config::CommandKind::kProvider) add(written, written.provider.argv, config::ScriptKind::kProvider);
     const config::CommandEntry entry = config::ProviderReturnEntry(written);
-    if (entry.kind == config::CommandKind::kRun) add(entry.id, entry.argv);
+    if (entry.kind == config::CommandKind::kRun) add(entry, entry.argv);
     if (entry.kind != config::CommandKind::kSteps) continue;
     for (const config::CommandStep& step : entry.steps) {
-      if (step.kind == config::StepKind::kRun) add(entry.id, step.argv);
+      if (step.kind == config::StepKind::kRun) add(entry, step.argv);
     }
   }
   return found;
 }
 
-// Looks at the disk for each program (its full path; empty for one whose place did not resolve, which already says why): why it would not start, or empty. A pool thread.
-std::vector<std::string> LookAtPrograms(base::FilePath config_folder, base::FilePath declared_in, std::vector<std::string> programs) {
+// A program to look at: its full path (empty for one whose place did not resolve, which already says why) and the file that declares it.
+struct ProgramAsked {
+  std::string path;
+  base::FilePath declared_in;
+};
+
+// Looks at the disk for each program: why it would not start, or empty. A pool thread.
+std::vector<std::string> LookAtPrograms(base::FilePath config_folder, std::vector<ProgramAsked> programs) {
   std::vector<std::string> skipped;
   skipped.reserve(programs.size());
-  for (const std::string& program : programs) skipped.push_back(program.empty() ? std::string() : CheckProgram(config_folder, declared_in, program).skipped);
+  for (const ProgramAsked& program : programs) skipped.push_back(program.path.empty() ? std::string() : CheckProgram(config_folder, program.declared_in, program.path).skipped);
   return skipped;
 }
 
-// Tells the service the programs of commands.jsonc under their own two kinds, so that the programs of another file (live-folders.toml's) stay listed. Both kinds are told
+// Tells the service the programs of commands.jsonc and local/commands.jsonc under their own two kinds, so that the programs of another file (live-folders.toml's) stay listed. Both kinds are told
 // each time, so that a kind whose last program has gone is cleared.
 void TellDeclared(ConfigService& service, std::vector<config::ProgramEntry> programs) {
   for (const config::ScriptKind kind : {config::ScriptKind::kCommand, config::ScriptKind::kProvider}) {
@@ -145,7 +153,8 @@ void CommandFileEntries::LogRefusedOnce(const std::string& id, const std::string
   const std::string key = id + "\n" + problem;
   if (std::ranges::find(logged_, key) != logged_.end()) return;
   logged_.push_back(key);
-  LOG(WARNING) << "Crescent config: commands.jsonc: the entry " << id << " did nothing: " << problem;
+  const config::CommandEntry* const entry = Find(id);
+  LOG(WARNING) << "Crescent config: " << (entry ? config::CommandFileOf(*entry) : config::kCommandsFileName) << ": the entry " << id << " did nothing: " << problem;
 }
 
 void CommandFileEntries::OnConfigFileChanged(const std::string& file, const config::Value&, const config::FileStatus&) {
@@ -154,7 +163,7 @@ void CommandFileEntries::OnConfigFileChanged(const std::string& file, const conf
   // local/paths.toml decides where a `{path:name}` program is, so a change of it changes what the programs resolve to.
   if (file == config::kPathsFileName && service_) DeclarePrograms();
   if (file != config::kCommandsFileName || !service_) return;
-  // The service resolved the file once, on its own sequence, before it told anyone. A file that does not parse keeps its last good entries (the service's value is
+  // The service resolved the file once, with local/commands.jsonc over it, on its own sequence, before it told anyone; a change of either comes here. A file that does not parse keeps its last good entries (the service's value is
   // that); an edit that changes nothing tells nobody.
   if (const config::CommandsResolved* resolved = service_->commands_resolved()) {
     if (Apply(*resolved)) {
@@ -180,18 +189,18 @@ void CommandFileEntries::DeclarePrograms() {
   inputs.home = CommandHomeFolder();
   if (const config::Value* merged = service_->merged(config::kPathsFileName)) inputs.paths = config::ResolvePaths(*merged, ThisOs()).paths;
   std::vector<config::ProgramEntry> programs;
-  std::vector<std::string> names;
+  std::vector<ProgramAsked> asked;
   for (const DeclaredProgram& item : declared) {
     config::ProgramEntry entry;
     entry.kind = config::ScriptKindName(item.kind);
     entry.id = item.id;
-    entry.file = config::kCommandsFileName;
+    entry.file = item.file;
     entry.program = item.program;
     const config::ResolvedPlace place = config::ResolvePlace(item.program, inputs, config::PlaceUse::kProgram);
     if (place.ok) entry.resolved = place.path;
     else entry.skipped = place.message.empty() ? std::string("the place it names is not on this computer") : place.message;
     // The disk is asked about the resolved path, which is what a run starts: argv[0] as written may name a place that only this list of places knows.
-    names.push_back(entry.resolved);
+    asked.push_back({entry.resolved, folder.AppendASCII(item.file)});
     programs.push_back(std::move(entry));
   }
   // The platform and the switch first, as the runner looks at them first: the disk is not looked at when they already say no.
@@ -203,9 +212,8 @@ void CommandFileEntries::DeclarePrograms() {
     TellDeclared(*service_, std::move(programs));
     return;
   }
-  const base::FilePath declared_in = folder.AppendASCII(config::kCommandsFileName);
   base::ThreadPool::PostTaskAndReplyWithResult(
-      FROM_HERE, {base::MayBlock(), base::TaskPriority::BEST_EFFORT}, base::BindOnce(&LookAtPrograms, folder, declared_in, std::move(names)),
+      FROM_HERE, {base::MayBlock(), base::TaskPriority::BEST_EFFORT}, base::BindOnce(&LookAtPrograms, folder, std::move(asked)),
       base::BindOnce(
           [](base::WeakPtr<CommandFileEntries> self, uint64_t generation, std::vector<config::ProgramEntry> programs, std::vector<std::string> skipped) {
             if (!self) return;

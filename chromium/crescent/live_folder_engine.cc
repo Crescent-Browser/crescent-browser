@@ -384,7 +384,7 @@ void LiveFolderEngine::RunFeed(LiveFolderProfile& profile, const std::string& fo
 
 // One run serves every window of the Profile (BeginLiveRun is by folder). True when the folder's entry changed, or a run began.
 bool LiveFolderEngine::RunScript(LiveFolderProfile& profile, const std::string& folder_id, const config::LiveFolderEntry& entry, bool force) {
-  const base::FilePath declared_in = host_->DeclaringFile();
+  const base::FilePath declared_in = host_->DeclaringFile(entry.file);
   if (declared_in.empty()) return false;
   // Recorded also while the entry waits for a place of this computer, so that the place being chosen again is a change.
   const std::string input = config::LiveRunInput(entry);

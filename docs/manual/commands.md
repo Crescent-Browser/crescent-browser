@@ -11,6 +11,15 @@ In the command bar a `url` entry opens its page, as any page typed in the bar do
 
 An entry that cannot run yet is shown with the reason after its title, for example "Standup: turn on Run my programs" or "Notes: choose a folder for `notes` on this computer". Return on it does nothing.
 
+## Commands for one computer
+
+`local/commands.jsonc` is another file of the same shape, for this computer only. It never syncs. An entry there with an `id` that `commands.jsonc` has too replaces that entry as a whole. All entries of this file come after the shared ones that are left.
+
+* A key in `keybindings.toml`, a menu and a `steps` entry can name an entry of either file.
+* What counts is what the `id` does here. If a local entry makes a page into a program, the key starts the program, and the rules for [programs](programs.md) hold for it.
+* A program is held to the file that names it. If other users of the computer can write `local/commands.jsonc`, its programs do not run, and those of `commands.jsonc` still do.
+* An edit applies while Crescent runs. When you delete the file, the shared entries are back.
+
 ## Sites
 
 `sites` is a list of up to 10 domains. The entry is offered only while the page is on one of them or a subdomain. This holds for every kind, and it is checked again when the entry runs, whether a row, a key or a step asked. A `steps`, a `run`, or an `open` with `in`, `space` or `path` that is off its sites does nothing and a notice says so: "Deploy: it is only offered on its own sites, and this page is not one of them". A chain's own `sites` are looked at once, when it starts, so its steps may leave them. An entry a step names keeps its own `sites` at that step.
@@ -238,7 +247,7 @@ The subtitle is optional. A line with no TAB is a row whose value is its label. 
 | label or value | not empty, and not only spaces | the line is dropped |
 | value, when there is no `open`, `run` or `steps` | an `http` or `https` address with `//` after the scheme, a host (a name, or an IPv6 address in brackets), an optional `:port`, no user name or password, no space | the line is dropped |
 
-A line that is dropped does not stop the others. The program runs as you, with no shell, 150 ms after your last key, one run at a time for each provider and two in all. It is stopped when you type again, or after `timeout_ms`, and the next query does not wait for it. A stopped run still counts as one of the two while any process it started is running. A program that ignores the stop is ended 5 seconds later, so while two such runs are left, the next query waits. Rows are remembered in memory for `cache_seconds`, for the exact text you typed, and at most 32 texts for each provider. They are kept only for the entry as it is: any change to `commands.jsonc` or `local/paths.toml` makes them be asked for again. A private or guest window remembers nothing. The answer for a text longer than 4,096 bytes is never remembered. Nothing is written to disk.
+A line that is dropped does not stop the others. The program runs as you, with no shell, 150 ms after your last key, one run at a time for each provider and two in all. It is stopped when you type again, or after `timeout_ms`, and the next query does not wait for it. A stopped run still counts as one of the two while any process it started is running. A program that ignores the stop is ended 5 seconds later, so while two such runs are left, the next query waits. Rows are remembered in memory for `cache_seconds`, for the exact text you typed, and at most 32 texts for each provider. They are kept only for the entry as it is: any change to `commands.jsonc`, `local/commands.jsonc` or `local/paths.toml` makes them be asked for again. A private or guest window remembers nothing. The answer for a text longer than 4,096 bytes is never remembered. Nothing is written to disk.
 
 **An example program.** Save it as `scripts/issues` in your config folder, and run `chmod +x scripts/issues`.
 

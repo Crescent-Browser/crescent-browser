@@ -67,6 +67,7 @@
 #include <native/core/config/layout_map.h>
 #include <native/core/config/links_map.h>
 #include <native/core/config/loader.h>
+#include <native/core/config/downloads_map.h>
 #include <native/core/config/live_folders_map.h>
 #include <native/core/config/menus_map.h>
 #include <native/core/config/modes_map.h>
@@ -332,9 +333,9 @@ class ConfigService {
   static int LocalWatchRetriesForTesting();
   static int LocalLookReloadsForTesting();
   static int LocalLooksForTesting();
-  // Tests only: while set, the two files read through local/ cannot be read (as when an editor holds them), by the look at a linked local/ and by a load.
+  // Tests only: while set, the files read through local/ cannot be read (as when an editor holds them), by the look at a linked local/ and by a load.
   static void FailLocalReadsForTesting(bool fail);
-  // Tests only: while set, the look at a linked local/ finds its two files' lookups failing with an I/O error, which says nothing of the files.
+  // Tests only: while set, the look at a linked local/ finds its files' lookups failing with an I/O error, which says nothing of the files.
   static void FailLocalLookupsForTesting(bool fail);
   // Tests only: a file's change time is not part of its fingerprint (as on a file system whose time stamps are coarse, where an edit moves neither the write time
   // nor the size nor anything else a fingerprint holds; Windows keeps no change time). A saved-in-place file then looks as it did, as it can anywhere.
@@ -606,8 +607,9 @@ class ConfigService {
   // What the Profiles lack of what rules.toml names (crescent/rules_file.h): listed with rules.toml in config-status.json. Replaces what was said before.
   void SetRulesNotes(std::vector<std::string> notes);
 
-  // commands.jsonc as the file sequence resolved it (config::ResolveCommands, once for each change of the file), delivered with the file's value: the UI thread never
-  // resolves it again. Null before the first load.
+  // commands.jsonc with local/commands.jsonc laid over it, as the file sequence resolved them (config::CombineCommandFiles, once for each change of either file), delivered
+  // with commands.jsonc's value: the UI thread never resolves it again. Each entry says which file holds it (config::CommandFileOf). local/commands.jsonc has its own status
+  // while it is there, and its own last good values. Null before the first load. With no config folder (safe mode, or none chosen) it holds the shipped default alone.
   const config::CommandsResolved* commands_resolved() const { return commands_.has_value() ? &*commands_ : nullptr; }
 
   // menus.toml with local/menus.toml laid over it, as the file sequence resolved them (config::CombineMenuFiles, once for each change of either file or of
@@ -618,10 +620,15 @@ class ConfigService {
   // again when the notes of entry sync say something else. Whoever shows or runs one asks first whether it starts a program (crescent/menu_file_entries.h).
   const std::set<std::string>& arrived_menu_nodes() const { return arrived_menu_nodes_; }
 
-  // live-folders.toml as the file sequence resolved it (config::ResolveLiveFolders, once for each change of the file), delivered with the file's value. Null before the first
-  // load. With no config folder (safe mode, or none chosen) it holds the shipped default alone, which declares none. local/live-folders.toml is read by
-  // `crescent config check` and not here yet, as local/commands.jsonc is not.
+  // live-folders.toml with local/live-folders.toml laid over it, as the file sequence resolved them (config::CombineLiveFolderFiles, once for each change of either file),
+  // delivered with live-folders.toml's value. Each entry says which file declares it. local/live-folders.toml has its own status while it is there, and its own last good
+  // values. Null before the first load. With no config folder (safe mode, or none chosen) it holds the shipped default alone, which declares none.
   const config::LiveFoldersResolved* live_folders_resolved() const { return live_folders_.has_value() ? &*live_folders_ : nullptr; }
+
+  // downloads.toml with local/downloads.toml laid over it, as the file sequence resolved them (config::CombineDownloadFiles, once for each change of either file or of
+  // local/paths.toml), delivered with downloads.toml's value. Each rule says which file declares it. local/downloads.toml has its own status while it is there, and its own
+  // last good values. Null before the first load. With no config folder (safe mode, or none chosen) it holds the shipped default alone, which has no rules.
+  const config::DownloadsResolved* downloads_resolved() const { return downloads_.has_value() ? &*downloads_ : nullptr; }
 
   // layout.toml and local/layout.toml as the file sequence resolved them together (config::CombineLayoutFiles), delivered with layout.toml's value: again for each change
   // of either file, of commands.jsonc (whose entries a click may name) or of local/paths.toml (whose places a program may name). Each widget says which of the two
@@ -699,6 +706,7 @@ class ConfigService {
   std::set<std::string> arrived_menu_nodes_;
   std::optional<config::LiveFoldersResolved> live_folders_;
   std::optional<config::RulesResolved> rules_;             // the person's own
+  std::optional<config::DownloadsResolved> downloads_;
   std::optional<config::LayoutResolved> layout_;          // the person's own
   std::optional<config::LayoutResolved> effective_layout_;  // with the active mode over it
   std::vector<config::Mode> modes_;

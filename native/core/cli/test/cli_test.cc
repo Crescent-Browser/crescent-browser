@@ -3720,6 +3720,14 @@ void LiveFoldersFiles(const Sandbox& box) {
   Check(HasFileWarning(local_file, "live.review: max_items must be a whole number from 1 to 50"), "the local file is told about its own table");
   Check(FileWarnings(FileNamed(local, "live-folders.toml")).empty(), "the shared file is not");
   Check(local.GetInteger({"warningCount"}) == 1, "one warning in all");
+  std::string fifty;
+  for (int i = 0; i < 50; ++i) fifty += "[live.f" + std::to_string(i) + "]\nname = \"F\"\nspace = \"Work\"\nrun = [\"scripts/f\"]\n";
+  Write(folder / "live-folders.toml", fifty);
+  Write(folder / "local" / "live-folders.toml", "[live.mine]\nname = \"Mine\"\nspace = \"Work\"\nrun = [\"scripts/mine\"]\n");
+  const config::Value full = Json(RunCli(box, {"config", "check", "--json", "--dir", folder.string()}).out, "live folders limit");
+  Check(HasFileWarning(FileNamed(full, "local/live-folders.toml"), "live.mine: more than 50 live folders are read; this one is ignored") && full.GetInteger({"warningCount"}) == 1,
+        "the limit is of the two files together");
+  Write(folder / "live-folders.toml", review);
   Write(folder / "local" / "live-folders.toml", "[lvie.mine]\nname = \"Mine\"\n");
   const config::Value typo = Json(RunCli(box, {"config", "check", "--json", "--dir", folder.string()}).out, "live folders local typo");
   Check(HasFileWarning(FileNamed(typo, "local/live-folders.toml"), "unknown key \"lvie\"; live-folders.toml has [live.<id>] tables only"), "a local typo of the key is the local file's");
@@ -3930,15 +3938,15 @@ void DownloadsFiles(const Sandbox& box) {
   Write(folder / "local" / "downloads.toml", many("l", 101));
   const config::Value only_local = checked("only local downloads over the cap");
   Check(only_local.GetInteger({"warningCount"}) == 1 && HasFileWarning(FileNamed(only_local, "local/downloads.toml"), own), "the file's own warning only, on the local file");
-  // With 20 warnings of its own the local file still shows this one first.
+  // It comes behind the warnings of the file itself, and pushes none of the 20 out.
   Write(folder / "downloads.toml", many("s", 100));
   std::string bad = many("l", 1);
   for (int i = 0; i < 20; ++i) bad += "[download.bad" + std::to_string(i) + "]\n";
   Write(folder / "local" / "downloads.toml", bad);
   const config::Value full = checked("downloads full");
   const std::vector<std::string> warnings = FileWarnings(FileNamed(full, "local/downloads.toml"));
-  Check(warnings.size() == 20 && warnings.front() == together + "l0", "first, within 20");
-  Check(full.GetInteger({"warningCount"}) == 21, "the one that made room is still counted");
+  Check(warnings.size() == 20 && warnings.front().starts_with("download.bad0: ") && warnings.back().starts_with("download.bad19: "), "the 20 of the file");
+  Check(full.GetInteger({"warningCount"}) == 21, "and this one is counted");
   // A count of its own that the 20 warnings left out is taken off the number left out.
   std::string crowded = many("l", 101);
   for (int i = 0; i < 20; ++i) crowded += "[download.bad" + std::to_string(i) + "]\n";
@@ -4569,7 +4577,15 @@ void LayoutFiles(const Sandbox& box) {
   const config::Value* paths = FileNamed(unmounted, "local/paths.toml");
   Check(paths && paths->GetString({"state"}) == "unreadable", "said by local/paths.toml");
   Check(FileNamed(unmounted, "local/layout.toml") == nullptr, "and not again by local/layout.toml");
-  Check(FileNamed(unmounted, "local/menus.toml") == nullptr && FileNamed(unmounted, "local/rules.toml") == nullptr, "nor by local/menus.toml and local/rules.toml");
+  const auto listed = [](const config::Value& document) {
+    std::string names;
+    for (const char* name : config::kKnownFiles) {
+      const std::string local_name = config::LocalFileName(name);
+      if (config::HasLocalOverlay(name) && FileNamed(document, local_name) != nullptr) names += local_name + " ";
+    }
+    return names;
+  };
+  CheckEq(listed(unmounted), "", "nor by any other file of local/");
 
   // A local/ that links to itself leads nowhere too, although the lookup fails in another way.
   fs::remove(folder / "local");
@@ -4580,7 +4596,7 @@ void LayoutFiles(const Sandbox& box) {
   const config::Value* loop_paths = FileNamed(looped, "local/paths.toml");
   Check(loop_paths && loop_paths->GetString({"state"}) == "unreadable", "said by local/paths.toml, for a loop as well");
   Check(FileNamed(looped, "local/layout.toml") == nullptr, "a loop is not said again by local/layout.toml");
-  Check(FileNamed(looped, "local/menus.toml") == nullptr && FileNamed(looped, "local/rules.toml") == nullptr, "nor by local/menus.toml and local/rules.toml");
+  CheckEq(listed(looped), "", "nor by any other file of local/");
 
   // A local/ that cannot be searched is there and leads where it says: nothing is known of either file, and both are listed, as the browser lists them.
   if (geteuid() != 0) {  // a root user is not kept out by permissions
@@ -4850,10 +4866,9 @@ void LocalFiles(const Sandbox& box) {
   CheckCode(dangling_run.code, 1, "a dangling local/ is a problem");
   CheckNo(dangling_run.out, "All config files loaded", "it does not read as healthy");
   const config::Value dangling_document = Json(dangling_run.out, "dangling local");
-  CheckEq(dangling_document.GetString({"summary", "text"}).value_or(""), "local/commands.jsonc: cannot be read", "the summary names the local file");
-  const config::Value* dangling_commands = FileNamed(dangling_document, "local/commands.jsonc");
+  CheckEq(dangling_document.GetString({"summary", "text"}).value_or(""), "local/paths.toml: cannot be read", "the summary names a file of the folder");
   const config::Value* dangling_paths = FileNamed(dangling_document, "local/paths.toml");
-  Check(dangling_commands && dangling_commands->GetString({"state"}) == "unreadable", "local/commands.jsonc is unreadable");
+  Check(FileNamed(dangling_document, "local/commands.jsonc") == nullptr, "said once, by local/paths.toml, as the browser says it");
   Check(dangling_paths && dangling_paths->GetString({"state"}) == "unreadable", "local/paths.toml is unreadable");
 
   const fs::path absent = box.root / "local-absent";

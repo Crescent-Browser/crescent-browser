@@ -139,7 +139,7 @@ struct BundleHere {
   Os os = Os::kMac;
   std::string problem;            // why this config folder is not used at all, as a sentence, or empty. Then everything below is not known
   BundleHereText commands;        // commands.jsonc
-  BundleHereText local_commands;  // local/commands.jsonc, also where the browser does not use it yet: an entry of it counts
+  BundleHereText local_commands;  // local/commands.jsonc: an entry of it counts as one that is here
   BundleHereText keybindings;     // keybindings.toml
   BundleHereText menus, local_menus, layout, local_layout;  // menus.toml, local/menus.toml, layout.toml, local/layout.toml: they can name a command that is not here
   Value shipped_commands, shipped_menus, shipped_layout;    // the files of these names that ship with Crescent, parsed

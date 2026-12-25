@@ -23,6 +23,9 @@ bool Unknown(const fs::Existing& found) {
   return found.why == fs::PublishWhy::kUnknownType || (!found.readable && !found.too_large && found.why != fs::PublishWhy::kNotRegular);
 }
 
+// Whether `folder` is there and is no folder: a link whose target is gone (a disk that is not mounted), say. A file in it is then not deleted: nothing is known of it.
+bool LeadsNowhere(const std::string& folder) { return fs::KindOf(folder) != fs::PathKind::kAbsent && fs::FollowedKindOf(folder) != fs::PathKind::kFolder; }
+
 // The name of the file in the folder that holds it: a mode's is in modes/.
 std::string LeafOf(const std::string& file) { return file.substr(file.rfind('/') + 1); }
 
@@ -181,9 +184,20 @@ bool AllTogether(const Crypto& crypto, const EntryAdapter& adapter, const std::s
 std::optional<Candidate> CandidateFor(const Crypto& crypto, const EntryAdapter& adapter, const EntryFile& seen, const std::vector<EntryStep>& steps, std::map<std::string, std::string>* held) {
   const bool present = seen.state == EntryFileState::kReady;
   const std::string old_text = present ? seen.text : adapter.NewText();
-  const std::vector<const EntryStep*> ordered = InOrder(adapter, steps);
+  // The plan was made with what the reader said then. What a menu row starts is said by files of their own (commands.jsonc and local/commands.jsonc), which may have changed since.
+  std::optional<EntryListing> again = present ? adapter.List(seen.text) : std::nullopt;
+  const EntryListing now = again ? std::move(*again) : seen.listing;
+  std::vector<const EntryStep*> ordered = InOrder(adapter, steps);
+  std::erase_if(ordered, [&now, held](const EntryStep* step) {
+    const auto here = now.here.find(step->key);
+    if (step->action != EntryStep::Action::kRemove || here == now.here.end()) return false;
+    std::string own = EntryOwnFor(step->key, &here->second);
+    if (own.empty() && !now.commands_known && here->second.problem == kEntryUnknownCommand) own = here->second.problem;  // it may start a program: it waits until that is known
+    if (!own.empty()) (*held)[step->key] = EntryStaysFor(own, /*gone=*/true);
+    return !own.empty();
+  });
   Candidate made;
-  if (!AllTogether(crypto, adapter, old_text, seen.listing, ordered, &made)) {
+  if (!AllTogether(crypto, adapter, old_text, now, ordered, &made)) {
     // Two that only work together, such as two panels that change their mods, are not held for one that cannot be edited: that one is left out, and the rest tried together once more.
     std::vector<const EntryStep*> rest;
     std::map<std::string, std::string> out;
@@ -193,10 +207,10 @@ std::optional<Candidate> CandidateFor(const Crypto& crypto, const EntryAdapter& 
       if (adapter.Edit(old_text, key, value)) rest.push_back(step);
       else out[step->key] = adapter.WhyNot(old_text, key, value);
     }
-    if (!out.empty() && AllTogether(crypto, adapter, old_text, seen.listing, rest, &made)) {
+    if (!out.empty() && AllTogether(crypto, adapter, old_text, now, rest, &made)) {
       held->insert(out.begin(), out.end());
     } else {
-      made = OneByOne(crypto, adapter, old_text, seen.listing, ordered, held);
+      made = OneByOne(crypto, adapter, old_text, now, ordered, held);
     }
   }
   if (made.intent.entries.empty()) return std::nullopt;
@@ -262,7 +276,9 @@ std::string EntryCommandFiles(const crescent_crypto* crypto, const std::string& 
   for (const char* const name : {"commands.jsonc", "local/commands.jsonc"}) {
     std::string bytes;
     const fs::ReadOutcome outcome = fs::ReadRegularFile(config_folder + "/" + name, config::kMaxUserFileBytes, &bytes);
-    files += std::to_string(static_cast<int>(outcome)) + (outcome == fs::ReadOutcome::kOk ? EntryVersion(Crypto(crypto), bytes) : std::string()) + ".";
+    files += std::to_string(static_cast<int>(outcome)) + (outcome == fs::ReadOutcome::kOk ? EntryVersion(Crypto(crypto), bytes) : std::string());
+    if (outcome == fs::ReadOutcome::kAbsent && LeadsNowhere(config_folder + "/local")) files += "?";
+    files += ".";
   }
   return files;
 }

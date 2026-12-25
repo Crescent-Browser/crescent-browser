@@ -82,6 +82,8 @@ namespace crescent::config {
 
 // The file this reads (loader.h's kKnownFiles has it too).
 inline constexpr char kCommandsFileName[] = "commands.jsonc";
+// The same file for this computer only, laid over it by id (CombineCommandFiles, loader.h).
+inline constexpr char kLocalCommandsFileName[] = "local/commands.jsonc";
 
 inline constexpr size_t kMaxCommandEntries = 200;
 inline constexpr size_t kMaxCommandIdBytes = 64;
@@ -107,10 +109,10 @@ inline constexpr int kProviderDefaultMaxRows = 6;
 inline constexpr int kProviderMaxMaxRows = 20;
 // timeout_ms is 200 to 10,000, default 2,000: the provider's ProgramLimits (program_rules.h, LimitsFor(ScriptKind::kProvider)).
 
-// Where an item of the merged list was written: the person's file or the file Crescent ships, and its 1-based place in that file's list (counting the entries that were
-// ignored), which is the number a warning uses ("entry 3" for the person's file, "shipped entry 3" for the shipped one). `refusal` is not empty for an entry the id rules
+// Where an item of the merged list was written: the person's file, their local/commands.jsonc or the file Crescent ships, and its 1-based place in that file's list (counting the entries that were
+// ignored), which is the number a warning uses ("entry 3" for the person's files, "shipped entry 3" for the shipped one). `refusal` is not empty for an entry the id rules
 // of OverlayCommandsChecked turned away: its text is the warning, and the entry is ignored.
-enum class CommandLayer { kUser, kShipped };
+enum class CommandLayer { kUser, kLocal, kShipped };
 struct CommandOrigin {
   CommandLayer layer = CommandLayer::kUser;
   size_t number = 0;
@@ -186,6 +188,7 @@ struct ProviderSpec {
 struct CommandEntry {
   size_t number = 0;  // 1-based place in the list of the file it was written in, counting the entries that were ignored ("entry 3")
   bool shipped = false;  // written in the file Crescent ships (an entry of the person's file that changes it counts as the person's)
+  bool local = false;    // written in local/commands.jsonc
   std::string id;
   std::string title;                 // trimmed
   std::string url;                   // the URL as written (trimmed), with its placeholders; empty unless kind is kUrl
@@ -208,6 +211,10 @@ struct CommandEntry {
   std::vector<std::string> secrets;  // the names its own programs are given (secrets.h); a step that names another entry uses that entry's
   bool operator==(const CommandEntry&) const = default;
 };
+
+// The name of the file an entry was written in, for a text and for what the owner check of its programs looks at: the person's commands.jsonc or local/commands.jsonc.
+// (A shipped entry counts as the first: whoever could change that file could change the entry.)
+inline const char* CommandFileOf(const CommandEntry& entry) { return entry.local ? kLocalCommandsFileName : kCommandsFileName; }
 
 // The browser's rule for turning what the file says into the site Settings' "Site is" would store ("https://www.Example.com/x" -> "example.com"). Returns none when
 // it is not a usable site. The text is trimmed and not empty. Without one, ResolveCommands only trims and lowercases (and refuses a site with a space in it).
@@ -239,6 +246,7 @@ struct CommandDiagnostic {
 
 struct CommandsResolved {
   std::vector<CommandEntry> entries;  // the entries that are kept, in order, at most kMaxCommandEntries
+  std::vector<std::string> placed;    // the ids that have a place under that limit: of `entries`, and of what is refused for its steps
   std::vector<std::string> warnings;  // one line per problem, in the order of the list, at most kMaxCommandsWarnings
   size_t more_warnings = 0;           // how many more problems there were than are listed
   std::vector<CommandDiagnostic> diagnostics;  // every problem, before the cap, in the order of the list (a problem of the file first); `warnings` is the first of them

@@ -53,7 +53,7 @@ test("Open in Editor looks at what the name leads to first, off the UI thread, a
   before(open, "if (!refusal.empty()) return;", "platform_util::OpenItem(");
   assert.match(open, /OpenItem\(browser_->GetProfile\(\), facts\.real, platform_util::OPEN_FILE/);
   // Windows follows no link in the look: there a link is refused (settings_actions_smoke has the refusal).
-  const look = block(read("chromium/crescent/command_actions.cc"), "CommandPathFacts LookAtCommandPath(const base::FilePath& path, const base::FilePath& declared_in) {");
+  const look = block(read("chromium/crescent/command_actions.cc"), "CommandPathFacts LookAtCommandPath(const base::FilePath& path, const base::FilePath& config_folder, const std::string& file) {");
   assert.match(look, /#if BUILDFLAG\(IS_WIN\)\n  facts\.unfollowed_link = base::IsLink\(path\);/);
 });
 

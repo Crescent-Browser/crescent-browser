@@ -120,8 +120,8 @@ class LiveFolderHost {
   virtual void CancelProgram(uint64_t run) = 0;
   // ScriptRunner::StartRefusal: why no program can start now; empty when they can.
   virtual std::string ProgramsRefusal() = 0;
-  // The file the entries are read from; empty when there is no config folder.
-  virtual base::FilePath DeclaringFile() = 0;
+  // Where `file`, which declares an entry (config::LiveFolderEntry::file), is; empty when there is no config folder.
+  virtual base::FilePath DeclaringFile(const std::string& file) = 0;
   virtual base::TimeTicks Ticks() = 0;
   virtual base::Time Now() = 0;
   // Writes a time for the person to read.

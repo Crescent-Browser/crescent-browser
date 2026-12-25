@@ -3,7 +3,7 @@
 
 A download rule says where a file goes, what it is called and when it is cleaned up. On macOS it can also open the file for you. You write rules in `downloads.toml` in [your config folder](config-folder.md). With no rule, downloads work as they always have.
 
-The browser reads `downloads.toml` again when you save it. A change counts for the downloads that start after it. `local/downloads.toml` is checked by `crescent config check`, but the browser does not read it yet: keep what differs between computers in [`local/paths.toml`](config-folder.md#localpathstoml).
+The browser reads `downloads.toml` again when you save it. A change counts for the downloads that start after it. `local/downloads.toml` is another file of the same shape, for this computer only. A rule there replaces the shared rule with the same id as a whole. If only a folder differs between your computers, name it in [`local/paths.toml`](config-folder.md#localpathstoml) instead.
 
 Rules apply to downloads that start in a window. A download an extension starts, an extension being installed, and a file saved with Save Page As are left as they are.
 

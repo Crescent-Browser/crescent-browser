@@ -104,7 +104,7 @@ The rows of a **feed** folder are not live rows: they are pins, as before.
 * While **Run my programs** is off (and on Windows, where programs do not run yet), nothing runs. The folder says why ("Not updating: Turn on Run my programs in Settings > Advanced"), with no warning mark. When you turn the switch on, every program folder runs at once.
 * **Refresh Now** in the folder's menu runs it at once. It is in the menu of a feed folder too.
 * One program runs at a time and 64 can wait. When more folders are due than that, Crescent asks for the rest again a minute later. That is not a failure, and no folder is marked for it.
-* Saving the file makes new folders and runs their programs within a few seconds. A folder whose `run`, `space`, `profile` or `max_items` you changed runs at once. A change of `name` or `every` alone runs nothing early.
+* Saving the file makes new folders and runs their programs within a few seconds. A folder whose `run`, `space`, `profile` or `max_items` you changed runs at once. So does one whose table you moved to or from `local/live-folders.toml`. A change of `name` or `every` alone runs nothing early.
 
 ## When the program fails
 
@@ -136,7 +136,7 @@ A run fails when the program exits with a code that is not 0, takes more than 30
 
 ## `local/live-folders.toml`
 
-`local/live-folders.toml` is another file of the same shape for this computer only. A table there replaces the shared table with the same id as a whole. `crescent config check` reads it. **The browser does not read it yet.**
+`local/live-folders.toml` is another file of the same shape for this computer only. A table there replaces the shared table with the same id as a whole, and fills the same folder. An edit applies while Crescent runs. When you delete the file, the shared tables are back, and a folder that only a local table filled stays and is no longer updated.
 
 ## Limits
 

@@ -15,6 +15,7 @@
 #include "native/core/config/entry_id.h"
 #include "native/core/config/jsonc.h"
 #include "native/core/config/layout_map.h"
+#include "native/core/config/loader.h"
 #include "native/core/config/menus_map.h"
 #include "native/core/config/mod_panel_ids.h"
 #include "native/core/config/program_check.h"
@@ -217,6 +218,7 @@ class MenusAdapter : public EntryAdapter {
     const config::ParseResult parsed = config::Parse(text);
     if (!parsed.ok) return std::nullopt;
     EntryListing listing;
+    listing.commands_known = commands_.known;
     bool there = false;
     const config::Value* const tables = TablesOf(parsed.value, kMenu, &there);
     if (there && !tables) return std::nullopt;
@@ -441,7 +443,8 @@ config::Value FieldsOf(const config::Value& entry, bool whole = true) {
 
 class CommandsAdapter : public EntryAdapter {
  public:
-  CommandsAdapter(config::SiteNormalizer normalizer, std::vector<std::string> homes) : normalizer_(std::move(normalizer)), homes_(std::move(homes)) {}
+  CommandsAdapter(config::SiteNormalizer normalizer, std::vector<std::string> homes, config::Value local)
+      : normalizer_(std::move(normalizer)), homes_(std::move(homes)), local_(config::OverlayCommandsChecked(config::Value::MakeTable(), local)) {}
   ~CommandsAdapter() override = default;
 
   std::string FileName() const override { return config::kCommandsFileName; }
@@ -483,12 +486,17 @@ class CommandsAdapter : public EntryAdapter {
     if (!Owns(key)) return std::nullopt;
     if (!value) return Edited(config::RemoveCommandEntry(text, key.id));
     const std::optional<config::Value> entry = EntryOf(key, *value);
-    return entry ? Edited(config::SetCommandEntry(text, *entry)) : std::nullopt;
+    std::optional<std::string> next = entry ? Edited(config::SetCommandEntry(text, *entry)) : std::nullopt;
+    return next && HasRoom(text, *next) ? next : std::nullopt;
   }
 
   std::string WhyNot(const std::string& text, const EntryKey& key, const std::optional<std::string>& value) const override {
     const std::optional<config::Value> entry = value ? EntryOf(key, *value) : std::nullopt;
-    return entry && config::SetCommandEntry(text, *entry).reason == config::EditReason::kTooMany ? kEntryTooMany : kEntryNotEditable;
+    if (!entry) return kEntryNotEditable;
+    const config::EditResult edit = config::SetCommandEntry(text, *entry);
+    if (edit.reason == config::EditReason::kTooMany) return kEntryTooMany;
+    const std::optional<std::string> next = Edited(edit);
+    return next && !HasRoom(text, *next) ? kEntryTooMany : kEntryNotEditable;
   }
 
  private:
@@ -499,6 +507,18 @@ class CommandsAdapter : public EntryAdapter {
     entry.Set("id", config::Value::MakeString(key.id));
     for (size_t i = 0; i < fields->size(); ++i) entry.Set(fields->key(i), fields->item(i));
     return entry;
+  }
+  // The person's file as `text`, and local/commands.jsonc over it.
+  config::CommandsResolved Together(const std::string& text) const {
+    const config::CommandsOverlay shared = config::OverlayCommandsChecked(config::Value::MakeTable(), config::ParseJsonc(text).value);
+    return config::CombineCommandFiles(shared.merged, shared.origins, local_.merged, local_.origins, normalizer_, /*context=*/nullptr).resolved;
+  }
+  // The limit is of the two files together, and the local commands come last. Whether every id that has a place under it still has one after the edit.
+  bool HasRoom(const std::string& before, const std::string& after) const {
+    if (local_.origins.empty()) return true;
+    const std::vector<std::string> now = Together(before).placed, then = Together(after).placed;
+    const std::set<std::string> kept(then.begin(), then.end());
+    return std::all_of(now.begin(), now.end(), [&kept](const std::string& id) { return kept.contains(id); });
   }
   // Whether the reader takes it for the id of a command of the person's. It may be longer than what syncs.
   static bool IsNamed(const std::string& id) {
@@ -551,6 +571,7 @@ class CommandsAdapter : public EntryAdapter {
 
   const config::SiteNormalizer normalizer_;
   const std::vector<std::string> homes_;
+  const config::CommandsOverlay local_;
 };
 
 }  // namespace
@@ -584,7 +605,9 @@ std::unique_ptr<EntryAdapter> MakeRulesAdapter(config::PatternNormalizer normali
 std::unique_ptr<EntryAdapter> MakeMenusAdapter(EntryCommands commands) { return std::make_unique<MenusAdapter>(std::move(commands)); }
 std::unique_ptr<EntryAdapter> MakeLayoutAdapter(EntryCommands commands) { return std::make_unique<LayoutAdapter>(std::move(commands)); }
 
-std::unique_ptr<EntryAdapter> MakeCommandsAdapter(config::SiteNormalizer normalizer, std::vector<std::string> homes) { return std::make_unique<CommandsAdapter>(std::move(normalizer), std::move(homes)); }
+std::unique_ptr<EntryAdapter> MakeCommandsAdapter(config::SiteNormalizer normalizer, std::vector<std::string> homes, config::Value local) {
+  return std::make_unique<CommandsAdapter>(std::move(normalizer), std::move(homes), std::move(local));
+}
 
 std::vector<std::string> EntryCommandLines(const std::string& id, const std::string& value, const config::SiteNormalizer& normalizer) {
   const std::optional<config::Value> fields = EntryTable(value);

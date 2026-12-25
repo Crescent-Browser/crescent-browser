@@ -48,6 +48,8 @@ namespace crescent::config {
 
 // The file this reads (loader.h's kKnownFiles has it too).
 inline constexpr char kDownloadsFileName[] = "downloads.toml";
+// The same file for this computer only, laid over it by id (CombineDownloadFiles).
+inline constexpr char kLocalDownloadsFileName[] = "local/downloads.toml";
 
 inline constexpr size_t kMaxDownloadRules = 100;
 inline constexpr size_t kMaxDownloadsWarnings = 20;
@@ -84,6 +86,7 @@ struct DownloadRule {
   int64_t order = 0;
   std::string profile;             // a Profile's name, trimmed, as written; empty: every Profile
   bool local_only = false;         // the folder is written as a full path: it works on this computer only
+  std::string file = kDownloadsFileName;  // the file that declares it: this one, or kLocalDownloadsFileName
   bool operator==(const DownloadRule&) const = default;
 };
 
@@ -104,6 +107,22 @@ std::string DownloadsCapWarning(size_t ignored);
 // local/paths.toml), an unknown {path:name} and a folder that would be refused as it is written are warnings too; the rule is kept either way, since the answer
 // can change. A folder word whose folder `places` does not give (the command-line tool knows no Downloads folder) is not looked at.
 DownloadsResolved ResolveDownloads(const Value& merged, const PatternNormalizer& normalizer = PatternNormalizer(), const PlaceInputs* places = nullptr);
+
+// downloads.toml and local/downloads.toml read together, by the one rule the browser and `crescent config check` share. `resolved` is the shared file with the local one
+// laid over it by id (OverlayEntries); each rule says which file declares it. Each file says what is wrong with its own tables, also a shared table that is replaced
+// (another computer reads it). What the cap on rules does to the two together can differ from what it does to either one (a local table with a new id is one more, and
+// one that replaces a shared table moves to the end). A file whose ignored rules differ, and a local file with an ignored table that replaces a shared one, has its own
+// count of them taken back and is told their ids, first.
+struct DownloadsFileWarnings {
+  std::vector<std::string> warnings;  // at most kMaxDownloadsWarnings
+  size_t more_warnings = 0;
+};
+struct CombinedDownloads {
+  DownloadsResolved resolved;
+  DownloadsFileWarnings shared;
+  DownloadsFileWarnings local;
+};
+CombinedDownloads CombineDownloadFiles(const Value& shared, const Value& local, const PatternNormalizer& normalizer = PatternNormalizer(), const PlaceInputs* places = nullptr);
 
 // ---- Kinds and names of files ----
 
@@ -169,6 +188,7 @@ struct ResolvedFolder {
 // change them.
 struct DownloadPlan {
   std::string rule_id;
+  std::string rule_file = kDownloadsFileName;  // the file that declares the rule (DownloadRule::file)
   std::string skipped;           // why the rule does nothing for this download ("choose a folder for `finance` on this computer"); everything below is then empty
   std::string requested_folder;  // the full path as the rule writes it: what to make, resolve and check. Never where to write. Empty: the rule names no folder
   bool named_place = false;      // the folder is written as {path:name}, so it may be outside the home folder

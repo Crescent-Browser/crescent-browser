@@ -291,7 +291,7 @@ ConfigEntriesWritten::~ConfigEntriesWritten() = default;
 std::unique_ptr<sync::EntryAdapter> ConfigEntryAdapter(const std::string& file, sync::EntryCommands commands) {
   if (file == config::kSettingsFileName) return sync::MakeSettingsAdapter();
   if (file == config::kRulesFileName) return sync::MakeRulesAdapter(FileRouteNormalizer());
-  if (file == config::kCommandsFileName) return sync::MakeCommandsAdapter(CommandSiteNormalizer(), HomePaths());
+  if (file == config::kCommandsFileName) return sync::MakeCommandsAdapter(CommandSiteNormalizer(), HomePaths(), std::move(commands.local));
   if (file == config::kMenusFileName) return sync::MakeMenusAdapter(std::move(commands));
   if (file == config::kLayoutFileName) return sync::MakeLayoutAdapter(std::move(commands));
   if (IsModes(file)) return sync::MakeModesAdapter(FileRouteNormalizer());
@@ -495,7 +495,8 @@ ConfigEntriesWritten WriteConfigEntries(const base::FilePath& config_folder,
   written.result = sync::WriteEntryFile(
       folder, config_folder.value(), crypto.table(), *adapter, read.file, steps, [&] { return KeepConfigCopy(config_folder, file, base::Time::Now(), &folder).Ok(); },
       Aside(config_folder, file, folder, &written.set_aside), [&kept](sync::EntryNotes* next) { return kept.Save(next); }, &written.notes,
-      [cancel] { return !GivenUp(cancel); }, Marks(config_folder, folder, &not_marked));
+      // Asked right before the exchange, after the copy was made: the commands are still the ones that the steps were looked at with.
+      [&] { return !GivenUp(cancel) && (!ReadWithCommands(file) || sync::EntryCommandFiles(crypto.table(), config_folder.value()) == commands.files); }, Marks(config_folder, folder, &not_marked));
   written.result.held.merge(held);
   return written;
 }

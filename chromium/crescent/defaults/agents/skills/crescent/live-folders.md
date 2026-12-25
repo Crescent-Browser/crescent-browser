@@ -48,7 +48,7 @@ The program's items are **live rows** in the folder, below the person's own pins
 4. Crescent makes each folder once for an id, at the top of its Space. After that the entry only fills the folder: renaming the entry's `name` does not rename a folder that exists. If the person deletes the folder or its Space, Crescent does not make it again; the Live Folders menu of the Space the entry names brings it back (the first Space of that name). Delete Space with Move leaves a plain folder in the other Space, which no longer updates; its pins are the person's and sync like other pins. A change of `run`, `space`, `profile` or `max_items` runs the entry as soon as the file is saved.
 5. An entry that is taken out of the file leaves its folder where it is, not updating. A row or pin the person removes or unpins is not given back while the program still lists its address. A pin the folder made that they kept as a pin, unpinned, moved out of the folder or made a Favorite is theirs: the folder does not close it or rename it, and does not add its address again while the program keeps listing it, even after they remove their copy.
 6. The items are not synced to the person's other computers or phone: each computer runs the program itself.
-7. `local/live-folders.toml` is laid over this file by id and is read by `crescent config check`. The running browser does not apply it yet, so do not put an entry only there.
+7. `local/live-folders.toml` is laid over this file by id, for this computer only: a table there replaces the shared one with the same id as a whole. The browser and `crescent config check` both read it.
 8. Settings never writes `live-folders.toml`.
 
 ## Seeing what happened

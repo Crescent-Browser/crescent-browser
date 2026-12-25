@@ -67,10 +67,12 @@ test('each button answers for the entries that are drawn above it', () => {
 });
 
 test('each command that waits is shown whole, with its own two buttons, and its words are looked at again at the click', () => {
-  const commands = body(settings, 'void SyncedCommands(');
-  inOrder(commands, 'sync::EntryCommandsAsked(state)', 'const size_t most = static_cast<size_t>(kEntrySyncCommandsShown);', 'if (commands_from_ >= asked.size()) commands_from_ = 0;', 'const size_t end = std::min(asked.size(), commands_from_ + most);', 'for (size_t i = commands_from_; i < end; ++i) {',
-    'const config::CommandWord word = WordInTheWay(entry);', 'sync::CardOfEntryCommand(entry, word, keys && config::NamesCommand(*keys, entry.id), CommandSiteNormalizer())',
-    'command_questions_.push_back(entry.question_id);', 'for (const std::string& line : shown.lines) Note(card, base::UTF8ToUTF16(line));', 'if (!shown.take.empty()) {', '&SettingsView::TakeSyncedCommand, weak_.GetWeakPtr(), entry)', 'EntrySyncAnswer({entry}, /*use_here=*/true)');
+  const now = body(settings, 'std::vector<ShownCommand> CommandsNow('), commands = body(settings, 'void CommandRows(');
+  inOrder(now, 'service->merged(config::kLocalCommandsFileName)', 'const size_t from = commands_from_ < asked.size() ? commands_from_ : 0;', 'i < std::min(asked.size(), from + static_cast<size_t>(kEntrySyncCommandsShown))',
+    'const config::CommandWord word = WordInTheWay(entry);', 'sync::CardOfEntryCommand(entry, word, keys && config::NamesCommand(*keys, entry.id),', 'commands ? config::LocalCommandHere(local, commands->entries, entry.id) : config::LocalCommand::kNone, CommandSiteNormalizer())');
+  inOrder(body(settings, 'void SyncedCommands('), 'sync::EntryCommandsAsked(state)', 'if (commands_from_ >= asked.size()) commands_from_ = 0;', 'commands_shown_ = CommandsNow(asked);', 'commands_from_row_ = card->children().size();', 'CommandRows(card, asked.size());',
+    'command_rows_ = card->children().size() - commands_from_row_;');
+  inOrder(commands, 'for (const auto& [entry, shown] : commands_shown_) {', 'for (const std::string& line : shown.lines) Note(card, base::UTF8ToUTF16(line));', 'if (!shown.take.empty()) {', '&SettingsView::TakeSyncedCommand, weak_.GetWeakPtr(), entry)', 'EntrySyncAnswer({entry}, /*use_here=*/true)');
   assert.doesNotMatch(commands, /\.value\b|record_value/, 'what it does is told by the core\'s lines');
   const take = body(settings, 'void TakeSyncedCommand(');
   inOrder(take, 'if (WordInTheWay(entry).taken == config::CommandWord::Taken::kNo) {', 'EntrySyncAnswer({entry}, /*use_here=*/false).Run();', '} else {', 'QueueSelect(kPageAccount);');
@@ -81,29 +83,42 @@ test('each command that waits is shown whole, with its own two buttons, and its 
   assert.match(word, /menu_words\.push_back\(\{alias, node\.command\}\);/);
   assert.match(code(read('chromium/crescent/shared_files_dialog.cc')), /SearchWordsNow\(\) \{ return FactsNow\(\)\.search_keywords; \}/);
   inOrder(card, 'if (!paused) {', 'SyncedCommands(card, state);', 'EntryLines(state)');
-  assert.equal(settings.match(/\bSyncedCommands\(/g).length, 2, 'in that card only');
+  assert.equal(settings.match(/\bSyncedCommands\(/g).length, 3, 'in that card only, and in its update');
   assert.match(card, /A command from another computer waits until you add it here\./);
 });
 
 test('the card is drawn again when the words of the search engines are known', () => {
-  inOrder(body(settings, 'void SyncedCommands('), 'if (!asked.empty()) FollowSearchWords();', 'sync::CardOfEntryCommand(');
+  inOrder(body(settings, 'void SyncedCommands('), 'if (!asked.empty()) {', 'FollowSearchWords();', 'FollowCommandFiles();', 'CommandsNow(asked)');
   const wait = body(settings, 'void FollowSearchWords(');
-  inOrder(wait, 'manager->GetLoadedProfiles()', 'if (!engines->loaded()) search_words_loaded_.push_back(engines->RegisterOnLoadedCallback(base::BindOnce(&SettingsView::SearchWordsMayBeKnown, weak_.GetWeakPtr())));',
-    'search_engines_watched_.push_back(std::make_unique<SearchEnginesWatch>(engines, base::BindOnce(&SettingsView::SearchWordsMayBeKnown, weak_.GetWeakPtr())));');
+  inOrder(wait, 'manager->GetLoadedProfiles()', 'if (!engines->loaded()) search_words_loaded_.push_back(engines->RegisterOnLoadedCallback(base::BindOnce(&SettingsView::CommandsMayDiffer, weak_.GetWeakPtr())));',
+    'search_engines_watched_.push_back(std::make_unique<SearchEnginesWatch>(engines, base::BindOnce(&SettingsView::CommandsMayDiffer, weak_.GetWeakPtr())));');
   // Those of every open Profile that change, and none that has gone.
   const watch = settings.slice(settings.indexOf('class SearchEnginesWatch : public TemplateURLServiceObserver'), settings.indexOf('class SettingsView : public views::View'));
   assert.match(watch, /void OnTemplateURLServiceChanged\(\) override \{\s*if \(changed_\) std::move\(changed_\)\.Run\(\);/);
   assert.match(watch, /void OnTemplateURLServiceShuttingDown\(\) override \{ observation_\.Reset\(\); \}/);
-  assert.match(body(settings, 'void SearchWordsMayBeKnown('), /if \(section_ == kPageAccount && !command_questions_\.empty\(\)\) QueueSelect\(kPageAccount\);/);
+  assert.match(body(settings, 'void CommandsMayDiffer('), /if \(section_ == kPageAccount && !commands_shown_\.empty\(\)\) \{\s*base::SingleThreadTaskRunner::GetCurrentDefault\(\)->PostTask\(FROM_HERE, base::BindOnce\(&SettingsView::UpdateCommands, weak_\.GetWeakPtr\(\)\)\);/);
   // A Profile that is opened later, and one that is deleted.
-  assert.match(body(settings, 'void OnProfileAdded(Profile* profile) override {'), /SearchWordsMayBeKnown\(\);/);
-  assert.match(body(settings, 'void OnProfileWasRemoved(const base::FilePath& path, const std::u16string&) override {'), /SearchWordsMayBeKnown\(\);/);
-  inOrder(settings, 'command_questions_.clear();', 'search_words_loaded_.clear();', 'search_engines_watched_.clear();', 'body_->RemoveAllChildViews();');
+  assert.match(body(settings, 'void OnProfileAdded(Profile* profile) override {'), /CommandsMayDiffer\(\);/);
+  assert.match(body(settings, 'void OnProfileWasRemoved(const base::FilePath& path, const std::u16string&) override {'), /CommandsMayDiffer\(\);/);
+  inOrder(settings, 'commands_shown_.clear();', 'FollowNothing();', 'body_->RemoveAllChildViews();');
+  inOrder(body(settings, 'void FollowNothing('), 'search_words_loaded_.clear();', 'search_engines_watched_.clear();', 'command_files_ = base::CallbackListSubscription();');
+});
+
+test('and when a file of the config folder changes: what local/commands.jsonc does with the id is on the card', () => {
+  assert.match(body(settings, 'void FollowCommandFiles('), /command_files_ = service->Subscribe\(base::BindRepeating\(&SettingsView::CommandsMayDiffer, weak_\.GetWeakPtr\(\)\)\);/);
+});
+
+test('only the rows of the commands are made again, and only when they would say something else', () => {
+  const update = body(settings, 'void UpdateCommands(');
+  inOrder(update, 'FollowNothing();', 'if (CommandsNow(sync::EntryCommandsAsked(state)) == commands_shown_) {', 'FollowSearchWords();', 'FollowCommandFiles();', 'return;', '= FocusedCommand();',
+    'for (size_t i = 0; i < command_rows_; ++i) card->RemoveChildViewT(card->children()[first].get());', 'SyncedCommands(card, state);', 'card->ReorderChildView(card->children()[first], card->children().size() - 1);', 'commands_from_row_ = first;',
+    'FocusEntrySync(ControlOfCommand(focused));');
+  assert.doesNotMatch(update, /QueueSelect|RemoveAllChildViews|\bSelect\(/, 'the page is not built again: a field keeps the focus and what was typed');
 });
 
 test('every command that waits can be reached, a few at a time', () => {
-  const commands = body(settings, 'void SyncedCommands(');
-  inOrder(commands, 'if (asked.size() <= most) return;', 'const bool last = end == asked.size();', 'last ? u"Show the first ones" : u"Show the next ones"', '&SettingsView::ShowMoreCommands, weak_.GetWeakPtr(), last ? size_t{0} : end)', 'more->SetID(kEntrySyncMoreCommandsViewId);');
+  const commands = body(settings, 'void CommandRows(');
+  inOrder(commands, 'if (asked <= static_cast<size_t>(kEntrySyncCommandsShown)) return;', 'const size_t end = commands_from_ + commands_shown_.size();', 'const bool last = end == asked;', 'last ? u"Show the first ones" : u"Show the next ones"', '&SettingsView::ShowMoreCommands, weak_.GetWeakPtr(), last ? size_t{0} : end)', 'more->SetID(kEntrySyncMoreCommandsViewId);');
   inOrder(body(settings, 'void ShowMoreCommands('), 'commands_from_ = from;', 'QueueSelect(kPageAccount);');
   inOrder(settings, 'body_->GetViewByID(kEntrySyncMoreCommandsViewId); more && more->HasFocus()) entry_sync_focused = kEntrySyncMoreCommandsViewId;', 'if (moved) commands_from_ = 0;', 'body_->RemoveAllChildViews();');
 });
@@ -113,8 +128,9 @@ test('a button of a command keeps the focus only while its own question is there
   const number = name => Number(header.match(new RegExp(`inline constexpr int ${name} = (\\d+);`))[1]);
   assert.equal(number('kEntrySyncCommandViewId'), number('kEntrySyncLastViewId') + 1);
   assert.equal(number('kEntrySyncMoreCommandsViewId'), number('kEntrySyncCommandViewId') + 2 * number('kEntrySyncCommandsShown'), 'behind the buttons of the last command');
-  inOrder(settings, 'command_focused = command_questions_[i / 2];', 'command_questions_.clear();', 'body_->RemoveAllChildViews();', 'std::find(command_questions_.begin(), command_questions_.end(), command_focused);',
-    'place == command_questions_.end() ? kEntrySyncSwitchViewId :', 'views::View* control = body_->GetViewByID(entry_sync_focused);');
+  inOrder(settings, 'command_focused = moved ? std::pair<int64_t, int>() : FocusedCommand();', 'commands_shown_.clear();', 'body_->RemoveAllChildViews();', 'entry_sync_focused = ControlOfCommand(command_focused);');
+  assert.match(body(settings, 'std::pair<int64_t, int> FocusedCommand('), /control->HasFocus\(\)\) return \{commands_shown_\[i \/ 2\]\.entry\.question_id, /);
+  assert.match(body(settings, 'int ControlOfCommand('), /place == commands_shown_\.end\(\) \? kEntrySyncSwitchViewId :/);
 });
 
 test('the focus stays on the control that has it, or goes to the switch, and an answer says what it is for', () => {
@@ -124,8 +140,8 @@ test('the focus stays on the control that has it, or goes to the switch, and an 
   assert.match(read('chromium/crescent/workspace_commands.h'), /kEntrySyncFileViewIds = 4;\ninline constexpr int kEntrySyncLastViewId = 2272;/, 'six kinds');
   assert.match(body(settings, 'void EntrySyncButton('), /button->SetID\(id\);\n\s*button->GetViewAccessibility\(\)\.SetDescription\(base::UTF8ToUTF16\(sync::EntryAnswerDescription\(asked\)\)\);/);
   inOrder(card, 'Bool(card, kEntrySyncSwitchName', 'toggle->SetID(kEntrySyncSwitchViewId);');
-  inOrder(settings, 'for (int id = kEntrySyncSwitchViewId; id <= kEntrySyncLastViewId; ++id) {', 'moved ? nullptr : body_->GetViewByID(id);', 'if (control && control->HasFocus()) entry_sync_focused = id;', 'body_->RemoveAllChildViews();',
-    'views::View* control = body_->GetViewByID(entry_sync_focused);', 'if (!control) control = body_->GetViewByID(kEntrySyncSwitchViewId);', 'if (control) control->RequestFocus();');
+  inOrder(settings, 'for (int id = kEntrySyncSwitchViewId; id <= kEntrySyncLastViewId; ++id) {', 'moved ? nullptr : body_->GetViewByID(id);', 'if (control && control->HasFocus()) entry_sync_focused = id;', 'body_->RemoveAllChildViews();', 'FocusEntrySync(entry_sync_focused);');
+  inOrder(body(settings, 'void FocusEntrySync('), 'views::View* control = body_->GetViewByID(id);', 'if (!control) control = body_->GetViewByID(kEntrySyncSwitchViewId);', 'if (control) control->RequestFocus();');
 });
 
 test('the card says that a removal is asked about first', () => {
@@ -184,7 +200,7 @@ test('one token for each pass: every task of it has it, and it is set when the g
 test('the token is looked at right before the exchange, and by the vault right before a command is made', () => {
   inOrder(body(entries, 'ConfigEntriesRead ReadConfigEntries(', '\n}\n'), 'sync::SettleEntryFile(', '[cancel] { return !GivenUp(cancel); }');
   const write = body(entries, 'ConfigEntriesWritten WriteConfigEntries(', '\n}\n');
-  inOrder(write, 'if (GivenUp(cancel))', 'sync::WriteEntryFile(', '[cancel] { return !GivenUp(cancel); }');
+  inOrder(write, 'if (GivenUp(cancel))', 'sync::WriteEntryFile(', '!GivenUp(cancel) && (!ReadWithCommands(file) || sync::EntryCommandFiles(crypto.table(), config_folder.value()) == commands.files)');
   inOrder(body(entries, 'ConfigEntryNotes NoteConfigEntrySend(', '\n}\n'), 'sync::EntrySendHolds(', '!GivenUp(cancel)', 'if (holds) sync::ChangeEntryNote(change, notes);');
   inOrder(body(entries, 'std::function<bool()> ConfigEntryStillSends(', '\n}\n'), 'if (GivenUp(cancel.get())) return false;', 'OpenMarked(',
     'if (ReadWithCommands(file) && sync::EntryCommandFiles(crypto.table(), config_folder.value()) != commands.files) return false;', 'return sync::EntryLastLook(');
@@ -224,9 +240,17 @@ const entryFile = code(read('chromium/crescent/menu_file_entries.cc'));
 const bar = code(read('chromium/crescent/command_bar.cc'));
 
 test('menus.toml is read with the commands as they are on the disk, and an entry that cannot be written is left out before the notes', () => {
-  inOrder(body(service, 'sync::EntryCommands CommandsFor(const std::string& file) {'), 'if (FileChanged(config::kCommandsFileName)) ReloadAfterChange(config::kCommandsFileName);', 'commands.entries = resolved->entries;', 'commands.ids = CommandEntryKeyIds();');
+  inOrder(body(service, 'sync::EntryCommands CommandsFor(const std::string& file) {'), 'if (local_differs || FileChanged(config::kCommandsFileName) || FileChanged(config::kLocalCommandsFileName)) ReloadAfterChange(config::kCommandsFileName);', 'const bool known = !LocalCommandsUnknown();',
+    'resolved && known) commands.entries = resolved->entries;', 'commands.ids = CommandEntryKeyIds(/*with_entries=*/known);', 'commands.known = known;');
   inOrder(body(entries, 'ConfigEntriesWritten WriteConfigEntries(', '\n}\n'), 'sync::WritableEntrySteps(', 'sync::EntryBasesMove(steps, planned)', 'sync::NoteEntryPlan(steps, &planned);', 'written.result.held = std::move(held);', 'sync::WriteEntryFile(',
     'written.result.held.merge(held);');
+});
+
+test('commands.jsonc is written with the local commands as they are on the disk, for the one limit of both files', () => {
+  inOrder(body(service, 'sync::EntryCommands CommandsFor(const std::string& file) {'), 'if (file == config::kCommandsFileName) {',
+    'if (LocalFileDiffers(config::kLocalCommandsFileName) || FileChanged(config::kLocalCommandsFileName)) ReloadAfterChange(config::kCommandsFileName);',
+    'commands.local = entries_[config::kLocalCommandsFileName].merged;', 'if (!ReadWithCommands(file)) return commands;');
+  assert.match(entries, /return sync::MakeCommandsAdapter\(CommandSiteNormalizer\(\), HomePaths\(\), std::move\(commands\.local\)\);/);
 });
 
 test('where a menu entry came from is known at every load, and again after every look at the notes', () => {

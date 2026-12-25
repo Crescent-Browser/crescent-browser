@@ -39,14 +39,13 @@ inline constexpr char kPathsFileName[] = "local/paths.toml";
 
 // The files Crescent knows about, in the order Settings and config-status.json list them. A file that is not here is never read or written.
 // local/paths.toml is read and checked, and nothing in the browser acts on it until a later step uses a place.
-// menus.toml (menus_map.h) holds the person's own menus and the titles they give Crescent's commands; the browser reads it with local/menus.toml laid over
-// it, as `crescent config check` does (the browser does not read local/commands.jsonc yet).
-// live-folders.toml (live_folders_map.h) declares the Live Folders a person's own program fills; the browser reads it, and local/live-folders.toml is read by `crescent config check` only.
-// rules.toml (rules_map.h) is read and checked, with local/rules.toml, by `crescent config check`, the core and the browser, which applies it (crescent/rules_file.h).
-// downloads.toml (downloads_map.h) holds the person's rules for downloads; it is read the same way, local/downloads.toml likewise, and nothing in the browser acts on a
-// rule until a later step.
-// layout.toml (layout_map.h) declares widget slots; the browser reads and checks it with local/layout.toml (a local/ overlay it reads, as local/menus.toml and local/rules.toml), and nothing draws a widget
-// or runs its program until a later step.
+// menus.toml (menus_map.h) holds the person's own menus and the titles they give Crescent's commands.
+// live-folders.toml (live_folders_map.h) declares the Live Folders a person's own program fills.
+// rules.toml (rules_map.h) holds the rules for sites; the browser applies it (crescent/rules_file.h).
+// downloads.toml (downloads_map.h) holds the person's rules for downloads (crescent/download_rules.h).
+// layout.toml (layout_map.h) declares widget slots; nothing runs a widget's program until a later step.
+// Each file that has a local/ overlay (HasLocalOverlay) is read with it, by the browser and by `crescent config check`, through one function for both: CombineCommandFiles,
+// CombineMenuFiles, CombineLiveFolderFiles, CombineRuleFiles, CombineDownloadFiles and CombineLayoutFiles.
 inline constexpr const char* kKnownFiles[] = {"settings.toml", "keybindings.toml", "links.toml", "commands.jsonc", "menus.toml", "live-folders.toml", "rules.toml", "downloads.toml", "layout.toml", kPathsFileName};
 inline constexpr size_t kKnownFileCount = sizeof(kKnownFiles) / sizeof(kKnownFiles[0]);
 bool IsKnownFile(std::string_view name);

@@ -122,7 +122,7 @@ struct ConfigEntriesWritten {
 };
 
 // The adapter of a config file whose entries sync; null for every other file. Of sync::kEntryModesFile the one of all modes, and of `modes/<id>.toml` that mode's. `commands`: those of this computer
-// now, which menus.toml and layout.toml are read with; no other file needs them.
+// now, which menus.toml and layout.toml are read with. commands.jsonc takes the local ones (`local`) from it, for the limit of both files; no other file needs them.
 std::unique_ptr<sync::EntryAdapter> ConfigEntryAdapter(const std::string& file, sync::EntryCommands commands = {});
 
 // Whether what an entry of `file` may do is decided by the commands of this computer. Then no command for one is made once the files of the commands are others than the ones it was read with.

@@ -1,5 +1,5 @@
 // Copyright 2026 Crescent Authors. MIT License.
-// downloads.toml in the browser (docs/plans/v0.2/files-and-rules.md, (g)): the folder and name a rule gives, chosen where Chromium determines a download's target
+// downloads.toml in the browser, with local/downloads.toml laid over it (docs/plans/v0.2/files-and-rules.md, (g)): the folder and name a rule gives, chosen where Chromium determines a download's target
 // (crescent/download_rules_hook.h), the record clean-up keeps of a file a rule placed, and opening a finished file (macOS). Private and guest windows get nothing of
 // this. Chromium's checks, warnings, quarantine mark, "ask where to save" and a policy's folder are unchanged. UI thread. Compiled into
 // //chrome/browser/ui/views/frame:browser_view.

@@ -280,6 +280,54 @@ void Overlay() {
   const LiveFoldersResolved r = ResolveLiveFolders(merged.merged);
   CheckEq(Ids(r), "a b c", "the shared ids that remain, then the local ones");
   Check(r.Find("b") != nullptr && r.Find("b")->name == "B here" && r.Find("b")->space == "Home" && r.Find("b")->local_only, "a local table replaces the shared one with the same id as a whole");
+
+  // The two read together: the list the browser fills folders from and what `crescent config check` says are one result.
+  g_section = "the two files together";
+  const CombinedLiveFolders both = CombineLiveFolderFiles(shared, local);
+  CheckEq(Ids(both.resolved), "a b c", "the same list");
+  Check(both.shared.warnings.empty() && both.local.warnings.empty() && both.resolved.warnings.empty(), "nothing to say");
+  const auto file_of = [](const CombinedLiveFolders& combined, std::string_view id) {
+    const LiveFolderEntry* entry = combined.resolved.Find(id);
+    return entry ? entry->file : std::string("none");
+  };
+  CheckEq(file_of(both, "a") + " " + file_of(both, "b") + " " + file_of(both, "c"), "live-folders.toml local/live-folders.toml local/live-folders.toml", "each entry says which file declares it");
+  const std::vector<ProgramEntry> programs = LiveProgramEntries(both.resolved, std::string(), {});
+  Check(programs.size() == 3 && programs[0].file == "live-folders.toml" && programs[1].file == "local/live-folders.toml" && programs[1].program == "/opt/b", "and so does the list of programs");
+  const CombinedLiveFolders none = CombineLiveFolderFiles(shared, Value());
+  Check(none.resolved == ResolveLiveFolders(shared) && none.local.warnings.empty(), "with no local file it is the shared file alone");
+
+  // Each file says what is wrong with its own tables, also a shared one that is replaced. A local table that is wrong still takes the shared one's place.
+  const CombinedLiveFolders wrong = CombineLiveFolderFiles(ParseOrDie("x = 1\n[live.a]\nname = \"\"\n[live.b]\nname = \"B\"\nspace = \"Work\"\nrun = [\"scripts/b\"]\n"),
+                                                           ParseOrDie("[lvie.q]\n[live.a]\nname = \"A\"\nspace = \"Work\"\nrun = [\"scripts/a\"]\n[live.b]\nrun = 1\n"));
+  CheckEq(Ids(wrong.resolved), "a", "the good local table, and not the shared one that a bad local table replaces");
+  Check(wrong.shared.warnings.size() == 2 && wrong.shared.warnings[0].starts_with("unknown key \"x\"") && wrong.shared.warnings[1].starts_with("live.a: "), "the shared file's: " + Joined(wrong.shared.warnings));
+  Check(wrong.local.warnings.size() == 2 && wrong.local.warnings[0].starts_with("unknown key \"lvie\"") && wrong.local.warnings[1].starts_with("live.b: "), "the local file's: " + Joined(wrong.local.warnings));
+
+  // The limit is of the two together, and is said by the file that holds the table past it.
+  const auto many = [](const std::string& prefix, size_t count) {
+    std::string text;
+    for (size_t i = 0; i < count; ++i) text += "[live." + prefix + std::to_string(i) + "]\n" + kGood;
+    return ParseOrDie(text);
+  };
+  // A file read alone says what it says without local/, in the order of its tables, also when more is wrong than is shown.
+  std::string crowded;
+  for (size_t i = 0; i <= kMaxLiveFolders; ++i) crowded += "[live.s" + std::to_string(i) + "]\n" + kGood;
+  for (size_t i = 0; i < kMaxLiveFoldersWarnings; ++i) crowded += "[live.bad" + std::to_string(i) + "]\nname = 1\n";
+  const LiveFoldersResolved read_alone = ResolveLiveFolders(ParseOrDie(crowded));
+  Check(read_alone.warnings.front().starts_with("live.s50: more than 50") && read_alone.more_warnings == 1, "the table past the limit is first: " + Joined(read_alone.warnings));
+  const CombinedLiveFolders as_shared = CombineLiveFolderFiles(ParseOrDie(crowded), Value()), as_local = CombineLiveFolderFiles(Value(), ParseOrDie(crowded));
+  Check(as_shared.shared.warnings == read_alone.warnings && as_shared.shared.more_warnings == read_alone.more_warnings, "the shared file alone: " + Joined(as_shared.shared.warnings));
+  Check(as_local.local.warnings == read_alone.warnings && as_local.local.more_warnings == read_alone.more_warnings, "the local file alone: " + Joined(as_local.local.warnings));
+  // The table past the limit keeps its place behind a mistake that comes before it.
+  std::string late = "[live.s0]\n" + std::string(kGood) + "[live.bad]\nname = 1\n";
+  for (size_t i = 1; i <= kMaxLiveFolders; ++i) late += "[live.s" + std::to_string(i) + "]\n" + kGood;
+  const std::vector<std::string> in_order = CombineLiveFolderFiles(ParseOrDie(late), Value()).shared.warnings, in_local = CombineLiveFolderFiles(Value(), ParseOrDie(late)).local.warnings;
+  Check(in_order.size() == 2 && in_order.front().starts_with("live.bad") && in_order.back().starts_with("live.s50: ") && in_local == in_order, "in the order of the file: " + Joined(in_order));
+  const CombinedLiveFolders over = CombineLiveFolderFiles(many("s", kMaxLiveFolders - 1), many("l", 3));
+  Check(over.resolved.entries.size() == kMaxLiveFolders && over.shared.warnings.empty(), "50 in all, and the shared file is told nothing: " + Joined(over.shared.warnings));
+  CheckEq(Joined(over.local.warnings), "live.l1: more than 50 live folders are read; this one is ignored | live.l2: more than 50 live folders are read; this one is ignored", "the local file is told of its two");
+  const CombinedLiveFolders room = CombineLiveFolderFiles(many("s", kMaxLiveFolders + 1), many("s", 1));
+  Check(room.shared.warnings.empty() && Joined(room.local.warnings).starts_with("live.s0: more than 50"), "a replacement comes last, so it is the one with no room: " + Joined(room.local.warnings));
 }
 
 // ---- What a program prints ----
@@ -777,16 +825,17 @@ void RunInput() {
   renamed.name = "B";
   renamed.every_seconds = 600;
   Check(LiveRunInput(renamed) == first, "the name and `every` do not change what is run");
-  std::vector<LiveFolderEntry> changes(6, entry);
+  std::vector<LiveFolderEntry> changes(7, entry);
   changes[0].argv = {"scripts/a --all"};
   changes[1].space = "Home";
   changes[2].profile = "Personal";
   changes[3].max_items = 3;
   changes[4].inert = true;
   changes[5].secrets = {"A"};
+  changes[6].file = kLocalLiveFoldersFileName;
   std::set<std::string> inputs{first};
   for (const LiveFolderEntry& change : changes) inputs.insert(LiveRunInput(change));
-  Check(inputs.size() == 7, "the program, its arguments, the Space, the Profile, the count, a missing place and the secrets do");
+  Check(inputs.size() == 8, "the program, its arguments, the Space, the Profile, the count, a missing place, the secrets and the file that declares it do");
   Check(SetLiveScheduleInput(s, LiveRunInput(changes[0])) && s.failures == 0 && BeginLiveSchedule(s, false, 1002, 60'000), "a changed input is due at once, with no failures");
 }
 

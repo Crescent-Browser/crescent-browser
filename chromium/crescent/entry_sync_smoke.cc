@@ -673,6 +673,38 @@ void RulesAndMenus(base::test::TaskEnvironment* tasks) {
   Check(Read(file(w.b, "rules.toml")).find("quiet") == std::string::npos && w.b.service->rules_resolved()->rules.empty(), "and removed on the other computer");
 }
 
+// local/commands.jsonc never leaves its computer, and what it says of an id is what that id does there.
+void TheLocalCommands(base::test::TaskEnvironment* tasks) {
+  World w(tasks);
+  const auto file = [](const Computer& computer, const char* name) { return computer.Config().AppendASCII(name); };
+  const auto local = [](const Computer& computer) { return computer.Config().AppendASCII("local").AppendASCII("commands.jsonc"); };
+  constexpr char kShared[] = "{\"commands\": [{\"id\": \"user.docs\", \"title\": \"Docs\", \"url\": \"https://docs.example.com/\"}]}";
+  const std::string here = R"({"id": "user.here", "title": "Here", "url": "https://here.example.com/"})";
+  for (Computer* computer : {&w.a, &w.b}) {
+    Check(base::WriteFile(file(*computer, "commands.jsonc"), kShared) && base::CreateDirectory(local(*computer).DirName()), "the commands");
+    Check(base::WriteFile(local(*computer), "{\"commands\": [" + here + "]}"), "and one of each computer's own, with one id");
+  }
+  w.InStep();
+  Check(base::WriteFile(local(w.a), "{\"commands\": [" + here + ", {\"id\": \"user.docs\", \"title\": \"Docs\", \"run\": [\"/usr/bin/true\"]}]}"), "here the shared page is a program");
+  Check(base::WriteFile(file(w.a, "menus.toml"), "[menu.here]\ncommand = \"user.here\"\n\n[menu.docs]\ncommand = \"user.docs\"\n"), "the person saves");
+  w.a.service->ReloadAll();
+  w.Settle();
+  w.Settle();
+  std::string menus = Read(file(w.b, "menus.toml"));
+  Check(menus.find("[menu.here]") != std::string::npos, "a row for a command of local/ arrives where local/ has one: " + menus);
+  Check(menus.find("menu.docs") == std::string::npos, "and a row for what is a program here stays: " + menus);
+  bool said = false;
+  for (const std::string& line : sync::EntryLines(w.a.host->view())) said |= line.find("docs: Names a program") != std::string::npos;
+  Check(said, "and says why");
+  Check(Read(file(w.b, "commands.jsonc")) == kShared && Read(local(w.b)).find("run") == std::string::npos && sync::EntryCommandsAsked(w.b.host->view()).empty(), "nothing of local/commands.jsonc goes anywhere, and nobody is asked");
+  Check(base::DeleteFile(local(w.a)), "the local file goes");
+  w.a.service->ReloadAll();
+  w.Settle();
+  w.Settle();
+  menus = Read(file(w.b, "menus.toml"));
+  Check(menus.find("[menu.docs]") != std::string::npos && menus.find("[menu.here]") != std::string::npos, "the page is a page again, and its row arrives: " + menus);
+}
+
 // commands.jsonc: nothing that arrives is installed without the person's click, here through the closures that the buttons have.
 void ACommandWaits(base::test::TaskEnvironment* tasks) {
   World w(tasks);
@@ -811,6 +843,7 @@ int main(int argc, char** argv) {
   ARestart(&tasks);
   AnotherFolder(&tasks);
   RulesAndMenus(&tasks);
+  TheLocalCommands(&tasks);
   ACommandWaits(&tasks);
   TheLayoutAndTheModes(&tasks);
   std::cout << g_checks << " checks, " << g_failures << " failures" << std::endl;

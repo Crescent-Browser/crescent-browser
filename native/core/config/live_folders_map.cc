@@ -3,10 +3,12 @@
 #include "native/core/config/live_folders_map.h"
 
 #include <algorithm>
+#include <map>
 #include <utility>
 
 #include "native/core/config/durations.h"
 #include "native/core/config/jsonc.h"
+#include "native/core/config/loader.h"  // OverlayEntries
 #include "native/core/config/program_queue.h"
 #include "native/core/config/program_rules.h"
 #include "native/core/config/secrets.h"
@@ -18,17 +20,30 @@ namespace {
 
 // ---- Warnings ----
 
-class Warnings {
- public:
-  void Add(std::string line) {
-    if (lines_.size() < kMaxLiveFoldersWarnings) {
-      lines_.push_back(std::move(line));
+// One problem, before any cap. `limit`: only that there is no room for the table, which the two files together decide.
+struct Problem {
+  std::string id;  // the table it is about; empty for the file
+  std::string text;
+  bool limit = false;
+  size_t place = 0;  // of the table in its file, from 1; 0 for the file
+};
+
+// The lines a file says: the first kMaxLiveFoldersWarnings, and the count of the rest.
+LiveFoldersFileWarnings Said(std::vector<Problem> problems) {
+  LiveFoldersFileWarnings said;
+  for (Problem& problem : problems) {
+    if (said.warnings.size() < kMaxLiveFoldersWarnings) {
+      said.warnings.push_back(std::move(problem.text));
     } else {
-      ++more_;
+      ++said.more_warnings;
     }
   }
-  std::vector<std::string> lines_;
-  size_t more_ = 0;
+  return said;
+}
+
+struct Read {
+  std::vector<LiveFolderEntry> entries;
+  std::vector<Problem> problems;
 };
 
 std::string Quoted(std::string_view text) { return "\"" + ShownText(text) + "\""; }
@@ -131,37 +146,23 @@ bool ReadMaxItems(const Value& value, size_t* count, std::string* problem) {
   return true;
 }
 
-}  // namespace
-
-const LiveFolderEntry* LiveFoldersResolved::Find(std::string_view id) const {
-  for (const LiveFolderEntry& entry : entries) {
-    if (entry.id == id) return &entry;
-  }
-  return nullptr;
-}
-
-LiveFoldersResolved ResolveLiveFolders(const Value& merged, const CommandContext* context) {
-  LiveFoldersResolved result;
-  Warnings warnings;
-  const auto finish = [&]() {
-    result.warnings = std::move(warnings.lines_);
-    result.more_warnings = warnings.more_;
-    return std::move(result);
-  };
-  if (!merged.IsTable()) return finish();
+Read ReadTables(const Value& merged, const CommandContext* context) {
+  Read result;
+  const auto of_file = [&result](std::string text) { result.problems.push_back({.id = {}, .text = std::move(text)}); };
+  if (!merged.IsTable()) return result;
   for (size_t k = 0; k < merged.size(); ++k) {
-    if (merged.key(k) != "live") warnings.Add("unknown key " + Quoted(merged.key(k)) + "; live-folders.toml has [live.<id>] tables only");
+    if (merged.key(k) != "live") of_file("unknown key " + Quoted(merged.key(k)) + "; live-folders.toml has [live.<id>] tables only");
   }
   const Value* live = merged.Find("live");
-  if (live == nullptr) return finish();
+  if (live == nullptr) return result;
   if (!live->IsTable()) {
-    warnings.Add("live must be a table of folders, such as [live.review]");
-    return finish();
+    of_file("live must be a table of folders, such as [live.review]");
+    return result;
   }
   for (size_t i = 0; i < live->size(); ++i) {
     const std::string& id = live->key(i);
     const std::string where = "live." + ShownText(id);
-    const auto warn = [&](const std::string& text) { warnings.Add(where + ": " + text); };
+    const auto warn = [&](const std::string& text, bool limit = false) { result.problems.push_back({.id = id, .text = where + ": " + text, .limit = limit, .place = i + 1}); };
     const Value& table = live->item(i);
     if (!IsEntryId(id)) {
       warn("an id has a-z, 0-9, _ and - only, starts with a letter or a digit, and is at most " + std::to_string(kMaxEntryIdBytes) + " bytes");
@@ -230,12 +231,75 @@ LiveFoldersResolved ResolveLiveFolders(const Value& merged, const CommandContext
     }
     if (!place_warning.empty()) warn(place_warning);
     if (result.entries.size() >= kMaxLiveFolders) {
-      warn("more than " + std::to_string(kMaxLiveFolders) + " live folders are read; this one is ignored");
+      warn("more than " + std::to_string(kMaxLiveFolders) + " live folders are read; this one is ignored", /*limit=*/true);
       continue;
     }
     result.entries.push_back(std::move(entry));
   }
-  return finish();
+  return result;
+}
+
+// Problem::place of each table of a file.
+std::map<std::string_view, size_t> PlacesOf(const Value& file, std::string_view kind) {
+  std::map<std::string_view, size_t> places;
+  const Value* tables = file.IsTable() ? file.Find(kind) : nullptr;
+  for (size_t i = 0; tables != nullptr && tables->IsTable() && i < tables->size(); ++i) places[tables->key(i)] = i + 1;
+  return places;
+}
+
+LiveFoldersResolved Resolved(Read read) {
+  LiveFoldersResolved resolved;
+  resolved.entries = std::move(read.entries);
+  LiveFoldersFileWarnings said = Said(std::move(read.problems));
+  resolved.warnings = std::move(said.warnings);
+  resolved.more_warnings = said.more_warnings;
+  return resolved;
+}
+
+}  // namespace
+
+const LiveFolderEntry* LiveFoldersResolved::Find(std::string_view id) const {
+  for (const LiveFolderEntry& entry : entries) {
+    if (entry.id == id) return &entry;
+  }
+  return nullptr;
+}
+
+LiveFoldersResolved ResolveLiveFolders(const Value& merged, const CommandContext* context) { return Resolved(ReadTables(merged, context)); }
+
+CombinedLiveFolders CombineLiveFolderFiles(const Value& shared, const Value& local, const CommandContext* context) {
+  const std::string_view kind = OverlayKindKey(kLiveFoldersFileName);
+  Read effective = ReadTables(OverlayEntries(shared, local, kind).merged, context);
+  std::vector<Problem> shared_problems;
+  std::vector<Problem> local_problems;
+  // Each file says what is wrong with itself, read alone: the limit is left out, which only the two together can judge.
+  const auto alone = [&](const Value& file, std::vector<Problem>* problems) {
+    for (Problem& problem : ReadTables(file, context).problems) {
+      if (!problem.limit) problems->push_back(std::move(problem));
+    }
+  };
+  alone(shared, &shared_problems);
+  alone(local, &local_problems);
+  const std::map<std::string_view, size_t> shared_places = PlacesOf(shared, kind), local_places = PlacesOf(local, kind);
+  const auto in_local = [&](std::string_view id) { return local_places.contains(id); };
+  for (Problem problem : effective.problems) {
+    if (!problem.limit) continue;
+    const bool is_local = in_local(problem.id);
+    problem.place = (is_local ? local_places : shared_places).at(problem.id);
+    (is_local ? local_problems : shared_problems).push_back(std::move(problem));
+  }
+  // Only the first ones are said, so they are in the order of the file, as when it is read alone.
+  const auto before = [](const Problem& a, const Problem& b) { return a.place < b.place; };
+  std::stable_sort(shared_problems.begin(), shared_problems.end(), before);
+  std::stable_sort(local_problems.begin(), local_problems.end(), before);
+  CombinedLiveFolders combined;
+  combined.shared = Said(std::move(shared_problems));
+  combined.local = Said(std::move(local_problems));
+  combined.resolved = Resolved(std::move(effective));
+  for (LiveFolderEntry& entry : combined.resolved.entries) {
+    if (in_local(entry.id)) entry.file = kLocalLiveFoldersFileName;
+  }
+  return combined;
 }
 
 // ---- What a program prints ----
@@ -449,6 +513,7 @@ std::string LiveRunInput(const LiveFolderEntry& entry) {
   add(entry.profile);
   add(std::to_string(entry.max_items));
   add(entry.inert ? "waits" : "");
+  add(entry.file);  // who may change it is asked of the file that declares it
   for (const std::string& name : entry.secrets) add(name);
   return input;
 }
@@ -494,7 +559,7 @@ std::vector<ProgramEntry> LiveProgramEntries(const LiveFoldersResolved& file, co
     ProgramEntry program;
     program.kind = ScriptKindName(ScriptKind::kLiveFolder);
     program.id = entry.id;
-    program.file = kLiveFoldersFileName;
+    program.file = entry.file;
     program.program = entry.argv.empty() ? std::string() : entry.argv.front();
     program.skipped = entry.inert ? entry.status : refusal;
     const auto path = resolved.find(entry.id);

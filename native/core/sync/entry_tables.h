@@ -46,7 +46,9 @@ struct EntryCommands {
 
   std::vector<config::CommandEntry> entries;
   config::CommandKeyIds ids;  // as ResolveMenus takes them
+  bool known = true;          // false: local/commands.jsonc cannot be read now, so what the commands of the person's do here is not known (EntryListing::commands_known)
   std::string files;          // EntryCommandFiles, taken before they were read
+  config::Value local;        // local/commands.jsonc as it is in use, for MakeCommandsAdapter; no table: there is none
 };
 // menus.toml. An adapter is for one look: make another when commands.jsonc may have changed.
 std::unique_ptr<EntryAdapter> MakeMenusAdapter(EntryCommands commands);
@@ -54,7 +56,8 @@ std::unique_ptr<EntryAdapter> MakeMenusAdapter(EntryCommands commands);
 std::unique_ptr<EntryAdapter> MakeLayoutAdapter(EntryCommands commands);
 
 // commands.jsonc. `normalizer`: the browser's rule for a site. `homes`: the paths of the home folder; none: not known, and then no command is sent (EntryAdapter::Takes does not ask for them).
-std::unique_ptr<EntryAdapter> MakeCommandsAdapter(config::SiteNormalizer normalizer, std::vector<std::string> homes);
+// `local`: EntryCommands::local. An edit that would put the two files together past the most commands that are read is not made: it would take one of the local ones out of use.
+std::unique_ptr<EntryAdapter> MakeCommandsAdapter(config::SiteNormalizer normalizer, std::vector<std::string> homes, config::Value local = config::Value());
 // What a card shows of a version of a command, whole and exact, a line for each thing that it does. `value`: canonical JSON. `normalizer`: as for the adapter, so that a site reads as it is used.
 std::vector<std::string> EntryCommandLines(const std::string& id, const std::string& value, const config::SiteNormalizer& normalizer);
 

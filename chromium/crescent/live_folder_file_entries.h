@@ -6,8 +6,8 @@
 // service what to write in config-status.json (`programs`, with the kind live_folder, and `liveFolders`). What is done with the entries (making the folders, running the
 // programs) is crescent/live_folder_engine.h, over the browser's windows in crescent/live_folders.cc.
 //
-// The entries are checked once, on the config service's file sequence (ConfigService::live_folders_resolved); nothing here checks them again. local/live-folders.toml is read by
-// `crescent config check` and not here yet, as local/commands.jsonc is not.
+// The entries are checked once, on the config service's file sequence (ConfigService::live_folders_resolved), with local/live-folders.toml laid
+// over the shared file; nothing here checks them again.
 #ifndef CRESCENT_LIVE_FOLDER_FILE_ENTRIES_H_
 #define CRESCENT_LIVE_FOLDER_FILE_ENTRIES_H_
 
@@ -50,8 +50,8 @@ class LiveFolderFileEntries : public ConfigObserver {
   // Whether the file has been read once (an empty or missing file counts); until then the entries are empty because nothing is known yet.
   bool loaded() const { return loaded_; }
 
-  // The file the entries are read from, as the runner is told (`declared_in`): empty when there is no config folder.
-  base::FilePath DeclaringFile() const;
+  // Where `file`, which declares an entry (config::LiveFolderEntry::file), is, as the runner is told (`declared_in`): empty when there is no config folder.
+  base::FilePath DeclaringFile(const std::string& file) const;
 
   // `callback` runs after the entries or their warnings changed.
   base::CallbackListSubscription Subscribe(base::RepeatingClosure callback);

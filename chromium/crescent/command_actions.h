@@ -1,5 +1,5 @@
 // Copyright 2026 Crescent Authors. MIT License.
-// Runs the entries of commands.jsonc that act: `open`, `steps` and `run` (docs/plans/v0.2/files-and-rules.md, "Commands that act"; PR 3.4). The command bar and a key
+// Runs the entries of commands.jsonc and local/commands.jsonc that act: `open`, `steps` and `run` (docs/plans/v0.2/files-and-rules.md, "Commands that act"; PR 3.4). The command bar and a key
 // both end here (command_bar.cc: RunCommandEntry), and so does a step that names another entry.
 //
 // A row chosen in a provider's list comes here too, with the row (CommandRunRequest::row). The provider's Return action then runs as an entry of its own kind
@@ -73,6 +73,7 @@ struct CommandWindowFacts {
 struct CommandOpenRequest {
   GURL url;
   std::string path;  // the full path of a file or folder, already filled and checked (config::FillOpenPath)
+  std::string file = config::kCommandsFileName;  // the file that declares the entry the path is written in (config::CommandFileOf)
   config::OpenIn in = config::OpenIn::kTab;
   bool in_set = false;  // a written `in` wins over the bar's Cmd and Shift choice
   std::string space;    // a Space's name as written; empty: none
@@ -97,9 +98,14 @@ struct CommandPathFacts {
   // A program only: a symbolic link or a Finder alias led to `real`, so a reason about that file says what is pointed at (config::PointedAtReason).
   bool pointed = false;
 };
-// `declared_in` is the file that declares the entry (commands.jsonc). Both block.
-CommandPathFacts LookAtCommandPath(const base::FilePath& path, const base::FilePath& declared_in);
-std::vector<CommandPathFacts> LookAtCommandPaths(const std::vector<base::FilePath>& paths, const base::FilePath& declared_in);
+// A path to look at, and the file that declares the entry it is written in, by its name in the config folder ("local/commands.jsonc").
+struct CommandPathAsked {
+  base::FilePath path;
+  std::string file;
+};
+// `file` is the file that declares the entry, by its name in `config_folder`. Both block.
+CommandPathFacts LookAtCommandPath(const base::FilePath& path, const base::FilePath& config_folder, const std::string& file);
+std::vector<CommandPathFacts> LookAtCommandPaths(const std::vector<CommandPathAsked>& paths, const base::FilePath& config_folder);
 // Why the app bundle `app` (LookAtCommandPath's `real`) is not used although the bundle itself passed, or empty: `program`, the file it runs, and the Info.plist that
 // names it have to be inside the bundle, with no link on the way, and the person's or root's, and nobody else may be able to write them or a folder on the way
 // (config::AppPartSkipReason). Blocks.
@@ -117,8 +123,8 @@ class CommandActionsHost {
   virtual const std::vector<config::CommandEntry>& Entries() const = 0;
   // The places a path and a program are filled with (config::CommandContext): the folders of this computer, the config folder and local/paths.toml.
   virtual config::CommandContext Places() const = 0;
-  // The file that declares the programs (commands.jsonc in the config folder).
-  virtual base::FilePath DeclaredIn() const = 0;
+  // Where `file`, which declares a program (config::CommandFileOf), is: in the config folder. Empty when there is none.
+  virtual base::FilePath DeclaredIn(const std::string& file) const = 0;
   // Why programs cannot run now (config::ProgramStartRefusal), or empty.
   virtual std::string ProgramsRefusal() const = 0;
   // Runs a command of the registry. Returns empty when it ran, else the words that follow its id in the notice ("is not available now": "split.create is not available
@@ -130,8 +136,8 @@ class CommandActionsHost {
   // that is on a disk that sleeps), so the answer may come later; a page is opened and answered at once. With `after_command` the host fills the tab the last command made,
   // when there is one and it is still empty, and opens a new tab only when there is not: after split.create the pane that command made is the page's place.
   virtual void Open(const CommandOpenRequest& request, base::OnceCallback<void(std::string)> done) = 0;
-  // LookAtCommandPaths off this thread, with DeclaredIn(): the facts, in the order of the paths. Asked once, before the first step of a chain that opens paths.
-  virtual void LookAtPaths(std::vector<base::FilePath> paths, base::OnceCallback<void(std::vector<CommandPathFacts>)> done) = 0;
+  // LookAtCommandPaths off this thread: the facts, in the order of the paths. Asked once, before the first step of a chain that opens paths.
+  virtual void LookAtPaths(std::vector<CommandPathAsked> paths, base::OnceCallback<void(std::vector<CommandPathFacts>)> done) = 0;
   // Starts a program and tells how it ended, as ScriptRunner::Run does; returns its number for CancelProgram.
   virtual uint64_t RunProgram(ScriptRequest request, base::OnceCallback<void(ScriptResult)> done) = 0;
   virtual void CancelProgram(uint64_t run) = 0;
@@ -190,6 +196,7 @@ class CommandActions {
     std::string command;  // kCommand: the registry id
     std::string mode;     // kMode: the mode, or "off"
     std::string id;       // kRun: the entry the program is declared in (the chain's, or the entry the step names); the id its runs are reported under
+    std::string file = config::kCommandsFileName;  // kRun or kOpen: the file that entry is declared in
     config::OpenSpec open;
     std::vector<std::string> sites;  // kOpen or kRun made from an entry: where that entry is offered
     std::vector<std::string> argv;   // kRun

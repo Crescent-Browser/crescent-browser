@@ -434,7 +434,7 @@ std::optional<config::CommandEntry> EntryCommandOf(const EntryShown& entry, cons
   return fields ? config::JudgeCommandAlone(entry.id, *fields, normalizer).entry : std::nullopt;
 }
 
-EntryCommandCard CardOfEntryCommand(const EntryShown& entry, const config::CommandWord& word, bool key_here, const config::SiteNormalizer& normalizer) {
+EntryCommandCard CardOfEntryCommand(const EntryShown& entry, const config::CommandWord& word, bool key_here, config::LocalCommand local_here, const config::SiteNormalizer& normalizer) {
   using Taken = config::CommandWord::Taken;
   EntryCommandCard card;
   const bool deleted = entry.record_value.empty();
@@ -493,6 +493,8 @@ EntryCommandCard CardOfEntryCommand(const EntryShown& entry, const config::Comma
   }
   if (!entry.value.empty() && !deleted && lines_of(entry.value) == lines_of(entry.record_value)) card.lines.push_back("Both read the same. They are only written in another way.");
   if (key_here && entry.value.empty() && !deleted) card.lines.push_back("keybindings.toml here has a key for it.");
+  if (local_here == config::LocalCommand::kUsed) card.lines.push_back("local/commands.jsonc here has a command with this id. This computer uses that one, whatever is in commands.jsonc.");
+  if (local_here == config::LocalCommand::kNotUsed) card.lines.push_back("local/commands.jsonc here has a command with this id that is not used. While it is there, the one in commands.jsonc is not used either.");
   if (!entry.reason.empty()) card.lines.push_back("It could not be written here. " + EntryReasonText(entry.reason, entry.id));
   if (deleted || word.taken == Taken::kNo) return card;
   const std::string answers = "It answers to " + config::ExactCodeText(word.word);

@@ -6,7 +6,7 @@
 // It also covers what a real disk does that a tidy test does not: pipes where files should be (never opened, so never a hang), a config folder that is
 // unreadable or a link to nowhere (the last good values stay), overrides that are empty or point at the root or home, an editor that saves in the middle of
 // a write (the write stops, the editor's bytes survive), a failing watcher on a link's target, the count of notifications one write makes, and on macOS the
-// edits that are seen with every folder event dropped. And menus.toml with local/menus.toml laid over it; and layout.toml's widgets: resolved with local/layout.toml and local/paths.toml, read again when a file they
+// edits that are seen with every folder event dropped. And menus.toml with local/menus.toml laid over it, and commands.jsonc, live-folders.toml and downloads.toml with theirs; and layout.toml's widgets: resolved with local/layout.toml and local/paths.toml, read again when a file they
 // name changes, and listed under `programs`.
 // Everything lives in temporary folders; nothing of the person's is read.
 #include <stdint.h>
@@ -2008,6 +2008,195 @@ void MenusOfThisComputer() {
   Check(ListedFiles(w).find("local/menus.toml") == std::string::npos, "nor a line in config-status.json: " + ListedFiles(w));
 }
 
+// Three more files with a local/ overlay: commands.jsonc, live-folders.toml and downloads.toml. What each has in force, as "id=<title, name or folder>@<the file that declares it>", and how
+// one entry of it is written.
+struct OverlaidFile {
+  std::string shared;
+  std::string local;
+  std::string (*lines)(const ConfigService& service);
+  std::string (*text)(const std::vector<std::pair<std::string, std::string>>& entries);  // a file with these entries, as {id, word}
+  std::string empty;   // the shipped file
+  std::string broken;  // a file that does not parse
+};
+std::vector<OverlaidFile> OverlaidFiles() {
+  const auto commands = [](const ConfigService& service) {
+    std::string out;
+    if (const config::CommandsResolved* resolved = service.commands_resolved()) {
+      for (const config::CommandEntry& entry : resolved->entries) out += entry.id + "=" + entry.title + "@" + config::CommandFileOf(entry) + " ";
+    }
+    return out;
+  };
+  const auto commands_text = [](const std::vector<std::pair<std::string, std::string>>& entries) {
+    std::string out;
+    for (const auto& [id, word] : entries) {
+      if (!out.empty()) out += ", ";
+      out += "{\"id\": \"user." + id + "\", \"title\": \"" + word + "\"" + (word.empty() ? "" : ", \"url\": \"https://example.com/\"") + "}";
+    }
+    return "{\"commands\": [" + out + "]}\n";
+  };
+  const auto live = [](const ConfigService& service) {
+    std::string out;
+    if (const config::LiveFoldersResolved* resolved = service.live_folders_resolved()) {
+      for (const config::LiveFolderEntry& entry : resolved->entries) out += "user." + entry.id + "=" + entry.name + "@" + entry.file + " ";
+    }
+    return out;
+  };
+  const auto live_text = [](const std::vector<std::pair<std::string, std::string>>& entries) {
+    std::string out = "# live folders\n";
+    for (const auto& [id, word] : entries) out += "[live." + id + "]\nname = \"" + word + "\"\nspace = \"Work\"\nrun = [\"scripts/a\"]\n";
+    return out;
+  };
+  const auto downloads = [](const ConfigService& service) {
+    std::string out;
+    if (const config::DownloadsResolved* resolved = service.downloads_resolved()) {
+      for (const config::DownloadRule& rule : resolved->rules) out += "user." + rule.id + "=" + rule.name + "@" + rule.file + " ";
+    }
+    return out;
+  };
+  const auto downloads_text = [](const std::vector<std::pair<std::string, std::string>>& entries) {
+    std::string out = "# rules\n";
+    for (const auto& [id, word] : entries) out += "[download." + id + "]\ntype = \"pdf\"\n" + (word.empty() ? std::string() : "name = \"" + word + "\"\n");
+    return out;
+  };
+  return {{config::kCommandsFileName, config::kLocalCommandsFileName, commands, commands_text, "{\"commands\": []}\n", "{\"commands\": ["},
+          {config::kLiveFoldersFileName, config::kLocalLiveFoldersFileName, live, live_text, "# none\n", "[live.one\n"},
+          {config::kDownloadsFileName, config::kLocalDownloadsFileName, downloads, downloads_text, "# none\n", "[download.one\n"}};
+}
+
+// local/commands.jsonc, local/live-folders.toml and local/downloads.toml are laid over their shared files by id, as local/menus.toml is: each has its own status and its own
+// last good entries, an edit applies while the browser runs, and without the file the shared entries are back.
+void OverlaysOfThisComputer() {
+  for (const OverlaidFile& file : OverlaidFiles()) {
+    const std::string at = " [" + file.local + "]";
+    World w;
+    Write(w.Defaults().AppendASCII("settings.toml"), "[appearance]\nmode = \"spectrum\"\n");
+    Write(w.Defaults().AppendASCII(file.shared), file.empty);
+    const base::FilePath shared_file = w.Config().AppendASCII(file.shared);
+    const base::FilePath local_file = w.Config().AppendASCII(file.local);
+    const auto from = [](const std::string& id, const std::string& word, const std::string& name) { return "user." + id + "=" + word + "@" + name + " "; };
+    Write(shared_file, file.text({{"one", "One"}, {"two", "Two"}}));
+    const std::string shared_lines = from("one", "One", file.shared) + from("two", "Two", file.shared);
+    ConfigService service(w.Options());
+    Recorder recorder;
+    Start(&service, &recorder);
+    const auto state = [&service](const std::string& name) {
+      const config::FileStatus* status = service.status(name);
+      return status ? status->state : config::FileState::kMissing;
+    };
+    Check(file.lines(service) == shared_lines, "the shared entries" + at + ": " + file.lines(service));
+    Check(!service.status(file.local) && recorder.Count(file.local) == 0 && ListedFiles(w).find(file.local) == std::string::npos, "without it nothing is said of it" + at);
+
+    // It appears, while the browser runs: a shared entry is replaced as a whole, another is added, and who follows the shared file is told once.
+    const int shared_told = recorder.Count(file.shared);
+    Write(local_file, file.text({{"one", "Here"}, {"three", "Three"}}));
+    ReadNow(service);
+    const std::string both = from("two", "Two", file.shared) + from("one", "Here", file.local) + from("three", "Three", file.local);
+    Check(WaitUntil([&] { return file.lines(service) == both; }), "it is laid over the shared file" + at + ": " + file.lines(service));
+    Check(state(file.local) == config::FileState::kOk && recorder.Count(file.local) == 1, "with a status of its own" + at);
+    Check(recorder.Count(file.shared) == shared_told + 1, "and who follows the shared file is told once" + at);
+    Check(WaitUntil([&] { return ListedFiles(w).find(" " + file.shared + " " + file.local + " ") != std::string::npos; }), "listed after its shared file" + at + ": " + ListedFiles(w));
+
+    // What is wrong with an entry of it is said as its own. The entry is not used, and the others are.
+    Write(local_file, file.text({{"one", "Here"}, {"three", ""}}));
+    ReadNow(service);
+    const std::string without_three = from("two", "Two", file.shared) + from("one", "Here", file.local);
+    Check(WaitUntil([&] { return file.lines(service) == without_three; }), "an entry with a mistake is left out" + at + ": " + file.lines(service));
+    Check(service.status(file.local) && service.status(file.local)->warnings.size() == 1 && service.status(file.shared) && service.status(file.shared)->warnings.empty(),
+          "and is a warning of the file that holds it alone" + at);
+    Check(service.status_line().text.starts_with(file.local + ": "), "which the status line names" + at + ": " + service.status_line().text);
+
+    // One that does not parse keeps its last good entries, and the shared file still changes.
+    Write(local_file, file.broken);
+    ReadNow(service);
+    Check(WaitUntil([&] { return state(file.local) == config::FileState::kError; }), "a broken one is an error" + at);
+    Check(state(file.shared) == config::FileState::kOk && file.lines(service) == without_three, "its last good entries stay" + at + ": " + file.lines(service));
+    Write(shared_file, file.text({{"one", "One"}, {"two", "Second"}}));
+    ReadNow(service);
+    Check(WaitUntil([&] { return file.lines(service) == from("two", "Second", file.shared) + from("one", "Here", file.local); }), "and the shared file still changes" + at + ": " + file.lines(service));
+
+    // Gone: the shared entries are back, the replaced one too, and nothing is said of it.
+    Write(shared_file, file.text({{"one", "One"}, {"two", "Two"}}));
+    Check(base::DeleteFile(local_file), "delete it" + at);
+    ReadNow(service);
+    Check(WaitUntil([&] { return file.lines(service) == shared_lines; }), "the shared entries are back" + at + ": " + file.lines(service));
+    Check(!service.status(file.local) && WaitUntil([&] { return ListedFiles(w).find(file.local) == std::string::npos; }), "and nothing is said of it" + at);
+  }
+}
+
+// The three behind a local/ that is a link: a first folder that is not there, an edit that only the look at local/ sees, and a folder that goes away.
+void OverlaysBehindALink() {
+  NoLooks no_looks;
+  World w;
+  Write(w.Defaults().AppendASCII("settings.toml"), "[appearance]\nmode = \"spectrum\"\n");
+  const std::vector<OverlaidFile> files = OverlaidFiles();
+  const base::FilePath volume = w.Root().AppendASCII("volume");
+  const auto behind = [&volume](const OverlaidFile& file) { return volume.AppendASCII(file.local.substr(config::kLocalFolderPrefix.size())); };
+  for (const OverlaidFile& file : files) {
+    Write(w.Defaults().AppendASCII(file.shared), file.empty);
+    Write(w.Config().AppendASCII(file.shared), file.text({{"one", "One"}}));
+  }
+  Check(LinkFolder(volume, w.Config().AppendASCII("local")), "local/ points at a volume that is not there");
+  ConfigService service(w.Options());
+  Recorder recorder;
+  Start(&service, &recorder);
+  for (const OverlaidFile& file : files) {
+    Check(!service.status(file.local) && file.lines(service) == "user.one=One@" + file.shared + " ", "never seen: nothing is said of it, and the shared entry is used [" + file.local + "]");
+  }
+  WaitUntil([] { return ConfigService::AllWatchersHeardForTesting(); }, base::Seconds(30));
+  Settle(base::Milliseconds(1500));
+  for (const OverlaidFile& file : files) Write(behind(file), file.text({{"one", "Here"}}));
+  for (const OverlaidFile& file : files) {
+    Check(WaitUntil([&] { return file.lines(service) == "user.one=Here@" + file.local + " "; }), "the volume that appears is read [" + file.local + "]: " + file.lines(service));
+  }
+  if (WatchersSettled("OverlaysBehindALink")) {
+    NoWatchers no_watchers;
+    for (const OverlaidFile& file : files) {
+      Write(behind(file), file.text({{"one", "Again"}}));
+      Check(WaitUntil([&] { return file.lines(service) == "user.one=Again@" + file.local + " "; }, base::Seconds(10)), "an edit there is seen by the look [" + file.local + "]: " + file.lines(service));
+    }
+  }
+  std::vector<std::string> last;
+  for (const OverlaidFile& file : files) last.push_back(file.lines(service));
+  Check(base::Move(volume, w.Root().AppendASCII("volume-away")), "the volume is renamed away");
+  ReadNow(service);
+  auto kept = last.begin();
+  for (const OverlaidFile& file : files) {
+    Check(WaitUntil([&] {
+            const config::FileStatus* status = service.status(file.local);
+            return status && status->state == config::FileState::kUnreadable;
+          }),
+          "one that was seen is unreadable, not missing [" + file.local + "]");
+    Check(file.lines(service) == *kept, "and its entries stay [" + file.local + "]: " + file.lines(service));
+    ++kept;
+  }
+}
+
+// What names an id sees both files: a key and a menu row for an entry that only local/commands.jsonc has, and a chain of one file that names an entry of the other.
+void KeysAndMenusNameALocalCommand() {
+  World w;
+  Write(w.Defaults().AppendASCII("settings.toml"), "[appearance]\nmode = \"spectrum\"\n");
+  Write(w.Defaults().AppendASCII("commands.jsonc"), "{\"commands\": [{\"id\": \"crescent.sample\", \"title\": \"Sample\", \"url\": \"https://example.com/\"}]}\n");
+  Write(w.Config().AppendASCII("commands.jsonc"), "{\"commands\": [{\"id\": \"user.chain\", \"title\": \"Chain\", \"steps\": [\"user.here\"]}]}\n");
+  Write(w.Config().AppendASCII("keybindings.toml"), "[all]\n\"Mod+F9\" = \"user.here\"\n");
+  Write(w.Config().AppendASCII("menus.toml"), "[menu.work]\ntitle = \"Work\"\n[menu.work.here]\ncommand = \"user.here\"\n");
+  ConfigService service(w.Options());
+  Recorder recorder;
+  Start(&service, &recorder);
+  const auto warnings = [&service](const char* name) {
+    const config::FileStatus* status = service.status(name);
+    return status ? status->warnings.size() : size_t{99};
+  };
+  Check(warnings("keybindings.toml") == 1 && warnings("menus.toml") == 1 && warnings("commands.jsonc") == 1, "nothing here has that id: the key, the row and the chain say so");
+  Write(w.Config().AppendASCII("local/commands.jsonc"),
+        "{\"commands\": [{\"id\": \"user.here\", \"title\": \"Here\", \"url\": \"https://example.com/\"}, {\"id\": \"crescent.sample\", \"title\": \"Mine\", \"url\": \"https://example.com/\"}]}\n");
+  ReadNow(service);
+  Check(WaitUntil([&] { return warnings("keybindings.toml") == 0 && warnings("menus.toml") == 0 && warnings("commands.jsonc") == 0; }), "an entry of local/commands.jsonc is an entry for all three");
+  Check(warnings("local/commands.jsonc") == 0, "and it may replace an entry that Crescent ships");
+  Check(base::DeleteFile(w.Config().AppendASCII("local/commands.jsonc")), "delete it");
+  ReadNow(service);
+  Check(WaitUntil([&] { return warnings("keybindings.toml") == 1 && warnings("menus.toml") == 1 && warnings("commands.jsonc") == 1; }), "without the file they name nothing again");
+}
+
 // local/rules.toml has a status of its own too: a warning in it alone reaches config-status.json.
 void ALocalRuleWarningIsWritten() {
   World w;
@@ -3163,6 +3352,9 @@ int main(int argc, char** argv) {
   LocalFolderComesAndGoes();
   WidgetsAreDeclared();
   MenusOfThisComputer();
+  OverlaysOfThisComputer();
+  OverlaysBehindALink();
+  KeysAndMenusNameALocalCommand();
   ALocalRuleWarningIsWritten();
   LocalMenusBehindALink();
   WidgetsOfThisComputer();

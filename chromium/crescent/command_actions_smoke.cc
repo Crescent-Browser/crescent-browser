@@ -81,6 +81,7 @@ namespace {
 using crescent::CommandActions;
 using crescent::CommandActionsHost;
 using crescent::CommandOpenRequest;
+using crescent::CommandPathAsked;
 using crescent::CommandPathFacts;
 using crescent::CommandRunOutcome;
 using crescent::CommandRunRequest;
@@ -131,10 +132,11 @@ class FakeHost final : public CommandActionsHost {
   bool hold_opens = false;  // an open is answered only when the test answers it, as the real one is while the system opens a path
   std::vector<base::OnceCallback<void(std::string)>> held_opens;
   std::optional<GURL> page_after_split;  // the active tab's address once split.create has made its pane
-  base::FilePath declared_in{"/srv/config/commands.jsonc"};
-  std::vector<std::vector<base::FilePath>> looked;  // what was asked to be looked at before a chain's first step
+  base::FilePath config_folder{"/srv/config"};
+  std::vector<std::vector<CommandPathAsked>> looked;  // what was asked to be looked at before a chain's first step
   bool hold_looks = false;                          // the look is answered only when the test answers it, as the real one is from another thread
   std::vector<base::OnceClosure> held_looks;
+  std::vector<std::string> opened_from;  // for each path that was opened: the file that declares it
 
   FakeHost() {
     facts.page = GURL("https://user:pw@example.com/p?q=1#frag");
@@ -152,7 +154,7 @@ class FakeHost final : public CommandActionsHost {
   CommandWindowFacts Facts() const override { return facts; }
   const std::vector<config::CommandEntry>& Entries() const override { return entries; }
   config::CommandContext Places() const override { return places; }
-  base::FilePath DeclaredIn() const override { return declared_in; }
+  base::FilePath DeclaredIn(const std::string& file) const override { return config_folder.AppendASCII(file); }
   std::string ProgramsRefusal() const override { return programs_refusal; }
 
   std::string SwitchMode(const std::string& id) override {
@@ -174,6 +176,7 @@ class FakeHost final : public CommandActionsHost {
       std::move(done).Run("the window is closed");
       return;
     }
+    if (!request.path.empty()) opened_from.push_back(request.file);
     const std::string what = request.path.empty() ? request.url.spec() : request.path;
     std::string line = "open " + what + " in=" + (request.in == config::OpenIn::kTab          ? "tab"
                                                   : request.in == config::OpenIn::kBackground ? "background"
@@ -196,9 +199,9 @@ class FakeHost final : public CommandActionsHost {
     std::move(done).Run(reason);
   }
 
-  void LookAtPaths(std::vector<base::FilePath> paths, base::OnceCallback<void(std::vector<CommandPathFacts>)> done) override {
+  void LookAtPaths(std::vector<CommandPathAsked> paths, base::OnceCallback<void(std::vector<CommandPathFacts>)> done) override {
     looked.push_back(paths);
-    base::OnceClosure answer = base::BindOnce(std::move(done), crescent::LookAtCommandPaths(paths, declared_in));
+    base::OnceClosure answer = base::BindOnce(std::move(done), crescent::LookAtCommandPaths(paths, config_folder));
     if (hold_looks) {
       held_looks.push_back(std::move(answer));
       return;
@@ -277,6 +280,31 @@ std::string Start(CommandActions& actions, const std::shared_ptr<FakeHost>& host
                        if (outcome) *outcome = result;
                        if (ended) *ended = true;
                      }));
+}
+
+// Which file declares a program, or a path that would start one, is what its owner check looks at. In a chain that is the file of the entry that holds the step: a chain
+// of commands.jsonc may name an entry of local/commands.jsonc, and the other way round.
+void EachStepKnowsTheFileThatDeclaresIt(base::test::TaskEnvironment& env) {
+  CommandActions actions;
+  auto host = HostWith(R"({"commands": [
+    {"id": "user.chain", "title": "Chain", "steps": ["user.mine", {"run": ["scripts/own"]}, {"open": {"path": "{path:docs}/own"}}, "user.path"]},
+    {"id": "user.mine", "title": "Mine", "run": ["scripts/mine"]},
+    {"id": "user.path", "title": "Path", "open": {"path": "{path:docs}/mine"}}]})");
+  for (config::CommandEntry& entry : host->entries) entry.local = entry.id != "user.chain";  // as config::CombineCommandFiles marks the entries of local/commands.jsonc
+  CommandRunOutcome outcome;
+  bool ended = false;
+  Check(Start(actions, host, "user.chain", &outcome, &ended).empty(), "a chain with steps of both files starts");
+  env.FastForwardBy(base::Seconds(1));
+  Check(ended && outcome.ok, "and ends well: " + outcome.reason);
+  std::vector<std::string> declared;
+  for (const ScriptRequest& request : host->requests) declared.push_back(request.id + " " + request.declared_in.AsUTF8Unsafe());
+  Check(declared == std::vector<std::string>{"user.mine /srv/config/local/commands.jsonc", "user.chain /srv/config/commands.jsonc"}, "each program has its own entry's file: " + Joined(declared));
+  std::vector<std::string> looked;
+  for (const std::vector<CommandPathAsked>& paths : host->looked) {
+    for (const CommandPathAsked& asked : paths) looked.push_back(asked.path.AsUTF8Unsafe() + " " + asked.file);
+  }
+  Check(looked == std::vector<std::string>{"/srv/docs/own commands.jsonc", "/srv/docs/mine local/commands.jsonc"}, "and so has each path that is looked at: " + Joined(looked));
+  Check(host->opened_from == std::vector<std::string>{"commands.jsonc", "local/commands.jsonc"}, "and each that is opened: " + Joined(host->opened_from));
 }
 
 // ---- Order, and a task for each step ----
@@ -830,6 +858,7 @@ struct PathWorld {
     File("config/commands.jsonc", 0644);
   }
   base::FilePath At(const std::string& name) const { return root.AppendASCII(name); }
+  base::FilePath Config() const { return At("config"); }
   base::FilePath Declared() const { return At("config/commands.jsonc"); }
   void File(const std::string& name, int mode) const {
     Check(base::WriteFile(At(name), "text\n") && base::SetPosixFilePermissions(At(name), mode), "writing " + name);
@@ -837,7 +866,7 @@ struct PathWorld {
   void Folder(const std::string& name, int mode) const {
     Check(base::CreateDirectory(At(name)) && base::SetPosixFilePermissions(At(name), mode), "making " + name);
   }
-  CommandPathFacts Look(const std::string& name) const { return crescent::LookAtCommandPath(At(name), Declared()); }
+  CommandPathFacts Look(const std::string& name) const { return crescent::LookAtCommandPath(At(name), Config(), config::kCommandsFileName); }
   // What a notice calls it, and what it says when `name` is not opened.
   std::string Shown(const std::string& name) const { return config::ShortenedPath(At(name).value()); }
   std::string Refused(const std::string& name, const std::string& why) const { return "not opened, " + config::WithShortFolder(why) + ": " + Shown(name); }
@@ -1100,7 +1129,16 @@ void AProgramPathKeepsToTheOwnershipRules() {
   const std::string declaring = "commands.jsonc can be changed by other users of this computer, so its programs do not run";
   Check(base::SetPosixFilePermissions(world.Declared(), 0666), "commands.jsonc others can write");
   Check(refusal("safe.command") == did_not_run("safe.command", declaring), "…then nothing it declares runs: " + refusal("safe.command"));
-  Check(base::SetPosixFilePermissions(world.Declared(), 0644) && base::SetPosixFilePermissions(world.At("config"), 0777), "a config folder others can write");
+  // An entry of local/commands.jsonc is held to that file, and not to this one.
+  world.Folder("config/local", 0755);
+  world.File("config/local/commands.jsonc", 0644);
+  const base::FilePath safe = world.At("safe.command");
+  Check(crescent::LookAtCommandPath(safe, world.Config(), config::kLocalCommandsFileName).skipped.empty(), "what local/commands.jsonc declares still may");
+  Check(base::SetPosixFilePermissions(world.Declared(), 0644) && base::SetPosixFilePermissions(world.At("config/local/commands.jsonc"), 0666), "now the local one");
+  Check(crescent::LookAtCommandPath(safe, world.Config(), config::kLocalCommandsFileName).skipped == "local/commands.jsonc can be changed by other users of this computer, so its programs do not run",
+        "…then what it declares does not, and the reason names it");
+  Check(refusal("safe.command").empty(), "…and what commands.jsonc declares does: " + refusal("safe.command"));
+  Check(base::SetPosixFilePermissions(world.At("config"), 0777), "a config folder others can write");
   Check(refusal("safe.command") == did_not_run("safe.command", declaring), "…nor when they can change its folder: " + refusal("safe.command"));
   world.File("plain.txt", 0644);
   CheckDocumentPath(world, "plain.txt");
@@ -1115,7 +1153,7 @@ void AnAppInTheHomesApplicationsFolderKeepsTheFolderRules() {
   world.Folder("home/Applications", 0755);
   world.Folder("home/Applications/Mine.app", 0755);
   const base::FilePath mine = world.At("home/Applications/Mine.app");
-  const auto refusal = [&]() { return crescent::CommandPathRefusal(mine, crescent::LookAtCommandPath(mine, world.Declared()), false, On()); };
+  const auto refusal = [&]() { return crescent::CommandPathRefusal(mine, crescent::LookAtCommandPath(mine, world.Config(), config::kCommandsFileName), false, On()); };
   const auto others_write = [&](const std::string& folder) {
     return "not opened, " + config::WithShortFolder("others can write to the folder " + world.At(folder).value() + " (chmod go-w)") + ": " + config::ShortenedPath(mine.value());
   };
@@ -1180,7 +1218,7 @@ void AnAppOfTheSystemOpensWithTheSwitchOn(base::test::TaskEnvironment& env) {
   CommandActions actions;
   const auto host_for = [&](const std::string& programs) {
     auto host = HostWith(R"({"commands": [{"id": "user.calc", "title": "Calculator", "steps": [{"open": {"path": "/System/Applications/Calculator.app"}}]}]})");
-    host->declared_in = world.Declared();
+    host->config_folder = world.Config();
     host->programs_refusal = programs;
     return host;
   };
@@ -1202,7 +1240,7 @@ void AnAppOfTheSystemOpensWithTheSwitchOn(base::test::TaskEnvironment& env) {
   // The same app however the path is written: the system's volume does not mind the case, and "." is this folder. Neither is a link on the way.
   if (base::PathExists(base::FilePath("/Applications/Safari.app"))) {
     for (const char* written : {"/Applications/Safari.app", "/applications/safari.app", "/Applications/./Safari.app", "/APPLICATIONS/./Safari.app/"}) {
-      const CommandPathFacts facts = crescent::LookAtCommandPath(base::FilePath(written), world.Declared());
+      const CommandPathFacts facts = crescent::LookAtCommandPath(base::FilePath(written), world.Config(), config::kCommandsFileName);
       Check(facts.program && crescent::CommandPathRefusal(base::FilePath(written), facts, false, On()).empty(), std::string("Safari opens as ") + written + ": " + facts.skipped);
     }
   }
@@ -1239,7 +1277,7 @@ void AChainWithAProgramPathIsRefusedBeforeItsFirstStep(base::test::TaskEnvironme
   const auto host_for = [&](const std::string& programs, bool private_window) {
     auto host = HostWith(entries);
     host->places.paths = {{"here", world.root.value()}};
-    host->declared_in = world.Declared();
+    host->config_folder = world.Config();
     host->programs_refusal = programs;
     host->facts.private_window = private_window;
     return host;
@@ -1317,7 +1355,7 @@ void ANoticeSaysWhyBeforeALongPath(base::test::TaskEnvironment& env) {
   CommandActions actions;
   auto host = HostWith(R"({"commands": [{"id": "user.copy", "title": "Open writable copy", "steps": [{"open": {"path": "{path:here}/Open writable copy.app"}}]}]})");
   host->places.paths = {{"here", world.At(deep).value()}};
-  host->declared_in = world.Declared();
+  host->config_folder = world.Config();
   Check(Start(actions, host, "user.copy").empty(), "a chain that opens a bundle anyone can write");
   env.FastForwardBy(base::Seconds(1));
   const std::string start = "Open writable copy stopped at step 1: not opened, others can write to it (chmod go-w): ";
@@ -1329,7 +1367,7 @@ void ANoticeSaysWhyBeforeALongPath(base::test::TaskEnvironment& env) {
   Check(base::CreateSymbolicLink(world.At(deep + "/Open writable copy.app"), world.At(deep + "/A link to the writable copy.app")), "a link to the bundle");
   host = HostWith(R"({"commands": [{"id": "user.link", "title": "Link", "steps": [{"open": {"path": "{path:here}/A link to the writable copy.app"}}]}]})");
   host->places.paths = {{"here", world.At(deep).value()}};
-  host->declared_in = world.Declared();
+  host->config_folder = world.Config();
   Check(Start(actions, host, "user.link").empty(), "a chain that opens a link to it");
   env.FastForwardBy(base::Seconds(1));
   const std::string pointed = "Link stopped at step 1: not opened, it points at " + config::ShortenedPath(app) + " and others can write to that (chmod go-w): " +
@@ -1456,6 +1494,7 @@ int main(int argc, char** argv) {
   TestTimeouts::Initialize();
   Check(base::i18n::InitializeICU(), "ICU starts (the addresses use it)");
   base::test::TaskEnvironment env(base::test::TaskEnvironment::TimeSource::MOCK_TIME);
+  EachStepKnowsTheFileThatDeclaresIt(env);
   TheStepsRunInOrderEachOnItsOwnTask(env);
   AFailingStepStopsTheChainAndNothingIsUndone(env);
   AnOptionalStepThatFailsDoesNotStopIt(env);

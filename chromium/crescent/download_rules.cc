@@ -121,8 +121,8 @@ void Say(Profile* profile, const std::string& text) {
 
 config::DownloadsResolved CurrentRules() {
   ConfigService* service = ConfigService::Get();
-  const config::Value* merged = service ? service->merged(config::kDownloadsFileName) : nullptr;
-  return merged ? config::ResolveDownloads(*merged, FileRouteNormalizer()) : config::DownloadsResolved();
+  const config::DownloadsResolved* resolved = service ? service->downloads_resolved() : nullptr;
+  return resolved ? *resolved : config::DownloadsResolved();
 }
 
 // The places that cost no call to the system; Documents, Desktop and Downloads are filled on a sequence that may block.
@@ -296,6 +296,7 @@ bool MayBeByProgram(download::DownloadItem* item) {
 // Which download, all the way to its app.
 struct OpenTicket {
   std::string rule_id;
+  std::string rule_file;
   std::string guid;
   base::FilePath file;
   int64_t number = 0;  // DownloadOpenStatus
@@ -350,10 +351,10 @@ config::DownloadDanger DangerOf(download::DownloadItem* item) {
 }
 
 // Why `app`, which local/paths.toml names, is not used, or empty: it has to be an app that is there and that nobody else can change, named by files that nobody else
-// can change, as an app that an entry of commands.jsonc opens (LookAtCommandPath). `real` is the app with every link followed.
-std::string NamedAppRefusal(const base::FilePath& app, const base::FilePath& config_folder, base::FilePath* real) {
-  for (const char* declaring : {config::kDownloadsFileName, config::kPathsFileName}) {
-    const CommandPathFacts facts = LookAtCommandPath(app, config_folder.AppendASCII(declaring));
+// can change, as an app that an entry of commands.jsonc opens (LookAtCommandPath). `rule_file` is the one that holds the rule. `real` is the app with every link followed.
+std::string NamedAppRefusal(const base::FilePath& app, const base::FilePath& config_folder, const std::string& rule_file, base::FilePath* real) {
+  for (const std::string& declaring : {rule_file, std::string(config::kPathsFileName)}) {
+    const CommandPathFacts facts = LookAtCommandPath(app, config_folder, declaring);
     const std::string shown = config::ShortenedPath(app.AsUTF8Unsafe());
     if (!facts.exists) return shown + " is not there";
     if (!facts.folder || !facts.program || !facts.real.MatchesFinalExtension(".app")) return shown + " is not an app";
@@ -380,7 +381,7 @@ OpenAnswer LookToOpen(OpenRequest request) {
   }
   answer.named_app = !decision.program.empty();
   if (answer.named_app) {
-    answer.refusal = NamedAppRefusal(base::FilePath::FromUTF8Unsafe(decision.program), base::FilePath::FromUTF8Unsafe(request.places.config_folder), &answer.app);
+    answer.refusal = NamedAppRefusal(base::FilePath::FromUTF8Unsafe(decision.program), base::FilePath::FromUTF8Unsafe(request.places.config_folder), request.plan.rule_file, &answer.app);
     if (!answer.refusal.empty()) return answer;
   } else {
     answer.app = DefaultAppForDownload(look.path.BaseName());
@@ -630,6 +631,7 @@ class DownloadRulesBrowser : public DownloadRulesHook, public ConfigObserver {
                     const DownloadStart& start) {
     OpenRequest request;
     request.ticket.rule_id = plan.rule_id;
+    request.ticket.rule_file = plan.rule_file;
     request.ticket.guid = item->GetGuid();
     request.ticket.file = finished.file;
     request.ticket.number = open_status_.Start();
@@ -742,7 +744,7 @@ class DownloadRulesBrowser : public DownloadRulesHook, public ConfigObserver {
   void NotOpened(Profile* profile, const OpenTicket& ticket, const std::string& refusal) {
     if (IsEnding(profile)) return;
     LOG(WARNING) << "Crescent download rules: " << ticket.rule_id << ": not opened: " << refusal;
-    open_status_.Refused(ticket.number, "downloads.toml: rule " + ticket.rule_id + " did not open the last file: " + refusal);
+    open_status_.Refused(ticket.number, ticket.rule_file + ": rule " + ticket.rule_id + " did not open the last file: " + refusal);
     Say(profile, "Download rule " + ticket.rule_id + ": not opened: " + refusal);
   }
 #endif

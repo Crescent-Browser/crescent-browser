@@ -1501,6 +1501,15 @@ void TestCommandFiles() {
   Check(!seen.insert(now()).second, "a link is what it leads to");
   Put(computer.config + "/elsewhere", "{}");
   another("another text behind the link");
+  // A linked local/ with no commands in it, and then the folder it leads to is gone: nothing is known of the file then, which is not that it is absent.
+  stdfs::remove_all(computer.config + "/local");
+  another("no local/");
+  const std::string none = now();
+  stdfs::create_directory(computer.config + "/volume");
+  stdfs::create_directory_symlink("volume", computer.config + "/local");
+  Check(now() == none, "a linked local/ with no such file is a local/ without it");
+  stdfs::remove_all(computer.config + "/volume");
+  another("a linked local/ that leads nowhere");
 }
 
 void TestStillAsPlanned() {
