@@ -123,7 +123,7 @@ class StartedFrom {
 // showing; none when there is none.
 gfx::NativeWindow UsableParent(gfx::NativeWindow parent) {
   bool is_browser_window = false, parent_usable = false;
-  gfx::NativeWindow visible;
+  gfx::NativeWindow visible = gfx::NativeWindow();  // (a plain pointer on Aura: it has no value of its own)
   ForEachCurrentBrowserWindowInterfaceOrderedByActivation([&](BrowserWindowInterface* window) {
     ui::BaseWindow* base_window = window->GetWindow();
     if (!base_window) return true;
