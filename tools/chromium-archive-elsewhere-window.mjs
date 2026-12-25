@@ -6,6 +6,7 @@ import {readFile, readdir, rm} from 'node:fs/promises';
 import {dirname, join} from 'node:path';
 import {setTimeout as pause} from 'node:timers/promises';
 import {promisify} from 'node:util';
+import {connectCDP} from './chromium-cdp-client.mjs';
 
 const run = promisify(execFile);
 async function until(check, why, ms = 60000, step = 300) {
@@ -67,22 +68,51 @@ base.save(a)`, this.file(name), part, ...[w.bounds.x - main.bounds.x, w.bounds.y
   front() { return this.cua('bring_to_front', {pid: this.pid, window_id: this.id}); }
   point(x, y) { return this.cua('move_cursor', {x, y, scope: 'desktop', delivery_mode: 'foreground'}); }
   async open(where = 'On ' + this.other) { await this.waitFor(where, 90000); await this.press(where); }
+  cross(title) { return `Archive “${title}” on ${this.other}`; }
   row(title) { return this.seen(`${title}, on ${this.other}`); }
   // The pointer rests on the row of that page: its "×".
   async hover(title) {
     const {frame: f} = await this.waitFor(`${title}, on ${this.other}`);
     await this.front();
     await this.point(f.x + 40, f.y + 10); await pause(150); await this.point(f.x + 60, f.y + 12);
-    return until(() => this.seen('Archive on ' + this.other), 'the × is there', 5000, 200);
+    return until(() => this.seen(this.cross(title)), 'the × is there', 5000, 200);
   }
   async question() {
     for (const w of (await this.cua('list_windows', {pid: this.pid})).windows ?? []) if (w.window_id !== this.id && w.bounds.height > 60 && await this.seen('Archiving it closes', w.window_id)) return w;
     return null;
   }
+  // The row's menu, open: what is in it.
+  async menuOf(title) {
+    const {frame: f} = await this.waitFor(`${title}, on ${this.other}`), {bounds: b} = (await this.cua('list_windows', {pid: this.pid})).windows.find(w => w.window_id === this.id);
+    await this.front();
+    await this.cua('right_click', {pid: this.pid, window_id: this.id, x: Math.round(f.x - b.x + 60), y: Math.round(f.y - b.y + 14)});
+    const items = await until(async () => { const list = (await this.elements('Copy Link')).concat(await this.elements('Archive on')).filter(e => e.role === 'AXMenuItem').map(e => e.label ?? e.title); return list.length ? [...new Set(list)] : null; }, 'the menu is open', 8000);
+    return items;
+  }
+  async choose(item, button) {
+    await this.press(item, this.id, {role: 'AXMenuItem'});
+    const question = await until(() => this.question(), 'the question is there', 10000);
+    await this.press(button, question.window_id, {role: 'AXButton'});
+    await until(async () => !(await this.question()), 'the question went', 10000);
+  }
+  async scrollList(title, amount) {
+    const {frame: f} = await this.waitFor(`${title}, on ${this.other}`), {bounds: b} = (await this.cua('list_windows', {pid: this.pid})).windows.find(w => w.window_id === this.id);
+    await this.front();
+    await this.point(f.x + 60, f.y + 14);
+    await this.cua('scroll', {pid: this.pid, window_id: this.id, x: Math.round(f.x - b.x + 60), y: Math.round(f.y - b.y + 14), direction: 'down', amount: Math.round(amount / 40)});
+    await pause(1200);
+  }
+  // A page of its own, in the background, through the debugger; and the Archive in its Library.
+  async openTab(url) {
+    const [port, path] = (await readFile(join(this.profile, 'DevToolsActivePort'), 'utf8')).trim().split('\n'), cdp = await connectCDP(`ws://127.0.0.1:${port}${path}`);
+    await cdp.send('Target.createTarget', {url, background: true});
+    cdp.close();
+  }
+  async archive() { await this.cua('hotkey', {pid: this.pid, window_id: this.id, keys: ['cmd', 'shift', 'l']}); await pause(1500); if (!(await this.seen('Archived Tabs'))) await this.press('Library').catch(() => {}); await this.press('Archived Tabs').catch(() => {}); }
   // The "×", and then that button of the question; without one the question is left open and returned.
   async ask(title, button) {
     await this.hover(title);
-    await this.press('Archive on ' + this.other);
+    await this.press(this.cross(title));
     const question = await until(() => this.question(), 'the question is there', 10000);
     if (!button) return question;
     await this.press(button, question.window_id, {role: 'AXButton'});

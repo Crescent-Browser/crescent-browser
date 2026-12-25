@@ -7,7 +7,7 @@
 // Usage: node tools/chromium-archive-elsewhere-qa.mjs <browser binary> --dev-hub <crescent_dev_hub binary> [--only name,name] [--out file.json]
 //   --ui <folder for pictures> [--cua <cua-driver>] [--scheme light|dark]: the asking side: a second browser (B) in a window of its own, driven through its real row, question and Undo. It moves the pointer: run it
 //   alone. --binary-a <path>: A runs another build (the released one): B must offer nothing.
-import {spawn} from 'node:child_process';
+import {execFileSync, spawn} from 'node:child_process';
 import {createHash, randomUUID} from 'node:crypto';
 import {cp, mkdtemp, mkdir, readFile, readdir, rm, stat, writeFile} from 'node:fs/promises';
 import {createServer} from 'node:net';
@@ -43,7 +43,15 @@ async function until(check, why, ms = 60000, step = 300) {
 }
 
 // ---- pages ----
+const PDF = (() => {  // one page with a text field
+  const objects = ['<</Type/Catalog/Pages 2 0 R/AcroForm<</Fields[4 0 R]/DA(/Helv 12 Tf 0 g)/DR<</Font<</Helv 5 0 R>>>>>>>>', '<</Type/Pages/Kids[3 0 R]/Count 1>>', '<</Type/Page/Parent 2 0 R/MediaBox[0 0 300 300]/Annots[4 0 R]>>',
+    '<</Type/Annot/Subtype/Widget/FT/Tx/T(name)/Rect[20 20 280 280]/P 3 0 R/F 4/DA(/Helv 12 Tf 0 g)>>', '<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>'];
+  let out = '%PDF-1.7\n';
+  const at = objects.map((o, i) => { const start = out.length; out += `${i + 1} 0 obj${o}endobj\n`; return start; }), xref = out.length;
+  return Buffer.from(out + `xref\n0 6\n0000000000 65535 f \n${at.map(a => String(a).padStart(10, '0') + ' 00000 n \n').join('')}trailer<</Size 6/Root 1 0 R>>\nstartxref\n${xref}\n%%EOF`);
+})();
 const site = createHttpServer((req, res) => {
+  if (req.url.startsWith('/pdf')) { res.writeHead(200, {'content-type': 'application/pdf'}); return res.end(PDF); }
   if (req.url.startsWith('/slow')) {  // a download that does not end
     res.writeHead(200, {'content-type': 'application/octet-stream', 'content-disposition': 'attachment; filename="slow.bin"', 'content-length': '1000000'});
     res.write(Buffer.alloc(1000));
@@ -90,10 +98,10 @@ const unanswered = async key => { const value = (await vault()).settings[key]; r
 // ---- computer A ----
 let browser, driver, session;
 const usual = {used: 2};
-async function startBrowser({without = '', used = usual.used, idle = 9999, args = []} = {}) {
+async function startBrowser({without = '', used = usual.used, front, idle = 9999, screen = 'on', args = []} = {}) {
   await rm(join(profileDir, 'DevToolsActivePort'), {force: true});
   browser = launchTestBrowser(binaryA, profileDir, extension, 'Default', ['--crescent-join-hub-qa', '--crescent-join-hub-qa-pair=' + files.code, '--crescent-mac-sync-qa=' + files.trace, '--crescent-mac-sync-qa-edits=' + files.edits,
-    `--crescent-archive-elsewhere-qa-used-seconds=${used}`, `--crescent-archive-elsewhere-qa-idle-seconds=${idle}`, ...(without ? ['--crescent-archive-elsewhere-qa-without=' + without] : []), '--headless=new', '--disable-features=MacAppCodeSignClone,DisableLoadExtensionCommandLineSwitch', ...args]);
+    `--crescent-archive-elsewhere-qa-used-seconds=${used}`, `--crescent-archive-elsewhere-qa-idle-seconds=${idle}`, `--crescent-archive-elsewhere-qa-screen=${screen}`, ...(front === undefined ? [] : [`--crescent-archive-elsewhere-qa-front-seconds=${front}`]), ...(without ? ['--crescent-archive-elsewhere-qa-without=' + without] : []), '--headless=new', '--disable-features=MacAppCodeSignClone,DisableLoadExtensionCommandLineSwitch', ...args]);
   await connect();
   await until(async () => (await events('state')).length > seenStates, 'A synced after its start', 90000);
 }
@@ -175,6 +183,7 @@ async function setup() {
     {op: 'node.create', id: `${PROFILE}_${randomUUID()}`, type: 'pin', parent: SPACE, pos: 'a', content: {url: 'https://example.com/pin', title: 'Pin'}}]);
   hubSay('status');
   hubDevice = await until(() => /device ([A-Za-z0-9_-]{22}), vault/.exec(hubOut)?.[1], 'the Hub said who it is', 20000);
+  command([{op: 'collection.put', collection: 'devices', key: hubDevice, value: {name: 'Kitchen Mac', platform: 'macos'}}]);
   await startBrowser();
   const can = await until(async () => Object.keys((await vault()).settings).find(k => k.startsWith('closetab.can.')), 'A said that it can archive a tab when asked', 60000).catch(() => null);
   if (binaryA === binary) record('setup', 'A joined, and said that it can archive a tab when asked', !!can);
@@ -267,6 +276,27 @@ const keeps = {
     else await until(async () => (await events('archive-request')).slice(away).some(e => e.step === 'archive' && !e.fresh), 'A looked at the request with its window there', 60000);
     return {...t, ...r, answer: undefined, offline: true};
   },
+  async since() {
+    // Asked an hour ago, while A was away; used since.
+    const t = await listed(page());
+    await inBrowser(`chrome.tabs.update(${t.id}, {active: true})`);
+    await openTab(page(), true);
+    await pause(usual.used * 1000 + 1500);
+    return {...t, ...ask(t.row, {at: Date.now() - HOUR}), answer: 'refused:used'};
+  },
+  async taken_back() {
+    // Archived for one computer and taken back out; then another computer's older request arrives, after a new start of A too.
+    const t = await listed(page()), older = requestFor(t.row, {at: Date.now() - 60000}), first = ask(t.row);
+    if (await answered(first.key) !== 'done') throw Error('the first request was not carried out');
+    del(first.key);
+    if (await reopenArchived() !== t.url) throw Error('the page did not come back from the Archive');
+    await openTab(page(), true);
+    await pause(3000);
+    await restart(current);
+    await pause(usual.used * 1000 + 1500);
+    put(older.key, older.value);
+    return {...t, ...older, answer: 'refused:used'};
+  },
   async one() { throw Error('played apart'); },
 };
 async function splitPair() {
@@ -276,10 +306,14 @@ async function splitPair() {
   if (!made.split) throw Error('no split was made');
 }
 
+// (a rule that stands behind another is taken out with it: an older request is also one the holder cannot know of whether the tab was used since)
+const outOf = {age: 'age,since', handled: 'handled,since', taken_back: 'since'};
+let current;
 async function keep(name) {
   for (const without of ['', name]) {
     const label = without ? `without the rule` : 'as built';
-    await restart({without, used: name === 'used' ? 600 : usual.used});
+    current = {without: without && (outOf[name] ?? name), used: name === 'used' ? 600 : usual.used};
+    await restart(current);
     let t;
     try { t = await keeps[name](without); } catch (error) { record(name, `${label}: the situation was made`, false, String(error.message).slice(0, 200)); continue; }
     try {
@@ -322,7 +356,7 @@ const scenarios = {
     record('plain', 'the other tab stays', await isOpen(other.url));
     record('plain', 'its row is gone from the vault', !!await until(async () => !(await rowOf(t.url)), 'the row went', 30000).catch(() => false));
     del(r.key);
-    record('plain', 'it is in the Archive of that computer', await until(() => inArchive(t.url), 'the Archive has it', 20000).catch(() => false));
+    record('plain', 'it is in the Archive of that computer, with who asked', await until(async () => await inArchive(t.url) && await inArchive('crescent.archived_from.v1') && await inArchive('Kitchen Mac'), 'the Archive has it', 20000).catch(() => false));
     // Taken out of the Archive, it stays: now, and after a new start.
     record('plain', 'it comes back from the Archive', await reopenArchived() === t.url);
     await pause(12000);
@@ -394,7 +428,7 @@ const scenarios = {
     await pause(4000);
     const a = ask(leave.row), b = ask(gets.row);
     record('lose_more', 'a page that asks before it is left is kept', await answered(a.key) === 'refused:unsaved' && await isOpen(leave.url), (await vault()).settings[a.key]?.answer);
-    record('lose_more', 'a page with a download under way is kept', await answered(b.key) === 'refused:unsaved' && await isOpen(gets.url), (await vault()).settings[b.key]?.answer);
+    record('lose_more', 'a page with a download under way is kept', await answered(b.key) === 'refused:busy' && await isOpen(gets.url), (await vault()).settings[b.key]?.answer);
     del(a.key); del(b.key);
     await stopBrowser('kill');  // (with such pages it asks before it quits)
     await startBrowser();
@@ -420,6 +454,107 @@ const scenarios = {
     const c = ask(front.row);
     record('left', 'a page in front of somebody is in use', await answered(c.key) === 'refused:used' && await isOpen(front.url));
     del(c.key);
+  },
+  async draft() {
+    // Typed text survives a quit with the page; whether it would survive the Archive too is not certain.
+    await restart();
+    const typed = await listed(page('form')), empty = await listed(page('form'));
+    await inBrowser(`chrome.tabs.update(${typed.id}, {active: true})`);
+    const id = await pageSession(typed.url);
+    await driver.send('Runtime.evaluate', {expression: 'document.getElementById("i").focus()'}, id);
+    for (const c of 'words') { await driver.send('Input.dispatchKeyEvent', {type: 'keyDown', text: c, key: c, unmodifiedText: c}, id); await driver.send('Input.dispatchKeyEvent', {type: 'keyUp', key: c}, id); }
+    await openTab(page(), true);
+    await pause(3000);
+    await restart();
+    await pause(usual.used * 1000 + 1500);
+    const a = ask(typed.row), b = ask(empty.row);
+    record('draft', 'a tab that came back with typed text is kept', await answered(a.key) === 'refused:unsaved' && await isOpen(typed.url), (await vault()).settings[a.key]?.answer);
+    record('draft', 'the same page with nothing typed is archived', await answered(b.key) === 'done' && !(await isOpen(empty.url)), (await vault()).settings[b.key]?.answer);
+    del(a.key);
+    // The page loaded again, its text with it.
+    await inBrowser(`chrome.tabs.query({url: ${JSON.stringify(typed.url)}}).then(l => chrome.tabs.update(l[0].id, {active: true}))`);
+    await pause(2500);
+    const back = (await driver.send('Runtime.evaluate', {expression: 'document.getElementById("i").value', returnByValue: true}, await pageSession(typed.url))).result.value;
+    await openTab(page(), true);
+    await pause(usual.used * 1000 + 1500);
+    const c = ask(typed.row);
+    record('draft', 'and is kept when the page has loaded again with its text', await answered(c.key) === 'refused:unsaved' && await isOpen(typed.url), `the page has “${back}”`);
+    del(b.key); del(c.key);
+  },
+  async pdf() {
+    await restart();
+    const seen = await listed(page('pdf')), pressed = await listed(page('pdf'));
+    for (const t of [seen, pressed]) { await inBrowser(`chrome.tabs.update(${t.id}, {active: true})`); await pause(3500); }
+    const id = await pageSession(pressed.url);
+    for (const type of ['mousePressed', 'mouseReleased']) await driver.send('Input.dispatchMouseEvent', {type, x: 400, y: 300, button: 'left', clickCount: 1}, id);
+    for (const c of 'abc') { await driver.send('Input.dispatchKeyEvent', {type: 'keyDown', text: c, key: c, unmodifiedText: c}, id); await driver.send('Input.dispatchKeyEvent', {type: 'keyUp', key: c}, id); }
+    await openTab(page(), true);
+    await pause(usual.used * 1000 + 1500);
+    const a = ask(seen.row), b = ask(pressed.row);
+    record('pdf', 'a PDF that was only looked at is archived', await answered(a.key) === 'done' && !(await isOpen(seen.url)), (await vault()).settings[a.key]?.answer);
+    record('pdf', 'one that may have been filled in is kept', await answered(b.key) === 'refused:unsaved' && await isOpen(pressed.url), (await vault()).settings[b.key]?.answer);
+    del(a.key); del(b.key);
+  },
+  async front() {
+    // A page in front of nobody: later than one in the background; the short time with the screen locked; never in a full-screen window.
+    for (const screen of ['on', 'locked', 'full']) {
+      await restart({used: 3, front: 25, screen: screen === 'full' ? 'on' : screen});
+      const t = await listed(page());
+      await inBrowser(`chrome.tabs.update(${t.id}, {active: true})`);
+      if (screen === 'full') {
+        const target = (await driver.send('Target.getTargets')).targetInfos.find(x => x.type === 'page' && x.url === t.url), {windowId} = await driver.send('Browser.getWindowForTarget', {targetId: target.targetId});
+        await driver.send('Browser.setWindowBounds', {windowId, bounds: {windowState: 'fullscreen'}});
+      }
+      await pause(5000);
+      const early = ask(t.row), first = await answered(early.key);
+      del(early.key);
+      if (screen === 'locked') { record('front', 'screen locked: archived after the short time', first === 'done' && !(await isOpen(t.url)), first); continue; }
+      await pause(24000);
+      const late = ask(t.row), second = await answered(late.key);
+      del(late.key);
+      if (screen === 'on') record('front', 'screen on: kept at first, archived after the longer time', first === 'refused:used' && second === 'done', `${first}, ${second}`);
+      else record('front', 'full screen: kept, however long nobody touched it', first === 'refused:used' && second === 'refused:used' && await isOpen(t.url), `${first}, ${second}`);
+    }
+  },
+  async disk() {
+    // Local State cannot be written: nothing is closed, it is tried again after a minute and not all the time, and it works once it can be.
+    await restart();
+    const t = await listed(page()), file = join(profileDir, 'Local State'), tries = async () => (await events('archive-close')).length;
+    await pause(12000);
+    const before = await tries();
+    execFileSync('/usr/bin/chflags', ['uchg', file]);
+    let r, early, later;
+    try {
+      r = ask(t.row);
+      await until(async () => (await tries()) > before, 'a write was tried');
+      await pause(45000);
+      early = (await tries()) - before;
+      record('disk', 'nothing is closed while the disk takes nothing', await isOpen(t.url) && await unanswered(r.key));
+      record('disk', 'and it is not tried all the time', early === 1, `${early} in 45 s`);
+      await until(async () => (await tries()) - before > 1, 'it was tried again', 60000).catch(() => {});
+      later = (await tries()) - before;
+      record('disk', 'but again after a minute', later === 2, `${later} tries`);
+    } finally { execFileSync('/usr/bin/chflags', ['nouchg', file]); }
+    record('disk', 'carried out once the disk takes it', await answered(r.key, 180000) === 'done' && !(await isOpen(t.url)));
+    del(r.key);
+  },
+  async waiting() {
+    // A request that waits for a window is not looked at all the time.
+    await restart();
+    const t = await listed(page());
+    await closeWindows();
+    await pause(2000);
+    const r = ask(t.row), looks = async () => (await events('archive-request')).length;
+    await until(async () => (await events('archive-request')).at(-1)?.step === 'wait', 'A looked at the request');
+    await pause(3000);
+    const before = await looks();
+    await pause(30000);
+    const more = (await looks()) - before;
+    record('waiting', 'hardly a look in half a minute', more <= 2, `${more}`);
+    await operation({op: 'open-window', profile: await localFolder()});
+    const t0 = Date.now();
+    record('waiting', 'and at once when the window is there', await answered(r.key) === 'done', `${((Date.now() - t0) / 1000).toFixed(1)} s`);
+    del(r.key);
   },
   async back() {
     // With the rule's real five minutes: a tab that came back with its window, or with the browser, is not in use.
@@ -506,6 +641,8 @@ const scenarios = {
     const r = ask(t.row);
     await pause(12000);
     record('off', 'and a request does nothing', await isOpen(t.url) && await unanswered(r.key));
+    const kept = JSON.parse(await readFile(join(profileDir, 'Local State'), 'utf8')).crescent;
+    record('off', 'nothing is kept on the disk', !kept.archive_requests && !kept.tab_use && !kept.archive_can_said, Object.keys(kept).filter(k => /archive|tab_use/.test(k)).join(' '));
     del(r.key);
     await restart();
     record('off', 'switched on again, it says that it can', !!await until(async () => Object.keys((await vault()).settings).some(k => k.startsWith('closetab.can.')), 'the record is back', 30000).catch(() => false));
@@ -519,7 +656,7 @@ async function startB() {
   const scheme = flag('--scheme') ?? 'light';
   if (!B) {
     B = new AskingWindow({binary, profile: profileB, other: 'Study Mac', cua: flag('--cua'), pictures, scheme,
-      args: [`--crescent-config-dir=${join(dir, 'configB')}`, '--crescent-join-hub-qa', '--crescent-join-hub-qa-pair=' + files.code, '--crescent-mac-sync-qa=' + join(dir, 'traceB.jsonl')]});
+      args: [`--crescent-config-dir=${join(dir, 'configB')}`, '--crescent-join-hub-qa', '--crescent-join-hub-qa-pair=' + files.code, '--crescent-mac-sync-qa=' + join(dir, 'traceB.jsonl'), '--crescent-archive-elsewhere-qa-used-seconds=2']});
     await mkdir(join(profileB, 'Default'), {recursive: true, mode: 0o700});
     await writeFile(join(profileB, 'Default', 'Preferences'), JSON.stringify({crescent: {onboarding: {completed: true}, theme: {id: 'afterglow', defaults_version: 2, options: {afterglow: {custom1: '#CDDA7F', custom2: '#82A2DC', scheme}}},
       workspace_registry: {version: 1, spaces: [{id: randomUUID(), name: 'Space 1'}]}}}));
@@ -557,7 +694,7 @@ const uiScenarios = {
       record('look', 'the older A goes on syncing with a request in the vault, and does nothing about it', !!await B.waitFor('Seeds to buy, on Study Mac', 60000).catch(() => false) && await isOpen(called('Train times')) && await unanswered(good.key));
       return;
     }
-    record('look', 'no “×” at rest', !(await B.seen('Archive on Study Mac')));
+    record('look', 'no “×” at rest', !(await B.seen('Archive “Tomato soup” on Study Mac')));
     record('look', 'the “×” is there under the pointer', !!await B.hover('Tomato soup'));
     await pause(500);
     await B.screen('2-hovered');
@@ -582,7 +719,8 @@ const uiScenarios = {
     await stopBrowser();
     await B.ask('Train times', 'Archive');
     const waiting = 'Will be archived when Study Mac is online';
-    record('away', 'the row says that it waits', !!await B.waitFor(waiting, 10000).catch(() => false));
+    record('away', 'the row says that it is being archived', !!await B.waitFor('Archiving on Study Mac…', 10000).catch(() => false));
+    record('away', 'and after a while that it waits', !!await B.waitFor(waiting, 50000).catch(() => false));
     await B.front();
     await B.point(900, 500);
     await pause(800);
@@ -595,10 +733,10 @@ const uiScenarios = {
     record('away', 'and A, back online, keeps the tab', await isOpen(called('Train times')));
     await stopBrowser();
     await B.ask('Train times', 'Archive');
-    await B.waitFor(waiting, 10000);
+    await B.waitFor('Archiving on Study Mac…', 10000);
     await B.stop(); await startB();  // B may be quit meanwhile
     await B.open();
-    record('away', 'B still says so after a new start', !!await B.waitFor(waiting, 30000).catch(() => false));
+    record('away', 'B still says so after a new start', !!await B.waitFor(waiting, 60000).catch(() => false));
     await startBrowser();
     record('away', 'asked while A was away: archived once it is back', !!await until(async () => !(await isOpen(called('Train times'))), 'it closed', 60000).catch(() => false));
     record('away', 'and B has it in its Archive', !!await until(async () => (await B.listedInArchive()).some(r => r.url === called('Train times')), 'the Archive of B has it', 60000).catch(() => false));
@@ -619,6 +757,63 @@ const uiScenarios = {
     await B.screen('5-kept');
     record('kept', 'and it is open on A', await isOpen(url));
     record('kept', 'it can be asked again', !!await B.hover('Letter to Ada').catch(() => false));
+  },
+  async menu() {
+    // The same without the pointer resting on the row: from its menu. Two pages archived one right after the other are one notice.
+    for (const title of ['Bread', 'Butter', 'Seeds to buy']) await listed(called(title));
+    await B.waitFor('Seeds to buy, on Study Mac', 60000);
+    const items = await B.menuOf('Bread');
+    record('menu', 'the row\'s menu has Archive on Study Mac…', items.includes('Archive on Study Mac…'), items.join(', '));
+    await B.screen('6-menu');
+    await B.choose('Archive on Study Mac…', 'Archive');
+    await B.menuOf('Butter');
+    await B.choose('Archive on Study Mac…', 'Archive');
+    record('menu', 'both are archived', !!await until(async () => !(await isOpen(called('Bread'))) && !(await isOpen(called('Butter'))), 'they closed', 40000).catch(() => false));
+  },
+  async lost_row() {
+    // A is away, the request waits, and A's rows go (as when it closed the tab before it slept).
+    await stopBrowser();
+    await B.ask('Seeds to buy', 'Archive');
+    await B.waitFor('Archiving on Study Mac…', 10000);
+    const [[key]] = await until(async () => { const r = await requests(); return r.length ? r : null; }, 'the request is in the vault', 20000), {holder} = (await vault()).settings[key];
+    command([{op: 'tab.forget', device: holder}]);
+    record('lost_row', 'the request is taken back', !!await until(async () => (await requests()).length === 0, 'no request is left', 60000).catch(() => false));
+    record('lost_row', 'and B says that the page was closed', !!await B.waitFor('was closed on Study Mac already', 8000).catch(() => false));
+    await startBrowser();
+    await pause(9000);
+    record('lost_row', 'A keeps the tab', await isOpen(called('Seeds to buy')));
+  },
+  async place() {
+    // A long list keeps its place when something in it changes.
+    for (let n = 1; n <= 12; n++) await openTab(called(`Entry ${n}`));
+    await until(() => rowOf(called('Entry 12')), 'the tabs are in the vault', 60000);
+    await B.waitFor('Entry 1, on Study Mac', 60000);
+    await B.scrollList('Entry 1', 400);
+    const at = async () => (await B.elements('Entry 9, on Study Mac')).find(e => /Entry 9, on/.test(e.label ?? ''))?.frame.y, before = await at();
+    await openTab(called('One more'));
+    await until(async () => (await B.elements('tabs, expanded')).some(e => /, 1[5-9] tabs/.test(e.label ?? '')), 'B has the change', 60000).catch(() => {});
+    await pause(1500);
+    const after = await at();
+    record('place', 'the list stays where it was scrolled to', before !== undefined && Math.abs(before - after) <= 2, `${before} and ${after}`);
+  },
+  async taken() {
+    // B has the tabs now, and the Hub's computer asks for three of them at once.
+    const mine = ['Rice', 'Beans', 'Salt'];
+    for (const title of mine) await B.openTab(called(title));
+    const rows = [];
+    for (const title of mine) rows.push(await until(() => rowOf(called(title)), 'B told of its tabs', 60000));
+    await pause(3000);
+    const asked = rows.map(row => ask(row));
+    const said = []; for (const r of asked) said.push(await answered(r.key));
+    record('taken', 'all three are archived', said.every(a => a === 'done'), String(said));
+    record('taken', 'one notice says so', !!await B.waitFor('Archived from Kitchen Mac: 3 pages', 6000).catch(() => false));
+    await B.screen('7-taken');
+    for (const r of asked) del(r.key);
+    await B.archive();
+    record('taken', 'the Archive entry says the same', !!await B.waitFor('Archived from Kitchen Mac', 15000).catch(() => false));
+    record('taken', 'and a page archived elsewhere says where it was', !!await B.seen('Archived on Study Mac').catch(() => false));
+    await pause(800);
+    await B.picture('8-archive');
   },
 };
 

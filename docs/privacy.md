@@ -199,7 +199,18 @@ its name, so that the account can list the person's computers.)
 
 When a person archives a tab that is open on another of their computers, the request (which tab, a hash of
 its address, which computer asked and when) and its answer travel the same way, sealed. Both are deleted
-once the answer has been read, or after a week.
+once the answer has been read, or after a week. On the computers themselves, in the browser's own settings file:
+
+- **The one that asked** keeps the page's title and address and the other computer's name until the answer
+  has been told, and for at most 8 days when the request was taken back. An archived page is then listed in
+  its Archive, with the other computer's name, as long as any archived tab.
+- **The one that had the tab** keeps which requests it handled (no title and no address) for 8 days, and the
+  name of the computer that asked with the page's Archive entry.
+- **A computer that shares its open tabs** keeps when each tab was last used, for at most 8 days, so that an
+  old request never closes a page that was used since. Only the tab's own random id and the time are kept,
+  and they never leave the computer.
+
+None of this is kept while the feature is off, as it is in the released versions so far.
 
 A signed-in phone also reads its account each time the app is opened, which says
 where a Crescent Cloud plan stands. After its library has moved, it reads the
