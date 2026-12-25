@@ -178,6 +178,27 @@ async function closedWhileReading(person, how) {
   await until(async () => (await person.live()).filter(p => p.startsWith('z')).length === 300, 'the session is not back after the kill', 30000);
   person.done = true;
 }
+// A split view and a page pinned just before a kill, a start that opens no window, and a window asked for by the person.
+async function noWindow(person, ask, environment) {
+  await person.go(4, 1500);
+  await split(person, 'Profile 3', 'd-1', 'd-2');
+  await pin(person, 'd-1');
+  await pin(person, 'd-3');  // (it is in the session file, and not yet in the list of pins that is written every ten seconds)
+  const before = await shape(person, 'Profile 3');
+  assert.match(before[0], /\[d-1\* d-2\*\]/, 'not made');
+  await person.kill();
+  const counted = await person.quickStops('Profile 3');
+  person.environment = environment;
+  await person.start(false, null, NO_WINDOW);
+  await pause(3000);
+  await ask();
+  await person.connect();
+  await until(async () => (await person.live()).includes('d-pin'), 'no window with the pages');
+  await pause(3000);
+  assert.deepEqual(await shape(person, 'Profile 3'), before);
+  assert.equal(await person.quickStops('Profile 3'), counted + 1, 'restores counted');
+  person.done = true;
+}
 
 const CASES = [
   ['h', 'stopped 2 to 3 seconds after a start that follows a quit, three times: the fourth asks, and all is back when it lasts', async person => {
@@ -353,7 +374,8 @@ const CASES = [
     await person.press('pin', await person.show('d-pin'));
     await inExtension(person, 'Profile 2', `chrome.tabs.query({}).then(ts => ts.some(t => (t.pendingUrl || t.url).includes('/two-')) ||
       chrome.windows.create({url: ['${origin}two-1', '${origin}two-2']})).then(() => true)`);
-    await pause(2500);
+    const inFile = async (profile, ...pages) => { const saved = (await savedTabs(person.directory, profile)).filter(t => !t.pinned).map(t => t.page); return pages.every(p => saved.includes(p)); };
+    await until(async () => await inFile('Profile 2', 'two-1', 'two-2') && await inFile('Profile 3', 'd-pin'), 'the windows were not saved');
     await person.kill();
     await asksNext(person);
     person.shown = true;
@@ -366,10 +388,15 @@ const CASES = [
       const others = new Set(targets.filter(t => /^[abc]/.test(own(t))).map(t => t.browserContextId));
       const contexts = letter === 'd' ? targets.filter(t => !others.has(t.browserContextId)) : targets.filter(t => own(t) && own(t).startsWith(letter));
       const pages = targets.filter(t => t.browserContextId === contexts[0].browserContextId);
-      const seen = await Promise.all(pages.map(t => /-pin$/.test(t.url) ? null : person.evaluate(t, 'document.visibilityState')));  // (an unloaded pin takes no keys)
+      const seen = await Promise.all(pages.map(t => letter !== 'd' && /-pin$/.test(t.url) ? null : person.evaluate(t, 'document.visibilityState')));  // (an unloaded pin takes no keys)
       return pages[seen.indexOf('visible')];
     }, 'no page shows in the window of ' + letter);
-    const move = async (from, to) => { await person.press('space' + to, await inWindow(from)); await pause(1500); };
+    const move = async (from, to) => {  // (again if the key was lost: no other window shows)
+      for (let i = 0, front = look(person).front; i < 3 && look(person).front === front; i++) {
+        await person.press('space' + to, await inWindow(from));
+        await pause(1500);
+      }
+    };
     await person.cdp.send('Target.activateTarget', {targetId: (await inWindow('d')).targetId});
     await pause(800);
     await move('d', 3);
@@ -383,6 +410,7 @@ const CASES = [
       }
     };
     await watch(75000 - (Date.now() - person.since), 'while away');
+    assert.deepEqual(moved, [], 'something took the front');
     const away = await person.live();
     // Back to each: its pages come, and the window the person is in stays in front.
     for (const [from, index, pages] of [['a', 4, ['d-1', 'd-2', 'd-3']], ['d', 3, ['c-1', 'c-2', 'c-3', 'two-1', 'two-2']]]) {
@@ -393,7 +421,7 @@ const CASES = [
       const deadline = Date.now() + 16000;
       while (Date.now() < deadline && !pages.every(p => person.now?.includes(p))) { await watch(300, 'back in ' + SPACES[index].name); person.now = await person.live(); }
       await watch(1500, 'after the pages of ' + SPACES[index].name);
-      assert.ok(pages.every(p => person.now.includes(p)), `${SPACES[index].name}: open are ${person.now}`);
+      assert.ok(pages.every(p => person.now.includes(p)), `${SPACES[index].name}: open are ${person.now}; saved ${(await savedTabs(person.directory, SPACES[index].profile)).map(t => t.page)}`);
     }
     assert.deepEqual(moved, [], 'something took the front');
     assert.ok(!away.some(p => /^(d-\d|two-)/.test(p)), 'pages came while the person was away: ' + away);
