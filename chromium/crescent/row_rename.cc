@@ -33,6 +33,7 @@
 #include "crescent/workspace_commands.h"
 #include "ui/base/metadata/metadata_header_macros.h"
 #include "ui/base/metadata/metadata_impl_macros.h"
+#include "ui/color/color_provider.h"
 #include "ui/events/event.h"
 #include "ui/events/keycodes/keyboard_codes.h"
 #include "ui/gfx/font_list.h"
@@ -197,8 +198,6 @@ class Session : public views::TextfieldController, public views::ViewObserver {
     field->SetBorder(views::CreateEmptyBorder(gfx::Insets()));  // no frame and no focus ring: the row's own look
     field->GetViewAccessibility().SetName(u"Tab name");
     field->set_controller(this);
-    host->SetInk(label->GetEnabledColor());
-    ink_ = label->GetEnabledColor();
     // The row may turn active or change theme after this (the first click of the double click opened it): the colours follow its title.
     ink_timer_.Start(FROM_HERE, base::Milliseconds(80), base::BindRepeating(&Session::RefreshInk, base::Unretained(this)));
     field->set_blurred(base::BindRepeating(&Session::Blurred, weak_.GetWeakPtr()));
@@ -206,6 +205,8 @@ class Session : public views::TextfieldController, public views::ViewObserver {
     field->SetSelectedRange(selection_);
     RenameHost* raw_host = view->AddChildView(std::move(host));
     field_.SetView(raw_host);
+    ink_ = SK_ColorTRANSPARENT;
+    RefreshInk();  // (in the row now: the theme's colours can be asked for)
     observations_.AddObservation(view);
     observations_.AddObservation(label);
     Layout();
@@ -281,7 +282,9 @@ class Session : public views::TextfieldController, public views::ViewObserver {
     return host ? host->field() : nullptr;
   }
 
-  // The field's colours follow the row's title: its colour, and whether the tab is the active one, are read again.
+  // The field's colours follow the row: on the row of the active tab, which is filled with the theme's active colour, its text is the colour made
+  // for that fill (a folder pin's title keeps its own, darker colour there, which the field could not be read in); on any other row it is the
+  // title's colour. Both are read again as the row and the theme change.
   void RefreshInk() {
     RenameHost* host = Host();
     if (!host || !row_ || !row_view_) return;
@@ -289,7 +292,8 @@ class Session : public views::TextfieldController, public views::ViewObserver {
     tabs::TabInterface* tab = tab_.get();
     if (!label || !tab) return;
     const int id = tab->IsActivated() ? kColorTabForegroundActiveFrameActive : kColorTabForegroundInactiveFrameActive;
-    const SkColor ink = label->GetEnabledColor();
+    const ui::ColorProvider* colors = host->GetColorProvider();
+    const SkColor ink = tab->IsActivated() && colors ? colors->GetColor(id) : label->GetEnabledColor();
     if (ink == ink_ && id == text_id_) return;
     ink_ = ink;
     if (id != text_id_) {
