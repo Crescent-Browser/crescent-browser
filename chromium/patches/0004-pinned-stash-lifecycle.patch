@@ -4381,7 +4381,7 @@ index ca15bbc79a..603882775c 100644
               ExitType::kCrashed &&
           !ProfileLaunchObserver::HasBeenLaunchedAndBrowserOpen(profile) &&
 diff --git a/chrome/browser/ui/startup/startup_browser_creator_impl.cc b/chrome/browser/ui/startup/startup_browser_creator_impl.cc
-index 23a56131e3..2a5c3c9c8b 100644
+index 23a56131e3..9117598cff 100644
 --- a/chrome/browser/ui/startup/startup_browser_creator_impl.cc
 +++ b/chrome/browser/ui/startup/startup_browser_creator_impl.cc
 @@ -2,6 +2,7 @@
@@ -4519,6 +4519,20 @@ index 23a56131e3..2a5c3c9c8b 100644
    tab_groups::MaybeShowSharedTabGroupVersionOutOfDateModal(browser);
    tab_groups::MaybeShowSharedTabGroupVersionUpToDateToast(browser);
  
+@@ -747,6 +838,13 @@ bool StartupBrowserCreatorImpl::MaybeAsyncRestore(
+     return false;
+   }
+ 
++  // Crescent: asked for again (a Space's key pressed twice) while its session is
++  // being read: its window is on its way, and this would be a second, empty one.
++  if (SessionRestore::IsRestoring(profile_) &&
++      command_line_->GetArgs().empty()) {
++    return true;
++  }
++
+   bool restore_apps =
+       ShouldRestoreApps(StartupBrowserCreator::WasRestarted(), profile_);
+   // Note: there's no session service in incognito or guest mode.
 diff --git a/chrome/browser/ui/startup/startup_tab.cc b/chrome/browser/ui/startup/startup_tab.cc
 index fc20de99e1..cdaf8af000 100644
 --- a/chrome/browser/ui/startup/startup_tab.cc

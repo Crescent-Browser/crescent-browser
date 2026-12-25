@@ -15,11 +15,12 @@ const args = process.argv.slice(2).filter(a => !a.startsWith('--'));
 const browser = await findTestBrowser(args[0]);
 export const reportPath = args[1] || 'build/chromium-crash-starts-result.json';
 export const pause = ms => new Promise(r => setTimeout(r, ms));
-export const site = {delay: 0};  // How long a page takes to answer, in milliseconds.
+export const site = {delay: 0};  // How long a page takes from its first words to its end, in milliseconds.
 const server = createServer(async (request, response) => {
-  if (site.delay) await pause(site.delay);
   response.writeHead(200, {'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store'});
-  response.end(`<!doctype html><title>${request.url.slice(1)}</title><p>Synthetic Today fixture.</p>`);
+  response.write(`<!doctype html><title>${request.url.slice(1)}</title><p>Synthetic Today fixture.</p>`);
+  if (site.delay) await pause(site.delay);
+  response.end();
 });
 await new Promise(r => server.listen(0, '127.0.0.1', r));
 export const origin = `http://127.0.0.1:${server.address().port}/`;
@@ -105,7 +106,7 @@ class Run {
     this.process = launchTestBrowser(browser, this.directory, this.extension ?? null, profile,
       [...(headed || this.shown ? [] : ['--headless=new']), '--disable-features=MacAppCodeSignClone,DisableLoadExtensionCommandLineSwitch',
         // (the keys are kept there: each start needs the folder of the one before it)
-        `--crescent-config-dir=${join(this.directory, 'config')}`, ONLY_LOCAL_HOSTS], addresses);
+        `--crescent-config-dir=${join(this.directory, 'config')}`, ONLY_LOCAL_HOSTS], addresses, {...process.env, ...this.environment});
     if (settle) await this.connect();
   }
   async connect() {

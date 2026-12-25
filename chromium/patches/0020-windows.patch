@@ -367,7 +367,7 @@ index 9f57d54c46..91325836b2 100644
  }
  #endif  // BUILDFLAG(IS_WIN)
 diff --git a/chrome/browser/ui/startup/startup_browser_creator_impl.cc b/chrome/browser/ui/startup/startup_browser_creator_impl.cc
-index 2a5c3c9c8b..cbf0a18596 100644
+index 9117598cff..715210656d 100644
 --- a/chrome/browser/ui/startup/startup_browser_creator_impl.cc
 +++ b/chrome/browser/ui/startup/startup_browser_creator_impl.cc
 @@ -60,6 +60,7 @@
