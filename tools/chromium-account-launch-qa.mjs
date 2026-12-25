@@ -116,8 +116,15 @@ try {
   await until(async () => (await hubTree()).has(lib[1].pins.at(-1)), 'the Hub holds its library');
 
   // ---- 1. sign in on Welcome, join, get the library ----
-  await start('Default', ['chrome://crescent-welcome/']);
-  await until(() => inWelcome(`!!document.getElementById('setup-email-address')`), 'Welcome', 60000);
+  await start('Default');
+  await pause(3000);
+  {
+    const version = await (await fetch(`http://127.0.0.1:${await port()}/json/version`)).json();
+    const cdp = await connectCDP(version.webSocketDebuggerUrl);
+    await cdp.send('Target.createTarget', {url: 'chrome://crescent-welcome/'});
+    cdp.close();
+  }
+  await until(() => inWelcome(`!!document.getElementById('setup-email-address')`), 'Welcome: ' + (await targets()).map(t => t.url).join(' '), 60000);
   await inWelcome(`document.getElementById('setup-open-email')?.click()`);
   await pause(800);
   await inWelcome(`(() => { document.getElementById('setup-email-address').value = ${JSON.stringify(FAKE_ACCOUNT.email)}; document.getElementById('setup-password').value = ${JSON.stringify(FAKE_ACCOUNT.password)}; document.getElementById('setup-email').requestSubmit(); })()`);
@@ -158,8 +165,11 @@ try {
   const sent = await toHub('launch', 1);
   record('... and what is pinned in it reaches the Hub', sent !== null, sent === null ? 'not sent' : sent + ' s');
   record('... the account\'s Profile was loaded with no window of it (trace)', (await lines()).some(e => e.event === 'account-launch'), '');
-  const open = await targets();
-  record('... and no window of the account\'s Profile was made', open.length === 1, `${open.length} page target(s)`);
+  const version = await (await fetch(`http://127.0.0.1:${await port()}/json/version`)).json();
+  const inspector = await connectCDP(version.webSocketDebuggerUrl);
+  const contexts = new Set((await inspector.send('Target.getTargets')).targetInfos.filter(t => t.type === 'page').map(t => t.browserContextId));
+  inspector.close();
+  record('... and no window of the account\'s Profile was made: every page is of one Profile', contexts.size === 1, `${contexts.size} Profile(s) have pages`);
   await edit([{op: 'open-window', profile: 'Default'}]);
   await pause(3000);
   command([create(`${H[0]}_${randomUUID()}`, 'pin', lib[0].space, 'nother', {url: 'https://example.com/from-hub/work', title: 'work'})]);
