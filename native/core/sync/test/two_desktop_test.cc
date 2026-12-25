@@ -3024,7 +3024,9 @@ void RevokedMemberSeenByAnotherMember() {
 }
 
 // The variables that steer this test. Any other CRESCENT_TWO_DESKTOP_ name is a mistake (a typed name that does nothing runs the wrong thing and looks green), and stops the run.
+#if !defined(_WIN32)  // (there <cstdlib> has it)
 extern "C" char** environ;
+#endif
 void RefuseUnknownVariables() {
   static const char* const kKnown[] = {"CRESCENT_TWO_DESKTOP_DEBUG", "CRESCENT_TWO_DESKTOP_DEBUG_END", "CRESCENT_TWO_DESKTOP_PLAN", "CRESCENT_TWO_DESKTOP_TRACE", "CRESCENT_TWO_DESKTOP_BACK", "CRESCENT_TWO_DESKTOP_WATCH",
                                        "CRESCENT_TWO_DESKTOP_SEEDS", "CRESCENT_TWO_DESKTOP_TABS", "CRESCENT_TWO_DESKTOP_ONE", "CRESCENT_TWO_DESKTOP_ADDED", "CRESCENT_TWO_DESKTOP_NO_SPACE_DELETE", "CRESCENT_TWO_DESKTOP_REMOVALS",
