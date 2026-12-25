@@ -392,6 +392,8 @@ const scenarios = {
     record('lose_more', 'a page that asks before it is left is kept', await answered(a.key) === 'refused:unsaved' && await isOpen(leave.url), (await vault()).settings[a.key]?.answer);
     record('lose_more', 'a page with a download under way is kept', await answered(b.key) === 'refused:unsaved' && await isOpen(gets.url), (await vault()).settings[b.key]?.answer);
     del(a.key); del(b.key);
+    await stopBrowser('kill');  // (with such pages it asks before it quits)
+    await startBrowser();
   },
   async left() {
     // Looked at for longer than the rule's time, and left just now, by somebody who is at the computer.
@@ -626,9 +628,9 @@ try {
       try { await run(); } catch (error) { record(name, 'ran to its end', false, String(error.message ?? error).slice(0, 200)); }
     }
   }
-  // ("killed" last: a Profile that was killed with tabs in it may not get them back at the next start, which is another matter)
-  const {killed, ...others} = scenarios;
-  if (!pictures) for (const [name, run] of [...Object.entries(others), ...Object.keys(keeps).filter(k => k !== 'one').map(k => [k, () => keep(k)]), ['killed', killed]]) {
+  // (the two that kill the browser last: a Profile that was killed with tabs in it may not get them back at the next start, which is another matter)
+  const {killed, lose_more, ...others} = scenarios;
+  if (!pictures) for (const [name, run] of [...Object.entries(others), ...Object.keys(keeps).filter(k => k !== 'one').map(k => [k, () => keep(k)]), ['killed', killed], ['lose_more', lose_more]]) {
     if (only && !only.includes(name)) continue;
     log('== scenario', name);
     try { await run(); } catch (error) { record(name, 'ran to its end', false, String(error.message ?? error).slice(0, 200)); }
