@@ -167,18 +167,19 @@ try {
   const v1 = await pack('1.0.0'), v2 = await pack('1.0.1'), mute = await pack('1.0.2', {mute: true}), v4 = await pack('1.0.3'), foreign = await pack('1.0.4', {newKey: true}), mislabelled = await pack('1.0.5', {inside: '1.0.0'});
   const record = async profile => JSON.parse(await readFile(join(profile.udd, 'Crescent Blocking Pack', 'pack.json'), 'utf8'));
 
-  // --- 1. Dormant: without a pack id nothing is asked for, written or installed.
+  // --- 1. Without the test's switches: the pinned address is asked for, which this copy cannot reach. Until a pack comes, the blocker in the app does the work.
   {
     serve(v1, 1);
-    const profile = await newProfile('dormant');
+    const profile = await newProfile('pinned');
     const browser = await start(profile, {switches: false});
     await floorBack(browser);
-    await sleep(75000);                                    // the first check would come after a minute
-    assert.equal(hits.filter(h => h.path.startsWith('/pack')).length, 0);
-    assert.ok(!(await readFile(browser.netlog, 'utf8')).includes('crescent-blocking-pack'), 'nor from the real address');
-    await assert.rejects(stat(join(profile.udd, 'Crescent Blocking Pack')));
     assert.equal(await adsReached(browser), 0, 'the blocker in the app does the work');
-    ok('WITHOUT_A_PINNED_PACK_NOTHING_IS_FETCHED_AND_THE_BLOCKER_IN_THE_APP_WORKS');
+    await sleep(75000);                                    // the first check comes after a minute
+    assert.equal(hits.filter(h => h.path.startsWith('/pack')).length, 0);
+    assert.ok((await readFile(browser.netlog, 'utf8')).includes('https://github.com/Crescent-Browser/crescent-blocking-pack/releases/latest/download/pack-manifest.json'), 'the real address');
+    await assert.rejects(stat(join(profile.udd, 'Crescent Blocking Pack', 'pack.json')));
+    assert.equal(await adsReached(browser), 0, 'and still does');
+    ok('THE_PINNED_ADDRESS_IS_ASKED_FOR_AND_THE_BLOCKER_IN_THE_APP_WORKS_UNTIL_A_PACK_COMES');
     await stop(browser);
   }
   // --- 2. With ad blocking off nothing is fetched either.

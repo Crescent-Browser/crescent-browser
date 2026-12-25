@@ -1,6 +1,6 @@
 # The blocking pack: ad blocking on the computer that updates itself
 
-Status (2026-12-25): **the browser's side is built and dormant.** No pack is pinned, so a release registers nothing, fetches nothing and blocks exactly as before. The pack, its two keys and the programs that build, check and publish it exist; the public repository for the downloads does not yet.
+Status (2026-12-25): **on.** The pack's id and the key of its descriptions are pinned (`chromium/crescent/blocking_pack.h`), so the first release that has them installs it. The downloads are in [crescent-blocking-pack](https://github.com/Crescent-Browser/crescent-blocking-pack).
 
 ## Why
 The blocker in the app has three lists, frozen at each release, and cannot run the small page scripts that stop video ads. Measured on real pages (about 1,500 home pages and 1,000 sites' inner pages, one city, signed out), today's blocker left ads on noticeably more sites than uBlock Origin, uBlock Origin Lite or Brave's engine, which could not be told apart; and those three showed no ads on the YouTube videos tried, where today's blocker did. Of the three, uBlock Origin Lite needs the least from this browser: it is an ordinary Manifest V3 extension with rules, so no request, frame or script hook has to be kept working in Chromium at every rebase.
@@ -47,10 +47,10 @@ A minute after the start and every 4 to 6 hours, while ad blocking is on, the br
 ## Two keys, in two places
 Whoever can publish a pack can run code in every page, so one leaked secret must not be enough. The CRX is signed by the job that builds it. The manifest is signed by a second job, elsewhere, which rebuilds the pack from the same recorded inputs, compares it, runs the checks (known ad addresses blocked, well-known sites and sign-in pages not) and only then signs. Every release keeps its inputs, and the same inputs give the same file, on Linux and on a Mac. The second job writes its descriptions into a repository of their own, without secrets: with write access to the downloads it could change the workflow there and have the first key.
 
-## To turn it on (the owner)
-1. Publish the pack's repository, with its source, licence and notices.
-2. Create the two keys, in the two places. Put the CRX key's extension id in `kBlockingPackId` and the manifest key in `kBlockingPackKey` (`blocking_pack.h`).
-3. Before a release has them: memory and page-load cost, the pack next to the person's own blockers, sites that ask for a human check, the privacy page, the notices, and a legal look at the licences.
+What this does not cover: a computer that is signed in to GitHub as the owner and also has the second key. It could change the browser itself just as well.
+
+## What is for good
+The address of the downloads repository, the pack's id, and the description key and its name are in every browser that has shipped. The organisation and that repository can never be renamed, moved or made private. There is no second address and no spare key, on purpose: when a key or the address is lost, a new version of the app with other ones is the way out (its updater does not need the pack), and until then every browser keeps the pack it has. The other repositories (the source, the signed descriptions) are not known to the browser and may change.
 
 ## Not solved
 YouTube makes blocked viewers wait a few seconds before a video starts, with every blocker tried. Ads stitched into live streams (Twitch) are not removed. The pack follows one project, and Chromium's rule interface sets its limits. Its page scripts go by the address of each frame, not of the page: with a site off, they still run in frames of other sites inside it, and not in its own frames inside other sites. Requests that a site's own worker makes stay blocked with the site off. Guest windows have not been given the pack.
