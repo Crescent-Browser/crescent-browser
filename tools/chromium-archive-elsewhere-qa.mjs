@@ -794,7 +794,10 @@ const uiScenarios = {
     const [[key]] = await until(async () => { const r = await requests(); return r.length ? r : null; }, 'the request is in the vault', 20000), {holder} = (await vault()).settings[key];
     command([{op: 'tab.forget', device: holder}]);
     record('lost_row', 'the request is taken back', !!await until(async () => (await requests()).length === 0, 'no request is left', 60000).catch(() => false));
-    record('lost_row', 'and B says that the page was closed', !!await B.waitFor('was closed on Study Mac already', 8000).catch(() => false));
+    // (right after other answers it is part of their one notice)
+    const words = ['was closed on Study Mac already', '1 closed already on Study Mac'];
+    const said = await Promise.any(words.map(w => B.waitFor(w, 8000).then(() => w))).catch(() => '');
+    record('lost_row', 'and B says that the page was closed', !!said, said);
     await startBrowser();
     await pause(9000);
     record('lost_row', 'A keeps the tab', await isOpen(called('Seeds to buy')));
