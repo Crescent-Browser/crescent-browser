@@ -2042,6 +2042,8 @@ void CloudAccount::OnHostedBound(base::DictValue identity, bool first_binding, S
   }
   hosted_problem_.clear();
   if (founder) {
+    // (The person makes this account's library from this Profile: what it was signed in to before counts no more.)
+    if (first_binding) TakenIntoLibrary(profile_->GetPath().BaseName().AsUTF8Unsafe());
     SetupHostedFounder("setup", std::move(done));
     return;
   }
@@ -2776,6 +2778,7 @@ void CloudAccount::OnSetupAnswerChecked(std::string session, std::string action,
     // The service names this Mac as this account's host: the Hub here is theirs.
     if (*role == "host" && !session_->account_id.empty() && local->GetString(kHubOwnerPref) != session_->account_id) {
       local->SetString(kHubOwnerPref, session_->account_id);
+      TakenIntoLibrary(profile_->GetPath().BaseName().AsUTF8Unsafe());  // (its Hub starts here, with this Profile: what it was signed in to before counts no more)
       HoldProfileForSync();
     }
     if (ReplicaIsStale(*role, registered_text, IsMine(ref.kind) ? ref.slot.relationship : std::string(), SignedInCount(), OwnerOfSlot(ref.kind))) {
