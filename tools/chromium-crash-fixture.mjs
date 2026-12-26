@@ -10,6 +10,7 @@ import {dirname, join, resolve} from 'node:path';
 import {connectCDP} from './chromium-cdp-client.mjs';
 import {findTestBrowser, launchTestBrowser, ONLY_LOCAL_HOSTS, removeAfterExit} from './chromium-test-process.mjs';
 
+export const WINDOWS = process.platform === 'win32';
 const headed = process.argv.includes('--headed');
 const args = process.argv.slice(2).filter(a => !a.startsWith('--'));
 const browser = await findTestBrowser(args[0]);
@@ -182,14 +183,18 @@ class Run {
     throw Error('no page is in front');
   }
   async press(command, target) {
-    const session = await this.session(target ?? await this.front());
+    target ??= await this.front();
+    // (Windows gives a command key only to the window that is active, which one shown by a program in the background is not)
+    if (WINDOWS) { await this.cdp.send('Target.activateTarget', {targetId: target.targetId}).catch(() => {}); await pause(100); }
+    const session = await this.session(target);
     const [, key, windowsVirtualKeyCode, nativeVirtualKeyCode] = KEYS[command];
     for (const type of ['rawKeyDown', 'keyUp'])
-      this.cdp.send('Input.dispatchKeyEvent', {type, modifiers: 2 | 8, windowsVirtualKeyCode, nativeVirtualKeyCode: process.platform === 'darwin' ? nativeVirtualKeyCode : windowsVirtualKeyCode, key, code: key}, session).catch(() => {});
+      this.cdp.send('Input.dispatchKeyEvent', {type, modifiers: 2 | 8, windowsVirtualKeyCode, nativeVirtualKeyCode: WINDOWS ? windowsVirtualKeyCode : nativeVirtualKeyCode, key, code: key}, session).catch(() => {});
   }
   async go(index, wait = 900) { await this.press('space' + index); await pause(wait); }
   async kill() { this.cdp?.close(); this.cdp = null; await this.process.kill(); }
   async quit() {
+    if (this.ended) { this.ended = false; return this.kill(); }
     this.cdp.send('Browser.close').catch(() => {});
     assert.ok(await Promise.race([this.process.exited, pause(60000)]), 'the browser did not quit');
     this.cdp.close(); this.cdp = null;
@@ -258,7 +263,7 @@ export class Person extends Run {
   // Waits until the session files hold exactly the person's pages: right Space, order and pins, each once.
   async saved(expected = space => this.pages[space], ms = 9000) {
     // On Windows a running browser keeps its session files to itself: they are written within half a second, and what they held shows at the next start.
-    if (process.platform === 'win32' && this.cdp) { await pause(Math.min(ms, 1500)); return []; }
+    if (WINDOWS && this.cdp) { await pause(Math.min(ms, 1500)); return []; }
     let wrong;
     for (const end = Date.now() + ms; ; await pause(300)) {
       wrong = [];
@@ -344,12 +349,26 @@ export class Person extends Run {
     }
     throw Error(page + ' did not load');
   }
+  // On Windows the browser ends with the last window on the screen, whatever a switch has hidden.
+  gone = async () => WINDOWS && (this.ended = await Promise.race([this.process.exited.then(() => true), pause(20)]) === true);
+  // A start that asked has lasted, and the pages are there. On Windows only one Profile's window is on the screen after a crash; the
+  // others ask, and count their minute, from when the person first comes to them.
+  async lasted() {
+    await pause(62000 - (Date.now() - this.since));
+    if (!WINDOWS) return;
+    await this.visit();
+    await pause(62000);
+    for (const [i, {name}] of SPACES.entries()) {
+      await this.go(i);
+      for (let n = 0; n < 120; n++, await pause(100)) { const live = await this.live(); if (this.pages[name].every(p => live.includes(p))) break; }
+    }
+  }
   // Close Window in the window of one Profile, brought to the front first (a switch may have hidden it).
   async closeWindow(profile) {
     const page = await this.show((await this.pageOf(profile)).url.slice(origin.length));
     await this.press('closeWindow', page);
     for (let i = 0; i < 50; i++, await pause(100))
-      if (!(await this.targets()).some(t => t.browserContextId === page.browserContextId)) return;
+      if (await this.gone() || !(await this.targets()).some(t => t.browserContextId === page.browserContextId)) return;
     throw Error(`the window of ${profile} did not close`);
   }
   // Cmd+W until a Space has none of its open pages left.
