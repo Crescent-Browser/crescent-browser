@@ -2137,7 +2137,8 @@ void MacSync::OnLibraryLook(uint64_t pairing, std::set<std::string> opened) {
           return;
         }
         if (auto* own = cloud::CloudAccount::ForProfile(profile); own && own->View().kind == cloud::AccountView::Kind::kLoading) {
-          // Just opened: whether it is signed in to an account of its own is still being read. Again in a moment, and no failure.
+          // Just opened: whether it is signed in to an account of its own is still being read (asked for here: with no window nobody else does). Again in a moment, and no failure.
+          own->Refresh();
           self->library_working_ = false;
           self->library_rests_[folder] = {0, NowMs() + 1000};
           return;
