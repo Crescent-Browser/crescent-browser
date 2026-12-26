@@ -1809,13 +1809,13 @@ void ShowBehindFrontWindow(BrowserWindowInterface* browser) {
     return !front;
   });
   views::Widget* const own = WidgetOf(browser);
-  if (!front || !own) {
+  if (!own) {
     browser->GetWindow()->ShowInactive();
     return;
   }
   SetWindowCloaked(own->GetNativeWindow(), true);  // (it would be on top for a frame)
   browser->GetWindow()->ShowInactive();
-  StackWindowBehind(own->GetNativeWindow(), front->GetNativeWindow());
+  StackWindowBehind(own->GetNativeWindow(), front ? front->GetNativeWindow() : gfx::NativeWindow());
   SetWindowCloaked(own->GetNativeWindow(), false);
 }
 #endif
