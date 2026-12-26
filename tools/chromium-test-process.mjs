@@ -111,7 +111,7 @@ export function launchTestBrowser(app, dataDirectory, extension, profile = 'Defa
     async kill() {
       if (!child.pid) return;
       await endGroup(child.pid, 'SIGKILL');
-      await groupGone(child.pid, 5000);
+      await groupGone(child.pid, WINDOWS ? 30000 : 5000);  // (on a busy PC, Windows takes its time to end a process)
       await removeConfigDirectory();
     },
     // Closes the browser, then ends its process group and waits until no
