@@ -5692,7 +5692,7 @@ Both are a Chromium `CHECK` that ends the whole browser (`EXC_BREAKPOINT`). The 
 
 **Why v0.1.5 can open Inspect Element at all.** A key is looked up twice: first in the menus, where an item answers only while it is enabled and the key's character is its own, then in the hidden shortcuts, which go by the physical key. v0.1.5 put Inspect Element on Shift+Cmd+C in the hidden shortcuts (`CRESCENT_MAC_FALLBACK_KEY`), so every press the Copy Clean URL item does not answer opens the inspector. Since #173 and #190 that row is gone and the hidden shortcuts hold Copy URL itself, so the key has no way to Inspect Element.
 
-**In the running v0.1.5** (the owner's browser, one press, clipboard put back): on a YouTube tab that was loaded and playing, DevTools opened and nothing was copied. So it is not only a page that is still loading. What kept the menu item from answering there is **not found**: it could not be made to happen again in a fresh Profile.
+**In the running v0.1.5** (the owner's browser, two presses, clipboard put back): the first, 0.4 s after the browser was brought to the front, opened DevTools on a loaded YouTube tab and copied nothing. The second, three seconds after it came to the front and with the menu item read as enabled first, copied the address of the tab then showing. So the running browser is not stuck in a state where the key always fails, and the first press may owe something to how soon it came. The owner's account is that the key worked before a crash and failed after the browser was opened again. **What makes it fail is not found.**
 
 **Separate copies of two builds, fresh Profiles, loopback pages** (the released v0.1.5, and a QA build of 2026-12-26 that has #173's code; whether it has #190 is not known). Keys sent in the background never reach the menus, so every press was a real one with the browser in front:
 
@@ -5707,4 +5707,6 @@ Both are a Chromium `CHECK` that ends the whole browser (`EXC_BREAKPOINT`). The 
 | docked DevTools open, focus in the page | copies | copies |
 | Pinyin input source, loaded page | copies | copies |
 
-**Not done:** the QA build on the owner's own Profile, and a second press in the running browser with the menu item read just before it.
+**Tried after the owner's account, none of which made v0.1.5 fail** (focus given 1.5 s to settle before each press): local pages restored after `kill -9` and Restore pages?, one of them a page that uses `pushState` (three presses); a copy of the owner's Profiles (sync folders and keys left out, no network) opened in v0.1.5 as after a crash, before and after Restore (three presses); the key 0, 60, 150 and 400 ms after switching to the browser from another app; a public YouTube video page and Cloudflare's sign-in page. The QA build on a second copy of the owner's Profiles brought the tabs back by itself (so it has #193, and with it #190) and copied on both presses, and copied 0, 60 and 150 ms after a switch.
+
+**Still open:** the one failure seen could not be repeated, so nothing here shows the newer build curing it; that rests on the fallback row being gone. Next time it happens: whether Edit > Copy Clean URL is grey at that moment, and whether the browser had just been switched to.
