@@ -170,6 +170,11 @@ void HostedWatchSocket::Ping(base::OnceCallback<void(bool)> done) {
       std::make_shared<base::OnceCallback<void(bool)>>(
           base::BindPostTaskToCurrentDefault(std::move(done)));
   [state_->task sendPingWithPongReceiveHandler:^(NSError* error) {
+    // NSURLSession can call this twice for one ping: with the answer (or an
+    // error), and again with an error when the connection drops at that moment.
+    // Running a used OnceCallback ends the browser, so the first answer counts.
+    // Both calls come on the session's serial delegate queue.
+    if (!*completion) return;
     std::move(*completion).Run(error == nil);
   }];
 }
