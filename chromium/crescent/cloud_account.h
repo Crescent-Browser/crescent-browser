@@ -125,14 +125,14 @@ class CloudAccount : public base::SupportsUserData::Data {
   // its only way out is SignOut(), which keeps everything on the Mac, local only, and signing in again goes back onto the Hub with the pairing and links it kept.
   // A Mac that hosts the account's Hub cannot sign out (mac_sync_policy.h: MaySignOut); SignOutBlockedText() says why, "" when it may.
   std::u16string SignOutBlockedText() const;
-  // How many loaded Profiles of this computer are signed in to this Profile's account, this one included. With two or more, one of them may sign out and the others keep the Hub.
+  // How many Profiles of this computer are known to be signed in to this Profile's account, this one included: the others only when the account service has confirmed their session in this run. With two or more, one of them may sign out and the others keep the Hub.
   int ProfilesSignedInToThisAccount() const;
   // This Mac hosts this account's Hub: the account service said so (IsOnboardingHost), or, when it has not answered (offline, an error, a sign-out that failed), Local State records this
   // account as the owner of the Hub on this Mac (kHubOwnerPref). The Hub Mac never signs out on a missing answer.
   bool HostsHubHere() const;
   // The account service's last lookup said this account has no Hub yet (it may then be used without multi-device sync).
   bool AccountHasNoHub() const { return setup_unclaimed_; }
-  // The Hub Mac removed this Mac (this account's own pairing is revoked): it is signed out of the account and told so, once (mac_sync_policy.h: StepForRemovedMac). Signing in again to the same
+  // The Hub Mac removed this Mac (this account's own pairing is revoked): it is signed out of the account in every Profile, and told so (mac_sync_policy.h: StepForRemovedMac). Signing in again to the same
   // account sets the old connection aside and joins as a new Mac; the Profile links the old connection held are kept, so the same Profiles are linked again by ID (desktop_sync_join.h).
   void CheckRemovedByHub();
   void RetryOnboardingRoute(std::string endpoint, SetupReply done);
@@ -142,6 +142,7 @@ class CloudAccount : public base::SupportsUserData::Data {
   bool HasAccountReplica() const;
   // The Hub Mac removed this Mac: this account's own pairing is open here and its phase is "revoked". CheckRemovedByHub() signs the Mac out of the account (or, when it signed in again, joins again).
   bool HasRevokedReplica() const;
+  bool IsAccountProfile() const;  // this Profile is the one the account is signed in on here (cloud_account_policy.h: AccountProfileFolder)
   // This Mac finished the first full pull from the Hub it joined (persisted; cloud_account_policy.h: ReplicaJoined).
   bool ReplicaJoined() const;
   // Whether THIS account's pairing is saved on this Mac (replica_slots.h: one per account), as far as this Mac can tell (cloud_account_policy.h: ReplicaOwner).
@@ -259,6 +260,8 @@ class CloudAccount : public base::SupportsUserData::Data {
   static void OnAccountProfileLoaded(std::string folder, Profile* profile);
   static std::string ActiveAccount(bool host, const std::vector<AccountCandidate>& candidates);
   static bool ForgetFolder(const char* pref, const std::string& folder);  // true when Local State had it
+  static void DropRecord(const std::string& folder);  // its saved session is gone or cannot be opened: which account it was is remembered (kProfileAccountsSincePref)
+  static std::set<std::string>& ConfirmedSessions();  // the folders whose session the account service has confirmed in this run
   class SocialAttempt;
   class DeletedProfiles;
   enum class Phase { kNotLoaded, kLoading, kSignedOut, kSignedIn, kSigningOut };
@@ -308,9 +311,10 @@ class CloudAccount : public base::SupportsUserData::Data {
                   ResponseCallback callback,
                   std::optional<std::string> body);
   void Notify();
-  // True when the Hub Mac signed this account's Mac out and the person has not joined again yet (kRemovedByHubPref names this account).
-  bool RemovedByHubTold() const;
+  // This computer was removed from this account's library (kRemovedByHubPref), and a person has signed in to the account in this Profile since: only that puts it back (mac_sync_policy.h: StepForRemovedMac).
+  bool SignedInSinceRemoval() const;
   void ClearRemovedByHub();
+  void NoteRemovedByHub();
   // Looks at the join's view whenever it changes (a pull learned that the Hub removed this Mac); runs CheckRemovedByHub from a fresh task.
   void WatchJoinForRemoval();
   // CheckRemovedByHub again in a few seconds (it could not act now: a setup request or a set-aside was under way).
@@ -441,7 +445,7 @@ class CloudAccount : public base::SupportsUserData::Data {
   std::unique_ptr<network::SimpleURLLoader> link_loader_;
   base::CallbackListSubscription phone_sync_subscription_;
   base::CallbackListSubscription join_subscription_;
-  // A sign-out that CheckRemovedByHub started (the Hub Mac removed this Mac): once it has worked, the notice is recorded (kRemovedByHubPref, kSignedOutByHubPref); if it fails, nothing is.
+  // A sign-out that CheckRemovedByHub started (the Hub Mac removed this Mac): once it has worked, the Profile says why (kSignedOutByHubPref). That the computer was removed was written down before (NoteRemovedByHub).
   bool signing_out_removed_ = false;
 #if BUILDFLAG(IS_MAC)
   bool hosted_sync_ = false;

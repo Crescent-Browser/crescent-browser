@@ -1078,6 +1078,14 @@ void AccountProfileChoice() {
   CHECK(pick(RecordedCandidates(recorded)) == "Profile 1");
   // Loaded at the start only when sync is set up here, nothing else is in the way, and it is not loaded already.
   const LaunchLoadFacts ok{.sync_set_up = true};
+  {
+    // This computer was removed from A's library: a session of A that was saved here is none, in any Profile, until a person signs in there.
+    const base::DictValue nobody, second = base::DictValue().Set("Profile 2", true);
+    CHECK(SavedSessionCounts("A", "Default", "", nobody));
+    CHECK(!SavedSessionCounts("A", "Default", "A", nobody) && !SavedSessionCounts("A", "Profile 2", "A", nobody));
+    CHECK(SavedSessionCounts("B", "Default", "A", nobody));
+    CHECK(SavedSessionCounts("A", "Profile 2", "A", second) && !SavedSessionCounts("A", "Default", "A", second));
+  }
   CHECK(LoadsAccountProfileAtLaunch("Default", ok));
   CHECK(!LoadsAccountProfileAtLaunch("", ok));
   CHECK(!LoadsAccountProfileAtLaunch("Default", {}));  // (a person who does not sync: nothing is loaded)

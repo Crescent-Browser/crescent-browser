@@ -61,17 +61,52 @@ test('a Profile with no window is read only when its kept list is there, and nev
 test('the account starts with the browser, from any window, and what was loaded for it is let go of', () => {
   assert.ok(services.includes('cloud::CloudAccount::StartAtLaunch();'));
   const load = body(account, 'void CloudAccount::LoadAccountProfileAtLaunch(');
-  assert.ok(load.includes('sync_set_up') && load.includes('LoadsAccountProfileAtLaunch(folder, facts)') && load.includes('IsFirstRunOpen') && load.includes('AccountProfileFolder(Candidates())') && load.includes('ProfileFolderUsable(folder)'));
+  assert.ok(load.includes('sync_set_up') && load.includes('LoadsAccountProfileAtLaunch(folder, facts)') && load.includes('IsFirstRunOpen') && load.includes('AccountProfileFolder(candidates)') && load.includes('OwnerOfSlot(FindAccountSlot(') && load.includes('ProfileFolderUsable(folder)'));
   const usable = body(account, 'bool ProfileFolderUsable(');
   assert.ok(usable.includes('IsEphemeral') && usable.includes('IsProfileDirectoryMarkedForDeletion'));
   assert.ok(body(account, 'void CloudAccount::OnAccountProfileLoaded(').includes('LaunchLoadRest(++g_launch_load_failures)'));
   // Chromium holds a Profile that was loaded with no window until its first one: the account's own hold takes that over, and one that turns out to be signed out is let go of.
   assert.ok(body(account, 'void CloudAccount::HoldProfileForSync()').includes('ClearFirstBrowserWindowKeepAlive(profile_)'));
-  assert.ok(body(account, 'void CloudAccount::OnSessionFileRead(').includes('ForgetRecordedAccount()') && body(account, 'void CloudAccount::OnSessionFileRead(').includes('ClearFirstBrowserWindowKeepAlive'));
-  // A record with no saved session counts for nothing, and another Profile of the account takes over when one signs out.
-  assert.ok(body(account, 'void CloudAccount::StartAtLaunch()').includes('!base::PathExists(file)'));
+  const loaded = body(account, 'void CloudAccount::OnLoaded(');
+  assert.ok(loaded.includes('DropRecord(folder)') && loaded.includes('ClearFirstBrowserWindowKeepAlive'));
+  // A record with no saved session, or one whose session cannot be opened any more, counts for nothing (a Keychain that only refuses says nothing), and another Profile of the account takes over when one signs out.
+  const start = body(account, 'void CloudAccount::StartAtLaunch()');
+  assert.ok(start.includes('!base::PathExists(file)') && start.includes('!OpenSession(*encryptor, *sealed)') && start.indexOf('keychain_retry::CanSeal(') < start.indexOf('!OpenSession('));
   assert.ok(body(account, 'void CloudAccount::Forget()').includes('RetryLaunchLoad('));
   assert.ok(body(macSync, 'Profile* MacSync::SignedInProfile() const').includes('AccountProfilePath()'), 'sync uses the one account Profile, not "exactly one signed in"');
+});
+
+test('a computer that was removed comes back only by a real sign-in', () => {
+  // The permission is written where a person signs in, and nowhere else; a session read from the disk is looked at by the one rule, loaded or not.
+  assert.equal(account.split('since.Set(').length, 2, 'one place gives the permission');
+  assert.ok(body(account, 'void CloudAccount::SetSignedIn(').includes('kSignedInAfterRemovalPref'));
+  assert.ok(body(account, 'void CloudAccount::OnLoaded(').includes('!SavedSessionCounts(') && body(account, 'std::vector<AccountCandidate> CloudAccount::Candidates()').includes('!SavedSessionCounts('));
+  // Written down before anything is done about it; every Profile of the account ends, loaded or not.
+  const check = body(account, 'void CloudAccount::CheckRemovedByHub()');
+  assert.ok(check.indexOf('NoteRemovedByHub()') > 0 && check.indexOf('NoteRemovedByHub()') < check.indexOf('RetryRemovedByHubCheck()') && check.indexOf('NoteRemovedByHub()') < check.indexOf('account->SignOut()'));
+  const note = body(account, 'void CloudAccount::NoteRemovedByHub()');
+  assert.ok(note.includes('SetString(kRemovedByHubPref, account_id)') && note.includes('ClearPref(kSignedInAfterRemovalPref)') && note.includes('EndSessionFile(file)') && note.includes('CommitPendingWrite()'));
+  // Every way back asks for the permission.
+  assert.equal(account.split('StepForRemovedMac(').length - 1, account.split(/StepForRemovedMac\([^;{]*SignedInSinceRemoval\(\)\)/).length - 1);
+  assert.ok(account.includes('if (!HasRevokedReplica() || !SignedInSinceRemoval()) { std::move(done).Run("conflict"); return; }'));
+});
+
+test('every change of what sync reads is counted, and a record is known only once it is written', () => {
+  const ids = read('profile_id_service.cc');
+  assert.ok(ids.includes('for (const char* key : {kWorkspaceRegistryPref, kSidebarFoldersPref, kKeptPinsPref, kImportedLibraryPref}) registrar_.Add(key'));
+  assert.ok(read('phone_sync_collect.cc').includes('FindDict("sync_marks")'), 'a Profile that is not loaded says it too');
+  const written = body(macSync, 'void MacSync::WriteRoundRecord(');
+  assert.ok(written.indexOf('RECORD_NOT_SAVED') < written.indexOf('NoteRecordWritten('));
+  assert.ok(body(macSync, 'void MacSync::OnSent(').includes('NoteRecordWritten(sent.made_with)') && body(phoneSync, 'void PhoneSync::AfterSend(').includes('NoteRecordWritten(outcome.made_with)'));
+});
+
+test('nothing is sent, and nothing applied, before the Profiles that are not loaded were read once', () => {
+  const apply = body(macSync, 'void MacSync::ApplyStep(');
+  assert.ok(apply.indexOf('if (!windowless_scanned_)') > 0 && apply.indexOf('if (!windowless_scanned_)') < apply.indexOf('CollectPublishSnapshot('));
+  assert.ok(body(phoneSync, 'void PhoneSync::ApplyRound()').includes('!claims_scanned_'));
+  const tick = body(phoneSync, 'void PhoneSync::PublishTick()');
+  assert.ok(tick.indexOf('if (!ids_checked_)') > 0 && tick.indexOf('if (!ids_checked_)') < tick.indexOf('CollectPublishSnapshot('));
+  assert.ok(body(phoneSync, 'void PhoneSync::PostSend(').includes('!ids_checked_'));
 });
 
 test('nothing of a Profile that is not this account\'s goes out by any way', () => {
