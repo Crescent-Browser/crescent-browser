@@ -68,7 +68,10 @@ base::FilePath BackUpLastSession(const base::FilePath& profile_dir,
       if (base::CreateDirectory(to.DirName()) && base::CopyFile(file, to)) copied = true;
     }
   }
-  if (left_out) return copied ? copy : base::FilePath();  // (it takes no whole copy's place)
+  if (left_out) {  // Not the whole session: it may take no whole copy's place, now or later.
+    base::DeletePathRecursively(copy);
+    return base::FilePath();
+  }
   std::vector<base::FilePath> copies;
   base::FileEnumerator folders(root, false, base::FileEnumerator::DIRECTORIES, FILE_PATH_LITERAL("crescent-crash-*"));
   for (base::FilePath folder = folders.Next(); !folder.empty(); folder = folders.Next()) copies.push_back(folder);
