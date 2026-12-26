@@ -209,7 +209,7 @@ void RehomeRetainedPins(Profile* profile, std::string_view from, std::string_vie
 // keeping the page ("Stay") makes it an ordinary pin again.
 void ForgetPinWhenClosed(content::WebContents* contents, removals::Why why);
 
-// Whether a pinned tab is being closed that way and has not been kept: what the Profile has pinned leaves it out.
+// Whether a pinned tab is being closed that way and has not been kept, or is a leftover of a Space that moved to another Profile, about to be closed: what the Profile has pinned leaves it out.
 bool IsPinClosing(content::WebContents* contents);
 
 // The tab shows the browser's own page for one that could not be loaded (no connection, an unknown host, a bad certificate). Its title is the host, which is no title of the page.

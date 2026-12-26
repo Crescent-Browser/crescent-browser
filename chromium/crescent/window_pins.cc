@@ -66,6 +66,7 @@
 #include "crescent/space_menu.h"
 #include "crescent/window_pins_policy.h"
 #include "crescent/workspace_commands.h"
+#include "crescent/workspace_prefs.h"
 #include "crescent/workspace_registry.h"
 #include "ui/base/base_window.h"
 #include "url/gurl.h"
@@ -1814,6 +1815,25 @@ class PinClosing : public content::WebContentsObserver, public content::WebConte
 
 WEB_CONTENTS_USER_DATA_KEY_IMPL(PinClosing);
 
+// Whether a tab the session brought back is a leftover of a Space that moved to another Profile, which the sweep closes at the end of the turn (space_menu.cc: SweepDeadSpacesIn). Its Space is not in the
+// registry, so everything that asks for it is told Home: a look at the pins before the sweep would keep it there for good.
+bool IsLeftoverOfAMovedSpace(content::WebContents* contents) {
+  Profile* profile = Profile::FromBrowserContext(contents->GetBrowserContext());
+  if (!profile || profile->IsOffTheRecord()) return false;
+  PrefService* prefs = profile->GetPrefs();
+  const base::ListValue& dead = prefs->GetList(kDeadSpacesPref);
+  if (dead.empty()) return false;
+  const std::string space = TabSpace(contents);
+  if (space.empty() || std::ranges::none_of(dead, [&](const base::Value& id) { return id.is_string() && id.GetString() == space; })) return false;
+  if (const base::ListValue* spaces = prefs->GetDict(kWorkspaceRegistryPref).FindList("spaces")) {
+    for (const base::Value& living : *spaces) {
+      const std::string* id = living.is_dict() ? living.GetDict().FindString("id") : nullptr;
+      if (id && *id == space) return false;
+    }
+  }
+  return !DeadTabStays(prefs->GetDict(kDeadSpaceCopiesPref), space, TabArchiveIdentity(contents), IsFavorite(contents));
+}
+
 }  // namespace
 
 ScopedPinReason::ScopedPinReason(removals::Why why) : previous_(g_pin_reason) { g_pin_reason = why; }
@@ -1830,8 +1850,9 @@ void ForgetPinWhenClosed(content::WebContents* contents, removals::Why why) {
 }
 
 bool IsPinClosing(content::WebContents* contents) {
-  const PinClosing* mark = contents ? PinClosing::FromWebContents(contents) : nullptr;
-  return mark && mark->closing();
+  if (!contents) return false;
+  const PinClosing* mark = PinClosing::FromWebContents(contents);
+  return (mark && mark->closing()) || IsLeftoverOfAMovedSpace(contents);
 }
 
 void ForgetRetainedPins(Profile* profile, std::string_view space, const std::set<std::string>& folders, removals::Why why) {

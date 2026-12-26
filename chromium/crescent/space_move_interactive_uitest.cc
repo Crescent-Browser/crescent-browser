@@ -352,6 +352,32 @@ IN_PROC_BROWSER_TEST_F(SpaceMoveTest, AStartFinishesAMarkedMove) {
   EXPECT_TRUE(SpacesOf(&to, kLatePin).empty());
 }
 
+// The same stop. The window of before comes back, and its pins are looked at before its leftovers are swept: the old Profile does not keep them in Home.
+IN_PROC_BROWSER_TEST_F(SpaceMoveTest, PRE_PinsSeenBeforeTheSweepAreNotKept) {
+  OpenWindow(kTarget);
+  ASSERT_TRUE(ui_test_utils::BringBrowserWindowToFront(browser()));
+  const std::string work = MakeWork(browser());
+  ASSERT_NO_FATAL_FAILURE(MoveAndHold(browser(), work, kTarget, MoveHold::kMarkedFinal));
+  AddUnloadedSpaceTabs(browser(), {Page(kLatePin, true)}, work);
+  FlushPinSync();
+  EndOnTheFirstProfile(/*restores=*/false);
+}
+
+IN_PROC_BROWSER_TEST_F(SpaceMoveTest, PinsSeenBeforeTheSweepAreNotKept) {
+  Profile& from = Load(chrome::kInitialProfile);
+  ASSERT_TRUE(Soon([&] { return Journal().empty(); }));
+  const std::set<std::string> home{HomeOf(&from)};
+  EXPECT_TRUE(Soon([&] { return SpacesOf(&from, kLatePin) == home; }));
+  RestoreSessionOf(from);
+  ASSERT_GT(Tabs(&from, kPin), 0);
+  FlushPinSync();  // (before the sweep, which runs at the end of this turn)
+  for (const char* page : {kPin, kFolderPin, kToday, kOtherToday}) EXPECT_TRUE(Soon([&] { return SpacesOf(&from, page).empty(); })) << Where(&from, page);
+  Pause(base::Seconds(1));
+  for (const char* page : {kPin, kFolderPin}) EXPECT_TRUE(SpacesOf(&from, page).empty()) << Where(&from, page);
+  EXPECT_EQ(SpacesOf(&from, kLatePin), home) << Where(&from, kLatePin);
+  EXPECT_EQ(SpacesOf(&from, kFavorite), home) << Where(&from, kFavorite);
+}
+
 // The same stop, and at the next start the receiving Profile cannot be read: nothing is finished on that. The start after it, which can read it, finishes the move.
 IN_PROC_BROWSER_TEST_F(SpaceMoveTest, PRE_PRE_AStartThatCannotReadTheTargetLeavesTheMove) {
   OpenWindow(kTarget);
