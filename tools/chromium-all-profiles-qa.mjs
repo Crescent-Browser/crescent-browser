@@ -666,13 +666,16 @@ const scenarios = {
   },
   async kills() {
     const count = Number(process.env.KILLS ?? 20);
-    const made = [], onDisk = [], waits = [];
+    const made = [], onDisk = [], waits = [], unpinned = [];
     for (let i = 0; i < count; i++) {
       const k = 1 + i % 3;
       if (closedProfiles.has(k)) await openWindow(k);
-      const url = `https://example.com/kill/${i}`;
-      try { await edit([{op: 'create', type: 'pin', id: randomUUID(), profile: H[k], parent: lib[k].space, url, title: `Kill ${i}`}], 60000); } catch (error) { log(String(error.message).slice(0, 120)); continue; }
+      const url = `https://example.com/kill/${i}`, gone = lib[k].pins[40 + Math.floor(i / 3)];  // (a pin is made and another deleted, in the Profiles that have that many)
+      try {
+        await edit([{op: 'create', type: 'pin', id: randomUUID(), profile: H[k], parent: lib[k].space, url, title: `Kill ${i}`}, ...(gone ? [{op: 'remove', type: 'pin', id: gone, profile: H[k]}] : [])], 60000);
+      } catch (error) { log(String(error.message).slice(0, 120)); continue; }
       made.push(url);
+      if (gone) expectedGone.add(gone);
       const wait = Math.floor(Math.random() * 12000);
       await pause(wait);
       if (i % 2) await closeWindows(k).catch(() => {});
@@ -680,14 +683,18 @@ const scenarios = {
       await pause(more);
       await killBrowser();
       waits.push([url, wait + more, i % 2]);
-      if (JSON.stringify((await prefsOf(lib[k].local)).kept_pins ?? []).includes(url)) onDisk.push(url);
+      const kept = (await prefsOf(lib[k].local)).kept_pins ?? [];
+      if (JSON.stringify(kept).includes(url)) onDisk.push(url);
+      if (gone && !kept.some(p => gone.endsWith(p.id))) unpinned.push(gone);
       await startBrowser();
       for (const j of [1, 2, 3]) closedProfiles.add(j);
       await pause(4000);
     }
     for (let k = 1; k < 4; k++) await openWindow(k);
     await pause(30000);
-    const hubNow = [...(await hubLive()).live.values()].map(urlOf);
+    const live = (await hubLive()).live, hubNow = [...live.values()].map(urlOf);
+    const back = unpinned.filter(id => live.has(id));
+    record('kills', 'every deletion that was on disk when the browser was killed is on the Hub', back.length === 0 && unpinned.length > 0, `${unpinned.length} deletions on disk, ${back.length} not on the Hub`);
     const reached = made.filter(u => hubNow.includes(u));
     const lostAfterDisk = onDisk.filter(u => !hubNow.includes(u));
     record('kills', `${count} kills: every pin that was on disk when the browser was killed is on the Hub`, lostAfterDisk.length === 0, `made ${made.length}, on disk at the kill ${onDisk.length}, on the Hub ${reached.length}`);
