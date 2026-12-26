@@ -1,5 +1,5 @@
 // Copyright 2026 Crescent Authors. MIT License.
-// macOS only. Moving the Hub to another computer (issue #274; docs/design/hub-switch.md, phase 1) on ONE computer: two real browsers (two user data folders, each a "computer") and a fixture accounts
+// macOS, and Windows with a run of its own (tools/windows-hub-move-checks.mjs, which says what it checks). Moving the Hub to another computer (issue #274; docs/design/hub-switch.md, phase 1) on ONE computer: two real browsers (two user data folders, each a "computer") and a fixture accounts
 // service on loopback that follows the real rules of `offer`, `accept` and `cancel` (design 5.1: one row, three conditional writes, `moveSeq`), plus the small /api/link relay a joining Mac uses to get its
 // Hub's pairing code. No real account, no real Hub of anyone's, no secret kept: tokens and passwords here are synthetic. Both browsers need a private IPv4 address of this computer (a joining Mac never
 // uses loopback). The buttons of Settings are native views no script can press, so the browsers are given --crescent-hub-move-qa=<file>: a line "check", "confirm" or "cancel" written to that file is
@@ -13,6 +13,7 @@
 //      has no `crescent.hub_owner` and B's names the account; at no time did the row name two owners.
 //   4. The old Hub never accepted a write after the offer: A's trace shows `frozen` before `offered`, and `offered` before `moved`.
 // Usage: node tools/chromium-hub-move-qa.mjs <browser binary> [--out <screenshot folder>]
+// Windows: the same arguments; TEMP is where the data folders are made, CRESCENT_QA_KEEP keeps them. The points above are the Mac's run.
 // Not a substitute for scenario K of docs/qa/two-mac-hub-setup.md (two real Macs, the signed build, the real network).
 import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
@@ -24,10 +25,13 @@ import {join} from 'node:path';
 import {setTimeout as pause} from 'node:timers/promises';
 import {connectCDP} from './chromium-cdp-client.mjs';
 import {findTestBrowser, markTestDataFolder, ONLY_LOCAL_HOSTS} from './chromium-test-process.mjs';
+import {windowsHubMove} from './windows-hub-move-checks.mjs';
 
-if (process.platform !== 'darwin' || !process.argv[2]) throw Error('Run on macOS with a browser binary.');
+const windows = process.platform === 'win32';
+if ((process.platform !== 'darwin' && !windows) || !process.argv[2]) throw Error('Run on macOS or Windows with a browser binary.');
 const binary = await findTestBrowser(process.argv[2]);
-if (!Object.values(networkInterfaces()).flat().some(a => a.family === 'IPv4' && !a.internal && /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|169\.254\.)/.test(a.address))) {
+// (On Windows the test browsers stay on 127.0.0.1.)
+if (!windows && !Object.values(networkInterfaces()).flat().some(a => a.family === 'IPv4' && !a.internal && /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|169\.254\.)/.test(a.address))) {
   throw Error('This test needs a private IPv4 address on this computer.');
 }
 const welcome = 'chrome://crescent-welcome/';
@@ -40,6 +44,7 @@ let origin, failure;
 const row = {exists: false, ownerHash: null, relationship: randomUUID(), ready: false, initialized: false, hosting: 'personal', pendingHash: null, moveId: null, moveSeq: 0};
 const owners = [];  // every owner the row ever had, in order, for "never two owners"
 const links = new Map();  // id -> {name, platform, code}
+const linkAsks = [];  // the platform of every computer that asked to be linked
 const view = hash => {
   if (!row.exists) return {role: 'none', initialized: false, ready: false, relationship: null, moveSeq: 0, move: null};
   const mine = row.ownerHash === hash;
@@ -101,7 +106,12 @@ const server = createServer(async (req, res) => {
     if (path === '/api/auth/sign-out') return json({success: true});
     if (path === '/api/hub-setup') { assert.ok(signedIn, 'hub-setup without the token'); const answer = hubSetup(hash, body); return json(answer.body, answer.status); }
     // The link relay: a joining Mac asks, the Hub's Mac answers with its pairing code (only the row's owner may), the joining Mac reads it.
-    if (path === '/api/link' && req.method === 'POST') { const id = 'link-' + randomUUID().replace(/-/g, '').slice(0, 20); links.set(id, {name: body.name, platform: body.platform, code: null}); return json({id}, 201); }
+    if (path === '/api/link' && req.method === 'POST') {
+      linkAsks.push(body.platform);
+      if (!['ios', 'android', 'macos'].includes(body.platform)) return json({error: 'invalid_request'}, 400);  // (the only ones the real relay knows)
+      const id = 'link-' + randomUUID().replace(/-/g, '').slice(0, 20); links.set(id, {name: body.name, platform: body.platform, code: null});
+      return json({id}, 201);
+    }
     if (path === '/api/link' && req.method === 'GET') {
       if (row.ownerHash !== hash) return json({requests: []});
       return json({requests: [...links].filter(([, v]) => !v.code).map(([id, v]) => ({id, name: v.name, platform: v.platform}))});
@@ -181,7 +191,15 @@ const command = (c, text) => writeFile(c.command, text);
 const folders = async c => (await readdir(c.profile)).sort();
 const installation = async c => sha((await localState(c)).crescent?.hub_installation ?? '');
 
-try {
+if (windows) {
+  try {
+    await windowsHubMove({binary, dir, origin, account, password, row, owners, linkAsks, sha, failed: () => failure});
+  } finally {
+    server.closeAllConnections();
+    server.close();
+    if (process.env.CRESCENT_QA_KEEP) console.error('kept ' + dir); else await rm(dir, {recursive: true, force: true, maxRetries: 5, retryDelay: 500}).catch(e => console.error('left ' + dir + ': ' + e.message));
+  }
+} else try {
   // ---- 1. A hosts a finished Hub; B joins it ----
   const a = await launch('a');
   await signIn(a);
