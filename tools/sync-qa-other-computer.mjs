@@ -3,11 +3,11 @@
 // and the browser on the Windows PC is carried here and there, so that both browsers still speak to 127.0.0.1 only. The PC connects to this (never the other way: it then needs no opening in its firewall), with a secret that both read from a file.
 // What it can be asked: start, stop and kill that one browser with the switches below, give it a join code and a list of changes, and read its trace. Nothing else: no command, no path and no other address comes
 // from the connection. As the joined computer, the tunnel leads to the PC's Hub and is offered on this machine's 127.0.0.1 only, while it is asked for. As the Hub, it leads from the PC to the port on 127.0.0.1 that this
-// Hub's own pairing codes name, and nowhere else.
+// Hub listens on while it runs, and nowhere else.
 // Usage: node tools/sync-qa-other-computer.mjs <browser binary> <new scratch folder> <file with the secret> <this machine's private address> <port> [hub]
 // It ends when the PC says so, or after an hour without a word from it.
 import {randomUUID, timingSafeEqual} from 'node:crypto';
-import {access, mkdir, open, readFile, rename, rm, writeFile} from 'node:fs/promises';
+import {access, mkdir, open, readFile, rename, rm, stat, writeFile} from 'node:fs/promises';
 import {connect, createServer} from 'node:net';
 import {hostname} from 'node:os';
 import {join, resolve} from 'node:path';
@@ -38,7 +38,7 @@ await mkdir(join(dir, 'config'), {mode: 0o700});
 await markTestDataFolder(data);
 await writeFile(join(data, 'Default', 'Preferences'), JSON.stringify({crescent: {onboarding: {completed: true}, workspace_registry: {version: 1, spaces: [{id: randomUUID(), name: 'Home'}]}}}));
 
-let browser, ended = true;
+let browser, ended = true, tracedBefore = 0;
 const exists = file => access(file).then(() => true, () => false);
 const actions = {
   async hello() { return {name: hostname().replace(/\.local$/, ''), platform: process.platform, role}; },
@@ -46,6 +46,7 @@ const actions = {
     if (browser) throw Error('it runs already');
     await rm(join(data, 'DevToolsActivePort'), {force: true});
     if (isHub) await rm(files.state, {force: true});  // (what the last run had is not what this one has)
+    tracedBefore = (await stat(files.trace).catch(() => ({size: 0}))).size;
     ended = false;
     // (No Profile is named: each start opens the ones that were open, as a person's does.)
     browser = launchTestBrowser(binary, data, null, null, [...switches, '--headless=new', '--disable-component-update', '--media-router=0', '--disable-features=MediaRouter,DialMediaRouteProvider,MacAppCodeSignClone',
@@ -79,16 +80,17 @@ const actions = {
 };
 
 // ---- the tunnel to the Hub on this machine ----
-// The port on 127.0.0.1 that this Hub's newest pairing code names; none while the Hub isn't running.
+// The port on 127.0.0.1 that the Hub running now says it listens on; none while no Hub runs.
 async function hubPort() {
   let port;
-  for (const line of (await readFile(files.secrets, 'utf8').catch(() => '')).split('\n').filter(Boolean)) {
-    try { port = JSON.parse(Buffer.from(new URL(JSON.parse(line).url).searchParams.get('d'), 'base64url')).routes.find(r => r.host === '127.0.0.1')?.port ?? port; } catch {}  // (a line about something else)
+  for (const line of (await readFile(files.trace)).subarray(tracedBefore).toString().split('\n').slice(0, -1)) {
+    try { const event = JSON.parse(line); if (event.event === 'started') port = event.port; } catch {}
   }
   return browser && !ended ? port : undefined;
 }
-async function leadToHub(far, at) {
-  if (!at || await hubPort() !== at) return far.destroy();
+async function leadToHub(far) {
+  const at = await hubPort().catch(() => undefined);
+  if (!at) return far.destroy();
   const near = connect({host: '127.0.0.1', port: at});
   for (const [a, b] of [[near, far], [far, near]]) { a.on('error', () => b.destroy()); a.on('close', () => b.destroy()); a.pipe(b); }
 }
@@ -130,7 +132,7 @@ const server = createServer(socket => {
     const given = Buffer.from(String(hello?.secret ?? ''));
     if (given.length !== secret.length || !timingSafeEqual(given, secret)) return socket.destroy();
     heard = Date.now();
-    if (isHub && hello.kind === 'hub') return void leadToHub(socket, hello.port);
+    if (isHub && hello.kind === 'hub') return void leadToHub(socket);
     if (!isHub && hello.kind === 'tunnel' && Number.isInteger(hello.port) && hello.port > 1023 && hello.port < 65536) {
       socket.on('close', () => { const i = ready.indexOf(socket); if (i >= 0) ready.splice(i, 1); });
       openDoor(hello.port).then(() => { ready.push(socket); pair(); }, () => socket.destroy());
