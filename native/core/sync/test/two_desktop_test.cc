@@ -419,6 +419,7 @@ struct Mac {
   }
   RescueState rescue;
   size_t marker_next = 0;
+  std::set<std::string> removed_here;                // every id this computer's person removed
   std::map<std::string, std::string> known_profile;  // the Profile each node was last seen in here (the host knows it: every marker hangs on a Profile's preferences)
   std::vector<std::pair<int, std::function<void()>>> comebacks;  // what happens to this computer after N more rounds (a lost registry that comes back)
   void RememberProfiles() {
@@ -448,6 +449,7 @@ struct Mac {
     out.keep_profile_places = joined;  // as the browser's send does (a joined Mac never writes a Profile)
     out.removals_noted = noted;
     out.removals = OpenMarkers();
+    if (noted) for (const auto& [id, profile] : known_profile) if (id == "home-" + profile) out.bound_homes.insert(id);  // (a Space of this browser is, or was, bound to it)
     for (const PublishNode& n : snap.nodes) if (n.type == "profile") out.stamps[n.id] = stamps.count(n.id) ? stamps.at(n.id) : ProfileStamp();
     if (!closed.empty() || !listed.empty()) out.pins_kept = true;
     for (const std::string& id : closed) if (out.covered.count(id)) out.windowless.insert(id);
@@ -623,6 +625,7 @@ std::set<std::string> g_removed_by_person;  // every id a Mac's person removed (
 void Mac::Removed(const std::vector<std::string>& ids) {
   for (const std::string& id : ids) {
     g_removed_by_person.insert(id);
+    removed_here.insert(id);
     if (noted) removals[id] = {tag + "-m" + std::to_string(++marker_next), known_profile.count(id) ? known_profile.at(id) : std::string("pa")};
     g_removed_from[id] = known_profile.count(id) ? known_profile.at(id) : std::string("pa");
   }
@@ -2047,7 +2050,7 @@ void RemovalsRandom(uint64_t seed, int rounds, bool old_computer, bool two = fal
         for (const std::string& pin : pins) m->snap.displaced.insert(pin);
         m->comebacks.push_back({1 + static_cast<int>(Pick(3)), [m, folder, at, pins, &purged_ids] {
           // (the registry is back: the folder returns where it was, unless what held it was removed meanwhile; the pages then stay where they are shown)
-          if (!Find(&m->snap, folder.id)) {
+          if (!Find(&m->snap, folder.id) && !m->removed_here.count(folder.id)) {  // (nor when it was made again from the Hub meanwhile, and deleted)
             if (Find(&m->snap, Strip(folder.parent))) m->snap.nodes.insert(m->snap.nodes.begin() + static_cast<long>(std::min(at, m->snap.nodes.size())), folder);
             else purged_ids.insert(folder.id);  // (what held it went meanwhile: the registry is not back for it, and nobody deleted it; it is the lost registry's)
           }
