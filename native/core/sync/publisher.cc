@@ -3144,9 +3144,20 @@ std::set<std::string> UnsettledProfiles(const PublishSnapshot& now, const Publis
 
 Published SettledRecord(const PublishSnapshot& now, const Published& record, const std::map<std::string, HubNode>& hub, const std::set<std::string>& profiles, const std::set<std::string>& settling,
                         const RemovalEvidence* evidence) {
+  std::map<std::string, std::string> parent_of;
+  const auto in_one_of_them = [&](std::string at) {
+    if (parent_of.empty()) for (const PublishNode& n : now.nodes) parent_of.emplace(n.id, n.type == "profile" ? std::string() : OwnerOf(n.parent));
+    for (size_t step = 0; step <= parent_of.size(); ++step) {
+      const auto up = parent_of.find(at);
+      if (up == parent_of.end()) return false;
+      if (up->second.empty()) return profiles.count(at) > 0;
+      at = up->second;
+    }
+    return false;
+  };
   const bool unheard_of = std::any_of(now.nodes.begin(), now.nodes.end(), [&](const PublishNode& n) {
     const auto there = hub.find(n.id);
-    return there != hub.end() && there->second.type == n.type && !record.entries.count(n.id) && !HiddenIn(hub, n.id);
+    return there != hub.end() && there->second.type == n.type && !record.entries.count(n.id) && !HiddenIn(hub, n.id) && in_one_of_them(n.id);
   });
   if (settling.empty() && !unheard_of) return record;
   std::string text = record.Serialize();

@@ -771,7 +771,7 @@ void Watch(World* w, const std::string& tag) {
 }
 
 // The Hub Mac's round, as PhoneSync does it: apply what the Hub has that the browser lacks, then publish.
-struct Counts { size_t actions = 0, ops = 0; };
+struct Counts { size_t actions = 0, ops = 0; bool owes = false; };  // `owes`: the last send asked for another apply round
 Counts HubRound(World* w, Mac* m, bool failing) {
   Counts c;
   Touch(m);
@@ -808,6 +808,7 @@ Counts HubRound(World* w, Mac* m, bool failing) {
     Reissue(m, result);
     if (result.error.empty() && m->closed.empty() && m->listed.empty()) m->own_move.clear();  // (with no window a move may wait)
     c.ops += result.ops;
+    c.owes = result.apply_owed;
     if (!result.apply_owed && std::all_of(done.begin(), done.end(), [](bool d) { return d; })) break;
     failing = false;
   }
@@ -869,6 +870,7 @@ Counts JoinedRound(World* w, Mac* m, bool failing) {
     Reissue(m, result);
     if (result.error.empty() && m->closed.empty() && m->listed.empty()) m->own_move.clear();  // (with no window a move may wait)
     c.ops += result.ops;
+    c.owes = result.apply_owed;
     if (!result.apply_owed && std::all_of(done.begin(), done.end(), [](bool d) { return d; })) break;
     failing = false;
   }
@@ -2056,13 +2058,16 @@ void RemovalsRandom(uint64_t seed, int rounds, bool old_computer, bool two = fal
   w.block_posts = false;
   for (Mac* m : {&a, &b, &c}) { m->closed.clear(); m->listed.clear(); }
   int quiet = 0;
+  bool owes = false;
   for (int j = 0; j < 40 && quiet < 3; ++j) {
     Counts x, y, z;
     watched(&a, [&] { x = HubRound(&w, &a, false); });
     watched(&b, [&] { y = JoinedRound(&w, &b, false); });
     watched(&c, [&] { z = third_round(); });
     quiet = (x.actions + x.ops + y.actions + y.ops + z.actions + z.ops == 0) ? quiet + 1 : 0;
+    owes = x.owes || y.owes || z.owes;
   }
+  if (!old_computer) Check(!owes, "with nothing left to send or apply no computer asks for another round (each would be a pull at once, for ever)");
   // With an old computer in the run the three do not always settle: an old computer applies an unmarked trash as it always did, and a computer that follows the rule keeps what it has unsent, as before. What
   // is asserted then is the safety: nothing undeleted is lost (it is on the Hub or on a computer), and nothing the person deleted comes back without a reason (7.11).
   if (!old_computer) {

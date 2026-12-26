@@ -4800,6 +4800,8 @@ void PhoneSync::OnHubLinkLook(bool tree_ok, std::map<std::string, crescent::sync
       profile_node.name = crescent::phone_sync::ProfileNodeName(form.name);
       profile_node.icon = form.icon;
       snapshot.nodes.push_back(profile_node);
+      snapshot.stamps[job.remote] = StampFromPref(prefs->GetDict(kSyncMarksPref));  // (what the write step made is on the disk, with its mark)
+      MarkMayBeRecorded(prefs);
       for (const crescent::hub_link::LibraryNode& node : plan.nodes) {
         crescent::sync::PublishNode one;
         one.id = node.hub_id;
