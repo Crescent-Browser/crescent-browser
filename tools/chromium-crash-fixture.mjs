@@ -16,11 +16,14 @@ const args = process.argv.slice(2).filter(a => !a.startsWith('--'));
 const browser = await findTestBrowser(args[0]);
 export const reportPath = args[1] || 'build/chromium-crash-starts-result.json';
 export const pause = ms => new Promise(r => setTimeout(r, ms));
-export const site = {delay: 0};  // How long a page takes from its first words to its end, in milliseconds.
+// How long a page takes from its first words to its end, in milliseconds, and how many are on their way.
+export const site = {delay: 0, loading: 0};
 const server = createServer(async (request, response) => {
   response.writeHead(200, {'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store'});
   response.write(`<!doctype html><title>${request.url.slice(1)}</title><p>Synthetic Today fixture.</p>`);
+  site.loading++;
   if (site.delay) await pause(site.delay);
+  site.loading--;
   response.end();
 });
 await new Promise(r => server.listen(0, '127.0.0.1', r));

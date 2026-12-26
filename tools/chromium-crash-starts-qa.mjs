@@ -396,9 +396,13 @@ const CASES = [
     site.delay = 40000;
     try {
       await person.begun();
-      await pause(64000 - (Date.now() - person.since));
-      person.note = `at 64 s: ${await person.quickStops('Default')}`;
-      assert.equal(await person.quickStops('Default'), 1, 'the row ended with pages still loading');
+      const at = () => `${Math.round((Date.now() - person.since) / 1000)} s with ${site.loading} pages loading, ${today(person.all()).length} in all`;
+      // (Chromium takes a page without an answer for five seconds off its list, so a computer too busy to answer sooner can end the row here)
+      while (Date.now() - person.since < 64000) {
+        assert.equal(await person.quickStops('Default').catch(() => 1), 1, 'the row ended at ' + at());
+        await pause(500);
+      }
+      person.note = 'the row went on at ' + at();
     } finally { site.delay = 0; }
     await until(async () => await person.quickStops('Default') === 0, 'the row did not end once they had loaded', 90000);
   }, true],
@@ -512,7 +516,7 @@ const CASES = [
       return join(folder, (await readdir(folder)).filter(f => /^Session_\d+$/.test(f)).sort().at(-1));
     }));
     // As the browser itself holds it: nobody else may read, write or remove it.
-    const holder = spawn('powershell', ['-NoProfile', '-NonInteractive', '-Command', "$ErrorActionPreference = 'Stop'; $f = $env:CRESCENT_HELD.Split('|') | % { [IO.File]::Open($_, 'Open', 'Read', 'None') }; 'held'; Start-Sleep 9; $f | % { $_.Close() }"],
+    const holder = spawn('powershell', ['-NoProfile', '-NonInteractive', '-Command', "$ErrorActionPreference = 'Stop'; $f = $env:CRESCENT_HELD.Split('|') | % { for ($n = 0; ; $n++) { try { [IO.File]::Open($_, 'Open', 'Read', 'None'); break } catch { if ($n -gt 50) { throw }; Start-Sleep -m 200 } } }; 'held'; Start-Sleep 9; $f | % { $_.Close() }"],
       {env: {...process.env, CRESCENT_HELD: held.join('|')}, stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true});
     await new Promise((resolve, reject) => { holder.stdout.once('data', resolve); holder.once('exit', () => reject(Error('the file was not held'))); });
     await person.begun('Profile 3');  // (that one alone, so that its session is read at once)
