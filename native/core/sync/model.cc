@@ -869,7 +869,11 @@ void ApplyCommand(State* state, const Json& command, const ApplyContext& ctx, co
       if (!HeldBy(it->second, ctx.device)) { bad("NOT_OWNER", idx(id)); continue; }
       DropHeld(state, id);
       removed.insert(id);
-      Report(observer, *state, {id, false, true, false, false, false, std::string(), std::string()});
+      ApplyObserver::Change closed;
+      closed.id = id;
+      closed.removed = true;
+      closed.closed_by = ctx.device;
+      Report(observer, *state, closed);
     } else if (name == "tab.forget") {
       // every open tab of `device` leaves the lists (SPEC 6.10): a device that stops sharing them, or one that was revoked or has long been silent
       const std::string device = op.Get("device")->as_string();

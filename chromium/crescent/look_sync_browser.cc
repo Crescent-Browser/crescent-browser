@@ -244,7 +244,7 @@ class LookSync {
     const phone_sync::NodeIds* ids = nullptr;
 #if BUILDFLAG(IS_MAC)
     if (place.joined) {
-      linked = mac_sync::MacSync::Get()->LinkedFolders();
+      linked = mac_sync::MacSync::Get()->SourceFolders();
       ids = &mac_sync::MacSync::Get()->node_ids();
     }
 #endif

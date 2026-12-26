@@ -155,8 +155,9 @@ class DesktopReplica {
   // A link joins one local Profile (its folder name here, opaque to the core) to one Hub Profile (its node id). Only linked Profiles are ever read or written by the
   // joined Mac's sync: the push guard below refuses a command that touches anything else. The Hub's Profile id is also the local Profile's `crescent.profile_id`, so both
   // Macs name every node the same way (the host sets it); this class only keeps the pairing.
+  // `mark`: the Profile was put in the library here as a new one (HostedAddProfile), with this mark of its lists (publisher.h: ProfileStamp); kept with the link until the record has it (LinkNoted).
   struct Link {
-    std::string local, remote;
+    std::string local, remote, mark = {};
     bool operator==(const Link&) const = default;
   };
   std::vector<Link> LinkedProfiles() const;
@@ -164,7 +165,8 @@ class DesktopReplica {
   // which account may use a Profile. Throws ProtocolError when the store cannot be read, which is never the same as no links.
   static std::vector<Link> SavedLinks(const crescent_store* table);
   // Idempotent for the same pair. Errors: NOT_READY, BAD_LINK, PROFILE_MISSING (the Hub has no live Profile with that id), ALREADY_LINKED (either side is in another link).
-  Json LinkProfile(const std::string& local_profile, const std::string& remote_profile);
+  Json LinkProfile(const std::string& local_profile, const std::string& remote_profile, const std::string& mark = std::string());
+  Json LinkNoted(const std::string& remote_profile);  // the record has the entry of this new Profile, with its mark
   // Errors: NOT_READY, NOT_LINKED, UNSENT_CHANGES (commands wait in the outbox: send them first, or they would be refused once the link is gone).
   Json UnlinkProfile(const std::string& local_profile);
   // ---- Moving the Hub (SPEC 8.9, docs/design/hub-switch.md) ----
@@ -225,6 +227,7 @@ class DesktopReplica {
   Json MembershipRefused(const Json& answer);
   std::string stopped_;  // what the service refused the outbox with, for Status
   Json HostedAddProfile(const Json& profile);
+  Json NewProfilesBut(const std::string& remote) const;
   std::string HostedPrefix() const;
   void SaveRelationship(Json state);
   bool Ready() const;

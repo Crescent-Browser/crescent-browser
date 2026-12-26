@@ -32,12 +32,21 @@ namespace crescent::phone_sync {
 // `excluded_folders` is passed by every caller, nullptr for none: the folders that hold a Hub Profile's id and are neither linked nor Hub-owned (mac_sync_policy.h: the invariant). Such a folder is
 // not read and not listed, also when `only_folders` is null (the Hub's own reading), so that no id is made for it and no Home is made up for it. A joined Mac names its folders in `only_folders`
 // and passes nullptr here.
+// `windowless`: for a send and the look that decides one. A Profile with no window whose Spaces, folders and pins can be read from its preferences (its kept pins, a loaded Profile's or the file of one
+// that is not loaded: RefreshWindowlessProfiles) is covered too, and named in `windowless`, so that what was changed there before its last window closed is sent without a window. An apply round never asks
+// for it: nothing is brought into a Profile that cannot show it.
 crescent::sync::PublishSnapshot CollectPublishSnapshot(std::map<std::string, std::string>* folders, const NodeIds* ids, const std::set<std::string>* only_folders,
-                                                       const std::set<std::string>* excluded_folders);
+                                                       const std::set<std::string>* excluded_folders, bool windowless = false);
 
 // The same for a look that decides something (what the gate keys on, a check before a deletion): it binds no marker and flushes nothing, so that only a send makes a binding.
 crescent::sync::PublishSnapshot LookPublishSnapshot(std::map<std::string, std::string>* folders, const NodeIds* ids, const std::set<std::string>* only_folders,
-                                                    const std::set<std::string>* excluded_folders);
+                                                    const std::set<std::string>* excluded_folders, bool windowless = false);
+
+// `told` runs each time a Profile that was unloaded in this run has been read again from what it last wrote: what was changed in it before its last window closed can be sent now.
+void WhenClosedProfileIsRead(base::RepeatingClosure told);
+
+// Whether a send speaks for the Profile of this folder with no window: it is loaded and its pins are kept, or its Preferences file was read and has the kept list (windowless in a snapshot).
+bool WindowlessReadable(const std::string& folder, Profile* loaded);
 
 // A line for each QA trace that is switched on (the joined computer's, the Hub's); nothing, and no object made, when neither is.
 void TraceHomeEvent(base::DictValue line);

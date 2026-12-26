@@ -40,6 +40,7 @@
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
 #include "crescent/mac_sync.h"
 #include "crescent/mac_sync_policy.h"
+#include "crescent/removal_ledger.h"
 #include "crescent/sync_qa_run.h"
 #include "crescent/sync_replica_service.h"
 #include "crescent/vpn_route.h"
@@ -454,6 +455,9 @@ void DesktopSyncJoin::SetAsideRevoked(base::OnceCallback<void(bool)> done, std::
         // The Profiles the person chose to keep on this Mac only (MacSync: kept-apart.json) stay kept apart: joining again does not ask about them a second time.
         const base::FilePath kept_apart = to.AppendASCII("kept-apart.json");
         if (base::PathExists(kept_apart) && MakeNextFolder(next)) base::CopyFile(kept_apart, next.AppendASCII("kept-apart.json"));
+        // What has come of the deletions made here (removals.json) goes too: a Profile that was closed all the while still has the markers of the ones that are done, and those must not count again.
+        const base::FilePath removals = to.AppendASCII(kRemovalsFile);
+        if (base::PathExists(removals) && MakeNextFolder(next)) base::CopyFile(removals, next.AppendASCII(kRemovalsFile));
         if (!pairs.empty() && MakeNextFolder(next)) {
           const std::string text = base::WriteJson(base::DictValue().Set("links", std::move(pairs))).value_or(std::string());
           if (!text.empty()) base::ImportantFileWriter::WriteFileAtomically(next.AppendASCII(mac_sync::kRelinkFile), text, "CrescentRelinkProfiles");
