@@ -2065,7 +2065,8 @@ void HandOffToWindow(BrowserWindowInterface* from, BrowserWindowInterface* targe
 
 #if !BUILDFLAG(IS_MAC)
 namespace {
-// Once the quit is over: it was called off with "Stay". The last window whose page asked takes the place of the one in front, as with a switch to it, and the others are hidden again.
+// Once the quit is over: it was called off with "Stay". When the page that stays is in one of these windows (the question left it the active one), that window takes the place of the one in front, as
+// with a switch to it. The others are hidden again.
 void SettleAskingWindows() {
   std::vector<Window>& asking = AskingWindows();
   std::erase_if(asking, [](const Window& window) { return !window; });
@@ -2075,10 +2076,13 @@ void SettleAskingWindows() {
     return;
   }
   const std::vector<Window> settled = std::exchange(asking, {});
-  BrowserWindowInterface* const last = settled.back().get();
+  BrowserWindowInterface* const front = FrontWindow().get();
+  BrowserWindowInterface* last = GlobalBrowserCollection::GetInstance()->GetLastActiveBrowser();
+  const bool asked = std::ranges::any_of(settled, [&](const Window& window) { return window.get() == last; });
+  if (!asked) last = front && front->GetWindow()->IsVisible() ? nullptr : settled.back().get();  // (one window stays on screen)
   for (const Window& window : settled)
     if (window && window.get() != last) HideWithoutAnimation(window.get());
-  BrowserWindowInterface* const front = FrontWindow().get();
+  if (!last) return;
   if (front && front != last && IsHandOffWindow(front) && IsHandOffWindow(last) && front->GetWindow()->IsVisible()) {
     HandOffToWindow(front, last);
     return;

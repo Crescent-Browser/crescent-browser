@@ -540,6 +540,31 @@ IN_PROC_BROWSER_TEST_F(TwoProfilesTest, AHiddenWindowThatStopsAQuitTakesThePlace
   EXPECT_TRUE(Soon([&] { return GetAllBrowserWindowInterfaces().empty(); }));
 }
 
+// Both windows' pages ask: "Leave" for the hidden one and "Stay" for the one on screen leave everything as it was.
+IN_PROC_BROWSER_TEST_F(TwoProfilesTest, StayingOnTheShownWindowHidesTheOtherAgain) {
+  content::WebContents* const hidden = browser()->GetTabStripModel()->GetActiveWebContents();
+  content::WebContents* const shown = other_->GetTabStripModel()->GetActiveWebContents();
+  for (content::WebContents* page : {hidden, shown}) {
+    ASSERT_TRUE(content::NavigateToURL(page, GURL("data:text/html,<script>onbeforeunload=e=>e.preventDefault()</script>")));
+    content::PrepContentsForBeforeUnloadTest(page);
+  }
+  PointAtSidebar();
+  TurnSideways(WHEEL_DELTA);
+  ASSERT_TRUE(Soon([&] { return IsHiddenByHandOff(browser()) && Shows(other_); }));
+  other_->GetWindow()->Close();
+  javascript_dialogs::AppModalDialogController* question = ui_test_utils::WaitForAppModalDialog();
+  ASSERT_EQ(question->web_contents(), hidden);
+  question->view()->AcceptAppModalDialog();
+  question = ui_test_utils::WaitForAppModalDialog();
+  ASSERT_EQ(question->web_contents(), shown);
+  question->view()->CancelAppModalDialog();
+  EXPECT_TRUE(Soon([&] { return Shows(other_) && IsHiddenByHandOff(browser()); }));
+  Pause(base::Seconds(1));
+  EXPECT_TRUE(Shows(other_));
+  EXPECT_TRUE(IsHiddenByHandOff(browser()));
+  for (content::WebContents* page : {hidden, shown}) ASSERT_TRUE(content::ExecJs(page, "onbeforeunload = null"));  // (or the test's own end would be asked)
+}
+
 // The other Profile's window is behind the scenes: closing the one on screen ends the browser, and does not leave it running with nothing on screen.
 IN_PROC_BROWSER_TEST_F(TwoProfilesTest, ClosingTheShownWindowQuits) {
   PointAtSidebar();
