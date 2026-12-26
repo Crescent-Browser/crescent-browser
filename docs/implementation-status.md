@@ -5646,3 +5646,29 @@ Checked by `sidebar_policy_smoke` (`MOVE_TO_PASS`: the list and its order, the s
 
 **The field's colours follow the row (same day).** The first version read the title's colour when the field was made, which is before the row the first click opened turns active. The colours are now read again as the row and the theme change. On the row of the active tab the field uses the theme's colour for text on that fill; a folder pin's own title stays dark on the blue active row in Lumen (as on main, not changed here), and a field that copied it could not be read. On other rows it uses the title's colour. Looked at (`shots-2026-12-25-tabs/v3_*`): a double click on a row that was not active, for a Today tab, a top-level pin and a folder pin in Lumen, Eclipse, the default theme, Afterglow and Meridian, and a Today tab in a private window, light and dark. A Space with an own colour of its own was not set up; Afterglow and Meridian stand in for a strong colour. A Favorites tile has no title and no field.
 
+
+## Little Crescent windows stay in sight in Mission Control (2026-12-26, branch `desktop/mission-control-pile`)
+
+With macOS's **Desktop & Dock > Group windows by application** on, Mission Control makes one pile of an app's windows, in the order they have on the desktop. A Little Crescent window behind the main window was hidden by it.
+
+While Mission Control is open, each Little Crescent window that is behind a larger Crescent window on its display comes directly in front of that window, and goes back to its place when Mission Control closes. The main window keeps the keyboard. A Little Crescent window picked in Mission Control stays in front. The rules are in `mission_control_policy.h` (tested in `sidebar_policy_smoke`), the macOS part in `mission_control_mac.mm`; `OpenQuickWindow` registers the window.
+
+- **How it knows.** macOS tells an app nothing. The window server does report how each window is drawn (`kCGWindowBounds`, no permission needed), and Mission Control draws every window smaller than its `frame`. Show Desktop, a Space sliding in and a drag only move windows. Which process draws Mission Control is not looked at: on macOS 27.2.1 it is WindowManager, not the Dock. A macOS that reports it another way leaves the windows alone.
+- **When it looks.** Every 0.2 s, only while a Little Crescent window is behind a larger Crescent window that is in sight and the macOS setting is on (about 0.25 ms a look); 30 times a second while Mission Control is open, and ten times a second once nothing has moved for ten seconds. Off with Stage Manager, which draws windows smaller all the time.
+- **Closing.** Windows fly back in a straight line, so the lifted ones go back as soon as a window has come 4 % of the way. If it did not close after all, they are lifted again once everything has stood still. One left lifted on a Space that went out of view goes back when it is in view again.
+
+**The limit is macOS's.** A pile spreads only its front window and its last two; those between are behind the front one with an edge of about 3 points. So with the main window and two Little Crescent windows all show, with three or more only the front one and the last one of them do. Scrolling up over the pile spreads all of them.
+
+**Measured** with this code in a plain app (macOS 27.2.1, setting on; one large window, 1000 x 752 small ones), visible points of each small window:
+
+| Case | Without | With |
+|---|---|---|
+| 2 small windows | 0, 16k | 233k, 136k |
+| 3 | 0, 0, 0 | 230k, 0, 134k |
+| 4 | 0, 0, 0, 0 | 228k, 0, 0, 133k; after scrolling up 301k, 146k, 150k, 223k |
+
+Also there: lifted about 0.1 s after opening, also when every small window is wholly covered and when another app is active; back behind the large window about 0.1 s after closing begins; the order afterwards is the one from before (five small windows, App Exposé); a small window picked stays in front and the others go back (also with the app active only then, and with its main thread busy for 0.25 s); the large window picked; a second display; a large window of 700 x 520 points; Show Desktop lifts nothing.
+
+**In the browser** (QA build of this branch, macOS 27.2.1, setting on; a 1720 x 1400 main window, 1000 x 780 Little Crescent windows opened as links from another app): with two and with three of them, partly and wholly covered, they came in front of the main window 0.05 to 0.17 s after the windows began to shrink, the page in the main window kept the focus, and the order afterwards was the one from before. A Little Crescent window picked there stayed in front with the focus, and the other went back.
+
+**Not tried:** the setting off and Stage Manager on (read from the preferences, not switched on this computer), a trackpad swipe that turns back, going to another Space inside Mission Control and back.
