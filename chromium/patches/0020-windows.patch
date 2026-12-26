@@ -349,6 +349,32 @@ index e5ec35a6b5..4c52de8aa4 100644
    // Timer for the total time spent running beforeunload handlers across all
    // browsers during a shutdown attempt.
    // This is emplaced when TryToCloseBrowsers() begins processing and is reset
+diff --git a/chrome/browser/sessions/session_restore.cc b/chrome/browser/sessions/session_restore.cc
+index c013478858..c0f2d2b775 100644
+--- a/chrome/browser/sessions/session_restore.cc
++++ b/chrome/browser/sessions/session_restore.cc
+@@ -9,6 +9,9 @@
+ #include "crescent/archive_keys.h"
+ #include "crescent/crash_recovery.h"
+ #include "crescent/keep_loaded.h"
++#if BUILDFLAG(IS_WIN)
++#include "crescent/profile_handoff.h"
++#endif
+ #include "crescent/split_layout.h"
+ #include "crescent/split_row.h"
+ #include "crescent/start_page.h"
+@@ -1808,7 +1811,11 @@ class SessionRestoreImpl : public BrowserCollectionObserver {
+     }
+ 
+     if (quietly_) {
++#if BUILDFLAG(IS_WIN)
++      crescent::ShowBehindFrontWindow(browser);
++#else
+       browser->GetWindow()->ShowInactive();
++#endif
+     } else {
+       browser->GetWindow()->Show();
+     }
 diff --git a/chrome/browser/shell_integration_win.cc b/chrome/browser/shell_integration_win.cc
 index 9b0fc8d752..4e60bc66a2 100644
 --- a/chrome/browser/shell_integration_win.cc

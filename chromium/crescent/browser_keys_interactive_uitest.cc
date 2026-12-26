@@ -63,6 +63,10 @@
 
 #if BUILDFLAG(IS_WIN)
 #include <windows.h>
+
+#include <dwmapi.h>
+
+#include "ui/views/win/hwnd_util.h"
 #endif
 
 namespace crescent {
@@ -990,6 +994,62 @@ IN_PROC_BROWSER_TEST_F(BrowserKeysTest, ThePagesAddressIsCopied) {
   }));
   ui::Clipboard::DestroyClipboardForCurrentThread();
 }
+
+#if BUILDFLAG(IS_WIN)
+// A window that comes back by itself: it is on the screen, but takes neither the front nor the keys from the one the person is in.
+class ShownBehindTest : public BrowserKeysTest {
+ protected:
+  static HWND HandleOf(BrowserWindowInterface* browser) {
+    return views::HWNDForWidget(BrowserView::GetBrowserViewForBrowser(browser)->GetWidget());
+  }
+  static bool IsAbove(HWND upper, HWND lower) {
+    for (HWND next = ::GetWindow(upper, GW_HWNDNEXT); next; next = ::GetWindow(next, GW_HWNDNEXT)) {
+      if (next == lower) return true;
+    }
+    return false;
+  }
+  BrowserWindowInterface* ShowAnotherBehind() {
+    BrowserWindowInterface* const another = CreateBrowserWindow(BrowserWindowCreateParams(*browser()->GetProfile(), /*from_user_gesture=*/false));
+    chrome::AddTabAt(another, GURL("about:blank"), -1, true);
+    ShowBehindFrontWindow(another);
+    EXPECT_TRUE(::IsWindowVisible(HandleOf(another)));
+    DWORD cloaked = 0;
+    EXPECT_EQ(::DwmGetWindowAttribute(HandleOf(another), DWMWA_CLOAKED, &cloaked, sizeof(cloaked)), S_OK);
+    EXPECT_EQ(cloaked, 0u);
+    return another;
+  }
+};
+
+IN_PROC_BROWSER_TEST_F(ShownBehindTest, TheWindowInUseStaysInFront) {
+  ASSERT_TRUE(ui_test_utils::BringBrowserWindowToFront(browser()));
+  BrowserWindowInterface* const another = ShowAnotherBehind();
+  EXPECT_TRUE(IsAbove(HandleOf(browser()), HandleOf(another)));
+  EXPECT_EQ(::GetForegroundWindow(), HandleOf(browser()));
+}
+
+IN_PROC_BROWSER_TEST_F(ShownBehindTest, AWindowKeptOnTopMakesNoOtherStayThere) {
+  ASSERT_TRUE(ui_test_utils::BringBrowserWindowToFront(browser()));
+  const HWND front = HandleOf(browser());
+  ASSERT_TRUE(::SetWindowPos(front, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE));
+  BrowserWindowInterface* const another = ShowAnotherBehind();
+  EXPECT_FALSE(::GetWindowLongPtr(HandleOf(another), GWL_EXSTYLE) & WS_EX_TOPMOST);
+  EXPECT_TRUE(IsAbove(front, HandleOf(another)));
+}
+
+IN_PROC_BROWSER_TEST_F(ShownBehindTest, AnotherAppInUseStaysInFront) {
+  ASSERT_TRUE(ui_test_utils::BringBrowserWindowToFront(browser()));
+  const HWND app = ::CreateWindowExW(0, L"STATIC", L"Another app", WS_POPUP | WS_VISIBLE, 100, 100, 400, 300, nullptr, nullptr, nullptr, nullptr);
+  ASSERT_TRUE(app);
+  browser()->GetWindow()->Minimize();
+  ASSERT_TRUE(Soon([&] { return browser()->GetWindow()->IsMinimized(); }));
+  ::SetForegroundWindow(app);
+  ASSERT_TRUE(Soon([&] { return ::GetForegroundWindow() == app; }));
+  BrowserWindowInterface* const another = ShowAnotherBehind();
+  EXPECT_TRUE(IsAbove(app, HandleOf(another)));
+  EXPECT_EQ(::GetForegroundWindow(), app);
+  ::DestroyWindow(app);
+}
+#endif
 
 }  // namespace
 }  // namespace crescent
