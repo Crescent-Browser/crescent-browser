@@ -5711,7 +5711,15 @@ Both are a Chromium `CHECK` that ends the whole browser (`EXC_BREAKPOINT`). The 
 
 **Caught in the owner's own use** (a read-only watcher on the running v0.1.5 for 39 minutes: once a second while the browser was in front it read the focus, the menu item and whether DevTools showed; no keys). At 22:49:54 DevTools appeared on a loaded page with the focus in the page, two seconds after the browser had come to the front from another app; the menu item had read enabled one second earlier. The owner closed DevTools and the next press, nine seconds later, copied. Both failures seen in the running browser (this one, and the first press above at 0.4 s) came within two seconds of the browser coming to the front. In the same log the menu item read greyed in 10 of 147 reads, for a second or two at a time, on loaded pages too, and in 4 of the 43 reads taken in the first two seconds after the browser came forward. In those moments v0.1.5's key goes to Inspect Element.
 
-**Still open:** why the item is greyed in those moments is not found, and it was not made to happen on demand (the key 0 to 400 ms after a switch copied in a fresh Profile, whose browser is much quicker to answer than the owner's). Nothing here shows the newer build in such a moment; that it copies then rests on #190, which runs Copy URL from the hidden shortcuts when the item is greyed. Other Crescent keys that only a menu item answers were not looked at in those moments.
+**What sets it off: a program driving the browser while it is in the background.** The owner then said an agent had been working in the browser for about ten minutes while they used another app, and that the first press on coming back opened DevTools and the second copied. Tried on fresh Profiles with the same driver (cua-driver: clicks, scrolling, keys and accessibility reads sent to the browser without bringing it forward), then switching to the browser as a person does and pressing the key:
+
+| Before the switch | v0.1.5 | QA build |
+| --- | --- | --- |
+| nothing drove it | copies (4 of 4) | copies (2 of 2) |
+| a short run (about ten actions) | copies (4 of 4) | copies |
+| a long run (thirty and more actions, with keys) | DevTools opens, nothing copied (2 of 2); the menu item reads greyed with the browser in front | copies (8 of 9 presses) with the menu item greyed just the same; Cmd+T opens the command bar |
+
+After such a run the browser is in front but its window is not the one macOS asks about the menus, so Crescent's own items are greyed. v0.1.5 then takes the key to Inspect Element; since #190 the hidden shortcut copies. One real click in the page did not end the state in v0.1.5. **Not found:** which of the driver's actions does it, how the state ends (in the owner's browser it had ended by the second press), and why one press in the QA build copied nothing. The crash and reopening that the owner first tied it to did not set it off by themselves.
 
 
 ## Copy URL on the empty page (2026-12-26, branch `fix/tutorial-ping-copy-crashes`)
