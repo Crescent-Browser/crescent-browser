@@ -5,7 +5,6 @@
 #include <windows.h>
 #include <commctrl.h>
 #include <shellapi.h>
-#include <shlwapi.h>
 
 #include <iterator>
 #include <string>
@@ -20,6 +19,7 @@
 #include "base/task/sequenced_task_runner.h"
 #include "base/task/single_thread_task_runner.h"
 #include "base/task/thread_pool.h"
+#include "base/win/shlwapi.h"
 #include "chrome/browser/lifetime/application_lifetime.h"
 #include "chrome/browser/ui/view_ids.h"
 #include "ui/views/controls/button/button.h"

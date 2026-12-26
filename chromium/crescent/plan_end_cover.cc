@@ -475,15 +475,19 @@ class WindowCover : public views::WidgetObserver, public ui::EventHandler {
   // or is read out, and each page stays as it is. Only what was showing is shown again.
   void HideUnder() {
     Hide(Under(), hid_frame_);
+#if BUILDFLAG(IS_MAC)
     if (!view_) return;
     Hide(view_->overlay_view(), hid_overlay_);
     Hide(view_->tab_overlay_view(), hid_tab_overlay_);
+#endif
   }
   void ShowUnder() {
     if (hid_frame_) Unhide(Under());
+#if BUILDFLAG(IS_MAC)
     if (!view_) return;
     if (hid_overlay_) Unhide(view_->overlay_view());
     if (hid_tab_overlay_) Unhide(view_->tab_overlay_view());
+#endif
   }
   // Hidden views leave the accessibility tree by themselves, but the page among them is no view and would stay, with its links and fields. So the hidden part has nothing under it meanwhile.
   static void Hide(views::View* view, bool& hid) {
@@ -497,7 +501,11 @@ class WindowCover : public views::WidgetObserver, public ui::EventHandler {
     view->GetViewAccessibility().SetIsLeaf(false);
     view->SetVisible(true);
   }
+#if BUILDFLAG(IS_MAC)
   bool IsFramesOwn(const views::Widget* widget) const { return view_ && (widget == view_->overlay_widget() || widget == view_->tab_overlay_widget()); }
+#else
+  bool IsFramesOwn(const views::Widget*) const { return false; }  // full screen has no windows of its own here
+#endif
   void Watch(views::Widget* owned) {
     if (!owned || owned == widget_ || observed_.IsObservingSource(owned)) return;
     observed_.AddObservation(owned);
@@ -518,7 +526,10 @@ class WindowCover : public views::WidgetObserver, public ui::EventHandler {
 
   base::WeakPtr<BrowserView> view_;
   raw_ptr<views::Widget> widget_;  // null once it is being destroyed
-  bool hid_frame_ = false, hid_overlay_ = false, hid_tab_overlay_ = false;
+  bool hid_frame_ = false;
+#if BUILDFLAG(IS_MAC)
+  bool hid_overlay_ = false, hid_tab_overlay_ = false;
+#endif
   views::ViewTracker panel_, focused_before_;
   std::vector<base::WeakPtr<views::Widget>> hidden_;  // shown again afterwards
   base::ScopedMultiSourceObservation<views::Widget, views::WidgetObserver> observed_{this};
