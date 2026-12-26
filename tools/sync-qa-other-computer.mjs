@@ -79,16 +79,16 @@ const actions = {
 };
 
 // ---- the tunnel to the Hub on this machine ----
-// The ports this Hub's own pairing codes name on 127.0.0.1.
-async function hubPorts() {
-  const ports = new Set();
+// The port on 127.0.0.1 that this Hub's newest pairing code names; none while the Hub isn't running.
+async function hubPort() {
+  let port;
   for (const line of (await readFile(files.secrets, 'utf8').catch(() => '')).split('\n').filter(Boolean)) {
-    try { for (const r of JSON.parse(Buffer.from(new URL(JSON.parse(line).url).searchParams.get('d'), 'base64url')).routes) if (r.host === '127.0.0.1') ports.add(r.port); } catch {}  // (a line about something else)
+    try { port = JSON.parse(Buffer.from(new URL(JSON.parse(line).url).searchParams.get('d'), 'base64url')).routes.find(r => r.host === '127.0.0.1')?.port ?? port; } catch {}  // (a line about something else)
   }
-  return ports;
+  return browser && !ended ? port : undefined;
 }
 async function leadToHub(far, at) {
-  if (!(await hubPorts()).has(at)) return far.destroy();
+  if (!at || await hubPort() !== at) return far.destroy();
   const near = connect({host: '127.0.0.1', port: at});
   for (const [a, b] of [[near, far], [far, near]]) { a.on('error', () => b.destroy()); a.on('close', () => b.destroy()); a.pipe(b); }
 }
