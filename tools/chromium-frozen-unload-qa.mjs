@@ -45,6 +45,8 @@ await writeFile(join(extension, 'worker.js'), 'chrome.runtime.onInstalled.addLis
 await writeFile(join(extension, 'page.html'), '<!doctype html><title>qa</title>');
 
 const browser = launchTestBrowser(app, data, extension, 'Default', [
+  // Behind another window the pages would never have been seen, and a page nobody has seen yet counts as visible: a covered window counts as shown here.
+  '--disable-backgrounding-occluded-windows',
   onlyLocalHosts(['MAP *.test 127.0.0.1']), '--renderer-process-limit=1',
   '--enable-features=InfiniteTabsFreezing:num_protected_tabs/0/unfreeze_interval/1h,'
     + 'CPUMeasurementInFreezingPolicy:freezing_memory_growth_threshold_to_discard_kb/4096/freezing_visible_protection_time/1s',

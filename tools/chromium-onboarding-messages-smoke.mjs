@@ -90,7 +90,8 @@ try {
   assert.deepEqual(await probe('socialAuth', ['google', 'https://example.invalid']), {ok: true, value: 'invalidInput'});
   assert.deepEqual(await probe('socialAuth', [true]), {ok: true, value: 'invalidInput'});
   assert.deepEqual(await probe('cancelSocialAuth', []), {ok: true, value: false});
-  if (process.platform !== 'darwin') {
+  // Where the browser can sign in with a provider (macOS and Windows), a real one is never asked for: it opens the provider's page in the person's browser.
+  if (!['darwin', 'win32'].includes(process.platform)) {
     assert.deepEqual(await probe('socialAuth', ['apple']), {ok: true, value: 'unavailable'});
   }
   report.pass = true;
