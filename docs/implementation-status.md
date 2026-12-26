@@ -5680,10 +5680,31 @@ Both are a Chromium `CHECK` that ends the whole browser (`EXC_BREAKPOINT`). The 
 
 - **The tutorial tip (main thread).** A tip that offers a tutorial tells a screen reader which key moves the focus to it, and `BrowserHelpBubble::GetFocusBubbleAcceleratorText` had `CHECK(provider->GetAcceleratorForCommandId(IDC_FOCUS_NEXT_PANE, ...))`. Crescent gives Opt+Cmd+Down to Next Tab and `window.focus_next_region` has no key on macOS, so the check failed whenever such a tip was made, with or without a screen reader (with one, for every other tip but a toast too). Without a key the hint is now left out (patch 0006); a key the person clears on Windows or Linux is covered by the same change. The three tutorial tips Chromium has on by default (split view, offered after switching between two tabs a few times; vertical tabs; saving a video frame) are off (`feature_defaults.h`): they teach Chrome's window. Which tip it was is not in the report; the split view one is the likely one.
 - **The ping (NSURLSession's queue).** The Crescent Cloud socket pings every 45 seconds. When the connection drops at the moment of an answer, NSURLSession can call the pong handler twice for one ping, and the second call ran a used `OnceCallback`. `HostedWatchSocket::Ping` now takes the first answer only.
-- **Shift+Cmd+C opening Inspect Element in v0.1.5** is most likely the fault described under "Shift+Cmd+C copies the page you see" (2026-12-25); what greyed the item in the reported window is not known. It is fixed since then and needs a release, not a change. Known limit, by reading only: in full screen with the toolbar hidden Chromium reserves almost no key, so docked DevTools with the focus may still take this one.
+- **Shift+Cmd+C opening Inspect Element in v0.1.5.** No change here; what was tried is under "Shift+Cmd+C in v0.1.5, tried with real key presses" below.
 
 **Checked:** `tests/crash_guards.test.mjs` (source guards). The patch hunk applies to the pinned upstream file. The real `hosted_watch_socket.mm`, compiled with small stand-ins for Chromium's base classes and run against a local WebSocket server that drops connections around the pong (macOS 27.2.1, 20 seconds a case), counting runs of a used callback, each of which ends the browser: 48, 377 and 126 before (connection closed right after the pong, reset at the second ping, reset at the first), 0, 0 and 0 after, with every ping answered once in both.
 
 **Not checked:** a Chromium build (no checkout on the computer this was written on), so neither change has been compiled into or seen in the browser.
 
 **For the move to Chromium 162:** `exclusive_access_bubble_views.cc` has the same kind of check for the Full Screen key, `CHECK(got_accelerator, base::NotFatalUntil::M162)`. From 162 on it ends the browser for a person who cleared that key.
+
+### Shift+Cmd+C in v0.1.5, tried with real key presses (2026-12-26)
+
+**Why v0.1.5 can open Inspect Element at all.** A key is looked up twice: first in the menus, where an item answers only while it is enabled and the key's character is its own, then in the hidden shortcuts, which go by the physical key. v0.1.5 put Inspect Element on Shift+Cmd+C in the hidden shortcuts (`CRESCENT_MAC_FALLBACK_KEY`), so every press the Copy Clean URL item does not answer opens the inspector. Since #173 and #190 that row is gone and the hidden shortcuts hold Copy URL itself, so the key has no way to Inspect Element.
+
+**In the running v0.1.5** (the owner's browser, one press, clipboard put back): on a YouTube tab that was loaded and playing, DevTools opened and nothing was copied. So it is not only a page that is still loading. What kept the menu item from answering there is **not found**: it could not be made to happen again in a fresh Profile.
+
+**Separate copies of two builds, fresh Profiles, loopback pages** (the released v0.1.5, and a QA build of 2026-12-26 that has #173's code; whether it has #190 is not known). Keys sent in the background never reach the menus, so every press was a real one with the browser in front:
+
+| State | v0.1.5 | QA build |
+| --- | --- | --- |
+| loaded page (seven presses in v0.1.5, one in the QA build) | copies | copies |
+| page that catches the key itself | copies, the page does not see the key | copies |
+| new window whose page never answers | item greyed, nothing happens | copies the address shown |
+| loaded page, then a typed address that never answers | item greyed, nothing happens | copies the address shown |
+| loaded page whose script started a navigation that hangs | copies; once, right after a press in the window above, DevTools opened and nothing was copied | copies |
+| docked DevTools with the focus | nothing copied (one run, right after a greyed press, so not a clean case) | copies |
+| docked DevTools open, focus in the page | copies | copies |
+| Pinyin input source, loaded page | copies | copies |
+
+**Not done:** the QA build on the owner's own Profile, and a second press in the running browser with the menu item read just before it.
