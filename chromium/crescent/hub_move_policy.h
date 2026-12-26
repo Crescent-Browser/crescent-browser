@@ -17,6 +17,8 @@
 #include <string_view>
 #include <vector>
 
+#include "crescent/computer_word.h"
+
 namespace crescent::hub_move {
 
 // ---- A Hub staged from this computer's own pairing ----
@@ -323,7 +325,7 @@ inline std::string FailureText(const std::string& code, const std::string& hub_n
   // A library that has been on Crescent Cloud is not handed straight from one computer to another: it goes there and comes home again.
   if (code == "HOSTED")
     return "Your library has been on Crescent Cloud, so your Hub can’t move straight here. On " + Name(hub_name, "your Hub") +
-           ", choose Move to Crescent Cloud. Then, on this computer, choose Move to this Mac.";
+           ", choose Move to Crescent Cloud. Then, on this computer, choose Move to this " CRESCENT_COMPUTER ".";
   if (code == "UNAVAILABLE")
     return "This computer couldn’t check your library with " + Name(hub_name, "your Hub") + " just now, so your Hub did not move. Try again in a moment.";
   if (code == "PROFILES_WAITING") return "Your Hub’s Profiles couldn’t all be opened on this computer, so your Hub did not move. Open them from the Profiles menu, then try again.";

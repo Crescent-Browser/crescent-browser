@@ -130,7 +130,7 @@ void TextEveryCard() {
   full.need_bytes = 1900000000;
   full.free_bytes = 1200000000;
   const auto stopped = mt::CardFor(full);
-  Check(stopped && stopped->advice == "This Mac ran out of free space, so the move is being cancelled. Moving your library here needs 1.9 GB of free space. This Mac has 1.2 GB free.",
+  Check(stopped && stopped->advice == "This " CRESCENT_COMPUTER " ran out of free space, so the move is being cancelled. Moving your library here needs 1.9 GB of free space. This " CRESCENT_COMPUTER " has 1.2 GB free.",
         "a full disk that stops the move");
   Check(stopped && stopped->buttons.empty() && mt::NeedFor("cancelling", "disk") == crescent::MoveNeed::kNone, "a full disk that stops the move needs nothing");
   Check(mt::TryAgainHelps("cancelling", "offline") && mt::TryAgainHelps("cancelling", "account"), "a cancel that waits can be tried again");
@@ -159,13 +159,13 @@ void TextProgressAndSizes() {
   f.problem = "disk";
   f.need_bytes = 1900000000;
   f.free_bytes = 1200000000;
-  Check(mt::WaitingText(f) == "Moving your library here needs 1.9 GB of free space. This Mac has 1.2 GB free. Free up some space, then try again.", "needed and free");
+  Check(mt::WaitingText(f) == "Moving your library here needs 1.9 GB of free space. This " CRESCENT_COMPUTER " has 1.2 GB free. Free up some space, then try again.", "needed and free");
   f.free_bytes = 0;
-  Check(mt::WaitingText(f).find("This Mac has 0 MB free.") != std::string::npos, "a full disk");
+  Check(mt::WaitingText(f).find("This " CRESCENT_COMPUTER " has 0 MB free.") != std::string::npos, "a full disk");
   f.free_bytes = -1;
-  Check(mt::WaitingText(f).find("This Mac has") == std::string::npos, "free space unknown");
+  Check(mt::WaitingText(f).find("This " CRESCENT_COMPUTER " has") == std::string::npos, "free space unknown");
   f.need_bytes = 0;
-  Check(mt::WaitingText(f) == "This Mac doesn’t have enough free space. Free up some space, then try again.", "no figures");
+  Check(mt::WaitingText(f) == "This " CRESCENT_COMPUTER " doesn’t have enough free space. Free up some space, then try again.", "no figures");
 }
 
 void TextOffers() {

@@ -12,6 +12,7 @@
 #include <string_view>
 #include <vector>
 
+#include "crescent/computer_word.h"
 #include "crescent/hosted_move_policy.h"
 #include "crescent/sync_status_policy.h"
 
@@ -115,7 +116,7 @@ inline std::string DiskText(const MoveFacts& facts) {
   if (facts.need_bytes <= 0) return "";
   std::string text(ByDirection(facts.direction, "Moving your library needs ", "Moving your library here needs ", "Moving your library needs "));
   text += SizeText(facts.need_bytes, true) + " of free space.";
-  if (facts.free_bytes >= 0) text += " This Mac has " + SizeText(facts.free_bytes, false) + " free.";
+  if (facts.free_bytes >= 0) text += " This " CRESCENT_COMPUTER " has " + SizeText(facts.free_bytes, false) + " free.";
   return text;
 }
 
@@ -124,12 +125,12 @@ inline std::string WaitingText(const MoveFacts& facts) {
   const std::string_view p = facts.problem;
   const bool cancelling = facts.state == "cancelling";
   if (p.empty()) return "";
-  if (p == "offline") return "This Mac can’t reach Crescent Cloud. Check your internet connection. The move goes on by itself once it’s back.";
+  if (p == "offline") return "This " CRESCENT_COMPUTER " can’t reach Crescent Cloud. Check your internet connection. The move goes on by itself once it’s back.";
   if (p == "unconfirmed") return "Crescent Cloud hasn’t confirmed the last step. Crescent Browser keeps asking, and you can try again now.";
   if (p == "disk") {
     const std::string sizes = DiskText(facts);
-    if (cancelling) return "This Mac ran out of free space, so the move is being cancelled." + (sizes.empty() ? "" : " " + sizes);
-    return (sizes.empty() ? std::string("This Mac doesn’t have enough free space.") : sizes) + " Free up some space, then try again.";
+    if (cancelling) return "This " CRESCENT_COMPUTER " ran out of free space, so the move is being cancelled." + (sizes.empty() ? "" : " " + sizes);
+    return (sizes.empty() ? std::string("This " CRESCENT_COMPUTER " doesn’t have enough free space.") : sizes) + " Free up some space, then try again.";
   }
   if (p == "planEnded") return "Your Crescent Cloud plan isn’t active, so the move is waiting. Check your account, then try again.";
   if (p == "deviceLimit") {
@@ -145,23 +146,23 @@ inline std::string WaitingText(const MoveFacts& facts) {
   if (p == "account") return "The move is waiting for the account that started it. Sign back in to that account to go on.";
   if (p == "realm") return "Another kind of Crescent Browser started this move. Open that one to go on with it.";
   if (p == "updateRequired") return "A newer version of Crescent Browser started this move. Update Crescent Browser to go on with it.";
-  if (p == "store") return "Crescent Browser couldn’t read or save its data on this Mac. Try again. If it keeps happening, restart this Mac.";
+  if (p == "store") return "Crescent Browser couldn’t read or save its data on this " CRESCENT_COMPUTER ". Try again. If it keeps happening, restart this " CRESCENT_COMPUTER ".";
   if (p == "files")
     return facts.can_cancel ? "One of your saved files is damaged and can’t be copied. Cancel the move to keep your library where it is."
                             : "One of your saved files is damaged and can’t be copied. Quit and reopen Crescent Browser, then try again.";
-  if (p == "membership") return "This Mac is still finishing a change to your devices. The move goes on once that is done.";
+  if (p == "membership") return "This " CRESCENT_COMPUTER " is still finishing a change to your devices. The move goes on once that is done.";
   if (p == "otherMove") return "Another move of your library is under way. This one waits until that has finished.";
-  if (p == "notMember") return "This Mac is no longer one of your library’s devices, so the move can’t go on.";
+  if (p == "notMember") return "This " CRESCENT_COMPUTER " is no longer one of your library’s devices, so the move can’t go on.";
   if (p == "notFounder") return "Crescent Cloud can’t confirm that this library belongs to your account. Sign in to the account it was set up with.";
-  if (p == "notTarget") return "Crescent Cloud no longer expects this Mac to take your library. Check your account.";
+  if (p == "notTarget") return "Crescent Cloud no longer expects this " CRESCENT_COMPUTER " to take your library. Check your account.";
   if (p == "unavailable") return "Crescent Cloud can’t take this step just now. Crescent Browser keeps asking, and you can try again now.";
   if (p == "removing")
     return "Crescent Cloud is still removing the copy of your library it had before. That can take about half an hour, then the move goes on by itself.";
   if (p == "refused") return "Crescent Cloud closed this move, so it is being put away.";
   if (p == "timedOut") return "The last step took too long. Crescent Browser is waiting for Crescent Cloud to close it.";
-  if (p == "pinMismatch") return "This Mac couldn’t confirm that it is talking to Crescent Cloud. Update Crescent Browser, then try again.";
+  if (p == "pinMismatch") return "This " CRESCENT_COMPUTER " couldn’t confirm that it is talking to Crescent Cloud. Update Crescent Browser, then try again.";
   if (p == "conflict") return "Crescent Cloud’s records of this move don’t agree. It can’t go on until Crescent Cloud puts that right.";
-  if (p == "replica") return "This Mac’s copy of your library can’t be used just now. Quit and reopen Crescent Browser, then try again.";
+  if (p == "replica") return "This " CRESCENT_COMPUTER "’s copy of your library can’t be used just now. Quit and reopen Crescent Browser, then try again.";
   // (A code this version does not know.)
   return "Something is holding up the move. Updating Crescent Browser may help.";
 }
@@ -170,30 +171,30 @@ inline std::string WaitingText(const MoveFacts& facts) {
 inline std::string EndedText(const MoveFacts& facts) {
   const std::string_view p = facts.problem;
   if (p.empty()) return "";
-  if (p == "disk") return "This Mac didn’t have enough free space. Free up some space, then start the move again.";
+  if (p == "disk") return "This " CRESCENT_COMPUTER " didn’t have enough free space. Free up some space, then start the move again.";
   if (p == "deviceLimit") return "Crescent Cloud has no room for another device on your account. Remove a device you no longer use, then start the move again.";
   if (p == "storageFull") return "Your library is larger than your Crescent Cloud storage. Make it smaller or check your account, then start the move again.";
   if (p == "planEnded") return "Your Crescent Cloud plan isn’t active. Check your account, then start the move again.";
   if (p == "unconfirmed") return "Crescent Cloud didn’t accept the move. Start it again later.";
   if (p == "refused") return "Crescent Cloud closed the move. You can start it again.";
   if (p == "unavailable") return "Crescent Cloud couldn’t take the move just now. Start it again later.";
-  if (p == "timedOut") return "The last step took too long. Start the move again when this Mac has a steady internet connection.";
+  if (p == "timedOut") return "The last step took too long. Start the move again when this " CRESCENT_COMPUTER " has a steady internet connection.";
   if (p == "otherMove") return "Another move of your library was under way. Once that has finished, start this one again if you still want it.";
-  if (p == "notMember") return "Crescent Cloud couldn’t confirm that this Mac is one of your library’s devices. Check your devices, then start the move again.";
+  if (p == "notMember") return "Crescent Cloud couldn’t confirm that this " CRESCENT_COMPUTER " is one of your library’s devices. Check your devices, then start the move again.";
   if (p == "notFounder") return "Crescent Cloud couldn’t confirm that this library belongs to your account. Sign in to the account it was set up with, then start the move again.";
-  if (p == "notTarget") return "Crescent Cloud no longer expects this Mac to take your library. You can start the move again.";
+  if (p == "notTarget") return "Crescent Cloud no longer expects this " CRESCENT_COMPUTER " to take your library. You can start the move again.";
   // The others only make a move wait; should one be kept with its end, it still says what stood in the way.
-  if (p == "offline") return "This Mac couldn’t reach Crescent Cloud. Check your internet connection, then start the move again.";
+  if (p == "offline") return "This " CRESCENT_COMPUTER " couldn’t reach Crescent Cloud. Check your internet connection, then start the move again.";
   if (p == "account") return "The account that started the move was signed out. Sign in to it, then start the move again.";
   if (p == "realm") return "Another kind of Crescent Browser started this move.";
   if (p == "updateRequired") return "Update Crescent Browser, then start the move again.";
-  if (p == "store") return "Crescent Browser couldn’t read or save its data on this Mac. Restart this Mac, then start the move again.";
+  if (p == "store") return "Crescent Browser couldn’t read or save its data on this " CRESCENT_COMPUTER ". Restart this " CRESCENT_COMPUTER ", then start the move again.";
   if (p == "files") return "One of your saved files is damaged and couldn’t be copied.";
   if (p == "membership") return "A change to your devices wasn’t finished. Once it is, start the move again.";
-  if (p == "pinMismatch") return "This Mac couldn’t confirm that it was talking to Crescent Cloud. Update Crescent Browser, then start the move again.";
+  if (p == "pinMismatch") return "This " CRESCENT_COMPUTER " couldn’t confirm that it was talking to Crescent Cloud. Update Crescent Browser, then start the move again.";
   if (p == "conflict") return "Crescent Cloud’s records of the move didn’t agree. Start it again later.";
   if (p == "removing") return "Crescent Cloud was still removing the copy of your library it had before. Start the move again later.";
-  if (p == "replica") return "This Mac’s copy of your library couldn’t be used. Quit and reopen Crescent Browser, then start the move again.";
+  if (p == "replica") return "This " CRESCENT_COMPUTER "’s copy of your library couldn’t be used. Quit and reopen Crescent Browser, then start the move again.";
   return "This version of Crescent Browser doesn’t know why the move ended. Update it, then start the move again.";
 }
 
@@ -204,26 +205,26 @@ inline std::optional<Card> CardFor(const MoveFacts& facts) {
   const std::string_view d = facts.direction;
   if (Over(facts.state)) {
     if (facts.state == "done") {
-      card.title = ByDirection(d, "Moved to Crescent Cloud", "Moved to this Mac", "Your library has moved");
-      card.status = ByDirection(d, "Your library is on Crescent Cloud now.", "Your library is on this Mac now, and this Mac is your Hub.", "The move of your library is done.");
-      card.advice = ByDirection(d, "This Mac keeps its own copy, and your other devices follow by themselves.",
-                                "Keep this Mac on and reachable so that your other devices can sync.", "Your devices follow by themselves.");
+      card.title = ByDirection(d, "Moved to Crescent Cloud", "Moved to this " CRESCENT_COMPUTER, "Your library has moved");
+      card.status = ByDirection(d, "Your library is on Crescent Cloud now.", "Your library is on this " CRESCENT_COMPUTER " now, and this " CRESCENT_COMPUTER " is your Hub.", "The move of your library is done.");
+      card.advice = ByDirection(d, "This " CRESCENT_COMPUTER " keeps its own copy, and your other devices follow by themselves.",
+                                "Keep this " CRESCENT_COMPUTER " on and reachable so that your other devices can sync.", "Your devices follow by themselves.");
     } else {
       card.title = facts.state == "failed" ? "The move didn’t happen" : facts.problem.empty() ? "Move cancelled" : "The move was stopped";
-      card.status = ByDirection(d, "Your library stays on this Mac.", "Your library stays on Crescent Cloud.", "Your library stays where it was.");
+      card.status = ByDirection(d, "Your library stays on this " CRESCENT_COMPUTER ".", "Your library stays on Crescent Cloud.", "Your library stays where it was.");
       card.advice = EndedText(facts);
       if (facts.problem == "planEnded" || facts.problem == "storageFull") card.buttons.push_back(Button::kAccountPage);
     }
     if (facts.can_dismiss) card.buttons.push_back(Button::kDismiss);
     return card;
   }
-  card.title = ByDirection(d, "Moving to Crescent Cloud", "Moving to this Mac", "Moving your library");
+  card.title = ByDirection(d, "Moving to Crescent Cloud", "Moving to this " CRESCENT_COMPUTER, "Moving your library");
   if (facts.state == "starting") {
-    card.status = ByDirection(d, "Starting the move to Crescent Cloud…", "Starting the move to this Mac…", "Starting the move…");
+    card.status = ByDirection(d, "Starting the move to Crescent Cloud…", "Starting the move to this " CRESCENT_COMPUTER "…", "Starting the move…");
   } else if (facts.state == "preparing") {
-    card.status = ByDirection(d, "Getting your library ready…", "Getting this Mac ready…", "Getting ready…");
+    card.status = ByDirection(d, "Getting your library ready…", "Getting this " CRESCENT_COMPUTER " ready…", "Getting ready…");
   } else if (facts.state == "copying") {
-    card.status = ByDirection(d, "Copying your library to Crescent Cloud…", "Copying your library to this Mac…", "Copying your library…");
+    card.status = ByDirection(d, "Copying your library to Crescent Cloud…", "Copying your library to this " CRESCENT_COMPUTER "…", "Copying your library…");
     if (facts.files_total > 0 || facts.bytes_total > 0) {
       card.progress = true;
       card.fraction = ProgressFraction(facts.files_done, facts.files_total, facts.bytes_done, facts.bytes_total);
@@ -233,7 +234,7 @@ inline std::optional<Card> CardFor(const MoveFacts& facts) {
     card.kit = facts.has_kit;
     card.status = facts.has_kit ? "Save your new Recovery Kit to go on with the move." : "Getting your new Recovery Kit ready…";
   } else if (facts.state == "switching") {
-    card.status = ByDirection(d, "Switching your library to Crescent Cloud…", "Switching your library to this Mac…", "Switching your library over…");
+    card.status = ByDirection(d, "Switching your library to Crescent Cloud…", "Switching your library to this " CRESCENT_COMPUTER "…", "Switching your library over…");
   } else if (facts.state == "checking") {
     card.status = "Checking where the move stands…";
   } else if (facts.state == "cancelling") {
@@ -285,7 +286,7 @@ struct Offer {
   bool account_page = false;
   bool check_again = false;   // ask the accounts service again
 };
-inline std::string_view MoveButtonText(std::string_view direction) { return direction == "upload" ? "Move to Crescent Cloud" : "Move to this Mac"; }
+inline std::string_view MoveButtonText(std::string_view direction) { return direction == "upload" ? "Move to Crescent Cloud" : "Move to this " CRESCENT_COMPUTER; }
 
 inline std::optional<Offer> OfferFor(const OfferFacts& facts) {
   if (!facts.signed_in || !facts.cloud_available || facts.move_kept || facts.hub_move) return std::nullopt;
@@ -298,14 +299,14 @@ inline std::optional<Offer> OfferFor(const OfferFacts& facts) {
   }
   if (facts.hub_here) {
     if (!facts.hub_running) {
-      offer.text = "To move to Crescent Cloud, your Hub needs to be running on this Mac.";
+      offer.text = "To move to Crescent Cloud, your Hub needs to be running on this " CRESCENT_COMPUTER ".";
     } else if (facts.kit_unsaved) {
       offer.text = "To move to Crescent Cloud, save your Recovery Kit first.";
     } else {
       switch (facts.plan) {
         case CloudPlan::kUnknown: return std::nullopt;
         case CloudPlan::kActive:
-          offer.text = "With Crescent Cloud, your devices sync even while this Mac is off.";
+          offer.text = "With Crescent Cloud, your devices sync even while this " CRESCENT_COMPUTER " is off.";
           offer.move = true;
           break;
         case CloudPlan::kPending:
@@ -326,7 +327,7 @@ inline std::optional<Offer> OfferFor(const OfferFacts& facts) {
     }
     return offer;
   }
-  offer.text = "You can make this Mac your Hub and keep your library here instead of on Crescent Cloud.";
+  offer.text = "You can make this " CRESCENT_COMPUTER " your Hub and keep your library here instead of on Crescent Cloud.";
   offer.move = true;
   return offer;
 }
@@ -343,11 +344,11 @@ inline Confirm ConfirmMove(std::string_view direction) {
   if (direction == "upload") {
     confirm.title = "Move to Crescent Cloud?";
     confirm.lines = {"Your library and all your devices go on syncing, through Crescent Cloud.",
-                     "This Mac keeps its own copy, and you can keep using Crescent Browser while it moves.",
+                     "This " CRESCENT_COMPUTER " keeps its own copy, and you can keep using Crescent Browser while it moves.",
                      "Your other devices follow by themselves. Your Recovery Kit stays the same."};
   } else {
-    confirm.title = "Move to this Mac?";
-    confirm.lines = {"This Mac becomes your Hub. It must be on and reachable for your other devices to sync.",
+    confirm.title = "Move to this " CRESCENT_COMPUTER "?";
+    confirm.lines = {"This " CRESCENT_COMPUTER " becomes your Hub. It must be on and reachable for your other devices to sync.",
                      "Crescent Browser checks that there is enough free space before it copies your library.",
                      "Your library is removed from Crescent Cloud once it’s here. This doesn’t cancel your plan."};
   }
@@ -359,7 +360,7 @@ inline Confirm ConfirmSignOut(std::string_view direction) {
   Confirm confirm;
   confirm.title = "Sign out during the move?";
   confirm.lines = {std::string(ByDirection(direction, "The move of your library to Crescent Cloud waits while you’re signed out.",
-                                           "The move of your library to this Mac waits while you’re signed out.",
+                                           "The move of your library to this " CRESCENT_COMPUTER " waits while you’re signed out.",
                                            "The move of your library waits while you’re signed out.")),
                    "Signing back in to the same account goes on with it."};
   confirm.button = "Sign Out";
@@ -373,12 +374,12 @@ inline std::string_view StartRefusedText(std::string_view code) {
   if (code == "account") return "To move your library, sign in to the same account in every Profile that is signed in, then try again.";
   if (code == "hubMove") return "Your Hub is moving between computers. Start this move once that has finished.";
   if (code == "moveKept" || code == "MOVE_IN_PROGRESS") return "Another move of your library is under way. Start this one once that has finished.";
-  if (code == "notHub") return "This Mac isn’t your Hub, so the move has to start on your Hub.";
-  if (code == "hubNotRunning") return "Your Hub isn’t running on this Mac. Once it is, start the move again.";
-  if (code == "notCloud") return "This Mac isn’t syncing through Crescent Cloud yet. Once it is, start the move again.";
-  if (code == "NOT_READY") return "This Mac isn’t ready to move your library. Wait a moment, then try again.";
-  if (code == "STORAGE") return "Crescent Browser couldn’t save the move on this Mac. Check that it has free space, then try again.";
-  if (code == "DEVICE_REVOKED") return "This Mac is no longer one of your library’s devices, so it can’t move your library.";
+  if (code == "notHub") return "This " CRESCENT_COMPUTER " isn’t your Hub, so the move has to start on your Hub.";
+  if (code == "hubNotRunning") return "Your Hub isn’t running on this " CRESCENT_COMPUTER ". Once it is, start the move again.";
+  if (code == "notCloud") return "This " CRESCENT_COMPUTER " isn’t syncing through Crescent Cloud yet. Once it is, start the move again.";
+  if (code == "NOT_READY") return "This " CRESCENT_COMPUTER " isn’t ready to move your library. Wait a moment, then try again.";
+  if (code == "STORAGE") return "Crescent Browser couldn’t save the move on this " CRESCENT_COMPUTER ". Check that it has free space, then try again.";
+  if (code == "DEVICE_REVOKED") return "This " CRESCENT_COMPUTER " is no longer one of your library’s devices, so it can’t move your library.";
   return "The move couldn’t start and nothing has changed. Quit and reopen Crescent Browser, then try again.";
 }
 

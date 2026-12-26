@@ -291,7 +291,7 @@ void Words() {
   Check(FailureText("OFFLINE", "") == "Finishing the move needs the internet. It continues by itself.", "no internet after the freeze");
   Check(BlockerText(Blocker::kCloudMove, "Mac mini") == "Your library is moving to or from Crescent Cloud. Try again once that has finished.", "a Cloud move under way");
   Check(FailureText("HOSTED", "Mac mini") ==
-            "Your library has been on Crescent Cloud, so your Hub can’t move straight here. On Mac mini, choose Move to Crescent Cloud. Then, on this computer, choose Move to this Mac.",
+            "Your library has been on Crescent Cloud, so your Hub can’t move straight here. On Mac mini, choose Move to Crescent Cloud. Then, on this computer, choose Move to this " CRESCENT_COMPUTER ".",
         "a library that has been on Crescent Cloud goes by way of it");
   Check(FailureText("HOSTED", "").find("On your Hub, choose Move to Crescent Cloud.") != std::string::npos, "with no name for the Hub");
   Check(FailureText("UNAVAILABLE", "Mac mini") == "This computer couldn’t check your library with Mac mini just now, so your Hub did not move. Try again in a moment.",

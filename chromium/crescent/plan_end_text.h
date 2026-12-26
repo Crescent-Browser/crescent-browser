@@ -13,6 +13,7 @@
 #include <utility>
 #include <vector>
 
+#include "crescent/computer_word.h"
 #include "crescent/hosted_move_policy.h"
 #include "crescent/hosted_move_text.h"
 #include "crescent/plan_end_policy.h"
@@ -85,14 +86,14 @@ inline bool TargetShort(const View& view) { return view.target && !view.target->
 // The sentence for a code of CodeFor, Judge or RefusalName, or one of the engine's own; "" for none, and a general one for a code this version does not know.
 inline std::string CodeText(std::string_view code, const View& view) {
   if (code.empty()) return "";
-  if (code == "offline") return "This Mac can’t reach Crescent Cloud. Check your internet connection.";
+  if (code == "offline") return "This " CRESCENT_COMPUTER " can’t reach Crescent Cloud. Check your internet connection.";
   if (code == "changed")
     return view.target && !view.target->name.empty() ? view.target->name + " was chosen a moment ago." : "Your computers changed a moment ago. Choose again.";
   if (code == "nothingToMove") return "There’s nothing to move: your Crescent Cloud plan is running.";
   if (code == "notSyncing") return "The computer you chose isn’t syncing with Crescent Cloud, so it can’t take your library.";
   if (code == "invalidTarget") return "That computer can’t take your library. Choose another one.";
-  if (code == "unknownComputer") return "Crescent Cloud doesn’t know this Mac yet. Wait a moment, then choose again.";
-  if (code == "notTarget") return "Crescent Cloud no longer expects this Mac to take your library.";
+  if (code == "unknownComputer") return "Crescent Cloud doesn’t know this " CRESCENT_COMPUTER " yet. Wait a moment, then choose again.";
+  if (code == "notTarget") return "Crescent Cloud no longer expects this " CRESCENT_COMPUTER " to take your library.";
   if (code == "laterUnavailable") return "Later isn’t possible any more.";
   if (code == "moveFirst") {
     const std::string hub = HubName(view);
@@ -106,20 +107,20 @@ inline std::string CodeText(std::string_view code, const View& view) {
   if (code == "rateLimited") return "Too many tries. Wait a few minutes.";
   if (code == "billing") return "Crescent Cloud couldn’t change your subscription just now.";
   if (code == "failed") return "That didn’t work.";
-  if (code == "movedNotCancelled") return "Your library is on this Mac now, but the subscription couldn’t be cancelled. Try again.";
+  if (code == "movedNotCancelled") return "Your library is on this " CRESCENT_COMPUTER " now, but the subscription couldn’t be cancelled. Try again.";
   if (code == "busy") return "Crescent Browser is still working on your last choice.";
   if (code == "signedOut") return "You’re signed out, so nothing was changed.";
-  if (code == "disk") return "This Mac doesn’t have enough free space for your library.";
-  if (code == "moving") return "Your library is moving to this Mac first. Your subscription is cancelled after that.";
-  if (code == "cancelled") return "The move to this Mac was cancelled.";
-  if (code == "notMember") return "Crescent Cloud couldn’t confirm that this Mac is one of your library’s devices.";
+  if (code == "disk") return "This " CRESCENT_COMPUTER " doesn’t have enough free space for your library.";
+  if (code == "moving") return "Your library is moving to this " CRESCENT_COMPUTER " first. Your subscription is cancelled after that.";
+  if (code == "cancelled") return "The move to this " CRESCENT_COMPUTER " was cancelled.";
+  if (code == "notMember") return "Crescent Cloud couldn’t confirm that this " CRESCENT_COMPUTER " is one of your library’s devices.";
   if (code == "notFounder") return "Crescent Cloud couldn’t confirm that this library belongs to your account.";
   if (code == "account") return "The move waits for one account: sign in to the same one in every Profile that is signed in.";
   if (code == "hubMove") return "Your Hub is moving between computers. The move waits until that has finished.";
   if (code == "moveKept") return "Another move of your library is under way. This one waits until that has finished.";
-  if (code == "notHub") return "This Mac isn’t your Hub, so the move has to start on your Hub.";
-  if (code == "hubNotRunning") return "Your Hub isn’t running on this Mac.";
-  if (code == "notCloud") return "This Mac isn’t syncing through Crescent Cloud yet.";
+  if (code == "notHub") return "This " CRESCENT_COMPUTER " isn’t your Hub, so the move has to start on your Hub.";
+  if (code == "hubNotRunning") return "Your Hub isn’t running on this " CRESCENT_COMPUTER ".";
+  if (code == "notCloud") return "This " CRESCENT_COMPUTER " isn’t syncing through Crescent Cloud yet.";
   // The move's own reasons (hosted_move_text.h).
   const auto ended = [](std::string_view problem) {
     hosted_move::MoveFacts facts;
@@ -184,15 +185,15 @@ struct Panel {
 };
 
 inline constexpr std::string_view kReadyText = "Crescent Browser will be ready when the move is done.";
-inline constexpr std::string_view kUnreachableText = "This Mac can’t reach Crescent Cloud. Check your internet connection.";
+inline constexpr std::string_view kUnreachableText = "This " CRESCENT_COMPUTER " can’t reach Crescent Cloud. Check your internet connection.";
 
 // The library is on its way to this Mac, or about to be.
 inline Panel MovingPanel(const Facts& facts) {
   Panel panel;
-  panel.title = "Moving your library to this Mac";
+  panel.title = "Moving your library to this " CRESCENT_COMPUTER;
   panel.lines = {std::string(kReadyText)};
   if (!hosted_move::UnderWay(facts.move.state)) {
-    panel.lines.push_back("Getting this Mac ready…");
+    panel.lines.push_back("Getting this " CRESCENT_COMPUTER " ready…");
     return panel;
   }
   hosted_move::MoveFacts move = facts.move;
@@ -237,19 +238,19 @@ inline std::optional<Panel> PanelFor(const Facts& facts) {
     panel = MovingPanel(facts);
   } else if (view.sign_in_again) {
     panel.title = "Sign in again";
-    panel.lines = {"Crescent Cloud needs you to sign in again on this Mac. Sign out, then sign in."};
+    panel.lines = {"Crescent Cloud needs you to sign in again on this " CRESCENT_COMPUTER ". Sign out, then sign in."};
     panel.buttons = {MakeButton(Action::kSignOut, "Sign Out")};
   } else if (ShortHere(facts)) {
-    panel.title = "Not enough space on this Mac";
+    panel.title = "Not enough space on this " CRESCENT_COMPUTER;
     if (DiskStoppedMove(facts))
-      panel.lines = {"This Mac ran out of free space while moving your library. Nothing has changed: your library is still on Crescent Cloud."};
+      panel.lines = {"This " CRESCENT_COMPUTER " ran out of free space while moving your library. Nothing has changed: your library is still on Crescent Cloud."};
     const std::string sizes = ShortText(facts);
     if (!sizes.empty()) panel.lines.push_back(sizes);
     else if (panel.lines.empty()) panel.lines = {CodeText("disk", view)};
     panel.buttons = {MakeButton(Action::kChoose, kChooseAnother), MakeButton(Action::kSpaceRetry, kTryAgain)};
     if (view.phase == "planned" && (view.target_here || view.moving_here)) panel.buttons.push_back(MakeButton(Action::kLater, "Later"));
   } else if (!view.held.empty() && view.action == "move" && !elsewhere) {
-    panel.title = "The move to this Mac stopped";
+    panel.title = "The move to this " CRESCENT_COMPUTER " stopped";
     panel.lines = {CodeText(view.held, view)};
     panel.buttons = {MakeButton(Action::kSpaceRetry, kTryAgain), MakeButton(Action::kChoose, kChooseAnother)};
   } else if (view.moving && !view.moving_here) {
@@ -259,8 +260,8 @@ inline std::optional<Panel> PanelFor(const Facts& facts) {
   } else if (!elsewhere && (view.moving_here || view.action == "move")) {
     panel = MovingPanel(facts);
   } else if (view.target_here) {
-    panel.title = "Moving your library to this Mac";
-    panel.lines = {"This Mac can’t take your library yet."};
+    panel.title = "Moving your library to this " CRESCENT_COMPUTER;
+    panel.lines = {"This " CRESCENT_COMPUTER " can’t take your library yet."};
     panel.buttons = {MakeButton(Action::kChoose, kChooseAnother), MakeButton(Action::kSpaceRetry, kTryAgain)};
   } else if (elsewhere) {
     panel.title = "Your library is waiting";
@@ -268,7 +269,7 @@ inline std::optional<Panel> PanelFor(const Facts& facts) {
     const bool gone = view.target->id.empty();
     if (gone) panel.lines.push_back(TargetName(view, true) + " isn’t signed in any more.");
     if (TargetShort(view)) panel.lines.push_back(TargetName(view, true) + " doesn’t have enough space for your library.");
-    if (view.can_claim) panel.buttons.push_back(MakeButton(Action::kClaim, "Make This Mac My Hub Instead"));
+    if (view.can_claim) panel.buttons.push_back(MakeButton(Action::kClaim, "Make This " CRESCENT_COMPUTER " My Hub Instead"));
     // Where waiting will not do: there is a way on even from a Mac that cannot take the library.
     if (gone || TargetShort(view)) panel.buttons.push_back(MakeButton(Action::kChoose, kChooseAnother));
   } else {
@@ -276,7 +277,7 @@ inline std::optional<Panel> PanelFor(const Facts& facts) {
     panel.title = ended ? "Your Crescent Cloud plan has ended" : "Your Crescent Cloud plan is ending";
     panel.lines = {"Your library is waiting on Crescent Cloud until " +
                    (facts.remove_on.empty() ? std::string(ended ? "about 90 days after the plan ended" : "about 90 days after the plan ends") : facts.remove_on) + "."};
-    if (view.can_claim) panel.buttons = {MakeButton(Action::kClaim, "Make This Mac My Hub")};
+    if (view.can_claim) panel.buttons = {MakeButton(Action::kClaim, "Make This " CRESCENT_COMPUTER " My Hub")};
     else panel.buttons = {MakeButton(Action::kChoose, kChooseOne)};
   }
   // (The case says some already; a cancellation that did not go through is Settings', which has the button to ask again.)
@@ -284,7 +285,7 @@ inline std::optional<Panel> PanelFor(const Facts& facts) {
     panel.note = CodeText(view.error, view);
   if (view.unreachable) {
     // Only what was kept is shown, and nothing can be chosen until the service answers: what stays is what this Mac does by itself, and one way to ask again.
-    const bool said = std::ranges::any_of(panel.lines, [](const std::string& line) { return line.starts_with("This Mac can’t reach Crescent Cloud."); });
+    const bool said = std::ranges::any_of(panel.lines, [](const std::string& line) { return line.starts_with("This " CRESCENT_COMPUTER " can’t reach Crescent Cloud."); });
     if (!said) panel.lines.push_back(std::string(kUnreachableText));
     std::erase_if(panel.buttons, [](const Button& button) {
       return button.action != Action::kSaveKit && button.action != Action::kCopyKit && button.action != Action::kKitSaved && button.action != Action::kCancelMove &&
@@ -355,9 +356,9 @@ inline std::optional<SettingsCard> SettingsFor(const Facts& facts) {
   SettingsCard card;
   const auto offer = [&card](Action action, std::string_view label) { card.buttons.push_back(MakeButton(action, label)); };
   if (view.phase == "deleted" || view.action == "start-hub") {
-    card.lines = {std::string("Crescent Cloud deleted your library after your plan ended.") + (view.of_library ? " This Mac still has its own copy." : "")};
+    card.lines = {std::string("Crescent Cloud deleted your library after your plan ended.") + (view.of_library ? " This " CRESCENT_COMPUTER " still has its own copy." : "")};
   } else if (!view.wish.empty()) {
-    card.lines = {view.hosts_hub ? "Cancelling your subscription…" : "Your library is moving to this Mac first, then your subscription is cancelled."};
+    card.lines = {view.hosts_hub ? "Cancelling your subscription…" : "Your library is moving to this " CRESCENT_COMPUTER " first, then your subscription is cancelled."};
   } else if (view.phase == "planned" || view.phase == "ended") {
     const bool ended = view.phase == "ended";
     const std::string first = ended ? "Your Crescent Cloud plan has ended."
@@ -366,13 +367,13 @@ inline std::optional<SettingsCard> SettingsFor(const Facts& facts) {
     if (view.hosts_hub) {
       // The library is here already.
     } else if (view.sign_in_again && view.of_library) {
-      card.lines = {"Sign out and sign in again, so that this Mac can keep up with your Crescent Cloud plan."};
+      card.lines = {"Sign out and sign in again, so that this " CRESCENT_COMPUTER " can keep up with your Crescent Cloud plan."};
     } else if (!view.held.empty() && view.action == "move" && !ChosenElsewhere(view) && view.of_library) {
       card.lines = {CodeText(view.held, view)};
       offer(Action::kSpaceRetry, kTryAgain);
       offer(Action::kChoose, kChooseAnother);
     } else if (TargetShort(view) && !view.moving) {
-      card.lines = {(view.target_here ? std::string("This Mac") : TargetName(view, true)) + " doesn’t have enough space for your library. " +
+      card.lines = {(view.target_here ? std::string("This " CRESCENT_COMPUTER) : TargetName(view, true)) + " doesn’t have enough space for your library. " +
                     (ended ? first : facts.ends_on.empty() ? std::string("Your plan is ending.") : "Your plan ends on " + facts.ends_on + ".")};
       if (view.of_library) {
         offer(Action::kChoose, kChooseAnother);
@@ -381,25 +382,25 @@ inline std::optional<SettingsCard> SettingsFor(const Facts& facts) {
     } else if (view.moving && !view.moving_here) {
       card.lines = {first + " Your library is moving to " + MoverName(view) + "."};
     } else if (view.target && !view.target->id.empty()) {
-      const std::string name = view.target_here ? std::string("this Mac") : TargetName(view);
+      const std::string name = view.target_here ? std::string("this " CRESCENT_COMPUTER) : TargetName(view);
       card.lines = {first + (ended ? " Your library moves to " + name + " when Crescent Browser runs there." : " Your library moves to " + name + " then.")};
     } else if (ended) {
       card.lines = {first + " Your library is waiting on Crescent Cloud until " +
                     (facts.remove_on.empty() ? std::string("about 90 days after the plan ended") : facts.remove_on) + "."};
-      if (view.of_library && view.can_claim) offer(Action::kClaim, "Make This Mac My Hub");
+      if (view.of_library && view.can_claim) offer(Action::kClaim, "Make This " CRESCENT_COMPUTER " My Hub");
       else if (view.of_library) offer(Action::kChoose, kChooseOne);
     } else if (!view.of_library) {
       card.lines = {first};
     } else if (view.can_claim) {
-      card.lines = {first + " Make this Mac your Hub before then."};
-      offer(Action::kClaim, "Make This Mac My Hub");
+      card.lines = {first + " Make this " CRESCENT_COMPUTER " your Hub before then."};
+      offer(Action::kClaim, "Make This " CRESCENT_COMPUTER " My Hub");
     } else {
       card.lines = {first + " Choose a computer to be your Hub before then."};
       offer(Action::kChoose, kChooseOne);
     }
   } else if (view.phase == "moved") {
     if (view.hosts_hub) {
-      card.lines = {"Your library is on this Mac now."};
+      card.lines = {"Your library is on this " CRESCENT_COMPUTER " now."};
       offer(Action::kResume, "Move Back to Crescent Cloud");
     } else if (view.of_library) {
       card.lines = {"Syncing through " + HubName(view) + "."};
@@ -410,7 +411,7 @@ inline std::optional<SettingsCard> SettingsFor(const Facts& facts) {
   } else if (view.phase == "returning") {
     const bool retrying = !view.held.empty() || (facts.move.direction == "upload" && hosted_move::Over(facts.move.state) && facts.move.state != "done");
     if (view.hosts_hub && retrying) {
-      card.lines = {"Crescent Cloud can’t take your library yet. This Mac keeps syncing your devices."};
+      card.lines = {"Crescent Cloud can’t take your library yet. This " CRESCENT_COMPUTER " keeps syncing your devices."};
       if (!view.held.empty()) offer(Action::kSpaceRetry, kTryAgain);  // (a move that failed by itself is tried again by itself)
     } else if (view.hosts_hub) {
       card.lines = {"Moving your library back to Crescent Cloud…"};
@@ -445,8 +446,8 @@ inline hosted_move::Confirm ConfirmCancel(const Facts& facts) {
   hosted_move::Confirm confirm;
   confirm.title = "Cancel Crescent Cloud?";
   std::string text = facts.ends_on.empty() ? std::string() : "Your plan stays paid until " + facts.ends_on + ". ";
-  text += facts.view.hosts_hub ? "Your library stays on this Mac, and your subscription is cancelled."
-                               : "Your library moves to this Mac first, then your subscription is cancelled. This Mac becomes your Hub.";
+  text += facts.view.hosts_hub ? "Your library stays on this " CRESCENT_COMPUTER ", and your subscription is cancelled."
+                               : "Your library moves to this " CRESCENT_COMPUTER " first, then your subscription is cancelled. This " CRESCENT_COMPUTER " becomes your Hub.";
   confirm.lines = {text};
   confirm.button = "Cancel Crescent Cloud";
   confirm.cancel = "Keep Crescent Cloud";

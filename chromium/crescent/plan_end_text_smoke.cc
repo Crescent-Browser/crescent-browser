@@ -106,12 +106,12 @@ void TextPanelCases() {
   const std::string ready = "Crescent Browser will be ready when the move is done.";
   {
     const auto p = PanelOf(Case("moving"), "moving");
-    Check(p.title == "Moving your library to this Mac" && p.lines == std::vector<std::string>{ready}, "moving: " + Line(p.lines));
+    Check(p.title == "Moving your library to this " CRESCENT_COMPUTER && p.lines == std::vector<std::string>{ready}, "moving: " + Line(p.lines));
     Check(p.progress && p.fraction > 0.3 && p.fraction < 0.4 && p.progress_text == "12 of 40 files · 1.2 GB of 3.4 GB" && p.buttons.empty(), "moving: the move's progress");
   }
   {
     const auto p = PanelOf(Case("moving-starting"), "starting");
-    Check(p.title == "Moving your library to this Mac" && Says(p.lines, ready) && Says(p.lines, "Getting this Mac ready…") && !p.progress && p.buttons.empty(), "starting: " + Line(p.lines));
+    Check(p.title == "Moving your library to this " CRESCENT_COMPUTER && Says(p.lines, ready) && Says(p.lines, "Getting this " CRESCENT_COMPUTER " ready…") && !p.progress && p.buttons.empty(), "starting: " + Line(p.lines));
   }
   {
     auto f = Case("moving-waiting");
@@ -126,7 +126,7 @@ void TextPanelCases() {
     Check(Has(PanelOf(f, "plan").buttons, Action::kAccountPage) && !Has(PanelOf(f, "plan").buttons, Action::kCancelMove), "the account page, and no cancel");
     f.move.problem = "";
     f.move.state = "switching";
-    Check(Line(PanelOf(f, "switching").lines) == ready + " | Switching your library to this Mac…", "another step says which");
+    Check(Line(PanelOf(f, "switching").lines) == ready + " | Switching your library to this " CRESCENT_COMPUTER "…", "another step says which");
     f.move.state = "cancelling";
     Check(Line(PanelOf(f, "cancelling").lines) == "Cancelling the move…", "a move being closed is not waited for as done");
   }
@@ -137,7 +137,7 @@ void TextPanelCases() {
   }
   {
     const auto p = PanelOf(Case("space"), "space");
-    Check(p.title == "Not enough space on this Mac" && Line(p.lines) == "Moving your library here needs 1.9 GB of free space. This Mac has 1.2 GB free.", "space: " + Line(p.lines));
+    Check(p.title == "Not enough space on this " CRESCENT_COMPUTER && Line(p.lines) == "Moving your library here needs 1.9 GB of free space. This " CRESCENT_COMPUTER " has 1.2 GB free.", "space: " + Line(p.lines));
     Check(Exactly(p.buttons, {Action::kChoose, Action::kSpaceRetry, Action::kLater}), "while the plan is paid: " + Actions(p.buttons));
     Check(p.buttons[0].label == "Choose Another Computer" && p.buttons[1].label == "Try Again" && p.buttons[2].label == "Later", "their names");
     const auto ended = PanelOf(Case("space-ended"), "space ended");
@@ -146,25 +146,25 @@ void TextPanelCases() {
     f.view.need_bytes = 0;
     f.view.free_bytes = -1;
     f.view.problem = pt::Problem{"disk", "this", "This Mac", "macos", 3000000000, 1000000000, 1, false};
-    Check(Says(PanelOf(f, "heard").lines, "Moving your library here needs 3.0 GB of free space. This Mac has 1.0 GB free."), "the figures the service keeps");
+    Check(Says(PanelOf(f, "heard").lines, "Moving your library here needs 3.0 GB of free space. This " CRESCENT_COMPUTER " has 1.0 GB free."), "the figures the service keeps");
     f.view.problem.reset();
     f.view.error = "disk";
     const auto bare = PanelOf(f, "no figures");
-    Check(Line(bare.lines) == "This Mac doesn’t have enough free space for your library." && bare.note.empty(), "with no figures, said once: " + Line(bare.lines));
+    Check(Line(bare.lines) == "This " CRESCENT_COMPUTER " doesn’t have enough free space for your library." && bare.note.empty(), "with no figures, said once: " + Line(bare.lines));
   }
   {
     const auto p = PanelOf(Case("space-copy"), "space copy");
-    Check(p.title == "Not enough space on this Mac" &&
+    Check(p.title == "Not enough space on this " CRESCENT_COMPUTER &&
               p.lines.size() == 2 &&
-              p.lines[0] == "This Mac ran out of free space while moving your library. Nothing has changed: your library is still on Crescent Cloud.",
+              p.lines[0] == "This " CRESCENT_COMPUTER " ran out of free space while moving your library. Nothing has changed: your library is still on Crescent Cloud.",
           "out of space while copying: " + Line(p.lines));
     Check(Has(p.buttons, Action::kChoose) && Has(p.buttons, Action::kSpaceRetry) && !Has(p.buttons, Action::kMoveRetry), "and what can be done");
     auto f = Case("space-copy");
     f.move.state = "failed";
-    Check(PanelOf(f, "ended copy").title == "Not enough space on this Mac", "also once the move has given up");
+    Check(PanelOf(f, "ended copy").title == "Not enough space on this " CRESCENT_COMPUTER, "also once the move has given up");
     f.view.need_bytes = 1900000000;
     f.view.free_bytes = 5000000000;
-    Check(PanelOf(f, "room again").title == "Moving your library to this Mac", "not once there is room again");
+    Check(PanelOf(f, "room again").title == "Moving your library to this " CRESCENT_COMPUTER, "not once there is room again");
   }
   {
     const auto p = PanelOf(Case("moving-other"), "other");
@@ -177,7 +177,7 @@ void TextPanelCases() {
   {
     const auto p = PanelOf(Case("waiting"), "waiting");
     Check(Line(p.lines) == "Waiting for Mac mini to take your library.", "waiting: " + Line(p.lines));
-    Check(Exactly(p.buttons, {Action::kClaim}) && p.buttons[0].label == "Make This Mac My Hub Instead", "and this Mac may take it instead");
+    Check(Exactly(p.buttons, {Action::kClaim}) && p.buttons[0].label == "Make This " CRESCENT_COMPUTER " My Hub Instead", "and this " CRESCENT_COMPUTER " may take it instead");
     auto f = Case("waiting");
     f.view.can_claim = false;
     Check(PanelOf(f, "cannot claim").buttons.empty(), "unless it cannot");
@@ -191,7 +191,7 @@ void TextPanelCases() {
   {
     const auto p = PanelOf(Case("nobody"), "nobody");
     Check(p.title == "Your Crescent Cloud plan has ended" && Line(p.lines) == "Your library is waiting on Crescent Cloud until 14 April 2027.", "nobody: " + Line(p.lines));
-    Check(Exactly(p.buttons, {Action::kClaim}) && p.buttons[0].label == "Make This Mac My Hub", "this Mac may");
+    Check(Exactly(p.buttons, {Action::kClaim}) && p.buttons[0].label == "Make This " CRESCENT_COMPUTER " My Hub", "this " CRESCENT_COMPUTER " may");
     Check(Line(PanelOf(Case("nobody-no-date"), "no date").lines) == "Your library is waiting on Crescent Cloud until about 90 days after the plan ended.", "without a date");
     auto f = Case("nobody");
     f.view.can_claim = false;
@@ -200,7 +200,7 @@ void TextPanelCases() {
   }
   {
     const auto p = PanelOf(Case("held"), "held");
-    Check(p.title == "The move to this Mac stopped" && Line(p.lines) == "The move to this Mac was cancelled.", "held: " + Line(p.lines));
+    Check(p.title == "The move to this " CRESCENT_COMPUTER " stopped" && Line(p.lines) == "The move to this " CRESCENT_COMPUTER " was cancelled.", "held: " + Line(p.lines));
     Check(Exactly(p.buttons, {Action::kSpaceRetry, Action::kChoose}), "try again or choose: " + Actions(p.buttons));
     const auto sign = PanelOf(Case("sign-in"), "sign in");
     Check(sign.title == "Sign in again" && Line(sign.lines).find("Sign out, then sign in.") != std::string::npos, "sign in again: " + Line(sign.lines));
@@ -208,7 +208,7 @@ void TextPanelCases() {
   }
   {
     const auto p = PanelOf(Case("offline"), "offline");
-    Check(Says(p.lines, "This Mac can’t reach Crescent Cloud. Check your internet connection."), "offline says so: " + Line(p.lines));
+    Check(Says(p.lines, "This " CRESCENT_COMPUTER " can’t reach Crescent Cloud. Check your internet connection."), "offline says so: " + Line(p.lines));
     Check(Says(p.lines, "Your library is waiting on Crescent Cloud until 14 April 2027."), "under what was kept");
     Check(Exactly(p.buttons, {Action::kRead}) && p.buttons[0].label == "Try Again", "and reads again: " + Actions(p.buttons));
     auto f = Case("space");
@@ -270,10 +270,10 @@ void TextSettingsCases() {
   {
     const auto c = CardOf(Case("planned-target"), "planned");
     Check(Line(c.lines) == "Your Crescent Cloud plan ends on 14 January 2027. Your library moves to Mac mini then." && c.buttons.empty(), "planned: " + Line(c.lines));
-    Check(Line(CardOf(Case("planned-here"), "here").lines) == "Your Crescent Cloud plan ends on 14 January 2027. Your library moves to this Mac then.", "to this Mac");
+    Check(Line(CardOf(Case("planned-here"), "here").lines) == "Your Crescent Cloud plan ends on 14 January 2027. Your library moves to this " CRESCENT_COMPUTER " then.", "to this " CRESCENT_COMPUTER);
     const auto none = CardOf(Case("planned-none"), "none");
-    Check(Line(none.lines) == "Your Crescent Cloud plan ends on 14 January 2027. Make this Mac your Hub before then.", "no computer: " + Line(none.lines));
-    Check(Exactly(none.buttons, {Action::kClaim}) && none.buttons[0].label == "Make This Mac My Hub", "with the button");
+    Check(Line(none.lines) == "Your Crescent Cloud plan ends on 14 January 2027. Make this " CRESCENT_COMPUTER " your Hub before then.", "no computer: " + Line(none.lines));
+    Check(Exactly(none.buttons, {Action::kClaim}) && none.buttons[0].label == "Make This " CRESCENT_COMPUTER " My Hub", "with the button");
     auto f = Case("planned-none");
     f.view.can_claim = false;
     const auto cannot = CardOf(f, "cannot");
@@ -287,7 +287,7 @@ void TextSettingsCases() {
   }
   {
     const auto here = CardOf(Case("planned-space"), "space");
-    Check(Line(here.lines) == "This Mac doesn’t have enough space for your library. Your plan ends on 14 January 2027.", "this Mac has no room: " + Line(here.lines));
+    Check(Line(here.lines) == "This " CRESCENT_COMPUTER " doesn’t have enough space for your library. Your plan ends on 14 January 2027.", "this " CRESCENT_COMPUTER " has no room: " + Line(here.lines));
     Check(Exactly(here.buttons, {Action::kChoose, Action::kSpaceRetry}), "choose or try again: " + Actions(here.buttons));
     auto f = Case("planned-target");
     f.view.problem = pt::Problem{"disk", "mini", "Mac mini", "macos", 2, 1, 1, true};
@@ -297,7 +297,7 @@ void TextSettingsCases() {
   }
   {
     const auto hub = CardOf(Case("moved-hub"), "moved hub");
-    Check(Line(hub.lines) == "Your library is on this Mac now." && Exactly(hub.buttons, {Action::kResume}) && hub.buttons[0].label == "Move Back to Crescent Cloud", "on the Hub only the way back");
+    Check(Line(hub.lines) == "Your library is on this " CRESCENT_COMPUTER " now." && Exactly(hub.buttons, {Action::kResume}) && hub.buttons[0].label == "Move Back to Crescent Cloud", "on the Hub only the way back");
     const auto other = CardOf(Case("moved"), "moved");
     Check(Line(other.lines) == "Syncing through Mac mini." && Exactly(other.buttons, {Action::kResume}), "elsewhere: " + Line(other.lines));
     const auto ended = CardOf(Case("resume-ended"), "resume ended");
@@ -315,7 +315,7 @@ void TextSettingsCases() {
   {
     Check(Line(CardOf(Case("returning-hub"), "returning").lines) == "Moving your library back to Crescent Cloud…", "returning");
     const auto retry = CardOf(Case("returning-retry"), "retry");
-    Check(Line(retry.lines) == "Crescent Cloud can’t take your library yet. This Mac keeps syncing your devices." && Exactly(retry.buttons, {Action::kSpaceRetry, Action::kCancelPlan}),
+    Check(Line(retry.lines) == "Crescent Cloud can’t take your library yet. This " CRESCENT_COMPUTER " keeps syncing your devices." && Exactly(retry.buttons, {Action::kSpaceRetry, Action::kCancelPlan}),
           "retrying: " + Line(retry.lines) + Actions(retry.buttons));
     Check(Line(CardOf(Case("returning"), "returning other").lines) == "Syncing through Mac mini until your library is back on Crescent Cloud.", "elsewhere while it returns");
     auto f = Case("returning-hub");
@@ -323,14 +323,14 @@ void TextSettingsCases() {
     f.move.direction = "upload";
     f.move.can_dismiss = true;
     const auto failed = CardOf(f, "failed upload");
-    Check(Says(failed.lines, "Crescent Cloud can’t take your library yet. This Mac keeps syncing your devices.") && !Has(failed.buttons, Action::kSpaceRetry),
+    Check(Says(failed.lines, "Crescent Cloud can’t take your library yet. This " CRESCENT_COMPUTER " keeps syncing your devices.") && !Has(failed.buttons, Action::kSpaceRetry),
           "a move back that failed is tried again by itself");
   }
   {
     const auto c = CardOf(Case("cancel"), "cancel");
     Check(Line(c.lines) == "Your library is on Crescent Cloud." && Exactly(c.buttons, {Action::kCancelPlan}) && c.buttons[0].label == "Cancel Crescent Cloud…", "a plan that renews can be cancelled");
     const auto failed = CardOf(Case("cancel-failed"), "cancel failed");
-    Check(failed.note == "Your library is on this Mac now, but the subscription couldn’t be cancelled. Try again." && Exactly(failed.buttons, {Action::kCancelAgain}) &&
+    Check(failed.note == "Your library is on this " CRESCENT_COMPUTER " now, but the subscription couldn’t be cancelled. Try again." && Exactly(failed.buttons, {Action::kCancelAgain}) &&
               failed.buttons[0].label == "Try Again",
           "moved but not cancelled: " + failed.note);
     const auto first = CardOf(Case("move-first"), "move first");
@@ -338,7 +338,7 @@ void TextSettingsCases() {
     auto f = Case("cancel");
     f.view.wish = "cancel";
     const auto wish = CardOf(f, "wish");
-    Check(Line(wish.lines) == "Your library is moving to this Mac first, then your subscription is cancelled." && wish.buttons.empty(), "asked, and coming: " + Line(wish.lines));
+    Check(Line(wish.lines) == "Your library is moving to this " CRESCENT_COMPUTER " first, then your subscription is cancelled." && wish.buttons.empty(), "asked, and coming: " + Line(wish.lines));
     f.view.wish.clear();
     f.view.cloud_computer = false;
     Check(!pt::SettingsFor(f).has_value(), "not from a computer that does not sync through Crescent Cloud");
@@ -352,11 +352,11 @@ void TextSettingsCases() {
     f.view.error = "disk";
     f.view.need_bytes = 1900000000;
     f.view.free_bytes = 1200000000;
-    Check(CardOf(f, "cancel disk").note == "Moving your library here needs 1.9 GB of free space. This Mac has 1.2 GB free.", "no room to bring it here");
+    Check(CardOf(f, "cancel disk").note == "Moving your library here needs 1.9 GB of free space. This " CRESCENT_COMPUTER " has 1.2 GB free.", "no room to bring it here");
   }
   {
     const auto c = CardOf(Case("deleted"), "deleted");
-    Check(Line(c.lines) == "Crescent Cloud deleted your library after your plan ended. This Mac still has its own copy." && c.buttons.empty(), "deleted: " + Line(c.lines));
+    Check(Line(c.lines) == "Crescent Cloud deleted your library after your plan ended. This " CRESCENT_COMPUTER " still has its own copy." && c.buttons.empty(), "deleted: " + Line(c.lines));
     auto f = Case("deleted");
     f.view.of_library = false;
     Check(Line(CardOf(f, "deleted stranger").lines) == "Crescent Cloud deleted your library after your plan ended.", "no copy is claimed where there is none");
@@ -371,7 +371,7 @@ void TextSettingsCases() {
     Check(pt::SettingsFor(f).has_value(), "then both show");
     f = Case("planned-target");
     f.view.sign_in_again = true;
-    Check(Line(CardOf(f, "sign in").lines) == "Sign out and sign in again, so that this Mac can keep up with your Crescent Cloud plan.", "sign in again");
+    Check(Line(CardOf(f, "sign in").lines) == "Sign out and sign in again, so that this " CRESCENT_COMPUTER " can keep up with your Crescent Cloud plan.", "sign in again");
     f = Case("planned-none");
     f.view.from_disk = f.view.unreachable = true;
     const auto offline = CardOf(f, "offline");
@@ -387,13 +387,13 @@ void TextConfirm() {
   const auto confirm = pt::ConfirmCancel(f);
   Check(confirm.title == "Cancel Crescent Cloud?" &&
             Line(confirm.lines) ==
-                "Your plan stays paid until 14 January 2027. Your library moves to this Mac first, then your subscription is cancelled. This Mac becomes your Hub.",
+                "Your plan stays paid until 14 January 2027. Your library moves to this " CRESCENT_COMPUTER " first, then your subscription is cancelled. This " CRESCENT_COMPUTER " becomes your Hub.",
         "the question: " + Line(confirm.lines));
   Check(confirm.button == "Cancel Crescent Cloud" && confirm.cancel == "Keep Crescent Cloud", "its buttons");
   f.ends_on.clear();
-  Check(Line(pt::ConfirmCancel(f).lines) == "Your library moves to this Mac first, then your subscription is cancelled. This Mac becomes your Hub.", "without the date");
+  Check(Line(pt::ConfirmCancel(f).lines) == "Your library moves to this " CRESCENT_COMPUTER " first, then your subscription is cancelled. This " CRESCENT_COMPUTER " becomes your Hub.", "without the date");
   f.view.hosts_hub = true;
-  Check(Line(pt::ConfirmCancel(f).lines) == "Your library stays on this Mac, and your subscription is cancelled.", "on the Hub nothing moves");
+  Check(Line(pt::ConfirmCancel(f).lines) == "Your library stays on this " CRESCENT_COMPUTER ", and your subscription is cancelled.", "on the Hub nothing moves");
   for (const std::string& line : pt::ConfirmCancel(f).lines) Sentence(line, "confirm");
 }
 
