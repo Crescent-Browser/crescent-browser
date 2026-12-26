@@ -713,14 +713,23 @@ struct Cluster {
     client_mac->joined = true;
   }
   std::string HubHash(World* w) { return S(w->hub->core()->StateHash(false), "hash"); }
-  std::string ReplicaHash(World* w) { return CanonicalJson(ParseJson(w->join->CallText("tree", "{}"))); }
+  // The tree answer, without which computer it is of and which the others are.
+  static std::string TreeText(const std::string& answer) {
+    Json tree = ParseJson(answer);
+    const Json* evidence = tree.Get("evidence");
+    if (!evidence) return "no evidence";
+    Json shared = Json::MakeObject();
+    for (const auto& [key, value] : evidence->members()) if (key != "device" && key != "others") shared.Set(key, value);
+    tree.Set("evidence", std::move(shared));
+    return CanonicalJson(tree);
+  }
   void Settle(int rounds = 4) {
     for (int i = 0; i < rounds; ++i) { JoinedRound(client_world, client_mac, false); HubRound(hub_world, hub_mac, false); }
   }
   // The tree of the Hub and of the joined computer are the same, and so are the models' pins.
   void Same(const std::string& what) {
     for (int i = 0; i < 6; ++i) { PullAll(client_world); }
-    Check(CanonicalJson(ParseJson(hub_world->hub->CallText("tree", "{}"))) == ReplicaHash(client_world), what + ": the joined computer's tree is the Hub's");
+    Check(TreeText(hub_world->hub->CallText("tree", "{}")) == TreeText(client_world->join->CallText("tree", "{}")), what + ": the joined computer's tree is the Hub's");
     std::set<std::string> hub_ids, client_ids;
     for (const PublishNode& n : hub_mac->snap.nodes) hub_ids.insert(n.id);
     for (const PublishNode& n : client_mac->snap.nodes) client_ids.insert(n.id);

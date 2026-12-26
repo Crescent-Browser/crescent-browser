@@ -13,6 +13,7 @@
 #include "native/core/sync/model.h"
 #include "native/core/sync/pairing.h"
 #include "native/core/sync/providers/openssl_crypto.h"
+#include "native/core/sync/removals.h"
 
 using namespace crescent::sync;
 using crescent::sync::providers::OpenSslCrypto;
@@ -686,6 +687,10 @@ void RemovalsAreNoted() {
   Expect(w.desktop.core->Command(Cmd(Arr({Op("node.trash", {{"id", Json("p2")}})}), "d-2")), "the desktop trashes p2, which is still waiting to be sent");
   const Json evidence = w.desktop.core->RemovalEvidenceJson();
   Check(has(*evidence.Get("closed"), "t1") && !has(*evidence.Get("closed"), "p1"), "the closed tab is noted, the trashed pin is not (it is in the tree)");
+  const RemovalEvidence theirs = RemovalEvidenceOf([&] { Json tree = Json::MakeObject(); tree.Set("evidence", evidence); return tree; }());
+  Check(theirs.closed.count("t1") && theirs.closed.at("t1") == phone.core->device_id() && theirs.device == w.desktop.core->device_id() && theirs.others == std::set<std::string>{phone.core->device_id()}, "and whose it was, and who is in the vault");
+  Check(theirs.Unpinned("t1") && theirs.ClosedElsewhere("t1") && !theirs.Unpinned("p2") && theirs.Unpinned("x", phone.core->device_id()) && !theirs.Unpinned("x", w.desktop.core->device_id()), "another computer's own tab says that the pin is gone, this one's does not");
+  Check(!theirs.LeftBehind("") && !theirs.LeftBehind(phone.core->device_id()) && !theirs.LeftBehind(w.desktop.core->device_id()) && theirs.LeftBehind("some-other-device"), "a row of a computer that is not in the vault is left behind");
   Check(has(*evidence.Get("hidden"), "p1") && !has(*evidence.Get("hidden"), "p2"), "the confirmed Trash has p1, and not p2, which only this computer's waiting command trashed");
   Sync(w.hub, w.desktop);
   Expect(w.desktop.core->Command(Cmd(Arr({Op("node.purge", {{"id", Json("p1")}})}), "d-3")), "the desktop purges p1");
@@ -694,7 +699,20 @@ void RemovalsAreNoted() {
   // A restart keeps what was noted; the noted ids are local, not part of the state: the same state hash as the phone's.
   DeviceCore reopened(w.provider.table(), w.desktop.store.table());
   Expect(reopened.SetDeviceKey(w.desktop.core->key_handle(), w.desktop.core->public_key()), "the key comes back");
-  Check(has(*reopened.RemovalEvidenceJson().Get("closed"), "t1"), "the closed tab is still noted after a restart");
+  Check(has(*reopened.RemovalEvidenceJson().Get("closed"), "t1") && *reopened.RemovalEvidenceJson().Get("closedBy") == *w.desktop.core->RemovalEvidenceJson().Get("closedBy"), "the closed tab is still noted after a restart, with whose it was");
+  // This computer's own row that ended, and rows that were forgotten.
+  const auto open = [](const char* id) { return Op("node.create", {{"id", Json(id)}, {"type", Json("tab")}, {"parent", Json("today:home")}, {"pos", Json("a")}, {"content", Content("https://example.com/own", "Own")}, {"hold", Json(true)}}); };
+  Expect(w.desktop.core->Command(Cmd(Arr({open("own")}), "d-4")), "the desktop opens a tab");
+  Expect(w.desktop.core->Command(Cmd(Arr({Op("tab.close", {{"id", Json("own")}})}), "d-5")), "and closes it");
+  Expect(phone.core->Command(Cmd(Arr({open("shared")}), "t-2a")), "the phone opens a tab");
+  Sync(w.hub, w.desktop);
+  Sync(w.hub, phone);
+  Expect(Catch(w.hub, w.desktop), "the desktop catches up");
+  Expect(w.desktop.core->Command(Cmd(Arr({Op("tab.forget", {{"device", Json(phone.core->device_id())}})}), "d-6")), "the desktop forgets the phone's tabs");
+  Sync(w.hub, w.desktop);
+  const RemovalEvidence ended = RemovalEvidenceOf([&] { Json tree = Json::MakeObject(); tree.Set("evidence", w.desktop.core->RemovalEvidenceJson()); return tree; }());
+  Check(ended.closed.count("own") && ended.closed.count("shared"), "both are noted");
+  Check(!ended.Unpinned("own") && !ended.ClosedElsewhere("own") && !ended.Unpinned("shared") && ended.Unpinned("t1"), "a row of this computer's own that ended, or one that was forgotten, says nothing of a pin");
   Expect(Catch(w.hub, phone), "the phone catches up");
   Check(Hash(phone) == Hash(w.desktop), "nothing of it is in the replicated state");
   // Only the newest kRemovedNoted are kept.
@@ -707,7 +725,7 @@ void RemovalsAreNoted() {
   Sync(w.hub, phone);
   Expect(Catch(w.hub, w.desktop), "the desktop catches up");
   const Json closed = *w.desktop.core->RemovalEvidenceJson().Get("closed");
-  Check(closed.items().size() == 41 && has(closed, "c39") && has(closed, "t1"), "all of them are noted, the oldest first (the limit is " + std::to_string(kRemovedNoted) + ")");
+  Check(closed.items().size() == 43 && has(closed, "c39") && has(closed, "t1"), "all of them are noted, the oldest first (the limit is " + std::to_string(kRemovedNoted) + ")");
   // An id that is made again is no longer one that was closed (a pin pinned again under the id of its closed tab); this computer's own closes are noted the same way and leave the same way.
   Expect(phone.core->Command(Cmd(Arr({Create("t1", "pin", "home", "d", "content", Content("https://example.com/again", "Again"))}), "t-5")), "the phone makes t1 again, as a pin");
   Sync(w.hub, phone);

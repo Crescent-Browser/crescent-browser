@@ -610,6 +610,12 @@ Json DesktopReplica::HostedAddProfile(const Json& profile) {
     command.Set("id", HostedProfileCommandId(*crypto_, remote));
     command.Set("actor", std::move(actor));
     command.Set("ops", std::move(ops));
+    // Noted before it is made: linked for the first time it has nothing on the Hub that this computer does not know of. (One that is linked again later is not new: both sides may have gone on without each other.)
+    Json fresh = NewProfilesBut(remote);
+    fresh.Push(Json(remote));
+    Json state = state_;
+    state.Set("newProfiles", std::move(fresh));
+    SaveRelationship(std::move(state));
     const DeviceCore::CaptureReceipt source{kSealedSpace, receipt_key, Json(local)};
     const Json queued = core_->CommandWithReceipt(command, &source);
     if (!True(queued, "ok")) return queued;
@@ -621,7 +627,9 @@ Json DesktopReplica::HostedAddProfile(const Json& profile) {
     result.Set("reason", SyncRefusal(synced));
     return result;
   }
-  return LinkProfile(local, remote);
+  const Json* made = state_.Get("newProfiles");
+  const bool is_new = made && made->is_array() && std::any_of(made->items().begin(), made->items().end(), [&](const Json& one) { return one.is_string() && one.as_string() == remote; });
+  return LinkProfile(local, remote, is_new ? Str(profile, "mark") : std::string());
 }
 
 // The code of the Recovery Kit made with the vault is still here, and the kit is a way back in (the journal holds its record).
@@ -1656,7 +1664,7 @@ std::map<std::string, HubNode> DesktopReplica::ProfileNodes() const {
 std::vector<DesktopReplica::Link> DesktopReplica::LinksIn(const Json& state) {
   std::vector<Link> links;
   if (const Json* list = state.Get("links"); list && list->is_array()) {
-    for (const Json& one : list->items()) links.push_back({Str(one, "local"), Str(one, "remote")});
+    for (const Json& one : list->items()) links.push_back({Str(one, "local"), Str(one, "remote"), Str(one, "mark")});
   }
   // An earlier QA build's single binding is one link (it was a dedicated Profile bound to a Hub Profile).
   const std::string local = Str(state, "localProfile"), remote = Str(state, "remoteProfile");
@@ -1675,7 +1683,7 @@ std::vector<DesktopReplica::Link> DesktopReplica::SavedLinks(const crescent_stor
   return state ? LinksIn(*state) : std::vector<Link>();
 }
 
-Json DesktopReplica::LinkProfile(const std::string& local_profile, const std::string& remote_profile) {
+Json DesktopReplica::LinkProfile(const std::string& local_profile, const std::string& remote_profile, const std::string& mark) {
   if (!Ready()) return Fail("NOT_READY");
   if (!LocalNameOk(local_profile) || !Id(remote_profile)) return Fail("BAD_LINK");
   try {
@@ -1693,8 +1701,10 @@ Json DesktopReplica::LinkProfile(const std::string& local_profile, const std::st
     Json one = Json::MakeObject();
     one.Set("local", local_profile);
     one.Set("remote", remote_profile);
+    if (!mark.empty()) one.Set("mark", mark);
     list.Push(std::move(one));
     state.Set("links", std::move(list));
+    if (state.Has("newProfiles")) state.Set("newProfiles", NewProfilesBut(remote_profile));
     state.Set("version", 2);
     // Everything queued up to now was made before there was a general rule: it stays under the older one (an outbox left by an earlier QA build is still refused).
     if (!state.Has("guardFloor")) state.Set("guardFloor", core_->next_device_seq_ - 1);
@@ -1703,6 +1713,35 @@ Json DesktopReplica::LinkProfile(const std::string& local_profile, const std::st
   } catch (const ProtocolError& error) {
     return Fail(error.code());
   }
+}
+
+Json DesktopReplica::LinkNoted(const std::string& remote_profile) {
+  if (!Ready()) return Fail("NOT_READY");
+  try {
+    const Json* list = state_.Get("links");
+    if (!list || !list->is_array()) return Fail("NOT_LINKED");
+    Json links = Json::MakeArray();
+    for (const Json& one : list->items()) {
+      Json link = Json::MakeObject();
+      for (const auto& [key, value] : one.members()) if (key != "mark" || Str(one, "remote") != remote_profile) link.Set(key, value);
+      links.Push(std::move(link));
+    }
+    Json state = state_;
+    state.Set("links", std::move(links));
+    SaveRelationship(std::move(state));
+    return Ok();
+  } catch (const ProtocolError& error) {
+    return Fail(error.code());
+  }
+}
+
+// The Profiles that this computer made in the library and has not linked yet, without `remote`.
+Json DesktopReplica::NewProfilesBut(const std::string& remote) const {
+  Json out = Json::MakeArray();
+  if (const Json* list = state_.Get("newProfiles"); list && list->is_array()) {
+    for (const Json& one : list->items()) if (one.is_string() && one.as_string() != remote) out.Push(one);
+  }
+  return out;
 }
 
 Json DesktopReplica::UnlinkProfile(const std::string& local_profile) {

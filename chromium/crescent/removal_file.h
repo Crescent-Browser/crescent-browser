@@ -24,6 +24,9 @@ inline constexpr size_t kFinishedKept = 4096;
 struct File {
   std::string vault;
   std::vector<std::string> finished;
+  // The Hub id each marker of a Profile that is not loaded was bound to (marker id -> Hub id): such a Profile has no preferences to write, so the binding is kept here, and is on disk before the
+  // marker is used in a send.
+  std::map<std::string, std::string> bound;
   bool IsFinished(const std::string& id) const { return std::find(finished.begin(), finished.end(), id) != finished.end(); }
 };
 // The file as it is for `vault`: a file of another vault (a new pairing, another Hub) is an empty one.
@@ -38,6 +41,7 @@ inline File ForVault(File file, const std::string& vault) {
 inline bool Finish(File* file, const std::set<std::string>& ids) {
   bool added = false;
   for (const std::string& id : ids) {
+    file->bound.erase(id);
     if (id.empty() || file->IsFinished(id)) continue;
     file->finished.push_back(id);
     added = true;

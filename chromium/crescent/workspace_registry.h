@@ -25,6 +25,8 @@ inline constexpr char kProfileTrashedSpacePref[] = "crescent.trashed_space";
 // The pins the Profile keeps (crescent/kept_pins.h), as a list: what its windows are built from is lost when the browser quits, and a session restore that brings back only some of
 // them must not read as the person having unpinned the rest.
 inline constexpr char kKeptPinsPref[] = "crescent.kept_pins";
+// The marks of the changes of the three lists above and below this one, by which sync knows whether these preferences and its own record are of one time (native/core/sync/publisher.h: ProfileStamp).
+inline constexpr char kSyncMarksPref[] = "crescent.sync_marks";
 // The identities of the pins removed from the Profile on this computer (a list, newest last, the last 4096): what tells sync a removal from a pin the last session lost
 // (native/core/sync/publisher.h: PublishSnapshot::removed_pins).
 inline constexpr char kRemovedPinsPref[] = "crescent.removed_pins";
@@ -76,6 +78,17 @@ inline bool HasSpaceID(const base::DictValue& data, std::string_view id) {
 // until the person renames it, gives it an icon, or puts a pin or a folder in it (phone_sync_collect.cc), so that a Mac that joins an empty Profile does not make it a Space on every computer.
 inline constexpr char kSpaceStandInKey[] = "standin";
 inline bool IsStandInSpaceRecord(const base::DictValue& record) { return record.FindBool(kSpaceStandInKey).value_or(false); }
+// Whether `id` names a stand-in of the registry `data`.
+inline bool IsStandInSpaceId(const base::DictValue& data, std::string_view id) {
+  const base::ListValue* spaces = data.FindList("spaces");
+  if (!spaces) return false;
+  for (const base::Value& value : *spaces) {
+    const base::DictValue* record = value.GetIfDict();
+    const std::string* found = record ? record->FindString("id") : nullptr;
+    if (found && *found == id) return IsStandInSpaceRecord(*record);
+  }
+  return false;
+}
 // The Hub's id of a Space that a link bound to the Hub's own (the starter Space that became the Hub Profile's first): kept in the Space's own record, so that ids.json lost does not leave the Space doubled. Exact
 // only: used when the id is the live Space of the Hub's own Profile, never by name or address. A reader that does not know the key (an older version, a copied folder) ignores it, as it does "standin".
 inline constexpr char kSpaceHubIdKey[] = "hub_id";

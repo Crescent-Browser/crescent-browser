@@ -1112,7 +1112,7 @@ executable("phone_sync_smoke") {
 # (the out-of-line members of the rules the "On your other computers" section needs) is here because the browser view and other_computers_smoke both depend on this set.
 source_set("phone_sync_collect") {
   sources = [ "phone_sync_collect.cc", "phone_sync_collect.h", "profile_node_name.h", "held_folders.h", "hub_link_policy.h", "mac_sync_policy.h", "other_computers_rules.cc", "other_computers_rules.h", "phone_sync_files.h", "phone_sync_gate.h", "phone_sync_snooze.h", "phone_sync_strip.h", "profile_id_file.h" ]
-  deps = [ ":onboarding_public" ]
+  deps = [ ":core", ":onboarding_public" ]  # (core: imported_state.h, whether an import has pages that are not pins yet)
   public_deps = [ ":sync_core", "//base" ]
 }
 executable("phone_sync_collect_smoke") {
