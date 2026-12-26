@@ -1,11 +1,14 @@
 // Copyright 2026 Crescent Authors. MIT License.
 // Every Profile in a Crescent Cloud library (docs/plans/all-profiles-sync.md): the real browser as a computer that joined, the real sync Worker (packages/cloud/worker) under Miniflare, and another computer of the
 // same account (native/core/sync/tools/hosted_replica.cc) that founded the library, lets the browser in, makes changes and reads what arrived. The accounts service is played by this file. Everything is on loopback.
+//   0. The browser founds a library of its own, with a second Profile here that is closed: that one is in the library too, with its pins, and no window of it was ever opened.
 //   1. The browser signs in on Welcome, joins and gets both Profiles of the library; a Profile that was here before stays only on this computer.
 //   2. A start with a window of the second Profile only: changes go both ways, also one that the account's Profile made just before it was closed, and nothing else in the library changes.
-//   3. "Sync this Profile" puts the Profile that was here before in the library, with its Spaces, folders and pins, also when it is itself the Profile the account is signed in on.
+//   3. "Sync this Profile" puts the Profile that was here before in the library, with its Spaces, folders and pins, also when it is signed in to the account itself, as the account's first Profile still is.
+//   4. The other computer removes this one: it is signed out in every Profile, open or not, and nothing but a sign-in by a person brings it back: no start, no crash, no session that was saved before. A page
+//      that was shown to the other computer as an open tab, and pinned after the removal, is a pin on both once this computer is back.
 // macOS only, throwaway data. The Worker's own packages have to be there (npm ci in packages/cloud/worker).
-// Usage: node tools/chromium-all-profiles-cloud-qa.mjs <browser binary> --replica <crescent_hosted_replica binary>
+// Usage: node tools/chromium-all-profiles-cloud-qa.mjs <browser binary> --replica <crescent_hosted_replica binary> [--only founding|joined]
 import {execFileSync, spawn} from 'node:child_process';
 import {createHash, randomUUID, X509Certificate} from 'node:crypto';
 import {mkdtemp, mkdir, readFile, readdir, rm, writeFile} from 'node:fs/promises';
@@ -34,11 +37,12 @@ const waited = async (f, ms) => { const t0 = Date.now(); for (;;) { if (await Pr
 const until = async (f, why, ms = 90000) => { const t0 = Date.now(); for (;;) { const v = await Promise.resolve().then(f).catch(() => null); if (v) return v; if (Date.now() - t0 > ms) throw Error('Timed out: ' + why); await pause(500); } };
 const took = s => s === null ? 'never' : s + ' s';
 
-const ACCOUNTS = 'accounts-dev.crescentbrowser.com', SYNC = 'sync-dev.crescentbrowser.com', syncOrigin = 'https://' + SYNC;
+const only = process.argv.includes('--only') ? process.argv[process.argv.indexOf('--only') + 1] : '';
+const ACCOUNTS = 'accounts-dev.crescentbrowser.com', SYNC = 'sync-dev.crescentbrowser.com', PAGES = 'pages.example.test', syncOrigin = 'https://' + SYNC;
 const user = {id: 'acct-cloud-qa', email: 'cloud-qa@example.invalid', emailVerified: true, name: 'Cloud QA', hostedAccess: 'active', plan: 'cloud'}, token = 'sessionTokenCloudQa1234567890';
 const dir = await mkdtemp(join(tmpdir(), 'crescent-all-profiles-cloud-'));
-const profileDir = join(dir, 'profile'), files = {trace: join(dir, 'trace.jsonl'), edits: join(dir, 'edits.json')};
-let mf, server, driver, browser;
+const files = {trace: join(dir, 'trace.jsonl'), edits: join(dir, 'edits.json')};
+let mf, server, driver, browser, profileDir = join(dir, 'profile');
 
 // ---- the Worker ----
 async function startWorker() {
@@ -58,9 +62,9 @@ const toWorker = (method, target, headers, body) => mf.dispatchFetch(syncOrigin 
   headers: {...Object.fromEntries(Object.entries(headers).filter(([name]) => name.toLowerCase().startsWith('crescent-'))), ...(body?.length ? {'Content-Type': headers['content-type'] ?? 'application/json'} : {})}});
 
 // ---- the other computer ----
-let turn = Promise.resolve();
+let turn = Promise.resolve(), client = 'other';
 const other = command => turn = turn.catch(() => {}).then(async () => {
-  driver.child.stdin.write(JSON.stringify({client: 'other', ...command}) + '\n');
+  driver.child.stdin.write(JSON.stringify({client, ...command}) + '\n');
   for (;;) {
     const {value, done} = await driver.lines.next();
     if (done) throw Error('The other computer stopped');
@@ -86,7 +90,7 @@ const changes = (was, now) => [...new Set([...was.keys(), ...now.keys()])].filte
 
 // ---- the accounts service ----
 const enrollments = new Map();
-let grant;
+let grant, found;  // (`found`: makes the vault of a founder; set while the browser is the one that founds the library)
 async function answerAccounts(req, res, body) {
   const json = (value, status = 200) => res.writeHead(status, {'Content-Type': 'application/json', 'Cache-Control': 'no-store'}).end(JSON.stringify(value));
   const path = new URL(req.url, 'https://' + ACCOUNTS).pathname;
@@ -95,9 +99,11 @@ async function answerAccounts(req, res, body) {
   if (req.headers.authorization !== 'Bearer ' + token) return json({error: 'unauthorized'}, 401);
   if (path === '/api/auth/get-session') return json({session: {id: 'qa'}, user});
   if (path === '/api/billing') return json({plan: 'cloud', subscription: {status: 'active'}});
+  if (path === '/api/hub-setup' && !grant) return json({role: 'none', ready: false, initialized: false});
   if (path === '/api/hub-setup') return json({role: 'client', hosting: 'cloud', relationship: 'qa-cloud-relationship', ready: true, initialized: true});
   if (path === '/api/link') return json({requests: []});
-  if (path === '/api/hosted-hub') return json(grant);
+  if (path === '/api/hosted-hub' && req.method === 'POST' && found && !grant) grant = await found(JSON.parse(body));
+  if (path === '/api/hosted-hub') return grant ? json(grant) : json({error: 'not_found'}, 404);
   if (path === '/api/hosted-hub/enroll' && req.method === 'POST') {
     const id = randomUUID(), asked = JSON.parse(body);
     enrollments.set(id, {state: 'pending'});
@@ -105,7 +111,12 @@ async function answerAccounts(req, res, body) {
     enrollments.set(id, approval.ok ? {state: 'ready', expiresAt: Date.now() + 600000, record: approval.record, membership: approval.membership} : {state: 'refused', error: approval.error});
     return json({id});
   }
-  if (path === '/api/hosted-hub/enroll') return json({requests: []});
+  if (path === '/api/hosted-hub/enroll') return json({requests: [...enrollments].filter(([, one]) => one.state === 'pending' && one.device).map(([id, one]) => ({id, device: one.device, publicKey: one.publicKey}))});
+  if (path.startsWith('/api/hosted-hub/enroll/') && req.method === 'PUT') {
+    const {record: approval, membership} = JSON.parse(body);
+    enrollments.set(path.split('/').at(-1), {state: 'ready', expiresAt: Date.now() + 600000, record: approval, membership});
+    return json({ok: true});
+  }
   if (path.startsWith('/api/hosted-hub/enroll/')) { const one = enrollments.get(path.split('/').at(-1)); return one ? json(one) : json({error: 'not_found'}, 404); }
   return json({error: 'not_found'}, 404);
 }
@@ -116,7 +127,7 @@ async function start(folder, addresses = ['about:blank']) {
   await rm(join(profileDir, 'DevToolsActivePort'), {force: true});
   await rm(files.trace, {force: true});
   browser = launchTestBrowser(binary, profileDir, null, folder, [`--crescent-accounts-origin=https://${ACCOUNTS}`, '--crescent-mac-sync-qa=' + files.trace, '--crescent-mac-sync-qa-edits=' + files.edits, '--headless=new', ...hostFlags,
-    '--no-proxy-server', '--crescent-allow-welcome-tab', '--disable-features=SystemNotifications,MacAppCodeSignClone', `--crescent-import-source-root=${join(dir, 'sources')}`], addresses);
+    '--no-proxy-server', '--crescent-allow-welcome-tab', `--crescent-config-dir=${join(dir, 'config')}`, '--disable-features=SystemNotifications,MacAppCodeSignClone', `--crescent-import-source-root=${join(dir, 'sources')}`], addresses);
 }
 const debuggerAt = async () => (await until(async () => { const text = await readFile(join(profileDir, 'DevToolsActivePort'), 'utf8'); return text.includes('\n') && text; }, 'the debugger')).trim().split('\n');
 async function withBrowser(run) { const [port, path] = await debuggerAt(); const cdp = await connectCDP(`ws://127.0.0.1:${port}${path}`); try { return await run(cdp); } finally { cdp.close(); } }
@@ -140,13 +151,45 @@ async function edit(list, answer) {
 }
 const prefs = async folder => JSON.parse(await readFile(join(profileDir, folder, 'Preferences'), 'utf8').catch(() => '{}'));
 const writePrefs = async (folder, change) => { const p = await prefs(folder); p.crescent ??= {}; change(p.crescent); await writeFile(join(profileDir, folder, 'Preferences'), JSON.stringify(p)); };
+const finishWelcome = async folders => {
+  for (const folder of folders) await writePrefs(folder, c => { c.onboarding = {...c.onboarding, completed: true}; });
+  const path = join(profileDir, 'Local State'), local = JSON.parse(await readFile(path, 'utf8'));
+  delete local.crescent?.first_run_pending;
+  await writeFile(path, JSON.stringify(local));
+};
 const kept = async folder => ((await prefs(folder)).crescent?.kept_pins ?? []).map(p => p.url);
+// The browser's own command, on Ctrl+Shift and a function key (chromium-crash-fixture.mjs: the command, the Windows key code, the macOS key code).
+const PIN = [35013, 'F11', 122, 103];
+async function bindPinKey() {
+  const state = await localState();
+  state.crescent.shortcut_overrides = {version: 2, bindings: {[PIN[0]]: {key: PIN[2], modifiers: 2 | 4, priority: 'browser'}}};
+  delete state.crescent.shortcut_overrides_moved;
+  await writeFile(join(profileDir, 'Local State'), JSON.stringify(state));
+}
+async function pressPin(url) {
+  const page = await until(async () => (await targets()).find(t => t.url === url), 'the page ' + url, 30000), cdp = await connectCDP(page.webSocketDebuggerUrl);
+  for (const type of ['rawKeyDown', 'keyUp']) cdp.send('Input.dispatchKeyEvent', {type, modifiers: 2 | 8, windowsVirtualKeyCode: PIN[2], nativeVirtualKeyCode: PIN[3], key: PIN[1], code: PIN[1]}).catch(() => {});
+  await pause(700);
+  cdp.close();
+}
 const pinIn = async (folder, url) => writePrefs(folder, c => { c.kept_pins = [...(c.kept_pins ?? []), {id: randomUUID(), url, title: 'Made here', space: c.workspace_registry.spaces[0].id}]; });
+
+async function signIn() {
+  await withBrowser(cdp => cdp.send('Target.createTarget', {url: 'chrome://crescent-welcome/'}));
+  await until(() => inWelcome(`!!document.getElementById('setup-email-address')`), 'Welcome');
+  await inWelcome(`document.getElementById('setup-open-email')?.click()`); await pause(800);
+  await inWelcome(`(() => { document.getElementById('setup-email-address').value = ${JSON.stringify(user.email)}; document.getElementById('setup-password').value = 'synthetic-password'; document.getElementById('setup-email').requestSubmit(); })()`);
+}
+const sessionFile = folder => join(profileDir, folder, 'Crescent Cloud', 'session');
+const signedIn = async () => { const out = []; for (const name of await readdir(profileDir)) if (await readFile(sessionFile(name)).then(() => true, () => false)) out.push(name); return out; };
+const localState = async () => JSON.parse(await readFile(join(profileDir, 'Local State'), 'utf8'));
+// The computers of the library, without the other one of this test.
+const members = async () => { must(await other({do: 'pull'}), 'the other computer reads'); const status = await other({do: 'call', action: 'status', args: '{}'}); return (status.members ?? []).filter(m => m.device !== status.device && ['member', 'founder'].includes(m.role)).map(m => m.device); };
 
 try {
   await mkdir(profileDir, {recursive: true, mode: 0o700}); await mkdir(join(dir, 'sources'));
   const rpc = await startWorker();
-  execFileSync('openssl', ['req', '-x509', '-nodes', '-newkey', 'rsa:2048', '-keyout', join(dir, 'key.pem'), '-out', join(dir, 'cert.pem'), '-days', '1', '-subj', '/CN=' + ACCOUNTS, '-addext', `subjectAltName=DNS:${ACCOUNTS},DNS:${SYNC}`], {stdio: 'ignore'});
+  execFileSync('openssl', ['req', '-x509', '-nodes', '-newkey', 'rsa:2048', '-keyout', join(dir, 'key.pem'), '-out', join(dir, 'cert.pem'), '-days', '1', '-subj', '/CN=' + ACCOUNTS, '-addext', `subjectAltName=DNS:${ACCOUNTS},DNS:${SYNC},DNS:${PAGES}`], {stdio: 'ignore'});
   const key = await readFile(join(dir, 'key.pem')), cert = await readFile(join(dir, 'cert.pem'));
   const asked = new Map();
   server = createServer({key, cert}, async (req, res) => {
@@ -155,6 +198,7 @@ try {
     asked.set(what, (asked.get(what) ?? 0) + 1);
     try {
       if (req.headers.host === ACCOUNTS) return await answerAccounts(req, res, body.toString());
+      if (req.headers.host === PAGES) return res.writeHead(200, {'Content-Type': 'text/html'}).end('<title>A page</title><p>A page.</p>');
       if (req.headers.host !== SYNC) return res.writeHead(404).end();
       const answer = await toWorker(req.method, req.url, req.headers, body);
       const headers = Object.fromEntries([...answer.headers].filter(([name]) => !['content-encoding', 'content-length', 'transfer-encoding', 'connection'].includes(name)));
@@ -163,16 +207,68 @@ try {
   });
   await new Promise(ok => server.listen(0, '127.0.0.1', ok));
   const at = '127.0.0.1:' + server.address().port;
-  hostFlags = [onlyLocalHosts([`MAP ${ACCOUNTS} ${at}`, `MAP ${SYNC} ${at}`]), '--ignore-certificate-errors-spki-list=' + createHash('sha256').update(new X509Certificate(cert).publicKey.export({type: 'spki', format: 'der'})).digest('base64')];
+  hostFlags = [onlyLocalHosts([`MAP ${ACCOUNTS} ${at}`, `MAP ${SYNC} ${at}`, `MAP ${PAGES} ${at}`]), '--ignore-certificate-errors-spki-list=' + createHash('sha256').update(new X509Certificate(cert).publicKey.export({type: 'spki', format: 'der'})).digest('base64')];
   const child = spawn(replicaBinary, [], {stdio: ['pipe', 'pipe', 'inherit']});
   driver = {child, lines: createInterface({input: child.stdout})[Symbol.asyncIterator]()};
+
+  // ---- 0. the browser founds a library, and its second Profile stays closed ----
+  const paid = () => ({revision: 1, plan: 'cloud', interval: 'month', state: 'active', paidThrough: Date.now() + 86400000});
+  if (only !== 'joined') {
+    client = 'second'; profileDir = join(dir, 'founder');
+    await mkdir(profileDir, {recursive: true, mode: 0o700});
+    found = async ({record: founding}) => {
+      const made = await rpc('provision', {accountId: user.id, vault: founding.vault, founder: founding.device, entitlement: paid()});
+      if (!made.ok) throw Error('no vault: ' + JSON.stringify(made));
+      return {vault: made.vault, hubPublicKey: made.hubPublicKey};
+    };
+    const CLOSED = 'Profile 7', pins = [0, 1, 2].map(i => `https://example.com/closed/${i}`);
+    await start(CLOSED); await pause(9000); await quit();
+    await writePrefs(CLOSED, c => { c.onboarding = {...c.onboarding, completed: true}; });
+    for (const url of pins) await pinIn(CLOSED, url);
+    await start('Default');
+    await debuggerAt(); await pause(3000);
+    await signIn();
+    // (The plan is there already, so what the checkout page does once it is active is asked for here: the library on Crescent Cloud.)
+    let said;
+    const made = await waited(async () => {
+      said = await inWelcome(`new Promise(done => { const id = 'qa-' + Math.random(), was = cr.webUIResponse; cr.webUIResponse = (...args) => args[0] === id ? (cr.webUIResponse = was, done(args[2]?.state)) : was(...args); chrome.send('accountSetup', [id, 'cloud']); })`);
+      return ['cloudReady', 'host'].includes(said);
+    }, 90000);
+    record('[founding] the browser makes the account\'s library on Crescent Cloud', made !== null && !!grant, `${took(made)}, ${said}`);
+    if (!grant) throw Error('no library was made: ' + said);
+    // Another computer of the account asks to join, and the browser lets it in.
+    const identity = await hosted('prepare'), id = randomUUID();
+    await hosted('bind', grant);
+    enrollments.set(id, {state: 'pending', device: identity.device, publicKey: identity.publicKey});
+    const let_in = await waited(async () => enrollments.get(id).state === 'ready', 120000);
+    record('[founding] it lets another computer in', let_in !== null, took(let_in));
+    must(await other({do: 'hosted', action: 'accept', args: enrollments.get(id)}), 'the other computer joins');
+    await quit();
+    await finishWelcome(['Default']);  // (while Welcome is open the browser adds no other Profile)
+    await start('Default');
+    const has = await waited(async () => { const list = await urls(); return pins.every(url => list.includes(url)); }, 120000);
+    const pages = (await withBrowser(cdp => cdp.send('Target.getTargets'))).targetInfos.filter(t => t.type === 'page'), profiles = new Set(pages.map(t => t.browserContextId));
+    record('[founding] the pins of the second Profile are in the library', has !== null, `${took(has)}, ${JSON.stringify((await events()).filter(e => String(e.event).startsWith('library-')))}`);
+    record('[founding] and no window of it was opened: every page is the first Profile\'s', pages.length > 0 && profiles.size === 1, `${pages.length} pages of ${profiles.size} Profile`);
+    const nodes = await tree(), names = [...nodes.values()].filter(n => n.type === 'profile').map(n => n.meta?.name);
+    record('[founding] each Profile is there once', names.length === 2, names.join(', '));
+    // What is changed on disk while it is closed goes too, at the next start of the other Profile.
+    await pause(15000); await quit();
+    await pinIn(CLOSED, 'https://example.com/closed/later');
+    await start('Default');
+    const later = await waited(async () => (await urls()).includes('https://example.com/closed/later'), 120000);
+    record('[founding] and what is added in it later is sent with no window too', later !== null, took(later));
+    await quit();
+    found = grant = undefined; enrollments.clear(); client = 'other'; profileDir = join(dir, 'profile');
+  }
+  if (only === 'founding') throw {done: true};
 
   // The library: two Profiles, a Space each with a folder and eight pins.
   const H = [randomUUID(), randomUUID()];
   const lib = H.map(p => ({space: `${p}_${randomUUID()}`, folder: `${p}_${randomUUID()}`, pins: Array.from({length: 8}, () => `${p}_${randomUUID()}`)}));
   {
     const identity = await hosted('prepare', {founder: true});
-    grant = await rpc('provision', {accountId: user.id, vault: identity.vault, founder: identity.device, entitlement: {revision: 1, plan: 'cloud', interval: 'month', state: 'active', paidThrough: Date.now() + 86400000}});
+    grant = await rpc('provision', {accountId: user.id, vault: identity.vault, founder: identity.device, entitlement: paid()});
     if (!grant.ok) throw Error('no vault: ' + JSON.stringify(grant));
     grant = {vault: grant.vault, hubPublicKey: grant.hubPublicKey};
     await hosted('bind', grant);
@@ -191,10 +287,7 @@ try {
   for (const i of [0, 1, 2]) await pinIn(SIDE, `https://example.com/side/${i}`);
   await start('Default');
   await debuggerAt(); await pause(3000);
-  await withBrowser(cdp => cdp.send('Target.createTarget', {url: 'chrome://crescent-welcome/'}));
-  await until(() => inWelcome(`!!document.getElementById('setup-email-address')`), 'Welcome');
-  await inWelcome(`document.getElementById('setup-open-email')?.click()`); await pause(800);
-  await inWelcome(`(() => { document.getElementById('setup-email-address').value = ${JSON.stringify(user.email)}; document.getElementById('setup-password').value = 'synthetic-password'; document.getElementById('setup-email').requestSubmit(); })()`);
+  await signIn();
   const folderOf = async id => { for (const name of await readdir(profileDir)) if ((name === 'Default' || /^Profile \d+$/.test(name)) && (await prefs(name)).crescent?.profile_id === id) return name; return null; };
   const joined = await waited(async () => { const s = (await events()).filter(e => e.event === 'state').at(-1); return s && lib.every(l => s.nodes.some(n => n.id === l.pins.at(-1))); }, 180000);
   record('signed in on Welcome, let in by the other computer, and the library is here', joined !== null, joined === null ? `welcome: ${await inWelcome(`document.body.dataset.step + ' ' + document.body.innerText.slice(0, 300)`).catch(() => '?')} asked: ${JSON.stringify([...asked])}` : took(joined));
@@ -204,8 +297,7 @@ try {
   record('both Profiles of the library are Profiles here, each with its own pins', work === 'Default' && !!home && (await kept(work)).filter(u => u.startsWith('https://example.com/0/')).length === 8 && (await kept(home)).filter(u => u.startsWith('https://example.com/1/')).length === 8, `${work}, ${home}: ${(await kept(work)).length} and ${home ? (await kept(home)).length : 0} pins`);
   record('nothing of the Profile that was here before is in the library', !(await urls()).some(u => u.includes('/side/')));
   await quit();
-  for (const folder of [work, home]) await writePrefs(folder, c => { c.onboarding = {...c.onboarding, completed: true}; });
-  { const path = join(profileDir, 'Local State'), local = JSON.parse(await readFile(path, 'utf8')); delete local.crescent?.first_run_pending; await writeFile(path, JSON.stringify(local)); }
+  await finishWelcome([work, home]);
 
   // ---- 2. a window of the second Profile only ----
   const before = await shape();
@@ -229,19 +321,19 @@ try {
     record('nothing else in the library changed', made.length === 3 && expected.every(u => made.some(c => c.includes('nothing -> ') && c.includes(u))), made.join(' ; ').slice(0, 600) || 'nothing');
   }
 
-  // ---- 3. Sync this Profile, for a Profile that was here before and is now the one the account is signed in on ----
+  // ---- 3. Sync this Profile, for a Profile that was here before and is signed in to the account too ----
   {
     const path = join(profileDir, 'Local State'), local = JSON.parse(await readFile(path, 'utf8'));
     await mkdir(join(profileDir, SIDE, 'Crescent Cloud'), {recursive: true, mode: 0o700});
     await writeFile(join(profileDir, SIDE, 'Crescent Cloud', 'session'), await readFile(join(profileDir, work, 'Crescent Cloud', 'session')), {mode: 0o600});
-    await rm(join(profileDir, work, 'Crescent Cloud'), {recursive: true, force: true});
-    local.crescent.profile_accounts = {[SIDE]: local.crescent.profile_accounts[work]};
+    local.crescent.profile_accounts = {...local.crescent.profile_accounts, [SIDE]: local.crescent.profile_accounts[work]};
     await writeFile(path, JSON.stringify(local));
     const was = await shape();
     await start(SIDE);
+    await edit([{op: 'open-window', profile: work}]).catch(() => {});  // (both Profiles that are signed in to the account are loaded)
     const said = await waited(async () => await settingsSays(SIDE), 90000);
-    await waited(async () => (await listed()).filter(l => l.folder !== SIDE).every(l => l.summary === 'Waiting for a window'), 60000);
-    record('Settings lists it as only on this computer, and the two others as synced and waiting for a window', said !== null && (await settingsSays(SIDE)).summary === 'Only on this computer' && (await listed()).filter(l => l.folder !== SIDE).every(l => l.summary === 'Waiting for a window'), JSON.stringify((await listed()).map(l => [l.folder, l.summary])));
+    await waited(async () => (await listed()).filter(l => l.folder !== SIDE).every(l => ['Synced', 'Updates when you open it'].includes(l.summary)), 60000);
+    record('Settings lists it as only on this computer, and the two others as synced or updated when they are opened', said !== null && (await settingsSays(SIDE)).summary === 'Only on this computer' && (await listed()).filter(l => l.folder !== SIDE).every(l => ['Synced', 'Updates when you open it'].includes(l.summary)), JSON.stringify((await listed()).map(l => [l.folder, l.summary])));
     await pause(30000);
     record('nothing of it is sent before the person asks', changes(was, await shape()).length === 0, changes(was, await shape()).join(' ; ').slice(0, 300));
     const answer = await edit([{op: 'sync-this-profile', profile: SIDE}], 'sync-this-profile');
@@ -251,12 +343,73 @@ try {
     await pause(20000);
     const now = await shape();
     record('what was in the library is as it was', [...was].every(([id, one]) => now.get(id) === one), changes(was, now).filter(c => !c.includes(': nothing ->')).join(' ; ').slice(0, 400));
+    const signed = await signedIn();
     record('and Settings says it is synced', ['Synced', 'Syncing'].includes((await settingsSays(SIDE))?.summary), JSON.stringify((await listed()).map(l => [l.folder, l.summary])));
+    record('both Profiles are still signed in', [work, SIDE].every(f => signed.includes(f)), signed.join(', '));
     record('nothing the other Profiles have is lost here', (await kept(work)).length >= 10 && (await kept(home)).length >= 9, `${(await kept(work)).length} and ${(await kept(home)).length} pins`);
     await quit();
   }
+
+  // ---- 4. the other computer removes this one ----
+  {
+    // A page is open here, and shown to the other computer; one pin is deleted, so that there is a finished deletion to remember.
+    const page = `https://${PAGES}/shown-then-pinned`, gone = 'https://example.com/0/7';
+    await bindPinKey();
+    await start(work, [page]);
+    await waited(async () => (await settingsSays(work))?.summary === 'Synced', 90000);
+    const rowOf = async url => [...(await tree()).values()].find(n => n.content?.url === url && n.parent !== 'trash');
+    const shown = await waited(async () => (await rowOf(page))?.type === 'tab', 90000), row = (await rowOf(page))?.id;
+    record('a page that is open here is shown to the other computer', shown !== null, took(shown));
+    await edit([{op: 'remove', type: 'pin', profile: H[0], id: lib[0].pins[7]}]);
+    record('a pin deleted here is in the Trash there', await waited(async () => (await tree()).get(lib[0].pins[7])?.parent === 'trash', 60000) !== null && !(await kept(work)).includes(gone));
+    const here = await members(), asked = () => enrollments.size, saved = await readFile(sessionFile(SIDE)), before = asked();
+    record('this computer is one of the library\'s', here.length === 1 && (await signedIn()).length === 2, `${here.length} besides the other one`);
+    await other({do: 'revoke', device: here[0]});
+    const out = await waited(async () => (await signedIn()).length === 0, 120000);
+    record('removed: it is signed out in both Profiles that were signed in, the closed one too', out !== null, out === null ? 'still signed in: ' + (await signedIn()).join(', ') : out + ' s');
+    record('and it is written down that it was removed', (await localState()).crescent?.removed_by_hub === user.id, String((await localState()).crescent?.removed_by_hub));
+    await pressPin(page);
+    await pause(45000);  // (another Profile of the account would have been loaded by now)
+    const pins = [await kept(work), await kept(home), await kept(SIDE)].map(list => list.length).join(), pinned = (await prefs(work)).crescent.kept_pins.find(p => p.url === page);
+    record('that page is pinned after the removal, and keeps the id of its open tab', !!pinned && !!row && row.endsWith(pinned.id), `${pinned?.id} ${row}`);
+    record('it does not ask to be let in again', asked() === before && (await members()).length === 0, `${asked() - before} requests`);
+    // A crash, and a session from before the removal that is found again: neither is a sign-in.
+    await browser.stop(); await browser.exited; browser = null; await pause(2000);
+    await mkdir(join(profileDir, SIDE, 'Crescent Cloud'), {recursive: true, mode: 0o700});
+    await writeFile(sessionFile(SIDE), saved, {mode: 0o600});
+    { const local = await localState(); local.crescent.profile_accounts = {...local.crescent.profile_accounts, [SIDE]: user.id}; await writeFile(join(profileDir, 'Local State'), JSON.stringify(local)); }
+    await start(work);
+    await pause(45000);
+    record('nor after a crash, with a session from before in a Profile that is closed', asked() === before && (await members()).length === 0, `${asked() - before} requests`);
+    await quit();
+    await start(SIDE);
+    const ended = await waited(async () => (await signedIn()).length === 0, 60000);
+    record('that session ends when its Profile is opened', ended !== null && asked() === before && (await members()).length === 0, `${took(ended)}, ${asked() - before} requests`);
+    record('nothing in the Profiles was touched', [await kept(work), await kept(home), await kept(SIDE)].map(list => list.length).join() === pins, pins);
+    await quit();
+    // A person signs in.
+    await start(work); await debuggerAt(); await pause(3000);
+    await signIn();
+    const back = await waited(async () => asked() > before && (await members()).length === 1, 120000);
+    record('a sign-in by a person brings it back', back !== null, took(back));
+    await command([{op: 'node.create', id: `${H[0]}_${randomUUID()}`, type: 'pin', parent: lib[0].space, pos: 'r', content: {url: 'https://example.com/after-return', title: 'After the return'}}]);
+    const synced = await waited(async () => (await kept(work)).includes('https://example.com/after-return'), 180000);
+    record('and it syncs again', synced !== null, took(synced));
+    const again = await waited(async () => [...(await tree()).values()].some(n => n.type === 'pin' && n.content?.url === page && n.parent !== 'trash'), 60000);
+    await pause(15000);
+    record('the page that was pinned meanwhile is a pin on both computers, once', again !== null && live(await tree()).filter(n => n.content?.url === page && n.type === 'pin').length === 1 && (await kept(work)).filter(u => u === page).length === 1, `${took(again)}, ${(await kept(work)).filter(u => u === page).length} here`);
+    const finished = async prefix => JSON.parse(await readFile(join(profileDir, (await readdir(profileDir)).find(name => name.startsWith(prefix)), 'removals.json'), 'utf8')).finished;
+    const [then, now] = [await finished('Crescent Retired Client'), await finished('Crescent Sync Client')];
+    record('what has come of the deletions made here is known after the return', then.length > 0 && then.every(id => now.includes(id)), `${then.length} then, ${now.length} now`);
+    record('the pin deleted before the removal stays deleted', !(await kept(work)).includes(gone) && !(await urls()).includes(gone));
+    await quit();
+    await start(work);
+    await pause(20000);
+    record('and stays signed in at the next start', (await signedIn()).includes(work), (await signedIn()).join(', '));
+    await quit();
+  }
 } catch (error) {
-  record('the run', false, error.stack);
+  if (!error.done) record('the run', false, error.stack);
 } finally {
   await browser?.stop().catch(() => {});
   driver?.child.kill();

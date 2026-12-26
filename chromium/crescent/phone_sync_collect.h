@@ -141,6 +141,8 @@ struct CollectedProfile {
   std::set<std::string> removed_pins;
   // The deletions the person made here that sync has not finished with (crescent/removal_markers.h), those of pins not yet written included. Read for a Profile with a window or not.
   std::vector<crescent::removals::Marker> markers;
+  // What its preferences say of themselves (kSyncMarksPref): whether they and the record are of one time (PublishSnapshot::stamps).
+  crescent::sync::ProfileStamp stamp;
   // Read from the Profile's preferences with no window open (the folders and the kept pins), so that a send may speak for it (PublishSnapshot::windowless). Set only for a Profile with a Space, whose kept list
   // is there; `kept_read` is what a Preferences file gave, which the browser turns into `pins` (the loaded read fills `pins` itself).
   bool windowless_read = false;
@@ -221,17 +223,27 @@ class NodeIds {
   bool SetUnrecovered(std::set<std::string> profiles) {
     if (profiles == unrecovered_) return false;
     unrecovered_ = std::move(profiles);
-    ++revision_;
+    Changed();
     return true;
   }
 
   bool empty() const { return hub_of_.empty(); }
   size_t size() const { return hub_of_.size(); }
   uint64_t revision() const { return revision_; }  // changes whenever an id is added: the text is to be kept again
+  // Kept with the ids, one higher with every change of them. The record notes the one it was written with (PublishSnapshot::ids_number): a file with a lower one is an old copy, and no better than none.
+  uint64_t number() const { return number_; }
+  // They were lost and have been made again: from now on they are newer than the record that says so, or each read would take them for an old copy again. True when that changed them.
+  bool Outgrow(uint64_t record_number) {
+    if (number_ >= record_number) return false;
+    number_ = record_number;
+    Changed();
+    return true;
+  }
 
  private:
   void Bind(const std::string& key, const std::string& hub_id);
-  uint64_t revision_ = 0;
+  void Changed() { ++revision_; ++number_; }
+  uint64_t revision_ = 0, number_ = 0;
   bool lost_ = false;
   std::set<std::string> unrecovered_;
   std::map<std::string, std::string> hub_of_;  // "<profile>_<raw>" -> the Hub's id, only where they differ
@@ -360,6 +372,11 @@ void SetOpenTabFields(const ShareSettings& settings, crescent::sync::PublishSnap
 // and a person browsing steadily is sent once they pause), and so is this computer's name and whether it shares; when a tab was last in front is not in it.
 // `with_open_tabs` false leaves out everything of the open tabs too: what is left is the library (Profiles, Spaces, folders, pins, deletions).
 uint64_t SnapshotKey(const crescent::sync::PublishSnapshot& snapshot, bool with_pin_titles = true, bool with_open_tabs = true);
+// The library of each Profile a snapshot speaks for, as one number: its Spaces, folders and pins, their order and places, and what was deleted. Not the titles of pages nor the open tabs: those change all the time, and
+// are nothing a person waits for. What Settings tells of a Profile ("Synced", "Syncing") rests on it.
+std::map<std::string, uint64_t> LibraryKeys(const crescent::sync::PublishSnapshot& snapshot);
+// The Profiles of `now` whose library is not the one that was last sent.
+std::set<std::string> UnsentLibraries(const std::map<std::string, uint64_t>& now, const std::map<std::string, uint64_t>& sent);
 
 // A Space moved to another Profile, as the ids say (crescent/space_menu.cc): the Hub's id of each node stays, so that the move is a move and not a Space closed in one Profile and made in
 // another (docs/plans/profile-delete-and-snooze-integration.md, step 2). The ids of the receiving Profile are the browser's own (a Space and folders keep theirs unless taken there; the
@@ -430,8 +447,14 @@ std::map<std::string, std::set<std::string>> UnboundMarkedThings();
 // Ids lost: a Space whose own record names the Hub's Space it was bound to (workspace_registry.h: kSpaceHubIdKey) is bound to it again, when the Hub still has that Space live under the Profile and nothing else is bound to it.
 // Exact only. True when anything was bound.
 bool RestoreSpaceBindings(NodeIds& ids, const std::map<std::string, crescent::sync::HubNode>& hub);
-// Whether a record that has things of the Profiles this computer speaks for, with no ids.json to say which is which: the ids are then taken for lost, and nothing is sent until RecoverLostIds has looked.
-bool RecordHasThings(const std::string& record);
+// Whether the ids that were read cannot be trusted, so that they are made again before anything is sent (NodeIds::lost): there is no file, or none that can be read (`ids` null or `missing`), or it is an older copy than
+// the record was written with. With no file, only when there is something they were for: a record that has things, or (`linked`) a Profile that belongs to the library already. The first time there is nothing to lose.
+bool IdsAreLost(const NodeIds* ids, bool missing, const std::string& record, bool linked);
+// A Profile's marks as its preferences keep them (kSyncMarksPref).
+crescent::sync::ProfileStamp StampFromPref(const base::DictValue& marks);
+base::DictValue StampToPref(const crescent::sync::ProfileStamp& stamp);
+// The marks a record was made with, by Profile (publisher.h: Published::Entry::made_with).
+std::map<std::string, std::string> RecordMarks(const std::string& record);
 
 // Each node of the snapshot -> the Profile it is in (walking up through folders and Favorites lists), for telling whose a node was.
 std::map<std::string, std::string> ProfilesOfNodes(const crescent::sync::PublishSnapshot& snapshot);
@@ -488,14 +511,6 @@ inline std::set<std::string> WindowedCovered(const crescent::sync::PublishSnapsh
     if (!snapshot.windowless.contains(id)) windowed.insert(id);
   }
   return windowed;
-}
-
-// The Profiles of a snapshot that no window reads (read from their preferences, or only listed). Until the ids were looked at with them (RecoverIdsByProfile), nothing of them is sent.
-inline std::set<std::string> NotFromAWindow(const crescent::sync::PublishSnapshot& snapshot) {
-  std::set<std::string> out;
-  for (const crescent::sync::PublishNode& node : snapshot.nodes)
-    if (node.type == "profile" && (!snapshot.covered.contains(node.id) || snapshot.windowless.contains(node.id))) out.insert(node.id);
-  return out;
 }
 
 // For a send: a Profile that has a window but was not reached by an apply round since it can be read (`applied`: the Profiles that were) may be behind the Hub, like one with no window, so it is sent for by the

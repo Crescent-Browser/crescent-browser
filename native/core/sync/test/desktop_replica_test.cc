@@ -1472,13 +1472,18 @@ void HostedVault() {
     DesktopReplica wrong(std::move(elsewhere));
     CHECK_TEST(Str(wrong.Open(), "error") == "RELATIONSHIP_MISMATCH");
   }
-  const Json extra_profile = Object({{"local", "Profile 2"}, {"profile", "profile2"}, {"name", "Extra Profile"}});
+  const Json extra_profile = Object({{"local", "Profile 2"}, {"profile", "profile2"}, {"name", "Extra Profile"}, {"mark", "stretch.3"}});
   offline = true;
   CHECK_TEST(True(joining.Hosted("addProfile", extra_profile), "queued"));
   CHECK_TEST(joining.LinkedProfiles().size() == 1);
   offline = false;
   CHECK_TEST(True(joining.Hosted("addProfile", extra_profile)));
   CHECK_TEST(joining.LinkedProfiles().size() == 2);
+  // It is new in the library, and the link says with which mark of its lists, until the record has that. Linked again later it is not new.
+  CHECK_TEST(joining.LinkedProfiles().back().mark == "stretch.3" && joining.LinkedProfiles().front().mark.empty());
+  CHECK_TEST(True(joining.LinkNoted("profile2")) && joining.LinkedProfiles().size() == 2 && joining.LinkedProfiles().back().mark.empty() && joining.LinkedProfiles().back().local == "Profile 2");
+  CHECK_TEST(True(joining.UnlinkProfile("Profile 2")) && joining.LinkedProfiles().size() == 1);
+  CHECK_TEST(True(joining.Hosted("addProfile", extra_profile)) && joining.LinkedProfiles().size() == 2 && joining.LinkedProfiles().back().mark.empty());
   CHECK_TEST(!True(joining.Hosted("addProfile", Object({{"local", "Profile 3"}, {"profile", "profile2"}, {"name", "Other"}}))));
   auto extra_command = Object({{"id", "extra-profile-space"}, {"actor", Object({{"type", "user"}})}});
   Json space = Json::MakeArray();

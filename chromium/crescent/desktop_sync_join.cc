@@ -39,6 +39,7 @@
 #if BUILDFLAG(IS_MAC)
 #include "crescent/mac_sync.h"
 #include "crescent/mac_sync_policy.h"
+#include "crescent/removal_ledger.h"
 #include "crescent/sync_replica_service.h"
 #include "crescent/vpn_route.h"
 #include "crescent/wifi_info.h"
@@ -425,6 +426,9 @@ void DesktopSyncJoin::SetAsideRevoked(base::OnceCallback<void(bool)> done, std::
         // The Profiles the person chose to keep on this Mac only (MacSync: kept-apart.json) stay kept apart: joining again does not ask about them a second time.
         const base::FilePath kept_apart = to.AppendASCII("kept-apart.json");
         if (base::PathExists(kept_apart) && base::CreateDirectory(next)) base::CopyFile(kept_apart, next.AppendASCII("kept-apart.json"));
+        // What has come of the deletions made here (removals.json) goes too: a Profile that was closed all the while still has the markers of the ones that are done, and those must not count again.
+        const base::FilePath removals = to.AppendASCII(kRemovalsFile);
+        if (base::PathExists(removals) && base::CreateDirectory(next)) base::CopyFile(removals, next.AppendASCII(kRemovalsFile));
         // The Profiles made for the Hub's library that were not linked yet (pending-links.json, the same two keys) are the same kind of pair, so they go too.
         base::ListValue pairs;
         if (const auto kept = base::JSONReader::ReadDict(relink_text, base::JSON_PARSE_RFC)) {

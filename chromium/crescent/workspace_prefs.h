@@ -72,6 +72,9 @@ inline constexpr char kHostedKeptHubPref[] = "crescent.hosted_kept_hub";
 // Local State: the account (the service's id, never the email) whose Hub Mac removed this Mac and signed it out (mac_sync_policy.h: StepForRemovedMac). While it names the account that signs in
 // again, that sign-in joins the Hub again as a new Mac; it is cleared when that join has begun, or when another account signs in. Empty otherwise.
 inline constexpr char kRemovedByHubPref[] = "crescent.removed_by_hub";
+// Local State: the Profiles (their folders) in which a person has signed in to that account since. Only one of these may put this computer back in the library, and only their sessions of the account are used: one that
+// was saved before the removal is ended wherever it is found (CloudAccount::OnLoaded), whatever restarted or loaded the Profile.
+inline constexpr char kSignedInAfterRemovalPref[] = "crescent.signed_in_after_removal";
 // Local State: {Profile folder name: Crescent account id} for the Profiles signed in to an account (the service's id, never the email, never a token). It is read without loading or decrypting a
 // session, so a Profile that is closed (unloaded) is still known to be signed in to the same account (cloud_account_policy.h: CountSameAccountSessions). Written when a Profile signs in
 // or its session is checked, removed when it signs out.
@@ -79,6 +82,8 @@ inline constexpr char kProfileAccountsPref[] = "crescent.profile_accounts";
 // Local State: {Profile folder name: [Crescent account ids]}: every account the Profile has been signed in to since it was last put in a library here, and kept when it signs out. A Profile that was signed in
 // to another account than the library's is no longer that library's (cloud_account_policy.h: FoldersSignedInElsewhere). Emptied when the person adds the Profile to a library.
 inline constexpr char kProfileAccountsSincePref[] = "crescent.profile_accounts_since_link";
+// On the Hub's own computer: the folders whose notice about that was dismissed (mac_sync.h: HostNotices). A joined computer keeps its notices with the sync data.
+inline constexpr char kSignedInElsewhereSeenPref[] = "crescent.signed_in_elsewhere_seen";
 // Local State: the first pull of a Mac that joined a Hub in Welcome (first_pull_policy.h: Serialize), as text. The snapshot's journal cursor, the Hub's own Profile id, the ids of the other Hub Profiles this
 // Mac makes Profiles for, the Profile each was made as, the first-join marker, and how far each target was durably applied. Ids, folder names and numbers only. Empty when no pull was begun. While it says
 // "pending" the first-run window is held on the pull screen and no browser window shows; a restart brings the screen back.
@@ -129,8 +134,10 @@ inline void RegisterSetupAndMovePrefs(PrefRegistrySimple* registry) {
   registry->RegisterDictionaryPref(kAccountReplicasPref);
   registry->RegisterStringPref(kHubOwnerPref, "");
   registry->RegisterStringPref(kRemovedByHubPref, "");
+  registry->RegisterDictionaryPref(kSignedInAfterRemovalPref);
   registry->RegisterDictionaryPref(kProfileAccountsPref);
   registry->RegisterDictionaryPref(kProfileAccountsSincePref);
+  registry->RegisterDictionaryPref(kSignedInElsewhereSeenPref);
   registry->RegisterStringPref(kFirstPullPref, "");
   registry->RegisterStringPref(kFirstPullWaitingPref, "");
   registry->RegisterDictionaryPref(kLibraryProfilesPref);
@@ -162,6 +169,7 @@ inline void RegisterWorkspacePrefs(PrefRegistrySimple* registry) {
   registry->RegisterStringPref(kProfileTrashedSpacePref, "");
   registry->RegisterDictionaryPref(kSidebarFoldersPref);
   registry->RegisterListPref(kKeptPinsPref);
+  registry->RegisterDictionaryPref(kSyncMarksPref);
   registry->RegisterListPref(kRemovedPinsPref);
   registry->RegisterListPref(kRemovalMarkersPref);
   registry->RegisterDictionaryPref(kSplitWidthsPref);

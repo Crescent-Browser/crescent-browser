@@ -561,6 +561,7 @@ void MassRemovals() {
 // B4/B6: notices, the look gap, wake sources and the long poll.
 void Phase_B_Rules() {
   Check(LookGapMs(0) == kLookEveryMs && LookGapMs(10) == kLookEveryMs && LookGapMs(80) == 8000 && LookGapMs(400) == 40000 && LookGapMs(-5) == kLookEveryMs, "the look gap is 100 times what a look costs, never under 5 s");
+  Check(LookGapMs(599) < kMaxLookGapMs && LookGapMs(3600) == kMaxLookGapMs && kMaxLookGapMs == 60000, "and never over a minute, whatever one look cost");
   Check(EffectOf(Wake::kLongPoll).pull_now && !EffectOf(Wake::kLongPoll).clear_backoff, "the long poll asks for a pull and keeps the back-off");
   Check(EffectOf(Wake::kNetworkChange).clear_backoff && EffectOf(Wake::kResume).clear_backoff && EffectOf(Wake::kResume).pull_now, "a network change and a wake forget the back-off");
   WatchFacts w;
@@ -816,8 +817,8 @@ void RemovedRejoinAndKeep() {
 // 2026-12-06 owner decision: the Hub is the single source of truth for an account (docs/design/mac-to-mac-sync.md, "Leaving the Hub").
 void LeavingTheHub() {
   // 2. A removed Mac is signed out the first time it learns, and told; signing in again to the same account joins again. Never "signed in, account without a Hub".
-  Check(StepForRemovedMac(true, true, false) == RemovedMacStep::kSignOutAndTell, "signed in, removed by the Hub, not told yet: signed out and told");
-  Check(StepForRemovedMac(true, true, true) == RemovedMacStep::kRejoin, "signed in again after being told: it joins again as a new Mac");
+  Check(StepForRemovedMac(true, true, false) == RemovedMacStep::kSignOutAndTell, "signed in, removed by the Hub, and nobody signed in since (a session read from the disk is no sign-in): signed out and told");
+  Check(StepForRemovedMac(true, true, true) == RemovedMacStep::kRejoin, "a person signed in again after that: it joins again as a new Mac");
   Check(StepForRemovedMac(true, false, false) == RemovedMacStep::kNothing && StepForRemovedMac(true, false, true) == RemovedMacStep::kNothing, "a Mac the Hub did not remove is left alone");
   Check(StepForRemovedMac(false, true, false) == RemovedMacStep::kNothing && StepForRemovedMac(false, true, true) == RemovedMacStep::kNothing, "a signed-out Mac has nothing to sign out of or join");
   const std::string told(kSignedOutByHubText);
@@ -2280,7 +2281,7 @@ void ProfileLinesAndFailures() {
   f.not_all_here = true;
   Check(line(f).detail == "Some pages do not fit here yet.", "and says when the library has pages it cannot show yet");
   const ProfileSyncFacts closed{.linked = true, .read_without_window = true, .sent = true};
-  Check(line(closed).state == S::kSentOnly && line(closed).summary == "Waiting for a window" && line(closed).detail.find("are sent") != std::string::npos, "one with no window whose changes a send has taken says so");
+  Check(line(closed).state == S::kSentOnly && line(closed).summary == "Updates when you open it" && line(closed).detail.find("are sent") != std::string::npos, "one with no window whose changes a send has taken says so");
   f = closed;
   f.sent = false;
   Check(line(f).state == S::kWaitingForWindow && line(f).detail == "Open it to finish syncing.", "not until a send has");
@@ -2296,6 +2297,19 @@ void ProfileLinesAndFailures() {
   Check(line({.has_window = true, .was_elsewhere = true}).state == S::kOnlyHere && line({.linked = true, .was_elsewhere = true}).detail == "It was signed in to a different account.", "one that was signed in to another account is only on this computer, and says why");
   Check(SendsWhatIsHere(RoundReason::kLocalChange) && SendsWhatIsHere(RoundReason::kRequested) && SendsWhatIsHere(RoundReason::kOwed) && SendsWhatIsHere(RoundReason::kCoverage) && !SendsWhatIsHere(RoundReason::kPull), "a round that failed owes a send when it was to send");
   Check(line({.linked = true, .has_window = true, .refused = true}).state == S::kNotSynced && line({.linked = true, .refused = true}).detail.find("Crescent Cloud refused") == 0, "a Profile whose last send was refused says so, with the library's name");
+  Check(ProfileSyncLineOf({.linked = true, .refused = true}, "your Hub").detail.find("Your Hub refused") == 0, "and begins with a capital");
+  f = closed;
+  f.cannot_save = true;
+  Check(line(f).state == S::kNotSynced && line(f).detail == "This computer cannot save its sync files. Is the disk full?", "a computer that cannot write its own files does not say that the changes are sent");
+  {
+    const Notice ended = SyncEndedByAnotherAccount("id1", "Work");
+    Check(ended.id == "signed-in-elsewhere:id1" && ended.text.find("\xe2\x80\x9cWork\xe2\x80\x9d was signed in to a different account") == 0 && ended.text.find("choose Add in Settings > Account") != std::string::npos && ended.text.find("Mac") == std::string::npos,
+          "a Profile whose sync ended with another sign-in is named, with the way back");
+  }
+  {
+    RoundFacts owed{.now_ms = 100000, .last_pull_ms = 99000, .send_owed = true};
+    Check(NextRound(owed) == RoundReason::kOwed && kOwedAgainMs >= 60000, "a send that is owed is a round; one that ended without a send is asked for again after a minute (MacSync::Tick)");
+  }
   f = open;
   f.stopped = true;
   Check(line(f).summary == "Waiting for Crescent Cloud", "no Profile is called synced while nothing goes to or from the library");

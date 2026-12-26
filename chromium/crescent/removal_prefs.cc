@@ -465,18 +465,21 @@ void RemovalLedger::KeepBindings(const std::map<std::string, std::string>& bindi
 
 void RemovalLedger::OnBound(uint64_t generation, removals::File written, bool ok) {
   if (generation != generation_) return;
+  write_failed_ = !ok;
   if (!ok) {
     LOG(WARNING) << "removals: removals.json could not be kept; the markers of a Profile that is not loaded wait";
     binding_.clear();  // (the next send asks again)
     return;
   }
   for (const auto& [marker, hub] : written.bound) binding_.erase(marker);
+  bound_ = true;
   file_ = std::move(written);
 }
 
 void RemovalLedger::OnWritten(uint64_t generation, removals::File written, std::set<std::string> ids, bool ok) {
   if (generation != generation_) return;
   for (const std::string& id : ids) writing_.erase(id);
+  write_failed_ = !ok;
   if (!ok) {
     LOG(WARNING) << "removals: removals.json could not be kept; the markers stay";  // they stay in the preferences and in `ending_`
     // Tried again by itself, after a wait that grows (2 s, 4 s ... 5 minutes): nothing else would ask once the gate has taken the snapshot for sent.

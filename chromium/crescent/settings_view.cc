@@ -5172,6 +5172,13 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
       case Kind::kOn:
         PhoneSyncOn(card, state, buttons, copy, call);
 #if BUILDFLAG(IS_MAC)
+        for (const auto& notice : crescent::mac_sync::MacSync::Get()->HostNotices()) {
+          Action(card, base::UTF8ToUTF16(notice.text), u"Dismiss",
+                 base::BindRepeating([](base::WeakPtr<SettingsView> self, std::string id) {
+                   crescent::mac_sync::MacSync::Get()->DismissHostNotice(id);
+                   if (self) self->QueueSelect(kPageAccount);
+                 }, weak_.GetWeakPtr(), notice.id));
+        }
         if (state.kit.empty()) ProfileSyncRows(card, /*host=*/true);
 #endif
         break;

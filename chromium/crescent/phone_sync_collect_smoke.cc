@@ -11,6 +11,8 @@
 #include <tuple>
 #include <vector>
 
+#include "base/json/json_reader.h"
+#include "base/json/json_writer.h"
 #include "base/at_exit.h"
 #include "base/command_line.h"
 #include "base/files/file_util.h"
@@ -2133,6 +2135,76 @@ void LostIdsAreMatchedByIdAlone() {
     n.url = url;
     return n;
   };
+  // The files that say what is known (docs/plans/all-profiles-sync.md, section 10): ids that are an older copy than the record are as good as none, and a Profile's marks are read from its preferences, loaded or not.
+  {
+    crescent::sync::Published written = record;
+    written.ids_number = 3;
+    NodeIds ids;
+    ids.Keep(kProfile, "a", "b");
+    ids.Keep(kProfile, "c", "d");
+    const std::string old_text = ids.Serialize();
+    ids.Keep(kProfile, "e", "f");
+    Check(ids.number() == 3 && NodeIds::Read(ids.Serialize())->number() == 3 && NodeIds::Read(old_text)->number() == 2, "every change of the ids has a number, which is kept with them");
+    const NodeIds old = *NodeIds::Read(old_text), none;
+    Check(!IdsAreLost(&ids, false, written.Serialize(), true) && IdsAreLost(&old, false, written.Serialize(), true), "ids with a lower number than the record was written with are an old copy");
+    Check(!IdsAreLost(&none, false, record_text, true) && IdsAreLost(&none, true, record_text, false) && IdsAreLost(nullptr, false, record_text, false), "a file of an earlier build has none and is taken as it is; one that is missing or cannot be read is lost");
+    Check(IdsAreLost(&none, true, "", true) && !IdsAreLost(&none, true, "", false), "also with the record gone, when a Profile is linked; the very first time there is nothing to lose");
+    crescent::sync::ProfileStamp stamp;
+    stamp.Change("one");
+    stamp.Written("one.1");
+    stamp.Change("two");
+    const std::optional<base::DictValue> pref = base::JSONReader::ReadDict(base::WriteJson(StampToPref(stamp)).value(), base::JSON_PARSE_RFC);
+    Check(pref && StampFromPref(*pref).recorded == "one.1" && StampFromPref(*pref).since == std::vector<std::string>{"two.1"} && StampFromPref(base::DictValue()).Now().empty(), "the marks are kept as they are");
+    crescent::sync::Published marked = record;
+    marked.entries[kProfile].type = "profile";
+    marked.entries[kProfile].parent = "root";
+    marked.entries[kProfile].pos = "m";
+    marked.entries[kProfile].made_with = "two.1";
+    Check(RecordMarks(marked.Serialize()) == std::map<std::string, std::string>{{kProfile, "two.1"}}, "and read from the record");
+  }
+  // One number for each Profile's library: what Settings calls "sent" rests on it.
+  {
+    PublishSnapshot s = snapshot_with({node("s1", "space", kProfile, "Home", ""), node("p1", "pin", std::string(kProfile) + "_s1", "", "https://example.com/a")});
+    const auto sent = LibraryKeys(s);
+    Check(sent.size() == 1 && UnsentLibraries(sent, sent).empty() && UnsentLibraries(sent, {}).count(kProfile) == 1, "a library that was sent is not waiting; one that never was is");
+    s.nodes.back().title = "Another title of the page";
+    PublishNode tab = node("t1", "tab", "today:" + std::string(kProfile) + "_s1", "", "https://example.com/t");
+    s.nodes.push_back(tab);
+    Check(UnsentLibraries(LibraryKeys(s), sent).empty(), "a page's title and the open tabs are nothing a person waits for");
+    s.nodes[2].parent = "fav:" + std::string(kProfile);
+    Check(UnsentLibraries(LibraryKeys(s), sent).count(kProfile) == 1, "a pin that moved is");
+  }
+  // The ids and the record both lost: what the Hub has of the Profile is what is looked for.
+  {
+    NodeIds ids;
+    ids.set_lost(true);
+    const PublishSnapshot s = snapshot_with({node(hub_space, "space", kProfile, "Reading", ""), node(hub_pin, "pin", std::string(kProfile) + "_" + hub_space, "A", "https://example.com/a")});
+    std::map<std::string, crescent::sync::HubNode> whole = hub;
+    whole[kProfile].type = "profile";
+    whole[kProfile].parent = "root";
+    Check(RecoverLostIds(s, profiles, ids, whole, "", {}, trace) && ids.HubId(kProfile, hub_space) == hub_space && ids.HubId(kProfile, hub_pin) == hub_pin, "with the record gone too, the ids are made again from the Hub");
+    Check(!RecoverLostIds(s, profiles, ids, whole, "", {}, trace), "and once they are, nothing changes any more");
+  }
+  // A pin that a merge bound to the Hub's by its address, and the ids lost: the same page in the same place under an id nobody knows is that pin. With the ids there it is another one.
+  {
+    std::map<std::string, crescent::sync::HubNode> with_address = hub;
+    with_address[hub_pin].content = "{\"title\":\"A\",\"url\":\"https://example.com/a\"}";
+    NodeIds ids;
+    ids.Keep(kProfile, hub_space, hub_space);
+    PublishSnapshot s = snapshot_with({node(hub_space, "space", kProfile, "Reading", ""), node("11111111-1111-4111-8111-111111111111", "pin", hub_space, "A", "https://example.com/a")});
+    s.nodes[1].id = hub_space;
+    Check(!RecoverLostIds(s, profiles, ids, with_address, record_text, {}, trace), "with the ids there, the same address is another pin");
+    ids.set_lost(true);
+    Check(RecoverLostIds(s, profiles, ids, with_address, record_text, {}, trace) && ids.HubId(kProfile, "11111111-1111-4111-8111-111111111111") == hub_pin, "with the ids lost it is the one the record has here");
+  }
+  // The thing of a marker that is bound already changes nothing, so that a round does not end for it again and again.
+  {
+    NodeIds ids;
+    const std::map<std::string, std::set<std::string>> marked = {{kProfile, {hub_pin}}};
+    const PublishSnapshot s = snapshot_with({node(hub_space, "space", kProfile, "Reading", "")});
+    ids.Keep(kProfile, hub_space, hub_space);
+    Check(RecoverLostIds(s, profiles, ids, hub, record_text, marked, trace) && !RecoverLostIds(s, profiles, ids, hub, record_text, marked, trace), "a deleted thing is bound once");
+  }
   // The browser has the thing under the id it adopted it with: its raw id is the Hub's id. It is bound.
   {
     NodeIds ids;
@@ -2155,6 +2227,17 @@ void LostIdsAreMatchedByIdAlone() {
       Check(RecoverIdsByProfile(all, all.covered, two, lost, hub, record_text, {}, trace) && lost.unrecovered() == std::set<std::string>{"99999999-9999-4999-8999-999999999999"}, "the unread Profile is left to recover");
       const std::optional<NodeIds> kept = NodeIds::Read(lost.Serialize());
       Check(kept && kept->unrecovered() == lost.unrecovered(), "and is kept with the ids");
+      // An old copy that lacks nothing: made again once, and newer than the record from then on.
+      crescent::sync::Published later = crescent::sync::Published::Parse(record_text);
+      later.ids_number = 40;
+      const std::string later_text = later.Serialize();
+      NodeIds behind = *NodeIds::Read(lost.Serialize());
+      Check(IdsAreLost(&behind, false, later_text, true), "a number below the record's is an old copy");
+      behind.set_lost(true);
+      const bool made_again = RecoverIdsByProfile(all, all.covered, two, behind, hub, later_text, {}, trace);
+      const NodeIds saved = *NodeIds::Read(behind.Serialize());
+      Check(made_again && !IdsAreLost(&saved, false, later_text, true), "which is made again, saved, and not taken for lost at the next read");
+      Check(!RecoverIdsByProfile(all, all.covered, two, behind, hub, later_text, {}, trace), "so that it is over");
       lost.set_lost(false);
       Check(!RecoverIdsByProfile(all, {}, two, lost, hub, record_text, {}, trace) && !lost.unrecovered().empty(), "a read with no window of it recovers nothing");
       // Read with no window, and something the record has is not found again (here the pin): what is unknown may be the same thing under another id, so the Profile waits for its window.

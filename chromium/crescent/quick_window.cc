@@ -124,6 +124,7 @@
 #include "url/origin.h"
 
 #if BUILDFLAG(IS_MAC)
+#include "crescent/mission_control_mac.h"
 #include "crescent/page_bar_mac.h"
 #include "crescent/plan_end_gate.h"
 #endif
@@ -1218,6 +1219,7 @@ BrowserWindowInterface* OpenQuickWindow(Profile* profile,
   }
 #if BUILDFLAG(IS_MAC)
   UseUnifiedQuickWindowTitlebar(window->GetWindow()->GetNativeWindow());
+  KeepInSightInMissionControl(window->GetWindow()->GetNativeWindow());
 #endif
   if (watch_idle)
     IdleWatches()[window->GetSessionID()] = std::make_unique<IdleWatch>(window);

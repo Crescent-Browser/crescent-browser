@@ -370,6 +370,31 @@ ApplyPlan Pass(const PublishSnapshot& now, const Published& record, const std::m
     }
   }
 
+  // Whether the snapshot lists `id` in another Profile than the one the Hub has it in, published or not.
+  std::map<std::string, std::string> listed_under;
+  for (const PublishNode& n : now.nodes) listed_under.emplace(n.id, n.type == "profile" ? std::string() : StripFav(n.parent));
+  const auto listed_elsewhere = [&](const std::string& id) {
+    std::string at = id;
+    for (size_t step = 0; step <= listed_under.size(); ++step) {
+      const auto up = listed_under.find(at);
+      if (up == listed_under.end()) return false;
+      if (up->second.empty()) return at != hub_profile(id);
+      at = up->second.rfind("today:", 0) == 0 ? up->second.substr(6) : up->second;
+    }
+    return false;
+  };
+  // `id` must leave the deleted container it is in, for its place on the Hub, and the person has put here what it is in there into it (two folders moved into each other's place): that goes back to its own
+  // place on the Hub first, from the top down. Without this both would stay where nothing can be sent or deleted.
+  const auto make_way = [&](const std::string& id) {
+    std::vector<std::string> in_the_way;
+    for (std::string at = StripFav(hub.at(id).parent); hub_at(at) && at != id && target_inside(at, id) && in_the_way.size() <= hub.size(); at = StripFav(hub.at(at).parent)) in_the_way.push_back(at);
+    for (auto at = in_the_way.rbegin(); at != in_the_way.rend(); ++at) {
+      const HubNode& place = hub.at(*at);
+      if (target.at(*at).first == place.parent || !why_not(*at, type_at(*at), place.parent, /*moving=*/true).empty()) continue;
+      target[*at] = {place.parent, place.pos};
+      taken[*at].place = true;
+    }
+  };
   for (const std::string& id : visible) {
     const HubNode& h = hub.at(id);
     if (!profiles.count(hub_profile(id))) continue;
@@ -378,6 +403,10 @@ ApplyPlan Pass(const PublishSnapshot& now, const Published& record, const std::m
     const Published::Entry* b = in_browser && target.count(id) ? browser.at(id) : nullptr;
     if (in_browser && !b) {
       skip(id, "OTHER_PROFILE");  // the browser has it in a Profile this snapshot does not speak for
+      continue;
+    }
+    if (!in_browser && listed_elsewhere(id)) {
+      skip(id, "OTHER_PROFILE");  // the same, for one the record has nothing of: made here, it would be here twice
       continue;
     }
     if (h.type == "tab" && !h.held_device.empty()) {
@@ -449,9 +478,9 @@ ApplyPlan Pass(const PublishSnapshot& now, const Published& record, const std::m
       }();
       const bool displaced_here = now.displaced.count(id) > 0;
       if (!restored.count(id) && (leaving || (displaced_here && b->parent != h.parent) || h.parent != rec->parent || h.pos != rec->pos)) {
-        if (!leaving && !displaced_here && (b->parent != rec->parent || b->pos != rec->pos)) {
+        if (!leaving && !displaced_here && (b->parent != rec->parent || (b->pos != rec->pos && h.parent == rec->parent))) {  // (another place in the same list gives way to a move out of it)
           skip(id, "BROWSER_CHANGED");
-        } else if (const std::string why = why_not(id, b->type, h.parent, /*moving=*/true); !why.empty()) {
+        } else if (const std::string why = (leaving ? make_way(id) : void(), why_not(id, b->type, h.parent, /*moving=*/true)); !why.empty()) {
           skip(id, why.c_str());
         } else {
           target[id] = {h.parent, h.pos};
@@ -593,7 +622,7 @@ ApplyPlan Pass(const PublishSnapshot& now, const Published& record, const std::m
   const bool by_evidence = opted_in;
   const auto confirmed_removal = [&](const std::string& id) {
     if (!by_evidence) return true;
-    return hub_at(id) ? options.evidence->hidden.count(id) > 0 : options.evidence->purged.count(id) > 0 || options.evidence->closed.count(id) > 0;
+    return hub_at(id) ? options.evidence->hidden.count(id) > 0 : options.evidence->purged.count(id) > 0 || options.evidence->ClosedElsewhere(id);
   };
   std::vector<std::string> deleted, absent;
   std::set<std::string> owned;
@@ -681,7 +710,8 @@ ApplyPlan Pass(const PublishSnapshot& now, const Published& record, const std::m
     // A Space the person renamed here since the Hub was last told is theirs to keep, as a Space they moved is.
     const bool changed_here = b->type == "space" && b->meta != rec->meta;
     // (A Space under a Profile that is in the Trash is never removed here: it "went with something that stays", the Profile, which the stabilising pass below keeps whole.)
-    if (removable && !changed_here && b->parent == rec->parent && b->pos == rec->pos && !put_in_the_discarded(id)) removing.insert(id);
+    // (Another place in the same list is no reason to keep it: one pin put between two can number the whole list again.)
+    if (removable && !changed_here && b->parent == rec->parent && (by_evidence || b->pos == rec->pos) && !put_in_the_discarded(id)) removing.insert(id);
   }
   std::set<std::string> empty_unsent;
   if (opted_in) {
@@ -719,8 +749,8 @@ ApplyPlan Pass(const PublishSnapshot& now, const Published& record, const std::m
       bool keep = unpublished_under.count(*it) > 0;
       for (const std::string& kid : target_kids[*it]) keep = keep || !removing.count(kid);
       const std::string root = removed_with(*it);
-      // What went with something that stays is kept whole.
-      keep = keep || (root != *it && target.count(root) && !removing.count(root));
+      // What went with something that stays is kept whole, while the Hub has it in the Trash to be brought back from. What the Hub has purged does not come back because of what was put beside it here.
+      keep = keep || (root != *it && target.count(root) && !removing.count(root) && (!by_evidence || hub_at(*it)));
       // A Profile always keeps one Space: of those that would all go, the first (by id) stays, and the Hub gets it back.
       // That guards against losing a Space by accident (a Space the Hub just does not show). It does not stand in the way of a deletion the person made: when the Hub has the Profile with no live Space
       // at all, every Space of it is in the Trash or gone (a Profile's last Space deleted with Delete Space on another computer), and the browser's go too, the Profile being left with none
@@ -797,9 +827,17 @@ ApplyPlan Pass(const PublishSnapshot& now, const Published& record, const std::m
     const Published::Entry* b = browser.at(id);
     const Published::Entry* rec = rec_live(id);
     const HubNode* h = hub_at(id);
-    const bool moved = b->parent != rec->parent || b->pos != rec->pos;
+    const bool moved = b->parent != rec->parent || (!by_evidence && b->pos != rec->pos);
     if (!h) {
       skip(id, moved ? "BROWSER_CHANGED" : "KEPT_PURGED");  // it cannot be moved back, and what the browser keeps of it is not on the phone
+      // What the person has moved since, and a pin that stays, are the person's to keep: the record lets go of it, and it is sent as a new thing. (A folder or Space that is only here for what is in it goes when that has.)
+      if (opted_in && (moved || b->type == "pin")) {
+        ApplyRecordChange change;
+        change.id = id;
+        change.forget = true;
+        plan.record.push_back(std::move(change));
+        plan.publish_owed = true;
+      }
       continue;
     }
     skip(id, moved ? "BROWSER_CHANGED" : "KEPT");
@@ -1072,15 +1110,26 @@ bool SpaceHoldsOnlyWhatThePlanKnew(const PublishSnapshot& now, const std::string
   return true;
 }
 
-ApplyPlan PlanApply(const PublishSnapshot& now, const Published& record, const std::map<std::string, HubNode>& hub, const ApplyOptions& options) {
+ApplyPlan PlanApply(const PublishSnapshot& given, const Published& given_record, const std::map<std::string, HubNode>& hub, const ApplyOptions& options) {
   try {
+    // The Profiles a window shows that are to be settled first (publisher.h: UnsettledProfiles): the round is planned with the record that joins them to the Hub again.
+    std::set<std::string> shown = given.removals_noted && !hub.empty() ? given.covered : std::set<std::string>(), settling;
+    std::erase_if(shown, [&](const std::string& id) { return given.windowless.count(id) > 0; });
+    for (const std::string& id : UnsettledProfiles(given, given_record, hub)) if (shown.count(id)) settling.insert(id);
+    const Published record = SettledRecord(given, given_record, hub, shown, settling, options.evidence ? &*options.evidence : nullptr);
+    PublishSnapshot now = given;
+    EndDoneMarkers(&now, record, nullptr);
     // What comes back out of the Trash brings back what is in it: the plan is made again until nothing more comes back (one more pass, nearly always; each pass only adds).
     std::set<std::string> restored;
     for (size_t pass = 0;; ++pass) {
       std::set<std::string> restoring;
       ApplyPlan plan = Pass(now, record, hub, restored, &restoring, options);
       restoring.insert(restored.begin(), restored.end());
-      if (restoring == restored || pass >= 8) return plan;
+      if (restoring == restored || pass >= 8) {
+        plan.settled = settling;
+        if (record.entries.size() != given_record.entries.size() || !settling.empty()) plan.base = record;
+        return plan;
+      }
       restored = std::move(restoring);
     }
   } catch (...) {
@@ -1092,7 +1141,7 @@ ApplyPlan PlanApply(const PublishSnapshot& now, const Published& record, const s
 
 Published RecordAfterApply(const ApplyPlan& plan, const Published& before, const std::vector<bool>& done) {
   try {
-    Published out = before;
+    Published out = plan.base ? *plan.base : before;
     for (const ApplyRecordChange& change : plan.record) {
       const bool made = std::all_of(change.needs.begin(), change.needs.end(), [&done](size_t i) { return i < done.size() && done[i]; });
       if (!made) continue;
@@ -1208,7 +1257,10 @@ std::optional<std::set<std::string>> OtherWritersOfStatus(const std::string& sta
 std::string RecordTextAfterApply(const ApplyPlan& plan, const std::string& record_text, const std::vector<bool>& done, const PublishSnapshot& browser) {
   try {
     const Published before = Published::Parse(record_text);
-    const std::string after = AdoptBrowserForms(browser, RecordAfterApply(plan, before, done)).Serialize();
+    Published made = AdoptBrowserForms(browser, RecordAfterApply(plan, before, done));
+    // (With nothing changed in the browser its preferences may have a mark that is not on the disk yet: the record keeps the one it had.)
+    if (!plan.settled.empty() || std::find(done.begin(), done.end(), true) != done.end()) NoteStamps(browser, plan.reached, &made);
+    const std::string after = made.Serialize();
     return after == before.Serialize() ? record_text : after;
   } catch (...) {
     return record_text;

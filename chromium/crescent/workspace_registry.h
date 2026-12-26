@@ -25,6 +25,8 @@ inline constexpr char kProfileTrashedSpacePref[] = "crescent.trashed_space";
 // The pins the Profile keeps (crescent/kept_pins.h), as a list: what its windows are built from is lost when the browser quits, and a session restore that brings back only some of
 // them must not read as the person having unpinned the rest.
 inline constexpr char kKeptPinsPref[] = "crescent.kept_pins";
+// The marks of the changes of the three lists above and below this one, by which sync knows whether these preferences and its own record are of one time (native/core/sync/publisher.h: ProfileStamp).
+inline constexpr char kSyncMarksPref[] = "crescent.sync_marks";
 // The identities of the pins removed from the Profile on this computer (a list, newest last, the last 4096): what tells sync a removal from a pin the last session lost
 // (native/core/sync/publisher.h: PublishSnapshot::removed_pins).
 inline constexpr char kRemovedPinsPref[] = "crescent.removed_pins";
