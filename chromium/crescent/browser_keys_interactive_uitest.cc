@@ -156,11 +156,12 @@ IN_PROC_BROWSER_TEST_F(BrowserKeysTest, TheCommandBarOpensAPageAndEscGivesTheKey
   EXPECT_TRUE(Soon([&] { return !IsCommandBarOpen(browser()) && model()->count() == tabs + 1; })) << model()->count();
 }
 
-// The row's name becomes a text field, with the name selected. The row behind it takes no key: Space opens nothing, Home stays in the text.
+// The row's name becomes a text field, with the name selected. Home stays in the text, and the page has none of the keys.
 IN_PROC_BROWSER_TEST_F(BrowserKeysTest, ADoubleClickRenamesATab) {
   OpenEditor();
   ASSERT_TRUE(ui_test_utils::SendMouseMoveSync(RowBounds(0).CenterPoint()));
-  for (int click = 0; click < 2; ++click) ASSERT_TRUE(ui_test_utils::SendMouseEventsSync(ui_controls::LEFT, ui_controls::DOWN | ui_controls::UP));
+  ASSERT_TRUE(ui_controls::SendMouseEvents(ui_controls::LEFT, ui_controls::DOWN | ui_controls::UP));  // (not waited for: a double click has little time)
+  ASSERT_TRUE(ui_test_utils::SendMouseEventsSync(ui_controls::LEFT, ui_controls::DOWN | ui_controls::UP));
   ASSERT_TRUE(Soon([&] { return IsRenamingTab(model()->GetActiveTab()); }));
   Type("name");
   Press(ui::VKEY_SPACE);
@@ -171,10 +172,38 @@ IN_PROC_BROWSER_TEST_F(BrowserKeysTest, ADoubleClickRenamesATab) {
   Press(ui::VKEY_RETURN);
   EXPECT_TRUE(Soon([&] { return PinName(page()) == u"myname B"; })) << PinName(page());
   EXPECT_FALSE(IsRenamingTab(model()->GetActiveTab()));
-  // The page has the keyboard again, and had none of the letters.
+  // The page has the keyboard again.
   Type("ok");
   EXPECT_TRUE(Soon([&] { return Text() == "ok"; })) << Text();
+  EXPECT_EQ(content::EvalJs(page(), "keys.join()"), "o,k");
 }
+
+#if BUILDFLAG(IS_WIN)
+// One key of the Arabic keyboard types two letters, and Alt with digits types a character when Alt is let go.
+IN_PROC_BROWSER_TEST_F(BrowserKeysTest, ATabsNameTakesKeysThatTypeOtherwise) {
+  OpenEditor();
+  ASSERT_TRUE(BeginRowRenameFor(model()->GetActiveTab()));
+  const HKL before = ::GetKeyboardLayout(0);
+  const HKL arabic = ::LoadKeyboardLayoutW(L"00000401", KLF_ACTIVATE);
+  ASSERT_TRUE(arabic);
+  Press(ui::VKEY_B);
+  ::ActivateKeyboardLayout(before, 0);
+  if (arabic != before) ::UnloadKeyboardLayout(arabic);
+  const auto key = [](WORD code, bool up) {
+    INPUT input = {.type = INPUT_KEYBOARD};
+    input.ki.wVk = code;
+    input.ki.wScan = static_cast<WORD>(::MapVirtualKeyW(code, MAPVK_VK_TO_VSC));
+    input.ki.dwFlags = up ? KEYEVENTF_KEYUP : 0;
+    ASSERT_EQ(::SendInput(1, &input, sizeof(input)), 1u);
+  };
+  key(VK_MENU, false);
+  for (WORD digit : {VK_NUMPAD6, VK_NUMPAD5}) key(digit, false), key(digit, true);
+  key(VK_MENU, true);
+  Press(ui::VKEY_C);
+  Press(ui::VKEY_RETURN);
+  EXPECT_TRUE(Soon([&] { return PinName(page()) == u"\u0644\u0627Ac"; })) << PinName(page());
+}
+#endif
 
 // An error page is titled with its host. A pin opened while its page cannot be reached keeps the title it had, in what the Profile keeps and in what sync sends to the other devices.
 class PinTitleTest : public BrowserKeysTest {
