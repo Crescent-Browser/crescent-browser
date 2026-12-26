@@ -7006,6 +7006,34 @@ void WindowlessProfileSpeaksForPinsNotTabs() {
 
 // A Profile with no window is read from what is on disk, which may be behind the Hub: it sends only what can be shown to be a change made here (a thing the Hub never had, a removal with its
 // note, a field that differs from a record whose own word the Hub still has). Anything else waits for a window, where the apply side settles it first.
+// A pin is moved out of a Space, the Space goes to another Profile, and the Profile the pin is in is left out of the send (not on the disk yet, or not settled): the record still has the pin in the Space, which is a
+// covered Profile's now, and the pin is in no list. Nobody deleted it.
+void AProfileLeftOutKeepsWhatWasInAMovedSpace() {
+  g_scenario = "a Profile that is left out keeps what was in a Space that moved";
+  Host host;
+  const HubCall call = CallOn(&host);
+  PublishSnapshot all = Basic();
+  all.nodes.push_back(Pin("pin4", "space2", "https://example.com/d"));
+  all.nodes.push_back(Group("prof2", "profile", "root", "Home"));
+  all.nodes.push_back(Group("space3", "space", "prof2", "Third"));
+  all.covered = {"prof1", "prof2"};
+  all.pins_kept = all.removals_noted = true;
+  const PublishResult first = PublishNow(all, "", "", call);
+  Check(first.error.empty(), "the library is on the Hub");
+  for (PublishNode& n : all.nodes) {
+    if (n.id == "pin4") n.parent = "space1";
+    if (n.id == "space2") n.parent = "prof2";
+  }
+  PublishSnapshot without = all;
+  Check(LeaveOut(&without, {"prof1"}), "the other Profile is sent");
+  const PublishResult second = PublishNow(without, first.record, "", call);
+  auto hub = [&] { return HubNodes(host.hub->Call("tree", Json::MakeObject())); };
+  Check(second.error.empty() && hub().at("space2").parent == "prof2", "the Space is in the other Profile on the Hub");
+  Check(hub().at("pin4").parent == "space2", "and the pin is where the Hub had it, not in the Trash");
+  const PublishResult third = PublishNow(all, second.record, "", call);
+  Check(third.error.empty() && hub().at("pin4").parent == "space1", "its move is sent with its Profile");
+}
+
 // A Space is deleted in a Profile that is only listed (its pins cannot be read), and later its preferences are put back to before that. The record has the deletion, so it has the mark of the preferences that made it.
 void AListedProfileNotesItsMark() {
   g_scenario = "a Profile that is only listed notes its mark";
@@ -10299,6 +10327,7 @@ int main() {
   OpenTabsProfileWithNoWindow();
   WindowlessProfileSpeaksForPinsNotTabs();
   AListedProfileNotesItsMark();
+  AProfileLeftOutKeepsWhatWasInAMovedSpace();
   WindowlessProfileWaitsWhenUnsure();
   PreferencesKnowTheirRecord();
   ListedProfileWaitsWhenUnsure();

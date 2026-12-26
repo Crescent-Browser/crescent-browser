@@ -2408,8 +2408,8 @@ PublishPlan PlanPublish(const PublishSnapshot& now_given, const Published& recor
       continue;
     }
     // A Profile with no window says nothing of what it merely lacks (its read may be behind): only a removal with its own note goes, and the record keeps everything else exactly as it was.
-    // Nor does one that is only listed, wherever the record has the thing (a page put in a Space that has gone to another Profile since).
-    const bool not_read = now.windowless.count(e.owner) || (now.removals_noted && !e.owner.empty() && !now.covered.empty() && !now.covered.count(e.owner) && !now.emptied.count(e.owner) && listed_profiles.count(e.owner));
+    // Nor does one that is only listed, or left out of this send altogether, wherever the record has the thing (a page that was in a Space that has gone to another Profile since). A deleted Profile is covered, with nothing in it.
+    const bool not_read = now.windowless.count(e.owner) || (now.removals_noted && !e.owner.empty() && !now.covered.empty() && !now.covered.count(e.owner) && !now.emptied.count(e.owner));
     if (not_read && RemovalOf(now, id, e).empty()) {
       after.entries[id] = e;
       continue;
