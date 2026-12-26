@@ -512,7 +512,7 @@ const CASES = [
     const holder = spawn('powershell', ['-NoProfile', '-NonInteractive', '-Command', "$f = [IO.File]::Open($env:CRESCENT_HELD, 'Open', 'Read', 'None'); 'held'; Start-Sleep 9; $f.Close()"],
       {env: {...process.env, CRESCENT_HELD: held}, stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true});
     await new Promise((resolve, reject) => { holder.stdout.once('data', resolve); holder.once('exit', () => reject(Error('the file was not held'))); });
-    await person.begun();
+    await person.begun('Profile 3');  // (that one alone, so that its session is read at once)
   }, true],
   ['v', 'a new window passes the question over; a popup does not', async person => {
     await person.kill();
