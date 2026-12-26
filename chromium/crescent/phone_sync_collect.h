@@ -232,6 +232,13 @@ class NodeIds {
   uint64_t revision() const { return revision_; }  // changes whenever an id is added: the text is to be kept again
   // Kept with the ids, one higher with every change of them. The record notes the one it was written with (PublishSnapshot::ids_number): a file with a lower one is an old copy, and no better than none.
   uint64_t number() const { return number_; }
+  // They were lost and have been made again: from now on they are newer than the record that says so, or each read would take them for an old copy again. True when that changed them.
+  bool Outgrow(uint64_t record_number) {
+    if (number_ >= record_number) return false;
+    number_ = record_number;
+    Changed();
+    return true;
+  }
 
  private:
   void Bind(const std::string& key, const std::string& hub_id);

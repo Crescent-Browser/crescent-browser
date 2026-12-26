@@ -1130,7 +1130,8 @@ bool RecoverIdsByProfile(const crescent::sync::PublishSnapshot& all, const std::
                          const std::map<std::string, crescent::sync::HubNode>& hub, const std::string& record_text, const std::map<std::string, std::set<std::string>>& marked_things,
                          base::FunctionRef<void(base::DictValue)> trace) {
   std::set<std::string> unsure;
-  const bool changed = RecoverLostIds(all, profiles, ids, hub, record_text, marked_things, trace, &unsure);
+  bool changed = RecoverLostIds(all, profiles, ids, hub, record_text, marked_things, trace, &unsure);
+  if (ids.lost()) changed = ids.Outgrow(crescent::sync::Published::Parse(record_text).ids_number) || changed;
   std::set<std::string> left = ids.lost() ? profiles : ids.unrecovered();
   for (const std::string& profile : profiles) {
     if (windowed.contains(profile)) left.erase(profile);

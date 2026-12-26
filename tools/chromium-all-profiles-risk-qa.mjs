@@ -389,6 +389,7 @@ try {
       for (const file of await syncFiles(/(^|\/)ids[^/]*\.json/)) {
         const text = JSON.parse(await readFile(file, 'utf8'));
         for (const [key, id] of Object.entries(text.ids)) if (key.startsWith(H[1]) && id.startsWith('phone-')) { delete text.ids[key]; forgotten++; }
+        if (listed) text.n = 1;  // (what a copy of that day has: the record says that it is old. The first time it does not.)
         await writeFile(file, JSON.stringify(text));
       }
       const url = 'https://example.com/new-with-old-ids';
@@ -402,6 +403,11 @@ try {
       await runUntilSent(second, 35);
       diff = await others();
       record('[ids-old] and nor does the window that opens after', diff.length === 0, diff.slice(0, 4).join(' | '));
+      if (listed) {
+        const number = async (name, key) => Math.max(...(await Promise.all((await syncFiles(name)).map(async f => JSON.parse(await readFile(f, 'utf8'))[key] ?? 0))));
+        const ids = await number(/(^|\/)ids\.json$/, 'n'), record_ = await number(/(^|\/)published\.json$/, 'in');
+        record('[ids-old] and the ids are not taken for old any more', record_ > 1 && ids >= record_, `ids ${ids}, record ${record_}`);
+      }
     }
   }
 
@@ -579,6 +585,10 @@ try {
     await recorded('Default', accounts.account.id);
     await rm(session(second), {force: true});
     await recorded(second, null);
+    // (The stale record named another account, so the first Profile's link has ended: that is remembered. For the next scenario it never happened.)
+    const state = await local();
+    delete state.crescent.profile_accounts_since_link;
+    await writeFile(join(profileDir, 'Local State'), JSON.stringify(state));
   }
 
   if (wants('takes-over')) {

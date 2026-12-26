@@ -2227,6 +2227,17 @@ void LostIdsAreMatchedByIdAlone() {
       Check(RecoverIdsByProfile(all, all.covered, two, lost, hub, record_text, {}, trace) && lost.unrecovered() == std::set<std::string>{"99999999-9999-4999-8999-999999999999"}, "the unread Profile is left to recover");
       const std::optional<NodeIds> kept = NodeIds::Read(lost.Serialize());
       Check(kept && kept->unrecovered() == lost.unrecovered(), "and is kept with the ids");
+      // An old copy that lacks nothing: made again once, and newer than the record from then on.
+      crescent::sync::Published later = crescent::sync::Published::Parse(record_text);
+      later.ids_number = 40;
+      const std::string later_text = later.Serialize();
+      NodeIds behind = *NodeIds::Read(lost.Serialize());
+      Check(IdsAreLost(&behind, false, later_text, true), "a number below the record's is an old copy");
+      behind.set_lost(true);
+      const bool made_again = RecoverIdsByProfile(all, all.covered, two, behind, hub, later_text, {}, trace);
+      const NodeIds saved = *NodeIds::Read(behind.Serialize());
+      Check(made_again && !IdsAreLost(&saved, false, later_text, true), "which is made again, saved, and not taken for lost at the next read");
+      Check(!RecoverIdsByProfile(all, all.covered, two, behind, hub, later_text, {}, trace), "so that it is over");
       lost.set_lost(false);
       Check(!RecoverIdsByProfile(all, {}, two, lost, hub, record_text, {}, trace) && !lost.unrecovered().empty(), "a read with no window of it recovers nothing");
       // Read with no window, and something the record has is not found again (here the pin): what is unknown may be the same thing under another id, so the Profile waits for its window.
