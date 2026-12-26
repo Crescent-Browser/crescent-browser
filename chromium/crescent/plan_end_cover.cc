@@ -24,6 +24,7 @@
 #include "base/strings/utf_string_conversions.h"
 #include "base/task/sequenced_task_runner.h"
 #include "base/time/time.h"
+#include "build/build_config.h"
 #include "chrome/app/chrome_command_ids.h"
 #include "chrome/browser/ui/browser_window/public/browser_collection_observer.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
@@ -80,6 +81,12 @@
 #include "ui/views/widget/widget_observer.h"
 #include "ui/views/window/non_client_view.h"
 #include "url/gurl.h"
+
+#if BUILDFLAG(IS_WIN)
+#include "chrome/browser/ui/browser_commands.h"
+#include "chrome/browser/ui/view_ids.h"
+#include "ui/views/window/client_view.h"
+#endif
 
 namespace crescent::plan_end {
 
@@ -343,9 +350,15 @@ class WindowCover : public views::WidgetObserver, public ui::EventHandler {
     observed_.AddObservation(widget_);
     auto* panel = root->AddChildView(std::make_unique<CoverPanel>(std::move(pressed)));
     panel->SetPaintToLayer();
+#if BUILDFLAG(IS_WIN)
+    panel->SetProperty(views::kViewIgnoredByLayoutKey, true);  // (PlacePanel lays it)
+#endif
     panel_.SetView(panel);
     root->AddPreTargetHandler(this);
     HideUnder();
+#if BUILDFLAG(IS_WIN)
+    PlacePanel();
+#endif
     widget_->ClearNativeFocus();  // keys come to the views, not to a page that had them
     for (views::Widget* owned : views::Widget::GetAllOwnedWidgets(widget_->GetNativeView())) Watch(owned);
     SetCoveredWindowClose(widget_->GetNativeWindow(), false);
@@ -383,6 +396,9 @@ class WindowCover : public views::WidgetObserver, public ui::EventHandler {
     if (!panel) return HTNOWHERE;
     gfx::Point in_panel = point;
     views::View::ConvertPointFromWidget(panel, &in_panel);
+#if BUILDFLAG(IS_WIN)
+    if (!panel->HitTestPoint(in_panel)) return HTNOWHERE;  // above the panel are the frame's own buttons and its bar
+#endif
     return panel->OnControl(in_panel) ? HTCLIENT : HTCAPTION;
   }
 
@@ -390,11 +406,17 @@ class WindowCover : public views::WidgetObserver, public ui::EventHandler {
   void OnWidgetChildAdded(views::Widget* widget, views::Widget* child) override { Watch(child); }
   void OnWidgetVisibilityChanged(views::Widget* widget, bool visible) override {
     if (widget != widget_ && visible) HideLater(widget);
+#if BUILDFLAG(IS_WIN)
+    if (widget == widget_ && visible) PlacePanel();
+#endif
   }
   // (Full screen is where the frame makes windows of its own and shows its parts again.)
   void OnWidgetBoundsChanged(views::Widget* widget, const gfx::Rect& bounds) override {
     if (widget != widget_) return;
     HideUnder();
+#if BUILDFLAG(IS_WIN)
+    PlacePanel();
+#endif
     SetCoveredWindowClose(widget_->GetNativeWindow(), false);
   }
   void OnWidgetActivationChanged(views::Widget* widget, bool active) override {
@@ -412,6 +434,13 @@ class WindowCover : public views::WidgetObserver, public ui::EventHandler {
 
   // ui::EventHandler: a key with a modifier, and a function key, is for no one while the window is covered. What the main menu still does (quit, minimise) never comes this way.
   void OnKeyEvent(ui::KeyEvent* event) override {
+#if BUILDFLAG(IS_WIN)
+    // A PC has no menu bar, and the browser under the panel takes no shortcut while it is hidden. So the two a covered window keeps are done here: full screen, which is the only way out of it, and leaving.
+    if (event->type() == ui::EventType::kKeyPressed && !event->IsControlDown()) {
+      if (event->key_code() == ui::VKEY_F11 && !event->IsAltDown() && view_) chrome::ExecuteCommand(view_->browser(), IDC_FULLSCREEN);
+      if (event->key_code() == ui::VKEY_F4 && event->IsAltDown()) LeaveCoveredBrowser();
+    }
+#endif
     if (event->IsControlDown() || event->IsAltDown() || event->IsCommandDown() || (event->key_code() >= ui::VKEY_F1 && event->key_code() <= ui::VKEY_F24)) {
       event->SetHandled();
       event->StopPropagation();
@@ -419,16 +448,33 @@ class WindowCover : public views::WidgetObserver, public ui::EventHandler {
   }
 
  private:
-  // The browser under the panel: the frame with all that is in it, and full screen's own windows of toolbar and tabs. They are hidden whole, so that nothing of them is drawn, takes a click
+#if BUILDFLAG(IS_WIN)
+  // The frame of a PC's window holds its minimize, maximize and close buttons, so it stays and the browser inside it is what is hidden.
+  views::View* Under() const { return widget_->client_view(); }
+  // Below the row of those buttons, which stay to be used (there are none in full screen).
+  void PlacePanel() {
+    views::View* panel = panel_.view();
+    if (!panel || !widget_) return;
+    widget_->LayoutRootViewIfNecessary();
+    views::View* root = widget_->GetRootView();
+    int top = 0;
+    if (views::View* close = widget_->non_client_view()->frame_view()->GetViewByID(VIEW_ID_CLOSE_BUTTON); close && close->IsDrawn())
+      top = views::View::ConvertRectToTarget(close, root, close->GetLocalBounds()).bottom();
+    panel->SetBoundsRect(gfx::Rect(0, top, root->width(), std::max(0, root->height() - top)));
+  }
+#else
+  views::View* Under() const { return widget_->non_client_view(); }
+#endif
+  // The browser under the panel: the frame with all that is in it (a PC keeps the frame), and full screen's own windows of toolbar and tabs. They are hidden whole, so that nothing of them is drawn, takes a click
   // or is read out, and each page stays as it is. Only what was showing is shown again.
   void HideUnder() {
-    Hide(widget_->non_client_view(), hid_frame_);
+    Hide(Under(), hid_frame_);
     if (!view_) return;
     Hide(view_->overlay_view(), hid_overlay_);
     Hide(view_->tab_overlay_view(), hid_tab_overlay_);
   }
   void ShowUnder() {
-    if (hid_frame_) Unhide(widget_->non_client_view());
+    if (hid_frame_) Unhide(Under());
     if (!view_) return;
     if (hid_overlay_) Unhide(view_->overlay_view());
     if (hid_tab_overlay_) Unhide(view_->tab_overlay_view());
