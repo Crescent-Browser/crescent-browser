@@ -2033,7 +2033,7 @@ void TheTwoCopiesAndTheCarriedFile() {
     // Ids that are gone while the record has things are lost: nothing is written, or the file would pass for all the ids there are.
     const base::FilePath folder = none.DirName().AppendASCII("kept"), ids = folder.AppendASCII("ids.json"), record = folder.AppendASCII("published.json");
     const std::string had = R"({"v":1,"nodes":[{"id":"11111111-1111-4111-8111-111111111111_22222222-2222-4222-8222-222222222222","t":"space","p":"11111111-1111-4111-8111-111111111111","o":"a1"}]})";
-    Check(RecordHasThings(had), "the record has things");
+    Check(IdsAreLost(nullptr, true, had, false), "the record has things");
     Check(base::CreateDirectory(folder) && base::WriteFile(record, had) && KeepMovedSpacesIn(ids, record, moves) == KeptMoves::kLost && !base::PathExists(ids), "ids that are gone are lost: a move is not written into a new file");
     MovedSpace asked = moves.front();
     asked.hubs.clear();
@@ -2044,6 +2044,13 @@ void TheTwoCopiesAndTheCarriedFile() {
     Check(base::DeleteFile(record) && KeepMovedSpacesIn(ids, record, moves) == KeptMoves::kUnreadable, "with no record there is nothing to make them again from");
     Check(base::DeleteFile(ids) && KeepMovedSpacesIn(ids, record, moves) == KeptMoves::kKept && IdsFileHolds(ids, moves), "a computer that never sent anything keeps the move");
     Check(base::WriteFile(record, had) && KeepMovedSpacesIn(ids, record, moves) == KeptMoves::kKept, "and so does one whose ids are there");
+    {
+      crescent::sync::Published newer = crescent::sync::Published::Parse(had);
+      newer.ids_number = 1000;
+      const std::optional<std::string> before = ReadSyncFile(ids);
+      Check(base::WriteFile(record, newer.Serialize()) && KeepMovedSpacesIn(ids, record, moves) == KeptMoves::kLost && ReadSyncFile(ids) == before, "ids older than the record are lost ones: a move is not written into them");
+      Check(base::WriteFile(record, had), "the record they belong to");
+    }
     ResolveMovedHubsIn(ids, record, &asked);
     Check(!asked.hubs.empty(), "ids that are there are the move's");
     const base::FilePath hub_ids = folder.AppendASCII("hub").AppendASCII("ids.json");
