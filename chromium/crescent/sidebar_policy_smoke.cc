@@ -32,6 +32,7 @@
 #include "crescent/hover_intent_policy.h"
 #include "crescent/link_routing.h"
 #include "crescent/live_feed.h"
+#include "crescent/mission_control_policy.h"
 #include "crescent/move_to_policy.h"
 #include "crescent/now_playing_policy.h"
 #include "crescent/page_capture_policy.h"
@@ -2780,6 +2781,88 @@ void BulkTabs() {
   CHECK(crescent::BulkUnloadLabel(1) == u"Unload 1 Tab");
   CHECK(crescent::BulkUnloadLabel(4) == u"Unload 4 Tabs");
   std::cout << "BULK_TABS_PASS\n";
+}
+
+// Little Crescent windows come in front of larger windows while Mission Control is open, and go back after it.
+void MissionControlPile() {
+  using crescent::PileLift;
+  using crescent::PileLifts;
+  using crescent::PileReturn;
+  using Windows = std::vector<crescent::PileWindow>;
+  using Lifts = std::vector<PileLift>;
+  using Numbers = std::vector<int64_t>;
+  constexpr int64_t kMain = 1, kOther = 2, kA = 11, kB = 12, kC = 13, kApp = 90;
+  const auto main = [](int64_t number, int64_t screen = 1, int64_t area = 100) {
+    return crescent::PileWindow{.number = number, .screen = screen, .area = area};
+  };
+  const auto little = [](int64_t number, int64_t screen = 1, int64_t area = 40) {
+    return crescent::PileWindow{.number = number, .screen = screen, .area = area, .little = true};
+  };
+  CHECK(PileLifts({}).empty());
+  CHECK(PileLifts(Windows{main(kMain)}).empty());
+  CHECK(PileLifts(Windows{little(kA), little(kB)}).empty());
+  // In front already: nothing moves.
+  CHECK(PileLifts(Windows{little(kA), main(kMain)}).empty());
+  // Behind the main window: each goes directly in front of it, the front one first, so they keep their order.
+  CHECK(PileLifts(Windows{main(kMain), little(kA), little(kB)}) == (Lifts{{kA, kMain}, {kB, kMain}}));
+  CHECK(PileLifts(Windows{little(kA), main(kMain), little(kB)}) == (Lifts{{kB, kMain}}));
+  // Behind two larger windows: in front of both.
+  CHECK(PileLifts(Windows{main(kOther), main(kMain), little(kA)}) == (Lifts{{kA, kOther}}));
+  // A window no larger than it doesn't hide it, and would be hidden by it.
+  CHECK(PileLifts(Windows{main(kOther, 1, 40), little(kA)}).empty());
+  CHECK(PileLifts(Windows{main(kOther, 1, 30), main(kMain), little(kA)}) == (Lifts{{kA, kMain}}));
+  // Another display has its own pile.
+  CHECK(PileLifts(Windows{main(kMain, 2), little(kA)}).empty());
+  CHECK(PileLifts(Windows{main(kMain, 2), main(kOther), little(kA)}) == (Lifts{{kA, kOther}}));
+
+  // Drawn as in Mission Control: both windows smaller than they are.
+  using crescent::DrawnInPile;
+  using Rect = crescent::PileRect;
+  const Rect large{0, 30, 1720, 1410}, little_one{1238, 488, 1000, 752};
+  CHECK(DrawnInPile({large, {1177, 88, 1104, 905}}, {little_one, {1389, 549, 643, 483}}));
+  CHECK(DrawnInPile({large, {215, 206, 1290, 1058}}, {little_one, {1144, 542, 750, 564}}));     // both smaller, about one point
+  CHECK(!DrawnInPile({large, large}, {little_one, little_one}));
+  CHECK(!DrawnInPile({large, {1, 31, 1719, 1410}}, {little_one, {1237, 488, 1001, 752}}));    // rounding
+  CHECK(!DrawnInPile({large, {300, 30, 1720, 1410}}, {little_one, little_one}));                   // one is dragged
+  CHECK(!DrawnInPile({large, large}, {little_one, {1300, 520, 500, 376}}));                     // one opens or closes
+  CHECK(!DrawnInPile({large, {-900, 30, 1720, 1410}}, {little_one, {338, 488, 1000, 752}}));  // their Space slides away
+  CHECK(!DrawnInPile({large, {-1706, 41, 1720, 1410}}, {little_one, {251, 517, 1000, 752}}));  // Show Desktop
+
+  // Mission Control closes: each window goes straight back (as measured on macOS 27.2.1).
+  using crescent::HeadingHome;
+  const Rect main_place{0, 30, 1720, 1410}, main_rest{1029, 189, 977, 801};
+  const Rect little_place{1262, 387, 1001, 752}, little_rest{1267, 87, 568, 427};
+  CHECK(HeadingHome(main_rest, {935, 175, 1045, 857}, main_place));
+  CHECK(HeadingHome(little_rest, {1266, 114, 608, 457}, little_place));  // it hardly moves sideways
+  CHECK(HeadingHome(main_rest, main_place, main_place));
+  CHECK(!HeadingHome(main_rest, main_rest, main_place));
+  CHECK(!HeadingHome(main_rest, {1020, 188, 983, 806}, main_place));   // too little to tell
+  CHECK(!HeadingHome(main_rest, {935, 260, 1045, 857}, main_place));   // the pile rearranges
+  CHECK(!HeadingHome(main_rest, {1100, 200, 926, 759}, main_place));   // and gets smaller
+  CHECK(!HeadingHome({10, 30, 1720, 1410}, {5, 30, 1720, 1410}, main_place));
+  CHECK(!HeadingHome({400, 30, 1720, 1410}, {200, 30, 1720, 1410}, main_place));  // one side alone doesn't tell
+
+  // Dismissed: directly behind what was in front of it. Another app's window counts.
+  CHECK_EQ(PileReturn(kA, Numbers{kMain}, Numbers{kA, kB, kMain, kApp}), kMain);
+  CHECK_EQ(PileReturn(kB, Numbers{kMain, kA}, Numbers{kB, kMain, kA, kApp}), kA);
+  CHECK_EQ(PileReturn(kA, Numbers{kMain, kApp}, Numbers{kA, kMain, kApp}), kApp);
+  // Another Little Crescent window was picked and is in front: the rest still go behind the main window.
+  CHECK_EQ(PileReturn(kB, Numbers{kMain, kA}, Numbers{kA, kB, kMain}), kMain);
+  // One of the windows that were in front of it was picked: still behind them all.
+  CHECK_EQ(PileReturn(kA, Numbers{kMain, kApp}, Numbers{kApp, kA, kMain}), kMain);
+  // All of them, from one look at the screen: back in the order they had.
+  using crescent::PileReturns;
+  using Moves = std::vector<crescent::PileMove>;
+  const std::map<int64_t, Numbers> lifted{{kA, {kMain}}, {kB, {kMain, kA}}, {kC, {kMain, kA, kB, kApp}}};
+  CHECK(PileReturns(lifted, Numbers{kA, kB, kC, kMain, kApp}, kMain) == (Moves{{kA, kMain}, {kB, kA}, {kC, kApp}}));
+  CHECK(PileReturns(lifted, Numbers{kB, kA, kC, kMain, kApp}, kB) == (Moves{{kA, kMain}, {kC, kApp}}));
+  CHECK(PileReturns(lifted, Numbers{kMain, kApp}, 0).empty());
+  CHECK(PileReturns({}, Numbers{kA, kMain}, 0).empty());
+  CHECK(PileReturns(lifted, Numbers{kC, kA, kMain}, 0) == (Moves{{kC, kMain}, {kA, kMain}}));  // kB is on another Space; back to kMain, kA, kC
+  // Behind them already, or none of them is on screen.
+  CHECK_EQ(PileReturn(kA, Numbers{kMain}, Numbers{kMain, kC, kA}), 0);
+  CHECK_EQ(PileReturn(kA, Numbers{kMain}, Numbers{kA, kC}), 0);
+  CHECK_EQ(PileReturn(kA, Numbers{kMain}, Numbers{kMain, kC}), 0);
 }
 
 void QuickWindow() {
@@ -7366,6 +7449,7 @@ int main() {
   Peek();
   TabSwitcher();
   BulkTabs();
+  MissionControlPile();
   QuickWindow();
   LinkRouting();
   SplitLayout();
