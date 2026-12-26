@@ -871,6 +871,42 @@ index c2e4657823..7822f8d5c4 100644
      ":custom_corners",
      ":custom_corners_background",
      ":custom_floating_corner",
+diff --git a/chrome/browser/ui/views/frame/browser_caption_button_container_win.cc b/chrome/browser/ui/views/frame/browser_caption_button_container_win.cc
+index 63687a8691..73c06dfce3 100644
+--- a/chrome/browser/ui/views/frame/browser_caption_button_container_win.cc
++++ b/chrome/browser/ui/views/frame/browser_caption_button_container_win.cc
+@@ -12,8 +12,10 @@
+ #include "chrome/browser/ui/frame/window_frame_util.h"
+ #include "chrome/browser/ui/views/frame/browser_frame_view_win.h"
+ #include "chrome/browser/ui/views/frame/browser_view.h"
++#include "chrome/browser/ui/views/frame/browser_widget.h"
+ #include "chrome/browser/ui/views/frame/windows_caption_button.h"
+ #include "chrome/browser/win/titlebar_config.h"
++#include "crescent/plan_end_gate.h"
+ #include "ui/base/l10n/l10n_util.h"
+ #include "ui/base/metadata/metadata_impl_macros.h"
+ #include "ui/strings/grit/ui_strings.h"
+@@ -63,9 +65,17 @@ BrowserCaptionButtonContainer::BrowserCaptionButtonContainer(
+           VIEW_ID_RESTORE_BUTTON,
+           IDS_APP_ACCNAME_RESTORE))),
+       close_button_(AddChildView(CreateCaptionButton(
+-          base::BindRepeating(&BrowserWidget::CloseWithReason,
+-                              base::Unretained(frame_view_->browser_widget()),
+-                              views::Widget::ClosedReason::kCloseButtonClicked),
++          base::BindRepeating(
++              [](BrowserWidget* widget) {
++                // Crescent: a window that a plan that ended covers is not
++                // closed: the browser is left (crescent/plan_end_gate.h).
++                if (crescent::plan_end::LeaveInsteadOfClose()) {
++                  return;
++                }
++                widget->CloseWithReason(
++                    views::Widget::ClosedReason::kCloseButtonClicked);
++              },
++              base::Unretained(frame_view_->browser_widget())),
+           frame_view_,
+           VIEW_ID_CLOSE_BUTTON,
+           IDS_APP_ACCNAME_CLOSE))) {
 diff --git a/chrome/browser/ui/views/frame/browser_desktop_window_tree_host_win.cc b/chrome/browser/ui/views/frame/browser_desktop_window_tree_host_win.cc
 index 234e7a390a..9df8641cf5 100644
 --- a/chrome/browser/ui/views/frame/browser_desktop_window_tree_host_win.cc
@@ -1244,6 +1280,54 @@ index e731b2c4c1..7a3db669f9 100644
  
    // views::FrameView:
    gfx::Rect GetBoundsForClientView() const override;
+diff --git a/chrome/browser/ui/views/frame/browser_root_view.cc b/chrome/browser/ui/views/frame/browser_root_view.cc
+index 2f31b7b4b6..ea2669597e 100644
+--- a/chrome/browser/ui/views/frame/browser_root_view.cc
++++ b/chrome/browser/ui/views/frame/browser_root_view.cc
+@@ -17,6 +17,7 @@
+ #include "base/functional/callback_helpers.h"
+ #include "base/metrics/user_metrics.h"
+ #include "base/task/thread_pool.h"
++#include "build/build_config.h"
+ #include "chrome/browser/autocomplete/autocomplete_classifier_factory.h"
+ #include "chrome/browser/defaults.h"
+ #include "chrome/browser/profiles/profile.h"
+@@ -35,6 +36,7 @@
+ #include "components/omnibox/browser/autocomplete_classifier.h"
+ #include "components/omnibox/browser/autocomplete_match.h"
+ #include "components/tabs/public/tab_interface.h"
++#include "crescent/plan_end_gate.h"
+ #include "content/public/browser/render_process_host.h"
+ #include "content/public/common/buildflags.h"
+ #include "net/base/filename_util.h"
+@@ -211,6 +213,13 @@ bool BrowserRootView::AreDropTypesRequired() {
+ }
+ 
+ bool BrowserRootView::CanDrop(const ui::OSExchangeData& data) {
++#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
++  // Crescent: nothing is dropped on a window that a plan that ended covers
++  // (crescent/plan_end_gate.h).
++  if (crescent::plan_end::Blocked()) {
++    return false;
++  }
++#endif
+   // If it's not tabbed browser, we don't have to support drag and drops.
+   if (!browser_view_->GetIsNormalType()) {
+     return false;
+@@ -309,6 +318,13 @@ void BrowserRootView::OnDragExited() {
+ 
+ views::View::DropCallback BrowserRootView::GetDropCallback(
+     const ui::DropTargetEvent& event) {
++#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
++  // Crescent: nothing is dropped on a window that a plan that ended covers
++  // (crescent/plan_end_gate.h).
++  if (crescent::plan_end::Blocked()) {
++    return base::DoNothing();
++  }
++#endif
+   if (!drop_info_) {
+     return base::DoNothing();
+   }
 diff --git a/chrome/browser/ui/views/frame/browser_view.cc b/chrome/browser/ui/views/frame/browser_view.cc
 index 895136c59e..3594afdfad 100644
 --- a/chrome/browser/ui/views/frame/browser_view.cc
@@ -1555,6 +1639,41 @@ index b6755f801d..438114a13b 100644
      }
    }
    return sizes;
+diff --git a/chrome/browser/ui/views/frame/opaque_browser_frame_view.cc b/chrome/browser/ui/views/frame/opaque_browser_frame_view.cc
+index f826f627b2..678daf0d38 100644
+--- a/chrome/browser/ui/views/frame/opaque_browser_frame_view.cc
++++ b/chrome/browser/ui/views/frame/opaque_browser_frame_view.cc
+@@ -26,6 +26,7 @@
+ #include "chrome/grit/generated_resources.h"
+ #include "chrome/grit/theme_resources.h"
+ #include "components/strings/grit/components_strings.h"
++#include "crescent/plan_end_gate.h"
+ #include "content/public/browser/web_contents.h"
+ #include "third_party/skia/include/core/SkPath.h"
+ #include "ui/accessibility/ax_enums.mojom.h"
+@@ -216,9 +217,19 @@ void OpaqueBrowserFrameView::InitViews() {
+       IDS_ACCNAME_RESTORE, VIEW_ID_RESTORE_BUTTON);
+   InitWindowCaptionButton(
+       close_button_,
+-      base::BindRepeating(&BrowserWidget::CloseWithReason,
+-                          base::Unretained(browser_widget()),
+-                          views::Widget::ClosedReason::kCloseButtonClicked),
++      base::BindRepeating(
++          [](BrowserWidget* widget) {
++#if BUILDFLAG(IS_WIN)
++            // Crescent: a window that a plan that ended covers is not closed:
++            // the browser is left (crescent/plan_end_gate.h).
++            if (crescent::plan_end::LeaveInsteadOfClose()) {
++              return;
++            }
++#endif
++            widget->CloseWithReason(
++                views::Widget::ClosedReason::kCloseButtonClicked);
++          },
++          base::Unretained(browser_widget())),
+       IDS_ACCNAME_CLOSE, VIEW_ID_CLOSE_BUTTON);
+ 
+   // Initializing the TabIconView is expensive, so only do it if we need to.
 diff --git a/chrome/browser/ui/views/frame/system_menu_model_builder.cc b/chrome/browser/ui/views/frame/system_menu_model_builder.cc
 index 7dcb9271d7..4f34ee9a04 100644
 --- a/chrome/browser/ui/views/frame/system_menu_model_builder.cc
