@@ -810,7 +810,7 @@ index 2692110fe1..869c484676 100644
  }
  
 diff --git a/chrome/browser/ui/views/frame/BUILD.gn b/chrome/browser/ui/views/frame/BUILD.gn
-index c2e4657823..5fab3092b4 100644
+index c2e4657823..7822f8d5c4 100644
 --- a/chrome/browser/ui/views/frame/BUILD.gn
 +++ b/chrome/browser/ui/views/frame/BUILD.gn
 @@ -764,6 +764,9 @@ source_set("browser_view") {
@@ -823,7 +823,7 @@ index c2e4657823..5fab3092b4 100644
    # Crescent: the in-app updater's sidebar row and prefs everywhere (the row is an empty view off macOS), its service and macOS half on macOS only
    # (crescent/updater, docs/plans/in-app-updater.md).
    sources += [ "//crescent/updater/updater_prefs.cc", "//crescent/updater/updater_row.cc" ]
-@@ -1112,16 +1115,25 @@ source_set("browser_view") {
+@@ -1112,16 +1115,26 @@ source_set("browser_view") {
        "//chromeos/ui/wm",
      ]
    }
@@ -845,6 +845,7 @@ index c2e4657823..5fab3092b4 100644
 +  }
 +  if (is_win) {
 +    sources += [ "//crescent/wifi_info_win.cc", "//crescent/cloud_social_auth_win.cc", "//crescent/plan_end_cover_win.cc" ]
++    libs = [ "comctl32.lib" ]  # (plan_end_cover_win.cc: SetWindowSubclass)
 +  }
 +  if (is_mac) {
 +    sources += [ "//crescent/plan_end_cover_mac.mm", "//crescent/wifi_info_mac.mm" ]
@@ -854,7 +855,7 @@ index c2e4657823..5fab3092b4 100644
        ":immersive_mode_overlay_views_mac",
        "//chrome/browser:app_controller_mac",
        "//chrome/browser/ui/cocoa",
-@@ -1134,6 +1146,7 @@ source_set("browser_view") {
+@@ -1134,6 +1147,7 @@ source_set("browser_view") {
    if (is_win) {
      deps += [
        "//chrome/browser/taskbar",
@@ -862,7 +863,7 @@ index c2e4657823..5fab3092b4 100644
        "//chrome/browser/win:jumplist",
        "//ui/native_theme",
      ]
-@@ -3188,6 +3201,7 @@ source_set("browser_view_tabbed_layout_impl") {
+@@ -3188,6 +3202,7 @@ source_set("browser_view_tabbed_layout_impl") {
    deps = [
      "//crescent:page_bar_public",
      "//crescent:onboarding_public",
