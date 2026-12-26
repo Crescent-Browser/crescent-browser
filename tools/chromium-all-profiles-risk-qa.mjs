@@ -2,7 +2,7 @@
 // What a Profile with no window must never do (docs/plans/all-profiles-sync.md, section 9): send over newer data, speak for another account, use a read that is out of date, write the Profile's lists,
 // or duplicate things whose ids were lost; and that sync goes on, or stops, with the right account. Starts as chromium-account-launch-qa.mjs does: a signed-in computer joined to its account's Hub, two Profiles.
 // macOS only, throwaway data. With --look <program> the browser has real windows, and at each state of Settings > Account worth a picture the program is run with that state's name and the browser's process id.
-// Usage: node tools/chromium-all-profiles-risk-qa.mjs <browser binary> --dev-hub <crescent_dev_hub binary> [--look <program>] [--only readonly,ids,ids-old,deleted-place,own-form,imported,marker,crash,stale-record,takes-over,cache,pack,account,left-account,delete-account-profile]
+// Usage: node tools/chromium-all-profiles-risk-qa.mjs <browser binary> --dev-hub <crescent_dev_hub binary> [--look <program>] [--only readonly,ids,ids-old,deleted-place,own-form,imported,marker,crash,crash-tabs,stale-record,takes-over,cache,pack,account,left-account,delete-account-profile]
 import {execFileSync, spawn} from 'node:child_process';
 import {createHash, generateKeyPairSync, randomUUID, sign} from 'node:crypto';
 import {cp, mkdtemp, mkdir, readFile, readdir, rm, stat, writeFile} from 'node:fs/promises';
@@ -391,6 +391,57 @@ try {
     return service.tokens.at(-1);
   };
   const recorded = async (folder, id) => { const state = await local(); state.crescent.profile_accounts ??= {}; if (id) state.crescent.profile_accounts[folder] = id; else delete state.crescent.profile_accounts[folder]; await writeFile(paths.local, JSON.stringify(state)); };
+
+  if (wants('crash-tabs')) {
+    // After a crash the open tabs come back by themselves (docs/implementation-status.md). Meanwhile the Hub must keep showing them; and the account's Profile, loaded with no window, is no part of that start.
+    const onHub = async () => [...(await hubTree()).values()].filter(n => n.type === 'tab' && n.parent !== 'trash' && n.content?.url?.startsWith(todayOrigin)).length;
+    const kill = async () => { await browser.kill(); await pause(800); };
+    let least = Infinity;  // the fewest of the three pages the Hub showed at any look
+    const watched = async (check, ms) => { const t0 = Date.now(); for (;;) { least = Math.min(least, await onHub()); if (await Promise.resolve().then(check).catch(() => false)) return Math.round((Date.now() - t0) / 100) / 10; if (Date.now() - t0 > ms) return null; await pause(700); } };
+    const back = async () => await todayOpen() === '1,2,3';
+    await rm(files.trace, {force: true});
+    await start('Default');
+    await waited(async () => await back() && await onHub() === 3, 90000);
+    record('[crash-tabs] the three Today pages of the account\'s Profile are open, and on the Hub', await back() && await onHub() === 3, `${await todayOpen()}; ${await onHub()} on the Hub`);
+    for (let stops = 0; stops < 3; stops++) {
+      await kill();
+      await start('Default');
+      if (stops < 2) await watched(back, 60000);
+    }
+    // (The start after a quit, and two after a kill, each stopped soon: this one waits for its pages.)
+    await watched(async () => false, 20000);
+    record('[crash-tabs] a start after three that stopped soon waits with the pages', await todayOpen() === '', await todayOpen());
+    const later = await watched(back, 240000);
+    record('[crash-tabs] they open by themselves once it has lasted', later !== null, took(later));
+    await watched(async () => false, 20000);
+    record('[crash-tabs] the Hub showed all three at every look, through three kills and the wait', least === 3, `at least ${least}`);
+    await quit();
+    // The account's Profile has no window: killed four times with the other Profile's window open.
+    const windowsOf = async () => { const version = await (await fetch(`http://127.0.0.1:${await port()}/json/version`)).json(), cdp = await connectCDP(version.webSocketDebuggerUrl); try { return new Set((await cdp.send('Target.getTargets')).targetInfos.filter(t => t.type === 'page').map(t => t.browserContextId)).size; } finally { cdp.close(); } };
+    least = Infinity;
+    for (let stops = 0; stops < 4; stops++) {
+      await rm(files.trace, {force: true});
+      await start(second);
+      await watched(async () => (await lines()).some(e => e.event === 'account-launch' && e.folder === 'Default'), 60000);
+      await watched(async () => false, 5000);
+      await kill();
+    }
+    const url = 'https://example.com/pinned-while-closed-after-a-crash';
+    await writePrefs('Default', c => { c.kept_pins.push(pinOnDisk(url, {space: c.workspace_registry.spaces[0].id})); });
+    await rm(files.trace, {force: true});
+    await start(second);
+    const told = await watched(() => hubHasUrl(url), 120000);
+    record('[crash-tabs] loaded with no window after a crash, the account\'s Profile is still sent for', told !== null, took(told));
+    await watched(async () => false, 10000);
+    record('[crash-tabs] it was given no window, and no page of it opened', await windowsOf() === 1 && await todayOpen() === '', `${await windowsOf()} Profiles with a window, ${await todayOpen()}`);
+    record('[crash-tabs] nor did those starts count for it', !((await prefs('Default')).crescent.quick_stops > 0), String((await prefs('Default')).crescent.quick_stops));
+    await edit([{op: 'open-window', profile: 'Default'}]);
+    const opened = await watched(back, 60000);
+    record('[crash-tabs] its Today pages are there when the person opens it', opened !== null, `${took(opened)} ${await todayOpen()}`);
+    await watched(async () => false, 25000);
+    record('[crash-tabs] and the Hub showed them all the time', least === 3, `at least ${least}`);
+    await quit();
+  }
 
   if (wants('stale-record')) {
     // The browser quit while the first Profile was signing out: its saved session is gone and Local State still says it is signed in. The second Profile is signed in to the same account. Sync goes on with it, also

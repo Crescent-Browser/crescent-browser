@@ -42,6 +42,7 @@
 #include "chrome/browser/profiles/profile_manager.h"
 #include "chrome/browser/profiles/profile_manager_observer.h"
 #include "chrome/browser/profiles/profile_observer.h"
+#include "chrome/browser/sessions/exit_type_service.h"
 #include "chrome/browser/sessions/session_restore.h"
 #include "crescent/profile_restoring.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
@@ -558,6 +559,17 @@ crescent::other_computers::FileStamp StampOf(const base::File& file, const base:
   return stamp;
 }
 
+}  // namespace
+
+// Whether the Profile's saved windows are still to come by themselves (crash_recovery.h: a start after a crash before it has read them, one that waits because the last few stopped soon, or one whose window was
+// closed first). A window it has meanwhile does not show its open tabs: until they are back it is read as a Profile with no window, which says nothing of them (else every other device would see them closed).
+bool SavedTabsStillToCome(Profile* profile) {
+  const ExitTypeService* service = ExitTypeService::GetInstanceForProfile(profile);
+  return service && service->waiting_for_user_to_ack_crash() && (service->CrescentReopensAfterCrash() || service->CrescentReopensOnceLasted());
+}
+
+namespace {
+
 // A Profile that is loaded but is not read for want of a usable window (none open, or its session still being restored): as its own prefs tell, nothing of its pages.
 std::optional<CollectedProfile> ReadLoadedWithoutWindow(Profile* profile, const std::string& name) {
   PrefService* prefs = profile->GetPrefs();
@@ -578,7 +590,7 @@ std::optional<CollectedProfile> ReadLoadedWithoutWindow(Profile* profile, const 
   // A Profile that had a window in this run and has none now, while the browser goes on (not one whose session is still being put back, and not the windows closing at quit, which the next start
   // restores with the same tabs): the person closed its last window, so it has no open tabs, which the Hub's rows for it must say.
   const bool quitting = browser_shutdown::HasShutdownStarted() || browser_shutdown::IsTryingToQuit();
-  if (listed && ProfilesThatHadAWindow().contains(id) && !crescent::ProfileIsRestoring(profile) && !quitting) {
+  if (listed && ProfilesThatHadAWindow().contains(id) && !crescent::ProfileIsRestoring(profile) && !SavedTabsStillToCome(profile) && !quitting) {
     listed->closed_all_windows = true;
   }
   return listed;
@@ -614,7 +626,7 @@ std::optional<CollectedProfile> ReadLoadedWithoutWindowForSend(Profile* profile)
   if (!read || read->spaces.empty() || read->unfinished_first) return std::nullopt;
   const bool quitting = browser_shutdown::HasShutdownStarted() || browser_shutdown::IsTryingToQuit();
   read->windowless_read = true;
-  read->closed_all_windows = ProfilesThatHadAWindow().contains(read->id) && !quitting;
+  read->closed_all_windows = ProfilesThatHadAWindow().contains(read->id) && !SavedTabsStillToCome(profile) && !quitting;
   return read;
 }
 
@@ -895,7 +907,7 @@ crescent::sync::PublishSnapshot CollectSnapshot(std::map<std::string, std::strin
     if (auto* manager = g_browser_process->profile_manager()) {
       if (ProfileAttributesEntry* entry = manager->GetProfileAttributesStorage().GetProfileAttributesWithPath(profile->GetPath())) ephemeral = entry->IsEphemeral();
     }
-    if (!ProfileMayBePublished(profile->IsRegularProfile(), crescent::ProfileIsRestoring(profile), IsProfileDirectoryMarkedForDeletion(profile->GetPath()), ephemeral)) {
+    if (!ProfileMayBePublished(profile->IsRegularProfile(), crescent::ProfileIsRestoring(profile) || SavedTabsStillToCome(profile), IsProfileDirectoryMarkedForDeletion(profile->GetPath()), ephemeral)) {
       return true;
     }
     if (!windows_of.contains(profile)) {

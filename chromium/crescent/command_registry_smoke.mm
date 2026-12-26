@@ -509,7 +509,7 @@ void PressedKeys() {
   // Copy URL runs on every page, so its key never falls to Inspect Element, which has Option+Cmd+C.
   copy.menu.autoenablesItems = NO;
   copy.enabled = NO;
-  Check(CommandForKeyEvent(copy_key).chrome_command != IDC_DEV_TOOLS_INSPECT, "Shift+Cmd+C does not inspect, even with Copy Clean URL's item greyed");
+  Check(Runs(copy_key, crescent::kCopyCleanURLCommand, false), "Shift+Cmd+C copies, and does not inspect, even with Copy Clean URL's item greyed");
   copy.enabled = YES;
   Check(Runs(extensions_key, IDC_MANAGE_EXTENSIONS, false), "Cmd+E opens Extensions");
   Check(Runs(area_key, IDC_SHARING_HUB_SCREENSHOT, false), "Shift+Cmd+2 captures an area");

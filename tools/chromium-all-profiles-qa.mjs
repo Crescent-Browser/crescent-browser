@@ -282,9 +282,13 @@ async function makeTodayTabs(each = 3) {
 async function todayCheck(scenarioName) {
   for (let k = 0; k < 4; k++) if (closedProfiles.has(k)) await openWindow(k);
   await pause(5000);
-  const now = await openTabs();
-  const missing = todayMade.filter(p => !now.includes(p));
-  record(scenarioName, `Today tabs: ${todayMade.length} opened, ${todayMade.length - missing.length} are still there, none twice`, missing.length === 0 && new Set(now).size === now.length, missing.join(' '));
+  const missingOf = open => todayMade.filter(p => !open.includes(p));
+  // (After three starts in a row that each stopped soon, a Profile's pages wait until this start has lasted: a minute, or a little longer. docs/implementation-status.md.)
+  const t0 = Date.now();
+  let now = await openTabs();
+  while (missingOf(now).length && Date.now() - t0 < 240000) { await pause(3000); now = await openTabs(); }
+  const missing = missingOf(now), waited = Math.round((Date.now() - t0) / 1000);
+  record(scenarioName, `Today tabs: ${todayMade.length} opened, ${todayMade.length - missing.length} are still there, none twice`, missing.length === 0 && new Set(now).size === now.length, [...missing, ...(waited > 3 ? [`after ${waited} s`] : [])].join(' '));
 }
 
 // ---- counts, and what must still be there ----

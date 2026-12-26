@@ -250,7 +250,7 @@ std::map<Profile*, bool> ProfilesWithWindows() {
     Profile* profile = window->GetProfile();
     TabStripModel* model = window->GetTabStripModel();
     if (!profile->IsRegularProfile() || !model || window->GetType() != BrowserWindowInterface::TYPE_NORMAL) return true;
-    const auto [seen, first] = profiles.emplace(profile, !ProfileIsRestoring(profile));
+    const auto [seen, first] = profiles.emplace(profile, !ProfileIsRestoring(profile) && !phone_sync::SavedTabsStillToCome(profile));
     seen->second = seen->second && !window->IsDeleteScheduled() && !model->closing_all();
     return true;
   });

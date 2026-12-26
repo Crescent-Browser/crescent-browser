@@ -2695,7 +2695,7 @@ void CommitOldProfile(std::shared_ptr<SpaceMove> move, int attempt) {
   CommitVerified(source ? source->GetPrefs() : nullptr, move->journal, MoveStep::kOldCommitted, base::BindOnce(&OldProfileCommitted, move, attempt));
 }
 
-// The receiving Profile's session writes on a timer after a change (2.5 s): the moved pins are in its tab strip, and a crash before the timer would leave the Space without them once the old Profile
+// The receiving Profile's session writes on a timer after a change (half a second): the moved pins are in its tab strip, and a crash before the timer would leave the Space without them once the old Profile
 // has lost both. So the session is made to write now, and the old Profile loses the Space only when the backend has appended it without an error (MoveStep::kReceivingSessionWritten).
 // Whether the Profile has a normal window open: where Chromium shows "Restore pages?" after a crash.
 bool HasNormalWindow(Profile* profile) {

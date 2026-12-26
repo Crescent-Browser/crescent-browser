@@ -611,6 +611,23 @@ const scenarios = {
       record('killed', 'and nothing more happens to it', await isOpen(t.url) === open);
     }
   },
+  async crashed() {
+    // Asked while the computer was down after a crash. Its tabs come back by themselves (also a while after its window): the tab is archived then, and never called closed before.
+    for (const again of [1, 3]) {  // (after three stops that came soon the browser waits before it brings them back)
+      await restart();
+      const t = await listed(page());
+      for (let n = 0; n < again; n++) {
+        await stopBrowser('kill');
+        if (n + 1 < again) { await startBrowser(); await pause(1500); }
+      }
+      const r = ask(t.row);
+      await startBrowser();
+      const said = await answered(r.key, again === 1 ? 60000 : 100000).catch(() => null), open = await isOpen(t.url);
+      record('crashed', `${again === 1 ? 'after one crash' : 'after three'}: it is never called closed already`, (said === 'done' && !open) || (said === null && await unanswered(r.key)), `${said}, open ${open}`);
+      del(r.key);
+      await pause(1000);
+    }
+  },
   async copy() {
     // The Profile's folder copied and opened as another Profile: two tabs with one id. Neither is closed.
     for (const without of ['', 'one']) {
@@ -989,9 +1006,9 @@ try {
       try { await run(); } catch (error) { record(name, 'ran to its end', false, String(error.message ?? error).slice(0, 200)); }
     }
   }
-  // (the two that kill the browser last: a Profile that was killed with tabs in it may not get them back at the next start, which is another matter)
-  const {killed, lose_more, ...others} = scenarios;
-  if (!pictures) for (const [name, run] of [...Object.entries(others), ...Object.keys(keeps).filter(k => k !== 'one').map(k => [k, () => keep(k)]), ['killed', killed], ['lose_more', lose_more]]) {
+  // (those that kill the browser last: a Profile that was killed with tabs in it may not get them back at the next start, which is another matter)
+  const {killed, crashed, lose_more, ...others} = scenarios;
+  if (!pictures) for (const [name, run] of [...Object.entries(others), ...Object.keys(keeps).filter(k => k !== 'one').map(k => [k, () => keep(k)]), ['killed', killed], ['crashed', crashed], ['lose_more', lose_more]]) {
     if (only && !only.includes(name)) continue;
     log('== scenario', name);
     try { await run(); } catch (error) { record(name, 'ran to its end', false, String(error.message ?? error).slice(0, 200)); }
