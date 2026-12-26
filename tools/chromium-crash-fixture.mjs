@@ -323,9 +323,10 @@ export class Person extends Run {
       await pause(700);
       let open = false;
       for (let n = 0; n < 150 && !open; n++, await pause(100)) open = (await this.live()).some(p => p.startsWith(name + '-'));
-      // It goes when it is another Space's by its name, or in another Profile (one without a Space's name may be in this Space, and stay).
+      // It goes when it is another Space's by its name, in another Profile, or in the Space of this Profile that was gone to just before (one
+      // without a Space's name may be in the first Space already, and stay).
       const spaceOf = url => SPACES.find(s => url.startsWith(`${origin}${s.name}-`))?.name;
-      const goes = open && (spaceOf(left.url) ? spaceOf(left.url) !== name :
+      const goes = open && (spaceOf(left.url) ? spaceOf(left.url) !== name : SPACES[i - 1]?.profile === SPACES[i].profile ||
         !(await this.targets()).some(t => spaceOf(t.url) === name && t.browserContextId === left.browserContextId));
       const stays = async () => (await this.targets()).some(t => t.targetId === left.targetId) && await this.evaluate(left, 'document.visibilityState') !== 'hidden';
       for (let n = 0, shows = goes; n < 50 && shows; n++) if ((shows = await stays())) { await pause(100); if (n === 49) open = false; }
