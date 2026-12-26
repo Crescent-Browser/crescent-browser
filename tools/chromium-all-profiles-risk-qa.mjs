@@ -592,7 +592,7 @@ try {
     const lost = [...was].filter(([id, text]) => { const now = text; return !/"trash"/.test(now) && id.length; }).map(([id]) => id);
     const after = await shape();
     record('[left-account] and nothing the library had is gone', lost.every(id => after.has(id) && !after.get(id).includes('"trash"')), lost.filter(id => !after.has(id) || after.get(id).includes('"trash"')).slice(0, 4).join(' '));
-    record('[left-account] Settings shows it as synced again', (await waited(async () => /Synced|Syncing|Waiting for a window/.test((await settingsSays(second)).summary ?? ''), 30000)) !== null, JSON.stringify(await settingsSays(second)));
+    record('[left-account] Settings shows it as synced again', (await waited(async () => /Synced|Syncing|Updates when you open it/.test((await settingsSays(second)).summary ?? ''), 30000)) !== null, JSON.stringify(await settingsSays(second)));
     await look('synced');
     await quit();
     await theirs.close();

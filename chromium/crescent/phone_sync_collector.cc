@@ -66,6 +66,7 @@
 #include "crescent/mac_sync.h"
 #include "crescent/phone_sync.h"
 #include "crescent/phone_sync_collect.h"
+#include "crescent/profile_id_service.h"
 #include "crescent/quick_window.h"
 #include "crescent/removal_ledger.h"
 #include "crescent/removal_prefs.h"
@@ -1012,7 +1013,10 @@ crescent::sync::PublishSnapshot CollectSnapshot(std::map<std::string, std::strin
     // (A Profile with no window whose last Space the person deleted is listed, not covered, and marked `emptied`: its Spaces go to the Trash, its Favorites stay: EmptiedOnPurpose.)
     if (!windowless) row.profile.windowless_read = false;
     AppendProfile(row.profile, &snapshot, ids, row.read || row.profile.windowless_read, &noted);
+    snapshot.stamps[row.profile.id] = row.prefs ? StampFromPref(row.prefs->GetDict(kSyncMarksPref)) : row.profile.stamp;
+    if (binds && row.prefs) MarkMayBeRecorded(row.prefs.get());
   }
+  if (ids) snapshot.ids_number = ids->number();
   if (noted.on) {
     // Markers that are finished, or whose thing is here again, end (the file first). Those made for another vault (an earlier pairing) do nothing, and are dropped; one the ids contradict is never used.
     std::set<std::string> ended = noted.use.finished;

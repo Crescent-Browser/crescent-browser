@@ -204,9 +204,9 @@ Collected CollectPins(BrowserWindowInterface* source) {
     spec.snooze_until_ms = SnoozeUntil(contents);
     spec.added_ms = PinAddedMs(contents);
     PinCopy copy{spec.identity, SpaceForTab(source, tab), std::string()};
-    // A window that was restored in a Profile that lost its Spaces: the tab's own Space is not here (yet), and it is shown in the stand-in Home. Nobody put it there: the pin remembers where it belongs, so that sync
-    // tells no move and brings it back there.
-    if (const std::string own = GetPinFields(contents).space; !spec.favorite && !own.empty() && own != copy.space && IsStandInSpaceId(source->GetProfile()->GetPrefs()->GetDict(kWorkspaceRegistryPref), copy.space))
+    // The tab's own Space is not here (a window restored in a Profile that lost its Spaces, or whose preferences are older than the Space): it is shown in the first one there is. Nobody put it there: the pin
+    // remembers where it belongs, so that sync tells no move and brings it back there.
+    if (const std::string own = GetPinFields(contents).space; !spec.favorite && !own.empty() && own != copy.space && !HasSpaceID(source->GetProfile()->GetPrefs()->GetDict(kWorkspaceRegistryPref), own))
       NotePinPutElsewhere(source->GetProfile(), spec.identity, own, spec.folder, copy.space, spec.folder);
     if (const auto split = tab->GetSplit()) {
       copy.split = split->ToString();

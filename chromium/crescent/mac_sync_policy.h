@@ -81,14 +81,16 @@ inline ProfileAccountLine AccountLineOf(const SignedOutProfileFacts& f) {
 // Moving a working Hub to another computer is a separate piece of work (issue #274).
 
 // What the Hub Mac's Remove does to the removed Mac, the next time that Mac learns it (its pairing says DEVICE_REVOKED):
-//   kSignOutAndTell  signed in, the Hub removed this Mac, and it has not been told yet: it is signed out of the account, and says so in plain words (kSignedOutByHubText);
-//   kRejoin          the person signed in again after being told: the removed pairing is set aside (never deleted; the Profile links are kept, see Relink below) and the join starts as a new Mac;
+//   kSignOutAndTell  signed in, and the Hub removed this Mac: it is signed out of the account in every Profile, and says so in plain words (kSignedOutByHubText);
+//   kRejoin          a person signed in again after that, in this Profile: the removed pairing is set aside (never deleted; the Profile links are kept, see Relink below) and the join starts as a new Mac;
 //   kNothing         not removed, or not signed in.
 // There is no "signed in, account without a Hub" state for a removed Mac: its account has a Hub.
 enum class RemovedMacStep { kNothing, kSignOutAndTell, kRejoin };
-inline RemovedMacStep StepForRemovedMac(bool signed_in, bool pairing_revoked, bool already_told) {
+// THE ONE RULE: a computer that was removed never comes back without a real sign-in by a person. A session that was saved before the removal is no sign-in, in whatever Profile it is and whatever brought it back
+// (a start, a crash, an update, another try). `signed_in_since`: a person signed in, in this Profile, after the removal was known here.
+inline RemovedMacStep StepForRemovedMac(bool signed_in, bool pairing_revoked, bool signed_in_since) {
   if (!signed_in || !pairing_revoked) return RemovedMacStep::kNothing;
-  return already_told ? RemovedMacStep::kRejoin : RemovedMacStep::kSignOutAndTell;
+  return signed_in_since ? RemovedMacStep::kRejoin : RemovedMacStep::kSignOutAndTell;
 }
 // What the removed Mac is told, in Settings (the sign-in card) and in Welcome (welcome.js has the same words). Never the raw code "DEVICE_REVOKED", and never a promise it cannot keep.
 inline constexpr std::string_view kSignedOutByHubText =
@@ -463,6 +465,8 @@ struct RoundFacts {
   bool coverage_due = false;          // a linked Profile became readable since the last apply
   bool paused = false;                // this Mac is being made the Hub (hub_move.h): the replica holds still, whatever was asked (the person's Sync now too)
 };
+// A round for a send that is owed can end without one (a record that cannot be read, a question that is open, only a managed Profile linked). It is made again after this, not at every tick: each is a whole pull.
+inline constexpr int64_t kOwedAgainMs = 60 * 1000;
 inline RoundReason NextRound(const RoundFacts& f) {
   if (f.busy || f.paused) return RoundReason::kNone;
   if (f.requested) return RoundReason::kRequested;  // the person asked: not held back by a back-off
@@ -570,6 +574,11 @@ inline std::vector<Notice> DropNotice(std::vector<Notice> notices, const std::st
 inline Notice ProfileDeletedOnHub(const std::string& profile_id, const std::string& name) {
   const std::string quoted = name.empty() ? std::string("A Profile") : std::string("\xe2\x80\x9c") + name + "\xe2\x80\x9d";
   return {"profile-deleted-on-hub:" + profile_id, quoted + " was deleted on your Hub. It stays on this Mac, with everything in it, and no longer syncs."};
+}
+// A Profile whose link ended because it was signed in to another account, which may have been a mistake: nothing else says so, and it would be missed only when something is not on the other computers.
+inline Notice SyncEndedByAnotherAccount(const std::string& profile_id, const std::string& name) {
+  const std::string quoted = name.empty() ? std::string("A Profile") : std::string("\xe2\x80\x9c") + name + "\xe2\x80\x9d";
+  return {"signed-in-elsewhere:" + profile_id, quoted + " was signed in to a different account, so it no longer syncs with your Hub. Everything in it is still here. To sync it again, sign out in it and choose Add in Settings > Account."};
 }
 // Its id is a hash of the whole text (FNV-1a, 64 bits): the same notice again replaces itself, and two that only begin alike (Spaces of one name in two Profiles) are both kept.
 inline Notice SpacesRemoved(const std::string& text) {
@@ -691,14 +700,20 @@ struct ProfileSyncFacts {
   bool sent = false;                  // a send that spoke for it has gone through in this run
   bool change_pending = false;        // something changed here has not been sent yet
   bool held = false;                  // something of it that looks changed here waits to be settled (a Profile with no window)
+  bool cannot_save = false;           // a sync file could not be written (removals.json): what was deleted here waits for it
   bool accounts_differ = false;       // the Profiles of this computer are signed in to different accounts: nothing syncs
   bool was_elsewhere = false;         // it was signed in to a different account since it was put in this library: its link has ended
 };
 struct ProfileSyncLine {
   ProfileSyncState state = ProfileSyncState::kOnlyHere;
-  std::string summary;  // two or three words: "Synced", "Waiting for a window"
+  std::string summary;  // a few words: "Synced", "Updates when you open it"
   std::string detail;   // a short sentence when there is something to add, else ""
 };
+inline std::string Capital(std::string_view text) {
+  std::string out(text);
+  if (!out.empty() && out[0] >= 'a' && out[0] <= 'z') out[0] = static_cast<char>(out[0] - 'a' + 'A');
+  return out;
+}
 // "Synced" and "Your changes are sent" are said only of a Profile that a send has spoken for and that has nothing left to send.
 inline ProfileSyncLine ProfileSyncLineOf(const ProfileSyncFacts& f, std::string_view library) {
   using S = ProfileSyncState;
@@ -709,14 +724,15 @@ inline ProfileSyncLine ProfileSyncLineOf(const ProfileSyncFacts& f, std::string_
   if (f.was_elsewhere) return {S::kOnlyHere, "Only on this computer", "It was signed in to a different account."};
   if (f.kept_apart || !f.linked) return {S::kOnlyHere, "Only on this computer", ""};
   if (f.stopped) return {S::kNotSynced, "Waiting for " + std::string(library), ""};
-  if (f.refused) return {S::kNotSynced, "Not synced just now", std::string(library) + " refused the last change. It tries again in a few minutes."};
+  if (f.refused) return {S::kNotSynced, "Not synced just now", Capital(library) + " refused the last change. It tries again in a few minutes."};
+  if (f.cannot_save) return {S::kNotSynced, "Not synced just now", "This computer cannot save its sync files. Is the disk full?"};
   const bool settled = f.sent && !f.change_pending && !f.held;
   if (f.has_window) {
     if (!settled) return {S::kSyncing, "Syncing", ""};
     return {S::kSynced, "Synced", f.not_all_here ? "Some pages do not fit here yet." : ""};
   }
-  if (f.read_without_window && settled) return {S::kSentOnly, "Waiting for a window", "Your changes are sent. New ones arrive when you open it."};
-  return {S::kWaitingForWindow, "Waiting for a window", f.read_without_window ? "Open it to finish syncing." : "Open it to bring in your library."};
+  if (f.read_without_window && settled) return {S::kSentOnly, "Updates when you open it", "Your changes are sent. New ones arrive when you open it."};
+  return {S::kWaitingForWindow, "Updates when you open it", f.read_without_window ? "Open it to finish syncing." : "Open it to bring in your library."};
 }
 
 // Profiles of this computer are signed in to different accounts: nothing syncs, and Settings says why and what ends it. `signed_in`: each signed-in Profile's name and its account ("" when not known).

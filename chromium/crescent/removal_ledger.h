@@ -40,6 +40,8 @@ class RemovalLedger {
   const removals::File& file() const { return file_; }
   // A file that was there and could not be read (it is then taken for an empty one, which loses nothing: a marker still in the preferences does what it did).
   bool unreadable() const { return unreadable_; }
+  // The last write failed (a full or locked disk): a deletion made in a Profile that is not loaded waits for it (KeepBindings).
+  bool write_failed() const { return write_failed_; }
 
   // These markers have ended (carried out, or withdrawn). The file is written first; then the markers are dropped from the loaded Profiles' preferences, and only those whose id is on disk
   // (a marker that was ended and whose write is still going or failed stays, and is ended again by the next look). Asked before the ledger is ready, they wait.
@@ -67,6 +69,7 @@ class RemovalLedger {
   std::map<std::string, std::string> binding_;  // bindings asked for that are not on disk yet
   bool ready_ = false, unreadable_ = false;
   uint64_t generation_ = 0;
+  bool write_failed_ = false;
   int failed_writes_ = 0;  // writes that failed in a row: the wait before the next try
   std::set<std::string> waiting_ended_;
   base::WeakPtrFactory<RemovalLedger> weak_factory_{this};

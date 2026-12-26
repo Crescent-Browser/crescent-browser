@@ -121,6 +121,7 @@ NodeIds NodeIds::Parse(const std::string& text) {
       if (one.is_string()) out.unrecovered_.insert(one.GetString());
     }
   }
+  out.number_ = static_cast<uint64_t>(std::max(0.0, parsed->FindDouble("n").value_or(0)));
   return out;
 }
 
@@ -147,6 +148,7 @@ std::string NodeIds::Serialize() const {
     ids.Set(key, hub_id);
   }
   base::DictValue out = base::DictValue().Set("v", 1).Set("ids", std::move(ids));
+  if (number_) out.Set("n", static_cast<double>(number_));
   if (!unrecovered_.empty()) {
     base::ListValue unrecovered;
     for (const std::string& profile : unrecovered_) unrecovered.Append(profile);
@@ -167,7 +169,7 @@ void NodeIds::Bind(const std::string& key, const std::string& hub_id) {
   }
   hub_of_[key] = hub_id;
   key_of_[hub_id] = key;
-  ++revision_;
+  Changed();
 }
 
 void NodeIds::Keep(const std::string& profile, const std::string& raw, const std::string& hub_id) {
@@ -178,12 +180,12 @@ void NodeIds::Keep(const std::string& profile, const std::string& raw, const std
     if (const auto other = key_of_.find(hub_id); other != key_of_.end()) {
       hub_of_.erase(other->second);
       key_of_.erase(other);
-      ++revision_;
+      Changed();
     }
     if (const auto old = hub_of_.find(key); old != hub_of_.end()) {
       key_of_.erase(old->second);
       hub_of_.erase(old);
-      ++revision_;
+      Changed();
     }
     return;
   }
@@ -329,6 +331,7 @@ std::optional<CollectedProfile> ParseWindowlessProfile(std::string_view preferen
   std::optional<CollectedProfile> out = ProfileFromRegistry(*id, name, emoji ? *emoji : std::string(), registry ? &registry->GetDict() : nullptr);
   if (out) {
     out->emptied_on_purpose = crescent->FindBool("spaces_removed").value_or(false);
+    if (const base::DictValue* marks = crescent->FindDict("sync_marks")) out->stamp = StampFromPref(*marks);
     if (const std::string* trashed = crescent->FindString("trashed_space")) out->removed_space = *trashed;
     if (const base::ListValue* removed = crescent->FindList("removed_pins")) {
       for (const base::Value& entry : *removed)
@@ -669,6 +672,35 @@ void SetOpenTabFields(const ShareSettings& settings, crescent::sync::PublishSnap
   snapshot->device_platform = ThisPlatform();
 }
 
+std::map<std::string, uint64_t> LibraryKeys(const crescent::sync::PublishSnapshot& snapshot) {
+  const std::map<std::string, std::string> profile_of = ProfilesOfNodes(snapshot);
+  std::map<std::string, std::string> texts;
+  for (const std::string& id : snapshot.covered) texts[id];
+  for (const crescent::sync::PublishNode& n : snapshot.nodes) {
+    if (n.type == "tab") continue;
+    const auto owner = profile_of.find(n.id);
+    const auto text = owner != profile_of.end() ? texts.find(owner->second) : texts.end();
+    if (text == texts.end()) continue;
+    for (const std::string* field : {&n.id, &n.type, &n.parent, &n.name, &n.icon, &n.url}) text->second += *field + "\x1f";
+    text->second += base::NumberToString(n.snooze.value_or(0)) + "\n";
+  }
+  for (const auto& [thing, removal] : snapshot.removals) {
+    if (const auto text = texts.find(removal.profile); text != texts.end()) text->second += "-" + thing + "\n";
+  }
+  std::map<std::string, uint64_t> out;
+  for (const auto& [id, text] : texts) out[id] = base::FastHash(text);
+  return out;
+}
+
+std::set<std::string> UnsentLibraries(const std::map<std::string, uint64_t>& now, const std::map<std::string, uint64_t>& sent) {
+  std::set<std::string> out;
+  for (const auto& [id, key] : now) {
+    const auto told = sent.find(id);
+    if (told == sent.end() || told->second != key) out.insert(id);
+  }
+  return out;
+}
+
 uint64_t SnapshotKey(const crescent::sync::PublishSnapshot& snapshot, bool with_pin_titles, bool with_open_tabs) {
   const bool tabs = with_open_tabs && snapshot.open_tabs;
   std::string text;
@@ -948,10 +980,55 @@ std::vector<bool> RunApplyActions(const crescent::sync::ApplyPlan& plan, const c
 
 namespace crescent::phone_sync {
 
-bool RecordHasThings(const std::string& record) {
-  const crescent::sync::Published published = crescent::sync::Published::Parse(record);
-  return std::ranges::any_of(published.entries, [](const auto& entry) { return entry.second.gone_at == 0 && (entry.second.type == "space" || entry.second.type == "folder" || entry.second.type == "pin"); });
+crescent::sync::ProfileStamp StampFromPref(const base::DictValue& marks) {
+  crescent::sync::ProfileStamp out;
+  if (const std::string* recorded = marks.FindString("recorded")) out.recorded = *recorded;
+  if (const base::ListValue* since = marks.FindList("since")) {
+    for (const base::Value& mark : *since) if (mark.is_string()) out.since.push_back(mark.GetString());
+  }
+  return out;
 }
+
+base::DictValue StampToPref(const crescent::sync::ProfileStamp& stamp) {
+  base::ListValue since;
+  for (const std::string& mark : stamp.since) since.Append(mark);
+  return base::DictValue().Set("recorded", stamp.recorded).Set("since", std::move(since));
+}
+
+std::map<std::string, std::string> RecordMarks(const std::string& record) {
+  std::map<std::string, std::string> out;
+  for (const auto& [id, entry] : crescent::sync::Published::Parse(record).entries)
+    if (entry.type == "profile" && !entry.gone_at && !entry.made_with.empty()) out[id] = entry.made_with;
+  return out;
+}
+
+bool IdsAreLost(const NodeIds* ids, bool missing, const std::string& record, bool linked) {
+  const crescent::sync::Published published = crescent::sync::Published::Parse(record);
+  if (ids && !missing) return ids->number() < published.ids_number;
+  return linked || std::ranges::any_of(published.entries, [](const auto& entry) { return entry.second.gone_at == 0 && (entry.second.type == "space" || entry.second.type == "folder" || entry.second.type == "pin"); });
+}
+
+namespace {
+// What the Hub has live in `profile`, in the record's terms.
+std::map<std::string, crescent::sync::Published::Entry> HubEntriesOf(const std::string& profile, const std::map<std::string, crescent::sync::HubNode>& hub) {
+  std::map<std::string, crescent::sync::Published::Entry> out;
+  for (const auto& [id, node] : hub) {
+    std::string at = node.parent;
+    for (size_t step = 0; step <= hub.size() && at != profile; ++step) {
+      const auto up = hub.find(at.starts_with("fav:") ? at.substr(4) : at);
+      if (up == hub.end()) break;
+      at = up->first == profile ? profile : up->second.parent;
+    }
+    if (at != profile) continue;
+    crescent::sync::Published::Entry entry;
+    entry.type = node.type;
+    entry.parent = node.parent;
+    entry.owner = profile;
+    out.emplace(id, std::move(entry));
+  }
+  return out;
+}
+}  // namespace
 
 bool RecoverLostIds(const crescent::sync::PublishSnapshot& snapshot, const std::set<std::string>& profiles, NodeIds& ids, const std::map<std::string, crescent::sync::HubNode>& hub, const std::string& record_text,
                     const std::map<std::string, std::set<std::string>>& marked_things, base::FunctionRef<void(base::DictValue)> trace, std::set<std::string>* unsure) {
@@ -960,14 +1037,15 @@ bool RecoverLostIds(const crescent::sync::PublishSnapshot& snapshot, const std::
   std::set<std::string> have;
   for (const crescent::sync::PublishNode& node : snapshot.nodes) have.insert(node.id);
   const auto kind = [](const std::string& type) { return type == "space" || type == "folder" || type == "pin"; };
-  bool changed = false;
+  const uint64_t revision = ids.revision();
   std::set<std::string> listed;  // the Profiles that are here but not read: of those only the Spaces are known
   for (const crescent::sync::PublishNode& node : snapshot.nodes) if (node.type == "profile" && !snapshot.covered.contains(node.id)) listed.insert(node.id);
   for (const std::string& profile : profiles) {
     if (!snapshot.covered.contains(profile) && !listed.contains(profile)) continue;
-    // The record's things the browser has no node for, that the Hub has live and nobody deleted.
+    // The record's things the browser has no node for, that the Hub has live and nobody deleted. With nothing of the Profile in the record (it was lost with the ids) the Hub's own word is taken for what this computer had.
+    const std::map<std::string, crescent::sync::Published::Entry> on_hub_now = record.entries.contains(profile) ? std::map<std::string, crescent::sync::Published::Entry>() : HubEntriesOf(profile, hub);
     std::vector<std::pair<std::string, const crescent::sync::Published::Entry*>> lost;
-    for (const auto& [id, entry] : record.entries) {
+    for (const auto& [id, entry] : record.entries.contains(profile) ? record.entries : on_hub_now) {
       if (entry.gone_at != 0 || entry.owner != profile || !kind(entry.type) || have.contains(id) || (listed.contains(profile) && entry.type != "space")) continue;
       const auto on_hub = hub.find(id);
       if (on_hub == hub.end() || on_hub->second.parent == "trash" || snapshot.removals.contains(id) || snapshot.removed_spaces.contains(id)) continue;
@@ -987,7 +1065,6 @@ bool RecoverLostIds(const crescent::sync::PublishSnapshot& snapshot, const std::
           ids.Keep(profile, thing, one.first);
           found.insert(one.first);
           named_found.insert(thing);
-          changed = true;
           trace(base::DictValue().Set("event", "ids-recovered").Set("how", "marker").Set("type", one.second->type).Set("space", one.first));
         }
       }
@@ -1013,9 +1090,26 @@ bool RecoverLostIds(const crescent::sync::PublishSnapshot& snapshot, const std::
         ids.Keep(profile, fresh[i].first, one.first);
         taken.insert(fresh[i].first);
         found.insert(one.first);
-        changed = true;
         trace(base::DictValue().Set("event", "ids-recovered").Set("how", "id").Set("type", fresh[i].second->type).Set("space", one.first));
         break;
+      }
+    }
+    // The ids are gone, and with them what a merge bound by hand (hub_link_policy.h: a pin that was here under an id of its own and is the Hub's by its address). The record says that this computer has the pin, nothing
+    // here has its id, and the same page is pinned in the same place under an id nobody knows: that is the pin. (Only then: with the ids there, the same address is another pin.)
+    if (ids.lost()) {
+      for (const auto& one : lost) {
+        if (one.second->type != "pin" || found.contains(one.first)) continue;
+        const std::string* url = nullptr;
+        const std::optional<base::DictValue> content = base::JSONReader::ReadDict(hub.at(one.first).content, base::JSON_PARSE_RFC);
+        if (content) url = content->FindString("url");
+        for (size_t i = 0; url && i < fresh.size(); ++i) {
+          if (taken.contains(fresh[i].first) || fresh[i].second->type != "pin" || fresh[i].second->url != *url || fresh[i].second->parent != one.second->parent) continue;
+          ids.Keep(profile, fresh[i].first, one.first);
+          taken.insert(fresh[i].first);
+          found.insert(one.first);
+          trace(base::DictValue().Set("event", "ids-recovered").Set("how", "address").Set("type", "pin").Set("space", one.first));
+          break;
+        }
       }
     }
     if (!unsure) continue;
@@ -1029,7 +1123,7 @@ bool RecoverLostIds(const crescent::sync::PublishSnapshot& snapshot, const std::
       if (unknown_deletion || std::ranges::any_of(fresh, [&](const auto& here) { return here.second->type == one.second->type && !taken.contains(here.first); })) unsure->insert(profile);
     }
   }
-  return changed;
+  return ids.revision() != revision;
 }
 
 bool RecoverIdsByProfile(const crescent::sync::PublishSnapshot& all, const std::set<std::string>& windowed, const std::set<std::string>& profiles, NodeIds& ids,

@@ -240,8 +240,8 @@ try {
     const was = await shape();
     await start(SIDE);
     const said = await waited(async () => await settingsSays(SIDE), 90000);
-    await waited(async () => (await listed()).filter(l => l.folder !== SIDE).every(l => l.summary === 'Waiting for a window'), 60000);
-    record('Settings lists it as only on this computer, and the two others as synced and waiting for a window', said !== null && (await settingsSays(SIDE)).summary === 'Only on this computer' && (await listed()).filter(l => l.folder !== SIDE).every(l => l.summary === 'Waiting for a window'), JSON.stringify((await listed()).map(l => [l.folder, l.summary])));
+    await waited(async () => (await listed()).filter(l => l.folder !== SIDE).every(l => l.summary === 'Updates when you open it'), 60000);
+    record('Settings lists it as only on this computer, and the two others as synced and waiting for a window', said !== null && (await settingsSays(SIDE)).summary === 'Only on this computer' && (await listed()).filter(l => l.folder !== SIDE).every(l => l.summary === 'Updates when you open it'), JSON.stringify((await listed()).map(l => [l.folder, l.summary])));
     await pause(30000);
     record('nothing of it is sent before the person asks', changes(was, await shape()).length === 0, changes(was, await shape()).join(' ; ').slice(0, 300));
     const answer = await edit([{op: 'sync-this-profile', profile: SIDE}], 'sync-this-profile');

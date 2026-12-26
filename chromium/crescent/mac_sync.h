@@ -390,7 +390,9 @@ class MacSync : private net::NetworkChangeNotifier::NetworkChangeObserver, priva
   void ProjectOtherComputers();
   void TakeOtherMembers(uint64_t asked_under, ReadResult& read);
   bool windowless_scanned_ = false;     // they have been read once
-  bool ids_checked_ = false;            // ids.json was looked at with them too (RecoverIdsByProfile): until then nothing of a Profile with no window is sent
+  uint64_t round_after_scan_ = 0;       // the round that waits for that first read (ApplyStep)
+  bool ids_checked_ = false;            // ids.json was looked at with them too (RecoverIdsByProfile), once in each run
+  int64_t owed_again_ms_ = 0;           // when a round for a send that is still owed (send_owed_) may be made again
   bool refreshing_windowless_ = false;  // the Preferences files of the linked Profiles that are not loaded are being read (RefreshWindowlessLinked)
   void RefreshWindowlessLinked();
  public:
@@ -401,7 +403,7 @@ class MacSync : private net::NetworkChangeNotifier::NetworkChangeObserver, priva
   // What the last sends proved, for what Settings says of each Profile: the Hub's ids of those a send has spoken for, of those with a change that waits to be settled, and whether the last look saw
   // something that is not sent yet.
   std::set<std::string> sent_profiles_, held_profiles_;
-  bool change_pending_ = false;
+  std::map<std::string, uint64_t> library_keys_, sent_library_keys_;  // each linked Profile's library as the last look found it, and as it was last sent (LibraryKeys)
   std::string qa_lines_;
   bool qa_edits_pending_ = false;
   std::string qa_edits_text_;  // edits read from the QA file, made when no round is under way
