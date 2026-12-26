@@ -144,6 +144,20 @@ class SpaceMoveTest : public SidebarInteractiveTest {
       if (pin.identity == identity) spaces.insert(pin.space);
     return spaces;
   }
+  // What the Profile has of a page, for a failure's message.
+  static std::string Where(Profile* profile, const char* identity) {
+    std::string where = base::StrCat({identity, ", Home ", HomeOf(profile), ":"});
+    for (BrowserWindowInterface* window : WindowsOf(profile)) {
+      TabStripModel* strip = window->GetTabStripModel();
+      for (int i = 0; i < strip->count(); ++i) {
+        if (content::WebContents* const tab = strip->GetWebContentsAt(i); TabArchiveIdentity(tab) == identity)
+          base::StrAppend(&where, {strip->IsTabPinned(i) ? " a pin in " : " a tab in ", TabSpace(tab), ";"});
+      }
+    }
+    for (const RetainedPin& pin : SavedProfilePins(profile))
+      if (pin.identity == identity) base::StrAppend(&where, {" saved in ", pin.space, ";"});
+    return where;
+  }
   static std::vector<std::string> SpacesNamed(Profile* profile, std::string_view name) {
     std::vector<std::string> ids;
     if (const base::ListValue* spaces = profile->GetPrefs()->GetDict(kWorkspaceRegistryPref).FindList("spaces")) {
@@ -294,7 +308,7 @@ IN_PROC_BROWSER_TEST_F(SpaceMoveTest, AStartTakesBackAMoveWithoutItsMark) {
   EXPECT_TRUE(SpacesNamed(&to, "Work").empty());
   const std::set<std::string> their_home{HomeOf(&to)};
   for (const char* page : {kTheirPin, kTheirPage}) EXPECT_TRUE(Soon([&] { return Tabs(&to, page) == 1 && SpacesOf(&to, page) == their_home; })) << page;
-  for (const char* page : {kPin, kFolderPin, kToday, kOtherToday}) EXPECT_TRUE(Soon([&] { return SpacesOf(&to, page).empty(); })) << page;
+  for (const char* page : {kPin, kFolderPin, kToday, kOtherToday}) EXPECT_TRUE(Soon([&] { return SpacesOf(&to, page).empty(); })) << Where(&to, page);
   const std::vector<std::string> work = SpacesNamed(&from, "Work");
   ASSERT_EQ(work.size(), 1u);
   EXPECT_EQ(FoldersOf(&from, work[0]), std::vector<std::string>{"Reading"});
@@ -332,7 +346,7 @@ IN_PROC_BROWSER_TEST_F(SpaceMoveTest, AStartFinishesAMarkedMove) {
   Pause(base::Seconds(1));
   EXPECT_EQ(SpacesOf(&from, kLatePin), home);
   EXPECT_EQ(SpacesOf(&from, kFavorite), home);
-  for (const char* page : {kPin, kFolderPin, kToday, kOtherToday}) EXPECT_TRUE(Soon([&] { return SpacesOf(&from, page).empty(); })) << page;
+  for (const char* page : {kPin, kFolderPin, kToday, kOtherToday}) EXPECT_TRUE(Soon([&] { return SpacesOf(&from, page).empty(); })) << Where(&from, page);
   RestoreSessionOf(to);
   for (const char* page : {kPin, kFolderPin, kToday, kOtherToday}) EXPECT_TRUE(Soon([&] { return Tabs(&to, page) == 1; })) << page;
   EXPECT_TRUE(SpacesOf(&to, kLatePin).empty());
