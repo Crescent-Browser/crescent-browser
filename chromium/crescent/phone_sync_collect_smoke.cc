@@ -11,6 +11,8 @@
 #include <tuple>
 #include <vector>
 
+#include "base/json/json_reader.h"
+#include "base/json/json_writer.h"
 #include "base/at_exit.h"
 #include "base/command_line.h"
 #include "base/files/file_util.h"
@@ -344,6 +346,10 @@ void AStandInSpaceIsNotPublishedUntilClaimed() {
     Check(carried.stand_in_spaces.count(Id(back, space)) == 1 && carried.displaced.count(Id(back, "p1")) == 1, "and it stays a stand-in, and the pin in it is displaced (it is not where the Hub has it)");
     back.pins.push_back({"p2", "https://example.com/2", "Two", "", space, "", false});
     Check(StandInIsClaimed(back, back.spaces[0]), "a pin the person made in it does");
+    // A pin of a restored window whose own Space is not here is only shown in the stand-in (window_pins.cc: CollectPins): it does not claim it either, and it is displaced.
+    CollectedProfile shown = back;
+    shown.pins.back().put_elsewhere = true;
+    Check(!StandInIsClaimed(shown, shown.spaces[0]), "a pin that is only shown in it, its own Space being gone, does not");
   }
   // An open web tab in an unclaimed stand-in is neither published under it nor under another Space, and does not claim it.
   {
@@ -531,7 +537,7 @@ void ReorderedSpaces() {
   int64_t now = 0;
   const auto sends = [&gate, &now](const PublishSnapshot& s) {
     for (int look = 0; look < 10; ++look, now += 5000) {
-      if (gate.Observe(SnapshotKey(s), SnapshotKey(s, false), now) == PublishGate::Look::kSend) {
+      if (gate.Observe(SnapshotKey(s), SnapshotKey(s, false), SnapshotKey(s, false, false), now) == PublishGate::Look::kSend) {
         gate.Done(false, 0, false);
         return true;
       }
@@ -1007,7 +1013,7 @@ void ShareChoice() {
 void Gate() {
   using Look = PublishGate::Look;
   constexpr uint64_t A = 11, B = 22, TA = 111, TB = 222;  // snapshot keys, and the structures they have
-  const auto at = [](PublishGate& gate, uint64_t key, uint64_t structure, int seconds) { return gate.Observe(key, structure, int64_t{seconds} * 1000); };
+  const auto at = [](PublishGate& gate, uint64_t key, uint64_t structure, int seconds) { return gate.Observe(key, structure, structure, int64_t{seconds} * 1000); };
 
   {
     PublishGate gate;
@@ -1391,6 +1397,132 @@ void HeldFoldersAreNotCollected() {
   const std::set<std::string> linked = {"Default"};
   Check(FolderMayBeRead(&linked, nullptr, "Default") && !FolderMayBeRead(&linked, &held, "Profile 1"), "a linked folder is read, a held one is not, whoever names it");
   Check(FolderMayBeRead(nullptr, &held, "default") && FolderMayBeRead(nullptr, &held, "Profile 11"), "the exclusion is by the folder's whole name");
+}
+
+// A look right after a window closed sends at once what is unsent: no holding still, no gap.
+void AnUrgedGate() {
+  PublishGate gate;
+  Check(gate.Observe(1, 1, 1, 0) == PublishGate::Look::kNothing, "a new snapshot first holds still");
+  gate.Urge();
+  Check(gate.Observe(2, 2, 2, 10) == PublishGate::Look::kSend, "urged, it goes at once");
+  gate.Done(false, 0, false);
+  gate.Urge();
+  Check(gate.Observe(2, 2, 2, 20) == PublishGate::Look::kNothing, "what is already there is not sent again");
+  Check(gate.Observe(3, 3, 3, 30) == PublishGate::Look::kNothing, "and the next change holds still as ever");
+  // Offline: the prompt send fails. What was urgent goes as soon as the wait is over, though an open tab has another address at every look.
+  PublishGate offline;
+  offline.Urge();
+  uint64_t tabs = 100;
+  const auto busy = [&](uint64_t library) { ++tabs; return offline.Observe(tabs, tabs, library, static_cast<int64_t>(tabs) * 5000); };
+  Check(busy(7) == PublishGate::Look::kSend, "the window that closed is sent for at once");
+  offline.Done(true, 0, false);
+  int looks = 1;
+  while (busy(7) != PublishGate::Look::kSend && looks < 50) ++looks;
+  Check(looks == PublishGate::kBackoffLooks + 1, "after a failure it is sent at the first look after the wait: " + std::to_string(looks));
+  offline.Done(false, 0, false);
+}
+
+// Open tabs that never hold still do not hold back what the person did to the library, and alone they start nothing.
+void TabsDoNotHoldBackTheLibrary() {
+  PublishGate gate;
+  uint64_t tabs = 100;
+  int64_t now = 0;
+  const auto look = [&](uint64_t library) { ++tabs; now += 5000; return gate.Observe(tabs, tabs, library, now); };
+  const auto looks_until_sent = [&](uint64_t library) { int n = 1; while (look(library) != PublishGate::Look::kSend && n < 50) ++n; return n; };
+  Check(looks_until_sent(1) == PublishGate::kStableLooks + 1, "a pin made while a tab changes its address at every look is sent once the library has held still");
+  gate.Done(false, 0, false);
+  Check(looks_until_sent(1) == 50, "with the library sent, tabs that never hold still are not sent for");
+  Check(looks_until_sent(2) <= PublishGate::kStableLooks + 2, "and the next change to the library goes all the same");
+  gate.Done(true, 0, false);
+  Check(looks_until_sent(2) <= PublishGate::kBackoffLooks + PublishGate::kStableLooks + 2, "also after a send that failed");
+}
+
+// A read of an unloaded Profile's file is used only while it is still of the Profile as it is.
+void ReadsOfAProfileThatLoads() {
+  ReadGenerations reads;
+  const uint64_t first = reads.Begin("p");
+  Check(reads.MayRead("p") && reads.MayKeep("p", first), "a read of a Profile that stays unloaded is kept");
+  reads.Loaded("p");
+  Check(!reads.MayKeep("p", first), "one begun before it loaded is thrown away when it comes back");
+  const uint64_t while_loaded = reads.Begin("p");
+  reads.Unloading("p");
+  Check(!reads.MayRead("p") && !reads.MayKeep("p", while_loaded), "nothing is read while what it wrote at unload is on its way");
+  reads.Written("p");
+  Check(reads.MayRead("p") && !reads.MayKeep("p", while_loaded) && reads.MayKeep("p", reads.Begin("p")), "and only a read begun after the write counts");
+  Check(reads.MayKeep("q", reads.Begin("q")), "another Profile is not touched");
+  // It unloads, loads and unloads again before the first write is done: the first write's reply does not make the file of the second one readable.
+  reads.Unloading("p");
+  reads.Loaded("p");
+  reads.Unloading("p");
+  reads.Written("p");
+  Check(!reads.MayRead("p"), "with two writes on their way the first one done is not enough");
+  reads.Written("p");
+  Check(reads.MayRead("p"), "both are");
+}
+
+// A Profile with no window that has its pins kept is read from its Preferences file with its folders and pins, and a send speaks for it (PublishSnapshot::windowless).
+void WindowlessProfilesThatKeepPins() {
+  const std::string work = "33333333-3333-4333-8333-333333333333";
+  const std::string folder = "bbbbbbbb-0000-4000-8000-000000000001";
+  const std::string registry = std::string("\"workspace_registry\":{\"version\":1,\"spaces\":[{\"id\":\"") + kHome + "\",\"name\":\"Home\"}]}";
+  const std::string folders = std::string("\"sidebar_folders\":{\"version\":1,\"folders\":[{\"id\":\"") + folder + "\",\"name\":\"Reading\",\"space_id\":\"" + kHome + "\",\"parent_id\":\"\"}]}";
+  const std::string kept = std::string("\"kept_pins\":[{\"id\":\"p1\",\"url\":\"https://example.com/a\",\"space\":\"") + kHome + "\",\"title\":\"A\",\"name\":\"Mine\",\"snooze\":\"1700000000000\"},"
+      "{\"id\":\"p2\",\"url\":\"https://example.com/b\",\"space\":\"" + kHome + "\",\"folder\":\"" + folder + "\",\"favorite\":true},{\"id\":\"p1\",\"url\":\"https://example.com/dup\"},{\"id\":\"\",\"url\":\"x\"},7]";
+  const auto doc = [&](std::vector<std::string> parts) {
+    std::string out = "{\"crescent\":{\"profile_id\":\"" + work + "\"";
+    for (const std::string& part : parts) out += "," + part;
+    return out + "}}";
+  };
+  const std::optional<CollectedProfile> read = ParseWindowlessProfile(doc({registry, folders, kept}), "Work");
+  Check(read && read->windowless_read && read->kept_read.size() == 2 && read->folders.size() == 1 && read->folders[0].id == folder && read->folders[0].name == "Reading",
+        "a file with a kept list gives the folders and the kept pins, one of an id, the ones with no id or address left out");
+  Check(read && read->kept_read.size() == 2 && read->kept_read[0].identity == "p1" && read->kept_read[0].name == "Mine" && read->kept_read[0].snooze_until_ms == 1700000000000 && read->kept_read[1].folder == folder && read->kept_read[1].favorite,
+        "with name, folder, favorite and snooze as the kept list has them");
+  const auto says_nothing = [&](std::vector<std::string> parts) {
+    const std::optional<CollectedProfile> one = ParseWindowlessProfile(doc(std::move(parts)), "x");
+    return one && !one->windowless_read;
+  };
+  Check(says_nothing({registry, folders, "\"kept_pins\":null"}) && says_nothing({registry, folders}), "a Profile that kept no list says nothing of its pins (listed as before)");
+  Check(says_nothing({"\"spaces_removed\":true", registry, kept}), "one whose last Space was deleted on purpose is listed as before");
+  // An import's library stays in the preferences for good; what counts is whether a page of it still waits to become a pin.
+  const auto imported = [&](const std::string& id, bool made) {
+    return std::string("\"imported_library\":{\"version\":1,\"spaces\":[{\"id\":\"") + kHome + "\",\"name\":\"Home\"}],\"nodes\":[{\"id\":\"" + id + "\",\"kind\":\"tab\",\"category\":\"saved\",\"parent_id\":\"\",\"source_key\":\"k\",\"space_id\":\"" + kHome +
+           "\",\"url\":\"https://example.com/i\",\"title\":\"I\",\"openable\":true" + (made ? ",\"materialized\":true" : "") + "}]}";
+  };
+  const std::string page = "cccccccc-0000-4000-8000-000000000001";
+  Check(says_nothing({registry, imported(page, false), kept}), "one with an import not finished is not read without a window: its page is not a pin yet");
+  Check(says_nothing({registry, "\"imported_library\":{\"version\":1,\"tabs\":[]}", kept}), "nor one whose import library cannot be read");
+  const std::optional<CollectedProfile> done = ParseWindowlessProfile(doc({registry, imported(page, true), kept}), "x");
+  Check(done && done->windowless_read, "one whose imported pages have all been made is read like any other, though the import's library is still there");
+  Check(says_nothing({registry, "\"sidebar_folders\":{\"version\":1,\"folders\":[{\"id\":\"" + folder + "\",\"name\":\"X\",\"space_id\":\"nowhere\",\"parent_id\":\"\"}]}", kept}),
+        "a folder list that does not fit the registry cannot be read as it is: not covered");
+  if (!read) return;
+  CollectedProfile profile = *read;
+  for (const KeptPinRead& one : profile.kept_read) {
+    CollectedPin pin;
+    pin.identity = one.identity;
+    pin.url = one.url;
+    pin.space = one.space;
+    pin.folder = one.folder;
+    pin.favorite = one.favorite;
+    profile.pins.push_back(pin);
+  }
+  crescent::sync::PublishSnapshot snapshot;
+  AppendProfile(profile, &snapshot, nullptr, /*covered=*/true);
+  Check(snapshot.covered.count(work) == 1 && snapshot.windowless.count(work) == 1 && snapshot.no_open_tabs.empty(), "a send speaks for it, and says nothing of its open tabs");
+  Check(Find(snapshot, work + "_p1") != nullptr && Find(snapshot, work + "_" + folder) != nullptr, "its pins and folders are in the snapshot");
+  profile.closed_all_windows = true;
+  crescent::sync::PublishSnapshot closed;
+  AppendProfile(profile, &closed, nullptr, /*covered=*/true);
+  Check(closed.windowless.count(work) == 1 && closed.no_open_tabs.count(work) == 1, "one whose last window closed in this run says it has no open tabs");
+  crescent::sync::PublishSnapshot listed;
+  AppendProfile(profile, &listed, nullptr, /*covered=*/false);
+  Check(listed.covered.empty() && listed.windowless.empty() && Find(listed, work + "_p1") == nullptr, "an apply round, which asks for no windowless read, lists it as before: its Spaces only");
+  CollectedProfile with_window = profile;
+  with_window.windowless_read = false;
+  crescent::sync::PublishSnapshot windowed;
+  AppendProfile(with_window, &windowed, nullptr, /*covered=*/true);
+  Check(windowed.covered.count(work) == 1 && windowed.windowless.empty(), "a Profile with a window is covered and is not named windowless");
 }
 
 // A Profile with no window is listed with its Spaces and not covered (docs/plans/profile-delete-and-snooze-integration.md, step 1).
@@ -2039,6 +2171,76 @@ void LostIdsAreMatchedByIdAlone() {
     n.url = url;
     return n;
   };
+  // The files that say what is known (docs/plans/all-profiles-sync.md, section 10): ids that are an older copy than the record are as good as none, and a Profile's marks are read from its preferences, loaded or not.
+  {
+    crescent::sync::Published written = record;
+    written.ids_number = 3;
+    NodeIds ids;
+    ids.Keep(kProfile, "a", "b");
+    ids.Keep(kProfile, "c", "d");
+    const std::string old_text = ids.Serialize();
+    ids.Keep(kProfile, "e", "f");
+    Check(ids.number() == 3 && NodeIds::Read(ids.Serialize())->number() == 3 && NodeIds::Read(old_text)->number() == 2, "every change of the ids has a number, which is kept with them");
+    const NodeIds old = *NodeIds::Read(old_text), none;
+    Check(!IdsAreLost(&ids, false, written.Serialize(), true) && IdsAreLost(&old, false, written.Serialize(), true), "ids with a lower number than the record was written with are an old copy");
+    Check(!IdsAreLost(&none, false, record_text, true) && IdsAreLost(&none, true, record_text, false) && IdsAreLost(nullptr, false, record_text, false), "a file of an earlier build has none and is taken as it is; one that is missing or cannot be read is lost");
+    Check(IdsAreLost(&none, true, "", true) && !IdsAreLost(&none, true, "", false), "also with the record gone, when a Profile is linked; the very first time there is nothing to lose");
+    crescent::sync::ProfileStamp stamp;
+    stamp.Change("one");
+    stamp.Written("one.1");
+    stamp.Change("two");
+    const std::optional<base::DictValue> pref = base::JSONReader::ReadDict(base::WriteJson(StampToPref(stamp)).value(), base::JSON_PARSE_RFC);
+    Check(pref && StampFromPref(*pref).recorded == "one.1" && StampFromPref(*pref).since == std::vector<std::string>{"two.1"} && StampFromPref(base::DictValue()).Now().empty(), "the marks are kept as they are");
+    crescent::sync::Published marked = record;
+    marked.entries[kProfile].type = "profile";
+    marked.entries[kProfile].parent = "root";
+    marked.entries[kProfile].pos = "m";
+    marked.entries[kProfile].made_with = "two.1";
+    Check(RecordMarks(marked.Serialize()) == std::map<std::string, std::string>{{kProfile, "two.1"}}, "and read from the record");
+  }
+  // One number for each Profile's library: what Settings calls "sent" rests on it.
+  {
+    PublishSnapshot s = snapshot_with({node("s1", "space", kProfile, "Home", ""), node("p1", "pin", std::string(kProfile) + "_s1", "", "https://example.com/a")});
+    const auto sent = LibraryKeys(s);
+    Check(sent.size() == 1 && UnsentLibraries(sent, sent).empty() && UnsentLibraries(sent, {}).count(kProfile) == 1, "a library that was sent is not waiting; one that never was is");
+    s.nodes.back().title = "Another title of the page";
+    PublishNode tab = node("t1", "tab", "today:" + std::string(kProfile) + "_s1", "", "https://example.com/t");
+    s.nodes.push_back(tab);
+    Check(UnsentLibraries(LibraryKeys(s), sent).empty(), "a page's title and the open tabs are nothing a person waits for");
+    s.nodes[2].parent = "fav:" + std::string(kProfile);
+    Check(UnsentLibraries(LibraryKeys(s), sent).count(kProfile) == 1, "a pin that moved is");
+  }
+  // The ids and the record both lost: what the Hub has of the Profile is what is looked for.
+  {
+    NodeIds ids;
+    ids.set_lost(true);
+    const PublishSnapshot s = snapshot_with({node(hub_space, "space", kProfile, "Reading", ""), node(hub_pin, "pin", std::string(kProfile) + "_" + hub_space, "A", "https://example.com/a")});
+    std::map<std::string, crescent::sync::HubNode> whole = hub;
+    whole[kProfile].type = "profile";
+    whole[kProfile].parent = "root";
+    Check(RecoverLostIds(s, profiles, ids, whole, "", {}, trace) && ids.HubId(kProfile, hub_space) == hub_space && ids.HubId(kProfile, hub_pin) == hub_pin, "with the record gone too, the ids are made again from the Hub");
+    Check(!RecoverLostIds(s, profiles, ids, whole, "", {}, trace), "and once they are, nothing changes any more");
+  }
+  // A pin that a merge bound to the Hub's by its address, and the ids lost: the same page in the same place under an id nobody knows is that pin. With the ids there it is another one.
+  {
+    std::map<std::string, crescent::sync::HubNode> with_address = hub;
+    with_address[hub_pin].content = "{\"title\":\"A\",\"url\":\"https://example.com/a\"}";
+    NodeIds ids;
+    ids.Keep(kProfile, hub_space, hub_space);
+    PublishSnapshot s = snapshot_with({node(hub_space, "space", kProfile, "Reading", ""), node("11111111-1111-4111-8111-111111111111", "pin", hub_space, "A", "https://example.com/a")});
+    s.nodes[1].id = hub_space;
+    Check(!RecoverLostIds(s, profiles, ids, with_address, record_text, {}, trace), "with the ids there, the same address is another pin");
+    ids.set_lost(true);
+    Check(RecoverLostIds(s, profiles, ids, with_address, record_text, {}, trace) && ids.HubId(kProfile, "11111111-1111-4111-8111-111111111111") == hub_pin, "with the ids lost it is the one the record has here");
+  }
+  // The thing of a marker that is bound already changes nothing, so that a round does not end for it again and again.
+  {
+    NodeIds ids;
+    const std::map<std::string, std::set<std::string>> marked = {{kProfile, {hub_pin}}};
+    const PublishSnapshot s = snapshot_with({node(hub_space, "space", kProfile, "Reading", "")});
+    ids.Keep(kProfile, hub_space, hub_space);
+    Check(RecoverLostIds(s, profiles, ids, hub, record_text, marked, trace) && !RecoverLostIds(s, profiles, ids, hub, record_text, marked, trace), "a deleted thing is bound once");
+  }
   // The browser has the thing under the id it adopted it with: its raw id is the Hub's id. It is bound.
   {
     NodeIds ids;
@@ -2052,6 +2254,77 @@ void LostIdsAreMatchedByIdAlone() {
     const std::map<std::string, std::set<std::string>> marked = {{kProfile, {hub_pin}}};
     Check(RecoverLostIds(s, profiles, ids, hub, record_text, marked, trace) && ids.HubId(kProfile, hub_pin) == hub_pin, "a deleted pin is bound to its Hub id by the marker that names it");
     NodeIds none;
+    {
+      // A Profile that cannot be read when the ids are lost is remembered, and recovered when a window reads it; until then nothing of it is sent from a read with no window.
+      NodeIds lost;
+      lost.set_lost(true);
+      const std::set<std::string> two = {kProfile, "99999999-9999-4999-8999-999999999999"};
+      crescent::sync::PublishSnapshot all = s;
+      Check(RecoverIdsByProfile(all, all.covered, two, lost, hub, record_text, {}, trace) && lost.unrecovered() == std::set<std::string>{"99999999-9999-4999-8999-999999999999"}, "the unread Profile is left to recover");
+      const std::optional<NodeIds> kept = NodeIds::Read(lost.Serialize());
+      Check(kept && kept->unrecovered() == lost.unrecovered(), "and is kept with the ids");
+      // An old copy that lacks nothing: made again once, and newer than the record from then on.
+      crescent::sync::Published later = crescent::sync::Published::Parse(record_text);
+      later.ids_number = 40;
+      const std::string later_text = later.Serialize();
+      NodeIds behind = *NodeIds::Read(lost.Serialize());
+      Check(IdsAreLost(&behind, false, later_text, true), "a number below the record's is an old copy");
+      behind.set_lost(true);
+      const bool made_again = RecoverIdsByProfile(all, all.covered, two, behind, hub, later_text, {}, trace);
+      const NodeIds saved = *NodeIds::Read(behind.Serialize());
+      Check(made_again && !IdsAreLost(&saved, false, later_text, true), "which is made again, saved, and not taken for lost at the next read");
+      Check(!RecoverIdsByProfile(all, all.covered, two, behind, hub, later_text, {}, trace), "so that it is over");
+      lost.set_lost(false);
+      Check(!RecoverIdsByProfile(all, {}, two, lost, hub, record_text, {}, trace) && !lost.unrecovered().empty(), "a read with no window of it recovers nothing");
+      // Read with no window, and something the record has is not found again (here the pin): what is unknown may be the same thing under another id, so the Profile waits for its window.
+      NodeIds closed;
+      closed.set_lost(true);
+      RecoverIdsByProfile(all, {}, {kProfile}, closed, hub, record_text, {}, trace);
+      Check(closed.unrecovered().empty() && closed.HubId(kProfile, hub_space) == hub_space, "one read with no window that only lacks something goes on, with what was found bound: there is nothing in it that could be that thing");
+      const PublishSnapshot other_pin = snapshot_with({node(hub_space, "space", kProfile, "Reading", ""), node("pin-since", "pin", std::string(kProfile) + "_" + hub_space, "B", "https://example.com/b")});
+      NodeIds unsure;
+      unsure.set_lost(true);
+      RecoverIdsByProfile(other_pin, {}, {kProfile}, unsure, hub, record_text, {}, trace);
+      Check(unsure.unrecovered() == std::set<std::string>{kProfile} && unsure.HubId(kProfile, hub_space) == hub_space, "one that has an unknown pin too waits: that may be the same pin under another id");
+      NodeIds deletion;
+      deletion.set_lost(true);
+      RecoverIdsByProfile(all, {}, {kProfile}, deletion, hub, record_text, {{kProfile, {"another-thing"}}}, trace);
+      Check(deletion.unrecovered() == std::set<std::string>{kProfile}, "and so does one with a deletion of something unknown");
+      // ids.json a day old (put back from a copy): it is there, and does not know what was adopted since. Found again in a Profile with a window and in one with none; of one that is only listed, the Spaces.
+      for (const bool window : {true, false}) {
+        NodeIds old;
+        const std::set<std::string> windowed = window ? std::set<std::string>{kProfile} : std::set<std::string>();
+        const PublishSnapshot both = snapshot_with({node(hub_space, "space", kProfile, "Reading", ""), node(hub_pin, "pin", std::string(kProfile) + "_" + hub_space, "A", "https://example.com/a")});
+        Check(RecoverIdsByProfile(both, windowed, {kProfile}, old, hub, record_text, {}, trace) && old.HubId(kProfile, hub_space) == hub_space && old.HubId(kProfile, hub_pin) == hub_pin && old.unrecovered().empty(),
+              window ? "ids a day old: what the browser adopted since is bound again" : "ids a day old, and no window: the same");
+      }
+      NodeIds old;
+      PublishSnapshot only_listed = snapshot_with({node(hub_space, "space", kProfile, "Reading", "")});
+      only_listed.covered = {"99999999-9999-4999-8999-999999999999"};
+      Check(RecoverIdsByProfile(only_listed, only_listed.covered, {kProfile}, old, hub, record_text, {}, trace) && old.HubId(kProfile, hub_space) == hub_space && old.unrecovered().empty(), "ids a day old, a Profile that is only listed: its Space is bound again");
+      NodeIds unknown;
+      PublishSnapshot unknown_space = snapshot_with({node("made-since", "space", kProfile, "Reading", "")});
+      unknown_space.covered = {"99999999-9999-4999-8999-999999999999"};
+      Check(RecoverIdsByProfile(unknown_space, unknown_space.covered, {kProfile}, unknown, hub, record_text, {}, trace) && unknown.unrecovered() == std::set<std::string>{kProfile}, "and one that lacks a Space and has an unknown one waits for its window");
+      Check(!RecoverIdsByProfile(unknown_space, unknown_space.covered, {kProfile}, unknown, hub, record_text, {}, trace), "which is said once: the next round changes nothing");
+      // A page of this browser's own making that is gone with no note is gone: what is new beside it does not wait. With the whole file lost it might be the same page, and waits.
+      const std::string own = std::string(kProfile) + "_77777777-7777-4777-8777-777777777777";
+      crescent::sync::Published own_record = crescent::sync::Published::Parse(record_text);
+      own_record.entries[own] = own_record.entries[hub_pin];
+      auto own_hub = hub;
+      own_hub[own] = own_hub[hub_pin];
+      const PublishSnapshot beside = snapshot_with({node(hub_space, "space", kProfile, "Reading", ""), node(hub_pin, "pin", std::string(kProfile) + "_" + hub_space, "A", "https://example.com/a"), node("pin-since", "pin", std::string(kProfile) + "_" + hub_space, "B", "https://example.com/b")});
+      for (const bool lost_whole : {false, true}) {
+        NodeIds some;
+        some.set_lost(lost_whole);
+        RecoverIdsByProfile(beside, {}, {kProfile}, some, own_hub, own_record.Serialize(), {}, trace);
+        Check(some.unrecovered().empty() != lost_whole, lost_whole ? "with the file lost, one page gone and one new: the Profile waits" : "with the ids there, a page of its own that is gone and a new one: it goes on");
+      }
+      NodeIds whole;
+      whole.set_lost(true);
+      RecoverIdsByProfile(all, {}, {kProfile}, whole, hub, record_text, marked, trace);
+      Check(whole.unrecovered().empty(), "and one of which everything was found (the pin by its marker) does not");
+    }
     Check(!RecoverLostIds(snapshot_with({}), profiles, none, hub, record_text, {{kProfile, {"another-thing"}}}, trace) && none.empty(), "a marker that names something else binds nothing");  // (a snapshot with no node of its own: the Space `s` has is bound by its id, which is another check)
   }
   // The same name and the only Space on either side, but another id: a Space the person made since. Not bound; nor is a pin with the same address.
@@ -2082,7 +2355,8 @@ void LostIdsAreMatchedByIdAlone() {
     Check(!RecoverLostIds(s, profiles, ids, hub, record_text, {}, trace), "a Space the person deleted is not recovered");
     PublishSnapshot unread = snapshot_with({node(hub_space, "space", kProfile, "Reading", "")});
     unread.covered.clear();
-    Check(!RecoverLostIds(unread, profiles, ids, hub, record_text, {}, trace), "a Profile that was not read is not looked at");
+    unread.nodes.push_back(node(hub_pin, "pin", std::string(kProfile) + "_" + hub_space, "A", "https://example.com/a"));
+    Check(RecoverLostIds(unread, profiles, ids, hub, record_text, {}, trace) && ids.HubId(kProfile, hub_space) == hub_space && !ids.IsBound(kProfile, hub_pin), "of a Profile that was not read only the Spaces are looked at");
   }
 }
 
@@ -2101,6 +2375,10 @@ int main(int argc, char** argv) {
   AStandInSpaceIsNotPublishedUntilClaimed();
   HeldFoldersAreNotCollected();
   WindowlessProfiles();
+  WindowlessProfilesThatKeepPins();
+  ReadsOfAProfileThatLoads();
+  AnUrgedGate();
+  TabsDoNotHoldBackTheLibrary();
   MovedSpaces();
   DeletedCover();
   TwoProfiles();

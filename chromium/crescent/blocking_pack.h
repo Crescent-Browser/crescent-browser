@@ -74,6 +74,11 @@ BlockingPackState ReadBlockingPackState(const base::FilePath& directory);
 bool IsUsableBlockingPack(const base::FilePath& crx, const std::string& version);
 
 // The state file was changed while the browser runs: every Profile's loader reads it again. On the UI thread.
+// A Profile the browser loads for itself, with no window (cloud_account.cc), is given no new pack and loses none: it keeps what it has until it has a window.
+void HoldBlockingPackFor(const base::FilePath& profile);
+void ReleaseBlockingPackFor(const base::FilePath& profile);
+bool BlockingPackHeldFor(const base::FilePath& profile);
+
 base::CallbackListSubscription SubscribeToBlockingPackChanges(base::RepeatingClosure on_change);
 void NotifyBlockingPackChanged();
 

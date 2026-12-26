@@ -116,7 +116,7 @@ void DeviceCore::Load() {
   const std::optional<Json> meta = store_.GetJson("core.meta", "state");
   records_.clear(); keys_.clear(); pending_.clear(); ids_.clear(); counters_.clear(); state_.reset(); replica_.reset();
   saved_records_ = 0; saved_keys_.clear(); saved_pending_.clear(); saved_ids_.clear(); dirty_pending_.clear(); state_dirty_ = true; k_ = 0;
-  removed_noted_.clear(); trashed_in_.clear(); removed_dirty_ = false;
+  removed_noted_.clear(); closed_by_.clear(); trashed_in_.clear(); removed_dirty_ = false;
   hub_move_index_ = 0; hub_move_hash_ = kZeroHash; rebase_after_move_ = false;
   needs_bootstrap_ = false; last_snapshot_.reset(); blocked_.reset(); member_in_flight_.reset(); pending_kit_.reset(); phone_pairing_.reset(); hub_public_.clear(); hosting_index_ = 0; hosting_hash_.clear();
   hosted_hub_ = false;
@@ -161,6 +161,13 @@ void DeviceCore::Load() {
   if (const std::optional<Json> noted = store_.GetJson("core.removed", "list"); noted && noted->is_array()) {
     for (const Json& id : noted->items()) if (id.is_string()) removed_noted_.push_back(id.as_string());
   }
+  if (const std::optional<Json> noted = store_.GetJson("core.removed", "by"); noted && noted->is_array()) {
+    // [device, id, id ...] for each device
+    for (const Json& one : noted->items()) {
+      if (!one.is_array() || one.items().empty() || !one.items()[0].is_string()) continue;
+      for (size_t i = 1; i < one.items().size(); ++i) if (one.items()[i].is_string()) closed_by_[one.items()[i].as_string()] = one.items()[0].as_string();
+    }
+  }
   if (const std::optional<Json> noted = store_.GetJson("core.removed", "in"); noted) trashed_in_ = TrashedInOf(*noted);
   for (const auto& kv : store_.Scan("core.pending")) {
     const Json e = ParseStored(kv.second);
@@ -204,6 +211,15 @@ void DeviceCore::Save(const CaptureReceipt* receipt, const std::vector<CaptureRe
       Json list = Json::MakeArray();
       for (const std::string& id : removed_noted_) list.Push(Json(id));
       store_.PutJson("core.removed", "list", list);
+      std::map<std::string, Json> of_device;
+      for (const auto& [id, device] : closed_by_) {
+        Json& ids = of_device.try_emplace(device, Json::MakeArray()).first->second;
+        if (ids.items().empty()) ids.Push(Json(device));
+        ids.Push(Json(id));
+      }
+      Json by = Json::MakeArray();
+      for (auto& [device, ids] : of_device) by.Push(std::move(ids));
+      store_.PutJson("core.removed", "by", by);
       store_.PutJson("core.removed", "in", TrashedInToJson(trashed_in_));
     }
     if (joiners_dirty_) {
@@ -579,11 +595,14 @@ Json DeviceCore::ApplyJournal(const Json& input) {
     };
     // A node that left the tree with no tombstone was removed by tab.close or tab.forget of another device (SPEC 6.10): nothing in the tree shows it afterwards, so the id is noted here, as
     // evidence that its absence is a removal and not a loss (removals.h: RemovalEvidence). A purge leaves a tombstone, which is that evidence itself.
-    const auto note_removed = [&](const State& state, const std::string& id) {
-      if (state.tombstones.count(id)) return;
-      removed_noted_.erase(std::remove(removed_noted_.begin(), removed_noted_.end(), id), removed_noted_.end());
-      removed_noted_.push_back(id);
-      if (removed_noted_.size() > kRemovedNoted) removed_noted_.erase(removed_noted_.begin(), removed_noted_.begin() + static_cast<std::ptrdiff_t>(removed_noted_.size() - kRemovedNoted));
+    // Whose open tab it was is noted too: a computer's own row that ended says nothing of a pin (removals.h: RemovalEvidence::Unpinned).
+    const auto note_removed = [&](const State& state, const ApplyObserver::Change& change) {
+      if (state.tombstones.count(change.id)) return;
+      removed_noted_.erase(std::remove(removed_noted_.begin(), removed_noted_.end(), change.id), removed_noted_.end());
+      removed_noted_.push_back(change.id);
+      closed_by_.erase(change.id);
+      if (!change.closed_by.empty()) closed_by_[change.id] = change.closed_by;
+      while (removed_noted_.size() > kRemovedNoted) { closed_by_.erase(removed_noted_.front()); removed_noted_.erase(removed_noted_.begin()); }
       removed_dirty_ = true;
     };
     // What went into the Trash: the Profile it was live in at that moment, for a container whose mark does not say it. A mark names the Profile the person saw it in, and somebody may have moved it to another
@@ -612,12 +631,12 @@ Json DeviceCore::ApplyJournal(const Json& input) {
     const Replica::ChangeFn on_change = [&](int64_t seq, const State& state, const ApplyObserver::Change& change) {
       if (change.removed) {
         if (trashed_in_.erase(change.id)) removed_dirty_ = true;
-        note_removed(state, change.id);
+        note_removed(state, change);
         return;
       }
       if (change.created) {  // an id made again is no longer one that was closed
         const auto at = std::find(removed_noted_.begin(), removed_noted_.end(), change.id);
-        if (at != removed_noted_.end()) { removed_noted_.erase(at); removed_dirty_ = true; }
+        if (at != removed_noted_.end()) { removed_noted_.erase(at); closed_by_.erase(change.id); removed_dirty_ = true; }
       }
       if (change.placement) note_trashed(state, change);
       if (!record_) return;
@@ -948,7 +967,7 @@ Json DeviceCore::ConfirmedViewJson() const { Json r = Ok(); r.Set("state", Seria
 
 Json DeviceCore::RemovalEvidenceJson() const {
   const State& confirmed = replica_->confirmed();
-  Json hidden = Json::MakeArray(), purged = Json::MakeArray(), closed = Json::MakeArray();
+  Json hidden = Json::MakeArray(), purged = Json::MakeArray(), closed = Json::MakeArray(), closed_by = Json::MakeArray(), others = Json::MakeArray();
   // In the Trash or under something that is, each node looked at once: what the chain above it showed is remembered for all of it.
   std::map<std::string, bool> known;
   for (const auto& [id, node] : confirmed.nodes) {
@@ -968,11 +987,19 @@ Json DeviceCore::RemovalEvidenceJson() const {
     if (in_trash) hidden.Push(Json(id));
   }
   for (const std::string& id : confirmed.tombstones) purged.Push(Json(id));
-  for (const std::string& id : removed_noted_) closed.Push(Json(id));
+  for (const std::string& id : removed_noted_) {
+    const auto by = closed_by_.find(id);
+    closed.Push(Json(id));
+    closed_by.Push(Json(by == closed_by_.end() ? std::string() : by->second));
+  }
+  if (state_) for (const auto& [device, member] : state_->members) if (member.active && member.role == "member" && device != device_id_) others.Push(Json(device));
   Json r = Json::MakeObject();
   r.Set("hidden", std::move(hidden));
   r.Set("purged", std::move(purged));
   r.Set("closed", std::move(closed));
+  r.Set("closedBy", std::move(closed_by));
+  r.Set("device", device_id_);
+  r.Set("others", std::move(others));
   r.Set("in", TrashedInToJson(trashed_in_));
   return r;
 }

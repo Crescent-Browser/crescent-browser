@@ -6949,6 +6949,423 @@ void OpenTabsProfileWithNoWindow() {
   Check(r.error.empty() && HeldBy(&host, device).size() == 2, "a Profile with tabs read keeps them whatever the set says");
 }
 
+void WindowlessProfileSpeaksForPinsNotTabs() {
+  g_scenario = "a Profile with no window that is read from its preferences";
+  Host host;
+  const std::string device = DeviceOf(&host);
+  const HubCall call = CallOn(&host);
+  PublishSnapshot both = SharingSnapshot();
+  both.nodes.push_back(Group("prof2", "profile", "root", "Other"));
+  both.nodes.push_back(Group("home2", "space", "prof2", "Home"));
+  both.nodes.push_back(OpenTab("t1", "home", "https://example.com/1"));
+  both.nodes.push_back(OpenTab("t2", "home2", "https://example.com/2"));
+  PublishResult r = PublishNow(both, "", "", call, nullptr, 1'800'000'000'000);
+  Check(r.error.empty() && HeldBy(&host, device).size() == 2, "both Profiles' tabs are published: " + r.error);
+  // The second Profile has no window now; its kept pins are read, and one of them is new. Its tab row is not the read's to say.
+  PublishSnapshot one = SharingSnapshot();
+  one.nodes.push_back(Group("prof2", "profile", "root", "Other"));
+  one.nodes.push_back(Group("home2", "space", "prof2", "Home"));
+  one.nodes.push_back(OpenTab("t1", "home", "https://example.com/1"));
+  PublishNode pin;
+  pin.id = "p9";
+  pin.type = "pin";
+  pin.parent = "home2";
+  pin.url = "https://example.com/pinned";
+  pin.title = "Pinned";
+  one.nodes.push_back(pin);
+  one.covered = {"prof", "prof2"};
+  one.windowless = {"prof2"};
+  one.pins_kept = true;
+  r = PublishNow(one, r.record, "", call, nullptr, 1'800'000'000'100);
+  const std::map<std::string, HubNode> tree = HubNodes(host.hub->Call("tree", Json::MakeObject()));
+  Check(r.error.empty() && tree.count("p9") && tree.at("p9").parent == "home2", "its pin reaches the Hub though it has no window: " + r.error);
+  Check(HeldBy(&host, device).count("t2") == 1, "and its open tab's row is left as it was");
+  // The same read without the mark would close that row (a covered Profile that lists no tabs): the mark is what stops it.
+  PublishSnapshot unmarked = one;
+  unmarked.windowless.clear();
+  const PublishPlan closes = PlanPublish(Dev(unmarked), Published::Parse(r.record), "br0wser1");
+  Check(closes.closed.count("t2") == 1, "without the mark the row would be closed");
+  // Closing its last window in this run says its tabs are none: then the row goes, as for a Profile that was not read.
+  PublishSnapshot gone = one;
+  gone.no_open_tabs = {"prof2"};
+  const PublishPlan closed = PlanPublish(Dev(gone), Published::Parse(r.record), "br0wser1");
+  Check(closed.closed.count("t2") == 1, "a last window closed while the browser went on closes its rows");
+  // A pin the person removed there is trashed; one that is only missing from the read is left exactly as it was.
+  PublishSnapshot removed = one;
+  std::erase_if(removed.nodes, [](const PublishNode& n) { return n.id == "p9"; });
+  PublishPlan lost = PlanPublish(Dev(removed), Published::Parse(r.record), "br0wser1");
+  Check(Count(lost, "node.trash") == 0 && lost.released.empty() && lost.after.entries.count("p9") == 1, "a pin the read lacks, with no note of its removal, is neither trashed nor let go of");
+  removed.removed_pins = {{"prof2", {"p9"}}};
+  const std::map<std::string, std::string> parents_now = HubParents(host.hub->Call("tree", Json::MakeObject()));
+  const std::map<std::string, HubNode> nodes_now = HubNodes(host.hub->Call("tree", Json::MakeObject()));
+  PublishPlan unpinned = PlanPublish(Dev(removed), Published::Parse(r.record), "br0wser1", &parents_now, &nodes_now);
+  Check(Count(unpinned, "node.trash") == 1, "one the person unpinned goes");
+  // SnapshotOfProfiles keeps the mark for the Profiles it keeps.
+  Check(SnapshotOfProfiles(one, {"prof2"}).windowless == std::set<std::string>{"prof2"} && SnapshotOfProfiles(one, {"prof"}).windowless.empty(), "a send for one Profile keeps its mark");
+}
+
+// A Profile with no window is read from what is on disk, which may be behind the Hub: it sends only what can be shown to be a change made here (a thing the Hub never had, a removal with its
+// note, a field that differs from a record whose own word the Hub still has). Anything else waits for a window, where the apply side settles it first.
+// A closed Profile is put in the library as a new one (Crescent Cloud: every Profile of the computer that founds it). It has nothing there yet but its name, and what it holds goes at once, with no window.
+void ANewProfileIsSentWithNoWindow() {
+  g_scenario = "a new Profile is sent with no window";
+  Host host;
+  const HubCall call = CallOn(&host);
+  PublishSnapshot first = Basic();
+  first.covered = {"prof1"};
+  first.pins_kept = first.removals_noted = true;
+  const PublishResult founded = PublishNow(first, "", "", call);
+  Json create = Json::MakeObject();
+  Json meta = Json::MakeObject();
+  meta.Set("name", "Home");
+  create.Set("op", "node.create"); create.Set("id", "prof2"); create.Set("type", "profile"); create.Set("parent", "root"); create.Set("pos", "x"); create.Set("meta", std::move(meta));
+  Json ops = Json::MakeArray();
+  ops.Push(std::move(create));
+  Check(founded.error.empty() && Ok(host.Command(PhoneCommand(std::move(ops)))), "the library is there, and the second Profile is made in it");
+  PublishSnapshot both = first;
+  both.nodes.push_back(Group("prof2", "profile", "root", "Home"));
+  both.nodes.push_back(Group("space3", "space", "prof2", "Third"));
+  both.nodes.push_back(Pin("pin7", "space3", "https://example.com/seven"));
+  both.covered = {"prof1", "prof2"};
+  both.windowless = {"prof2"};
+  both.stamps["prof2"].Change("a");
+  both.stamps["prof2"].Change("");
+  auto hub = [&] { return HubNodes(host.hub->Call("tree", Json::MakeObject())); };
+  const PublishResult waits = PublishNow(both, founded.record, "", call);
+  Check(waits.waiting.count("prof2") && !hub().count("pin7"), "a Profile the record has nothing of waits for a window");
+  const LinkResult noted = NoteNewProfile(founded.record, "prof2", "a.2", hub());
+  Check(noted.error.empty() && noted.seeded == 1 && Published::Parse(noted.record).entries.at("prof2").made_with == "a.2", "it is noted as new, with its mark");
+  Check(NoteNewProfile(noted.record, "prof2", "b.1", hub()).record == noted.record && NoteNewProfile(founded.record, "prof9", "a.1", hub()).record == founded.record, "once, and only when the Hub has it");
+  const PublishResult sent = PublishNow(both, noted.record, "", call);
+  Check(sent.error.empty() && sent.waiting.empty() && hub().count("pin7") && hub().at("pin7").parent == "space3" && hub().at("space3").parent == "prof2", "and what it holds is on the Hub at once");
+  // One that changed since the mark, on a disk that was put back to before it, waits all the same.
+  PublishSnapshot older = both;
+  older.stamps["prof2"] = ProfileStamp();
+  older.stamps["prof2"].Change("a");
+  Check(UnsettledProfiles(older, Published::Parse(noted.record), hub()).count("prof2") == 1, "preferences from before the mark are known to be old");
+}
+
+// A pin is moved out of a Space, the Space goes to another Profile, and the Profile the pin is in is left out of the send (not on the disk yet, or not settled): the record still has the pin in the Space, which is a
+// covered Profile's now, and the pin is in no list. Nobody deleted it.
+void AProfileLeftOutKeepsWhatWasInAMovedSpace() {
+  g_scenario = "a Profile that is left out keeps what was in a Space that moved";
+  Host host;
+  const HubCall call = CallOn(&host);
+  PublishSnapshot all = Basic();
+  all.nodes.push_back(Pin("pin4", "space2", "https://example.com/d"));
+  all.nodes.push_back(Group("prof2", "profile", "root", "Home"));
+  all.nodes.push_back(Group("space3", "space", "prof2", "Third"));
+  all.covered = {"prof1", "prof2"};
+  all.pins_kept = all.removals_noted = true;
+  const PublishResult first = PublishNow(all, "", "", call);
+  Check(first.error.empty(), "the library is on the Hub");
+  for (PublishNode& n : all.nodes) {
+    if (n.id == "pin4") n.parent = "space1";
+    if (n.id == "space2") n.parent = "prof2";
+  }
+  PublishSnapshot without = all;
+  Check(LeaveOut(&without, {"prof1"}), "the other Profile is sent");
+  const PublishResult second = PublishNow(without, first.record, "", call);
+  auto hub = [&] { return HubNodes(host.hub->Call("tree", Json::MakeObject())); };
+  Check(second.error.empty() && hub().at("space2").parent == "prof2", "the Space is in the other Profile on the Hub");
+  Check(hub().at("pin4").parent == "space2", "and the pin is where the Hub had it, not in the Trash");
+  const PublishResult third = PublishNow(all, second.record, "", call);
+  Check(third.error.empty() && hub().at("pin4").parent == "space1", "its move is sent with its Profile");
+}
+
+// A Space is deleted in a Profile that is only listed (its pins cannot be read), and later its preferences are put back to before that. The record has the deletion, so it has the mark of the preferences that made it.
+void AListedProfileNotesItsMark() {
+  g_scenario = "a Profile that is only listed notes its mark";
+  Host host;
+  const HubCall call = CallOn(&host);
+  PublishSnapshot all = Basic();
+  all.nodes.push_back(Group("prof2", "profile", "root", "Home"));
+  all.nodes.push_back(Group("space3", "space", "prof2", "Third"));
+  all.nodes.push_back(Group("space4", "space", "prof2", "Fourth"));
+  all.covered = {"prof1", "prof2"};
+  all.pins_kept = all.removals_noted = true;
+  all.stamps["prof1"].Change("x");
+  all.stamps["prof2"].Change("a");
+  const PublishResult first = PublishNow(all, "", "", call);
+  Check(first.error.empty() && Published::Parse(first.record).entries.at("prof2").made_with == "a.1", "the library is on the Hub, and the record has the mark");
+  PublishSnapshot listed = all;
+  listed.covered = {"prof1"};
+  listed.nodes.pop_back();
+  listed.removals["space4"] = {"m-space4-0001", "prof2"};
+  listed.stamps["prof2"].Written("a.1");
+  listed.stamps["prof2"].Change("b");
+  const PublishResult second = PublishNow(listed, first.record, "", call);
+  auto hub = [&] { return HubNodes(host.hub->Call("tree", Json::MakeObject())); };
+  Check(second.error.empty() && hub().at("space4").parent == "trash", "the deletion is on the Hub");
+  Check(Published::Parse(second.record).entries.at("prof2").made_with == "b.1", "and the record has the mark it was made with");
+  // The preferences of before: the Space is there again, and nobody put it there.
+  Check(UnsettledProfiles(all, Published::Parse(second.record), hub()) == std::set<std::string>{"prof2"}, "the old preferences are known to be old");
+  const PublishResult third = PublishNow(all, second.record, "", call);
+  Check(third.waiting.count("prof2") && hub().at("space4").parent == "trash", "nothing is sent for them: the Space stays deleted");
+}
+
+void WindowlessProfileWaitsWhenUnsure() {
+  g_scenario = "a Profile with no window waits when it is not sure";
+  Host host;
+  const HubCall call = CallOn(&host);
+  auto windowless = [](PublishSnapshot s) {
+    s.covered = {"prof1"};
+    s.windowless = {"prof1"};
+    s.pins_kept = s.removals_noted = true;
+    return s;
+  };
+  PublishSnapshot old = Basic();
+  old.pins_kept = old.removals_noted = true;
+  old.covered = {"prof1"};
+  PublishResult first = PublishNow(old, "", "", call);
+  Check(first.error.empty(), "the library is on the Hub: " + first.error);
+  // Another computer changes a title, a place and a Space's name.
+  auto others = [&](Json op) {
+    Json ops = Json::MakeArray();
+    ops.Push(std::move(op));
+    Check(Ok(host.Command(PhoneCommand(std::move(ops)))), "the other computer's change is applied");
+  };
+  PhoneSetsContent(&host, "pin1", "https://example.com/a", "Newer elsewhere", 0);
+  Json move = Json::MakeObject();
+  move.Set("op", "node.move"); move.Set("id", "pin2"); move.Set("parent", "space2"); move.Set("pos", "m");
+  others(std::move(move));
+  Json rename = Json::MakeObject();
+  Json meta = Json::MakeObject();
+  meta.Set("name", "Renamed elsewhere");
+  rename.Set("op", "node.setMeta"); rename.Set("id", "space1"); rename.Set("meta", std::move(meta));
+  others(std::move(rename));
+  auto hub = [&] { return HubNodes(host.hub->Call("tree", Json::MakeObject())); };
+  auto unchanged = [&](const std::map<std::string, HubNode>& now, const std::map<std::string, HubNode>& before, const std::string& id) {
+    return now.count(id) && now.at(id).parent == before.at(id).parent && now.at(id).meta == before.at(id).meta && now.at(id).content == before.at(id).content;
+  };
+  const std::map<std::string, HubNode> newer = hub();
+  // 1. The record is gone (published.json missing): nothing can be told of the Profile, not what is new either (it may have been removed elsewhere since). It says nothing, and waits for a window to settle it.
+  PublishSnapshot added = windowless(old);
+  added.nodes.push_back(Pin("pin9", "space2", "https://example.com/new"));
+  PublishResult lost = PublishNow(added, "", "", call);
+  std::map<std::string, HubNode> after = hub();
+  Check(lost.error.empty() && lost.ops == 0 && lost.waiting.count("prof1") && unchanged(after, newer, "pin1") && unchanged(after, newer, "pin2") && unchanged(after, newer, "space1"), "with no record, a Profile with no window says nothing: " + lost.error);
+  Check(after.count("pin9") == 0, "a pin nobody knows of waits with it");
+  {
+    PublishSnapshot shown = added;
+    shown.windowless.clear();
+    Check(PublishNow(shown, "", "", call).apply_owed && hub().count("pin9") == 0, "with a window an apply round comes first");
+    ApplyOptions options;
+    options.profile_names = true;
+    options.evidence = RemovalEvidenceOf(host.hub->Call("tree", Json::MakeObject()));
+    const ApplyPlan plan = PlanApply(shown, Published(), hub(), options);
+    Check(plan.settled == std::set<std::string>{"prof1"} && plan.base, "which settles it");
+    const auto takes = [&](const std::string& id, ApplyAction::Kind kind) { return std::any_of(plan.actions.begin(), plan.actions.end(), [&](const ApplyAction& a) { return a.id == id && a.kind == kind; }); };
+    Check(takes("pin2", ApplyAction::Kind::kMove) && takes("space1", ApplyAction::Kind::kSetMeta), "the Hub's places and names are taken");
+    Check(!plan.base->entries.count("pin9"), "and what the Hub has never heard of is new");
+    const PublishResult settled = PublishNow(windowless(added), RecordTextAfterApply(plan, "", std::vector<bool>(plan.actions.size(), false), added), "", call);
+    Check(settled.error.empty() && hub().count("pin9") == 1 && unchanged(hub(), newer, "pin1") && unchanged(hub(), newer, "pin2"), "it goes once the Profile is settled, and what the browser has not made yet of the Hub's still waits: " + settled.error);
+  }
+  // 2. The record is there but the Hub has moved on since: the same things wait, and a change made here to something nobody else touched goes.
+  PublishSnapshot edited = windowless(old);
+  for (PublishNode& n : edited.nodes) {
+    if (n.id == "pin1") n.title = "Changed here too";
+    if (n.id == "pin3") n.title = "Changed here only";
+    if (n.id == "space1") n.name = "Renamed here too";
+  }
+  PublishResult sent = PublishNow(edited, first.record, "", call);
+  after = hub();
+  Check(sent.error.empty() && unchanged(after, newer, "pin1") && unchanged(after, newer, "pin2") && unchanged(after, newer, "space1"), "what another computer changed since the record waits: " + sent.error);
+  Check(after.at("pin3").content.find("Changed here only") != std::string::npos, "a change to a thing nobody else touched is sent");
+  Check(sent.waiting == std::set<std::string>{"prof1"} && PublishNow(windowless(old), "", "", call).waiting.count("prof1") == 1, "and the Profile is told to be waiting");
+  // 3. A pin the read lacks, with no note of its removal, is neither trashed nor let go of: the record keeps it, so a later window does not send the Hub's newer text over as a new one.
+  PublishSnapshot without = windowless(old);
+  std::erase_if(without.nodes, [](const PublishNode& n) { return n.id == "pin3"; });
+  const PublishPlan missing = PlanPublish(without, Published::Parse(first.record), "br0wser1");
+  Check(Count(missing, "node.trash") == 0 && missing.released.empty() && missing.after.entries.count("pin3") == 1, "a pin an old read lacks is left exactly as it was");
+  // With the tree of the Hub not readable, nothing of such a Profile is sent over what may be there.
+  const PublishPlan blind = PlanPublish(edited, Published::Parse(first.record), "br0wser1");
+  Check(blind.ops == 0, "with no tree to check against, nothing of a Profile with no window is sent");
+}
+
+// The marks by which preferences and a record are known to belong together (ProfileStamp).
+void PreferencesKnowTheirRecord() {
+  g_scenario = "preferences know their record";
+  ProfileStamp stamp;
+  Check(stamp.Has("") && !stamp.Has("a.1") && stamp.Now().empty(), "preferences of an earlier build go with a record of one, and with no other");
+  stamp.Change("a");
+  stamp.Change("");
+  Check(stamp.Now() == "a.2" && stamp.Has("") && stamp.Has("a.1") && stamp.Has("a.2") && !stamp.Has("a.3"), "each change counts on in its stretch: a record of a later count was made with newer preferences");
+  const ProfileStamp yesterday = stamp;
+  Check(stamp.Written("a.2") && stamp.recorded == "a.2" && stamp.since.empty() && !stamp.Written("a.2") && stamp.Has("a.2") && !stamp.Has(""), "once the record is written, the ones before it are no longer this Profile's");
+  stamp.Change("b");
+  stamp.Change("c");  // (a record may have been made with "b.1" and lost)
+  Check(stamp.Has("a.2") && stamp.Has("b.1") && stamp.Has("c.1"), "what may have been recorded since is remembered");
+  Check(!stamp.Written("x.1") && stamp.Written("b.1") && stamp.Has("c.1") && !stamp.Has("a.2"), "until one of them is known to be written");
+  ProfileStamp old = yesterday;
+  for (int i = 0; i < 50; ++i) old.Change(i ? "" : "d");
+  Check(!old.Has("b.1") && !old.Has("c.1"), "preferences of yesterday never have the mark of today, whatever is changed in them since");
+  const Published kept = [] {
+    Published record;
+    Published::Entry e;
+    e.type = "profile";
+    e.parent = "root";
+    e.pos = "m";
+    e.meta = "{\"name\":\"Work\"}";
+    e.owner = "prof1";
+    e.made_with = "b.1";
+    record.entries["prof1"] = e;
+    e.type = "pin";
+    e.parent = "space1";
+    e.made_with.clear();
+    e.mark = "m1";
+    e.mark_done = true;
+    record.entries["pin1"] = e;
+    record.ids_number = 7;
+    return record;
+  }();
+  const Published read = Published::Parse(kept.Serialize());
+  Check(read.entries.at("prof1").made_with == "b.1" && read.ids_number == 7 && read.entries.at("pin1").mark == "m1" && read.entries.at("pin1").mark_done && read.Serialize() == kept.Serialize(), "all of it is in the record's text");
+  PublishSnapshot now;
+  now.removals_noted = true;
+  now.nodes = {Group("prof1", "profile", "root", "Work")};
+  now.covered = {"prof1"};
+  std::map<std::string, HubNode> hub;
+  Check(UnsettledProfiles(now, Published(), hub).empty(), "a Profile the Hub does not have has nothing to be behind of");
+  hub["prof1"].type = "profile";
+  hub["prof1"].parent = "root";
+  Check(UnsettledProfiles(now, Published(), hub).count("prof1") == 1 && UnsettledProfiles(now, kept, hub).empty(), "one it has and the record has not is not settled; a host that keeps no marks is not asked for them");
+  now.stamps["prof1"] = stamp;
+  Check(UnsettledProfiles(now, kept, hub).empty(), "the two go together");
+  now.stamps["prof1"] = old;
+  Check(UnsettledProfiles(now, kept, hub).count("prof1") == 1, "old preferences do not");
+  now.stamps["prof1"] = stamp;
+  now.stamps["prof1"].Change("e");
+  now.stamps["prof1"].Written("e.1");
+  Check(UnsettledProfiles(now, kept, hub).count("prof1") == 1, "nor does an old record");
+  Published gone = kept;
+  gone.entries.at("prof1").gone_at = 3;
+  Check(UnsettledProfiles(now, gone, hub).empty(), "a deletion that was called off comes back at once");
+}
+
+// A Profile that is listed and not covered (no window, and its pins cannot be read: an older build's data) is read from what is on disk too, so its name and Spaces are under the same rule as the pins of one
+// that is read with no window: nothing that may be behind the Hub is written over it, or brought out of its Trash.
+void ListedProfileWaitsWhenUnsure() {
+  g_scenario = "a listed Profile waits when it is not sure";
+  Host host;
+  const HubCall call = CallOn(&host);
+  PublishSnapshot all = Basic();
+  all.nodes.push_back(Group("prof2", "profile", "root", "Other"));
+  all.nodes.push_back(Group("home2", "space", "prof2", "Old name"));
+  all.nodes.push_back(Group("side2", "space", "prof2", "Side"));
+  all.nodes.push_back(Pin("pin9", "side2", "https://example.com/9"));
+  all.pins_kept = all.removals_noted = true;
+  const PublishResult first = PublishNow(all, "", "", call);
+  Check(first.error.empty(), "both Profiles are on the Hub: " + first.error);
+  auto others = [&](const char* op_name, const char* id, const char* name) {
+    Json op = Json::MakeObject();
+    op.Set("op", op_name);
+    op.Set("id", id);
+    if (name) { Json meta = Json::MakeObject(); meta.Set("name", name); op.Set("meta", std::move(meta)); }
+    Json ops = Json::MakeArray();
+    ops.Push(std::move(op));
+    Check(Ok(host.Command(PhoneCommand(std::move(ops)))), std::string("the other computer's ") + op_name + " is applied");
+  };
+  others("node.setMeta", "home2", "Newer elsewhere");
+  others("node.setMeta", "prof2", "Newer Profile");
+  others("node.trash", "side2", nullptr);  // (v0.1.5 and a phone: no mark)
+  auto hub = [&] { return HubNodes(host.hub->Call("tree", Json::MakeObject())); };
+  auto name = [&](const std::string& id) { return hub().at(id).meta; };
+  PublishSnapshot listed = all;
+  listed.covered = {"prof1"};
+  std::erase_if(listed.nodes, [](const PublishNode& n) { return n.id == "pin9"; });
+  for (const auto& [record, what] : std::vector<std::pair<std::string, std::string>>{{"", "with no record"}, {first.record, "with the record"}}) {
+    const PublishResult sent = PublishNow(listed, record, "", call);
+    Check(sent.error.empty() && name("home2").find("Newer elsewhere") != std::string::npos, what + ", an old Space name is not written over the Hub's: " + name("home2"));
+    Check(name("prof2").find("Newer Profile") != std::string::npos, what + ", nor an old Profile name");
+    Check(hub().at("side2").parent == "trash", what + ", and a Space trashed elsewhere stays in the Trash");
+  }
+  // What can be shown to be a change made here still goes: a Space moved into the listed Profile, and one that is new.
+  PublishSnapshot moved = listed;
+  for (PublishNode& n : moved.nodes) if (n.id == "space2") n.parent = "prof2";
+  moved.nodes.push_back(Group("new2", "space", "prof2", "Made here"));
+  const PublishResult sent = PublishNow(moved, first.record, "", call);
+  Check(sent.error.empty() && hub().at("space2").parent == "prof2", "a Space moved to it is seen to have moved");
+  Check(hub().count("new2") && hub().at("new2").parent == "prof2", "and a new Space of it is made");
+}
+
+// A Profile whose deletion is called off (or did not happen) while it has no window: the browser's list of Profiles has it, so it comes out of the Hub's Trash at once with all that is in it, on a host that
+// notes removals too. Left there it would be purged.
+void ADeletedProfileThatIsThereAgainComesBack() {
+  for (const bool readable : {false, true}) {
+    g_scenario = std::string("a deletion of a Profile called off, with no window") + (readable ? ", its pins read from its preferences" : ", only listed");
+    Host host;
+    const HubCall call = CallOn(&host);
+    PublishSnapshot all = Basic();
+    all.nodes.push_back(Group("prof2", "profile", "root", "Other"));
+    all.nodes.push_back(Group("home2", "space", "prof2", "Home"));
+    all.nodes.push_back(Group("fold2", "folder", "home2", "Folder"));
+    all.nodes.push_back(Pin("pin9", "fold2", "https://example.com/9"));
+    all.covered = {"prof1", "prof2"};
+    all.pins_kept = all.removals_noted = true;
+    const PublishResult first = PublishNow(all, "", "", call);
+    PublishSnapshot without = all;
+    std::erase_if(without.nodes, [](const PublishNode& n) { return n.id == "prof2" || n.id == "home2" || n.id == "fold2" || n.id == "pin9"; });
+    auto hub = [&] { return HubNodes(host.hub->Call("tree", Json::MakeObject())); };
+    const PublishResult gone = PublishNow(without, ForgetDeletedProfile(first.record, "prof2", without).record, "", call);
+    Check(gone.error.empty() && hub().at("prof2").parent == "trash", "the deletion is on the Hub");
+    PublishSnapshot back = all;
+    if (readable) {
+      back.windowless = {"prof2"};
+    } else {
+      back.covered = {"prof1"};
+      std::erase_if(back.nodes, [](const PublishNode& n) { return n.id == "fold2" || n.id == "pin9"; });
+    }
+    const PublishResult sent = PublishNow(back, UnmarkDeletedProfile(gone.record, "prof2").record, "", call);
+    const std::map<std::string, HubNode> now = hub();
+    Check(sent.error.empty() && now.at("prof2").parent == "root" && now.at("home2").parent == "prof2" && now.at("fold2").parent == "home2" && now.at("pin9").parent == "fold2", "it is back with all that was in it: " + now.at("prof2").parent);
+    back = all;  // a window opens
+    const PublishResult settled = PublishNow(back, sent.record, "", call);
+    Check(settled.error.empty() && hub().at("pin9").parent == "fold2" && Published::Parse(settled.record).entries.at("pin9").gone_at == 0, "and with a window the record has it live again");
+  }
+}
+
+// What the browser holds in a form of its own (a theme it does not list, an address it writes with a slash) is compared with what the Hub was given, not with that form: a change to it is sent with no
+// window, and one that was not changed waits for nothing.
+void WindowlessProfileKnowsItsOwnForms() {
+  g_scenario = "a Profile with no window and the browser's own forms";
+  Host host;
+  const HubCall call = CallOn(&host);
+  PublishSnapshot snap = Basic();
+  snap.pins_kept = snap.removals_noted = true;
+  const PublishResult first = PublishNow(snap, "", "", call);
+  // The Hub has more than the browser keeps: the Space's theme, and an address with no slash. The apply round took them, and the record says so.
+  Published record = Published::Parse(first.record);
+  Json meta = Json::MakeObject();
+  meta.Set("name", "Home");
+  meta.Set("theme", "dusk");
+  Json op = Json::MakeObject();
+  op.Set("op", "node.setMeta"); op.Set("id", "space1"); op.Set("meta", meta);
+  Json ops = Json::MakeArray();
+  ops.Push(std::move(op));
+  Check(Ok(host.Command(PhoneCommand(std::move(ops)))), "a phone gives the Space a theme");
+  PhoneSetsContent(&host, "pin1", "https://example.com", "A page", 0);
+  auto hub = [&] { return HubNodes(host.hub->Call("tree", Json::MakeObject())); };
+  const std::map<std::string, HubNode> now = hub();
+  Check(now.at("space1").meta.find("dusk") != std::string::npos, "the Hub has the theme: " + now.at("space1").meta);
+  record.entries.at("space1").seen_meta = record.entries.at("space1").meta;
+  record.entries.at("space1").meta = now.at("space1").meta;
+  PublishSnapshot mine = snap;
+  for (PublishNode& n : mine.nodes) if (n.id == "pin1") n.url = "https://example.com/";
+  record.entries.at("pin1").content = now.at("pin1").content;
+  record.entries.at("pin1").seen_content = CanonicalJson(*PublishPinContent("https://example.com/", "A page"));
+  mine.covered = mine.windowless = {"prof1"};
+  const PublishResult same = PublishNow(mine, record.Serialize(), "", call);
+  Check(same.error.empty() && same.ops == 0 && same.waiting.empty(), "nothing was changed: nothing is sent, and nothing waits (" + std::to_string(same.ops) + " ops, " + std::to_string(same.waiting.size()) + " waiting)");
+  for (PublishNode& n : mine.nodes) {
+    if (n.id == "space1") n.name = "Renamed here";
+    if (n.id == "pin1") n.title = "Renamed too";
+  }
+  const PublishResult sent = PublishNow(mine, same.record, "", call);
+  Check(sent.error.empty() && hub().at("space1").meta.find("Renamed here") != std::string::npos && hub().at("space1").meta.find("dusk") != std::string::npos, "a rename of the Space is sent with no window, and its theme stays");
+  Check(hub().at("pin1").content.find("Renamed too") != std::string::npos && sent.waiting.empty(), "and so is the pin's: " + hub().at("pin1").content);
+}
+
 void CompactionCadence() {
   g_scenario = "the Hub's snapshot cadence";
   Check(!CompactionDue(1000, 1000, 10 * kCompactAfterSeconds), "nothing changed: never, however long it has been");
@@ -9785,6 +10202,11 @@ int main() {
     OpenTabsPublishAndClose();
     OpenTabsSkipsWhatItShould();
     OpenTabsProfileWithNoWindow();
+    WindowlessProfileSpeaksForPinsNotTabs();
+  WindowlessProfileWaitsWhenUnsure();
+    ListedProfileWaitsWhenUnsure();
+    WindowlessProfileKnowsItsOwnForms();
+  ADeletedProfileThatIsThereAgainComesBack();
     OpenTabsLimits();
     OpenTabsLimitCountsSavedPages();
     OpenTabsGateCountsSavedPages();
@@ -9942,6 +10364,15 @@ int main() {
   OpenTabsPublishAndClose();
   OpenTabsSkipsWhatItShould();
   OpenTabsProfileWithNoWindow();
+  WindowlessProfileSpeaksForPinsNotTabs();
+  AListedProfileNotesItsMark();
+  ANewProfileIsSentWithNoWindow();
+  AProfileLeftOutKeepsWhatWasInAMovedSpace();
+  WindowlessProfileWaitsWhenUnsure();
+  PreferencesKnowTheirRecord();
+  ListedProfileWaitsWhenUnsure();
+  WindowlessProfileKnowsItsOwnForms();
+  ADeletedProfileThatIsThereAgainComesBack();
   CompactionCadence();
   OpenTabsLimits();
   OpenTabsLimitCountsSavedPages();
