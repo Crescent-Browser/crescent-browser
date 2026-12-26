@@ -391,7 +391,7 @@ void CloudAccount::StartAtLaunch() {
   // A record of a Profile whose saved session is gone (the browser quit while it was signing out), or cannot be opened any more (the Keychain has another key now), counts for nothing: left there, it would name an
   // account's Profile that is signed out, or stop sync for good as a second account. Looked at once, off this thread, before anything is chosen by it. A Keychain that only refuses the key says nothing of a session.
   std::vector<std::pair<std::string, base::FilePath>> files;
-  for (const auto [folder, id] : local->GetDict(kProfileAccountsPref)) files.emplace_back(folder, SessionFilePath(manager->user_data_dir().Append(base::FilePath::FromUTF8Unsafe(folder))));
+  for (const auto [folder, id] : local->GetDict(kProfileAccountsPref)) files.emplace_back(folder, SessionFilePath(manager->user_data_dir().Append(base::FilePath::FromUTF8Unsafe(folder)), ConfiguredOrigin()));
   if (files.empty()) {
     LoadAccountProfileAtLaunch();
     return;
@@ -1541,7 +1541,7 @@ void CloudAccount::NoteRemovedByHub() {
   for (const AccountCandidate& one : RecordedCandidates(local->GetDict(kProfileAccountsPref))) {
     const base::FilePath path = manager->user_data_dir().Append(base::FilePath::FromUTF8Unsafe(one.folder));
     if (one.account_id != account_id || std::ranges::any_of(LiveAccounts(), [&](const CloudAccount* account) { return account->profile_->GetPath() == path; })) continue;
-    files.push_back(SessionFilePath(path));
+    files.push_back(SessionFilePath(path, origin_));
     DropRecord(one.folder);
   }
   local->CommitPendingWrite();
