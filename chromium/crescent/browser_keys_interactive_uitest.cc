@@ -1036,6 +1036,19 @@ IN_PROC_BROWSER_TEST_F(ShownBehindTest, AWindowKeptOnTopMakesNoOtherStayThere) {
   EXPECT_TRUE(IsAbove(front, HandleOf(another)));
 }
 
+IN_PROC_BROWSER_TEST_F(ShownBehindTest, AnotherAppInUseStaysInFrontOfAWindowKeptOnTop) {
+  ASSERT_TRUE(ui_test_utils::BringBrowserWindowToFront(browser()));
+  const HWND app = ::CreateWindowExW(0, L"STATIC", L"Another app", WS_POPUP | WS_VISIBLE, 100, 100, 400, 300, nullptr, nullptr, nullptr, nullptr);
+  ASSERT_TRUE(app);
+  ASSERT_TRUE(::SetWindowPos(HandleOf(browser()), HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE));
+  ::SetForegroundWindow(app);
+  ASSERT_TRUE(Soon([&] { return ::GetForegroundWindow() == app; }));
+  BrowserWindowInterface* const another = ShowAnotherBehind();
+  EXPECT_TRUE(IsAbove(app, HandleOf(another)));
+  EXPECT_FALSE(::GetWindowLongPtr(HandleOf(another), GWL_EXSTYLE) & WS_EX_TOPMOST);
+  ::DestroyWindow(app);
+}
+
 IN_PROC_BROWSER_TEST_F(ShownBehindTest, AnotherAppInUseStaysInFront) {
   ASSERT_TRUE(ui_test_utils::BringBrowserWindowToFront(browser()));
   const HWND app = ::CreateWindowExW(0, L"STATIC", L"Another app", WS_POPUP | WS_VISIBLE, 100, 100, 400, 300, nullptr, nullptr, nullptr, nullptr);

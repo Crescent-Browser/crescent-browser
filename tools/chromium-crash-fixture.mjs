@@ -177,10 +177,10 @@ class Run {
     const answer = this.cdp.send('Runtime.evaluate', {expression, returnByValue: true, userGesture: true}, await this.session(target));
     return (await Promise.race([answer.catch(() => null), pause(1500)]))?.result?.value;
   }
-  // The page on screen: the window that shows is the one of the Profile in front.
+  // The page on screen: the window that shows is the one of the Profile in front. (A web app's own window beside it has no Spaces to go to.)
   async front() {
     for (let i = 0; i < 60; i++, await pause(100)) {
-      const targets = await this.targets();
+      const targets = (await this.targets()).filter(t => !t.url.startsWith(origin + 'app-'));
       const shown = await Promise.any(targets.map(async t => {
         assert.equal(await this.evaluate(t, 'document.visibilityState'), 'visible');
         return t;
@@ -261,7 +261,13 @@ export class Person extends Run {
   async open(space, page, browserContextId) {
     // (the debugger opens pages only in the Profile used last, which a Profile just switched to becomes a moment later)
     for (let i = 0; ; i++, await pause(300)) {
-      try { await this.cdp.send('Target.createTarget', {url: origin + page, browserContextId}); break; } catch (error) { if (i > 20) throw error; }
+      try { await this.cdp.send('Target.createTarget', {url: origin + page, browserContextId}); break; } catch (error) {
+        // Without a screen a window on Windows counts as active for good once it was, hidden or not, so a second switch to its Profile can leave
+        // another one the last used: the page on screen opens it then.
+        const shown = WINDOWS && i > 5 ? await this.front() : null;
+        if (shown?.browserContextId === browserContextId && await this.evaluate(shown, `window.open(${JSON.stringify(origin + page)}, '_blank', 'noopener'), true`)) break;
+        if (i > 20) throw error;
+      }
     }
     this.pages[space.name].push(page);
     await pause(450);
@@ -317,10 +323,12 @@ export class Person extends Run {
       await pause(700);
       let open = false;
       for (let n = 0; n < 150 && !open; n++, await pause(100)) open = (await this.live()).some(p => p.startsWith(name + '-'));
-      // (a page that is none of ours may be in the Space that is asked for, and stay)
-      let shows = open && !left.url.startsWith(`${origin}${name}-`);
-      for (let n = 0; n < 50 && shows; n++) if ((shows = await this.evaluate(left, 'document.visibilityState') === 'visible')) await pause(100);
-      if (shows && left.url.startsWith(origin)) open = false;
+      // It goes when it is another Space's by its name, or in another Profile (one without a Space's name may be in this Space, and stay).
+      const spaceOf = url => SPACES.find(s => url.startsWith(`${origin}${s.name}-`))?.name;
+      const goes = open && (spaceOf(left.url) ? spaceOf(left.url) !== name :
+        !(await this.targets()).some(t => spaceOf(t.url) === name && t.browserContextId === left.browserContextId));
+      const stays = async () => (await this.targets()).some(t => t.targetId === left.targetId) && await this.evaluate(left, 'document.visibilityState') !== 'hidden';
+      for (let n = 0, shows = goes; n < 50 && shows; n++) if ((shows = await stays())) { await pause(100); if (n === 49) open = false; }
       if (!open) unopened.push(name);
     }
     return unopened;
