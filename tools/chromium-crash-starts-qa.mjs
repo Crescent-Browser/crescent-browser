@@ -506,11 +506,14 @@ const CASES = [
     await person.loaded('d-4');
     await pause(1500);
     await person.kill();
-    const folder = join(person.directory, 'Profile 3', 'Sessions');
-    const held = join(folder, (await readdir(folder)).filter(f => /^Session_\d+$/.test(f)).sort().at(-1));
+    // (a session is written twice; the encrypted one is read first)
+    const held = await Promise.all(['Sessions', 'Sessions_Encrypted'].map(async name => {
+      const folder = join(person.directory, 'Profile 3', name);
+      return join(folder, (await readdir(folder)).filter(f => /^Session_\d+$/.test(f)).sort().at(-1));
+    }));
     // As the browser itself holds it: nobody else may read, write or remove it.
-    const holder = spawn('powershell', ['-NoProfile', '-NonInteractive', '-Command', "$f = [IO.File]::Open($env:CRESCENT_HELD, 'Open', 'Read', 'None'); 'held'; Start-Sleep 9; $f.Close()"],
-      {env: {...process.env, CRESCENT_HELD: held}, stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true});
+    const holder = spawn('powershell', ['-NoProfile', '-NonInteractive', '-Command', "$ErrorActionPreference = 'Stop'; $f = $env:CRESCENT_HELD.Split('|') | % { [IO.File]::Open($_, 'Open', 'Read', 'None') }; 'held'; Start-Sleep 9; $f | % { $_.Close() }"],
+      {env: {...process.env, CRESCENT_HELD: held.join('|')}, stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true});
     await new Promise((resolve, reject) => { holder.stdout.once('data', resolve); holder.once('exit', () => reject(Error('the file was not held'))); });
     await person.begun('Profile 3');  // (that one alone, so that its session is read at once)
   }, true],

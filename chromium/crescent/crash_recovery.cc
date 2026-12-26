@@ -8,6 +8,7 @@
 #include "base/files/file_enumerator.h"
 #include "base/files/file_util.h"
 #include "base/no_destructor.h"
+#include "base/process/process.h"
 #include "build/build_config.h"
 #include "crescent/held_file.h"
 
@@ -55,16 +56,19 @@ base::FilePath BackUpLastSession(const base::FilePath& profile_dir,
   const base::FilePath root = profile_dir.Append(sessions_dir_name);
   const base::FilePath copy = root.AppendASCII("crescent-crash-" + std::to_string(now.InMillisecondsSinceUnixEpoch()));
   bool copied = false;
+  bool left_out = false;
   for (const base::FilePath& name : source_dir_names) {
     base::FileEnumerator files(profile_dir.Append(name), false, base::FileEnumerator::FILES);
     for (base::FilePath file = files.Next(); !file.empty(); file = files.Next()) {
 #if BUILDFLAG(IS_WIN)
-      WaitWhileHeld(file);  // (the last session, by the browser that crashed)
+      // The last session, by the browser that crashed. (This browser holds its own new files as long as it runs.)
+      if (files.GetInfo().GetLastModifiedTime() < base::Process::Current().CreationTime() && WaitWhileHeld(file)) left_out = true;
 #endif
       const base::FilePath to = copy.Append(name).Append(file.BaseName());
       if (base::CreateDirectory(to.DirName()) && base::CopyFile(file, to)) copied = true;
     }
   }
+  if (left_out) return copied ? copy : base::FilePath();  // (it takes no whole copy's place)
   std::vector<base::FilePath> copies;
   base::FileEnumerator folders(root, false, base::FileEnumerator::DIRECTORIES, FILE_PATH_LITERAL("crescent-crash-*"));
   for (base::FilePath folder = folders.Next(); !folder.empty(); folder = folders.Next()) copies.push_back(folder);
