@@ -33,7 +33,7 @@
 #include "crescent/sidebar_commands.h"
 #include "chrome/browser/browser_process.h"
 #include "build/build_config.h"
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
 #include "crescent/hosted_move.h"
 #include "crescent/plan_end.h"
 #include "crescent/plan_end_cover.h"
@@ -420,7 +420,7 @@ std::optional<ShortcutPriority> ChosenShortcutPriority(int command, const input:
 ui::Accelerator WithHeldFn(const ui::Accelerator& pressed, const input::NativeWebKeyboardEvent*) { return pressed; }
 std::optional<ui::Accelerator> KeyBeingHandled() { return std::nullopt; }
 #endif
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
 void ResumeLibraryMoves(Profile* profile) {
   // A move of the Hub that was under way when the browser stopped is picked up (issue #274): before phone sync starts, so that a Hub that was frozen starts quiet.
   static bool move_resumed = false;
@@ -438,7 +438,7 @@ void ResumeLibraryMoves(Profile* profile) {
 #endif
 void EnsureSettingsServices(BrowserWindowInterface* browser) {
   if (!browser) return;
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
   // Every kind of window and a private one too: a plan that ended covers them all, from the first window of a start.
   ResumeLibraryMoves(browser->GetProfile());
 #endif

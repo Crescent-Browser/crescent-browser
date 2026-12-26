@@ -126,6 +126,8 @@
 #if BUILDFLAG(IS_MAC)
 #include "crescent/mission_control_mac.h"
 #include "crescent/page_bar_mac.h"
+#endif
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
 #include "crescent/plan_end_gate.h"
 #endif
 
@@ -1206,7 +1208,7 @@ BrowserWindowInterface* OpenQuickWindow(Profile* profile,
   BrowserWindowInterface* window = CreateBrowserWindow(std::move(params));
   if (!window) return nullptr;
   QuickWindowIds().insert(window->GetSessionID());
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
   ResumeLibraryMoves(profile);  // this may be the only window of a start
 #endif
   if (auto* view = BrowserView::GetBrowserViewForBrowser(window)) {
@@ -1384,6 +1386,8 @@ void PublishProfileNamesForLinkRoutes() {
 #if BUILDFLAG(IS_WIN)
 bool TakesCommandLineLink(Profile* profile, const GURL& url, bool untrusted_launch) {
   if (!profile || !CanOpenWindowFor(profile)) return false;
+  // While a plan that ended covers the browser, a link from another app stays a tab of its own browser window and waits behind the panel.
+  if (plan_end::Blocked()) return false;
   const ExternalLinkFacts link{.setting_on = profile->GetPrefs()->GetBoolean(kQuickWindowPref),
                                .off_the_record = profile->IsOffTheRecord(),
                                .untrusted_launch = untrusted_launch,
@@ -1405,7 +1409,7 @@ bool HasMainWindow(Profile* profile) {
 
 bool MaybeOpenExternalLink(Profile* profile, const GURL& url, bool untrusted_launch) {
   if (!profile) return false;
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
   // While a plan that ended covers the browser, a link from another app waits behind the panel as a tab, not in a window of its own over it.
   if (plan_end::Blocked()) return false;
 #endif
