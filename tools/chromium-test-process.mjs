@@ -76,7 +76,7 @@ export function launchTestBrowser(app, dataDirectory, extension, profile = 'Defa
     '--remote-debugging-address=127.0.0.1', '--use-mock-keychain',
     '--no-first-run', '--no-default-browser-check', ...(options.backgroundNetworking ? [] : ['--disable-background-networking']),
     ...extraArguments, ...addresses,
-  ], {detached: true, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'], env: childEnvironment});
+  ], {detached: true, stdio: ['ignore', 'pipe', 'pipe'], env: childEnvironment});
   let output = '';
   const collect = data => { output = (output + data.toString()).slice(-1000000); };
   child.stdout?.on('data', collect);
