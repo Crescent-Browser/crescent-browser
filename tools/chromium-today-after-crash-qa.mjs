@@ -26,7 +26,7 @@ const ACTS = {
     await pause(random(5000));
   },
   async allWindows(person) {
-    for (const profile of [...PROFILES].sort(() => Math.random() - 0.5)) await person.closeWindow(profile);
+    for (const profile of [...PROFILES].sort(() => Math.random() - 0.5)) if (!person.ended) await person.closeWindow(profile);
     await pause(random(5000));
   },
   async lastTab(person, round) {
@@ -107,7 +107,7 @@ const CASES = [
     await person.kill();
     await person.begun();
     await asks(person);
-    await pause(62000 - (Date.now() - person.since));
+    await person.lasted();
   }, true],
   ['g', 'after three quick stops it asks; passed over with a new window, the pages can be reopened, and come once', async person => {
     await quickStops(person);
@@ -123,7 +123,7 @@ const CASES = [
       if (['d-1', 'd-2', 'd-3'].every(p => live.includes(p))) break;
     }
     assert.ok(['d-1', 'd-2', 'd-3'].every(p => live.includes(p)), 'not found again; open are ' + live);
-    await pause(62000 - (Date.now() - person.since));
+    await person.lasted();
   }, true],
 ];
 
