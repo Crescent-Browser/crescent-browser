@@ -64,10 +64,11 @@ base::FilePath UserDataDirectory() {
   return path;
 }
 
+// (To the millisecond: the folders of a move are named by it, and no other move may have used it.)
 std::string Stamp() {
   base::Time::Exploded now;
   base::Time::Now().UTCExplode(&now);
-  return base::StringPrintf("%04d%02d%02d-%02d%02d%02d", now.year, now.month, now.day_of_month, now.hour, now.minute, now.second);
+  return base::StringPrintf("%04d%02d%02d-%02d%02d%02d-%03d", now.year, now.month, now.day_of_month, now.hour, now.minute, now.second, now.millisecond);
 }
 
 std::string StrOf(const base::DictValue& dict, const char* key) {
@@ -166,14 +167,6 @@ bool WriteStagedRecords(const base::FilePath& staged, const base::FilePath& clie
   }
   base::DeleteFile(staged.AppendASCII("move-store"));  // the driver's host's own mark
   return hub_move::WriteStagedHubRecords(staged, records);
-}
-
-// Whatever holds the name the new Hub takes is set aside whole, never deleted.
-bool SetAsideFolder(const base::FilePath& hub, const base::FilePath& aside) {
-  if (!base::PathExists(hub)) return true;
-  base::FilePath to = aside;
-  for (int n = 2; base::PathExists(to) && n < 100; ++n) to = base::FilePath(aside.value() + base::FilePath::FromASCII("-" + base::NumberToString(n)).value());
-  return !base::PathExists(to) && RenameFolder(hub, to);
 }
 
 bool QaOn() {
@@ -621,6 +614,9 @@ void HostedMove::DoDemoteStep(int number) {
     case hub_move::DemoteStep::kDone:
       FinishRole();
       return;
+    case hub_move::DemoteStep::kBlocked:
+      StepFailed();
+      return;
     case hub_move::DemoteStep::kStopHub:
       phone_sync::PhoneSync::Get()->StopForMove(base::BindOnce(
           [](base::WeakPtr<HostedMove> self, bool ok) {
@@ -740,7 +736,7 @@ void HostedMove::DoSwapStep(int number) {
       return;
     case hub_move::SwapStep::kSetStaleAside:
       files_->PostTaskAndReplyWithResult(FROM_HERE,
-                                         base::BindOnce(&SetAsideFolder, root.AppendASCII(hub_move::kHubFolder),
+                                         base::BindOnce(&hub_move::SetAsideFolder, root.AppendASCII(hub_move::kHubFolder),
                                                         root.AppendASCII(hub_move::StaleHubRecordsFolder(Str("stamp")))),
                                          base::BindOnce(&HostedMove::AfterSwapStep, weak_.GetWeakPtr()));
       return;
@@ -761,6 +757,9 @@ void HostedMove::DoSwapStep(int number) {
       AfterSwapStep(ok);
       return;
     }
+    case hub_move::SwapStep::kBlocked:  // (NextHomeStep has whatever is in the way set aside)
+      StepFailed();
+      return;
     case hub_move::SwapStep::kDone:
       FinishRole();
       return;

@@ -73,10 +73,11 @@ constexpr int kHistoryFailuresGiveUp = 180;            // B: ticks of 1 s in whi
 double Now() { return base::Time::Now().InSecondsFSinceUnixEpoch(); }
 int64_t NowMs() { return base::Time::Now().InMillisecondsSinceUnixEpoch(); }
 
+// (To the millisecond: the folders of a move are named by it, and no other move may have used it.)
 std::string Stamp() {
   base::Time::Exploded now;
   base::Time::Now().UTCExplode(&now);
-  return base::StringPrintf("%04d%02d%02d-%02d%02d%02d", now.year, now.month, now.day_of_month, now.hour, now.minute, now.second);
+  return base::StringPrintf("%04d%02d%02d-%02d%02d%02d-%03d", now.year, now.month, now.day_of_month, now.hour, now.minute, now.second, now.millisecond);
 }
 
 std::optional<base::DictValue> ReadDict(const std::string& text) { return base::JSONReader::ReadDict(text, base::JSON_PARSE_RFC); }
@@ -926,6 +927,9 @@ void HubMove::DoDemoteStep(DemoteStep step) {
     case DemoteStep::kClearVpn:
       AfterDemoteStep(DemotePrefStep(local, step, Str("account"), Str("relationship")));
       return;
+    case DemoteStep::kBlocked:
+      AfterDemoteStep(false);
+      return;
     default:
       break;
   }
@@ -1580,10 +1584,9 @@ void HubMove::DoSwapStep(SwapStep step) {
       }, weak_.GetWeakPtr()));
       return;
     case SwapStep::kSetStaleAside:
-      // Record files only (no hub.sqlite, no device.sqlite): moved aside whole, never deleted; refused when the aside name is taken or the folder now holds a store.
+      // Record files only (no hub.sqlite, no device.sqlite): moved aside whole, never deleted; refused when the folder now holds a store.
       runner_->PostTaskAndReplyWithResult(FROM_HERE, base::BindOnce([](base::FilePath hub, base::FilePath aside) {
-                                            if (base::PathExists(aside) || base::PathExists(hub.AppendASCII("hub.sqlite")) || base::PathExists(hub.AppendASCII("device.sqlite"))) return false;
-                                            return RenameFolder(hub, aside);
+                                            return !HoldsHubStores(hub) && SetAsideFolder(hub, aside);
                                           }, root.AppendASCII(kHubFolder), root.AppendASCII(StaleHubRecordsFolder(Str("stamp")))),
                                           base::BindOnce(&HubMove::AfterSwapStep, weak_.GetWeakPtr()));
       return;
@@ -1600,6 +1603,9 @@ void HubMove::DoSwapStep(SwapStep step) {
     case SwapStep::kSetOwner:
     case SwapStep::kClearVpn:
       AfterSwapStep(SwapPrefStep(local, step, Str("account")));
+      return;
+    case SwapStep::kBlocked:
+      AfterSwapStep(false);
       return;
     case SwapStep::kDone:
       AfterSwapStep(true);

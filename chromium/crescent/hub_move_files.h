@@ -65,6 +65,10 @@ void ReadDemotePrefs(PrefService* local_state, const std::string& account, const
 // kWriteSlot, kClearOwner and kClearVpn.
 bool DemotePrefStep(PrefService* local_state, DemoteStep step, const std::string& account, const std::string& relationship);
 
+// Whatever holds the name the new Hub takes is set aside whole, never deleted: as `aside`, or with a number after it when that is taken. True when nothing holds it any more.
+bool SetAsideFolder(const base::FilePath& hub, const base::FilePath& aside);
+// Whether `hub` holds a Hub's stores, not only record files.
+bool HoldsHubStores(const base::FilePath& hub);
 // ---- The swap ----
 SwapDisk ReadSwapFiles(const base::FilePath& user_data, const std::string& account, const std::string& staged, const std::string& stamp);
 void ReadSwapPrefs(PrefService* local_state, const std::string& account, SwapDisk* disk);

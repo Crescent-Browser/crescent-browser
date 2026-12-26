@@ -83,7 +83,7 @@
 #include "url/gurl.h"
 
 #if BUILDFLAG(IS_WIN)
-#include "chrome/browser/lifetime/application_lifetime_desktop.h"
+#include "chrome/browser/lifetime/browser_shutdown.h"
 #include "chrome/browser/ui/browser_commands.h"
 #include "chrome/browser/ui/view_ids.h"
 #include "ui/views/window/client_view.h"
@@ -342,11 +342,6 @@ class CoverPanel : public views::View {
 BEGIN_METADATA(CoverPanel)
 END_METADATA
 
-#if BUILDFLAG(IS_WIN)
-// The browser is being quit: what a page or a download asks first ("Leave site?") is shown, or the quit would wait for an answer nobody can give. False again when the quit is taken back.
-bool g_leaving = false;
-#endif
-
 // The cover of one window, for as long as this object lives.
 class WindowCover : public views::WidgetObserver, public ui::EventHandler {
  public:
@@ -425,6 +420,12 @@ class WindowCover : public views::WidgetObserver, public ui::EventHandler {
 #endif
     SetCoveredWindowClose(widget_->GetNativeWindow(), false);
   }
+#if BUILDFLAG(IS_WIN)
+  // (Windows may have the frame made again for a theme, with other buttons in another place. Posted: the new one is laid out first.)
+  void OnWidgetThemeChanged(views::Widget* widget) override {
+    if (widget == widget_) base::SequencedTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE, base::BindOnce(&WindowCover::PlacePanel, weak_.GetWeakPtr()));
+  }
+#endif
   void OnWidgetActivationChanged(views::Widget* widget, bool active) override {
     if (widget != widget_ || !active) return;
     widget_->ClearNativeFocus();
@@ -465,7 +466,7 @@ class WindowCover : public views::WidgetObserver, public ui::EventHandler {
     views::View* root = widget_->GetRootView();
     int top = 0;
     if (views::View* close = widget_->non_client_view()->frame_view()->GetViewByID(VIEW_ID_CLOSE_BUTTON); close && close->IsDrawn())
-      top = views::View::ConvertRectToTarget(close, root, close->GetLocalBounds()).bottom();
+      top = views::View::ConvertRectToTarget(close, root, close->GetLocalBounds()).bottom() - 1;  // (a line under them would be left unpainted in a Little Crescent)
     panel->SetBoundsRect(gfx::Rect(0, top, root->width(), std::max(0, root->height() - top)));
   }
 #else
@@ -517,7 +518,11 @@ class WindowCover : public views::WidgetObserver, public ui::EventHandler {
   }
   void HideWindow(base::WeakPtr<views::Widget> widget) {
 #if BUILDFLAG(IS_WIN)
-    if (g_leaving) return;
+    // The browser is being quit: what a page or a download asks first ("Leave site?") is shown, or the quit would wait for an answer nobody can give. Looked at again, for a quit that is taken back.
+    if (browser_shutdown::IsTryingToQuit()) {
+      base::SequencedTaskRunner::GetCurrentDefault()->PostDelayedTask(FROM_HERE, base::BindOnce(&WindowCover::HideWindow, weak_.GetWeakPtr(), widget), base::Milliseconds(500));
+      return;
+    }
 #endif
     if (!widget || widget->IsClosed() || !widget->IsVisible() || IsFramesOwn(widget.get())) return;
     widget->Hide();
@@ -550,9 +555,6 @@ class Cover : public BrowserCollectionObserver {
     windows_.Observe(GlobalBrowserCollection::GetInstance());
     plan_ = PlanEnd::Get()->Subscribe(base::BindRepeating(&Cover::Update, weak_.GetWeakPtr()));
     move_ = hosted_move::HostedMove::Get()->Subscribe(base::BindRepeating(&Cover::Update, weak_.GetWeakPtr()));
-#if BUILDFLAG(IS_WIN)
-    closing_ = chrome::AddClosingAllBrowsersCallback(base::BindRepeating([](bool closing) { g_leaving = closing; }));
-#endif
     Update();
   }
 
@@ -732,9 +734,6 @@ class Cover : public BrowserCollectionObserver {
   std::vector<base::WeakPtr<views::Widget>> free_;  // hidden by HideFreeWindows
   base::ScopedObservation<GlobalBrowserCollection, BrowserCollectionObserver> windows_{this};
   base::CallbackListSubscription plan_, move_;
-#if BUILDFLAG(IS_WIN)
-  base::CallbackListSubscription closing_;
-#endif
   base::WeakPtrFactory<Cover> weak_{this};
 };
 

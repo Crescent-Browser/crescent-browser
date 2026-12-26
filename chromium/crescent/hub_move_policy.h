@@ -349,18 +349,20 @@ struct SwapDisk {
   bool staged_folder = false;     // `Crescent Sync.staged-<moveId>/` exists
   bool hub_folder = false;        // `Crescent Sync/` exists
   bool hub_stores = false;        // `Crescent Sync/` holds a Hub's stores (hub.sqlite or device.sqlite), not only record files an earlier build left on a joined computer
-  bool stale_aside = false;       // `Crescent Retired Hub <stamp> records/` exists (such a folder, set aside)
+  bool stale_aside = false;       // `Crescent Retired Hub <stamp> records/` exists (such a folder, set aside; another one gets a name of its own)
   bool enabled_mark = false;      // `Crescent Sync/enabled`
   bool owner_set = false;         // crescent.hub_owner is the account
   bool vpn_cleared = false;       // crescent.hub_vpn is empty
 };
-enum class SwapStep { kCloseReplica, kSetClientAside, kDropSlot, kSetStaleAside, kPlaceHub, kWriteEnabled, kSetOwner, kClearVpn, kDone };
+enum class SwapStep { kCloseReplica, kSetClientAside, kDropSlot, kSetStaleAside, kPlaceHub, kWriteEnabled, kSetOwner, kClearVpn, kBlocked, kDone };
 inline SwapStep NextSwapStep(const SwapDisk& d, bool replica_closed) {
   if (!replica_closed && (d.client_folder || d.slot)) return SwapStep::kCloseReplica;
   if (d.client_folder && !d.retired_client) return SwapStep::kSetClientAside;
   if (d.slot) return SwapStep::kDropSlot;
   // A `Crescent Sync/` with no Hub stores in it (record files a joined computer was left with) is not a Hub: it is set aside whole, never written over, so the staged Hub can take its name.
-  if (d.staged_folder && d.hub_folder && !d.hub_stores && !d.stale_aside) return SwapStep::kSetStaleAside;
+  if (d.staged_folder && d.hub_folder && !d.hub_stores) return SwapStep::kSetStaleAside;
+  // A Hub's stores under the name while ours still waits beside it are not this move's: neither is touched, and the move never says it is done over them.
+  if (d.staged_folder && d.hub_folder) return SwapStep::kBlocked;
   if (d.staged_folder && !d.hub_folder) return SwapStep::kPlaceHub;
   if (d.hub_folder && !d.enabled_mark) return SwapStep::kWriteEnabled;
   if (!d.owner_set) return SwapStep::kSetOwner;
@@ -377,12 +379,14 @@ inline void ApplySwapStep(SwapStep step, SwapDisk* d, bool* replica_closed) {
     case SwapStep::kWriteEnabled: d->enabled_mark = true; break;
     case SwapStep::kSetOwner: d->owner_set = true; break;
     case SwapStep::kClearVpn: d->vpn_cleared = true; break;
+    case SwapStep::kBlocked:
     case SwapStep::kDone: break;
   }
 }
 
 struct DemoteDisk {
   bool hub_folder = false;        // `Crescent Sync/`
+  bool hub_stores = false;        // `Crescent Sync/` holds a Hub's stores (as in SwapDisk)
   bool retired_hub = false;       // `Crescent Retired Hub <stamp>/`
   bool staging_folder = false;    // the client folder being made (not a client folder's name until it is whole)
   bool client_folder = false;     // `Crescent Sync Client <key>/`, whole
@@ -391,7 +395,7 @@ struct DemoteDisk {
   bool owner_cleared = false;
   bool vpn_cleared = false;
 };
-enum class DemoteStep { kStopHub, kStageClient, kCopyRecords, kPlaceClient, kWriteSlot, kSetHubAside, kClearOwner, kClearVpn, kDone };
+enum class DemoteStep { kStopHub, kStageClient, kCopyRecords, kPlaceClient, kWriteSlot, kSetHubAside, kClearOwner, kClearVpn, kBlocked, kDone };
 inline DemoteStep NextDemoteStep(const DemoteDisk& d, bool hub_stopped) {
   if (!hub_stopped && d.hub_folder) return DemoteStep::kStopHub;
   if (!d.client_folder && !d.staging_folder) return DemoteStep::kStageClient;  // an interrupted staging folder is removed and made again by the step itself
@@ -399,6 +403,7 @@ inline DemoteStep NextDemoteStep(const DemoteDisk& d, bool hub_stopped) {
   if (d.staging_folder) return DemoteStep::kPlaceClient;
   if (!d.slot) return DemoteStep::kWriteSlot;
   if (d.hub_folder && !d.retired_hub) return DemoteStep::kSetHubAside;
+  if (d.hub_folder && d.hub_stores) return DemoteStep::kBlocked;  // the name is taken and the Hub is still in its place: it has not stopped being one
   if (!d.owner_cleared) return DemoteStep::kClearOwner;
   if (!d.vpn_cleared) return DemoteStep::kClearVpn;
   return DemoteStep::kDone;
@@ -410,9 +415,10 @@ inline void ApplyDemoteStep(DemoteStep step, DemoteDisk* d, bool* hub_stopped) {
     case DemoteStep::kCopyRecords: d->records_copied = true; break;
     case DemoteStep::kPlaceClient: d->staging_folder = false; d->client_folder = true; break;
     case DemoteStep::kWriteSlot: d->slot = true; break;
-    case DemoteStep::kSetHubAside: d->hub_folder = false; d->retired_hub = true; break;
+    case DemoteStep::kSetHubAside: d->hub_folder = d->hub_stores = false; d->retired_hub = true; break;
     case DemoteStep::kClearOwner: d->owner_cleared = true; break;
     case DemoteStep::kClearVpn: d->vpn_cleared = true; break;
+    case DemoteStep::kBlocked:
     case DemoteStep::kDone: break;
   }
 }

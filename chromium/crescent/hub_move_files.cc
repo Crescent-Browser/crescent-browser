@@ -234,9 +234,21 @@ bool SetHubAside(const base::FilePath& hub, const base::FilePath& retired) {
   return RenameFolder(hub, retired);
 }
 
+bool HoldsHubStores(const base::FilePath& hub) {
+  return base::PathExists(hub.AppendASCII("hub.sqlite")) || base::PathExists(hub.AppendASCII("device.sqlite"));
+}
+
+bool SetAsideFolder(const base::FilePath& hub, const base::FilePath& aside) {
+  if (!base::PathExists(hub)) return true;
+  base::FilePath to = aside;
+  for (int n = 2; base::PathExists(to) && n < 100; ++n) to = base::FilePath(aside.value() + base::FilePath::FromASCII("-" + base::NumberToString(n)).value());
+  return !base::PathExists(to) && RenameFolder(hub, to);
+}
+
 DemoteDisk ReadDemoteFiles(const base::FilePath& user_data, const std::string& move_id, const std::string& stamp, const std::string& account) {
   DemoteDisk disk;
   disk.hub_folder = base::PathExists(user_data.AppendASCII(kHubFolder));
+  disk.hub_stores = HoldsHubStores(user_data.AppendASCII(kHubFolder));
   disk.retired_hub = base::PathExists(user_data.AppendASCII(RetiredHubFolder(stamp)));
   const base::FilePath staging = user_data.AppendASCII(StagedClientFolder(move_id));
   disk.staging_folder = base::PathExists(staging);
@@ -283,7 +295,7 @@ SwapDisk ReadSwapFiles(const base::FilePath& user_data, const std::string& accou
   disk.retired_client = base::PathExists(user_data.AppendASCII(cloud::RetiredClientFolder(stamp)));
   disk.staged_folder = base::PathExists(user_data.AppendASCII(staged));
   disk.hub_folder = base::PathExists(user_data.AppendASCII(kHubFolder));
-  disk.hub_stores = base::PathExists(user_data.AppendASCII(kHubFolder).AppendASCII("hub.sqlite")) || base::PathExists(user_data.AppendASCII(kHubFolder).AppendASCII("device.sqlite"));
+  disk.hub_stores = HoldsHubStores(user_data.AppendASCII(kHubFolder));
   disk.stale_aside = base::PathExists(user_data.AppendASCII(StaleHubRecordsFolder(stamp)));
   disk.enabled_mark = base::PathExists(user_data.AppendASCII(kHubFolder).AppendASCII("enabled"));
   return disk;

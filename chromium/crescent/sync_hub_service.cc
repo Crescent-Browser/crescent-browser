@@ -87,26 +87,29 @@ bool HoldsDeviceRows(const crescent_store* store) {
 }
 
 // A Hub folder that holds the traces of a move to or from Crescent Cloud and no vault would refuse every new Hub. It is set aside whole, never deleted, before one is founded. When anything
-// here cannot be read the folder is left where it is, and the start says what is wrong with it.
-void SetAsideHistoryOnlyHub(const base::FilePath& directory) {
+// here cannot be read the folder is left where it is, and the start says what is wrong with it. False when it should have been set aside and could not be (a file in it is held open).
+bool SetAsideHistoryOnlyHub(const base::FilePath& directory) {
   const base::FilePath hub = directory.AppendASCII("hub.sqlite"), device = directory.AppendASCII("device.sqlite");
-  if (!base::PathExists(hub)) return;
+  if (!base::PathExists(hub)) return true;
   {
     SyncSqliteStore hub_file, device_file;
     sync::providers::OpenSslCrypto crypto;
-    if (!hub_file.Open(hub) || !device_file.Open(device)) return;
+    if (!hub_file.Open(hub) || !device_file.Open(device)) return true;
     const std::optional<base::DictValue> facts =
         base::JSONReader::ReadDict(sync::CanonicalJson(sync::DesktopHub::HostedHistoryOf(crypto.table(), hub_file.table())), base::JSON_PARSE_RFC);
-    if (!facts || !facts->FindBool("ok").value_or(false)) return;
+    if (!facts || !facts->FindBool("ok").value_or(false)) return true;
     if (!hub_move::SetAsideBeforeFounding(facts->FindBool("hubVault").value_or(true), facts->FindBool("hosting").value_or(false), facts->FindBool("hosted").value_or(false),
                                           HoldsDeviceRows(device_file.table()))) {
-      return;
+      return true;
     }
   }
   base::Time::Exploded now;
   base::Time::Now().UTCExplode(&now);
   const std::string stamp = base::StringPrintf("%04d%02d%02d-%02d%02d%02d", now.year, now.month, now.day_of_month, now.hour, now.minute, now.second);
-  RenameFolder(directory, directory.DirName().AppendASCII(hub_move::SetAsideHubFolder(stamp)));
+  const std::string name = hub_move::SetAsideHubFolder(stamp);
+  base::FilePath to = directory.DirName().AppendASCII(name);
+  for (int n = 2; base::PathExists(to) && n < 100; ++n) to = directory.DirName().AppendASCII(name + "-" + base::NumberToString(n));
+  return !base::PathExists(to) && RenameFolder(directory, to);
 }
 
 }  // namespace
@@ -115,7 +118,7 @@ bool PrepareHubFolder(const base::FilePath& directory) {
   // Closed before anything in it is opened: opening a database writes beside it and takes in a journal it finds there, which in a folder that others can write to
   // may be theirs. A folder they could get into is replaced here (crescent/private_folder.h).
   if (!MakePrivateFolder(directory, /*mode_required=*/false)) return false;
-  SetAsideHistoryOnlyHub(directory);
+  if (!SetAsideHistoryOnlyHub(directory)) return false;
   // The one that will be used, which is a new one after a set-aside.
   return MakePrivateFolder(directory, /*mode_required=*/false);
 }

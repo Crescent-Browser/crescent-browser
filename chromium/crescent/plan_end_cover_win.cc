@@ -21,13 +21,10 @@
 #include "base/task/thread_pool.h"
 #include "base/win/shlwapi.h"
 #include "chrome/browser/lifetime/application_lifetime.h"
-#include "chrome/browser/ui/view_ids.h"
-#include "ui/views/controls/button/button.h"
-#include "ui/views/view.h"
+#include "crescent/plan_end_gate.h"
 #include "ui/views/widget/desktop_aura/desktop_window_tree_host_win.h"
 #include "ui/views/widget/widget.h"
 #include "ui/views/win/hwnd_util.h"
-#include "ui/views/window/non_client_view.h"
 #include "url/gurl.h"
 
 namespace crescent::plan_end {
@@ -77,21 +74,19 @@ void LeaveCoveredBrowser() {
 }
 
 void SetCoveredWindowClose(gfx::NativeWindow window, bool enabled) {
-  views::Widget* widget = views::Widget::GetWidgetForNativeWindow(window);
   const HWND hwnd = views::HWNDForNativeWindow(window);
-  if (!widget || !hwnd) return;
+  if (!hwnd) return;
   if (enabled) {
     ::RemoveWindowSubclass(hwnd, &CoveredWindowProc, kCloseSubclass);
   } else {
     ::SetWindowSubclass(hwnd, &CoveredWindowProc, kCloseSubclass, 0);
   }
-  // The frame's own close button closes the window without a window message.
-  if (!widget->non_client_view()) return;
-  views::View* found = widget->non_client_view()->frame_view()->GetViewByID(VIEW_ID_CLOSE_BUTTON);
-  if (views::Button* button = found ? views::Button::AsButton(found) : nullptr) {
-    button->SetCallback(enabled ? base::BindRepeating(&views::Widget::CloseWithReason, base::Unretained(widget), views::Widget::ClosedReason::kCloseButtonClicked)
-                                : base::BindRepeating(&LeaveCoveredBrowser));
-  }
+}
+
+bool LeaveInsteadOfClose() {
+  if (!Blocked()) return false;
+  LeaveCoveredBrowser();
+  return true;
 }
 
 std::vector<views::Widget*> FreeWidgets() {
