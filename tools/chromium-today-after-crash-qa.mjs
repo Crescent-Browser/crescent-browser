@@ -13,9 +13,9 @@
 // is typed or clicked on the screen. Headless; on macOS and Windows.
 //   node tools/chromium-today-after-crash-qa.mjs [browser binary] [report] [cases, such as abc] [rounds] [--headed]
 import assert from 'node:assert/strict';
-import {readdir, readFile} from 'node:fs/promises';
+import {readdir} from 'node:fs/promises';
 import {join} from 'node:path';
-import {origin, pause, Person, PROFILES, random, runCases, SPACES} from './chromium-crash-fixture.mjs';
+import {origin, pause, Person, PROFILES, random, runCases, sessionFile, SPACES} from './chromium-crash-fixture.mjs';
 
 // What the person does before the browser stops, and how it stops. Each round goes on from the one before it.
 const ACTS = {
@@ -55,7 +55,7 @@ async function closedStaysClosed(person) {
   for (const profile of PROFILES) {
     const folder = join(person.directory, profile, 'Sessions');
     for (const file of await readdir(folder, {recursive: true, withFileTypes: true}))
-      if (file.isFile()) assert.ok(!(await readFile(join(file.parentPath, file.name))).includes('private-1'), 'a private page is in ' + file.name);
+      if (file.isFile()) assert.ok(!(await sessionFile(join(file.parentPath, file.name))).includes('private-1'), 'a private page is in ' + file.name);
   }
   await person.begun();
 }

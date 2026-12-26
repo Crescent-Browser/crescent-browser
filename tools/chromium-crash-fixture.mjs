@@ -62,12 +62,19 @@ async function seed() {
   return directory;
 }
 
+// A session file of a browser that has ended. (On Windows it stays locked for a moment, until the last of its processes is gone.)
+export async function sessionFile(path) {
+  for (const end = Date.now() + 5000; ; await pause(100)) {
+    try { return await readFile(path); } catch (error) { if (error.code !== 'EBUSY' || Date.now() > end) throw error; }
+  }
+}
+
 // The windows a Profile's newest session file holds, as the next start would read them.
 export async function savedTabs(directory, profile) {
   const folder = join(directory, profile, 'Sessions');
   const files = (await readdir(folder).catch(() => [])).filter(f => /^Session_\d+$/.test(f)).sort().reverse();
   for (const file of files) {
-    const b = await readFile(join(folder, file));
+    const b = await sessionFile(join(folder, file));
     if (b.length < 8 || b.toString('latin1', 0, 4) !== 'SNSS') continue;
     const tabs = new Map(), closedWindows = new Set();
     let marker = false;
@@ -192,9 +199,9 @@ class Run {
       this.cdp.send('Input.dispatchKeyEvent', {type, modifiers: 2 | 8, windowsVirtualKeyCode, nativeVirtualKeyCode: WINDOWS ? windowsVirtualKeyCode : nativeVirtualKeyCode, key, code: key}, session).catch(() => {});
   }
   async go(index, wait = 900) { await this.press('space' + index); await pause(wait); }
-  async kill() { this.cdp?.close(); this.cdp = null; await this.process.kill(); }
+  async kill() { this.ended = false; this.cdp?.close(); this.cdp = null; await this.process.kill(); }
   async quit() {
-    if (this.ended) { this.ended = false; return this.kill(); }
+    if (this.ended && await this.exited()) return this.kill();
     this.cdp.send('Browser.close').catch(() => {});
     assert.ok(await Promise.race([this.process.exited, pause(60000)]), 'the browser did not quit');
     this.cdp.close(); this.cdp = null;
@@ -349,8 +356,9 @@ export class Person extends Run {
     }
     throw Error(page + ' did not load');
   }
-  // On Windows the browser ends with the last window on the screen, whatever a switch has hidden.
-  gone = async () => WINDOWS && (this.ended = await Promise.race([this.process.exited.then(() => true), pause(20)]) === true);
+  exited = async () => await Promise.race([this.process.exited.then(() => true), pause(20)]) === true;
+  // On Windows the browser ends with the last window on the screen, whatever a switch has hidden (one without a screen stays, with no window).
+  gone = async () => WINDOWS && (this.ended = await this.exited() || !(await this.targets().catch(() => [])).length);
   // A start that asked has lasted, and the pages are there. On Windows only one Profile's window is on the screen after a crash; the
   // others ask, and count their minute, from when the person first comes to them.
   async lasted() {
@@ -365,7 +373,9 @@ export class Person extends Run {
   }
   // Close Window in the window of one Profile, brought to the front first (a switch may have hidden it).
   async closeWindow(profile) {
-    const page = await this.show((await this.pageOf(profile)).url.slice(origin.length));
+    const open = await this.pageOf(profile).catch(() => null);
+    if (WINDOWS && !open) { for (let i = 0; i < 100; i++, await pause(100)) if (await this.gone()) return; }
+    const page = await this.show(open.url.slice(origin.length));
     await this.press('closeWindow', page);
     for (let i = 0; i < 50; i++, await pause(100))
       if (await this.gone() || !(await this.targets()).some(t => t.browserContextId === page.browserContextId)) return;
