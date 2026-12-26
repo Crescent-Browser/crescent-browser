@@ -1013,6 +1013,15 @@
     "memory_relief_smoke.cc": {
       "provenance": "crescent"
     },
+    "mission_control_mac.h": {
+      "provenance": "crescent"
+    },
+    "mission_control_mac.mm": {
+      "provenance": "crescent"
+    },
+    "mission_control_policy.h": {
+      "provenance": "crescent"
+    },
     "move_to_panel.cc": {
       "provenance": "crescent"
     },
