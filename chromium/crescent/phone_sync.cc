@@ -160,13 +160,22 @@ std::optional<int64_t> NumberOfAnswer(const std::string& answer, const char* key
   return value ? std::optional<int64_t>(static_cast<int64_t>(*value)) : std::nullopt;
 }
 
+#if BUILDFLAG(IS_MAC)
+// On a Mac: whether the switches ask for such a Hub and the data folder was made for a test (sync_qa_folder.h: it edits the library that is open and writes what is in it to a file). The folder is
+// looked at once, before phone sync starts (StartIfEnabled); unknown until then, and never set without the switches.
+std::optional<bool>& MarkedForQaHub() {
+  static std::optional<bool> marked;
+  return marked;
+}
+#endif
+
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
 // Whether this is the Hub of a test with two browsers (tools/windows-sync-qa.mjs). A Mac's other tests set the trace switch alone, sign in and are looked for on the network: nothing changes for them.
 bool QaTwoBrowserHub() {
 #if BUILDFLAG(IS_WIN)
   return SyncQaRun(kQaSwitch);
 #else
-  return SyncQaRun(kQaSwitch) && SyncQaRun(kQaEditsSwitch);
+  return MarkedForQaHub().value_or(false);
 #endif
 }
 
@@ -453,6 +462,18 @@ void PhoneSync::RunQaDeletions() {
 }
 
 void PhoneSync::StartIfEnabled() {
+#if BUILDFLAG(IS_MAC)
+  if (!MarkedForQaHub() && SyncQaRun(kQaSwitch) && SyncQaRun(kQaEditsSwitch)) {
+    runner_->PostTaskAndReplyWithResult(FROM_HERE, base::BindOnce(&HasSyncQaMark, base::PathService::CheckedGet(chrome::DIR_USER_DATA)),
+                                        base::BindOnce(
+                                            [](base::WeakPtr<PhoneSync> self, bool marked) {
+                                              MarkedForQaHub() = marked;
+                                              if (self) self->StartIfEnabled();
+                                            },
+                                            weak_factory_.GetWeakPtr()));
+    return;
+  }
+#endif
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
   StartQaHub();  // (nothing outside a test run)
 #endif
@@ -3728,17 +3749,6 @@ void PhoneSync::AnswerJoinPrompt(std::string id, bool allow) {
 
 void PhoneSync::StartQaHub() {
   if (qa_hub_timer_.IsRunning() || !QaTwoBrowserHub() || !SyncQaRun(kQaEditsSwitch)) return;
-#if BUILDFLAG(IS_WIN)
-  RunQaHub(/*marked=*/true);  // (without the mark SyncQaRun is false)
-#else
-  // It edits the library that is open and writes what is in it to a file: only in a data folder that was made for a test (sync_qa_folder.h).
-  runner_->PostTaskAndReplyWithResult(FROM_HERE, base::BindOnce(&HasSyncQaMark, base::PathService::CheckedGet(chrome::DIR_USER_DATA)),
-                                      base::BindOnce(&PhoneSync::RunQaHub, weak_factory_.GetWeakPtr()));
-#endif
-}
-
-void PhoneSync::RunQaHub(bool marked) {
-  if (!marked || shut_down_ || qa_hub_timer_.IsRunning()) return;
   qa_hub_timer_.Start(FROM_HERE, base::Seconds(1), base::BindRepeating(&PhoneSync::QaHubStep, base::Unretained(this)));
 }
 

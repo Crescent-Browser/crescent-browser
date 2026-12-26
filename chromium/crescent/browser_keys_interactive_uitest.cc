@@ -517,6 +517,29 @@ IN_PROC_BROWSER_TEST_F(TwoProfilesTest, AHiddenWindowThatIsAskedForShows) {
   EXPECT_TRUE(Shows(browser()));
 }
 
+// Closing the window on screen quits, and a page of the hidden one asks first: its window comes up with the question. "Stay" keeps one window on screen, the one that asked.
+IN_PROC_BROWSER_TEST_F(TwoProfilesTest, AHiddenWindowThatStopsAQuitTakesThePlace) {
+  content::WebContents* const page = browser()->GetTabStripModel()->GetActiveWebContents();
+  ASSERT_TRUE(content::NavigateToURL(page, GURL("data:text/html,<script>onbeforeunload=e=>e.preventDefault()</script>")));
+  content::PrepContentsForBeforeUnloadTest(page);
+  PointAtSidebar();
+  TurnSideways(WHEEL_DELTA);
+  ASSERT_TRUE(Soon([&] { return IsHiddenByHandOff(browser()) && Shows(other_); }));
+  other_->GetWindow()->Close();
+  javascript_dialogs::AppModalDialogController* const question = ui_test_utils::WaitForAppModalDialog();
+  EXPECT_TRUE(Soon([&] { return browser()->GetWindow()->IsVisible(); }));
+  question->view()->CancelAppModalDialog();
+  EXPECT_TRUE(Soon([&] { return Shows(browser()) && IsHiddenByHandOff(other_); }));
+  Pause(base::Seconds(1));
+  EXPECT_TRUE(Shows(browser()));
+  EXPECT_TRUE(IsHiddenByHandOff(other_));
+  // Asked again, and "Leave": the browser quits.
+  other_ = nullptr;
+  browser()->GetWindow()->Close();
+  ui_test_utils::WaitForAppModalDialog()->view()->AcceptAppModalDialog();
+  EXPECT_TRUE(Soon([&] { return GetAllBrowserWindowInterfaces().empty(); }));
+}
+
 // The other Profile's window is behind the scenes: closing the one on screen ends the browser, and does not leave it running with nothing on screen.
 IN_PROC_BROWSER_TEST_F(TwoProfilesTest, ClosingTheShownWindowQuits) {
   PointAtSidebar();
