@@ -8,6 +8,7 @@
 #include <map>
 #include <set>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "base/files/file_path.h"
@@ -48,6 +49,8 @@ class RemovalLedger {
   void Ended(const std::set<std::string>& ids);
   // Keeps the Hub ids that markers of a Profile that is not loaded were bound to (removal_file.h: File::bound). Such a marker is used once the file that has its binding is on disk.
   void KeepBindings(const std::map<std::string, std::string>& bindings);
+  // Whether some were written since this was last asked: the deletion that waited for it can be sent now, and nothing else would say so.
+  bool TakeBound() { return std::exchange(bound_, false); }
   // Whether the marker has ended, written or not: it stands for nothing any more, so a new deletion of the same thing is a new marker, not this one (AddMarkers).
   bool IsEnded(const std::string& id) const { return file_.IsFinished(id) || ending_.count(id) > 0; }
 
@@ -70,6 +73,7 @@ class RemovalLedger {
   bool ready_ = false, unreadable_ = false;
   uint64_t generation_ = 0;
   bool write_failed_ = false;
+  bool bound_ = false;
   int failed_writes_ = 0;  // writes that failed in a row: the wait before the next try
   std::set<std::string> waiting_ended_;
   base::WeakPtrFactory<RemovalLedger> weak_factory_{this};

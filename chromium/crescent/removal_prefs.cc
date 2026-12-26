@@ -472,6 +472,7 @@ void RemovalLedger::OnBound(uint64_t generation, removals::File written, bool ok
     return;
   }
   for (const auto& [marker, hub] : written.bound) binding_.erase(marker);
+  bound_ = true;
   file_ = std::move(written);
 }
 

@@ -1157,6 +1157,7 @@ void PhoneSync::PublishTick() {
   const int64_t micros = (base::TimeTicks::Now() - began).InMicroseconds();
   // (Half the timer's own interval less, so that no tick of it is skipped after a look that was cheap; as on a joined computer.)
   next_look_ = base::TimeTicks::Now() + base::Milliseconds(crescent::mac_sync::LookGapMs((micros + 999) / 1000) - crescent::mac_sync::kLookEveryMs / 2);
+  if (crescent::RemovalLedger::Get()->TakeBound()) publish_gate_.Urge();  // (a deletion in a Profile that is not loaded has just been bound to its id: it goes now)
   if (publish_gate_.Observe(key, structure, library, (base::TimeTicks::Now() - base::TimeTicks()).InMilliseconds()) != crescent::phone_sync::PublishGate::Look::kSend) {
     return;
   }

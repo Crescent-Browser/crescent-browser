@@ -382,6 +382,7 @@ class MacSync : private net::NetworkChangeNotifier::NetworkChangeObserver, priva
   std::vector<std::pair<std::string, std::string>> links_;  // (local folder, remote Profile id), as the replica has them
   std::map<std::string, int> own_id_load_failures_;  // per folder: times the Profile the Hub deleted could not be opened to give it an id of its own (ReleaseGone)
   phone_sync::NodeIds ids_cache_;                           // the ids as the last round left them: for looking at the browser between rounds
+  bool ids_read_ = false;                                   // a round has left them there (QA edits, which write them, wait for that)
   std::map<std::string, crescent::sync::OpenTabSaved> open_tab_saved_;  // what the record and the Hub had saved for this computer's rows (a blank title's, the saved page) at the last read: what a look counts in a row's size (OpenTabSavedRows)
   // The other computers' open tabs the Hub's tree last showed (read on the replica's sequence with the members of its verified chain), and what the sidebar shows of them. Kept between rounds,
   // projected through ids_cache_ after a round has adopted the Hub's Spaces, only for the Profiles linked here; cleared when the pairing ends, this computer is removed or the vault changes.

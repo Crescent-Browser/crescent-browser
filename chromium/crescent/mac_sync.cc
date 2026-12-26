@@ -1406,6 +1406,7 @@ void MacSync::Tick() {
       look_key = key;
       observed = "nothing";
       const uint64_t library = phone_sync::SnapshotKey(snapshot, /*with_pin_titles=*/false, /*with_open_tabs=*/false);
+      if (RemovalLedger::Get()->TakeBound()) gate_.Urge();  // (a deletion in a Profile that is not loaded has just been bound to its id: it goes now)
       if (gate_.Observe(key, structure, library, now) == phone_sync::PublishGate::Look::kSend) {
         local_change_ready_ = true;
         observed = "send";
@@ -2258,6 +2259,7 @@ void MacSync::PairingRetired() {
   links_.clear();
   phone_sync::NoteHubLinks(std::nullopt);  // (no pairing: what was linked is not known)
   ids_cache_ = phone_sync::NodeIds();
+  ids_read_ = false;
   other_feed_->Clear();
   other_vault_.clear();
   choice_ = Choice::kNone;
@@ -3302,6 +3304,7 @@ void MacSync::SendStep(uint64_t id) {
     return;
   }
   ids_cache_ = r.ids;
+  ids_read_ = true;
   ProjectOtherComputers();  // the round has made the Spaces the Hub has and installed their ids: the rows of a Space just adopted show now
   // What the Hub has that this browser has not made yet comes first: another go at applying, with what is left, before anything is sent (what the browser has not got yet must not read as deleted).
   // The first pull redoes the plan after each batch, until the plan is empty (first_pull::RedoPlan): what a batch made uncovers more (a Space's pins, a folder's children).
@@ -4600,6 +4603,7 @@ void MacSync::ProcessQaEdits(std::string text) {
   qa_edits_pending_ = false;
   if (!text.empty()) qa_edits_text_ += text;
   if (qa_edits_text_.empty() || (links_.empty() && view_.phase != View::Phase::kChoose) || round_) return;  // a round is under way: the next look makes them
+  if (!links_.empty() && !ids_read_) return;  // (the first pull failed: they would be made with no ids, and written over the ones on disk)
   text = std::move(qa_edits_text_);
   qa_edits_text_.clear();
   const auto parsed = base::JSONReader::Read(text, base::JSON_PARSE_RFC);
