@@ -778,7 +778,7 @@ index 515e31ba90..863e61291e 100644
                              browser_view_->GetLocationBar()->Bounds().bottom();
    }
 diff --git a/chrome/browser/ui/views/frame/BUILD.gn b/chrome/browser/ui/views/frame/BUILD.gn
-index d9235e31ed..3972533c6a 100644
+index c2e4657823..76846ce4cd 100644
 --- a/chrome/browser/ui/views/frame/BUILD.gn
 +++ b/chrome/browser/ui/views/frame/BUILD.gn
 @@ -764,6 +764,9 @@ source_set("browser_view") {
