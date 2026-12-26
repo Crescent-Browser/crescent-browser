@@ -2037,6 +2037,7 @@ void PhoneSync::CommitProfilePrefs(base::OnceCallback<void(std::set<std::string>
 }
 
 void PhoneSync::SaveNodeIds() {
+  ++ids_writes_;
   runner_->PostTask(FROM_HERE, base::BindOnce(
                                    [](base::FilePath file, std::string text) {
                                      if (!WriteIdsFile(file, text)) {
@@ -2285,7 +2286,7 @@ void PhoneSync::ApplyMovedSpaces(bool ids_unreadable) {
     runner_->PostTaskAndReplyWithResult(
         FROM_HERE, base::BindOnce(&WriteMovedSpaces, Directory().AppendASCII(kIdsFile), node_ids_.Serialize(), moves, std::move(claims)),
         base::BindOnce(
-            [](base::WeakPtr<PhoneSync> self, uint64_t revision, std::vector<MovedSpace> moves, std::vector<base::OnceCallback<void(IdsTransfer)>> dones, WrittenMoves written) {
+            [](base::WeakPtr<PhoneSync> self, uint64_t revision, uint64_t writes, std::vector<MovedSpace> moves, std::vector<base::OnceCallback<void(IdsTransfer)>> dones, WrittenMoves written) {
               if (!self) return;
               self->writing_moves_ = false;
               std::vector<MovedSpace> kept;
@@ -2295,7 +2296,8 @@ void PhoneSync::ApplyMovedSpaces(bool ids_unreadable) {
                 kept.push_back(std::move(moves[i]));
                 waiting.push_back(std::move(dones[i]));
               }
-              const bool as_written = self->node_ids_loaded_ && self->node_ids_.revision() == revision;
+              // (a link of a Profile writes the ids once its Profile is on disk: the text it asked for while the move was being written lacks the move)
+              const bool as_written = self->node_ids_loaded_ && self->node_ids_.revision() == revision && self->ids_writes_ == writes;
               if (written.saved && self->node_ids_loaded_) {
                 for (const MovedSpace& moved : kept) KeepMovedSpace(moved, &self->node_ids_);
               }
@@ -2308,7 +2310,7 @@ void PhoneSync::ApplyMovedSpaces(bool ids_unreadable) {
               }
               self->ApplyMovedSpaces();  // (those that came meanwhile)
             },
-            weak_factory_.GetWeakPtr(), node_ids_.revision(), moves, std::move(dones)));
+            weak_factory_.GetWeakPtr(), node_ids_.revision(), ids_writes_, moves, std::move(dones)));
     return;
   }
   if (view_.kind == View::Kind::kOff || view_.kind == View::Kind::kError) {
@@ -4682,6 +4684,7 @@ struct HubLinkLook {
 }  // namespace
 
 void PhoneSync::PersistLinkJob(crescent::hub_link::State state, std::string ids_text, std::optional<crescent::mac_sync::HeldFolders> lists, base::OnceCallback<void(bool)> then) {
+  if (!ids_text.empty()) ++ids_writes_;
   std::optional<crescent::mac_sync::HeldFolders> remembered = lists;
   const crescent::hub_link::State for_disk = state;  // (a copy of its own: the two Binds below are not evaluated in any order)
   runner_->PostTaskAndReplyWithResult(

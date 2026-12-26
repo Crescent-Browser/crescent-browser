@@ -209,8 +209,13 @@ void RehomeRetainedPins(Profile* profile, std::string_view from, std::string_vie
 // keeping the page ("Stay") makes it an ordinary pin again.
 void ForgetPinWhenClosed(content::WebContents* contents, removals::Why why);
 
-// Whether a pinned tab is being closed that way and has not been kept, or is a leftover of a Space that moved to another Profile, about to be closed: what the Profile has pinned leaves it out.
+// Whether a pinned tab is being closed that way and has not been kept: what the Profile has pinned leaves it out.
 bool IsPinClosing(content::WebContents* contents);
+
+// Whether a tab the session brought back is a leftover of a Space that moved to another Profile, which the sweep closes at the end of the turn (space_menu.cc: SweepDeadSpacesIn). Its Space is not in the
+// registry, so everything that asks for it is told Home: a look at the pins before the sweep passes it over, or it would be kept there for good. The Profile may have a pin with its identity all the
+// same (one made after the move had copied the Space), which this tab says nothing about.
+bool IsLeftoverOfAMovedSpace(content::WebContents* contents);
 
 // The tab shows the browser's own page for one that could not be loaded (no connection, an unknown host, a bad certificate). Its title is the host, which is no title of the page.
 bool ShowsErrorPage(content::WebContents* contents);

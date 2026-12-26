@@ -197,7 +197,7 @@ Collected CollectPins(BrowserWindowInterface* source) {
     SpaceTabSpec spec;
     spec.identity = TabArchiveIdentity(contents);
     // A pin being closed on purpose, its page still asking whether to leave, is not one of the Profile's pins any more (ForgetPinWhenClosed).
-    if (!url.is_valid() || spec.identity.empty() || IsPinClosing(contents)) continue;
+    if (!url.is_valid() || spec.identity.empty() || IsPinClosing(contents) || IsLeftoverOfAMovedSpace(contents)) continue;
     spec.url = url.spec();
     spec.title = PinPageTitle(contents);
     spec.folder = TabFolder(contents);
@@ -1165,6 +1165,7 @@ void FlushNotes() {
     if (note.kind == PinChangeKind::kLoad) continue;  // nothing changed but the rows
     const bool made_pin = note.kind == PinChangeKind::kPin || note.kind == PinChangeKind::kPinnedHere;
     if (made_pin && facts.pinned && !source) continue;  // gone before it was seen
+    if (source && IsLeftoverOfAMovedSpace(source)) continue;  // (about to be closed: it says nothing of the pin, which the Profile may keep elsewhere)
 
     std::vector<BrowserWindowInterface*> windows;
     std::vector<WindowHolds> holds;
@@ -1186,6 +1187,10 @@ void FlushNotes() {
           continue;
         }
         if (TabArchiveIdentity(contents) != facts.identity) {
+          ++others;
+          continue;
+        }
+        if (IsLeftoverOfAMovedSpace(contents)) {  // (no copy of the pin: a live one goes on without it)
           ++others;
           continue;
         }
@@ -1815,8 +1820,8 @@ class PinClosing : public content::WebContentsObserver, public content::WebConte
 
 WEB_CONTENTS_USER_DATA_KEY_IMPL(PinClosing);
 
-// Whether a tab the session brought back is a leftover of a Space that moved to another Profile, which the sweep closes at the end of the turn (space_menu.cc: SweepDeadSpacesIn). Its Space is not in the
-// registry, so everything that asks for it is told Home: a look at the pins before the sweep would keep it there for good.
+}  // namespace
+
 bool IsLeftoverOfAMovedSpace(content::WebContents* contents) {
   Profile* profile = Profile::FromBrowserContext(contents->GetBrowserContext());
   if (!profile || profile->IsOffTheRecord()) return false;
@@ -1834,8 +1839,6 @@ bool IsLeftoverOfAMovedSpace(content::WebContents* contents) {
   return !DeadTabStays(prefs->GetDict(kDeadSpaceCopiesPref), space, TabArchiveIdentity(contents), IsFavorite(contents));
 }
 
-}  // namespace
-
 ScopedPinReason::ScopedPinReason(removals::Why why) : previous_(g_pin_reason) { g_pin_reason = why; }
 ScopedPinReason::~ScopedPinReason() { g_pin_reason = previous_; }
 
@@ -1850,9 +1853,8 @@ void ForgetPinWhenClosed(content::WebContents* contents, removals::Why why) {
 }
 
 bool IsPinClosing(content::WebContents* contents) {
-  if (!contents) return false;
-  const PinClosing* mark = PinClosing::FromWebContents(contents);
-  return (mark && mark->closing()) || IsLeftoverOfAMovedSpace(contents);
+  const PinClosing* mark = contents ? PinClosing::FromWebContents(contents) : nullptr;
+  return mark && mark->closing();
 }
 
 void ForgetRetainedPins(Profile* profile, std::string_view space, const std::set<std::string>& folders, removals::Why why) {
