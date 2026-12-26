@@ -706,7 +706,7 @@ std::optional<std::vector<std::string>> SavedLinkFoldersAt(const base::FilePath&
 }
 
 std::string StageReplicaFromHub(const base::FilePath& hub_dir, const base::FilePath& client_dir, scoped_refptr<const os_crypt_async::Encryptor> encryptor, const std::string& move_json,
-                                const std::string& host, int port, const std::string& links_json) {
+                                const std::string& host, int port, const std::string& links_json, bool allow_loopback) {
   try {
     if (!encryptor || hub_dir.empty() || client_dir.empty()) return kNotReady;
     SyncSqliteStore device_file, replica_file;
@@ -725,7 +725,7 @@ std::string StageReplicaFromHub(const base::FilePath& hub_dir, const base::FileP
       if (!base::HexStringToBytes(hex, &bytes)) return R"({"ok":false,"error":"SECRETS_UNREADABLE"})";
       scalar.assign(bytes.begin(), bytes.end());
     }
-    const std::optional<sync::DesktopHubRoute> route = sync::DesktopHubRoute::Parse(host, port);
+    const std::optional<sync::DesktopHubRoute> route = sync::DesktopHubRoute::Parse(host, port, allow_loopback);
     if (!route) return R"({"ok":false,"error":"NO_ROUTE"})";
     std::vector<std::pair<std::string, std::string>> links;
     const sync::Json link_list = sync::ParseJson(links_json);

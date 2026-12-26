@@ -38,6 +38,16 @@ inline bool SyncQaRun(const char* qa_switch) {
 #endif
 }
 
+// A test of the Hub's move between two browsers of one computer (tools/chromium-hub-move-qa.mjs). On Windows a test run's Hub listens on 127.0.0.1 only (phone_sync.cc), so the new Hub is offered
+// there and a joined computer may go there. A Mac's test goes over the computer's own network address.
+inline bool SyncQaLoopbackMove() {
+#if BUILDFLAG(IS_WIN)
+  return SyncQaRun("crescent-hub-move-qa");
+#else
+  return false;
+#endif
+}
+
 // The file a QA switch is about, empty when there is none. On Windows the switch's value names nothing: each file has its own name in the run's folder, inside the data
 // folder, so no switch reaches anything outside it. Elsewhere it is the path the switch gives.
 inline base::FilePath SyncQaFile(const char* qa_switch, const char* name) {

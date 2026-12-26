@@ -48,6 +48,7 @@
 #include "crescent/profile_delete_policy.h"
 #include "crescent/replica_slots_prefs.h"
 #include "crescent/sync_network.h"
+#include "crescent/sync_qa_run.h"
 #include "crescent/sync_replica_service.h"
 #include "crescent/wifi_info.h"
 #include "crescent/workspace_prefs.h"
@@ -228,7 +229,7 @@ PrepareResult PrepareTask(base::FilePath root) {
   // Only a Hub's stores count: a `Crescent Sync/` holding record files alone (an earlier build left some on joined computers) is set aside by the swap (kSetStaleAside).
   result.host_data = base::PathExists(root.AppendASCII(kHubFolder).AppendASCII("hub.sqlite")) || base::PathExists(root.AppendASCII(kHubFolder).AppendASCII("device.sqlite"));
   result.port = FreePort();  // (the Hub's start tries the port in its `port` file first)
-  result.hosts = LanHosts();
+  result.hosts = SyncQaLoopbackMove() ? std::vector<std::string>{"127.0.0.1"} : LanHosts();
   if (result.hosts.size() > 7) result.hosts.resize(7);
   return result;
 }
@@ -255,7 +256,7 @@ bool DemoteFileStep(DemoteStep step, const DemoteFileInput& in) {
       if (!base::PathExists(hub) || !ReadDict(in.record_json)) return false;
       const std::optional<std::string> links = LinksOfHub(in.root);
       if (!links) return false;
-      const std::string answer = StageReplicaFromHub(hub, partial, in.encryptor, in.record_json, in.host, in.port, *links);
+      const std::string answer = StageReplicaFromHub(hub, partial, in.encryptor, in.record_json, in.host, in.port, *links, SyncQaLoopbackMove());
       if (!AnswerOk(answer) || !FinishStagedClient(hub, partial, staging, in.root, in.relationship)) {
         base::DeletePathRecursively(partial);
         return false;
