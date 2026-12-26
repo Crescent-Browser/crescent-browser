@@ -370,6 +370,10 @@ IN_PROC_BROWSER_TEST_F(SpaceMoveTest, PinsSeenBeforeTheSweepAreNotKept) {
   EXPECT_TRUE(Soon([&] { return SpacesOf(&from, kLatePin) == home; }));
   RestoreSessionOf(from);
   ASSERT_GT(Tabs(&from, kPin), 0);
+  // Sync reading the Profile now: it has the late pin, in Home, and none of the moved ones.
+  const std::vector<RetainedPin> kept = RetainedProfilePins(&from).value_or(std::vector<RetainedPin>());
+  EXPECT_TRUE(std::ranges::any_of(kept, [&](const RetainedPin& pin) { return pin.identity == kLatePin && home.contains(pin.space); }));
+  EXPECT_TRUE(std::ranges::none_of(kept, [](const RetainedPin& pin) { return pin.identity == kPin || pin.identity == kFolderPin; }));
   FlushPinSync();  // (before the sweep, which runs at the end of this turn)
   for (const char* page : {kPin, kFolderPin, kToday, kOtherToday}) EXPECT_TRUE(Soon([&] { return SpacesOf(&from, page).empty(); })) << Where(&from, page);
   Pause(base::Seconds(1));

@@ -1644,7 +1644,10 @@ std::optional<std::vector<RetainedPin>> RetainedProfilePins(Profile* profile) {
     ForEachCurrentBrowserWindowInterfaceOrderedByActivation([&](BrowserWindowInterface* window) {
       if (!IsNormalProfileWindow(window, profile)) return true;
       TabStripModel* model = window->GetTabStripModel();
-      for (int i = 0; i < model->IndexOfFirstNonPinnedTab(); ++i) held.insert(TabArchiveIdentity(model->GetTabAtIndex(i)->GetContents()));
+      for (int i = 0; i < model->IndexOfFirstNonPinnedTab(); ++i) {
+        content::WebContents* contents = model->GetTabAtIndex(i)->GetContents();
+        if (!IsLeftoverOfAMovedSpace(contents)) held.insert(TabArchiveIdentity(contents));  // (no window reads the pin from one)
+      }
       return true;
     });
     pins = WithCarriedPins(std::move(pins), carried, held);
