@@ -632,7 +632,7 @@ const scenarios = {
     await pause(25000);
     startHub();
     await until(() => readFile(files.code, 'utf8').catch(() => ''), 'the Hub is back', 20000);
-    await hubHas('offline-busy', 'a pin made offline is on the Hub soon after it is back, while a tab changes its address all the time', live => [...live.values()].some(n => urlOf(n) === url), 75000);
+    await hubHas('offline-busy', 'a pin made offline is on the Hub soon after it is back, while a tab changes its address all the time', live => [...live.values()].some(n => urlOf(n) === url), 120000);  // (the wait after a failed pull doubles: 15, 30, 60 s)
     const still = (await pageTargets()).list.find(t => t.targetId === targetId);
     record('offline-busy', 'the tab was still changing its address', !!still && Date.now() - Number(still.url.split('?')[1]) < 5000, still?.url ?? 'gone');
     await got.cdp.send('Target.closeTarget', {targetId}).catch(() => {});
