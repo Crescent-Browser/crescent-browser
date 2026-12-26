@@ -462,7 +462,7 @@ void CloudAccount::LoadAccountProfileAtLaunch() {
   facts.unusable = !ProfileFolderUsable(folder);
   if (!LoadsAccountProfileAtLaunch(folder, facts)) return;
   g_launch_load_running = true;
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
   HoldBlockingPackFor(path);  // (no window: released when it gets one, settings_services.cc)
 #endif
   manager->LoadProfileByPath(path, /*incognito=*/false, base::BindOnce(&CloudAccount::OnAccountProfileLoaded, folder));

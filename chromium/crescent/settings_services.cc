@@ -456,7 +456,7 @@ class LastWindowWatch : public BrowserCollectionObserver {
   }
   // A Profile that was loaded with no window has one now (crescent/blocking_pack.h).
   void OnBrowserCreated(BrowserWindowInterface* browser) override {
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
     if (browser && browser->GetProfile()) crescent::ReleaseBlockingPackFor(browser->GetProfile()->GetPath());
 #endif
   }
