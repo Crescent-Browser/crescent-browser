@@ -5710,3 +5710,12 @@ Both are a Chromium `CHECK` that ends the whole browser (`EXC_BREAKPOINT`). The 
 **Tried after the owner's account, none of which made v0.1.5 fail** (focus given 1.5 s to settle before each press): local pages restored after `kill -9` and Restore pages?, one of them a page that uses `pushState` (three presses); a copy of the owner's Profiles (sync folders and keys left out, no network) opened in v0.1.5 as after a crash, before and after Restore (three presses); the key 0, 60, 150 and 400 ms after switching to the browser from another app; a public YouTube video page and Cloudflare's sign-in page. The QA build on a second copy of the owner's Profiles brought the tabs back by itself (so it has #193, and with it #190) and copied on both presses, and copied 0, 60 and 150 ms after a switch.
 
 **Still open:** the one failure seen could not be repeated, so nothing here shows the newer build curing it; that rests on the fallback row being gone. Next time it happens: whether Edit > Copy Clean URL is grey at that moment, and whether the browser had just been switched to.
+
+
+## Copy URL on the empty page (2026-12-26, branch `fix/tutorial-ping-copy-crashes`)
+
+In v0.1.5, Shift+Cmd+C in a new empty tab put `chrome://crescent-start/?blank` on the clipboard. The key and its menu item, Copy Clean Link as Markdown, the command bar's Copy URL, the page bar's Copy Link and Share, Copy Split Links and Copy Links for several tabs have refused that page since #173: `CopyableAddress` in `keyboard_parity.cc` gives no address for a new tab page or `about:blank`, whatever the query. The key then says "This page has no link to copy" and leaves the clipboard as it was.
+
+One way was left: **More > Cast, save, and share > Copy link**, Chromium's own `CopyURL` (patch 0004), wrote the visible address of any page. It now asks `CopyableAddress` first and says the same on a page with no link. So it also leaves out tracking parameters, as the key does.
+
+**Checked:** read route by route in the code; `tests/row_rename.test.mjs` (source guards); the patch section for `browser_commands.cc` was made again from the pinned upstream file, to which it applies. **Not checked:** a Chromium build (no checkout on the computer this was written on), so the change to `CopyURL` has not been compiled or seen in the browser, and whether that menu item is offered on the empty page was not looked at.
