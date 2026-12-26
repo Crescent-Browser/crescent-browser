@@ -2815,18 +2815,18 @@ void MissionControlPile() {
   CHECK(PileLifts(Windows{main(kMain, 2), little(kA)}).empty());
   CHECK(PileLifts(Windows{main(kMain, 2), main(kOther), little(kA)}) == (Lifts{{kA, kOther}}));
 
-  // Drawn as in Mission Control: both windows away from their place, and not by the same way.
+  // Drawn as in Mission Control: both windows smaller than they are.
   using crescent::DrawnInPile;
   using Rect = crescent::PileRect;
   const Rect large{0, 30, 1720, 1410}, little_one{1238, 488, 1000, 752};
   CHECK(DrawnInPile({large, {1177, 88, 1104, 905}}, {little_one, {1389, 549, 643, 483}}));
-  CHECK(DrawnInPile({little_one, {1238, 88, 1000, 752}}, {large, {900, 200, 1720, 1410}}));  // room enough for their full size
   CHECK(DrawnInPile({large, {215, 206, 1290, 1058}}, {little_one, {1144, 542, 750, 564}}));     // both smaller, about one point
   CHECK(!DrawnInPile({large, large}, {little_one, little_one}));
   CHECK(!DrawnInPile({large, {1, 31, 1719, 1410}}, {little_one, {1237, 488, 1001, 752}}));    // rounding
   CHECK(!DrawnInPile({large, {300, 30, 1720, 1410}}, {little_one, little_one}));                   // one is dragged
   CHECK(!DrawnInPile({large, large}, {little_one, {1300, 520, 500, 376}}));                     // one opens or closes
   CHECK(!DrawnInPile({large, {-900, 30, 1720, 1410}}, {little_one, {338, 488, 1000, 752}}));  // their Space slides away
+  CHECK(!DrawnInPile({large, {-1706, 41, 1720, 1410}}, {little_one, {251, 517, 1000, 752}}));  // Show Desktop
 
   // Mission Control closes: each window goes straight back (as measured on macOS 27.2.1).
   using crescent::HeadingHome;

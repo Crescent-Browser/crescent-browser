@@ -51,9 +51,11 @@ struct PileRect {
   double height = 0;
 };
 
+inline constexpr double kPlaceSlack = 3;  // points
+
 inline bool SamePlace(const PileRect& a, const PileRect& b) {
-  constexpr double kSlack = 3;  // points
-  return std::abs(a.x - b.x) <= kSlack && std::abs(a.y - b.y) <= kSlack && std::abs(a.width - b.width) <= kSlack && std::abs(a.height - b.height) <= kSlack;
+  return std::abs(a.x - b.x) <= kPlaceSlack && std::abs(a.y - b.y) <= kPlaceSlack && std::abs(a.width - b.width) <= kPlaceSlack &&
+         std::abs(a.height - b.height) <= kPlaceSlack;
 }
 
 struct ShownWindow {
@@ -61,13 +63,13 @@ struct ShownWindow {
   PileRect drawn;  // where the window server draws it
 };
 
-// Whether two windows are drawn as Mission Control draws them: neither in its place, and rearranged. Windows that all moved by the same way are on a Space that
-// slides in or out, and one window alone out of its place is being dragged.
+// Whether two windows are drawn as Mission Control draws them: both smaller than they are. Show Desktop, a Space that slides in or out and a drag only move
+// windows.
 inline bool DrawnInPile(const ShownWindow& a, const ShownWindow& b) {
-  if (SamePlace(a.place, a.drawn) || SamePlace(b.place, b.drawn)) return false;
-  const double x = a.drawn.x - a.place.x, y = a.drawn.y - a.place.y;
-  return !SamePlace({a.place.x + x, a.place.y + y, a.place.width, a.place.height}, a.drawn) ||
-         !SamePlace({b.place.x + x, b.place.y + y, b.place.width, b.place.height}, b.drawn);
+  const auto smaller = [](const ShownWindow& window) {
+    return window.drawn.width < window.place.width - kPlaceSlack && window.drawn.height < window.place.height - kPlaceSlack;
+  };
+  return smaller(a) && smaller(b);
 }
 
 // Whether a window drawn at `rest` while Mission Control was open is on its way back to its place: Mission Control closes by moving every window there in a straight

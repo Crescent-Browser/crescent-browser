@@ -1,7 +1,7 @@
 // Copyright 2026 Crescent Authors. MIT License.
-// macOS does not tell an app that Mission Control opened, and what draws it differs between versions (the Dock, WindowManager). What every version does is draw the
-// app's windows somewhere else than they are, which the window server reports without any permission. So while a Little Crescent window is behind a larger Crescent
-// window, and only then, this compares where the two are drawn with where they are. No window is looked at unless "Group windows by application" is on.
+// macOS does not tell an app that Mission Control opened, and what draws it differs between versions (the Dock, WindowManager). What it does is draw the
+// app's windows smaller than they are, which the window server reports without any permission. So while a Little Crescent window is behind a larger Crescent
+// window, and only then, this compares how the two are drawn with how they are. No window is looked at unless "Group windows by application" is on.
 #include "crescent/mission_control_mac.h"
 
 #import <AppKit/AppKit.h>
