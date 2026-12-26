@@ -548,6 +548,7 @@ IN_PROC_BROWSER_TEST_F(TwoProfilesTest, StayingOnTheShownWindowHidesTheOtherAgai
     ASSERT_TRUE(content::NavigateToURL(page, GURL("data:text/html,<script>onbeforeunload=e=>e.preventDefault()</script>")));
     content::PrepContentsForBeforeUnloadTest(page);
   }
+  ASSERT_TRUE(ui_test_utils::BringBrowserWindowToFront(browser()));  // (loading a page in the other window can bring that one up)
   PointAtSidebar();
   TurnSideways(WHEEL_DELTA);
   ASSERT_TRUE(Soon([&] { return IsHiddenByHandOff(browser()) && Shows(other_); }));
