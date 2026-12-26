@@ -2112,7 +2112,12 @@ void RemovalsRandom(uint64_t seed, int rounds, bool old_computer, bool two = fal
   w.fail_every = 0;
   w.lose_acks = 0;
   w.block_posts = false;
-  for (Mac* m : {&a, &b, &c}) { m->closed.clear(); m->listed.clear(); }
+  for (Mac* m : {&a, &b, &c}) {
+    m->closed.clear();
+    m->listed.clear();
+    for (auto& [rounds_left, comes_back] : m->comebacks) comes_back();  // (a lost registry comes back, also when the history ends before it would have)
+    m->comebacks.clear();
+  }
   int quiet = 0;
   bool owes = false;
   for (int j = 0; j < 40 && quiet < 3; ++j) {

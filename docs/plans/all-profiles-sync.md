@@ -200,7 +200,7 @@ Not taken as written:
 - A Profile whose window opened after the last apply round counts as one with no window until a round has reached it.
 - The list of Profiles itself is never behind: a Profile whose deletion was called off comes out of the Trash at once.
 - An open tab of this computer's own that is a pin here now was pinned here, also in the second before the last window closed.
-- What was purged elsewhere goes from here too. Only a thing this computer's person has put back after that gets a new id.
+- What was purged elsewhere goes from here too. Only a thing this computer's person has put back after that gets a new id. A folder that was purged while something was put in it here stays for that one thing; the pages deleted with it stay deleted.
 - A thing that is listed in another Profile here (its Space was moved elsewhere) is never made a second time.
 
 **One rule for lost and old files.** What this computer knows of a Profile is three things that belong together: the record (`published.json`), the ids (`ids.json`) and the Profile's own lists (its Preferences). When one of them is lost, or is from another time than the others, this computer does not know what was changed here and what elsewhere, so it says nothing for that Profile, its deletions included. A window settles it: the Profile is joined to the Hub again exactly as Add does it. Where the two differ the Hub's name and place stand, what was removed elsewhere goes here too (into the Archive), and only what the Hub has never heard of is new. A person has nothing to do but open the Profile, and an ordinary change waits for nothing. The core decides it in one place for both roles (`publisher.cc`: `UnsettledProfiles`, `SettledRecord`).
@@ -210,7 +210,7 @@ Not taken as written:
 - *An old deletion.* When the Hub has done what a marker asked, the record says so (`Entry::mark_done`), and that marker does nothing any more, also when `removals.json` is lost, damaged or old and the thing was put back elsewhere since. In a Profile that has to be settled no marker counts: it cannot be shown to be newer than what the Hub has.
 - *With a window*, a single thing the Hub has and the record has never heard of (a crash between a send and its record) is taken as the Hub has it, by the same rule.
 - *The first round of a run* applies and sends nothing before every linked Profile that is not loaded has been read once.
-- *What it cannot tell.* A whole earlier time of one computer (all its files from a backup) that held an unsent change sends that change. `published.json` alone, put back to before a send that was made with no window, sends that one change again. A deletion that was not sent when the files were lost is undone once: the thing is there again.
+- *What it cannot tell.* A whole earlier time of one computer (all its files from a backup) that held an unsent change sends that change. `published.json` alone, put back to before a send that was made with no window, sends that one change again. A deletion that was not sent when the files were lost is undone once: the thing is there again. (Older than this work: a move, or another place in its list, that waits in the queue of an offline computer brings the thing back once when somebody deletes it meanwhile.)
 
 **A new place in a list gives way to a move out of it.** Pinning between two pins can number the whole list again. That no longer writes back a pin that somebody moved elsewhere meanwhile.
 
