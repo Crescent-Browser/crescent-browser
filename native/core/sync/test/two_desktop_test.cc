@@ -1731,7 +1731,7 @@ void RemovalsRandom(uint64_t seed, int rounds, bool old_computer, bool two = fal
   std::set<std::string> last_spaces;   // the Spaces a person deleted as all of a Profile's Spaces (a Profile keeps one: another computer may keep the first, and the Hub gets it back)
   std::set<std::string> purged_ids;    // what a phone purged (an empty thing in the Trash)
   std::set<std::string> late_added;    // a container a person had deleted, that another computer still had and put something in
-  std::set<std::string> told;          // what the Hub has ever had
+  std::set<std::string> told;          // what the Hub has ever had (an open tab's row says nothing of a pin that was made of it)
   const auto remember = [&] {
     for (Mac* m : {&a, &b, &c}) {
       m->RememberProfiles();
@@ -1748,7 +1748,7 @@ void RemovalsRandom(uint64_t seed, int rounds, bool old_computer, bool two = fal
       }
     }
     const std::map<std::string, HubNode> hub_now = w.HubTree();
-    for (const auto& [id, n] : hub_now) told.insert(id);
+    for (const auto& [id, n] : hub_now) if (n.type != "tab") told.insert(id);
     for (const auto& [id, n] : hub_now) {
       std::set<std::string>& chain = born_under[id];  // (and every container the Hub has had it in)
       for (std::string at = Strip(n.parent); hub_now.count(at) && !chain.count(at); at = Strip(hub_now.at(at).parent)) chain.insert(at);

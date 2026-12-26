@@ -309,6 +309,7 @@ try {
     const page = await until(async () => (await targets()).find(t => t.url === url), 'the page ' + url, 30000);
     const cdp = await connectCDP(page.webSocketDebuggerUrl);
     const [, key, windowsVirtualKeyCode, nativeVirtualKeyCode] = KEYS[command];
+    await cdp.send('Page.bringToFront');
     for (const type of ['rawKeyDown', 'keyUp']) cdp.send('Input.dispatchKeyEvent', {type, modifiers: 2 | 8, windowsVirtualKeyCode, nativeVirtualKeyCode, key, code: key}).catch(() => {});
     await pause(700);
     cdp.close();
@@ -661,6 +662,13 @@ try {
     // The second Profile (linked under this account) is signed in to another account now, and is not loaded. Nothing of it may be sent.
     const other = {email: 'other-qa@example.invalid', password: 'synthetic-other-password', token: 'sessionTokenOtherQa12345678901', id: 'acct-other-qa', name: 'Other QA'};
     const theirs = await startFakeAccounts({account: other});
+    // A page of it is open, and shown on the other computers. It is pinned later, when the link has ended: a pin keeps the id of its open tab.
+    const page = todayOrigin + 'shown-then-pinned', rowOf = async () => [...(await hubTree()).values()].find(n => n.content?.url === page && n.parent !== 'trash');
+    await bindKeys();
+    await rm(files.trace, {force: true});
+    await start(second, [page]);
+    const shown = await waited(async () => (await rowOf())?.type === 'tab', 90000), row = (await rowOf())?.id;
+    await quit();
     await signInOnDisk(second, theirs);
     const names = await Promise.all(['Default', second].map(async folder => (await local()).profile.info_cache[folder].name));
     const url = 'https://example.com/belongs-to-the-other-account', was = await shape();
@@ -702,6 +710,13 @@ try {
     // Another start does not bring the link back by itself.
     await runUntilSent('Default', 30);
     record('[left-account] nor is it sent by a later start', !await hubHasUrl(url));
+    record('[left-account] a page of it that was open is not listed on the other computers any more', shown !== null && !await rowOf(), `shown ${took(shown)}`);
+    await start(second, []);
+    await press('pin', page);
+    await pause(4000);
+    await quit();
+    const pinned = (await prefs(second)).crescent.kept_pins.find(p => p.url === page);
+    record('[left-account] that page is pinned now, and keeps the id of its open tab', !!pinned && !!row && row.endsWith(pinned.id), `${pinned?.id} ${row}`);
     // Pages of it go elsewhere while the link is ended: they do not come back with Add.
     const went = [['marked', lib[1].pins[1]], ['unmarked', lib[1].pins[2]], ['purged', lib[1].pins[3]]].map(([what, id], i) => ({what, id, url: `https://example.com/1/${i + 1}`}));
     for (const one of went) await elsewhere(one.what, one.id, one.url);
@@ -716,6 +731,7 @@ try {
     const joined = await waited(() => hubHasUrl(url), 90000);
     record('[left-account] after Add the Profile syncs again, with what was added meanwhile', joined !== null, took(joined));
     await pause(20000);
+    record('[left-account] the page that was pinned meanwhile is a pin here and on the Hub', (await rowOf())?.type === 'pin' && await onDisk(page), JSON.stringify([(await rowOf())?.type, await onDisk(page)]));
     record('[left-account] what went elsewhere meanwhile does not come back, and goes here too', !(await hubUrls()).some(one => went.some(w => w.url === one)) && !(await Promise.all(went.map(w => onDisk(w.url)))).some(Boolean),
       [...(await hubUrls()).filter(one => went.some(w => w.url === one)), ...(await prefs(second)).crescent.kept_pins.map(p => p.url).filter(one => went.some(w => w.url === one))].join(' '));
     const lost = [...was].filter(([id, text]) => { const now = text; return !/"trash"/.test(now) && id.length && !went.some(w => w.id === id); }).map(([id]) => id);

@@ -249,6 +249,8 @@ try {
   record('what was added under another account is not told to this Hub after it signed out', !await has('pin', theirPin));
   const now = (await linesOf(SECOND)).at(-1);
   record('Settings shows that Profile as only on this computer, with Add', now?.summary === 'Only on this computer' && now?.add === true, JSON.stringify(now ?? null));
+  const notices = (await trace()).filter(e => e.event === 'profiles').at(-1)?.notices;
+  record('and the person is told there that it stopped syncing', notices === 1, String(notices));
   const recordNow = JSON.stringify((await told()).filter(n => n.id.startsWith((n.pr ?? '') + '_' ) || n.t === 'profile').filter(n => !n.id.endsWith(mine)).map(n => [n.id, n.p, n.x ?? 0]).sort());
   record('and nothing of it was removed or moved on the Hub', recordNow === recordBefore);
   await stop();
