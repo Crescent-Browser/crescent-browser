@@ -10,12 +10,12 @@
 //      and a page that loaded a second before the kill, which must
 //   g  the browser stops again and again soon after its start: it asks before it opens the tabs, and loses none
 // Synthetic pages and throwaway Profiles only. Commands are sent through the browser's loopback debugger, so nothing
-// is typed or clicked on the screen. Headless; macOS only (the keys carry macOS key codes).
+// is typed or clicked on the screen. Headless; on macOS and Windows.
 //   node tools/chromium-today-after-crash-qa.mjs [browser binary] [report] [cases, such as abc] [rounds] [--headed]
 import assert from 'node:assert/strict';
-import {readdir, readFile} from 'node:fs/promises';
+import {readdir} from 'node:fs/promises';
 import {join} from 'node:path';
-import {origin, pause, Person, PROFILES, random, runCases, SPACES} from './chromium-crash-fixture.mjs';
+import {origin, pause, Person, PROFILES, random, runCases, sessionFile, SPACES} from './chromium-crash-fixture.mjs';
 
 // What the person does before the browser stops, and how it stops. Each round goes on from the one before it.
 const ACTS = {
@@ -26,7 +26,7 @@ const ACTS = {
     await pause(random(5000));
   },
   async allWindows(person) {
-    for (const profile of [...PROFILES].sort(() => Math.random() - 0.5)) await person.closeWindow(profile);
+    for (const profile of [...PROFILES].sort(() => Math.random() - 0.5)) if (!person.ended) await person.closeWindow(profile);
     await pause(random(5000));
   },
   async lastTab(person, round) {
@@ -55,7 +55,7 @@ async function closedStaysClosed(person) {
   for (const profile of PROFILES) {
     const folder = join(person.directory, profile, 'Sessions');
     for (const file of await readdir(folder, {recursive: true, withFileTypes: true}))
-      if (file.isFile()) assert.ok(!(await readFile(join(file.parentPath, file.name))).includes('private-1'), 'a private page is in ' + file.name);
+      if (file.isFile()) assert.ok(!(await sessionFile(join(file.parentPath, file.name))).includes('private-1'), 'a private page is in ' + file.name);
   }
   await person.begun();
 }
@@ -107,7 +107,7 @@ const CASES = [
     await person.kill();
     await person.begun();
     await asks(person);
-    await pause(62000 - (Date.now() - person.since));
+    await person.lasted();
   }, true],
   ['g', 'after three quick stops it asks; passed over with a new window, the pages can be reopened, and come once', async person => {
     await quickStops(person);
@@ -123,7 +123,7 @@ const CASES = [
       if (['d-1', 'd-2', 'd-3'].every(p => live.includes(p))) break;
     }
     assert.ok(['d-1', 'd-2', 'd-3'].every(p => live.includes(p)), 'not found again; open are ' + live);
-    await pause(62000 - (Date.now() - person.since));
+    await person.lasted();
   }, true],
 ];
 

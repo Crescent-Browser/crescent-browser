@@ -35,6 +35,7 @@
 #include "crescent/first_pull_policy.h"
 #include "crescent/hosted_watch_socket.h"
 #include "crescent/mac_sync_policy.h"
+#include "crescent/synced_accounts.h"
 #include "crescent/mass_removal_policy.h"
 #include "crescent/unplaced_policy.h"
 #include "crescent/phone_sync.h"
@@ -114,6 +115,20 @@ class MacSync : private net::NetworkChangeNotifier::NetworkChangeObserver, priva
 
   // Called when the joining Mac's replica is launched (desktop_sync_join.cc: StartIfEnabled); idempotent. The loop itself rests until this Mac has joined its Hub.
   void Start();
+  // Which account's library each Profile here has synced is filled from what sync left on this computer (synced_accounts.h): once a start, also with sync off, before a Hub's
+  // owner is forgotten or anything is linked. Idempotent. Until it has answered (a file it could not read is looked at twice more, a few seconds apart) no round runs.
+  void LearnSyncedAccounts();
+  bool SyncedAccountsKnown() const { return synced_accounts_known_; }
+  // The account whose library the Profile in `folder` has synced, kUnknownAccount for one that cannot be named, "" for none.
+  std::string SyncedAccountOf(const std::string& folder) const;
+  // The Profile folders this computer's Hub leaves alone, for another account's library in them (synced_accounts.h: FoldersKeptFromHub). `published`: the Hub's own folders.
+  std::set<std::string> FoldersKeptFromHub(const std::set<std::string>& published) const;
+  // The Hub has read these folders for its account: whose library they hold is written down, as a joined computer writes it when it links one.
+  void NoteHubRead(const std::map<std::string, std::string>& id_folders);
+  // What this run's looks hold (SyncedScan::unsettled).
+  const std::map<std::string, std::string>& UnsettledAccounts() const { return unsettled_accounts_; }
+  // The one writer of names into kSyncedAccountsPref: each is judged against that hold (synced_accounts.h: FillSyncedAccounts). True when something was written.
+  bool WriteSyncedAccounts(const std::map<std::string, std::string>& found, bool linked);
   // "Sync now": a round at once, whatever the back-off.
   void SyncNow();
   // Whether what was last pulled is recent enough to plan themes and site icons from (theme_sync_browser.cc, site_icon_sync.cc).
@@ -147,8 +162,11 @@ class MacSync : private net::NetworkChangeNotifier::NetworkChangeObserver, priva
   // of it (the links, the answers, the choice, what it was about to send) goes, so that a Profile is not taken for linked to a Hub it no longer has. The Profiles themselves are not touched.
   void PairingRetired();
   // Signing out: this computer's open tabs are taken off the Hub first (publisher.h: ForgetThisDevice), then `done` runs, whether or not that worked (a Hub that cannot be reached must not keep the person
-  // signed in). Without a Hub to ask (nothing open) `done` runs at once. A sign-out the Hub never heard of leaves the tabs on the other devices' lists until this computer signs in again.
+  // signed in). Without a Hub to ask (nothing open) `done` runs at once. A sign-out the Hub never heard of leaves the tabs on the other devices' lists until this computer signs in again,
+  // and so does one with library edits still unsent: they are not published by a sign-out, and the Hub takes this computer's commands in order (desktop_replica.h: publish_held).
   void ForgetBeforeSignOut(base::OnceClosure done);
+  // A sign-out started (DesktopSyncJoin::HoldPublishing): the round under way is given up and none starts while the hold stands. ForgetBeforeSignOut does not go through a round.
+  void StopForSignOut();
   // The active pairing was closed by any path (DesktopSyncJoin::CloseActive: sign-out, a pairing the account service called stale and forgot, a switch of account, a move of the Hub, a rejoin): the
   // other computers' tabs it had are cleared, a round under way ends, and a reply it was still waiting for (the generation it was asked under is no longer current) is refused. Idempotent.
   void PairingClosed();
@@ -298,7 +316,7 @@ class MacSync : private net::NetworkChangeNotifier::NetworkChangeObserver, priva
   void MaybeWriteMarker();
   void OnMarkerWritten(bool ok);
   void EnsurePullWindows();
-  void CommitProfilesVerified(std::vector<Profile*> profiles, base::OnceCallback<void(bool)> done);
+  void CommitProfilesVerified(uint64_t round, std::vector<Profile*> profiles, base::OnceCallback<void(bool)> done, int tries = 3);
   void NotePullApplied(const Round& round, const first_pull::RoundWrites& writes);
   void DeliverQueued(BrowserWindowInterface* primary, const std::map<std::string, BrowserWindowInterface*>& prepared);
   void EvaluatePull();
@@ -353,6 +371,12 @@ class MacSync : private net::NetworkChangeNotifier::NetworkChangeObserver, priva
   base::RepeatingTimer timer_;
   base::OneShotTimer round_watchdog_;  // a round that never ends (a callback that never came back) is let go of after five minutes
   bool started_ = false;
+  void ReadLinksForScan(base::FilePath user_data, SavedPairings pairings);
+  void ScanSyncedAccountsNow(base::FilePath user_data, SavedPairings pairings, SavedLinks links);
+  void OnSyncedAccountsRead(SyncedScan scan);
+  bool synced_accounts_known_ = false, learning_synced_accounts_ = false;  // LearnSyncedAccounts
+  int synced_account_looks_ = 0;                                           // looks that could not read everything
+  std::map<std::string, std::string> unsettled_accounts_;                  // SyncedScan::unsettled
   uint64_t round_counter_ = 0;
   // A link task asked for by a round that ended before its answer: (round id, local folder, the Profile's own id before the link, the Hub Profile's id). Its answer decides the Profile's id.
   struct CutLink {

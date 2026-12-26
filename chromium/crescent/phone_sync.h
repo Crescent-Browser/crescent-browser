@@ -24,17 +24,24 @@
 #include "base/memory/scoped_refptr.h"
 #include "base/memory/weak_ptr.h"
 #include "base/no_destructor.h"
+#include "base/power_monitor/power_observer.h"
 #include "base/task/sequenced_task_runner.h"
 #include "base/timer/timer.h"
 #include "base/values.h"
 #include "build/build_config.h"
 #include "chrome/browser/profiles/nuke_profile_directory_utils.h"
+#include "net/base/network_change_notifier.h"
 #include "crescent/held_folders.h"
+#include "crescent/hub_claim.h"
 #include "crescent/hub_link_policy.h"
 #include "crescent/keychain_retry_policy.h"
 #include "crescent/mass_removal_policy.h"
 #include "crescent/other_computers_rules.h"
+#include "crescent/own_copy.h"
 #include "crescent/unplaced_policy.h"
+#if BUILDFLAG(IS_WIN)
+#include "crescent/windows_firewall_policy.h"
+#endif
 #include "crescent/phone_sync_collect.h"
 #include "crescent/phone_sync_model.h"
 #include "crescent/phone_sync_gate.h"
@@ -107,6 +114,7 @@ struct View {
   bool advertising = false;          // visible over Bonjour (the Hub asked for it and the responder accepted)
   int bonjour_error = 0;             // the responder's code when it refused (BonjourNote says what to tell the person)
   std::string pairing_url;           // while a pairing code is showing
+  std::u16string firewall;           // (Windows) that Windows Firewall keeps other devices from the Hub, one line; "" when it does not, or nobody can tell
   std::optional<Request> request;    // a phone that asked to join, waiting for the person
   std::string kit;                   // the Recovery Kit to show until the person confirms they saved it
   bool recovery_kit_saved = false;
@@ -118,11 +126,11 @@ struct View {
   std::vector<PurgeHold> purge_holds;    // what each deleted Profile's purge waits for, as of the last look that finished without an error (stored only: no UI reads it yet)
 };
 
-// Whether this computer can be the Hub. Not on Windows yet: nothing there announces it on the network, opens the firewall or keeps the browser running for it.
-// While it is false, Settings > Account and Getting Started say sync is not here instead of offering a sign-in, and Welcome leaves the account steps out.
-inline constexpr bool kPhoneSyncAvailable = !BUILDFLAG(IS_WIN);
+// Whether this computer can be the Hub: a Mac, or a Windows PC (where the person may still have to let it through Windows Firewall, windows_firewall.h, and where the Hub
+// runs only while the browser does). Whether a computer may join one is another question (sync_client_available.h: MayJoin).
+bool PhoneSyncAvailable();
 
-class PhoneSync : private ProfileDeletionObserver {
+class PhoneSync : private ProfileDeletionObserver, private net::NetworkChangeNotifier::NetworkChangeObserver, private base::PowerSuspendObserver {
  public:
   static PhoneSync* Get();
   // A line for the QA trace (the browser's own parts that are not in this class: a first Space made, a stand-in bound). Nothing unless the QA switch is set.
@@ -130,6 +138,8 @@ class PhoneSync : private ProfileDeletionObserver {
   // The Profile folders a Hub computer must not read for publishing (held pairs, a damaged list, a Hub link under way): the site icon pass leaves them out as the
   // publish does (mac_sync_policy.h, "Held folders"). Empty on a computer that is not the Hub.
   std::set<std::string> FoldersNotToRead() const { return ExcludedFolders(); }
+  // The Profile in `folder` holds another account's library, so this computer's Hub leaves it alone (synced_accounts.h: FoldersKeptFromHub).
+  bool KeptFromHub(const std::string& folder) const { return FoldersOfAnotherAccount().contains(folder); }
   // The Hub's ids of the browser's nodes, as the last round left them.
   const NodeIds& node_ids() const { return node_ids_; }
 
@@ -145,6 +155,8 @@ class PhoneSync : private ProfileDeletionObserver {
   // its prompt shows again (keychain_retry_policy.h). TurnOnQuietly is for a start nobody asked for (the next launch, a step of a move): it never asks the Keychain anything of its own.
   void TurnOn();
   void TurnOnQuietly();
+  // What the card says now (the old Hub was retired, and where its files are) is still said after the next start.
+  void CarryNoteToNextStart() { carried_note_ = view_.message; }
   void TurnOff();
   // A start that never finishes: lets it go and puts the Hub back to Off (its directory is left as it is), so a new start or ParkUnfinishedHost can follow. The start's late answers are
   // ignored, and a service it may still open is stopped on the Hub's sequence. False when no start is under way (or the Hub is being stopped or the browser is quitting).
@@ -155,11 +167,15 @@ class PhoneSync : private ProfileDeletionObserver {
   // as "Crescent Retired Hub <stamp>" next to it, vault, keys, paired phones and Recovery Kit state intact. Unlike ParkUnfinishedHost this also takes a FINISHED Hub, because
   // the person decided; nothing is deleted. `done(true)` once the folder is moved (or there was nothing to move). Refused (false) while a start, a stop or the kit
   // confirmation is under way, or when the archive name already exists.
-  void RetireHub(base::OnceCallback<void(bool)> done);
+  // `record` (synced_accounts.h: HubSetAsideRecord) is written into the folder before it is moved, and travels with it; a record that cannot be written leaves the Hub where it is.
+  // A Hub that was on and could not be moved is started again.
+  void RetireHub(base::OnceCallback<void(bool)> done, std::string record = std::string());
   // Settings opened or came back: reads what may have changed while it was closed (phones, the responder).
   void Refresh();
   void NewPairingCode();
   void CancelPairing();
+  // The code showing goes to the clipboard, and is taken off it again when it ends (used, expired, cancelled, the Hub stopped, quit) if it is still there (own_copy.h).
+  void CopyPairingCode();
   void Approve();
   void Deny();
   void ConfirmKit();
@@ -184,6 +200,7 @@ class PhoneSync : private ProfileDeletionObserver {
   // The Hub says which Profile hosts it and what this Mac is called (the `settings` record "hub.mac", mac_sync_policy.h), so that a joined Mac links the Profile signed in to the account to that
   // Profile. Written again whenever it differs from what was last written; a no-op while no Profile can be named (none or several signed in) or while it has not changed.
   void PublishHubMac();
+  void WriteHubMac(uint64_t hub_generation, std::string name, std::string profile);
   void RetractVpnRoute(base::OnceCallback<void(bool)> done);
   // ---- Deleting a Profile (crescent/profile_delete_view.cc; docs/plans/profile-delete-and-snooze-integration.md) ----
   struct Deletion {
@@ -194,7 +211,8 @@ class PhoneSync : private ProfileDeletionObserver {
   // Step 0: sends the browser's state and waits for it to go through (as many passes as the publisher has ops, at most three, and kSendTries tries), then runs `done` with what to do:
   // kGoOn (it went through, or phone sync is off, or the record cannot be read and the delete replaces it) or kGoOnBehind (it keeps failing: the delete goes on, and the person is told) and the error.
   using SendDone = base::OnceCallback<void(BeforeDelete, const std::string& error)>;
-  void SendBeforeDeletion(SendDone done);
+  // `deleted`: the Profile that goes. Its pins have to be read for the send to count.
+  void SendBeforeDeletion(base::FilePath deleted, SendDone done);
   // Just before webui::DeleteProfileAtPath: the Profile is about to be deleted by the person. `outcome` runs once, true when the deletion became certain (it was handed to the core:
   // ForgetDeletedProfile, once the list of deleted Profiles has the id) and false when it was called off (a page answered "Leave site?" with Stay; a send follows).
   void ExpectDeletion(Deletion deletion, base::OnceCallback<void(bool deleted)> outcome);
@@ -238,6 +256,12 @@ class PhoneSync : private ProfileDeletionObserver {
   // is frozen (also at a start, from Local State, before the Hub says so itself) until the move ends either way. The Hub's store refuses writes on its own while frozen; this keeps the rounds quiet.
   void SetMoveHold(bool hold);
   bool move_hold() const { return move_hold_; }
+  // ---- Giving the Hub here to an account (hub_claim.h; cloud_account.cc: GiveHubHere) ----
+  // Until what is returned is let go the Hub rests: nothing of the browser's is sent to it, no device's changes are brought in, no code is made and nobody is enrolled from here, and
+  // what was collected before is never sent.
+  base::ScopedClosureRunner RestForClaim();
+  // `look` runs on the Hub's sequence, behind every write already queued there.
+  void JudgeOnHubSequence(base::OnceCallback<mac_sync::HubClaim()> look, base::OnceCallback<void(mac_sync::HubClaim)> done);
   // No send, apply round or operation on the record is running: the browser's state and the Hub's are level, and a checkpoint made now holds all of it.
   bool IdleForMove() const;
   // One of DesktopHub::Call's actions on the running Hub, for HubMove (the answer is the Hub's JSON text; NOT_RUNNING when it is off).
@@ -270,10 +294,11 @@ class PhoneSync : private ProfileDeletionObserver {
   };
 
   PhoneSync();
-  ~PhoneSync();
+  ~PhoneSync() override;
 
   void StopHost(base::FilePath archive, base::OnceCallback<void(bool)> done,
-                scoped_refptr<os_crypt_async::Encryptor> encryptor = nullptr, bool retire = false);
+                scoped_refptr<os_crypt_async::Encryptor> encryptor = nullptr, bool retire = false,
+                std::string record = std::string());
   void TurnOnAs(keychain_retry::Ask ask);
   void Begin(bool turned_on_by_person, keychain_retry::Ask ask);
   void OnEncryptor(bool turned_on_by_person, uint64_t start, scoped_refptr<os_crypt_async::Encryptor> encryptor);
@@ -281,6 +306,14 @@ class PhoneSync : private ProfileDeletionObserver {
   void Call(const std::string& action, const std::string& args_json, base::OnceCallback<void(std::string)> reply);
   void RefreshStatus();
   void RefreshBonjour();
+  // While the Hub runs: a change of network, a wake from sleep and a slow timer ask again for an advertisement that failed.
+  void WatchNetwork(bool watch);
+  void RetryBonjour();
+  void OnNetworkChanged(net::NetworkChangeNotifier::ConnectionType type) override;
+  void OnResume() override;
+  // (Windows) Reads what Windows Firewall says of other devices reaching the Hub (windows_firewall.h) into the view. A no-op elsewhere, in a test run and while off.
+  void CheckFirewall();
+  void ForgetFirewall();  // what was read says nothing any more (the Hub restarted or stopped, the network changed)
   void PublishTick();
   void SaveProfileFolders();
   void OnPublished(PublishOutcome outcome);
@@ -319,9 +352,11 @@ class PhoneSync : private ProfileDeletionObserver {
   bool PersonCodeIdle() const { return view_.pairing_url.empty() && !view_.request && !person_code_requested_; }
   void OnEvent(const std::string& kind, const std::string& json);
   void Notify() {
+    RemoveEndedCode();
     UpdateJoinPrompt();
     callbacks_.Notify();
   }
+  void RemoveEndedCode();  // a copied code that is no longer the one showing comes off the clipboard
   // The window that asks about the device waiting on a link code: on screen exactly while one waits.
   void UpdateJoinPrompt();
   void AnswerJoinPrompt(std::string id, bool allow);
@@ -341,6 +376,7 @@ class PhoneSync : private ProfileDeletionObserver {
   void AddGoneAndDeleted(crescent::sync::PublishSnapshot* snapshot, const std::map<std::string, std::string>& seen);
   void PostSend(crescent::sync::PublishSnapshot snapshot, base::OnceCallback<void(PublishOutcome)> done);
   void SendCommitted(uint64_t hub_generation, crescent::sync::PublishSnapshot snapshot, base::OnceCallback<void(PublishOutcome)> done, std::set<std::string> unwritten_profiles);  // PostSend, its Profiles written
+  std::u16string carried_note_;     // CarryNoteToNextStart
   std::string hub_mac_written_;     // "<profile id>\n<name>" as last written to the vault
   bool hub_mac_publishing_ = false;
   int hub_mac_looks_ = 0;
@@ -349,12 +385,12 @@ class PhoneSync : private ProfileDeletionObserver {
   void NoteApproved(const Request& request);
   void LoadDeviceLabels(base::OnceClosure then);
   void SaveDeviceLabels();
-  void SendOp(int tries, int pass, SendDone done);
-  void SyncStepBeforeDelete(SendDone done, int waits);
-  void OnTurnedOn(SendDone done, int waits, bool turned_on);
+  void SendOp(int tries, int pass, base::FilePath deleted, SendDone done);
+  void SyncStepBeforeDelete(base::FilePath deleted, SendDone done, int waits);
+  void OnTurnedOn(base::FilePath deleted, SendDone done, int waits, bool turned_on);
   void ForgetWithIds(std::string id, std::optional<std::string> ids_text);
   void RetryReconcile();
-  void OnSendOp(int tries, int pass, SendDone done, PublishOutcome outcome);
+  void OnSendOp(int tries, int pass, base::FilePath deleted, SendDone done, PublishOutcome outcome);
   // The list of deleted Profiles (deleted-profiles.json), loaded when first needed.
   void WithDeletedList(base::OnceClosure then);
   void SaveDeletedList();
@@ -396,12 +432,32 @@ class PhoneSync : private ProfileDeletionObserver {
   void QaSecret(base::DictValue secret);
   base::FilePath Directory() const;
 
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
+  // The Hub of a test with two browsers (phone_sync_qa.h): changes from a file the test writes, and what the browser has, for the test to read.
+  void StartQaHub();
+  void QaHubStep();
+  void OnQaHubEdits(std::string text);
+  bool MakeQaHubEdit(const base::DictValue& edit);
+  void WriteQaHubState();
+  base::RepeatingTimer qa_hub_timer_;
+  base::ListValue qa_hub_edits_;  // read and not made yet
+  std::string qa_hub_state_;      // as last written
+  bool qa_hub_reading_ = false;
+#endif
+
   View view_;
   base::RepeatingClosureList callbacks_;
   scoped_refptr<base::SequencedTaskRunner> runner_;
   std::unique_ptr<Holder, base::OnTaskRunnerDeleter> holder_;
   base::RepeatingTimer pairing_expiry_;  // looks at the code's wall-clock deadline every five seconds until the code ends
   base::RepeatingTimer bonjour_check_;  // the responder's state, read again every ten seconds while on
+  base::RepeatingTimer bonjour_retry_;
+  bool watching_network_ = false;
+  crescent::OwnCopy code_copy_;  // the pairing code on the clipboard
+  std::string copied_code_;      // and which it was; empty for none
+#if BUILDFLAG(IS_WIN)
+  crescent::firewall::CheckGate firewall_gate_;  // which reading of the firewall counts
+#endif
   bool window_step_ = false;                     // PrepareLibraryWindow: one is being made,
   std::map<std::string, base::TimeTicks> window_after_;  // folder -> not before: one seen for the first time, or whose window could not be made
   std::set<std::string> window_settled_;         // the folders that have, had or were given a window
@@ -415,6 +471,8 @@ class PhoneSync : private ProfileDeletionObserver {
   // record says of it (profile_delete_policy.h: KnownProfiles).
   std::set<std::string> profiles_present_;
   void NoteProfilesSeen(const std::map<std::string, std::string>& seen);
+  std::set<std::string> FoldersOfAnotherAccount() const;
+  bool OwnershipKnown();  // a Hub with an account reads no Profile before it is known whose library each one holds (synced_accounts.h)
   bool profile_folders_loaded_ = false;  // publishing waits for the file to be read (and for the lists of held folders, next)
   // The folders this Hub keeps out of what it collects, applies, sends deletions of and links at demotion (held_folders.h, mac_sync_policy.h: the invariant): the pending and rejoin pairs its client
   // folder had, read with profiles.json so that `profile_folders_loaded_` means they are known. `kept_folders_` (kept-apart.json) are collected like any Profile, except the ones that hold the id of a
@@ -477,12 +535,15 @@ class PhoneSync : private ProfileDeletionObserver {
   // The other devices' open tabs the Hub's tree last showed, and what the sidebar shows of them ("On your other computers", crescent/other_computers.h): kept between rounds, projected through
   // node_ids_ after a round has adopted the Hub's Spaces, and aged by a timer.
   std::unique_ptr<crescent::OtherComputersFeed> other_feed_;
-  uint64_t hub_generation_ = 0;  // bumped each time a Hub service is opened (OnEncryptor): an apply read belongs to the one it was asked of
   // (ids.json could not be read, or is not there, while the record has things: node_ids_.lost(). Nothing is sent until RecoverLostIds has matched them with what the Hub has, docs/plans/removals-without-questions.md, 7.8.)
   crescent::sync::RescueState rescue_state_;  // when each orphan was first seen as one (in memory only: a restart waits a minute again)
   bool rescue_running_ = false;
   base::TimeTicks rescue_next_;
   std::map<std::string, std::string> qa_places_;  // QA only: where each live node of the Hub was at the last look (the trace says how many have moved since)
+  // Its generation is bumped each time a Hub service is opened (OnEncryptor: an apply read belongs to the one it was asked of) and by a rest (RestForClaim).
+  hub_claim::Gate claim_gate_;
+  bool Resting() const { return move_hold_ || claim_gate_.resting(); }  // the Hub's own rounds wait
+  void WakeAfterClaim();
   bool node_ids_loaded_ = false;
   bool ledger_reading_ = false;  // removals.json is being read
   bool node_ids_loading_ = false;

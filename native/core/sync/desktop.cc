@@ -492,7 +492,7 @@ Json DesktopHub::Open(const Bytes& scalar) {
     crypto_ = std::move(crypto);
     core_ = std::move(core);
     hub_ = std::move(hub);
-    server_ = std::make_unique<HubServer>(crypto_.get(), hub_.get(), core_.get(), config_.software, config_.events);
+    server_ = std::make_unique<HubServer>(crypto_.get(), hub_.get(), core_.get(), config_.software, config_.events, config_.hands_over);
 
     Json result = Success();
     result.Set("recoveryKitSaved", false);

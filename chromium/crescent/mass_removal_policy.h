@@ -19,6 +19,8 @@
 #include <native/core/sync/apply.h>
 #include <native/core/sync/publisher.h>
 
+#include "crescent/computer_word.h"
+
 namespace crescent::mass_removal {
 
 struct Held {
@@ -73,11 +75,11 @@ inline std::string Question(const Held& held, const std::string& who) {
   } else if (!held.main_space.empty()) {
     archive = " If a Space is among them, its pages go to the Archive of \xe2\x80\x9c" + held.main_space + "\xe2\x80\x9d.";
   }
-  return "Held: " + who + " removed " + Plural(held.removed, "page or folder", "pages and folders") + " from " + name + " since this Mac last synced. Nothing has been removed here." + archive;
+  return "Held: " + who + " removed " + Plural(held.removed, "page or folder", "pages and folders") + " from " + name + " since this " CRESCENT_COMPUTER " last synced. Nothing has been removed here." + archive;
 }
 inline std::string RemoveLabel() { return "Remove them here"; }
 inline std::string KeepLabel() { return "Keep them"; }
-inline std::string RemoveHint() { return "They are removed on this Mac too."; }
+inline std::string RemoveHint() { return "They are removed on this " CRESCENT_COMPUTER " too."; }
 inline std::string KeepHint() { return "They stay here and go back to your Hub."; }
 
 // The Profile's main Space as the snapshot lists it: the first Space under `profile` (the nodes with one parent are in the order the person sees them), nullptr when there is none.

@@ -78,11 +78,58 @@
   }
 
   const sections = [...document.querySelectorAll('.step')];
-  // A browser without sync (Windows today) has nothing to sign in for: Welcome starts at the first step that does something there, with no way back before it.
-  const SYNC_STEPS = new Set([1, 9, 10, 11, 13, 14, 15]);
-  const syncOffered = () => state.server?.syncAvailable !== false;
+  // A browser without sync has nothing to sign in for: Welcome starts at the first step that does something there, with no way back before it.
+  // One that can join a library but not host one (`joinAvailable` without `syncAvailable`) has every step but those that make a Hub or a Cloud library.
+  const SYNC_STEPS = new Set([1, 9, 10, 11, 13, 14, 15]), HOST_STEPS = new Set([10, 13, 15]);
+  const hostOffered = () => state.server?.syncAvailable !== false;
+  const syncOffered = () => hostOffered() || state.server.joinAvailable === true;
   const firstStep = () => syncOffered() ? 1 : state.server.importAvailable ? 2 : 5;
-  const reachable = step => syncOffered() || !(SYNC_STEPS.has(step) || (step < firstStep()));
+  const reachable = step => syncOffered() ? hostOffered() || !HOST_STEPS.has(step) : !(SYNC_STEPS.has(step) || step < firstStep());
+  const NO_HOSTING_TEXT = 'Sync can’t be set up from this computer yet. Set it up on a Mac first, then sign in to the same account here to join it.';
+
+  // The computer's word, on a PC with sync: the page is written for a Mac. "PC" is this computer; one that may be either (the Hub, another of the person's) is a "computer".
+  // Nobody else sees a change.
+  const PC_WORDS = [
+    [/\bHub Mac\b/g, 'Hub computer'],
+    [/\b([Tt])his Mac\b/g, '$1his PC'],
+    [/\b([Oo]ther|[Aa]nother|[Hh]ost|[Ff]irst|[Ee]ach|[Ee]ither) Mac\b/g, '$1 computer'],
+    [/\b([Yy]our|[Bb]oth|[Oo]ther|and|the) Macs\b/g, '$1 computers'],
+    [/\bA Mac is\b/g, 'A computer is'],
+    [/\bMac settings\b/g, 'computer settings'],
+    [/\b([Yy])our Mac\b/g, '$1our computer'],
+    [/\b([Tt])he Mac\b/g, '$1he computer'],
+    [/\bfor Mac\b/g, 'for Windows'],
+    [/\bmacOS default browser\b/g, 'Windows default browser'],
+  ];
+  const pcWords = text => PC_WORDS.reduce((out, [from, to]) => out.replace(from, to), text);
+  window.CrescentPcWords = pcWords;  // (tests/welcome_flow.test.mjs)
+  const WORDED = ['title', 'aria-label', 'placeholder'];
+  function reword(node) {
+    if (typeof node.data === 'string') {
+      const next = pcWords(node.data);
+      if (next !== node.data) node.textContent = next;
+      return;
+    }
+    for (const name of WORDED) {
+      const value = node.getAttribute?.(name);
+      if (value && pcWords(value) !== value) node.setAttribute(name, pcWords(value));
+    }
+    for (const child of node.childNodes) reword(child);
+  }
+  const onPc = () => navigator.platform.startsWith('Win');
+  function useComputerWords() {
+    if (onPc()) document.documentElement.classList.add('pc');
+    if (!navigator.platform.startsWith('Win') || state.server?.joinAvailable !== true) return;
+    reword(document.body);
+    // What the script writes later is worded as it arrives. (A rewritten text matches nothing, so this settles at once.)
+    if (typeof MutationObserver !== 'function') return;
+    new MutationObserver(changes => {
+      for (const change of changes) {
+        if (change.type === 'childList') for (const node of change.addedNodes) reword(node);
+        else reword(change.target);
+      }
+    }).observe(document.body, {subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: WORDED});
+  }
   function show(step, {focus = true, load = true} = {}) {
     const nextStep = TITLES[step] && reachable(step) ? step : firstStep();
     if (state.step === 9 && nextStep !== 9) stayOnHubChoices = false;
@@ -238,7 +285,7 @@
   const joiningChoice = () => ['oldHub', 'retireFailed'].includes(setupState);
   // Nothing on several devices can be set up from here: this account's Mac cannot host (noHubConflict), or this sign-in is not a computer's own (email and password: native 'computerSession').
   // The page then keeps only Just this Mac, the reason and Sign out, and the picture shows the one Mac.
-  const devicesRefused = () => noHubConflict || setupState === 'computerSession';
+  const devicesRefused = () => noHubConflict || setupState === 'computerSession' || !hostOffered();
   // The account's Hub is on this very Mac and its setup is finished (native 'initialized' is only ever a host's): Welcome was opened again on the Hub Mac.
   const hubHostHere = () => setupState === 'initialized';
   function defaultTourHost() {
@@ -410,7 +457,7 @@
     $('scene-note').hidden = !sticker;
     $('route-stage').hidden = !routeStage;
     $('import-back').hidden = state.cloudMade || state.step === 2 && !syncOffered();
-    if (!syncOffered() && firstStep() === 5) $('look-back').hidden = true;
+    $('look-back').hidden = state.lookOnly || !syncOffered() && firstStep() === 5 || state.route !== 'client' && !state.importBack;
     $('mark').hidden = preview || !!sticker || introOpen || routeStage;
     scheduleIntro();
     if (sticker) {
@@ -447,6 +494,14 @@
     if (previous && reachable(previous)) show(previous);
   }
 
+  // The way into Import (step 2). A PC cannot import from another browser yet, and the step would say only that: it goes on to Appearance, whose Back leads where Import's would.
+  const importSkipped = () => onPc() && !state.server?.importAvailable && !hubReusedNote;
+  function toImport() {
+    if (!importSkipped()) return show(2);
+    const done = afterImport(state.step);
+    state.importBack = state.cloudMade ? 0 : state.route === 'host' ? 10 : 9;
+    return done;
+  }
   const importChosen = () => state.server?.importAvailable && state.selected.size > 0;
   const selectedIds = () => state.sources.map(source => source.id).filter(id => state.selected.has(id));
   const beforeLook = () => state.route === 'client' ? 11 : state.importBack;
@@ -1410,6 +1465,8 @@
     releasePending: 'The release is pending. Check your connection, then choose Try again.',
     releaseFailed: 'Crescent Browser couldn’t safely stop this Hub. Check its status and try again.',
     initialized: 'This Mac hosts your Personal Hub. Your other Macs and phones sync with it, so keep Crescent Browser open here. Phone sync and your VPN address are in Settings › Account.',
+    // A computer the account can't link to its Hub by itself (native: MayLinkThroughAccount): the Hub's pairing code is pasted here.
+    pairingCode: 'Crescent Browser can’t connect this Mac to your Hub through your account yet. Paste a pairing code from your Hub below.',
     waiting: 'Crescent Browser is waiting for your existing Hub.',
     waitingForKit: 'On the other Mac, choose Continue on its Recovery Kit step to start syncing, or choose “I changed my mind — just use this Mac (no sync)” to free the reservation.',
     connecting: 'Crescent Browser is connecting to your existing Hub over Wi-Fi or your tailnet.',
@@ -1451,10 +1508,10 @@
   const accountsWithoutHub = new Set(['otherAccount', 'leftover']);
   // This Mac holds the Hub setup (the reservation, the Hub running): its Recovery Kit is not confirmed yet ('recoveryKit', 'kitDownloaded' after the file was written, 'kitFileError'), or the Hub is finished ('host').
   const recoveryStates = new Set(['recoveryKit', 'kitDownloaded', 'kitFileError', 'host']);
-  const clientStates = new Set(['initialized', 'waiting', 'waitingForKit', 'connecting', 'invitationEnded', 'hubDenied', 'hubOffline', 'connected', 'managed',
+  const clientStates = new Set(['initialized', 'waiting', 'waitingForKit', 'connecting', 'invitationEnded', 'hubDenied', 'hubOffline', 'connected', 'managed', 'pairingCode',
     'cloudWaiting', 'cloudError', 'cloudMoved']);
-  const lostHubStates = new Set(['waiting', 'waitingForKit', 'connecting', 'invitationEnded', 'hubDenied', 'hubOffline', 'connected']);
-  const skippableStates = new Set(['waiting', 'waitingForKit', 'connecting', 'invitationEnded', 'hubDenied', 'hubOffline', 'cloudWaiting', 'cloudError', 'cloudMoved']);
+  const lostHubStates = new Set(['waiting', 'waitingForKit', 'connecting', 'invitationEnded', 'hubDenied', 'hubOffline', 'connected', 'pairingCode']);
+  const skippableStates = new Set(['waiting', 'waitingForKit', 'connecting', 'invitationEnded', 'hubDenied', 'hubOffline', 'cloudWaiting', 'cloudError', 'cloudMoved', 'pairingCode']);
   // This Mac may go on to its own settings (Privacy) only once its Hub is here.
   // Nothing in those steps is synced yet, so they belong to this Mac, but walking through them while the Hub is
   // still being set up or reached would be busywork: the wait itself offers only Check again and Sign out of this account.
@@ -1545,6 +1602,7 @@
   const CLIENT_RETRY_TEXT = $('client-retry').textContent;
   const CLIENT_NOTE = $('client-per-mac-note').textContent, SIGNOUT_HINT = $('client-signout-hint').textContent;
   const JOINED_SILENT_TEXT = 'This Mac has already joined your Hub, so you can go on. It syncs again by itself when your other Mac is awake with Crescent Browser open.';
+  const PAIR_CODE_REFUSED_TEXT = 'That code didn’t connect this Mac. A code works once, for ten minutes, and your Hub has to be reachable from here. Get a new one and try again.';
   // The "starting your Hub" loader shows no buttons while a normal start runs. After this long it
   // offers Try again and Use just this Mac; a start that reports an error offers them at once.
   const HUB_START_PATIENCE_MS = 25000;
@@ -1805,8 +1863,10 @@
 
   // What the page says when the Hub could not start. macOS refusing the Keychain (the Hub's keys are sealed in it) is the common one, and the way out is a prompt the person answers on the next try.
   const KEYCHAIN_REFUSED = 'macOS didn’t let Crescent use the Keychain. Choose Try again, and when macOS asks, enter your Mac login password and choose Always Allow.';
+  // (Windows protects the keys itself: nothing is asked.)
+  const DPAPI_REFUSED = 'Windows didn’t let Crescent protect the sync keys just now. Choose Try again. If it keeps happening, restart this PC.';
   function hubStartText(result) {
-    return result.hubError === 'SECRETS_UNAVAILABLE' ? KEYCHAIN_REFUSED : result.message || 'Crescent Browser couldn’t start the Personal Hub.';
+    return result.hubError === 'SECRETS_UNAVAILABLE' ? (navigator.platform.startsWith('Win') ? DPAPI_REFUSED : KEYCHAIN_REFUSED) : result.message || 'Crescent Browser couldn’t start the Personal Hub.';
   }
   // "Use just this Mac" on that page: the person leaves at once, onto the same way on as "Just this Mac" (Import). Giving the Hub reservation back is tried
   // in the background and is never waited for: if it cannot be done (the Keychain that refused the Hub also seals what giving it back reads, or the account service does not answer),
@@ -1838,7 +1898,7 @@
   // Just this Mac (and the account-only ways of it): straight on to Import. There is nothing in between; Back from Import returns to page 2.
   function goLocal(route) {
     state.route = route;
-    show(2);
+    toImport();
   }
 
   function showSetupPending(message) {
@@ -1868,9 +1928,11 @@
   const OLD_HUB_FREE_NOTE = 'Your earlier Hub is still on this Mac. Continuing free reconnects that same Hub to your account: its paired phones stay, and if you saved its Recovery Kit you won’t be asked for it again.';
   const planIds = () => Object.keys(CLOUD_PRICING.plans);
   const widestPlan = () => Math.max(...Object.values(CLOUD_PRICING.plans).map(plan => plan.devices));
+  // A PC is sold no Crescent Cloud plan yet (native: MayBuyCloudPlan): page 2 offers it the Hub alone.
+  const plansSold = () => state.server?.cloudPlansSold !== false;
   // The plans that fit this many devices: Free always, each Crescent Cloud plan that covers them (plan.devices is the most it covers).
   function plansFor(count) {
-    return ['free', ...Object.entries(CLOUD_PRICING.plans).filter(([, plan]) => count <= plan.devices).map(([id]) => id)];
+    return ['free', ...(plansSold() ? Object.entries(CLOUD_PRICING.plans).filter(([, plan]) => count <= plan.devices).map(([id]) => id) : [])];
   }
 
   function buildPlanCards() {
@@ -1939,7 +2001,7 @@
       button.disabled = goDisabled;
     }
     // Above what the Crescent Cloud plans cover, only Free is left, and the page says why.
-    const beyond = fit.length === 1;
+    const beyond = plansSold() && fit.length === 1;
     $('plan-limit').textContent = `Crescent Cloud plans cover up to ${widestPlan()} devices.`;
     $('plan-limit').hidden = !beyond;
     const names = fit.map(choiceName);
@@ -2011,7 +2073,8 @@
       : ['choose', 'clientOnly', 'local', 'loading', 'computerSession'].includes(setupState) || holdsHub || noHubConflict ? 'choose' : 'wait';
     hubMode = mode;
     if (oldHubChoice !== oldHubShown) { oldHubShown = oldHubChoice; renderScene(); }
-    $('hub-status').textContent = message || (mode === 'choose' && hubWentAway ? 'The Hub on your other Mac was undone, so this Mac needs a new choice.'
+    $('hub-status').textContent = message || (mode === 'choose' && !hostOffered() ? NO_HOSTING_TEXT
+      : mode === 'choose' && hubWentAway ? 'The Hub on your other Mac was undone, so this Mac needs a new choice.'
       : holdsHub && !canReleaseHub ? 'Your Personal Hub is already set up on this Mac, so it can’t go back to just this Mac here. Continue with Self-host to keep it.' : '');
     $('use-choices').hidden = mode !== 'choose';
     $('use-devices').hidden = devicesRefused();
@@ -2557,7 +2620,8 @@
     const pastKit = setupState === 'host' && !stayOnHubChoices && [1, 13].includes(requestStep);
     if (pastKit) {
       state.route = 'host';
-      destination = 2;
+      destination = importSkipped() ? 5 : 2;
+      if (destination === 5) state.importBack = 10;
     }
     // The same Hub did not start by itself: that is the loader's page (Try again), not the Hub choices (they would ask the person to claim again).
     const finishedStartFailed = setupState === 'hostError' && result.hubFinished === true && !stayOnHubChoices && requestStep !== 13;
@@ -2619,6 +2683,8 @@
     // account on the Hub computer may sign out (the other keeps the Hub), so hostsHub alone does not hide the button.
     $('setup-signout').hidden = result.signOutBlocked === true ||
       (!['conflict', 'unavailable', 'changed', 'rejoinFailed'].includes(setupState) && !(setupState === 'conflict' && refusalsWithoutRetry.has(result.conflict)));
+    // A PC needs no account: before signing in it may be used on its own. (A Mac's page 1 only signs in.)
+    $('setup-local').hidden = !(setupState === 'guest' && navigator.platform.startsWith('Win'));
     renderAccountOptions();
 
     renderHubChoices(message);
@@ -2636,7 +2702,7 @@
     $('kit-continue').dataset.saved = String(!!result.recoveryKitSaved);
     if (action === 'confirmKit' && result.recoveryKitSaved && state.step === 10) {
       state.route = 'host';
-      show(2);
+      toImport();
       return;
     }
 
@@ -2657,11 +2723,13 @@
       : initialized ? 'Your Hub is on this Mac.'
       : managed ? 'Your account uses Crescent Cloud.' : asking ? 'Allow this Mac on your Hub.' : setupState === 'connecting' ? 'Connecting to your Hub.'
       : setupState === 'hubDenied' ? 'Your Hub didn’t allow this Mac.'
+      : setupState === 'pairingCode' ? 'Connect this Mac to your Hub.'
       : setupState === 'waitingForKit' ? 'Waiting for Hub setup.' : 'Waiting for your Hub.';
     $('eyebrow-11').textContent = initialized ? 'Sync · this Mac' : 'Sync · another Mac';
     $('client-message').textContent = silent ? JOINED_SILENT_TEXT : checking ? 'Crescent Browser is checking that your Hub answers.'
       : joinedClient && answering ? setupMessages.connected
-      : asking ? `A window opened on the computer that is your Hub. Check that it shows ${result.checkNumber}, then choose Allow there.` : status || message;
+      : asking ? `A window opened on the computer that is your Hub. Check that it shows ${result.checkNumber}, then choose Allow there.`
+      : setupState === 'pairingCode' && result.codeRefused ? PAIR_CODE_REFUSED_TEXT : status || message;
     $('client-retry').textContent = setupState === 'hubDenied' ? 'Ask again' : CLIENT_RETRY_TEXT;
     clientHubHere = hubHereStates.has(setupState) || joinedClient || (clientHubHere && setupState === 'connecting');
     if (setupHosted) {
@@ -2680,8 +2748,12 @@
     renderMacSync(result.macSync, joinedClient || connected);
     $('client-continue').hidden = !clientHubHere;
     $('client-per-mac-note').hidden = !(clientHubHere && !initialized && !managed);
-    $('client-network').hidden = setupHosted || answering || initialized || managed;
-    $('client-retry').hidden = answering || initialized || managed;
+    const pairing = setupState === 'pairingCode';
+    $('pair-code').hidden = !pairing;
+    if (!pairing) $('pair-code-text').value = '';
+    $('client-network').hidden = setupHosted || answering || initialized || managed || pairing;
+    // (Waiting changes nothing while a code is asked for: there is no Check again.)
+    $('client-retry').hidden = answering || initialized || managed || pairing;
     // An account that has a Hub: this Mac reaches it to finish Welcome (2026-12-06; there is no way on without it here). While it is still connecting for the first time, or the Hub has not
     // answered yet, the other way forward is signing out of the account, which keeps everything on this Mac and uses it on its own. A Mac that has already joined goes on with its Hub's library, and
     // the Hub syncs again by itself, so it has no need to.
@@ -2710,7 +2782,7 @@
     if ([10, 11].includes(state.step)) refreshRoute('describe', route.provider);
     if (runQueuedSetup()) return;
     showSetupPending('');
-    if ((state.step === 11 && setupState === 'unavailable') || ['loading', 'choose', 'oldHub', 'starting', 'waiting', 'waitingForKit', 'connecting', 'hubOffline', 'connected', 'cloudWaiting', 'cloudError', 'recoveryKit', 'kitCopied', 'kitFileSaved', 'kitFileError', 'host'].includes(setupState)) {
+    if ((state.step === 11 && setupState === 'unavailable') || ['loading', 'choose', 'oldHub', 'starting', 'waiting', 'waitingForKit', 'connecting', 'hubOffline', 'pairingCode', 'connected', 'cloudWaiting', 'cloudError', 'recoveryKit', 'kitCopied', 'kitFileSaved', 'kitFileError', 'host'].includes(setupState)) {
       setupTimer = setTimeout(updateSetup, setupState === 'loading' ? 250 : state.step === 13 ? 1000 : 5000);
     }
   }
@@ -2734,10 +2806,18 @@
   $('kit-show').addEventListener('click', () => { if (kitFile) send('accountSetup', 'showKit').catch(() => {}); });
   // Continue: the kit is downloaded first if it was not in this visit, then confirmed, then Import. The Hub that is finished already (its kit was saved before) just goes on.
   $('kit-continue').addEventListener('click', event => {
-    if ($('kit-continue').dataset.saved === 'true') { state.route = 'host'; show(2); return; }
+    if ($('kit-continue').dataset.saved === 'true') { state.route = 'host'; toImport(); return; }
     queueSetup({control: event.currentTarget, action: kitFile ? 'confirmKit' : 'downloadKit', args: [], step: state.step, thenConfirm: !kitFile});
   });
   $('hub-endpoint').addEventListener('input', () => { routeEdited = true; });
+  // The Hub's pairing code is a secret for ten minutes: it goes to the browser and leaves the page.
+  $('pair-code').addEventListener('submit', event => {
+    event.preventDefault();
+    const code = $('pair-code-text').value.trim();
+    if (setupState !== 'pairingCode' || !code || activeSetup?.control) return;
+    $('pair-code-text').value = '';
+    requestSetup($('pair-code-join'), 'pairCode', code);
+  });
   $('hub-route').addEventListener('submit', event => {
     event.preventDefault();
     routeEdited = true;
@@ -3254,7 +3334,7 @@
       // Native lets the Mac that made the library import into it (MayImportHere).
       state.route = 'local';
       state.cloudMade = true;
-      show(2);
+      toImport();
       return;
     }
     cloudSetup.problem = result.hostedProblem || (result.state === 'conflict'
@@ -3373,6 +3453,7 @@
     'cloud-reopen': () => { if (state.step === 15) startCheckout(); },
     'cloud-self-host': () => { if (state.step === 15) preferSelfHosting(); },
     'sign-out': button => { if (!button.hidden) requestSetup(button, 'signOut'); },
+    'skip-account': button => { if (state.step === 1 && setupState === 'guest' && !button.hidden && !authPending()) goLocal('local'); },
     retry: button => requestSetup(button, ['invitationEnded', 'hubDenied'].includes(setupState) ? 'retryEnrollment'
       : setupState === 'unavailable' || setupState === 'rejoinFailed' ? 'lookup' : 'retry'),
     'browse-local': button => {
@@ -3493,6 +3574,7 @@
     state.server = await send('getState').catch(() => null);
     setSocialProviders(state.server?.socialProviders || []);
     root.classList.toggle('mac-standalone', !!state.server?.standalone && navigator.platform.startsWith('Mac'));
+    useComputerWords();
     applyMode(state.server?.mode || 'spectrum');
     state.theme = state.server?.theme || 'prism';
     state.themeOptions = state.server?.themeOptions || {};

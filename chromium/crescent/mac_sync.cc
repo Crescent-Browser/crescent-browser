@@ -4,8 +4,6 @@
 #include "crescent/look_sync_browser.h"
 #include "crescent/site_icon_sync.h"
 
-#include <sys/stat.h>
-
 #include <algorithm>
 #include <array>
 #include <iterator>
@@ -33,7 +31,15 @@
 #include "base/strings/stringprintf.h"
 #include "base/uuid.h"
 #include "build/build_config.h"
+#if BUILDFLAG(IS_WIN)
+#include <windows.h>
+#else
+#include <sys/stat.h>
+#endif
 #include "chrome/browser/browser_process.h"
+#if BUILDFLAG(IS_WIN)
+#include "chrome/browser/net/system_network_context_manager.h"
+#endif
 #include "chrome/browser/profiles/nuke_profile_directory_utils.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/profiles/profile_attributes_entry.h"
@@ -55,6 +61,8 @@
 #include "crescent/prefs_on_disk.h"
 #include "crescent/removal_ledger.h"
 #include "crescent/removal_prefs.h"
+#include "crescent/replica_slots_prefs.h"
+#include "crescent/synced_accounts.h"
 #include "chrome/browser/ui/chrome_pages.h"
 #include "chrome/browser/ui/startup/startup_tab.h"
 #include "chrome/browser/ui/startup/startup_tab_provider.h"
@@ -65,7 +73,9 @@
 #include "url/gurl.h"
 #include "crescent/change_origin.h"
 #include "crescent/cloud_account.h"
+#include "crescent/computer_word.h"
 #include "crescent/cloud_account_policy.h"
+#include "crescent/cloud_endpoints.h"
 #include "crescent/appearance.h"
 #include "crescent/crescent_export_writer.h"
 #include "crescent/desktop_sync_join.h"
@@ -87,6 +97,8 @@
 #include "crescent/profile_id_file.h"
 #include "crescent/profile_id_service.h"
 #include "crescent/quick_window.h"
+#include "crescent/sync_qa_folder.h"
+#include "crescent/sync_qa_run.h"
 #include "crescent/sync_replica_service.h"
 #include "crescent/window_pins.h"
 #include "crescent/workspace_prefs.h"
@@ -129,12 +141,24 @@ int64_t NowMs() {
 }
 
 bool QaOn() {
-#if BUILDFLAG(IS_MAC) && !defined(OFFICIAL_BUILD)
-  const auto* command_line = base::CommandLine::ForCurrentProcess();
-  return command_line->HasSwitch("use-mock-keychain") && command_line->HasSwitch(kQaSwitch);
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
+  return SyncQaRun(kQaSwitch);
 #else
   return false;
 #endif
+}
+
+// Asked each time, also when the edits arrive: the pairing may be another one by then (mac_sync_policy.h: MayEditForTest).
+bool QaLibraryOpen() {
+  std::string run_origin;
+#if BUILDFLAG(IS_WIN) && !defined(OFFICIAL_BUILD)
+  constexpr char kSyncOriginSwitch[] = "crescent-sync-origin-qa";
+  if (SyncQaRun(kSyncOriginSwitch)) {
+    const GURL test(base::CommandLine::ForCurrentProcess()->GetSwitchValueASCII(kSyncOriginSwitch));
+    if (cloud::IsTestSyncEndpoint(test)) run_origin = test.spec();
+  }
+#endif
+  return MayEditForTest(DesktopSyncJoin::Get()->QaTestHub(), DesktopSyncJoin::Get()->hosted_origin().possibly_invalid_spec(), run_origin);
 }
 
 // The window that was most recently in front among the normal windows of regular Profiles (not private, not Guest), for a new Profile to take; null when there is none.
@@ -170,11 +194,15 @@ bool WriteWhole(const base::FilePath& file, const std::string& text) {
 }
 
 // The marker a reserved Profile folder carries (first_pull_policy.h: ReservationMarker, profile_id_file.h: kReservationFile): written when the folder is claimed, read when a retry decides whether the folder is ours.
-// Makes `path` and fails when it already exists: the directory is created by mkdir itself (EEXIST is the answer for one that is there), never by "check, then create", so that two claims of the same name (this
+// Makes `path` and fails when it already exists: the directory is created by mkdir (Windows: CreateDirectoryW) itself, which fails for one that is there, never by "check, then create", so that two claims of the same name (this
 // browser's other task, another install's) cannot both win.
 bool MakeNewDirectory(const base::FilePath& path) {
   if (!base::CreateDirectory(path.DirName())) return false;
+#if BUILDFLAG(IS_WIN)
+  return ::CreateDirectoryW(path.value().c_str(), nullptr) != 0;  // (the rights of a Profile folder are those it inherits, as for any Profile)
+#else
   return ::mkdir(path.value().c_str(), 0700) == 0;
+#endif
 }
 // The Hub Profile id the reservation marker in `path` names, nullopt when there is none or it is not ours (blocking).
 std::optional<std::string> ReservationOwnerOf(const base::FilePath& path) {
@@ -237,6 +265,13 @@ ProfileFacts FactsOf(Profile* profile) {
   const base::DictValue& registry = prefs->GetDict(kWorkspaceRegistryPref);
   facts.registry_valid = registry.empty() || IsValidWorkspaceRegistry(registry);
   facts.has_import_library = !prefs->GetDict(kImportedLibraryPref).empty();
+  // A Space the person renamed or gave an icon or a look is theirs: joining asks before the Hub's Space can take its place (and backs the Profile up).
+  if (const base::ListValue* spaces = facts.registry_valid ? registry.FindList("spaces") : nullptr) {
+    for (const base::Value& space : *spaces) {
+      const base::DictValue& record = space.GetDict();
+      if (!IsDraftSpaceRecord(record) && !IsUntouchedSpaceRecord(record)) facts.space_customized = true;
+    }
+  }
   const std::set<std::string> only = {profile->GetPath().BaseName().AsUTF8Unsafe()};
   const sync::PublishSnapshot snapshot = phone_sync::CollectPublishSnapshot(nullptr, nullptr, &only, nullptr);
   std::string id;
@@ -277,6 +312,30 @@ bool IsEmptied(Profile* profile) {
 
 std::string FolderOf(Profile* profile) {
   return profile->GetPath().BaseName().AsUTF8Unsafe();
+}
+
+// The Profile in `folder` syncs the library of the account whose pairing is open: written down for the next account that signs in here (kSyncedAccountsPref).
+void NoteSynced(const std::string& folder) {
+  auto* local = g_browser_process ? g_browser_process->local_state() : nullptr;
+  const std::string& account = DesktopSyncJoin::Get()->account_owner();
+  if (!local || account.empty() || folder.empty()) return;
+  MacSync::Get()->WriteSyncedAccounts({{folder, account}}, /*linked=*/true);
+}
+
+bool SyncedFor(const std::string& folder) {
+  auto* local = g_browser_process ? g_browser_process->local_state() : nullptr;
+  return local && local->GetDict(kSyncedAccountsPref).FindString(folder);
+}
+
+void ForgetSynced(const std::string& folder) {
+  auto* local = g_browser_process ? g_browser_process->local_state() : nullptr;
+  if (!local) return;
+  base::DictValue all = local->GetDict(kSyncedAccountsPref).Clone();
+  if (all.Remove(folder)) local->SetDict(kSyncedAccountsPref, std::move(all));
+}
+
+bool HoldsAnotherAccounts(const std::string& folder) {
+  return HoldsAnotherAccountsLibrary(MacSync::Get()->SyncedAccountOf(folder), DesktopSyncJoin::Get()->account_owner());
 }
 
 // Whether a regular Profile of this browser other than the one in `folder` already holds `id` as its Hub id (as its pref says: nothing is made). Two Profiles here never hold one id.
@@ -401,6 +460,7 @@ struct MacSync::Round {
   std::string pending_link_folder;  // a link made from the pending list: it comes off the list once it is made
   // The link under way: what to put back if it does not complete (the Profile's own sync id, which the link replaces with the Hub Profile's before anything is committed).
   std::string link_folder, link_old_id, link_remote;
+  bool link_noted = false;  // this link is the first thing written down of whose library the folder holds
   bool link_task_asked = false;  // the replica's link task was posted (it may be running, or have run)
   bool link_settled = false;     // the link's task answered (FinishLink): the id stays or went back, and nothing of this round is left to undo
   bool first_join_done = false;
@@ -792,6 +852,7 @@ void MacSync::TakeOtherMembers(uint64_t asked_under, ReadResult& read) {
 void MacSync::Start() {
   if (started_) return;
   started_ = true;
+  LearnSyncedAccounts();
   timer_.Start(FROM_HERE, base::Milliseconds(kLookEveryMs), base::BindRepeating(&MacSync::Tick, base::Unretained(this)));
   sweep_due_ms_ = base::Time::Now().InMillisecondsSinceUnixEpoch() + kSweepAfterStartMs;
   share_subscription_ = phone_sync::ShareStore::Get()->Subscribe(base::BindRepeating(&MacSync::OnShareChanged, base::Unretained(this)));
@@ -808,6 +869,90 @@ void MacSync::Start() {
   // Wake sources besides the interval and the Hub's long poll: the network changed (Wi-Fi to a tailnet, a cable), and the Mac woke from sleep.
   net::NetworkChangeNotifier::AddNetworkChangeObserver(this);
   base::PowerMonitor::GetInstance()->AddPowerSuspendObserver(this);
+}
+
+// Which account's library each Profile synced, from what is on this computer (synced_accounts.h): once a start. Until it is written down no round runs and no Profile is added
+// to a library, so that nothing is linked without knowing whose pages a Profile holds. The saved pairings' replicas are asked for their links first: a link may be in no file.
+// What a look could not read is held (never written down: synced_accounts.h) and looked at again a little later; after the last look what is held stays held until the browser quits.
+void MacSync::LearnSyncedAccounts() {
+  auto* local = g_browser_process ? g_browser_process->local_state() : nullptr;
+  base::FilePath user_data;
+  if (synced_accounts_known_ || learning_synced_accounts_ || !local || !base::PathService::Get(chrome::DIR_USER_DATA, &user_data)) return;
+  learning_synced_accounts_ = true;
+  SavedPairings pairings = PairingsIn(local->GetDict(kAccountReplicasPref), cloud::ReadLegacy(local), local->GetString(kHubOwnerPref));
+  // (a saved pairing that is found set aside is asked for its links like the others)
+  base::ThreadPool::PostTaskAndReplyWithResult(
+      FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_VISIBLE, base::TaskShutdownBehavior::CONTINUE_ON_SHUTDOWN},
+      base::BindOnce(&WithSetAsidePairings, user_data, std::move(pairings)), base::BindOnce(&MacSync::ReadLinksForScan, weak_.GetWeakPtr(), user_data));
+}
+
+void MacSync::ReadLinksForScan(base::FilePath user_data, SavedPairings pairings) {
+  std::vector<std::string> folders;
+  for (const auto& [folder, account] : pairings.clients) folders.push_back(folder);
+  if (folders.empty()) {
+    ScanSyncedAccountsNow(std::move(user_data), std::move(pairings), SavedLinks());
+    return;
+  }
+  DesktopSyncJoin::Get()->ReadSavedLinks(std::move(folders), base::BindOnce(&MacSync::ScanSyncedAccountsNow, weak_.GetWeakPtr(), std::move(user_data), std::move(pairings)));
+}
+
+void MacSync::ScanSyncedAccountsNow(base::FilePath user_data, SavedPairings pairings, SavedLinks links) {
+  base::ThreadPool::PostTaskAndReplyWithResult(
+      FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_VISIBLE, base::TaskShutdownBehavior::CONTINUE_ON_SHUTDOWN},
+      base::BindOnce(&ScanSyncedAccounts, std::move(user_data), std::move(pairings), std::move(links)), base::BindOnce(&MacSync::OnSyncedAccountsRead, weak_.GetWeakPtr()));
+}
+
+void MacSync::OnSyncedAccountsRead(SyncedScan scan) {
+  auto* local = g_browser_process ? g_browser_process->local_state() : nullptr;
+  if (!local) {
+    learning_synced_accounts_ = false;
+    return;
+  }
+  unsettled_accounts_ = std::move(scan.unsettled);
+  if (WriteSyncedAccounts(scan.found, /*linked=*/false)) local->CommitPendingWrite();
+  if (!scan.complete && synced_account_looks_ < 2) {
+    // (a file held open by another program, or a replica still being closed: a moment later)
+    base::SequencedTaskRunner::GetCurrentDefault()->PostDelayedTask(FROM_HERE, base::BindOnce([](base::WeakPtr<MacSync> self) {
+      if (!self) return;
+      self->learning_synced_accounts_ = false;
+      self->LearnSyncedAccounts();
+    }, weak_.GetWeakPtr()), base::Seconds(++synced_account_looks_ == 1 ? 2 : 8));
+    return;
+  }
+  if (!scan.complete) LOG(WARNING) << "mac sync: not every sync file here can be read; Profiles they might name are kept apart from other accounts";
+  learning_synced_accounts_ = false;
+  synced_accounts_known_ = true;
+}
+
+std::set<std::string> MacSync::FoldersKeptFromHub(const std::set<std::string>& published) const {
+  auto* local = g_browser_process ? g_browser_process->local_state() : nullptr;
+  if (!local) return {};
+  return mac_sync::FoldersKeptFromHub(local->GetDict(kSyncedAccountsPref), unsettled_accounts_, local->GetString(kHubOwnerPref), published);
+}
+
+void MacSync::NoteHubRead(const std::map<std::string, std::string>& id_folders) {
+  auto* local = g_browser_process ? g_browser_process->local_state() : nullptr;
+  const std::string owner = local ? local->GetString(kHubOwnerPref) : std::string();
+  if (owner.empty() || !synced_accounts_known_) return;
+  std::map<std::string, std::string> read;
+  for (const auto& [id, folder] : id_folders) read[folder] = owner;
+  WriteSyncedAccounts(read, /*linked=*/false);  // (an owner already named stays)
+}
+
+bool MacSync::WriteSyncedAccounts(const std::map<std::string, std::string>& found, bool linked) {
+  auto* local = g_browser_process ? g_browser_process->local_state() : nullptr;
+  if (!local) return false;
+  base::DictValue all = local->GetDict(kSyncedAccountsPref).Clone();
+  if (!FillSyncedAccounts(&all, found, unsettled_accounts_, linked)) return false;
+  local->SetDict(kSyncedAccountsPref, std::move(all));
+  return true;
+}
+
+std::string MacSync::SyncedAccountOf(const std::string& folder) const {
+  auto* local = g_browser_process ? g_browser_process->local_state() : nullptr;
+  if (const std::string* synced = local ? local->GetDict(kSyncedAccountsPref).FindString(folder) : nullptr) return *synced;
+  const auto held = unsettled_accounts_.find(folder);
+  return held == unsettled_accounts_.end() ? std::string() : held->second;
 }
 
 void MacSync::OnNetworkChanged(net::NetworkChangeNotifier::ConnectionType type) {
@@ -928,7 +1073,11 @@ void MacSync::OnHostedWatchPrepared(
   }
   hosted_watch_ = std::make_unique<HostedWatchSocket>(
       origin, std::move(*request),
-      base::BindRepeating(&MacSync::OnHostedWatchEvent, weak_.GetWeakPtr(), generation));
+      base::BindRepeating(&MacSync::OnHostedWatchEvent, weak_.GetWeakPtr(), generation)
+#if BUILDFLAG(IS_WIN)
+      , g_browser_process->system_network_context_manager()->GetContext()
+#endif
+  );
   hosted_watch_timer_.Start(FROM_HERE, base::Seconds(10),
       base::BindOnce(&MacSync::RetryHostedWatch, weak_.GetWeakPtr(), generation));
 }
@@ -1120,6 +1269,11 @@ ForgetOutcome OwnTabsTask(phone_sync::OwnTabsAction action, std::set<std::string
 }
 }  // namespace
 
+void MacSync::StopForSignOut() {
+  if (round_) EndRound(round_->id, false);
+  StopHostedWatch();  // (after the round: ending it must not queue a tick for the socket that goes)
+}
+
 void MacSync::ForgetBeforeSignOut(base::OnceClosure done) {
   // (Whether or not sharing is on: a computer that is signed out is not there for the others to look at.)
   auto [for_reply, for_failure] = base::SplitOnceCallback(std::move(done));
@@ -1194,6 +1348,7 @@ Profile* MacSync::SignedInProfile() const {
 
 bool MacSync::Eligible(Profile** candidate) const {
   auto* join = DesktopSyncJoin::Get();
+  if (join->publishing_held()) return false;  // a sign-out is under way
   const auto replica = join->view();
   Eligibility e;
   e.qa = DesktopSyncJoin::QaEnabled();
@@ -1328,7 +1483,7 @@ void MacSync::OnSwept(std::string answer) {
 }
 
 void MacSync::StartRound(RoundReason kind) {
-  if (round_) return;
+  if (round_ || !synced_accounts_known_) return;  // (LearnSyncedAccounts: a few files read at the start)
   round_ = std::make_unique<Round>();
   round_->id = ++round_counter_;
   round_->pairing = pairing_generation_;
@@ -1454,6 +1609,7 @@ void MacSync::OnRead(uint64_t id, ReadResult read) {
   links_ = read.links;
   NoteLinksToIdService();
   view_.linked = !links_.empty();
+  for (const auto& [folder, remote] : links_) NoteSynced(folder);
   // The other computers' open tabs: kept as read, a read of another vault replaces them, and they are shown through the ids as they are now (the ones of the last round; a Space this round
   // adopts is mapped, and shown, when the round has installed its ids: SendStep).
   if (!read.vault.empty() && read.vault != other_vault_) {
@@ -1697,13 +1853,13 @@ void MacSync::OnReleased(uint64_t id, std::string folder, std::string remote, bo
 
 // The person keeps being told until they dismiss it which Spaces went, and where their pages are (the Archive of the Profile's main Space: owner decision 2026-12-06).
 void MacSync::TellSpacesGone(const mass_removal::SpacesGone& gone) {
-  AddNotice(SpacesRemoved(gone.Text(view_.hub_name.empty() ? std::string("your Hub Mac") : view_.hub_name, &SpaceNameNow)));
+  AddNotice(SpacesRemoved(gone.Text(view_.hub_name.empty() ? std::string("your " CRESCENT_HUB_COMPUTER) : view_.hub_name, &SpaceNameNow)));
 }
 
 void MacSync::AddNotice(Notice notice) {
   if (DesktopSyncJoin::Get()->view().hosted) {
     // The notices are written for a Hub; on Crescent Cloud the library is there.
-    base::ReplaceSubstringsAfterOffset(&notice.text, 0, "your Hub Mac", "your first Mac");
+    base::ReplaceSubstringsAfterOffset(&notice.text, 0, "your " CRESCENT_HUB_COMPUTER, "your first " CRESCENT_PEER);
     base::ReplaceSubstringsAfterOffset(&notice.text, 0, "your Hub", "Crescent Cloud");
   }
   view_.notices = ::crescent::mac_sync::AddNotice(view_.notices, std::move(notice));
@@ -1783,7 +1939,7 @@ void MacSync::WriteLibraryMemory(const LibraryMemory& memory) {
 MacSync::LibraryWork MacSync::LibraryWorkNow() {
   LibraryWork work;
   auto* manager = g_browser_process ? g_browser_process->profile_manager() : nullptr;
-  if (!manager) return work;
+  if (!manager || !synced_accounts_known_) return work;
   const auto replica = DesktopSyncJoin::Get()->view();
   const int64_t now = NowMs();
   const auto rests = [&](const std::string& key) {
@@ -1829,6 +1985,9 @@ MacSync::LibraryWork MacSync::LibraryWorkNow() {
     WriteLibraryMemory(memory);
   }
   held.merge(managed);
+  for (const std::string& folder : folders) {
+    if (HoldsAnotherAccounts(folder)) held.insert(folder);  // (never put into this account's library by itself)
+  }
   for (const std::string& folder : folders) {
     if (rests(folder)) held.insert(folder);
   }
@@ -2165,6 +2324,7 @@ ProfileAccountLine MacSync::AccountLineFor(Profile* profile) const {
   facts.hub_mac = account->IsOnboardingHost();
   facts.joined_mac = !facts.hub_mac && (account->HasAccountReplica() || account->SavedReplicaOwner() == cloud::ReplicaOwner::kThisAccount);
   facts.linked = IsLinkedProfile(profile);
+  facts.kept_from_hub = facts.hub_mac && phone_sync::PhoneSync::Get()->KeptFromHub(FolderOf(profile));
   return AccountLineOf(facts);
 }
 
@@ -2277,11 +2437,11 @@ void MacSync::DoLinkStep(uint64_t id) {
   view_.own_spaces = static_cast<int>(facts.spaces);
   view_.own_pins = static_cast<int>(facts.pins + facts.favorites);
   // The Hub Profile it would be linked to must be live on the Hub.
-  const auto hub_profile = r.hub.find(remote);
-  const bool hub_has_profile = hub_profile != r.hub.end() && hub_profile->second.type == "profile" && hub_profile->second.parent == "root";
-  const Choice choice = via_pending ? Choice::kMerge : choice_;
-  const LinkStep step = NextLinkStep(/*already_linked=*/false, hub_mac_known_absent_ && !via_pending, !remote.empty() && (via_pending || !hub_mac_known_absent_), readable, starter || via_pending,
-                                     HasOwnLibrary(facts), choice);
+  const bool hub_has_profile = IsLiveHubProfile(r.hub, remote);
+  const bool another = !starter && profile == SignedInProfile() && HoldsAnotherAccounts(FolderOf(profile));
+  const Choice choice = via_pending && !another ? Choice::kMerge : choice_;
+  const LinkStep step = NextLinkStep(/*already_linked=*/false, hub_mac_known_absent_ && !via_pending, !remote.empty() && (via_pending || !hub_mac_known_absent_), readable, starter || (via_pending && !another),
+                                     HasOwnLibrary(facts), choice, another);
   if (via_pending) {
     Qa(base::DictValue().Set("event", "link-decide").Set("step", static_cast<int>(step)).Set("starter", starter).Set("readable", readable).Set("spaces", static_cast<int>(facts.spaces))
            .Set("folders", static_cast<int>(facts.folders)).Set("pins", static_cast<int>(facts.pins)).Set("hubHasProfile", hub_has_profile));
@@ -2379,7 +2539,7 @@ void MacSync::DoLinkStep(uint64_t id) {
               }
               self->round_->export_done = true;
               self->AddNotice({"export-before-merge:" + folder,
-                               "Before this Mac joined your Hub, its Spaces and pins were saved to " + file + ". To bring them back, use Settings > Profiles > Import from Browser, source Crescent."});
+                               "Before this " CRESCENT_COMPUTER " joined your Hub, its Spaces and pins were saved to " + file + ". To bring them back, use Settings > Profiles > Import from Browser, source Crescent."});
               self->DoLinkStep(id);
             },
             weak_.GetWeakPtr(), id, FolderOf(profile), file.AsUTF8Unsafe()));
@@ -2391,6 +2551,9 @@ void MacSync::DoLinkStep(uint64_t id) {
   r.link_folder = FolderOf(profile);
   r.link_old_id = old_id;
   r.link_remote = remote;
+  // Whose library is about to come into this Profile is written down first; it goes again if the link does not complete and nothing was written for the folder before.
+  r.link_noted = !SyncedFor(r.link_folder);
+  NoteSynced(r.link_folder);
   if (old_id != remote) prefs->SetString(kProfileSyncIdPref, remote);
   // A Hub Profile with no Space (its last one was deleted on another computer) stays with none: the starter's own first Space is a stand-in that is not sent (StarterSpaceIsStandIn).
   bool hub_has_a_space = false;
@@ -2450,7 +2613,10 @@ void MacSync::DoLinkStep(uint64_t id) {
           else self->round_->link_task_asked = true;
         },
         weak, id, std::move(record), std::move(folder), std::move(remote), std::move(pending_folder));
-    profile->GetPrefs()->CommitPendingWrite(std::move(commit));
+    auto both = base::BarrierClosure(2, std::move(commit));  // the Profile's id, and whose library it takes
+    profile->GetPrefs()->CommitPendingWrite(both);
+    if (auto* local = g_browser_process ? g_browser_process->local_state() : nullptr) local->CommitPendingWrite(both);
+    else both.Run();
   };
   auto next = base::BindOnce(after_ids, weak_.GetWeakPtr(), id, baseline.record, folder, remote, r.pending_link_folder, profile->GetWeakPtr());
   if (ids_changed) {
@@ -2469,6 +2635,7 @@ void MacSync::RollBackLinkId() {
   if (profile && RestoresLinkId(phone_sync::ProfileSyncIdOf(profile->GetPrefs()), round_->link_old_id, round_->link_remote)) {
     profile->GetPrefs()->SetString(kProfileSyncIdPref, round_->link_old_id);
   }
+  if (round_->link_noted) ForgetSynced(round_->link_folder);
 }
 
 // What the Profile's id is restored to for a link whose round is gone: only when it still holds the Hub Profile's id (a person's later change of it is theirs).
@@ -2510,10 +2677,12 @@ void MacSync::FinishLink(uint64_t id, bool ok) {
     EndRound(id, true);
     return;
   }
+  NoteSynced(round_->link_folder);
   // (The Hub's other Profiles were planned when the pull began, before this link: ReconcilePull makes them once the Hub's own Profile is linked, one reserved folder each.)
   merge_actor_pending_ = true;  // the first send after a link is the link's merge
   coverage_.Reset();
   view_.linked = true;
+  ids_cache_ = round_->ids;  // (this round ends before SendStep: what looks at the browser before the next one must know the ids the link just saved)
   EndRound(id, false);
   requested_ = true;  // start again from a fresh read: the Profile is linked now
   not_before_ms_ = 0;
@@ -2767,6 +2936,7 @@ void MacSync::SaveStandIns(uint64_t id) {
   auto ended = [](base::WeakPtr<MacSync> self, uint64_t id, bool ok) {
     if (!self || !self->round_ || self->round_->id != id) return;
     if (!ok) self->SetPhase(View::Phase::kError, "RECORD_NOT_SAVED");
+    else self->ids_cache_ = self->round_->ids;  // (as after a link: FinishLink)
     self->EndRound(id, !ok);
     if (!ok) return;
     self->requested_ = true;
@@ -2951,7 +3121,7 @@ void MacSync::ApplyStep(uint64_t id) {
       self->WriteRoundRecord(id, record_changed, std::move(record));
       return;
     }
-    self->CommitProfilesVerified(std::move(profiles), base::BindOnce(
+    self->CommitProfilesVerified(id, std::move(profiles), base::BindOnce(
         [](base::WeakPtr<MacSync> self, uint64_t id, bool record_changed, std::string record, bool prefs_ok) {
           if (!self || !self->round_ || self->round_->id != id) return;
           if (!prefs_ok) {
@@ -3006,89 +3176,124 @@ void MacSync::WriteRoundRecord(uint64_t id, bool record_changed, std::string rec
   if (!queued) EndRound(id, true);
 }
 
+namespace {
+
+// What one Profile's files must hold after a commit.
+struct ProfileOnDisk {
+  base::FilePath file;
+  base::DictValue present;
+  std::vector<std::string> absent;
+  std::string folder;
+  std::string name;
+  bool is_default = false;
+  bool has_name = false;
+};
+
+// The first preference whose file does not hold what was expected, by its key ("name in Local State" for that copy of the name); empty when all are there.
+std::string FirstNotOnDisk(const std::vector<ProfileOnDisk>& checks, const base::FilePath& local_state_file) {
+  for (const ProfileOnDisk& check : checks) {
+    if ((!check.present.empty() || !check.absent.empty()) && !VerifyPreferencesAndAbsent(check.file, check.present, check.absent)) {
+      for (const auto [key, value] : check.present) {
+        base::DictValue one;
+        one.Set(key, value.Clone());
+        if (!VerifyPreferencesAndAbsent(check.file, one, {})) return key;
+      }
+      return check.absent.empty() ? std::string("file") : "one of the cleared: " + base::JoinString(check.absent, ", ");
+    }
+    if (check.has_name && !VerifyProfileNameInLocalState(local_state_file, check.folder, check.name, check.is_default)) return "name in Local State";
+  }
+  return std::string();
+}
+
+}  // namespace
+
 // Commits the prefs of `profiles` and READS THEM BACK (a commit's callback reports no result): everything an apply round changes in a Profile must be what the disk holds before the round counts: the Spaces,
 // the folders and the stored library (or their absence, when the round cleared them), the Profile's name and its default-name flag in the Profile's own Preferences, AND the same name in Local State, where the
 // Profile Attributes keep it (a rename that reached one file and not the other is not saved). `done` gets false when any of them is not there, or a Profile went away meanwhile.
 namespace {
-// What the last check of the Profiles' files found wrong (for the trace of PREFS_NOT_SAVED): written by the thread that checks, read after its reply.
+// What the last check of the Profiles' files found wrong (for the trace of PREFS_NOT_SAVED).
 std::string& PrefsCheckWhy() {
   static base::NoDestructor<std::string> why;
   return *why;
 }
 }  // namespace
 
-void MacSync::CommitProfilesVerified(std::vector<Profile*> profiles, base::OnceCallback<void(bool)> done) {
+// What is expected is read BEFORE the commit: the windows note their pins a moment after a round made them, and a value read after the commit would then be one the file was never asked to hold. The same change
+// can still be written over the file before it is read, and another program can hold the file open for a moment (a virus scanner on Windows), so a difference is looked at again, with a new commit, before it counts.
+// All of it is `round`'s: when that has ended (a sign-out, the watchdog) nothing more is written and `done` does not run, and a browser that is quitting is not kept writing.
+void MacSync::CommitProfilesVerified(uint64_t round, std::vector<Profile*> profiles, base::OnceCallback<void(bool)> done, int tries) {
   if (profiles.empty()) {
     std::move(done).Run(true);
     return;
   }
   std::vector<base::WeakPtr<Profile>> weak;
-  for (Profile* profile : profiles) weak.push_back(profile->GetWeakPtr());
-  auto verify = base::BindOnce(
-      [](std::vector<base::WeakPtr<Profile>> profiles, base::OnceCallback<void(bool)> done) {
-        struct Expect {
-          base::FilePath file;
-          base::DictValue present;
-          std::vector<std::string> absent;
-          std::string folder;
-          std::string name;
-          bool is_default = false;
-          bool has_name = false;
-        };
-        std::vector<Expect> checks;
-        auto* manager = g_browser_process ? g_browser_process->profile_manager() : nullptr;
-        base::FilePath local_state_file;
-        if (manager) local_state_file = manager->user_data_dir().Append(chrome::kLocalStateFilename);
-        for (const base::WeakPtr<Profile>& profile : profiles) {
-          if (!profile) {
-            std::move(done).Run(false);  // a Profile that went away: its prefs cannot be vouched for
-            return;
-          }
-          PrefService* prefs = profile->GetPrefs();
-          Expect check;
-          check.file = profile->GetPath().Append(chrome::kPreferencesFilename);
-          // Every preference an apply round can change: a value it set must be on disk, and one it cleared must be gone from the file (prefs_on_disk.h; the pins are lists).
-          ExpectOnDisk(*prefs, {kWorkspaceRegistryPref, kSidebarFoldersPref, kImportedLibraryPref, kKeptPinsPref, kRemovedPinsPref, ::prefs::kProfileName, ::prefs::kProfileUsingDefaultName},
-                       &check.present, &check.absent);
-          // The Profile Attributes' own copy of the name (Local State, `profile.info_cache.<folder>.name`). The round WRITES the name pref, so the same stored name is what is verified: never the entry's display
-          // name (GetLocalProfileName), which is an enterprise label for a managed Profile and then differs from `name` for good. Nothing was written when the pref holds its default.
-          if (manager) {
-            if (const PrefService::Preference* pref = prefs->FindPreference(::prefs::kProfileName); pref && !pref->IsDefaultValue()) {
-              check.folder = profile->GetPath().BaseName().AsUTF8Unsafe();
-              check.name = prefs->GetString(::prefs::kProfileName);
-              check.is_default = prefs->GetBoolean(::prefs::kProfileUsingDefaultName);
-              check.has_name = !check.is_default;  // (a name the Profile only has as its default is not what the Attributes keep: they make their own, so there is nothing to compare; the check was never satisfiable and held every round for good: PREFS_NOT_SAVED)
-            }
-          }
-          checks.push_back(std::move(check));
-        }
-        base::ThreadPool::PostTaskAndReplyWithResult(
-            FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_VISIBLE, base::TaskShutdownBehavior::BLOCK_SHUTDOWN},
-            base::BindOnce([](std::vector<Expect> checks, base::FilePath local_state_file) {
-              for (const Expect& check : checks) {
-                if ((!check.present.empty() || !check.absent.empty()) && !VerifyPreferencesAndAbsent(check.file, check.present, check.absent)) {
-                  std::string keys;
-                  for (const auto item : check.present) keys += item.first + ",";
-                  keys += " absent:";
-                  for (const std::string& key : check.absent) keys += key + ",";
-                  PrefsCheckWhy() = "preferences file (" + check.folder + ") does not hold: " + keys;
-                  return false;
-                }
-                if (check.has_name && !VerifyProfileNameInLocalState(local_state_file, check.folder, check.name, check.is_default)) {
-                  PrefsCheckWhy() = "Local State does not hold the name '" + check.name + "' (default " + std::to_string(check.is_default) + ") for " + check.folder;
-                  return false;
-                }
-              }
-              return true;
-            }, std::move(checks), std::move(local_state_file)),
-            std::move(done));
-      },
-      std::move(weak), std::move(done));
-  auto barrier = base::BarrierClosure(profiles.size() + 1, std::move(verify));
+  std::vector<ProfileOnDisk> checks;
+  auto* manager = g_browser_process ? g_browser_process->profile_manager() : nullptr;
+  base::FilePath local_state_file;
+  if (manager) local_state_file = manager->user_data_dir().Append(chrome::kLocalStateFilename);
   for (Profile* profile : profiles) {
-    for (const char* key : {kWorkspaceRegistryPref, kSidebarFoldersPref, kImportedLibraryPref, kKeptPinsPref, kRemovedPinsPref}) MarkForWriting(profile->GetPrefs(), key);  // (a write that failed is made again)
-    profile->GetPrefs()->CommitPendingWrite(barrier);
+    weak.push_back(profile->GetWeakPtr());
+    PrefService* prefs = profile->GetPrefs();
+    for (const char* key : {kWorkspaceRegistryPref, kSidebarFoldersPref, kImportedLibraryPref, kKeptPinsPref, kRemovedPinsPref}) MarkForWriting(prefs, key);  // (a write that failed is made again)
+    ProfileOnDisk check;
+    check.file = profile->GetPath().Append(chrome::kPreferencesFilename);
+    // Every preference an apply round can change: a value it set must be on disk, and one it cleared must be gone from the file (prefs_on_disk.h; the pins are lists).
+    ExpectOnDisk(*prefs, {kWorkspaceRegistryPref, kSidebarFoldersPref, kImportedLibraryPref, kKeptPinsPref, kRemovedPinsPref, ::prefs::kProfileName, ::prefs::kProfileUsingDefaultName},
+                 &check.present, &check.absent);
+    // The Profile Attributes' own copy of the name (Local State, `profile.info_cache.<folder>.name`). The round WRITES the name pref, so the same stored name is what is verified: never the entry's display
+    // name (GetLocalProfileName), which is an enterprise label for a managed Profile and then differs from `name` for good. Nothing was written when the pref holds its default.
+    if (manager) {
+      if (const PrefService::Preference* pref = prefs->FindPreference(::prefs::kProfileName); pref && !pref->IsDefaultValue()) {
+        check.folder = profile->GetPath().BaseName().AsUTF8Unsafe();
+        check.name = prefs->GetString(::prefs::kProfileName);
+        check.is_default = prefs->GetBoolean(::prefs::kProfileUsingDefaultName);
+        check.has_name = !check.is_default;  // (a name the Profile only has as its default is not what the Attributes keep: they make their own, so there is nothing to compare; the check was never satisfiable and held every round for good: PREFS_NOT_SAVED)
+      }
+    }
+    checks.push_back(std::move(check));
   }
+  auto judged = base::BindOnce(
+      [](base::WeakPtr<MacSync> self, uint64_t round, std::vector<base::WeakPtr<Profile>> profiles, base::OnceCallback<void(bool)> done, int tries, std::string missing) {
+        if (!self || !self->round_ || self->round_->id != round) return;
+        if (missing.empty()) {
+          std::move(done).Run(std::ranges::all_of(profiles, [](const base::WeakPtr<Profile>& profile) { return !!profile; }));  // (a Profile that went away: its prefs cannot be vouched for)
+          return;
+        }
+        PrefsCheckWhy() = missing;
+        LOG(WARNING) << "sync: not on disk as written: " << missing << (tries > 1 ? "; written again" : "");
+        self->Qa(base::DictValue().Set("event", "prefs-differ").Set("what", missing).Set("tries", tries));
+        if (tries <= 1 || phone_sync::BrowserIsQuitting()) {
+          std::move(done).Run(false);
+          return;
+        }
+        base::SequencedTaskRunner::GetCurrentDefault()->PostDelayedTask(
+            FROM_HERE,
+            base::BindOnce(
+                [](base::WeakPtr<MacSync> self, uint64_t round, std::vector<base::WeakPtr<Profile>> weak, base::OnceCallback<void(bool)> done, int tries) {
+                  if (!self || !self->round_ || self->round_->id != round) return;
+                  std::vector<Profile*> profiles;
+                  for (const base::WeakPtr<Profile>& profile : weak) {
+                    if (profile) profiles.push_back(profile.get());
+                  }
+                  if (profiles.size() != weak.size() || phone_sync::BrowserIsQuitting()) {
+                    std::move(done).Run(false);
+                    return;
+                  }
+                  if (PrefService* local_state = g_browser_process->local_state()) MarkForWriting(local_state, ::prefs::kProfileAttributes);  // (the names there: written again, as the Profiles' own)
+                  self->CommitProfilesVerified(round, std::move(profiles), std::move(done), tries);
+                },
+                self, round, std::move(profiles), std::move(done), tries - 1),
+            base::Milliseconds(250));
+      },
+      weak_.GetWeakPtr(), round, std::move(weak), std::move(done), tries);
+  auto verify = base::BindOnce(
+      [](std::vector<ProfileOnDisk> checks, base::FilePath local_state_file, base::OnceCallback<void(std::string)> judged) {
+        base::ThreadPool::PostTaskAndReplyWithResult(FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_VISIBLE, base::TaskShutdownBehavior::BLOCK_SHUTDOWN},
+                                                     base::BindOnce(&FirstNotOnDisk, std::move(checks), std::move(local_state_file)), std::move(judged));
+      },
+      std::move(checks), std::move(local_state_file), std::move(judged));
+  auto barrier = base::BarrierClosure(profiles.size() + 1, std::move(verify));
+  for (Profile* profile : profiles) profile->GetPrefs()->CommitPendingWrite(barrier);
   if (g_browser_process && g_browser_process->local_state()) g_browser_process->local_state()->CommitPendingWrite(barrier);
   else barrier.Run();
 }
@@ -4334,7 +4539,7 @@ base::DictValue MacSync::PullFacts() {
 
 // What the collector reads of the linked Profiles now (what sync sees of the browser): the nodes, with their ids as the Hub has them.
 void MacSync::QaState(const phone_sync::NodeIds& ids) {
-  if (!QaOn()) return;
+  if (!QaOn() || !QaLibraryOpen()) return;  // (names and addresses: of a test library only)
   const std::set<std::string> folders = LinkedFolders();
   if (folders.empty()) return;
   const sync::PublishSnapshot snapshot = phone_sync::LookPublishSnapshot(nullptr, &ids, &folders, nullptr);
@@ -4356,17 +4561,14 @@ void MacSync::QaState(const phone_sync::NodeIds& ids) {
 
 void MacSync::Qa(base::DictValue event) {
   if (!QaOn()) return;
-  const base::FilePath file = base::CommandLine::ForCurrentProcess()->GetSwitchValuePath(kQaSwitch);
+  const base::FilePath file = SyncQaFile(kQaSwitch, "client-trace.jsonl");
+  if (file.empty()) return;
   event.Set("phase", static_cast<int>(view_.phase));
+  base::FilePath user_data;
+  if (!base::PathService::Get(chrome::DIR_USER_DATA, &user_data)) return;
+  // The one writer of the trace, so this is where a data folder that was not made for a test is refused (sync_qa_folder.h).
   base::ThreadPool::PostTask(FROM_HERE, {base::MayBlock(), base::TaskShutdownBehavior::BLOCK_SHUTDOWN},
-                             base::BindOnce(
-                                 [](base::FilePath path, std::string line) {
-                                   base::File out(path, base::File::FLAG_OPEN_ALWAYS | base::File::FLAG_APPEND);
-                                   if (!out.IsValid()) return;
-                                   const std::string text = line + "\n";
-                                   out.WriteAtCurrentPos(base::as_byte_span(text));
-                                 },
-                                 file, Json(std::move(event))));
+                             base::BindOnce(&AddSyncQaTrace, user_data, file, Json(std::move(event))));
 }
 
 // Changes made in the linked Profile as if by the person, from a file the test writes (read once, then deleted): [{"op":"create","type":"pin","id","parent","url","title"|"name"},
@@ -4375,18 +4577,21 @@ void MacSync::Qa(base::DictValue event) {
 void MacSync::RunQaEdits() {
   if (!QaOn() || (links_.empty() && view_.phase != View::Phase::kChoose) || qa_edits_pending_) return;  // (before a link, only the answer to the choice can be made)
   const auto* command_line = base::CommandLine::ForCurrentProcess();
-  if (!command_line->HasSwitch(kQaEditsSwitch)) return;
+  if (!command_line->HasSwitch(kQaEditsSwitch) || !QaLibraryOpen()) return;
   qa_edits_pending_ = true;
-  const base::FilePath file = command_line->GetSwitchValuePath(kQaEditsSwitch);
+  const base::FilePath file = SyncQaFile(kQaEditsSwitch, "client-edits.json");
+  if (file.empty()) {
+    qa_edits_pending_ = false;
+    return;
+  }
+  base::FilePath user_data;
+  if (!base::PathService::Get(chrome::DIR_USER_DATA, &user_data)) {
+    qa_edits_pending_ = false;
+    return;
+  }
+  // Read only in a data folder that was made for a test (sync_qa_folder.h): elsewhere no edit is made, whatever the switches say.
   const bool queued = DesktopSyncJoin::Get()->PostToReplica<std::string>(
-      base::BindOnce(
-          [](base::FilePath file, SyncReplicaService*, base::FilePath) {
-            std::string text;
-            if (!base::PathExists(file) || !base::ReadFileToString(file, &text)) return std::string();
-            base::DeleteFile(file);
-            return text;
-          },
-          file),
+      base::BindOnce([](base::FilePath user_data, base::FilePath file, SyncReplicaService*, base::FilePath) { return TakeSyncQaEdits(user_data, file); }, user_data, file),
       base::BindOnce(&MacSync::ProcessQaEdits, weak_.GetWeakPtr()));
   if (!queued) qa_edits_pending_ = false;
 }
@@ -4394,19 +4599,31 @@ void MacSync::RunQaEdits() {
 void MacSync::ProcessQaEdits(std::string text) {
   qa_edits_pending_ = false;
   if (!text.empty()) qa_edits_text_ += text;
+  if (!QaLibraryOpen()) {
+    qa_edits_text_.clear();  // (they were for a test library, and what is open now is not one)
+    return;
+  }
   if (qa_edits_text_.empty() || (links_.empty() && view_.phase != View::Phase::kChoose) || round_) return;  // a round is under way: the next look makes them
   text = std::move(qa_edits_text_);
   qa_edits_text_.clear();
   const auto parsed = base::JSONReader::Read(text, base::JSON_PARSE_RFC);
   if (!parsed || !parsed->is_list()) return;
-  const std::set<std::string> folders = LinkedFolders();
-  sync::PublishSnapshot snapshot = phone_sync::LookPublishSnapshot(nullptr, &ids_cache_, &folders, nullptr);
+  // Before the choice is answered nothing is linked: what is made then is the person's own, in the Profile the question is about.
+  const bool own = links_.empty();
+  std::set<std::string> folders = LinkedFolders();
+  if (Profile* asked = own ? SignedInProfile() : nullptr) folders.insert(FolderOf(asked));
+  phone_sync::NodeIds own_ids;
+  phone_sync::NodeIds& ids = own ? own_ids : ids_cache_;
+  sync::PublishSnapshot snapshot = phone_sync::LookPublishSnapshot(nullptr, &ids, &folders, nullptr);
   sync::ApplyPlan plan;
-  const std::string profile = links_.empty() ? std::string() : links_.front().second;
+  std::string profile = own ? std::string() : links_.front().second, first_space;
+  for (const sync::PublishNode& node : snapshot.nodes) {
+    if (own && profile.empty() && node.type == "profile") profile = node.id;
+    if (own && first_space.empty() && node.type == "space") first_space = node.id;
+  }
   for (const base::Value& value : parsed->GetList()) {
     const base::DictValue* edit = value.GetIfDict();
     if (!edit) continue;
-    sync::ApplyAction action;
     const std::string op = StringOf(*edit, "op");
     // What the person does in Settings (the answer to a held removal, an Add row): the same entry points the rows call.
     if (op == "answer") {
@@ -4416,6 +4633,20 @@ void MacSync::ProcessQaEdits(std::string text) {
         AnswerHeld(held, edit->FindBool("remove").value_or(false));
         break;  // (view_.held has changed)
       }
+      continue;
+    }
+    if (op == "own-state") {
+      // What the Profiles that are not linked have (after "keep", the person's own library stays in them).
+      std::set<std::string> unlinked;
+      for (Profile* one : g_browser_process->profile_manager()->GetLoadedProfiles()) {
+        if (one->IsRegularProfile() && !IsLinkedProfile(one)) unlinked.insert(FolderOf(one));
+      }
+      phone_sync::NodeIds scratch;
+      base::ListValue nodes;
+      for (const sync::PublishNode& node : phone_sync::CollectPublishSnapshot(nullptr, &scratch, &unlinked, nullptr).nodes) {
+        if (phone_sync::IsQaTracedNode(node.type)) nodes.Append(base::DictValue().Set("type", node.type).Set("name", node.name).Set("url", node.url));
+      }
+      Qa(base::DictValue().Set("event", "own-state").Set("nodes", std::move(nodes)));
       continue;
     }
     if (op == "stop") {
@@ -4489,24 +4720,16 @@ void MacSync::ProcessQaEdits(std::string text) {
       AddHubProfile(StringOf(*edit, "remote"), window);
       continue;
     }
-    action.id = StringOf(*edit, "id");
-    action.type = StringOf(*edit, "type");
-    action.profile = StringOf(*edit, "profile").empty() ? profile : StringOf(*edit, "profile");
-    action.parent = StringOf(*edit, "parent");
-    action.name = StringOf(*edit, "name");
-    action.url = StringOf(*edit, "url");
-    action.title = StringOf(*edit, "title");
-    action.url_changed = !action.url.empty();
-    action.title_changed = !action.title.empty();
-    action.kind = op == "create" ? sync::ApplyAction::Kind::kCreate : op == "remove" ? sync::ApplyAction::Kind::kRemove
-                : action.type == "pin" ? sync::ApplyAction::Kind::kSetContent : sync::ApplyAction::Kind::kSetMeta;
+    sync::ApplyAction action = phone_sync::QaEditAction(*edit);
+    if (action.profile.empty()) action.profile = profile;
+    if (own && action.parent.empty()) action.parent = first_space;
     plan.actions.push_back(std::move(action));
   }
-  if (links_.empty()) return;  // (nothing is linked yet: only the answer to the choice could be made)
+  if (plan.actions.empty()) return;
   size_t refused = 0;
-  const std::vector<bool> done = phone_sync::ApplyToBrowser(plan, snapshot, &ids_cache_, nullptr, &refused, nullptr, static_cast<size_t>(-1), removals::Why::kPersonDeleted);  // (the QA edits stand for the person: a removal is a deletion with a marker)
+  const std::vector<bool> done = phone_sync::ApplyToBrowser(plan, snapshot, &ids, nullptr, &refused, nullptr, static_cast<size_t>(-1), removals::Why::kPersonDeleted);  // (the QA edits stand for the person: a removal is a deletion with a marker)
   if (std::find(done.begin(), done.end(), true) != done.end()) FlushPinSync();
-  DesktopSyncJoin::Get()->PostToReplica<bool>(base::BindOnce(&WriteIdsTask, ids_cache_.Serialize()), base::BindOnce([](bool) {}));
+  if (!own) DesktopSyncJoin::Get()->PostToReplica<bool>(base::BindOnce(&WriteIdsTask, ids_cache_.Serialize()), base::BindOnce([](bool) {}));
   Qa(base::DictValue().Set("event", "qa-edits").Set("edits", static_cast<int>(plan.actions.size())).Set("made", static_cast<int>(std::count(done.begin(), done.end(), true))));
 }
 

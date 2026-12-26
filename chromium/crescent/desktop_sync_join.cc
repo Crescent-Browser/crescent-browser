@@ -27,6 +27,7 @@
 #include "crescent/cloud_account_policy.h"
 #include "crescent/hosted_follow_policy.h"
 #include "crescent/keychain_retry.h"
+#include "crescent/private_folder.h"
 #include "crescent/replica_slots_prefs.h"
 #include "crescent/workspace_prefs.h"
 #include "build/build_config.h"
@@ -36,9 +37,10 @@
 #include "components/os_crypt/async/browser/os_crypt_async.h"
 #include "components/os_crypt/async/common/encryptor.h"
 
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
 #include "crescent/mac_sync.h"
 #include "crescent/mac_sync_policy.h"
+#include "crescent/sync_qa_run.h"
 #include "crescent/sync_replica_service.h"
 #include "crescent/vpn_route.h"
 #include "crescent/wifi_info.h"
@@ -47,7 +49,12 @@
 namespace crescent {
 namespace {
 
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
+#if BUILDFLAG(IS_WIN)
+constexpr char kUnnamedDevice[] = "Crescent Browser on Windows";  // what the Hub calls a computer whose own name cannot be read
+#else
+constexpr char kUnnamedDevice[] = "Crescent Browser on Mac";
+#endif
 constexpr char kRoleMarker[] = "join-role";
 constexpr char kEnabledMarker[] = "enabled";
 constexpr char kDatabase[] = "replica.sqlite";
@@ -84,9 +91,17 @@ int64_t ReadCursor(const base::DictValue& status, const char* name) {
   return base::StringToInt64(ReadField(status, name), &result) ? result : -1;
 }
 
+// The next pairing's folder, made while the old one is set aside: on Windows closed to others at once (MakePrivateFolder); elsewhere the pairing closes it (CreateRoleMarker).
+bool MakeNextFolder(const base::FilePath& dir) {
+#if BUILDFLAG(IS_WIN)
+  return MakePrivateFolder(dir);
+#else
+  return base::CreateDirectory(dir);
+#endif
+}
+
 bool CreateRoleMarker(const base::FilePath& dir) {
-  if (!base::CreateDirectory(dir) ||
-      !base::SetPosixFilePermissions(dir, base::FILE_PERMISSION_USER_MASK)) {
+  if (!MakePrivateFolder(dir)) {
     return false;
   }
   const auto marker = dir.AppendASCII(kRoleMarker);
@@ -98,18 +113,19 @@ bool CreateRoleMarker(const base::FilePath& dir) {
 }  // namespace
 
 bool DesktopSyncJoin::QaEnabled() {
-#if BUILDFLAG(IS_MAC) && !defined(OFFICIAL_BUILD)
-  const auto& command = *base::CommandLine::ForCurrentProcess();
-  return command.HasSwitch("crescent-join-hub-qa") &&
-         command.HasSwitch("use-mock-keychain") &&
-         !command.GetSwitchValuePath("user-data-dir").empty();
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
+  return SyncQaRun("crescent-join-hub-qa") && !base::CommandLine::ForCurrentProcess()->GetSwitchValuePath("user-data-dir").empty();
 #else
   return false;
 #endif
 }
 
+bool DesktopSyncJoin::QaTestHub() const {
+  return QaEnabled() && mac_sync::IsTestHub(view_.host, view_.test_hub);
+}
+
 bool DesktopSyncJoin::BlocksHosting() {
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
   const base::FilePath user_data = UserDataDirectory();
   if (user_data.empty()) return false;
   // Any account's pairing: the legacy client folder and every slot's own.
@@ -125,7 +141,7 @@ bool DesktopSyncJoin::BlocksHosting() {
 }
 
 bool DesktopSyncJoin::HasHostDataOnDisk() {
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
   const base::FilePath user_data = UserDataDirectory();
   return !user_data.empty() && HasHostData(user_data);
 #else
@@ -138,7 +154,7 @@ DesktopSyncJoin* DesktopSyncJoin::Get() {
   return instance.get();
 }
 
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
 DesktopSyncJoin::DesktopSyncJoin()
     : runner_(base::ThreadPool::CreateSequencedTaskRunner(
           {base::MayBlock(), base::WithBaseSyncPrimitives(), base::TaskPriority::USER_VISIBLE,
@@ -182,6 +198,7 @@ bool DesktopSyncJoin::UseAccountRelationship(const std::string& relationship, co
   account_relationship_ = relationship;
   account_owner_ = account_id;
   hosted_ = std::move(hosted);
+  *publish_held_ = false;  // (a signed-in Profile uses the pairing)
   view_.hosted = !!hosted_;
   slot_key_ = key;
   folder_ = folder;
@@ -207,6 +224,7 @@ void DesktopSyncJoin::CloseActive() {
   route_waiting_ = false;
   worker_.reset();  // Closes the store on its own sequence.
   cancelled_.reset();
+  publish_held_ = std::make_shared<std::atomic<bool>>(false);
   on_terminating_ = {};
   view_ = View();
   vpn_clear_waiting_ = false;  // (it was for the pairing that closed)
@@ -239,8 +257,16 @@ void DesktopSyncJoin::ReleaseAccount(const std::string& account_id) {
   if (key.empty() || key != slot_key_) return;
   if (signing_out_) return;  // (this computer's open tabs are being taken off the Hub; the pairing closes when that is done)
   signing_out_ = true;
+  HoldPublishing(account_id, true);  // (a session that ended by itself comes straight here)
   // Signed out: this computer's open tabs are taken off the Hub first, on the replica's own sequence (the pairing is still open for it), and the pairing closes when that has answered or could not be asked.
   mac_sync::MacSync::Get()->ForgetBeforeSignOut(base::BindOnce(&DesktopSyncJoin::CloseForSignOut, weak_.GetWeakPtr(), key));
+}
+
+void DesktopSyncJoin::HoldPublishing(const std::string& account_id, bool held) {
+  const std::string key = cloud::ReplicaSlotKey(account_id);
+  if (QaEnabled() || key.empty() || key != slot_key_) return;
+  *publish_held_ = held;
+  if (held) mac_sync::MacSync::Get()->StopForSignOut();
 }
 
 void DesktopSyncJoin::CloseForFollow(const std::string& account_id) {
@@ -368,13 +394,13 @@ void DesktopSyncJoin::RetireRevokedAccountReplica(const std::string& account_id,
   auto [first, second] = base::SplitOnceCallback(std::move(done));
   const bool queued = PostToReplica<std::string>(
       base::BindOnce([](SyncReplicaService* service, base::FilePath) { return service->Links(); }),
-      base::BindOnce(&DesktopSyncJoin::SetAsideRevoked, base::Unretained(this), std::move(first), key, folder, next_folder, relationship, legacy));
+      base::BindOnce(&DesktopSyncJoin::SetAsideRevoked, base::Unretained(this), std::move(first), account_id, key, folder, next_folder, relationship, legacy));
   forgetting_ = true;  // (the loop that follows this pairing rests while its folder moves; PostToReplica refuses once it is set)
-  if (!queued) SetAsideRevoked(std::move(second), key, folder, next_folder, relationship, legacy, std::string());
+  if (!queued) SetAsideRevoked(std::move(second), account_id, key, folder, next_folder, relationship, legacy, std::string());
 }
 
-void DesktopSyncJoin::SetAsideRevoked(base::OnceCallback<void(bool)> done, std::string key, std::string folder, std::string next_folder, std::string relationship, bool legacy,
-                                      std::string links_answer) {
+void DesktopSyncJoin::SetAsideRevoked(base::OnceCallback<void(bool)> done, std::string account_id, std::string key, std::string folder, std::string next_folder, std::string relationship,
+                                      bool legacy, std::string links_answer) {
   // (a reply that comes back after the browser began to quit, or with nothing to answer to, only ends here)
   if (shut_down_) {
     forgetting_ = false;
@@ -411,39 +437,29 @@ void DesktopSyncJoin::SetAsideRevoked(base::OnceCallback<void(bool)> done, std::
   const std::string stamp = base::StringPrintf("%04d%02d%02d-%02d%02d%02d", now.year, now.month, now.day_of_month, now.hour, now.minute, now.second);
   runner_->PostTaskAndReplyWithResult(
       FROM_HERE,
-      base::BindOnce([](base::FilePath root, std::string folder, std::string next_folder, std::string stamp, std::string relink_text) {
+      base::BindOnce([](base::FilePath root, std::string account_id, std::string folder, std::string next_folder, std::string stamp, std::string relink_text) {
         const base::FilePath from = root.AppendASCII(folder);
         if (!base::PathExists(from)) return true;  // nothing on disk to set aside
         base::FilePath to = root.AppendASCII(cloud::RetiredClientFolder(stamp));
         for (int n = 2; base::PathExists(to) && n < 100; ++n) to = root.AppendASCII(cloud::RetiredClientFolder(stamp) + "-" + base::NumberToString(n));
-        if (base::PathExists(to) || !base::Move(from, to)) return false;
+        // Whose it was and what it had linked go into it before it is moved, with the Profiles made for the library that were not linked yet: a browser that quits between
+        // the move and the staging below still knows whose those Profiles are (synced_accounts.h).
+        base::ListValue pairs;
+        if (base::PathExists(to) || !mac_sync::SetAsideClient(from, to, account_id, relink_text, &pairs)) return false;
         // What the next pairing of this account finds in its own folder (the folder is made here and is not a pairing until it is paired): the marker that says the Hub's other Profiles were made for
         // this Mac at its first join, so that joining again does not make them a second time (MacSync: first-join.json), and the old Profile links, so that they are made again by ID.
         const base::FilePath next = root.AppendASCII(next_folder);
         const base::FilePath marker = to.AppendASCII("first-join.json");
-        if (base::PathExists(marker) && base::CreateDirectory(next)) base::CopyFile(marker, next.AppendASCII("first-join.json"));
+        if (base::PathExists(marker) && MakeNextFolder(next)) base::CopyFile(marker, next.AppendASCII("first-join.json"));
         // The Profiles the person chose to keep on this Mac only (MacSync: kept-apart.json) stay kept apart: joining again does not ask about them a second time.
         const base::FilePath kept_apart = to.AppendASCII("kept-apart.json");
-        if (base::PathExists(kept_apart) && base::CreateDirectory(next)) base::CopyFile(kept_apart, next.AppendASCII("kept-apart.json"));
-        // The Profiles made for the Hub's library that were not linked yet (pending-links.json, the same two keys) are the same kind of pair, so they go too.
-        base::ListValue pairs;
-        if (const auto kept = base::JSONReader::ReadDict(relink_text, base::JSON_PARSE_RFC)) {
-          if (const base::ListValue* list = kept->FindList("links")) pairs = list->Clone();
-        }
-        std::string pending_text;
-        if (base::ReadFileToString(to.AppendASCII("pending-links.json"), &pending_text)) {
-          if (const auto pending = base::JSONReader::ReadDict(pending_text, base::JSON_PARSE_RFC)) {
-            if (const base::ListValue* list = pending->FindList("links")) {
-              for (const base::Value& value : *list) pairs.Append(value.Clone());
-            }
-          }
-        }
-        if (!pairs.empty() && base::CreateDirectory(next)) {
+        if (base::PathExists(kept_apart) && MakeNextFolder(next)) base::CopyFile(kept_apart, next.AppendASCII("kept-apart.json"));
+        if (!pairs.empty() && MakeNextFolder(next)) {
           const std::string text = base::WriteJson(base::DictValue().Set("links", std::move(pairs))).value_or(std::string());
           if (!text.empty()) base::ImportantFileWriter::WriteFileAtomically(next.AppendASCII(mac_sync::kRelinkFile), text, "CrescentRelinkProfiles");
         }
         return true;
-      }, UserDataDirectory(), std::move(folder), std::move(next_folder), std::move(stamp), std::move(relink_text)),
+      }, UserDataDirectory(), std::move(account_id), std::move(folder), std::move(next_folder), std::move(stamp), std::move(relink_text)),
       base::BindOnce([](base::WeakPtr<DesktopSyncJoin> self, base::OnceCallback<void(bool)> done, std::string key, std::string relationship, bool legacy, bool moved) {
         if (!self) { if (done) std::move(done).Run(false); return; }
         self->forgetting_ = false;
@@ -493,6 +509,39 @@ void DesktopSyncJoin::RetireForPromotion(const std::string& account_id, const st
         }
         std::move(done).Run(moved);
       }, weak_.GetWeakPtr(), std::move(done), key, relationship, legacy));
+}
+
+void DesktopSyncJoin::ReadSavedLinks(std::vector<std::string> folders, base::OnceCallback<void(std::map<std::string, std::optional<std::vector<std::string>>>)> done) {
+  keychain_retry::GetEncryptor(g_browser_process->os_crypt_async(), keychain_retry::Ask::kQuietly,
+                               base::BindOnce(&DesktopSyncJoin::ReadSavedLinksWith, base::Unretained(this), std::move(folders), std::move(done)));  // (never destroyed)
+}
+
+void DesktopSyncJoin::ReadSavedLinksWith(std::vector<std::string> folders, base::OnceCallback<void(std::map<std::string, std::optional<std::vector<std::string>>>)> done,
+                                         scoped_refptr<os_crypt_async::Encryptor> encryptor) {
+  runner_->PostTaskAndReplyWithResult(
+      FROM_HERE,
+      base::BindOnce([](SyncReplicaService* open, base::FilePath open_folder, base::FilePath root, std::vector<std::string> folders, scoped_refptr<os_crypt_async::Encryptor> encryptor) {
+        std::map<std::string, std::optional<std::vector<std::string>>> out;
+        for (const std::string& folder : folders) {
+          const base::FilePath dir = root.AppendASCII(folder);
+          if (open && dir == open_folder) {
+            const auto answer = base::JSONReader::ReadDict(open->Links(), base::JSON_PARSE_RFC);
+            const base::ListValue* links = answer && answer->FindBool("ok").value_or(false) ? answer->FindList("links") : nullptr;
+            if (links) {
+              std::vector<std::string>& named = out[folder].emplace();
+              for (const base::Value& link : *links) {
+                if (const base::DictValue* one = link.GetIfDict()) {
+                  if (const std::string* local = one->FindString("local")) named.push_back(*local);
+                }
+              }
+              continue;
+            }  // (not opened yet: its store is free to read)
+          }
+          out[folder] = SavedLinkFoldersAt(dir, encryptor);
+        }
+        return out;
+      }, worker_ && !shut_down_ ? worker_.get() : nullptr, ClientDirectory(), UserDataDirectory(), std::move(folders), std::move(encryptor)),
+      std::move(done));
 }
 
 base::FilePath DesktopSyncJoin::ClientDirectory() const {
@@ -551,7 +600,7 @@ void DesktopSyncJoin::QaPairStep() {
     SyncNow();
   } else if (view_.phase == "idle" && !qa_pair_read_) {
     qa_pair_read_ = true;
-    const base::FilePath file = base::CommandLine::ForCurrentProcess()->GetSwitchValuePath("crescent-join-hub-qa-pair");
+    const base::FilePath file = SyncQaFile("crescent-join-hub-qa-pair", "join-code.txt");
     runner_->PostTaskAndReplyWithResult(
         FROM_HERE,
         base::BindOnce([](base::FilePath file) {
@@ -573,8 +622,8 @@ void DesktopSyncJoin::QaPairStep() {
 
 void DesktopSyncJoin::Pair(std::string code) {
   if (code.empty() || code.size() > 4096) return;
-#if BUILDFLAG(IS_MAC)
-  // The Hub Mac's device list names this Mac as the person does ("MacBook Pro"), so that removing the right one is not a guess.
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
+  // The Hub Mac's device list names this computer as the person does ("MacBook Pro"), so that removing the right one is not a guess.
   std::string name = mac_sync::HubMacName(ComputerName());
   Act(Request{.action = Action::kPair, .code = std::move(code), .device_name = std::move(name), .ask = keychain_retry::Ask::kAgain});
 #else
@@ -679,6 +728,7 @@ void DesktopSyncJoin::ConfirmQaProjection(std::string local_profile, int64_t cur
 }
 
 void DesktopSyncJoin::CaptureQaPin(std::string local_profile, std::string event_id) {
+  if (!QaTestHub()) return;
   Act(Request{.action = Action::kCapture, .local_profile = std::move(local_profile),
               .event_id = std::move(event_id)});
 }
@@ -723,7 +773,8 @@ void DesktopSyncJoin::OnEncryptor(Request request,
     cancelled_ = std::make_shared<std::atomic<bool>>(false);
     WarnBeforeFolderUse(dir);
     worker_can_seal_ = keychain_retry::CanSeal(encryptor.get());
-    worker_.reset(new SyncReplicaService(dir, std::move(encryptor), cancelled_, hosted_));
+    const bool loopback_hub = QaEnabled();  // (a test run's Hub listens on its own computer only (phone_sync.cc), and is led here when that is another one: tools/sync-qa-other-computer.mjs)
+    worker_.reset(new SyncReplicaService(dir, std::move(encryptor), cancelled_, hosted_, loopback_hub, publish_held_, /*ask_test_hub=*/QaEnabled()));
   }
   const Action action = request.action;
   runner_->PostTaskAndReplyWithResult(
@@ -744,7 +795,7 @@ void DesktopSyncJoin::OnEncryptor(Request request,
               return Result{R"({"error":"RELATIONSHIP_MISMATCH"})", kNotReady};
           } else if (ExistsOrCannotRead(dir.AppendASCII(kDatabase)) ||
                      ExistsOrCannotRead(dir.AppendASCII(kRoleMarker)) ||
-                     !base::CreateDirectory(dir) ||
+                     !MakePrivateFolder(dir, /*mode_required=*/false) ||  // (CreateRoleMarker, below, insists)
                      !base::ImportantFileWriter::WriteFileAtomically(binding, relationship)) {
             return Result{R"({"error":"RELATIONSHIP_MISMATCH"})", kNotReady};
           }
@@ -761,7 +812,7 @@ void DesktopSyncJoin::OnEncryptor(Request request,
           case Action::kOpen:
             break;
           case Action::kPair:
-            outcome = service->Pair(request.code, request.device_name.empty() ? std::string("Crescent Browser on Mac") : request.device_name);
+            outcome = service->Pair(request.code, request.device_name.empty() ? std::string(kUnnamedDevice) : request.device_name);
             break;
           case Action::kHosted:
             outcome = service->Hosted(request.hosted_action, request.hosted_arguments);
@@ -837,6 +888,7 @@ void DesktopSyncJoin::OnResult(Action action, std::string result, std::string st
     view_.hub_public_key = ReadField(*replica, "hubPublicKey");
     view_.port = replica->FindInt("port").value_or(0);
     view_.route_verified = replica->FindBool("routeVerified").value_or(false);
+    view_.test_hub = replica->FindBool("testHub").value_or(false);
     view_.hosted_founder = replica->FindBool("hostedFounder").value_or(false);
     view_.hosted_kit_waiting = replica->FindBool("hostedKitWaiting").value_or(false);
     view_.hosted_stopped = ReadField(*replica, "stopped");
@@ -997,15 +1049,16 @@ void DesktopSyncJoin::Shutdown() {
   shut_down_ = true;
   if (cancelled_) *cancelled_ = true;
   weak_.InvalidateWeakPtrs();
+  qa_pair_timer_.Stop();
   if (vpn_done_) std::move(vpn_done_).Run("UNAVAILABLE");
   if (find_done_) std::move(find_done_).Run("UNAVAILABLE");
   worker_.reset();
 }
 
-#else  // BUILDFLAG(IS_MAC)
+#else  // neither macOS nor Windows
 
 // Keep the one Settings entry point portable while the joining transport and
-// its isolated QA surface are macOS-only.
+// its isolated QA surface are macOS and Windows only.
 DesktopSyncJoin::DesktopSyncJoin() = default;
 DesktopSyncJoin::~DesktopSyncJoin() = default;
 base::CallbackListSubscription DesktopSyncJoin::Subscribe(base::RepeatingClosure) { return {}; }

@@ -1,4 +1,5 @@
 // Copyright 2026 Crescent Authors. MIT License.
+#include <algorithm>
 #include <functional>
 #include "base/trace_event/trace_event.h"
 #include "crescent/sidebar_refresh_policy.h"
@@ -65,6 +66,7 @@
 #include "ui/views/border.h"
 #include "ui/views/bubble/bubble_dialog_delegate_view.h"
 #include "ui/views/context_menu_controller.h"
+#include "ui/views/controls/focus_ring.h"
 #include "ui/views/controls/label.h"
 #include "ui/views/controls/scroll_view.h"
 #include "ui/views/event_monitor.h"
@@ -232,6 +234,9 @@ class SpaceIconButton : public LibraryTextButton, public views::ContextMenuContr
   SetPreferredSize(gfx::Size(28,28)); SetMinSize(gfx::Size(28,28));
   label()->SetFontList(label()->font_list().DeriveWithSizeDelta(icon.empty()?-5:-1));
   set_context_menu_controller(this);
+  // The row's scroller is as high as the icons: a ring outside them is cut off above and below.
+  views::FocusRing::Install(this);
+  views::FocusRing::Get(this)->SetOutsetFocusRingDisabled(true);
   GetViewAccessibility().SetName(u"Switch to "+name+u" — "+profile_name);
   // The bubble: the Space, its Profile and its Go to Space key, the Nth icon of
   // the row (crescent/shortcut_tooltip.h).
@@ -295,6 +300,8 @@ class SpaceSwitcher : public views::View, public ui::EventObserver, public views
  void ScrolledByHand() {reveal_timer_.Stop();}
  void Press() {
   EndPress();
+  // The row must not move by itself under the pointer.
+  reveal_timer_.Stop();
   pressed_=true;
   if(views::Widget* window=GetWidget()?GetWidget()->GetPrimaryWindowWidget():nullptr) active_window_.Observe(window);
  }
@@ -603,16 +610,19 @@ class SpaceSwitcher : public views::View, public ui::EventObserver, public views
   // compositor frames: it alone, not the window (a layout of the whole window costs tens of milliseconds with many tabs).
   if(IsDrawn()) DeprecatedLayoutImmediately();
  }
- // Reveals until the icon shows whole, looking at most `times`; the person's own scroll after that stays.
+ // Looks `times` whether the icon shows whole, each time after twice the wait, and reveals it when not. All of them, also once it
+ // shows: a browser that is still starting takes seconds to its first frames, and lays this row out before the sidebar has its
+ // width. The person's own scroll, or the keyboard in the row, ends it.
  void RevealSoon(int times) {
-  reveal_timer_.Start(FROM_HERE,base::Milliseconds(32),base::BindOnce([](SpaceSwitcher* self,int left) {
-   if(self->pressed_ || self->drag_ || self->queued_) return;
+  reveal_timer_.Start(FROM_HERE,base::Milliseconds(32<<(8-std::clamp(times,1,8))),base::BindOnce([](SpaceSwitcher* self,int left) {
+   if(self->pressed_ || self->drag_) return;
+   const auto* focus=self->GetFocusManager();
+   if(focus && focus->GetFocusedView() && self->Contains(focus->GetFocusedView())) return;  // the keyboard is on another icon
    for(views::View* child:self->children()) if(auto* button=views::AsViewClass<SpaceIconButton>(child); button && button->is_selected()) {
-    if(!button->size().IsEmpty() && button->GetVisibleBounds()==button->GetLocalBounds()) return;
-    self->RevealSelected();
-    if(left>1) self->RevealSoon(left-1);
-    return;
+    if(!self->queued_ && (button->size().IsEmpty() || button->GetVisibleBounds()!=button->GetLocalBounds())) self->RevealSelected();
+    break;
    }
+   if(left>1) self->RevealSoon(left-1);
   },base::Unretained(this),times));
  }
  // Brings the shown Space's icon into view when the row overflows.

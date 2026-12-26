@@ -123,7 +123,7 @@ class StartedFrom {
 // showing; none when there is none.
 gfx::NativeWindow UsableParent(gfx::NativeWindow parent) {
   bool is_browser_window = false, parent_usable = false;
-  gfx::NativeWindow visible;
+  gfx::NativeWindow visible = gfx::NativeWindow();  // (a plain pointer on Aura: it has no value of its own)
   ForEachCurrentBrowserWindowInterfaceOrderedByActivation([&](BrowserWindowInterface* window) {
     ui::BaseWindow* base_window = window->GetWindow();
     if (!base_window) return true;
@@ -249,7 +249,7 @@ class Deleting : public std::enable_shared_from_this<Deleting> {
 
   void Start() {
     // Sent first, so that a page moved into the Profile a moment ago, and never sent, is not left to the Profile that is deleted.
-    phone_sync::PhoneSync::Get()->SendBeforeDeletion(base::BindOnce(&Deleting::AfterSend, shared_from_this()));
+    phone_sync::PhoneSync::Get()->SendBeforeDeletion(path_, base::BindOnce(&Deleting::AfterSend, shared_from_this()));
   }
 
  private:

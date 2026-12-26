@@ -93,6 +93,57 @@ index 31cb949b87..464d986d91 100644
 +LINE_TO, 11.73f, 12.45f,
 +LINE_TO, 13.05f, 12.20f,
  CLOSE
+diff --git a/chrome/browser/chrome_browser_main.cc b/chrome/browser/chrome_browser_main.cc
+index 7b06fe0328..c5a2f4a90b 100644
+--- a/chrome/browser/chrome_browser_main.cc
++++ b/chrome/browser/chrome_browser_main.cc
+@@ -133,6 +133,7 @@
+ #include "content/public/common/content_switches.h"
+ #include "crescent/blocking_pack_service.h"
+ #include "crescent/config_service.h"
++#include "crescent/sync_qa_folder.h"
+ #include "crescent/updater/updater_service.h"
+ #include "media/audio/audio_manager.h"
+ #include "media/base/localized_strings.h"
+@@ -1234,6 +1235,13 @@ int ChromeBrowserMainParts::OnLocalStateLoaded(
+                                       user_data_dir_);
+ #endif
+ 
++#if BUILDFLAG(IS_WIN)
++  // Crescent: whether this data folder is one a test run of sync may work in,
++  // asked before anything is launched: the network service is told the run's
++  // sync server as it starts (crescent/sync_qa_folder.h).
++  crescent::StartSyncQaRun(user_data_dir_);
++#endif
++
+   const int apply_first_run_result = ApplyFirstRunPrefs();
+   if (apply_first_run_result != content::RESULT_CODE_NORMAL_EXIT) {
+     return apply_first_run_result;
+diff --git a/chrome/browser/chrome_content_browser_client.cc b/chrome/browser/chrome_content_browser_client.cc
+index a4c3c2498d..0d9455edc3 100644
+--- a/chrome/browser/chrome_content_browser_client.cc
++++ b/chrome/browser/chrome_content_browser_client.cc
+@@ -406,6 +406,7 @@
+ #include "content/public/common/content_switches.h"
+ #include "content/public/common/url_constants.h"
+ #include "content/public/common/url_utils.h"
++#include "crescent/sync_qa_folder.h"
+ #include "content/public/common/window_container_type.mojom-shared.h"
+ #include "device/vr/buildflags/buildflags.h"
+ #include "extensions/browser/browser_frame_context_data.h"
+@@ -3129,6 +3130,12 @@ void ChromeContentBrowserClient::AppendExtraCommandLineSwitches(
+   };
+   command_line->CopySwitchesFrom(browser_command_line, kCommonSwitchNames);
+ 
++#if BUILDFLAG(IS_WIN)
++  // Crescent: a test run's sync server, for the network service's request
++  // policy (crescent/sync_qa_folder.h).
++  crescent::ForwardSyncQaRun(command_line);
++#endif
++
+   static const char* const kDinosaurEasterEggSwitches[] = {
+       error_page::switches::kDisableDinosaurEasterEgg,
+       error_page::switches::kEnableDinosaurEasterEggAltGameImages,
 diff --git a/chrome/browser/default_browser/default_browser_manager.cc b/chrome/browser/default_browser/default_browser_manager.cc
 index 78fc5f8122..a3ae3f3200 100644
 --- a/chrome/browser/default_browser/default_browser_manager.cc
@@ -276,6 +327,118 @@ index e5ec35a6b5..4c52de8aa4 100644
    // Timer for the total time spent running beforeunload handlers across all
    // browsers during a shutdown attempt.
    // This is emplaced when TryToCloseBrowsers() begins processing and is reset
+diff --git a/chrome/browser/sessions/session_restore.cc b/chrome/browser/sessions/session_restore.cc
+index c013478858..c0f2d2b775 100644
+--- a/chrome/browser/sessions/session_restore.cc
++++ b/chrome/browser/sessions/session_restore.cc
+@@ -9,6 +9,9 @@
+ #include "crescent/archive_keys.h"
+ #include "crescent/crash_recovery.h"
+ #include "crescent/keep_loaded.h"
++#if BUILDFLAG(IS_WIN)
++#include "crescent/profile_handoff.h"
++#endif
+ #include "crescent/split_layout.h"
+ #include "crescent/split_row.h"
+ #include "crescent/start_page.h"
+@@ -1808,7 +1811,11 @@ class SessionRestoreImpl : public BrowserCollectionObserver {
+     }
+ 
+     if (quietly_) {
++#if BUILDFLAG(IS_WIN)
++      crescent::ShowBehindFrontWindow(browser);
++#else
+       browser->GetWindow()->ShowInactive();
++#endif
+     } else {
+       browser->GetWindow()->Show();
+     }
+diff --git a/chrome/browser/shell_integration_win.cc b/chrome/browser/shell_integration_win.cc
+index 9b0fc8d752..4e60bc66a2 100644
+--- a/chrome/browser/shell_integration_win.cc
++++ b/chrome/browser/shell_integration_win.cc
+@@ -160,6 +160,8 @@ std::wstring GetExpectedAppId(const base::CommandLine& command_line,
+     prefix = install_static::GetBaseAppId();
+   } else {
+     app_name = ShellUtil::GetBrowserModelId(is_per_user_install);
++    // Crescent: the id every Profile shares, as in GetAppUserModelIdForBrowser.
++    profile_path = user_data_dir.AppendASCII(chrome::kInitialProfile);
+   }
+   CHECK(!app_name.empty(), base::NotFatalUntil::M162);
+ 
+@@ -898,7 +900,13 @@ std::wstring GetAppUserModelIdForApp(const std::wstring& app_name,
+                                profile_path);
+ }
+ 
+-std::wstring GetAppUserModelIdForBrowser(const base::FilePath& profile_path) {
++std::wstring GetAppUserModelIdForBrowser(const base::FilePath& path) {
++  // Crescent: one button on the taskbar for every Profile. A Space of another
++  // Profile is a step away in the same place, and a button that moved, or left
++  // the pinned icon, would be another app.
++  const base::FilePath profile_path =
++      path.empty() ? path
++                   : path.DirName().AppendASCII(chrome::kInitialProfile);
+   return GetAppUserModelIdImpl(
+       std::wstring(),
+       ShellUtil::GetBrowserModelId(InstallUtil::IsPerUserInstall()),
+diff --git a/chrome/browser/taskbar/taskbar_decorator_win.cc b/chrome/browser/taskbar/taskbar_decorator_win.cc
+index 75904415b2..180bd16f8a 100644
+--- a/chrome/browser/taskbar/taskbar_decorator_win.cc
++++ b/chrome/browser/taskbar/taskbar_decorator_win.cc
+@@ -20,12 +20,7 @@
+ #include "base/task/single_thread_task_runner.h"
+ #include "base/task/thread_pool.h"
+ #include "base/win/scoped_gdi_object.h"
+-#include "chrome/browser/browser_process.h"
+-#include "chrome/browser/profiles/avatar_menu.h"
+-#include "chrome/browser/profiles/profile.h"
+-#include "chrome/browser/profiles/profile_attributes_storage.h"
+ #include "chrome/browser/profiles/profile_avatar_icon_util.h"
+-#include "chrome/browser/profiles/profile_manager.h"
+ #include "skia/ext/font_utils.h"
+ #include "skia/ext/image_operations.h"
+ #include "skia/ext/legacy_display_globals.h"
+@@ -194,37 +189,9 @@ void DrawTaskbarDecoration(gfx::NativeWindow window, const gfx::Image* image) {
+ }
+ 
+ void UpdateTaskbarDecoration(Profile* profile, gfx::NativeWindow window) {
+-  if (profile->IsGuestSession() ||
+-      // Browser process and profile manager may be null in tests.
+-      (g_browser_process && g_browser_process->profile_manager() &&
+-       g_browser_process->profile_manager()
+-               ->GetProfileAttributesStorage()
+-               .GetNumberOfProfiles() <= 1)) {
+-    taskbar::DrawTaskbarDecoration(window, nullptr);
+-    return;
+-  }
+-
+-  // We need to draw the taskbar decoration. Even though we have an icon on the
+-  // window's relaunch details, we draw over it because the user may have
+-  // pinned the badge-less Chrome shortcut which will cause Windows to ignore
+-  // the relaunch details.
+-  // TODO(calamity): ideally this should not be necessary but due to issues
+-  // with the default shortcut being pinned, we add the runtime badge for
+-  // safety. See crbug.com/41070028.
+-  gfx::Image decoration;
+-  AvatarMenu::ImageLoadStatus status = AvatarMenu::GetImageForMenuButton(
+-      profile->GetPath(), &decoration, kOverlayIconSize);
+-
+-  // If the user is using a Gaia picture and the picture is still being loaded,
+-  // wait until the load finishes. This taskbar decoration will be triggered
+-  // again upon the finish of the picture load.
+-  if (status == AvatarMenu::ImageLoadStatus::LOADING ||
+-      status == AvatarMenu::ImageLoadStatus::PROFILE_DELETED ||
+-      status == AvatarMenu::ImageLoadStatus::BROWSER_SHUTTING_DOWN) {
+-    return;
+-  }
+-
+-  taskbar::DrawTaskbarDecoration(window, &decoration);
++  // Crescent: no avatar over the icon. A window stands for every Profile (its
++  // Spaces change them in place), as the one icon in the Dock does.
++  taskbar::DrawTaskbarDecoration(window, nullptr);
+ }
+ 
+ }  // namespace taskbar
 diff --git a/chrome/browser/ui/BUILD.gn b/chrome/browser/ui/BUILD.gn
 index 22fe33a44c..e9588cbceb 100644
 --- a/chrome/browser/ui/BUILD.gn
@@ -289,10 +452,10 @@ index 22fe33a44c..e9588cbceb 100644
      "//ui/base:features",
    ]
 diff --git a/chrome/browser/ui/browser_command_controller.cc b/chrome/browser/ui/browser_command_controller.cc
-index 63d9acc51f..606368640c 100644
+index e22927ed6c..992b14be2d 100644
 --- a/chrome/browser/ui/browser_command_controller.cc
 +++ b/chrome/browser/ui/browser_command_controller.cc
-@@ -738,7 +738,14 @@ bool BrowserCommandController::IsReservedCommandOrKey(
+@@ -729,7 +729,14 @@ bool BrowserCommandController::IsReservedCommandOrKey(
  
    // Arc-parity keys (Ctrl+1–9, Ctrl+Shift splits, Opt+Cmd arrows) reach the
    // page when they cannot act, e.g. with one Space or no split.
@@ -308,7 +471,7 @@ index 63d9acc51f..606368640c 100644
    return crescent::IsCrescentWindowCommand(command_id) ||
           IsReservedCommand(command_id);
  }
-@@ -1466,7 +1473,18 @@ void BrowserCommandController::UpdateCommandsForIncognitoAvailability() {
+@@ -1458,7 +1465,18 @@ void BrowserCommandController::UpdateCommandsForIncognitoAvailability() {
  
    if (!IsShowingMainUI()) {
      command_updater_->UpdateCommandEnabled(IDC_IMPORT_SETTINGS, false);
@@ -366,6 +529,31 @@ index 9f57d54c46..91325836b2 100644
    WaitForViewportSizeToMatchDisplay(new_browser);
  }
  #endif  // BUILDFLAG(IS_WIN)
+diff --git a/chrome/browser/ui/startup/startup_browser_creator.cc b/chrome/browser/ui/startup/startup_browser_creator.cc
+index 934800d36e..9c79e4bcc0 100644
+--- a/chrome/browser/ui/startup/startup_browser_creator.cc
++++ b/chrome/browser/ui/startup/startup_browser_creator.cc
+@@ -43,6 +43,9 @@
+ #if BUILDFLAG(IS_MAC)
+ #include "crescent/first_pull_gate.h"
+ #endif
++#if BUILDFLAG(IS_WIN)
++#include "crescent/workspace_commands.h"
++#endif
+ #include "chrome/browser/app_mode/app_mode_utils.h"
+ #include "chrome/browser/apps/app_service/app_service_proxy.h"
+ #include "chrome/browser/apps/app_service/app_service_proxy_factory.h"
+@@ -1569,6 +1572,10 @@ void StartupBrowserCreator::ProcessLastOpenedProfiles(
+     // Crescent: its windows were open when the browser last ran; the ones a
+     // Space switch had hidden are hidden again (crescent/crash_recovery.h).
+     crescent::NoteOpenedAtStart(profile->GetPath().AsUTF8Unsafe());
++#if BUILDFLAG(IS_WIN)
++    // Crescent: after a crash one Profile's window stays on screen.
++    const base::ScopedClosureRunner crashed = crescent::CrashedStart(profile);
++#endif
+     // Only record a launch mode histogram for |last_used_profile|. Pass a
+     // null launch_mode_recorder for other profiles.
+     LaunchBrowser((profile == last_used_profile) ? command_line
 diff --git a/chrome/browser/ui/startup/startup_browser_creator_impl.cc b/chrome/browser/ui/startup/startup_browser_creator_impl.cc
 index 9117598cff..715210656d 100644
 --- a/chrome/browser/ui/startup/startup_browser_creator_impl.cc
@@ -499,10 +687,10 @@ index 698fdf1cbc..6802a2f05a 100644
        std::min(preferred_size.width(),
                 std::max(anchor_widget_bounds.width() - 2 * minimum_margin, 0));
 diff --git a/chrome/browser/ui/toolbar/BUILD.gn b/chrome/browser/ui/toolbar/BUILD.gn
-index 042afd1703..c69da17019 100644
+index bd95870b5c..a8e5ae3793 100644
 --- a/chrome/browser/ui/toolbar/BUILD.gn
 +++ b/chrome/browser/ui/toolbar/BUILD.gn
-@@ -281,6 +281,10 @@ source_set("impl") {
+@@ -282,6 +282,10 @@ source_set("impl") {
    if (is_win || is_mac || is_linux) {
      deps += [ "//chrome/browser/ui/startup/default_browser_prompt" ]
    }
@@ -552,8 +740,23 @@ index aaa4eb7779..bcef11b9ab 100644
  
    AddSeparator(ui::NORMAL_SEPARATOR);
  
+diff --git a/chrome/browser/ui/views/bookmarks/bookmark_bar_view.cc b/chrome/browser/ui/views/bookmarks/bookmark_bar_view.cc
+index 515e31ba90..863e61291e 100644
+--- a/chrome/browser/ui/views/bookmarks/bookmark_bar_view.cc
++++ b/chrome/browser/ui/views/bookmarks/bookmark_bar_view.cc
+@@ -723,7 +723,9 @@ void BookmarkBarView::Layout(PassKey) {
+   // bottom margin of the toolbar into the button position.
+   int toolbar_bottom_margin = 0;
+   // Note: |browser_view_| may be null during tests.
+-  if (browser_view_ && !browser_view_->IsFullscreen()) {
++  // Crescent: with page bars there is no toolbar above it to line up with.
++  if (browser_view_ && !browser_view_->IsFullscreen() &&
++      browser_view_->toolbar()->GetVisible()) {
+     toolbar_bottom_margin = browser_view_->toolbar()->height() -
+                             browser_view_->GetLocationBar()->Bounds().bottom();
+   }
 diff --git a/chrome/browser/ui/views/frame/BUILD.gn b/chrome/browser/ui/views/frame/BUILD.gn
-index 435af88d36..8401f05682 100644
+index c2e4657823..76846ce4cd 100644
 --- a/chrome/browser/ui/views/frame/BUILD.gn
 +++ b/chrome/browser/ui/views/frame/BUILD.gn
 @@ -764,6 +764,9 @@ source_set("browser_view") {
@@ -613,11 +816,254 @@ index 435af88d36..8401f05682 100644
      ":custom_corners",
      ":custom_corners_background",
      ":custom_floating_corner",
+diff --git a/chrome/browser/ui/views/frame/browser_desktop_window_tree_host_win.cc b/chrome/browser/ui/views/frame/browser_desktop_window_tree_host_win.cc
+index 234e7a390a..9df8641cf5 100644
+--- a/chrome/browser/ui/views/frame/browser_desktop_window_tree_host_win.cc
++++ b/chrome/browser/ui/views/frame/browser_desktop_window_tree_host_win.cc
+@@ -20,8 +20,6 @@
+ #include "base/win/windows_version.h"
+ #include "chrome/browser/browser_process.h"
+ #include "chrome/browser/lifetime/application_lifetime_desktop.h"
+-#include "chrome/browser/profiles/profile_avatar_icon_util.h"
+-#include "chrome/browser/profiles/profile_manager.h"
+ #include "chrome/browser/themes/theme_service.h"
+ #include "chrome/browser/themes/theme_service_factory.h"
+ #include "chrome/browser/ui/ui_features.h"
+@@ -34,7 +32,6 @@
+ #include "chrome/browser/ui/views/frame/tab_strip_region_view.h"
+ #include "chrome/browser/ui/views/frame/windows_caption_button.h"
+ #include "chrome/browser/ui/views/tabs/tab_strip.h"
+-#include "chrome/browser/win/app_icon.h"
+ #include "chrome/browser/win/titlebar_config.h"
+ #include "chrome/common/chrome_constants.h"
+ #include "components/policy/core/common/policy_pref_names.h"
+@@ -47,8 +44,6 @@
+ #include "ui/display/screen.h"
+ #include "ui/display/win/screen_win.h"
+ #include "ui/gfx/geometry/point.h"
+-#include "ui/gfx/image/image_family.h"
+-#include "ui/gfx/win/icon_util.h"
+ #include "ui/gfx/win/msg_util.h"
+ #include "ui/views/controls/menu/native_menu_win.h"
+ 
+@@ -239,9 +234,6 @@ BrowserDesktopWindowTreeHostWin::BrowserDesktopWindowTreeHostWin(
+       browser_view_(browser_view),
+       browser_widget_(browser_widget),
+       virtual_desktop_helper_(nullptr) {
+-  profile_observation_.Observe(
+-      &g_browser_process->profile_manager()->GetProfileAttributesStorage());
+-
+   // TODO(crbug.com/40118412) Make turning off this policy turn off
+   // native window occlusion on this browser win.
+   if (!g_browser_process->local_state()->GetBoolean(
+@@ -314,6 +306,14 @@ void BrowserDesktopWindowTreeHostWin::Show(
+   DesktopWindowTreeHostWin::Show(show_state, restore_bounds);
+ }
+ 
++void BrowserDesktopWindowTreeHostWin::HandleVisibilityChanged(bool visible) {
++  // Crescent: a Space of another Profile hides this window and shows its own.
++  // Windows hides a window's bubbles and dialogs with it only on minimizing:
++  // here they would stay on screen, over the other Profile's window.
++  ::ShowOwnedPopups(GetHWND(), visible);
++  DesktopWindowTreeHostWin::HandleVisibilityChanged(visible);
++}
++
+ void BrowserDesktopWindowTreeHostWin::HandleWindowMinimizedOrRestored(
+     bool restored) {
+   DesktopWindowTreeHostWin::HandleWindowMinimizedOrRestored(restored);
+@@ -397,15 +397,8 @@ void BrowserDesktopWindowTreeHostWin::HandleCreate() {
+   browser_window_property_manager_ =
+       BrowserWindowPropertyManager::CreateBrowserWindowPropertyManager(
+           browser_view_, GetHWND());
+-
+-  // Use the profile icon as the browser window icon, if there is more
+-  // than one profile. This makes alt-tab preview tabs show the profile-specific
+-  // icon in the multi-profile case.
+-  if (g_browser_process->profile_manager()
+-          ->GetProfileAttributesStorage()
+-          .GetNumberOfProfiles() > 1) {
+-    SetWindowIcon(/*badged=*/true);
+-  }
++  // Crescent: no Profile's avatar on the icon in the taskbar and Alt+Tab. A
++  // window stands for every Profile, as its Spaces change them in place.
+ }
+ 
+ void BrowserDesktopWindowTreeHostWin::HandleDestroying() {
+@@ -548,7 +541,6 @@ bool BrowserDesktopWindowTreeHostWin::ShouldWindowContentsBeTransparent()
+ }
+ 
+ void BrowserDesktopWindowTreeHostWin::ClientDestroyedWidget() {
+-  profile_observation_.Reset();
+   system_menu_.reset();
+   browser_window_property_manager_.reset();
+   browser_widget_ = nullptr;
+@@ -556,43 +548,6 @@ void BrowserDesktopWindowTreeHostWin::ClientDestroyedWidget() {
+   DesktopWindowTreeHostWin::ClientDestroyedWidget();
+ }
+ 
+-////////////////////////////////////////////////////////////////////////////////
+-// ProfileAttributesStorage::Observer overrides:
+-
+-void BrowserDesktopWindowTreeHostWin::OnProfileAvatarChanged(
+-    const base::FilePath& profile_path) {
+-  // If we're currently badging the window icon (>1 available profile),
+-  // and this window's profile's avatar changed, update the window icon.
+-  CHECK(browser_view_);
+-  if (browser_view_->browser()->GetProfile()->GetPath() == profile_path &&
+-      g_browser_process->profile_manager()
+-              ->GetProfileAttributesStorage()
+-              .GetNumberOfProfiles() > 1) {
+-    // If we went from 1 to 2 profiles, window icons should be badged.
+-    SetWindowIcon(/*badged=*/true);
+-  }
+-}
+-
+-void BrowserDesktopWindowTreeHostWin::OnProfileAdded(
+-    const base::FilePath& profile_path) {
+-  if (g_browser_process->profile_manager()
+-          ->GetProfileAttributesStorage()
+-          .GetNumberOfProfiles() == 2) {
+-    SetWindowIcon(/*badged=*/true);
+-  }
+-}
+-
+-void BrowserDesktopWindowTreeHostWin::OnProfileWasRemoved(
+-    const base::FilePath& profile_path,
+-    const std::u16string& profile_name) {
+-  if (g_browser_process->profile_manager()
+-          ->GetProfileAttributesStorage()
+-          .GetNumberOfProfiles() == 1) {
+-    // If we went from 2 profiles to 1, window icons should not be badged.
+-    SetWindowIcon(/*badged=*/false);
+-  }
+-}
+-
+ ////////////////////////////////////////////////////////////////////////////////
+ // BrowserDesktopWindowTreeHostWin, private:
+ 
+@@ -606,52 +561,6 @@ void BrowserDesktopWindowTreeHostWin::UpdateWorkspace() {
+                      weak_factory_.GetWeakPtr()));
+ }
+ 
+-SkBitmap GetBadgedIconBitmapForProfile(Profile* profile) {
+-  std::unique_ptr<gfx::ImageFamily> family = GetAppIconImageFamily();
+-  if (!family) {
+-    return SkBitmap();
+-  }
+-
+-  SkBitmap app_icon_bitmap = family
+-                                 ->CreateExact(profiles::kShortcutIconSizeWin,
+-                                               profiles::kShortcutIconSizeWin)
+-                                 .AsBitmap();
+-  if (app_icon_bitmap.isNull()) {
+-    return SkBitmap();
+-  }
+-
+-  ProfileAttributesEntry* entry =
+-      g_browser_process->profile_manager()
+-          ->GetProfileAttributesStorage()
+-          .GetProfileAttributesWithPath(profile->GetPath());
+-  if (!entry) {
+-    return SkBitmap();
+-  }
+-
+-  SkBitmap avatar_bitmap_2x = profiles::GetWin2xAvatarImage(entry);
+-  return profiles::GetBadgedWinIconBitmapForAvatar(app_icon_bitmap,
+-                                                   avatar_bitmap_2x);
+-}
+-
+-void BrowserDesktopWindowTreeHostWin::SetWindowIcon(bool badged) {
+-  // Keep the previous badged icon alive until the window has switched away
+-  // from it.
+-  base::win::ScopedGDIObject<HICON> previous_badged_icon =
+-      std::move(badged_icon_);
+-  HICON icon = nullptr;
+-  if (badged) {
+-    CHECK(browser_view_);
+-    badged_icon_ = IconUtil::CreateHICONFromSkBitmap(
+-        GetBadgedIconBitmapForProfile(browser_view_->browser()->GetProfile()));
+-    icon = badged_icon_.get();
+-  } else {
+-    icon = GetAppIcon();
+-  }
+-  SendMessage(GetHWND(), WM_SETICON, ICON_SMALL,
+-              reinterpret_cast<LPARAM>(icon));
+-  SendMessage(GetHWND(), WM_SETICON, ICON_BIG, reinterpret_cast<LPARAM>(icon));
+-}
+-
+ void BrowserDesktopWindowTreeHostWin::ShowViewsSystemMenuAtDefaultLocation() {
+   gfx::Point point = browser_widget_->non_client_view()
+                          ->frame_view()
+diff --git a/chrome/browser/ui/views/frame/browser_desktop_window_tree_host_win.h b/chrome/browser/ui/views/frame/browser_desktop_window_tree_host_win.h
+index 2f5e7d43e3..3c6404296b 100644
+--- a/chrome/browser/ui/views/frame/browser_desktop_window_tree_host_win.h
++++ b/chrome/browser/ui/views/frame/browser_desktop_window_tree_host_win.h
+@@ -14,10 +14,7 @@
+ 
+ #include "base/memory/raw_ptr.h"
+ #include "base/memory/weak_ptr.h"
+-#include "base/scoped_observation.h"
+ #include "base/task/sequenced_task_runner.h"
+-#include "base/win/scoped_gdi_object.h"
+-#include "chrome/browser/profiles/profile_attributes_storage.h"
+ #include "chrome/browser/ui/views/frame/browser_desktop_window_tree_host.h"
+ #include "ui/base/mojom/window_show_state.mojom-forward.h"
+ #include "ui/views/widget/desktop_aura/desktop_window_tree_host_win.h"
+@@ -34,8 +31,7 @@ class NativeMenuWin;
+ 
+ class BrowserDesktopWindowTreeHostWin
+     : public BrowserDesktopWindowTreeHost,
+-      public views::DesktopWindowTreeHostWin,
+-      public ProfileAttributesStorage::Observer {
++      public views::DesktopWindowTreeHostWin {
+  public:
+   BrowserDesktopWindowTreeHostWin(
+       views::internal::NativeWidgetDelegate* native_widget_delegate,
+@@ -75,21 +71,14 @@ class BrowserDesktopWindowTreeHostWin
+   views::FrameMode GetFrameMode() const override;
+   bool ShouldUseNativeFrame() const override;
+   bool ShouldWindowContentsBeTransparent() const override;
++  void HandleVisibilityChanged(bool visible) override;
+   void HandleWindowMinimizedOrRestored(bool restored) override;
+   void ClientDestroyedWidget() override;
+ 
+-  // ProfileAttributesStorage::Observer:
+-  void OnProfileAvatarChanged(const base::FilePath& profile_path) override;
+-  void OnProfileAdded(const base::FilePath& profile_path) override;
+-  void OnProfileWasRemoved(const base::FilePath& profile_path,
+-                           const std::u16string& profile_name) override;
+-
+   // Kicks off an asynchronous update of |workspace_|, and notifies
+   // WindowTreeHost of its value.
+   void UpdateWorkspace();
+ 
+-  void SetWindowIcon(bool badged);
+-
+   // Shows the custom Views system menu at the default location (top left).
+   void ShowViewsSystemMenuAtDefaultLocation();
+ 
+@@ -102,16 +91,6 @@ class BrowserDesktopWindowTreeHostWin
+   // The wrapped system menu itself.
+   std::unique_ptr<views::NativeMenuWin> system_menu_;
+ 
+-  // This is used to monitor when the window icon needs to be updated because
+-  // the icon badge has changed (e.g., avatar icon changed).
+-  base::ScopedObservation<ProfileAttributesStorage,
+-                          ProfileAttributesStorage::Observer>
+-      profile_observation_{this};
+-
+-  // The badged window icon, which this window created and owns. Empty while
+-  // the window shows the shared app icon, which must never be destroyed.
+-  base::win::ScopedGDIObject<HICON> badged_icon_;
+-
+   // This will be null pre Win10.
+   scoped_refptr<VirtualDesktopHelper> virtual_desktop_helper_;
+ 
 diff --git a/chrome/browser/ui/views/frame/browser_frame_view_win.cc b/chrome/browser/ui/views/frame/browser_frame_view_win.cc
-index 8bcc77c6b9..8783b33fc1 100644
+index 8bcc77c6b9..4d5b5201d9 100644
 --- a/chrome/browser/ui/views/frame/browser_frame_view_win.cc
 +++ b/chrome/browser/ui/views/frame/browser_frame_view_win.cc
-@@ -19,10 +19,13 @@
+@@ -19,10 +19,14 @@
  #include "chrome/browser/themes/theme_properties.h"
  #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
  #include "chrome/browser/ui/color/chrome_color_id.h"
@@ -628,10 +1074,11 @@ index 8bcc77c6b9..8783b33fc1 100644
  #include "chrome/browser/ui/view_ids.h"
  #include "chrome/browser/ui/views/frame/browser_caption_button_container_win.h"
 +#include "crescent/page_bar.h"
++#include "chrome/browser/ui/views/bookmarks/bookmark_bar_view.h"
  #include "chrome/browser/ui/views/frame/browser_view.h"
  #include "chrome/browser/ui/views/frame/minimize_button_metrics_win.h"
  #include "chrome/browser/ui/views/frame/safe_invoke/safe_invoke.h"
-@@ -45,6 +48,7 @@
+@@ -45,6 +49,7 @@
  #include "ui/base/ui_base_features.h"
  #include "ui/base/win/hwnd_metrics.h"
  #include "ui/color/color_provider_key.h"
@@ -639,7 +1086,7 @@ index 8bcc77c6b9..8783b33fc1 100644
  #include "ui/display/win/dpi.h"
  #include "ui/display/win/screen_win.h"
  #include "ui/gfx/canvas.h"
-@@ -302,6 +306,17 @@ int BrowserFrameViewWin::NonClientHitTest(const gfx::Point& point) {
+@@ -302,6 +307,17 @@ int BrowserFrameViewWin::NonClientHitTest(const gfx::Point& point) {
        top_border_thickness, kResizeCornerWidth - FrameBorderThickness(),
        browser_widget()->widget_delegate()->CanResize());
  
@@ -657,7 +1104,7 @@ index 8bcc77c6b9..8783b33fc1 100644
    const int frame_component =
        browser_widget()->client_view()->NonClientHitTest(point);
  
-@@ -464,6 +479,11 @@ bool BrowserFrameViewWin::IsMaximized() const {
+@@ -464,6 +480,11 @@ bool BrowserFrameViewWin::IsMaximized() const {
  
  void BrowserFrameViewWin::OnPaint(gfx::Canvas* canvas) {
    TRACE_EVENT0("views.frame", "BrowserFrameViewWin::OnPaint");
@@ -669,7 +1116,7 @@ index 8bcc77c6b9..8783b33fc1 100644
    PaintTitlebar(canvas);
  }
  
-@@ -479,6 +499,24 @@ void BrowserFrameViewWin::Layout(PassKey) {
+@@ -479,6 +500,24 @@ void BrowserFrameViewWin::Layout(PassKey) {
  }
  
  
@@ -694,15 +1141,20 @@ index 8bcc77c6b9..8783b33fc1 100644
  ///////////////////////////////////////////////////////////////////////////////
  // BrowserFrameViewWin, private:
  
-@@ -731,12 +769,29 @@ void BrowserFrameViewWin::LayoutCaptionButtons() {
+@@ -731,12 +770,34 @@ void BrowserFrameViewWin::LayoutCaptionButtons() {
        !browser_widget()->IsFullscreen() ||
        GetBrowserView()->IsWindowControlsOverlayEnabled());
  
 +  // Crescent: with the sidebar there is no title bar: the buttons lie over the
 +  // end of the first page bar, which leaves them room (crescent/page_bar.h).
 +  // The bar has a layer, so they need one to be drawn above it.
-+  const std::optional<int> crescent_header =
++  // A bookmarks bar above the page bars takes the buttons instead.
++  std::optional<int> crescent_header =
 +      crescent::PageBarTitleHeight(GetBrowserView());
++  if (crescent_header && GetBrowserView()->IsBookmarkBarVisible()) {
++    crescent_header =
++        GetBrowserView()->bookmark_bar()->GetPreferredSize().height();
++  }
 +  if (!GetBrowserView()->IsWindowControlsOverlayEnabled() &&
 +      crescent_header.has_value() != !!caption_button_container_->layer()) {
 +    if (crescent_header) {
@@ -738,10 +1190,10 @@ index e731b2c4c1..7a3db669f9 100644
    // views::FrameView:
    gfx::Rect GetBoundsForClientView() const override;
 diff --git a/chrome/browser/ui/views/frame/browser_view.cc b/chrome/browser/ui/views/frame/browser_view.cc
-index 4681fc3fde..fc3b639058 100644
+index 895136c59e..36bc8d56e7 100644
 --- a/chrome/browser/ui/views/frame/browser_view.cc
 +++ b/chrome/browser/ui/views/frame/browser_view.cc
-@@ -20,6 +20,7 @@
+@@ -21,6 +21,7 @@
  #include "chrome/browser/ui/views/tabs/common/tab_group_view.h"
  #include "chrome/browser/ui/views/frame/browser_view.h"
  #include "crescent/peek.h"
@@ -749,7 +1201,24 @@ index 4681fc3fde..fc3b639058 100644
  #include "crescent/plan_end_gate.h"
  #include "crescent/quick_window.h"
  #include "base/task/single_thread_task_runner.h"
-@@ -3931,9 +3932,15 @@ bool BrowserView::CanActivate() const {
+@@ -1873,6 +1874,16 @@ void BrowserView::Activate() {
+     }
+   }
+ 
++#if BUILDFLAG(IS_WIN)
++  // Crescent: a window a Space switch has hidden comes back on screen, which
++  // macOS does by itself. Activating it as it is would leave it hidden and take
++  // the keyboard from the window in front.
++  if (crescent::IsHiddenByHandOff(browser())) {
++    crescent::ShowHandedOffWindow(browser());
++    return;
++  }
++#endif
++
+ #if !BUILDFLAG(IS_WIN) && !BUILDFLAG(IS_CHROMEOS)
+   // Update the list managed by `BrowserList` synchronously the same way
+   // `BrowserView::Show()` does.
+@@ -3934,9 +3945,15 @@ bool BrowserView::CanActivate() const {
  }
  
  std::u16string BrowserView::GetWindowTitle() const {
@@ -766,7 +1235,7 @@ index 4681fc3fde..fc3b639058 100644
    if (crescent::IsQuickWindow(browser_.get())) {
      title.append(u" — Little Crescent");
    }
-@@ -4886,12 +4893,23 @@ views::CloseRequestResult BrowserView::OnWindowCloseRequested() {
+@@ -4891,12 +4908,23 @@ views::CloseRequestResult BrowserView::OnWindowCloseRequested() {
      return views::CloseRequestResult::kCannotClose;
    }
  
@@ -806,6 +1275,40 @@ index 77b14e7145..7f76f40d08 100644
  
    BrowserWindowInterface* const browser = browser_view_->browser();
    Profile* const profile = browser->GetProfile();
+diff --git a/chrome/browser/ui/views/frame/browser_window_property_manager_win.cc b/chrome/browser/ui/views/frame/browser_window_property_manager_win.cc
+index f81af1cfc8..ee52db3fda 100644
+--- a/chrome/browser/ui/views/frame/browser_window_property_manager_win.cc
++++ b/chrome/browser/ui/views/frame/browser_window_property_manager_win.cc
+@@ -86,26 +86,9 @@ void BrowserWindowPropertyManager::UpdateWindowProperties() {
+     }
+   }
+ 
+-  ProfileManager* const profile_manager = g_browser_process->profile_manager();
+-  ProfileShortcutManager* const shortcut_manager =
+-      profile_manager ? profile_manager->profile_shortcut_manager() : nullptr;
+-  // The profile manager may be null in testing.
+-
+-  base::FilePath icon_path;
+-  std::wstring command_line_string;
+-  std::wstring pinned_name;
+-  if ((browser->GetType() == BrowserWindowInterface::Type::TYPE_NORMAL ||
+-       browser->GetType() == BrowserWindowInterface::Type::TYPE_POPUP) &&
+-      shortcut_manager &&
+-      profile->GetPrefs()->HasPrefPath(prefs::kProfileIconVersion)) {
+-    // Set relaunch details to use profile.
+-    base::CommandLine command_line(base::CommandLine::NO_PROGRAM);
+-    shortcut_manager->GetShortcutProperties(profile->GetPath(), &command_line,
+-                                            &pinned_name, &icon_path);
+-    command_line_string = command_line.GetCommandLineString();
+-  }
+-  ui::win::SetAppDetailsForWindow(app_id, icon_path, 0, command_line_string,
+-                                  pinned_name, hwnd_);
++  // Crescent: no relaunch details of the Profile. The button stands for every
++  // Profile (GetAppUserModelIdForBrowser), so what is pinned from it is the app.
++  ui::win::SetAppIdForWindow(app_id, hwnd_);
+ }
+ 
+ // static
 diff --git a/chrome/browser/ui/views/frame/layout/browser_view_layout_delegate_impl.cc b/chrome/browser/ui/views/frame/layout/browser_view_layout_delegate_impl.cc
 index 59255f78f9..dfaf490be3 100644
 --- a/chrome/browser/ui/views/frame/layout/browser_view_layout_delegate_impl.cc
@@ -823,7 +1326,7 @@ index 59255f78f9..dfaf490be3 100644
      return WindowState::kFullscreen;
    }
 diff --git a/chrome/browser/ui/views/frame/layout/browser_view_tabbed_layout_impl.cc b/chrome/browser/ui/views/frame/layout/browser_view_tabbed_layout_impl.cc
-index db24eea4a0..0990d87b20 100644
+index b3303f9a43..89c09eb470 100644
 --- a/chrome/browser/ui/views/frame/layout/browser_view_tabbed_layout_impl.cc
 +++ b/chrome/browser/ui/views/frame/layout/browser_view_tabbed_layout_impl.cc
 @@ -940,6 +940,7 @@ BrowserViewTabbedLayoutImpl::CalculateProposedLayout(
@@ -1004,10 +1507,10 @@ index 7dcb9271d7..4f34ee9a04 100644
  
    if (chrome::CanOpenTaskManager()) {
 diff --git a/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc b/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc
-index 009dd83dc7..e8bd25d326 100644
+index aac22765fd..b2e7773fe5 100644
 --- a/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc
 +++ b/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc
-@@ -358,6 +358,11 @@ bool VerticalTabStripRegionView::IsPositionInWindowCaption(
+@@ -361,6 +361,11 @@ bool VerticalTabStripRegionView::IsPositionInWindowCaption(
      return false;
    }
  
@@ -1019,7 +1522,7 @@ index 009dd83dc7..e8bd25d326 100644
    // Crescent: the Create a Space panel covers the sidebar under its header and
    // all of it takes clicks. In an empty Space the bottom container below the
    // tab list is the whole rest of the sidebar's height, and counts as window
-@@ -518,10 +523,11 @@ views::ProposedLayout VerticalTabStripRegionView::CalculateProposedLayout(
+@@ -521,10 +526,11 @@ views::ProposedLayout VerticalTabStripRegionView::CalculateProposedLayout(
            std::max({button_size.width() + 2 * horizontal_padding,
                      tab_strip_size.width(), organizer_panel_size.width()})),
        size_bounds.height().value_or(
@@ -1032,7 +1535,7 @@ index 009dd83dc7..e8bd25d326 100644
  
    // There's a bit of padding at the bottom of the tabstrip.
    available.Inset(gfx::Insets::TLBR(0, 0, vertical_padding, 0));
-@@ -531,7 +537,7 @@ views::ProposedLayout VerticalTabStripRegionView::CalculateProposedLayout(
+@@ -534,7 +540,7 @@ views::ProposedLayout VerticalTabStripRegionView::CalculateProposedLayout(
        {.child_view = top_button_container_.get(),
         .visible = !crescent_library_,
         .bounds = gfx::Rect(
@@ -1041,7 +1544,7 @@ index 009dd83dc7..e8bd25d326 100644
             blending_with_organizer_tray
                 ? button_size.width()
                 : std::max(0, available.width() - 2 * horizontal_padding),
-@@ -575,11 +581,12 @@ void VerticalTabStripRegionView::Layout(PassKey) {
+@@ -578,11 +584,12 @@ void VerticalTabStripRegionView::Layout(PassKey) {
    // Manually position the resize area as it overlaps views handled by the flex
    // layout.
    // Crescent: on the sidebar's inner edge, which is its left edge when the
@@ -1057,7 +1560,7 @@ index 009dd83dc7..e8bd25d326 100644
    resize_area_->SetVisible(ShouldShowResizeArea());
    shadow_frame_->SetBoundsRect(GetLocalBounds());
  
-@@ -925,6 +932,14 @@ void VerticalTabStripRegionView::SetOrganizerPanelShowPercent(double percent) {
+@@ -928,6 +935,14 @@ void VerticalTabStripRegionView::SetOrganizerPanelShowPercent(double percent) {
    InvalidateLayout(/*avoid_propagate_during_layout=*/true);
  }
  
@@ -1072,7 +1575,7 @@ index 009dd83dc7..e8bd25d326 100644
  void VerticalTabStripRegionView::UpdatePanelClipAndOpacity() {
    auto* const bg = background()->AsA<CustomCornersBackground>();
    if (auto* wash = GetViewByID(crescent::kSidebarFacetWashViewId);
-@@ -983,6 +998,14 @@ void VerticalTabStripRegionView::AddTabStripView(
+@@ -986,6 +1001,14 @@ void VerticalTabStripRegionView::AddTabStripView(
      list->SetBackgroundColor(std::nullopt);
      list->SetHorizontalScrollBarMode(views::ScrollView::ScrollBarMode::kDisabled);
      list->SetOverflowGradientMask(views::ScrollView::GradientDirection::kVertical);
@@ -1135,6 +1638,26 @@ index 8a13dfcf20..9cc1cfc548 100644
  
    gfx::Rect bounds(GetContentsBounds());
    const SkColor border_color =
+diff --git a/chrome/browser/ui/views/location_bar/zoom_bubble_coordinator.cc b/chrome/browser/ui/views/location_bar/zoom_bubble_coordinator.cc
+index 2e0fd2be9d..107945677a 100644
+--- a/chrome/browser/ui/views/location_bar/zoom_bubble_coordinator.cc
++++ b/chrome/browser/ui/views/location_bar/zoom_bubble_coordinator.cc
+@@ -127,9 +127,12 @@ void ZoomBubbleCoordinator::Show(
+     return;
+   }
+ 
+-  // Crescent: with the toolbar hidden the bubble has no anchor and would not
+-  // appear; show the zoom level as a notice instead.
+-  if (crescent::ShowZoomNotice(base::to_address(browser_), contents)) {
++  // Crescent: with page bars a zoom change shows the level as a notice. No
++  // bubble is up then: the icon goes at 100 %, and a click on it opens the
++  // bubble (its anchor is the icon in the page bar) instead of closing one.
++  if (reason != LocationBarBubbleDelegateView::USER_GESTURE &&
++      crescent::ShowZoomNotice(base::to_address(browser_), contents)) {
++    UpdateBubbleVisibilityState(base::to_address(browser_), false);
+     return;
+   }
+ 
 diff --git a/chrome/browser/ui/views/tabs/common/BUILD.gn b/chrome/browser/ui/views/tabs/common/BUILD.gn
 index 432dd10978..49d4d81f13 100644
 --- a/chrome/browser/ui/views/tabs/common/BUILD.gn
@@ -1163,10 +1686,10 @@ index 432dd10978..49d4d81f13 100644
      deps += [ "//ui/ozone" ]
    }
 diff --git a/chrome/browser/ui/views/tabs/common/tab_strip_view.cc b/chrome/browser/ui/views/tabs/common/tab_strip_view.cc
-index 661561403b..53ee96961b 100644
+index 6f28b7f1a9..aba1fe00b7 100644
 --- a/chrome/browser/ui/views/tabs/common/tab_strip_view.cc
 +++ b/chrome/browser/ui/views/tabs/common/tab_strip_view.cc
-@@ -889,6 +889,11 @@ void TabStripView::EnsureViewsVisibleInViewportPostLayout(
+@@ -891,6 +891,11 @@ void TabStripView::EnsureViewsVisibleInViewportPostLayout(
    for (views::View* view : {target_views_tracker_->primary_view(),
                              target_views_tracker_->secondary_view()}) {
      if (view && Contains(view) && scroll_view->contents()->Contains(view)) {
@@ -1178,7 +1701,7 @@ index 661561403b..53ee96961b 100644
        gfx::Rect view_bounds = GetBoundsInScrollViewContents(view, scroll_view);
        if (!has_valid_views) {
          combined_bounds = view_bounds;
-@@ -980,7 +985,14 @@ void TabStripView::EnsureViewsVisibleInViewportPostLayout(
+@@ -982,7 +987,14 @@ void TabStripView::EnsureViewsVisibleInViewportPostLayout(
            ? gfx::PointF(0, static_cast<float>(diff_avoid_overflow_gradient))
            : gfx::PointF(static_cast<float>(diff_avoid_overflow_gradient), 0);
  
@@ -2571,6 +3094,58 @@ z%lwlC#@8v20MrdyXS4Cd9v0(a*!707Mi)DWKCPo$-?g#BRX!@}3RwzBwgOM1&^{Rc
 z3=3bI32q;3&^A^#@RQ;k{^t41Rq+f34W3u|*@1288y{>q;|6&;qJI})ZE0^oH1|#U
 EKU(of)Bpeg
 
+diff --git a/components/sessions/core/command_storage_backend.cc b/components/sessions/core/command_storage_backend.cc
+index 9a35140762..3a7f8d3fd6 100644
+--- a/components/sessions/core/command_storage_backend.cc
++++ b/components/sessions/core/command_storage_backend.cc
+@@ -35,6 +35,7 @@
+ #include "components/os_crypt/async/common/encryptor.h"
+ #include "components/sessions/core/session_constants.h"
+ #include "components/sessions/core/session_service_commands.h"
++#include "crescent/held_file.h"
+ #include "third_party/abseil-cpp/absl/strings/str_format.h"
+ 
+ namespace sessions {
+@@ -791,6 +792,13 @@ CommandStorageBackend::FindLastSessionFile() const {
+       CommandStorageReadStatus::kNoFile;
+   for (const SessionInfo& session : GetSessionFilesSortedByReverseTimestamp()) {
+     ++files_read;
++#if BUILDFLAG(IS_WIN)
++    // Crescent: not an older session because the browser that crashed still
++    // holds the last one.
++    if (crescent::WaitWhileHeld(session.path)) {
++      crescent_held_.push_back(session.path);
++    }
++#endif
+     const CommandStorageReadStatus marker_status =
+         SessionFileReader::GetMarkerStatus(session.path, encryptor_.get());
+     if (marker_status == CommandStorageReadStatus::kSuccess) {
+@@ -814,6 +822,10 @@ void CommandStorageBackend::DeleteLastSessionFiles() const {
+   // is called at startup, before a file has been opened for writing.
+   DCHECK(!open_file_);
+   for (const SessionInfo& session : GetSessionFilesSortedByReverseTimestamp()) {
++    // Crescent: what could not be read because it was held is no leftover.
++    if (std::ranges::contains(crescent_held_, session.path)) {
++      continue;
++    }
+     if (!last_session_info_ || session.path != last_session_info_->path) {
+       base::DeleteFile(session.path);
+     }
+diff --git a/components/sessions/core/command_storage_backend.h b/components/sessions/core/command_storage_backend.h
+index a2e33ceef0..4d1dc20f00 100644
+--- a/components/sessions/core/command_storage_backend.h
++++ b/components/sessions/core/command_storage_backend.h
+@@ -289,6 +289,10 @@ class SESSIONS_EXPORT CommandStorageBackend
+   base::expected<SessionInfo, CommandStorageReadStatus> last_session_info_ =
+       base::unexpected(CommandStorageReadStatus::kUnknown);
+ 
++  // Crescent: session files another program held when they were to be read
++  // (crescent/held_file.h); they are kept.
++  mutable std::vector<base::FilePath> crescent_held_;
++
+   // Paths of the two most recently written files with a valid marker (the
+   // first of which may be the currently open file). When a new file is
+   // successfully opened and the initial set of commands is written,
 diff --git a/components/vector_icons/chromium/product.icon b/components/vector_icons/chromium/product.icon
 index 072c907d5b..324b23d43c 100644
 --- a/components/vector_icons/chromium/product.icon

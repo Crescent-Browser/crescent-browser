@@ -74,8 +74,10 @@ test('while a move is under way, no answer of the account service is judged by t
 
 test('the Hub of a move never runs its own rounds while it is held, and a freeze made before a restart is read back', () => {
   for (const name of ['void PhoneSync::PublishTick()', 'void PhoneSync::ApplyRound()', 'void PhoneSync::ReconcileTick()']) {
-    assert.match(functionBody(phone, name), /move_hold_/, `${name} ignores the hold`);
+    assert.match(functionBody(phone, name), /Resting\(\)/, `${name} ignores the hold`);
   }
+  // (the move's hold is one of the two things the Hub rests for; the other is the claim's judgement, hub_claim.h)
+  assert.match(read('phone_sync.h'), /bool Resting\(\) const \{ return move_hold_ \|\| claim_gate_\.resting\(\); \}/);
   assert.match(phone, /HubMove::Get\(\)->OnHubStarted\(\)/);
   assert.match(functionBody(move, 'void HubMove::Resume()'), /SetMoveHold\(state != FromState::kPrepared\)/);
 });

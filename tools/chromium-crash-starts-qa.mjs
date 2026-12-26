@@ -14,15 +14,17 @@
 //   s  a start that asks and has only pins to bring back: its row of quick stops ends too
 //   t  a web app database that cannot be read: the tabs come without it
 //   u  a window closed while its large session is being read: the session comes with the next one, after a kill or a quit
+//   w  the last session is still held by the browser that crashed: the start waits for it, and takes no older one (Windows)
 //   v  a new window passes the question over, which goes; a page's popup does not (on the screen)
-// Synthetic pages and throwaway Profiles only; nothing is typed or clicked on the screen. macOS only.
+// Synthetic pages and throwaway Profiles only; nothing is typed or clicked on the screen. macOS; on Windows the cases without a Dock,
+// a start that waits with no window, a pipe or a disk image (all but l, o, u and one each of k and n).
 //   node tools/chromium-crash-starts-qa.mjs [browser binary] [report] [cases, such as hi] [rounds] [--headed]
 import assert from 'node:assert/strict';
 import {execFileSync, spawn} from 'node:child_process';
 import {appendFile, mkdir, readdir, readFile, rename, rm, stat, symlink, writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {large, origin, pause, Person, PROFILES, random, runCases, savedTabs, site, SPACES} from './chromium-crash-fixture.mjs';
+import {large, origin, pause, Person, PROFILES, random, runCases, savedTabs, site, SPACES, WINDOWS} from './chromium-crash-fixture.mjs';
 
 const until = async (check, what, ms = 20000) => {
   let last = '';
@@ -45,7 +47,10 @@ const EVENT = `function run([pid, url]) {
   event.sendEventWithOptionsTimeoutError(1, 5, error);  // (no reply is waited for)
   return error[0] && !error[0].isNil() ? 'no' : 'sent';
 }`;
-const sendEvent = (person, url) => until(() => execFileSync('/usr/bin/osascript',
+// (On Windows another app's link starts the browser's program once more, which hands the address to the one that runs.)
+const again = (person, ...what) => spawn(process.argv[2], [`--user-data-dir=${person.directory}`, ...(WINDOWS ? [] : ['--use-mock-keychain', '--disable-features=MacAppCodeSignClone']),
+  `--crescent-config-dir=${join(person.directory, 'config')}`, ...what], {stdio: 'ignore'});
+const sendEvent = async (person, url) => WINDOWS ? again(person, url) : until(() => execFileSync('/usr/bin/osascript',
   ['-l', 'JavaScript', '-e', EVENT, String(person.process.pid), ...(url ? [url] : [])]).toString().trim() === 'sent', 'the event was not taken');
 
 // The test extension of a Profile: it makes windows and split views, and tells what there is. Asked again when no answer came, so
@@ -111,9 +116,36 @@ const LOOK = `function run([pid]) {
   return JSON.stringify({app: $.NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier, windows: list.filter(w =>
     w.kCGWindowOwnerPID === +pid && w.kCGWindowLayer === 0).map(w => ({id: w.kCGWindowNumber, width: w.kCGWindowBounds.Width}))});
 }`;
+// The same on Windows, in the pixels of a screen at 100%.
+const LOOK_WINDOWS = `$q = [uint32]$env:CRESCENT_LOOK_AT
+Add-Type @"
+using System; using System.Collections.Generic; using System.Runtime.InteropServices;
+public class Look {
+  public delegate bool Each(IntPtr h, IntPtr l); public struct R { public int l, t, r, b; }
+  [DllImport("user32.dll")] static extern bool EnumWindows(Each f, IntPtr l);
+  [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint p);
+  [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
+  [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out R r);
+  [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+  [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr h, int a, out int v, int n);
+  public static string At(uint q) {
+    var list = new List<string>(); uint front;
+    GetWindowThreadProcessId(GetForegroundWindow(), out front);
+    EnumWindows((h, l) => { uint p; R r; int cloaked; GetWindowThreadProcessId(h, out p);
+      if (p == q && IsWindowVisible(h) && GetWindowRect(h, out r) && (DwmGetWindowAttribute(h, 14, out cloaked, 4) != 0 || cloaked == 0))
+        list.Add("{\\"id\\":" + h.ToInt64() + ",\\"width\\":" + (r.r - r.l) + "}");
+      return true; }, IntPtr.Zero);
+    return "{\\"app\\":" + front + ",\\"windows\\":[" + string.Join(",", list) + "]}";
+  }
+}
+"@
+[Look]::At($q)`;
 const look = person => {
-  const {app, windows} = JSON.parse(execFileSync('/usr/bin/osascript', ['-l', 'JavaScript', '-e', LOOK, String(person.process.pid)]).toString());
-  return {app, front: windows.find(w => w.width > 500)?.id, big: windows.filter(w => w.width > 500).length, questions: windows.filter(w => w.width > 250 && w.width < 450).length};
+  const {app, windows} = JSON.parse((WINDOWS
+    ? execFileSync('powershell', ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(LOOK_WINDOWS, 'utf16le').toString('base64')],
+      {env: {...process.env, CRESCENT_LOOK_AT: String(person.process.pid)}, windowsHide: true, stdio: ['ignore', 'pipe', 'ignore']})
+    : execFileSync('/usr/bin/osascript', ['-l', 'JavaScript', '-e', LOOK, String(person.process.pid)])).toString());
+  return {app, front: windows.find(w => w.width > 500)?.id, big: windows.filter(w => w.width > 500).length, questions: windows.filter(w => w.width > (WINDOWS ? 300 : 250) && w.width < 450).length};  // (the card of a tab under a resting mouse is 270 wide)
 };
 // The next start asks at once, as after three quick stops.
 async function asksNext(person) {
@@ -208,7 +240,7 @@ const CASES = [
     await person.begun();
     await pause(2500);
     assert.equal(today(await person.live()).join(), '', 'the fourth start did not ask');
-    await pause(62000 - (Date.now() - person.since));
+    await person.lasted();
   }, true],
   ['i', 'two windows, a pinned split view and one that is not, after a kill', person => shapes(person, 'kill'), true],
   ['i', 'the same after a quit', person => shapes(person, 'quit'), true],
@@ -216,8 +248,7 @@ const CASES = [
     await person.quit();
     person.shown = true;
     await person.begun();
-    spawn(process.argv[2], [`--user-data-dir=${person.directory}`, '--profile-directory=Default', '--use-mock-keychain', '--disable-features=MacAppCodeSignClone',
-      `--crescent-config-dir=${join(person.directory, 'config')}`, `--app=${origin}app-1`], {stdio: 'ignore'});
+    again(person, '--profile-directory=Default', `--app=${origin}app-1`);
     await person.loaded('app-1');
     await pause(2000);
     await person.kill();
@@ -231,9 +262,10 @@ const CASES = [
   }, true],
   ['k', 'a start by a link after a kill, then a kill and a start', async person => {
     await person.kill();
-    await person.start(false);
+    person.shown = WINDOWS;  // (one without a screen takes no links there)
+    await person.start(WINDOWS);  // (there a program started before the first one is ready would be the browser)
     await sendEvent(person, origin + 'link-1');
-    await person.connect();
+    if (!WINDOWS) await person.connect();
     await until(async () => (await person.live()).includes('link-1'), 'the link did not open');
     await until(async () => { const live = await person.live(); return today(person.all()).every(p => live.includes(p)); }, 'not all is back');
     await pause(random(3000));
@@ -241,7 +273,7 @@ const CASES = [
     await person.begun();
     person.also = ['link-1'];
   }, true],
-  ['k', 'a link onto a large session after a quit, and a kill while it is read', async person => {
+  ['k', 'a link onto a large session after a quit, and a kill while it is read, on macOS', async person => {
     await person.quit();
     // (so many that reading them takes longer than the wait before a save)
     await large(person.directory, 20000);
@@ -288,7 +320,7 @@ const CASES = [
     assert.equal(await person.copies('Profile 1'), 1, 'copies of the session files');
     assert.equal((await person.targets()).filter(t => !t.url.startsWith(origin)).length, 0, 'a second, empty window opened');
   }, true],
-  ['n', 'a start by a link is counted', async person => {
+  ['n', 'a start by a link is counted, on macOS', async person => {
     await person.kill();
     const counted = await person.quickStops('Default');
     await person.start(false, 'Default', NO_WINDOW);
@@ -352,10 +384,11 @@ const CASES = [
     await person.cdp.send('Target.createTarget', {url: origin + 'd-9', browserContextId: (await person.show('d-pin')).browserContextId});
     await person.loaded('d-9');
     await pause(63000 - (Date.now() - person.since));
+    if (WINDOWS) await person.quit();  // (a running browser keeps its session files to itself)
     const d = (await savedTabs(person.directory, 'Profile 3')).map(t => t.page);
     assert.deepEqual([...d].sort(), ['d-1', 'd-2', 'd-3', 'd-9', 'd-pin'], 'the saved pages');
     person.pages.d = d;
-    await person.quit();
+    if (!WINDOWS) await person.quit();
     await person.begun();
   }, true],
   ['q', 'a start has not lasted while its pages are still loading', async person => {
@@ -363,9 +396,13 @@ const CASES = [
     site.delay = 40000;
     try {
       await person.begun();
-      await pause(64000 - (Date.now() - person.since));
-      person.note = `at 64 s: ${await person.quickStops('Default')}`;
-      assert.equal(await person.quickStops('Default'), 1, 'the row ended with pages still loading');
+      const at = () => `${Math.round((Date.now() - person.since) / 1000)} s with ${site.loading} pages loading, ${today(person.all()).length} in all`;
+      // (Chromium takes a page without an answer for five seconds off its list, so a computer too busy to answer sooner can end the row here)
+      while (Date.now() - person.since < 64000) {
+        assert.equal(await person.quickStops('Default').catch(() => 1), 1, 'the row ended at ' + at());
+        await pause(500);
+      }
+      person.note = 'the row went on at ' + at();
     } finally { site.delay = 0; }
     await until(async () => await person.quickStops('Default') === 0, 'the row did not end once they had loaded', 90000);
   }, true],
@@ -375,8 +412,10 @@ const CASES = [
     await inExtension(person, 'Profile 2', `chrome.tabs.query({}).then(ts => ts.some(t => (t.pendingUrl || t.url).includes('/two-')) ||
       chrome.windows.create({url: ['${origin}two-1', '${origin}two-2']})).then(() => true)`);
     const inFile = async (profile, ...pages) => { const saved = (await savedTabs(person.directory, profile)).filter(t => !t.pinned).map(t => t.page); return pages.every(p => saved.includes(p)); };
-    await until(async () => await inFile('Profile 2', 'two-1', 'two-2') && await inFile('Profile 3', 'd-pin'), 'the windows were not saved');
+    if (WINDOWS) await pause(3000);  // (a running browser keeps its session files to itself)
+    else await until(async () => await inFile('Profile 2', 'two-1', 'two-2') && await inFile('Profile 3', 'd-pin'), 'the windows were not saved');
     await person.kill();
+    if (WINDOWS) assert.ok(await inFile('Profile 2', 'two-1', 'two-2') && await inFile('Profile 3', 'd-pin'), 'the windows were not saved');
     await asksNext(person);
     person.shown = true;
     await person.begun();
@@ -401,7 +440,7 @@ const CASES = [
     await pause(800);
     await move('d', 3);
     await move('c', 0);
-    assert.equal(look(person).big, 2, 'the windows of Delta and Coral are not hidden');  // (Beta's still shows, behind)
+    assert.equal(look(person).big, WINDOWS ? 1 : 2, 'the windows of Delta and Coral are not hidden');  // (on macOS Beta's still shows, behind)
     const before = look(person), moved = [];
     const watch = async (ms, what) => {
       for (const end = Date.now() + ms; Date.now() < end; await pause(150)) {
@@ -421,13 +460,16 @@ const CASES = [
       const deadline = Date.now() + 16000;
       while (Date.now() < deadline && !pages.every(p => person.now?.includes(p))) { await watch(300, 'back in ' + SPACES[index].name); person.now = await person.live(); }
       await watch(1500, 'after the pages of ' + SPACES[index].name);
-      assert.ok(pages.every(p => person.now.includes(p)), `${SPACES[index].name}: open are ${person.now}; saved ${(await savedTabs(person.directory, SPACES[index].profile)).map(t => t.page)}`);
+      assert.ok(pages.every(p => person.now.includes(p)), `${SPACES[index].name}: open are ${person.now}${WINDOWS ? '' : '; saved ' + (await savedTabs(person.directory, SPACES[index].profile)).map(t => t.page)}`);
     }
     assert.deepEqual(moved, [], 'something took the front');
     assert.ok(!away.some(p => /^(d-\d|two-)/.test(p)), 'pages came while the person was away: ' + away);
-    const open = today(await person.live()).sort();
+    const all = await person.targets(), open = today(await person.live()).sort();
     assert.equal(new Set(open).size, open.length, 'a page came twice: ' + open);
-    assert.equal((await person.targets()).filter(t => !t.url.startsWith(origin)).length, 0, 'an empty window stayed');
+    // (on Windows the window of Beta, where nobody has been, still waits with its question and a new tab)
+    const beta = WINDOWS && all.find(t => t.url === origin + 'b-pin')?.browserContextId;
+    const empty = all.filter(t => !t.url.startsWith(origin) && t.browserContextId !== beta);
+    assert.equal(empty.length, 0, 'an empty window stayed');
     person.note = `${look(person).big} windows at the end, front one the same throughout`;
     person.done = true;
   }, true],
@@ -458,6 +500,27 @@ const CASES = [
   }, true],
   ['u', 'a window closed while its session is read, after a kill', person => closedWhileReading(person, 'kill'), true],
   ['u', 'the same after a quit', person => closedWhileReading(person, 'quit'), true],
+  ['w', 'a start while the browser that crashed still holds its last session, on Windows', async person => {
+    // (a second start, so that there is an older session to take by mistake)
+    await person.kill();
+    await person.begun();
+    await person.go(4);
+    const {browserContextId} = await person.show('d-3');
+    await person.open(SPACES[4], 'd-4', browserContextId);
+    await person.loaded('d-4');
+    await pause(1500);
+    await person.kill();
+    // (a session is written twice; the encrypted one is read first)
+    const held = await Promise.all(['Sessions', 'Sessions_Encrypted'].map(async name => {
+      const folder = join(person.directory, 'Profile 3', name);
+      return join(folder, (await readdir(folder)).filter(f => /^Session_\d+$/.test(f)).sort().at(-1));
+    }));
+    // As the browser itself holds it: nobody else may read, write or remove it.
+    const holder = spawn('powershell', ['-NoProfile', '-NonInteractive', '-Command', "$ErrorActionPreference = 'Stop'; $f = $env:CRESCENT_HELD.Split('|') | % { for ($n = 0; ; $n++) { try { [IO.File]::Open($_, 'Open', 'Read', 'None'); break } catch { if ($n -gt 50) { throw }; Start-Sleep -m 200 } } }; 'held'; Start-Sleep 9; $f | % { $_.Close() }"],
+      {env: {...process.env, CRESCENT_HELD: held.join('|')}, stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true});
+    await new Promise((resolve, reject) => { holder.stdout.once('data', resolve); holder.once('exit', () => reject(Error('the file was not held'))); });
+    await person.begun('Profile 3');  // (that one alone, so that its session is read at once)
+  }, true],
   ['v', 'a new window passes the question over; a popup does not', async person => {
     await person.kill();
     await asksNext(person);
@@ -486,4 +549,4 @@ const prepare = async filled => {
   await writeFile(join(extension, 'worker.js'), 'chrome.tabs.onCreated.addListener(() => {});\nsetInterval(() => chrome.runtime.getPlatformInfo(), 10000);\n');
   prepare.extension = extension;
 };
-await runCases(CASES, 'CRASH_STARTS', prepare);
+await runCases(WINDOWS ? CASES.filter(([letter, name]) => !'lou'.includes(letter) && !name.endsWith('on macOS')) : CASES.filter(([, name]) => !name.endsWith('on Windows')), 'CRASH_STARTS', prepare);

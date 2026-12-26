@@ -87,9 +87,12 @@
 #include "crescent/content_blocking_mirror.h"
 #include "crescent/content_blocking_prefs.h"
 #include "crescent/desktop_sync_join.h"
+#include "crescent/sync_client_available.h"
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
+#include "crescent/mac_sync.h"
+#endif
 #if BUILDFLAG(IS_MAC)
 #include "crescent/cloud_social_auth_mac.h"
-#include "crescent/mac_sync.h"
 #include "crescent/quick_window.h"
 #endif
 #include "crescent/hub_routes.h"
@@ -384,7 +387,7 @@ class WelcomeHandler : public content::WebUIMessageHandler {
     add("finish", &WelcomeHandler::Finish);
   }
   void OnJavascriptAllowed() override {
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
     if (!IsWelcomeURL(web_ui()->GetWebContents()->GetLastCommittedURL())) return;
     if (auto* account = cloud::CloudAccount::ForProfile(profile())) {
       social_providers_ = account->SocialProviders();
@@ -397,7 +400,7 @@ class WelcomeHandler : public content::WebUIMessageHandler {
 
   void OnJavascriptDisallowed() override {
     weak_.InvalidateWeakPtrs();
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
     social_provider_subscription_ = {};
     social_providers_.clear();
     if (std::exchange(social_auth_active_, false)) {
@@ -417,7 +420,7 @@ class WelcomeHandler : public content::WebUIMessageHandler {
     if (!args.empty()) (this->*method)(args);
   }
   Profile* profile() { return Profile::FromWebUI(web_ui()); }
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
   // The account Welcome's sync steps go by: this Profile's own, except for a Profile that is not signed in itself on a Mac where another Profile is and the Mac syncs through that account (an
   // Add Profile…/Add Profile): it uses that Profile's account, as the signed-in Profile does, and is never offered a sign-in of its own (mac_sync_policy.h: ProfileAccountLine).
   cloud::CloudAccount* SyncAccount() {
@@ -453,12 +456,14 @@ class WelcomeHandler : public content::WebUIMessageHandler {
   }
 
   bool MayImport() {
-#if BUILDFLAG(IS_MAC)
-    auto* account = SyncAccount();
-    return account && account->MayInitializeLocally();
-#else
-    return true;
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
+    // A computer that may join a library imports only once its account says so (never into a Profile the library is about to fill).
+    if (crescent::sync_client::MayJoin()) {
+      auto* account = SyncAccount();
+      return account && account->MayInitializeLocally();
+    }
 #endif
+    return true;
   }
 
   base::DictValue AccountSetupResult(std::string state) {
@@ -469,15 +474,17 @@ class WelcomeHandler : public content::WebUIMessageHandler {
       result.Set("kitFolder", kit_download_path_.DirName().BaseName().AsUTF8Unsafe());
     }
     result.Set("state", std::move(state));
-#if BUILDFLAG(IS_MAC)
-    auto* account = SyncAccount();
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
+    auto* account = crescent::sync_client::MayJoin() ? SyncAccount() : nullptr;
     if (!account) return result;
+#if CRESCENT_HOSTED_CLIENT
     result.Set("hosted", account->UsesHostedSync());
     result.Set("personalHub", account->AccountHasPersonalHub());
     result.Set("hostedFounder", account->IsHostedFounder());
     if (const std::string problem = account->HostedProblem(); !problem.empty())
       result.Set("hostedProblem", std::string(cloud::HostedProblemText(problem)));
     result.Set("hostedAvailable", account->MayChooseHostedSync());
+#endif
     result.Set("canRelease", account->CanReleasePendingHost());
     result.Set("canReleaseStart", account->CanReleasePendingHost(/*starting_ok=*/true));
     const auto account_view = account->View();
@@ -517,6 +524,9 @@ class WelcomeHandler : public content::WebUIMessageHandler {
       // What the Hub's window shows beside Allow, while it asks about this Mac.
       if (!replica.hosted && replica.phase == "pairing" && !replica.check_number.empty()) result.Set("checkNumber", replica.check_number);
       result.Set("routeVerified", replica.route_verified);
+      // A pasted pairing code that the Hub did not take (the state "pairingCode").
+      // (PAIRING_DENIED is the Hub's person saying no, which has its own state.)
+      if (replica.phase == "idle" && !replica.busy && !replica.error.empty() && replica.error != "PAIRING_DENIED") result.Set("codeRefused", true);
       result.Set("routeError", replica.route_error);
       result.Set("routeBusy", replica.busy);
       if (replica.route_verified && !replica.host.empty() && replica.port > 0) {
@@ -558,7 +568,7 @@ class WelcomeHandler : public content::WebUIMessageHandler {
       Resolve(args[0], base::Value("invalidInput"));
       return;
     }
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
     if (social_auth_active_) {
       Resolve(args[0], base::Value("busy"));
       return;
@@ -575,7 +585,7 @@ class WelcomeHandler : public content::WebUIMessageHandler {
     Resolve(args[0], base::Value("unavailable"));
   }
 
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
   void SocialAuthBrowserOpened(cloud::SocialAuthBrowserLaunch launch) {
     using Launch = cloud::SocialAuthBrowserLaunch;
     switch (launch) {
@@ -614,7 +624,7 @@ class WelcomeHandler : public content::WebUIMessageHandler {
 
   base::ListValue SocialProviderList() const {
     base::ListValue providers;
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
     for (const auto& provider : social_providers_) providers.Append(provider);
 #endif
     return providers;
@@ -623,7 +633,7 @@ class WelcomeHandler : public content::WebUIMessageHandler {
   void CancelSocialAuth(const base::ListValue& args) {
     if (!args[0].is_string()) return;
     AllowJavascript();
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
     if (args.size() == 1 && social_auth_active_ &&
         IsWelcomeURL(web_ui()->GetWebContents()->GetLastCommittedURL())) {
       if (auto* account = cloud::CloudAccount::ForProfile(profile())) {
@@ -639,7 +649,7 @@ class WelcomeHandler : public content::WebUIMessageHandler {
   void RefreshSocialProviders(const base::ListValue& args) {
     if (!args[0].is_string()) return;
     AllowJavascript();
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
     if (args.size() == 1 && IsWelcomeURL(web_ui()->GetWebContents()->GetLastCommittedURL())) {
       if (auto* account = cloud::CloudAccount::ForProfile(profile())) {
         account->RefreshSocialProviders();
@@ -660,8 +670,8 @@ class WelcomeHandler : public content::WebUIMessageHandler {
     auto reply = base::BindOnce([](base::WeakPtr<WelcomeHandler> self, base::Value id, base::DictValue state) {
       if (self) self->Resolve(id, base::Value(std::move(state)));
     }, weak_.GetWeakPtr(), args[0].Clone());
-#if BUILDFLAG(IS_MAC)
-    if (!IsWelcomeURL(web_ui()->GetWebContents()->GetLastCommittedURL())) {
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
+    if (!crescent::sync_client::MayJoin() || !IsWelcomeURL(web_ui()->GetWebContents()->GetLastCommittedURL())) {
       std::move(reply).Run(base::DictValue().Set("role", "none"));
       return;
     }
@@ -678,7 +688,11 @@ class WelcomeHandler : public content::WebUIMessageHandler {
   // Welcome step 11: the choice for a Profile that has Spaces or pins of its own ("merge" is selected by default, "keep" leaves it on this Mac only). Always answers the current facts.
   void MacSyncChoice(const base::ListValue& args) {
     AllowJavascript();
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
+    if (!crescent::sync_client::MayJoin()) {
+      Resolve(args[0], base::Value(base::DictValue()));
+      return;
+    }
     if (args.size() == 2 && args[1].is_string() && IsWelcomeURL(web_ui()->GetWebContents()->GetLastCommittedURL())) {
       const std::string& choice = args[1].GetString();
       if (choice == "merge" || choice == "keep") {
@@ -695,7 +709,8 @@ class WelcomeHandler : public content::WebUIMessageHandler {
 
   // The first pull (crescent/mac_sync.h, first_pull_policy.h): the last screen of a joining Mac's first-run window. Only that window ever asks; Welcome reopened from Settings never does.
   bool PullPending() {
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
+    if (!crescent::sync_client::MayJoin()) return false;
     return standalone() && crescent::mac_sync::MacSync::Get()->PullPending();
 #else
     return false;
@@ -703,8 +718,8 @@ class WelcomeHandler : public content::WebUIMessageHandler {
   }
   void PullFactsMessage(const base::ListValue& args) {
     AllowJavascript();
-#if BUILDFLAG(IS_MAC)
-    if (standalone() && IsWelcomeURL(web_ui()->GetWebContents()->GetLastCommittedURL())) {
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
+    if (crescent::sync_client::MayJoin() && standalone() && IsWelcomeURL(web_ui()->GetWebContents()->GetLastCommittedURL())) {
       Resolve(args[0], base::Value(crescent::mac_sync::MacSync::Get()->PullFacts()));
       return;
     }
@@ -713,8 +728,8 @@ class WelcomeHandler : public content::WebUIMessageHandler {
   }
   void PullTryAgainMessage(const base::ListValue& args) {
     AllowJavascript();
-#if BUILDFLAG(IS_MAC)
-    if (standalone() && IsWelcomeURL(web_ui()->GetWebContents()->GetLastCommittedURL())) crescent::mac_sync::MacSync::Get()->PullTryAgain();
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
+    if (crescent::sync_client::MayJoin() && standalone() && IsWelcomeURL(web_ui()->GetWebContents()->GetLastCommittedURL())) crescent::mac_sync::MacSync::Get()->PullTryAgain();
 #endif
     Resolve(args[0], base::Value(true));
   }
@@ -722,8 +737,8 @@ class WelcomeHandler : public content::WebUIMessageHandler {
   void PullOpenNowMessage(const base::ListValue& args) {
     AllowJavascript();
     bool left = false;
-#if BUILDFLAG(IS_MAC)
-    if (standalone() && IsWelcomeURL(web_ui()->GetWebContents()->GetLastCommittedURL())) left = crescent::mac_sync::MacSync::Get()->PullOpenNow();
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
+    if (crescent::sync_client::MayJoin() && standalone() && IsWelcomeURL(web_ui()->GetWebContents()->GetLastCommittedURL())) left = crescent::mac_sync::MacSync::Get()->PullOpenNow();
 #endif
     Resolve(args[0], base::Value(left));
   }
@@ -818,7 +833,15 @@ class WelcomeHandler : public content::WebUIMessageHandler {
       if (!self) return;
       self->Resolve(id, base::Value(self->AccountSetupResult(std::move(state))));
     }, weak_.GetWeakPtr(), args[0].Clone());
-#if BUILDFLAG(IS_MAC)
+    if (!crescent::sync_client::MayJoin()) {
+      auto* account = cloud::CloudAccount::ForProfile(profile());
+      if (account) account->Refresh();
+      const auto kind = account ? account->View().kind : cloud::AccountView::Kind::kSignedIn;
+      std::move(reply).Run(kind == cloud::AccountView::Kind::kLoading ? "loading"
+                        : kind == cloud::AccountView::Kind::kSignedOut ? "guest" : "local");
+      return;
+    }
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
     auto* account = SyncAccount();
     if (!account || args.size() < 2 || !args[1].is_string()) {
       std::move(reply).Run("unavailable");
@@ -903,6 +926,12 @@ class WelcomeHandler : public content::WebUIMessageHandler {
       }
       return;
     }
+    if (action == "pairCode") {
+      const std::string* code = args.size() == 3 ? args[2].GetIfString() : nullptr;
+      if (!code || !IsWelcomeURL(web_ui()->GetWebContents()->GetLastCommittedURL())) std::move(reply).Run("unavailable");
+      else account->PairWithCode(*code, std::move(reply));
+      return;
+    }
     if (action == "retry" || action == "verifyRoute") {
       const std::string* endpoint = args.size() == 3 ? args[2].GetIfString() : nullptr;
       if (action == "verifyRoute" && (!endpoint || endpoint->empty())) {
@@ -929,12 +958,6 @@ class WelcomeHandler : public content::WebUIMessageHandler {
       return;
     }
     account->OnboardingSetup(action == "initialized" ? "lookup" : action, std::move(reply));
-#else
-    auto* account = cloud::CloudAccount::ForProfile(profile());
-    if (account) account->Refresh();
-    const auto kind = account ? account->View().kind : cloud::AccountView::Kind::kSignedIn;
-    std::move(reply).Run(kind == cloud::AccountView::Kind::kLoading ? "loading"
-                      : kind == cloud::AccountView::Kind::kSignedOut ? "guest" : "local");
 #endif
   }
 
@@ -1103,7 +1126,7 @@ class WelcomeHandler : public content::WebUIMessageHandler {
     return AppearanceState()
         .Set("layout", prefs()->GetBoolean(prefs::kVerticalTabsEnabled) ? "sidebar" : "top")
         .Set("standalone", standalone() != nullptr)
-        .Set("socialAuthAvailable", profile()->IsRegularProfile() && BUILDFLAG(IS_MAC))
+        .Set("socialAuthAvailable", profile()->IsRegularProfile() && (BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)))
         // Crescent Cloud is offered only where this browser can sync through it.
         .Set("cloudCheckoutAvailable", CloudCheckoutAvailable())
         // The page's gates for the Local Network check and the 7-day default-browser trial (docs/plans/onboarding-cloud-checkout.md).
@@ -1113,7 +1136,11 @@ class WelcomeHandler : public content::WebUIMessageHandler {
         .Set("layoutAvailable", profile()->IsRegularProfile() && (tabs || standalone()) &&
                                 PrefWritable(prefs(), prefs::kVerticalTabsEnabled))
         // Where this browser has no sync yet, Welcome leaves the account and Hub steps out.
-        .Set("syncAvailable", phone_sync::kPhoneSyncAvailable)
+        .Set("syncAvailable", phone_sync::PhoneSyncAvailable())
+        // And where it can only join one, the steps that join.
+        .Set("joinAvailable", crescent::sync_client::MayJoin())
+        // Where no Crescent Cloud plan is sold (a PC), page 2 offers the Hub and no plans.
+        .Set("cloudPlansSold", cloud::MayBuyCloudPlan())
         .Set("importAvailable", ImportAvailable())
         .Set("favoritesAvailable", MaySeedLibrary())
         .Set("favoriteIds", FavoriteIds())
@@ -1770,8 +1797,8 @@ class WelcomeHandler : public content::WebUIMessageHandler {
       keys.Set("peekTab", keep);
     if (const auto close = Shortcut(IDC_CLOSE_TAB); !close.empty()) keys.Set("closeTab", close);
     std::string_view hub = "local";
-#if BUILDFLAG(IS_MAC)
-    if (const auto* account = SyncAccount()) {
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
+    if (const auto* account = crescent::sync_client::MayJoin() ? SyncAccount() : nullptr) {
       if (account->IsOnboardingHost()) hub = "host";
       else if (account->IsOnboardingClient()) hub = "client";
     }
@@ -1779,7 +1806,8 @@ class WelcomeHandler : public content::WebUIMessageHandler {
     Resolve(args[0], base::Value(base::DictValue()
                                      .Set("keys", std::move(keys))
                                      .Set("hub", hub)
-                                     .Set("syncAvailable", phone_sync::kPhoneSyncAvailable)
+                                     .Set("syncAvailable", phone_sync::PhoneSyncAvailable())
+                                     .Set("joinAvailable", crescent::sync_client::MayJoin())
                                      .Set("archiveHours", EffectiveAutoArchiveHours(prefs()).value_or(0))
                                      .Set("mode", AppearanceModeName(ReadAppearanceMode(prefs())))));
   }
@@ -1844,12 +1872,14 @@ class WelcomeHandler : public content::WebUIMessageHandler {
       return;
     }
     const bool first = !prefs()->GetBoolean(kOnboardingCompletedPref);
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
     // A Mac that joined a Hub ends setup with the one-time pull of its Hub's Profiles: Finish waits for it (the page shows the pull screen), and nothing of setup is finished before it is done.
     // Welcome reopened from Settings (completed already) and every other Mac are never held.
-    if (first && standalone() && crescent::mac_sync::MacSync::Get()->PullHoldsFinish(profile())) {
-      Resolve(args[0], base::Value("pull"));
-      return;
+    if (crescent::sync_client::MayJoin()) {
+      if (first && standalone() && crescent::mac_sync::MacSync::Get()->PullHoldsFinish(profile())) {
+        Resolve(args[0], base::Value("pull"));
+        return;
+      }
     }
 #endif
     if (first) SeedCrescentWelcomeLibrary(profile(), browser());
@@ -1868,7 +1898,7 @@ class WelcomeHandler : public content::WebUIMessageHandler {
     }
     if (first && standalone()) OpenCrescentGuideAfterWelcome(profile());
     prefs()->SetBoolean(kOnboardingCompletedPref, true);
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
     if (auto* account = cloud::CloudAccount::ForProfile(profile()); account && account->IsOnboardingHost()) {
       prefs()->CommitPendingWrite(base::BindOnce([](base::WeakPtr<Profile> profile) {
         if (!profile) return;
@@ -1906,8 +1936,10 @@ class WelcomeHandler : public content::WebUIMessageHandler {
   // The Recovery Kit file that "Download Recovery Kit" wrote to the download folder in this window. Only the file's name and folder's name reach the page; "Show in Finder" reveals this path.
   base::FilePath kit_download_path_;
 #if BUILDFLAG(IS_MAC)
-  bool social_auth_active_ = false;
   std::unique_ptr<CheckoutWindow> checkout_window_;
+#endif
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
+  bool social_auth_active_ = false;
   std::vector<std::string> social_providers_;
   base::CallbackListSubscription social_provider_subscription_;
 #endif

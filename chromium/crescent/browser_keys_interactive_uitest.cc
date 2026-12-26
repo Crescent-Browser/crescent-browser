@@ -17,6 +17,9 @@
 #include "chrome/browser/profiles/profile_test_util.h"
 #include "chrome/browser/ui/browser_window/public/create_browser_window.h"
 #include "chrome/browser/sessions/session_service_factory.h"
+#include "chrome/browser/prefs/session_startup_pref.h"
+#include "chrome/browser/sessions/session_service.h"
+#include "chrome/browser/sessions/session_service_factory.h"
 #include "chrome/browser/ui/browser_commands.h"
 #include "chrome/browser/ui/browser_tabstrip.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
@@ -31,10 +34,17 @@
 #include "components/javascript_dialogs/app_modal_dialog_queue.h"
 #include "components/javascript_dialogs/app_modal_dialog_view.h"
 #include "components/prefs/pref_service.h"
+#include "content/public/browser/render_frame_host.h"
 #include "content/public/test/browser_test_utils.h"
+#include "net/test/embedded_test_server/controllable_http_response.h"
 #include "net/test/embedded_test_server/embedded_test_server.h"
+#include "net/test/embedded_test_server/http_request.h"
+#include "net/test/embedded_test_server/http_response.h"
 #include "crescent/command_bar.h"
+#include "crescent/kept_pins.h"
+#include "crescent/phone_sync_collector.h"
 #include "crescent/profile_handoff.h"
+#include "crescent/row_rename.h"
 #include "crescent/sidebar_interactive_test.h"
 #include "crescent/sidebar_list_scroll.h"
 #include "crescent/space_menu.h"
@@ -53,6 +63,10 @@
 
 #if BUILDFLAG(IS_WIN)
 #include <windows.h>
+
+#include <dwmapi.h>
+
+#include "ui/views/win/hwnd_util.h"
 #endif
 
 namespace crescent {
@@ -144,6 +158,203 @@ IN_PROC_BROWSER_TEST_F(BrowserKeysTest, TheCommandBarOpensAPageAndEscGivesTheKey
   Type("blank");
   Press(ui::VKEY_RETURN);
   EXPECT_TRUE(Soon([&] { return !IsCommandBarOpen(browser()) && model()->count() == tabs + 1; })) << model()->count();
+}
+
+// The row's name becomes a text field, with the name selected. Home stays in the text, and the page has none of the keys.
+IN_PROC_BROWSER_TEST_F(BrowserKeysTest, ADoubleClickRenamesATab) {
+  OpenEditor();
+  ASSERT_TRUE(ui_test_utils::SendMouseMoveSync(RowBounds(0).CenterPoint()));
+  ASSERT_TRUE(ui_controls::SendMouseEvents(ui_controls::LEFT, ui_controls::DOWN | ui_controls::UP));  // (not waited for: a double click has little time)
+  ASSERT_TRUE(ui_test_utils::SendMouseEventsSync(ui_controls::LEFT, ui_controls::DOWN | ui_controls::UP));
+  ASSERT_TRUE(Soon([&] { return IsRenamingTab(model()->GetActiveTab()); }));
+  Type("name");
+  Press(ui::VKEY_SPACE);
+  Press(ui::VKEY_B, kShift);
+  Press(ui::VKEY_HOME);
+  Type("my");
+  EXPECT_TRUE(IsRenamingTab(model()->GetActiveTab()));
+  Press(ui::VKEY_RETURN);
+  EXPECT_TRUE(Soon([&] { return PinName(page()) == u"myname B"; })) << PinName(page());
+  EXPECT_FALSE(IsRenamingTab(model()->GetActiveTab()));
+  // The page has the keyboard again.
+  Type("ok");
+  EXPECT_TRUE(Soon([&] { return Text() == "ok"; })) << Text();
+  EXPECT_EQ(content::EvalJs(page(), "keys.join()"), "o,k");
+}
+
+#if BUILDFLAG(IS_WIN)
+// One key of the Arabic keyboard types two letters, and Alt with digits types a character when Alt is let go.
+IN_PROC_BROWSER_TEST_F(BrowserKeysTest, ATabsNameTakesKeysThatTypeOtherwise) {
+  OpenEditor();
+  ASSERT_TRUE(BeginRowRenameFor(model()->GetActiveTab()));
+  const HKL before = ::GetKeyboardLayout(0);
+  const HKL arabic = ::LoadKeyboardLayoutW(L"00000401", KLF_ACTIVATE);
+  ASSERT_TRUE(arabic);
+  Press(ui::VKEY_B);
+  ::ActivateKeyboardLayout(before, 0);
+  if (arabic != before) ::UnloadKeyboardLayout(arabic);
+  const auto key = [](WORD code, bool up) {
+    INPUT input = {.type = INPUT_KEYBOARD};
+    input.ki.wVk = code;
+    input.ki.wScan = static_cast<WORD>(::MapVirtualKeyW(code, MAPVK_VK_TO_VSC));
+    input.ki.dwFlags = up ? KEYEVENTF_KEYUP : 0;
+    ASSERT_EQ(::SendInput(1, &input, sizeof(input)), 1u);
+  };
+  key(VK_MENU, false);
+  for (WORD digit : {VK_NUMPAD6, VK_NUMPAD5}) key(digit, false), key(digit, true);
+  key(VK_MENU, true);
+  Press(ui::VKEY_C);
+  Press(ui::VKEY_RETURN);
+  EXPECT_TRUE(Soon([&] { return PinName(page()) == u"\u0644\u0627Ac"; })) << PinName(page());
+}
+#endif
+
+// An error page is titled with its host. A pin opened while its page cannot be reached keeps the title it had, in what the Profile keeps and in what sync sends to the other devices.
+class PinTitleTest : public BrowserKeysTest {
+ protected:
+  void MakePin() {
+    embedded_test_server()->RegisterRequestHandler(base::BindRepeating([](const net::test_server::HttpRequest& request) -> std::unique_ptr<net::test_server::HttpResponse> {
+      auto response = std::make_unique<net::test_server::BasicHttpResponse>();
+      response->set_content_type("text/html");
+      response->set_content(request.relative_url == "/other" ? "<title>Another page</title>" : "<title>My own title</title>");
+      return response;
+    }));
+    ASSERT_TRUE(embedded_test_server()->Start());
+    ASSERT_TRUE(ui_test_utils::NavigateToURL(browser(), embedded_test_server()->GetURL("/page")));
+    Press(ui::VKEY_D, kCtrl);
+    ASSERT_TRUE(Soon([&] { return model()->GetActiveTab()->IsPinned(); }));
+    ASSERT_TRUE(Soon([&] { return Sent() == "My own title" && Kept() == "My own title"; })) << Sent() << ", " << Kept();
+  }
+  void LoseTheConnection() {
+    ASSERT_TRUE(embedded_test_server()->ShutdownAndWaitUntilComplete());
+    chrome::Reload(browser(), WindowOpenDisposition::kCurrentTab);
+    ASSERT_TRUE(Soon([&] { return page()->GetPrimaryMainFrame()->IsErrorDocument() && page()->GetTitle() == u"127.0.0.1"; })) << page()->GetTitle();
+  }
+  // A pin change reads the pins of the window anew, a moment later.
+  void ReadAgain() {
+    NotifyPinChanged(page(), PinChangeKind::kEdit);
+    Pause(base::Milliseconds(600));
+  }
+  std::string Kept() {
+    FlushPinSync();
+    for (const RetainedPin& pin : RetainedProfilePins(browser()->GetProfile()).value_or(std::vector<RetainedPin>()))
+      if (pin.url.ends_with("/page")) return pin.title;
+    return "(not kept)";
+  }
+  std::string Written() {
+    FlushPinSync();
+    for (const RetainedPin& pin : DecodeKeptPins(browser()->GetProfile()->GetPrefs()->GetList(kKeptPinsPref)))
+      if (pin.url.ends_with("/page")) return pin.title;
+    return "(not written)";
+  }
+  std::string Sent() {
+    for (const auto& node : phone_sync::CollectPublishSnapshot(nullptr, nullptr, nullptr, nullptr).nodes)
+      if (node.url.ends_with("/page")) return node.title;
+    return "(not sent)";
+  }
+  void ExpectOwnTitle() {
+    EXPECT_EQ(Sent(), "My own title");
+    EXPECT_EQ(Kept(), "My own title");
+    EXPECT_EQ(Written(), "My own title");
+  }
+};
+
+IN_PROC_BROWSER_TEST_F(PinTitleTest, APinOpenedWithoutAConnectionKeepsItsTitle) {
+  MakePin();
+  LoseTheConnection();
+  ExpectOwnTitle();
+  ReadAgain();
+  ExpectOwnTitle();
+}
+
+IN_PROC_BROWSER_TEST_F(PinTitleTest, APinThatShowsAnotherPageKeepsItsTitle) {
+  MakePin();
+  ASSERT_TRUE(content::NavigateToURL(page(), embedded_test_server()->GetURL("/other")));
+  ASSERT_TRUE(Soon([&] { return page()->GetTitle() == u"Another page"; }));
+  ReadAgain();
+  ExpectOwnTitle();
+}
+
+// Two windows hold the pin: the one in front without a connection, the other with a title newer than the one kept.
+IN_PROC_BROWSER_TEST_F(PinTitleTest, ANewerTitleInAnotherWindowIsTaken) {
+  MakePin();
+  Press(ui::VKEY_N, kCtrl);
+  BrowserWindowInterface* second = nullptr;
+  ASSERT_TRUE(Soon([&] {
+    ForEachCurrentBrowserWindowInterfaceOrderedByActivation([&](BrowserWindowInterface* window) {
+      if (window != browser()) second = window;
+      return true;
+    });
+    return second && second->GetTabStripModel()->count() > 0 && second->GetTabStripModel()->IsTabPinned(0);
+  }));
+  TabStripModel* pins = second->GetTabStripModel();
+  pins->ActivateTabAt(0);
+  content::WebContents* copy = pins->GetWebContentsAt(0);
+  ASSERT_TRUE(Soon([&] { return copy->GetTitle() == u"My own title" && !copy->IsLoading() && copy->GetPrimaryMainFrame()->GetLastCommittedURL().is_valid(); }));
+  ASSERT_TRUE(content::ExecJs(copy, "document.title = 'A newer title'"));
+  ASSERT_TRUE(Soon([&] { return copy->GetTitle() == u"A newer title"; }));
+  ASSERT_TRUE(ui_test_utils::BringBrowserWindowToFront(browser()));
+  LoseTheConnection();
+  EXPECT_EQ(Sent(), "A newer title");
+  EXPECT_EQ(Kept(), "A newer title");
+}
+
+// The page answers again, slowly: until it is there with its own title, the pin keeps the one it had.
+IN_PROC_BROWSER_TEST_F(PinTitleTest, APageThatAnswersAgainIsNotCalledByItsHost) {
+  MakePin();
+  const GURL url = page()->GetLastCommittedURL();
+  LoseTheConnection();
+  net::test_server::EmbeddedTestServer again;
+  net::test_server::ControllableHttpResponse response(&again, "/page");
+  ASSERT_TRUE(again.Start(url.EffectiveIntPort()));
+  chrome::Reload(browser(), WindowOpenDisposition::kCurrentTab);
+  response.WaitForRequest();
+  response.Send(net::HTTP_OK, "text/html", "<p>The first part");
+  ASSERT_TRUE(Soon([&] { return !page()->GetPrimaryMainFrame()->IsErrorDocument(); }));
+  ExpectOwnTitle();
+  response.Send("<title>My newest title</title>");
+  response.Done();
+  ASSERT_TRUE(Soon([&] { return page()->GetTitle() == u"My newest title"; }));
+  EXPECT_EQ(Sent(), "My newest title");
+}
+
+// The session brings the error page's title back with the tab.
+IN_PROC_BROWSER_TEST_F(PinTitleTest, PRE_ARestartKeepsTheTitleToo) {
+  SessionStartupPref::SetStartupPref(browser()->GetProfile(), SessionStartupPref(SessionStartupPref::LAST));
+  MakePin();
+  LoseTheConnection();
+  ExpectOwnTitle();
+  SessionServiceFactory::GetForProfile(browser()->GetProfile())->ResetFromCurrentBrowsers();  // (written anew with the title the tab has now)
+}
+IN_PROC_BROWSER_TEST_F(PinTitleTest, ARestartKeepsTheTitleToo) {
+  ASSERT_TRUE(Soon([&] { return model()->count() > 0 && model()->IsTabPinned(0); }));
+  EXPECT_EQ(model()->GetWebContentsAt(0)->GetTitle(), u"127.0.0.1");  // (else this test shows nothing)
+  ExpectOwnTitle();
+  ReadAgain();
+  ExpectOwnTitle();
+}
+
+IN_PROC_BROWSER_TEST_F(PinTitleTest, PRE_ATitleNeverKnownIsNotTheHostAfterARestart) {
+  SessionStartupPref::SetStartupPref(browser()->GetProfile(), SessionStartupPref(SessionStartupPref::LAST));
+  // A page that never answered: neither the pin nor the history knows its title.
+  ASSERT_TRUE(embedded_test_server()->Start());
+  const GURL url = embedded_test_server()->GetURL("/page");
+  ASSERT_TRUE(embedded_test_server()->ShutdownAndWaitUntilComplete());
+  EXPECT_FALSE(content::NavigateToURL(page(), url));
+  ASSERT_TRUE(Soon([&] { return page()->GetPrimaryMainFrame()->IsErrorDocument() && page()->GetTitle() == u"127.0.0.1"; })) << page()->GetTitle();
+  Press(ui::VKEY_D, kCtrl);
+  ASSERT_TRUE(Soon([&] { return model()->GetActiveTab()->IsPinned(); }));
+  EXPECT_EQ(Sent(), "");
+  EXPECT_EQ(Kept(), "");
+  SessionServiceFactory::GetForProfile(browser()->GetProfile())->ResetFromCurrentBrowsers();
+}
+IN_PROC_BROWSER_TEST_F(PinTitleTest, ATitleNeverKnownIsNotTheHostAfterARestart) {
+  ASSERT_TRUE(Soon([&] { return model()->count() > 0 && model()->IsTabPinned(0); }));
+  EXPECT_EQ(model()->GetWebContentsAt(0)->GetTitle(), u"127.0.0.1");  // (else this test shows nothing)
+  EXPECT_EQ(Sent(), "");
+  ReadAgain();
+  EXPECT_EQ(Sent(), "");
+  EXPECT_EQ(Kept(), "");
 }
 
 IN_PROC_BROWSER_TEST_F(BrowserKeysTest, AClosedTabComesBack) {
@@ -251,15 +462,15 @@ IN_PROC_BROWSER_TEST_F(BrowserKeysTest, AVerticalTurnDuringTheSlideIsTheLists) {
   gfx::Animation::SetPrefersReducedMotionForTesting(false);
   no_animation_.reset();
   OpenEditor();
-  AddSpace(u"Second");
   ASSERT_TRUE(ui_test_utils::SendMouseMoveSync(RowBounds(0).CenterPoint()));
   WheelWatcher watcher(browser(), browser_view().tab_strip_view());
   const auto seen = [&] { return watcher.taken + watcher.left_during_slide + watcher.left_later; };
-  // The fingers' gesture is a new one after a pause of 200 ms, and the slide takes 320: a busy computer may need another go.
+  // The fingers' gesture is a new one after a pause of 200 ms, and the slide takes 320 (160 to a Space seen before, whose picture is there: each go is to a new one). A busy computer may need another go.
   for (int go = 1; go <= 8 && !watcher.taken && !watcher.left_during_slide; ++go) {
     const int before = seen();
-    TurnSideways(go % 2 ? WHEEL_DELTA : -WHEEL_DELTA);
-    ASSERT_TRUE(Soon([&] { return SpaceSlideStateForTesting(browser()).sliding; }));
+    const std::string next = AddSpace(u"Next");
+    TurnSideways(WHEEL_DELTA);
+    ASSERT_TRUE(Soon([&] { return SpaceSlideStateForTesting(browser()).sliding || ActiveSpace(browser()) == next; }));
     Pause(base::Milliseconds(205));
     TurnSideways(1);
     Pause(base::Milliseconds(40));  // HWNDMessageHandler takes an up and down with the message time of a sideways turn (ticks of 16 ms) for sideways too: a mouse driver sent both
@@ -268,6 +479,7 @@ IN_PROC_BROWSER_TEST_F(BrowserKeysTest, AVerticalTurnDuringTheSlideIsTheLists) {
     input.mi.dwFlags = MOUSEEVENTF_WHEEL;
     ASSERT_EQ(::SendInput(1, &input, sizeof(input)), 1u);
     ASSERT_TRUE(Soon([&] { return seen() > before; }));
+    ASSERT_TRUE(Soon([&] { return ActiveSpace(browser()) == next && !SpaceSlideStateForTesting(browser()).sliding; }));
     Pause(base::Milliseconds(500));
   }
   EXPECT_EQ(watcher.taken, 0);
@@ -343,6 +555,70 @@ IN_PROC_BROWSER_TEST_F(TwoProfilesTest, ATickBackDuringTheSlideReturns) {
   EXPECT_TRUE(Soon([&] { return IsHiddenByHandOff(browser()); }));
   EXPECT_EQ(SpaceSlideStateForTesting(browser()).queued, 1);
   EXPECT_TRUE(Soon([&] { return Shows(browser()) && IsHiddenByHandOff(other_); }));
+}
+
+// Something in the hidden window asks for it (its page's notification was clicked, "Switch to tab", an extension): it comes on screen and takes the keys, and is not left hidden with them.
+IN_PROC_BROWSER_TEST_F(TwoProfilesTest, AHiddenWindowThatIsAskedForShows) {
+  PointAtSidebar();
+  TurnSideways(WHEEL_DELTA);
+  ASSERT_TRUE(Soon([&] { return IsHiddenByHandOff(browser()) && Shows(other_) && other_->GetWindow()->IsActive(); }));
+  content::WebContents* const page = browser()->GetTabStripModel()->GetActiveWebContents();
+  page->GetDelegate()->ActivateContents(page);
+  EXPECT_TRUE(Soon([&] { return Shows(browser()) && browser()->GetWindow()->IsActive(); }));
+  // It is an ordinary window again: closing the other leaves it.
+  other_.ExtractAsDangling()->GetWindow()->Close();
+  EXPECT_TRUE(Soon([&] { return GetAllBrowserWindowInterfaces().size() == 1; }));
+  Pause(base::Seconds(1));
+  EXPECT_TRUE(Shows(browser()));
+}
+
+// Closing the window on screen quits, and a page of the hidden one asks first: its window comes up with the question. "Stay" keeps one window on screen, the one that asked.
+IN_PROC_BROWSER_TEST_F(TwoProfilesTest, AHiddenWindowThatStopsAQuitTakesThePlace) {
+  content::WebContents* const page = browser()->GetTabStripModel()->GetActiveWebContents();
+  ASSERT_TRUE(content::NavigateToURL(page, GURL("data:text/html,<script>onbeforeunload=e=>e.preventDefault()</script>")));
+  content::PrepContentsForBeforeUnloadTest(page);
+  PointAtSidebar();
+  TurnSideways(WHEEL_DELTA);
+  ASSERT_TRUE(Soon([&] { return IsHiddenByHandOff(browser()) && Shows(other_); }));
+  other_->GetWindow()->Close();
+  javascript_dialogs::AppModalDialogController* const question = ui_test_utils::WaitForAppModalDialog();
+  EXPECT_TRUE(Soon([&] { return browser()->GetWindow()->IsVisible(); }));
+  question->view()->CancelAppModalDialog();
+  EXPECT_TRUE(Soon([&] { return Shows(browser()) && IsHiddenByHandOff(other_); }));
+  Pause(base::Seconds(1));
+  EXPECT_TRUE(Shows(browser()));
+  EXPECT_TRUE(IsHiddenByHandOff(other_));
+  // Asked again, and "Leave": the browser quits.
+  other_ = nullptr;
+  browser()->GetWindow()->Close();
+  ui_test_utils::WaitForAppModalDialog()->view()->AcceptAppModalDialog();
+  EXPECT_TRUE(Soon([&] { return GetAllBrowserWindowInterfaces().empty(); }));
+}
+
+// Both windows' pages ask: "Leave" for the hidden one and "Stay" for the one on screen leave everything as it was.
+IN_PROC_BROWSER_TEST_F(TwoProfilesTest, StayingOnTheShownWindowHidesTheOtherAgain) {
+  content::WebContents* const hidden = browser()->GetTabStripModel()->GetActiveWebContents();
+  content::WebContents* const shown = other_->GetTabStripModel()->GetActiveWebContents();
+  for (content::WebContents* page : {hidden, shown}) {
+    ASSERT_TRUE(content::NavigateToURL(page, GURL("data:text/html,<script>onbeforeunload=e=>e.preventDefault()</script>")));
+    content::PrepContentsForBeforeUnloadTest(page);
+  }
+  ASSERT_TRUE(ui_test_utils::BringBrowserWindowToFront(browser()));  // (loading a page in the other window can bring that one up)
+  PointAtSidebar();
+  TurnSideways(WHEEL_DELTA);
+  ASSERT_TRUE(Soon([&] { return IsHiddenByHandOff(browser()) && Shows(other_); }));
+  other_->GetWindow()->Close();
+  javascript_dialogs::AppModalDialogController* question = ui_test_utils::WaitForAppModalDialog();
+  ASSERT_EQ(question->web_contents(), hidden);
+  question->view()->AcceptAppModalDialog();
+  question = ui_test_utils::WaitForAppModalDialog();
+  ASSERT_EQ(question->web_contents(), shown);
+  question->view()->CancelAppModalDialog();
+  EXPECT_TRUE(Soon([&] { return Shows(other_) && IsHiddenByHandOff(browser()); }));
+  Pause(base::Seconds(1));
+  EXPECT_TRUE(Shows(other_));
+  EXPECT_TRUE(IsHiddenByHandOff(browser()));
+  for (content::WebContents* page : {hidden, shown}) ASSERT_TRUE(content::ExecJs(page, "onbeforeunload = null"));  // (or the test's own end would be asked)
 }
 
 // The other Profile's window is behind the scenes: closing the one on screen ends the browser, and does not leave it running with nothing on screen.
@@ -718,6 +994,75 @@ IN_PROC_BROWSER_TEST_F(BrowserKeysTest, ThePagesAddressIsCopied) {
   }));
   ui::Clipboard::DestroyClipboardForCurrentThread();
 }
+
+#if BUILDFLAG(IS_WIN)
+// A window that comes back by itself: it is on the screen, but takes neither the front nor the keys from the one the person is in.
+class ShownBehindTest : public BrowserKeysTest {
+ protected:
+  static HWND HandleOf(BrowserWindowInterface* browser) {
+    return views::HWNDForWidget(BrowserView::GetBrowserViewForBrowser(browser)->GetWidget());
+  }
+  static bool IsAbove(HWND upper, HWND lower) {
+    for (HWND next = ::GetWindow(upper, GW_HWNDNEXT); next; next = ::GetWindow(next, GW_HWNDNEXT)) {
+      if (next == lower) return true;
+    }
+    return false;
+  }
+  BrowserWindowInterface* ShowAnotherBehind() {
+    BrowserWindowInterface* const another = CreateBrowserWindow(BrowserWindowCreateParams(*browser()->GetProfile(), /*from_user_gesture=*/false));
+    chrome::AddTabAt(another, GURL("about:blank"), -1, true);
+    ShowBehindFrontWindow(another);
+    EXPECT_TRUE(::IsWindowVisible(HandleOf(another)));
+    DWORD cloaked = 0;
+    EXPECT_EQ(::DwmGetWindowAttribute(HandleOf(another), DWMWA_CLOAKED, &cloaked, sizeof(cloaked)), S_OK);
+    EXPECT_EQ(cloaked, 0u);
+    return another;
+  }
+};
+
+IN_PROC_BROWSER_TEST_F(ShownBehindTest, TheWindowInUseStaysInFront) {
+  ASSERT_TRUE(ui_test_utils::BringBrowserWindowToFront(browser()));
+  BrowserWindowInterface* const another = ShowAnotherBehind();
+  EXPECT_TRUE(IsAbove(HandleOf(browser()), HandleOf(another)));
+  EXPECT_EQ(::GetForegroundWindow(), HandleOf(browser()));
+}
+
+IN_PROC_BROWSER_TEST_F(ShownBehindTest, AWindowKeptOnTopMakesNoOtherStayThere) {
+  ASSERT_TRUE(ui_test_utils::BringBrowserWindowToFront(browser()));
+  const HWND front = HandleOf(browser());
+  ASSERT_TRUE(::SetWindowPos(front, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE));
+  BrowserWindowInterface* const another = ShowAnotherBehind();
+  EXPECT_FALSE(::GetWindowLongPtr(HandleOf(another), GWL_EXSTYLE) & WS_EX_TOPMOST);
+  EXPECT_TRUE(IsAbove(front, HandleOf(another)));
+}
+
+IN_PROC_BROWSER_TEST_F(ShownBehindTest, AnotherAppInUseStaysInFrontOfAWindowKeptOnTop) {
+  ASSERT_TRUE(ui_test_utils::BringBrowserWindowToFront(browser()));
+  const HWND app = ::CreateWindowExW(0, L"STATIC", L"Another app", WS_POPUP | WS_VISIBLE, 100, 100, 400, 300, nullptr, nullptr, nullptr, nullptr);
+  ASSERT_TRUE(app);
+  ASSERT_TRUE(::SetWindowPos(HandleOf(browser()), HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE));
+  ::SetForegroundWindow(app);
+  ASSERT_TRUE(Soon([&] { return ::GetForegroundWindow() == app; }));
+  BrowserWindowInterface* const another = ShowAnotherBehind();
+  EXPECT_TRUE(IsAbove(app, HandleOf(another)));
+  EXPECT_FALSE(::GetWindowLongPtr(HandleOf(another), GWL_EXSTYLE) & WS_EX_TOPMOST);
+  ::DestroyWindow(app);
+}
+
+IN_PROC_BROWSER_TEST_F(ShownBehindTest, AnotherAppInUseStaysInFront) {
+  ASSERT_TRUE(ui_test_utils::BringBrowserWindowToFront(browser()));
+  const HWND app = ::CreateWindowExW(0, L"STATIC", L"Another app", WS_POPUP | WS_VISIBLE, 100, 100, 400, 300, nullptr, nullptr, nullptr, nullptr);
+  ASSERT_TRUE(app);
+  browser()->GetWindow()->Minimize();
+  ASSERT_TRUE(Soon([&] { return browser()->GetWindow()->IsMinimized(); }));
+  ::SetForegroundWindow(app);
+  ASSERT_TRUE(Soon([&] { return ::GetForegroundWindow() == app; }));
+  BrowserWindowInterface* const another = ShowAnotherBehind();
+  EXPECT_TRUE(IsAbove(app, HandleOf(another)));
+  EXPECT_EQ(::GetForegroundWindow(), app);
+  ::DestroyWindow(app);
+}
+#endif
 
 }  // namespace
 }  // namespace crescent

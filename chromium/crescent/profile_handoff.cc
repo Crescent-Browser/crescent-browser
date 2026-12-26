@@ -367,18 +367,34 @@ std::set<std::string>& SpentRestores() {
   static base::NoDestructor<std::set<std::string>> spent;
   return *spent;
 }
+void EndFirstRestoreSoon(const std::string& profile) {
+  base::SingleThreadTaskRunner::GetCurrentDefault()->PostDelayedTask(
+      FROM_HERE, base::BindOnce([](std::string name) {
+                   OpenRestores().erase(name);
+                   SpentRestores().insert(name);
+                 }, profile),
+      base::Milliseconds(kFirstRestoreWindowMs));
+}
 bool ClaimFirstRestore(const std::string& profile) {
   if (SpentRestores().contains(profile)) return false;
-  if (OpenRestores().insert(profile).second) {
-    base::SingleThreadTaskRunner::GetCurrentDefault()->PostDelayedTask(
-        FROM_HERE, base::BindOnce([](std::string name) {
-                     OpenRestores().erase(name);
-                     SpentRestores().insert(name);
-                   }, profile),
-        base::Milliseconds(kFirstRestoreWindowMs));
-  }
+  if (OpenRestores().insert(profile).second) EndFirstRestoreSoon(profile);
   return true;
 }
+
+// Session restore, or the start after a crash, is bringing windows of `profile` back. (Not ProfileIsRestoring: an import that
+// was cut short can hold that one for the whole run, and the person's own clicks count then.)
+bool RestoresWindows(const Profile* profile) {
+  return SessionRestore::IsRestoring(profile) || CrashPinsRestoreActive(profile->GetPath().AsUTF8Unsafe());
+}
+
+#if !BUILDFLAG(IS_MAC)
+// The hidden windows that are on screen because a page of theirs asks whether to leave, while the browser is quitting: in the order they came. Until that is settled they count as hidden still, so
+// that a quit that goes on leaves the next start with the window the person had in front.
+std::vector<Window>& AskingWindows() {
+  static base::NoDestructor<std::vector<Window>> asking;
+  return *asking;
+}
+#endif
 
 // Records the front Profile whenever the person shows or activates a window (the Profile picker, the Dock, a click), not
 // only on a hand-off: after a crash, a Profile they opened this way is the one in front. A Profile's own first restore
@@ -386,7 +402,13 @@ bool ClaimFirstRestore(const std::string& profile) {
 class FrontActivationObserver : public BrowserCollectionObserver {
  public:
   void OnBrowserActivated(BrowserWindowInterface* browser) override {
+#if !BUILDFLAG(IS_MAC)
+    if (!AskingWindows().empty()) return;  // a page's question brought it up, not the person (SettleAskingWindows)
+#endif
     if (!IsHandOffWindow(browser) || OpenRestores().contains(ProfileDirectoryName(browser))) return;
+    // On Windows a window is active as soon as it is shown, which the restore does before it calls RestoreHandedOffWindow:
+    // the hidden Profile's window would count as the one in front, and stay on screen beside the other.
+    if (!SpentRestores().contains(ProfileDirectoryName(browser)) && RestoresWindows(browser->GetProfile())) return;
     RememberFront(browser);
   }
 };
@@ -1779,6 +1801,25 @@ void HandOffToProfileThen(BrowserWindowInterface* from, const base::FilePath& pr
 }
 }  // namespace
 
+#if BUILDFLAG(IS_WIN)
+void ShowBehindFrontWindow(BrowserWindowInterface* browser) {
+  views::Widget* front = nullptr;
+  ForEachCurrentBrowserWindowInterfaceOrderedByActivation([&](BrowserWindowInterface* other) {
+    if (other != browser && other->GetWindow()->IsVisible() && !other->GetWindow()->IsMinimized()) front = WidgetOf(other);
+    return !front;
+  });
+  views::Widget* const own = WidgetOf(browser);
+  if (!own) {
+    browser->GetWindow()->ShowInactive();
+    return;
+  }
+  SetWindowCloaked(own->GetNativeWindow(), true);  // (it would be on top for a frame)
+  browser->GetWindow()->ShowInactive();
+  StackWindowBehind(own->GetNativeWindow(), front ? front->GetNativeWindow() : gfx::NativeWindow());
+  SetWindowCloaked(own->GetNativeWindow(), false);
+}
+#endif
+
 SpaceSlideState SpaceSlideStateForTesting(BrowserWindowInterface* window) {
   auto* pager = SwipeHandler::ForWindow(window);
   return pager ? pager->StateForTesting() : SpaceSlideState();
@@ -2015,6 +2056,21 @@ void RestoreHandedOffWindow(BrowserWindowInterface* browser, const std::map<std:
                          opened_at_start, first_restore, browser->GetWeakPtr())));
 }
 
+base::ScopedClosureRunner CrashedStart(Profile* profile) {
+  if (ExitTypeService::GetLastSessionExitType(profile->GetOriginalProfile()) != ExitType::kCrashed) return {};
+  // Before its window shows: that activation is not the person's. The first restore lasts until the launch is over, however
+  // long that takes (reading a big session runs other tasks meanwhile).
+  ObserveActivations();
+  const std::string name = profile->GetPath().BaseName().AsUTF8Unsafe();
+  if (SpentRestores().contains(name) || !OpenRestores().insert(name).second) return {};
+  return base::ScopedClosureRunner(base::BindOnce([](base::FilePath path, std::string name) {
+    for (auto* browser : GetAllBrowserWindowInterfaces()) {
+      if (browser->GetProfile()->GetPath() == path) RestoreHandedOffWindow(browser, {});
+    }
+    EndFirstRestoreSoon(name);
+  }, profile->GetPath(), name));
+}
+
 void HandOffToWindow(BrowserWindowInterface* from, BrowserWindowInterface* target) {
   if (!IsHandOffWindow(from) || !IsHandOffWindow(target)) return;
   if (auto* pager = SwipeHandler::ForWindow(from)) pager->SupersedeIconSelection();
@@ -2026,8 +2082,47 @@ void HandOffToWindow(BrowserWindowInterface* from, BrowserWindowInterface* targe
   TakeOver(from->GetWeakPtr(), std::move(select), target);
 }
 
+#if !BUILDFLAG(IS_MAC)
+namespace {
+// Once the quit is over: it was called off with "Stay". When the page that stays is in one of these windows (the question left it the active one), that window takes the place of the one in front, as
+// with a switch to it. The others are hidden again.
+void SettleAskingWindows() {
+  std::vector<Window>& asking = AskingWindows();
+  std::erase_if(asking, [](const Window& window) { return !window; });
+  if (asking.empty()) return;  // (the browser is gone, or going)
+  if (BrowserCloseManager::IsWaitingForAnswer() || BrowserCloseManager::IsClosingWindows() || browser_shutdown::IsTryingToQuit()) {
+    base::SingleThreadTaskRunner::GetCurrentDefault()->PostDelayedTask(FROM_HERE, base::BindOnce(&SettleAskingWindows), base::Milliseconds(200));
+    return;
+  }
+  const std::vector<Window> settled = std::exchange(asking, {});
+  BrowserWindowInterface* const front = FrontWindow().get();
+  BrowserWindowInterface* last = GlobalBrowserCollection::GetInstance()->GetLastActiveBrowser();
+  const bool asked = std::ranges::any_of(settled, [&](const Window& window) { return window.get() == last; });
+  if (!asked) last = front && front->GetWindow()->IsVisible() ? nullptr : settled.back().get();  // (one window stays on screen)
+  for (const Window& window : settled)
+    if (window && window.get() != last) HideWithoutAnimation(window.get());
+  if (!last) return;
+  if (front && front != last && IsHandOffWindow(front) && IsHandOffWindow(last) && front->GetWindow()->IsVisible()) {
+    HandOffToWindow(front, last);
+    return;
+  }
+  RememberFront(last);
+  MarkHidden(last, false);
+}
+}  // namespace
+#endif
+
 void ShowHandedOffWindow(BrowserWindowInterface* window) {
   if (!window) return;
+#if !BUILDFLAG(IS_MAC)
+  if (BrowserCloseManager::IsWaitingForAnswer() && IsHiddenByHandOff(window)) {
+    std::vector<Window>& asking = AskingWindows();
+    if (asking.empty()) base::SingleThreadTaskRunner::GetCurrentDefault()->PostDelayedTask(FROM_HERE, base::BindOnce(&SettleAskingWindows), base::Milliseconds(200));
+    asking.push_back(window->GetWeakPtr());
+    ShowWithoutAnimation(window);
+    return;
+  }
+#endif
   ShowWithoutAnimation(window);
   RememberFront(window);
   MarkHidden(window, false);

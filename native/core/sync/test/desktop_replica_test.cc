@@ -1,13 +1,6 @@
 // Copyright 2026 Crescent Authors. MIT License.
 #include "native/core/sync/desktop_replica.h"
 
-#include <arpa/inet.h>
-#include <net/if.h>
-#include <netinet/in.h>
-#include <poll.h>
-#include <sys/socket.h>
-#include <unistd.h>
-
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -34,6 +27,19 @@
 #include CRESCENT_E2E_HOST
 #else
 #include "native/core/sync/test/e2e_host.h"
+#endif
+
+// The raw sockets of the transport tests below, after the headers above (on Windows <winsock2.h> brings <windows.h> and its macros).
+#if defined(_WIN32)
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#else
+#include <arpa/inet.h>
+#include <net/if.h>
+#include <netinet/in.h>
+#include <poll.h>
+#include <sys/socket.h>
+#include <unistd.h>
 #endif
 
 namespace {
@@ -89,10 +95,11 @@ LocateLimits GenerousLocateLimits() {
 }
 
 struct HubFixture {
-  explicit HubFixture(OpenSslCrypto* provider, bool real_budget = false)
+  explicit HubFixture(OpenSslCrypto* provider, bool real_budget = false, const char* software = "Crescent Browser")
       : hub({.crypto = provider->table(),
              .device_store = device_store.table(),
              .hub_store = journal_store.table(),
+             .software = software,
              .now = Now,
              .events = {.pairing_request = [this](const Json& prompt) { pairing_prompt = prompt; },
                         .state_changed = {}, .log = {}, .move_changed = {}, .device_label = {},
@@ -175,6 +182,34 @@ Json Page(const char* title) {
 const Json* Find(const Json& nodes, const std::string& id) {
   for (const Json& node : nodes.items()) if (Str(node, "id") == id) return &node;
   return nullptr;
+}
+
+// A Hub says whether it is a test Hub (tools/dev_hub.cc), and only the manual QA enrollment asks, at pairing.
+void SaysItIsATestHub() {
+  OpenSslCrypto provider;
+  HubFixture person(&provider);
+  HubFixture test_hub(&provider, false, kTestHubSoftware);
+  CHECK_TEST(True(person.Call("confirmKit")));
+  CHECK_TEST(True(test_hub.Call("confirmKit")));
+  const std::atomic<bool> cancelled(false);
+  const auto said = [&](HubFixture& hub, bool ask) {
+    E2eStore disk;
+    const auto config = DesktopReplica::Config{
+        .crypto = provider.table(), .store = disk.table(),
+        .transport = [&](const DesktopHubRoute& route, const HttpRequest& request) {
+          return SendToDesktopHub(route, request, Clock::now() + std::chrono::seconds(3), cancelled, true);
+        },
+        .now = Now, .allow_loopback = true, .ask_test_hub = ask};
+    auto client = std::make_unique<DesktopReplica>(config);
+    CHECK_TEST(True(client->Open()));
+    CHECK_TEST(Str(client->PairStart(hub.Code(), "Test Mac"), "state") == "pending");
+    client = std::make_unique<DesktopReplica>(config);
+    CHECK_TEST(True(client->Open()));
+    return True(client->Status(), "testHub");
+  };
+  CHECK_TEST(said(test_hub, true));
+  CHECK_TEST(!said(person, true));
+  CHECK_TEST(!said(test_hub, false));
 }
 
 void JoinAndDeliver() {
@@ -784,6 +819,10 @@ void LinkedProfiles() {
   CHECK_TEST(Str(r.Status(), "phase") == "ready" && r.Status().Get("links")->items().size() == 1);
   mac.Reopen();
   CHECK_TEST(mac.replica->LinkedProfiles().size() == 1 && Str(mac.replica->Status(), "phase") == "ready");
+  // Read from the store alone, without opening the pairing: what a host asks before any account is signed in.
+  CHECK_TEST(DesktopReplica::SavedLinks(mac.disk.table()) == mac.replica->LinkedProfiles());
+  MemoryStore no_pairing;
+  CHECK_TEST(DesktopReplica::SavedLinks(no_pairing.table()).empty());
   DesktopReplica& m = *mac.replica;
 
   // A pull pushes nothing, though something waits in the outbox; a sync does.
@@ -1196,10 +1235,30 @@ void UnlinkAndRelink() {
   CHECK_TEST(Str(mac.replica->Status(), "phase") == "ready");
 }
 
+#if defined(_WIN32)
+using RawSocket = SOCKET;
+void CloseRaw(RawSocket fd) { closesocket(fd); }
+bool Readable(RawSocket fd, int milliseconds) {
+  WSAPOLLFD ready{fd, POLLRDNORM, 0};
+  return WSAPoll(&ready, 1, milliseconds) == 1;
+}
+#else
+using RawSocket = int;
+void CloseRaw(RawSocket fd) { close(fd); }
+bool Readable(RawSocket fd, int milliseconds) {
+  pollfd ready{fd, POLLIN, 0};
+  return poll(&ready, 1, milliseconds) == 1;
+}
+#endif
+
 struct RawListener {
   RawListener() {
+#if defined(_WIN32)
+    WSADATA data;
+    CHECK_TEST(WSAStartup(MAKEWORD(2, 2), &data) == 0);
+#endif
     fd = socket(AF_INET, SOCK_STREAM, 0);
-    CHECK_TEST(fd >= 0);
+    CHECK_TEST(IsSocket(fd));
     sockaddr_in local{};
     local.sin_family = AF_INET;
     local.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
@@ -1211,17 +1270,24 @@ struct RawListener {
     CHECK_TEST(route.has_value());
   }
 
-  ~RawListener() { close(fd); }
+  ~RawListener() { CloseRaw(fd); }
 
-  int Accept() const {
-    pollfd ready{fd, POLLIN, 0};
-    CHECK_TEST(poll(&ready, 1, 1000) == 1);
-    const int peer = accept(fd, nullptr, nullptr);
-    CHECK_TEST(peer >= 0);
+  static bool IsSocket(RawSocket value) {
+#if defined(_WIN32)
+    return value != INVALID_SOCKET;
+#else
+    return value >= 0;
+#endif
+  }
+
+  RawSocket Accept() const {
+    CHECK_TEST(Readable(fd, 1000));
+    const RawSocket peer = accept(fd, nullptr, nullptr);
+    CHECK_TEST(IsSocket(peer));
     return peer;
   }
 
-  int fd = -1;
+  RawSocket fd{};
   std::optional<DesktopHubRoute> route;
 };
 
@@ -1237,12 +1303,15 @@ void HostedVault() {
   // The service's signed refusal of every write (a lapsed plan), or of new members only (a full plan).
   std::string refuse_writes, refuse_members;
   std::function<void()> before_member;  // what another computer does just before a membership record arrives
+  bool signing_out = false;
+  std::function<bool()> withheld;  // HttpRequest::withheld of the last push
   std::string prefix;
   auto transport = [&](const HttpRequest& request) {
     ++hosted_requests;
     if (offline) return Down();
     CHECK_TEST(request.target.starts_with(prefix + "/v2/"));
     const std::string route = request.target.substr(prefix.size());
+    if (route == "/v2/ops") withheld = request.withheld;
     const std::string device = request.headers.at("Crescent-Device");
     const std::string signature = request.headers.at("Crescent-Signature");
     const RequestParts signed_request{request.method, request.target, ToBytes(request.body),
@@ -1298,7 +1367,8 @@ void HostedVault() {
   };
   auto config = [&](E2eStore& disk) {
     return DesktopReplica::Config{.crypto = provider.table(), .store = disk.table(),
-        .transport = {}, .now = Now, .hosted_transport = transport, .hosted_realm = "production"};
+        .transport = {}, .now = Now, .hosted_transport = transport, .hosted_realm = "production",
+        .publish_held = [&] { return signing_out; }};
   };
   auto founder = std::make_unique<DesktopReplica>(config(founder_disk));
   CHECK_TEST(True(founder->Open()));
@@ -1404,6 +1474,17 @@ void HostedVault() {
   refuse_writes.clear();
   CHECK_TEST(True(joining.Sync(), "complete") && Int(joining.Status(), "pending") == 0);
   CHECK_TEST(!joining.Status().Has("stopped"));
+  // A push of anything of the library takes the sign-out hold with it: the transport starts the request later, on another thread, and asks again just before.
+  CHECK_TEST(withheld && !withheld());
+  signing_out = true;
+  CHECK_TEST(withheld());
+  // This computer's own open tabs and label still go while it signs out, and nothing stops them later.
+  Json own_label = Object({{"op", "collection.put"}, {"collection", "devices"}, {"key", Str(joining.Status(), "device")}});
+  own_label.Set("value", Object({{"name", "Joining Mac"}, {"platform", "macos"}}));
+  const Json own = Object({{"id", "own-label"}, {"actor", Object({{"type", "user"}})}, {"ops", Ops({own_label})}});
+  CHECK_TEST(True(ParseJson(joining.CallText("command", CanonicalJson(Object({{"command", own}}))))));
+  CHECK_TEST(True(joining.Sync(), "complete") && Int(joining.Status(), "pending") == 0 && !withheld);
+  signing_out = false;
   // State made for one service never opens for the other.
   {
     auto elsewhere = config(client_disk);
@@ -1534,11 +1615,11 @@ void TransportStops() {
   auto waiting = std::async(std::launch::async, [&] {
     return SendToDesktopHub(*listener.route, request, start + std::chrono::seconds(20), cancelled, true);
   });
-  const int accepted = listener.Accept();
+  const RawSocket accepted = listener.Accept();
   cancelled = true;
   CHECK_TEST(waiting.wait_for(std::chrono::seconds(1)) == std::future_status::ready);
   CHECK_TEST(waiting.get().status == 0);
-  close(accepted);
+  CloseRaw(accepted);
 
   cancelled = false;
   const auto deadline = Clock::now() + std::chrono::milliseconds(100);
@@ -1584,9 +1665,8 @@ void TransportBindsToTheInterface() {
     DesktopHubRoute route = *listener.route;
     route.interface_index = interface_index;
     auto waiting = std::async(std::launch::async, [&] { return SendToDesktopHub(route, request, Clock::now() + std::chrono::milliseconds(1500), cancelled, true); });
-    pollfd ready{listener.fd, POLLIN, 0};
-    const bool connected = poll(&ready, 1, 700) == 1;
-    if (connected) close(accept(listener.fd, nullptr, nullptr));
+    const bool connected = Readable(listener.fd, 700);
+    if (connected) CloseRaw(accept(listener.fd, nullptr, nullptr));
     waiting.wait();
     return connected;
   };
@@ -1614,15 +1694,14 @@ void TransportRejectsBadFraming() {
       return SendToDesktopHub(*listener.route, request, Clock::now() + std::chrono::seconds(3),
                               cancelled, true);
     });
-    const int peer = listener.Accept();
-    pollfd ready{peer, POLLIN, 0};
-    CHECK_TEST(poll(&ready, 1, 1000) == 1);
+    const RawSocket peer = listener.Accept();
+    CHECK_TEST(Readable(peer, 1000));
     std::array<char, 512> buffer;
-    CHECK_TEST(recv(peer, buffer.data(), buffer.size(), 0) > 0);
-    CHECK_TEST(send(peer, answer.data(), answer.size(), 0) == static_cast<ssize_t>(answer.size()));
+    CHECK_TEST(recv(peer, buffer.data(), static_cast<int>(buffer.size()), 0) > 0);
+    CHECK_TEST(send(peer, answer.data(), static_cast<int>(answer.size()), 0) == static_cast<int>(answer.size()));
     CHECK_TEST(waiting.wait_for(std::chrono::seconds(1)) == std::future_status::ready);
     CHECK_TEST(waiting.get().status == 0);
-    close(peer);
+    CloseRaw(peer);
   }
 }
 }  // namespace
@@ -1635,6 +1714,7 @@ int main(int argc, char** argv) {
   }
   JoinAndDeliver();
   CancelUnapprovedPairing();
+  SaysItIsATestHub();
   LinkedProfiles();
   ThemeCommands();
   IconCommands();

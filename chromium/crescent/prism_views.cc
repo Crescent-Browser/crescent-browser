@@ -47,6 +47,7 @@
 #include "crescent/mac_sync.h"
 #include "crescent/phone_sync.h"
 #include "crescent/plan_end.h"
+#include "crescent/sync_client_available.h"
 #include "crescent/sync_status_policy.h"
 #include "crescent/workspace_commands.h"
 #include "base/task/single_thread_task_runner.h"
@@ -585,7 +586,7 @@ bool ReleaseHiddenBackdrops() {
 // on a Mac that syncs through a Hub elsewhere, and on the Mac that is the Hub the Hub indicator (a Hub icon and "Hub · 3 devices"). From the Profile's real state: this Mac's connection to the Hub (MacSync, DesktopSyncJoin),
 // whether the Hub is on this Mac (CloudAccount, PhoneSync) and how many other devices are connected to it now (HubPresence), and whether a move of the library to or from Crescent Cloud, or a Crescent Cloud plan that ends,
 // waits for the person (HostedMove, PlanEnd). What shows, and the words, are decided in crescent/sync_status_policy.h; a click opens Settings > Account, and the tooltip and the accessible name say it in a sentence.
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
 SyncStatusPhase StatusPhaseOf(mac_sync::View::Phase phase) {
   using Phase = mac_sync::View::Phase;
   switch (phase) {
@@ -608,19 +609,21 @@ SyncStatusFacts SyncStatusFactsFor(Profile* profile) {
   SyncStatusFacts facts;
   if (!profile || !profile->IsRegularProfile()) return facts;  // Incognito and Guest do not sync
   Profile* account_profile = nullptr;
-#if BUILDFLAG(IS_MAC)  // Sync between computers is only built on macOS so far; elsewhere the chip shows only a Hub that runs here.
-  auto* sync = mac_sync::MacSync::Get();
-  const mac_sync::View view = sync->view();
-  facts.phase = StatusPhaseOf(view.phase);
-  facts.unsent = view.unsent;
-  facts.unplaced = !view.unplaced.empty();
-  facts.removed = view.error == "DEVICE_REVOKED";
-  facts.profile_linked = sync->IsLinkedProfile(profile);
-  const auto join = DesktopSyncJoin::Get()->view();
-  facts.cloud = join.hosted;
-  facts.paused = join.phase == "paused";
-  facts.hub_silent = join.reach == DesktopSyncJoin::View::Reach::kSilent;
-  account_profile = sync->AccountProfile();
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)  // what a computer that joins knows; a Windows computer outside a test run shows only a Hub that runs on it
+  if (sync_client::MayJoin()) {
+    auto* sync = mac_sync::MacSync::Get();
+    const mac_sync::View view = sync->view();
+    facts.phase = StatusPhaseOf(view.phase);
+    facts.unsent = view.unsent;
+    facts.unplaced = !view.unplaced.empty();
+    facts.removed = view.error == "DEVICE_REVOKED";
+    facts.profile_linked = sync->IsLinkedProfile(profile);
+    const auto join = DesktopSyncJoin::Get()->view();
+    facts.cloud = join.hosted;
+    facts.paused = join.phase == "paused";
+    facts.hub_silent = join.reach == DesktopSyncJoin::View::Reach::kSilent;
+    account_profile = sync->AccountProfile();
+  }
 #endif
   if (auto* account = cloud::CloudAccount::ForProfile(account_profile ? account_profile : profile)) facts.hub_mac = account->HostsHubHere();
   // The Hub that runs on this Mac, whoever started it (the account's, or phone sync turned on here), and the devices connected to it now.
@@ -636,7 +639,11 @@ SyncStatusFacts SyncStatusFactsFor(Profile* profile) {
   const hosted_move::View& move = hosted_move::HostedMove::Get()->view();
   facts.move = hosted_move::NeedFor(move.state, move.problem);
   facts.plan = plan_end::NeedFor(plan_end::PlanEnd::Get()->view());
-  if (const HostedFollow::View& follow = HostedFollow::Get()->view(); follow.waiting) facts.moved_waiting = base::UTF8ToUTF16(hosted_follow::WaitingText(follow.computer));
+#endif
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
+  if (sync_client::MayJoin()) {
+    if (const HostedFollow::View& follow = HostedFollow::Get()->view(); follow.waiting) facts.moved_waiting = base::UTF8ToUTF16(hosted_follow::WaitingText(follow.computer));
+  }
 #endif
   return facts;
 }
@@ -723,12 +730,16 @@ class SyncStatusButton : public views::Button {
     GetViewAccessibility().SetRole(ax::mojom::Role::kButton);
     // Changes come as the sync services announce them (MacSync, the connection, the account): the same notifications Settings > Account redraws on.
     const auto changed = base::BindRepeating(&SyncStatusButton::Changed, weak_.GetWeakPtr());
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
+    if (sync_client::MayJoin()) {
+      mac_subscription_ = mac_sync::MacSync::Get()->Subscribe(changed);
+      join_subscription_ = DesktopSyncJoin::Get()->Subscribe(changed);
+      follow_subscription_ = HostedFollow::Get()->Subscribe(changed);
+    }
+#endif
 #if BUILDFLAG(IS_MAC)
-    mac_subscription_ = mac_sync::MacSync::Get()->Subscribe(changed);
-    join_subscription_ = DesktopSyncJoin::Get()->Subscribe(changed);
     move_subscription_ = hosted_move::HostedMove::Get()->Subscribe(changed);
     plan_subscription_ = plan_end::PlanEnd::Get()->Subscribe(changed);
-    follow_subscription_ = HostedFollow::Get()->Subscribe(changed);
 #endif
     hub_subscription_ = phone_sync::PhoneSync::Get()->Subscribe(changed);               // the Hub on this Mac starting, running, stopped
     presence_subscription_ = hub_presence::HubPresence::Get()->Subscribe(changed);     // and the devices connected to it

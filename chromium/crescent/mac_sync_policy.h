@@ -16,6 +16,8 @@
 #include <string_view>
 #include <vector>
 
+#include "crescent/computer_word.h"
+
 namespace crescent::mac_sync {
 
 // ---- Whether the loop runs at all ----
@@ -33,6 +35,17 @@ inline bool MayRun(const Eligibility& e) {
   if (e.shut_down || e.forgetting || e.revoked || !e.replica_past_first_pull) return false;
   if (e.qa) return !e.join_paused;  // (the QA enrollment has no account: its own Stop is `join_paused`)
   return e.joined && e.saved_replica_is_this_accounts;  // a signed-in Mac cannot be stopped: `join_paused` is not looked at
+}
+
+// Whether the Hub that the manual QA enrollment paired with is a test Hub. The enrollment's flag alone does not say so: a developer's build can pair with their own Hub. A test Hub is on this computer
+// (a loopback `host`), or said it is one when this computer paired with it (native/core/sync/tools/dev_hub.cc; `said`).
+inline bool IsTestHub(std::string_view host, bool said) {
+  return said || host.starts_with("127.");
+}
+// Whether a test run may make its edits (--crescent-mac-sync-qa-edits) in the library that is open, and write what is in it to its trace: only a test library, never a person's. That is a test Hub of the
+// manual QA enrollment (`test_hub`), or a hosted library whose sync service is the one on this computer that this run named (`run_origin`, empty when it named none).
+inline bool MayEditForTest(bool test_hub, std::string_view open_hosted_origin, std::string_view run_origin) {
+  return test_hub || (!run_origin.empty() && open_hosted_origin == run_origin);
 }
 
 // ---- Which card Settings > Account shows for the sync of this Mac ----
@@ -58,7 +71,8 @@ inline bool ShowsJoinedMacCard(const SyncCardFacts& f) {
 // signed-in Profile). Found on two real Macs, 2026-12-06: both said "Sign in or create an account…" for an added Profile.
 //   kOwn               the Profile is on its own (it may sign in itself)
 //   kThroughMacAccount this Mac's account keeps the Profile's Spaces, folders and pins in step (the Hub Mac hosts every Profile; on a joined Mac, a Profile linked to a Hub Profile)
-//   kNotSynced         the Mac syncs through that account but this Profile is not kept in step (a joined Mac's Profile that was let go, e.g. after the Hub Mac deleted its Profile)
+//   kNotSynced         the Mac syncs through that account but this Profile is not kept in step (a joined Mac's Profile that was let go, e.g. after the Hub Mac deleted its Profile;
+//                      on the Hub Mac one that holds another account's library)
 enum class ProfileAccountLine { kOwn, kThroughMacAccount, kNotSynced };
 struct SignedOutProfileFacts {
   bool regular = true;                  // a regular Profile (not private, not Guest)
@@ -66,10 +80,11 @@ struct SignedOutProfileFacts {
   bool hub_mac = false;                 // that account hosts this Mac's Hub
   bool joined_mac = false;              // that account's pairing with a Hub on another Mac is saved here
   bool linked = false;                  // (joined Mac) this Profile is linked to a Hub Profile
+  bool kept_from_hub = false;           // (Hub Mac) it holds another account's library, which this Hub leaves alone (synced_accounts.h)
 };
 inline ProfileAccountLine AccountLineOf(const SignedOutProfileFacts& f) {
   if (!f.regular || !f.another_profile_signed_in) return ProfileAccountLine::kOwn;
-  if (f.hub_mac) return ProfileAccountLine::kThroughMacAccount;
+  if (f.hub_mac) return f.kept_from_hub ? ProfileAccountLine::kNotSynced : ProfileAccountLine::kThroughMacAccount;
   if (f.joined_mac) return f.linked ? ProfileAccountLine::kThroughMacAccount : ProfileAccountLine::kNotSynced;
   return ProfileAccountLine::kOwn;
 }
@@ -92,10 +107,10 @@ inline RemovedMacStep StepForRemovedMac(bool signed_in, bool pairing_revoked, bo
 }
 // What the removed Mac is told, in Settings (the sign-in card) and in Welcome (welcome.js has the same words). Never the raw code "DEVICE_REVOKED", and never a promise it cannot keep.
 inline constexpr std::string_view kSignedOutByHubText =
-    "Your Hub Mac signed this Mac out. Everything on this Mac stays here. Sign in again to rejoin your Hub.";
+    "Your " CRESCENT_HUB_COMPUTER " signed this " CRESCENT_COMPUTER " out. Everything on this " CRESCENT_COMPUTER " stays here. Sign in again to rejoin your Hub.";
 // While the removed Mac has learned it but is not signed out yet (a few seconds), and for a QA enrollment that has no account.
 inline constexpr std::string_view kRemovedByHubText =
-    "Your Hub Mac removed this Mac, so it no longer syncs. Everything on this Mac stays as it is, and nothing more is sent to or taken from your Hub.";
+    "Your " CRESCENT_HUB_COMPUTER " removed this " CRESCENT_COMPUTER ", so it no longer syncs. Everything on this " CRESCENT_COMPUTER " stays as it is, and nothing more is sent to or taken from your Hub.";
 
 // A computer that hosts the account's Hub cannot sign out of the account: every other device would lose its Hub. The way to give a working Hub up is to move it to another computer of the
 // account (issue #274; hub_move_policy.h): once that one is the Hub, this one is a joined computer and signs out as any joined computer does. With no second computer the answer stays "it stays
@@ -144,6 +159,16 @@ struct LinkPair {
   std::string folder, remote;  // the local Profile's folder name, the Hub Profile's id
   bool operator==(const LinkPair&) const = default;
 };
+// Who `hub.mac` may name: the Hub ids of the Profiles signed in as the Hub's host (`hosts`: folder -> id) that the Hub does not leave out (say Default still holding another
+// account's library), by folder name. HubMacProfile takes the first of them that the tree has.
+inline std::vector<std::string> HubMacCandidates(const std::map<std::string, std::string>& hosts, const std::set<std::string>& excluded) {
+  std::vector<std::string> out;
+  for (const auto& [folder, id] : hosts) {
+    if (!excluded.contains(folder)) out.push_back(id);
+  }
+  return out;
+}
+
 inline constexpr char kRelinkFile[] = "relink-profiles.json";  // {"links":[{"folder","remote"}]} in the new pairing's client folder
 inline std::vector<LinkPair> RelinkablePairs(const std::vector<LinkPair>& old_pairs, const std::set<std::string>& local_folders_present, const std::set<std::string>& live_hub_profiles,
                                               const std::set<std::string>& linked_folders, const std::set<std::string>& taken_remotes) {
@@ -360,6 +385,7 @@ struct ProfileFacts {
   bool registry_valid = false;         // the Space registry reads
   bool has_import_library = false;     // an Arc / Chrome / Zen import left its library in the Profile
   size_t spaces = 0;                   // Spaces in the registry
+  bool space_customized = false;       // a Space of the registry is not as the browser made it (workspace_registry.h: IsUntouchedSpaceRecord)
   bool folders_known = false;          // the folders record reads
   size_t folders = 0;                  // sidebar folders (the Welcome folder excluded)
   bool pins_known = false;             // the pins can be counted (a window is open)
@@ -372,7 +398,7 @@ inline bool StarterSpaceIsStandIn(bool starter, bool hub_has_a_space, size_t spa
   return starter && !hub_has_a_space && spaces <= 1 && pins == 0 && folders == 0;
 }
 inline bool IsStarterProfile(const ProfileFacts& p) {
-  return p.may_be_published && p.registry_valid && !p.has_import_library && p.spaces <= 1 && p.folders_known && p.folders == 0 && p.pins_known && p.pins == 0 && p.favorites == 0;
+  return p.may_be_published && p.registry_valid && !p.has_import_library && p.spaces <= 1 && !p.space_customized && p.folders_known && p.folders == 0 && p.pins_known && p.pins == 0 && p.favorites == 0;
 }
 // A Profile with Spaces, folders or pins of its own (what the choice in Welcome step 11 is about). Not one that cannot be read yet.
 inline bool HasOwnLibrary(const ProfileFacts& p) {
@@ -390,12 +416,19 @@ enum class LinkStep {
   kKeepApart,       // the person chose to keep this Profile on this Mac only: a new Profile gets the Hub's library
 };
 enum class Choice { kNone, kMerge, kKeep };
-inline LinkStep NextLinkStep(bool already_linked, bool hub_mac_known_absent, bool hub_mac_present, bool profile_readable, bool starter, bool has_own_library, Choice choice) {
+// `synced_for`: the account whose library this computer's Profile has synced (Local State, kSyncedAccountsPref), "" for none.
+inline bool HoldsAnotherAccountsLibrary(std::string_view synced_for, std::string_view account) {
+  return !synced_for.empty() && !account.empty() && synced_for != account;
+}
+// `another_accounts`: the Profile holds what another account's library put there. It is never merged into this one's, and the person is not asked: the Hub's library gets a new Profile.
+inline LinkStep NextLinkStep(bool already_linked, bool hub_mac_known_absent, bool hub_mac_present, bool profile_readable, bool starter, bool has_own_library, Choice choice,
+                             bool another_accounts = false) {
   if (already_linked) return LinkStep::kNothing;
   if (!hub_mac_present) return hub_mac_known_absent ? LinkStep::kUpdateHubMac : LinkStep::kWaitForHubMac;
   if (!profile_readable) return LinkStep::kWaitForProfile;
   if (starter) return LinkStep::kLinkNow;
   if (!has_own_library) return LinkStep::kWaitForProfile;
+  if (another_accounts) return LinkStep::kKeepApart;
   switch (choice) {
     case Choice::kMerge: return LinkStep::kLinkNow;
     case Choice::kKeep: return LinkStep::kKeepApart;
@@ -567,7 +600,7 @@ inline std::vector<Notice> DropNotice(std::vector<Notice> notices, const std::st
 // "Work was deleted on your Hub. It stays on this Mac, with everything in it, and no longer syncs."
 inline Notice ProfileDeletedOnHub(const std::string& profile_id, const std::string& name) {
   const std::string quoted = name.empty() ? std::string("A Profile") : std::string("\xe2\x80\x9c") + name + "\xe2\x80\x9d";
-  return {"profile-deleted-on-hub:" + profile_id, quoted + " was deleted on your Hub. It stays on this Mac, with everything in it, and no longer syncs."};
+  return {"profile-deleted-on-hub:" + profile_id, quoted + " was deleted on your Hub. It stays on this " CRESCENT_COMPUTER ", with everything in it, and no longer syncs."};
 }
 // Its id is a hash of the whole text (FNV-1a, 64 bits): the same notice again replaces itself, and two that only begin alike (Spaces of one name in two Profiles) are both kept.
 inline Notice SpacesRemoved(const std::string& text) {
@@ -670,6 +703,23 @@ inline std::optional<HubMacValue> MakeHubMacValue(std::string_view profile_id, s
   const std::string name = HubMacName(computer_name);
   if (!ValidProfileNodeId(profile_id) || name.empty()) return std::nullopt;
   return HubMacValue{std::string(profile_id), name};
+}
+
+// A Profile the Hub's tree has (`hub`: sync::HubNodes): what hub.mac may name (phone_sync.cc: PublishHubMac), and what a joined computer can link a Profile to.
+template <typename Nodes>
+bool IsLiveHubProfile(const Nodes& hub, const std::string& id) {
+  const auto found = hub.find(id);
+  return found != hub.end() && found->second.type == "profile" && found->second.parent == "root";
+}
+
+// The first of the candidates that the Hub's tree has: one that is never sent (say a Default whose Spaces cannot be read) does not stand in the way of the next. "" when the
+// tree has none of them yet: nothing is said, and the next look asks again.
+template <class Nodes>
+std::string HubMacProfile(const std::vector<std::string>& candidates, const Nodes& hub) {
+  for (const std::string& id : candidates) {
+    if (IsLiveHubProfile(hub, id)) return id;
+  }
+  return std::string();
 }
 
 }  // namespace crescent::mac_sync

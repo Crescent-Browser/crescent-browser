@@ -638,10 +638,48 @@ source_set("cloud_account_policy") {
   public = [ "cloud_account_policy.h", "cloud_endpoints.h", "cloud_account.h", "cloud_social_auth_page.h", "replica_slots.h", "hosted_follow_policy.h", "keychain_retry_policy.h" ]
   public_deps = [ "//base", "//crypto", "//url" ]
 }
-source_set("cloud_session_store") {
-  sources = [ "cloud_session_store.cc", "cloud_session_store.h" ]
+# A folder only this person can get into, for what sync keeps (private_folder.h): mode 0700, and on Windows an access list of its own.
+source_set("private_folder") {
+  sources = [ "private_folder.cc", "private_folder.h" ]
   public_deps = [ "//base" ]
-  deps = [ "//components/os_crypt/async/common" ]
+}
+if (is_win) {
+  # Under a folder open to every signed-in user, as a second drive is.
+  executable("private_folder_smoke") {
+    testonly = true
+    sources = [ "private_folder_smoke.cc" ]
+    deps = [ ":private_folder", "//base" ]
+  }
+  # The Hub's folder is closed before anything in it is opened (sync_hub_service.h: PrepareHubFolder).
+  executable("sync_hub_folder_smoke") {
+    testonly = true
+    sources = [ "sync_hub_folder_smoke.cc" ]
+    deps = [ ":sync_hub_service", "//base" ]
+  }
+}
+# The data folder a test run of sync may work in (sync_qa_folder.h).
+source_set("sync_qa_folder") {
+  sources = [ "cloud_endpoints.h", "sync_qa_folder.cc", "sync_qa_folder.h" ]
+  public_deps = [ "//base" ]
+  deps = [ "//url" ]
+}
+if (is_win) {
+  executable("sync_qa_folder_smoke") {
+    testonly = true
+    sources = [ "sync_qa_folder_smoke.cc" ]
+    deps = [ ":sync_qa_folder", "//base" ]
+  }
+}
+source_set("cloud_session_store") {
+  sources = [ "cloud_endpoints.h", "cloud_session_store.cc", "cloud_session_store.h" ]
+  public_deps = [ "//base", "//url" ]
+  deps = [ ":private_folder", "//components/os_crypt/async/common" ]
+}
+# The social sign-in listener on 127.0.0.1 (cloud_social_auth_server.h), with real connections to it on this computer only.
+executable("cloud_social_auth_server_smoke") {
+  testonly = true
+  sources = [ "cloud_social_auth.h", "cloud_social_auth_server.h", "cloud_social_auth_server_smoke.cc" ]
+  deps = [ ":cloud_account_policy", "//base", "//net", "//ui/gfx:native_ui_types" ]
 }
 executable("cloud_account_smoke") {
   testonly = true
@@ -1028,8 +1066,11 @@ portable_cpp("sync_core") {
     "native/core/sync/removals.h", "native/core/sync/replica.h", "native/core/sync/store.h", "native/core/sync/sweep_report.h", "native/core/sync/theme_host.h", "native/core/sync/theme_sync.h", "native/core/sync/transport.h",
   ]
   deps = [ ":config_core" ]  # theme_sync.cc checks theme folders with it
-  if (is_mac) {
+  if (is_mac || is_win) {
     sources += [ "native/core/sync/desktop_transport.cc", "native/core/sync/desktop_transport.h" ]
+  }
+  if (is_win) {
+    libs = [ "ws2_32.lib" ]
   }
   public_configs = [ ":sync_include" ]
 }
@@ -1100,7 +1141,7 @@ executable("profile_delete_smoke") {
 # A joined Mac's sync rules (mac_sync_policy.h, change_origin.h, the collector's limits): pure, with synthetic values.
 executable("mac_sync_smoke") {
   testonly = true
-  sources = [ "mac_sync_smoke.cc", "mac_sync_policy.h", "first_pull_policy.h", "change_origin.cc", "change_origin.h", "welcome_window_policy.h", "site_icon_sync_policy.h" ]
+  sources = [ "mac_sync_smoke.cc", "mac_sync_policy.h", "first_pull_policy.h", "change_origin.cc", "change_origin.h", "welcome_window_policy.h", "site_icon_sync_policy.h", "workspace_registry.h", "synced_accounts.h", "replica_slots.h", "hub_claim.h" ]
   deps = [ ":phone_sync_collect", ":sync_crypto", ":sync_core", "//base" ]
 }
 # Moving the Hub to another computer (issue #274): the two state machines, the preconditions, the words and the swap and demote steps (hub_move_policy.h), pure.
@@ -1312,6 +1353,10 @@ source_set("config_service") {
   if (is_mac) {
     frameworks = [ "CoreFoundation.framework" ]
   }
+  if (is_win) {
+    deps += [ ":private_folder" ]  # (the start finishes what a replacement of a folder left)
+  }
+  public_deps += [ ":sync_qa_folder" ]  # (on Windows the start marks a test run's data folder; browser code asks which it is)
 }
 executable("config_reset_smoke") {
   testonly = true
@@ -1485,6 +1530,9 @@ executable("other_computers_smoke") {
 source_set("sync_network") {
   sources = [ "sync_network.cc", "sync_network.h" ]
   public_deps = [ "//base", "//net" ]
+  if (is_win) {
+    libs = [ "iphlpapi.lib" ]
+  }
 }
 executable("sync_network_smoke") {
   testonly = true
@@ -1510,8 +1558,33 @@ executable("hub_rediscovery_smoke") {
 }
 # The Hub's Bonjour advertisement and a joined Mac's browse for it (macOS: dns_sd); a stub elsewhere.
 source_set("sync_bonjour") {
-  sources = [ "sync_bonjour.cc", "sync_bonjour.h" ]
+  sources = [ "sync_bonjour.cc", "sync_bonjour.h", "sync_dns_sd.h" ]
   public_deps = [ "//base" ]
+  if (is_win) {
+    sources += [ "sync_bonjour_win.cc", "sync_bonjour_win.h" ]
+    libs = [ "dnsapi.lib", "ws2_32.lib" ]
+  }
+}
+# A copied pairing code is taken off the clipboard again (own_copy.h, used by phone_sync.cc), on a stand-in clipboard.
+source_set("own_copy") {
+  sources = [ "own_copy.cc", "own_copy.h" ]
+  public_deps = [ "//base", "//ui/base/clipboard" ]
+}
+executable("own_copy_smoke") {
+  testonly = true
+  sources = [ "own_copy_smoke.cc" ]
+  deps = [ ":own_copy", "//base", "//ui/base/clipboard", "//ui/base/clipboard:clipboard_test_support" ]
+}
+executable("sync_dns_sd_smoke") {
+  testonly = true
+  sources = [ "sync_dns_sd.h", "sync_dns_sd_smoke.cc" ]
+}
+if (is_win) {
+  executable("sync_bonjour_win_smoke") {
+    testonly = true
+    sources = [ "sync_bonjour_win_smoke.cc" ]
+    deps = [ ":sync_bonjour", "//base" ]
+  }
 }
 if (is_mac) {
   executable("sync_bonjour_smoke") {
@@ -1536,39 +1609,69 @@ portable_cpp("sync_blob_store") {
   kind = "source_set"
   sources = [ "sync_blob_store.cc", "sync_blob_store.h" ]
   public_deps = [ ":sync_core", "//base" ]
+  deps = [ ":private_folder" ]
 }
-if (is_mac) {
-  # The window a Hub Mac shows when a device of the account asks to join it.
+if (is_mac || is_win) {
+  # The window a Hub computer shows when a device of the account asks to join it.
   source_set("join_prompt") {
-    sources = [ "join_prompt.h", "join_prompt.mm" ]
-    frameworks = [ "AppKit.framework" ]
+    sources = [ "join_prompt.h" ]
     public_deps = [ "//base" ]
+    if (is_mac) {
+      sources += [ "join_prompt.mm" ]
+      frameworks = [ "AppKit.framework" ]
+    } else {
+      sources += [ "join_prompt_win.cc" ]
+      deps = [ "//ui/base", "//ui/events", "//ui/events:events_base", "//ui/gfx", "//ui/views" ]
+    }
+  }
+}
+if (is_win) {
+  # What Windows Firewall says about other devices reaching the Hub (read only; Settings shows it).
+  source_set("windows_firewall") {
+    sources = [ "windows_firewall.cc", "windows_firewall.h", "windows_firewall_policy.h" ]
+    public_deps = [ "//base" ]
+    deps = [ ":sync_network", "//net" ]
+  }
+  executable("windows_firewall_smoke") {
+    testonly = true
+    sources = [ "windows_firewall_smoke.cc" ]
+    deps = [ ":windows_firewall", "//base" ]
   }
 }
 source_set("sync_hub_service") {
   sources = [ "hub_move_policy.h", "sync_hub_keys.h", "sync_hub_service.cc", "sync_hub_service.h" ]
   public_deps = [ ":sync_bonjour", ":sync_core", ":sync_http_host", ":sync_network", "//base" ]
-  deps = [ ":sync_blob_store", ":sync_crypto", ":sync_sealed_store", ":sync_sqlite_store", "//components/os_crypt/async/common" ]
-  if (is_mac) {
-    # (shown by phone_sync.cc, which is built with the browser view)
-    public_deps += [ ":join_prompt" ]
+  deps = [ ":private_folder", ":sync_blob_store", ":sync_crypto", ":sync_sealed_store", ":sync_sqlite_store", "//components/os_crypt/async/common" ]
+  if (is_mac || is_win) {
+    # (shown by phone_sync.cc, which is built with the browser view; :own_copy is used there too)
+    public_deps += [ ":join_prompt", ":own_copy" ]
+  }
+  if (is_win) {
+    # (read by phone_sync.cc and opened by settings_view.cc, likewise)
+    public_deps += [ ":windows_firewall" ]
   }
 }
-if (is_mac) {
+if (is_mac || is_win) {
   portable_cpp("sync_replica_service") {
     kind = "source_set"
     sources = [
+      "hosted_traffic.h",
       "hosted_watch_socket.h",
-      "hosted_watch_socket.mm",
       "hub_move_policy.h",
       "sync_hub_keys.h",
       "sync_replica_service.cc",
       "sync_replica_service.h",
     ]
-    frameworks = [ "Foundation.framework" ]
-    public_deps = [ "//base", "//url" ]
+    if (is_mac) {
+      sources += [ "hosted_watch_socket.mm" ]
+      frameworks = [ "Foundation.framework" ]
+    } else {
+      sources += [ "hosted_watch_socket_win.cc" ]  # over the network service
+    }
+    public_deps = [ ":private_folder", "//base", "//url" ]  # public: desktop_sync_join.cc, built with the browser view, makes folders with it
     deps = [
       ":cloud_account_policy",
+      ":sync_qa_folder",
       ":sync_crypto",
       ":sync_sealed_store",
       ":sync_sqlite_store",
@@ -1582,9 +1685,11 @@ if (is_mac) {
   portable_cpp("hosted_move_worker") {
     kind = "source_set"
     sources = [ "hosted_move_policy.h", "hosted_move_worker.cc", "hosted_move_worker.h", "hub_move_policy.h", "sync_hub_keys.h" ]
-    frameworks = [ "CoreFoundation.framework" ]
+    if (is_mac) {
+      frameworks = [ "CoreFoundation.framework" ]
+    }
     public_deps = [ ":sync_hub_service", ":sync_replica_service", "//base", "//components/os_crypt/async/common" ]
-    deps = [ ":sync_blob_store", ":sync_core", ":sync_crypto", ":sync_sealed_store", ":sync_sqlite_store" ]
+    deps = [ ":cloud_account_policy", ":private_folder", ":sync_blob_store", ":sync_core", ":sync_crypto", ":sync_sealed_store", ":sync_sqlite_store" ]
   }
   # What following a moved library asks of the sync core, which refuses by throwing (hosted_follow_core.h).
   portable_cpp("hosted_follow_core") {
@@ -1822,13 +1927,22 @@ if (is_posix) {
     deps = [ ":sync_sqlite_store", "//base" ]
   }
 }
-if (is_mac) {
+if (is_mac || is_win) {
   portable_cpp("sync_desktop_replica_smoke") {
     kind = "executable"
     testonly = true
     sources = [ "native/core/sync/test/desktop_replica_test.cc", "sync_e2e_host.h" ]
     defines = [ "CRESCENT_E2E_HOST=\"crescent/sync_e2e_host.h\"" ]
     deps = [ ":sync_crypto", ":sync_http_host", ":sync_sqlite_store", "//base" ]
+  }
+}
+# The computers that tools/windows-cloud-sync-qa.mjs drives over stdin: a PC founds no library on Crescent Cloud, so this one does for the run. (CMake builds it elsewhere.)
+if (is_win) {
+  portable_cpp("crescent_hosted_replica") {
+    kind = "executable"
+    testonly = true
+    sources = [ "native/core/sync/tools/hosted_replica.cc" ]
+    deps = [ ":sync_crypto" ]
   }
 }
 # The same end-to-end scenarios as sync_e2e_smoke, with the desktop on the browser's own parts: SQLite files and SyncHttpHost.
@@ -1891,6 +2005,8 @@ group("sync_core_smokes") {
     ":content_blocking_smoke",
     ":sync_header_smoke",
     ":sync_network_smoke",
+    ":sync_dns_sd_smoke",
+    ":own_copy_smoke",
     ":vpn_route_smoke",
     ":sync_vectors_smoke",
     ":update_logic_smoke",
@@ -1899,7 +2015,17 @@ group("sync_core_smokes") {
   if (is_mac) {
     deps += [
       ":sync_bonjour_smoke",  # needs the system's mDNS responder and /usr/bin/dns-sd
-      ":sync_desktop_replica_smoke",
+    ]
+  }
+  if (is_mac || is_win) {
+    deps += [ ":sync_desktop_replica_smoke" ]  # the joining computer's replica and its transport, over loopback
+  }
+  if (is_win) {
+    deps += [
+      ":private_folder_smoke",
+      ":sync_bonjour_win_smoke",  # stand-ins for windns.h: nothing is asked of the network
+      ":sync_qa_folder_smoke",
+      ":windows_firewall_smoke",
     ]
   }
   if (is_posix) {

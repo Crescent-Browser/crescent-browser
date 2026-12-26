@@ -34,6 +34,15 @@ std::string SyncBonjour::Status::name() const {
   return name_;
 }
 
+bool SyncBonjour::Retry() {
+  if (wanted_name_.empty() || (running() && error() == 0 && !shared_->withdrawn())) return false;
+  const std::string name = wanted_name_;
+  const int port = wanted_port_;
+  const Txt txt = wanted_txt_;
+  Stop();
+  return Start(name, port, txt);
+}
+
 #if BUILDFLAG(IS_MAC)
 
 struct SyncBonjour::Native {
@@ -60,7 +69,7 @@ struct SyncBonjour::Callbacks {
     status->error_ = 0;
     // The responder reports the service coming (Add set) and going (Add clear: it withdrew the name, for a conflict or because it is shutting down): only the first is a
     // service on the network.
-    status->registered_ = (flags & kDNSServiceFlagsAdd) != 0;
+    status->Reported((flags & kDNSServiceFlagsAdd) != 0);
   }
 };
 
@@ -74,6 +83,9 @@ bool SyncBonjour::Start(const std::string& name, int port, const Txt& txt) {
   if (ref_ || name.empty() || name.size() > 63 || port < 1 || port > 65535) {
     return false;
   }
+  wanted_name_ = name;
+  wanted_port_ = port;
+  wanted_txt_ = txt;
   char buffer[1300];
   TXTRecordRef record;
   TXTRecordCreate(&record, sizeof(buffer), buffer);
@@ -117,6 +129,7 @@ bool SyncBonjour::Start(const std::string& name, int port, const Txt& txt) {
 }
 
 void SyncBonjour::Stop() {
+  wanted_name_.clear();
   if (!ref_) {
     return;
   }
@@ -384,7 +397,7 @@ void SyncBonjourBrowser::Deliver(uint64_t look, Outcome outcome) {
   std::move(done).Run(std::move(outcome));
 }
 
-#else  // not macOS
+#elif !BUILDFLAG(IS_WIN)  // neither (Windows: sync_bonjour_win.cc)
 
 struct SyncBonjour::Native {};
 

@@ -13,6 +13,7 @@
 #include <map>
 #include "base/memory/weak_ptr.h"
 #include "base/functional/callback_forward.h"
+#include "base/functional/callback_helpers.h"
 #include <memory>
 #include <optional>
 #include <set>
@@ -517,6 +518,9 @@ bool RestoreSelectedSpace(BrowserWindowInterface* browser, const std::map<std::s
 // window is shown.
 bool IsHiddenByHandOff(BrowserWindowInterface* browser);
 void RestoreHandedOffWindow(BrowserWindowInterface* browser, const std::map<std::string, std::string>& data);
+// Held around the launch of one of the last open Profiles. After a crash a Profile without pins starts with a plain new window, which no
+// session restore makes: it goes by the same rule as the restored ones, so one Profile's window is on screen, the one that was in front.
+base::ScopedClosureRunner CrashedStart(Profile* profile);
 void QueueSelectedSpaceRestore(BrowserWindowInterface* browser, const std::map<std::string, std::string>& data);
 void ApplyQueuedSpaceRestore(BrowserWindowInterface* browser);
 void ForgetSpaceView(BrowserView* view);

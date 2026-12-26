@@ -5,6 +5,8 @@
 #include <array>
 #include <string>
 
+#include "base/command_line.h"
+#include "build/build_config.h"
 #include "crescent/cloud_endpoints.h"
 #include "crescent/blocking_pack_endpoints.h"
 #include "crescent/updater/updater_endpoints.h"
@@ -114,7 +116,7 @@ bool IsGoogleOwnedHost(std::string_view host) {
   return registry == "google" || registry == "goog" || Contains(kGoogleNames, view.substr(0, dot));
 }
 
-RequestDecision DecideRequest(int32_t annotation_hash, const GURL& url, bool from_renderer) {
+RequestDecision DecideRequest(int32_t annotation_hash, const GURL& url, bool from_renderer, std::string_view run_endpoint) {
   if (from_renderer || (!url.SchemeIsHTTPOrHTTPS() && !url.SchemeIsWSOrWSS())) return RequestDecision::kAllow;
   // Crescent's own first-party endpoint. Accounts requests carry an account
   // token, so they may reach the Crescent Cloud accounts service only.
@@ -122,6 +124,13 @@ RequestDecision DecideRequest(int32_t annotation_hash, const GURL& url, bool fro
     return cloud::IsAccountsEndpoint(url) ? RequestDecision::kAllow : RequestDecision::kBlock;
   if (annotation_hash == AnnotationHash(cloud::kHostedSyncAnnotationId))
     return cloud::IsHostedSyncEndpoint(url) ? RequestDecision::kAllow : RequestDecision::kBlock;
+  // A test run's: its one server, and nothing at all unless this process was told it.
+  if (annotation_hash == AnnotationHash(cloud::kTestSyncAnnotationId)) {
+#if BUILDFLAG(IS_WIN) && !defined(OFFICIAL_BUILD)
+    if (cloud::IsRunSyncEndpoint(url, GURL(run_endpoint))) return RequestDecision::kAllow;
+#endif
+    return RequestDecision::kBlock;
+  }
   // The in-app updater's requests (crescent/updater): the website's release pointer and GitHub's release assets, nowhere else.
   if (annotation_hash == AnnotationHash(updater::kAnnotationId))
     return updater::IsUpdaterEndpoint(url) ? RequestDecision::kAllow : RequestDecision::kBlock;
@@ -141,7 +150,12 @@ RequestDecision DecideRequest(int32_t annotation_hash, const GURL& url, bool fro
 
 RequestDecision ApplyRequestPolicy(int32_t annotation_hash, const GURL& url, bool from_renderer) {
   if (!base::FeatureList::IsEnabled(kCrescentRequestPolicy)) return RequestDecision::kAllow;
-  return DecideRequest(annotation_hash, url, from_renderer);
+  std::string run_endpoint;
+#if BUILDFLAG(IS_WIN) && !defined(OFFICIAL_BUILD)
+  if (annotation_hash == AnnotationHash(cloud::kTestSyncAnnotationId))
+    run_endpoint = base::CommandLine::ForCurrentProcess()->GetSwitchValueASCII(cloud::kSyncQaEndpointSwitch);
+#endif
+  return DecideRequest(annotation_hash, url, from_renderer, run_endpoint);
 }
 
 }  // namespace crescent

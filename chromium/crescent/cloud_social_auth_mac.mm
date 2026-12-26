@@ -17,118 +17,18 @@
 #include "chrome/browser/ui/browser_window.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "content/public/browser/browser_thread.h"
-#include "crescent/cloud_social_auth_page.h"
+#include "crescent/cloud_social_auth_server.h"
 #include "crescent/quick_window.h"
-#include "net/base/ip_address.h"
-#include "net/base/ip_endpoint.h"
-#include "net/base/net_errors.h"
-#include "net/log/net_log_source.h"
-#include "net/server/http_server.h"
-#include "net/server/http_server_request_info.h"
-#include "net/socket/tcp_server_socket.h"
-#include "net/traffic_annotation/network_traffic_annotation.h"
 
 namespace crescent::cloud {
 namespace {
-
-constexpr int kMaxConnections = 8;
-constexpr int kMaxRequestBytes = 8 * 1024;
-constexpr auto kLoopbackAnnotation = net::DefineNetworkTrafficAnnotation(
-    "crescent_social_loopback", R"(
-      semantics {
-        sender: "Crescent Browser social sign-in"
-        description: "Answers the external browser after it returns from signing in."
-        trigger: "The user chooses a social sign-in provider in Welcome."
-        data: "A static completion page, without any account or browsing data."
-        destination: OTHER
-        destination_other: "The browser connecting to the local loopback listener."
-      }
-      policy {
-        cookies_allowed: NO
-        setting: "The listener is opened only for a user's sign-in attempt."
-        policy_exception_justification: "Not implemented."
-      })");
-
-class LoopbackServer final : public net::HttpServer::Delegate {
- public:
-  LoopbackServer(std::string state, SocialAuthLoopback::Completion completion)
-      : state_(std::move(state)), completion_(std::move(completion)) {}
-
-  int Listen() {
-    // The socket does not participate in NetLog, including payload logging.
-    auto socket = std::make_unique<net::TCPServerSocket>(nullptr, net::NetLogSource());
-    if (socket->Listen(net::IPEndPoint(net::IPAddress::IPv4Localhost(), 0),
-                       kMaxConnections, std::nullopt) != net::OK) {
-      return 0;
-    }
-    net::IPEndPoint address;
-    if (socket->GetLocalAddress(&address) != net::OK || address.port() < 1024) {
-      return 0;
-    }
-    port_ = address.port();
-    server_ = std::make_unique<net::HttpServer>(std::move(socket), this);
-    return port_;
-  }
-
- private:
-  void OnConnect(int id) override {
-    if (++connections_ > kMaxConnections) {
-      server_->Close(id);
-      return;
-    }
-    server_->SetReceiveBufferSize(id, kMaxRequestBytes);
-  }
-
-  void OnClose(int id) override { --connections_; }
-
-  void OnWebSocketRequest(int id, const net::HttpServerRequestInfo&) override {
-    server_->Close(id);
-  }
-
-  void OnWebSocketMessage(int id, std::string) override { server_->Close(id); }
-
-  void OnHttpRequest(int id, const net::HttpServerRequestInfo& request) override {
-    if (!completion_ || !request.data.empty() ||
-        !request.GetHeaderValue("transfer-encoding").empty()) {
-      server_->Send404(id, kLoopbackAnnotation);
-      return;
-    }
-    auto callback = ParseNativeLoopbackRequest(request.method, request.GetHeaderValue("host"),
-                                               request.path, port_, state_);
-    if (!callback) {
-      server_->Send404(id, kLoopbackAnnotation);
-      return;
-    }
-
-    // The page replaces the current address, which keeps the one-time code out
-    // of the browser location bar and its current history entry. It loads no
-    // resources; see cloud_social_auth_page.h.
-    const std::string body = SocialAuthPageBody(SocialAuthPageKindFor(callback->error));
-    const std::string response =
-        "HTTP/1.1 200 OK\r\n"
-        "Content-Type: text/html; charset=utf-8\r\n"
-        "Cache-Control: no-store\r\n"
-        "Referrer-Policy: no-referrer\r\n"
-        "X-Content-Type-Options: nosniff\r\n"
-        "Content-Security-Policy: " + SocialAuthPageContentSecurityPolicy() + "\r\n"
-        "Content-Length: " + std::to_string(body.size()) + "\r\n\r\n" + body;
-    server_->SendRaw(id, response, kLoopbackAnnotation);
-    std::move(completion_).Run(std::move(*callback));
-  }
-
-  const std::string state_;
-  SocialAuthLoopback::Completion completion_;
-  int port_ = 0;
-  int connections_ = 0;
-  std::unique_ptr<net::HttpServer> server_;
-};
 
 class MacSocialAuthLoopback final : public SocialAuthLoopback {
  public:
   MacSocialAuthLoopback(std::string state, Ready ready, Completion completion)
       : server_(content::GetIOThreadTaskRunner(), std::move(state),
                 base::BindPostTaskToCurrentDefault(std::move(completion))) {
-    server_.AsyncCall(&LoopbackServer::Listen).Then(std::move(ready));
+    server_.AsyncCall(&social_server::LoopbackServer::Listen).Then(std::move(ready));
   }
 
   ~MacSocialAuthLoopback() override {
@@ -150,7 +50,7 @@ class MacSocialAuthLoopback final : public SocialAuthLoopback {
   void OnLittleArcOpened(NSURL* url, NSURL* app, NSRunningApplication* application,
                          BrowserOpened opened, OSStatus result);
 
-  base::SequenceBound<LoopbackServer> server_;
+  base::SequenceBound<social_server::LoopbackServer> server_;
   base::WeakPtr<BrowserWindowInterface> window_;
   base::WeakPtrFactory<MacSocialAuthLoopback> weak_{this};
 };

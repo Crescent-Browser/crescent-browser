@@ -1,12 +1,9 @@
 // Copyright 2026 Crescent Authors. MIT License.
 #include "crescent/hosted_move_worker.h"
 
-#include <CoreFoundation/CoreFoundation.h>
-
 #include <utility>
 #include <vector>
 
-#include "base/apple/scoped_cftyperef.h"
 #include "base/files/file_util.h"
 #include "base/files/important_file_writer.h"
 #include "base/functional/bind.h"
@@ -16,13 +13,24 @@
 #include "base/strings/string_number_conversions.h"
 #include "base/synchronization/waitable_event.h"
 #include "base/time/time.h"
+#include "build/build_config.h"
+#include "crescent/cloud_account_policy.h"
 #include "crescent/hub_move_policy.h"
+#include "crescent/private_folder.h"
 #include "crescent/sync_blob_store.h"
 #include "crescent/sync_hub_keys.h"
 #include "crescent/sync_sealed_store.h"
 #include "crescent/sync_sqlite_store.h"
 #include <native/core/sync/hosting_move.h>
 #include <native/core/sync/providers/openssl_crypto.h>
+
+#if BUILDFLAG(IS_APPLE)
+#include <CoreFoundation/CoreFoundation.h>
+
+#include "base/apple/scoped_cftyperef.h"
+#else
+#include "base/system/sys_info.h"
+#endif
 
 namespace crescent::hosted_move {
 namespace {
@@ -65,10 +73,6 @@ sync::Json ObjectOf(const std::string& text) {
   return sync::Json::MakeObject();
 }
 
-bool MakeOwnerOnly(const base::FilePath& folder) {
-  return base::CreateDirectory(folder) && base::SetPosixFilePermissions(folder, base::FILE_PERMISSION_USER_MASK);
-}
-
 // The staged Hub folder, made from `from` (the Hub this computer was; left as it is) or empty when `from` is. The same one again when it was made the same way. The journal is
 // copied; the files, which nothing ever writes into, are shared with it (SyncBlobStore::LinkFiles), so that taking them up again needs no room on the disk.
 bool PrepareHomeFolder(const base::FilePath& folder, const base::FilePath& from) {
@@ -76,7 +80,7 @@ bool PrepareHomeFolder(const base::FilePath& folder, const base::FilePath& from)
   const std::string want = from.empty() ? "new" : "kept";
   std::string have;
   if (base::ReadFileToString(mark, &have) && have == want) return true;
-  if (!base::DeletePathRecursively(folder) || !MakeOwnerOnly(folder)) return false;
+  if (!base::DeletePathRecursively(folder) || !MakePrivateFolder(folder)) return false;
   const base::FilePath files = folder.AppendASCII(SyncBlobStore::kFolder);
   if (!from.empty()) {
     if (!base::CopyFile(from.AppendASCII(kHubFile), folder.AppendASCII(kHubFile))) return false;
@@ -84,7 +88,7 @@ bool PrepareHomeFolder(const base::FilePath& folder, const base::FilePath& from)
     if (base::PathExists(log) && !base::CopyFile(log, folder.AppendASCII(std::string(kHubFile) + "-wal"))) return false;
     if (!SyncBlobStore::LinkFiles(from.AppendASCII(SyncBlobStore::kFolder), files)) return false;
   }
-  return MakeOwnerOnly(files) && base::ImportantFileWriter::WriteFileAtomically(mark, want);
+  return MakePrivateFolder(files) && base::ImportantFileWriter::WriteFileAtomically(mark, want);
 }
 
 struct Waiter : base::RefCountedThreadSafe<Waiter> {
@@ -99,7 +103,8 @@ struct Waiter : base::RefCountedThreadSafe<Waiter> {
 
 }  // namespace
 
-// Free space for something the person wants kept, from what macOS says about the volume. -1: the volume does not say.
+// Free space for something the person wants kept, from what the system says about the volume. -1: the volume does not say.
+#if BUILDFLAG(IS_APPLE)
 int64_t VolumeFreeBytes(const base::FilePath& path) {
   const std::string& text = path.value();
   base::apple::ScopedCFTypeRef<CFURLRef> url(CFURLCreateFromFileSystemRepresentation(
@@ -114,6 +119,9 @@ int64_t VolumeFreeBytes(const base::FilePath& path) {
   };
   return FreeBytes(figure(kCFURLVolumeAvailableCapacityForImportantUsageKey), figure(kCFURLVolumeAvailableCapacityKey));
 }
+#else
+int64_t VolumeFreeBytes(const base::FilePath& path) { return base::SysInfo::AmountOfFreeDiskSpace(path).value_or(-1); }  // (what this user may use, a quota included)
+#endif
 
 struct Worker::Impl : sync::HostingMoveHost {
   // A sealed store of this Worker's own, open.
@@ -163,7 +171,7 @@ struct Worker::Impl : sync::HostingMoveHost {
     if (record) return true;
     const base::FilePath folder = config.user_data.AppendASCII(kRecordFolder);
     auto opened = std::make_unique<SyncSqliteStore>();
-    if (!MakeOwnerOnly(folder) || !opened->Open(folder.AppendASCII(kRecordFile))) return false;
+    if (!MakePrivateFolder(folder) || !opened->Open(folder.AppendASCII(kRecordFile))) return false;
     record = std::move(opened);
     return true;
   }
@@ -449,7 +457,7 @@ struct Worker::Impl : sync::HostingMoveHost {
     if (!hub || input->role_taken || !ReadLinks()) return nullptr;
     staging.reset();
     const base::FilePath folder = config.user_data.AppendASCII(hub_move::StagedClientFolder(move_id) + ".partial");
-    if (!base::DeletePathRecursively(folder) || !MakeOwnerOnly(folder)) return nullptr;
+    if (!base::DeletePathRecursively(folder) || !MakePrivateFolder(folder)) return nullptr;
     staging = OpenSealed(folder.AppendASCII("replica.sqlite"), ReplicaSealedSpaces(), input->encryptor);
     return staging ? staging->sealed->table() : nullptr;
   }
@@ -510,6 +518,11 @@ Worker::~Worker() = default;
 
 StepOutput Worker::Run(const StepInput& input, SyncReplicaService* shared_replica) {
   StepOutput out;
+  // Where a move is refused (cloud_account_policy.h: MayMoveCloudLibrary; a move of a Hub's library to Crescent Cloud also makes that library), nothing is read, written or sent for one.
+  if (!cloud::MayMoveCloudLibrary() || (input.upload && !cloud::MayFoundCloudLibrary())) {
+    out.refused = "NOT_READY";
+    return out;
+  }
   Impl& m = *impl_;
   if (!m.OpenRecord()) return out;
   m.input = &input;
@@ -525,6 +538,7 @@ StepOutput Worker::Run(const StepInput& input, SyncReplicaService* shared_replic
 
 ReplicaFacts Worker::ReadReplica(const StepInput& input, SyncReplicaService* shared_replica) {
   ReplicaFacts facts;
+  if (!cloud::MayMoveCloudLibrary()) return facts;
   Impl& m = *impl_;
   m.input = &input;
   if (SyncReplicaService* held = m.ReplicaOf(shared_replica)) {

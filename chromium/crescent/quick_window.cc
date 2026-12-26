@@ -1337,7 +1337,7 @@ void OpenAfterRestore(Profile* profile, const GURL& url) {
 
 }  // namespace
 
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
 BrowserWindowInterface* OpenQuickWindowForSignIn(Profile* profile, const GURL& url) {
   if (!profile || !profile->IsRegularProfile() || !url.SchemeIsHTTPOrHTTPS()) return nullptr;
   return OpenQuickWindow(profile, url, /*watch_idle=*/false);

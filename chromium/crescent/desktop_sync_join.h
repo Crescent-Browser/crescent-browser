@@ -7,6 +7,7 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -23,6 +24,10 @@
 #include "crescent/keychain_retry_policy.h"
 #include "crescent/replica_slots.h"
 #include "url/gurl.h"
+
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
+#include "crescent/sync_replica_service.h"  // PostToReplica and RunBeside hand it to tasks: every file that includes this one needs the whole type
+#endif
 
 namespace network {
 class SharedURLLoaderFactory;
@@ -81,6 +86,7 @@ class DesktopSyncJoin {
     bool profiles_truncated = false;
     bool nodes_truncated = false;
     bool route_verified = false;
+    bool test_hub = false;  // the manual QA enrollment only: the Hub said it is a test Hub when this computer paired
     int port = 0;
     int pending = 0;
     // The optional second route (a VPN address): the one this Mac verified, and what the Hub offered in the vault (end to end encrypted).
@@ -108,7 +114,7 @@ class DesktopSyncJoin {
   View view() const { return view_; }
   base::CallbackListSubscription Subscribe(base::RepeatingClosure callback);
   void StartIfEnabled();
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
   // Account onboarding checks the saved relationship before opening any replica.
   const std::string& account_relationship() const { return account_relationship_; }
   // Opens THIS ACCOUNT's pairing (crescent/replica_slots.h): the one `account_id` saved earlier, or a new one under its own client folder. Each account has its own, so another
@@ -120,6 +126,10 @@ class DesktopSyncJoin {
                     base::OnceCallback<void(std::string)> done);
   // The account is signed out: its pairing is closed (stopped, the store released) and kept on disk, untouched, for when it signs in again. Another account's open pairing stays.
   void ReleaseAccount(const std::string& account_id);
+  // A sign-out of `account_id` has started (held), or it failed (not held). While held, this account's open pairing publishes nothing but this computer's own open-tab commands, and
+  // MacSync's round under way is given up. ReleaseAccount holds it too.
+  void HoldPublishing(const std::string& account_id, bool held);
+  bool publishing_held() const { return *publish_held_; }
   // Whose pairing is open here, "" when none is.
   const std::string& account_owner() const { return account_owner_; }
   // Following a moved library (hosted_follow.h): this account's pairing is closed and nothing of it is given up (unlike a sign-out, its open tabs stay where they are sent);
@@ -177,8 +187,13 @@ class DesktopSyncJoin {
   void RecordHostedPull(bool caught_up);
   // The sync origin of the open hosted replica, empty for a Personal Hub's.
   GURL hosted_origin() const;
+  // The manual QA enrollment with a test Hub: the only Hub a test may edit or write to its trace (mac_sync_policy.h: IsTestHub).
+  bool QaTestHub() const;
   // The folder of this pairing's replica (replica.sqlite, and what MacSync keeps beside it: published.json, ids.json).
   base::FilePath ClientDirectory() const;
+  // The Profile folders each saved pairing's replica names as linked (synced_accounts.h: SavedLinks), by client folder, with or without an account signed in. Read on the
+  // replica's own sequence: the open pairing is asked, and another's store (its lock is exclusive) is opened and closed again before anything else runs there.
+  void ReadSavedLinks(std::vector<std::string> folders, base::OnceCallback<void(std::map<std::string, std::optional<std::vector<std::string>>>)> done);
 #endif
   void Pair(std::string code);
   void CheckApproval();
@@ -208,6 +223,8 @@ class DesktopSyncJoin {
   void CaptureQaPin(std::string local_profile, std::string event_id);
 
  private:
+  void ReadSavedLinksWith(std::vector<std::string> folders, base::OnceCallback<void(std::map<std::string, std::optional<std::vector<std::string>>>)> done,
+                          scoped_refptr<os_crypt_async::Encryptor> encryptor);
   friend class base::NoDestructor<DesktopSyncJoin>;
   enum class Action { kOpen, kPair, kApproval, kCancelPairing, kSync, kRoute, kFind, kVpn, kVpnClear, kHosted, kBind, kConfirm, kCapture };
   struct Request {
@@ -236,12 +253,13 @@ class DesktopSyncJoin {
                    scoped_refptr<os_crypt_async::Encryptor> encryptor);
   void OnResult(Action action, std::string result, std::string status);
   void Shutdown();
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
   // Stops whatever is open and forgets this run's state (nothing on disk changes). The next UseAccountRelationship opens a pairing again.
   void CloseActive();
   void WarnBeforeFolderUse(const base::FilePath& folder);
   // The second half of RetireRevokedAccountReplica, once the old pairing's links have been read (`links_answer`: the replica's answer, "" when they could not be).
-  void SetAsideRevoked(base::OnceCallback<void(bool)> done, std::string key, std::string folder, std::string next_folder, std::string relationship, bool legacy, std::string links_answer);
+  void SetAsideRevoked(base::OnceCallback<void(bool)> done, std::string account_id, std::string key, std::string folder, std::string next_folder, std::string relationship, bool legacy,
+                       std::string links_answer);
   // QA only (--crescent-join-hub-qa-pair=<file>): pairs with the code in the file, checks for the approval and finishes the first pull, so that a test can join a Hub with no one at Settings.
   void QaPairStep();
   // This run's pairing as saved in Local State, if any.
@@ -256,11 +274,13 @@ class DesktopSyncJoin {
 
   View view_;
   base::RepeatingClosureList callbacks_;
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
   scoped_refptr<base::SequencedTaskRunner> runner_;
   std::unique_ptr<SyncReplicaService, base::OnTaskRunnerDeleter> worker_;
   bool worker_can_seal_ = false;  // the worker was made with an Encryptor that holds a key: a worker made without one is made again as soon as one can be had
   std::shared_ptr<std::atomic<bool>> cancelled_;
+  // Shared with the open pairing's worker (SyncReplicaService): a new one for each pairing, so a closed pairing's last task keeps its own.
+  std::shared_ptr<std::atomic<bool>> publish_held_ = std::make_shared<std::atomic<bool>>(false);
   base::RepeatingCallback<void(const base::FilePath&)> before_folder_use_;
   base::CallbackListSubscription on_terminating_;
   std::string account_relationship_;

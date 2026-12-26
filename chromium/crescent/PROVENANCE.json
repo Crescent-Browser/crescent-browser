@@ -276,6 +276,9 @@
     "cloud_session_store.h": {
       "provenance": "crescent"
     },
+    "cloud_social_auth.h": {
+      "provenance": "crescent"
+    },
     "cloud_social_auth_mac.h": {
       "provenance": "crescent"
     },
@@ -283,6 +286,15 @@
       "provenance": "crescent"
     },
     "cloud_social_auth_page.h": {
+      "provenance": "crescent"
+    },
+    "cloud_social_auth_server.h": {
+      "provenance": "crescent"
+    },
+    "cloud_social_auth_server_smoke.cc": {
+      "provenance": "crescent"
+    },
+    "cloud_social_auth_win.cc": {
       "provenance": "crescent"
     },
     "collapsed_folder_policy.h": {
@@ -322,6 +334,9 @@
       "provenance": "crescent"
     },
     "commands_file_smoke.cc": {
+      "provenance": "crescent"
+    },
+    "computer_word.h": {
       "provenance": "crescent"
     },
     "config_reset_smoke.cc": {
@@ -640,6 +655,9 @@
     "folder_views.cc": {
       "provenance": "crescent"
     },
+    "held_file.h": {
+      "provenance": "crescent"
+    },
     "held_folders.h": {
       "provenance": "crescent"
     },
@@ -718,16 +736,25 @@
     "hosted_move_worker.h": {
       "provenance": "crescent"
     },
+    "hosted_traffic.h": {
+      "provenance": "crescent"
+    },
     "hosted_watch_socket.h": {
       "provenance": "crescent"
     },
     "hosted_watch_socket.mm": {
       "provenance": "crescent"
     },
+    "hosted_watch_socket_win.cc": {
+      "provenance": "crescent"
+    },
     "hover_intent_policy.h": {
       "provenance": "crescent"
     },
     "hub_chip_smoke.cc": {
+      "provenance": "crescent"
+    },
+    "hub_claim.h": {
       "provenance": "crescent"
     },
     "hub_link_policy.h": {
@@ -848,6 +875,9 @@
       "provenance": "crescent"
     },
     "join_prompt.mm": {
+      "provenance": "crescent"
+    },
+    "join_prompt_win.cc": {
       "provenance": "crescent"
     },
     "keep_loaded.h": {
@@ -1278,6 +1308,15 @@
     "other_device_file_policy.h": {
       "provenance": "crescent"
     },
+    "own_copy.cc": {
+      "provenance": "crescent"
+    },
+    "own_copy.h": {
+      "provenance": "crescent"
+    },
+    "own_copy_smoke.cc": {
+      "provenance": "crescent"
+    },
     "page_bar.cc": {
       "provenance": "crescent"
     },
@@ -1459,6 +1498,15 @@
       "provenance": "crescent"
     },
     "privacy_defaults.h": {
+      "provenance": "crescent"
+    },
+    "private_folder.cc": {
+      "provenance": "crescent"
+    },
+    "private_folder.h": {
+      "provenance": "crescent"
+    },
+    "private_folder_smoke.cc": {
       "provenance": "crescent"
     },
     "profile_delete.h": {
@@ -2050,6 +2098,27 @@
     "sync_bonjour_smoke.cc": {
       "provenance": "crescent"
     },
+    "sync_bonjour_win.cc": {
+      "provenance": "crescent"
+    },
+    "sync_bonjour_win.h": {
+      "provenance": "crescent"
+    },
+    "sync_bonjour_win_smoke.cc": {
+      "provenance": "crescent"
+    },
+    "sync_client_available.h": {
+      "provenance": "crescent"
+    },
+    "sync_cloud_qa.h": {
+      "provenance": "crescent"
+    },
+    "sync_dns_sd.h": {
+      "provenance": "crescent"
+    },
+    "sync_dns_sd_smoke.cc": {
+      "provenance": "crescent"
+    },
     "sync_e2e_host.h": {
       "provenance": "crescent"
     },
@@ -2060,6 +2129,9 @@
       "provenance": "crescent"
     },
     "sync_http_host_smoke.cc": {
+      "provenance": "crescent"
+    },
+    "sync_hub_folder_smoke.cc": {
       "provenance": "crescent"
     },
     "sync_hub_keys.h": {
@@ -2081,6 +2153,18 @@
       "provenance": "crescent"
     },
     "sync_network_smoke.cc": {
+      "provenance": "crescent"
+    },
+    "sync_qa_folder.cc": {
+      "provenance": "crescent"
+    },
+    "sync_qa_folder.h": {
+      "provenance": "crescent"
+    },
+    "sync_qa_folder_smoke.cc": {
+      "provenance": "crescent"
+    },
+    "sync_qa_run.h": {
       "provenance": "crescent"
     },
     "sync_replica_service.cc": {
@@ -2108,6 +2192,9 @@
       "provenance": "crescent"
     },
     "sync_store_smoke.cc": {
+      "provenance": "crescent"
+    },
+    "synced_accounts.h": {
       "provenance": "crescent"
     },
     "tab_appearance.cc": {
@@ -2299,6 +2386,9 @@
     "wifi_info_mac.mm": {
       "provenance": "crescent"
     },
+    "wifi_info_win.cc": {
+      "provenance": "crescent"
+    },
     "window_pins.cc": {
       "provenance": "crescent"
     },
@@ -2306,6 +2396,18 @@
       "provenance": "crescent"
     },
     "window_pins_policy.h": {
+      "provenance": "crescent"
+    },
+    "windows_firewall.cc": {
+      "provenance": "crescent"
+    },
+    "windows_firewall.h": {
+      "provenance": "crescent"
+    },
+    "windows_firewall_policy.h": {
+      "provenance": "crescent"
+    },
+    "windows_firewall_smoke.cc": {
       "provenance": "crescent"
     },
     "workspace_commands.h": {

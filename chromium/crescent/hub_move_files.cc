@@ -55,7 +55,7 @@ std::string ClientFolderOf(const std::string& account) { return cloud::ReplicaSl
 
 std::vector<base::FilePath> HubStoreFolders(const base::FilePath& user_data) {
   std::vector<base::FilePath> folders = {user_data.AppendASCII(kHubFolder)};
-  base::FileEnumerator retired(user_data, /*recursive=*/false, base::FileEnumerator::DIRECTORIES, RetiredHubFolder("*"));
+  base::FileEnumerator retired(user_data, /*recursive=*/false, base::FileEnumerator::DIRECTORIES, base::FilePath::FromASCII(RetiredHubFolder("*")).value());
   for (base::FilePath folder = retired.Next(); !folder.empty(); folder = retired.Next()) folders.push_back(folder);
   return folders;
 }

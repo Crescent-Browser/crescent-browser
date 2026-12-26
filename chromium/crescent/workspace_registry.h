@@ -122,6 +122,15 @@ inline bool NoteStandInInheritedPins(base::DictValue& registry, std::string_view
   }
   return false;
 }
+// Whether nothing of this Space is the person's: it is as the browser made it (NewSpaceRecord: an id and the name Home), with or without the stand-in flag, which the person did not choose. A name,
+// an icon, a colour or a look of their own makes it theirs.
+inline bool IsUntouchedSpaceRecord(const base::DictValue& record) {
+  const std::string* name = record.FindString("name");
+  // (What sync notes in the record is not the person's either: the flag, the pins put into a stand-in, the Hub's id of the Space.)
+  size_t own = record.size();
+  for (const char* noted : {kSpaceStandInKey, kSpaceStandInPinsKey, kSpaceHubIdKey}) own -= record.contains(noted) ? 1u : 0u;
+  return name && *name == "Home" && own == 2u;
+}
 // The registry record's flag for a Space that is still being made (the sidebar's Create a Space panel owns it: space_create_policy.h). A draft is invisible to everything but that one panel:
 // no list, chooser or destination (Export, Move to, Delete, sync, the native menus) offers it or lands in it.
 inline constexpr char kSpaceDraftKey[] = "draft";

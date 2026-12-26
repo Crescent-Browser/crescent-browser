@@ -84,6 +84,9 @@ inline constexpr char kFirstPullPref[] = "crescent.first_pull";
 inline constexpr char kFirstPullWaitingPref[] = "crescent.first_pull_waiting";
 // Local State: per library (the vault's id), {"local": [folders this Mac keeps to itself], "gone": [Profiles of the library the person deleted here]} (mac_sync_policy.h: LibraryMemory).
 inline constexpr char kLibraryProfilesPref[] = "crescent.library_profiles";
+// Local State: {Profile folder name: Crescent account id} of the account whose library the Profile has synced (mac_sync.cc). What one account synced here is never merged into another's
+// (mac_sync_policy.h: HoldsAnotherAccountsLibrary), so this stays after that account signs out.
+inline constexpr char kSyncedAccountsPref[] = "crescent.synced_accounts";
 // Profile-scoped, the default Profile of a first setup that imported into it (import_default_policy.h): {"phase":"reserved"|"committed","token":<source token>}, and what Undo needs
 // ({"token","name_before","name_imported","icon_before","icon_imported","spaces_added":[..],"folders_added":[..],"bookmarks_added":[..],"stores_added":[..]}).
 inline constexpr char kImportInPlacePref[] = "crescent.import_in_place";
@@ -121,6 +124,7 @@ inline void RegisterSetupAndMovePrefs(PrefRegistrySimple* registry) {
   registry->RegisterStringPref(kFirstPullPref, "");
   registry->RegisterStringPref(kFirstPullWaitingPref, "");
   registry->RegisterDictionaryPref(kLibraryProfilesPref);
+  registry->RegisterDictionaryPref(kSyncedAccountsPref);
   registry->RegisterDictionaryPref(kHubVpnPref);
   registry->RegisterStringPref(kHubVpnDeclinedPref, "");
   registry->RegisterDictionaryPref(kHubMovePref);

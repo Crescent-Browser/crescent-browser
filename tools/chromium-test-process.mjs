@@ -1,11 +1,12 @@
 import {execFile, spawn} from 'node:child_process';
 import {mkdtempSync} from 'node:fs';
-import {access, readFile, rm} from 'node:fs/promises';
+import {access, mkdir, readFile, rm, writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join, resolve} from 'node:path';
 import {promisify} from 'node:util';
 
 const execFileAsync = promisify(execFile);
+const WINDOWS = process.platform === 'win32';
 
 export async function findTestBrowser(requested) {
   if (requested) { const path = resolve(requested); await access(path); return path; }
@@ -16,6 +17,13 @@ export async function findTestBrowser(requested) {
     try { const binary = resolve(path); await access(binary); return binary; } catch {}
   }
   throw new Error('Build the full Chromium browser first, or provide an explicit test-browser path.');
+}
+
+// The mark of a data folder that was made for a test run (chromium/crescent/sync_qa_folder.h): without it a macOS browser makes no QA edit of a joined computer's library and
+// writes none of its trace, whatever its switches say. Only for a folder the caller made itself. (On Windows the browser writes its own mark, and a mark written here is refused.)
+export async function markTestDataFolder(userDataDir) {
+  await mkdir(join(userDataDir, 'Crescent Sync QA'), {recursive: true});
+  await writeFile(join(userDataDir, 'Crescent Sync QA', 'mark'), 'test run\n');
 }
 
 // Callers supply only their newly-created test data directory. The fixture uses
@@ -101,8 +109,8 @@ export function launchTestBrowser(app, dataDirectory, extension, profile = 'Defa
     // Ends every process of the browser at once, as a crash does: nothing is saved on the way out.
     async kill() {
       if (!child.pid) return;
-      try { process.kill(-child.pid, 'SIGKILL'); } catch {}
-      await groupGone(child.pid, 5000);
+      await endGroup(child.pid, 'SIGKILL');
+      await groupGone(child.pid, WINDOWS ? 30000 : 5000);  // (on a busy PC, Windows takes its time to end a process)
       await removeConfigDirectory();
     },
     // Closes the browser, then ends its process group and waits until no
@@ -111,9 +119,9 @@ export function launchTestBrowser(app, dataDirectory, extension, profile = 'Defa
       if (child.pid) {
         await closeGracefully();
         const done = await Promise.race([exited.then(() => true), new Promise(r => setTimeout(() => r(false), 3000))]);
-        try { process.kill(-child.pid, done ? 'SIGTERM' : 'SIGKILL'); } catch {}
+        await endGroup(child.pid, done ? 'SIGTERM' : 'SIGKILL');
         if (!await groupGone(child.pid, 5000)) {
-          try { process.kill(-child.pid, 'SIGKILL'); } catch {}
+          await endGroup(child.pid, 'SIGKILL');
           await groupGone(child.pid, 2000);
         }
       }
@@ -123,13 +131,19 @@ export function launchTestBrowser(app, dataDirectory, extension, profile = 'Defa
   };
 }
 
+// Ends the browser with its helpers. Windows has no process groups: the browser's process tree is ended there, all of it at once.
+async function endGroup(pid, signal) {
+  if (WINDOWS) await execFileAsync('taskkill', ['/PID', String(pid), '/T', '/F'], {windowsHide: true}).catch(() => {});
+  else try { process.kill(-pid, signal); } catch {}
+}
+
 // Whether no process is left in the group led by `pid` (the browser is
 // started detached, so its helpers share its group), polling until `ms`.
 async function groupGone(pid, ms) {
   const deadline = Date.now() + ms;
   for (;;) {
     try {
-      process.kill(-pid, 0);
+      process.kill(WINDOWS ? pid : -pid, 0);
     } catch (error) {
       if (error.code === 'ESRCH') return true;
     }
@@ -143,6 +157,10 @@ async function groupGone(pid, ms) {
 // detached, outside the browser's process group, with the browser's
 // --user-data-dir, and recreates that folder as it starts.
 async function processesUsing(directory) {
+  if (WINDOWS) {
+    const {stdout} = await execFileAsync('powershell', ['-NoProfile', '-Command', '(Get-CimInstance Win32_Process).CommandLine'], {windowsHide: true, maxBuffer: 1 << 26});
+    return stdout.includes(`--user-data-dir=${directory}`);
+  }
   const {stdout} = await execFileAsync('ps', ['-axww', '-o', 'args=']);
   return stdout.split('\n').some(line => line.includes(`--user-data-dir=${directory}`));
 }

@@ -210,6 +210,16 @@ void ForgetPinWhenClosed(content::WebContents* contents, removals::Why why);
 // Whether a pinned tab is being closed that way and has not been kept: what the Profile has pinned leaves it out.
 bool IsPinClosing(content::WebContents* contents);
 
+// The tab shows the browser's own page for one that could not be loaded (no connection, an unknown host, a bad certificate). Its title is the host, which is no title of the page.
+bool ShowsErrorPage(content::WebContents* contents);
+
+// The title the pin's own page gives now, in this tab: "" while the tab is not loaded, shows another page or an error page, or the page has none.
+std::string LoadedPinTitle(content::WebContents* contents);
+
+// What the pin's own page is called: LoadedPinTitle, else the title an unloaded tab holds, else the one the Profile kept for that page; "" when none is known. With the tab's own title,
+// a pin opened once without a connection would be called by its host in every window and, through sync, on every device.
+std::string PinPageTitle(content::WebContents* contents);
+
 // A loaded copy shows a newer title than the Profile kept for the pin: the Profile keeps that one (an empty title changes nothing), so it is still known when the window that showed it
 // closes.
 void UpdateRetainedPinTitle(Profile* profile, const std::string& identity, const std::string& title);

@@ -1,6 +1,6 @@
 // What the live checks of a start after a crash share (chromium-today-after-crash-qa.mjs, chromium-crash-starts-qa.mjs): four
 // throwaway Profiles with five Spaces and their synthetic pages, a person who opens, closes and switches, and what is on the disk.
-// Commands are sent through the browser's loopback debugger, so nothing is typed or clicked on the screen. macOS only.
+// Commands are sent through the browser's loopback debugger, so nothing is typed or clicked on the screen.
 // Arguments of both: [browser binary] [report] [cases] [rounds] [--headed]
 import assert from 'node:assert/strict';
 import {createServer} from 'node:http';
@@ -10,16 +10,20 @@ import {dirname, join, resolve} from 'node:path';
 import {connectCDP} from './chromium-cdp-client.mjs';
 import {findTestBrowser, launchTestBrowser, ONLY_LOCAL_HOSTS, removeAfterExit} from './chromium-test-process.mjs';
 
+export const WINDOWS = process.platform === 'win32';
 const headed = process.argv.includes('--headed');
 const args = process.argv.slice(2).filter(a => !a.startsWith('--'));
 const browser = await findTestBrowser(args[0]);
 export const reportPath = args[1] || 'build/chromium-crash-starts-result.json';
 export const pause = ms => new Promise(r => setTimeout(r, ms));
-export const site = {delay: 0};  // How long a page takes from its first words to its end, in milliseconds.
+// How long a page takes from its first words to its end, in milliseconds, and how many are on their way.
+export const site = {delay: 0, loading: 0};
 const server = createServer(async (request, response) => {
   response.writeHead(200, {'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store'});
   response.write(`<!doctype html><title>${request.url.slice(1)}</title><p>Synthetic Today fixture.</p>`);
+  site.loading++;
   if (site.delay) await pause(site.delay);
+  site.loading--;
   response.end();
 });
 await new Promise(r => server.listen(0, '127.0.0.1', r));
@@ -52,7 +56,7 @@ async function seed() {
     await mkdir(join(directory, profile));
     await writeFile(join(directory, profile, 'Preferences'), JSON.stringify({
       profile: {name, using_default_name: false},
-      crescent: {onboarding: {completed: true}, auto_archive_hours: 0,
+      crescent: {onboarding: {completed: true}, auto_archive_hours: 0, peek: {new_tabs: false},  // (a page opened by another, as open() may, is a tab)
         workspace_registry: {version: 1, spaces: SPACES.filter(s => s.profile === profile).map(s => ({id: s.id, name: s.name}))}},
     }));
   }
@@ -61,12 +65,19 @@ async function seed() {
   return directory;
 }
 
+// A session file of a browser that has ended. (On Windows it stays locked for a moment, until the last of its processes is gone.)
+export async function sessionFile(path) {
+  for (const end = Date.now() + 15000; ; await pause(100)) {
+    try { return await readFile(path); } catch (error) { if (error.code !== 'EBUSY' || Date.now() > end) throw error; }
+  }
+}
+
 // The windows a Profile's newest session file holds, as the next start would read them.
 export async function savedTabs(directory, profile) {
   const folder = join(directory, profile, 'Sessions');
   const files = (await readdir(folder).catch(() => [])).filter(f => /^Session_\d+$/.test(f)).sort().reverse();
   for (const file of files) {
-    const b = await readFile(join(folder, file));
+    const b = await sessionFile(join(folder, file));
     if (b.length < 8 || b.toString('latin1', 0, 4) !== 'SNSS') continue;
     const tabs = new Map(), closedWindows = new Set();
     let marker = false;
@@ -141,7 +152,7 @@ class Run {
   async start(settle = true, profile = null, addresses = []) {
     await rm(join(this.directory, 'DevToolsActivePort'), {force: true});
     this.process = launchTestBrowser(this.binary ?? browser, this.directory, this.extension ?? null, profile,
-      [...(headed || this.shown ? [] : ['--headless=new']), '--disable-features=MacAppCodeSignClone,DisableLoadExtensionCommandLineSwitch',
+      [...(headed || this.shown ? [] : ['--headless=new']), '--disable-features=MacAppCodeSignClone,DisableLoadExtensionCommandLineSwitch,CalculateNativeWinOcclusion',
         // (the keys are kept there: each start needs the folder of the one before it)
         `--crescent-config-dir=${join(this.directory, 'config')}`, ONLY_LOCAL_HOSTS], addresses, {...process.env, ...this.environment});
     if (settle) await this.connect();
@@ -169,10 +180,10 @@ class Run {
     const answer = this.cdp.send('Runtime.evaluate', {expression, returnByValue: true, userGesture: true}, await this.session(target));
     return (await Promise.race([answer.catch(() => null), pause(1500)]))?.result?.value;
   }
-  // The page on screen: the window that shows is the one of the Profile in front.
+  // The page on screen: the window that shows is the one of the Profile in front. (A web app's own window beside it has no Spaces to go to.)
   async front() {
     for (let i = 0; i < 60; i++, await pause(100)) {
-      const targets = await this.targets();
+      const targets = (await this.targets()).filter(t => !t.url.startsWith(origin + 'app-'));
       const shown = await Promise.any(targets.map(async t => {
         assert.equal(await this.evaluate(t, 'document.visibilityState'), 'visible');
         return t;
@@ -182,14 +193,18 @@ class Run {
     throw Error('no page is in front');
   }
   async press(command, target) {
-    const session = await this.session(target ?? await this.front());
+    target ??= await this.front();
+    // (Windows gives a command key only to the window that is active, which one shown by a program in the background is not)
+    if (WINDOWS) { await this.cdp.send('Target.activateTarget', {targetId: target.targetId}).catch(() => {}); await pause(100); }
+    const session = await this.session(target);
     const [, key, windowsVirtualKeyCode, nativeVirtualKeyCode] = KEYS[command];
     for (const type of ['rawKeyDown', 'keyUp'])
-      this.cdp.send('Input.dispatchKeyEvent', {type, modifiers: 2 | 8, windowsVirtualKeyCode, nativeVirtualKeyCode, key, code: key}, session).catch(() => {});
+      this.cdp.send('Input.dispatchKeyEvent', {type, modifiers: 2 | 8, windowsVirtualKeyCode, nativeVirtualKeyCode: WINDOWS ? windowsVirtualKeyCode : nativeVirtualKeyCode, key, code: key}, session).catch(() => {});
   }
   async go(index, wait = 900) { await this.press('space' + index); await pause(wait); }
-  async kill() { this.cdp?.close(); this.cdp = null; await this.process.kill(); }
+  async kill() { this.ended = false; this.cdp?.close(); this.cdp = null; await this.process.kill(); }
   async quit() {
+    if (this.ended && await this.exited()) return this.kill();
     this.cdp.send('Browser.close').catch(() => {});
     assert.ok(await Promise.race([this.process.exited, pause(60000)]), 'the browser did not quit');
     this.cdp.close(); this.cdp = null;
@@ -226,9 +241,13 @@ export class Person extends Run {
       await pause(500);
       for (const n of [1, 2, 3]) await person.open(space, `${space.name}-${n}`, first.browserContextId);
     }
+    if (WINDOWS) for (const page of person.all()) await person.loaded(page);  // (one still loading is no page yet, and is not saved)
     const wrong = await person.saved(undefined, 40000);
     assert.equal(wrong.length, 0, 'the pages were not saved: ' + wrong);
     await person.quit();
+    // On Windows the files can be read only now.
+    const lost = WINDOWS ? await person.saved() : [];
+    assert.equal(lost.length, 0, 'the pages were not saved at the quit: ' + lost);
     return person;
   }
   static async from(filled, extension) {
@@ -249,7 +268,13 @@ export class Person extends Run {
   async open(space, page, browserContextId) {
     // (the debugger opens pages only in the Profile used last, which a Profile just switched to becomes a moment later)
     for (let i = 0; ; i++, await pause(300)) {
-      try { await this.cdp.send('Target.createTarget', {url: origin + page, browserContextId}); break; } catch (error) { if (i > 20) throw error; }
+      try { await this.cdp.send('Target.createTarget', {url: origin + page, browserContextId}); break; } catch (error) {
+        // Without a screen a window on Windows counts as active for good once it was, hidden or not, so a second switch to its Profile can leave
+        // another one the last used: the page on screen opens it then.
+        const shown = WINDOWS && i > 5 ? await this.front() : null;
+        if (shown?.browserContextId === browserContextId && await this.evaluate(shown, `window.open(${JSON.stringify(origin + page)}, '_blank', 'noopener'), true`)) break;
+        if (i > 20) throw error;
+      }
     }
     this.pages[space.name].push(page);
     await pause(450);
@@ -257,6 +282,8 @@ export class Person extends Run {
   all = () => SPACES.flatMap(s => this.pages[s.name]);
   // Waits until the session files hold exactly the person's pages: right Space, order and pins, each once.
   async saved(expected = space => this.pages[space], ms = 9000) {
+    // On Windows a running browser keeps its session files to itself: they are written within half a second, and what they held shows at the next start.
+    if (WINDOWS && this.cdp) { await pause(Math.min(ms, 1500)); return []; }
     let wrong;
     for (const end = Date.now() + ms; ; await pause(300)) {
       wrong = [];
@@ -294,12 +321,22 @@ export class Person extends Run {
   copies = async profile => (await readdir(join(this.directory, profile, 'Sessions'))).filter(f => f.startsWith('crescent-crash-')).length;
   // Each Space is visited; the ones that did not open.
   async visit() {
-    // One press each; the next only when the Space's pages are there, as a second press gives up on the first.
+    // One press each; the next only when the Space's pages are there, as a second press gives up on the first, and when the page that had
+    // the press is off the screen: a window another Profile's is taking over from goes while the next key is sent to it.
     const unopened = [];
     for (const [i, {name}] of SPACES.entries()) {
-      await this.go(i, 700);
+      const left = await this.front();
+      await this.press('space' + i, left);
+      await pause(700);
       let open = false;
       for (let n = 0; n < 150 && !open; n++, await pause(100)) open = (await this.live()).some(p => p.startsWith(name + '-'));
+      // It goes when it is another Space's by its name, in another Profile, or in the Space of this Profile that was gone to just before (one
+      // without a Space's name may be in the first Space already, and stay).
+      const spaceOf = url => SPACES.find(s => url.startsWith(`${origin}${s.name}-`))?.name;
+      const goes = open && (spaceOf(left.url) ? spaceOf(left.url) !== name : SPACES[i - 1]?.profile === SPACES[i].profile ||
+        !(await this.targets()).some(t => spaceOf(t.url) === name && t.browserContextId === left.browserContextId));
+      const stays = async () => (await this.targets()).some(t => t.targetId === left.targetId) && await this.evaluate(left, 'document.visibilityState') !== 'hidden';
+      for (let n = 0, shows = goes; n < 50 && shows; n++) if ((shows = await stays())) { await pause(100); if (n === 49) open = false; }
       if (!open) unopened.push(name);
     }
     return unopened;
@@ -320,7 +357,7 @@ export class Person extends Run {
       unwanted: [...count.keys()].filter(p => !right.includes(p)),
     };
     result.saved = await this.saved(undefined, 10000);
-    result.pass = !result.missing.length && !result.twice.length && !result.unwanted.length && !result.saved.length;
+    result.pass = !unopened.length && !result.missing.length && !result.twice.length && !result.unwanted.length && !result.saved.length;
     return result;
   }
   async end() { await this.process?.kill().catch(() => {}); begun.delete(this); await removeAfterExit(this.directory); }
@@ -342,12 +379,29 @@ export class Person extends Run {
     }
     throw Error(page + ' did not load');
   }
+  exited = async () => await Promise.race([this.process.exited.then(() => true), pause(20)]) === true;
+  // On Windows the browser ends with the last window on the screen, whatever a switch has hidden (one without a screen stays, with no window).
+  gone = async () => WINDOWS && (this.ended = await this.exited() || !(await this.targets().catch(() => [])).length);
+  // A start that asked has lasted, and the pages are there. On Windows only one Profile's window is on the screen after a crash; the
+  // others ask, and count their minute, from when the person first comes to them.
+  async lasted() {
+    await pause(62000 - (Date.now() - this.since));
+    if (!WINDOWS) return;
+    await this.visit();
+    await pause(62000);
+    for (const [i, {name}] of SPACES.entries()) {
+      await this.go(i);
+      for (let n = 0; n < 120; n++, await pause(100)) { const live = await this.live(); if (this.pages[name].every(p => live.includes(p))) break; }
+    }
+  }
   // Close Window in the window of one Profile, brought to the front first (a switch may have hidden it).
   async closeWindow(profile) {
-    const page = await this.show((await this.pageOf(profile)).url.slice(origin.length));
+    const open = await this.pageOf(profile).catch(() => null);
+    if (WINDOWS && !open) { for (let i = 0; i < 100; i++, await pause(100)) if (await this.gone()) return; }
+    const page = await this.show(open.url.slice(origin.length));
     await this.press('closeWindow', page);
     for (let i = 0; i < 50; i++, await pause(100))
-      if (!(await this.targets()).some(t => t.browserContextId === page.browserContextId)) return;
+      if (await this.gone() || !(await this.targets()).some(t => t.browserContextId === page.browserContextId)) return;
     throw Error(`the window of ${profile} did not close`);
   }
   // Cmd+W until a Space has none of its open pages left.

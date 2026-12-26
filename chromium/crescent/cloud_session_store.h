@@ -15,6 +15,7 @@
 
 #include "base/containers/span.h"
 #include "base/files/file_path.h"
+#include "url/gurl.h"
 
 namespace os_crypt_async {
 class Encryptor;
@@ -31,7 +32,20 @@ struct StoredSession {
   std::string relationship{};
   // The account service's own id for the account (stable; an email address can change). Empty for a session saved before this was kept: the next session check fills it in.
   std::string account_id{};
+  // The accounts origin that issued the token: it is sent nowhere else. Empty for a session saved before this was kept (SessionBelongsTo).
+  std::string origin{};
 };
+
+// A build people are given (tools/chromium-args.production.gn), as against one somebody built.
+#if defined(OFFICIAL_BUILD)
+inline constexpr bool kReleasedBuild = true;
+#else
+inline constexpr bool kReleasedBuild = false;
+#endif
+// Whether `accounts_origin` is the service that issued this session. One saved with no service named is from a build that kept one file for every service
+// (--crescent-accounts-origin): in a released build it is production's, the only service a person is given, so nobody is signed out by the update; in any other build it
+// may be the development service's or a local one's, so it goes nowhere and the person signs in again.
+bool SessionBelongsTo(const StoredSession& session, const GURL& accounts_origin, bool released_build = kReleasedBuild);
 
 bool IsValidSessionToken(std::string_view token);
 // An account id as the service sends it: 1 to 128 printable ASCII characters without spaces.
@@ -42,8 +56,9 @@ std::optional<StoredSession> ParseEmailSession(std::string_view response);
 // An authenticated get-session response for a newly exchanged native token.
 std::optional<StoredSession> ParseNativeSession(std::string token, std::string_view response);
 
-// <Profile>/Crescent Cloud/session
-base::FilePath SessionFilePath(const base::FilePath& profile_dir);
+// <Profile>/Crescent Cloud/session; for an accounts service on this computer (a test or development run) a file of its own beside it, with its own signed-out mark, so that such a run
+// neither reads nor ends the session of a deployed one.
+base::FilePath SessionFilePath(const base::FilePath& profile_dir, const GURL& accounts_origin);
 
 // The session as encrypted bytes; nullopt if encryption is unavailable (then
 // nothing is stored).

@@ -27,8 +27,12 @@
 #include "base/strings/string_number_conversions.h"
 #include "base/time/time.h"
 #include "components/os_crypt/async/common/encryptor.h"
+#include "crescent/cloud_account_policy.h"
+#include "crescent/hosted_traffic.h"
 #include "crescent/hub_move_policy.h"
+#include "crescent/private_folder.h"
 #include "crescent/sync_hub_keys.h"
+#include "crescent/sync_qa_folder.h"
 #include "crescent/sync_sealed_store.h"
 #include "crescent/sync_sqlite_store.h"
 #include <native/core/sync/desktop.h>
@@ -99,23 +103,6 @@ void AddPreview(sync::Json* status, const sync::Json& answer, bool profiles) {
 
 constexpr size_t kVaultIdLength = 22;
 constexpr std::string_view kVaultPrefix = "/v2/vaults/";
-constexpr auto kHostedTraffic = net::DefineNetworkTrafficAnnotation(
-    "crescent_hosted_sync",
-    R"(
-      semantics {
-        sender: "Crescent Cloud sync"
-        description: "Exchanges device-signed membership records and encrypted browsing state."
-        trigger: "The user enables Crescent Cloud and connects this device to their encrypted vault."
-        data: "Encrypted Spaces, folders, pins and tabs, plus device signatures and vault metadata."
-        destination: OTHER
-        destination_other: "The Crescent Cloud sync service."
-      }
-      policy {
-        cookies_allowed: NO
-        setting: "Enable Crescent Cloud in Crescent account sync settings."
-        policy_exception_justification: "No enterprise policy is implemented."
-      })");
-
 struct HostedReply : base::RefCountedThreadSafe<HostedReply> {
   base::WaitableEvent completed;
   sync::HttpResponse response = {.status = 0};
@@ -189,7 +176,8 @@ void LoadHostedRequest(scoped_refptr<HostedNetwork> network,
                        size_t response_limit,
                        scoped_refptr<HostedReply> reply) {
   const auto remaining = std::chrono::duration_cast<std::chrono::milliseconds>(deadline - Clock::now());
-  if (*cancelled || remaining.count() <= 0) {
+  // (A sign-out may have begun since the worker asked: nothing of the library starts after it.)
+  if (*cancelled || remaining.count() <= 0 || (call.withheld && call.withheld())) {
     reply->completed.Signal();
     return;
   }
@@ -216,7 +204,8 @@ void LoadHostedRequest(scoped_refptr<HostedNetwork> network,
       request->headers.SetHeader(name, value);
     }
   }
-  auto loader = network::SimpleURLLoader::Create(std::move(request), kHostedTraffic);
+  const net::NetworkTrafficAnnotationTag traffic = HostedTrafficFor(request->url);
+  auto loader = network::SimpleURLLoader::Create(std::move(request), traffic);
   if (!call.body.empty()) {
     loader->AttachStringForUpload(std::move(call.body),
         call.method == "PUT" && IsFileTarget(call.target)
@@ -292,11 +281,17 @@ SyncReplicaService::SyncReplicaService(
     base::FilePath directory,
     scoped_refptr<const os_crypt_async::Encryptor> encryptor,
     std::shared_ptr<std::atomic<bool>> cancelled,
-    scoped_refptr<HostedNetwork> hosted)
+    scoped_refptr<HostedNetwork> hosted,
+    bool loopback_hub,
+    std::shared_ptr<std::atomic<bool>> publish_held,
+    bool ask_test_hub)
     : directory_(std::move(directory)),
       encryptor_(std::move(encryptor)),
       cancelled_(std::move(cancelled)),
-      hosted_(std::move(hosted)) {}
+      hosted_(std::move(hosted)),
+      loopback_hub_(loopback_hub),
+      publish_held_(std::move(publish_held)),
+      ask_test_hub_(ask_test_hub) {}
 SyncReplicaService::~SyncReplicaService() = default;
 
 std::string SyncReplicaService::Open() {
@@ -304,8 +299,7 @@ std::string SyncReplicaService::Open() {
   if (!encryptor_ || directory_.empty() || *cancelled_) return kNotReady;
   try {
     const base::FilePath database = directory_.AppendASCII("replica.sqlite");
-    if (!base::CreateDirectory(directory_) ||
-        !base::SetPosixFilePermissions(directory_, base::FILE_PERMISSION_USER_MASK)) {
+    if (!MakePrivateFolder(directory_)) {
       return kStoreUnavailable;
     }
     auto state = std::make_unique<State>();
@@ -315,12 +309,16 @@ std::string SyncReplicaService::Open() {
     sync::DesktopReplica::Config config{
           .crypto = state->crypto.table(),
           .store = state->protected_store->table(),
-          .transport = [state = state.get(), cancelled = cancelled_](
+          .transport = [state = state.get(), cancelled = cancelled_, loopback = loopback_hub_](
               const sync::DesktopHubRoute& route, const sync::HttpRequest& request) {
-            return sync::SendToDesktopHub(route, request, state->deadline, *cancelled);
+            return sync::SendToDesktopHub(route, request, state->deadline, *cancelled, loopback);
           },
           .now = [] { return base::Time::Now().InMillisecondsSinceUnixEpoch(); },
+          .allow_loopback = loopback_hub_,
+          // (The Hub's own word that it is a test Hub is asked and kept only for a pairing made in a data folder marked for tests: sync_qa_folder.h.)
+          .ask_test_hub = ask_test_hub_ && HasSyncQaMark(directory_.DirName()),
         };
+    if (publish_held_) config.publish_held = [held = publish_held_] { return held->load(); };
     if (hosted_) {
       config.hosted_realm = hosted_->realm();
       config.hosted_transport = [state = state.get(), this](const sync::HttpRequest& request) {
@@ -368,8 +366,12 @@ std::string SyncReplicaService::Hosted(const std::string& action,
                                        const std::string& arguments) {
   if (!state_ || *cancelled_) return kNotReady;
   try {
+    const sync::Json parsed = sync::ParseJson(arguments);
+    // Refused here, whatever asked (cloud_account_policy.h: MayFoundCloudLibrary): the founder's vault is not made and no claim for one is signed.
+    const sync::Json* founder = action == "prepare" ? parsed.Get("founder") : nullptr;
+    if (!cloud::MayFoundCloudLibrary() && (action == "proof" || (founder && founder->is_bool() && founder->as_bool()))) return kNotReady;
     state_->deadline = Clock::now() + (action == "sweep" ? kSweepLimit : kPassLimit);
-    return sync::CanonicalJson(state_->replica->Hosted(action, sync::ParseJson(arguments)));
+    return sync::CanonicalJson(state_->replica->Hosted(action, parsed));
   } catch (...) {
     return kInternal;
   }
@@ -562,7 +564,8 @@ std::string SyncReplicaService::HubCall(const std::string& method, const std::st
 }
 
 std::string SyncReplicaService::StageHub(const base::FilePath& staged, const std::string& moves_json) {
-  if (!state_ || *cancelled_) return kNotReady;
+  // Not where this computer may not be the account's Hub (cloud_account_policy.h): before anything is asked of the Hub or written.
+  if (!cloud::MayTakeOverHub() || !state_ || *cancelled_) return kNotReady;
   try {
     // The checkpoint, from the Hub that froze.
     state_->deadline = Clock::now() + std::chrono::seconds(60);
@@ -572,7 +575,7 @@ std::string SyncReplicaService::StageHub(const base::FilePath& staged, const std
     if (!status || !status->is_int() || status->as_int() != 200 || !body || !body->is_object()) return R"({"ok":false,"error":"UNAVAILABLE"})";
     const sync::Json moves = sync::ParseJson(moves_json);
     if (!moves.is_array()) return R"({"ok":false,"error":"BAD_HUB_MOVE"})";
-    if (!base::CreateDirectory(staged) || !base::SetPosixFilePermissions(staged, base::FILE_PERMISSION_USER_MASK)) return kStoreUnavailable;
+    if (!MakePrivateFolder(staged)) return kStoreUnavailable;
     SyncSqliteStore device_file, hub_file;
     sync::providers::OpenSslCrypto crypto;
     if (!device_file.Open(staged.AppendASCII("device.sqlite")) || !hub_file.Open(staged.AppendASCII("hub.sqlite"))) return kStoreUnavailable;
@@ -685,6 +688,23 @@ std::string SyncReplicaService::Status() const {
   }
 }
 
+std::optional<std::vector<std::string>> SavedLinkFoldersAt(const base::FilePath& client_dir, scoped_refptr<const os_crypt_async::Encryptor> encryptor) {
+  const base::FilePath database = client_dir.AppendASCII("replica.sqlite");
+  if (!base::PathExists(database)) return std::vector<std::string>();
+  try {
+    if (!encryptor) return std::nullopt;
+    SyncSqliteStore file;
+    sync::providers::OpenSslCrypto crypto;
+    if (!file.Open(database)) return std::nullopt;
+    SyncSealedStore sealed(file.table(), crypto.table(), encryptor, ReplicaSealedSpaces());
+    std::vector<std::string> folders;
+    for (const sync::DesktopReplica::Link& link : sync::DesktopReplica::SavedLinks(sealed.table())) folders.push_back(link.local);
+    return folders;
+  } catch (...) {
+    return std::nullopt;
+  }
+}
+
 std::string StageReplicaFromHub(const base::FilePath& hub_dir, const base::FilePath& client_dir, scoped_refptr<const os_crypt_async::Encryptor> encryptor, const std::string& move_json,
                                 const std::string& host, int port, const std::string& links_json) {
   try {
@@ -712,7 +732,7 @@ std::string StageReplicaFromHub(const base::FilePath& hub_dir, const base::FileP
     if (!link_list.is_array()) return kInternal;
     for (const sync::Json& one : link_list.items()) links.emplace_back(Field(one, "local"), Field(one, "remote"));
     const sync::Json move = sync::ParseJson(move_json);
-    if (!base::CreateDirectory(client_dir) || !base::SetPosixFilePermissions(client_dir, base::FILE_PERMISSION_USER_MASK)) return kStoreUnavailable;
+    if (!MakePrivateFolder(client_dir)) return kStoreUnavailable;
     if (!replica_file.Open(client_dir.AppendASCII("replica.sqlite"))) return kStoreUnavailable;
     SyncSealedStore replica_sealed(replica_file.table(), crypto.table(), encryptor, ReplicaSealedSpaces());
     const sync::Json result = sync::DesktopReplica::StageFromHub(crypto.table(), device_sealed.table(), replica_sealed.table(), scalar, move, *route, links,
@@ -723,15 +743,15 @@ std::string StageReplicaFromHub(const base::FilePath& hub_dir, const base::FileP
   }
 }
 
-std::optional<std::string> HubKeyAt(const std::string& host, int port, bool allow_loopback) {
+std::optional<std::string> HubKeyAt(const std::string& host, int port, bool loopback_only) {
   try {
-    const auto route = sync::DesktopHubRoute::Parse(host, port, allow_loopback);
+    const auto route = sync::DesktopHubRoute::Parse(host, port, loopback_only);
     if (!route) return std::nullopt;
     sync::HttpRequest hello;
     hello.method = "GET";
     hello.target = "/v2/hello";
     const std::atomic<bool> cancelled(false);
-    const auto answer = sync::SendToDesktopHub(*route, hello, Clock::now() + std::chrono::seconds(4), cancelled, allow_loopback);
+    const auto answer = sync::SendToDesktopHub(*route, hello, Clock::now() + std::chrono::seconds(4), cancelled, loopback_only);
     if (answer.status == 0) return std::nullopt;
     try {
       const sync::Json body = sync::ParseJson(answer.body);

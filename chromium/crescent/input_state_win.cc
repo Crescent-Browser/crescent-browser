@@ -5,6 +5,8 @@
 
 #include <dwmapi.h>
 
+#include <iterator>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -70,6 +72,24 @@ bool IsMinimizedFromMaximized(gfx::NativeWindow window) {
 void SetWindowCloaked(gfx::NativeWindow window, bool cloaked) {
   const BOOL value = cloaked ? TRUE : FALSE;
   if (HWND handle = HandleOf(window)) ::DwmSetWindowAttribute(handle, DWMWA_CLOAK, &value, sizeof(value));
+}
+
+void StackWindowBehind(gfx::NativeWindow window, gfx::NativeWindow other) {
+  const HWND own = HandleOf(window);
+  if (!own) return;
+  // Behind the desktop nobody would see it, and behind a window that stays on top it would stay on top too: with no other to go behind it
+  // goes above the rest, which is below those.
+  HWND above = HWND_TOP;
+  for (HWND candidate : {HandleOf(other), ::GetForegroundWindow()}) {
+    if (!candidate || candidate == own || (::GetWindowLongPtr(candidate, GWL_EXSTYLE) & WS_EX_TOPMOST)) continue;
+    wchar_t name[16] = {};
+    ::GetClassNameW(candidate, name, std::size(name));
+    const std::wstring_view kind(name);
+    if (kind == L"Progman" || kind == L"WorkerW") continue;
+    above = candidate;
+    break;
+  }
+  ::SetWindowPos(own, above, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
 }
 
 bool IsForegroundApp() {

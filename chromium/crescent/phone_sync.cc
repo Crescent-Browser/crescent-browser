@@ -1,6 +1,7 @@
 // Copyright 2026 Crescent Authors. MIT License.
 #include "crescent/phone_sync.h"
 #include "crescent/look_sync_browser.h"
+#include "crescent/mac_sync.h"
 #include "crescent/prefs_on_disk.h"
 #include "crescent/removal_ledger.h"
 #include "crescent/removal_prefs.h"
@@ -21,6 +22,7 @@
 #include <utility>
 
 #include "base/barrier_closure.h"
+#include "base/power_monitor/power_monitor.h"
 #include "base/synchronization/lock.h"
 #include "base/thread_annotations.h"
 #include "base/command_line.h"
@@ -62,6 +64,10 @@
 #include "chrome/browser/profiles/profile_manager.h"
 #include "chrome/browser/profiles/profile_metrics.h"
 #include "chrome/browser/ui/webui/profile_helper.h"
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
+#include "chrome/browser/profiles/profile_avatar_icon_util.h"
+#include "chrome/browser/profiles/profile_window.h"
+#endif
 #include "chrome/common/chrome_paths.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/profiles/profile_attributes_entry.h"
@@ -70,15 +76,27 @@
 #include "components/os_crypt/async/browser/os_crypt_async.h"
 #include "components/os_crypt/async/common/encryptor.h"
 #include "crescent/cloud_account.h"
+#include "crescent/computer_word.h"
 #include "crescent/cloud_account_policy.h"
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
 #include "crescent/desktop_sync_join.h"
-#include "crescent/hub_move.h"
 #include "crescent/join_prompt.h"
-#include "chrome/browser/ui/profiles/profile_picker.h"
-#include "crescent/profile_handoff.h"
+#include "crescent/wifi_info.h"
 #else
 #include "chrome/browser/ui/simple_message_box.h"
+#endif
+#if BUILDFLAG(IS_MAC)
+#include "crescent/hub_move.h"
+#endif
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
+#include "chrome/browser/ui/profiles/profile_picker.h"
+#include "crescent/profile_handoff.h"
+#endif
+#include "crescent/sync_qa_folder.h"
+#include "crescent/sync_qa_run.h"
+#if BUILDFLAG(IS_WIN)
+#include "crescent/private_folder.h"
+#include "crescent/windows_firewall.h"
 #endif
 #include "crescent/keychain_retry.h"
 #include "crescent/phone_sync_qa.h"
@@ -89,9 +107,6 @@
 #include "crescent/space_icon_policy.h"
 #include "crescent/settings_actions.h"
 #include "crescent/workspace_prefs.h"
-#if BUILDFLAG(IS_MAC)
-#include "crescent/wifi_info.h"
-#endif
 #include "crescent/phone_sync_collect.h"
 #include "crescent/space_delete_policy.h"
 #include "crescent/other_computers.h"
@@ -99,11 +114,13 @@
 #include "crescent/phone_sync_collector.h"
 #include "crescent/phone_sync_files.h"
 #include "crescent/sync_hub_service.h"
+#include "crescent/synced_accounts.h"
 #include "crescent/user_file_save.h"
 #include "crescent/window_pins.h"
 #include "crescent/profile_delete.h"
 #include "crescent/profile_delete_policy.h"
 #include "crescent/profile_id_file.h"
+#include "crescent/profile_restoring.h"
 
 namespace crescent::phone_sync {
 namespace {
@@ -119,6 +136,15 @@ constexpr char kIdsFile[] = "ids.json";              // the Hub's ids of what a 
 constexpr char kCompactionFile[] = "compaction.json";  // {"checkpoint": unix seconds of the last compaction that worked}: the age the schedule starts from after a restart (CompactionClock)
 constexpr char kPortFile[] = "port";  // the port the phones were last given: a restart tries it first, so a phone that finds this Mac by address (a tailnet) still does
 constexpr char kQaSwitch[] = "crescent-phone-sync-qa";  // QA only: the trace (crescent/phone_sync_qa.h; never set in normal use)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
+constexpr char kQaEditsSwitch[] = "crescent-phone-sync-qa-edits";  // QA only, the same
+constexpr char kQaStateSwitch[] = "crescent-phone-sync-qa-state";
+#endif
+#if BUILDFLAG(IS_WIN)
+constexpr char kOtherDevices[] = "your phones or other computers";  // where what did not arrive came from (mac_sync_policy.h: UnplacedText)
+#else
+constexpr char kOtherDevices[] = "your phones or other Macs";  // where what did not arrive came from (mac_sync_policy.h: UnplacedText)
+#endif
 constexpr base::TimeDelta kPairingCodeLife = base::Minutes(10);
 constexpr base::TimeDelta kPurgeEvery = base::Hours(1);       // PurgeNow, while the Hub runs
 constexpr base::TimeDelta kMoveHoldLimit = base::Seconds(60);  // a hold on snapshots that no move gives back is let go after this (the move itself is taken back by its watchdog at 30 s)
@@ -134,6 +160,36 @@ std::optional<int64_t> NumberOfAnswer(const std::string& answer, const char* key
   return value ? std::optional<int64_t>(static_cast<int64_t>(*value)) : std::nullopt;
 }
 
+#if BUILDFLAG(IS_MAC)
+// On a Mac: whether the switches ask for such a Hub and the data folder was made for a test (sync_qa_folder.h: it edits the library that is open and writes what is in it to a file). The folder is
+// looked at once, before phone sync starts (StartIfEnabled); unknown until then, and never set without the switches.
+std::optional<bool>& MarkedForQaHub() {
+  static std::optional<bool> marked;
+  return marked;
+}
+#endif
+
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
+// Whether this is the Hub of a test with two browsers (tools/windows-sync-qa.mjs). A Mac's other tests set the trace switch alone, sign in and are looked for on the network: nothing changes for them.
+bool QaTwoBrowserHub() {
+#if BUILDFLAG(IS_WIN)
+  return SyncQaRun(kQaSwitch);
+#else
+  return MarkedForQaHub().value_or(false);
+#endif
+}
+
+// The Profile that hosts the Hub of a test run, where no Profile is signed in to an account: the one the browser opened on. Null outside a test run.
+Profile* QaHubProfile() {
+  auto* manager = g_browser_process ? g_browser_process->profile_manager() : nullptr;
+  if (!manager || !QaTwoBrowserHub()) return nullptr;
+  for (Profile* profile : manager->GetLoadedProfiles()) {
+    if (profile->IsRegularProfile() && profile->GetPath().BaseName().AsUTF8Unsafe() == "Default") return profile;
+  }
+  return nullptr;
+}
+#endif
+
 // One line added to a QA file; with `owner_only`, only when the file can be made readable by its owner alone.
 void AppendQaLine(base::FilePath path, std::string line, bool owner_only) {
   base::ThreadPool::PostTask(FROM_HERE, {base::MayBlock(), base::TaskShutdownBehavior::BLOCK_SHUTDOWN},
@@ -147,6 +203,8 @@ void AppendQaLine(base::FilePath path, std::string line, bool owner_only) {
                                    if (owner_only && !base::SetPosixFilePermissions(path, base::FILE_PERMISSION_READ_BY_USER | base::FILE_PERMISSION_WRITE_BY_USER)) {
                                      return;
                                    }
+#elif BUILDFLAG(IS_WIN)
+                                   if (owner_only && !MakePrivateFile(path)) return;
 #endif
                                    const std::string text = line + "\n";
                                    file.WriteAtCurrentPos(base::as_byte_span(text));
@@ -155,6 +213,10 @@ void AppendQaLine(base::FilePath path, std::string line, bool owner_only) {
 }
 
 }  // namespace
+
+bool PhoneSyncAvailable() {
+  return true;
+}
 
 // Used on the service's task runner only.
 struct PhoneSync::Holder {
@@ -186,7 +248,7 @@ struct PhoneSync::RecordOutcome {
 };
 
 struct PhoneSync::ApplyRead {
-  uint64_t hub_generation = 0;  // the Hub service this was read from (PhoneSync::hub_generation_)
+  uint64_t hub_generation = 0;  // the Hub service this was read from (PhoneSync::claim_gate_)
   std::string record;        // the publisher's record, as text ("" before the first send)
   bool record_read = false;  // false: it is there and could not be read
   bool tree_read = false;    // the Hub answered with its tree
@@ -289,18 +351,18 @@ void PhoneSync::Qa(base::DictValue event) {
       traced.Set(key, value.Clone());
     }
   }
-  AppendQaLine(command_line->GetSwitchValuePath(kQaSwitch), Json(std::move(traced)), /*owner_only=*/false);
+  const base::FilePath file = SyncQaFile(kQaSwitch, "hub-trace.jsonl");
+  if (!file.empty()) AppendQaLine(file, Json(std::move(traced)), /*owner_only=*/false);
 }
 
-// The Recovery Kit or a pairing code, for a test that plays the phone (crescent/phone_sync_qa.h): compiled into nothing but a Mac build that is not released.
+// The Recovery Kit or a pairing code, for a test that plays the phone (crescent/phone_sync_qa.h): compiled into nothing but a Mac or Windows build that is not released.
 void PhoneSync::QaSecret(base::DictValue secret) {
-#if BUILDFLAG(IS_MAC) && !defined(OFFICIAL_BUILD)
+#if (BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)) && !defined(OFFICIAL_BUILD)
   constexpr char kSecretsSwitch[] = "crescent-phone-sync-qa-secrets";
-  const base::CommandLine* command_line = base::CommandLine::ForCurrentProcess();
-  if (!command_line->HasSwitch(kSecretsSwitch) || !command_line->HasSwitch("use-mock-keychain")) {
+  if (!SyncQaRun(kSecretsSwitch)) {
     return;
   }
-  AppendQaLine(command_line->GetSwitchValuePath(kSecretsSwitch), Json(std::move(secret)), /*owner_only=*/true);
+  AppendQaLine(SyncQaFile(kSecretsSwitch, "hub-secrets.jsonl"), Json(std::move(secret)), /*owner_only=*/true);
 #endif
 }
 
@@ -400,12 +462,27 @@ void PhoneSync::RunQaDeletions() {
 }
 
 void PhoneSync::StartIfEnabled() {
-  if (!kPhoneSyncAvailable) return;
+#if BUILDFLAG(IS_MAC)
+  if (!MarkedForQaHub() && SyncQaRun(kQaSwitch) && SyncQaRun(kQaEditsSwitch)) {
+    runner_->PostTaskAndReplyWithResult(FROM_HERE, base::BindOnce(&HasSyncQaMark, base::PathService::CheckedGet(chrome::DIR_USER_DATA)),
+                                        base::BindOnce(
+                                            [](base::WeakPtr<PhoneSync> self, bool marked) {
+                                              MarkedForQaHub() = marked;
+                                              if (self) self->StartIfEnabled();
+                                            },
+                                            weak_factory_.GetWeakPtr()));
+    return;
+  }
+#endif
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
+  StartQaHub();  // (nothing outside a test run)
+#endif
   if (checked_at_launch_ || holder_ || view_.kind != View::Kind::kOff) {
     return;
   }
   checked_at_launch_ = true;
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
+  mac_sync::MacSync::Get()->LearnSyncedAccounts();  // (every start, so that what a Hub or a pairing here synced is written down while its owner is still recorded)
   if (DesktopSyncJoin::QaEnabled()) {
     DesktopSyncJoin::Get()->StartIfEnabled();
     return;
@@ -419,7 +496,7 @@ void PhoneSync::StartIfEnabled() {
   enum class Start { kOff, kOn, kResume };
   runner_->PostTaskAndReplyWithResult(
       FROM_HERE, base::BindOnce([](base::FilePath path, base::FilePath vault, bool hub_owner_here) -> std::optional<Start> {
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
         if (DesktopSyncJoin::BlocksHosting()) return std::nullopt;
 #endif
         const bool mark = base::PathExists(path);
@@ -452,11 +529,12 @@ void PhoneSync::TurnOnQuietly() {
 }
 
 void PhoneSync::TurnOnAs(keychain_retry::Ask ask) {
-  if (!kPhoneSyncAvailable) return;
+  if (!PhoneSyncAvailable()) return;
   if (stopping_ || view_.kind == View::Kind::kStarting || view_.kind == View::Kind::kOn) {
     return;  // (a start must not overtake a stop that is still being carried out; a second click while the first start waits for the Keychain adds no second prompt)
   }
   view_ = View();
+  view_.message = std::exchange(carried_note_, std::u16string());
   other_feed_->Clear();
   claims_scanned_ = false;  // each run reads the Profile folders afresh before it shows another computer's tabs
   claims_known_ = false;
@@ -464,7 +542,7 @@ void PhoneSync::TurnOnAs(keychain_retry::Ask ask) {
 }
 
 void PhoneSync::Begin(bool turned_on_by_person, keychain_retry::Ask ask) {
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
   if (DesktopSyncJoin::QaEnabled()) return;
 #endif
   if (shut_down_ || stopping_ || view_.kind == View::Kind::kStarting || view_.kind == View::Kind::kOn) {
@@ -484,6 +562,11 @@ void PhoneSync::Begin(bool turned_on_by_person, keychain_retry::Ask ask) {
   deleted_loaded_ = false;
   deleted_loading_ = false;
   deleted_unreadable_ = false;
+  // The devices' names likewise: those of a Hub that was set aside are not written into the one that follows it.
+  device_labels_.clear();
+  device_labels_loaded_ = false;
+  labelling_.clear();
+  PublishLabels();
   {
     std::vector<base::OnceClosure> waiting = std::move(after_deleted_loaded_);
     after_deleted_loaded_.clear();
@@ -527,12 +610,26 @@ void PhoneSync::OnEncryptor(bool turned_on_by_person, uint64_t start, scoped_ref
     return;  // the browser started quitting while the key was being read, or this start was let go
   }
   holder_.reset(new Holder());
-  ++hub_generation_;  // an apply read still under way was asked of a Hub that is gone
+  claim_gate_.Renew();  // an apply read still under way was asked of a Hub that is gone
   SyncHubServiceOptions options;
   options.directory = Directory();
   options.encryptor = std::move(encryptor);
-  options.software = "Crescent Browser";
+  // (A Hub that a person runs for a manual test says so, and the QA enrollment may then edit it: tools/multi-mac-hub-qa.sh, mac_sync_policy.h: IsTestHub.)
+  options.software = SyncQaRun("crescent-test-hub-qa") ? sync::kTestHubSoftware : "Crescent Browser";
   options.bonjour_name = "Crescent Browser";
+#if BUILDFLAG(IS_WIN)
+  options.hands_over = false;  // a move is signed by hub_move.h, which is the Mac's
+  // mDNSResponder gives a second Mac's "Crescent Browser" a number of its own; here the computer's name keeps two Hubs apart.
+  options.bonjour_computer = crescent::ComputerName();
+#endif
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
+  // A test run's Hub listens on this computer only, and its codes say 127.0.0.1: nothing outside reaches it, Windows Firewall has nothing to ask, and it is not announced
+  // (tools/windows-sync-qa.mjs).
+  if (QaTwoBrowserHub()) {
+    options.bind_address = "127.0.0.1";
+    options.bonjour_name.clear();
+  }
+#endif
   options.device_label = [box = label_box_](const std::string& device) {
     base::AutoLock lock(box->lock);
     const auto found = box->json.find(device);
@@ -552,7 +649,7 @@ void PhoneSync::OnEncryptor(bool turned_on_by_person, uint64_t start, scoped_ref
       base::BindOnce(
           [](Holder* holder, SyncHubServiceOptions options, SyncHubService::EventSink sink, base::FilePath enabled_file, base::FilePath port_file, bool turned_on_by_person) {
             StartResult result;
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
             if (DesktopSyncJoin::BlocksHosting()) {
               result.error = "CLIENT_DIRECTORY";
               return result;
@@ -564,6 +661,7 @@ void PhoneSync::OnEncryptor(bool turned_on_by_person, uint64_t start, scoped_ref
             base::ReadFileToString(port_file, &remembered_text);  // none on a first run
             const std::optional<int> remembered = ParseRememberedPort(remembered_text);
             SyncHubServiceOptions any_port = options;
+            base::DeleteFile(options.directory.AppendASCII(mac_sync::kSetAsideFile));  // (a Hub that runs is not set aside: a record an earlier try left is of no use)
             if (remembered) {
               options.port = *remembered;
             }
@@ -616,6 +714,7 @@ void PhoneSync::OnStarted(uint64_t start, StartResult result) {
   view_.port = result.port;
   view_.advertising = false;  // not until the responder says so (RefreshBonjour)
   view_.bonjour_error = result.bonjour_error;
+  ForgetFirewall();  // (a reading under way was of the Hub before this one, and its port)
   view_.kit = opened.kit;
   view_.recovery_kit_saved = opened.recovery_kit_saved;
   Qa(base::DictValue().Set("event", "started").Set("port", result.port).Set("state", opened.state).Set("advertising", result.advertising).Set("bonjourError", result.bonjour_error));
@@ -630,6 +729,7 @@ void PhoneSync::OnStarted(uint64_t start, StartResult result) {
 #endif
   // The responder confirms (or refuses) a moment after the request.
   bonjour_check_.Start(FROM_HERE, base::Seconds(10), base::BindRepeating(&PhoneSync::RefreshBonjour, base::Unretained(this)));
+  WatchNetwork(true);
   publish_gate_.Reset();
   apply_coverage_.Reset();
   // Which Mac hosts the Hub is said again by each start: another computer may have hosted it since this process last did (a Hub moved away and back), and its
@@ -664,6 +764,7 @@ void PhoneSync::OnStarted(uint64_t start, StartResult result) {
   purge_due_ = true;  // PurgeNow at the first look, and then once an hour
   purge_timer_.Start(FROM_HERE, kPurgeEvery, base::BindRepeating([](PhoneSync* self) { self->purge_due_ = true; self->link_due_ = true; self->reconciled_ = false; self->reconcile_wait_ = 1; self->reconcile_countdown_ = 0; }, base::Unretained(this)));
   base::SequencedTaskRunner::GetCurrentDefault()->PostDelayedTask(FROM_HERE, base::BindOnce(&PhoneSync::RefreshBonjour, weak_factory_.GetWeakPtr()), base::Seconds(2));
+  base::SequencedTaskRunner::GetCurrentDefault()->PostDelayedTask(FROM_HERE, base::BindOnce(&PhoneSync::CheckFirewall, weak_factory_.GetWeakPtr()), base::Seconds(2));
 }
 
 // Which folder was which Profile, as the host last read them (kept between runs). Read when phone sync starts and, when it is off, when the start's settling of the list of deleted Profiles needs
@@ -749,9 +850,32 @@ void PhoneSync::WhenFoldersLoaded(base::OnceClosure then) {
   LoadProfileFolders();
 }
 
+std::set<std::string> PhoneSync::FoldersOfAnotherAccount() const {
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
+  std::set<std::string> published;
+  for (const auto& [id, folder] : profile_folders_) published.insert(folder);
+  return mac_sync::MacSync::Get()->FoldersKeptFromHub(published);
+#else
+  return {};
+#endif
+}
+
+bool PhoneSync::OwnershipKnown() {
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
+  PrefService* local = g_browser_process ? g_browser_process->local_state() : nullptr;
+  if (!local || local->GetString(kHubOwnerPref).empty() || mac_sync::MacSync::Get()->SyncedAccountsKnown()) return true;
+  mac_sync::MacSync::Get()->LearnSyncedAccounts();  // (a Hub turned on before anything else asked)
+  return false;
+#else
+  return true;
+#endif
+}
+
 std::set<std::string> PhoneSync::ExcludedFolders() const {
   std::set<std::string> out = held_folders_;
   auto* manager = g_browser_process ? g_browser_process->profile_manager() : nullptr;
+  // The Hub is its account's: a Profile that holds another account's library is not the Hub's to read or to write, however it came to be here.
+  for (const std::string& folder : FoldersOfAnotherAccount()) out.insert(folder);
   for (const std::string& folder : crescent::hub_link::HeldByState(hub_link_state_)) out.insert(folder);
   if ((held_unreadable_ || link_unreadable_) && manager) {
     // Every Profile folder of the browser that profiles.json does not name (not linked, not published before) is held until the lists can be read.
@@ -847,7 +971,7 @@ base::FilePath ShareFile() {
 void ShareStore::EnsureLoaded() {
   if (state_.loaded() || loading_) return;
   loading_ = true;
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
   system_name_ = ComputerName();
 #endif
   runner_->PostTaskAndReplyWithResult(FROM_HERE, base::BindOnce(&ReadSyncFile, ShareFile()), base::BindOnce(&ShareStore::OnRead, weak_.GetWeakPtr()));
@@ -989,7 +1113,7 @@ void PhoneSync::AskCompaction() {
 // when each file was found unnamed): the host only says when, with the pure schedule of phone_sync_collect.h (FileSweepClock). Nothing is sent to the Hub's tree, and what is traced is counts.
 void PhoneSync::CheckFileSweep() {
   const int64_t now = (base::TimeTicks::Now() - base::TimeTicks()).InSeconds();
-  if (!file_sweep_.Due(now, view_.kind == View::Kind::kOn && holder_, move_hold_)) {
+  if (!file_sweep_.Due(now, view_.kind == View::Kind::kOn && holder_, Resting())) {
     return;
   }
   const uint64_t generation = file_sweep_.Asked();
@@ -1052,11 +1176,11 @@ bool PhoneSync::EnsureRemovalLedger() {
 }
 
 void PhoneSync::PublishTick() {
-  if (view_.kind == View::Kind::kOn && holder_ && (held_unreadable_ || link_unreadable_) && !move_hold_ && !profile_folders_loading_ && base::TimeTicks::Now() >= next_held_retry_) {
+  if (view_.kind == View::Kind::kOn && holder_ && (held_unreadable_ || link_unreadable_) && !Resting() && !profile_folders_loading_ && base::TimeTicks::Now() >= next_held_retry_) {
     next_held_retry_ = base::TimeTicks::Now() + base::Seconds(30);
     LoadProfileFolders(/*held_only=*/true);  // (a list of held folders that could not be read is read again: until it is, the folders this Hub does not know stay out)
   }
-  if (view_.kind != View::Kind::kOn || !holder_ || !profile_folders_loaded_ || move_hold_) {
+  if (view_.kind != View::Kind::kOn || !holder_ || !profile_folders_loaded_ || Resting() || !OwnershipKnown()) {
     return;
   }
   // A link step whose answer never came (a Profile load or a pref commit that was lost) is given up on: its job stays held, and is tried again in half a minute. Its late answer, if it comes, is dropped.
@@ -1140,7 +1264,7 @@ void PhoneSync::PublishTick() {
 }
 
 void PhoneSync::PrepareLibraryWindow([[maybe_unused]] const std::set<std::string>& excluded) {
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
   auto* manager = g_browser_process ? g_browser_process->profile_manager() : nullptr;
   if (!manager || window_step_ || ProfilePicker::IsFirstRunOpen() || BrowserIsQuitting()) return;
   for (const ProfileAttributesEntry* entry : manager->GetProfileAttributesStorage().GetAllProfilesAttributes()) {
@@ -1330,7 +1454,7 @@ void PhoneSync::PostSend(crescent::sync::PublishSnapshot snapshot, base::OnceCal
   SetOpenTabFields(ShareStore::Get()->settings(), &snapshot);
   // What the record may say was sent is on disk first: a pin, Space or folder the record names and the next start lacks reads as removed (publisher.h: PublishSnapshot::pins_kept).
   FlushPinSync();
-  CommitProfilePrefs(base::BindOnce(&PhoneSync::SendCommitted, weak_factory_.GetWeakPtr(), hub_generation_, std::move(snapshot), std::move(done)));
+  CommitProfilePrefs(base::BindOnce(&PhoneSync::SendCommitted, weak_factory_.GetWeakPtr(), claim_gate_.generation(), std::move(snapshot), std::move(done)));
 }
 
 void PhoneSync::SendCommitted(uint64_t hub_generation, crescent::sync::PublishSnapshot snapshot, base::OnceCallback<void(PublishOutcome)> done, std::set<std::string> unwritten_profiles) {
@@ -1349,7 +1473,7 @@ void PhoneSync::SendCommitted(uint64_t hub_generation, crescent::sync::PublishSn
         },
         std::move(done));
   }
-  if (!holder_ || hub_generation != hub_generation_) {  // the Hub this send was for has stopped meanwhile
+  if (!holder_ || !claim_gate_.MaySend(hub_generation)) {  // the Hub this send was for has stopped meanwhile, or was looked into for an account
     PublishOutcome stopped;
     stopped.error = "NOT_RUNNING";
     std::move(done).Run(std::move(stopped));
@@ -1400,6 +1524,9 @@ void PhoneSync::SendCommitted(uint64_t hub_generation, crescent::sync::PublishSn
 }
 
 void PhoneSync::NoteProfilesSeen(const std::map<std::string, std::string>& seen) {
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
+  if (view_.recovery_kit_saved) mac_sync::MacSync::Get()->NoteHubRead(seen);  // (a Hub nobody has finished setting up is nobody's library yet: it can still be released)
+#endif
   bool changed = NoteProfileFolders(&profile_folders_, seen);
   for (const auto& [id, folder] : seen) changed = profiles_present_.insert(id).second || changed;  // a Profile that is read is present
   if (changed) SaveProfileFolders();
@@ -1483,10 +1610,10 @@ void PhoneSync::RegenerateProfileIds(const std::set<std::string>& profile_ids) {
 }
 
 void PhoneSync::ApplyRound() {
-  if (view_.kind != View::Kind::kOn || !holder_ || !node_ids_loaded_ || !ShareStore::Get()->loaded() || move_hold_) {
+  if (view_.kind != View::Kind::kOn || !holder_ || !node_ids_loaded_ || !ShareStore::Get()->loaded() || Resting()) {
     return;
   }
-  if (!profile_folders_loaded_) {
+  if (!profile_folders_loaded_ || !OwnershipKnown()) {
     apply_again_ = true;  // the folders kept out of it are not known yet: the look that finds them read makes the round
     return;
   }
@@ -1536,13 +1663,14 @@ void PhoneSync::ApplyRound() {
             }
             return read;
           },
-          holder_.get(), hub_generation_, Directory().AppendASCII(kPublishedFile)),
+          holder_.get(), claim_gate_.generation(), Directory().AppendASCII(kPublishedFile)),
       base::BindOnce(&PhoneSync::OnApplyRead, weak_factory_.GetWeakPtr()));
 }
 
 void PhoneSync::RescueRound() {
   // Not while a round's record is waiting for the Profiles' files (record_commit_pending_): it would read the record from before that round (the commit asks again when it is written).
-  if (view_.kind != View::Kind::kOn || !holder_ || !mass_removal::RescueMayStart(rescue_running_, record_commit_pending_) || move_hold_ || !profile_folders_loaded_ || base::TimeTicks::Now() < rescue_next_) return;
+  // Nor while the Hub is looked into for an account: nothing may be written to it then (the round after it asks again).
+  if (view_.kind != View::Kind::kOn || !holder_ || !mass_removal::RescueMayStart(rescue_running_, record_commit_pending_) || move_hold_ || claim_gate_.resting() || !profile_folders_loaded_ || base::TimeTicks::Now() < rescue_next_) return;
   rescue_next_ = base::TimeTicks::Now() + base::Seconds(mass_removal::kRescueThrottleSeconds);  // (not after every look: the orphans wait a minute anyway)
   // The Profiles this computer holds NOW: loaded, with the id the Hub knows them by, in the folder it was published from. A Profile that was let go of or deleted (profile_folders_ remembers them) is not
   // this computer's to rescue anything for.
@@ -1602,11 +1730,15 @@ void PhoneSync::OnApplyRead(ApplyRead read) {
   if (view_.kind != View::Kind::kOn || !holder_) {
     return;
   }
+  if (claim_gate_.resting()) {
+    apply_again_ = true;  // (nothing of it is written while the Hub is looked into)
+    return;
+  }
   // The sidebar's "On your other computers" shows what the Hub's tree says the other devices have open, whatever this round does to the browser (crescent/other_computers_policy.h). The
   // membership of EVERY completed read of this Hub is applied, whether or not the tree can be applied below (the tree could not be read, or a Space is being moved): a membership that could not
   // be read hides the rows. The rows are kept as read; they are projected through node_ids_ when this round ends, AFTER it has adopted the Hub's Spaces (a Space made now is mapped by then).
   const crescent::other_computers::FeedUpdate feed_update =
-      crescent::other_computers::FeedUpdateOf(read.hub_generation == hub_generation_, read.tree_read, space_moves_.empty());
+      crescent::other_computers::FeedUpdateOf(read.hub_generation == claim_gate_.generation(), read.tree_read, space_moves_.empty());
   base::ScopedClosureRunner project_other_computers;
   switch (feed_update) {
     case crescent::other_computers::FeedUpdate::kNothing:
@@ -1753,7 +1885,7 @@ void PhoneSync::OnApplyRead(ApplyRead read) {
     }
     std::vector<std::string> lines;
     for (const auto& [profile, count] : crescent::mac_sync::UpdateUnplaced(&unplaced_rounds_, crescent::mac_sync::CountUnplaced(skipped))) {
-      lines.push_back(crescent::mac_sync::UnplacedText(mass_removal::NameIn(snapshot, profile), count, "your phones or other Macs"));
+      lines.push_back(crescent::mac_sync::UnplacedText(mass_removal::NameIn(snapshot, profile), count, kOtherDevices));
     }
     if (lines != view_.unplaced) {
       view_.unplaced = std::move(lines);
@@ -1803,11 +1935,22 @@ void PhoneSync::OnApplyRead(ApplyRead read) {
     // person having deleted them and trashes on every device. When the browser was changed here, the Profiles are committed first and the record is written when they are.
     const uint64_t generation = ++commit_generation_;
     auto write = base::BindOnce(
-        [](base::WeakPtr<PhoneSync> self, uint64_t generation, base::FilePath file, std::string text, std::set<std::string> unwritten) {
+        [](base::WeakPtr<PhoneSync> self, uint64_t generation, uint64_t read_from, base::FilePath file, std::string text, std::set<std::string> unwritten) {
           if (!self || self->commit_generation_ != generation) {
             return;  // (the watchdog let go of this commit: a record written now would go over what was written since)
           }
-          if (!unwritten.empty()) {
+          // The vault this record was planned from may have been looked into for an account, or set aside and a new one made, while the Profiles were being written: a record of
+          // the old one in the new one would say its Profiles were sent already, and they never would be.
+          const hub_claim::Record judged = hub_claim::JudgeRecordWrite(self->claim_gate_, read_from, unwritten.empty());
+          if (judged == hub_claim::Record::kOtherHub) {
+            self->prefs_unverified_ = !unwritten.empty();
+            ++self->commit_generation_;
+            self->record_commit_pending_ = false;
+            self->apply_again_ = true;
+            self->DrainRecordOps();
+            return;
+          }
+          if (judged == hub_claim::Record::kNotOnDisk) {
             // The record must not name what the Profiles' files lack. The hold is let go of without it: the next round plans the same actions and finds them made.
             LOG(WARNING) << "phone sync: what a phone changed could not be written; the record stays as it was";
             self->prefs_unverified_ = true;
@@ -1832,7 +1975,7 @@ void PhoneSync::OnApplyRead(ApplyRead read) {
             if (self->apply_again_) base::SequencedTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE, base::BindOnce(&PhoneSync::ApplyRound, self));
           }
         },
-        weak_factory_.GetWeakPtr(), generation, Directory().AppendASCII(kPublishedFile), record);
+        weak_factory_.GetWeakPtr(), generation, claim_gate_.generation(), Directory().AppendASCII(kPublishedFile), record);
     if (commit_first) {
       record_commit_pending_ = true;  // nothing reads or writes the record, or plans another round, until it is written
       // If a Profile's commit never answers (it went away meanwhile) the hold is let go of after 20 s, without the record: the next round plans the same actions and finds them made.
@@ -1949,7 +2092,7 @@ void PhoneSync::DrainRecordOps() {
     return;
   }
   draining_ = true;
-  while (!record_ops_.empty() && !RecordBusy()) {
+  while (!claim_gate_.resting() && !record_ops_.empty() && !RecordBusy()) {
     base::OnceClosure op = std::move(record_ops_.front());
     record_ops_.pop_front();
     record_op_running_ = true;
@@ -1968,6 +2111,18 @@ void PhoneSync::FinishRecordOp() {
                        if (self->apply_again_ && !self->RecordBusy() && !self->applying_) self->ApplyRound();
                      },
                      weak_factory_.GetWeakPtr()));
+}
+
+void PhoneSync::CopyPairingCode() {
+  if (view_.pairing_url.empty()) return;
+  code_copy_.Write(base::UTF8ToUTF16(view_.pairing_url));
+  copied_code_ = view_.pairing_url;
+  Tell(u"Code copied. Paste it on the other PC.");
+}
+
+void PhoneSync::RemoveEndedCode() {
+  if (copied_code_.empty() || view_.pairing_url == copied_code_) return;
+  if (code_copy_.Remove()) copied_code_.clear();  // (a clipboard another program has just then is asked for again at the next look)
 }
 
 void PhoneSync::Tell(const std::u16string& message) {
@@ -2678,7 +2833,7 @@ void PhoneSync::RetryReconcile() {
 }
 
 void PhoneSync::ReconcileTick() {
-  if (shut_down_ || reconciled_ || move_hold_) {
+  if (shut_down_ || reconciled_ || Resting()) {
     return;
   }
   if (reconcile_countdown_ > 0) {
@@ -2881,21 +3036,21 @@ void PhoneSync::ReconcileDeletedProfiles() {
 void PhoneSync::QueueSendOwed(bool something_to_send_from) {
   if (send_owed_ && something_to_send_from && !send_op_queued_ && view_.kind == View::Kind::kOn && holder_) {
     send_op_queued_ = true;
-    RunRecordOp(base::BindOnce(&PhoneSync::SendOp, weak_factory_.GetWeakPtr(), 0, 0, SendDone()));
+    RunRecordOp(base::BindOnce(&PhoneSync::SendOp, weak_factory_.GetWeakPtr(), 0, 0, base::FilePath(), SendDone()));
   }
 }
 
-void PhoneSync::SendBeforeDeletion(SendDone done) {
-  SyncStepBeforeDelete(std::move(done), 0);
+void PhoneSync::SendBeforeDeletion(base::FilePath deleted, SendDone done) {
+  SyncStepBeforeDelete(std::move(deleted), std::move(done), 0);
 }
 
 // What phone sync is at the delete (profile_delete_policy.h: SyncStateBeforeDelete): off is silent, running sends, starting is waited for, one that did not start is a send that failed.
-void PhoneSync::SyncStepBeforeDelete(SendDone done, int waits) {
+void PhoneSync::SyncStepBeforeDelete(base::FilePath deleted, SendDone done, int waits) {
   runner_->PostTaskAndReplyWithResult(FROM_HERE, base::BindOnce([](base::FilePath file) { return base::PathExists(file); }, Directory().AppendASCII(kEnabledFile)),
-                                      base::BindOnce(&PhoneSync::OnTurnedOn, weak_factory_.GetWeakPtr(), std::move(done), waits));
+                                      base::BindOnce(&PhoneSync::OnTurnedOn, weak_factory_.GetWeakPtr(), std::move(deleted), std::move(done), waits));
 }
 
-void PhoneSync::OnTurnedOn(SendDone done, int waits, bool turned_on) {
+void PhoneSync::OnTurnedOn(base::FilePath deleted, SendDone done, int waits, bool turned_on) {
   // The line that says the delete is waiting for phone sync goes as soon as the wait is over, however it ends (a send, a failed one, or phone sync off).
   const std::u16string waiting = u"Waiting for phone sync to start before the Profile is deleted…";
   const SyncView view = view_.kind == View::Kind::kOn ? SyncView::kOn : view_.kind == View::Kind::kStarting ? SyncView::kStarting : view_.kind == View::Kind::kError ? SyncView::kError : SyncView::kOff;
@@ -2913,7 +3068,7 @@ void PhoneSync::OnTurnedOn(SendDone done, int waits, bool turned_on) {
         std::move(done).Run(BeforeDelete::kGoOnBehind, "NOT_RUNNING");
         return;
       }
-      RunRecordOp(base::BindOnce(&PhoneSync::SendOp, weak_factory_.GetWeakPtr(), 0, 0, std::move(done)));
+      RunRecordOp(base::BindOnce(&PhoneSync::SendOp, weak_factory_.GetWeakPtr(), 0, 0, std::move(deleted), std::move(done)));
       return;
     case SyncBeforeDelete::kBehind:
       // Turned on and not running (it did not start, or took too long): the same as a send that failed.
@@ -2924,13 +3079,14 @@ void PhoneSync::OnTurnedOn(SendDone done, int waits, bool turned_on) {
         Tell(waiting);
       }
       base::SequencedTaskRunner::GetCurrentDefault()->PostDelayedTask(
-          FROM_HERE, base::BindOnce(&PhoneSync::SyncStepBeforeDelete, weak_factory_.GetWeakPtr(), std::move(done), waits + 1), base::Milliseconds(kStartWaitMs));
+          FROM_HERE, base::BindOnce(&PhoneSync::SyncStepBeforeDelete, weak_factory_.GetWeakPtr(), std::move(deleted), std::move(done), waits + 1), base::Milliseconds(kStartWaitMs));
       return;
   }
 }
 
 // One pass of a send that does not wait for the gate: the browser's state as it is now, the passes the publisher needs (the Hub may not take every op at once), a few tries.
-void PhoneSync::SendOp(int tries, int pass, SendDone done) {
+// `deleted`: the Profile this send is made before the delete of; empty otherwise.
+void PhoneSync::SendOp(int tries, int pass, base::FilePath deleted, SendDone done) {
   if (!done) {
     send_op_queued_ = false;
   }
@@ -2938,10 +3094,10 @@ void PhoneSync::SendOp(int tries, int pass, SendDone done) {
     if (done) std::move(done).Run(what, error);
     FinishRecordOp();
   };
-  // No snapshot while a Space is being moved: this waits (it is not a try that failed).
-  if (!space_moves_.empty()) {
+  // No snapshot while a Space is being moved, or while the Hub is looked into for an account: this waits (it is not a try that failed).
+  if (!space_moves_.empty() || claim_gate_.resting()) {
     send_op_queued_ = send_op_queued_ || !done;
-    base::SequencedTaskRunner::GetCurrentDefault()->PostDelayedTask(FROM_HERE, base::BindOnce(&PhoneSync::SendOp, weak_factory_.GetWeakPtr(), tries, pass, std::move(done)), base::Seconds(1));
+    base::SequencedTaskRunner::GetCurrentDefault()->PostDelayedTask(FROM_HERE, base::BindOnce(&PhoneSync::SendOp, weak_factory_.GetWeakPtr(), tries, pass, std::move(deleted), std::move(done)), base::Seconds(1));
     return;
   }
   if (view_.kind != View::Kind::kOn || !holder_) {
@@ -2949,11 +3105,13 @@ void PhoneSync::SendOp(int tries, int pass, SendDone done) {
     finish(std::move(done), BeforeDelete::kGoOn, std::string());
     return;
   }
-  if (!profile_folders_loaded_ || !node_ids_loaded_) {
+  // A Profile whose session is still being restored is left out of the snapshot: the one to be deleted may have begun to while this send waited for its turn.
+  Profile* const going = deleted.empty() ? nullptr : g_browser_process->profile_manager()->GetProfileByPath(deleted);
+  if (!profile_folders_loaded_ || !node_ids_loaded_ || !OwnershipKnown() || (going && crescent::ProfileIsRestoring(going))) {
     // Not ready: counts as a try that did not go through.
     const BeforeDelete next = AfterSendBeforeDelete(true, "NOT_READY", tries + 1);
     if (next == BeforeDelete::kTryAgain) {
-      base::SequencedTaskRunner::GetCurrentDefault()->PostDelayedTask(FROM_HERE, base::BindOnce(&PhoneSync::SendOp, weak_factory_.GetWeakPtr(), tries + 1, 0, std::move(done)), base::Seconds(1));
+      base::SequencedTaskRunner::GetCurrentDefault()->PostDelayedTask(FROM_HERE, base::BindOnce(&PhoneSync::SendOp, weak_factory_.GetWeakPtr(), tries + 1, 0, std::move(deleted), std::move(done)), base::Seconds(1));
       return;
     }
     finish(std::move(done), next, "NOT_READY");
@@ -2970,10 +3128,10 @@ void PhoneSync::SendOp(int tries, int pass, SendDone done) {
     finish(std::move(done), rule.before_delete, "NO_WINDOW");
     return;
   }
-  PostSend(std::move(snapshot), base::BindOnce(&PhoneSync::OnSendOp, weak_factory_.GetWeakPtr(), tries, pass, std::move(done)));
+  PostSend(std::move(snapshot), base::BindOnce(&PhoneSync::OnSendOp, weak_factory_.GetWeakPtr(), tries, pass, std::move(deleted), std::move(done)));
 }
 
-void PhoneSync::OnSendOp(int tries, int pass, SendDone done, PublishOutcome outcome) {
+void PhoneSync::OnSendOp(int tries, int pass, base::FilePath deleted, SendDone done, PublishOutcome outcome) {
   AfterSend(outcome);
   auto finish = [this](SendDone done, BeforeDelete what, const std::string& error) {
     if (done) std::move(done).Run(what, error);
@@ -2988,7 +3146,7 @@ void PhoneSync::OnSendOp(int tries, int pass, SendDone done, PublishOutcome outc
   }
   if (outcome.error.empty()) {
     if (outcome.ops > 0 && pass + 1 < crescent::phone_sync::PublishGate::kPasses) {
-      SendOp(tries, pass + 1, std::move(done));  // the Hub may not have taken every op: another pass says
+      SendOp(tries, pass + 1, std::move(deleted), std::move(done));  // the Hub may not have taken every op: another pass says
       return;
     }
     send_owed_ = false;
@@ -2997,7 +3155,7 @@ void PhoneSync::OnSendOp(int tries, int pass, SendDone done, PublishOutcome outc
   }
   const BeforeDelete next = AfterSendBeforeDelete(true, outcome.error, tries + 1);
   if (next == BeforeDelete::kTryAgain) {
-    base::SequencedTaskRunner::GetCurrentDefault()->PostDelayedTask(FROM_HERE, base::BindOnce(&PhoneSync::SendOp, weak_factory_.GetWeakPtr(), tries + 1, 0, std::move(done)), base::Seconds(1));
+    base::SequencedTaskRunner::GetCurrentDefault()->PostDelayedTask(FROM_HERE, base::BindOnce(&PhoneSync::SendOp, weak_factory_.GetWeakPtr(), tries + 1, 0, std::move(deleted), std::move(done)), base::Seconds(1));
     return;
   }
   finish(std::move(done), next, outcome.error);
@@ -3157,10 +3315,77 @@ void PhoneSync::RefreshBonjour() {
           weak_factory_.GetWeakPtr()));
 }
 
+void PhoneSync::WatchNetwork(bool watch) {
+  if (watch == watching_network_) return;
+  watching_network_ = watch;
+  if (watch) {
+    net::NetworkChangeNotifier::AddNetworkChangeObserver(this);
+    base::PowerMonitor::GetInstance()->AddPowerSuspendObserver(this);
+    bonjour_retry_.Start(FROM_HERE, base::Minutes(5), base::BindRepeating(&PhoneSync::RetryBonjour, base::Unretained(this)));
+    return;
+  }
+  net::NetworkChangeNotifier::RemoveNetworkChangeObserver(this);
+  base::PowerMonitor::GetInstance()->RemovePowerSuspendObserver(this);
+  bonjour_retry_.Stop();
+}
+
+void PhoneSync::RetryBonjour() {
+  if (!holder_ || view_.kind != View::Kind::kOn) return;
+  runner_->PostTask(FROM_HERE, base::BindOnce(
+                                   [](Holder* holder) {
+                                     if (holder->service) holder->service->RetryBonjour();
+                                   },
+                                   holder_.get()));
+}
+
+void PhoneSync::OnNetworkChanged(net::NetworkChangeNotifier::ConnectionType type) {
+  ForgetFirewall();
+  if (type == net::NetworkChangeNotifier::CONNECTION_NONE) return;
+  CheckFirewall();
+  RetryBonjour();
+}
+
+void PhoneSync::OnResume() {
+  RetryBonjour();
+}
+
 void PhoneSync::Refresh() {
   if (view_.kind == View::Kind::kOn) {
     RefreshStatus();
+    CheckFirewall();
   }
+}
+
+void PhoneSync::CheckFirewall() {
+#if BUILDFLAG(IS_WIN)
+  if (view_.kind != View::Kind::kOn || SyncQaRun(kQaSwitch)) {  // (a test run listens on this computer only)
+    return;
+  }
+  base::ThreadPool::CreateCOMSTATaskRunner({base::MayBlock(), base::TaskPriority::USER_VISIBLE, base::TaskShutdownBehavior::CONTINUE_ON_SHUTDOWN})
+      ->PostTaskAndReplyWithResult(FROM_HERE, base::BindOnce(&firewall::CheckHub, view_.port),
+                                   base::BindOnce(
+                                       [](base::WeakPtr<PhoneSync> self, uint64_t number, firewall::Verdict verdict) {
+                                         if (!self || self->view_.kind != View::Kind::kOn || !self->firewall_gate_.Current(number)) {
+                                           return;
+                                         }
+                                         std::u16string line = firewall::Line(verdict);
+                                         if (self->view_.firewall != line) {
+                                           self->view_.firewall = std::move(line);
+                                           self->Notify();
+                                         }
+                                       },
+                                       weak_factory_.GetWeakPtr(), firewall_gate_.Begin()));
+#endif
+}
+
+// The Hub or the network is another now: what was read of the firewall no longer says anything, and is not shown until it has been read again.
+void PhoneSync::ForgetFirewall() {
+#if BUILDFLAG(IS_WIN)
+  firewall_gate_.Changed();
+  if (view_.firewall.empty()) return;
+  view_.firewall.clear();
+  Notify();
+#endif
 }
 
 void PhoneSync::RefreshStatus() {
@@ -3272,7 +3497,11 @@ void PhoneSync::OnEvent(const std::string& kind, const std::string& json) {
   if (kind == "pairing" && link_state_ == LinkState::kWaiting) {
     // A request on the code made for a device of the same account (MintLinkCode; the Hub binds the code to the first device that uses it): the person is asked, in a window that opens by itself.
     if (std::optional<Request> request = ParseRequest(json)) {
-      if (!cloud::CloudAccount::SignedInProfilesShareOneAccount()) {
+      bool one_account = cloud::CloudAccount::SignedInProfilesShareOneAccount();
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
+      one_account = one_account || (QaTwoBrowserHub() && cloud::CloudAccount::SignedInPaths().empty());  // (a test run: nobody is signed in at all)
+#endif
+      if (!one_account) {
         // A Profile of another account signed in since the code was made: the Hub is the whole browser's, so this phone is not let in without the person. (Two Profiles signed in to the same account are fine.)
         ClearLink();
         view_.message = u"A phone signed in to your Crescent account asked to join, but a Profile here is signed in to another Crescent Cloud account. Sign out of Crescent Cloud in that Profile (nothing is deleted), then try again on the phone.";
@@ -3324,7 +3553,7 @@ void PhoneSync::OnEvent(const std::string& kind, const std::string& json) {
 }
 
 void PhoneSync::NewPairingCode() {
-  if (view_.kind != View::Kind::kOn) {
+  if (view_.kind != View::Kind::kOn || claim_gate_.resting()) {
     return;
   }
   // The Hub has one code at a time: the person's replaces a link code, and what is still on its way for that one changes nothing.
@@ -3388,7 +3617,7 @@ void PhoneSync::CheckPairingExpiry() {
 }
 
 void PhoneSync::MintLinkCode(const std::string& phone_name, base::OnceCallback<void(uint64_t, std::optional<std::string>)> done) {
-  if (view_.kind != View::Kind::kOn || !PersonCodeIdle() || link_state_ != LinkState::kNone || move_hold_) {
+  if (view_.kind != View::Kind::kOn || !PersonCodeIdle() || link_state_ != LinkState::kNone || Resting()) {
     std::move(done).Run(0, std::nullopt);
     return;
   }
@@ -3464,14 +3693,12 @@ void PhoneSync::WithdrawLinkRequest() {
 }
 
 namespace {
-// Tests with two browsers on one computer cannot press the window's buttons: --crescent-join-prompt-qa=allow (or deny) answers it a second after it opens. Like the other QA switches, never in an
-// official (release) build, and only with --use-mock-keychain, under which no vault made with the real Keychain opens.
+// Tests with two browsers on one computer have no hand to press the window's buttons: --crescent-join-prompt-qa=allow (or deny) answers it a moment after it opens. On Windows the window is made as always and
+// its own button is pressed, and the trace says whether that could be done; on a Mac the answer is given without the window. Like the other QA switches, never in an official (release) build, and only with
+// --use-mock-keychain, under which no vault made with the real Keychain opens.
 std::optional<bool> QaJoinAnswer() {
-#if !defined(OFFICIAL_BUILD)
-  const base::CommandLine& command = *base::CommandLine::ForCurrentProcess();
-  if (command.HasSwitch("use-mock-keychain") && command.HasSwitch("crescent-join-prompt-qa")) return command.GetSwitchValueASCII("crescent-join-prompt-qa") == "allow";
-#endif
-  return std::nullopt;
+  if (!SyncQaRun("crescent-join-prompt-qa")) return std::nullopt;
+  return base::CommandLine::ForCurrentProcess()->GetSwitchValueASCII("crescent-join-prompt-qa") == "allow";
 }
 }  // namespace
 
@@ -3479,17 +3706,29 @@ void PhoneSync::UpdateJoinPrompt() {
   const std::string wanted = link_state_ == LinkState::kAsking && view_.request && !shut_down_ ? view_.request->id : std::string();
   if (wanted == prompt_shown_) return;
   prompt_shown_ = wanted;
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
   CloseJoinPrompt();
 #endif
   if (wanted.empty()) return;
-  if (const std::optional<bool> qa = QaJoinAnswer()) {
-    base::SingleThreadTaskRunner::GetCurrentDefault()->PostDelayedTask(FROM_HERE, base::BindOnce(&PhoneSync::AnswerJoinPrompt, weak_factory_.GetWeakPtr(), wanted, *qa), base::Seconds(1));
-  }
+  const std::optional<bool> qa = QaJoinAnswer();
+#if !BUILDFLAG(IS_WIN)
+  if (qa) base::SingleThreadTaskRunner::GetCurrentDefault()->PostDelayedTask(FROM_HERE, base::BindOnce(&PhoneSync::AnswerJoinPrompt, weak_factory_.GetWeakPtr(), wanted, *qa), base::Seconds(1));
+#endif
   const AskToJoin ask = AskToJoinText(*view_.request);
   auto answer = base::BindOnce(&PhoneSync::AnswerJoinPrompt, weak_factory_.GetWeakPtr(), wanted);
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
   ShowJoinPrompt(ask.title, ask.text, std::move(answer));
+#if BUILDFLAG(IS_WIN)
+  if (qa) {
+    // (Two seconds: a dialog takes no press in the first moment it is on screen.)
+    base::SingleThreadTaskRunner::GetCurrentDefault()->PostDelayedTask(FROM_HERE, base::BindOnce(
+                                                                           [](base::WeakPtr<PhoneSync> self, std::string id, bool allow) {
+                                                                             if (!self || self->prompt_shown_ != id) return;
+                                                                             self->Qa(base::DictValue().Set("event", "join-prompt").Set("made", PressJoinPromptButton(allow) ? 1 : 0));
+                                                                           },
+                                                                           weak_factory_.GetWeakPtr(), wanted, *qa), base::Seconds(2));
+  }
+#endif
 #else
   chrome::ShowQuestionMessageBoxAsync(gfx::NativeWindow(), ask.title, ask.text + u"\n\nAllow it?",
                                       base::BindOnce([](base::OnceCallback<void(bool)> answer, chrome::MessageBoxResult result) {
@@ -3504,6 +3743,131 @@ void PhoneSync::AnswerJoinPrompt(std::string id, bool allow) {
   if (allow) Approve();
   else Deny();
 }
+
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
+// ---- The Hub of a test with two browsers (phone_sync_qa.h) ----
+
+void PhoneSync::StartQaHub() {
+  if (qa_hub_timer_.IsRunning() || !QaTwoBrowserHub() || !SyncQaRun(kQaEditsSwitch)) return;
+  qa_hub_timer_.Start(FROM_HERE, base::Seconds(1), base::BindRepeating(&PhoneSync::QaHubStep, base::Unretained(this)));
+}
+
+void PhoneSync::QaHubStep() {
+  if (shut_down_ || qa_hub_reading_) return;
+  if (view_.kind == View::Kind::kOn && holder_ && !labelling_.empty()) RefreshStatus();  // (nothing here opens Settings, which would look for the new device's name)
+  qa_hub_reading_ = true;
+  runner_->PostTaskAndReplyWithResult(
+      FROM_HERE,
+      base::BindOnce(
+          [](base::FilePath file) {
+            std::string text;
+            if (!base::ReadFileToString(file, &text) || !base::DeleteFile(file)) return std::string();
+            return text;
+          },
+          SyncQaFile(kQaEditsSwitch, "hub-edits.json")),
+      base::BindOnce(&PhoneSync::OnQaHubEdits, weak_factory_.GetWeakPtr()));
+}
+
+void PhoneSync::OnQaHubEdits(std::string text) {
+  qa_hub_reading_ = false;
+  if (shut_down_) return;
+  if (std::optional<base::Value> read = base::JSONReader::Read(text, base::JSON_PARSE_RFC); read && read->is_list()) {
+    for (base::Value& edit : read->GetList()) qa_hub_edits_.Append(std::move(edit));
+  }
+  // In order: one that cannot be made yet holds the rest back until the next look.
+  while (!qa_hub_edits_.empty()) {
+    const base::DictValue* edit = qa_hub_edits_[0].GetIfDict();
+    if (edit && !MakeQaHubEdit(*edit)) break;
+    qa_hub_edits_.erase(qa_hub_edits_.begin());
+  }
+  WriteQaHubState();
+}
+
+// False: it cannot be made yet.
+bool PhoneSync::MakeQaHubEdit(const base::DictValue& edit) {
+  const auto text = [&edit](const char* key) {
+    const std::string* value = edit.FindString(key);
+    return value ? *value : std::string();
+  };
+  const std::string op = text("op");
+  if (op == "turn-on") {
+    if (view_.kind == View::Kind::kOff) TurnOn();
+    return true;
+  }
+  if (view_.kind != View::Kind::kOn || !holder_) return false;
+  if (op == "answer") {
+    // What the person does in Settings with a held removal.
+    for (const mass_removal::Held& held : std::vector<mass_removal::Held>(view_.held)) {
+      if (held.profile == text("profile")) AnswerHeld(held, edit.FindBool("remove").value_or(false));
+    }
+    return true;
+  }
+  if (op == "new-profile") {
+    ProfileManager::CreateMultiProfileAsync(u"QA second Profile", profiles::GetPlaceholderAvatarIndex(), /*is_hidden=*/false, base::BindOnce([](Profile* profile) {
+      if (profile) profiles::OpenBrowserWindowForProfile(base::DoNothing(), /*always_create=*/false, /*is_new_profile=*/false, /*open_command_line_urls=*/false, profile);
+    }));
+    return true;
+  }
+  if (op == "confirm-kit") {
+    if (!view_.kit.empty()) ConfirmKit();
+    return true;
+  }
+  if (!view_.kit.empty()) return false;
+  if (op == "pair") {
+    MintLinkCode("Test computer", base::BindOnce(
+                                      [](base::WeakPtr<PhoneSync> self, uint64_t, std::optional<std::string> url) {
+                                        if (self && url) self->QaSecret(base::DictValue().Set("event", "pairing-url").Set("url", *url));
+                                      },
+                                      weak_factory_.GetWeakPtr()));
+    return true;
+  }
+  // A change to the library, made when nothing else reads or writes it.
+  if (!profile_folders_loaded_ || !node_ids_loaded_ || applying_ || record_commit_pending_) return false;
+  const std::set<std::string> excluded = ExcludedFolders();
+  std::map<std::string, std::string> seen;
+  const crescent::sync::PublishSnapshot snapshot = CollectPublishSnapshot(&seen, &node_ids_, nullptr, &excluded);
+  crescent::sync::ApplyAction action = QaEditAction(edit);
+  // In the Profile the change names, else the first.
+  for (const auto& node : snapshot.nodes) {
+    if (action.profile.empty() && node.type == "profile") action.profile = node.id;
+  }
+  if (action.profile.empty()) return false;
+  crescent::sync::ApplyPlan plan;
+  plan.actions.push_back(std::move(action));
+  size_t refused = 0;
+  const std::vector<bool> done = ApplyToBrowser(plan, snapshot, &node_ids_, &excluded, &refused, nullptr, static_cast<size_t>(-1), removals::Why::kPersonDeleted);  // (the QA edits stand for the person: a removal is a deletion with a marker)
+  if (std::find(done.begin(), done.end(), true) != done.end()) FlushPinSync();
+  else LOG(WARNING) << "phone sync QA: a change could not be made: " << op;
+  SaveNodeIds();
+  return true;
+}
+
+void PhoneSync::WriteQaHubState() {
+  if (!base::CommandLine::ForCurrentProcess()->HasSwitch(kQaStateSwitch)) return;
+  const base::FilePath file = SyncQaFile(kQaStateSwitch, "hub-state.json");
+  if (file.empty() || view_.kind != View::Kind::kOn || !profile_folders_loaded_ || !node_ids_loaded_ || applying_ || record_commit_pending_) return;
+  const std::set<std::string> excluded = ExcludedFolders();
+  std::map<std::string, std::string> seen;
+  const crescent::sync::PublishSnapshot snapshot = CollectPublishSnapshot(&seen, &node_ids_, nullptr, &excluded);
+  base::ListValue nodes;
+  for (const auto& node : snapshot.nodes) {
+    if (!IsQaTracedNode(node.type)) continue;
+    nodes.Append(base::DictValue().Set("id", node.id).Set("type", node.type).Set("parent", node.parent).Set("name", node.name).Set("url", node.url).Set("title", node.title));
+  }
+  base::ListValue devices;
+  for (const Device& device : view_.phones) devices.Append(base::DictValue().Set("name", device.name).Set("platform", device.platform));
+  base::ListValue held;
+  for (const mass_removal::Held& one : view_.held) {
+    held.Append(base::DictValue().Set("profile", one.profile).Set("removed", static_cast<int>(one.removed)));
+  }
+  std::string state = Json(base::DictValue().Set("nodes", std::move(nodes)).Set("devices", std::move(devices)).Set("held", std::move(held)));
+  if (state == qa_hub_state_) return;
+  qa_hub_state_ = state;
+  runner_->PostTask(FROM_HERE, base::BindOnce(
+                                   [](base::FilePath file, std::string state) { base::ImportantFileWriter::WriteFileAtomically(file, state, "CrescentSyncQa"); }, file,
+                                   std::move(state)));
+}
+#endif
 
 bool PhoneSync::TurnedAway(const std::string& device) const {
   const auto away = turned_away_.find(device);
@@ -3521,6 +3885,11 @@ void PhoneSync::LetTurnedAwayAsk() {
 }
 
 void PhoneSync::AutoApprove(Request request, uint64_t attempt, int tries) {
+  if (claim_gate_.resting()) {  // nobody is enrolled while the Hub is looked into: a moment later
+    base::SingleThreadTaskRunner::GetCurrentDefault()->PostDelayedTask(
+        FROM_HERE, base::BindOnce(&PhoneSync::AutoApprove, weak_factory_.GetWeakPtr(), std::move(request), attempt, tries), base::Seconds(2));
+    return;
+  }
   const std::string args = Json(base::DictValue().Set("pairingId", request.id));
   Call("approve", args, base::BindOnce(
                             [](base::WeakPtr<PhoneSync> self, Request request, uint64_t attempt, int tries, std::string answer) {
@@ -3569,7 +3938,7 @@ void PhoneSync::CancelPairing() {
 }
 
 void PhoneSync::Approve() {
-  if (!view_.request) {
+  if (!view_.request || claim_gate_.resting()) {  // (the request stays, to be allowed a moment later)
     return;
   }
   if (link_state_ == LinkState::kAsking) {
@@ -3831,30 +4200,59 @@ void PhoneSync::PublishVpnRoute(const std::string& provider, const std::string& 
 }
 
 void PhoneSync::PublishHubMac() {
-#if BUILDFLAG(IS_MAC)
-  if (view_.kind != View::Kind::kOn || hub_mac_publishing_ || !holder_) return;
-  // The Profile that hosts the Hub is the one the account is signed in on; with none signed in, or Profiles of different accounts, nothing is said (a joined Mac then does not link by itself).
-  // Two Profiles signed in to the same account: the one the account service says hosts the Hub (the first by folder name when both do).
-  if (!cloud::CloudAccount::SignedInProfilesShareOneAccount()) return;
-  auto* manager = g_browser_process->profile_manager();
-  if (!manager) return;
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
+  if (view_.kind != View::Kind::kOn || hub_mac_publishing_ || !holder_ || claim_gate_.resting()) return;
   Profile* profile = nullptr;
-  cloud::CloudAccount* account = nullptr;
-  for (const base::FilePath& path : cloud::CloudAccount::SignedInPaths(/*include_signing_out=*/false)) {
-    Profile* candidate = manager->GetProfileByPath(path);
-    auto* candidate_account = candidate ? cloud::CloudAccount::ForProfile(candidate) : nullptr;
-    if (!candidate_account || !candidate_account->IsOnboardingHost()) continue;
-    if (!profile || candidate->GetPath().BaseName().AsUTF8Unsafe() < profile->GetPath().BaseName().AsUTF8Unsafe()) {
-      profile = candidate;
-      account = candidate_account;
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
+  profile = QaHubProfile();  // (a test run, where nobody is signed in)
+#endif
+  // The Profile that hosts the Hub is the one the account is signed in on; with none signed in, or Profiles of different accounts, nothing is said (a joined Mac then does not link by itself).
+  // Two Profiles signed in to the same account: the one the account service says hosts the Hub (the first by folder name that the Hub publishes and has when both do).
+  // A Profile the Hub leaves out (another account's library, a held pair) is never named: a joined computer could not link to it.
+  std::map<std::string, std::string> hosts;  // folder -> Hub id
+  if (profile) {
+    hosts[profile->GetPath().BaseName().AsUTF8Unsafe()] = ProfileSyncIdOf(profile->GetPrefs());
+  } else {
+    if (!cloud::CloudAccount::SignedInProfilesShareOneAccount()) return;
+    auto* manager = g_browser_process->profile_manager();
+    if (!manager) return;
+    for (const base::FilePath& path : cloud::CloudAccount::SignedInPaths(/*include_signing_out=*/false)) {
+      Profile* candidate = manager->GetProfileByPath(path);
+      auto* candidate_account = candidate ? cloud::CloudAccount::ForProfile(candidate) : nullptr;
+      if (!candidate_account || !candidate_account->IsOnboardingHost()) continue;
+      hosts[candidate->GetPath().BaseName().AsUTF8Unsafe()] = ProfileSyncIdOf(candidate->GetPrefs());
     }
   }
-  if (!account) return;
-  const auto value = crescent::mac_sync::MakeHubMacValue(ProfileSyncIdOf(profile->GetPrefs()), crescent::ComputerName());
-  if (!value) return;
-  const std::string wanted = value->profile + "\n" + value->name;
-  if (wanted == hub_mac_written_) return;
+  const std::vector<std::string> candidates = crescent::mac_sync::HubMacCandidates(hosts, ExcludedFolders());
+  if (candidates.empty()) return;
+  const std::string name = crescent::ComputerName();
+  // (the first one that could be named is named already: there is nothing to look for in the tree)
+  if (const auto first = crescent::mac_sync::MakeHubMacValue(candidates.front(), name); first && first->profile + "\n" + first->name == hub_mac_written_) return;
   hub_mac_publishing_ = true;
+  // Named only once the Hub's tree has it: a Profile that has not been sent yet is one a joined computer cannot link to.
+  runner_->PostTaskAndReplyWithResult(
+      FROM_HERE,
+      base::BindOnce([](Holder* holder, std::vector<std::string> candidates) {
+        if (!holder->service) return std::string();
+        return crescent::mac_sync::HubMacProfile(candidates, crescent::sync::HubNodesOfAnswer(holder->service->Call("tree", "{}")));
+      }, holder_.get(), candidates),
+      base::BindOnce(&PhoneSync::WriteHubMac, weak_factory_.GetWeakPtr(), claim_gate_.generation(), name));
+#endif
+}
+
+void PhoneSync::WriteHubMac(uint64_t hub_generation, std::string name, std::string profile) {
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
+  if (profile.empty() || view_.kind != View::Kind::kOn || !holder_ || hub_generation != claim_gate_.generation()) {
+    hub_mac_publishing_ = false;
+    hub_mac_looks_ = 0;  // (asked again at the next look)
+    return;
+  }
+  const auto value = crescent::mac_sync::MakeHubMacValue(profile, name);
+  if (!value || value->profile + "\n" + value->name == hub_mac_written_) {
+    hub_mac_publishing_ = false;
+    return;
+  }
+  std::string wanted = value->profile + "\n" + value->name;
   Call("command",
        SettingsCommand(base::DictValue()
                            .Set("op", "collection.put")
@@ -3872,7 +4270,7 @@ void PhoneSync::PublishHubMac() {
                self->Qa(base::DictValue().Set("event", "hub-mac").Set("state", "written"));
              }
            },
-           weak_factory_.GetWeakPtr(), wanted));
+           weak_factory_.GetWeakPtr(), std::move(wanted)));
 #endif
 }
 
@@ -3943,7 +4341,7 @@ void PhoneSync::ParkUnfinishedHost(std::string relationship, base::OnceCallback<
       }, weak_factory_.GetWeakPtr(), std::move(archive), std::move(done)));
 }
 
-void PhoneSync::RetireHub(base::OnceCallback<void(bool)> done) {
+void PhoneSync::RetireHub(base::OnceCallback<void(bool)> done, std::string record) {
   if (shut_down_ || stopping_ || confirming_kit_ || view_.kind == View::Kind::kStarting || cloud::CloudAccount::HostedMoveUnderWay()) {
     std::move(done).Run(false);
     return;
@@ -3951,24 +4349,25 @@ void PhoneSync::RetireHub(base::OnceCallback<void(bool)> done) {
   base::Time::Exploded now;
   base::Time::Now().UTCExplode(&now);
   const std::string stamp = base::StringPrintf("%04d%02d%02d-%02d%02d%02d", now.year, now.month, now.day_of_month, now.hour, now.minute, now.second);
-  StopHost(Directory().DirName().AppendASCII("Crescent Retired Hub " + stamp), std::move(done), nullptr, /*retire=*/true);
+  StopHost(Directory().DirName().AppendASCII("Crescent Retired Hub " + stamp), std::move(done), nullptr, /*retire=*/true, std::move(record));
 }
 
 void PhoneSync::StopHost(base::FilePath archive, base::OnceCallback<void(bool)> done,
-                         scoped_refptr<os_crypt_async::Encryptor> encryptor, bool retire) {
+                         scoped_refptr<os_crypt_async::Encryptor> encryptor, bool retire, std::string record) {
   if (stopping_ || shut_down_) {
     if (done) std::move(done).Run(false);
     return;
   }
-  struct StopResult { bool stopped; bool complete; bool had_hub = false; };
+  struct StopResult { bool stopped; bool complete; bool had_hub = false; bool resume = false; };
   stopping_ = true;
   RemovalLedger::Get()->Unbind();  // (it is read again for whatever Hub runs next: another vault, another folder)
+  if (!archive.empty()) claim_gate_.Renew();  // the vault goes: nothing still waiting to be written for it is written (hub_claim.h)
   Holder* holder = holder_.get();
   const bool active = view_.kind == View::Kind::kOn;
   runner_->PostTaskAndReplyWithResult(
       FROM_HERE, base::BindOnce(
           [](Holder* holder, bool active, base::FilePath dir, base::FilePath archive,
-             scoped_refptr<os_crypt_async::Encryptor> encryptor, bool retire) -> StopResult {
+             scoped_refptr<os_crypt_async::Encryptor> encryptor, bool retire, std::string record) -> StopResult {
             // Only a Mac that hosted phone sync has a Hub, paired phones or a Recovery Kit to keep; a Mac that joined another Mac's Hub never did.
             const bool had_hub = archive.empty() && (base::PathExists(dir.AppendASCII("hub.sqlite")) ||
                                                      base::PathExists(dir.AppendASCII("device.sqlite")));
@@ -3976,11 +4375,13 @@ void PhoneSync::StopHost(base::FilePath archive, base::OnceCallback<void(bool)> 
               // The person gave this Hub up on purpose: a finished one too. It is only ever moved, whole; a name that exists or a folder that is a link is never touched.
               if (base::IsLink(dir) || base::PathExists(archive)) return {false, false};
               if (!base::PathExists(dir)) return {true, true};  // nothing there to move
+              const bool on = active || base::PathExists(dir.AppendASCII(kEnabledFile));
               if (holder && holder->service) {
                 holder->service->Stop();
                 holder->service.reset();  // close SQLite handles before the same-volume rename
               }
-              return {true, base::ReplaceFile(dir, archive, nullptr), true};
+              const bool moved = mac_sync::SetAsideFolder(dir, archive, record);
+              return {true, moved, true, !moved && on};
             }
             if (!archive.empty()) {
               if (base::IsLink(dir)) return {false, false};
@@ -4011,7 +4412,7 @@ void PhoneSync::StopHost(base::FilePath archive, base::OnceCallback<void(bool)> 
               holder->service.reset();  // close SQLite handles before the same-volume rename
             }
             return {true, archive.empty() || base::ReplaceFile(dir, archive, nullptr), had_hub};
-          }, holder, active, Directory(), std::move(archive), std::move(encryptor), retire),
+          }, holder, active, Directory(), std::move(archive), std::move(encryptor), retire, std::move(record)),
       base::BindOnce(
           [](base::WeakPtr<PhoneSync> self, bool retire, base::OnceCallback<void(bool)> done, StopResult result) {
             if (!self) return;
@@ -4024,6 +4425,8 @@ void PhoneSync::StopHost(base::FilePath archive, base::OnceCallback<void(bool)> 
             }
             self->pairing_expiry_.Stop();
             self->bonjour_check_.Stop();
+            self->WatchNetwork(false);
+            self->ForgetFirewall();
             self->publish_check_.Stop();
             self->purge_timer_.Stop();
             self->ClearLink();  // the Hub and its code are gone; a link starts afresh at the next Turn On
@@ -4035,9 +4438,13 @@ void PhoneSync::StopHost(base::FilePath archive, base::OnceCallback<void(bool)> 
             self->view_ = View();
             self->other_feed_->Clear();
             if (!result.complete) self->view_.message = ErrorText("SETTINGS_NOT_CLEARED");
-            else if (retire) self->view_.message = u"This Mac’s old Hub was retired. Its files are kept in the folder “Crescent Retired Hub …” in the browser’s data folder.";
+            else if (retire) self->view_.message = u"This " CRESCENT_COMPUTER "’s old Hub was retired. Its files are kept in the folder “Crescent Retired Hub …” in the browser’s data folder.";
             else self->view_.message = TurnedOffNote(result.had_hub);
             self->Notify();
+            if (result.resume) {
+              self->CarryNoteToNextStart();  // (what did not go is still said)
+              self->TurnOnQuietly();         // a file another program held kept the Hub where it was: it goes on as it was
+            }
             if (done) std::move(done).Run(result.complete);
           },
           weak_factory_.GetWeakPtr(), retire, std::move(done)));
@@ -4060,6 +4467,25 @@ void PhoneSync::SetMoveHold(bool hold) {
     apply_again_ = true;    // and what the devices did meanwhile comes in first
   }
   Notify();
+}
+
+base::ScopedClosureRunner PhoneSync::RestForClaim() {
+  claim_gate_.Rest();
+  ++link_generation_;  // a link step under way writes nothing more, and is made again afterwards
+  link_running_ = false;
+  link_due_ = true;
+  return base::ScopedClosureRunner(base::BindOnce(&PhoneSync::WakeAfterClaim, weak_factory_.GetWeakPtr()));
+}
+
+void PhoneSync::WakeAfterClaim() {
+  claim_gate_.Wake();
+  if (claim_gate_.resting()) return;
+  apply_again_ = true;  // what the devices did meanwhile comes in first
+  base::SequencedTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE, base::BindOnce(&PhoneSync::DrainRecordOps, weak_factory_.GetWeakPtr()));
+}
+
+void PhoneSync::JudgeOnHubSequence(base::OnceCallback<mac_sync::HubClaim()> look, base::OnceCallback<void(mac_sync::HubClaim)> done) {
+  runner_->PostTaskAndReplyWithResult(FROM_HERE, std::move(look), std::move(done));
 }
 
 bool PhoneSync::IdleForMove() const {
@@ -4090,11 +4516,17 @@ void PhoneSync::Shutdown() {
   ClearLink();
   UpdateJoinPrompt();  // (a question still on screen goes with it)
   pairing_expiry_.Stop();
+  copied_code_.clear();
+  code_copy_.Remove();  // (quitting ends the Hub, and with it the code)
   bonjour_check_.Stop();
+  WatchNetwork(false);
   publish_check_.Stop();
   purge_timer_.Stop();
   reconcile_timer_.Stop();
   qa_deletion_timer_.Stop();
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
+  qa_hub_timer_.Stop();
+#endif
   if (!holder_) {
     return;
   }

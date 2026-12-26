@@ -1,7 +1,7 @@
 // Copyright 2026 Crescent Authors. MIT License.
 // The Hub's Bonjour advertisement (SPEC 10.4, issue #68): the service `_crescent-hub._tcp` with the TXT record the core describes (BonjourTxt in transport.h), registered with the
 // system's mDNS responder, so a paired phone can find this machine when its address changes. It carries no vault id: the TXT holds a hint only a paired device can check.
-// macOS only (dns_sd); on other systems Start returns false and the pairing code's IP routes are what a phone has.
+// macOS (dns_sd, sync_bonjour.cc) and Windows (windns.h, sync_bonjour_win.cc); on other systems Start returns false and the pairing code's IP routes are what a phone has.
 #ifndef CRESCENT_SYNC_BONJOUR_H_
 #define CRESCENT_SYNC_BONJOUR_H_
 
@@ -35,10 +35,13 @@ class SyncBonjour {
   ~SyncBonjour();
 
   // Asks the responder to advertise `name` on `port` with `txt`. True when the responder accepted the request (it confirms, or refuses, a moment later: registered(), error()).
-  // False for an empty name, a port outside 1-65535, a TXT entry longer than 255 bytes or with an empty key, a second Start, and on systems without dns_sd.
+  // False for an empty name, a port outside 1-65535, a TXT entry longer than 255 bytes or with an empty key, a second Start, and on systems with no responder here.
   bool Start(const std::string& name, int port, const Txt& txt);
   // Withdraws the service and waits for the responder's callbacks to finish. Safe to call twice; Start may be called again.
   void Stop();
+  // Asks again for an advertisement the responder refused, never took or took back: the same name, port and TXT as the last Start. True when a new request was made. False
+  // for one that is registered or still waited for, and after Stop. The status() object is then a new one.
+  bool Retry();
 
   bool running() const { return ref_ != nullptr; }
   bool registered() const;                // the responder confirmed: the service is on the network
@@ -53,6 +56,13 @@ class SyncBonjour {
     bool registered() const { return registered_; }
     int error() const { return error_; }
     std::string name() const;
+    // The responder had it and reports it gone, with no error (not one whose first answer is still to come: that one is waited for).
+    bool withdrawn() const { return withdrawn_; }
+    // The responder says the service came onto the network (`added`) or left it.
+    void Reported(bool added) {
+      registered_ = added;
+      withdrawn_ = !added;
+    }
 
    private:
     friend class base::RefCountedThreadSafe<Status>;
@@ -60,6 +70,7 @@ class SyncBonjour {
     friend struct Callbacks;
     ~Status();
     std::atomic<bool> registered_{false};
+    std::atomic<bool> withdrawn_{false};
     std::atomic<int> error_{0};
     mutable base::Lock lock_;
     std::string name_;
@@ -72,6 +83,9 @@ class SyncBonjour {
 
   scoped_refptr<Status> shared_;
   std::unique_ptr<Native> native_;
+  std::string wanted_name_;  // what the last Start asked for; empty after Stop
+  int wanted_port_ = 0;
+  Txt wanted_txt_;
   RAW_PTR_EXCLUSION const void* ref_ = nullptr;      // the DNSServiceRef; null when not running
   RAW_PTR_EXCLUSION void* context_ = nullptr;        // what the responder's callback is given: a reference to Shared
 };
@@ -79,7 +93,7 @@ class SyncBonjour {
 // The other side (issue #377): a joined Mac looks for its Hub on the local network when the address it saved stops answering. Browses `_crescent-hub._tcp` in `local.` (never a wide-area or other search
 // domain) for a short window, only on the interfaces it is given (Wi-Fi and Ethernet of this Mac: not a tunnel, a VPN or a virtual bridge), resolves what it finds (service, host name, IPv4 addresses on
 // that same interface) and hands the lot back on the sequence that asked. It proves nothing: a service is a name and an address anyone on the network can offer, and the caller decides whether it is the Hub
-// it wants (crescent/hub_rediscovery_policy.h, DesktopReplica::AdoptRoute). macOS only (dns_sd); elsewhere Start returns false.
+// it wants (crescent/hub_rediscovery_policy.h, DesktopReplica::AdoptRoute). macOS and Windows; elsewhere Start returns false.
 class SyncBonjourBrowser {
  public:
   struct Service {
