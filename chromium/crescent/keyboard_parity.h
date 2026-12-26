@@ -20,10 +20,12 @@ void RunKeyboardParityCommand(BrowserWindowInterface* browser, int command);
 bool ToggleFavorite(BrowserWindowInterface* browser, tabs::TabInterface* tab, std::optional<int> slot = std::nullopt);
 // Shows the "Copied Current URL" confirmation after a successful URL copy.
 void ShowCopiedURLToast(BrowserWindowInterface* browser);
+// "This page has no link to copy", for a copy of a page whose CopyableAddress is empty.
+void ShowNoLinkToast(BrowserWindowInterface* browser);
 // The link of `contents` that Copy URL copies: the address the person sees (a page the browser itself is
 // loading counts), without user name, password or tracking parameters. Empty for a page with no link
 // (a blank new tab, data:, javascript:). The one rule of the key, the menu, the command bar, the page bar's
-// button, the share sheet and Copy Split Links.
+// button, the share sheet, Copy Split Links and Copy link in Chromium's app menu.
 GURL CopyableAddress(content::WebContents* contents);
 // The same for a tab that may not be loaded: a pin closed to its saved page gives that address.
 GURL CopyableTabAddress(tabs::TabInterface* tab);

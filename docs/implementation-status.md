@@ -5672,3 +5672,60 @@ Also there: lifted about 0.1 s after opening, also when every small window is wh
 **In the browser** (QA build of this branch, macOS 27.2.1, setting on; a 1720 x 1400 main window, 1000 x 780 Little Crescent windows opened as links from another app): with two and with three of them, partly and wholly covered, they came in front of the main window 0.05 to 0.17 s after the windows began to shrink, the page in the main window kept the focus, and the order afterwards was the one from before. A Little Crescent window picked there stayed in front with the focus, and the other went back.
 
 **Not tried:** the setting off and Stage Manager on (read from the preferences, not switched on this computer), a trackpad swipe that turns back, going to another Space inside Mission Control and back.
+
+
+## Two crashes of v0.1.5: a tutorial tip without its key, and a ping answered twice (2026-12-26, branch `fix/tutorial-ping-copy-crashes`)
+
+Both are a Chromium `CHECK` that ends the whole browser (`EXC_BREAKPOINT`). The release keeps no symbols (`symbol_level = 0`), so both were read from the reports' addresses in the installed framework (same build UUID) and Chromium's source at the pinned tag.
+
+- **The tutorial tip (main thread).** A tip that offers a tutorial tells a screen reader which key moves the focus to it, and `BrowserHelpBubble::GetFocusBubbleAcceleratorText` had `CHECK(provider->GetAcceleratorForCommandId(IDC_FOCUS_NEXT_PANE, ...))`. Crescent gives Opt+Cmd+Down to Next Tab and `window.focus_next_region` has no key on macOS, so the check failed whenever such a tip was made, with or without a screen reader (with one, for every other tip but a toast too). Without a key the hint is now left out (patch 0006); a key the person clears on Windows or Linux is covered by the same change. The three tutorial tips Chromium has on by default (split view, offered after switching between two tabs a few times; vertical tabs; saving a video frame) are off (`feature_defaults.h`): they teach Chrome's window. Which tip it was is not in the report; the split view one is the likely one.
+- **The ping (NSURLSession's queue).** The Crescent Cloud socket pings every 45 seconds. When the connection drops at the moment of an answer, NSURLSession can call the pong handler twice for one ping, and the second call ran a used `OnceCallback`. `HostedWatchSocket::Ping` now takes the first answer only.
+- **Shift+Cmd+C opening Inspect Element in v0.1.5.** No change here; what was tried is under "Shift+Cmd+C in v0.1.5, tried with real key presses" below.
+
+**Checked:** `tests/crash_guards.test.mjs` (source guards). The patch hunk applies to the pinned upstream file. The real `hosted_watch_socket.mm`, compiled with small stand-ins for Chromium's base classes and run against a local WebSocket server that drops connections around the pong (macOS 27.2.1, 20 seconds a case), counting runs of a used callback, each of which ends the browser: 48, 377 and 126 before (connection closed right after the pong, reset at the second ping, reset at the first), 0, 0 and 0 after, with every ping answered once in both.
+
+**Not checked:** a Chromium build (no checkout on the computer this was written on), so neither change has been compiled into or seen in the browser.
+
+**For the move to Chromium 162:** `exclusive_access_bubble_views.cc` has the same kind of check for the Full Screen key, `CHECK(got_accelerator, base::NotFatalUntil::M162)`. From 162 on it ends the browser for a person who cleared that key.
+
+### Shift+Cmd+C in v0.1.5, tried with real key presses (2026-12-26)
+
+**Why v0.1.5 can open Inspect Element at all.** A key is looked up twice: first in the menus, where an item answers only while it is enabled and the key's character is its own, then in the hidden shortcuts, which go by the physical key. v0.1.5 put Inspect Element on Shift+Cmd+C in the hidden shortcuts (`CRESCENT_MAC_FALLBACK_KEY`), so every press the Copy Clean URL item does not answer opens the inspector. Since #173 and #190 that row is gone and the hidden shortcuts hold Copy URL itself, so the key has no way to Inspect Element.
+
+**In the running v0.1.5** (the owner's browser, two presses, clipboard put back): the first, 0.4 s after the browser was brought to the front, opened DevTools on a loaded YouTube tab and copied nothing. The second, three seconds after it came to the front and with the menu item read as enabled first, copied the address of the tab then showing. So the running browser is not stuck in a state where the key always fails, and the first press may owe something to how soon it came. The owner's account is that the key worked before a crash and failed after the browser was opened again. **What makes it fail is not found.**
+
+**Separate copies of two builds, fresh Profiles, loopback pages** (the released v0.1.5, and a QA build of 2026-12-26 that has #173's code; whether it has #190 is not known). Keys sent in the background never reach the menus, so every press was a real one with the browser in front:
+
+| State | v0.1.5 | QA build |
+| --- | --- | --- |
+| loaded page (seven presses in v0.1.5, one in the QA build) | copies | copies |
+| page that catches the key itself | copies, the page does not see the key | copies |
+| new window whose page never answers | item greyed, nothing happens | copies the address shown |
+| loaded page, then a typed address that never answers | item greyed, nothing happens | copies the address shown |
+| loaded page whose script started a navigation that hangs | copies; once, right after a press in the window above, DevTools opened and nothing was copied | copies |
+| docked DevTools with the focus | nothing copied (one run, right after a greyed press, so not a clean case) | copies |
+| docked DevTools open, focus in the page | copies | copies |
+| Pinyin input source, loaded page | copies | copies |
+
+**Tried after the owner's account, none of which made v0.1.5 fail** (focus given 1.5 s to settle before each press): local pages restored after `kill -9` and Restore pages?, one of them a page that uses `pushState` (three presses); a copy of the owner's Profiles (sync folders and keys left out, no network) opened in v0.1.5 as after a crash, before and after Restore (three presses); the key 0, 60, 150 and 400 ms after switching to the browser from another app; a public YouTube video page and Cloudflare's sign-in page. The QA build on a second copy of the owner's Profiles brought the tabs back by itself (so it has #193, and with it #190) and copied on both presses, and copied 0, 60 and 150 ms after a switch.
+
+**Caught in the owner's own use** (a read-only watcher on the running v0.1.5 for 39 minutes: once a second while the browser was in front it read the focus, the menu item and whether DevTools showed; no keys). At 22:49:54 DevTools appeared on a loaded page with the focus in the page, two seconds after the browser had come to the front from another app; the menu item had read enabled one second earlier. The owner closed DevTools and the next press, nine seconds later, copied. Both failures seen in the running browser (this one, and the first press above at 0.4 s) came within two seconds of the browser coming to the front. In the same log the menu item read greyed in 10 of 147 reads, for a second or two at a time, on loaded pages too, and in 4 of the 43 reads taken in the first two seconds after the browser came forward. In those moments v0.1.5's key goes to Inspect Element.
+
+**What sets it off: a program driving the browser while it is in the background.** The owner then said an agent in another session (Claude Code's computer use or cua-driver, they were not sure which) had been working in the browser for about ten minutes while they used another app, and that the first press on coming back opened DevTools and the second copied. Tried on fresh Profiles with cua-driver only (Claude Code's computer use was not tried; clicks, scrolling, keys and accessibility reads sent to the browser without bringing it forward), then switching to the browser as a person does and pressing the key:
+
+| Before the switch | v0.1.5 | QA build |
+| --- | --- | --- |
+| nothing drove it | copies (4 of 4) | copies (2 of 2) |
+| a short run (about ten actions) | copies (4 of 4) | copies |
+| a long run (thirty and more actions, with keys) | DevTools opens, nothing copied (2 of 2); the menu item reads greyed with the browser in front | copies (8 of 9 presses) with the menu item greyed just the same; Cmd+T opens the command bar |
+
+After such a run the browser is in front but its window is not the one macOS asks about the menus, so Crescent's own items are greyed. v0.1.5 then takes the key to Inspect Element; since #190 the hidden shortcut copies. One real click in the page did not end the state in v0.1.5. **Not found:** which of the driver's actions does it, how the state ends (in the owner's browser it had ended by the second press), and why one press in the QA build copied nothing. The crash and reopening that the owner first tied it to did not set it off by themselves.
+
+
+## Copy URL on the empty page (2026-12-26, branch `fix/tutorial-ping-copy-crashes`)
+
+In v0.1.5, Shift+Cmd+C in a new empty tab put `chrome://crescent-start/?blank` on the clipboard. The key and its menu item, Copy Clean Link as Markdown, the command bar's Copy URL, the page bar's Copy Link and Share, Copy Split Links and Copy Links for several tabs have refused that page since #173: `CopyableAddress` in `keyboard_parity.cc` gives no address for a new tab page or `about:blank`, whatever the query. The key then says "This page has no link to copy" and leaves the clipboard as it was.
+
+One way was left: **More > Cast, save, and share > Copy link**, Chromium's own `CopyURL` (patch 0004), wrote the visible address of any page. It now asks `CopyableAddress` first and says the same on a page with no link. So it also leaves out tracking parameters, as the key does.
+
+**Checked:** read route by route in the code; `tests/row_rename.test.mjs` (source guards); the patch section for `browser_commands.cc` was made again from the pinned upstream file, to which it applies. **Not checked:** a Chromium build (no checkout on the computer this was written on), so the change to `CopyURL` has not been compiled or seen in the browser, and whether that menu item is offered on the empty page was not looked at.

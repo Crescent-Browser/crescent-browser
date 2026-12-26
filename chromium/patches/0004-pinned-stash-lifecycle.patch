@@ -3423,14 +3423,14 @@ index 7a28550f0e..6dfa5daf1f 100644
 +
 +}  // namespace crescent
 diff --git a/chrome/browser/ui/browser_commands.cc b/chrome/browser/ui/browser_commands.cc
-index ff1659cca7..33e9027482 100644
+index ff1659cca7..7c832f239e 100644
 --- a/chrome/browser/ui/browser_commands.cc
 +++ b/chrome/browser/ui/browser_commands.cc
 @@ -2,7 +2,17 @@
  // Use of this source code is governed by a BSD-style license that can be
  // found in the LICENSE file.
  
-+#include "crescent/url_display.h"
++#include "crescent/keyboard_parity.h"
 +#include "crescent/workspace_commands.h"
 +#include "crescent/last_tab_navigation.h"
 +#include "crescent/command_bar.h"
@@ -3638,14 +3638,20 @@ index ff1659cca7..33e9027482 100644
  }
  
  void ShowTtcMenuItem(BrowserWindowInterface* browser) {
-@@ -2960,7 +3056,9 @@ bool IsDebuggerAttachedToCurrentTab(BrowserWindowInterface* browser) {
+@@ -2959,8 +3055,15 @@ bool IsDebuggerAttachedToCurrentTab(BrowserWindowInterface* browser) {
+ 
  void CopyURL(BrowserWindowInterface* browser,
               content::WebContents* web_contents) {
++  // Crescent: the address Shift+Cmd+C copies. An empty page has none, and the
++  // clipboard is left alone (crescent/keyboard_parity.h).
++  const GURL address = crescent::CopyableAddress(web_contents);
++  if (address.is_empty()) {
++    crescent::ShowNoLinkToast(browser);
++    return;
++  }
    ui::ScopedClipboardWriter scw(ui::ClipboardBuffer::kCopyPaste);
 -  scw.WriteText(base::UTF8ToUTF16(web_contents->GetVisibleURL().spec()));
-+  // Crescent: the link is the page, never its user name and password.
-+  scw.WriteText(base::UTF8ToUTF16(
-+      crescent::DisplaySpec(web_contents->GetVisibleURL())));
++  scw.WriteText(base::UTF8ToUTF16(address.spec()));
  
  #if !BUILDFLAG(IS_ANDROID)
    if (toast_features::IsEnabled(toast_features::kLinkCopiedToast)) {

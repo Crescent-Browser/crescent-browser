@@ -351,6 +351,14 @@ void ShowCopiedURLToast(BrowserWindowInterface* browser) {
   }
 }
 
+void ShowNoLinkToast(BrowserWindowInterface* browser) {
+  if (auto* controller = ToastController::From(browser)) {
+    ToastParams params(ToastId::kCrescentPressAgain);
+    params.body_string_override = u"This page has no link to copy";
+    controller->MaybeShowToast(std::move(params));
+  }
+}
+
 namespace {
 // The text a copy of `contents` would write: its clean link, or its Markdown link.
 std::string CopyText(content::WebContents* contents, bool markdown) {
@@ -399,11 +407,7 @@ void CopyCurrentPageLink(BrowserWindowInterface* browser, bool markdown) {
   const std::string text = CopyText(shown ? shown : browser->GetTabStripModel()->GetActiveWebContents(), markdown);
   if (text.empty()) {
     // A page with no link says so; the key does nothing else (it must not fall to another command).
-    if (auto* controller = ToastController::From(browser)) {
-      ToastParams params(ToastId::kCrescentPressAgain);
-      params.body_string_override = u"This page has no link to copy";
-      controller->MaybeShowToast(std::move(params));
-    }
+    ShowNoLinkToast(browser);
     return;
   }
   WriteToClipboard(browser, text);

@@ -126,6 +126,22 @@ test('review fixes: every copy surface uses the one rule', () => {
   assert.match(crescent('keyboard_parity.cc'), /GURL CopyableTabAddress\(tabs::TabInterface\* tab\)[\s\S]*IsStashed\(contents\)[\s\S]*SavedURL\(contents\)/);
 });
 
+test('an empty page (chrome://crescent-start/, with or without ?blank) is never copied', () => {
+  // The host decides, so no spelling of the query can get past it; sidebar_policy_smoke checks both addresses against IsNewTabPageURL.
+  assert.match(crescent('start_page_urls.h'), /kStartPageHost\[\] = "crescent-start";[\s\S]*kStartPageBlankURL\[\] = "chrome:\/\/crescent-start\/\?blank";/);
+  assert.match(crescent('start_page.h'), /bool IsNewTabPageURL\(const GURL& url\) \{[^}]*host == "newtab" \|\| host == "new-tab-page"[^}]*host == kStartPageHost;\n\}/);
+  assert.match(crescent('link_copy.h'), /bool HasCopyableAddress\(const GURL& shown\) \{[^}]*!shown\.IsAboutBlank\(\)/);
+  const keys = crescent('keyboard_parity.cc');
+  assert.match(keys, /if \(IsNewTabPageURL\(shown\) \|\| !HasCopyableAddress\(shown\)\) return GURL\(\);\n\s*return CleanCopyURL\(shown\);/, 'an open page');
+  assert.match(keys, /return IsNewTabPageURL\(saved\) \|\| !HasCopyableAddress\(saved\) \? GURL\(\) : CleanCopyURL\(saved\);/, 'a pin that is not loaded');
+  assert.match(keys, /const GURL address = CopyableAddress\(contents\);\n\s*if \(address\.is_empty\(\)\) return std::string\(\);/, 'the key, Markdown, the page bar and Copy Split Links');
+  // Chromium's own Copy link (More > Cast, save, and share) asks the same rule before it touches the clipboard.
+  const copy = /^ void CopyURL\(BrowserWindowInterface\* browser,\n[\s\S]*?(?=^ #if)/m.exec(patch4)[0];
+  assert.match(copy, /\+  const GURL address = crescent::CopyableAddress\(web_contents\);\n\+  if \(address\.is_empty\(\)\) \{\n\+    crescent::ShowNoLinkToast\(browser\);\n\+    return;\n\+  \}\n   ui::ScopedClipboardWriter scw/);
+  assert.match(copy, /\+  scw\.WriteText\(base::UTF8ToUTF16\(address\.spec\(\)\)\);/);
+  assert.doesNotMatch(copy, /^[+ ].*GetVisibleURL/m);
+});
+
 test('the field follows the row\'s title colours (a row that turns active after the first click)', () => {
   assert.match(rename, /void RefreshInk\(\) \{[\s\S]*tab->IsActivated\(\)[\s\S]*const SkColor ink = label->GetEnabledColor\(\);[\s\S]*host->SetInk\(ink_\)/);
   assert.match(rename, /ink_timer_\.Start\(/);
