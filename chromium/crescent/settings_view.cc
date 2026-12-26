@@ -96,7 +96,7 @@
 #if BUILDFLAG(IS_WIN)
 #include "crescent/windows_firewall.h"
 #endif
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
 #include "crescent/hosted_move.h"
 #include "crescent/hosted_move_text.h"
 #include "crescent/plan_end.h"
@@ -547,7 +547,7 @@ class SettingsRow : public views::View {
 BEGIN_METADATA(SettingsRow)
 END_METADATA
 
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
 // The card of a move of the whole library to or from Crescent Cloud. Built once and then changed where it is, so that progress neither flickers nor moves the page,
 // and the focus stays on the button it is on. What it says and which buttons show is decided in hosted_move_text.h (CardFor); this only lays it out.
 class HostedMoveCard : public SettingsGroup {
@@ -3554,7 +3554,7 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
     default_button_ = nullptr;
     last_header_ = nullptr;
     theme_section_ = nullptr;
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
     // A page drawn again keeps the focus on the move's card.
     const bool move_focused = hosted_move_wants_focus_ || (hosted_move_card_ && hosted_move_card_->HasFocusWithin());
     const std::optional<crescent::hosted_move::Button> move_button = hosted_move_card_ ? hosted_move_card_->FocusedButton() : std::nullopt;
@@ -3578,7 +3578,7 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
     InvalidateLayout();
     if (GetWidget()) GetWidget()->LayoutRootViewIfNecessary();
     if (scroll_) scroll_->ScrollToOffset(gfx::PointF(0, scroll_y));
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
     if (move_focused && hosted_move_card_) {
       hosted_move_wants_focus_ = false;
       hosted_move_card_->TakeFocus(move_button);
@@ -3650,15 +3650,25 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
   void AccountPage() {
     CloudAccountCard();
     vpn_card_mode_ = VpnCardMode::kNone;
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
     // While the whole library is being moved its card stands in place of the sync cards: what they offer would collide with the move.
     if (!HostedMoveCards()) {
       // What a Crescent Cloud plan that ends asks comes first. It has its own ways to move the library, so the offer of a move stays away while there is such a plan.
       const bool plan = PlanEndCard();
+#if BUILDFLAG(IS_MAC)
       PhoneSyncCard();
       if (!plan) HostedMoveOfferCard();
       VpnCard();
       ThemeSyncCard();
+#else
+      if (phone_sync::PhoneSyncAvailable() || sync_client::MayJoin()) {
+        PhoneSyncCard();
+        if (!plan) HostedMoveOfferCard();
+        VpnCard();
+        // Themes follow a library on macOS only (theme_sync_browser.cc); elsewhere only a Hub that runs here shares them, and a computer that joined one is offered nothing.
+        if (phone_sync::PhoneSync::Get()->view().kind == phone_sync::View::Kind::kOn) ThemeSyncCard();
+      }
+#endif
     }
 #else
     if (phone_sync::PhoneSyncAvailable() || sync_client::MayJoin()) {
@@ -4063,7 +4073,7 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
     if (!browser_) return;
     auto* account = cloud::CloudAccount::ForProfile(browser_->GetProfile());
     if (!account) return;
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
     // A person who signs out during a move of their library is told first what that does to it.
     const auto& move = crescent::hosted_move::HostedMove::Get()->view();
     if (GetWidget() && (cloud::CloudAccount::HostedMoveUnderWay() || crescent::hosted_move::CardStandsAlone(move.state, move.can_dismiss))) {
@@ -4202,7 +4212,7 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
     QueueSelect(kPageAccount);
   }
 #endif
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
 
   // Moving the Hub to this computer (issue #274; crescent/hub_move.h, docs/design/hub-switch.md section 8): on a joined computer, the row that makes it the Hub, what the move is doing, and what it ended in.
   void HubMoveSubscribe() {
@@ -4849,7 +4859,7 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
       }
       if (qa) action(u"Pending commands: " + base::NumberToString16(state.pending), u"Sync now", &DesktopSyncJoin::SyncNow);
       MacSyncRows(card);  // (the QA enrollment shows the rows too, so that they can be looked at)
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
       if (!qa) HubMoveRows(card);  // the row that makes this computer the Hub (issue #274)
 #endif
       vpn_card_mode_ = VpnCardMode::kJoined;  // (shown as its own card after this one: VpnCard)
@@ -5211,7 +5221,7 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
       else buttons({{u"Copy Recovery Kit", copy(state.kit)}, {u"I’ve Saved It", call(&phone_sync::PhoneSync::ConfirmKit)}});
       return;
     }
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
     if (HubMoveHubRows(card, /*account_hub=*/!OffersPhoneSyncTurnOff())) return;  // while a device moves this Hub, nothing else of the card is offered
 #endif
     Label(card, u"On. Listening for your phone on this network" + std::u16string(state.advertising ? u", visible to the Crescent app over Bonjour." : u"."), false);
@@ -5538,7 +5548,7 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
   }
   void Refresh(size_t section) {
     if (section != section_) return;
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
     // While a move's card stands alone, its progress changes nothing but the card.
     if (section == kPageAccount && UpdateHostedMoveInPlace()) return;
 #endif
@@ -5626,7 +5636,7 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
   views::ViewTracker computer_name_;  // the field of "This computer’s name" while the phone sync card shows it
   base::CallbackListSubscription theme_sync_subscription_;
   base::CallbackListSubscription share_subscription_;  // the choice of sharing open tabs was read, or a save of it ended
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
   base::CallbackListSubscription hub_move_subscription_;
   bool hub_move_checking_ = false;  // the Hub has been asked whether it can be moved (before the confirmation)
   base::CallbackListSubscription hosted_move_subscription_;
@@ -5735,7 +5745,7 @@ class SettingsNativeWidgetMac : public views::NativeWidgetMac {
 #endif
 bool ShowCrescentSettingsAt(BrowserWindowInterface* browser, size_t section, size_t sub, bool navigate) {
   if (!browser || browser->GetProfile()->IsOffTheRecord()) return false;
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
   // While a plan that ended covers the browser, nothing opens over the panel; "true", or Chromium's own settings page would open in a tab instead. (The app menu's Settings… is no command.)
   if (crescent::plan_end::Blocked()) return true;
 #endif
