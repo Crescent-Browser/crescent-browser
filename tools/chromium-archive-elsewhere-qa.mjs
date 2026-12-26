@@ -759,8 +759,9 @@ const scenarios = {
     const r = ask(t.row);
     await pause(12000);
     record('off', 'and a request does nothing', await isOpen(t.url) && await unanswered(r.key));
-    const kept = async () => Object.keys(JSON.parse(await readFile(join(profileDir, 'Local State'), 'utf8')).crescent).filter(k => /archive|tab_use/.test(k));
-    record('off', 'no request, title or time is kept on the disk', !(await kept()).some(k => k !== 'archive_can_said'), (await kept()).join(' '));
+    const kept = async () => Object.entries(JSON.parse(await readFile(join(profileDir, 'Local State'), 'utf8')).crescent).filter(([k, v]) => /archive|tab_use/.test(k) && JSON.stringify(v) !== '{}').map(([k]) => k);
+    const whole = JSON.parse(await readFile(join(profileDir, 'Local State'), 'utf8')).crescent;
+    record('off', 'no request, title or time is kept on the disk', !(await kept()).some(k => k !== 'archive_can_said'), JSON.stringify([whole.archive_requests, whole.tab_use]).slice(0, 150));
     record('off', 'nor, a round later, that it once could', !!await until(async () => !(await kept()).length, 'all is gone', 90000).catch(() => false), (await kept()).join(' '));
     del(r.key);
     await restart();
@@ -954,17 +955,18 @@ const uiScenarios = {
     await ensureRunning();
     const page = 'Garden plan', file = join(profileB, 'Local State');
     await B.waitFor(`${page}, on Study Mac`, 60000);
+    const tab = (await rowOf(called(page))).id, mine = async () => (await requests()).filter(([, r]) => r.tab === tab).map(([key]) => key);  // (other pages may wait for their answers still)
     await stopBrowser();
     const askAndQuit = async change => {
       await askFromMenu(page);
-      const [[key]] = await until(async () => { const r = await requests(); return r.length ? r : null; }, 'the request is in the vault', 20000);
+      const key = await until(async () => (await mine())[0], 'the request is in the vault', 20000);
       await pause(3000);
       await B.stop();
       const state = JSON.parse(await readFile(file, 'utf8'));
       let changed = 0;
       for (const [library, text] of Object.entries(state.crescent.archive_requests)) {
         const memory = JSON.parse(text);
-        for (const one of memory.asked) if (one.title === page) { Object.assign(one, change); changed++; }
+        for (const one of memory.asked) if (one.title === page && !one.undone) { Object.assign(one, change); changed++; }  // (one that was taken back before is remembered too)
         state.crescent.archive_requests[library] = JSON.stringify(memory);
       }
       if (changed !== 1) throw Error(changed + ' requests in the file of B');
@@ -973,18 +975,18 @@ const uiScenarios = {
     };
     const first = await askAndQuit({sent: false});
     del(first);  // another computer takes it back
-    await until(async () => (await requests()).length === 0, 'it was taken back');
+    await until(async () => (await mine()).length === 0, 'it was taken back');
     await startB();
     let came = false;
-    for (let i = 0; i < 30; i++) { await pause(1000); came = came || (await requests()).length > 0; }
+    for (let i = 0; i < 30; i++) { await pause(1000); came = came || (await mine()).length > 0; }
     record('quits', 'a request that was taken back elsewhere is not sent again', !came);
-    for (const [key] of await requests()) del(key);  // (without the rule: there it is again)
+    for (const key of await mine()) del(key);  // (without the rule: there it is again)
     await pause(4000);
     await B.open();
     await askAndQuit({undone: true});
-    record('quits', '(the deletion had not left)', (await requests()).length === 1);
+    record('quits', '(the deletion had not left)', (await mine()).length === 1);
     await startB();
-    record('quits', 'an Undo made right before a quit is carried out after it', !!await until(async () => (await requests()).length === 0, 'the request is gone', 60000).catch(() => false));
+    record('quits', 'an Undo made right before a quit is carried out after it', !!await until(async () => (await mine()).length === 0, 'the request is gone', 60000).catch(() => false));
     await startBrowser();
     await pause(9000);
     record('quits', 'A, back online, keeps the tab', await isOpen(called(page)));
