@@ -273,7 +273,7 @@ std::vector<AccountCandidate> CloudAccount::Candidates() {
   auto* local = g_browser_process ? g_browser_process->local_state() : nullptr;
   std::vector<AccountCandidate> recorded = local ? RecordedCandidates(local->GetDict(kProfileAccountsPref)) : std::vector<AccountCandidate>();
   if (local) {
-    std::erase_if(recorded, [&](const AccountCandidate& one) { return !SavedSessionCounts(one.account_id, one.folder, local->GetString(kRemovedByHubPref), local->GetDict(kSignedInAfterRemovalPref)); });
+    std::erase_if(recorded, [&](const AccountCandidate& one) { return !SavedSessionCounts(one.account_id, one.folder, local->GetString(kRemovedByHubPref), local->GetDict(kSignedInAfterRemovalPref), local->GetString(kHubOwnerPref)); });
   }
   // A Profile that is loaded and has read that it is signed out says so: an old record of it counts for nothing.
   for (const CloudAccount* account : LiveAccounts()) {
@@ -760,7 +760,7 @@ void CloudAccount::OnLoaded(std::optional<StoredSession> saved, bool key_refused
   phase_ = session_ ? Phase::kSignedIn : Phase::kSignedOut;
   const std::string folder = profile_->GetPath().BaseName().AsUTF8Unsafe();
   auto* local = g_browser_process ? g_browser_process->local_state() : nullptr;
-  if (session_ && local && !SavedSessionCounts(session_->account_id, folder, local->GetString(kRemovedByHubPref), local->GetDict(kSignedInAfterRemovalPref))) {
+  if (session_ && local && !SavedSessionCounts(session_->account_id, folder, local->GetString(kRemovedByHubPref), local->GetDict(kSignedInAfterRemovalPref), local->GetString(kHubOwnerPref))) {
     // This computer was removed from the account's library, and this session is from before that: it is no sign-in (mac_sync_policy.h: StepForRemovedMac). It ends here, and the Profile says why.
     profile_->GetPrefs()->SetBoolean(kSignedOutByHubPref, true);
     message_ = base::UTF8ToUTF16(std::string(crescent::mac_sync::kSignedOutByHubText));

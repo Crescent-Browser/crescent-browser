@@ -219,9 +219,9 @@ inline std::vector<AccountCandidate> RecordedCandidates(const base::DictValue& r
   return out;
 }
 // Whether a session of `account` that is saved in the Profile `folder` may be used: not when this computer was removed from that account's library (`removed`: the account, "" for none) and nobody has signed in there
-// since (`since`: kSignedInAfterRemovalPref).
-inline bool SavedSessionCounts(const std::string& account, const std::string& folder, const std::string& removed, const base::DictValue& since) {
-  return removed.empty() || account != removed || since.Find(folder) != nullptr;
+// since (`since`: kSignedInAfterRemovalPref). `hub_owner`: the account whose Hub is on this computer: a computer that is the library's Hub is no removed one, whatever an earlier build has left written.
+inline bool SavedSessionCounts(const std::string& account, const std::string& folder, const std::string& removed, const base::DictValue& since, const std::string& hub_owner) {
+  return removed.empty() || account != removed || account == hub_owner || since.Find(folder) != nullptr;
 }
 // One list from what is recorded and what is loaded (a loaded session is newer than the record), of the Profiles that can be used at all (`usable`: in the list of Profiles, not ephemeral, omitted,
 // or being deleted). Every question about "which account" is asked of this one list, so that it has one answer whichever windows are open: a Profile that is signed in to
