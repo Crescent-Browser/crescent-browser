@@ -267,6 +267,7 @@ export async function windowsHubMove({binary, dir, origin, account, password, ro
     await before?.(context);
     await command(to, 'confirm');
     const confirmed = Date.now();
+    const times = waits(confirmed, [[from, marks.from], [to, marks.to]]);
     await during?.(context);
     if (!during) {
       const newHash = await installation(to);
@@ -275,6 +276,7 @@ export async function windowsHubMove({binary, dir, origin, account, password, ro
     await until(async () => (await moveEvents(from, marks.from)).some(e => e.event === 'state') || (await moveEvents(to, marks.to)).some(e => e.event === 'state' && e.state === 'abandoned'),
       `${label}: nothing happened on either computer after "confirm"`);
     await settled();
+    times.stop(`at rest ${Math.round((Date.now() - confirmed) / 1000) - 10} s`);
     const moved = row.ownerHash === await installation(to);
     if (!mayStay) assert.ok(moved, `${label}: the Hub did not move: it is still ${from.name}`);
     assert.deepEqual(owners.length, ownersBefore + (moved ? 1 : 0), `${label}: the account row changed its owner ${owners.length - ownersBefore} times`);
@@ -301,6 +303,32 @@ export async function windowsHubMove({binary, dir, origin, account, password, ro
       assert.ok((during || (frozen >= 0 && offered >= 0 && done >= 0)) && (frozen < 0 || offered < 0 || frozen < offered) && (offered < 0 || done < 0 || offered < done), `${label}: the old Hub's states were ${order}`);
     }
     say(`     ${label}: ${moved ? `the Hub is ${to.name}` : `the Hub stayed on ${from.name}`} after ${((Date.now() - confirmed) / 1000).toFixed(0)} s; old Hub: ${states.join(' > ') || '-'}; new: ${(await moveEvents(to, marks.to)).filter(e => e.event === 'state' && e.role === 'to').map(e => e.state).join(' > ') || '-'}`);
+    say(`     first seen, seconds after "confirm": ${times.list.join(', ')}`);
+  }
+
+  // When each state of a move, and each change at the account service, was first seen (the traces carry no times).
+  function waits(from, sides) {
+    const list = [], seen = new Set();
+    let owner = row.ownerHash, pending = row.pendingHash;
+    const note = what => list.push(`${what} ${((Date.now() - from) / 1000).toFixed(1)} s`);
+    const look = () => {
+      for (const [c, mark] of sides) {
+        let text = '';
+        try { text = readFileSync(c.moveTrace, 'utf8'); } catch {}
+        for (const line of text.split('\n').slice(mark)) {
+          const role = /"role":"(\w+)"/.exec(line)?.[1], state = /"state":"(\w+)"/.exec(line)?.[1];
+          if (role && state && !seen.has(c.name + state)) { seen.add(c.name + state); note(`${c.name}/${state}`); }
+        }
+      }
+      if (row.pendingHash && !pending) note('account: offered');
+      if (row.ownerHash !== owner) note('account: new owner');
+      else if (pending && !row.pendingHash) note('account: offer taken back');
+      owner = row.ownerHash;
+      pending = row.pendingHash;
+    };
+    const timer = setInterval(look, 100);
+    timer.unref();
+    return {list, stop(last) { clearInterval(timer); look(); list.push(last); }};
   }
 
   // Looks without a break until `test` answers true, then ends the browser at that moment.
@@ -417,7 +445,7 @@ export async function windowsHubMove({binary, dir, origin, account, password, ro
           await until(() => row.ownerHash === hash, 'the account never named the new Hub', 240000);
           await until(() => hubStores(to) && has(to, 'Crescent Sync', 'enabled'), 'the new Hub never finished its swap', 180000);
           await pause(30000);
-          const before = contents.filter(n => !n.startsWith('qa-'));
+          const before = contents.filter(n => n !== 'enabled');  // (the demote's first step turns the Hub off, which takes this mark: design 13.1, 9)
           await heldStaysWhole(from, 'Crescent Sync', c => folders(c).filter(n => n.startsWith('Crescent Retired Hub ')).some(n => !retiredHubs.has(n)), before);
           say(`     held for 30 s: ${JSON.stringify(await disk(from))}`);
           await release();
