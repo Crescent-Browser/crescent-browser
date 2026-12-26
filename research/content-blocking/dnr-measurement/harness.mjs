@@ -212,7 +212,9 @@ export async function removeProfile(profile) {
   }
   // Chromium's helpers may still be writing for a moment after the browser exits.
   for (let i = 0; i < 20; i++) {
-    const {stdout} = await run('ps', ['-axww', '-o', 'args=']);
+    const {stdout} = process.platform === 'win32'
+      ? await run('powershell', ['-NoProfile', '-Command', '(Get-CimInstance Win32_Process).CommandLine'], {windowsHide: true, maxBuffer: 1 << 26})
+      : await run('ps', ['-axww', '-o', 'args=']);
     if (!stdout.split('\n').some(l => l.includes(`--user-data-dir=${profile.udd}`))) break;
     await sleep(250);
   }
