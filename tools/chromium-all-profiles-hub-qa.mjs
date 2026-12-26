@@ -43,7 +43,7 @@ const SECOND = 'Profile 1';
 let cdp, sid, child, folderNow = 'Default', addresses = [];
 const args = first => ['--user-data-dir=' + profile, '--remote-debugging-port=0', '--remote-debugging-address=127.0.0.1', '--no-default-browser-check', '--use-mock-keychain', '--disable-features=SystemNotifications,MacAppCodeSignClone',
   '--disable-background-networking', ONLY_LOCAL_HOSTS, '--crescent-import-source-root=' + join(dir, 'sources'), '--crescent-config-dir=' + join(dir, 'config'), '--crescent-accounts-origin=' + origin, '--crescent-phone-sync-qa=' + traceFile, '--crescent-host-qa-edits=' + editsFile,
-  ...(first ? ['--headless=new', '--force-first-run'] : ['--no-first-run', '--headless=new', '--profile-directory=' + folderNow, ...addresses])];
+  ...(first ? ['--headless=new', '--force-first-run'] : ['--no-first-run', '--headless=new', ...(folderNow ? ['--profile-directory=' + folderNow] : []), ...addresses])];
 const until = async (f, what, n = 600) => { for (let i = 0; i < n; i++) { const v = await Promise.resolve().then(f).catch(() => 0); if (v) return v; await pause(100); } throw Error('timed out: ' + what); };
 const connect = async () => { const [port, path] = (await until(() => readFile(join(profile, 'DevToolsActivePort'), 'utf8'), 'port')).trim().split('\n'); cdp = await connectCDP('ws://127.0.0.1:' + port + path); };
 const targets = async () => (await cdp.send('Target.getTargets')).targetInfos.filter(t => t.type === 'page');
@@ -80,11 +80,11 @@ const live = async type => (await told()).filter(n => n.t === type && !n.x);
 const has = async (type, raw) => (await live(type)).some(n => n.id.endsWith('_' + raw));
 const trashed = async () => (await told()).filter(n => n.x).map(n => n.id);
 // The browser is started on one Profile; which Profiles get a window back is what Local State says were last open.
-const startOn = async (folder, open, urls = []) => {
+const startOn = async (folder, open, urls = [], every = false) => {
   const f = join(profile, 'Local State'), state = await json(f);
   state.profile ??= {}; state.profile.last_active_profiles = open; state.profile.last_used = folder;
   await writeFile(f, JSON.stringify(state));
-  folderNow = folder; addresses = urls;
+  folderNow = every ? '' : folder; addresses = urls;  // (a start that names a Profile opens only that one)
   await start();
 };
 const home = randomUUID(), other = randomUUID(), docs = randomUUID();
@@ -216,7 +216,7 @@ try {
     const may = async () => (await trace()).filter(e => e.event === 'profiles').at(-1)?.maySignOut;
     await startOn('Default', ['Default']); await pause(25000);
     const closed = await may(); await stop();
-    await startOn(SECOND, [SECOND]);  // (the account's own Profile is loaded with no window)
+    await startOn(SECOND, ['Default', SECOND], [], true);  // (both are loaded, and the account service is asked about both sessions)
     const open = await waited(async () => await may() === true, 40000); await stop();
     record('beside a saved session that nobody has checked in this run the Hub\'s computer stays signed in; beside a confirmed one a Profile may sign out', closed === false && open !== null, `${closed}, ${open}`);
     await rm(join(profile, SECOND, 'Crescent Cloud'), {recursive: true});
