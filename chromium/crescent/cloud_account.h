@@ -260,7 +260,7 @@ class CloudAccount : public base::SupportsUserData::Data {
   static void OnAccountProfileLoaded(std::string folder, Profile* profile);
   static std::string ActiveAccount(bool host, const std::vector<AccountCandidate>& candidates);
   static bool ForgetFolder(const char* pref, const std::string& folder);  // true when Local State had it
-  static void DropRecord(const std::string& folder);  // its saved session is gone or cannot be opened: which account it was is remembered (kProfileAccountsSincePref)
+  static bool DropRecord(const std::string& folder);  // (true when there was one) its saved session is gone or cannot be opened: which account it was is remembered (kProfileAccountsSincePref)
   static std::set<std::string>& ConfirmedSessions();  // the folders whose session the account service has confirmed in this run
   class SocialAttempt;
   class DeletedProfiles;
@@ -271,7 +271,7 @@ class CloudAccount : public base::SupportsUserData::Data {
   // (keychain_retry.h); kQuietly: what the browser has, or what an earlier ask got, and no prompt.
   void WithEncryptor(keychain_retry::Ask ask, base::OnceCallback<void(const os_crypt_async::Encryptor&)> task);
   void OnSessionFileRead(std::optional<std::vector<uint8_t>> sealed);
-  void OnLoaded(std::optional<StoredSession> saved);
+  void OnLoaded(std::optional<StoredSession> saved, bool key_refused = false);  // `key_refused`: the Keychain did not give the key, so nothing is known of the session
   void CheckSession();
   void OnSession(int status, std::string body);
   void OnEmailAuth(std::string mode, SetupReply done, int status, std::string body);

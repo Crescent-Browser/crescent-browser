@@ -418,17 +418,17 @@ void CloudAccount::StartAtLaunch() {
 }
 
 // static
-void CloudAccount::DropRecord(const std::string& folder) {
+bool CloudAccount::DropRecord(const std::string& folder) {
   auto* local = g_browser_process ? g_browser_process->local_state() : nullptr;
   const std::string* id = local ? local->GetDict(kProfileAccountsPref).FindString(folder) : nullptr;
-  if (!id) return;
+  if (!id) return false;
   // (Which account the Profile was signed in to stays known: signed in to another one next, it is not taken for one that never had any.)
   if (const base::ListValue* had = local->GetDict(kProfileAccountsSincePref).FindList(folder); !had || !had->contains(*id)) {
     base::DictValue since = local->GetDict(kProfileAccountsSincePref).Clone();
     since.EnsureList(folder)->Append(*id);
     local->SetDict(kProfileAccountsSincePref, std::move(since));
   }
-  ForgetFolder(kProfileAccountsPref, folder);
+  return ForgetFolder(kProfileAccountsPref, folder);
 }
 
 // static
@@ -750,12 +750,11 @@ void CloudAccount::OnSessionFileRead(std::optional<std::vector<uint8_t>> sealed)
   WithEncryptor(keychain_retry::Ask::kQuietly, base::BindOnce(
       [](base::WeakPtr<CloudAccount> account, std::vector<uint8_t> bytes,
          const os_crypt_async::Encryptor& encryptor) {
-        if (!account || !keychain_retry::CanSeal(&encryptor)) return;  // (a Keychain that refuses the key says nothing of the session: asked again at the next look)
-        account->OnLoaded(OpenSession(encryptor, bytes));
+        if (account) account->OnLoaded(OpenSession(encryptor, bytes), /*key_refused=*/!keychain_retry::CanSeal(&encryptor));
       }, weak_.GetWeakPtr(), std::move(*sealed)));
 }
 
-void CloudAccount::OnLoaded(std::optional<StoredSession> saved) {
+void CloudAccount::OnLoaded(std::optional<StoredSession> saved, bool key_refused) {
   if (phase_ != Phase::kLoading) return;
   session_ = std::move(saved);
   phase_ = session_ ? Phase::kSignedIn : Phase::kSignedOut;
@@ -770,8 +769,11 @@ void CloudAccount::OnLoaded(std::optional<StoredSession> saved) {
     file_runner_->PostTask(FROM_HERE, base::BindOnce(base::IgnoreResult(&EndSessionFile), file_));
   }
   if (!session_) {
-    DropRecord(folder);  // (a record of a session that is not there, or cannot be opened, is from before)
-    RetryLaunchLoad(base::Seconds(1));  // (it may have been the account's Profile: another one of the account takes over)
+    if (key_refused) {
+      g_launch_load_rests_until = base::TimeTicks::Now() + LaunchLoadRest(100);  // (a Keychain that refuses the key says nothing of the session, so the record stays; the Profile is not loaded again and again for it)
+    } else if (DropRecord(folder)) {  // (a record of a session that is not there, or cannot be opened, is from before)
+      RetryLaunchLoad(base::Seconds(1));  // (it may have been the account's Profile: another one of the account takes over)
+    }
     if (loaded_at_launch_) {
       base::SequencedTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE, base::BindOnce([](base::WeakPtr<Profile> profile) {
         auto* manager = g_browser_process ? g_browser_process->profile_manager() : nullptr;
