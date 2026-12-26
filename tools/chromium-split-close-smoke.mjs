@@ -93,6 +93,8 @@ async function start({profile, extension}, addresses) {
   const running = launchTestBrowser(browser, profile, extension, 'Default', ['--headless=new',
     '--force-renderer-accessibility',
     onlyLocalHosts(['MAP *.test 127.0.0.1']),
+    // One config folder for every start of a Profile: its first start moves the shortcuts above into a file there.
+    '--crescent-config-dir=' + resolve(profile, '../config'),
     // The saved session in clear text, so that a case can add pages to a split view.
     '--disable-features=MacAppCodeSignClone,DisableLoadExtensionCommandLineSwitch,EncryptSessionStorage'], addresses);
   try {
@@ -1584,7 +1586,8 @@ const cases = [
     // answered after the new one is in the tab. The timing is retried when the answer came first instead.
     const attempts = [];
     for (let attempt = 0; attempt < 6; attempt++) {
-      const fresh = await profileFolder();
+      // The opener's page is a tab of its own, not a Peek.
+      const fresh = await profileFolder({peek: {new_tabs: false}});
       const tab = await start(fresh);
       try {
         await tab.first('opener', 'b');

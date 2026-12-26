@@ -34,6 +34,14 @@ const FILES = [
   {name: 'auto.dmg', type: 'application/octet-stream', held: false, auto: true},
   {name: 'statement.dmg', type: 'application/pdf', held: true},
 ];
+// What a program is depends on the system: a disk image is only a file on Windows, whatever its server calls it, and a program there is an .exe or .msi.
+if (process.platform === 'win32') {
+  FILES.find(f => f.name === 'statement.dmg').held = false;
+  FILES.push({name: 'setup.exe', type: 'application/octet-stream', held: false},
+    {name: 'setup.msi', type: 'application/x-msi', held: false},
+    {name: 'auto.exe', type: 'application/octet-stream', held: false, auto: true},
+    {name: 'statement.exe', type: 'application/pdf', held: true});
+}
 const BODY = Buffer.alloc(4096, 'crescent download fixture\n');
 const server = createServer((req, res) => {
   const name = decodeURIComponent(new URL(req.url, 'http://x').pathname.slice(1));
