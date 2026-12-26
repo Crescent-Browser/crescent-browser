@@ -655,6 +655,9 @@
     "folder_views.cc": {
       "provenance": "crescent"
     },
+    "held_file.h": {
+      "provenance": "crescent"
+    },
     "held_folders.h": {
       "provenance": "crescent"
     },

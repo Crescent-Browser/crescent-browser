@@ -3117,54 +3117,57 @@ z3=3bI32q;3&^A^#@RQ;k{^t41Rq+f34W3u|*@1288y{>q;|6&;qJI})ZE0^oH1|#U
 EKU(of)Bpeg
 
 diff --git a/components/sessions/core/command_storage_backend.cc b/components/sessions/core/command_storage_backend.cc
-index 9a35140762..60ce3388ae 100644
+index 9a35140762..3a7f8d3fd6 100644
 --- a/components/sessions/core/command_storage_backend.cc
 +++ b/components/sessions/core/command_storage_backend.cc
-@@ -30,7 +30,9 @@
- #include "base/strings/string_view_util.h"
- #include "base/task/sequenced_task_runner.h"
- #include "base/task/single_thread_task_runner.h"
-+#include "base/threading/platform_thread.h"
- #include "base/time/default_clock.h"
-+#include "base/time/time.h"
- #include "build/build_config.h"
+@@ -35,6 +35,7 @@
  #include "components/os_crypt/async/common/encryptor.h"
  #include "components/sessions/core/session_constants.h"
-@@ -781,6 +783,24 @@ CommandStorageBackend::WriteStatus CommandStorageBackend::AppendCommandToFile(
-   return WriteStatus::kSuccess;
- }
+ #include "components/sessions/core/session_service_commands.h"
++#include "crescent/held_file.h"
+ #include "third_party/abseil-cpp/absl/strings/str_format.h"
  
-+#if BUILDFLAG(IS_WIN)
-+// Crescent: a browser that has just crashed keeps its session files to itself
-+// until Windows has ended all of its process, which can take seconds. Started
-+// again in that time, the file would count as unreadable, and an older session
-+// would come back in place of the last one.
-+void CrescentWaitUntilReadable(const base::FilePath& path) {
-+  for (const base::TimeTicks end = base::TimeTicks::Now() + base::Seconds(10);
-+       base::TimeTicks::Now() < end;) {
-+    base::File file(path, base::File::FLAG_OPEN | base::File::FLAG_READ);
-+    if (file.IsValid() ||
-+        file.error_details() != base::File::FILE_ERROR_IN_USE) {
-+      return;
-+    }
-+    base::PlatformThread::Sleep(base::Milliseconds(50));
-+  }
-+}
-+#endif
-+
- base::expected<CommandStorageBackend::SessionInfo, CommandStorageReadStatus>
- CommandStorageBackend::FindLastSessionFile() const {
-   // Determine the session with the most recent timestamp. This is called
-@@ -791,6 +811,9 @@ CommandStorageBackend::FindLastSessionFile() const {
+ namespace sessions {
+@@ -791,6 +792,13 @@ CommandStorageBackend::FindLastSessionFile() const {
        CommandStorageReadStatus::kNoFile;
    for (const SessionInfo& session : GetSessionFilesSortedByReverseTimestamp()) {
      ++files_read;
 +#if BUILDFLAG(IS_WIN)
-+    CrescentWaitUntilReadable(session.path);
++    // Crescent: not an older session because the browser that crashed still
++    // holds the last one.
++    if (crescent::WaitWhileHeld(session.path)) {
++      crescent_held_.push_back(session.path);
++    }
 +#endif
      const CommandStorageReadStatus marker_status =
          SessionFileReader::GetMarkerStatus(session.path, encryptor_.get());
      if (marker_status == CommandStorageReadStatus::kSuccess) {
+@@ -814,6 +822,10 @@ void CommandStorageBackend::DeleteLastSessionFiles() const {
+   // is called at startup, before a file has been opened for writing.
+   DCHECK(!open_file_);
+   for (const SessionInfo& session : GetSessionFilesSortedByReverseTimestamp()) {
++    // Crescent: what could not be read because it was held is no leftover.
++    if (std::ranges::contains(crescent_held_, session.path)) {
++      continue;
++    }
+     if (!last_session_info_ || session.path != last_session_info_->path) {
+       base::DeleteFile(session.path);
+     }
+diff --git a/components/sessions/core/command_storage_backend.h b/components/sessions/core/command_storage_backend.h
+index a2e33ceef0..4d1dc20f00 100644
+--- a/components/sessions/core/command_storage_backend.h
++++ b/components/sessions/core/command_storage_backend.h
+@@ -289,6 +289,10 @@ class SESSIONS_EXPORT CommandStorageBackend
+   base::expected<SessionInfo, CommandStorageReadStatus> last_session_info_ =
+       base::unexpected(CommandStorageReadStatus::kUnknown);
+ 
++  // Crescent: session files another program held when they were to be read
++  // (crescent/held_file.h); they are kept.
++  mutable std::vector<base::FilePath> crescent_held_;
++
+   // Paths of the two most recently written files with a valid marker (the
+   // first of which may be the currently open file). When a new file is
+   // successfully opened and the initial set of commands is written,
 diff --git a/components/vector_icons/chromium/product.icon b/components/vector_icons/chromium/product.icon
 index 072c907d5b..324b23d43c 100644
 --- a/components/vector_icons/chromium/product.icon
