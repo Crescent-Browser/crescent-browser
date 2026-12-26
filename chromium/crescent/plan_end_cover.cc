@@ -83,7 +83,7 @@
 #include "url/gurl.h"
 
 #if BUILDFLAG(IS_WIN)
-#include "chrome/browser/lifetime/browser_shutdown.h"
+#include "chrome/browser/lifetime/browser_close_manager.h"
 #include "chrome/browser/ui/browser_commands.h"
 #include "chrome/browser/ui/view_ids.h"
 #include "ui/views/window/client_view.h"
@@ -519,7 +519,7 @@ class WindowCover : public views::WidgetObserver, public ui::EventHandler {
   void HideWindow(base::WeakPtr<views::Widget> widget) {
 #if BUILDFLAG(IS_WIN)
     // The browser is being quit: what a page or a download asks first ("Leave site?") is shown, or the quit would wait for an answer nobody can give. Looked at again, for a quit that is taken back.
-    if (browser_shutdown::IsTryingToQuit()) {
+    if (BrowserCloseManager::IsWaitingForAnswer()) {
       base::SequencedTaskRunner::GetCurrentDefault()->PostDelayedTask(FROM_HERE, base::BindOnce(&WindowCover::HideWindow, weak_.GetWeakPtr(), widget), base::Milliseconds(500));
       return;
     }
