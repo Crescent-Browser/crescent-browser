@@ -105,6 +105,11 @@ std::unique_ptr<views::View> CreateSidebarSwipe(BrowserWindowInterface* browser)
 bool IsMinimizedFromMaximized(gfx::NativeWindow window);
 // Keeps `window` off the screen while its state changes, or gives it back.
 void SetWindowCloaked(gfx::NativeWindow window, bool cloaked);
+// Puts `window` just behind `other`, or behind the window in use if there is none, activating neither. `window` never becomes one that
+// stays on top, whatever it goes behind.
+void StackWindowBehind(gfx::NativeWindow window, gfx::NativeWindow other);
+// Shows `browser` behind the browser window the person is in, which stays active. (BrowserWindow::ShowInactive alone puts it on top of that one.)
+void ShowBehindFrontWindow(BrowserWindowInterface* browser);
 // Whether the window in front belongs to this process.
 bool IsForegroundApp();
 #endif

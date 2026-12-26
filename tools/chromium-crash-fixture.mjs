@@ -317,7 +317,10 @@ export class Person extends Run {
       await pause(700);
       let open = false;
       for (let n = 0; n < 150 && !open; n++, await pause(100)) open = (await this.live()).some(p => p.startsWith(name + '-'));
-      for (let n = 0; n < 50 && open && !left.url.startsWith(`${origin}${name}-`) && await this.evaluate(left, 'document.visibilityState') === 'visible'; n++) await pause(100);
+      // (a page that is none of ours may be in the Space that is asked for, and stay)
+      let shows = open && !left.url.startsWith(`${origin}${name}-`);
+      for (let n = 0; n < 50 && shows; n++) if ((shows = await this.evaluate(left, 'document.visibilityState') === 'visible')) await pause(100);
+      if (shows && left.url.startsWith(origin)) open = false;
       if (!open) unopened.push(name);
     }
     return unopened;
@@ -338,7 +341,7 @@ export class Person extends Run {
       unwanted: [...count.keys()].filter(p => !right.includes(p)),
     };
     result.saved = await this.saved(undefined, 10000);
-    result.pass = !result.missing.length && !result.twice.length && !result.unwanted.length && !result.saved.length;
+    result.pass = !unopened.length && !result.missing.length && !result.twice.length && !result.unwanted.length && !result.saved.length;
     return result;
   }
   async end() { await this.process?.kill().catch(() => {}); begun.delete(this); await removeAfterExit(this.directory); }
