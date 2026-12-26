@@ -52,8 +52,8 @@ inline bool StaysOpen(std::string_view answer) { return answer != "done" && answ
 inline std::string AnswerText(std::string_view answer, const std::string& what, const std::string& name) {
   const std::string kept = name + " kept " + (what == "It" ? "it" : what) + " open. ";
   if (answer == "done") return what + " was archived on " + name + ".";
-  if (answer == "refused:gone") return what + " was closed on " + name + " already.";
-  if (answer == "refused:unlisted") return what + " is no longer listed on " + name + ".";  // (this computer's own finding: it cannot know why)
+  // (`gone`: the other computer has no such tab; `unlisted`: this one sees no row of it. Closed, pinned, or moved to another Profile there: which of them is not known.)
+  if (answer == "refused:gone" || answer == "refused:unlisted") return what + " is no longer listed on " + name + ".";
   if (answer == "refused:moved") return kept + "That tab shows another page now.";
   if (answer == "refused:pinned") return kept + "It is pinned there now.";
   if (answer == "refused:split") return kept + "It is in a split view there.";
@@ -85,22 +85,20 @@ inline std::string SummaryText(const std::vector<Told>& told) {
   if (told.empty()) return std::string();
   if (told.size() == 1) return AnswerText(told[0].answer, Quoted(told[0].title), told[0].name);
   std::set<std::string> names;
-  size_t done = 0, gone = 0, unlisted = 0;
+  size_t done = 0, gone = 0;
   for (const Told& one : told) {
     names.insert(one.name);
     done += one.answer == "done";
-    gone += one.answer == "refused:gone";
-    unlisted += one.answer == "refused:unlisted";
+    gone += one.answer == "refused:gone" || one.answer == "refused:unlisted";
   }
   const std::string where = names.size() == 1 ? *names.begin() : "your other computers";
-  const size_t kept = told.size() - done - gone - unlisted;
+  const size_t kept = told.size() - done - gone;
   std::string text;
   const auto add = [&](size_t count, const std::string& words) {
     if (count) text += (text.empty() ? "" : ", ") + (text.empty() ? Pages(count) : std::to_string(count)) + " " + words;
   };
   add(done, "archived");
-  add(gone, "closed already");
-  add(unlisted, "no longer listed");
+  add(gone, "no longer listed");
   add(kept, "kept open");
   return text + " on " + where + ".";
 }

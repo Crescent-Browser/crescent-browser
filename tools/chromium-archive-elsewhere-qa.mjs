@@ -69,7 +69,7 @@ const page = (kind = 'page') => `${origin}/${kind}/${++pageCount}`;
 
 // ---- the Hub, which is also the computer that asks ----
 const PROFILE = randomUUID(), SPACE = `${PROFILE}_${randomUUID()}`;
-let hub, hubPort, hubOut = '', hubDevice = '';
+let hub, hubPort, hubOut = '', hubDevice, hubVault = '';
 function startHub(port = hubPort) {
   hub = spawn(devHub, ['--state', join(dir, 'hub'), '--host', lan.address, '--port', String(port), '--auto-approve', '--no-bonjour', '--hub-mac-profile', PROFILE, '--hub-mac-name', 'Hub Mini', '--code-file', files.code], {stdio: ['pipe', 'pipe', 'pipe']});
   hub.stdout.on('data', d => { hubOut += d; }); hub.stderr.on('data', d => { hubOut += d; });
@@ -188,6 +188,7 @@ async function setup() {
     {op: 'node.create', id: `${PROFILE}_${randomUUID()}`, type: 'pin', parent: SPACE, pos: 'a', content: {url: 'https://example.com/pin', title: 'Pin'}}]);
   hubSay('status');
   hubDevice = await until(() => /device ([A-Za-z0-9_-]{22}), vault/.exec(hubOut)?.[1], 'the Hub said who it is', 20000);
+  hubVault = /vault ([A-Za-z0-9_-]+)/.exec(hubOut.slice(hubOut.indexOf('device ' + hubDevice)))[1];
   command([{op: 'collection.put', collection: 'devices', key: hubDevice, value: {name: 'Kitchen Mac', platform: 'macos'}}]);
   await startBrowser();
   const can = await until(async () => Object.keys((await vault()).settings).find(k => k.startsWith('closetab.can.')), 'A said that it can archive a tab when asked', 60000).catch(() => null);
@@ -628,6 +629,28 @@ const scenarios = {
       await pause(1000);
     }
   },
+  async bound() {
+    // A tab that has its id from another computer (it was a pin made there). Right after a start the ids are not read yet: it must not be called gone.
+    await restart();
+    const id = randomUUID(), url = page();
+    command([{op: 'node.create', id, type: 'pin', parent: SPACE, pos: 'c', content: {url, title: 'From elsewhere'}}]);
+    const tab = await until(async () => (await tabs()).find(t => t.url === url), 'the pin is here', 60000);
+    await inBrowser(`chrome.tabs.update(${tab.id}, {pinned: false})`);
+    const row = await until(() => rowOf(url), 'it is an open tab in the vault', 60000);
+    record('bound', '(it keeps the id it has from elsewhere)', row.id === id, row.id.slice(0, 8));
+    await openTab(page(), true);
+    await pause(usual.used * 1000 + 1500);
+    for (const n of [1, 2]) {
+      await stopBrowser();
+      const r = ask(row, n === 1 ? {url_hash: sha('https://example.com/another')} : {});
+      await startBrowser();
+      const said = await answered(r.key, 90000).catch(() => null);
+      if (n === 1) record('bound', 'found by its id right after a start', said === 'refused:moved' && await isOpen(url), said);
+      else record('bound', 'and archived', said === 'done' && !(await isOpen(url)), said);
+      del(r.key);
+      await pause(1000);
+    }
+  },
   async copy() {
     // The Profile's folder copied and opened as another Profile: two tabs with one id. Neither is closed.
     for (const without of ['', 'one']) {
@@ -698,6 +721,18 @@ const scenarios = {
     await stopBrowser();
     const now = await read(), text = JSON.stringify(now.archive_requests ?? {});
     record('files', 'another library: what is past its time goes, the rest stays', !text.includes('Title of day 9') && text.includes('Title of day 1') && !('library-old' in now.archive_requests));
+    record('files', 'kept by the id of the library', Object.keys(now.archive_requests).every(k => k === hubVault || k === 'library-left'), Object.keys(now.archive_requests).join(' '));
+    // Damaged, while this computer shares no tabs: it recovers all the same.
+    const spoilt = JSON.parse(await readFile(file, 'utf8')), share = JSON.parse(await readFile(join(profileDir, ...SHARE), 'utf8'));
+    spoilt.crescent.archive_requests = {[hubVault]: 'x'};
+    await writeFile(file, JSON.stringify(spoilt));
+    await writeFile(join(profileDir, ...SHARE), JSON.stringify({...share, open_tabs: false}));
+    await startBrowser();
+    await pause(20000);
+    await stopBrowser();
+    const recovered = (await read()).archive_requests?.[hubVault];
+    record('files', 'a damaged memory recovers while no tabs are shared', recovered !== 'x' && recovered !== 'damaged', String(recovered).slice(0, 40));
+    await writeFile(join(profileDir, ...SHARE), JSON.stringify(share));
     record('files', 'an old time goes from the disk too', !('an-old-tab' in now.tab_use.last) && Object.keys(now.tab_use.last).length > 0);
     // A browser that has no library notes no times.
     const alone = join(dir, 'alone');
@@ -901,13 +936,13 @@ const uiScenarios = {
       told++;
       const until_ = t0 + (spaces[told - 1] ?? 5000);
       while (Date.now() < until_) {
-        const all = (await B.elements('Study Mac')).map(e => e.label ?? e.title ?? '').filter(x => x.includes('already'));
+        const all = (await B.elements('Study Mac')).map(e => e.label ?? e.title ?? '').filter(x => x.includes('no longer listed'));
         const now = [...new Set(all)].join(' | ');
         if (now !== seen.at(-1)?.[1]) { seen.push([Date.now() - t0, now]); if (process.env.SHOTS) B.picture(`n-${told}-${Date.now() - t0}`).catch(() => {}); }
         await pause(50);
       }
       // (one that comes after its time here is told with the next: the last notice counts them all)
-      const heard = seen.some(([, now]) => now.includes(told === 1 ? 'was closed' : `${told} pages closed`));
+      const heard = seen.some(([, now]) => now.includes(told === 1 ? 'is no longer listed' : `${told} pages no longer listed`));
       if (heard) missed = 0; else missed++;
       if (told < waiting.length) log(`answer ${told}`, heard ? 'told' : 'not yet', JSON.stringify(seen.map(([ms]) => ms)));
       else record('notices', 'every answer is told, each page once', heard && missed === 0, JSON.stringify(seen.at(-1)));
@@ -993,6 +1028,22 @@ const uiScenarios = {
     record('taken', 'and each page archived elsewhere with where it was', elsewhere.length > 0 && elsewhere.every(r => r.archivedOn === 'Study Mac'), `${elsewhere.length} entries`);
     await pause(800);
     await B.picture('8-archive');
+  },
+  async removed() {
+    // The computer with the tab is removed from the library while a request waits for it (last: it does not come back here).
+    await ensureRunning();
+    await listed(called('Old lamp'));
+    await B.stop(); await startB();
+    await B.open();
+    await B.waitFor('Old lamp, on Study Mac', 60000);
+    await stopBrowser();
+    await askFromMenu('Old lamp');
+    const row = await rowOf(called('Old lamp')), [key] = await until(async () => (await requests()).find(([, r]) => r.tab === row.id), 'the request is in the vault', 20000);
+    hubSay('revoke ' + row.held.device);
+    await pause(5000);
+    record('removed', '(its rows are still in the vault)', !!(await rowOf(called('Old lamp'))));
+    record('removed', 'the request for it is taken back within minutes', !!await until(async () => !(await requests()).some(([k]) => k === key), 'it is gone', 480000).catch(() => false));
+    record('removed', 'and B says so', !!await B.waitFor('is no longer listed on Study Mac', 8000).catch(() => false));
   },
 };
 

@@ -182,6 +182,8 @@ class MacSync : private net::NetworkChangeNotifier::NetworkChangeObserver, priva
   std::set<std::string> SourceFolders() const;
   // The Hub's ids of the browser's nodes, as the last round left them.
   const phone_sync::NodeIds& node_ids() const { return ids_cache_; }
+  // The same, or null while they are not known: before the first round of a run has read them, or when they are lost.
+  const phone_sync::NodeIds* known_node_ids() const { return ids_read_ && !ids_cache_.lost() ? &ids_cache_ : nullptr; }
   // Whether `profile` (not signed in itself) belongs to the account signed in on another Profile of this Mac (mac_sync_policy.h: ProfileAccountLine). Settings > Account and Welcome never offer such a
   // Profile a sign-in of its own.
   ProfileAccountLine AccountLineFor(Profile* profile) const;

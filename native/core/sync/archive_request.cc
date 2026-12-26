@@ -126,6 +126,12 @@ std::optional<ArchiveRow> RowOfTab(const State& state, const std::string& id) {
 
 bool ByAge(const ArchiveRequest& a, const ArchiveRequest& b) { return a.at != b.at ? a.at < b.at : a.key < b.key; }
 
+// Whether both computers of a request are in the vault. One that was removed is back as another device: nothing will ever be done for the one it was, whose rows may still be there.
+bool BothHere(const ArchiveRecords& records, const ArchiveRequest& request) {
+  const auto here = [&](const std::string& device) { return device == records.self || records.members.contains(device); };
+  return here(request.asked_by) && here(request.holder);
+}
+
 // Whether this computer took the request back, or has its answer already.
 bool Settled(const ArchiveMemory& memory, const std::string& key) {
   const auto asked = memory.asked.find(key);
@@ -183,7 +189,7 @@ int64_t ReadArchiveCan(const Json& value) {
 bool ArchiveRequestInDate(int64_t at, int64_t now) { return at > now - kArchiveRequestAgeMs && at <= now + kArchiveSkewMs; }
 bool ArchiveMayBeAsked(int64_t can_at, int64_t now) { return can_at > 0 && can_at > now - kArchiveSilentMs && can_at <= now + kArchiveSkewMs; }
 
-Json ArchiveRecordsAnswer(const State& confirmed, const std::vector<Replica::Pending>& waiting, const std::string& self, Json members) {
+Json ArchiveRecordsAnswer(const State& confirmed, const std::vector<Replica::Pending>& waiting, const std::string& vault, const std::string& self, Json members) {
   Json records = Json::MakeObject(), tabs = Json::MakeArray(), names = Json::MakeObject();
   if (const auto settings = confirmed.collections.find("settings"); settings != confirmed.collections.end()) {
     for (auto row = settings->second.lower_bound(kArchiveRequestPrefix); row != settings->second.end() && row->first.starts_with(kArchiveRequestPrefix); ++row) {
@@ -216,6 +222,7 @@ Json ArchiveRecordsAnswer(const State& confirmed, const std::vector<Replica::Pen
   }
   Json answer = Json::MakeObject();
   answer.Set("ok", true);
+  answer.Set("vault", vault);
   answer.Set("device", self);
   answer.Set("members", std::move(members));
   answer.Set("records", std::move(records));
@@ -255,6 +262,7 @@ bool ReadArchiveRecords(const Crypto& crypto, const std::string& answer, Archive
     if (!members || read.self.empty()) return false;
     read.members = *members;
     const Json parsed = ParseJson(answer);
+    read.vault = Str(parsed, "vault");
     const Json* records = parsed.Get("records");
     const Json* queued = parsed.Get("queued");
     const Json* deleting = parsed.Get("deleting");
@@ -428,12 +436,19 @@ ArchiveHolderPlan PlanArchiveHolder(const ArchiveRecords& records, const Archive
     else if (handled->second.sent) plan.answer.push_back(handled->second.request);
   }
   std::sort(plan.look.begin(), plan.look.end(), ByAge);
+  // One request at a time for a tab, the oldest first, and none while the tab is being closed for another: it is closed once, and told once.
+  std::set<std::string> taken;
+  for (const auto& [key, handled] : memory.handled) {
+    if (handled.request.answer.empty()) taken.insert(handled.request.tab);
+  }
+  std::erase_if(plan.look, [&](const ArchiveRequest& request) { return !taken.insert(request.tab).second; });
   if (plan.look.size() > kMaxOpenArchiveRequests) plan.look.resize(kMaxOpenArchiveRequests);
   for (const auto& [key, handled] : memory.handled) {
     if (handled.request.at < now - kArchiveForgetMs || handled.request.at > now + kArchiveForgetMs) plan.forget.push_back(key);
     else if (handled.request.answer.empty()) plan.unfinished.push_back(handled.request);
     // An answer is written also when the request was taken back while the tab closed; a refusal of a request that is gone has nobody to tell.
     else if (handled.sent || records.queued.contains(key)) continue;
+    else if (handled.request.holder != records.self) plan.settled.push_back(key);  // (asked of the device this computer was before it was removed: no answer of this one's counts)
     else if (handled.request.answer == "done" || records.requests.contains(key)) plan.answer.push_back(handled.request);
     else plan.settled.push_back(key);
   }
@@ -460,8 +475,10 @@ std::string ArchiveOutcome(const ArchiveTab& tab, int64_t began, int64_t now) {
 ArchiveAskerPlan PlanArchiveAsker(const ArchiveRecords& records, const ArchiveMemory& memory, const std::set<std::string>& sending, bool fresh, int64_t now) {
   ArchiveAskerPlan plan;
   for (const auto& [key, request] : records.requests) {
-    if (request.asked_by != records.self || records.queued.contains(key)) continue;
     const auto asked = memory.asked.find(key);
+    // (Also one this computer made as the device it was before it was removed. What another computer asked is remembered here only when it was taken back.)
+    const bool mine = request.asked_by == records.self || (asked != memory.asked.end() && !asked->second.undone);
+    if (!mine || records.queued.contains(key)) continue;
     if (!request.answer.empty() || !ArchiveRequestInDate(request.at, now)) {
       ArchiveRequest told = request;
       if (told.answer.empty()) told.answer = "refused:late";
@@ -471,8 +488,12 @@ ArchiveAskerPlan PlanArchiveAsker(const ArchiveRecords& records, const ArchiveMe
       continue;
     }
     if (asked != memory.asked.end() && asked->second.undone) continue;  // (being taken back: below)
+    if (request.asked_by != records.self && !records.members.contains(request.asked_by)) {
+      plan.remove.push_back(key);  // the holder never acts on it: the row offers it again
+      continue;
+    }
     const auto row = records.tabs.find(request.tab);
-    if (row != records.tabs.end() && row->second.holder == request.holder) continue;
+    if (row != records.tabs.end() && row->second.holder == request.holder && BothHere(records, request)) continue;
     // No row: it may be on its way back (a window that opens again, a computer that starts). Gone only when a complete read some minutes later says so too.
     const auto known = memory.missing.find(key);
     const int64_t since = known == memory.missing.end() || known->second > now ? 0 : known->second;
@@ -500,8 +521,9 @@ ArchiveAskerPlan PlanArchiveAsker(const ArchiveRecords& records, const ArchiveMe
       plan.resend.push_back(asked.request);
       continue;
     }
-    // Gone, with no answer seen. One taken back here is kept a while: the other computer may have closed the page just before, and says so.
-    if (!asked.undone || asked.request.at < now - kArchiveForgetMs) plan.forget.push_back(key);
+    // Gone, with no answer seen: taken back, here or on another computer. It is kept a while: the one with the tab may have closed the page just before, and says so.
+    if (asked.request.at < now - kArchiveForgetMs || (asked.request.asked_by != records.self && !asked.undone)) plan.forget.push_back(key);
+    else if (!asked.undone) plan.taken_back.push_back(key);
   }
   return plan;
 }
@@ -529,10 +551,10 @@ ArchiveDeadPlan PlanArchiveDead(const ArchiveRecords& records, const ArchiveMemo
 std::vector<std::string> OpenArchiveRequests(const ArchiveRecords& records, const ArchiveMemory& memory, const std::string& tab, int64_t now) {
   std::set<std::string> keys;
   for (const auto& [key, request] : records.requests) {
-    if (request.tab == tab && request.answer.empty() && ArchiveRequestInDate(request.at, now) && !Settled(memory, key)) keys.insert(key);
+    if (request.tab == tab && request.answer.empty() && ArchiveRequestInDate(request.at, now) && BothHere(records, request) && !Settled(memory, key)) keys.insert(key);
   }
   for (const auto& [key, asked] : memory.asked) {
-    if (asked.request.tab == tab && ArchiveRequestInDate(asked.request.at, now) && !Settled(memory, key)) keys.insert(key);
+    if (asked.request.tab == tab && ArchiveRequestInDate(asked.request.at, now) && BothHere(records, asked.request) && !Settled(memory, key)) keys.insert(key);
   }
   return {keys.begin(), keys.end()};
 }

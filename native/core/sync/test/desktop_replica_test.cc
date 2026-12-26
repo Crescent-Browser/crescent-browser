@@ -997,6 +997,7 @@ void ArchiveRequestsTravel() {
   const auto ops = [](const std::string& args) { return *ParseJson(args).Get("command")->Get("ops"); };
   const std::string self = of_mac().self, hub = of_hub().self;
   CHECK_TEST(!self.empty() && !hub.empty() && self != hub && of_mac().members == std::set<std::string>{hub} && of_hub().members == std::set<std::string>{self});
+  CHECK_TEST(!of_mac().vault.empty() && of_mac().vault == of_hub().vault);  // (what each remembers is kept by it: also for the computer the Hub is moved from, or to)
   const int64_t now = 1798243200000;
   // A tab with an id as long as real ones are, open on the Hub computer.
   const std::string tab = "3f0c1b9e-0000-4000-8000-000000000001_3f0c1b9e-0000-4000-8000-000000000002";

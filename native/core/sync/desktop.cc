@@ -1095,7 +1095,7 @@ Json DesktopHub::Call(const std::string& action, const Json& raw_args) {
       const Json* bootstrap = status.Get("needsBootstrap");
       const Replica* replica = core_->replica();
       if (!replica || core_->vault().empty() || (blocked && !blocked->is_null()) || (bootstrap && bootstrap->as_bool())) return Failure("NOT_READY");
-      return ArchiveRecordsAnswer(replica->confirmed(), replica->pending(), core_->device_id(), Members());
+      return ArchiveRecordsAnswer(replica->confirmed(), replica->pending(), core_->vault(), core_->device_id(), Members());
     }
     if (action == "placedBy") {
       const Json* ids = args.Get("ids");

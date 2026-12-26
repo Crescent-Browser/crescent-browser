@@ -1781,7 +1781,7 @@ std::string DesktopReplica::CallText(const std::string& action, const std::strin
     }
     if (action == "archiveRecords") {
       if (!Ready() || !core_->replica_) return refuse("NOT_READY");
-      return CanonicalJson(ArchiveRecordsAnswer(core_->replica_->confirmed(), core_->replica_->pending(), core_->device_id(), ActiveMembers(core_->chain_records())));
+      return CanonicalJson(ArchiveRecordsAnswer(core_->replica_->confirmed(), core_->replica_->pending(), core_->vault(), core_->device_id(), ActiveMembers(core_->chain_records())));
     }
     if (action == "sync") return CanonicalJson(Sync());
     if (action == "command") {

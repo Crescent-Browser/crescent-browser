@@ -684,6 +684,7 @@ void ArchivedElsewhereInWords() {
   std::set<std::string> all;
   for (const char* why : {"done", "refused:gone", "refused:moved", "refused:pinned", "refused:split", "refused:twice", "refused:unsaved", "refused:busy", "refused:loaded", "refused:used", "refused:kept", "refused:late"}) all.insert(AnswerText(why, "it", "Study Mac"));
   Check(all.size() == 12, "each answer has words of its own");
+  Check(AnswerText("refused:gone", "It", "Study Mac") == "It is no longer listed on Study Mac." && AnswerText("refused:unlisted", "It", "Study Mac") == AnswerText("refused:gone", "It", "Study Mac"), "only what is known: it may be in another Profile there");
   Check(AnswerText("refused:somethingnew", "it", "X") == AnswerText("refused:kept", "it", "X"), "an answer this version does not know");
   Check(!StaysOpen("done") && !StaysOpen("refused:gone") && !StaysOpen("refused:pinned") && StaysOpen("refused:unsaved") && StaysOpen("refused:late"), "whether the row stays to say it");
   // Several at once.
@@ -691,7 +692,7 @@ void ArchivedElsewhereInWords() {
   Check(SummaryText({soup}) == "“Soup” was archived on Study Mac.", "one is said in full");
   Check(SummaryText({soup, plan}) == "2 pages archived on Study Mac.", "two of a kind");
   Check(SummaryText({soup, plan, letter}) == "2 pages archived, 1 kept open on Study Mac.", "two kinds");
-  Check(SummaryText({soup, letter, trains}) == "1 page archived, 1 closed already, 1 kept open on your other computers.", "several computers");
+  Check(SummaryText({soup, letter, trains}) == "1 page archived, 1 no longer listed, 1 kept open on your other computers.", "several computers");
   // Its row was gone, and then its computer said that it had archived it: one page, once.
   std::vector<Told> told;
   AddTold(&told, {"1", "refused:unlisted", "Soup", "Study Mac"});

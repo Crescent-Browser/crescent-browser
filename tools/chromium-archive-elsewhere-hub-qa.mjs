@@ -172,6 +172,18 @@ try {
   await kitchen.stop(); await kitchen.finishWelcome(); await study.stop();
   await play(kitchen, study, ['Tomato soup', 'Garden plan']);
   await play(study, kitchen, ['Train times', 'Letter to Ada']);
+  // The Hub's computer keeps what it remembers by the library's id, as a joined one does: moving the Hub loses nothing. What it kept as "hub" before is carried over.
+  const file = join(study.profile, 'Local State'), kept = async () => JSON.parse(await readFile(file, 'utf8')).crescent?.archive_requests ?? {};
+  const [library, ...more] = Object.keys(await kept()), text = (await kept())[library];
+  record('the Hub keeps its memory by the id of the library', !!library && library !== 'hub' && !more.length && library in (JSON.parse(await readFile(join(kitchen.profile, 'Local State'), 'utf8')).crescent?.archive_requests ?? {}));
+  const state = JSON.parse(await readFile(file, 'utf8'));
+  state.crescent.archive_requests = {hub: text};
+  await writeFile(file, JSON.stringify(state));
+  await study.withTabs(['Garden plan']);
+  await pause(12000);
+  await study.stop();
+  const keys = value => JSON.parse(value ?? '{"handled":[]}').handled.map(one => one.request.tab).sort().join();
+  record('and carries over what it kept as "hub"', !('hub' in await kept()) && keys((await kept())[library]) === keys(text) && keys(text) !== '');
 } catch (error) {
   record('the run went to its end', false, String(error.message ?? error).slice(0, 400));
 } finally {

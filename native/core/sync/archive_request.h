@@ -65,10 +65,10 @@ int64_t ReadArchiveCan(const Json& value);
 bool ArchiveRequestInDate(int64_t at, int64_t now);
 bool ArchiveMayBeAsked(int64_t can_at, int64_t now);
 
-// What the `archiveRecords` action of DesktopHub and DesktopReplica answers, from the confirmed state: {"ok":true,"device":<this one>,"members":[..],"records":{key:value},
+// What the `archiveRecords` action of DesktopHub and DesktopReplica answers, from the confirmed state: {"ok":true,"vault":<its id>,"device":<this one>,"members":[..],"records":{key:value},
 // "queued":[key] (what a waiting command of this computer's writes or deletes),"deleting":[key] (those whose last waiting op is a delete),"tabs":[[tab, <the Profile it is in>, <the device that has it open>]] (for the tabs that requests name; both ""
 // for one that is there but is nobody's open tab, such as a pin),"names":{device:<what it calls itself>}}.
-Json ArchiveRecordsAnswer(const State& confirmed, const std::vector<Replica::Pending>& waiting, const std::string& self, Json members);
+Json ArchiveRecordsAnswer(const State& confirmed, const std::vector<Replica::Pending>& waiting, const std::string& vault, const std::string& self, Json members);
 // Whether the joined computer `self` may send these ops (SPEC 6.14). DesktopReplica's guard (queue and send) uses it.
 bool ArchiveOpsAllowed(const Crypto& crypto, const Json& ops, const std::string& self);
 
@@ -77,7 +77,7 @@ struct ArchiveRow {
   bool operator==(const ArchiveRow&) const = default;
 };
 struct ArchiveRecords {
-  std::string self;
+  std::string vault, self;
   std::set<std::string> members;  // the other active members
   std::map<std::string, ArchiveRequest> requests;
   std::map<std::string, int64_t> can;  // device -> when it last said so
@@ -147,7 +147,7 @@ struct ArchiveHolderPlan {
   std::vector<ArchiveRequest> answer;      // to put, with their answer
   std::vector<std::string> remove;         // left-over records to delete
   std::vector<std::string> forget;         // handled keys that no request can use any more
-  std::vector<std::string> settled;        // refused, and the request is gone: nobody is left to tell
+  std::vector<std::string> settled;        // nobody is left to tell: refused, and the request is gone; or this computer is another device now
 };
 ArchiveHolderPlan PlanArchiveHolder(const ArchiveRecords& records, const ArchiveMemory& memory, int64_t now, const ArchiveRules& rules = {});
 // The memory to go on with after a damaged one: every request that is open for this computer counts as handled, and is answered with "refused:kept".
@@ -160,7 +160,8 @@ std::string ArchiveOutcome(const ArchiveTab& tab, int64_t began, int64_t now);
 struct ArchiveAskerPlan {
   std::vector<ArchiveRequest> told;  // answers to requests of this computer's, to remember and then delete; "refused:late" stands for one that got none in 7 days
   std::vector<std::string> remove;   // records to delete with nothing to say, and those taken back that are still there
-  std::vector<std::string> forget;   // requests remembered here that are gone: never an answer
+  std::vector<std::string> forget;   // requests remembered here that nothing can come of any more
+  std::vector<std::string> taken_back;  // gone from the vault with no answer, so taken back on another computer: to be marked as undone. Never an answer; but a late "done" is told
   // Open requests of this computer's whose tab was no open tab of the holder at two complete reads, kArchiveMissingMs apart: without a row nobody could take them back. Their `answer` is
   // "refused:unlisted" (never written to the vault). They are to be marked as taken back and deleted; the holder may still say that it was quicker.
   std::vector<ArchiveRequest> withdraw;
