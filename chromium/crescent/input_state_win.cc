@@ -76,14 +76,19 @@ void SetWindowCloaked(gfx::NativeWindow window, bool cloaked) {
 
 void StackWindowBehind(gfx::NativeWindow window, gfx::NativeWindow other) {
   const HWND own = HandleOf(window);
-  HWND above = other ? HandleOf(other) : ::GetForegroundWindow();
-  if (!own || own == above) return;
-  // Behind the desktop nobody would see it, and behind a window that stays on top it would stay on top too: it goes above the others then,
-  // which is below those.
-  wchar_t name[16] = {};
-  if (above) ::GetClassNameW(above, name, std::size(name));
-  const std::wstring_view kind(name);
-  if (!above || kind == L"Progman" || kind == L"WorkerW" || (::GetWindowLongPtr(above, GWL_EXSTYLE) & WS_EX_TOPMOST)) above = HWND_TOP;
+  if (!own) return;
+  // Behind the desktop nobody would see it, and behind a window that stays on top it would stay on top too: with no other to go behind it
+  // goes above the rest, which is below those.
+  HWND above = HWND_TOP;
+  for (HWND candidate : {HandleOf(other), ::GetForegroundWindow()}) {
+    if (!candidate || candidate == own || (::GetWindowLongPtr(candidate, GWL_EXSTYLE) & WS_EX_TOPMOST)) continue;
+    wchar_t name[16] = {};
+    ::GetClassNameW(candidate, name, std::size(name));
+    const std::wstring_view kind(name);
+    if (kind == L"Progman" || kind == L"WorkerW") continue;
+    above = candidate;
+    break;
+  }
   ::SetWindowPos(own, above, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
 }
 
