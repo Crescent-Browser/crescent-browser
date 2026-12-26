@@ -118,6 +118,9 @@ class MacSync : private net::NetworkChangeNotifier::NetworkChangeObserver, priva
     std::string id;        // the Hub Profile it holds the id of, "" when none
   };
   std::vector<ProfileLine> ProfileLines(bool host) const;
+  // The Hub's own computer: the notice of each Profile that was signed in to another account and no longer syncs, until it is dismissed or the Profile is added again.
+  std::vector<Notice> HostNotices() const;
+  void DismissHostNotice(const std::string& id);
   // For the QA traces: what Settings says of each Profile, told when it changes ({"event":"profiles"}); null when it is as it was.
   std::optional<base::DictValue> QaProfileLines(bool host);
   // Why nothing syncs when Profiles here are signed in to different accounts (mac_sync_policy.h: AccountsDifferText), "" when they are not.

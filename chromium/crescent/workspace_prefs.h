@@ -82,6 +82,8 @@ inline constexpr char kProfileAccountsPref[] = "crescent.profile_accounts";
 // Local State: {Profile folder name: [Crescent account ids]}: every account the Profile has been signed in to since it was last put in a library here, and kept when it signs out. A Profile that was signed in
 // to another account than the library's is no longer that library's (cloud_account_policy.h: FoldersSignedInElsewhere). Emptied when the person adds the Profile to a library.
 inline constexpr char kProfileAccountsSincePref[] = "crescent.profile_accounts_since_link";
+// On the Hub's own computer: the folders whose notice about that was dismissed (mac_sync.h: HostNotices). A joined computer keeps its notices with the sync data.
+inline constexpr char kSignedInElsewhereSeenPref[] = "crescent.signed_in_elsewhere_seen";
 // Local State: the first pull of a Mac that joined a Hub in Welcome (first_pull_policy.h: Serialize), as text. The snapshot's journal cursor, the Hub's own Profile id, the ids of the other Hub Profiles this
 // Mac makes Profiles for, the Profile each was made as, the first-join marker, and how far each target was durably applied. Ids, folder names and numbers only. Empty when no pull was begun. While it says
 // "pending" the first-run window is held on the pull screen and no browser window shows; a restart brings the screen back.
@@ -126,6 +128,7 @@ inline void RegisterSetupAndMovePrefs(PrefRegistrySimple* registry) {
   registry->RegisterDictionaryPref(kSignedInAfterRemovalPref);
   registry->RegisterDictionaryPref(kProfileAccountsPref);
   registry->RegisterDictionaryPref(kProfileAccountsSincePref);
+  registry->RegisterDictionaryPref(kSignedInElsewhereSeenPref);
   registry->RegisterStringPref(kFirstPullPref, "");
   registry->RegisterStringPref(kFirstPullWaitingPref, "");
   registry->RegisterDictionaryPref(kLibraryProfilesPref);

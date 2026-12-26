@@ -1283,9 +1283,34 @@ std::optional<base::DictValue> MacSync::QaProfileLines(bool host) {
   auto* account = signed_in ? cloud::CloudAccount::ForProfile(signed_in) : nullptr;
   const bool may_sign_out = account && account->SignOutBlockedText().empty();
   text += may_sign_out ? "|out" : "";
+  const int notices = static_cast<int>(host ? HostNotices().size() : view_.notices.size());
+  text += "|" + base::NumberToString(notices);
   if (text == qa_lines_) return std::nullopt;
   qa_lines_ = text;
-  return base::DictValue().Set("event", "profiles").Set("differ", AccountsDiffer()).Set("maySignOut", may_sign_out).Set("lines", std::move(lines));
+  return base::DictValue().Set("event", "profiles").Set("differ", AccountsDiffer()).Set("maySignOut", may_sign_out).Set("notices", notices).Set("lines", std::move(lines));
+}
+
+std::vector<Notice> MacSync::HostNotices() const {
+  std::vector<Notice> out;
+  auto* manager = g_browser_process ? g_browser_process->profile_manager() : nullptr;
+  if (!manager) return out;
+  for (const std::string& folder : cloud::CloudAccount::FoldersSignedInElsewhere(/*host=*/true)) {
+    const auto* entry = manager->GetProfileAttributesStorage().GetProfileAttributesWithPath(manager->user_data_dir().Append(base::FilePath::FromUTF8Unsafe(folder)));
+    if (!entry || ProfileDeleted(folder) || g_browser_process->local_state()->GetDict(kSignedInElsewhereSeenPref).contains(folder)) continue;
+    out.push_back(SyncEndedByAnotherAccount(folder, base::UTF16ToUTF8(entry->GetLocalProfileName())));
+  }
+  return out;
+}
+
+void MacSync::DismissHostNotice(const std::string& id) {
+  auto* local = g_browser_process->local_state();
+  for (const std::string& folder : cloud::CloudAccount::FoldersSignedInElsewhere(/*host=*/true)) {
+    if (SyncEndedByAnotherAccount(folder, std::string()).id != id) continue;
+    base::DictValue seen = local->GetDict(kSignedInElsewhereSeenPref).Clone();
+    seen.Set(folder, true);
+    local->SetDict(kSignedInElsewhereSeenPref, std::move(seen));
+  }
+  Notify();
 }
 
 void MacSync::AddProfileBack(const std::string& folder, bool host, base::WeakPtr<BrowserWindowInterface> window) {

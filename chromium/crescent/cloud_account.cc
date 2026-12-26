@@ -210,6 +210,7 @@ class CloudAccount::DeletedProfiles : public ProfileManagerObserver {
     // (What is recorded of the folder goes with it.)
     ForgetFolder(kProfileAccountsPref, profile->GetPath().BaseName().AsUTF8Unsafe());
     ForgetFolder(kProfileAccountsSincePref, profile->GetPath().BaseName().AsUTF8Unsafe());
+    ForgetFolder(kSignedInElsewhereSeenPref, profile->GetPath().BaseName().AsUTF8Unsafe());
     RetryLaunchLoad(base::Seconds(1));  // (it may have been the account's Profile: another one of the account takes over)
   }
   void OnProfileManagerDestroying() override { observation_.Reset(); }
@@ -348,6 +349,7 @@ bool CloudAccount::ForgetFolder(const char* pref, const std::string& folder) {
 // static
 void CloudAccount::TakenIntoLibrary(const std::string& folder) {
   ForgetFolder(kProfileAccountsSincePref, folder);
+  ForgetFolder(kSignedInElsewhereSeenPref, folder);
   for (const CloudAccount* account : LiveAccounts()) {
     if (account->profile_->GetPath().BaseName().AsUTF8Unsafe() == folder) account->RecordAccount();
   }
