@@ -325,7 +325,9 @@ async function main() {
     const device = await until(async () => (await hubState())?.devices?.find(d => d.platform), 'the Hub never named the joined computer');
     // With no name typed in Settings the computer is called what its system calls it.
     const own = client.other?.name ?? hostname();
-    if (device.platform !== (client.other ? 'macos' : 'windows') || (!client.other && /\bmac\b/i.test(device.name)) || (Buffer.byteLength(own) <= 64 && device.name !== own)) throw Error('the Hub knows the joined computer as ' + JSON.stringify(device));
+    // (A Mac's network name is its name without spaces and signs: "Ann's Mac" is Anns-Mac.)
+    const bare = name => name.toLowerCase().replace(/[^\p{L}\p{N}]/gu, ''), same = name => client.other ? bare(name) === bare(own) : name === own;
+    if (device.platform !== (client.other ? 'macos' : 'windows') || (!client.other && /\bmac\b/i.test(device.name)) || (Buffer.byteLength(own) <= 64 && !same(device.name))) throw Error('the Hub knows the joined computer as ' + JSON.stringify(device));
     console.log(`     the Hub calls it "${device.name}" (${device.platform})`);
   });
 

@@ -38,7 +38,8 @@ const actions = {
     if (browser) throw Error('it runs already');
     await rm(join(data, 'DevToolsActivePort'), {force: true});
     ended = false;
-    browser = launchTestBrowser(binary, data, null, 'Default', ['--crescent-join-hub-qa', '--crescent-join-hub-qa-pair=' + files.code, '--crescent-mac-sync-qa=' + files.trace,
+    // (No Profile is named: each start opens the ones that were open, as a person's does.)
+    browser = launchTestBrowser(binary, data, null, null, ['--crescent-join-hub-qa', '--crescent-join-hub-qa-pair=' + files.code, '--crescent-mac-sync-qa=' + files.trace,
       '--crescent-mac-sync-qa-edits=' + files.edits, '--headless=new', '--disable-component-update', '--media-router=0', '--disable-features=MediaRouter,DialMediaRouteProvider,MacAppCodeSignClone',
       '--host-resolver-rules=MAP * ^NOTFOUND, EXCLUDE 127.0.0.1, EXCLUDE localhost', '--enable-logging=stderr'], ['about:blank'], {...process.env, CRESCENT_CONFIG_DIR: join(dir, 'config')});
     const this_one = browser;
