@@ -17,9 +17,10 @@
 namespace crescent {
 namespace {
 
-// Waiting for Mission Control to open, and to close.
+// Waiting for Mission Control to open; while it is open; and while it has been open a long time with nothing moving.
 constexpr NSTimeInterval kWaitInterval = 0.2;
 constexpr NSTimeInterval kOpenInterval = 1.0 / 30;
+constexpr NSTimeInterval kLongOpenInterval = 0.1;
 // Looks without anything moving after which Mission Control is taken to have stayed open, and after which looking less often will do.
 constexpr int kStillLooks = 10;
 constexpr int kLongStillLooks = 300;
@@ -122,7 +123,7 @@ NSWindow* WindowNumbered(int64_t number) {
     // What can put a Little Crescent window behind a larger window, or bring that one into sight.
     for (NSNotificationName name in @[
            NSWindowDidBecomeMainNotification, NSWindowDidResignMainNotification, NSWindowDidChangeOcclusionStateNotification,
-           NSWindowDidChangeScreenNotification, NSWindowDidEndLiveResizeNotification
+           NSWindowDidChangeScreenNotification, NSWindowDidResizeNotification
          ])
       [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(windowsChanged:) name:name object:nil];
     [NSWorkspace.sharedWorkspace.notificationCenter addObserver:self
@@ -251,7 +252,7 @@ NSWindow* WindowNumbered(int64_t number) {
   if (!moved && !home) _rest = drawn;
   // It did not close after all (a swipe on the trackpad that went back), or a window was not in the pile yet at the first look.
   if (_still == crescent::kStillLooks) [self lift:[self liftsNow]];
-  [self runEvery:_still < crescent::kLongStillLooks ? crescent::kOpenInterval : crescent::kWaitInterval];
+  [self runEvery:_still < crescent::kLongStillLooks ? crescent::kOpenInterval : crescent::kLongOpenInterval];
 }
 
 - (void)putBack {
