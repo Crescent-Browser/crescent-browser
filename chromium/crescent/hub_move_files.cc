@@ -186,10 +186,11 @@ bool WriteStagedHubRecords(const base::FilePath& staged, const HubRecords& in) {
     phone_sync::DeviceLabels labels = in.devices.empty() ? phone_sync::DeviceLabels() : phone_sync::ParseDeviceLabels(in.devices);
     labels = phone_sync::WithTreeLabels(std::move(labels), in.vault_tree);
     labels.erase(in.own_device);
-    // The previous Hub keeps its name on the new Hub's list: what the Hub called itself, else what this list already held for it, else "Mac" (never an id or "Phone").
+    // The previous Hub keeps its name on the new Hub's list: what the Hub called itself, else what this list already held for it, else "Mac" or, for a PC, "Computer" (never an id or "Phone").
     if (!in.previous_hub.empty()) {
       const auto known = labels.find(in.previous_hub);
-      labels[in.previous_hub] = {phone_sync::FormerHubName(in.previous_name, known == labels.end() ? std::string_view() : std::string_view(known->second.name)), "macos",
+      const char* platform = in.previous_platform == "windows" ? "windows" : "macos";
+      labels[in.previous_hub] = {phone_sync::FormerHubName(in.previous_name, known == labels.end() ? std::string_view() : std::string_view(known->second.name), platform), platform,
                                  known == labels.end() ? 0 : known->second.joined};
     }
     if (!WriteWhole(staged.AppendASCII("devices.json"), phone_sync::SerializeDeviceLabels(labels))) ok = false;

@@ -46,6 +46,7 @@ struct HubRecords {
   std::string own_device;      // this computer's device id: left out of the labels, since it is the Hub
   std::string previous_hub;    // the device that was the Hub, "" when no computer was
   std::string previous_name;   // what it is called
+  std::string previous_platform;  // "windows" when it said so, "" for a Mac
   int port = 0;                // the port the Hub tries first, 0 when none was reserved
 };
 // Writes them into the staged Hub folder, the mark that the folder is whole last. False when one could not be written or the links could not be read.

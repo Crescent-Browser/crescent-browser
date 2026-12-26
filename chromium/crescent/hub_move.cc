@@ -3,11 +3,6 @@
 // Hub and the replica, and writes the files, each step safe to repeat.
 #include "crescent/hub_move.h"
 
-#include <arpa/inet.h>
-#include <netinet/in.h>
-#include <sys/socket.h>
-#include <unistd.h>
-
 #include <algorithm>
 #include <optional>
 #include <set>
@@ -127,23 +122,6 @@ base::FilePath UserDataDirectory() {
   return path;
 }
 
-// A port this computer's Hub will listen on: bound once and let go (the Hub's start tries the port in its `port` file first).
-int ReservePort() {
-  const int fd = socket(AF_INET, SOCK_STREAM, 0);
-  if (fd < 0) return 0;
-  sockaddr_in address = {};
-  address.sin_family = AF_INET;
-  address.sin_addr.s_addr = htonl(INADDR_ANY);
-  address.sin_port = 0;
-  int port = 0;
-  if (bind(fd, reinterpret_cast<sockaddr*>(&address), sizeof(address)) == 0) {
-    socklen_t length = sizeof(address);
-    if (getsockname(fd, reinterpret_cast<sockaddr*>(&address), &length) == 0) port = ntohs(address.sin_port);
-  }
-  close(fd);
-  return port;
-}
-
 // ---- What B's staging task needs and gives (on the replica's own sequence) ----
 struct StageInput {
   std::string move_id;
@@ -151,6 +129,7 @@ struct StageInput {
   std::string moves_json;     // the hub.move records A offered
   std::string host_devices;   // A's devices.json text, "" when none
   std::string host_deleted;   // A's deleted-profiles.json text, "" when none
+  std::string host_platform;  // A's kind of computer, "windows"; "" for a Mac
   std::string from_device;    // A's device id (the `from` of the record)
   std::string from_name;      // what A is called
   int port = 0;
@@ -191,6 +170,7 @@ std::string StageTask(StageInput in, SyncReplicaService* service, base::FilePath
   records.own_device = own_device;
   records.previous_hub = in.from_device;
   records.previous_name = in.from_name;
+  records.previous_platform = in.host_platform;
   records.port = in.port;
   if (!WriteStagedHubRecords(in.staged, records)) {
     base::DeletePathRecursively(in.staged);
@@ -247,7 +227,7 @@ PrepareResult PrepareTask(base::FilePath root) {
   PrepareResult result;
   // Only a Hub's stores count: a `Crescent Sync/` holding record files alone (an earlier build left some on joined computers) is set aside by the swap (kSetStaleAside).
   result.host_data = base::PathExists(root.AppendASCII(kHubFolder).AppendASCII("hub.sqlite")) || base::PathExists(root.AppendASCII(kHubFolder).AppendASCII("device.sqlite"));
-  result.port = ReservePort();
+  result.port = FreePort();  // (the Hub's start tries the port in its `port` file first)
   result.hosts = LanHosts();
   if (result.hosts.size() > 7) result.hosts.resize(7);
   return result;
@@ -769,6 +749,10 @@ void HubMove::OnOffer(cloud::HubMoveAnswer answer) {
             const auto text = phone_sync::ReadSyncFile(dir.AppendASCII(file));
             if (text && !text->empty() && text->size() <= 32 * 1024) host.Set(key, *text);
           }
+#if BUILDFLAG(IS_WIN)
+          // The new Hub names this computer in its list of devices, and takes one that says nothing of its kind for a Mac.
+          host.Set("platform", "windows");
+#endif
           return host;
         }, dir),
         base::BindOnce(&HubMove::Offered, weak_.GetWeakPtr()));
@@ -1398,6 +1382,7 @@ void HubMove::StartStaging(const base::DictValue& status) {
   if (const base::DictValue* host = status.FindDict("host")) {
     in.host_devices = StrOf(*host, "devices");
     in.host_deleted = StrOf(*host, "deleted");
+    in.host_platform = StrOf(*host, "platform");
   }
   Put("state", base::Value(std::string(ToName(ToState::kStaging))));
   Save();

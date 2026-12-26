@@ -17,6 +17,12 @@
 #include <iphlpapi.h>
 
 #include "base/strings/utf_string_conversions.h"
+#include "net/base/winsock_init.h"
+#else
+#include <arpa/inet.h>
+#include <netinet/in.h>
+#include <sys/socket.h>
+#include <unistd.h>
 #endif
 
 namespace crescent {
@@ -228,6 +234,32 @@ std::vector<std::string> LocateHosts(const std::string& bind_address) {
 
 std::vector<std::string> LanHosts() {
   return ChooseLanHosts(OwnInterfaces());
+}
+
+int FreePort() {
+#if BUILDFLAG(IS_WIN)
+  net::EnsureWinsockInit();
+  const SOCKET fd = WSASocketW(AF_INET, SOCK_STREAM, IPPROTO_TCP, nullptr, 0, WSA_FLAG_NO_HANDLE_INHERIT);
+  if (fd == INVALID_SOCKET) return 0;
+#else
+  const int fd = socket(AF_INET, SOCK_STREAM, 0);
+  if (fd < 0) return 0;
+#endif
+  sockaddr_in address = {};
+  address.sin_family = AF_INET;
+  address.sin_addr.s_addr = htonl(INADDR_ANY);
+  address.sin_port = 0;
+  int port = 0;
+  if (bind(fd, reinterpret_cast<sockaddr*>(&address), sizeof(address)) == 0) {
+    socklen_t length = sizeof(address);
+    if (getsockname(fd, reinterpret_cast<sockaddr*>(&address), &length) == 0) port = ntohs(address.sin_port);
+  }
+#if BUILDFLAG(IS_WIN)
+  closesocket(fd);
+#else
+  close(fd);
+#endif
+  return port;
 }
 
 }  // namespace crescent

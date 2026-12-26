@@ -52,6 +52,10 @@ std::vector<std::string> LanHosts();
 // ChooseLocateHosts for this machine's interfaces now. Empty when the OS cannot list them or none qualifies.
 std::vector<std::string> LocateHosts(const std::string& bind_address);
 
+// A TCP port this machine had free a moment ago, for a Hub that is to listen on it later: bound once and let go, never listened on (so no firewall asks
+// about it). 0 when none could be had. Blocks.
+int FreePort();
+
 }  // namespace crescent
 
 #endif  // CRESCENT_SYNC_NETWORK_H_
