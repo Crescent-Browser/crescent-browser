@@ -773,6 +773,16 @@ void Watch(World* w, const std::string& tag) {
   last = now;
 }
 
+// The moves of this computer's person that the Hub has now. (One into a folder that is in a deleted container is sent to the live place above it first, and there once the folder is back.)
+void ForgetOwnMoves(World* w, Mac* m) {
+  const std::map<std::string, HubNode> hub = w->HubTree();
+  std::erase_if(m->own_move, [&](const auto& move) {
+    const PublishNode* n = Find(&m->snap, move.first);
+    const auto there = hub.find(move.first);
+    return !n || n->parent != move.second || there == hub.end() || there->second.parent == move.second;
+  });
+}
+
 // The Hub Mac's round, as PhoneSync does it: apply what the Hub has that the browser lacks, then publish.
 struct Counts { size_t actions = 0, ops = 0; bool owes = false; };  // `owes`: the last send asked for another apply round
 Counts HubRound(World* w, Mac* m, bool failing) {
@@ -809,7 +819,7 @@ Counts HubRound(World* w, Mac* m, bool failing) {
     Acknowledge(m);
     Report(m, result);
     Reissue(m, result);
-    if (result.error.empty() && m->closed.empty() && m->listed.empty()) m->own_move.clear();  // (with no window a move may wait)
+    if (result.error.empty() && m->closed.empty() && m->listed.empty()) ForgetOwnMoves(w, m);  // (with no window a move may wait)
     c.ops += result.ops;
     c.owes = result.apply_owed;
     if (!result.apply_owed && std::all_of(done.begin(), done.end(), [](bool d) { return d; })) break;
@@ -872,7 +882,7 @@ Counts JoinedRound(World* w, Mac* m, bool failing) {
     Acknowledge(m);
     Report(m, result);
     Reissue(m, result);
-    if (result.error.empty() && m->closed.empty() && m->listed.empty()) m->own_move.clear();  // (with no window a move may wait)
+    if (result.error.empty() && m->closed.empty() && m->listed.empty()) ForgetOwnMoves(w, m);  // (with no window a move may wait)
     c.ops += result.ops;
     c.owes = result.apply_owed;
     if (!result.apply_owed && std::all_of(done.begin(), done.end(), [](bool d) { return d; })) break;
@@ -2041,6 +2051,7 @@ void RemovalsRandom(uint64_t seed, int rounds, bool old_computer, bool two = fal
         if (candidates.empty() || !Find(&m->snap, first)) break;
         const std::string folder_id = OneOf(candidates);
         trace.push_back(m->tag + " loses its registry for " + folder_id);
+        forgotten.insert(folder_id);  // (deleted and purged elsewhere before the registry is back, it is taken for a folder the person put back: it comes back once, empty)
         size_t at = 0;
         for (size_t i = 0; i < m->snap.nodes.size(); ++i) if (m->snap.nodes[i].id == folder_id) at = i;
         const PublishNode folder = m->snap.nodes[at];
