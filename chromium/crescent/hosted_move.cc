@@ -265,7 +265,7 @@ void HostedMove::StartUpload(Done done) { Start(/*upload=*/true, 0, std::move(do
 void HostedMove::StartHome(int64_t choice_version, Done done) { Start(/*upload=*/false, choice_version, std::move(done)); }
 
 void HostedMove::Start(bool upload, int64_t choice_version, Done done) {
-  if (!cloud::MayMoveCloudLibrary() || (upload && !cloud::MayFoundCloudLibrary())) {
+  if (!cloud::MayMoveCloudLibrary()) {
     std::move(done).Run("NOT_READY");
     return;
   }

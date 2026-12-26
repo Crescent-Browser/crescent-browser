@@ -518,8 +518,8 @@ Worker::~Worker() = default;
 
 StepOutput Worker::Run(const StepInput& input, SyncReplicaService* shared_replica) {
   StepOutput out;
-  // Where a move is refused (cloud_account_policy.h: MayMoveCloudLibrary; a move of a Hub's library to Crescent Cloud also makes that library), nothing is read, written or sent for one.
-  if (!cloud::MayMoveCloudLibrary() || (input.upload && !cloud::MayFoundCloudLibrary())) {
+  // Where a move is refused (cloud_account_policy.h: MayMoveCloudLibrary), nothing is read, written or sent for one.
+  if (!cloud::MayMoveCloudLibrary()) {
     out.refused = "NOT_READY";
     return out;
   }
