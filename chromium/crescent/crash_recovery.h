@@ -214,7 +214,7 @@ RestoredWindows& CrashPinWindows();
 // writing again after an unclean exit: Sessions/crescent-crash-<ms>/<folder>/.
 // The newest `keep` copies stay. Chromium's own cleanup only looks at files, so
 // it leaves these folders alone. Blocking: call it from a thread pool task.
-// Returns the folder made, or an empty path when there was nothing to copy.
+// Returns the folder made, or an empty path when there was nothing to copy, or (on Windows) a file of it could not be read.
 base::FilePath BackUpLastSession(const base::FilePath& profile_dir,
                                  const base::FilePath& sessions_dir_name,
                                  const std::vector<base::FilePath>& source_dir_names,
