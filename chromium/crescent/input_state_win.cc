@@ -72,6 +72,11 @@ void SetWindowCloaked(gfx::NativeWindow window, bool cloaked) {
   if (HWND handle = HandleOf(window)) ::DwmSetWindowAttribute(handle, DWMWA_CLOAK, &value, sizeof(value));
 }
 
+void StackWindowBehind(gfx::NativeWindow window, gfx::NativeWindow other) {
+  const HWND own = HandleOf(window), above = HandleOf(other);
+  if (own && above && own != above) ::SetWindowPos(own, above, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+}
+
 bool IsForegroundApp() {
   DWORD process = 0;
   ::GetWindowThreadProcessId(::GetForegroundWindow(), &process);

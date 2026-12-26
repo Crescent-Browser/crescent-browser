@@ -1801,6 +1801,25 @@ void HandOffToProfileThen(BrowserWindowInterface* from, const base::FilePath& pr
 }
 }  // namespace
 
+#if BUILDFLAG(IS_WIN)
+void ShowBehindFrontWindow(BrowserWindowInterface* browser) {
+  views::Widget* front = nullptr;
+  ForEachCurrentBrowserWindowInterfaceOrderedByActivation([&](BrowserWindowInterface* other) {
+    if (other != browser && other->GetWindow()->IsVisible() && !other->GetWindow()->IsMinimized()) front = WidgetOf(other);
+    return !front;
+  });
+  views::Widget* const own = WidgetOf(browser);
+  if (!front || !own) {
+    browser->GetWindow()->ShowInactive();
+    return;
+  }
+  SetWindowCloaked(own->GetNativeWindow(), true);  // (it would be on top for a frame)
+  browser->GetWindow()->ShowInactive();
+  StackWindowBehind(own->GetNativeWindow(), front->GetNativeWindow());
+  SetWindowCloaked(own->GetNativeWindow(), false);
+}
+#endif
+
 SpaceSlideState SpaceSlideStateForTesting(BrowserWindowInterface* window) {
   auto* pager = SwipeHandler::ForWindow(window);
   return pager ? pager->StateForTesting() : SpaceSlideState();
