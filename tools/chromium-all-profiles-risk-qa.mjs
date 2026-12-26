@@ -238,14 +238,15 @@ try {
     for (const listed of [false, true]) {
       const what = listed ? 'a Profile that is only listed' : 'a Profile read with no window';
       const was = await shape();
+      const others = async () => changes(was, await shape()).filter(d => !d.includes('Page 0-') && !d.includes('Page 1-'));  // (a page that a window shows gets its own title)
       if (listed) await writePrefs(second, c => { delete c.kept_pins; });
       await lose(/(^|\/)ids[^/]*\.json/);
       await runUntilSent('Default');
-      let diff = changes(was, await shape());
+      let diff = await others();
       record(`[ids] with ids.json lost, ${what} makes nothing twice and changes nothing: Spaces, folders and pins`, diff.length === 0, diff.slice(0, 4).join(' | '));
       if (listed) await writeFile(paths.prefs(second), kept);
       await runUntilSent(second, 35);
-      diff = changes(was, await shape());
+      diff = await others();
       record(`[ids] and nor does the window that opens after`, diff.length === 0, diff.slice(0, 4).join(' | '));
     }
     // published.json lost, and the Hub has moved on: an old name does not come back, nor a Space that was trashed elsewhere with no mark (v0.1.5, a phone). With no window, read with its pins and only listed; and
@@ -563,6 +564,27 @@ try {
     await quit();
   }
 
+  if (wants('takes-over')) {
+    // Two Profiles of one account; the one with the window, which carries the account, is signed out (its session ended). The other has no window: it is loaded, and sync goes on.
+    const token = await signInOnDisk(second, accounts);
+    const kept = await readFile(session('Default'));
+    record('[takes-over] two sessions of one account', token !== accounts.account.token);
+    accounts.ended.add(accounts.account.token);
+    const url = 'https://example.com/after-the-first-signed-out';
+    await rm(files.trace, {force: true});
+    await start('Default');
+    await pause(25000);
+    command([create(`${H[0]}_${randomUUID()}`, 'pin', lib[0].space, 'n', {url, title: 'from the Hub'})]);
+    const here = await waited(async () => JSON.stringify((await lastState())?.nodes ?? []).includes(url), 60000);
+    record('[takes-over] when the account\'s Profile signs out, the other one of the account carries on with no window', here !== null, took(here));
+    await quit();
+    accounts.ended.clear();
+    await writeFile(session('Default'), kept);
+    await recorded('Default', accounts.account.id);
+    await rm(session(second), {force: true});
+    await recorded(second, null);
+  }
+
   if (wants('stale-record')) {
     // The browser quit while the first Profile was signing out: its saved session is gone and Local State still says it is signed in. The second Profile is signed in to the same account. Sync goes on with it, also
     // once the first Profile has been unloaded again; and a record that names another account stops nothing either.
@@ -585,31 +607,7 @@ try {
     await recorded('Default', accounts.account.id);
     await rm(session(second), {force: true});
     await recorded(second, null);
-    // (The stale record named another account, so the first Profile's link has ended: that is remembered. For the next scenario it never happened.)
-    const state = await local();
-    delete state.crescent.profile_accounts_since_link;
-    await writeFile(join(profileDir, 'Local State'), JSON.stringify(state));
-  }
-
-  if (wants('takes-over')) {
-    // Two Profiles of one account; the one with the window, which carries the account, is signed out (its session ended). The other has no window: it is loaded, and sync goes on.
-    const token = await signInOnDisk(second, accounts);
-    const kept = await readFile(session('Default'));
-    record('[takes-over] two sessions of one account', token !== accounts.account.token);
-    accounts.ended.add(accounts.account.token);
-    const url = 'https://example.com/after-the-first-signed-out';
-    await rm(files.trace, {force: true});
-    await start('Default');
-    await pause(25000);
-    command([create(`${H[0]}_${randomUUID()}`, 'pin', lib[0].space, 'n', {url, title: 'from the Hub'})]);
-    const here = await waited(async () => JSON.stringify((await lastState())?.nodes ?? []).includes(url), 60000);
-    record('[takes-over] when the account\'s Profile signs out, the other one of the account carries on with no window', here !== null, took(here));
-    await quit();
-    accounts.ended.clear();
-    await writeFile(session('Default'), kept);
-    await recorded('Default', accounts.account.id);
-    await rm(session(second), {force: true});
-    await recorded(second, null);
+    // (The stale record named another account, so the first Profile's link has ended here, for good. Nothing after this may need it.)
   }
 
   if (wants('cache')) {
