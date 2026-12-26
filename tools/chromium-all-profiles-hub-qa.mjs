@@ -42,7 +42,7 @@ const dir = await mkdtemp(join(tmpdir(), 'crescent-all-profiles-hub-')), profile
 const SECOND = 'Profile 1';
 let cdp, sid, child, folderNow = 'Default', addresses = [];
 const args = first => ['--user-data-dir=' + profile, '--remote-debugging-port=0', '--remote-debugging-address=127.0.0.1', '--no-default-browser-check', '--use-mock-keychain', '--disable-features=SystemNotifications,MacAppCodeSignClone',
-  '--disable-background-networking', ONLY_LOCAL_HOSTS, '--crescent-import-source-root=' + join(dir, 'sources'), '--crescent-accounts-origin=' + origin, '--crescent-phone-sync-qa=' + traceFile, '--crescent-host-qa-edits=' + editsFile,
+  '--disable-background-networking', ONLY_LOCAL_HOSTS, '--crescent-import-source-root=' + join(dir, 'sources'), '--crescent-config-dir=' + join(dir, 'config'), '--crescent-accounts-origin=' + origin, '--crescent-phone-sync-qa=' + traceFile, '--crescent-host-qa-edits=' + editsFile,
   ...(first ? ['--headless=new', '--force-first-run'] : ['--no-first-run', '--headless=new', '--profile-directory=' + folderNow, ...addresses])];
 const until = async (f, what, n = 600) => { for (let i = 0; i < n; i++) { const v = await Promise.resolve().then(f).catch(() => 0); if (v) return v; await pause(100); } throw Error('timed out: ' + what); };
 const connect = async () => { const [port, path] = (await until(() => readFile(join(profile, 'DevToolsActivePort'), 'utf8'), 'port')).trim().split('\n'); cdp = await connectCDP('ws://127.0.0.1:' + port + path); };
@@ -65,7 +65,7 @@ const prefsFile = folder => join(profile, folder, 'Preferences');
 const recordFile = async () => join(await syncDir(), 'published.json');
 // A command of the browser's own, pressed on the page `url`: on Ctrl+Shift and a function key (chromium-crash-fixture.mjs has the same table: the command, the Windows key code, the macOS key code).
 const KEYS = {pin: [35013, 'F11', 122, 103]};
-const bindKeys = async () => { const f = join(profile, 'Local State'), state = await json(f); state.crescent ??= {}; state.crescent.shortcut_overrides = {version: 2, bindings: Object.fromEntries(Object.values(KEYS).map(([id, , key]) => [String(id), {key, modifiers: 2 | 4, priority: 'browser'}]))}; await writeFile(f, JSON.stringify(state)); };
+const bindKeys = async () => { const f = join(profile, 'Local State'), state = await json(f); state.crescent ??= {}; state.crescent.shortcut_overrides = {version: 2, bindings: Object.fromEntries(Object.values(KEYS).map(([id, , key]) => [String(id), {key, modifiers: 2 | 4, priority: 'browser'}]))}; delete state.crescent.shortcut_overrides_moved; await writeFile(f, JSON.stringify(state)); };
 const press = async (command, url) => {
   const target = await until(async () => (await targets()).find(t => t.url === url), 'the page ' + url), {sessionId} = await cdp.send('Target.attachToTarget', {targetId: target.targetId, flatten: true});
   const [, key, windowsVirtualKeyCode, nativeVirtualKeyCode] = KEYS[command];
@@ -216,7 +216,7 @@ try {
     const may = async () => (await trace()).filter(e => e.event === 'profiles').at(-1)?.maySignOut;
     await startOn('Default', ['Default']); await pause(25000);
     const closed = await may(); await stop();
-    await startOn('Default', ['Default', SECOND]);
+    await startOn(SECOND, [SECOND]);  // (the account's own Profile is loaded with no window)
     const open = await waited(async () => await may() === true, 40000); await stop();
     record('beside a saved session that nobody has checked in this run the Hub\'s computer stays signed in; beside a confirmed one a Profile may sign out', closed === false && open !== null, `${closed}, ${open}`);
     await rm(join(profile, SECOND, 'Crescent Cloud'), {recursive: true});

@@ -134,6 +134,7 @@ class PhoneSync : private ProfileDeletionObserver {
   void WindowClosed() {
     if (!publish_check_.IsRunning()) return;
     publish_gate_.Urge();
+    next_look_ = base::TimeTicks();  // (whatever the last look cost)
     PublishTick();
   }
   // What the sends of this run proved, for what Settings says of each Profile: those one has spoken for, those with a change that waits for a window, and whether something is not sent yet.

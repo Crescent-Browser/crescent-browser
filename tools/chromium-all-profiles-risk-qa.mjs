@@ -65,7 +65,7 @@ accounts.hub.role = 'client';
 accounts.hub.initialized = accounts.hub.ready = true;
 
 const common = () => [`--crescent-accounts-origin=${accounts.origin}`, '--crescent-mac-sync-qa=' + files.trace, '--crescent-mac-sync-qa-edits=' + files.edits, ...(flag('--look') ? [] : ['--headless=new']),
-  '--crescent-allow-welcome-tab', '--disable-features=SystemNotifications,MacAppCodeSignClone', `--crescent-import-source-root=${join(dir, 'sources')}`];
+  '--crescent-allow-welcome-tab', '--disable-features=SystemNotifications,MacAppCodeSignClone', `--crescent-import-source-root=${join(dir, 'sources')}`, `--crescent-config-dir=${join(dir, 'config')}`];  // (one config folder for all starts: the keys move there)
 async function start(profile, addresses = ['about:blank'], extra = []) {
   await rm(join(profileDir, 'DevToolsActivePort'), {force: true});
   browser = launchTestBrowser(binary, profileDir, null, profile, [...common(), ...extra], addresses);
@@ -301,6 +301,7 @@ try {
   const bindKeys = async () => {
     const state = await local();
     state.crescent.shortcut_overrides = {version: 2, bindings: Object.fromEntries(Object.values(KEYS).map(([id, , key]) => [String(id), {key, modifiers: 2 | 4, priority: 'browser'}]))};
+    delete state.crescent.shortcut_overrides_moved;
     await writeFile(paths.local, JSON.stringify(state));
   };
   const press = async (command, url) => {

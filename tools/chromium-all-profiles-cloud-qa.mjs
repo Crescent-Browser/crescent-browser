@@ -289,7 +289,8 @@ try {
     await start(work);
     await pause(45000);
     record('nor after a crash, with a session from before in a Profile that is closed', asked() === before && (await members()).length === 0, `${asked() - before} requests`);
-    await edit([{op: 'open-window', profile: SIDE}]).catch(() => {});
+    await quit();
+    await start(SIDE);
     const ended = await waited(async () => (await signedIn()).length === 0, 60000);
     record('that session ends when its Profile is opened', ended !== null && asked() === before && (await members()).length === 0, `${took(ended)}, ${asked() - before} requests`);
     record('nothing in the Profiles was touched', [await kept(work), await kept(home), await kept(SIDE)].map(list => list.length).join() === pins, pins);
