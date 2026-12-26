@@ -3094,6 +3094,55 @@ z%lwlC#@8v20MrdyXS4Cd9v0(a*!707Mi)DWKCPo$-?g#BRX!@}3RwzBwgOM1&^{Rc
 z3=3bI32q;3&^A^#@RQ;k{^t41Rq+f34W3u|*@1288y{>q;|6&;qJI})ZE0^oH1|#U
 EKU(of)Bpeg
 
+diff --git a/components/sessions/core/command_storage_backend.cc b/components/sessions/core/command_storage_backend.cc
+index 9a35140762..60ce3388ae 100644
+--- a/components/sessions/core/command_storage_backend.cc
++++ b/components/sessions/core/command_storage_backend.cc
+@@ -30,7 +30,9 @@
+ #include "base/strings/string_view_util.h"
+ #include "base/task/sequenced_task_runner.h"
+ #include "base/task/single_thread_task_runner.h"
++#include "base/threading/platform_thread.h"
+ #include "base/time/default_clock.h"
++#include "base/time/time.h"
+ #include "build/build_config.h"
+ #include "components/os_crypt/async/common/encryptor.h"
+ #include "components/sessions/core/session_constants.h"
+@@ -781,6 +783,24 @@ CommandStorageBackend::WriteStatus CommandStorageBackend::AppendCommandToFile(
+   return WriteStatus::kSuccess;
+ }
+ 
++#if BUILDFLAG(IS_WIN)
++// Crescent: a browser that has just crashed keeps its session files to itself
++// until Windows has ended all of its process, which can take seconds. Started
++// again in that time, the file would count as unreadable, and an older session
++// would come back in place of the last one.
++void CrescentWaitUntilReadable(const base::FilePath& path) {
++  for (const base::TimeTicks end = base::TimeTicks::Now() + base::Seconds(10);
++       base::TimeTicks::Now() < end;) {
++    base::File file(path, base::File::FLAG_OPEN | base::File::FLAG_READ);
++    if (file.IsValid() ||
++        file.error_details() != base::File::FILE_ERROR_IN_USE) {
++      return;
++    }
++    base::PlatformThread::Sleep(base::Milliseconds(50));
++  }
++}
++#endif
++
+ base::expected<CommandStorageBackend::SessionInfo, CommandStorageReadStatus>
+ CommandStorageBackend::FindLastSessionFile() const {
+   // Determine the session with the most recent timestamp. This is called
+@@ -791,6 +811,9 @@ CommandStorageBackend::FindLastSessionFile() const {
+       CommandStorageReadStatus::kNoFile;
+   for (const SessionInfo& session : GetSessionFilesSortedByReverseTimestamp()) {
+     ++files_read;
++#if BUILDFLAG(IS_WIN)
++    CrescentWaitUntilReadable(session.path);
++#endif
+     const CommandStorageReadStatus marker_status =
+         SessionFileReader::GetMarkerStatus(session.path, encryptor_.get());
+     if (marker_status == CommandStorageReadStatus::kSuccess) {
 diff --git a/components/vector_icons/chromium/product.icon b/components/vector_icons/chromium/product.icon
 index 072c907d5b..324b23d43c 100644
 --- a/components/vector_icons/chromium/product.icon

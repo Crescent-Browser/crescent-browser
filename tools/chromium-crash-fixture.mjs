@@ -53,7 +53,7 @@ async function seed() {
     await mkdir(join(directory, profile));
     await writeFile(join(directory, profile, 'Preferences'), JSON.stringify({
       profile: {name, using_default_name: false},
-      crescent: {onboarding: {completed: true}, auto_archive_hours: 0,
+      crescent: {onboarding: {completed: true}, auto_archive_hours: 0, peek: {new_tabs: false},  // (a page opened by another, as open() may, is a tab)
         workspace_registry: {version: 1, spaces: SPACES.filter(s => s.profile === profile).map(s => ({id: s.id, name: s.name}))}},
     }));
   }
@@ -64,7 +64,7 @@ async function seed() {
 
 // A session file of a browser that has ended. (On Windows it stays locked for a moment, until the last of its processes is gone.)
 export async function sessionFile(path) {
-  for (const end = Date.now() + 5000; ; await pause(100)) {
+  for (const end = Date.now() + 15000; ; await pause(100)) {
     try { return await readFile(path); } catch (error) { if (error.code !== 'EBUSY' || Date.now() > end) throw error; }
   }
 }

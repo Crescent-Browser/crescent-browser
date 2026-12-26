@@ -14,6 +14,7 @@
 //   s  a start that asks and has only pins to bring back: its row of quick stops ends too
 //   t  a web app database that cannot be read: the tabs come without it
 //   u  a window closed while its large session is being read: the session comes with the next one, after a kill or a quit
+//   w  the last session is still held by the browser that crashed: the start waits for it, and takes no older one (Windows)
 //   v  a new window passes the question over, which goes; a page's popup does not (on the screen)
 // Synthetic pages and throwaway Profiles only; nothing is typed or clicked on the screen. macOS; on Windows the cases without a Dock,
 // a start that waits with no window, a pipe or a disk image (all but l, o, u and one each of k and n).
@@ -495,6 +496,24 @@ const CASES = [
   }, true],
   ['u', 'a window closed while its session is read, after a kill', person => closedWhileReading(person, 'kill'), true],
   ['u', 'the same after a quit', person => closedWhileReading(person, 'quit'), true],
+  ['w', 'a start while the browser that crashed still holds its last session, on Windows', async person => {
+    // (a second start, so that there is an older session to take by mistake)
+    await person.kill();
+    await person.begun();
+    await person.go(4);
+    const {browserContextId} = await person.show('d-3');
+    await person.open(SPACES[4], 'd-4', browserContextId);
+    await person.loaded('d-4');
+    await pause(1500);
+    await person.kill();
+    const folder = join(person.directory, 'Profile 3', 'Sessions');
+    const held = join(folder, (await readdir(folder)).filter(f => /^Session_\d+$/.test(f)).sort().at(-1));
+    // As the browser itself holds it: nobody else may read, write or remove it.
+    const holder = spawn('powershell', ['-NoProfile', '-NonInteractive', '-Command', "$f = [IO.File]::Open($env:CRESCENT_HELD, 'Open', 'Read', 'None'); 'held'; Start-Sleep 9; $f.Close()"],
+      {env: {...process.env, CRESCENT_HELD: held}, stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true});
+    await new Promise((resolve, reject) => { holder.stdout.once('data', resolve); holder.once('exit', () => reject(Error('the file was not held'))); });
+    await person.begun();
+  }, true],
   ['v', 'a new window passes the question over; a popup does not', async person => {
     await person.kill();
     await asksNext(person);
@@ -523,4 +542,4 @@ const prepare = async filled => {
   await writeFile(join(extension, 'worker.js'), 'chrome.tabs.onCreated.addListener(() => {});\nsetInterval(() => chrome.runtime.getPlatformInfo(), 10000);\n');
   prepare.extension = extension;
 };
-await runCases(WINDOWS ? CASES.filter(([letter, name]) => !'lou'.includes(letter) && !name.endsWith('on macOS')) : CASES, 'CRASH_STARTS', prepare);
+await runCases(WINDOWS ? CASES.filter(([letter, name]) => !'lou'.includes(letter) && !name.endsWith('on macOS')) : CASES.filter(([, name]) => !name.endsWith('on Windows')), 'CRASH_STARTS', prepare);
