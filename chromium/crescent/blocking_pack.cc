@@ -32,10 +32,13 @@ namespace {
 constexpr size_t kMaxStateSize = 4096;
 constexpr size_t kMaxExtensionManifestSize = 1024 * 1024;
 
-// A development or QA build (com.crescentbrowser.macos.dev, .qa, .qa.<run>). An identity that is not known is not one, and only the Mac app has them.
+// A development or QA build (com.crescentbrowser.macos.dev, .qa, .qa.<run>). An identity that is not known is not one. On Windows, where a program has no such identity, a build that is not an official
+// one; a release always is.
 bool IsTestCopy() {
 #if BUILDFLAG(IS_MAC)
   return base::StartsWith(base::apple::BaseBundleID(), base::StrCat({update::kReleaseBundleId, "."}));
+#elif BUILDFLAG(IS_WIN) && !defined(OFFICIAL_BUILD)
+  return true;
 #else
   return false;
 #endif

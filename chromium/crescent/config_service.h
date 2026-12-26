@@ -177,6 +177,8 @@ class ConfigService {
   static void StartBrowserService(const base::FilePath& user_data_dir);
   // Stops it at shutdown: the watcher and timer are cancelled on their sequence, and a write that was already asked for finishes first (it is atomic either way).
   static void StopBrowserService();
+  // Crescent's own version, "0.1.5"; "" for a build without one (on Windows and Linux one that the release tools did not make).
+  static std::string CrescentVersion();
   // The browser's service; null before StartBrowserService and after StopBrowserService.
   static ConfigService* Get();
   // The folder the browser would use for these inputs, from the process's command line and environment (shared by Start and the tests of it).
