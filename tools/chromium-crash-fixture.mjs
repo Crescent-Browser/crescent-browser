@@ -16,13 +16,15 @@ const args = process.argv.slice(2).filter(a => !a.startsWith('--'));
 const browser = await findTestBrowser(args[0]);
 export const reportPath = args[1] || 'build/chromium-crash-starts-result.json';
 export const pause = ms => new Promise(r => setTimeout(r, ms));
-// How long a page takes from its first words to its end, in milliseconds, and how many are on their way.
+// How long a page takes from its first words to its end, in milliseconds, in the browser of a person who is `slow` (two cases run at a
+// time, and the other one's pages come at once), and how many are on their way.
 export const site = {delay: 0, loading: 0};
+const SLOW = 'crescent-slow-site';
 const server = createServer(async (request, response) => {
   response.writeHead(200, {'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store'});
   response.write(`<!doctype html><title>${request.url.slice(1)}</title><p>Synthetic Today fixture.</p>`);
   site.loading++;
-  if (site.delay) await pause(site.delay);
+  if (site.delay && request.headers['user-agent'] === SLOW) await pause(site.delay);
   site.loading--;
   response.end();
 });
@@ -154,7 +156,7 @@ class Run {
     this.process = launchTestBrowser(this.binary ?? browser, this.directory, this.extension ?? null, profile,
       [...(headed || this.shown ? [] : ['--headless=new']), '--disable-features=MacAppCodeSignClone,DisableLoadExtensionCommandLineSwitch,CalculateNativeWinOcclusion',
         // (the keys are kept there: each start needs the folder of the one before it)
-        `--crescent-config-dir=${join(this.directory, 'config')}`, ONLY_LOCAL_HOSTS], addresses, {...process.env, ...this.environment});
+        `--crescent-config-dir=${join(this.directory, 'config')}`, ...(this.slow ? [`--user-agent=${SLOW}`] : []), ONLY_LOCAL_HOSTS], addresses, {...process.env, ...this.environment});
     if (settle) await this.connect();
   }
   async connect() {
