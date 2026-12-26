@@ -845,6 +845,7 @@ Counts JoinedRound(World* w, Mac* m, bool failing) {
     std::vector<bool> done;
     for (size_t i = 0; i < plan.actions.size(); ++i) done.push_back(!(failing && Pick(3) == 0) && Make(m, plan.actions[i]));
     if (std::getenv("CRESCENT_TWO_DESKTOP_PLAN")) for (size_t i = 0; i < plan.actions.size(); ++i) std::fprintf(stderr, "PLAN %s kind %d %s %s -> %s %s\n", m->tag.c_str(), static_cast<int>(plan.actions[i].kind), plan.actions[i].type.c_str(), plan.actions[i].id.c_str(), plan.actions[i].parent.c_str(), done[i] ? "done" : "NOT DONE");
+    if (std::getenv("CRESCENT_TWO_DESKTOP_PLAN")) for (const ApplySkip& k : plan.skipped) std::fprintf(stderr, "PLAN %s skip %s %s\n", m->tag.c_str(), k.id.c_str(), k.reason.c_str());
     c.actions += plan.actions.size();
     for (const ApplyAction& a : plan.actions) g_space_removals += a.kind == ApplyAction::Kind::kRemove && a.type == "space";
     for (const ApplySkip& s : plan.skipped) if (s.reason == "KEPT" || s.reason == "KEPT_PURGED") ++m->kept;
@@ -1461,6 +1462,54 @@ void FoldersMovedIntoEachOther(bool on_hub) {
   Shows(sc.get(), {"pa_f", "pa_g", "pa_p1", "pa_p2", "pa_g1", "q"}, {}, "everything is there");
 }
 
+// A folder is moved into one that somebody else deletes, and the folder it was in is moved into it: its place on the Hub is inside itself now. The deletion must still finish, and the computers agree.
+void AFolderMovedIntoADeletedOne(bool on_hub) {
+  g_scenario = std::string("a folder moved into a deleted one, and what it was in moved into it, on the ") + (on_hub ? "Hub's computer" : "joined computer");
+  auto sc = RemovalScene(true);
+  World& w = sc->w;
+  Mac& mover = on_hub ? sc->hub_mac : sc->joined;
+  Mac& other = on_hub ? sc->joined : sc->hub_mac;
+  mover.snap.nodes.push_back(Group("pa_in", "folder", "pa_f", "In"));
+  mover.snap.nodes.push_back(Pin("pa_in1", "pa_in", "https://example.com/in1", "In 1"));
+  mover.snap.nodes.push_back(Group("pa_d", "folder", "pa_s1", "D"));
+  Settle(sc.get(), "three folders");
+  RemoveFrom(&other, {"pa_d"});
+  if (on_hub) JoinedRound(&w, &other, false); else HubRound(&w, &other, false);
+  Find(&mover.snap, "pa_in")->parent = "pa_d";
+  Find(&mover.snap, "pa_f")->parent = "pa_in";
+  Settle(sc.get(), "moved and deleted");
+  Shows(sc.get(), {"pa_f", "pa_in", "pa_in1", "pa_p1", "pa_p2"}, {"pa_d"}, "the deletion is done, and everything else is there");
+  Converged(&w, &sc->hub_mac, &sc->joined, "in the end");
+}
+
+// Something is put in a folder that was deleted elsewhere, and the Trash is emptied before this computer hears of it. What was put in it stays; the pages that were deleted with the folder do not come back with it.
+void AnAdditionToAPurgedFolder(bool on_hub) {
+  g_scenario = std::string("an addition to a folder that is purged, on the ") + (on_hub ? "Hub's computer" : "joined computer");
+  auto sc = RemovalScene(true);
+  World& w = sc->w;
+  Mac& adder = on_hub ? sc->hub_mac : sc->joined;
+  Mac& other = on_hub ? sc->joined : sc->hub_mac;
+  adder.snap.nodes.push_back(Pin("q", "pa_f", "https://example.com/q", "Q"));
+  RemoveFrom(&other, {"pa_f"});
+  if (on_hub) JoinedRound(&w, &other, false); else HubRound(&w, &other, false);
+  for (const char* id : {"pa_p1", "pa_p2", "pa_f"}) {
+    Json purge = Json::MakeObject();
+    purge.Set("op", "node.purge");
+    purge.Set("id", id);
+    Check(w.Command(PhoneCommand({purge})), std::string(id) + " is purged");
+  }
+  Settle(sc.get(), "settled");
+  size_t added = 0, deleted = 0;
+  for (const auto& [id, n] : w.HubTree()) {
+    if (n.type != "pin" || !LiveOnHub(&w, id)) continue;
+    added += n.content.find("https://example.com/q\"") != std::string::npos;
+    deleted += n.content.find("https://example.com/p1\"") != std::string::npos || n.content.find("https://example.com/p2\"") != std::string::npos;
+  }
+  Check(added == 1, "what was added is on the Hub, once");
+  Check(deleted == 0, "the pages deleted with the folder stay deleted");
+  Converged(&w, &sc->hub_mac, &sc->joined, "in the end");
+}
+
 // A create the Hub never took (a vault restored, a command lost with a store that was rolled back): the page is the only copy, and nobody deleted it.
 void ALostCreate(bool noted) {
   g_scenario = std::string("a refused create") + (noted ? "" : ", a host that notes nothing");
@@ -1600,6 +1649,8 @@ void RemovalsRandom(uint64_t seed, int rounds, bool old_computer, bool two = fal
     const auto base = HubNodesOfAnswer(replica->CallText("confirmedTree", "{}"));
     for (const auto& [id, n] : view) {
       if (base.count(id) && base.at(id).parent != n.parent && n.parent != "trash") pending[id].insert(n.parent);
+      // (Another place in its list waits in a queue while somebody deletes the thing: it brings the thing back once, as a move does. Only a computer that is offline that long has one.)
+      if (g_removed_by_person.count(id) && base.count(id) && base.at(id).pos != n.pos && n.parent != "trash") overlap[id].insert(n.parent);
     }
   };
   const auto erase_root = [&](Mac* m, const std::string& root) {
@@ -1689,7 +1740,11 @@ void RemovalsRandom(uint64_t seed, int rounds, bool old_computer, bool two = fal
         Check(g_rescued.count(id) > 0 || added_to, id + " was brought out of the Trash by " + by);
       } else if (n.parent != "trash") {
         // (Its own person's move of this thing; or of something into it, while somebody else moved it into that: one of the two has to give way, and this computer's own stands.)
-        const bool own = (own_move.count(id) && own_move.at(id) == n.parent) || std::any_of(own_move.begin(), own_move.end(), [&id = id](const auto& move) { return move.second == id; });
+        const auto inside = [&](std::string at, const std::string& above) {
+          for (size_t step = 0; step <= now.size() && at != above && now.count(at); ++step) at = Strip(now.at(at).parent);
+          return at == above;
+        };
+        const bool own = (own_move.count(id) && own_move.at(id) == n.parent) || std::any_of(own_move.begin(), own_move.end(), [&, &id = id](const auto& move) { return inside(move.second, id); });
         Check(own || g_rescued.count(id) || deleted(Strip(was_under)) || !earlier_places[id].count(n.parent), id + " was moved back from " + was_under + " to " + n.parent + " by " + by);
         earlier_places[id].insert(was_under);
       }
@@ -1903,6 +1958,7 @@ void RemovalsRandom(uint64_t seed, int rounds, bool old_computer, bool two = fal
       m->removals = old.removals;
       m->stamps = old.stamps;
       m->held = old.held;
+      m->marks_used.insert(m->linked.begin(), m->linked.end());  // (files are put back with the browser not running, and each run begins marks of its own)
       m->own_move.clear();
       deletions_of(m->OpenMarkers());
       // What was only here, and never sent, is lost with the preferences.
@@ -2431,7 +2487,11 @@ void AHistoryWithWindowsThatClose(uint64_t i) { RemovalsRandom(0x9e3779b97f4a7c1
 // The Profiles with no window (docs/plans/all-profiles-sync.md, section 10).
 void ClosedProfiles() {
   for (int i = 0; i < 8; ++i) AnAdditionInAClosedProfile((i & 1) != 0, (i & 2) != 0, (i & 4) == 0);
-  for (const bool on_hub : {false, true}) FoldersMovedIntoEachOther(on_hub);
+  for (const bool on_hub : {false, true}) {
+    FoldersMovedIntoEachOther(on_hub);
+    AFolderMovedIntoADeletedOne(on_hub);
+    AnAdditionToAPurgedFolder(on_hub);
+  }
   LostOrOldKnowledge();
   const char* more = std::getenv("CRESCENT_TWO_DESKTOP_CLOSED");  // (=N for more histories; the usual run has a few)
   const uint64_t count = std::max<uint64_t>(4, more ? std::strtoull(more, nullptr, 10) : 0);

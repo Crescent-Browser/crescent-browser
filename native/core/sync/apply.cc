@@ -383,6 +383,18 @@ ApplyPlan Pass(const PublishSnapshot& now, const Published& record, const std::m
     }
     return false;
   };
+  // `id` must leave the deleted container it is in, for its place on the Hub, and the person has put here what it is in there into it (two folders moved into each other's place): that goes back to its own
+  // place on the Hub first, from the top down. Without this both would stay where nothing can be sent or deleted.
+  const auto make_way = [&](const std::string& id) {
+    std::vector<std::string> in_the_way;
+    for (std::string at = StripFav(hub.at(id).parent); hub_at(at) && at != id && target_inside(at, id) && in_the_way.size() <= hub.size(); at = StripFav(hub.at(at).parent)) in_the_way.push_back(at);
+    for (auto at = in_the_way.rbegin(); at != in_the_way.rend(); ++at) {
+      const HubNode& place = hub.at(*at);
+      if (target.at(*at).first == place.parent || !why_not(*at, type_at(*at), place.parent, /*moving=*/true).empty()) continue;
+      target[*at] = {place.parent, place.pos};
+      taken[*at].place = true;
+    }
+  };
   for (const std::string& id : visible) {
     const HubNode& h = hub.at(id);
     if (!profiles.count(hub_profile(id))) continue;
@@ -468,7 +480,7 @@ ApplyPlan Pass(const PublishSnapshot& now, const Published& record, const std::m
       if (!restored.count(id) && (leaving || (displaced_here && b->parent != h.parent) || h.parent != rec->parent || h.pos != rec->pos)) {
         if (!leaving && !displaced_here && (b->parent != rec->parent || (b->pos != rec->pos && h.parent == rec->parent))) {  // (another place in the same list gives way to a move out of it)
           skip(id, "BROWSER_CHANGED");
-        } else if (const std::string why = why_not(id, b->type, h.parent, /*moving=*/true); !why.empty()) {
+        } else if (const std::string why = (leaving ? make_way(id) : void(), why_not(id, b->type, h.parent, /*moving=*/true)); !why.empty()) {
           skip(id, why.c_str());
         } else {
           target[id] = {h.parent, h.pos};
@@ -736,8 +748,8 @@ ApplyPlan Pass(const PublishSnapshot& now, const Published& record, const std::m
       bool keep = unpublished_under.count(*it) > 0;
       for (const std::string& kid : target_kids[*it]) keep = keep || !removing.count(kid);
       const std::string root = removed_with(*it);
-      // What went with something that stays is kept whole.
-      keep = keep || (root != *it && target.count(root) && !removing.count(root));
+      // What went with something that stays is kept whole, while the Hub has it in the Trash to be brought back from. What the Hub has purged does not come back because of what was put beside it here.
+      keep = keep || (root != *it && target.count(root) && !removing.count(root) && (!by_evidence || hub_at(*it)));
       // A Profile always keeps one Space: of those that would all go, the first (by id) stays, and the Hub gets it back.
       // That guards against losing a Space by accident (a Space the Hub just does not show). It does not stand in the way of a deletion the person made: when the Hub has the Profile with no live Space
       // at all, every Space of it is in the Trash or gone (a Profile's last Space deleted with Delete Space on another computer), and the browser's go too, the Profile being left with none
