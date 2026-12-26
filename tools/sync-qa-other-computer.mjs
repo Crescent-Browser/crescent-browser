@@ -84,7 +84,7 @@ const actions = {
 async function hubPort() {
   let port;
   for (const line of (await readFile(files.trace)).subarray(tracedBefore).toString().split('\n').slice(0, -1)) {
-    try { const event = JSON.parse(line); if (event.event === 'started') port = event.port; } catch {}
+    try { const event = JSON.parse(line); if (event.event === 'started') port = event.port; else if (event.event === 'shutdown') port = undefined; } catch {}
   }
   return browser && !ended ? port : undefined;
 }
