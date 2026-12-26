@@ -14,12 +14,13 @@
 //   8. a computer whose Profile has a library of its own is asked to merge or keep it, and each answer does what it says.
 // Usage: node tools/windows-sync-qa.mjs <chrome.exe> <scratch folder>
 // With CRESCENT_SYNC_QA_OTHER=<address>:<port> and CRESCENT_SYNC_QA_OTHER_SECRET=<file>, the joined computer is another one: a Mac that runs tools/sync-qa-other-computer.mjs. What needs its files (point 6) is left out.
+// When that Mac's script was started as the Hub, the Mac is the Hub and this PC's browsers join it (the Mac answers its question without the window's button).
 // The run's folder is left in the scratch folder, with each side's traces and the browsers' output.
 import {execFile, spawn} from 'node:child_process';
 import {randomUUID} from 'node:crypto';
 import {appendFileSync, createWriteStream} from 'node:fs';
 import {access, mkdir, mkdtemp, readdir, readFile, rename, rm, writeFile} from 'node:fs/promises';
-import {connect} from 'node:net';
+import {connect, createServer} from 'node:net';
 import {hostname} from 'node:os';
 import {join, resolve} from 'node:path';
 import {setTimeout as pause} from 'node:timers/promises';
@@ -57,9 +58,10 @@ const merging = joiner('merging', ['Own work', 'Own reading']);
 const keeping = joiner('keeping', ['Own work', 'Own reading']);
 const sides = [hub, client, merging, keeping];
 
-// ---- the joined computer on another machine ----
-// Its trace is copied here as it grows, its code and changes go there, and connections kept ready from here carry what its browser says to the Hub on this computer's 127.0.0.1.
-async function reachOther(side, where, secretFile) {
+// ---- the other machine: the joined computer, or the Hub ----
+// Its trace (a Hub's codes and state too) is copied here as it grows, its code and changes go there, and connections made from here carry what its browser says to the Hub on this computer's 127.0.0.1, or what this
+// computer's browsers say to its Hub.
+async function reachOther(where, secretFile) {
   const secret = (await readFile(secretFile, 'utf8')).trim(), [host, port] = where.split(':');
   const dial = hello => new Promise((done, fail) => {
     const socket = connect({host, port: Number(port)}, () => { socket.setNoDelay(true); socket.write(JSON.stringify({secret, ...hello}) + '\n'); done(socket); });
@@ -81,6 +83,8 @@ async function reachOther(side, where, secretFile) {
     if (answer.error) throw Error(`the other computer, asked to ${op}: ${answer.error}`);
     return answer;
   };
+  const about = await say('hello'), side = about.role === 'hub' ? hub : client;
+  let secrets = '', state = '';
   await mkdir(join(side.data, 'Crescent Sync QA'), {recursive: true});
   const looking = async () => {
     while (!over) {
@@ -89,6 +93,8 @@ async function reachOther(side, where, secretFile) {
         const bytes = Buffer.from(seen.text, 'base64');
         if (bytes.length) { appendFileSync(side.trace, bytes); from += bytes.length; }
         if (side.child && !seen.running && side.child.started) side.child.exitCode = 0;
+        if (seen.secrets && seen.secrets !== secrets) await writeFile(side.secrets, secrets = seen.secrets);
+        if (side.child && seen.state && seen.state !== state) { await writeFile(side.state + '.tmp', state = seen.state); await rename(side.state + '.tmp', side.state); }
         // The local file of changes stands for the one over there: gone when the browser there took it.
         const edits = await readFile(side.edits, 'utf8').catch(() => '');
         if (edits && !side.sent && (await say('edits', {text: edits})).taken) side.sent = true;
@@ -109,9 +115,9 @@ async function reachOther(side, where, secretFile) {
       far.pipe(near);
     });
   };
-  let tunnel = 0;
-  return {
-    ...await say('hello'),
+  let tunnel = 0, door;
+  side.other = {
+    ...about,
     async code(url) {
       await say('code', {text: url});
       const {routes} = JSON.parse(Buffer.from(new URL(url).searchParams.get('d'), 'base64url'));
@@ -119,10 +125,23 @@ async function reachOther(side, where, secretFile) {
       if (!hubPort) throw Error('the code names no Hub on this computer');
       if (!tunnel) for (tunnel = 0; tunnel < 12; ++tunnel) await lead(hubPort);
     },
-    async start() { await say('start'); side.child = {exitCode: null, signalCode: null, started: true}; },
+    // The Hub is over there: whoever connects to its port on this computer's 127.0.0.1 is led to it.
+    async open(url) {
+      if (door) return;
+      const {routes} = JSON.parse(Buffer.from(new URL(url).searchParams.get('d'), 'base64url'));
+      const hubPort = routes.find(r => r.host === '127.0.0.1')?.port;
+      if (!hubPort) throw Error('the code names no Hub on 127.0.0.1');
+      door = createServer({pauseOnConnect: true}, near => {
+        near.on('error', () => {});
+        dial({kind: 'hub', port: hubPort}).then(far => { for (const [a, b] of [[near, far], [far, near]]) { a.on('error', () => b.destroy()); a.on('close', () => b.destroy()); a.pipe(b); } near.resume(); }, () => near.destroy());
+      });
+      await new Promise((done, fail) => { door.once('error', fail); door.listen(hubPort, '127.0.0.1', done); });
+    },
+    async start() { state = ''; await say('start'); side.child = {exitCode: null, signalCode: null, started: true}; },
     async end(how) { side.child = undefined; await say(how); },
-    async leave() { if (!over) { await say('quit').catch(() => {}); over = true; line.destroy(); } },
+    async leave() { door?.close(); if (!over) { await say('quit').catch(() => {}); over = true; line.destroy(); } },
   };
+  return side;
 }
 
 async function seed(side) {
@@ -274,19 +293,21 @@ async function pairWith(side) {
   const secrets = (await lines(hub.secrets)).length, events = (await lines(hub.trace)).length;
   await ask(hub, [{op: 'pair'}]);
   const url = await until(async () => (await lines(hub.secrets)).slice(secrets).find(e => e.event === 'pairing-url')?.url, 'the Hub made no code');
+  if (hub.other) await hub.other.open(url);
   if (side.other) await side.other.code(url);
   else await writeFile(side.code, url);
   await start(side);
   const since = async () => (await lines(hub.trace)).slice(events);
   await until(async () => (await since()).some(e => e.event === 'link-asked'), 'the Hub was never asked');
+  if (hub.other) return;  // (a Mac answers without the window)
   const pressed = await until(async () => (await since()).find(e => e.event === 'join-prompt'), 'the question window\'s button was never pressed');
   if (pressed.made !== 1) throw Error('the Hub had no question window to press a button of');
 }
 
 async function main() {
   if (process.env.CRESCENT_SYNC_QA_OTHER) {
-    client.other = await reachOther(client, process.env.CRESCENT_SYNC_QA_OTHER, process.env.CRESCENT_SYNC_QA_OTHER_SECRET);
-    console.log(`The joined computer is "${client.other.name}" (${client.other.platform})`);
+    const side = await reachOther(process.env.CRESCENT_SYNC_QA_OTHER, process.env.CRESCENT_SYNC_QA_OTHER_SECRET);
+    console.log(`The ${side === hub ? 'Hub' : 'joined computer'} is "${side.other.name}" (${side.other.platform})`);
   }
   await mark(hub);
   await mark(client);
@@ -539,7 +560,7 @@ async function main() {
     const now = library(await nodesOf(hub)), lost = only(had, now), more = only(now, had);
     if (lost.length || more.length) throw Error(`damaging ${what} of the ${side.name} browser lost ${JSON.stringify(lost)} and made ${JSON.stringify(more)}`);
   }
-  for (const side of client.other ? [hub] : [client, hub]) {
+  for (const side of [client, hub].filter(one => !one.other)) {
     const name = side === hub ? 'the Hub' : 'the joined computer';
     await check(`${name} without its session files loses no pin`, () => damaged(side, 'the session files', () => {}));
     await check(`${name} with a damaged list of pins loses none`, () => damaged(side, 'a part of the saved list', crescent => { for (let i = 0; i < crescent.kept_pins.length; i += 3) delete crescent.kept_pins[i].url; }));
@@ -609,7 +630,7 @@ async function main() {
 }
 
 let closing;
-const close = () => closing ??= Promise.all(sides.map(stop)).finally(() => client.other?.leave());
+const close = () => closing ??= Promise.all(sides.map(stop)).finally(() => (client.other ?? hub.other)?.leave());
 for (const signal of ['SIGINT', 'SIGTERM', 'SIGBREAK']) process.on(signal, () => close().finally(() => process.exit(130)));
 
 console.log('Run folder: ' + dir);

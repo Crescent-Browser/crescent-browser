@@ -1,21 +1,22 @@
 // Copyright 2026 Crescent Authors. MIT License.
-// macOS. The joined computer of tools/windows-sync-qa.mjs on another machine: this runs there, keeps one throwaway headless test browser, and carries its connection to the test Hub on the Windows PC, so that both
-// browsers still speak to 127.0.0.1 only. The PC connects to this (never the other way: it then needs no opening in its firewall), with a secret that both read from a file.
+// macOS. The other computer of tools/windows-sync-qa.mjs on another machine: this runs there and keeps one throwaway headless test browser, the joined computer or (last word: hub) the Hub. The connection between it
+// and the browser on the Windows PC is carried here and there, so that both browsers still speak to 127.0.0.1 only. The PC connects to this (never the other way: it then needs no opening in its firewall), with a secret that both read from a file.
 // What it can be asked: start, stop and kill that one browser with the switches below, give it a join code and a list of changes, and read its trace. Nothing else: no command, no path and no other address comes
-// from the connection. The tunnel leads to the PC's Hub and is offered on this machine's 127.0.0.1 only, while it is asked for.
-// Usage: node tools/sync-qa-other-computer.mjs <browser binary> <new scratch folder> <file with the secret> <this machine's private address> <port>
+// from the connection. As the joined computer, the tunnel leads to the PC's Hub and is offered on this machine's 127.0.0.1 only, while it is asked for. As the Hub, it leads from the PC to the port on 127.0.0.1 that this
+// Hub's own pairing codes name, and nowhere else.
+// Usage: node tools/sync-qa-other-computer.mjs <browser binary> <new scratch folder> <file with the secret> <this machine's private address> <port> [hub]
 // It ends when the PC says so, or after an hour without a word from it.
 import {randomUUID, timingSafeEqual} from 'node:crypto';
 import {access, mkdir, open, readFile, rename, rm, writeFile} from 'node:fs/promises';
-import {createServer} from 'node:net';
+import {connect, createServer} from 'node:net';
 import {hostname} from 'node:os';
 import {join, resolve} from 'node:path';
 import {createInterface} from 'node:readline';
 import {launchTestBrowser, markTestDataFolder} from './chromium-test-process.mjs';
 
-const [binary, folder, secretFile, address, port] = process.argv.slice(2);
-if (process.platform !== 'darwin' || !port) {
-  console.error('Usage (macOS): node tools/sync-qa-other-computer.mjs <browser binary> <new scratch folder> <file with the secret> <this machine\'s private address> <port>');
+const [binary, folder, secretFile, address, port, role = 'joined'] = process.argv.slice(2);
+if (process.platform !== 'darwin' || !port || !['joined', 'hub'].includes(role)) {
+  console.error('Usage (macOS): node tools/sync-qa-other-computer.mjs <browser binary> <new scratch folder> <file with the secret> <this machine\'s private address> <port> [hub]');
   process.exit(2);
 }
 if (!/^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.)/.test(address)) throw Error('Give a private address of this machine (a tailnet\'s, or the local network\'s).');
@@ -24,7 +25,14 @@ if (secret.length < 32) throw Error('The secret is too short.');
 await access(binary);
 const dir = resolve(folder);
 await mkdir(dir, {recursive: false, mode: 0o700});  // (a new one: nothing of an earlier run, and nothing of a person's)
-const data = join(dir, 'data'), files = {code: join(dir, 'join-code.txt'), trace: join(dir, 'client-trace.jsonl'), edits: join(dir, 'client-edits.json')};
+const isHub = role === 'hub', data = join(dir, 'data');
+const files = isHub
+  ? {trace: join(dir, 'hub-trace.jsonl'), edits: join(dir, 'hub-edits.json'), secrets: join(dir, 'hub-secrets.jsonl'), state: join(dir, 'hub-state.json')}
+  : {code: join(dir, 'join-code.txt'), trace: join(dir, 'client-trace.jsonl'), edits: join(dir, 'client-edits.json')};
+const switches = isHub
+  ? ['--crescent-phone-sync-qa=' + files.trace, '--crescent-phone-sync-qa-edits=' + files.edits, '--crescent-phone-sync-qa-secrets=' + files.secrets, '--crescent-phone-sync-qa-state=' + files.state,
+    '--crescent-join-prompt-qa=allow']
+  : ['--crescent-join-hub-qa', '--crescent-join-hub-qa-pair=' + files.code, '--crescent-mac-sync-qa=' + files.trace, '--crescent-mac-sync-qa-edits=' + files.edits];
 await mkdir(join(data, 'Default'), {recursive: true, mode: 0o700});
 await mkdir(join(dir, 'config'), {mode: 0o700});
 await markTestDataFolder(data);
@@ -33,14 +41,14 @@ await writeFile(join(data, 'Default', 'Preferences'), JSON.stringify({crescent: 
 let browser, ended = true;
 const exists = file => access(file).then(() => true, () => false);
 const actions = {
-  async hello() { return {name: hostname().replace(/\.local$/, ''), platform: process.platform}; },
+  async hello() { return {name: hostname().replace(/\.local$/, ''), platform: process.platform, role}; },
   async start() {
     if (browser) throw Error('it runs already');
     await rm(join(data, 'DevToolsActivePort'), {force: true});
+    if (isHub) await rm(files.state, {force: true});  // (what the last run had is not what this one has)
     ended = false;
     // (No Profile is named: each start opens the ones that were open, as a person's does.)
-    browser = launchTestBrowser(binary, data, null, null, ['--crescent-join-hub-qa', '--crescent-join-hub-qa-pair=' + files.code, '--crescent-mac-sync-qa=' + files.trace,
-      '--crescent-mac-sync-qa-edits=' + files.edits, '--headless=new', '--disable-component-update', '--media-router=0', '--disable-features=MediaRouter,DialMediaRouteProvider,MacAppCodeSignClone',
+    browser = launchTestBrowser(binary, data, null, null, [...switches, '--headless=new', '--disable-component-update', '--media-router=0', '--disable-features=MediaRouter,DialMediaRouteProvider,MacAppCodeSignClone',
       '--host-resolver-rules=MAP * ^NOTFOUND, EXCLUDE 127.0.0.1, EXCLUDE localhost', '--enable-logging=stderr'], ['about:blank'], {...process.env, CRESCENT_CONFIG_DIR: join(dir, 'config')});
     const this_one = browser;
     this_one.exited.then(() => { if (browser === this_one) ended = true; });
@@ -48,7 +56,7 @@ const actions = {
   },
   async stop() { const was = browser; browser = undefined; await was?.stop(); if (was) await writeFile(join(dir, 'client-output.txt'), was.output(), {flag: 'a'}); return {}; },
   async kill() { const was = browser; browser = undefined; await was?.kill(); if (was) await writeFile(join(dir, 'client-output.txt'), was.output(), {flag: 'a'}); return {}; },
-  async code({text}) { await writeFile(files.code, String(text), {mode: 0o600}); return {}; },
+  async code({text}) { if (isHub) throw Error('this is the Hub'); await writeFile(files.code, String(text), {mode: 0o600}); return {}; },
   async edits({text}) {
     if (await exists(files.edits)) return {taken: false};
     await writeFile(files.edits + '.tmp', JSON.stringify(JSON.parse(text)));
@@ -64,12 +72,28 @@ const actions = {
       if (length) { const {buffer, bytesRead} = await file.read(Buffer.alloc(length), 0, length, Number(from)); text = buffer.subarray(0, bytesRead).toString('base64'); }
       await file.close();
     }
-    return {text, running: !!browser && !ended, pending: await exists(files.edits)};
+    const here = !!browser && !ended, more = isHub ? {secrets: await readFile(files.secrets, 'utf8').catch(() => ''), state: here ? await readFile(files.state, 'utf8').catch(() => '') : ''} : {};
+    return {text, running: here, pending: await exists(files.edits), ...more};
   },
   async quit() { setTimeout(finish, 200); return {}; },
 };
 
-// ---- the tunnel: connections the PC keeps ready, each given to one connection of the test browser ----
+// ---- the tunnel to the Hub on this machine ----
+// The ports this Hub's own pairing codes name on 127.0.0.1.
+async function hubPorts() {
+  const ports = new Set();
+  for (const line of (await readFile(files.secrets, 'utf8').catch(() => '')).split('\n').filter(Boolean)) {
+    try { for (const r of JSON.parse(Buffer.from(new URL(JSON.parse(line).url).searchParams.get('d'), 'base64url')).routes) if (r.host === '127.0.0.1') ports.add(r.port); } catch {}  // (a line about something else)
+  }
+  return ports;
+}
+async function leadToHub(far, at) {
+  if (!(await hubPorts()).has(at)) return far.destroy();
+  const near = connect({host: '127.0.0.1', port: at});
+  for (const [a, b] of [[near, far], [far, near]]) { a.on('error', () => b.destroy()); a.on('close', () => b.destroy()); a.pipe(b); }
+}
+
+// ---- the tunnel to the PC's Hub: connections the PC keeps ready, each given to one connection of the test browser ----
 const ready = [], waiting = [];
 let door, doorAt = 0;  // the listener on 127.0.0.1, at the port the Hub has on the PC
 function join2(near, far) {
@@ -106,7 +130,8 @@ const server = createServer(socket => {
     const given = Buffer.from(String(hello?.secret ?? ''));
     if (given.length !== secret.length || !timingSafeEqual(given, secret)) return socket.destroy();
     heard = Date.now();
-    if (hello.kind === 'tunnel' && Number.isInteger(hello.port) && hello.port > 1023 && hello.port < 65536) {
+    if (isHub && hello.kind === 'hub') return void leadToHub(socket, hello.port);
+    if (!isHub && hello.kind === 'tunnel' && Number.isInteger(hello.port) && hello.port > 1023 && hello.port < 65536) {
       socket.on('close', () => { const i = ready.indexOf(socket); if (i >= 0) ready.splice(i, 1); });
       openDoor(hello.port).then(() => { ready.push(socket); pair(); }, () => socket.destroy());
       return;
@@ -129,4 +154,4 @@ for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(signal, finish)
 // The browser runs on its own: whatever ends this takes it along.
 for (const failure of ['uncaughtException', 'unhandledRejection']) process.on(failure, error => { console.error(error); process.exitCode = 1; finish(); });
 setInterval(() => { if (Date.now() - heard > 3600000) finish(); }, 60000);
-server.listen(Number(port), address, () => console.log(`waiting for the PC at ${address}:${port}; the run is in ${dir}`));
+server.listen(Number(port), address, () => console.log(`waiting for the PC at ${address}:${port}; the run is in ${dir} (${role})`));
