@@ -64,7 +64,7 @@
 #include "chrome/browser/profiles/profile_manager.h"
 #include "chrome/browser/profiles/profile_metrics.h"
 #include "chrome/browser/ui/webui/profile_helper.h"
-#if BUILDFLAG(IS_WIN)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
 #include "chrome/browser/profiles/profile_avatar_icon_util.h"
 #include "chrome/browser/profiles/profile_window.h"
 #endif
@@ -92,6 +92,7 @@
 #include "chrome/browser/ui/profiles/profile_picker.h"
 #include "crescent/profile_handoff.h"
 #endif
+#include "crescent/sync_qa_folder.h"
 #include "crescent/sync_qa_run.h"
 #if BUILDFLAG(IS_WIN)
 #include "crescent/private_folder.h"
@@ -135,9 +136,11 @@ constexpr char kIdsFile[] = "ids.json";              // the Hub's ids of what a 
 constexpr char kCompactionFile[] = "compaction.json";  // {"checkpoint": unix seconds of the last compaction that worked}: the age the schedule starts from after a restart (CompactionClock)
 constexpr char kPortFile[] = "port";  // the port the phones were last given: a restart tries it first, so a phone that finds this Mac by address (a tailnet) still does
 constexpr char kQaSwitch[] = "crescent-phone-sync-qa";  // QA only: the trace (crescent/phone_sync_qa.h; never set in normal use)
-#if BUILDFLAG(IS_WIN)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
 constexpr char kQaEditsSwitch[] = "crescent-phone-sync-qa-edits";  // QA only, the same
 constexpr char kQaStateSwitch[] = "crescent-phone-sync-qa-state";
+#endif
+#if BUILDFLAG(IS_WIN)
 constexpr char kOtherDevices[] = "your phones or other computers";  // where what did not arrive came from (mac_sync_policy.h: UnplacedText)
 #else
 constexpr char kOtherDevices[] = "your phones or other Macs";  // where what did not arrive came from (mac_sync_policy.h: UnplacedText)
@@ -157,11 +160,20 @@ std::optional<int64_t> NumberOfAnswer(const std::string& answer, const char* key
   return value ? std::optional<int64_t>(static_cast<int64_t>(*value)) : std::nullopt;
 }
 
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
+// Whether this is the Hub of a test with two browsers (tools/windows-sync-qa.mjs). A Mac's other tests set the trace switch alone, sign in and are looked for on the network: nothing changes for them.
+bool QaTwoBrowserHub() {
 #if BUILDFLAG(IS_WIN)
+  return SyncQaRun(kQaSwitch);
+#else
+  return SyncQaRun(kQaSwitch) && SyncQaRun(kQaEditsSwitch);
+#endif
+}
+
 // The Profile that hosts the Hub of a test run, where no Profile is signed in to an account: the one the browser opened on. Null outside a test run.
 Profile* QaHubProfile() {
   auto* manager = g_browser_process ? g_browser_process->profile_manager() : nullptr;
-  if (!manager || !SyncQaRun(kQaSwitch)) return nullptr;
+  if (!manager || !QaTwoBrowserHub()) return nullptr;
   for (Profile* profile : manager->GetLoadedProfiles()) {
     if (profile->IsRegularProfile() && profile->GetPath().BaseName().AsUTF8Unsafe() == "Default") return profile;
   }
@@ -441,7 +453,7 @@ void PhoneSync::RunQaDeletions() {
 }
 
 void PhoneSync::StartIfEnabled() {
-#if BUILDFLAG(IS_WIN)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
   StartQaHub();  // (nothing outside a test run)
 #endif
   if (checked_at_launch_ || holder_ || view_.kind != View::Kind::kOff) {
@@ -588,9 +600,11 @@ void PhoneSync::OnEncryptor(bool turned_on_by_person, uint64_t start, scoped_ref
   options.hands_over = false;  // a move is signed by hub_move.h, which is the Mac's
   // mDNSResponder gives a second Mac's "Crescent Browser" a number of its own; here the computer's name keeps two Hubs apart.
   options.bonjour_computer = crescent::ComputerName();
+#endif
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
   // A test run's Hub listens on this computer only, and its codes say 127.0.0.1: nothing outside reaches it, Windows Firewall has nothing to ask, and it is not announced
   // (tools/windows-sync-qa.mjs).
-  if (SyncQaRun(kQaSwitch)) {
+  if (QaTwoBrowserHub()) {
     options.bind_address = "127.0.0.1";
     options.bonjour_name.clear();
   }
@@ -3463,8 +3477,8 @@ void PhoneSync::OnEvent(const std::string& kind, const std::string& json) {
     // A request on the code made for a device of the same account (MintLinkCode; the Hub binds the code to the first device that uses it): the person is asked, in a window that opens by itself.
     if (std::optional<Request> request = ParseRequest(json)) {
       bool one_account = cloud::CloudAccount::SignedInProfilesShareOneAccount();
-#if BUILDFLAG(IS_WIN)
-      one_account = one_account || (SyncQaRun(kQaSwitch) && cloud::CloudAccount::SignedInPaths().empty());  // (a test run: nobody is signed in at all)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
+      one_account = one_account || (QaTwoBrowserHub() && cloud::CloudAccount::SignedInPaths().empty());  // (a test run: nobody is signed in at all)
 #endif
       if (!one_account) {
         // A Profile of another account signed in since the code was made: the Hub is the whole browser's, so this phone is not let in without the person. (Two Profiles signed in to the same account are fine.)
@@ -3709,11 +3723,22 @@ void PhoneSync::AnswerJoinPrompt(std::string id, bool allow) {
   else Deny();
 }
 
-#if BUILDFLAG(IS_WIN)
-// ---- The Hub of a test with two browsers on one computer (phone_sync_qa.h) ----
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
+// ---- The Hub of a test with two browsers (phone_sync_qa.h) ----
 
 void PhoneSync::StartQaHub() {
-  if (qa_hub_timer_.IsRunning() || !SyncQaRun(kQaSwitch) || !SyncQaRun(kQaEditsSwitch)) return;
+  if (qa_hub_timer_.IsRunning() || !QaTwoBrowserHub() || !SyncQaRun(kQaEditsSwitch)) return;
+#if BUILDFLAG(IS_WIN)
+  RunQaHub(/*marked=*/true);  // (without the mark SyncQaRun is false)
+#else
+  // It edits the library that is open and writes what is in it to a file: only in a data folder that was made for a test (sync_qa_folder.h).
+  runner_->PostTaskAndReplyWithResult(FROM_HERE, base::BindOnce(&HasSyncQaMark, base::PathService::CheckedGet(chrome::DIR_USER_DATA)),
+                                      base::BindOnce(&PhoneSync::RunQaHub, weak_factory_.GetWeakPtr()));
+#endif
+}
+
+void PhoneSync::RunQaHub(bool marked) {
+  if (!marked || shut_down_ || qa_hub_timer_.IsRunning()) return;
   qa_hub_timer_.Start(FROM_HERE, base::Seconds(1), base::BindRepeating(&PhoneSync::QaHubStep, base::Unretained(this)));
 }
 
@@ -4168,7 +4193,7 @@ void PhoneSync::PublishHubMac() {
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
   if (view_.kind != View::Kind::kOn || hub_mac_publishing_ || !holder_ || claim_gate_.resting()) return;
   Profile* profile = nullptr;
-#if BUILDFLAG(IS_WIN)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
   profile = QaHubProfile();  // (a test run, where nobody is signed in)
 #endif
   // The Profile that hosts the Hub is the one the account is signed in on; with none signed in, or Profiles of different accounts, nothing is said (a joined Mac then does not link by itself).
@@ -4489,7 +4514,7 @@ void PhoneSync::Shutdown() {
   purge_timer_.Stop();
   reconcile_timer_.Stop();
   qa_deletion_timer_.Stop();
-#if BUILDFLAG(IS_WIN)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
   qa_hub_timer_.Stop();
 #endif
   if (!holder_) {
