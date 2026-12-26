@@ -5588,24 +5588,25 @@ Plan and rules: `docs/plans/all-profiles-sync.md` (section 10 is what is built).
 
 Tests: the core's `publisher_test` and `two_desktop_test` (Profiles that close, are only listed, lose their ids or their record, in random histories), `phone_sync_collect_smoke`, `mac_sync_smoke`, `cloud_account_smoke`, `tests/all_profiles_sync.test.mjs`. In the real browser: `tools/chromium-all-profiles-qa.mjs` (one or two computers against the dev Hub), `chromium-all-profiles-risk-qa.mjs` (lost files, other accounts, kills), `chromium-all-profiles-hub-qa.mjs` (the Hub's computer), `chromium-all-profiles-cloud-qa.mjs` (a Crescent Cloud library: the real sync Worker under Miniflare) and `chromium-account-launch-qa.mjs`.
 
-**Checked 2026-12-26** on an Apple silicon Mac mini, packaged builds, invented data. The table is of the build with main b40954be merged.
+**Checked 2026-12-26** on an Apple silicon Mac mini, packaged builds, invented data. The table is of the build of `a20107f1` (main 46085776 merged); the commits after it change only tests and docs. The mini was shared with other work: one script needed a second go because its setup timed out.
 
 | What | Result |
 |---|---|
-| Two computers and the dev Hub, a library of four Profiles (`chromium-all-profiles-qa.mjs --second`): changes made just before a window closes (then nothing, a quit, a kill), offline, 20 kills in a row, split views, "Leave site?" | 170 of 170; A, B and the Hub alike after each scenario, nothing removed that a scenario did not remove, every open tab back |
-| The first start on data written by v0.1.5, four linked Profiles and one window | 9 of 9; the 275 things on the Hub exactly as before, also after the other windows opened |
-| Lost and old files, other accounts, kills, the account's Profile with no window (`chromium-all-profiles-risk-qa.mjs`) | 82 of 82 with its setup checks |
-| The Hub's computer (`chromium-all-profiles-hub-qa.mjs`) | 12 of 12 |
-| A Crescent Cloud library against the real sync Worker (`chromium-all-profiles-cloud-qa.mjs`) | 16 of 16 |
+| Two computers and the dev Hub, a library of four Profiles (`chromium-all-profiles-qa.mjs --second`): changes made just before a window closes (then nothing, a quit, a kill), offline, 20 kills in a row with a pin made and one deleted, split views, "Leave site?" | 171 of 171; A, B and the Hub alike after each scenario, nothing removed that a scenario did not remove, every open tab back |
+| The first start on data written by v0.1.5, four linked Profiles and one window; and the same at full size | 9 of 9 and 9 of 9; the things on the Hub exactly as before, also after the other windows opened |
+| Lost and old files, a day's old Preferences, things deleted elsewhere, other accounts, kills, a dead session, the account's Profile with no window (`chromium-all-profiles-risk-qa.mjs`) | 112 of 112 with its setup checks |
+| The Hub's computer (`chromium-all-profiles-hub-qa.mjs`) | 18 of 18 |
+| A Crescent Cloud library against the real sync Worker, with two sessions of one account and a removed computer (`chromium-all-profiles-cloud-qa.mjs`) | 27 of 27 |
 | The account at launch (`chromium-account-launch-qa.mjs`) | 13 of 13 |
 | Damage (`chromium-damage-matrix.mjs`, `-host.mjs`): 19 rows on a joined computer, 15 on the Hub's | clean in every row: nothing trashed, moved or made twice, everything back |
 | v0.1.5 as the other computer | 30 of 30 |
-| Full size (four Profiles, about 2,000 pins, 135 folders), with 20 kills | 127 of 127 |
-| The joined computer's five modes, two computers with removals, a Hub that moves, its relaunch, Profiles deleted on it (29 of 29), first setup | all pass |
-| A pin made just before its window closes | on the Hub after 6.6 to 9.8 s (six times) |
-| The core's tests, `npm test`, 14 browser smokes | 46 of 46, 627 of 627, no failure |
+| Full size (four Profiles, about 2,000 pins, 134 folders), with 20 kills | 128 of 128 |
+| The joined computer's five modes, two computers with removals, a Hub that moves, its relaunch, Profiles deleted on it, first setup | all pass |
+| A pin made just before its window closes | on the Hub 6.6 to 7.1 s after the pin (six times, the closing of the window by the test hook included); an open tab that is shared, pinned with the real key and its window closed at once: a pin on the Hub 0.5 s after the close |
+| The core: 46 suites; random histories of three computers with windows that close, half of them with lost or old files | 46 of 46; 20,808 histories with 4,352,403 checks, and 2,400 without closed windows, no failure |
+| `npm test`, 14 browser smokes | 630 of 630, no failure |
 
-On the builds before, the same tests showed: a page or a Space made twice or moved after `ids.json` was lost or a day old; a page put in a folder that was deleted elsewhere that never came; a Profile signed in to another account whose page went to the first account's Hub once that account had signed out; sync stopped for good by a leftover record of an account; all open tabs of a Profile taken off the Hub while it waits after a crash.
+On the builds before, the same tests showed: a page or a Space made twice or moved after `ids.json` was lost or a day old; a page put in a folder that was deleted elsewhere that never came; a Profile signed in to another account whose page went to the first account's Hub once that account had signed out; sync stopped for good by a leftover record of an account; all open tabs of a Profile taken off the Hub while it waits after a crash. In the third round: names and places of the day undone by Preferences or a record of the day before; pages that were purged elsewhere sent again as new ones; a pin of a Profile that was left out of a send put in the Trash; ids taken for lost at every read; a removed computer that came back with a session saved in another Profile.
 
 **What a person notices, against v0.1.5.** Changes in a Profile are on the other devices within seconds of closing its last window, and every Profile syncs from launch. Two Profiles signed in to one account sync (v0.1.5 stopped, silently, while both were open). Two accounts: a joined computer stops until one signs out, also when the other Profile is not open; Settings says so and names the Profiles (v0.1.5 stopped only while both were open, and said nothing). The Hub's computer goes on for its owner. A Profile that was signed in to another account stays "Only on this computer" until Add.
 
