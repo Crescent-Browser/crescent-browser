@@ -256,7 +256,7 @@ async function makeTodayTabs(each = 3) {
   const contexts = [...new Set(got.list.map(t => t.browserContextId))];
   // A Profile's blank tab is sent to a page of links, and each link is clicked with Command held: a background tab of that Profile, as the person makes one.
   const refused = [];
-  for (const [c, context] of contexts.entries()) for (let attempt = 0; attempt < 3; attempt++) {  // (a busy computer may not answer in time: asked again)
+  for (const [c, context] of contexts.entries()) for (let attempt = 0; attempt < 8; attempt++) {  // (a busy computer may not answer in time: asked again)
     const target = (await got.cdp.send('Target.getTargets')).targetInfos.find(t => t.type === 'page' && t.browserContextId === context &&
       (t.url === 'about:blank' || /^(chrome|crescent):\/\/(newtab|new-tab-page)/.test(t.url) || t.url.startsWith(`${siteOrigin}/links/${c}?`)));
     if (!target) { refused.push('no blank tab'); break; }

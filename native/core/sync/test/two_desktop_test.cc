@@ -619,6 +619,7 @@ struct Mac {
 
 std::set<std::string> g_late;  // folders and Spaces that something was added to while another computer deleted them (a late addition: they may stay, for it, though it is deleted later)
 std::set<std::string> g_empty_folders_removed;  // folders a computer made in a container the Hub deleted, never sent, and empty when the container went: they go with it
+std::set<std::string> g_empty_folders_gone;     // every folder that was removed because it was empty: nothing of the person's is lost with one the Hub never had (it was made in a folder that was being deleted)
 std::map<std::string, std::string> g_removed_from;  // the Profile a person's deletion named (its marker's Profile)
 std::set<std::string> g_removed_by_person;  // every id a Mac's person removed (with a marker when the Mac notes removals), in the removals runs
 
@@ -714,6 +715,7 @@ bool Make(Mac* m, const ApplyAction& a) {
   if (a.kind == ApplyAction::Kind::kCreate && a.type != "space" && Find(&m->snap, a.id) && std::any_of(m->listed.begin(), m->listed.end(), [&](const std::string& id) { return IsBelow(m->snap, a.id, id); })) return false;
   if (!Execute(&m->snap, a)) return false;
   if (unsent_folder) g_empty_folders_removed.insert(a.id);
+  if (a.kind == ApplyAction::Kind::kRemoveEmpty && a.type == "folder") g_empty_folders_gone.insert(a.id);
   for (const std::string& page : pages) m->archive["pin:" + page] = into.empty() ? a.id : into;
   for (const std::string& tab : tabs) {
     m->archive["tab:" + tab] = into.empty() ? a.id : into;
@@ -1304,6 +1306,7 @@ std::unique_ptr<Scene> RemovalScene(bool noted, bool two = false) {
   g_rescued.clear();
   g_reissued.clear();
   g_empty_folders_removed.clear();
+  g_empty_folders_gone.clear();
   g_late.clear();
   auto scene = std::make_unique<Scene>();
   World& w = scene->w;
@@ -2060,7 +2063,9 @@ void RemovalsRandom(uint64_t seed, int rounds, bool old_computer, bool two = fal
         if (candidates.empty() || !Find(&m->snap, first)) break;
         const std::string folder_id = OneOf(candidates);
         trace.push_back(m->tag + " loses its registry for " + folder_id);
-        forgotten.insert(folder_id);  // (deleted and purged elsewhere before the registry is back, it is taken for a folder the person put back: it comes back once, empty)
+        // (Deleted and purged elsewhere before the registry is back, it is taken for a folder the person put back, and a page of it for one the person moved out: they come back once.)
+        forgotten.insert(folder_id);
+        for (const PublishNode& n : m->snap.nodes) if (n.type == "pin" && n.parent == folder_id) forgotten.insert(FirstId(n.id));
         size_t at = 0;
         for (size_t i = 0; i < m->snap.nodes.size(); ++i) if (m->snap.nodes[i].id == folder_id) at = i;
         const PublishNode folder = m->snap.nodes[at];
@@ -2227,7 +2232,7 @@ void RemovalsRandom(uint64_t seed, int rounds, bool old_computer, bool two = fal
         at = hub.at(at).parent;
       }
     }
-    if (!is_live && !rescued_folder && !wiped && !purged_ids.count(id) && !g_removed_by_person.count(id) && !g_empty_folders_removed.count(id) && !((old_computer || two) && in_a_browser.count(id)) && !(old_computer && two && !hub.count(id))) { ++lost; Check(false, id + " is gone from the Hub and nobody deleted it (" + (hub.count(id) ? hub.at(id).type + " under " + hub.at(id).parent + " pos " + hub.at(id).pos : std::string("not on the Hub")) + ")"); }
+    if (!is_live && !rescued_folder && !wiped && !purged_ids.count(id) && !g_removed_by_person.count(id) && !g_empty_folders_removed.count(id) && !(g_empty_folders_gone.count(id) && !told.count(id)) && !((old_computer || two) && in_a_browser.count(id)) && !(old_computer && two && !hub.count(id))) { ++lost; Check(false, id + " is gone from the Hub and nobody deleted it (" + (hub.count(id) ? hub.at(id).type + " under " + hub.at(id).parent + " pos " + hub.at(id).pos : std::string("not on the Hub")) + ")"); }
     if (!is_live || !g_removed_by_person.count(id)) continue;
     ++back;
     bool different = false;
