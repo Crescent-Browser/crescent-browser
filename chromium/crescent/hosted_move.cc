@@ -43,6 +43,7 @@
 #include "crescent/private_folder.h"
 #include "crescent/replica_slots.h"
 #include "crescent/replica_slots_prefs.h"
+#include "crescent/sync_cloud_qa.h"
 #include "crescent/workspace_prefs.h"
 #include "services/network/public/cpp/shared_url_loader_factory.h"
 #include "url/gurl.h"
@@ -111,7 +112,7 @@ void AskAccounts(const std::string& account, const std::string& method, const st
 // The sync service of the accounts service this browser talks to; null when it has none.
 scoped_refptr<HostedNetwork> Network() {
   const GURL accounts = cloud::CloudAccount::ServiceOrigin();
-  const auto origin = cloud::HostedSyncOrigin(accounts);
+  const auto origin = cloud::SyncServiceOrigin(accounts);
   auto* context = g_browser_process->system_network_context_manager();
   if (!origin || !context) return nullptr;
   return base::MakeRefCounted<HostedNetwork>(base::SequencedTaskRunner::GetCurrentDefault(), context->GetSharedURLLoaderFactory(), GURL(*origin),
